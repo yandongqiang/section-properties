@@ -10,7 +10,10 @@ pub mod mesh_export;
 pub mod svg;
 
 pub use csv::{CsvExportOptions, from_csv, to_csv};
-pub use dxf::{DxfColor, DxfExportOptions, to_dxf};
+pub use dxf::{
+    ARC_SAGITTA_FRACTION, CHAIN_RELATIVE_TOLERANCE, DxfColor, DxfExportOptions, DxfImportOptions,
+    DxfUnit, MAX_ARC_SEGMENTS, MIN_ARC_SEGMENTS, from_dxf, from_dxf_with_options, to_dxf,
+};
 pub use json::{JsonMaterial, JsonSection, from_json, to_json};
 pub use mesh_export::{to_nastran, to_vtk};
 pub use svg::{SvgExportOptions, plot_centroids, plot_warping_svg, to_interactive_html, to_svg};
@@ -119,9 +122,27 @@ impl SectionImporter {
         csv::from_csv(csv_str)
     }
 
-    /// Import from DXF (simplified - reads POLYLINE/LWPOLYLINE).
+    /// Import from DXF (reads `LWPOLYLINE`, `POLYLINE`/`VERTEX`, `LINE`, `ARC`
+    /// and `CIRCLE`; arcs are tessellated and endpoint-sharing entities are
+    /// chained into closed contours).
+    ///
+    /// Coordinates are interpreted as **metres** (the crate's base unit and the
+    /// unit written by [`to_dxf`](dxf::to_dxf)).  For a drawing authored in
+    /// another unit use [`from_dxf_with_options`](Self::from_dxf_with_options).
     pub fn from_dxf(dxf_str: &str) -> Result<Vec<Section>, DxfImportError> {
         dxf::from_dxf(dxf_str)
+    }
+
+    /// Import from DXF with an explicit unit scale and arc-tessellation
+    /// controls ([`DxfImportOptions`]).
+    ///
+    /// Use [`DxfImportOptions::from_unit`] with e.g. `DxfUnit::Millimetres` to
+    /// import a millimetre drawing without a silent 1000× error.
+    pub fn from_dxf_with_options(
+        dxf_str: &str,
+        options: dxf::DxfImportOptions,
+    ) -> Result<Vec<Section>, DxfImportError> {
+        dxf::from_dxf_with_options(dxf_str, options)
     }
 }
 

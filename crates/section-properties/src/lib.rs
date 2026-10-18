@@ -82,10 +82,11 @@ pub use crate::geometry::{
     Transform,
 };
 pub use crate::io::{
-    CsvExportOptions, DxfColor, DxfExportOptions, ExportFormat, JsonMaterial, JsonSection,
-    SectionExporter, SectionImporter, SvgExportOptions, export_section_library, from_csv,
-    from_json, plot_centroids, section_from_composite, section_from_parametric, to_csv, to_dxf,
-    to_json, to_nastran, to_svg, to_vtk,
+    ARC_SAGITTA_FRACTION, CsvExportOptions, DxfColor, DxfExportOptions, DxfImportOptions, DxfUnit,
+    ExportFormat, JsonMaterial, JsonSection, SectionExporter, SectionImporter, SvgExportOptions,
+    export_section_library, from_csv, from_dxf, from_dxf_with_options, from_json, plot_centroids,
+    section_from_composite, section_from_parametric, to_csv, to_dxf, to_json, to_nastran, to_svg,
+    to_vtk,
 };
 
 pub use crate::composite::{
