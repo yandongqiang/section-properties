@@ -32,9 +32,21 @@
 //! - **Solvers**: dense Gaussian, skyline LDLᵀ, sparse LU, CG, ICCG (via
 //!   `section-properties`)
 //!
-//! **Not supported** (and not claimed): plate/shell/solid elements,
-//! nonlinear analysis, dynamic analysis, buckling, design code
-//! combinations.
+//! - **2-D continuum**: plane stress / plane strain `Q4` (4-node isoparametric
+//!   quadrilateral) and `T3` (constant-strain triangle) elements with two
+//!   in-plane DOF per node. See [`plane`].
+//! - **3-D continuum**: `Hex8` (8-node isoparametric hexahedron) and `Tet4`
+//!   (constant-strain tetrahedron) elements with three translational DOF per
+//!   node. See [`solid`].
+//! - **Cables**: tension-only 3-D axial members with an active-set iteration
+//!   that slackens members in compression. See [`cable`].
+//! - **Plates**: 4-node quadrilateral Mindlin–Reissner plate element with
+//!   selective reduced integration (full 2×2 bending, 1-point shear) and three
+//!   DOF per node (`w`, `φx`, `φy`). See [`plate`].
+//!
+//! **Not supported** (and not claimed): general shell elements, general
+//! nonlinear analysis (beyond the tension-only cable switch), dynamic analysis,
+//! buckling, design code combinations.
 //!
 //! ## Architecture
 //!
@@ -121,11 +133,15 @@
 //! - `publish = false` — this crate is workspace-only, not on crates.io.
 
 pub mod beam_fem;
+pub mod cable;
 pub mod frame;
 pub mod frame3d;
 pub mod load;
 pub mod mechanism;
+pub mod plane;
+pub mod plate;
 pub mod postprocessing;
+pub mod solid;
 pub mod truss;
 pub mod truss3d;
 
@@ -133,6 +149,7 @@ pub use crate::beam_fem::{
     BeamAnalysis, BeamElement, BeamModel, BeamNode, BeamSection, BeamSolver, Dof, EndRelease,
     FemError,
 };
+pub use crate::cable::{CableAnalysisResult, CableMember, CableModel};
 pub use crate::frame::{
     EquilibriumReport, FrameAnalysisResult, FrameModel, FrameSolver, MemberHandle, NodeHandle,
     PreparedFrameAnalysis, StructuralDiagnostic,
@@ -142,11 +159,21 @@ pub use crate::frame3d::{
     FrameNode3D, FrameSection3D, FrameSolver3D,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
+pub use crate::plane::{
+    PlaneAnalysisResult, PlaneElement, PlaneElementStress, PlaneKind, PlaneMaterial, PlaneModel,
+    PlaneStress,
+};
+pub use crate::plate::{
+    PlateAnalysisResult, PlateElement, PlateElementStress, PlateMaterial, PlateModel, PlateStress,
+};
 pub use crate::postprocessing::{
     Envelope, EnvelopeSample, Extremum, NodeDisplacementSample, NodeReactionSample,
     SectionForceSources, Truss3DAxialForceSample, Truss3DEnvelope, Truss3DNodeDisplacementSample,
     Truss3DNodeReactionSample, TrussAxialForceSample, TrussEnvelope, TrussNodeDisplacementSample,
     TrussNodeReactionSample,
+};
+pub use crate::solid::{
+    SolidAnalysisResult, SolidElement, SolidElementStress, SolidMaterial, SolidModel, SolidStress,
 };
 pub use crate::truss::{
     TrussAnalysisResult, TrussDof, TrussElement, TrussEquilibriumReport, TrussModel, TrussNode,
