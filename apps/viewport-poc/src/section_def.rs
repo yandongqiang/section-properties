@@ -260,6 +260,12 @@ pub struct SectionMaterial {
     pub custom_e: f64,
     /// Custom Poisson's ratio; used when `preset == Custom`.
     pub custom_nu: f64,
+    /// Custom density (kg/m³); used when `preset == Custom`.
+    ///
+    /// Zero is admissible (a massless placeholder), matching
+    /// [`Material::is_valid`].  Absent in older projects → `0.0`.
+    #[serde(default)]
+    pub custom_density: f64,
 }
 
 impl Default for SectionMaterial {
@@ -268,6 +274,7 @@ impl Default for SectionMaterial {
             preset: MaterialPreset::Steel,
             custom_e: 210.0e9,
             custom_nu: 0.3,
+            custom_density: 7850.0,
         }
     }
 }
@@ -281,7 +288,7 @@ impl SectionMaterial {
     pub fn material(&self) -> Material {
         match self.preset.preset_material() {
             Some(m) => m,
-            None => Material::new(self.custom_e, self.custom_nu, 0.0, "custom"),
+            None => Material::new(self.custom_e, self.custom_nu, self.custom_density, "custom"),
         }
     }
 
@@ -897,6 +904,7 @@ mod tests {
                 preset: MaterialPreset::Custom,
                 custom_e: -1.0, // non-physical
                 custom_nu: 0.3,
+                custom_density: 0.0,
             },
         };
         assert!(def.compute_geometry().is_err());
@@ -1101,6 +1109,7 @@ mod tests {
                 preset: MaterialPreset::Custom,
                 custom_e: -1.0,
                 custom_nu: 0.3,
+                custom_density: 0.0,
             },
             ..circle(100.0)
         };

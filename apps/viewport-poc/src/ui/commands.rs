@@ -57,6 +57,8 @@ pub enum CommandCategory {
     Boundary,
     /// Tools.
     Tools,
+    /// Properties: define / assign a material or a section property.
+    Properties,
 }
 
 impl CommandCategory {
@@ -72,6 +74,7 @@ impl CommandCategory {
             CommandCategory::Selection => "Selection",
             CommandCategory::Boundary => "Boundary",
             CommandCategory::Tools => "Tools",
+            CommandCategory::Properties => "Properties",
         }
     }
 }
@@ -181,11 +184,21 @@ pub enum Command {
     Screenshot,
     /// Open / close the command palette itself.
     TogglePalette,
+    /// Open the custom section property calculator window.
+    ShowCalculator,
+
+    // ── Properties ──
+    /// Open the "add material property" dialog (define a material and assign
+    /// it to a member).
+    AddMaterialProperty,
+    /// Open the "add section property" dialog (database picker / custom
+    /// calculator).
+    AddSectionProperty,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 61] = [
+    pub const ALL: [Command; 68] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -231,10 +244,14 @@ impl Command {
         Command::ToggleTheme,
         // Workspace
         Command::SwitchModule(WorkModule::Model),
-        Command::SwitchModule(WorkModule::Section),
+        Command::SwitchModule(WorkModule::Properties),
+        Command::SwitchModule(WorkModule::Boundary),
         Command::SwitchModule(WorkModule::Load),
         Command::SwitchModule(WorkModule::Analysis),
         Command::SwitchModule(WorkModule::Results),
+        Command::SwitchModule(WorkModule::Design),
+        Command::SwitchModule(WorkModule::Table),
+        Command::SwitchModule(WorkModule::Tools),
         // Panel
         Command::ToggleLeftPanel,
         Command::ToggleRightPanel,
@@ -256,6 +273,10 @@ impl Command {
         // Tools
         Command::Screenshot,
         Command::TogglePalette,
+        Command::ShowCalculator,
+        // Properties
+        Command::AddMaterialProperty,
+        Command::AddSectionProperty,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -304,6 +325,9 @@ impl Command {
             Command::AddMemberLoad => "boundary.member_load".into(),
             Command::Screenshot => "tools.screenshot".into(),
             Command::TogglePalette => "tools.palette".into(),
+            Command::ShowCalculator => "tools.calculator".into(),
+            Command::AddMaterialProperty => "properties.material.add".into(),
+            Command::AddSectionProperty => "properties.section.add".into(),
         }
     }
 
@@ -351,6 +375,9 @@ impl Command {
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
             Command::Screenshot => "Viewport Screenshot".into(),
             Command::TogglePalette => "Command Palette".into(),
+            Command::ShowCalculator => "Custom Section Calculator\u{2026}".into(),
+            Command::AddMaterialProperty => "Add Material Property\u{2026}".into(),
+            Command::AddSectionProperty => "Add Section Property\u{2026}".into(),
         }
     }
 
@@ -394,7 +421,12 @@ impl Command {
             Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
                 CommandCategory::Boundary
             }
-            Command::Screenshot | Command::TogglePalette => CommandCategory::Tools,
+            Command::Screenshot | Command::TogglePalette | Command::ShowCalculator => {
+                CommandCategory::Tools
+            }
+            Command::AddMaterialProperty | Command::AddSectionProperty => {
+                CommandCategory::Properties
+            }
         }
     }
 
@@ -474,18 +506,23 @@ impl ViewportApp {
                 (!gl_renderer::available()).then_some("GPU renderer unavailable")
             }
             Command::ShowAll => (!self.display.has_hidden()).then_some("Nothing is hidden"),
+            // The Boundary quick-adds target the selected entity, falling back
+            // to the model's first node / member — so they only need a model
+            // that *has* one.
             Command::AddSupport | Command::AddNodeLoad => self
-                .selected
-                .primary()
-                .node_id()
+                .project
+                .model
+                .as_ref()
+                .and_then(|m| m.nodes().first())
                 .is_none()
-                .then_some("Select a node first"),
+                .then_some("The model has no nodes"),
             Command::AddMemberLoad => self
-                .selected
-                .primary()
-                .member_id()
+                .project
+                .model
+                .as_ref()
+                .and_then(|m| m.members().first())
                 .is_none()
-                .then_some("Select a member first"),
+                .then_some("The model has no members"),
             _ => None,
         }
     }
@@ -573,7 +610,7 @@ impl ViewportApp {
             Command::ResultMode(mode) => self.display.mode = mode,
             Command::ToggleTheme => self.dark_mode = !self.dark_mode,
             // ── Workspace ──
-            Command::SwitchModule(module) => self.module = module,
+            Command::SwitchModule(module) => self.select_module(module),
             // ── Panel ──
             Command::ToggleLeftPanel => self.left_panel_collapsed = !self.left_panel_collapsed,
             Command::ToggleRightPanel => self.inspector_collapsed = !self.inspector_collapsed,
@@ -590,6 +627,10 @@ impl ViewportApp {
             // ── Tools ──
             Command::Screenshot => super::screenshot::request(ctx),
             Command::TogglePalette => super::palette::toggle(self),
+            Command::ShowCalculator => super::calculator::open_calculator(ctx),
+            // ── Properties ──
+            Command::AddMaterialProperty => super::dialogs::open_material_property_dialog(ctx),
+            Command::AddSectionProperty => super::dialogs::open_section_property_dialog(ctx),
         }
     }
 }
@@ -658,7 +699,7 @@ mod tests {
 
     #[test]
     fn every_category_is_populated() {
-        const CATEGORIES: [CommandCategory; 9] = [
+        const CATEGORIES: [CommandCategory; 10] = [
             CommandCategory::File,
             CommandCategory::Edit,
             CommandCategory::View,
@@ -668,6 +709,7 @@ mod tests {
             CommandCategory::Selection,
             CommandCategory::Boundary,
             CommandCategory::Tools,
+            CommandCategory::Properties,
         ];
         for cat in CATEGORIES {
             assert!(
@@ -845,22 +887,28 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_add_support_popup_requires_a_node_selection() {
+    fn dispatch_add_support_popup_always_runs() {
         let (mut app, a, _mid) = beam_app();
         let ctx = egui::Context::default();
-        // Disabled without a node selection — refused.
-        assert!(!app.command_is_enabled(Command::AddSupport));
-        app.execute_command(Command::AddSupport, &ctx);
-        assert!(app.boundary_popup.is_none());
-        assert!(last_message(&app).contains("Select a node first"));
-        // With a node selected the popup opens (same path as the ribbon).
-        app.select_only(SelectionState::Node(a));
+        // Enabled whenever the model has a node — never greyed out.
         assert!(app.command_is_enabled(Command::AddSupport));
+        // With nothing selected it falls back to the first node.
         app.execute_command(Command::AddSupport, &ctx);
         assert!(matches!(
             app.boundary_popup,
-            Some(crate::BoundaryPopup::Support { .. })
+            Some(crate::BoundaryPopup::Support { node, .. }) if node == a
         ));
+        assert_eq!(app.selected.primary(), SelectionState::Node(a));
+    }
+
+    #[test]
+    fn dispatch_add_support_popup_needs_a_model() {
+        let mut app = empty_app();
+        let ctx = egui::Context::default();
+        assert!(!app.command_is_enabled(Command::AddSupport));
+        app.execute_command(Command::AddSupport, &ctx);
+        assert!(app.boundary_popup.is_none());
+        assert!(last_message(&app).contains("no nodes"));
     }
 
     #[test]
@@ -1043,6 +1091,45 @@ mod tests {
         let ctx = egui::Context::default();
         // Must not panic on a headless context (the command is queued).
         app.execute_command(Command::Screenshot, &ctx);
+    }
+
+    /// The Properties commands are always available (they open dialogs) and
+    /// opening them never touches the model.
+    #[test]
+    fn properties_commands_are_enabled_and_open_their_dialogs() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        for cmd in [Command::AddMaterialProperty, Command::AddSectionProperty] {
+            assert!(app.command_is_enabled(cmd), "{cmd:?} must be enabled");
+            assert_eq!(app.command_disabled_reason(cmd), None);
+        }
+        let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
+        app.execute_command(Command::AddMaterialProperty, &ctx);
+        app.execute_command(Command::AddSectionProperty, &ctx);
+        assert!(super::super::dialogs::material_property_dialog_open(&ctx));
+        assert!(super::super::dialogs::section_property_dialog_open(&ctx));
+        assert_eq!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            fingerprint,
+            "opening the dialogs must not touch the model"
+        );
+    }
+
+    /// The Properties commands are discoverable from the palette and grouped
+    /// under the new Properties category.
+    #[test]
+    fn properties_commands_are_searchable_and_categorised() {
+        assert_eq!(
+            Command::AddMaterialProperty.category(),
+            CommandCategory::Properties
+        );
+        assert_eq!(
+            Command::AddSectionProperty.category(),
+            CommandCategory::Properties
+        );
+        let hits = search("properties");
+        assert!(hits.contains(&Command::AddMaterialProperty));
+        assert!(hits.contains(&Command::AddSectionProperty));
     }
 
     #[test]

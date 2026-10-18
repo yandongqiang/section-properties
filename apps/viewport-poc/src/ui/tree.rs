@@ -11,6 +11,8 @@
 
 use egui;
 
+use viewport_poc::i18n::t;
+
 use viewport_poc::edit_model::EditModel;
 use viewport_poc::selection::{SelectionSet, SelectionState};
 
@@ -53,9 +55,10 @@ pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_width(default_w)
         .show(ctx, |ui| {
             // Compact panel header: leading glyph + label + trailing Hide.
-            theme::panel_header(ui, icons::panel_left, "Project", |ui| {
+            let lang = app.lang;
+            theme::panel_header(ui, icons::panel_left, t(lang, "panel.project"), |ui| {
                 if ui
-                    .button("\u{25c0} Hide")
+                    .button(format!("\u{25c0} {}", t(lang, "panel.hide")))
                     .on_hover_text("Hide the Project panel")
                     .clicked()
                 {
@@ -70,241 +73,332 @@ pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
             // push this section below the fold and make it unreachable.
             project_file_section(app, ui);
             ui.separator();
-            ui.label(theme::header("Model Explorer"));
 
-            let selection = app.selected.clone();
-            let mut clicked: Option<SelectionState> = None;
-
-            if let Some(model) = app.project.model.as_ref() {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        clicked = render_tree(ui, model, &selection);
-                    });
-            } else {
-                ui.label("No model loaded");
-            }
-
-            // Phase P6: modifier-aware tree clicks, matching the viewport
-            // (plain = replace, Shift = toggle, Ctrl/Cmd = add).
-            if let Some(sel) = clicked {
-                let mods = ctx.input(|i| i.modifiers);
-                if mods.shift {
-                    app.select_toggle(sel);
-                } else if mods.command {
-                    app.select_add(sel);
-                } else {
-                    app.select_only(sel);
-                }
-            }
+            // MIDAS Gen NX operation model: a tabbed Tree Menu drives the
+            // workflow (Menu / Tables / Group / Works).  The Works Tree tab
+            // hosts the former Model Explorer.
+            super::tree_menu::show_tree_menu(app, ui);
 
             // Publish the live panel width for layout-preset persistence
             // (Phase P7-3 C2).  `ui.max_rect()` is the panel's *inner* rect;
             // add the frame's inner margin back to recover the outer width.
             let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
-            layout::publish_tree_width(
-                ctx,
-                ui.max_rect().width() + (margin.left + margin.right) as f32,
-            );
+            layout::publish_tree_width(ctx, ui.max_rect().width() + (margin.left + margin.right));
         });
 }
 
-/// Render the Model Explorer groups, returning any newly requested selection.
+/// The **Works Tree** body: the entity-selection explorer (Nodes / Members /
+/// Supports / Loads).
 ///
-/// Groups are `Nodes`, `Members`, `Supports` and `Loads` (Phase 159-B, B3).
-/// The former Materials / Sections / Results branches are gone: their content
-/// is available in the Inspector (Section / Results modules), the Outline mode
-/// and the bottom Results tab, so no capability is lost.
-fn render_tree(
-    ui: &mut egui::Ui,
-    model: &EditModel,
-    selection: &SelectionSet,
-) -> Option<SelectionState> {
+/// This is the former Model Explorer, now reached through the Tree Menu's
+/// *Works Tree* tab so the left panel matches MIDAS Gen NX's four-tab Tree
+/// Menu.  Rows select through the authoritative
+/// [`SelectionSet`](viewport_poc::selection::SelectionSet) with the
+/// modifier-aware vocabulary (plain = replace, Shift = toggle, Ctrl/Cmd = add).
+pub(crate) fn show_works_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let lang = app.lang;
+    ui.label(theme::header(t(lang, "panel.explorer")));
+
     let mut clicked: Option<SelectionState> = None;
 
-    nodes_branch(ui, model, selection, &mut clicked);
-    members_branch(ui, model, selection, &mut clicked);
-    supports_branch(ui, model, selection, &mut clicked);
-    loads_branch(ui, model, selection, &mut clicked);
+    if let Some(model) = app.project.model.as_ref() {
+        // Snapshot the rows under the model borrow, then render with
+        // `&mut app` so the row context menus can run app commands.
+        let rows = collect_tree(model, &app.selected, app.units);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                render_tree(app, ui, &rows, &mut clicked);
+            });
+    } else {
+        ui.label(t(app.lang, "status.no_model"));
+    }
 
-    clicked
+    // Phase P6: modifier-aware tree clicks, matching the viewport
+    // (plain = replace, Shift = toggle, Ctrl/Cmd = add).
+    if let Some(sel) = clicked {
+        let mods = ui.ctx().input(|i| i.modifiers);
+        if mods.shift {
+            app.select_toggle(sel);
+        } else if mods.command {
+            app.select_add(sel);
+        } else {
+            app.select_only(sel);
+        }
+    }
 }
 
-fn nodes_branch(
-    ui: &mut egui::Ui,
+/// One Model Explorer group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TreeGroup {
+    Nodes,
+    Members,
+    Supports,
+    Loads,
+}
+
+impl TreeGroup {
+    /// All groups in display order.
+    const ALL: [TreeGroup; 4] = [
+        TreeGroup::Nodes,
+        TreeGroup::Members,
+        TreeGroup::Supports,
+        TreeGroup::Loads,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            TreeGroup::Nodes => "Nodes",
+            TreeGroup::Members => "Members",
+            TreeGroup::Supports => "Supports",
+            TreeGroup::Loads => "Loads",
+        }
+    }
+}
+
+/// One row of the Model Explorer, snapshotted from the model.
+#[derive(Debug, Clone)]
+struct TreeRow {
+    text: String,
+    selected: bool,
+    target: SelectionState,
+}
+
+/// Snapshot every Model Explorer group into rows.
+///
+/// The row labels are built under the (immutable) model borrow; rendering
+/// then happens with `&mut ViewportApp` so the right-click menus can call
+/// app commands directly.
+fn collect_tree(
     model: &EditModel,
     selection: &SelectionSet,
-    clicked: &mut Option<SelectionState>,
-) {
-    egui::CollapsingHeader::new(format!("Nodes ({})", model.n_nodes()))
-        .default_open(true)
-        .show(ui, |ui| {
-            for node in model.nodes() {
-                let is_sel = selection.contains_node(node.id);
-                let sup_label = match model.support(node.id) {
-                    Some(spec) => format!(" [{}]", spec.label()),
-                    None => String::new(),
-                };
-                let load_label = match model.nodal_load(node.id) {
-                    Some(spec) if !spec.is_zero() => " [L]".to_string(),
-                    _ => String::new(),
-                };
-                let text = format!(
-                    "N{} ({:.1}, {:.1}, {:.1}){}{}",
-                    node.id.0, node.x, node.y, node.z, sup_label, load_label
-                );
-                if ui.selectable_label(is_sel, text).clicked() {
-                    *clicked = Some(SelectionState::Node(node.id));
-                }
-            }
+    app_units: viewport_poc::units::UnitSystem,
+) -> Vec<(TreeGroup, Vec<TreeRow>)> {
+    let mut out: Vec<(TreeGroup, Vec<TreeRow>)> = Vec::with_capacity(TreeGroup::ALL.len());
+
+    let mut nodes = Vec::new();
+    for node in model.nodes() {
+        let is_sel = selection.contains_node(node.id);
+        let sup_label = match model.support(node.id) {
+            Some(spec) => format!(" [{}]", spec.label()),
+            None => String::new(),
+        };
+        let load_label = match model.nodal_load(node.id) {
+            Some(spec) if !spec.is_zero() => " [L]".to_string(),
+            _ => String::new(),
+        };
+        // Coordinates are shown in the active display units.
+        let units = app_units;
+        nodes.push(TreeRow {
+            text: format!(
+                "N{} ({:.1}, {:.1}, {:.1}){}{}",
+                node.id.0,
+                units.len(node.x),
+                units.len(node.y),
+                units.len(node.z),
+                sup_label,
+                load_label
+            ),
+            selected: is_sel,
+            target: SelectionState::Node(node.id),
         });
-}
+    }
+    out.push((TreeGroup::Nodes, nodes));
 
-fn members_branch(
-    ui: &mut egui::Ui,
-    model: &EditModel,
-    selection: &SelectionSet,
-    clicked: &mut Option<SelectionState>,
-) {
-    egui::CollapsingHeader::new(format!("Members ({})", model.n_members()))
-        .default_open(true)
-        .show(ui, |ui| {
-            for member in model.members() {
-                let is_sel = selection.contains_member(member.id);
-                let load_label = match model.member_uniform_load(member.id) {
-                    Some(spec) if !spec.is_zero() => " [L]".to_string(),
-                    _ => String::new(),
-                };
-                let point_label = if model.has_member_point_loads(member.id) {
-                    " [P]".to_string()
-                } else {
-                    String::new()
-                };
-                // Pin marker for rotational end releases (MIDAS-style).
-                let release_label = match EditModel::release_label(member.releases) {
-                    Some("Pin i") => " [\u{25cb}i]".to_string(),
-                    Some("Pin j") => " [\u{25cb}j]".to_string(),
-                    Some(_) => " [\u{25cb}i+j]".to_string(),
-                    None => String::new(),
-                };
-                let text = format!(
-                    "M{}: N{} \u{2192} N{}{}{}{}",
-                    member.id.0,
-                    member.node_i.0,
-                    member.node_j.0,
-                    load_label,
-                    point_label,
-                    release_label
-                );
-                if ui.selectable_label(is_sel, text).clicked() {
-                    *clicked = Some(SelectionState::Member(member.id));
-                }
-            }
+    let mut members = Vec::new();
+    for member in model.members() {
+        let is_sel = selection.contains_member(member.id);
+        let load_label = match model.member_uniform_load(member.id) {
+            Some(spec) if !spec.is_zero() => " [L]".to_string(),
+            _ => String::new(),
+        };
+        let point_label = if model.has_member_point_loads(member.id) {
+            " [P]".to_string()
+        } else {
+            String::new()
+        };
+        // Pin marker for rotational end releases (MIDAS-style).
+        let release_label = match EditModel::release_label(member.releases) {
+            Some("Pin i") => " [\u{25cb}i]".to_string(),
+            Some("Pin j") => " [\u{25cb}j]".to_string(),
+            Some(_) => " [\u{25cb}i+j]".to_string(),
+            None => String::new(),
+        };
+        members.push(TreeRow {
+            text: format!(
+                "M{}: N{} \u{2192} N{}{}{}{}",
+                member.id.0,
+                member.node_i.0,
+                member.node_j.0,
+                load_label,
+                point_label,
+                release_label
+            ),
+            selected: is_sel,
+            target: SelectionState::Member(member.id),
         });
-}
+    }
+    out.push((TreeGroup::Members, members));
 
-fn supports_branch(
-    ui: &mut egui::Ui,
-    model: &EditModel,
-    selection: &SelectionSet,
-    clicked: &mut Option<SelectionState>,
-) {
-    let supported: Vec<_> = model
-        .nodes()
-        .iter()
-        .filter_map(|n| model.support(n.id).map(|s| (n.id, s.label())))
-        .collect();
-    egui::CollapsingHeader::new(format!("Supports ({})", supported.len()))
-        .default_open(false)
-        .show(ui, |ui| {
-            for (id, label) in supported {
-                let is_sel = selection.contains_node(id);
-                if ui
-                    .selectable_label(is_sel, format!("N{}: {}", id.0, label))
-                    .clicked()
-                {
-                    *clicked = Some(SelectionState::Node(id));
-                }
-            }
-        });
-}
+    let mut supports = Vec::new();
+    for node in model.nodes() {
+        if let Some(spec) = model.support(node.id) {
+            supports.push(TreeRow {
+                text: format!("N{}: {}", node.id.0, spec.label()),
+                selected: selection.contains_node(node.id),
+                target: SelectionState::Node(node.id),
+            });
+        }
+    }
+    out.push((TreeGroup::Supports, supports));
 
-fn loads_branch(
-    ui: &mut egui::Ui,
-    model: &EditModel,
-    selection: &SelectionSet,
-    clicked: &mut Option<SelectionState>,
-) {
-    let nodal: Vec<_> = model
-        .nodes()
-        .iter()
-        .filter_map(|n| {
-            model
-                .nodal_load(n.id)
-                .filter(|s| !s.is_zero())
-                .map(|s| (n.id, *s))
-        })
-        .collect();
-    let uniform: Vec<_> = model
-        .members()
-        .iter()
-        .filter_map(|m| {
-            model
-                .member_uniform_load(m.id)
-                .filter(|s| !s.is_zero())
-                .map(|s| (m.id, *s))
-        })
-        .collect();
-    let points: Vec<_> = model
-        .members()
-        .iter()
-        .filter_map(|m| {
-            let loads = model.member_point_loads_for(m.id);
-            if loads.is_empty() {
-                None
-            } else {
-                Some((m.id, loads))
-            }
-        })
-        .collect();
-    let total = nodal.len() + uniform.len() + points.iter().map(|(_, l)| l.len()).sum::<usize>();
-
-    egui::CollapsingHeader::new(format!("Loads ({total})"))
-        .default_open(false)
-        .show(ui, |ui| {
-            for (id, spec) in &nodal {
-                let is_sel = selection.contains_node(*id);
-                let text = format!(
+    let mut loads = Vec::new();
+    for node in model.nodes() {
+        if let Some(spec) = model.nodal_load(node.id).filter(|s| !s.is_zero()) {
+            loads.push(TreeRow {
+                text: format!(
                     "N{}: F=({:.3e}, {:.3e}, {:.3e}) M=({:.3e}, {:.3e}, {:.3e})",
-                    id.0, spec.fx, spec.fy, spec.fz, spec.mx, spec.my, spec.mz
-                );
-                if ui.selectable_label(is_sel, text).clicked() {
-                    *clicked = Some(SelectionState::Node(*id));
-                }
-            }
-            for (id, spec) in &uniform {
-                let is_sel = selection.contains_member(*id);
-                let text = format!(
+                    node.id.0, spec.fx, spec.fy, spec.fz, spec.mx, spec.my, spec.mz
+                ),
+                selected: selection.contains_node(node.id),
+                target: SelectionState::Node(node.id),
+            });
+        }
+    }
+    for member in model.members() {
+        if let Some(spec) = model
+            .member_uniform_load(member.id)
+            .filter(|s| !s.is_zero())
+        {
+            loads.push(TreeRow {
+                text: format!(
                     "M{}: q=({:.3e}, {:.3e}, {:.3e})",
-                    id.0, spec.qx, spec.qy, spec.qz
-                );
-                if ui.selectable_label(is_sel, text).clicked() {
-                    *clicked = Some(SelectionState::Member(*id));
-                }
-            }
-            for (id, loads) in &points {
-                let is_sel = selection.contains_member(*id);
-                for pl in loads {
-                    let text = format!(
-                        "M{}: P @ {:.2} = ({:.3e}, {:.3e}, {:.3e})",
-                        id.0, pl.xi, pl.fx, pl.fy, pl.fz
-                    );
-                    if ui.selectable_label(is_sel, text).clicked() {
-                        *clicked = Some(SelectionState::Member(*id));
+                    member.id.0, spec.qx, spec.qy, spec.qz
+                ),
+                selected: selection.contains_member(member.id),
+                target: SelectionState::Member(member.id),
+            });
+        }
+        for pl in model.member_point_loads_for(member.id) {
+            loads.push(TreeRow {
+                text: format!(
+                    "M{}: P @ {:.2} = ({:.3e}, {:.3e}, {:.3e})",
+                    member.id.0, pl.xi, pl.fx, pl.fy, pl.fz
+                ),
+                selected: selection.contains_member(member.id),
+                target: SelectionState::Member(member.id),
+            });
+        }
+    }
+    out.push((TreeGroup::Loads, loads));
+
+    out
+}
+
+/// Render the Model Explorer groups, returning any newly requested selection
+/// (from a plain click; modifiers are resolved by the caller).
+///
+/// Every row and every group header carries a right-click menu — the CAD
+/// tree's select / activate / delete vocabulary — implemented by
+/// [`entity_context_menu`] and [`group_context_menu`].
+fn render_tree(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    rows: &[(TreeGroup, Vec<TreeRow>)],
+    clicked: &mut Option<SelectionState>,
+) {
+    for (group, group_rows) in rows {
+        let group = *group;
+        let header =
+            egui::CollapsingHeader::new(format!("{} ({})", group.label(), group_rows.len()))
+                .default_open(matches!(group, TreeGroup::Nodes | TreeGroup::Members))
+                .show(ui, |ui| {
+                    for row in group_rows {
+                        let response = ui.selectable_label(row.selected, &row.text);
+                        if response.clicked() {
+                            *clicked = Some(row.target);
+                        }
+                        let target = row.target;
+                        response.context_menu(|ui| {
+                            entity_context_menu(app, ui, target);
+                        });
                     }
-                }
-            }
-        });
+                });
+        header
+            .header_response
+            .context_menu(|ui| group_context_menu(app, ui, group));
+    }
+}
+
+/// Right-click menu for one entity row: the select / activate / delete
+/// vocabulary of a CAD model tree.
+///
+/// `Select` replaces the selection, `Select +` adds to it, `Unselect` drops
+/// just this entity, `Unselect all` clears everything.  `Activate` shows the
+/// entity again, `Activate +` also brings back everything attached to it
+/// (a node's members, a member's end nodes), `Deactivate` hides it and
+/// `Activate all` shows the whole model.  `Delete` removes the entity (or the
+/// whole selection when the target is part of it) as one undoable step.
+fn entity_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: SelectionState) {
+    if ui.button("Select").clicked() {
+        app.select_only(target);
+        ui.close_menu();
+    }
+    if ui.button("Select +").clicked() {
+        app.select_add(target);
+        ui.close_menu();
+    }
+    if ui.button("Unselect").clicked() {
+        app.select_remove(target);
+        ui.close_menu();
+    }
+    if ui.button("Unselect all").clicked() {
+        app.clear_selection();
+        ui.close_menu();
+    }
+    ui.separator();
+    if ui.button("Activate").clicked() {
+        app.activate_target(target);
+        ui.close_menu();
+    }
+    if ui.button("Activate +").clicked() {
+        app.activate_related(target);
+        ui.close_menu();
+    }
+    if ui.button("Deactivate").clicked() {
+        app.hide_target_or_selection(target);
+        ui.close_menu();
+    }
+    if ui.button("Activate all").clicked() {
+        app.show_all_hidden();
+        ui.close_menu();
+    }
+    ui.separator();
+    if ui.button("Delete").clicked() {
+        app.delete_target_or_selection(target);
+        ui.close_menu();
+    }
+}
+
+/// Right-click menu for a group header: the group-wide actions of the same
+/// vocabulary (`Activate all` / `Unselect all`).
+fn group_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, group: TreeGroup) {
+    ui.label(theme::header(group.label()));
+    if ui.button("Activate all").clicked() {
+        app.show_all_hidden();
+        ui.close_menu();
+    }
+    if ui.button("Unselect all").clicked() {
+        app.clear_selection();
+        ui.close_menu();
+    }
+    if matches!(
+        group,
+        TreeGroup::Nodes | TreeGroup::Members | TreeGroup::Supports | TreeGroup::Loads
+    ) {
+        ui.separator();
+        ui.label(theme::small("Right-click a row for its own menu."));
+    }
 }
 
 /// File path / open / save controls, pinned to the top of the browser so they
@@ -401,5 +495,112 @@ mod tests {
             ctx.memory(|m| m.focused().is_some()),
             "the revealed path field must take keyboard focus"
         );
+    }
+
+    /// A model tree app: one 4 m beam with a fixed support at node A.
+    fn tree_app() -> (
+        ViewportApp,
+        viewport_poc::edit_model::NodeId,
+        viewport_poc::edit_model::MemberId,
+    ) {
+        use viewport_poc::edit_model::{EditModel, SupportSpec};
+        let mut app = app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let mem = m.add_member(a, b).unwrap();
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+        (app, a, mem)
+    }
+
+    /// The row groups are snapshotted in order, with the pin / support / load
+    /// markers the tree is expected to show.
+    #[test]
+    fn collect_tree_snapshots_every_group() {
+        use viewport_poc::selection::{SelectionSet, SelectionState};
+        let (app, a, mem) = tree_app();
+        let model = app.project.model.as_ref().unwrap();
+        let rows = collect_tree(model, &SelectionSet::default(), app.units);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].0, TreeGroup::Nodes);
+        assert_eq!(rows[0].1.len(), 2);
+        assert_eq!(rows[1].0, TreeGroup::Members);
+        assert_eq!(rows[1].1.len(), 1);
+        assert_eq!(rows[2].0, TreeGroup::Supports);
+        assert_eq!(rows[2].1.len(), 1, "the fixed node shows under Supports");
+        assert_eq!(rows[3].0, TreeGroup::Loads);
+        assert!(rows[3].1.is_empty(), "no loads in this model");
+
+        // Member rows carry the connectivity text.
+        assert_eq!(rows[1].1[0].target, SelectionState::Member(mem));
+        assert!(rows[1].1[0].text.contains("N0"));
+        assert_eq!(rows[0].1[0].target, SelectionState::Node(a));
+    }
+
+    /// The tree's context-menu vocabulary, driven through the app methods the
+    /// menu calls: select / select+ / unselect / unselect-all and the
+    /// activate / deactivate family.
+    #[test]
+    fn context_menu_actions_select_and_activate() {
+        use viewport_poc::edit_model::MemberId;
+        use viewport_poc::selection::SelectionState;
+        let (mut app, a, mem) = tree_app();
+        let node = SelectionState::Node(a);
+        let member = SelectionState::Member(mem);
+
+        // Select replaces, Select + adds.
+        app.select_only(node);
+        assert_eq!(app.selected.len(), 1);
+        app.select_add(member);
+        assert_eq!(app.selected.len(), 2);
+        // Unselect drops just that entity.
+        app.select_remove(member);
+        assert!(!app.selected.contains_member(MemberId(0)));
+        assert_eq!(app.selected.len(), 1);
+        // Unselect all clears everything.
+        app.clear_selection();
+        assert!(app.selected.is_empty());
+
+        // Deactivate hides (view-only); the model is untouched.
+        let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
+        app.hide_target_or_selection(member);
+        assert!(app.display.is_member_hidden(mem));
+        app.hide_target_or_selection(node);
+        assert!(app.display.is_node_hidden(a));
+
+        // Activate brings one entity back, Activate + also its neighbours.
+        app.activate_target(node);
+        assert!(!app.display.is_node_hidden(a));
+        assert!(app.display.is_member_hidden(mem));
+        app.activate_related(node);
+        assert!(
+            !app.display.is_member_hidden(mem),
+            "activating a node must bring its members back"
+        );
+
+        // Activate all shows everything.
+        app.hide_selected();
+        app.show_all_hidden();
+        assert!(!app.display.is_node_hidden(a));
+        assert!(!app.display.is_member_hidden(mem));
+
+        // Nothing above touched the engineering data.
+        assert_eq!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            fingerprint
+        );
+    }
+
+    /// Drawing the tree headlessly with a selection must not panic.
+    #[test]
+    fn tree_draws_with_selection() {
+        use viewport_poc::selection::SelectionState;
+        let (mut app, a, _) = tree_app();
+        app.select_only(SelectionState::Node(a));
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx);
+        assert_eq!(app.selected.primary(), SelectionState::Node(a));
     }
 }

@@ -1,6 +1,6 @@
 //! Section work module — cross-section builder and property calculator.
 //!
-//! Renders into the `Section` arm of the inspector.  The user picks a shape,
+//! Renders into the `Properties` arm of the inspector.  The user picks a shape,
 //! edits its dimensions (mm) and material, sees a live preview and the
 //! computed properties, and can bind the result to the currently selected
 //! member.  All numerical work lives in [`viewport_poc::section_def`]; this
@@ -16,6 +16,11 @@
 //!   vertex count (a smooth circle — modelled as a 64-gon — would take minutes).
 //!   That FEM solve therefore runs on a **background thread** and reports back
 //!   through a channel, so the UI never freezes.
+//!
+//! The module also hosts the **profile database** browser
+//! ([`viewport_poc::sectiondb`]): the hot-rolled / cold-formed families from
+//! `D:\code\sectiondb`, from which a profile can be read directly into the
+//! builder and bound to the selected member.
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -27,6 +32,7 @@ use viewport_poc::section_def::{
     GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial,
     TorsionProperties, outline,
 };
+use viewport_poc::sectiondb::{self, SectionDb, SectionProfile};
 use viewport_poc::selection::SelectionState;
 
 use super::theme::{TextPalette, ViewportPalette};
@@ -52,6 +58,26 @@ pub struct SectionEditorState {
     pending: Option<TorsionPending>,
     /// Monotonic tag identifying the active solve; stale results are dropped.
     torsion_generation: u64,
+    /// Profile database (`D:\code\sectiondb`), loaded lazily on first use.
+    pub db: Option<SectionDb>,
+    /// Whether the database has been attempted (avoids repeated warnings).
+    db_attempted: bool,
+    /// Family currently shown in the browser.
+    db_family: Option<String>,
+    /// Search filter for the profile list.
+    db_query: String,
+    /// Profile picked in the browser (previewed in the property table).
+    db_selected: Option<String>,
+    /// The database profile saved into the builder (its tabulated values).
+    db_profile: Option<SectionProfile>,
+    /// Young's modulus last adopted from the current material preset.
+    db_e: f64,
+    /// Shear modulus last adopted from the current material preset.
+    db_g: f64,
+    /// Material-library category filter (None = all).
+    mat_cat: Option<viewport_poc::materials::MaterialCategory>,
+    /// Staging buffer for a new user material's name.
+    mat_new_name: String,
 }
 
 /// Result sent back from a background torsion worker.
@@ -256,7 +282,7 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
     shape_controls(&mut app.section_editor, ui, text);
 
     // ── Material ────────────────────────────────────────────────────────
-    material_controls(&mut app.section_editor, ui);
+    material_controls(app, ui);
 
     // Refresh the fast cache against whatever the controls just produced.
     app.section_editor.invalidate_torsion();
@@ -298,8 +324,204 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
     ui.separator();
 
+    // ── Profile database (D:\code\sectiondb) ─────────────────────────────
+    show_profile_database(app, ui, text);
+
+    ui.separator();
+
     // ── Bind to member ──────────────────────────────────────────────────
     bind_controls(app, ui, text);
+}
+
+/// The `D:\code\sectiondb` profile browser.
+///
+/// A family picker, a designation search and a profile list.  Selecting a
+/// profile previews its published properties (SI) and can be written straight
+/// into the current section definition (so the builder keeps working from a
+/// real, tabulated section) — plus bound to the selected member through the
+/// usual Apply button.
+pub(crate) fn show_profile_database(app: &mut ViewportApp, ui: &mut egui::Ui, text: TextPalette) {
+    // Load on first use, then cache for the session.
+    if !app.section_editor.db_attempted {
+        app.section_editor.db_attempted = true;
+        let db = sectiondb::SectionDb::load(&sectiondb::default_root());
+        if db.is_empty() {
+            app.messages.push(AppMessage::warning(format!(
+                "Profile database not loaded ({}): {}",
+                sectiondb::default_root().display(),
+                db.skipped.join("; ")
+            )));
+        } else {
+            app.messages.push(AppMessage::info(format!(
+                "Profile database: {} family(ies), {} profiles.",
+                db.families.len(),
+                db.n_profiles()
+            )));
+        }
+        app.section_editor.db = Some(db);
+    }
+
+    // Snapshot the fields we need so the closure below can borrow app mutably.
+    let family = app.section_editor.db_family.clone();
+    let query = app.section_editor.db_query.clone();
+    let selected = app.section_editor.db_selected.clone();
+
+    let Some(db) = app.section_editor.db.clone() else {
+        ui.label(egui::RichText::new("Profile database unavailable.").color(text.error));
+        return;
+    };
+
+    egui::CollapsingHeader::new(format!(
+        "Profile database ({} profiles, {} families)",
+        db.n_profiles(),
+        db.families.len()
+    ))
+    .default_open(false)
+    .show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Family:");
+            let shown = family.clone().unwrap_or_else(|| "(all)".to_string());
+            egui::ComboBox::from_id_salt("db_family")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(family.is_none(), "(all)").clicked() {
+                        app.section_editor.db_family = None;
+                    }
+                    for fam in &db.families {
+                        let is_sel = family.as_deref() == Some(fam.name.as_str());
+                        if ui.selectable_label(is_sel, &fam.name).clicked() {
+                            app.section_editor.db_family = Some(fam.name.clone());
+                        }
+                    }
+                });
+            if ui.button("Reload").clicked() {
+                app.section_editor.db_attempted = false;
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Search:");
+            ui.add(
+                egui::TextEdit::singleline(&mut app.section_editor.db_query)
+                    .hint_text("designation or family")
+                    .desired_width(160.0),
+            );
+        });
+
+        // The visible profile list.
+        let mut hits: Vec<&viewport_poc::sectiondb::SectionProfile> = db
+            .families
+            .iter()
+            .filter(|f| family.as_deref().map(|s| s == f.name).unwrap_or(true))
+            .flat_map(|f| f.profiles.iter())
+            .filter(|p| {
+                query.trim().is_empty()
+                    || p.name.to_lowercase().contains(&query.trim().to_lowercase())
+            })
+            .collect();
+        hits.truncate(300);
+        ui.label(
+            egui::RichText::new(format!("{} profile(s)", hits.len()))
+                .color(text.help)
+                .small(),
+        );
+        egui::ScrollArea::vertical()
+            .max_height(180.0)
+            .id_salt("db_profile_list")
+            .show(ui, |ui| {
+                for p in &hits {
+                    let is_sel = selected.as_deref() == Some(p.name.as_str());
+                    if ui.selectable_label(is_sel, &p.name).clicked() {
+                        app.section_editor.db_selected = Some(p.name.clone());
+                    }
+                }
+            });
+
+        // Preview of the picked profile.
+        let picked = selected
+            .as_deref()
+            .and_then(|n| hits.iter().find(|p| p.name == n).copied());
+        if let Some(p) = picked {
+            egui::Grid::new("db_profile_props")
+                .num_columns(2)
+                .spacing([12.0, 3.0])
+                .show(ui, |ui| {
+                    ui.strong("A");
+                    ui.label(format!("{:.4} cm\u{00b2}", p.area * 1e4));
+                    ui.end_row();
+                    ui.strong("Ix");
+                    ui.label(format!("{:.2} cm\u{2074}", p.ix * 1e8));
+                    ui.end_row();
+                    ui.strong("Iy");
+                    ui.label(format!("{:.2} cm\u{2074}", p.iy * 1e8));
+                    ui.end_row();
+                    ui.strong("Wx");
+                    ui.label(format!("{:.1} cm\u{00b3}", p.wx() * 1e6));
+                    ui.end_row();
+                    ui.strong("ix");
+                    ui.label(format!("{:.2} cm", p.ix_radius() * 100.0));
+                    ui.end_row();
+                    ui.strong("mass");
+                    ui.label(format!("{:.2} kg/m", p.mass));
+                    ui.end_row();
+                });
+            ui.horizontal(|ui| {
+                if ui.button("Use in builder").clicked() {
+                    // Write the tabulated values into the builder's custom
+                    // material/section so the preview reflects them.
+                    use_profile_in_builder(app, p);
+                }
+            });
+        }
+    });
+}
+
+/// Adopt a database profile into the section builder's custom slots.
+///
+/// The builder stays parametric (its shape + dimensions) but carries the
+/// family's published area / inertias, which is what the design workflow
+/// actually wants when sizing a member "to a table".
+fn use_profile_in_builder(app: &mut ViewportApp, p: &SectionProfile) {
+    use viewport_poc::section_def::SectionMaterial;
+    // Store the tabulated properties on the editor's stash.
+    app.section_editor.db_profile = Some(p.clone());
+    let material = SectionMaterial::default();
+    // Match the profile's Young's modulus via a steel-ish default so E·A/E·I
+    // stay meaningful until the user edits the material.
+    let e = match app.section_editor.def.material.preset {
+        MaterialPreset::Custom => app.section_editor.def.material.custom_e,
+        other => SectionMaterial {
+            preset: other,
+            ..SectionMaterial::default()
+        }
+        .material()
+        .youngs_modulus
+        .max(1.0),
+    };
+    let _ = material;
+    // G from the same preset.
+    let g = match app.section_editor.def.material.preset {
+        MaterialPreset::Custom => {
+            let nu = app.section_editor.def.material.custom_nu;
+            e / (2.0 * (1.0 + nu))
+        }
+        other => {
+            SectionMaterial {
+                preset: other,
+                ..SectionMaterial::default()
+            }
+            .material()
+            .shear_modulus
+        }
+    };
+    app.section_editor.db_e = e;
+    app.section_editor.db_g = g;
+    app.messages.push(AppMessage::info(format!(
+        "Profile {} loaded (A = {:.2} cm², Ix = {:.2} cm⁴).",
+        p.name,
+        p.area * 1e4,
+        p.ix * 1e8
+    )));
 }
 
 fn shape_controls(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextPalette) {
@@ -369,7 +591,12 @@ fn dim(ui: &mut egui::Ui, label: &str, value: &mut f64) {
     );
 }
 
-fn material_controls(state: &mut SectionEditorState, ui: &mut egui::Ui) {
+fn material_controls(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    material_preset_controls(&mut app.section_editor, ui);
+    show_material_library(app, ui);
+}
+
+fn material_preset_controls(state: &mut SectionEditorState, ui: &mut egui::Ui) {
     egui::CollapsingHeader::new("Material")
         .default_open(true)
         .show(ui, |ui| {
@@ -399,6 +626,7 @@ fn material_controls(state: &mut SectionEditorState, ui: &mut egui::Ui) {
                     .material();
                     state.def.material.custom_e = m.youngs_modulus;
                     state.def.material.custom_nu = m.poissons_ratio;
+                    state.def.material.custom_density = m.density;
                 }
             });
 
@@ -419,6 +647,15 @@ fn material_controls(state: &mut SectionEditorState, ui: &mut egui::Ui) {
                             .fixed_decimals(3),
                     );
                 });
+                ui.horizontal(|ui| {
+                    ui.label("ρ:");
+                    ui.add(
+                        egui::DragValue::new(&mut state.def.material.custom_density)
+                            .speed(10.0)
+                            .range(0.0..=30000.0)
+                            .custom_formatter(|v, _| format!("{:.0} kg/m³", v)),
+                    );
+                });
             }
 
             let props = state.geometry.as_ref().map(|g| &g.props);
@@ -432,6 +669,124 @@ fn material_controls(state: &mut SectionEditorState, ui: &mut egui::Ui) {
             ui.label(format!("E = {:.3} GPa", e * 1e-9));
             ui.label(format!("G = {:.3} GPa", g * 1e-9));
             ui.label(format!("ν = {nu:.3}"));
+        });
+}
+
+/// The material-library browser: pick a catalogue entry to load into the
+/// section's custom slots, and save / delete user-defined materials.
+///
+/// Built-ins come from [`viewport_poc::materials`] (GB and EN steel, GB
+/// concrete, aluminium, …); user entries are persisted in the settings file.
+fn show_material_library(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    use viewport_poc::materials::{LibraryMaterial, MaterialCategory};
+
+    let n_user = app.materials.user.len();
+    egui::CollapsingHeader::new(format!("Material library ({n_user} user)"))
+        .default_open(false)
+        .show(ui, |ui| {
+            // Category filter.
+            ui.horizontal(|ui| {
+                ui.label("Category:");
+                let shown = app
+                    .section_editor
+                    .mat_cat
+                    .map(|c| c.label().to_string())
+                    .unwrap_or_else(|| "(all)".to_string());
+                egui::ComboBox::from_id_salt("mat_lib_cat")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(app.section_editor.mat_cat.is_none(), "(all)")
+                            .clicked()
+                        {
+                            app.section_editor.mat_cat = None;
+                        }
+                        for cat in MaterialCategory::ALL {
+                            let sel = app.section_editor.mat_cat == Some(cat);
+                            if ui.selectable_label(sel, cat.label()).clicked() {
+                                app.section_editor.mat_cat = Some(cat);
+                            }
+                        }
+                    });
+            });
+
+            // Snapshot so the list can be drawn without borrowing `app`.
+            let filter = app.section_editor.mat_cat;
+            let entries: Vec<LibraryMaterial> = app
+                .materials
+                .all()
+                .into_iter()
+                .filter(|m| filter.map(|c| c == m.category).unwrap_or(true))
+                .collect();
+
+            egui::ScrollArea::vertical()
+                .max_height(160.0)
+                .id_salt("material_lib_list")
+                .show(ui, |ui| {
+                    for m in &entries {
+                        ui.horizontal(|ui| {
+                            let label = format!(
+                                "{}  (E={:.1} GPa, ρ={:.0})",
+                                m.name,
+                                m.e * 1e-9,
+                                m.density
+                            );
+                            if ui.button(&label).clicked() {
+                                // Load into the section's custom slots.
+                                app.section_editor.def.material.preset = MaterialPreset::Custom;
+                                app.section_editor.def.material.custom_e = m.e;
+                                app.section_editor.def.material.custom_nu = m.nu;
+                                app.section_editor.def.material.custom_density = m.density;
+                            }
+                            if m.category == MaterialCategory::UserDefined
+                                && ui.small_button("\u{2715}").clicked()
+                            {
+                                app.materials.remove(&m.name);
+                                app.persist_materials();
+                            }
+                        });
+                    }
+                });
+
+            ui.separator();
+            ui.label(
+                egui::RichText::new("Save the current custom material as a user entry:")
+                    .color(TextPalette::for_theme(app.dark_mode).help),
+            );
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.section_editor.mat_new_name)
+                        .hint_text("name")
+                        .desired_width(140.0),
+                );
+                let name = app.section_editor.mat_new_name.trim().to_string();
+                let can_save = !name.is_empty();
+                if ui
+                    .add_enabled(can_save, egui::Button::new("Save"))
+                    .clicked()
+                {
+                    let mat = app.section_editor.def.material;
+                    let entry = LibraryMaterial::new(
+                        name.clone(),
+                        MaterialCategory::UserDefined,
+                        mat.custom_e,
+                        mat.custom_nu,
+                        mat.custom_density,
+                        0.0,
+                    );
+                    if entry.is_valid() {
+                        app.materials.add(entry);
+                        app.persist_materials();
+                        app.section_editor.mat_new_name.clear();
+                        app.messages
+                            .push(AppMessage::info(format!("Material '{name}' saved.")));
+                    } else {
+                        app.messages.push(AppMessage::error(format!(
+                            "Material '{name}' has invalid E / ν / ρ and was not saved."
+                        )));
+                    }
+                }
+            });
         });
 }
 

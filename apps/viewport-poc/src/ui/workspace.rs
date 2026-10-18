@@ -24,18 +24,15 @@
 //!   Right Auxiliary Panel   (root SidePanel::right, full main-workspace height)
 //! ```
 //!
-//! # One switcher: the top module strip
+//! # One switcher: the module buttons
 //!
-//! The top module strip (`ui/module.rs`, `Model | Section | Load | Analysis |
-//! Results`) is the **single** switcher.  There is no separate centre tab bar:
-//! [`WorkModule`] drives the centre content directly via
-//! [`CentreContent::for_module`]:
-//!
-//! | active module | centre content |
-//! |---|---|
-//! | `Model` / `Section` / `Load` | the 3-D viewport |
-//! | `Analysis` | the analysis job panel (shared body with the inspector) |
-//! | `Results` | the tabular results (nodal displacements / member end forces) |
+//! The module buttons of the single top bar (`ui/menu.rs`, `Model | Section |
+//! Boundary | Load | Analysis | Results`) are the **single** switcher.  There
+//! is no separate centre tab bar — and, by design, the centre does **not**
+//! mirror the right panel either: every module keeps the **3-D viewport** in
+//! the centre, and a module's own panels live in the inspector (and the bottom
+//! dock's `Results` tab for the numeric tables).  A module therefore never
+//! shows the same body twice on screen.
 //!
 //! This is pure **view** state: switching a module only writes
 //! [`ViewportApp::module`](crate::ViewportApp) and never touches the `Project`,
@@ -52,41 +49,11 @@ use structural_analysis::Dof3D;
 use viewport_poc::app_state::{AnalysisStatus, ModelSummary};
 
 use super::theme::{self, TextPalette};
-use super::{WorkModule, fmt, forces_grid};
+use super::{fmt, forces_grid};
 use crate::ViewportApp;
 
-/// Which centre body the active work module shows.
-///
-/// A tiny **typed mapping** of the module strip onto the centre: it is the
-/// single place that decides what the centre displays, so the module strip is
-/// the one and only switcher.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CentreContent {
-    /// The 3-D viewport (Model / Section / Load modules).
-    Viewport,
-    /// The analysis job panel.
-    Analysis,
-    /// The tabular analysis results.
-    Results,
-}
-
-impl CentreContent {
-    /// The centre body for `module`.
-    ///
-    /// `Model`, `Section` and `Load` all show the viewport — the Section
-    /// builder and load editing live in the right panel, so the centre stays
-    /// the 3-D view for every editing module.
-    pub(crate) const fn for_module(module: WorkModule) -> Self {
-        match module {
-            WorkModule::Model | WorkModule::Section | WorkModule::Load => CentreContent::Viewport,
-            WorkModule::Analysis => CentreContent::Analysis,
-            WorkModule::Results => CentreContent::Results,
-        }
-    }
-}
-
-/// Draw the centre workspace: the active module's content plus the
-/// centre-scoped, resizable bottom output dock.
+/// Draw the centre workspace: the 3-D viewport plus the centre-scoped,
+/// resizable bottom output dock.
 ///
 /// Must be called **after** the left / right side panels and the status bar so
 /// the root [`egui::CentralPanel`] naturally receives the centre region only.
@@ -95,45 +62,21 @@ pub fn show_center_workspace(app: &mut ViewportApp, ctx: &egui::Context) {
         // ── Bottom output dock (nested → centre-scoped width) ───────────
         // Stays visible for every module.  Laying it out *inside* this `Ui` is
         // what keeps its left/right edges aligned with the centre workspace.
-        // The dock code is unchanged — only the (removed) tab bar used to sit
-        // above it.
         super::status::show_output_dock(app, ui);
 
-        // ── Flexible content region (the active module) ─────────────────
-        match CentreContent::for_module(app.module) {
-            CentreContent::Viewport => super::viewport::show_viewport(app, ui),
-            CentreContent::Analysis => show_analysis_content(app, ui),
-            CentreContent::Results => show_results_content(app, ui),
-        }
+        // ── Flexible content region ─────────────────────────────────────
+        // Always the 3-D viewport: a module's panels live in the inspector /
+        // dock, so the centre never duplicates the right panel.
+        super::viewport::show_viewport(app, ui);
     });
 }
 
-/// Analysis content: the analysis job panel (the same body the right panel's
-/// Analysis module shows — mirrored, not duplicated, so both read the one
-/// [`Project`](viewport_poc::app_state::Project)).
-fn show_analysis_content(app: &mut ViewportApp, ui: &mut egui::Ui) {
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            super::inspector::show_analysis_section(app, ui);
-        });
-}
-
-/// Results content: the tabular analysis results (nodal displacements /
-/// reactions and member end forces).
-fn show_results_content(app: &ViewportApp, ui: &mut egui::Ui) {
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            results_view(app, ui);
-        });
-}
-
-/// The tabular results body: nodal displacements / reactions and member end
-/// forces, built from the current analysis result (real data only).
-fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
+/// Results tables: the tabular analysis results (nodal displacements /
+/// reactions and member end forces), drawn in the bottom dock's Results tab.
+///
+/// Kept as a standalone `pub(crate)` body so the dock renders exactly the
+/// same tables the Results module used to own — no duplication, one source.
+pub(crate) fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     let Some(model) = app.project.model.as_ref() else {
         ui.label("No model loaded");
@@ -173,19 +116,21 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
             .num_columns(5)
             .spacing([12.0, 3.0])
             .show(ui, |ui| {
+                // Values in the active display units.
+                let units = app.units;
                 ui.strong("Node");
-                ui.strong("ux");
-                ui.strong("uy");
-                ui.strong("uz");
-                ui.strong("|R|max");
+                ui.strong(format!("ux ({})", units.length_label()));
+                ui.strong(format!("uy ({})", units.length_label()));
+                ui.strong(format!("uz ({})", units.length_label()));
+                ui.strong(format!("|R|max ({})", units.force_label()));
                 ui.end_row();
                 for (i, node) in model.nodes().iter().enumerate() {
-                    let ux = result.displacement(i, Dof3D::Ux).unwrap_or(0.0);
-                    let uy = result.displacement(i, Dof3D::Uy).unwrap_or(0.0);
-                    let uz = result.displacement(i, Dof3D::Uz).unwrap_or(0.0);
+                    let ux = units.len(result.displacement(i, Dof3D::Ux).unwrap_or(0.0));
+                    let uy = units.len(result.displacement(i, Dof3D::Uy).unwrap_or(0.0));
+                    let uz = units.len(result.displacement(i, Dof3D::Uz).unwrap_or(0.0));
                     let rmax = Dof3D::ALL
                         .iter()
-                        .map(|d| result.reaction(i, *d).unwrap_or(0.0).abs())
+                        .map(|d| units.force(result.reaction(i, *d).unwrap_or(0.0).abs()))
                         .fold(0.0_f64, f64::max);
                     ui.label(theme::mono(format!("N{}", node.id.0)));
                     ui.label(theme::mono(fmt(ux)));
@@ -211,6 +156,7 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::module::WorkModule;
     use super::*;
     use viewport_poc::edit_model::EditModel;
     use viewport_poc::persistence;
@@ -249,37 +195,28 @@ mod tests {
         });
     }
 
-    /// The centre content follows the active module exactly as specified: the
-    /// editing modules show the viewport, Analysis the job panel, Results the
-    /// tables.
+    /// The centre always shows the 3-D viewport — no module ever mirrored the
+    /// inspector's panel there (the Analysis job panel used to be duplicated
+    /// in the centre and the right panel).
     #[test]
-    fn centre_content_follows_the_active_module() {
-        assert_eq!(
-            CentreContent::for_module(WorkModule::Model),
-            CentreContent::Viewport
-        );
-        assert_eq!(
-            CentreContent::for_module(WorkModule::Section),
-            CentreContent::Viewport
-        );
-        assert_eq!(
-            CentreContent::for_module(WorkModule::Load),
-            CentreContent::Viewport
-        );
-        assert_eq!(
-            CentreContent::for_module(WorkModule::Analysis),
-            CentreContent::Analysis
-        );
-        assert_eq!(
-            CentreContent::for_module(WorkModule::Results),
-            CentreContent::Results
-        );
-        // Every module is mapped (no module falls outside the table).
+    fn centre_is_always_the_viewport() {
+        let (mut app, a) = beam_app();
+        app.select_only(SelectionState::Node(a));
+        let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
+
         for module in WorkModule::ALL {
-            let _ = CentreContent::for_module(module);
+            app.module = module;
+            let ctx = egui::Context::default();
+            run_frame(&mut app, &ctx);
+            // The viewport (not a mirrored inspector panel) owns the centre,
+            // so the camera / selection / model survive every switch.
+            assert_eq!(app.selected.primary(), SelectionState::Node(a));
+            assert_eq!(
+                app.project.model.as_ref().unwrap().fingerprint(),
+                fingerprint
+            );
         }
     }
-
     /// Switching the active module is pure view state: camera, display
     /// options, selection, model revision and analysis status must all be
     /// preserved (方案 B requirement).
@@ -409,7 +346,7 @@ mod tests {
         // single case and a combination must not panic or mutate the model.
         let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
         let ctx = egui::Context::default();
-        app.module = WorkModule::Results;
+        app.select_module(WorkModule::Results);
         run_frame(&mut app, &ctx);
         app.project.set_active_combination(LoadCaseId(0));
         let combo_disps = app.analysis_result().unwrap().displacements.clone();

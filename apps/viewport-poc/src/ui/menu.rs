@@ -1,4 +1,5 @@
-//! Application menu bar.
+//! Application menus, drawn as one combined command bar with the work-module
+//! strip (ui::titlebar).
 //!
 //! Menu items no longer call the handlers directly: each one constructs a
 //! [`Command`] and dispatches it through
@@ -9,34 +10,202 @@
 //!
 //! Phase 159-B removed the CAD ribbon that used to sit below the menu bar;
 //! the menus (plus the palette and the viewport context menu) are now the
-//! complete surface for every former ribbon action.  The `Boundary` menu hosts
-//! the Support / Node Load / Member Load quick-adds.
+//! complete surface for every former ribbon action.  Boundary is a single
+//! entry — the 边界 module button — and the Support / Node Load / Member Load
+//! quick-adds live in that module's inspector body (`ui::inspector`).
 
 use egui;
 
 use viewport_poc::camera::StandardView;
 use viewport_poc::display::{CutAxis, ResultViewMode};
+use viewport_poc::i18n::t;
 use viewport_poc::model::PresetModel;
 
 use super::commands::Command;
 use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
-use super::theme;
+use super::theme::{self, TextPalette};
 use crate::ViewportApp;
 
-/// Draw the application menu bar as a top panel.
-pub fn show_menu_bar(app: &mut ViewportApp, ctx: &egui::Context) {
-    egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-        egui::menu::bar(ui, |ui| {
-            file_menu(app, ui, ctx);
-            edit_menu(app, ui, ctx);
-            view_menu(app, ui, ctx);
-            model_menu(app, ui, ctx);
-            boundary_menu(app, ui, ctx);
-            analysis_menu(app, ui, ctx);
-            results_menu(app, ui, ctx);
-            help_menu(app, ui, ctx);
-        });
+/// One entry of the top bar's menu section, left to right.
+///
+/// The layout is declarative so the intended order — and the placement rules
+/// the user cares about — are data (and unit-tested), not scattered through
+/// the drawing code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuEntry {
+    /// The document menus.
+    File,
+    Edit,
+    View,
+    /// The 特性 / Properties **dropdown**: add a material property, add a
+    /// section property, or open the Properties module panel.  It replaced the
+    /// former `Module(Properties)` button so the taskbar entry is a menu, not a
+    /// second switcher.
+    Properties,
+    /// A work module, selected by its own button.
+    Module(WorkModule),
+    /// Help / mouse + keyboard reference.
+    Help,
+}
+
+/// The menu section's layout, left to right:
+///
+/// ```text
+/// File Edit View | Model Section Boundary Load Analysis Results | Help
+/// ```
+///
+/// * the five work modules are **split** into their own buttons (no single
+///   "Modules" dropdown, no separate tab strip);
+/// * there is exactly **one** Analysis entry — the old standalone Analysis
+///   menu (Solve / solver options) is merged into the Analysis module, whose
+///   actions live in the inspector and the command palette;
+/// * **Boundary** sits between Section and Load — supports and loads are
+///   boundary conditions, modelling boundary data joins geometry (Section)
+///   to the Load module.
+/// The menu section's layout, left to right — MIDAS Gen's taskbar order:
+///
+/// ```text
+/// File Edit View | Model Properties Boundary Load
+/// Analysis Results Design Table Tools | Help
+/// ```
+///
+/// The module buttons are the work-module switcher (no separate strip), with
+/// Boundary kept next to Properties/Load because supports and restraints are
+/// boundary data between them.  Boundary is a **single** entry — the 边界
+/// module button; its quick-adds (support / nodal load / member load) live in
+/// the Boundary inspector body, not in a second top-bar menu.
+///
+/// **Properties (特性) is a dropdown**, not a module button: it offers
+/// *Add material property…*, *Add section property…* and a route to the
+/// Properties module panel (so that panel stays reachable).  It is the one
+/// Properties entry — there is no second "Properties" label.
+pub(crate) const MENU_LAYOUT: [MenuEntry; 13] = [
+    MenuEntry::File,
+    MenuEntry::Edit,
+    MenuEntry::View,
+    MenuEntry::Module(WorkModule::Model),
+    MenuEntry::Properties,
+    MenuEntry::Module(WorkModule::Boundary),
+    MenuEntry::Module(WorkModule::Load),
+    MenuEntry::Module(WorkModule::Analysis),
+    MenuEntry::Module(WorkModule::Results),
+    MenuEntry::Module(WorkModule::Design),
+    MenuEntry::Module(WorkModule::Table),
+    MenuEntry::Module(WorkModule::Tools),
+    MenuEntry::Help,
+];
+
+impl MenuEntry {
+    /// Label shown on the bar (module buttons show the module's own name and
+    /// are highlighted while active — see [`module_button`]).
+    #[cfg(test)]
+    fn label(self) -> &'static str {
+        match self {
+            MenuEntry::File => "File",
+            MenuEntry::Edit => "Edit",
+            MenuEntry::View => "View",
+            MenuEntry::Properties => "Properties",
+            MenuEntry::Help => "Help",
+            MenuEntry::Module(m) => m.label(),
+        }
+    }
+}
+
+/// Draw the menu section into `ui` (no panel of its own).
+///
+/// This is the left-hand section of the single top bar
+/// (`ui::titlebar::show_title_bar`): document menus, the work-module buttons
+/// and the module-independent action menus, all in one row in
+/// [`MENU_LAYOUT`] order.
+pub(crate) fn menus_inline(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    egui::menu::bar(ui, |ui| {
+        for entry in MENU_LAYOUT {
+            draw_entry(app, ui, ctx, entry);
+        }
+    });
+}
+
+/// Draw one [`MenuEntry`]: dropdowns for the menus, selectable buttons for
+/// the modules.
+fn draw_entry(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context, entry: MenuEntry) {
+    match entry {
+        MenuEntry::File => file_menu(app, ui, ctx),
+        MenuEntry::Edit => edit_menu(app, ui, ctx),
+        MenuEntry::View => view_menu(app, ui, ctx),
+        MenuEntry::Properties => properties_menu(app, ui, ctx),
+        MenuEntry::Help => help_menu(app, ui, ctx),
+        MenuEntry::Module(module) => module_button(app, ui, module),
+    }
+}
+
+/// A work-module button: clicking it switches the module (the active one is
+/// highlighted).  A module's own actions live in the inspector — this is the
+/// *switcher*, not a second copy of them.
+fn module_button(app: &mut ViewportApp, ui: &mut egui::Ui, module: WorkModule) {
+    let selected = app.module == module;
+    let lang = app.lang;
+    let label = match module {
+        WorkModule::File => t(lang, "menu.file"),
+        WorkModule::View => t(lang, "menu.view"),
+        WorkModule::Model => t(lang, "module.model"),
+        WorkModule::Properties => t(lang, "module.properties"),
+        WorkModule::Boundary => t(lang, "module.boundary"),
+        WorkModule::Load => t(lang, "module.load"),
+        WorkModule::Analysis => t(lang, "module.analysis"),
+        WorkModule::Results => t(lang, "module.results"),
+        WorkModule::Design => t(lang, "module.design"),
+        WorkModule::Table => t(lang, "module.table"),
+        WorkModule::Tools => t(lang, "module.tools"),
+    };
+    let response = ui.add(egui::SelectableLabel::new(selected, theme::header(label)));
+    if response.clicked() {
+        app.select_module(module);
+    }
+    let suffix = if selected {
+        t(lang, "module.active")
+    } else {
+        ""
+    };
+    response.on_hover_text(format!("{label}{suffix}"));
+}
+
+/// The 特性 / Properties dropdown (replaces the former Properties module
+/// button).
+///
+/// Two real commands — *Add material property…* and *Add section property…* —
+/// plus a route to the Properties module panel, so the panel (materials,
+/// sections and the profile database) stays reachable.  Every click dispatches
+/// through the single execution path ([`ViewportApp::execute_command`]).
+fn properties_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let lang = app.lang;
+    ui.menu_button(t(lang, "module.properties"), |ui| {
+        if ui
+            .button(t(lang, "props.add_material_property"))
+            .on_hover_text(t(lang, "props.add_material_hint"))
+            .clicked()
+        {
+            app.execute_command(Command::AddMaterialProperty, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .button(t(lang, "props.add_section_property"))
+            .on_hover_text(t(lang, "props.add_section_hint"))
+            .clicked()
+        {
+            app.execute_command(Command::AddSectionProperty, ctx);
+            ui.close_menu();
+        }
+        ui.separator();
+        let active = app.module == WorkModule::Properties;
+        if ui
+            .add(egui::SelectableLabel::new(active, t(lang, "props.panel")))
+            .on_hover_text(t(lang, "props.panel_hint"))
+            .clicked()
+        {
+            app.execute_command(Command::SwitchModule(WorkModule::Properties), ctx);
+            ui.close_menu();
+        }
     });
 }
 
@@ -143,6 +312,18 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::ClearSelection, ctx);
+            ui.close_menu();
+        }
+        ui.separator();
+        // Modeling entry points.  Module *switching* itself lives in the
+        // module strip (Model | Section | Load | Analysis | Results) — these
+        // entries only route there, they are not a second switcher.
+        if ui.button("Add node / member").clicked() {
+            app.execute_command(Command::SwitchModule(WorkModule::Model), ctx);
+            ui.close_menu();
+        }
+        if ui.button("Add support / load").clicked() {
+            app.execute_command(Command::SwitchModule(WorkModule::Load), ctx);
             ui.close_menu();
         }
     });
@@ -316,121 +497,18 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             ui.close_menu();
         }
         ui.separator();
-        let mut show_project = !app.left_panel_collapsed;
-        if ui.checkbox(&mut show_project, "Project panel").changed() {
-            app.execute_command(Command::ToggleLeftPanel, ctx);
-        }
-        let mut show_dock = !app.bottom_dock_collapsed;
-        if ui
-            .checkbox(&mut show_dock, "Output dock (Ctrl+M)")
-            .changed()
-        {
-            app.execute_command(Command::ToggleBottomDock, ctx);
-        }
-        let mut show_inspector = !app.inspector_collapsed;
-        if ui
-            .checkbox(&mut show_inspector, "Right panel (Ctrl+I)")
-            .changed()
-        {
-            app.execute_command(Command::ToggleRightPanel, ctx);
-        }
-        ui.separator();
-        if ui.button(theme::toggle_label(app.dark_mode)).clicked() {
-            app.execute_command(Command::ToggleTheme, ctx);
-            ui.close_menu();
-        }
-    });
-}
-
-fn model_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Model", |ui| {
-        // Geometry group equivalents: the module switches that the ribbon's
-        // Node / Member / Section buttons performed.
-        for module in [WorkModule::Model, WorkModule::Section, WorkModule::Load] {
-            if ui.button(module.label()).clicked() {
-                app.execute_command(Command::SwitchModule(module), ctx);
-                ui.close_menu();
-            }
-        }
-        ui.separator();
-        if ui.button("Add node / member").clicked() {
-            app.execute_command(Command::SwitchModule(WorkModule::Model), ctx);
-            ui.close_menu();
-        }
-    });
-}
-
-/// Boundary quick-adds (the former ribbon Boundary group).
-///
-/// Each entry dispatches the command that opens the matching quick-add popup
-/// for the **primary** selected entity; the entries are disabled (with the
-/// palette's explanation on hover) when the wrong entity is selected.
-fn boundary_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Boundary", |ui| {
-        let items: [(Command, &str, &str); 3] = [
-            (
-                Command::AddSupport,
-                "Add Support\u{2026}",
-                "Quick-add a support at the selected node",
-            ),
-            (
-                Command::AddNodeLoad,
-                "Add Nodal Load\u{2026}",
-                "Quick-add a nodal load at the selected node",
-            ),
-            (
-                Command::AddMemberLoad,
-                "Add Member Load\u{2026}",
-                "Quick-add a member load on the selected member",
-            ),
-        ];
-        for (cmd, label, hint) in items {
-            let enabled = app.command_is_enabled(cmd);
-            if ui
-                .add_enabled(enabled, egui::Button::new(label))
-                .on_hover_text(hint)
-                .clicked()
-            {
-                app.execute_command(cmd, ctx);
-                ui.close_menu();
-            }
-        }
-    });
-}
-
-fn analysis_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Analysis", |ui| {
-        if ui
-            .add_enabled(
-                app.command_is_enabled(Command::RunAnalysis),
-                egui::Button::new("Solve"),
-            )
-            .clicked()
-        {
-            app.execute_command(Command::RunAnalysis, ctx);
-            ui.close_menu();
-        }
-        ui.separator();
-        if ui.button("Solver options...").clicked() {
-            app.execute_command(Command::SwitchModule(WorkModule::Analysis), ctx);
-            ui.close_menu();
-        }
-    });
-}
-
-fn results_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Results", |ui| {
+        ui.label(theme::header("Result view"));
         for mode in ResultViewMode::ALL {
             let selected = app.display.mode == mode;
             if ui
                 .add(egui::SelectableLabel::new(selected, mode.label()))
+                .on_hover_text("What the viewport draws from the current result")
                 .clicked()
             {
                 app.execute_command(Command::ResultMode(mode), ctx);
                 ui.close_menu();
             }
         }
-        ui.separator();
         // Convenience toggle only — the detailed diagram controls (M/N/V,
         // all-members, scale) live in the inspector's Results section.
         let mut show_diagrams = app.display.show_diagrams;
@@ -440,47 +518,278 @@ fn results_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         {
             app.execute_command(Command::ToggleDiagrams, ctx);
         }
-    });
-}
-
-fn help_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Help", |ui| {
-        ui.label(theme::header("Mouse"));
-        ui.label("Left click: select");
-        ui.label("Left drag: box select");
-        ui.label("Shift+click: toggle in selection");
-        ui.label("Ctrl+click: add to selection");
-        ui.label("Middle drag: pan");
-        ui.label("Shift+middle drag: orbit");
-        ui.label("Right drag: pan");
-        ui.label("Wheel: zoom");
-        ui.label("Alt+left drag: slide section cut");
-        ui.label("Double-click: quick edit");
-        ui.label("Right-click: context menu");
         ui.separator();
-        ui.label(theme::header("Keyboard"));
-        ui.label("R: reset view");
-        ui.label("F: fit / zoom extents");
-        ui.label("1-4: standard views");
-        ui.label("Ctrl+A: select all visible");
-        ui.label("Delete: delete selection");
-        ui.label("Esc: clear selection");
-        ui.label("Ctrl+Z / Ctrl+Y: undo / redo");
-        ui.label("Ctrl+Shift+S: viewport screenshot");
-        ui.label("Ctrl+Shift+P: command palette");
-        ui.separator();
-        if ui
-            .button("Command Palette\u{2026} (Ctrl+Shift+P)")
-            .on_hover_text("Search and run every command by name")
-            .clicked()
-        {
-            app.execute_command(Command::TogglePalette, ctx);
+        if ui.button("Unit system\u{2026}").clicked() {
+            app.open_units_dialog();
             ui.close_menu();
         }
+        ui.separator();
+        ui.menu_button(t(app.lang, "btn.language"), |ui| {
+            for lang in viewport_poc::i18n::Lang::ALL {
+                let selected = app.lang == lang;
+                if ui.selectable_label(selected, lang.label()).clicked() {
+                    app.set_language(lang);
+                    ui.close_menu();
+                }
+            }
+        });
         ui.separator();
         if ui.button(theme::toggle_label(app.dark_mode)).clicked() {
             app.execute_command(Command::ToggleTheme, ctx);
             ui.close_menu();
         }
     });
+}
+
+/// Boundary quick-adds (the former ribbon Boundary group).
+///
+/// The three quick-add entries now live in the **Boundary module inspector**
+/// (`ui::inspector`), reached through the single 边界 module button — there is
+/// no second top-bar "Boundary" menu.  This helper remains the one place that
+/// describes their labels, tooltips and dispatch order so the inspector body
+/// and any future surface cannot drift apart.
+pub(crate) fn boundary_quick_adds() -> [(Command, &'static str, &'static str); 3] {
+    [
+        (
+            Command::AddSupport,
+            "Add Support\u{2026}",
+            "Quick-add a support at the selected node (or the first node)",
+        ),
+        (
+            Command::AddNodeLoad,
+            "Add Nodal Load\u{2026}",
+            "Quick-add a nodal load at the selected node (or the first node)",
+        ),
+        (
+            Command::AddMemberLoad,
+            "Add Member Load\u{2026}",
+            "Quick-add a member load on the selected member (or the first member)",
+        ),
+    ]
+}
+
+fn help_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let lang = app.lang;
+    ui.menu_button(t(lang, "menu.help"), |ui| {
+        ui.label(theme::header(t(lang, "help.mouse")));
+        for key in [
+            "help.select",
+            "help.box_select",
+            "help.toggle",
+            "help.add",
+            "help.pan",
+            "help.orbit",
+            "help.rpan",
+            "help.zoom",
+            "help.cut",
+            "help.quick_edit",
+            "help.ctx_menu",
+        ] {
+            ui.label(t(lang, key));
+        }
+        ui.separator();
+        ui.label(theme::header(t(lang, "help.keyboard")));
+        for key in [
+            "help.reset",
+            "help.fit",
+            "help.views",
+            "help.all",
+            "help.del",
+            "help.esc",
+            "help.undo",
+            "help.shot",
+        ] {
+            ui.label(t(lang, key));
+        }
+        ui.separator();
+        if ui
+            .button(t(lang, "help.palette"))
+            .on_hover_text(if lang == viewport_poc::i18n::Lang::Zh {
+                "按名称搜索并运行所有命令"
+            } else {
+                "Search and run every command by name"
+            })
+            .clicked()
+        {
+            app.execute_command(Command::TogglePalette, ctx);
+            ui.close_menu();
+        }
+        ui.separator();
+        ui.label(
+            theme::small("Panel visibility: the top bar's right-hand toggles")
+                .color(TextPalette::for_theme(app.dark_mode).help),
+        );
+        if ui.button(theme::toggle_label(app.dark_mode)).clicked() {
+            app.execute_command(Command::ToggleTheme, ctx);
+            ui.close_menu();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use viewport_poc::edit_model::EditModel;
+    use viewport_poc::persistence;
+
+    fn app() -> ViewportApp {
+        ViewportApp::new(
+            persistence::AppSettings::default(),
+            std::path::PathBuf::from("unused-settings.json"),
+            None,
+        )
+    }
+
+    /// Drawing the menu section headlessly must not panic, and the module
+    /// buttons still switch modules.
+    #[test]
+    fn menus_draw_headlessly() {
+        let mut app = app();
+        app.project.load_model("test".to_string(), EditModel::new());
+        app.rebuild_scene();
+        assert_eq!(app.module, WorkModule::Model);
+
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                menus_inline(&mut app, ui, ctx);
+            });
+        });
+
+        // Module buttons switch modules.
+        app.select_module(WorkModule::Results);
+        assert_eq!(app.module, WorkModule::Results);
+    }
+
+    /// The layout is `File Edit View | Model Properties Boundary Load Analysis
+    /// Results Design Table Tools | Help` — modules split into their own
+    /// buttons, exactly one Analysis, and exactly **one** Boundary entry (the
+    /// 边界 module button; the former duplicate Boundary dropdown is gone).
+    #[test]
+    fn menu_layout_splits_modules_and_places_boundary() {
+        let labels: Vec<&str> = MENU_LAYOUT.iter().map(|e| e.label()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "File",
+                "Edit",
+                "View",
+                "Model",
+                "Properties",
+                "Boundary",
+                "Load",
+                "Analysis",
+                "Results",
+                "Design",
+                "Table",
+                "Tools",
+                "Help",
+            ]
+        );
+
+        // Boundary appears exactly once now (the module button); the old
+        // second top-bar "Boundary" dropdown was merged into it.
+        let boundary = labels.iter().filter(|l| **l == "Boundary").count();
+        assert_eq!(boundary, 1, "there must be a single Boundary entry");
+
+        // The nine *content* modules all appear as their own buttons, in the
+        // MIDAS Gen taskbar order (File and View keep their menu buttons;
+        // Properties is a **dropdown**, not a module button).
+        let expected_modules = [
+            WorkModule::Model,
+            WorkModule::Boundary,
+            WorkModule::Load,
+            WorkModule::Analysis,
+            WorkModule::Results,
+            WorkModule::Design,
+            WorkModule::Table,
+            WorkModule::Tools,
+        ];
+        let module_labels: Vec<&str> = MENU_LAYOUT
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Module(m) => Some(m.label()),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<&str> = expected_modules.iter().map(|m| m.label()).collect();
+        assert_eq!(module_labels, expected);
+
+        // Exactly one Analysis module button (the old standalone Analysis
+        // menu was merged into it).
+        let analysis = MENU_LAYOUT
+            .iter()
+            .filter(|e| matches!(e, MenuEntry::Module(WorkModule::Analysis)))
+            .count();
+        assert_eq!(analysis, 1);
+
+        // Every module is either its own menu entry (File/View), the Properties
+        // dropdown, or a module button; the second condition also covers the
+        // views of the layout that keep a dedicated top-level menu.
+        for module in WorkModule::ALL {
+            let is_menu = matches!(
+                module,
+                WorkModule::File | WorkModule::View | WorkModule::Properties
+            );
+            let is_button = MENU_LAYOUT.contains(&MenuEntry::Module(module));
+            assert!(
+                is_menu || is_button,
+                "{module:?} is unreachable from the menu bar"
+            );
+        }
+    }
+
+    /// Properties is a **single** dropdown entry (not a module button), and
+    /// every module is still reachable: the other modules keep their buttons,
+    /// and Properties is reachable from the dropdown.
+    #[test]
+    fn properties_is_one_dropdown_entry_not_a_module_button() {
+        let properties_entries = MENU_LAYOUT
+            .iter()
+            .filter(|e| matches!(e, MenuEntry::Properties))
+            .count();
+        assert_eq!(properties_entries, 1, "exactly one Properties entry");
+
+        // The label "Properties" appears exactly once on the bar.
+        let labels: Vec<&str> = MENU_LAYOUT.iter().map(|e| e.label()).collect();
+        assert_eq!(
+            labels.iter().filter(|l| **l == "Properties").count(),
+            1,
+            "there must be a single Properties label"
+        );
+
+        // It is NOT also a module button (that would duplicate the entry), and
+        // the neighbouring modules keep their own buttons.
+        assert!(!MENU_LAYOUT.contains(&MenuEntry::Module(WorkModule::Properties)));
+        assert!(MENU_LAYOUT.contains(&MenuEntry::Module(WorkModule::Model)));
+        assert!(MENU_LAYOUT.contains(&MenuEntry::Module(WorkModule::Boundary)));
+    }
+
+    /// The Boundary quick-adds survive the menu merge: the three commands and
+    /// their tooltips are still described by one shared helper (used by the
+    /// Boundary module inspector).
+    #[test]
+    fn boundary_quick_adds_keep_all_three_commands() {
+        let items = boundary_quick_adds();
+        let cmds: Vec<Command> = items.iter().map(|(c, _, _)| *c).collect();
+        assert_eq!(
+            cmds,
+            vec![
+                Command::AddSupport,
+                Command::AddNodeLoad,
+                Command::AddMemberLoad,
+            ]
+        );
+        for (_, label, hint) in items {
+            assert!(!label.is_empty());
+            assert!(!hint.is_empty());
+        }
+    }
 }

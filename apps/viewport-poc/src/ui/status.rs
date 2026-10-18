@@ -26,6 +26,8 @@
 
 use egui;
 
+use viewport_poc::i18n::t;
+
 use viewport_poc::app_state::{AnalysisStatus, AppMessage, MessageLevel};
 use viewport_poc::selection::{SelectionSet, SelectionState};
 
@@ -45,20 +47,25 @@ pub enum BottomTab {
     SolverLog,
     /// Edit history, newest first.
     History,
+    /// Numeric result tables (nodal displacements / reactions, member end
+    /// forces) for the currently displayed load case / combination.
+    Results,
 }
 
 impl BottomTab {
-    const ALL: [BottomTab; 3] = [
+    const ALL: [BottomTab; 4] = [
         BottomTab::Problems,
         BottomTab::SolverLog,
         BottomTab::History,
+        BottomTab::Results,
     ];
 
-    const fn label(self) -> &'static str {
+    fn label(self, lang: viewport_poc::i18n::Lang) -> &'static str {
         match self {
-            BottomTab::Problems => "Problems",
-            BottomTab::SolverLog => "Solver Log",
-            BottomTab::History => "History",
+            BottomTab::Problems => t(lang, "tab.problems"),
+            BottomTab::SolverLog => t(lang, "tab.solver_log"),
+            BottomTab::History => t(lang, "tab.history"),
+            BottomTab::Results => t(lang, "tab.results"),
         }
     }
 
@@ -68,6 +75,7 @@ impl BottomTab {
             BottomTab::Problems => icons::problems,
             BottomTab::SolverLog => icons::sliders,
             BottomTab::History => icons::history,
+            BottomTab::Results => icons::table,
         }
     }
 }
@@ -143,6 +151,9 @@ pub fn show_status_line(app: &mut ViewportApp, ctx: &egui::Context) {
             collapse_toggle(app, ui);
             ui.separator();
             status_line(app, ui);
+            // Bottom-right: the length / force quick switcher (click opens the
+            // Unit System dialog, right-click picks a unit in one click).
+            super::units::show_unit_switcher(app, ui);
         });
     });
 }
@@ -174,11 +185,16 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.set_min_height(theme::ROW_HEIGHT);
+                let lang = app.lang;
                 for tab in BottomTab::ALL {
                     let label = match tab {
-                        BottomTab::Problems => format!("Problems ({})", problem_count(app)),
-                        BottomTab::History => format!("History ({})", app.history.undo_depth()),
-                        _ => tab.label().to_string(),
+                        BottomTab::Problems => {
+                            format!("{} ({})", t(lang, "tab.problems"), problem_count(app))
+                        }
+                        BottomTab::History => {
+                            format!("{} ({})", t(lang, "tab.history"), app.history.undo_depth())
+                        }
+                        _ => tab.label(lang).to_string(),
                     };
                     let selected = app.bottom_tab == tab;
                     let response = icons::icon_text_button(ui, tab.icon(), &label, selected, true);
@@ -186,7 +202,7 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         app.bottom_tab = tab;
                     }
                     if response.hovered() {
-                        response.on_hover_text(tab_hint(tab));
+                        response.on_hover_text(tab_hint(tab, app.lang));
                     }
                 }
                 // Per-tab clear action (Problems / Solver Log only).
@@ -231,6 +247,16 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     BottomTab::Problems => problems_view(app, ui),
                     BottomTab::SolverLog => solver_log_view(app, ui),
                     BottomTab::History => history_view(app, ui),
+                    BottomTab::Results => {
+                        // The same tables the Results module used to own,
+                        // now in the dock so the centre keeps the 3-D view.
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                super::workspace::results_view(app, ui);
+                            });
+                    }
                 });
 
             // Publish the live dock height for layout-preset persistence
@@ -239,17 +265,18 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
             let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
             layout::publish_dock_height(
                 &ctx,
-                ui.max_rect().height() + (margin.top + margin.bottom) as f32,
+                ui.max_rect().height() + (margin.top + margin.bottom),
             );
         });
 }
 
 /// Tooltip for a dock tab button.
-fn tab_hint(tab: BottomTab) -> &'static str {
+fn tab_hint(tab: BottomTab, lang: viewport_poc::i18n::Lang) -> &'static str {
     match tab {
-        BottomTab::Problems => "Warnings and errors",
-        BottomTab::SolverLog => "Informational messages (analysis / solve output)",
-        BottomTab::History => "Edit history (newest first)",
+        BottomTab::Problems => t(lang, "tab.problems_hint"),
+        BottomTab::SolverLog => t(lang, "tab.log_hint"),
+        BottomTab::History => t(lang, "tab.history_hint"),
+        BottomTab::Results => t(lang, "tab.results_hint"),
     }
 }
 
@@ -360,7 +387,7 @@ fn status_line(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     ui.horizontal(|ui| {
         if app.project.is_empty() {
-            ui.label(theme::body("No model loaded"));
+            ui.label(theme::body(t(app.lang, "status.no_model")));
         } else {
             ui.label(theme::body(format!("Model: {}", app.project.name)));
             if let Some(m) = &app.project.model {
@@ -369,16 +396,16 @@ fn status_line(app: &ViewportApp, ui: &mut egui::Ui) {
             }
             match app.project.analysis_status() {
                 AnalysisStatus::Current => {
-                    ui.label(theme::body("Analysis: \u{2713}"));
+                    ui.label(theme::body(t(app.lang, "status.analysis_ok")));
                 }
                 AnalysisStatus::Stale => {
-                    ui.label(theme::body("Analysis: STALE").color(text.stale));
+                    ui.label(theme::body(t(app.lang, "status.analysis_stale")).color(text.stale));
                 }
                 AnalysisStatus::Failed => {
-                    ui.label(theme::body("Analysis: FAILED").color(text.error));
+                    ui.label(theme::body(t(app.lang, "status.analysis_failed")).color(text.error));
                 }
                 AnalysisStatus::NeverSolved => {
-                    ui.label(theme::body("Analysis: not run"));
+                    ui.label(theme::body(t(app.lang, "status.analysis_not_run")));
                 }
             }
             // MIDAS-style status read-out: which load case the editors are
@@ -496,14 +523,45 @@ mod tests {
     /// Every tab has a distinct, non-empty label and a glyph.
     #[test]
     fn tab_labels_are_distinct_and_complete() {
-        assert_eq!(BottomTab::ALL.len(), 3);
-        let labels: Vec<&str> = BottomTab::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(labels, vec!["Problems", "Solver Log", "History"]);
+        assert_eq!(BottomTab::ALL.len(), 4);
+        let labels: Vec<&str> = BottomTab::ALL
+            .iter()
+            .map(|t| t.label(viewport_poc::i18n::Lang::En))
+            .collect();
+        assert_eq!(labels, vec!["Problems", "Solver Log", "History", "Results"]);
         for tab in BottomTab::ALL {
             let _ = tab.icon();
-            assert!(!tab_hint(tab).is_empty());
+            assert!(!tab_hint(tab, viewport_poc::i18n::Lang::En).is_empty());
         }
         assert_eq!(BottomTab::default(), BottomTab::Problems);
+    }
+
+    /// Entering the Results module selects the dock's Results tab: the numeric
+    /// tables and the 3-D view are meant to be seen together (the MIDAS Gen
+    /// split between the result view and the result tables).
+    #[test]
+    fn results_module_opens_the_results_dock_tab() {
+        let mut app = empty_app();
+        app.project.load_model(
+            "test".to_string(),
+            viewport_poc::edit_model::EditModel::new(),
+        );
+        app.rebuild_scene();
+        app.bottom_tab = BottomTab::Problems;
+
+        app.select_module(WorkModule::Results);
+        assert_eq!(app.module, WorkModule::Results);
+        assert_eq!(app.bottom_tab, BottomTab::Results);
+
+        // The Analysis module brings up the solver log.
+        app.bottom_tab = BottomTab::Problems;
+        app.select_module(WorkModule::Analysis);
+        assert_eq!(app.bottom_tab, BottomTab::SolverLog);
+
+        // Other modules leave the dock tab alone.
+        app.bottom_tab = BottomTab::History;
+        app.select_module(WorkModule::Model);
+        assert_eq!(app.bottom_tab, BottomTab::History);
     }
 
     /// The message stream splits cleanly into problems (warn/error) and the

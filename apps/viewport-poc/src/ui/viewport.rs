@@ -1324,7 +1324,7 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             }
             ui.separator();
             if ui.button("Assign section\u{2026}").clicked() {
-                app.select_and_open(SelectionState::Member(id), WorkModule::Section);
+                app.select_and_open(SelectionState::Member(id), WorkModule::Properties);
                 ui.close_menu();
             }
             if ui.button("Add member load\u{2026}").clicked() {

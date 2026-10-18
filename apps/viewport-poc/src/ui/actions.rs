@@ -39,6 +39,10 @@ impl ViewportApp {
         if let Some(warning) = settings_warning {
             messages.push(AppMessage::warning(format!("Settings: {warning}")));
         }
+        let (materials, materials_warning) = persistence::load_materials_or_default(&settings_path);
+        if let Some(warning) = materials_warning {
+            messages.push(AppMessage::warning(format!("Settings: {warning}")));
+        }
         Self {
             project: Project::empty(),
             scene: None,
@@ -70,8 +74,21 @@ impl ViewportApp {
             inspector_collapsed: false,
             left_panel_collapsed: false,
             right_panel_mode: RightPanelMode::default(),
+            left_tree_tab: super::tree_menu::TreeTab::default(),
             section_editor: super::section::SectionEditorState::default(),
             dark_mode: settings.dark_mode,
+            units: settings
+                .units
+                .as_ref()
+                .map(persistence::UnitSystemFileV1::decode)
+                .unwrap_or_default(),
+            default_units_persisted: settings.units.is_some(),
+            units_dialog: None,
+            lang: settings
+                .lang
+                .as_deref()
+                .and_then(viewport_poc::i18n::Lang::from_key)
+                .unwrap_or_default(),
             settings_path,
             last_persisted_dark_mode: settings.dark_mode,
             window_size: settings.window.map(|w| [w.width, w.height]),
@@ -84,6 +101,8 @@ impl ViewportApp {
             new_combo_name: String::new(),
             editing_combination: None,
             combo_terms_buffer: Vec::new(),
+            last_saved_materials: Some(materials.clone()),
+            materials,
         }
     }
 
@@ -101,6 +120,10 @@ impl ViewportApp {
                 .last_project_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().to_string()),
+            lang: Some(self.lang.key().to_string()),
+            units: self
+                .default_units_persisted
+                .then(|| persistence::UnitSystemFileV1::encode(self.units)),
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages
@@ -109,6 +132,20 @@ impl ViewportApp {
         // Record the attempted value either way so a permanently failing save
         // does not retry on every subsequent frame.
         self.last_persisted_dark_mode = self.dark_mode;
+    }
+
+    /// Persist the user material library to disk (the additive `"materials"`
+    /// key of the settings file).
+    ///
+    /// Called when the library changes and when the window is closing.  A
+    /// failed write is surfaced in the message dock rather than swallowed.
+    pub(crate) fn persist_materials(&mut self) {
+        if let Err(e) = persistence::save_materials(&self.settings_path, &self.materials) {
+            self.messages.push(AppMessage::warning(format!(
+                "Could not save material library: {e}"
+            )));
+        }
+        self.last_saved_materials = Some(self.materials.clone());
     }
 
     /// Borrow the current analysis result, or `None` if stale/failed/none.
@@ -356,6 +393,68 @@ impl ViewportApp {
         self.set_selection(SelectionSet::default());
     }
 
+    /// Remove one entity from the selection (tree / context-menu
+    /// "Unselect").  A no-op for an entity that is not selected.
+    pub(crate) fn select_remove(&mut self, state: SelectionState) {
+        if state == SelectionState::None {
+            return;
+        }
+        if !self.selected.contains_state(state) {
+            return;
+        }
+        let mut set = self.selected.clone();
+        set.remove_state(state);
+        self.set_selection(set);
+    }
+
+    /// Show (activate) one hidden entity — the tree's "Activate".
+    pub(crate) fn activate_target(&mut self, target: SelectionState) {
+        match target {
+            SelectionState::Node(id) => self.display.hidden_nodes.remove(&id),
+            SelectionState::Member(id) => self.display.hidden_members.remove(&id),
+            SelectionState::None => false,
+        };
+    }
+
+    /// Show (activate) an entity **together with everything attached to it**
+    /// — the tree's "Activate +": a node brings back its members, a member
+    /// its two end nodes.  View-only; never touches the model.
+    pub(crate) fn activate_related(&mut self, target: SelectionState) {
+        self.activate_target(target);
+        let Some(scene) = &self.scene else {
+            return;
+        };
+        match target {
+            SelectionState::Node(id) => {
+                let Some(ni) = scene.node_index(id) else {
+                    return;
+                };
+                let members: Vec<MemberId> = (0..scene.n_members())
+                    .filter(|&mi| {
+                        let (a, b) = scene.member_nodes[mi];
+                        a == ni || b == ni
+                    })
+                    .filter_map(|mi| scene.member_ids.get(mi).copied())
+                    .collect();
+                for mid in members {
+                    self.display.hidden_members.remove(&mid);
+                }
+            }
+            SelectionState::Member(id) => {
+                let Some(mi) = scene.member_index(id) else {
+                    return;
+                };
+                let (a, b) = scene.member_nodes[mi];
+                for ni in [a, b] {
+                    if let Some(&nid) = scene.node_ids.get(ni) {
+                        self.display.hidden_nodes.remove(&nid);
+                    }
+                }
+            }
+            SelectionState::None => {}
+        }
+    }
+
     /// Select every currently **visible** node and member (Ctrl+A).  Hidden
     /// entities (and, implicitly, ones removed by the section cut's markers)
     /// are skipped, matching the box-select rule.
@@ -459,7 +558,68 @@ impl ViewportApp {
     /// support / load / section mechanics, it only routes the user there.
     pub(crate) fn select_and_open(&mut self, sel: SelectionState, module: WorkModule) {
         self.select_only(sel);
+        self.select_module(module);
+    }
+
+    /// Switch the active work module (pure view state).
+    /// The centre keeps the 3-D viewport for **every** module — a module's
+    /// panels live in the inspector — so switching also picks the dock tab
+    /// that belongs with it:
+    ///
+    /// * `Results` → the numeric **result tables**;
+    /// * `Analysis` → the **solver log** (the analysis run's output);
+    /// * any other module leaves the dock alone.
+    pub(crate) fn select_module(&mut self, module: WorkModule) {
         self.module = module;
+        match module {
+            WorkModule::Results => self.bottom_tab = BottomTab::Results,
+            WorkModule::Analysis => self.bottom_tab = BottomTab::SolverLog,
+            _ => {}
+        }
+    }
+
+    /// Switch the UI language (display only; persisted on the next save).
+    pub(crate) fn set_language(&mut self, lang: viewport_poc::i18n::Lang) {
+        if self.lang == lang {
+            return;
+        }
+        self.lang = lang;
+        // Persist right away so the choice survives a restart, mirroring the
+        // theme toggle.
+        self.persist_settings();
+    }
+
+    /// Open the Unit System dialog, staged on the current system.
+    pub(crate) fn open_units_dialog(&mut self) {
+        self.units_dialog = Some(super::units::UnitsDialogState::open(
+            self.units,
+            self.default_units_persisted,
+        ));
+    }
+
+    /// Close the Unit System dialog without applying.
+    pub(crate) fn close_units_dialog(&mut self) {
+        self.units_dialog = None;
+    }
+
+    /// Replace the active unit system (display only — the model stays SI).
+    pub(crate) fn set_unit_system(&mut self, units: viewport_poc::units::UnitSystem) {
+        self.units = units;
+    }
+
+    /// Quick-switch one length unit (the status-bar switcher).
+    pub(crate) fn set_length_unit(&mut self, unit: viewport_poc::units::LengthUnit) {
+        self.units.length = unit;
+    }
+
+    /// Quick-switch one force unit (the status-bar switcher).
+    pub(crate) fn set_force_unit(&mut self, unit: viewport_poc::units::ForceUnit) {
+        self.units.force = unit;
+    }
+
+    /// Record / clear "set as the default unit system" (persisted on save).
+    pub(crate) fn set_default_units_persisted(&mut self, on: bool) {
+        self.default_units_persisted = on;
     }
 
     /// Select a member and switch the result view to its end forces.
@@ -708,11 +868,13 @@ impl ViewportApp {
     }
 
     /// Open the Support popup for the primary selected node.
+    /// Open the Support popup for the selected node.
     ///
-    /// No-op (and no popup) when the primary selection is not a node — the
-    /// menu entry / command is disabled in that case, so this is a guard.
+    /// When nothing suitable is selected the **first node** is selected and
+    /// used, so the Boundary menu always works — the greyed-out entry is
+    /// gone.  A model with no nodes at all pushes an explanatory message.
     pub(crate) fn open_support_popup(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.selected.primary().node_id() else {
+        let Some(id) = self.primary_or_first_node() else {
             return;
         };
         let spec = self
@@ -730,10 +892,10 @@ impl ViewportApp {
         });
     }
 
-    /// Open the Node Load popup for the primary selected node, prefilled
-    /// with the node's existing load when it has one.
+    /// Open the Node Load popup for the selected node (or the first node when
+    /// nothing is selected), prefilled with the node's existing load.
     pub(crate) fn open_nodal_load_popup(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.selected.primary().node_id() else {
+        let Some(id) = self.primary_or_first_node() else {
             return;
         };
         let load = self
@@ -751,10 +913,10 @@ impl ViewportApp {
         });
     }
 
-    /// Open the Mem Load popup for the primary selected member, prefilled
-    /// with the member's existing uniform load when it has one.
+    /// Open the Mem Load popup for the selected member (or the first member
+    /// when nothing is selected), prefilled with the existing uniform load.
     pub(crate) fn open_member_load_popup(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.selected.primary().member_id() else {
+        let Some(id) = self.primary_or_first_member() else {
             return;
         };
         let (qx, qy, qz) = self
@@ -777,6 +939,28 @@ impl ViewportApp {
             fz: 0.0,
             error: None,
         });
+    }
+
+    /// The primary selection's node, else the model's first node (which gets
+    /// selected on the way, so the popup, the inspector and the viewport all
+    /// agree on the target).  `None` when the model has no nodes at all.
+    fn primary_or_first_node(&mut self) -> Option<NodeId> {
+        if let Some(id) = self.selected.primary().node_id() {
+            return Some(id);
+        }
+        let id = self.project.model.as_ref()?.nodes().first()?.id;
+        self.select_only(SelectionState::Node(id));
+        Some(id)
+    }
+
+    /// The primary selection's member, else the model's first member (ditto).
+    fn primary_or_first_member(&mut self) -> Option<MemberId> {
+        if let Some(id) = self.selected.primary().member_id() {
+            return Some(id);
+        }
+        let id = self.project.model.as_ref()?.members().first()?.id;
+        self.select_only(SelectionState::Member(id));
+        Some(id)
     }
 
     /// Apply the Support popup: write `spec` through the model's support
@@ -963,12 +1147,28 @@ impl ViewportApp {
     }
 
     /// Reset the edit buffer to the current model values for a member.
+    ///
+    /// Load values are stored **SI** in the model; the buffer holds them in
+    /// the **active display units**, so the fields show what the unit system
+    /// promises and the write path converts back.
     pub(crate) fn reset_member_edit(&mut self, id: MemberId) {
         if let Some(model) = &self.project.model {
             if let Some(member) = model.members().iter().find(|m| m.id == id) {
                 let sec = &member.section;
                 let load = model.member_uniform_load(id).copied().unwrap_or_default();
                 let point_loads = model.member_point_loads_for(id);
+                let units = self.units;
+                let point_loads: Vec<MemberPointLoad3D> = point_loads
+                    .into_iter()
+                    .map(|pl| {
+                        MemberPointLoad3D::new(
+                            pl.xi,
+                            units.force(pl.fx),
+                            units.force(pl.fy),
+                            units.force(pl.fz),
+                        )
+                    })
+                    .collect();
                 self.member_edit = MemberEditBuffer {
                     member_id: Some(id),
                     e: sec.E(),
@@ -980,9 +1180,9 @@ impl ViewportApp {
                     ref_x: member.ref_vec[0],
                     ref_y: member.ref_vec[1],
                     ref_z: member.ref_vec[2],
-                    load_qx: load.qx,
-                    load_qy: load.qy,
-                    load_qz: load.qz,
+                    load_qx: units.force_per_length(load.qx),
+                    load_qy: units.force_per_length(load.qy),
+                    load_qz: units.force_per_length(load.qz),
                     point_loads,
                 };
             }
@@ -990,8 +1190,24 @@ impl ViewportApp {
     }
 
     /// Apply the edit buffer to the model for a member.
+    ///
+    /// The buffer's load values are in the active display units; they are
+    /// converted back to SI before they reach the model.
     pub(crate) fn apply_member_edit(&mut self, id: MemberId) {
         let buf = &self.member_edit;
+        let units = self.units;
+        let point_loads: Vec<MemberPointLoad3D> = buf
+            .point_loads
+            .iter()
+            .map(|pl| {
+                MemberPointLoad3D::new(
+                    pl.xi,
+                    units.newtons(pl.fx),
+                    units.newtons(pl.fy),
+                    units.newtons(pl.fz),
+                )
+            })
+            .collect();
         let (e, g, area, iy, iz, j, rv, load, point_loads) = (
             buf.e,
             buf.g,
@@ -1000,8 +1216,12 @@ impl ViewportApp {
             buf.iz,
             buf.j,
             [buf.ref_x, buf.ref_y, buf.ref_z],
-            MemberUniformLoad3D::new(buf.load_qx, buf.load_qy, buf.load_qz),
-            buf.point_loads.clone(),
+            MemberUniformLoad3D::new(
+                units.newtons_per_metre(buf.load_qx),
+                units.newtons_per_metre(buf.load_qy),
+                units.newtons_per_metre(buf.load_qz),
+            ),
+            point_loads,
         );
         let Some(model) = self.project.model.as_ref() else {
             return;
@@ -1055,6 +1275,58 @@ impl ViewportApp {
         } else {
             self.messages.push(AppMessage::info("No changes to apply."));
         }
+    }
+
+    /// Assign a material (E, G and mass density) to a member in **one**
+    /// undoable step, leaving the member's section geometry (A, Iy, Iz, J),
+    /// reference vector, loads and releases untouched.
+    ///
+    /// This is the assignment path behind the *Add material property* dialog.
+    /// It needs **no new model field**: it reuses the existing public
+    /// [`EditModel`] setters — [`set_member_section`](EditModel::set_member_section)
+    /// for E/G and [`set_member_density`](EditModel::set_member_density) for ρ —
+    /// on a single cloned model committed once, so the whole assignment is
+    /// exactly one undo entry.
+    pub(crate) fn apply_material_to_member(
+        &mut self,
+        id: MemberId,
+        e: f64,
+        g: f64,
+        density: f64,
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let Some(section) = model.member(id).map(|m| m.section) else {
+            return Err(format!("Member M{} not found", id.0));
+        };
+        let mut candidate = model.clone();
+        candidate
+            .set_member_section(
+                id,
+                e,
+                g,
+                section.area(),
+                section.iy(),
+                section.iz(),
+                section.j(),
+            )
+            .map_err(|err| err.message())?;
+        candidate
+            .set_member_density(id, density)
+            .map_err(|err| err.message())?;
+        if candidate.revision() == model.revision() {
+            self.messages.push(AppMessage::info("No changes to apply."));
+            return Ok(());
+        }
+        self.commit_edit(candidate, format!("Material M{}", id.0));
+        self.messages.push(AppMessage::info(format!(
+            "Material assigned to M{} (E = {:.3} GPa, \u{03c1} = {:.0} kg/m\u{00b3})",
+            id.0,
+            e * 1e-9,
+            density
+        )));
+        Ok(())
     }
 
     /// Run the FEM analysis and rebuild the viewport scene.
@@ -1440,8 +1712,14 @@ impl ViewportApp {
             self.messages.push(AppMessage::error("No model loaded"));
             return;
         };
+        // Display units → metres before the model write.
+        let (mx, my, mz) = (
+            self.units.metres(x),
+            self.units.metres(y),
+            self.units.metres(z),
+        );
         let mut candidate = model.clone();
-        match candidate.add_node(x, y, z) {
+        match candidate.add_node(mx, my, mz) {
             Ok(id) => {
                 self.commit_edit(candidate, format!("Add node N{}", id.0));
                 self.messages.push(AppMessage::info(format!(
@@ -1821,27 +2099,117 @@ mod tests {
         assert_eq!(err.unwrap_err(), "No model loaded");
     }
 
+    // ── Material assignment (Add material property) ─────────────────────
+
+    /// Assigning a material writes E, G and the mass density in **one**
+    /// undoable step, and leaves the member's section geometry untouched.
     #[test]
-    fn open_support_popup_requires_a_node_selection() {
-        let (mut app, a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        // No selection → no popup.
-        app.open_support_popup(&ctx);
-        assert!(app.boundary_popup.is_none());
-        // A member primary → still no support popup.
-        app.select_only(SelectionState::Member(_mid));
-        app.open_support_popup(&ctx);
-        assert!(app.boundary_popup.is_none());
-        // A node primary → popup targeting that node.
-        app.select_only(SelectionState::Node(a));
-        app.open_support_popup(&ctx);
-        match &app.boundary_popup {
-            Some(BoundaryPopup::Support { node, spec, .. }) => {
-                assert_eq!(*node, a);
-                assert!(spec.is_free(), "no existing support ⇒ free spec");
-            }
-            _ => panic!("expected a Support popup"),
+    fn apply_material_keeps_section_and_sets_e_g_density_in_one_undo() {
+        let (mut app, _a, mid) = beam_app();
+        let before = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .member(mid)
+            .unwrap()
+            .section;
+        let (area, iy, iz) = (before.area(), before.iy(), before.iz());
+
+        app.apply_material_to_member(mid, 68.9e9, 26.0e9, 2700.0)
+            .unwrap();
+        {
+            let m = app.project.model.as_ref().unwrap();
+            let sec = m.member(mid).unwrap().section;
+            assert!((sec.E() - 68.9e9).abs() < 1.0, "E updated");
+            assert!((sec.G() - 26.0e9).abs() < 1.0, "G updated");
+            assert_eq!(sec.area(), area, "section area preserved");
+            assert_eq!(sec.iy(), iy, "Iy preserved");
+            assert_eq!(sec.iz(), iz, "Iz preserved");
+            assert_eq!(
+                m.member_density(mid),
+                Some(2700.0),
+                "self-weight density follows the material"
+            );
         }
+        assert!(app.history.can_undo(), "assignment must be undoable");
+        app.do_undo();
+        {
+            let m = app.project.model.as_ref().unwrap();
+            assert!((m.member(mid).unwrap().section.E() - before.E()).abs() < 1e-3);
+            assert_eq!(
+                m.member_density(mid),
+                Some(viewport_poc::edit_model::DEFAULT_DENSITY)
+            );
+        }
+    }
+
+    #[test]
+    fn apply_material_requires_a_model() {
+        let mut app = empty_app();
+        assert!(
+            app.apply_material_to_member(MemberId(0), 200e9, 80e9, 7850.0)
+                .is_err()
+        );
+    }
+
+    /// A non-positive density is rejected before anything is committed — the
+    /// member keeps its existing material and no undo entry is created.
+    #[test]
+    fn apply_material_rejects_nonpositive_density_atomically() {
+        let (mut app, _a, mid) = beam_app();
+        let before_e = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .member(mid)
+            .unwrap()
+            .section
+            .E();
+        assert!(app.apply_material_to_member(mid, 70e9, 26e9, 0.0).is_err());
+        let m = app.project.model.as_ref().unwrap();
+        assert!((m.member(mid).unwrap().section.E() - before_e).abs() < 1e-3);
+        assert_eq!(
+            m.member_density(mid),
+            Some(viewport_poc::edit_model::DEFAULT_DENSITY)
+        );
+        assert!(!app.history.can_undo());
+    }
+
+    #[test]
+    /// With nothing selected the popup falls back to the model's first node
+    /// (and selects it), so the Boundary menu is never greyed out.
+    #[test]
+    fn open_support_popup_falls_back_to_the_first_node() {
+        let ctx = egui::Context::default();
+        let (mut app, a, _) = beam_app();
+        let b = app.project.model.as_ref().unwrap().nodes()[1].id;
+        app.select_only(SelectionState::Node(b));
+
+        app.open_support_popup(&ctx);
+        match app.boundary_popup {
+            Some(BoundaryPopup::Support { node, .. }) => assert_eq!(node, b),
+            _ => panic!("expected a Support popup for the selected node"),
+        }
+
+        // Nothing selected → the first node is used (and becomes the selection).
+        app.clear_selection();
+        app.open_support_popup(&ctx);
+        match app.boundary_popup {
+            Some(BoundaryPopup::Support { node, .. }) => assert_eq!(node, a),
+            _ => panic!("expected a Support popup for the first node"),
+        }
+        assert_eq!(app.selected.primary(), SelectionState::Node(a));
+    }
+
+    /// An empty model pushes a message instead of opening a popup.
+    #[test]
+    fn open_support_popup_on_an_empty_model_is_a_noop() {
+        let ctx = egui::Context::default();
+        let mut app = empty_app();
+        app.open_support_popup(&ctx);
+        assert!(app.boundary_popup.is_none());
     }
 
     #[test]

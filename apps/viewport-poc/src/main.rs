@@ -38,6 +38,10 @@ const MIN_INNER_SIZE: [f32; 2] = [700.0, 450.0];
 /// drift apart.  The string itself is unchanged.
 const WINDOW_TITLE: &str = "Section Properties & Frame Analysis";
 
+/// Margin (points) kept free around the window when it is fitted to the
+/// monitor it opened on, leaving room for the taskbar and the drawn title bar.
+const WINDOW_FIT_MARGIN: f32 = 40.0;
+
 // ── App state ───────────────────────────────────────────────────────────
 struct ViewportApp {
     project: Project,
@@ -91,10 +95,22 @@ struct ViewportApp {
     left_panel_collapsed: bool,
     /// Active right-panel mode (Inspector / Agent / Outline, Phase 159-B).
     right_panel_mode: RightPanelMode,
+    /// Active left Tree-Menu tab (MIDAS Gen NX operation model).  View state
+    /// only: it never bumps the revision (persisted with the layout preset,
+    /// mirroring the right-panel mode).
+    left_tree_tab: ui::tree_menu::TreeTab,
     /// Section-module builder state (definition + cached properties).
     section_editor: ui::section::SectionEditorState,
     /// egui chrome theme (true = dark).
     dark_mode: bool,
+    /// Active unit system (display only — the model stays SI).
+    units: viewport_poc::units::UnitSystem,
+    /// `true` once "set as default" was used, so the choice is persisted.
+    default_units_persisted: bool,
+    /// Unit System dialog state (`None` = closed).
+    units_dialog: Option<ui::units::UnitsDialogState>,
+    /// UI language (display only).
+    lang: viewport_poc::i18n::Lang,
     /// Path of the persisted app-settings file.
     settings_path: std::path::PathBuf,
     /// `dark_mode` value last written to the settings file.
@@ -123,6 +139,11 @@ struct ViewportApp {
     /// Staged combination terms `(case, factor)` for the term editor; the
     /// model is updated only when the user applies.
     combo_terms_buffer: Vec<(viewport_poc::edit_model::LoadCaseId, f64)>,
+    /// User-extensible material library (built-ins + user entries).  The user
+    /// entries are persisted in the settings file under the `"materials"` key.
+    materials: viewport_poc::materials::MaterialLibrary,
+    /// Library snapshot last written to disk (change detection for saving).
+    last_saved_materials: Option<viewport_poc::materials::MaterialLibrary>,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -270,6 +291,12 @@ impl eframe::App for ViewportApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ui::theme::apply_theme(ctx, self.dark_mode);
 
+        // Fit the window to the monitor it opened on, once.  eframe only clamps
+        // the initial size to the *largest* connected monitor, so on a small
+        // high-DPI (or multi-monitor) setup a size that fits a large screen can
+        // still open here with the status line / inspector off-screen.
+        ui::layout::fit_window_to_monitor(ctx, MIN_INNER_SIZE, WINDOW_FIT_MARGIN);
+
         // Keep the legacy single-entity projection in lock-step with the
         // authoritative multi-selection (see `ViewportApp::set_selection`).
         self.selection = self.selected.primary();
@@ -300,15 +327,19 @@ impl eframe::App for ViewportApp {
 
         self.handle_shortcuts(ctx);
 
-        // ── Top: title bar + menu bar + module strip ────────────────────
+        // ── Top: the single toolbar (title + menus + modules + chrome) ────
         ui::titlebar::show_title_bar(self, ctx);
-        ui::menu::show_menu_bar(self, ctx);
-        ui::module::show_module_tabs(self, ctx);
 
         // ── Bottom: full-width status line (outside the main workspace) ──
         // Added *before* the side panels so it spans the whole window width;
         // the main workspace (left + centre + right) is laid out above it.
         ui::status::show_status_line(self, ctx);
+
+        // ── Command Line (MIDAS Gen NX) ─────────────────────────────────
+        // A persistent input line sits just above the status bar; type a
+        // command and press Enter.  Reuses the palette's matcher + the single
+        // execution path.
+        ui::command_line::show_command_line(self, ctx);
 
         // ── Left: model browser tree ────────────────────────────────────
         ui::tree::show_model_tree(self, ctx);
@@ -318,6 +349,15 @@ impl eframe::App for ViewportApp {
 
         // ── Modal dialogs ───────────────────────────────────────────────
         ui::dialogs::show_unsaved_dialog(self, ctx);
+        ui::units::show_units_dialog(self, ctx);
+
+        // ── Properties (特性) property dialogs ───────────────────────────
+        // Opened from the Properties dropdown (or the command palette); their
+        // editor state lives in egui's data map, so the app field list and the
+        // centre-scoped dock stay untouched (the same pattern as the
+        // calculator window below).
+        ui::dialogs::show_material_property_dialog(self, ctx);
+        ui::dialogs::show_section_property_dialog(self, ctx);
 
         // ── Centre: active module content + centre-scoped dock ───────────
         // Must be last: the root `CentralPanel` claims the remaining region
@@ -337,6 +377,17 @@ impl eframe::App for ViewportApp {
 
         // ── Boundary quick-add popup (floats over the viewport) ─────────
         ui::viewport::show_boundary_popup(self, ctx);
+
+        // ── Custom section property calculator window (Tools) ───────────
+        // An independent floating window (opened from the Tools module or the
+        // command palette); its editor state lives in egui's data map, so the
+        // centre-scoped dock and the `ViewportApp` field list stay untouched.
+        ui::calculator::show_calculator(self, ctx);
+
+        // ── Task Pane: floating Table Window (MIDAS Gen NX) ─────────────
+        // Opened from the Tree Menu's Tables Tree; its state lives in egui's
+        // data map, so the `ViewportApp` field list stays untouched.
+        ui::table_window::show_table_window(self, ctx);
 
         // ── Command Palette (Phase 159-A; modal overlay, Ctrl+Shift+P) ───
         ui::palette::show(self, ctx);
@@ -393,6 +444,8 @@ impl eframe::App for ViewportApp {
         // Phase 159-D: also persist the right-panel mode (pure view state
         // carried on the same additive layout preset).
         layout.right_panel_mode = Some(self.right_panel_mode.index());
+        // MIDAS Gen NX operation model: also persist the active Tree-Menu tab.
+        layout.left_tree_tab = Some(self.left_tree_tab.index());
         if closing || Some(layout) != ui::layout::last_saved(ctx) {
             // Record the attempted value either way so a permanently failing
             // save does not retry (and re-warn) on every subsequent frame —
@@ -402,6 +455,13 @@ impl eframe::App for ViewportApp {
                 self.messages
                     .push(AppMessage::warning(format!("Could not save layout: {e}")));
             }
+        }
+
+        // ── Persist the user material library ───────────────────────────
+        // Stored under the additive `"materials"` key of the same settings
+        // file; saved whenever it changes and on exit.
+        if closing || self.last_saved_materials.as_ref() != Some(&self.materials) {
+            self.persist_materials();
         }
     }
 }
@@ -439,6 +499,9 @@ fn main() -> eframe::Result {
         "structural-analysis-gui",
         options,
         Box::new(move |cc| {
+            // CJK first: without a CJK font registered as a fallback every
+            // Chinese string renders as a tofu square (□).
+            let font = viewport_poc::i18n::install_fonts(&cc.egui_ctx);
             ui::theme::apply_theme(&cc.egui_ctx, settings.dark_mode);
             // Change 1: round the borderless window's corners natively via DWM
             // (Windows 11).  The window exists by the time the app creator runs,
@@ -455,6 +518,15 @@ fn main() -> eframe::Result {
                     "Rounded window corners unavailable ({e}); using square corners."
                 )));
             }
+            match font {
+                Some(name) => app
+                    .messages
+                    .push(AppMessage::info(format!("CJK font ready: {name}."))),
+                None => app.messages.push(AppMessage::warning(viewport_poc::i18n::t(
+                    app.lang,
+                    "font.missing",
+                ))),
+            }
             // Phase P7-3 C2: restore the persisted layout preset.  The panel
             // widths are installed into egui's data map for the panels to
             // read back; the collapsed flags apply to the app directly.  The
@@ -467,6 +539,9 @@ fn main() -> eframe::Result {
             // it on (an additive layout field; absent → default).  The centre
             // is driven by the work module, which is not persisted.
             app.right_panel_mode = RightPanelMode::from_index(layout.right_panel_mode);
+            // MIDAS Gen NX operation model: reopen the Tree Menu on the tab the
+            // user left it on (additive layout field; absent → Menu tab).
+            app.left_tree_tab = ui::tree_menu::TreeTab::from_index(layout.left_tree_tab);
             if let Some(warning) = layout_warning {
                 app.messages
                     .push(AppMessage::warning(format!("Settings: {warning}")));

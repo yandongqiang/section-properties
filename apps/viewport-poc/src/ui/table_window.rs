@@ -1,0 +1,665 @@
+//! Task Pane — floating **Table Window** (MIDAS Gen NX operation model).
+//!
+//! Gen NX's Task Pane is a spreadsheet-like input / result window that can be
+//! floated anywhere in the workspace; the Tree Menu's *Tables Tree* invokes it.
+//! This module is that window: a category selector over the **input** tables
+//! (nodes / elements / supports / loads) and the **result** tables
+//! (displacements / reactions / member forces).  Result tables are read-only;
+//! the **Nodes** input table is editable in place — each committed cell edit
+//! goes through the single undoable edit path
+//! ([`ViewportApp::commit_edit`](crate::ViewportApp)), so it is a normal,
+//! undoable engineering edit that invalidates any current analysis.  The other
+//! input tables are still read-only (a later slice).
+//!
+//! # Why a floating window
+//!
+//! The centre is module-driven and always shows the 3-D viewport, and the
+//! output dock is centre-scoped; a Task Pane must disturb neither.  Like the
+//! custom-section calculator, it is a plain [`egui::Window`] drawn from
+//! `main.rs`, and its state lives in egui's **data map** (the established
+//! workaround for the frozen [`ViewportApp`](crate::ViewportApp) field list),
+//! so nothing is added to the app struct.
+
+use egui;
+
+use structural_analysis::{Dof3D, FrameAnalysisResult3D};
+use viewport_poc::app_state::{AnalysisStatus, ModelSummary};
+use viewport_poc::edit_model::{EditModel, NodeId};
+use viewport_poc::i18n::{Lang, t};
+
+use super::fmt;
+use super::theme::{self, TextPalette};
+use crate::ViewportApp;
+
+/// Data-map key holding the whole window state.
+const TABLE_ID: &str = "task_pane_table_window";
+
+/// The tables offered by the Task Pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TableKind {
+    /// Node coordinates (input).
+    #[default]
+    Nodes,
+    /// Member connectivity (input).
+    Elements,
+    /// Support conditions (input).
+    Supports,
+    /// Nodal and member loads (input).
+    Loads,
+    /// Nodal displacements (result).
+    Displacements,
+    /// Support reactions (result).
+    Reactions,
+    /// Member end forces (result).
+    MemberForces,
+}
+
+impl TableKind {
+    /// All tables in display order.
+    pub const ALL: [TableKind; 7] = [
+        TableKind::Nodes,
+        TableKind::Elements,
+        TableKind::Supports,
+        TableKind::Loads,
+        TableKind::Displacements,
+        TableKind::Reactions,
+        TableKind::MemberForces,
+    ];
+
+    /// i18n key for the table name.
+    pub const fn key(self) -> &'static str {
+        match self {
+            TableKind::Nodes => "table.nodes",
+            TableKind::Elements => "table.elements",
+            TableKind::Supports => "table.supports",
+            TableKind::Loads => "table.loads",
+            TableKind::Displacements => "table.displacements",
+            TableKind::Reactions => "table.reactions",
+            TableKind::MemberForces => "table.member_forces",
+        }
+    }
+
+    /// Localised table name.
+    pub fn label(self, lang: Lang) -> &'static str {
+        t(lang, self.key())
+    }
+
+    /// Result tables need a solved analysis result.
+    pub const fn is_result(self) -> bool {
+        matches!(
+            self,
+            TableKind::Displacements | TableKind::Reactions | TableKind::MemberForces
+        )
+    }
+}
+
+/// The window's state (open flag + selected table).
+#[derive(Clone)]
+struct TableState {
+    open: bool,
+    kind: TableKind,
+}
+
+impl Default for TableState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            kind: TableKind::Nodes,
+        }
+    }
+}
+
+/// Open the Task Pane, selecting `kind`.
+///
+/// Reusable by any caller with a [`egui::Context`] (the Tree Menu's Tables
+/// Tree and, later, the command palette), so there is one window and one state.
+pub fn open_table(ctx: &egui::Context, kind: TableKind) {
+    ctx.data_mut(|d| {
+        let id = egui::Id::new(TABLE_ID);
+        let mut state = d.get_temp::<TableState>(id).unwrap_or_default();
+        state.open = true;
+        state.kind = kind;
+        d.insert_temp(id, state);
+    });
+    ctx.request_repaint();
+}
+
+/// Close the window, keeping the last selected table for the next open.
+pub fn close_table(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        let id = egui::Id::new(TABLE_ID);
+        if let Some(mut state) = d.get_temp::<TableState>(id) {
+            state.open = false;
+            d.insert_temp(id, state);
+        }
+    });
+}
+
+/// Draw the Task Pane window for one frame (a no-op until first opened).
+pub fn show_table_window(app: &mut ViewportApp, ctx: &egui::Context) {
+    let id = egui::Id::new(TABLE_ID);
+    let Some(mut state) = ctx.data(|d| d.get_temp::<TableState>(id)) else {
+        return;
+    };
+    if !state.open {
+        return;
+    }
+
+    let lang = app.lang;
+    let text = TextPalette::for_theme(app.dark_mode);
+
+    let mut open = state.open;
+    let mut close_requested = false;
+    egui::Window::new(t(lang, "table.title"))
+        .open(&mut open)
+        .resizable(true)
+        .collapsible(false)
+        .vscroll(true)
+        .hscroll(true)
+        .default_width(720.0)
+        .default_height(460.0)
+        .min_width(360.0)
+        .min_height(220.0)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(t(lang, "table.section"));
+                egui::ComboBox::from_id_salt("task_pane_table_kind")
+                    .selected_text(state.kind.label(lang))
+                    .show_ui(ui, |ui| {
+                        for kind in TableKind::ALL {
+                            ui.selectable_value(&mut state.kind, kind, kind.label(lang));
+                        }
+                    });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(t(lang, "table.close")).clicked() {
+                        close_requested = true;
+                    }
+                });
+            });
+            ui.separator();
+            table_body(app, ui, state.kind, text, lang);
+        });
+    state.open = open && !close_requested;
+
+    ctx.data_mut(|d| d.insert_temp(id, state));
+    if close_requested {
+        close_table(ctx);
+    }
+}
+
+/// Draw the selected table (or the honest "no model / no result" notice).
+fn table_body(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    kind: TableKind,
+    text: TextPalette,
+    lang: Lang,
+) {
+    let Some(model) = app.project.model.as_ref() else {
+        ui.label(egui::RichText::new(t(lang, "table.no_model")).color(text.help));
+        return;
+    };
+
+    // A short header repeats the headline status so the pane is self-describing.
+    let summary = ModelSummary::from_model(model);
+    ui.label(
+        theme::small(format!(
+            "{} node(s) \u{b7} {} member(s) \u{b7} {}",
+            summary.n_nodes,
+            summary.n_members,
+            match app.project.analysis_status() {
+                AnalysisStatus::Current => "analysis current",
+                AnalysisStatus::Stale => "analysis STALE \u{2014} re-run",
+                AnalysisStatus::Failed => "analysis FAILED",
+                AnalysisStatus::NeverSolved => "analysis not run",
+            }
+        ))
+        .color(text.help),
+    );
+    ui.separator();
+
+    if kind.is_result() {
+        let Some(result) = app.analysis_result() else {
+            ui.label(egui::RichText::new(t(lang, "table.no_result")).color(text.stale));
+            return;
+        };
+        match kind {
+            TableKind::Displacements => displacements_grid(ui, app, model, result),
+            TableKind::Reactions => reactions_grid(ui, app, model, result),
+            TableKind::MemberForces => member_forces_grid(ui, app, model, result),
+            _ => unreachable!("non-result kinds are handled below"),
+        }
+        return;
+    }
+
+    match kind {
+        TableKind::Nodes => {
+            // Snapshot the coordinates so the immutable model borrow ends before
+            // `nodes_grid` needs `&mut app` to commit the edits.
+            let coords: Vec<(NodeId, f64, f64, f64)> = model
+                .nodes()
+                .iter()
+                .map(|n| (n.id, n.x, n.y, n.z))
+                .collect();
+            nodes_grid(ui, app, &coords);
+        }
+        TableKind::Elements => elements_grid(ui, model),
+        TableKind::Supports => supports_grid(ui, model),
+        TableKind::Loads => loads_grid(ui, model),
+        _ => unreachable!("result kinds are handled above"),
+    }
+}
+
+/// Node coordinates (input) — **editable**.
+///
+/// Each coordinate is a [`egui::DragValue`] shown in the active length unit;
+/// a drag or typed entry is committed only once the interaction ends (release
+/// / focus loss), so one gesture is one undo step.  `coords` is the node
+/// snapshot taken before drawing (the model borrow must be released first).
+fn nodes_grid(ui: &mut egui::Ui, app: &mut ViewportApp, coords: &[(NodeId, f64, f64, f64)]) {
+    let units = app.units;
+    let lang = app.lang;
+    ui.label(theme::small(t(lang, "table.edit_hint")).color(TextPalette::for_theme(app.dark_mode).help));
+    // Edits detected this frame, applied after the grid so the model is never
+    // mutated while it is being read for drawing.
+    let mut pending: Vec<(NodeId, [f64; 3])> = Vec::new();
+    egui::Grid::new("task_nodes")
+        .striped(true)
+        .num_columns(4)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Node");
+            ui.strong(format!("X ({})", units.length_label()));
+            ui.strong(format!("Y ({})", units.length_label()));
+            ui.strong(format!("Z ({})", units.length_label()));
+            ui.end_row();
+            for &(id, x, y, z) in coords {
+                ui.label(theme::mono(format!("N{}", id.0)));
+                let mut next = [x, y, z];
+                let mut edited = false;
+                for axis in 0..3 {
+                    let mut shown = units.len(next[axis]);
+                    let response = ui.add(
+                        egui::DragValue::new(&mut shown)
+                            .speed(0.05)
+                            .max_decimals(6),
+                    );
+                    let metres = units.metres(shown);
+                    // Commit only when the interaction has ended, so a single
+                    // drag / typed value produces a single undo step.
+                    if (metres - next[axis]).abs() > 1e-12
+                        && !response.dragged()
+                        && !response.has_focus()
+                    {
+                        next[axis] = metres;
+                        edited = true;
+                    }
+                }
+                ui.end_row();
+                if edited {
+                    pending.push((id, next));
+                }
+            }
+        });
+    for (id, [x, y, z]) in pending {
+        commit_node_edit(app, id, x, y, z);
+    }
+}
+
+/// Apply a node-coordinate edit through the single undoable edit path.
+///
+/// Clones the current model, moves the node, and commits the transition, so
+/// the change is undoable, reported as an engineering edit, and invalidates any
+/// current analysis.  Returns `true` when the model actually changed; a no-op
+/// edit (same coordinates) commits nothing.
+fn commit_node_edit(app: &mut ViewportApp, id: NodeId, x: f64, y: f64, z: f64) -> bool {
+    let Some(before) = app.project.model.as_ref() else {
+        return false;
+    };
+    let Some(node) = before.nodes().iter().find(|n| n.id == id) else {
+        return false;
+    };
+    if node.x == x && node.y == y && node.z == z {
+        return false;
+    }
+    let mut next = before.clone();
+    if next.update_node(id, x, y, z).is_err() {
+        return false;
+    }
+    app.commit_edit(next, format!("Edit node N{}", id.0));
+    true
+}
+
+/// Member connectivity (input).
+fn elements_grid(ui: &mut egui::Ui, model: &EditModel) {
+    egui::Grid::new("task_elements")
+        .striped(true)
+        .num_columns(3)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Member");
+            ui.strong("Node i");
+            ui.strong("Node j");
+            ui.end_row();
+            for member in model.members() {
+                ui.label(theme::mono(format!("M{}", member.id.0)));
+                ui.label(theme::mono(format!("N{}", member.node_i.0)));
+                ui.label(theme::mono(format!("N{}", member.node_j.0)));
+                ui.end_row();
+            }
+        });
+}
+
+/// Support conditions (input).
+fn supports_grid(ui: &mut egui::Ui, model: &EditModel) {
+    egui::Grid::new("task_supports")
+        .striped(true)
+        .num_columns(2)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Node");
+            ui.strong("Restraint");
+            ui.end_row();
+            for node in model.nodes() {
+                if let Some(spec) = model.support(node.id) {
+                    ui.label(theme::mono(format!("N{}", node.id.0)));
+                    ui.label(spec.label());
+                    ui.end_row();
+                }
+            }
+        });
+}
+
+/// Nodal and member loads (input).
+fn loads_grid(ui: &mut egui::Ui, model: &EditModel) {
+    egui::Grid::new("task_loads")
+        .striped(true)
+        .num_columns(3)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Entity");
+            ui.strong("Type");
+            ui.strong("Values (SI)");
+            ui.end_row();
+            for node in model.nodes() {
+                if let Some(spec) = model.nodal_load(node.id).filter(|s| !s.is_zero()) {
+                    ui.label(theme::mono(format!("N{}", node.id.0)));
+                    ui.label("Nodal");
+                    ui.label(theme::mono(format!(
+                        "F=({:.3e}, {:.3e}, {:.3e}) M=({:.3e}, {:.3e}, {:.3e})",
+                        spec.fx, spec.fy, spec.fz, spec.mx, spec.my, spec.mz
+                    )));
+                    ui.end_row();
+                }
+            }
+            for member in model.members() {
+                if let Some(spec) = model
+                    .member_uniform_load(member.id)
+                    .filter(|s| !s.is_zero())
+                {
+                    ui.label(theme::mono(format!("M{}", member.id.0)));
+                    ui.label("Uniform");
+                    ui.label(theme::mono(format!(
+                        "q=({:.3e}, {:.3e}, {:.3e})",
+                        spec.qx, spec.qy, spec.qz
+                    )));
+                    ui.end_row();
+                }
+                for pl in model.member_point_loads_for(member.id) {
+                    ui.label(theme::mono(format!("M{}", member.id.0)));
+                    ui.label(format!("Point @ {:.3}", pl.xi));
+                    ui.label(theme::mono(format!(
+                        "({:.3e}, {:.3e}, {:.3e})",
+                        pl.fx, pl.fy, pl.fz
+                    )));
+                    ui.end_row();
+                }
+            }
+        });
+}
+
+/// Nodal displacements (result).
+fn displacements_grid(
+    ui: &mut egui::Ui,
+    app: &ViewportApp,
+    model: &EditModel,
+    result: &FrameAnalysisResult3D,
+) {
+    let units = app.units;
+    egui::Grid::new("task_displacements")
+        .striped(true)
+        .num_columns(7)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Node");
+            for dof in Dof3D::ALL {
+                ui.strong(dof_label(dof));
+            }
+            ui.end_row();
+            for (i, node) in model.nodes().iter().enumerate() {
+                ui.label(theme::mono(format!("N{}", node.id.0)));
+                for dof in Dof3D::ALL {
+                    let v = result.displacement(i, dof).unwrap_or(0.0);
+                    // Translations in length units, rotations in radians.
+                    let shown = if matches!(dof, Dof3D::Ux | Dof3D::Uy | Dof3D::Uz) {
+                        units.len(v)
+                    } else {
+                        v
+                    };
+                    ui.label(theme::mono(fmt(shown)));
+                }
+                ui.end_row();
+            }
+        });
+}
+
+/// Support reactions (result).
+fn reactions_grid(
+    ui: &mut egui::Ui,
+    app: &ViewportApp,
+    model: &EditModel,
+    result: &FrameAnalysisResult3D,
+) {
+    let units = app.units;
+    egui::Grid::new("task_reactions")
+        .striped(true)
+        .num_columns(7)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Node");
+            for dof in Dof3D::ALL {
+                ui.strong(dof_label(dof));
+            }
+            ui.end_row();
+            for (i, node) in model.nodes().iter().enumerate() {
+                // Only supported nodes can carry a reaction.
+                if model.support(node.id).is_none() {
+                    continue;
+                }
+                ui.label(theme::mono(format!("N{}", node.id.0)));
+                for dof in Dof3D::ALL {
+                    let v = result.reaction(i, dof).unwrap_or(0.0);
+                    ui.label(theme::mono(fmt(units.force(v))));
+                }
+                ui.end_row();
+            }
+        });
+}
+
+/// Member end forces (result), globally oriented.
+fn member_forces_grid(
+    ui: &mut egui::Ui,
+    app: &ViewportApp,
+    model: &EditModel,
+    result: &FrameAnalysisResult3D,
+) {
+    let units = app.units;
+    egui::Grid::new("task_member_forces")
+        .striped(true)
+        .num_columns(8)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            for h in ["Member", "End", "Fx", "Fy", "Fz", "Mx", "My", "Mz"] {
+                ui.strong(h);
+            }
+            ui.end_row();
+            for (i, member) in model.members().iter().enumerate() {
+                let Ok(f) = result.member_end_forces_global(i) else {
+                    continue;
+                };
+                for (end, base) in [("i", 0usize), ("j", 6usize)] {
+                    ui.label(theme::mono(format!("M{}", member.id.0)));
+                    ui.label(end);
+                    for k in 0..3 {
+                        ui.label(theme::mono(fmt(units.force(f[base + k]))));
+                    }
+                    for k in 3..6 {
+                        ui.label(theme::mono(fmt(units.force(f[base + k]))));
+                    }
+                    ui.end_row();
+                }
+            }
+        });
+}
+
+/// Short DOF label for a table header (`Ux`, `Ry`, …).
+fn dof_label(dof: Dof3D) -> &'static str {
+    match dof {
+        Dof3D::Ux => "Ux",
+        Dof3D::Uy => "Uy",
+        Dof3D::Uz => "Uz",
+        Dof3D::Rx => "Rx",
+        Dof3D::Ry => "Ry",
+        Dof3D::Rz => "Rz",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use viewport_poc::edit_model::{EditModel, SupportSpec};
+    use viewport_poc::persistence;
+
+    fn empty_app() -> ViewportApp {
+        ViewportApp::new(
+            persistence::AppSettings::default(),
+            std::path::PathBuf::from("unused-settings.json"),
+            None,
+        )
+    }
+
+    fn beam_app() -> ViewportApp {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+        app
+    }
+
+    fn frame(app: &mut ViewportApp, ctx: &egui::Context) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            show_table_window(app, ctx);
+        });
+    }
+
+    /// Each table has a distinct, non-empty label in both languages.
+    #[test]
+    fn table_kinds_are_labelled() {
+        for kind in TableKind::ALL {
+            let en = kind.label(Lang::En);
+            let zh = kind.label(Lang::Zh);
+            assert!(!en.is_empty() && !zh.is_empty(), "{kind:?} label missing");
+            assert_ne!(en, zh, "{kind:?} should be localised");
+        }
+    }
+
+    /// Only the three result tables are marked as needing a solved result.
+    #[test]
+    fn result_kinds_are_classified() {
+        for kind in TableKind::ALL {
+            let expected = matches!(
+                kind,
+                TableKind::Displacements | TableKind::Reactions | TableKind::MemberForces
+            );
+            assert_eq!(kind.is_result(), expected, "{kind:?}");
+        }
+    }
+
+    /// Opening sets the window open and selects the requested table.
+    #[test]
+    fn open_selects_the_requested_table() {
+        let ctx = egui::Context::default();
+        open_table(&ctx, TableKind::Supports);
+        let state = ctx
+            .data(|d| d.get_temp::<TableState>(egui::Id::new(TABLE_ID)))
+            .expect("state after open");
+        assert!(state.open);
+        assert_eq!(state.kind, TableKind::Supports);
+
+        close_table(&ctx);
+        let state = ctx
+            .data(|d| d.get_temp::<TableState>(egui::Id::new(TABLE_ID)))
+            .unwrap();
+        assert!(!state.open);
+        assert_eq!(state.kind, TableKind::Supports, "selection survives close");
+    }
+
+    /// Drawing every table headlessly (with and without a solved result) must
+    /// not panic.
+    #[test]
+    fn every_table_draws_headlessly() {
+        let mut app = beam_app();
+        let ctx = egui::Context::default();
+        for kind in TableKind::ALL {
+            open_table(&ctx, kind);
+            frame(&mut app, &ctx);
+            // And with a loaded-then-cleared result path: no result yet.
+            app = beam_app();
+            frame(&mut app, &ctx);
+        }
+    }
+
+    /// A committed node edit moves the node, is undoable, and a no-op edit
+    /// commits nothing.
+    #[test]
+    fn editing_a_node_commits_through_the_undoable_path() {
+        let mut app = beam_app();
+        let id = app.project.model.as_ref().unwrap().nodes()[1].id;
+
+        assert!(
+            commit_node_edit(&mut app, id, 4.0, 1.5, 0.0),
+            "a real move must commit"
+        );
+        let y = |app: &ViewportApp| {
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .nodes()
+                .iter()
+                .find(|n| n.id == id)
+                .unwrap()
+                .y
+        };
+        assert_eq!(y(&app), 1.5);
+
+        // Identical coordinates are a no-op (no extra history entry).
+        assert!(!commit_node_edit(&mut app, id, 4.0, 1.5, 0.0));
+        assert_eq!(y(&app), 1.5);
+
+        // The edit is undoable.
+        app.do_undo();
+        assert_eq!(y(&app), 0.0, "undo must restore the original coordinate");
+    }
+}

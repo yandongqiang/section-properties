@@ -14,6 +14,7 @@ use viewport_poc::display::ResultViewMode;
 use viewport_poc::edit_model::{
     ComboTerm, EditModel, LoadCaseId, MemberPointLoad3D, NodalLoadSpec, SupportSpec,
 };
+use viewport_poc::i18n::t;
 use viewport_poc::selection::{SelectionSet, SelectionState};
 
 /// Which of the three right-panel modes is active.
@@ -166,23 +167,154 @@ pub fn show_inspector(app: &mut ViewportApp, ctx: &egui::Context) {
         });
 }
 
-///Inspector mode: the module-dependent property editing (unchanged content).
+/// Inspector mode: the module-dependent property editing.
+///
+/// MIDAS Gen's module order maps onto the inspector panels; the newly
+/// positioned modules reuse the existing bodies:
+///
+/// * **Model** — node / element geometry editing (was the old Model module).
+/// * **Properties** — materials and sections (was the old Section module).
+/// * **Load** — loads, load cases and combinations.
+/// * **Analysis / Results** — solve controls / result display.
+/// * **Table** — the numeric result tables (shared with the dock body).
+/// * **Tools** — the section property calculator.
+/// * **File / View / Boundary / Design** — routed to their bodies or the
+///   honest placeholder.
 fn show_module_inspector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     match app.module {
         WorkModule::Model => {
             show_add_section(app, ui);
             show_selection_geometry(app, ui);
         }
-        WorkModule::Section => super::section::show_section_module(app, ui),
+        WorkModule::Properties => super::section::show_section_module(app, ui),
+        WorkModule::Boundary => {
+            // The 边界 module is the *single* Boundary entry (the former
+            // duplicate top-bar "Boundary" dropdown was merged into it): its
+            // quick-adds open here, and the selection's boundary body follows.
+            show_boundary_quick_adds(app, ui);
+            show_selection_geometry(app, ui);
+        }
         WorkModule::Load => show_selection_loads(app, ui),
         WorkModule::Analysis => show_analysis_section(app, ui),
         WorkModule::Results => {
             show_display_section(app, ui);
             show_selection_results(app, ui);
         }
+        WorkModule::File => show_file_module(app, ui),
+        WorkModule::View => show_view_module(app, ui),
+        WorkModule::Table => show_table_module(app, ui),
+        WorkModule::Tools => super::tools::show_property_calculator(app, ui),
+        WorkModule::Design => super::tools::show_placeholder_module(app, ui),
     }
     ui.separator();
     show_camera_section(app, ui);
+}
+
+/// Boundary module quick-adds: Support / Nodal Load / Member Load.
+///
+/// These are the three actions that used to hang off the redundant top-bar
+/// "Boundary" dropdown; they now live in the 边界 module body.  The labels,
+/// tooltips and command order come from the single
+/// [`boundary_quick_adds`](super::menu::boundary_quick_adds) helper, and every
+/// click goes through the shared enablement + dispatch path
+/// ([`ViewportApp::command_is_enabled`] / [`ViewportApp::execute_command`]) so
+/// there is no second execution route.
+fn show_boundary_quick_adds(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    ui.label(theme::header(t(app.lang, "module.boundary")));
+    for (cmd, label, hint) in super::menu::boundary_quick_adds() {
+        let enabled = app.command_is_enabled(cmd);
+        if ui
+            .add_enabled(enabled, egui::Button::new(label))
+            .on_hover_text(hint)
+            .clicked()
+        {
+            app.execute_command(cmd, ui.ctx());
+        }
+    }
+}
+
+/// File module (文件): project-level operations.
+///
+/// The project buttons already exist in the left panel's "Project file"
+/// section; this module shows the same actions in the inspector plus the
+/// import/export family, so the File taskbar entry leads somewhere real.
+fn show_file_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let lang = app.lang;
+    ui.label(theme::header(t(lang, "menu.file")));
+    ui.horizontal(|ui| {
+        if ui.button(t(lang, "btn.save")).clicked() {
+            app.do_save();
+        }
+        if ui.button(t(lang, "btn.save_as")).clicked() {
+            app.do_save_as();
+        }
+        if ui.button(t(lang, "btn.open")).clicked() {
+            app.request_open();
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui.button(t(lang, "btn.save_img")).clicked() {
+            app.execute_command(super::commands::Command::Screenshot, ui.ctx());
+        }
+    });
+    if let Some(path) = app.project_path.as_ref() {
+        ui.label(
+            theme::small(format!("{}", path.display()))
+                .color(TextPalette::for_theme(app.dark_mode).help),
+        );
+    }
+}
+
+/// View module (视图): panel / theme / renderer toggles.
+///
+/// The individual toggles live in the top bar and the toolbar; this module
+/// groups them in the inspector for the View taskbar entry.
+fn show_view_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let lang = app.lang;
+    ui.label(theme::header(t(lang, "menu.view")));
+    let mut project = !app.left_panel_collapsed;
+    if ui
+        .checkbox(&mut project, t(lang, "panel.project"))
+        .changed()
+    {
+        app.left_panel_collapsed = !project;
+    }
+    let mut dock = !app.bottom_dock_collapsed;
+    if ui.checkbox(&mut dock, t(lang, "panel.output")).changed() {
+        app.bottom_dock_collapsed = !dock;
+    }
+    let mut inspector = !app.inspector_collapsed;
+    if ui
+        .checkbox(&mut inspector, t(lang, "panel.right"))
+        .changed()
+    {
+        app.inspector_collapsed = !inspector;
+    }
+}
+
+/// Table module: the numeric result tables (same body as the dock's Results
+/// tab — one source, two surfaces).
+fn show_table_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    let lang = app.lang;
+    ui.label(theme::header(t(lang, "tab.results")));
+    let Some(model) = app.project.model.as_ref() else {
+        ui.label(egui::RichText::new(t(lang, "status.no_model")).color(text.help));
+        return;
+    };
+    let Some(result) = app.analysis_result() else {
+        ui.label(
+            egui::RichText::new(match lang {
+                viewport_poc::i18n::Lang::Zh => "无当前结果 — 请先运行分析",
+                viewport_poc::i18n::Lang::En => "No current result — run the analysis first",
+            })
+            .color(text.stale),
+        );
+        return;
+    };
+    // Reuse the dock's table body via the workspace module.
+    super::workspace::results_view(app, ui);
+    let _ = (model, result);
 }
 
 // ──── Agent (reserved, honestly disconnected) ——————————————————————————————————————————————————————————  /// Agent mode: a clearly-labelled, non-functional placeholder. /// /// There is deliberately **no** LLM / HTTP / fake behaviour here: the status /// is "Not connected", the input and command-preview region are disabled, and ///the note forwards the user to the (already real) command layer.
@@ -535,6 +667,9 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
         return;
     }
 
+    // Where the numbers live: the centre keeps the 3-D view, the dock the tables.
+    ui.label(theme::small("Numeric tables: bottom dock \u{203a} Results").color(text.help));
+
     // Snapshot the labels (no live borrow of `project.analysis` while the
     // handlers below call `&mut project`).
     let (kind, active, cases, combos) = {
@@ -641,7 +776,7 @@ fn show_add_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
     egui::CollapsingHeader::new("Add")
         .default_open(true)
         .show(ui, |ui| {
-            ui.label("Add node:");
+            ui.label(format!("Add node ({}):", app.units.length_label()));
             let node_field = entry_width(ui);
             ui.horizontal_wrapped(|ui| {
                 ui.label("x:");
@@ -715,7 +850,7 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
         }
     });
     if set.member_count() > 0 && ui.button("Assign section\u{2026}").clicked() {
-        app.module = WorkModule::Section;
+        app.module = WorkModule::Properties;
     }
 
     // A short, deterministic preview of what is selected.
@@ -951,7 +1086,11 @@ fn show_member_geometry(
                 ));
             }
             if let Some(len) = s.member_length(idx) {
-                ui.label(format!("Length: {:.4} m", len));
+                ui.label(format!(
+                    "Length: {:.4} {}",
+                    app.units.len(len),
+                    app.units.length_label()
+                ));
             }
         }
     }
@@ -1518,7 +1657,14 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
 }
 fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::edit_model::NodeId) {
     ui.separator();
-    ui.label("Nodal load (global coords, N and N\u{00b7}m):");
+    // The grid edits the load in the active display units; the write at the
+    // bottom converts back to SI.
+    let units = app.units;
+    ui.label(format!(
+        "Nodal load (global coords, {} and {}):",
+        units.force_label(),
+        units.moment_label()
+    ));
     let mut load_changed = false;
     let mut new_load = NodalLoadSpec::zero();
     let mut has_load = false;
@@ -1529,6 +1675,16 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             has_load = true;
         }
     }
+    // SI → display units for the fields.
+    let mut disp = NodalLoadSpec::new(
+        units.force(new_load.fx),
+        units.force(new_load.fy),
+        units.force(new_load.fz),
+        units.moment(new_load.mx),
+        units.moment(new_load.my),
+        units.moment(new_load.mz),
+    );
+    let _ = &mut new_load;
     ui.label(format!(
         "Current: {}",
         if has_load {
@@ -1545,12 +1701,12 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
         .num_columns(2)
         .spacing([8.0, 3.0])
         .show(ui, |ui| {
-            ui.strong("Force (N)");
-            ui.strong("Moment (N\u{00b7}m)");
+            ui.strong(format!("Force ({})", units.force_label()));
+            ui.strong(format!("Moment ({})", units.moment_label()));
             ui.end_row();
             ui.label("x:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.fx)
+                egui::DragValue::new(&mut disp.fx)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1559,7 +1715,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             }
             ui.label("x:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.mx)
+                egui::DragValue::new(&mut disp.mx)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1569,7 +1725,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             ui.end_row();
             ui.label("y:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.fy)
+                egui::DragValue::new(&mut disp.fy)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1578,7 +1734,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             }
             ui.label("y:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.my)
+                egui::DragValue::new(&mut disp.my)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1588,7 +1744,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             ui.end_row();
             ui.label("z:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.fz)
+                egui::DragValue::new(&mut disp.fz)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1597,7 +1753,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             }
             ui.label("z:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.mz)
+                egui::DragValue::new(&mut disp.mz)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1633,7 +1789,16 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
     } else if load_changed {
         if let Some(model) = app.project.model.as_ref() {
             let mut candidate = model.clone();
-            match candidate.set_nodal_load(id, new_load) {
+            // Display units → SI before the write.
+            let si_load = NodalLoadSpec::new(
+                units.newtons(disp.fx),
+                units.newtons(disp.fy),
+                units.newtons(disp.fz),
+                units.newton_metres(disp.mx),
+                units.newton_metres(disp.my),
+                units.newton_metres(disp.mz),
+            );
+            match candidate.set_nodal_load(id, si_load) {
                 Ok(()) => {
                     if candidate.revision() != model.revision() {
                         app.commit_edit(candidate, format!("Load N{}", id.0));
@@ -1655,7 +1820,10 @@ fn show_member_loads(
 
     // ──── Distributed load editing ————
     ui.collapsing("Distributed Load (local)", |ui| {
-        ui.label("Uniform load in local coordinates (N/m):");
+        ui.label(format!(
+            "Uniform load in local coordinates ({}):",
+            app.units.force_per_length_label()
+        ));
         egui::Grid::new("member_load_grid")
             .num_columns(2)
             .spacing([10.0, 4.0])
@@ -1691,7 +1859,10 @@ fn show_member_loads(
 
     // ──── Point load editing ————
     ui.collapsing("Point Loads (local)", |ui| {
-        ui.label("Concentrated forces in local coordinates (N):");
+        ui.label(format!(
+            "Concentrated forces in local coordinates ({}):",
+            app.units.force_label()
+        ));
         let mut remove_idx = None;
         let mut add_new = false;
         for (i, pl) in app.member_edit.point_loads.iter_mut().enumerate() {
@@ -2048,7 +2219,7 @@ mod tests {
     /// undoable edit path.
     #[test]
     fn end_release_panel_draws_and_edits_the_model() {
-        use viewport_poc::edit_model::{MemberId, SupportSpec};
+        use viewport_poc::edit_model::SupportSpec;
         let (mut app, _) = beam_app();
         let a = app.project.model.as_ref().unwrap().nodes()[0].id;
         {

@@ -6,6 +6,8 @@
 //! command logic, and orchestrates these panels.
 
 pub mod actions;
+pub mod calculator;
+pub mod command_line;
 pub mod commands;
 pub mod diagrams;
 pub mod dialogs;
@@ -19,9 +21,13 @@ pub mod palette;
 pub mod screenshot;
 pub mod section;
 pub mod status;
+pub mod table_window;
 pub mod theme;
 pub mod titlebar;
+pub mod tools;
 pub mod tree;
+pub mod tree_menu;
+pub mod units;
 pub mod viewport;
 pub mod workspace;
 

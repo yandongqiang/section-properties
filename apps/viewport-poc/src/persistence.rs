@@ -1,4 +1,4 @@
-//! Versioned project persistence — save/load `.saproject` files.
+//! Versioned project persistence
 //!
 //! The file format is JSON with an explicit `format_version` field.
 //! Only version 1 is currently supported.
@@ -1588,6 +1588,91 @@ pub struct AppSettings {
     /// path".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_project_path: Option<String>,
+    /// UI language (`En` / `Zh`); absent → English.
+    ///
+    /// Additive, optional: skipped when `None`, so settings files written
+    /// before this field existed load unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// Unit system chosen with "set as default" in the Unit System dialog.
+    ///
+    /// Additive, optional: skipped when None, defaulting to the SI system
+    /// when absent (old settings files load unchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units: Option<UnitSystemFileV1>,
+}
+
+/// Unit system as persisted in the settings file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitSystemFileV1 {
+    pub length: String,
+    pub force: String,
+    pub energy: String,
+    pub temperature: String,
+}
+
+impl UnitSystemFileV1 {
+    /// Encode a live unit system.
+    pub fn encode(units: crate::units::UnitSystem) -> Self {
+        Self {
+            length: units.length.label().to_string(),
+            force: units.force.label().to_string(),
+            energy: units.energy.label().to_string(),
+            temperature: format!("{:?}", units.temperature),
+        }
+    }
+
+    /// Decode into a live unit system; unknown labels fall back to SI.
+    pub fn decode(&self) -> crate::units::UnitSystem {
+        use crate::units::{EnergyUnit, ForceUnit, LengthUnit, TempUnit, UnitSystem};
+        let find =
+            |want: &str, all: &[&str], si: &str| -> bool { want == si || all.contains(&want) };
+        let _ = find;
+        let length = ["m", "cm", "mm", "ft", "in"]
+            .iter()
+            .find(|l| **l == self.length)
+            .map(|l| match *l {
+                "cm" => LengthUnit::Cm,
+                "mm" => LengthUnit::Mm,
+                "ft" => LengthUnit::Ft,
+                "in" => LengthUnit::In,
+                _ => LengthUnit::M,
+            })
+            .unwrap_or(LengthUnit::M);
+        let force = ["N", "kN", "kgf", "tonf", "lbf", "kips"]
+            .iter()
+            .find(|f| **f == self.force)
+            .map(|f| match *f {
+                "N" => ForceUnit::N,
+                "kN" => ForceUnit::Kn,
+                "kgf" => ForceUnit::Kgf,
+                "tonf" => ForceUnit::Tonf,
+                "lbf" => ForceUnit::Lbf,
+                _ => ForceUnit::Kips,
+            })
+            .unwrap_or(ForceUnit::N);
+        let energy = ["cal", "kcal", "J", "kJ", "Btu"]
+            .iter()
+            .find(|e| **e == self.energy)
+            .map(|e| match *e {
+                "cal" => EnergyUnit::Cal,
+                "kcal" => EnergyUnit::Kcal,
+                "J" => EnergyUnit::J,
+                "kJ" => EnergyUnit::Kj,
+                _ => EnergyUnit::Btu,
+            })
+            .unwrap_or(EnergyUnit::J);
+        let temperature = match self.temperature.as_str() {
+            "Fahrenheit" => TempUnit::Fahrenheit,
+            _ => TempUnit::Celsius,
+        };
+        UnitSystem {
+            length,
+            force,
+            energy,
+            temperature,
+        }
+    }
 }
 
 /// Dark chrome is the historical default.
@@ -1601,6 +1686,8 @@ impl Default for AppSettings {
             dark_mode: default_dark_mode(),
             window: None,
             last_project_path: None,
+            lang: None,
+            units: None,
         }
     }
 }
@@ -1652,6 +1739,14 @@ pub struct LayoutPrefs {
     /// so such a key is simply ignored on load.
     #[serde(default)]
     pub right_panel_mode: Option<u8>,
+    /// Active left Tree-Menu tab (MIDAS Gen NX operation model), stored as an
+    /// index into the UI's `TreeTab::ALL` list.
+    ///
+    /// Additive, `#[serde(default)]`, `Option`: settings files written before
+    /// this field load with `None` (defaulting to the Menu tab), and an
+    /// out-of-range value is tolerated by the reader.
+    #[serde(default)]
+    pub left_tree_tab: Option<u8>,
 }
 
 /// The per-user settings file path.
@@ -1702,16 +1797,19 @@ pub fn load_settings_or_default(path: &Path) -> (AppSettings, Option<String>) {
 
 /// Save settings to `path` (creating the parent directory if needed).
 ///
-/// The additive `"layout"` key written by [`save_layout`] is preserved: this
-/// function serializes the [`AppSettings`] fields and re-attaches any
-/// existing `"layout"` value, so the two writers never clobber each other.
+/// The additive `"layout"` and `"materials"` keys written by [`save_layout`]
+/// and [`save_materials`] are preserved: this function serializes the
+/// [`AppSettings`] fields and re-attaches any existing values, so the writers
+/// never clobber each other.
 pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), PersistenceError> {
     let mut json =
         serde_json::to_value(settings).map_err(|e| PersistenceError::JsonError(e.to_string()))?;
-    if let Some(layout) = read_layout_value(path)
-        && let Some(obj) = json.as_object_mut()
-    {
-        obj.insert("layout".to_string(), layout);
+    if let Some(obj) = json.as_object_mut() {
+        for key in ["layout", "materials"] {
+            if let Some(value) = read_key_value(path, key) {
+                obj.insert(key.to_string(), value);
+            }
+        }
     }
     let text = serde_json::to_string_pretty(&json)
         .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
@@ -1748,13 +1846,7 @@ pub fn load_layout_or_default(path: &Path) -> (LayoutPrefs, Option<String>) {
 /// missing or does not parse as a JSON object starts fresh with just the
 /// layout key.
 pub fn save_layout(path: &Path, layout: &LayoutPrefs) -> Result<(), PersistenceError> {
-    let mut root = match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
-            Ok(serde_json::Value::Object(map)) => serde_json::Value::Object(map),
-            _ => serde_json::Value::Object(serde_json::Map::new()),
-        },
-        Err(_) => serde_json::Value::Object(serde_json::Map::new()),
-    };
+    let mut root = read_or_new_object(path);
     let value =
         serde_json::to_value(layout).map_err(|e| PersistenceError::JsonError(e.to_string()))?;
     if let Some(obj) = root.as_object_mut() {
@@ -1768,9 +1860,69 @@ pub fn save_layout(path: &Path, layout: &LayoutPrefs) -> Result<(), PersistenceE
 /// Read the raw `"layout"` JSON value out of the settings file, if the file
 /// exists, parses as an object and carries the key.
 fn read_layout_value(path: &Path) -> Option<serde_json::Value> {
+    read_key_value(path, "layout")
+}
+
+/// Read a raw top-level JSON value out of the settings file, if the file
+/// exists, parses as an object and carries the key.
+fn read_key_value(path: &Path, key: &str) -> Option<serde_json::Value> {
     let text = std::fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    value.as_object()?.get("layout").cloned()
+    value.as_object()?.get(key).cloned()
+}
+
+/// Load the persisted user material library from the settings file at `path`.
+///
+/// A **missing** `"materials"` key (any file written before the library
+/// existed) yields an empty library with no warning.  A key that is present
+/// but malformed yields an empty library, with the problem returned as the
+/// second tuple element so the caller can surface it.
+pub fn load_materials_or_default(
+    path: &Path,
+) -> (crate::materials::MaterialLibrary, Option<String>) {
+    match read_key_value(path, "materials") {
+        None => (crate::materials::MaterialLibrary::default(), None),
+        Some(value) => match serde_json::from_value::<crate::materials::MaterialLibrary>(value) {
+            Ok(lib) => (lib, None),
+            Err(e) => (
+                crate::materials::MaterialLibrary::default(),
+                Some(format!(
+                    "settings file {} has an invalid material library ({e})",
+                    path.display()
+                )),
+            ),
+        },
+    }
+}
+
+/// Merge the user material `library` into the settings file at `path`
+/// (read-modify-write, atomic).
+///
+/// Every other key (`dark_mode`, `layout`, …) is preserved.
+pub fn save_materials(
+    path: &Path,
+    library: &crate::materials::MaterialLibrary,
+) -> Result<(), PersistenceError> {
+    let mut root = read_or_new_object(path);
+    let value =
+        serde_json::to_value(library).map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+    if let Some(obj) = root.as_object_mut() {
+        obj.insert("materials".to_string(), value);
+    }
+    let text = serde_json::to_string_pretty(&root)
+        .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+    write_atomic(path, &text)
+}
+
+/// Read the settings file as a JSON object, or start a fresh empty object.
+fn read_or_new_object(path: &Path) -> serde_json::Value {
+    match std::fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(map)) => serde_json::Value::Object(map),
+            _ => serde_json::Value::Object(serde_json::Map::new()),
+        },
+        Err(_) => serde_json::Value::Object(serde_json::Map::new()),
+    }
 }
 
 // ── Tests ────────────────────────────────────────────────────────────
@@ -1973,6 +2125,8 @@ mod tests {
                 height: 720.0,
             }),
             last_project_path: None,
+            lang: None,
+            units: None,
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -2023,6 +2177,75 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// The UI language survives a settings round trip; an old settings file
+    /// without the key defaults to English.
+    #[test]
+    fn settings_round_trip_the_language() {
+        use crate::i18n::Lang;
+        let path = std::env::temp_dir().join("test_settings_lang.json");
+        let _ = std::fs::remove_file(&path);
+
+        let settings = AppSettings {
+            dark_mode: true,
+            window: None,
+            last_project_path: None,
+            lang: Some(Lang::Zh.key().to_string()),
+            units: None,
+        };
+        save_settings(&path, &settings).unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.lang.as_deref(), Some("Zh"));
+        assert_eq!(
+            loaded.lang.as_deref().and_then(Lang::from_key),
+            Some(Lang::Zh)
+        );
+
+        // A legacy file (no `lang` key) loads with the English default.
+        let legacy = r#"{"dark_mode":true}"#;
+        std::fs::write(&path, legacy).unwrap();
+        let (loaded, _) = load_settings_or_default(&path);
+        assert!(loaded.lang.is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The chosen unit system survives a settings round trip; an old settings
+    /// file without the key simply yields the SI default.
+    #[test]
+    fn settings_round_trip_the_unit_system() {
+        use crate::units::{ForceUnit, LengthUnit, TempUnit, UnitSystem};
+        let path = std::env::temp_dir().join("test_settings_units.json");
+        let _ = std::fs::remove_file(&path);
+
+        let units = UnitSystem {
+            length: LengthUnit::Mm,
+            force: ForceUnit::Kn,
+            ..UnitSystem::SI
+        };
+        assert_eq!(units.temperature, TempUnit::Celsius);
+        let encoded = UnitSystemFileV1::encode(units);
+        let settings = AppSettings {
+            dark_mode: true,
+            window: None,
+            last_project_path: None,
+            lang: None,
+            units: Some(encoded.clone()),
+        };
+        save_settings(&path, &settings).unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.units, Some(encoded));
+        assert_eq!(loaded.units.as_ref().unwrap().decode(), units);
+
+        // A legacy file (no `units` key) loads with the SI default.
+        let legacy = r#"{"dark_mode":true}"#;
+        std::fs::write(&path, legacy).unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert!(loaded.units.is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn settings_remember_the_last_project_path() {
         let path = std::env::temp_dir().join("test_settings_last_path.json");
@@ -2031,6 +2254,8 @@ mod tests {
             dark_mode: true,
             window: None,
             last_project_path: Some("D:/models/portal_frame.saproject".to_string()),
+            lang: None,
+            units: None,
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -2090,6 +2315,7 @@ mod tests {
             inspector_collapsed: true,
             dock_collapsed: false,
             right_panel_mode: Some(1),
+            left_tree_tab: Some(2),
         }
     }
 
@@ -2130,6 +2356,8 @@ mod tests {
                     height: 700.0,
                 }),
                 last_project_path: None,
+                lang: None,
+                units: None,
             },
         )
         .unwrap();
@@ -2173,6 +2401,64 @@ mod tests {
         let (layout, warning) = load_layout_or_default(&path);
         assert!(warning.is_none(), "missing file must not warn");
         assert_eq!(layout, LayoutPrefs::default());
+    }
+
+    #[test]
+    fn missing_settings_file_yields_empty_material_library_without_warning() {
+        let path = std::env::temp_dir().join("test_materials_missing_xyz.json");
+        let _ = std::fs::remove_file(&path);
+        let (lib, warning) = load_materials_or_default(&path);
+        assert!(warning.is_none(), "missing file must not warn");
+        assert!(lib.user.is_empty());
+    }
+
+    #[test]
+    fn material_library_round_trips_and_survives_settings_save() {
+        use crate::materials::{LibraryMaterial, MaterialCategory};
+        let path = std::env::temp_dir().join("test_materials_roundtrip.json");
+        let _ = std::fs::remove_file(&path);
+
+        let mut lib = crate::materials::MaterialLibrary::default();
+        lib.add(LibraryMaterial::new(
+            "MyAlloy",
+            MaterialCategory::UserDefined,
+            70e9,
+            0.33,
+            2800.0,
+            250e6,
+        ));
+        save_materials(&path, &lib).unwrap();
+
+        // Saving AppSettings must preserve the additive "materials" key.
+        save_settings(
+            &path,
+            &AppSettings {
+                dark_mode: false,
+                window: None,
+                last_project_path: None,
+                lang: None,
+                units: None,
+            },
+        )
+        .unwrap();
+
+        let (loaded, warning) = load_materials_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded, lib);
+        let (settings, _) = load_settings_or_default(&path);
+        assert!(!settings.dark_mode);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn corrupt_material_library_yields_default_with_warning() {
+        let path = std::env::temp_dir().join("test_materials_corrupt.json");
+        std::fs::write(&path, br#"{"materials":{"user":"not-a-list"}}"#).unwrap();
+        let (lib, warning) = load_materials_or_default(&path);
+        assert!(lib.user.is_empty());
+        assert!(warning.is_some(), "corrupt library must warn");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -2284,6 +2570,8 @@ mod tests {
                 dark_mode: false,
                 window: None,
                 last_project_path: None,
+                lang: None,
+                units: None,
             },
         )
         .unwrap();
@@ -2344,6 +2632,7 @@ mod tests {
                 preset: MaterialPreset::Steel,
                 custom_e: 210e9,
                 custom_nu: 0.3,
+                custom_density: 7850.0,
             },
         }
     }
