@@ -20,12 +20,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::edit_model::{
-    ComboTerm, DEFAULT_DENSITY, EditLoadCase, EditLoadCombination, EditMember, EditModel, EditNode,
-    LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId,
-    SupportSpec,
+    ComboTerm, ConnectorId, DEFAULT_DENSITY, EditGroundSpring, EditLoadCase, EditLoadCombination,
+    EditMember, EditModel, EditNode, EditSpring, LoadCaseId, MemberId, MemberPointLoad3D,
+    MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
 };
 use crate::section_def::SectionDef;
-use structural_analysis::FrameSection3D;
+use structural_analysis::{FrameSection3D, SpringStiffness};
 
 // ── File format version ───────────────────────────────────────────────
 
@@ -133,6 +133,46 @@ pub struct ModelFileV4 {
     /// Case-tagged member point loads.
     #[serde(default)]
     pub member_point_loads: Vec<MemberPointLoadFileV4>,
+    /// Two-node elastic links (connectors); additive with a default.
+    #[serde(default)]
+    pub springs: Vec<SpringFileV4>,
+    /// Grounded springs (connectors); additive with a default.
+    #[serde(default)]
+    pub ground_springs: Vec<GroundSpringFileV4>,
+    /// Next connector id; additive with a default.
+    #[serde(default)]
+    pub next_connector_id: u32,
+}
+
+/// Elastic-link DTO (version 4): a two-node spring with six local-axis
+/// diagonal stiffnesses plus its orientation reference vector.
+#[derive(Serialize, Deserialize)]
+pub struct SpringFileV4 {
+    pub id: u32,
+    pub node_i: u32,
+    pub node_j: u32,
+    pub axial: f64,
+    pub shear_y: f64,
+    pub shear_z: f64,
+    pub torsion: f64,
+    pub bending_y: f64,
+    pub bending_z: f64,
+    #[serde(default = "default_ref_vec")]
+    pub ref_vec: [f64; 3],
+}
+
+/// Grounded-spring DTO (version 4).
+#[derive(Serialize, Deserialize)]
+pub struct GroundSpringFileV4 {
+    pub id: u32,
+    pub node_id: u32,
+    pub dof: usize,
+    pub stiffness: f64,
+}
+
+/// Default orientation reference vector for a connector (global Z).
+fn default_ref_vec() -> [f64; 3] {
+    [0.0, 0.0, 1.0]
 }
 
 /// Nodal load DTO (version 4): the version-1 fields plus its case tag.
@@ -466,6 +506,33 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         })
         .collect();
 
+    let springs: Vec<SpringFileV4> = model
+        .springs()
+        .iter()
+        .map(|s| SpringFileV4 {
+            id: s.id.0,
+            node_i: s.node_i.0,
+            node_j: s.node_j.0,
+            axial: s.stiffness.axial,
+            shear_y: s.stiffness.shear_y,
+            shear_z: s.stiffness.shear_z,
+            torsion: s.stiffness.torsion,
+            bending_y: s.stiffness.bending_y,
+            bending_z: s.stiffness.bending_z,
+            ref_vec: s.ref_vec,
+        })
+        .collect();
+    let ground_springs: Vec<GroundSpringFileV4> = model
+        .ground_springs()
+        .iter()
+        .map(|g| GroundSpringFileV4 {
+            id: g.id.0,
+            node_id: g.node.0,
+            dof: g.dof,
+            stiffness: g.stiffness,
+        })
+        .collect();
+
     ModelFileV4 {
         next_node_id: model.next_node_id(),
         next_member_id: model.next_member_id(),
@@ -480,6 +547,9 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         nodal_loads,
         member_uniform_loads,
         member_point_loads,
+        springs,
+        ground_springs,
+        next_connector_id: model.next_connector_id(),
     }
 }
 // ── DTO conversion: DTO → EditModel (with validation) ────────────────
@@ -855,6 +925,59 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
     let node_exists = |id: u32| dto.nodes.iter().any(|n| n.id == id);
     let member_exists = |id: u32| dto.members.iter().any(|m| m.id == id);
 
+    // ── Connectors: node references and finite, non-negative stiffness ──
+    for s in &dto.springs {
+        if !node_exists(s.node_i) {
+            return Err(V(format!(
+                "spring {} references missing node {}",
+                s.id, s.node_i
+            )));
+        }
+        if !node_exists(s.node_j) {
+            return Err(V(format!(
+                "spring {} references missing node {}",
+                s.id, s.node_j
+            )));
+        }
+        if s.node_i == s.node_j {
+            return Err(V(format!("spring {} connects a node to itself", s.id)));
+        }
+        let comps = [
+            s.axial,
+            s.shear_y,
+            s.shear_z,
+            s.torsion,
+            s.bending_y,
+            s.bending_z,
+        ];
+        if comps.iter().any(|v| !v.is_finite() || *v < 0.0) {
+            return Err(V(format!("spring {} has an invalid stiffness", s.id)));
+        }
+        if !s.ref_vec.iter().all(|v| v.is_finite()) {
+            return Err(V(format!("spring {} has a non-finite ref_vec", s.id)));
+        }
+    }
+    for g in &dto.ground_springs {
+        if !node_exists(g.node_id) {
+            return Err(V(format!(
+                "ground spring {} references missing node {}",
+                g.id, g.node_id
+            )));
+        }
+        if g.dof > 5 {
+            return Err(V(format!(
+                "ground spring {} has DOF {} (max 5)",
+                g.id, g.dof
+            )));
+        }
+        if !g.stiffness.is_finite() || g.stiffness <= 0.0 {
+            return Err(V(format!(
+                "ground spring {} has an invalid stiffness",
+                g.id
+            )));
+        }
+    }
+
     // ── Load cases: non-empty, unique IDs, unique non-empty names ──
     if dto.load_cases.is_empty() {
         return Err(V("model must define at least one load case".into()));
@@ -1152,7 +1275,7 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
 
     // The active case is view state: restore the first case rather than
     // trusting a file-field that could have gone stale.
-    let model = EditModel::from_parts(
+    let mut model = EditModel::from_parts(
         nodes,
         members,
         supports,
@@ -1167,6 +1290,35 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         dto.next_node_id,
         dto.next_member_id,
     );
+    let springs: Vec<EditSpring> = dto
+        .springs
+        .iter()
+        .map(|s| EditSpring {
+            id: ConnectorId(s.id),
+            node_i: NodeId(s.node_i),
+            node_j: NodeId(s.node_j),
+            stiffness: SpringStiffness {
+                axial: s.axial,
+                shear_y: s.shear_y,
+                shear_z: s.shear_z,
+                torsion: s.torsion,
+                bending_y: s.bending_y,
+                bending_z: s.bending_z,
+            },
+            ref_vec: s.ref_vec,
+        })
+        .collect();
+    let ground_springs: Vec<EditGroundSpring> = dto
+        .ground_springs
+        .iter()
+        .map(|g| EditGroundSpring {
+            id: ConnectorId(g.id),
+            node: NodeId(g.node_id),
+            dof: g.dof,
+            stiffness: g.stiffness,
+        })
+        .collect();
+    model.restore_connectors(springs, ground_springs);
     Ok(model)
 }
 
@@ -1984,6 +2136,44 @@ mod tests {
         assert_eq!(m2.members()[0].id, m.members()[0].id);
         assert_eq!(m2.next_node_id(), m.next_node_id());
         assert_eq!(m2.next_member_id(), m.next_member_id());
+    }
+
+    #[test]
+    fn round_trip_connectors() {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(2.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.add_spring(a, b, SpringStiffness::axial(1.0e6), [0.0, 0.0, 1.0])
+            .unwrap();
+        m.add_ground_spring(c, 3, 5.0e5).unwrap();
+
+        let json = serialize_project(&m).unwrap();
+        let m2 = deserialize_project(&json).unwrap();
+        assert_eq!(m2.springs().len(), 1);
+        assert_eq!(m2.ground_springs().len(), 1);
+        let s = m2.springs()[0];
+        assert_eq!(s.node_i, a);
+        assert_eq!(s.node_j, b);
+        assert!((s.stiffness.axial - 1.0e6).abs() < 1e-9);
+        let g = m2.ground_springs()[0];
+        assert_eq!(g.node, c);
+        assert_eq!(g.dof, 3);
+        assert_eq!(m2.next_connector_id(), m.next_connector_id());
+    }
+
+    #[test]
+    fn deserialize_rejects_connector_with_missing_node() {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(1.0, 0.0, 0.0).unwrap();
+        m.add_spring(a, b, SpringStiffness::axial(1.0e6), [0.0, 0.0, 1.0])
+            .unwrap();
+        let json = serialize_project(&m).unwrap();
+        // Point the spring at a node that does not exist.
+        let broken = json.replace("\"node_j\": 1", "\"node_j\": 42");
+        assert!(deserialize_project(&broken).is_err());
     }
 
     #[test]

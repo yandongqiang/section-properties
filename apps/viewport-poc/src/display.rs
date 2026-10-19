@@ -25,6 +25,8 @@ pub enum ResultViewMode {
     Deformed,
     /// Nodal displacement magnitude color-coded on the undeformed shape.
     Displacement,
+    /// Banded nodal contour (displacement magnitude) with numeric iso-levels.
+    Contour,
     /// Nodal reaction force/moment indicators at supported nodes.
     Reaction,
     /// Member end-force indicators for the selected member.
@@ -33,10 +35,11 @@ pub enum ResultViewMode {
 
 impl ResultViewMode {
     /// All modes in display order.
-    pub const ALL: [ResultViewMode; 5] = [
+    pub const ALL: [ResultViewMode; 6] = [
         ResultViewMode::Model,
         ResultViewMode::Deformed,
         ResultViewMode::Displacement,
+        ResultViewMode::Contour,
         ResultViewMode::Reaction,
         ResultViewMode::MemberEndForces,
     ];
@@ -47,6 +50,7 @@ impl ResultViewMode {
             ResultViewMode::Model => "Model",
             ResultViewMode::Deformed => "Deformed",
             ResultViewMode::Displacement => "Displacement",
+            ResultViewMode::Contour => "Contour",
             ResultViewMode::Reaction => "Reaction",
             ResultViewMode::MemberEndForces => "End Forces",
         }
@@ -55,6 +59,55 @@ impl ResultViewMode {
     /// `true` if this mode requires a current analysis result.
     pub const fn requires_result(self) -> bool {
         !matches!(self, ResultViewMode::Model)
+    }
+}
+
+/// Which nodal quantity [`ResultViewMode::Contour`] colours and bands.
+///
+/// All quantities are contoured by their absolute value, so the colour ramp
+/// always runs from "small" (blue) to "large" (red) regardless of sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ContourQuantity {
+    /// Translational magnitude `sqrt(ux² + uy² + uz²)` (default).
+    #[default]
+    Total,
+    /// X translation `ux`.
+    Ux,
+    /// Y translation `uy`.
+    Uy,
+    /// Z translation `uz`.
+    Uz,
+    /// Rotation about X `rx`.
+    Rx,
+    /// Rotation about Y `ry`.
+    Ry,
+    /// Rotation about Z `rz`.
+    Rz,
+}
+
+impl ContourQuantity {
+    /// All quantities in display order.
+    pub const ALL: [ContourQuantity; 7] = [
+        ContourQuantity::Total,
+        ContourQuantity::Ux,
+        ContourQuantity::Uy,
+        ContourQuantity::Uz,
+        ContourQuantity::Rx,
+        ContourQuantity::Ry,
+        ContourQuantity::Rz,
+    ];
+
+    /// Short label for GUI controls and the contour legend.
+    pub const fn label(self) -> &'static str {
+        match self {
+            ContourQuantity::Total => "Total |u|",
+            ContourQuantity::Ux => "|Ux|",
+            ContourQuantity::Uy => "|Uy|",
+            ContourQuantity::Uz => "|Uz|",
+            ContourQuantity::Rx => "|Rx|",
+            ContourQuantity::Ry => "|Ry|",
+            ContourQuantity::Rz => "|Rz|",
+        }
     }
 }
 
@@ -285,6 +338,10 @@ pub struct ResultDisplayState {
     pub mode: ResultViewMode,
     /// Scale factor for deformed-shape display (1.0 = actual scale).
     pub deformation_scale: f64,
+    /// Number of colour bands used by [`ResultViewMode::Contour`].
+    pub contour_bands: usize,
+    /// Which nodal quantity [`ResultViewMode::Contour`] colours.
+    pub contour_quantity: ContourQuantity,
     /// Show the undeformed structure as a reference overlay.
     pub show_undeformed: bool,
     /// Show local axes for the selected member.
@@ -325,6 +382,8 @@ impl Default for ResultDisplayState {
         Self {
             mode: ResultViewMode::Model,
             deformation_scale: 100.0,
+            contour_bands: 8,
+            contour_quantity: ContourQuantity::default(),
             show_undeformed: true,
             show_local_axes: true,
             show_grid: true,
@@ -459,6 +518,41 @@ pub fn displacement_magnitudes(displacements: &[f64], n_nodes: usize) -> Vec<f64
         .collect()
 }
 
+/// Compute the per-node values contoured for `quantity` from a flat
+/// displacement vector (6 DOFs per node: ux, uy, uz, rx, ry, rz).
+///
+/// [`ContourQuantity::Total`] returns the translational magnitude; every other
+/// variant returns the **absolute value** of that single component so the ramp
+/// stays sign-independent.  Missing or non-finite entries become `0.0`.
+pub fn contour_values(
+    displacements: &[f64],
+    n_nodes: usize,
+    quantity: ContourQuantity,
+) -> Vec<f64> {
+    if quantity == ContourQuantity::Total {
+        return displacement_magnitudes(displacements, n_nodes);
+    }
+    let comp = match quantity {
+        ContourQuantity::Total => unreachable!(),
+        ContourQuantity::Ux => 0,
+        ContourQuantity::Uy => 1,
+        ContourQuantity::Uz => 2,
+        ContourQuantity::Rx => 3,
+        ContourQuantity::Ry => 4,
+        ContourQuantity::Rz => 5,
+    };
+    (0..n_nodes)
+        .map(|i| {
+            let idx = i * 6 + comp;
+            displacements
+                .get(idx)
+                .copied()
+                .filter(|v| v.is_finite())
+                .map_or(0.0, f64::abs)
+        })
+        .collect()
+}
+
 /// Maximum absolute value in a slice, or 0.0 if empty / all non-finite.
 pub fn max_abs(values: &[f64]) -> f64 {
     values
@@ -506,6 +600,19 @@ pub fn magnitude_color(t: f64) -> [u8; 3] {
     [r as u8, g as u8, b as u8]
 }
 
+/// Colour of contour band `band` (of `n_bands`), sampled at the band centre of
+/// the continuous [`magnitude_color`] ramp so bands and the ramp agree.
+///
+/// Returns the low end of the ramp when `n_bands == 0`.
+pub fn contour_band_color(band: usize, n_bands: usize) -> [u8; 3] {
+    if n_bands == 0 {
+        return magnitude_color(0.0);
+    }
+    let band = band.min(n_bands - 1);
+    let t = (band as f64 + 0.5) / n_bands as f64;
+    magnitude_color(t)
+}
+
 /// Format an engineering value with adaptive precision.
 ///
 /// * Non-finite → `"NaN"`
@@ -541,6 +648,7 @@ mod tests {
     fn all_result_modes_require_result() {
         assert!(ResultViewMode::Deformed.requires_result());
         assert!(ResultViewMode::Displacement.requires_result());
+        assert!(ResultViewMode::Contour.requires_result());
         assert!(ResultViewMode::Reaction.requires_result());
         assert!(ResultViewMode::MemberEndForces.requires_result());
     }
@@ -550,6 +658,7 @@ mod tests {
         assert_eq!(ResultViewMode::Model.label(), "Model");
         assert_eq!(ResultViewMode::Deformed.label(), "Deformed");
         assert_eq!(ResultViewMode::Displacement.label(), "Displacement");
+        assert_eq!(ResultViewMode::Contour.label(), "Contour");
         assert_eq!(ResultViewMode::Reaction.label(), "Reaction");
         assert_eq!(ResultViewMode::MemberEndForces.label(), "End Forces");
     }
@@ -563,6 +672,7 @@ mod tests {
         assert!(d.show_undeformed);
         assert!(d.show_grid);
         assert!((d.deformation_scale - 100.0).abs() < 1e-15);
+        assert_eq!(d.contour_bands, 8);
     }
 
     #[test]
@@ -794,6 +904,84 @@ mod tests {
         let c_above = magnitude_color(2.0);
         let c_one = magnitude_color(1.0);
         assert_eq!(c_above, c_one);
+    }
+
+    // ── contour_band_color ──
+
+    #[test]
+    fn band_color_samples_the_ramp_at_band_centres() {
+        // First band centre is 0.5/8 = 0.0625, last is 7.5/8 = 0.9375.
+        assert_eq!(contour_band_color(0, 8), magnitude_color(0.0625));
+        assert_eq!(contour_band_color(7, 8), magnitude_color(0.9375));
+        // The ramp runs blue → red, so the ends are distinct.
+        assert_ne!(contour_band_color(0, 8), contour_band_color(7, 8));
+    }
+
+    #[test]
+    fn band_color_clamps_out_of_range_and_handles_zero_bands() {
+        // Band index above the count clamps to the last band.
+        assert_eq!(contour_band_color(99, 8), contour_band_color(7, 8));
+        // Zero bands falls back to the ramp's low end (no panic / divide-by-zero).
+        assert_eq!(contour_band_color(0, 0), magnitude_color(0.0));
+    }
+
+    // ── contour_values ──
+
+    #[test]
+    fn contour_values_total_matches_translational_magnitude() {
+        let disp = [3.0, 4.0, 0.0, 9.0, 9.0, 9.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0];
+        let vals = contour_values(&disp, 2, ContourQuantity::Total);
+        assert_eq!(vals, vec![5.0, 5.0]);
+    }
+
+    #[test]
+    fn contour_values_component_is_absolute() {
+        let disp = [3.0, -4.0, 5.0, 6.0, -7.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        assert_eq!(
+            contour_values(&disp, 2, ContourQuantity::Ux),
+            vec![3.0, 0.0]
+        );
+        assert_eq!(
+            contour_values(&disp, 2, ContourQuantity::Uy),
+            vec![4.0, 0.0]
+        );
+        assert_eq!(
+            contour_values(&disp, 2, ContourQuantity::Uz),
+            vec![5.0, 0.0]
+        );
+        assert_eq!(
+            contour_values(&disp, 2, ContourQuantity::Rx),
+            vec![6.0, 0.0]
+        );
+        assert_eq!(
+            contour_values(&disp, 2, ContourQuantity::Ry),
+            vec![7.0, 0.0]
+        );
+        assert_eq!(
+            contour_values(&disp, 2, ContourQuantity::Rz),
+            vec![8.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn contour_values_defends_short_and_non_finite_input() {
+        // Second node's data is missing → 0.0 for it.
+        let disp = [1.0, 2.0, 2.0, 0.0, 0.0, 0.0];
+        assert_eq!(
+            contour_values(&disp, 2, ContourQuantity::Ux),
+            vec![1.0, 0.0]
+        );
+        // Non-finite component collapses to 0.0.
+        let disp = [f64::NAN, 0.0, 0.0, 0.0, 0.0, 0.0];
+        assert_eq!(contour_values(&disp, 1, ContourQuantity::Ux), vec![0.0]);
+    }
+
+    #[test]
+    fn contour_quantity_labels_and_all() {
+        assert_eq!(ContourQuantity::default(), ContourQuantity::Total);
+        assert_eq!(ContourQuantity::ALL.len(), 7);
+        assert_eq!(ContourQuantity::Uz.label(), "|Uz|");
+        assert_eq!(ContourQuantity::Total.label(), "Total |u|");
     }
 
     // ── fmt_eng ──

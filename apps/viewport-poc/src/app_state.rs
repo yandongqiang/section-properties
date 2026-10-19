@@ -6,10 +6,16 @@
 //! [`Project::solve`].
 
 use section_properties::SolverSelection;
-use structural_analysis::{FrameAnalysisResult3D, FrameSolver3D};
+use structural_analysis::{
+    ConcreteMaterial, DesignCode, Dof3D, ExcitationDirection, FrameAnalysisResult3D, FrameModel3D,
+    FrameSolver3D, LoadSource, MemberDesignSpec, ModalCombination, RcDesignCode, RcDesignReport,
+    RcMemberDesignSpec, RcSection, RebarMaterial, ResponseSpectrum, SectionSlenderness,
+    SteelDesignReport, SteelMaterial, SteelSection, check_rc_members, check_steel_members,
+};
 
 use crate::display;
 use crate::edit_model::{ComboTerm, EditModel, LoadCaseId};
+use crate::scene::equivalent_rectangle;
 
 // ── Messages ───────────────────────────────────────────────────────────
 
@@ -150,6 +156,300 @@ impl SolverBackend {
     }
 }
 
+// ── Analysis type ──────────────────────────────────────────────────────
+
+/// Which analysis the project runs when the user presses **Run**.
+///
+/// The 3-D frame crate offers a linear-static solve and an eigen-solver for
+/// natural frequencies and mode shapes; the GUI exposes the choice here.
+/// A modal run is stored as one "case" per mode (the mode shape becomes the
+/// displacement field), so it flows through the existing result selector,
+/// viewport and report unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnalysisKind {
+    /// Linear static analysis (one solve per load case).
+    #[default]
+    Static,
+    /// Natural-frequency (modal) analysis.
+    Modal,
+    /// Linear eigenvalue (Euler) buckling analysis.
+    Buckling,
+    /// Response-spectrum analysis of a design spectrum.
+    ResponseSpectrum,
+}
+
+impl AnalysisKind {
+    /// All analysis types in menu order.
+    pub const ALL: [AnalysisKind; 4] = [
+        AnalysisKind::Static,
+        AnalysisKind::Modal,
+        AnalysisKind::Buckling,
+        AnalysisKind::ResponseSpectrum,
+    ];
+
+    /// Short label for the GUI combo box.
+    pub const fn label(self) -> &'static str {
+        match self {
+            AnalysisKind::Static => "Static",
+            AnalysisKind::Modal => "Modal",
+            AnalysisKind::Buckling => "Buckling",
+            AnalysisKind::ResponseSpectrum => "Response spectrum",
+        }
+    }
+
+    /// One-line description for the GUI hint.
+    pub const fn hint(self) -> &'static str {
+        match self {
+            AnalysisKind::Static => {
+                "Linear static: one solve per load case, with reactions and member end forces."
+            }
+            AnalysisKind::Modal => {
+                "Natural frequencies and mode shapes (lumped mass). Pick a mode in the result selector."
+            }
+            AnalysisKind::Buckling => {
+                "Elastic critical load factors from the active load case. Pick a factor in the result selector."
+            }
+            AnalysisKind::ResponseSpectrum => {
+                "Peak response to a design spectrum in one direction (modal superposition)."
+            }
+        }
+    }
+}
+
+/// Ground-motion direction for a response-spectrum analysis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpectralAxis {
+    /// Global X translation.
+    #[default]
+    X,
+    /// Global Y translation.
+    Y,
+    /// Global Z translation.
+    Z,
+}
+
+impl SpectralAxis {
+    /// All axes in menu order.
+    pub const ALL: [SpectralAxis; 3] = [SpectralAxis::X, SpectralAxis::Y, SpectralAxis::Z];
+
+    /// Short label for the GUI combo box.
+    pub const fn label(self) -> &'static str {
+        match self {
+            SpectralAxis::X => "X",
+            SpectralAxis::Y => "Y",
+            SpectralAxis::Z => "Z",
+        }
+    }
+
+    fn to_direction(self) -> ExcitationDirection {
+        match self {
+            SpectralAxis::X => ExcitationDirection::X,
+            SpectralAxis::Y => ExcitationDirection::Y,
+            SpectralAxis::Z => ExcitationDirection::Z,
+        }
+    }
+}
+
+/// How peak modal responses are combined in a response-spectrum analysis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpectralCombination {
+    /// Square root of the sum of squares.
+    #[default]
+    Srss,
+    /// Complete quadratic combination, 5 % damping.
+    Cqc,
+    /// Sum of absolute values (most conservative).
+    AbsoluteSum,
+}
+
+impl SpectralCombination {
+    /// All rules in menu order.
+    pub const ALL: [SpectralCombination; 3] = [
+        SpectralCombination::Srss,
+        SpectralCombination::Cqc,
+        SpectralCombination::AbsoluteSum,
+    ];
+
+    /// Short label for the GUI combo box.
+    pub const fn label(self) -> &'static str {
+        match self {
+            SpectralCombination::Srss => "SRSS",
+            SpectralCombination::Cqc => "CQC (5%)",
+            SpectralCombination::AbsoluteSum => "Absolute sum",
+        }
+    }
+
+    fn to_combination(self) -> ModalCombination {
+        match self {
+            SpectralCombination::Srss => ModalCombination::Srss,
+            SpectralCombination::Cqc => ModalCombination::Cqc(0.05),
+            SpectralCombination::AbsoluteSum => ModalCombination::AbsoluteSum,
+        }
+    }
+}
+
+/// Default design spectrum: `(period [s], Sa [m/s²])` points.
+pub const DEFAULT_SPECTRUM: [(f64, f64); 4] = [(0.0, 2.5), (0.5, 2.5), (2.0, 0.625), (4.0, 0.3125)];
+
+/// Default number of modes requested by a modal analysis.
+pub const DEFAULT_N_MODES: usize = 6;
+
+// ── Design checks ──────────────────────────────────────────────────────
+
+/// Which member design check the GUI runs on a solved model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DesignType {
+    /// No design check.
+    #[default]
+    None,
+    /// Steel member strength checks (AISC 360 LRFD / GB 50017).
+    Steel,
+    /// Reinforced-concrete member checks (ACI 318 / GB 50010).
+    Concrete,
+}
+
+impl DesignType {
+    /// All design types in menu order.
+    pub const ALL: [DesignType; 3] = [DesignType::None, DesignType::Steel, DesignType::Concrete];
+
+    /// Short label for the GUI combo box.
+    pub const fn label(self) -> &'static str {
+        match self {
+            DesignType::None => "None",
+            DesignType::Steel => "Steel",
+            DesignType::Concrete => "Concrete",
+        }
+    }
+
+    /// One-line description for the GUI hint.
+    pub const fn hint(self) -> &'static str {
+        match self {
+            DesignType::None => "No design check is run.",
+            DesignType::Steel => {
+                "Steel member strength checks (DCR) from the current result, assuming an equivalent rectangular section."
+            }
+            DesignType::Concrete => {
+                "Reinforced-concrete member checks (DCR) from the current result, assuming an equivalent rectangular section with default reinforcement."
+            }
+        }
+    }
+}
+
+/// Steel design code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SteelDesignStandard {
+    /// AISC 360-16 LRFD.
+    #[default]
+    Aisc360Lrfd,
+    /// GB 50017-2017.
+    Gb50017,
+}
+
+impl SteelDesignStandard {
+    /// All codes in menu order.
+    pub const ALL: [SteelDesignStandard; 2] = [
+        SteelDesignStandard::Aisc360Lrfd,
+        SteelDesignStandard::Gb50017,
+    ];
+
+    /// Short label for the GUI combo box.
+    pub const fn label(self) -> &'static str {
+        match self {
+            SteelDesignStandard::Aisc360Lrfd => "AISC 360 LRFD",
+            SteelDesignStandard::Gb50017 => "GB 50017",
+        }
+    }
+
+    fn to_design_code(self) -> DesignCode {
+        match self {
+            SteelDesignStandard::Aisc360Lrfd => DesignCode::Aisc360Lrfd,
+            SteelDesignStandard::Gb50017 => DesignCode::Gb50017,
+        }
+    }
+}
+
+/// Default steel yield strength (Pa) — grade S250 / Q235-ish.
+pub const DEFAULT_STEEL_FY: f64 = 250.0e6;
+
+/// Default effective-length factor for buckling.
+pub const DEFAULT_STEEL_K: f64 = 1.0;
+
+/// Concrete design code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConcreteDesignStandard {
+    /// ACI 318-19 LRFD (SI).
+    #[default]
+    Aci318,
+    /// GB 50010-2010.
+    Gb50010,
+}
+
+impl ConcreteDesignStandard {
+    /// All codes in menu order.
+    pub const ALL: [ConcreteDesignStandard; 2] = [
+        ConcreteDesignStandard::Aci318,
+        ConcreteDesignStandard::Gb50010,
+    ];
+
+    /// Short label for the GUI combo box.
+    pub const fn label(self) -> &'static str {
+        match self {
+            ConcreteDesignStandard::Aci318 => "ACI 318 LRFD",
+            ConcreteDesignStandard::Gb50010 => "GB 50010",
+        }
+    }
+
+    fn to_design_code(self) -> RcDesignCode {
+        match self {
+            ConcreteDesignStandard::Aci318 => RcDesignCode::Aci318,
+            ConcreteDesignStandard::Gb50010 => RcDesignCode::Gb50010,
+        }
+    }
+}
+
+/// Default concrete compressive strength `f'c` (Pa): C30.
+pub const DEFAULT_CONCRETE_FC: f64 = 30.0e6;
+
+/// Default concrete tensile strength as a fraction of `f'c`.
+///
+/// The frame section model carries no concrete tensile strength, so the GB 50010
+/// shear check derives `ft` from `f'c` with this ratio (≈ 0.07, close to C30).
+pub const DEFAULT_CONCRETE_FT_FRACTION: f64 = 0.07;
+
+/// Default rebar yield strength (Pa): grade HRB400.
+pub const DEFAULT_REBAR_FY: f64 = 420.0e6;
+
+/// Default rebar elastic modulus (Pa).
+pub const DEFAULT_REBAR_ES: f64 = 200.0e9;
+
+/// Effective-depth fraction of the gross depth (`d = 0.9·h`).
+const RC_DEPTH_FRACTION: f64 = 0.9;
+
+/// Compression-steel depth fraction of the gross depth (`d' = 0.1·h`).
+const RC_COMPRESSION_DEPTH_FRACTION: f64 = 0.1;
+
+/// Default tension-reinforcement ratio (`As/bh`).
+const RC_TENSION_RATIO: f64 = 0.01;
+
+/// Default total stirrup area (m²): 2 legs of Ø10.
+const RC_STIRRUP_AREA: f64 = 2.0 * std::f64::consts::PI * 2.5e-5;
+
+/// Default stirrup spacing (m).
+const RC_STIRRUP_SPACING: f64 = 0.15;
+
+/// Result of a design run on the current model.
+#[derive(Debug, Clone)]
+pub enum DesignOutcome {
+    /// No design type selected.
+    None,
+    /// A steel design report over the checked members.
+    Steel(SteelDesignReport),
+    /// A reinforced-concrete design report over the checked members.
+    Concrete(RcDesignReport),
+    /// The check could not be run; the message explains why.
+    Failed(String),
+}
+
 // ── Analysis result ────────────────────────────────────────────────────
 
 /// Which solved result the display surfaces: one load case, or one
@@ -183,6 +483,7 @@ pub struct AnalysisResult {
     pub combinations: Vec<ComboResult>,
     solved_revision: u64,
     solved_backend: SolverBackend,
+    kind: AnalysisKind,
 }
 
 /// One load case's solved result.
@@ -211,12 +512,14 @@ impl AnalysisResult {
         combinations: Vec<ComboResult>,
         solved_revision: u64,
         solved_backend: SolverBackend,
+        kind: AnalysisKind,
     ) -> Self {
         Self {
             cases,
             combinations,
             solved_revision,
             solved_backend,
+            kind,
         }
     }
 
@@ -228,6 +531,11 @@ impl AnalysisResult {
     /// Solver backend that produced this result.
     pub fn solved_backend(&self) -> SolverBackend {
         self.solved_backend
+    }
+
+    /// Analysis type that produced this result.
+    pub fn kind(&self) -> AnalysisKind {
+        self.kind
     }
 
     /// A load case's result, if that case was solved.
@@ -325,6 +633,32 @@ pub struct Project {
     pub analysis: Option<AnalysisResult>,
     /// Solver backend selected for the next solve.
     solver_backend: SolverBackend,
+    /// Analysis type selected for the next solve.
+    analysis_kind: AnalysisKind,
+    /// Number of modes requested by the next modal solve.
+    n_modes: usize,
+    /// Ground-motion direction for the next response-spectrum solve.
+    spectral_axis: SpectralAxis,
+    /// Modal-combination rule for the next response-spectrum solve.
+    spectral_combination: SpectralCombination,
+    /// Design spectrum `(period [s], Sa [m/s²])` points.
+    spectrum_points: Vec<(f64, f64)>,
+    /// Member design check selected for the GUI.
+    design_type: DesignType,
+    /// Steel design code.
+    steel_standard: SteelDesignStandard,
+    /// Steel yield strength (Pa).
+    steel_fy: f64,
+    /// Effective-length factor for buckling about local y.
+    steel_k_y: f64,
+    /// Effective-length factor for buckling about local z.
+    steel_k_z: f64,
+    /// Concrete design code.
+    concrete_standard: ConcreteDesignStandard,
+    /// Concrete compressive strength `f'c` (Pa).
+    concrete_fc: f64,
+    /// Rebar yield strength (Pa).
+    rebar_fy: f64,
     last_solve_failed: bool,
     /// Message from the most recent failed solve attempt (for the job panel).
     last_solve_error: Option<String>,
@@ -349,6 +683,19 @@ impl Project {
             model: None,
             analysis: None,
             solver_backend: SolverBackend::default(),
+            analysis_kind: AnalysisKind::default(),
+            n_modes: DEFAULT_N_MODES,
+            spectral_axis: SpectralAxis::default(),
+            spectral_combination: SpectralCombination::default(),
+            spectrum_points: DEFAULT_SPECTRUM.to_vec(),
+            design_type: DesignType::default(),
+            steel_standard: SteelDesignStandard::default(),
+            steel_fy: DEFAULT_STEEL_FY,
+            steel_k_y: DEFAULT_STEEL_K,
+            steel_k_z: DEFAULT_STEEL_K,
+            concrete_standard: ConcreteDesignStandard::default(),
+            concrete_fc: DEFAULT_CONCRETE_FC,
+            rebar_fy: DEFAULT_REBAR_FY,
             last_solve_failed: false,
             last_solve_error: None,
             active_result_id: LoadCaseId(0),
@@ -371,7 +718,9 @@ impl Project {
         match (&self.model, &self.analysis) {
             (None, _) | (Some(_), None) => AnalysisStatus::NeverSolved,
             (Some(model), Some(a)) => {
-                if a.solved_revision == model.revision() && a.solved_backend == self.solver_backend
+                if a.solved_revision == model.revision()
+                    && a.solved_backend == self.solver_backend
+                    && a.kind == self.analysis_kind
                 {
                     AnalysisStatus::Current
                 } else {
@@ -398,6 +747,357 @@ impl Project {
     /// Reset solver options to their defaults (currently just the backend).
     pub fn reset_solver_options(&mut self) {
         self.solver_backend = SolverBackend::default();
+    }
+
+    /// Analysis type selected for the next solve.
+    pub fn analysis_kind(&self) -> AnalysisKind {
+        self.analysis_kind
+    }
+
+    /// Select the analysis type.
+    ///
+    /// Existing results become [`AnalysisStatus::Stale`] when the type
+    /// differs from the one that produced them — the panel prompts a re-run
+    /// rather than presenting a static result as a modal one (or vice versa).
+    pub fn set_analysis_kind(&mut self, kind: AnalysisKind) {
+        self.analysis_kind = kind;
+    }
+
+    /// Number of modes requested by a modal analysis.
+    pub fn n_modes(&self) -> usize {
+        self.n_modes
+    }
+
+    /// Set the number of modes for the next modal solve (clamped to at least 1).
+    pub fn set_n_modes(&mut self, n_modes: usize) {
+        self.n_modes = n_modes.max(1);
+    }
+
+    /// Ground-motion direction for the next response-spectrum solve.
+    pub fn spectral_axis(&self) -> SpectralAxis {
+        self.spectral_axis
+    }
+
+    /// Select the ground-motion direction.
+    pub fn set_spectral_axis(&mut self, axis: SpectralAxis) {
+        self.spectral_axis = axis;
+    }
+
+    /// Modal-combination rule for the next response-spectrum solve.
+    pub fn spectral_combination(&self) -> SpectralCombination {
+        self.spectral_combination
+    }
+
+    /// Select the modal-combination rule.
+    pub fn set_spectral_combination(&mut self, combination: SpectralCombination) {
+        self.spectral_combination = combination;
+    }
+
+    /// The design spectrum `(period [s], Sa [m/s²])` points.
+    pub fn spectrum_points(&self) -> &[(f64, f64)] {
+        &self.spectrum_points
+    }
+
+    /// Update one spectrum point (clamped index; non-finite input is ignored).
+    pub fn set_spectrum_point(&mut self, index: usize, period: f64, sa: f64) {
+        if !period.is_finite() || !sa.is_finite() {
+            return;
+        }
+        if let Some(point) = self.spectrum_points.get_mut(index) {
+            point.0 = period.max(0.0);
+            point.1 = sa;
+        }
+    }
+
+    /// Append a spectrum point (a short default tail keeps it valid).
+    pub fn add_spectrum_point(&mut self) {
+        let period = self
+            .spectrum_points
+            .last()
+            .map(|p| p.0 + 1.0)
+            .unwrap_or(0.0);
+        let sa = self.spectrum_points.last().map(|p| p.1).unwrap_or(1.0);
+        self.spectrum_points.push((period, sa));
+    }
+
+    /// Remove one spectrum point (never removes the last remaining point).
+    pub fn remove_spectrum_point(&mut self, index: usize) {
+        if self.spectrum_points.len() > 1 && index < self.spectrum_points.len() {
+            self.spectrum_points.remove(index);
+        }
+    }
+
+    /// Restore the built-in default design spectrum.
+    pub fn reset_spectrum(&mut self) {
+        self.spectrum_points = DEFAULT_SPECTRUM.to_vec();
+    }
+
+    /// Member design check selected for the GUI.
+    pub fn design_type(&self) -> DesignType {
+        self.design_type
+    }
+
+    /// Select the member design check.
+    pub fn set_design_type(&mut self, design_type: DesignType) {
+        self.design_type = design_type;
+    }
+
+    /// Steel design code.
+    pub fn steel_standard(&self) -> SteelDesignStandard {
+        self.steel_standard
+    }
+
+    /// Select the steel design code.
+    pub fn set_steel_standard(&mut self, standard: SteelDesignStandard) {
+        self.steel_standard = standard;
+    }
+
+    /// Steel yield strength (Pa).
+    pub fn steel_fy(&self) -> f64 {
+        self.steel_fy
+    }
+
+    /// Set the steel yield strength (Pa).  Non-finite or non-positive values
+    /// are ignored so the design input never becomes invalid.
+    pub fn set_steel_fy(&mut self, fy: f64) {
+        if fy.is_finite() && fy > 0.0 {
+            self.steel_fy = fy;
+        }
+    }
+
+    /// Effective-length factor for buckling about local y.
+    pub fn steel_k_y(&self) -> f64 {
+        self.steel_k_y
+    }
+
+    /// Set the local-y effective-length factor (clamped to `> 0`).
+    pub fn set_steel_k_y(&mut self, k: f64) {
+        if k.is_finite() && k > 0.0 {
+            self.steel_k_y = k;
+        }
+    }
+
+    /// Effective-length factor for buckling about local z.
+    pub fn steel_k_z(&self) -> f64 {
+        self.steel_k_z
+    }
+
+    /// Set the local-z effective-length factor (clamped to `> 0`).
+    pub fn set_steel_k_z(&mut self, k: f64) {
+        if k.is_finite() && k > 0.0 {
+            self.steel_k_z = k;
+        }
+    }
+
+    /// Concrete design code.
+    pub fn concrete_standard(&self) -> ConcreteDesignStandard {
+        self.concrete_standard
+    }
+
+    /// Select the concrete design code.
+    pub fn set_concrete_standard(&mut self, standard: ConcreteDesignStandard) {
+        self.concrete_standard = standard;
+    }
+
+    /// Concrete compressive strength `f'c` (Pa).
+    pub fn concrete_fc(&self) -> f64 {
+        self.concrete_fc
+    }
+
+    /// Set the concrete compressive strength (Pa).  Non-finite or non-positive
+    /// values are ignored so the design input never becomes invalid.
+    pub fn set_concrete_fc(&mut self, fc: f64) {
+        if fc.is_finite() && fc > 0.0 {
+            self.concrete_fc = fc;
+        }
+    }
+
+    /// Rebar yield strength (Pa).
+    pub fn rebar_fy(&self) -> f64 {
+        self.rebar_fy
+    }
+
+    /// Set the rebar yield strength (Pa).  Non-finite or non-positive values are
+    /// ignored so the design input never becomes invalid.
+    pub fn set_rebar_fy(&mut self, fy: f64) {
+        if fy.is_finite() && fy > 0.0 {
+            self.rebar_fy = fy;
+        }
+    }
+
+    /// Run the selected member design check against the current result.
+    ///
+    /// Returns [`DesignOutcome::None`] when no design type is selected, a
+    /// [`DesignOutcome::Failed`] message when the model or result is missing,
+    /// or a [`DesignOutcome::Steel`] report on success.
+    ///
+    /// # Section model
+    ///
+    /// The frame model stores only `(A, Iy, Iz, J)` per member, so the section
+    /// moduli and shear areas that steel design needs are derived from an
+    /// **equivalent rectangle** (the strong second moment is reproduced
+    /// exactly; the weak axis and shear areas are approximations).  Effective
+    /// lengths default to the member length with the configured `k` factors.
+    pub fn run_design(&self) -> DesignOutcome {
+        match self.design_type {
+            DesignType::None => DesignOutcome::None,
+            DesignType::Steel => self.run_steel_design(),
+            DesignType::Concrete => self.run_concrete_design(),
+        }
+    }
+
+    fn run_steel_design(&self) -> DesignOutcome {
+        let Some(edit) = self.model.as_ref() else {
+            return DesignOutcome::Failed("No model loaded.".to_string());
+        };
+        let Some(result) = self.analysis_result() else {
+            return DesignOutcome::Failed(
+                "No current result \u{2014} run the analysis first.".to_string(),
+            );
+        };
+        let frame = match edit.to_frame_model() {
+            Ok(f) => f,
+            Err(e) => return DesignOutcome::Failed(e.message()),
+        };
+        let code = self.steel_standard.to_design_code();
+        let mut specs = Vec::with_capacity(frame.n_members());
+        for mi in 0..frame.n_members() {
+            if frame.member(mi).is_none() {
+                continue;
+            }
+            let len = member_length(&frame, mi);
+            let (area, iy, iz, e) = {
+                let Some(edit_member) = edit.members().get(mi) else {
+                    continue;
+                };
+                let s = &edit_member.section;
+                (s.area(), s.iy(), s.iz(), s.E())
+            };
+            if !(len.is_finite() && len > 0.0) {
+                continue;
+            }
+            let (dim_y, dim_z) = equivalent_rectangle(area, iy, iz, len);
+            // Elastic section moduli of the equivalent rectangle:
+            //   My resists bending about local y → S_y = dim_y·dim_z² / 6
+            //   Mz resists bending about local z → S_z = dim_z·dim_y² / 6
+            let sy = dim_y * dim_z * dim_z / 6.0;
+            let sz = dim_z * dim_y * dim_y / 6.0;
+            // Timoshenko shear-correction factor for a solid rectangle.
+            let shear = 5.0 / 6.0 * area;
+            let section = match SteelSection::from_properties(
+                area,
+                iy,
+                iz,
+                sy,
+                sz,
+                None,
+                None,
+                shear,
+                shear,
+                SectionSlenderness::Compact,
+            ) {
+                Ok(s) => s,
+                Err(e) => return DesignOutcome::Failed(format!("Member {mi} section: {e}")),
+            };
+            let material = match SteelMaterial::new(self.steel_fy, e) {
+                Ok(m) => m,
+                Err(e) => return DesignOutcome::Failed(format!("Member {mi} material: {e}")),
+            };
+            specs.push(MemberDesignSpec {
+                member_idx: mi,
+                code,
+                material,
+                section,
+                k_y: self.steel_k_y,
+                k_z: self.steel_k_z,
+                l_y: len,
+                l_z: len,
+            });
+        }
+        if specs.is_empty() {
+            return DesignOutcome::Failed("No members with a valid section to check.".to_string());
+        }
+        match check_steel_members(&frame, result, &specs) {
+            Ok(report) => DesignOutcome::Steel(report),
+            Err(e) => DesignOutcome::Failed(format!("Steel design failed: {e}")),
+        }
+    }
+
+    fn run_concrete_design(&self) -> DesignOutcome {
+        let Some(edit) = self.model.as_ref() else {
+            return DesignOutcome::Failed("No model loaded.".to_string());
+        };
+        let Some(result) = self.analysis_result() else {
+            return DesignOutcome::Failed(
+                "No current result \u{2014} run the analysis first.".to_string(),
+            );
+        };
+        let frame = match edit.to_frame_model() {
+            Ok(f) => f,
+            Err(e) => return DesignOutcome::Failed(e.message()),
+        };
+        let code = self.concrete_standard.to_design_code();
+        let concrete = match ConcreteMaterial::with_tensile(
+            self.concrete_fc,
+            self.concrete_fc * DEFAULT_CONCRETE_FT_FRACTION,
+        ) {
+            Ok(m) => m,
+            Err(e) => return DesignOutcome::Failed(format!("Concrete material: {e}")),
+        };
+        let rebar = match RebarMaterial::new(self.rebar_fy, DEFAULT_REBAR_ES) {
+            Ok(m) => m,
+            Err(e) => return DesignOutcome::Failed(format!("Rebar material: {e}")),
+        };
+        let mut specs = Vec::with_capacity(frame.n_members());
+        for mi in 0..frame.n_members() {
+            if frame.member(mi).is_none() {
+                continue;
+            }
+            let len = member_length(&frame, mi);
+            let (area, iy, iz) = {
+                let Some(edit_member) = edit.members().get(mi) else {
+                    continue;
+                };
+                let s = &edit_member.section;
+                (s.area(), s.iy(), s.iz())
+            };
+            if !(len.is_finite() && len > 0.0) {
+                continue;
+            }
+            // Equivalent rectangle: strong axis to the depth `h`, weak axis to
+            // the width `b` (bending about local z, the default axis).
+            let (dim_y, dim_z) = equivalent_rectangle(area, iy, iz, len);
+            let (b, h) = (dim_z, dim_y);
+            let gross = b * h;
+            let section = match RcSection::new(
+                b,
+                h,
+                h * RC_DEPTH_FRACTION,
+                h * RC_COMPRESSION_DEPTH_FRACTION,
+                RC_TENSION_RATIO * gross,
+                0.0,
+                RC_STIRRUP_AREA,
+                RC_STIRRUP_SPACING,
+            ) {
+                Ok(s) => s,
+                Err(e) => return DesignOutcome::Failed(format!("Member {mi} section: {e}")),
+            };
+            specs.push(RcMemberDesignSpec {
+                member_idx: mi,
+                concrete,
+                rebar,
+                section,
+                moment_axis: Dof3D::Rz,
+                code,
+            });
+        }
+        if specs.is_empty() {
+            return DesignOutcome::Failed("No members with a valid section to check.".to_string());
+        }
+        match check_rc_members(&frame, result, &specs) {
+            Ok(report) => DesignOutcome::Concrete(report),
+            Err(e) => DesignOutcome::Failed(format!("Concrete design failed: {e}")),
+        }
     }
 
     /// Message from the most recent failed solve attempt, if any.
@@ -481,7 +1181,13 @@ impl Project {
         Some(match self.active_result_kind {
             ActiveResult::Case => {
                 let c = a.cases.iter().find(|c| c.case == self.active_result_id)?;
-                format!("Case {}", c.name)
+                let prefix = match self.analysis_kind {
+                    AnalysisKind::Static => "Case ",
+                    AnalysisKind::Modal
+                    | AnalysisKind::Buckling
+                    | AnalysisKind::ResponseSpectrum => "",
+                };
+                format!("{prefix}{}", c.name)
             }
             ActiveResult::Combination => {
                 let c = a
@@ -490,6 +1196,39 @@ impl Project {
                     .find(|c| c.combination == self.active_result_id)?;
                 format!("Combo {}", c.name)
             }
+        })
+    }
+
+    /// Raw (unprefixed) name of the currently displayed result.
+    pub fn active_result_name(&self) -> Option<String> {
+        let a = self.analysis.as_ref()?;
+        match self.active_result_kind {
+            ActiveResult::Case => a
+                .cases
+                .iter()
+                .find(|c| c.case == self.active_result_id)
+                .map(|c| c.name.clone()),
+            ActiveResult::Combination => a
+                .combinations
+                .iter()
+                .find(|c| c.combination == self.active_result_id)
+                .map(|c| c.name.clone()),
+        }
+    }
+
+    /// The [`LoadSource`] describing the currently displayed result, for
+    /// plain-text reports (a case or a combination, by name).
+    pub fn active_result_source(&self) -> Option<LoadSource> {
+        let name = self.active_result_name()?;
+        Some(match self.active_result_kind {
+            ActiveResult::Case => LoadSource::LoadCase {
+                name,
+                has_prescribed_displacements: false,
+            },
+            ActiveResult::Combination => LoadSource::LoadCombination {
+                name,
+                terms: Vec::new(),
+            },
         })
     }
 
@@ -546,6 +1285,17 @@ impl Project {
     /// Internal: produce a new analysis result without touching the
     /// failed flag.  Only modifies `self.analysis` on success.
     fn run_analysis(&mut self) -> Result<(), String> {
+        match self.analysis_kind {
+            AnalysisKind::Static => self.run_static_analysis(),
+            AnalysisKind::Modal => self.run_modal_analysis(),
+            AnalysisKind::Buckling => self.run_buckling_analysis(),
+            AnalysisKind::ResponseSpectrum => self.run_response_spectrum_analysis(),
+        }
+    }
+
+    /// One linear-static solve per load case, then combinations by linear
+    /// superposition (exact for linear analysis).
+    fn run_static_analysis(&mut self) -> Result<(), String> {
         let edit = self.model.as_ref().ok_or("No model loaded")?;
         let revision = edit.revision();
         let backend = self.solver_backend;
@@ -605,11 +1355,148 @@ impl Project {
             });
         }
 
-        self.analysis = Some(AnalysisResult::new(cases, combinations, revision, backend));
+        self.analysis = Some(AnalysisResult::new(
+            cases,
+            combinations,
+            revision,
+            backend,
+            AnalysisKind::Static,
+        ));
+        self.fixup_result_selection();
+        Ok(())
+    }
 
-        // Keep the display selection valid: if the previously selected case
-        // or combination no longer exists in the fresh result, fall back to
-        // the first solved load case.
+    /// Natural-frequency (modal) analysis.
+    ///
+    /// Mass comes from each member's `density × area` (the same mass used by
+    /// self weight); `n_modes` shapes are computed and stored as one result
+    /// "case" per mode, with zero reactions and end forces.  The existing
+    /// deformed/displacement view then renders the selected mode shape.
+    fn run_modal_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+        let n_modes = self.n_modes.max(1);
+
+        let mut frame_model = edit.to_frame_model().map_err(|e| e.message())?;
+        for (mi, member) in edit.members().iter().enumerate() {
+            let mass_per_length = member.density * member.section.area();
+            frame_model
+                .set_member_mass_per_length(mi, mass_per_length)
+                .map_err(|e| format!("{e}"))?;
+        }
+
+        let modal = frame_model.modal(n_modes).map_err(|e| format!("{e}"))?;
+        let shapes = (0..modal.len()).filter_map(|k| {
+            let shape = modal.mode_shape(k)?.to_vec();
+            let frequency = modal.frequency(k).unwrap_or(0.0);
+            Some((format!("Mode {} (f = {frequency:.4} Hz)", k + 1), shape))
+        });
+        let cases = mode_cases_from_shapes(&frame_model, shapes);
+        self.analysis = Some(AnalysisResult::new(
+            cases,
+            Vec::new(),
+            revision,
+            backend,
+            AnalysisKind::Modal,
+        ));
+        self.fixup_result_selection();
+        Ok(())
+    }
+
+    /// Elastic (linear / Euler) buckling analysis of the **active** load case.
+    ///
+    /// The active case supplies the reference axial forces; `n_modes` critical
+    /// load factors are computed and stored as one result "case" per mode.
+    /// A model with no compressive axial force has no critical load (the
+    /// solver reports an error), which is surfaced rather than faked.
+    fn run_buckling_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+        let n_modes = self.n_modes.max(1);
+        let case = edit.active_case();
+
+        let frame_model = edit
+            .to_frame_model_for_case(case)
+            .map_err(|e| e.message())?;
+        let buckling = frame_model.buckling(n_modes).map_err(|e| format!("{e}"))?;
+        let shapes = (0..buckling.len()).filter_map(|k| {
+            let shape = buckling.mode_shape(k)?.to_vec();
+            let factor = buckling.load_factor(k).unwrap_or(0.0);
+            Some((format!("Mode {} (\u{03bb} = {factor:.4})", k + 1), shape))
+        });
+        let cases = mode_cases_from_shapes(&frame_model, shapes);
+        self.analysis = Some(AnalysisResult::new(
+            cases,
+            Vec::new(),
+            revision,
+            backend,
+            AnalysisKind::Buckling,
+        ));
+        self.fixup_result_selection();
+        Ok(())
+    }
+
+    /// Response-spectrum analysis of the design spectrum in one direction.
+    ///
+    /// Mass comes from each member's `density × area`; the peak modal
+    /// responses of `n_modes` modes are combined per
+    /// [`spectral_combination`](Self::spectral_combination).  The single
+    /// combined displacement field is stored as the sole result "case".
+    fn run_response_spectrum_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+        let n_modes = self.n_modes.max(1);
+        let axis = self.spectral_axis;
+        let combination = self.spectral_combination;
+
+        let spectrum =
+            ResponseSpectrum::new(self.spectrum_points.clone()).map_err(|e| format!("{e}"))?;
+
+        let mut frame_model = edit.to_frame_model().map_err(|e| e.message())?;
+        for (mi, member) in edit.members().iter().enumerate() {
+            let mass_per_length = member.density * member.section.area();
+            frame_model
+                .set_member_mass_per_length(mi, mass_per_length)
+                .map_err(|e| format!("{e}"))?;
+        }
+
+        let result = frame_model
+            .response_spectrum(
+                &axis.to_direction(),
+                &spectrum,
+                combination.to_combination(),
+                n_modes,
+            )
+            .map_err(|e| format!("{e}"))?;
+
+        let name = format!(
+            "Response Spectrum {} ({})",
+            axis.label(),
+            combination.label()
+        );
+        let cases = mode_cases_from_shapes(
+            &frame_model,
+            std::iter::once((name, result.displacements.clone())),
+        );
+        self.analysis = Some(AnalysisResult::new(
+            cases,
+            Vec::new(),
+            revision,
+            backend,
+            AnalysisKind::ResponseSpectrum,
+        ));
+        self.fixup_result_selection();
+        Ok(())
+    }
+
+    /// Point the display selection at a solved result after a solve.
+    ///
+    /// If the previously selected case or combination no longer exists in
+    /// the fresh result, fall back to the first solved load case.
+    fn fixup_result_selection(&mut self) {
         let still_present = match self.active_result_kind {
             ActiveResult::Case => matches!(
                 self.analysis.as_ref(),
@@ -629,7 +1516,6 @@ impl Project {
                 .map(|c| c.case)
                 .unwrap_or(LoadCaseId(0));
         }
-        Ok(())
     }
 
     /// Replace the current model, preserving the project name.
@@ -685,6 +1571,73 @@ impl Project {
         self.active_result_kind = ActiveResult::Case;
         self.active_result_id = case;
     }
+}
+
+// ── Design helpers ─────────────────────────────────────────────────────
+
+/// Euclidean length of a frame member, or `0.0` if its nodes are missing.
+fn member_length(frame: &FrameModel3D, member_idx: usize) -> f64 {
+    let Some(member) = frame.member(member_idx) else {
+        return 0.0;
+    };
+    let (Some(a), Some(b)) = (frame.node(member.node_i()), frame.node(member.node_j())) else {
+        return 0.0;
+    };
+    let (ax, ay, az) = a.coords();
+    let (bx, by, bz) = b.coords();
+    ((bx - ax).powi(2) + (by - ay).powi(2) + (bz - az).powi(2)).sqrt()
+}
+
+// ── Eigen-mode result synthesis ────────────────────────────────────────
+
+/// Build one result "case" per eigen-mode, sharing the model topology.
+///
+/// Modal and buckling results carry no load-dependent quantities, so the
+/// per-mode displacement vector is the mode shape and the reactions and
+/// member end forces are zero.  The synthesized [`FrameAnalysisResult3D`] is
+/// topology-identical to a static result, so the existing result selector,
+/// deformed/displacement viewport and report all work unchanged.
+fn mode_cases_from_shapes(
+    frame_model: &FrameModel3D,
+    shapes: impl Iterator<Item = (String, Vec<f64>)>,
+) -> Vec<CaseResult> {
+    let n_nodes = frame_model.n_nodes();
+    let n_members = frame_model.n_members();
+    let n_dof = 6 * n_nodes;
+    let node_coords: Vec<(f64, f64, f64)> = (0..n_nodes)
+        .filter_map(|i| frame_model.node(i).map(|n| n.coords()))
+        .collect();
+    let member_nodes: Vec<(usize, usize)> = (0..n_members)
+        .filter_map(|i| frame_model.member(i).map(|m| (m.node_i(), m.node_j())))
+        .collect();
+    let member_ref_vecs: Vec<[f64; 3]> = (0..n_members)
+        .filter_map(|i| frame_model.member(i).map(|m| m.ref_vec()))
+        .collect();
+
+    shapes
+        .enumerate()
+        .map(|(k, (name, mut displacements))| {
+            displacements.resize(n_dof, 0.0);
+            let result = FrameAnalysisResult3D {
+                displacements,
+                reactions: vec![0.0; n_dof],
+                member_end_forces: vec![[0.0; 12]; n_members],
+                spring_forces: Vec::new(),
+                ground_spring_forces: Vec::new(),
+                node_coords: node_coords.clone(),
+                member_nodes: member_nodes.clone(),
+                member_ref_vecs: member_ref_vecs.clone(),
+                constrained_dofs: Vec::new(),
+                n_nodes,
+                n_members,
+            };
+            CaseResult {
+                case: LoadCaseId(k as u32),
+                name,
+                result,
+            }
+        })
+        .collect()
 }
 
 // ── Model / result summaries ───────────────────────────────────────────
@@ -1458,5 +2411,346 @@ mod tests {
         assert_eq!(r.n_members, m.n_members);
         assert_eq!(r.total_dof, m.total_dof);
         assert_eq!(r.constrained_dof, m.constrained_dof);
+    }
+
+    // ── Analysis type (modal) ──
+
+    #[test]
+    fn analysis_kind_defaults_to_static() {
+        let p = Project::empty();
+        assert_eq!(p.analysis_kind(), AnalysisKind::Static);
+        assert_eq!(p.n_modes(), DEFAULT_N_MODES);
+        assert_eq!(
+            AnalysisKind::ALL,
+            [
+                AnalysisKind::Static,
+                AnalysisKind::Modal,
+                AnalysisKind::Buckling,
+                AnalysisKind::ResponseSpectrum
+            ]
+        );
+    }
+
+    #[test]
+    fn n_modes_is_clamped_to_at_least_one() {
+        let mut p = Project::empty();
+        p.set_n_modes(0);
+        assert_eq!(p.n_modes(), 1);
+        p.set_n_modes(7);
+        assert_eq!(p.n_modes(), 7);
+    }
+
+    #[test]
+    fn modal_solve_produces_one_case_per_mode() {
+        let mut p = Project::empty();
+        p.load_model("Portal".into(), model::build_portal_edit());
+        p.set_analysis_kind(AnalysisKind::Modal);
+        p.set_n_modes(3);
+        p.solve().unwrap();
+
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        let a = p.analysis.as_ref().unwrap();
+        assert_eq!(a.kind(), AnalysisKind::Modal);
+        assert!(!a.cases.is_empty());
+        assert!(a.combinations.is_empty());
+
+        // The selected mode's shape becomes the displacement field, sized to
+        // the full 6-DOF-per-node vector (so the existing renderer works).
+        let r = p.analysis_result().unwrap();
+        assert_eq!(r.displacements.len(), 6 * r.n_nodes);
+        assert!(r.displacements.iter().any(|v| v.abs() > 1e-9));
+        // Modal results carry no reactions or member end forces.
+        assert!(r.reactions.iter().all(|&v| v == 0.0));
+        assert!(
+            r.member_end_forces
+                .iter()
+                .all(|f| f.iter().all(|&v| v == 0.0))
+        );
+    }
+
+    #[test]
+    fn modal_frequencies_are_positive_and_increasing() {
+        let mut p = Project::empty();
+        p.load_model("Portal".into(), model::build_portal_edit());
+        p.set_analysis_kind(AnalysisKind::Modal);
+        p.set_n_modes(3);
+        p.solve().unwrap();
+
+        let a = p.analysis.as_ref().unwrap();
+        let freq = |name: &str| -> f64 {
+            name.split("f = ")
+                .nth(1)
+                .and_then(|s| s.split(" Hz").next())
+                .and_then(|s| s.parse().ok())
+                .expect("mode name embeds a frequency")
+        };
+        let mut previous = 0.0_f64;
+        for (i, c) in a.cases.iter().enumerate() {
+            assert!(c.name.starts_with(&format!("Mode {} ", i + 1)));
+            let f = freq(&c.name);
+            assert!(f > 0.0, "frequency must be positive");
+            assert!(f >= previous, "frequencies must not decrease");
+            previous = f;
+        }
+        assert_eq!(
+            p.active_result_label().as_deref(),
+            Some(a.cases[0].name.as_str())
+        );
+    }
+
+    #[test]
+    fn switching_analysis_kind_marks_results_stale() {
+        let mut p = Project::empty();
+        p.load_model("Portal".into(), model::build_portal_edit());
+        p.solve().unwrap();
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+
+        // Select-modal makes the static result stale and hidden (Policy A).
+        p.set_analysis_kind(AnalysisKind::Modal);
+        assert_eq!(p.analysis_status(), AnalysisStatus::Stale);
+        assert!(p.analysis_result().is_none());
+
+        p.solve().unwrap();
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        assert_eq!(p.analysis.as_ref().unwrap().kind(), AnalysisKind::Modal);
+
+        // Switching back to static is likewise stale until re-solved.
+        p.set_analysis_kind(AnalysisKind::Static);
+        assert_eq!(p.analysis_status(), AnalysisStatus::Stale);
+        p.solve().unwrap();
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        assert_eq!(p.analysis.as_ref().unwrap().kind(), AnalysisKind::Static);
+    }
+
+    // ── Analysis type (buckling) ──
+
+    /// A fixed-base cantilever column under a downward axial load, whose
+    /// Euler critical load is comfortably above the applied load.
+    fn compression_column_edit() -> EditModel {
+        let mut m = EditModel::new();
+        let base = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let top = m.add_node(0.0, 0.0, 3.0).unwrap();
+        m.fix_node(base).unwrap();
+        let member = m.add_member(base, top).unwrap();
+        m.set_member_ref_vec(member, [1.0, 0.0, 0.0]).unwrap();
+        m.set_member_section(member, 2.1e11, 8.0e10, 0.04, 1.333e-3, 1.333e-3, 2.666e-3)
+            .unwrap();
+        // Axial compression: 1 MN straight down the column.
+        m.set_nodal_load(top, NodalLoadSpec::new(0.0, 0.0, -1.0e6, 0.0, 0.0, 0.0))
+            .unwrap();
+        m
+    }
+
+    #[test]
+    fn buckling_solve_reports_critical_factors() {
+        let mut p = Project::empty();
+        p.load_model("Column".into(), compression_column_edit());
+        p.set_analysis_kind(AnalysisKind::Buckling);
+        p.set_n_modes(1);
+        p.solve().unwrap();
+
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        let a = p.analysis.as_ref().unwrap();
+        assert_eq!(a.kind(), AnalysisKind::Buckling);
+        assert!(a.combinations.is_empty());
+        assert!(!a.cases.is_empty());
+
+        // Name is "Mode k (λ = factor)".
+        let name = &a.cases[0].name;
+        assert!(name.starts_with("Mode 1 (\u{03bb} = "), "{name}");
+        let factor: f64 = name
+            .split("= ")
+            .nth(1)
+            .and_then(|s| s.split(')').next())
+            .and_then(|s| s.parse().ok())
+            .expect("mode name embeds a load factor");
+        assert!(
+            factor > 1.0,
+            "critical factor should exceed the applied load: {factor}"
+        );
+
+        // The buckling mode renders through the generic displacement field.
+        let r = p.analysis_result().unwrap();
+        assert_eq!(r.displacements.len(), 6 * r.n_nodes);
+        assert!(r.displacements.iter().any(|v| v.abs() > 1e-9));
+        assert!(r.reactions.iter().all(|&v| v == 0.0));
+    }
+
+    // ── Analysis type (response spectrum) ──
+
+    #[test]
+    fn spectrum_config_defaults_and_edits() {
+        let mut p = Project::empty();
+        assert_eq!(p.spectral_axis(), SpectralAxis::X);
+        assert_eq!(p.spectral_combination(), SpectralCombination::Srss);
+        assert_eq!(p.spectrum_points().len(), DEFAULT_SPECTRUM.len());
+
+        p.set_spectral_axis(SpectralAxis::Y);
+        p.set_spectral_combination(SpectralCombination::Cqc);
+        assert_eq!(p.spectral_axis(), SpectralAxis::Y);
+        assert_eq!(p.spectral_combination(), SpectralCombination::Cqc);
+
+        p.set_spectrum_point(0, 0.1, 3.0);
+        assert_eq!(p.spectrum_points()[0], (0.1, 3.0));
+        // Non-finite input is ignored.
+        p.set_spectrum_point(0, f64::NAN, 1.0);
+        assert_eq!(p.spectrum_points()[0], (0.1, 3.0));
+
+        let n = p.spectrum_points().len();
+        p.add_spectrum_point();
+        assert_eq!(p.spectrum_points().len(), n + 1);
+        p.remove_spectrum_point(0);
+        assert_eq!(p.spectrum_points().len(), n);
+
+        // The list never drops below one point.
+        while p.spectrum_points().len() > 1 {
+            p.remove_spectrum_point(0);
+        }
+        p.remove_spectrum_point(0);
+        assert_eq!(p.spectrum_points().len(), 1);
+
+        p.reset_spectrum();
+        assert_eq!(p.spectrum_points().len(), DEFAULT_SPECTRUM.len());
+    }
+
+    #[test]
+    fn response_spectrum_solve_combines_modes() {
+        let mut p = Project::empty();
+        p.load_model("Column".into(), compression_column_edit());
+        p.set_analysis_kind(AnalysisKind::ResponseSpectrum);
+        p.set_n_modes(2);
+        p.solve().unwrap();
+
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        let a = p.analysis.as_ref().unwrap();
+        assert_eq!(a.kind(), AnalysisKind::ResponseSpectrum);
+        assert_eq!(a.cases.len(), 1);
+        assert!(a.cases[0].name.starts_with("Response Spectrum X (SRSS)"));
+        assert!(a.combinations.is_empty());
+
+        let r = p.analysis_result().unwrap();
+        assert_eq!(r.displacements.len(), 6 * r.n_nodes);
+        assert!(r.displacements.iter().any(|v| v.abs() > 1e-12));
+        assert!(r.reactions.iter().all(|&v| v == 0.0));
+    }
+
+    // ── Design checks ──
+
+    #[test]
+    fn design_type_defaults_to_none() {
+        let p = Project::empty();
+        assert_eq!(p.design_type(), DesignType::None);
+        assert_eq!(DesignType::ALL.len(), 3);
+        assert_eq!(p.steel_standard(), SteelDesignStandard::Aisc360Lrfd);
+        assert_eq!(p.steel_fy(), DEFAULT_STEEL_FY);
+        assert_eq!(p.steel_k_y(), DEFAULT_STEEL_K);
+        assert_eq!(p.steel_k_z(), DEFAULT_STEEL_K);
+        assert_eq!(p.concrete_standard(), ConcreteDesignStandard::Aci318);
+        assert_eq!(p.concrete_fc(), DEFAULT_CONCRETE_FC);
+        assert_eq!(p.rebar_fy(), DEFAULT_REBAR_FY);
+        assert!(matches!(p.run_design(), DesignOutcome::None));
+    }
+
+    #[test]
+    fn design_without_model_or_result_fails() {
+        let mut p = Project::empty();
+        p.set_design_type(DesignType::Steel);
+        match p.run_design() {
+            DesignOutcome::Failed(msg) => assert!(msg.contains("No model"), "{msg}"),
+            other => panic!("expected failure, got {other:?}"),
+        }
+
+        p.load_model("Column".into(), compression_column_edit());
+        match p.run_design() {
+            DesignOutcome::Failed(msg) => {
+                assert!(msg.to_lowercase().contains("result"), "{msg}")
+            }
+            other => panic!("expected failure, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn steel_design_runs_on_current_static_result() {
+        let mut p = Project::empty();
+        p.load_model("Column".into(), compression_column_edit());
+        p.solve().unwrap();
+        p.set_design_type(DesignType::Steel);
+
+        match p.run_design() {
+            DesignOutcome::Steel(report) => {
+                assert_eq!(report.checks.len(), 1);
+                let c = &report.checks[0];
+                assert_eq!(c.member_idx, 0);
+                assert!(c.governing_ratio.is_finite() && c.governing_ratio >= 0.0);
+                assert!(c.phi_pn_compression > 0.0);
+            }
+            other => panic!("expected steel report, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn steel_setters_reject_invalid_values() {
+        let mut p = Project::empty();
+        p.set_steel_fy(400.0e6);
+        assert_eq!(p.steel_fy(), 400.0e6);
+        p.set_steel_fy(-1.0);
+        p.set_steel_fy(f64::NAN);
+        assert_eq!(p.steel_fy(), 400.0e6);
+
+        p.set_steel_k_y(2.0);
+        p.set_steel_k_y(0.0);
+        assert_eq!(p.steel_k_y(), 2.0);
+        p.set_steel_k_z(0.7);
+        assert_eq!(p.steel_k_z(), 0.7);
+
+        p.set_steel_standard(SteelDesignStandard::Gb50017);
+        assert_eq!(p.steel_standard(), SteelDesignStandard::Gb50017);
+    }
+
+    #[test]
+    fn concrete_design_runs_on_current_static_result() {
+        let mut p = Project::empty();
+        p.load_model("Column".into(), compression_column_edit());
+        p.solve().unwrap();
+        p.set_design_type(DesignType::Concrete);
+
+        match p.run_design() {
+            DesignOutcome::Concrete(report) => {
+                assert_eq!(report.checks.len(), 1);
+                let c = &report.checks[0];
+                assert_eq!(c.member_idx, 0);
+                assert!(c.governing_ratio.is_finite() && c.governing_ratio >= 0.0);
+                assert!(c.phi_mn > 0.0);
+                assert!(c.phi_vn > 0.0);
+            }
+            other => panic!("expected concrete report, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gb_concrete_design_runs() {
+        let mut p = Project::empty();
+        p.load_model("Column".into(), compression_column_edit());
+        p.solve().unwrap();
+        p.set_design_type(DesignType::Concrete);
+        p.set_concrete_standard(ConcreteDesignStandard::Gb50010);
+        // GB shear needs ft, which we derive from f'c — the run must succeed.
+        assert!(matches!(p.run_design(), DesignOutcome::Concrete(_)));
+    }
+
+    #[test]
+    fn concrete_setters_reject_invalid_values() {
+        let mut p = Project::empty();
+        p.set_concrete_fc(40.0e6);
+        p.set_concrete_fc(-1.0);
+        p.set_concrete_fc(f64::NAN);
+        assert_eq!(p.concrete_fc(), 40.0e6);
+
+        p.set_rebar_fy(500.0e6);
+        p.set_rebar_fy(0.0);
+        assert_eq!(p.rebar_fy(), 500.0e6);
+
+        p.set_concrete_standard(ConcreteDesignStandard::Gb50010);
+        assert_eq!(p.concrete_standard(), ConcreteDesignStandard::Gb50010);
     }
 }

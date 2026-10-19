@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};
+use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D, SpringStiffness};
 
 /// Tolerance for detecting near-parallel reference vectors.
 ///
@@ -27,6 +27,10 @@ pub struct NodeId(pub u32);
 /// Stable member identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MemberId(pub u32);
+
+/// Stable connector identifier (elastic link or grounded spring).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ConnectorId(pub u32);
 
 /// Stable load-case / load-combination identifier.
 ///
@@ -68,6 +72,34 @@ pub struct EditMember {
     /// A released rotation transmits no moment at that end (a pin) — see
     /// [`EndReleases3D`].  Default: fully rigid.
     pub releases: [bool; 6],
+}
+
+/// A two-node **elastic link** between two nodes.
+///
+/// Carries a diagonal stiffness in its own local axes (axial, transverse,
+/// torsional, bending) — see [`SpringStiffness`].  In the analysis it is
+/// assembled into the global system beside the frame members.
+#[derive(Debug, Clone, Copy)]
+pub struct EditSpring {
+    pub id: ConnectorId,
+    pub node_i: NodeId,
+    pub node_j: NodeId,
+    /// Local-axis diagonal stiffness.
+    pub stiffness: SpringStiffness,
+    /// Orientation reference vector for the local axes.
+    pub ref_vec: [f64; 3],
+}
+
+/// A **grounded spring** on a single DOF (`0..6`) of one node.
+#[derive(Debug, Clone, Copy)]
+pub struct EditGroundSpring {
+    pub id: ConnectorId,
+    /// Node the spring connects to ground.
+    pub node: NodeId,
+    /// Global DOF index `0..=5` (`ux, uy, uz, rx, ry, rz`).
+    pub dof: usize,
+    /// Spring stiffness (force/length or moment/rotation).
+    pub stiffness: f64,
 }
 
 /// A named static load case (one independent pattern of loads).
@@ -257,6 +289,10 @@ pub enum EditError {
     CombinationCaseMissing(LoadCaseId),
     /// Mass density is not a positive finite number.
     InvalidDensity,
+    /// Spring stiffness is not finite / column contains only zeros.
+    InvalidStiffness(String),
+    /// Grounded-spring DOF is outside `0..=5`.
+    InvalidDof(usize),
 }
 
 impl EditError {
@@ -284,6 +320,12 @@ impl EditError {
                 format!("Load combination references missing load case #{}", id.0)
             }
             EditError::InvalidDensity => "Mass density must be a positive finite number".into(),
+            EditError::InvalidStiffness(detail) => {
+                format!("Invalid spring stiffness: {detail}")
+            }
+            EditError::InvalidDof(dof) => {
+                format!("Ground-spring DOF must be 0..=5, got {dof}")
+            }
         }
     }
 }
@@ -497,10 +539,15 @@ pub struct EditModel {
     member_uniform_loads: Vec<(MemberId, MemberUniformLoad3D, LoadCaseId)>,
     /// Case-tagged member point loads: `(member, load, case)`.
     member_point_loads: Vec<(MemberId, MemberPointLoad3D, LoadCaseId)>,
+    /// Two-node elastic links.
+    springs: Vec<EditSpring>,
+    /// Grounded springs.
+    ground_springs: Vec<EditGroundSpring>,
     next_case_id: u32,
     next_combo_id: u32,
     next_node_id: u32,
     next_member_id: u32,
+    next_connector_id: u32,
     revision: u64,
 }
 
@@ -523,10 +570,13 @@ impl EditModel {
             nodal_loads: Vec::new(),
             member_uniform_loads: Vec::new(),
             member_point_loads: Vec::new(),
+            springs: Vec::new(),
+            ground_springs: Vec::new(),
             next_case_id: 1,
             next_combo_id: 0,
             next_node_id: 0,
             next_member_id: 0,
+            next_connector_id: 0,
             revision: 0,
         }
     }
@@ -562,12 +612,36 @@ impl EditModel {
             nodal_loads,
             member_uniform_loads,
             member_point_loads,
+            springs: Vec::new(),
+            ground_springs: Vec::new(),
             next_case_id,
             next_combo_id,
             next_node_id,
             next_member_id,
+            next_connector_id: 0,
             revision: 0,
         }
+    }
+
+    /// Restore the connector (elastic link / grounded spring) lists.
+    ///
+    /// Intended for deserialization after [`from_parts`](Self::from_parts):
+    /// the caller ensures IDs are unique and node references valid.
+    pub fn restore_connectors(
+        &mut self,
+        springs: Vec<EditSpring>,
+        ground_springs: Vec<EditGroundSpring>,
+    ) {
+        let max_id = springs
+            .iter()
+            .map(|s| s.id.0)
+            .chain(ground_springs.iter().map(|g| g.id.0))
+            .max();
+        if let Some(max) = max_id {
+            self.next_connector_id = self.next_connector_id.max(max + 1);
+        }
+        self.springs = springs;
+        self.ground_springs = ground_springs;
     }
 
     /// Construct an EditModel from **legacy single-case** parts.
@@ -618,10 +692,13 @@ impl EditModel {
                 .into_iter()
                 .map(|(m, l)| (m, l, LoadCaseId(0)))
                 .collect(),
+            springs: Vec::new(),
+            ground_springs: Vec::new(),
             next_case_id: 1,
             next_combo_id: 0,
             next_node_id,
             next_member_id,
+            next_connector_id: 0,
             revision: 0,
         }
     }
@@ -822,6 +899,8 @@ impl EditModel {
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
+        self.springs.retain(|s| s.node_i != id && s.node_j != id);
+        self.ground_springs.retain(|g| g.node != id);
         self.bump_revision();
         Ok(())
     }
@@ -855,8 +934,125 @@ impl EditModel {
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
+        self.springs.retain(|s| s.node_i != id && s.node_j != id);
+        self.ground_springs.retain(|g| g.node != id);
         self.bump_revision();
         Ok(removed)
+    }
+
+    // ── Connector operations ──────────────────────────────────────────
+
+    /// The two-node elastic links.
+    pub fn springs(&self) -> &[EditSpring] {
+        &self.springs
+    }
+
+    /// The grounded springs.
+    pub fn ground_springs(&self) -> &[EditGroundSpring] {
+        &self.ground_springs
+    }
+
+    /// Add a two-node elastic link between two existing nodes.
+    ///
+    /// Validates: nodes exist and differ, the stiffness is finite and not all
+    /// zero, and the reference vector is finite.
+    pub fn add_spring(
+        &mut self,
+        node_i: NodeId,
+        node_j: NodeId,
+        stiffness: SpringStiffness,
+        ref_vec: [f64; 3],
+    ) -> Result<ConnectorId, EditError> {
+        if node_i == node_j {
+            return Err(EditError::SelfConnection);
+        }
+        if self.nodes.iter().all(|n| n.id != node_i) {
+            return Err(EditError::NodeNotFound(node_i));
+        }
+        if self.nodes.iter().all(|n| n.id != node_j) {
+            return Err(EditError::NodeNotFound(node_j));
+        }
+        let diag = stiffness.diagonal();
+        for &v in &diag {
+            if !v.is_finite() || v < 0.0 {
+                return Err(EditError::InvalidStiffness(format!(
+                    "components must be finite and non-negative, got {v}"
+                )));
+            }
+        }
+        if diag.iter().all(|&v| v == 0.0) {
+            return Err(EditError::InvalidStiffness(
+                "at least one component must be non-zero".into(),
+            ));
+        }
+        if !ref_vec.iter().all(|v| v.is_finite()) {
+            return Err(EditError::InvalidRefVec(
+                "reference vector must be finite".into(),
+            ));
+        }
+        let id = ConnectorId(self.next_connector_id);
+        self.next_connector_id += 1;
+        self.springs.push(EditSpring {
+            id,
+            node_i,
+            node_j,
+            stiffness,
+            ref_vec,
+        });
+        self.bump_revision();
+        Ok(id)
+    }
+
+    /// Add a grounded spring on DOF `dof` (`0..=5`) of an existing node.
+    pub fn add_ground_spring(
+        &mut self,
+        node: NodeId,
+        dof: usize,
+        stiffness: f64,
+    ) -> Result<ConnectorId, EditError> {
+        if self.nodes.iter().all(|n| n.id != node) {
+            return Err(EditError::NodeNotFound(node));
+        }
+        if dof > 5 {
+            return Err(EditError::InvalidDof(dof));
+        }
+        if !stiffness.is_finite() || stiffness <= 0.0 {
+            return Err(EditError::InvalidStiffness(format!(
+                "grounded-spring stiffness must be finite and positive, got {stiffness}"
+            )));
+        }
+        let id = ConnectorId(self.next_connector_id);
+        self.next_connector_id += 1;
+        self.ground_springs.push(EditGroundSpring {
+            id,
+            node,
+            dof,
+            stiffness,
+        });
+        self.bump_revision();
+        Ok(id)
+    }
+
+    /// Remove an elastic link by ID (`false` if not found).
+    pub fn remove_spring(&mut self, id: ConnectorId) -> bool {
+        let before = self.springs.len();
+        self.springs.retain(|s| s.id != id);
+        let removed = self.springs.len() != before;
+        if removed {
+            self.bump_revision();
+        }
+        removed
+    }
+
+    /// Remove a grounded spring by ID (`false` if not found).
+    pub fn remove_ground_spring(&mut self, id: ConnectorId) -> bool {
+        let before = self.ground_springs.len();
+        self.ground_springs.retain(|g| g.id != id);
+        let removed = self.ground_springs.len() != before;
+        if removed {
+            self.bump_revision();
+        }
+        removed
     }
 
     // ── Member operations ─────────────────────────────────────────────
@@ -1923,6 +2119,11 @@ impl EditModel {
         self.next_member_id
     }
 
+    /// Next connector ID that will be assigned.
+    pub fn next_connector_id(&self) -> u32 {
+        self.next_connector_id
+    }
+
     /// Next load case ID that will be assigned.
     pub fn next_load_case_id(&self) -> u32 {
         self.next_case_id
@@ -2041,6 +2242,26 @@ impl EditModel {
             let idx = *id_to_idx.get(nid).ok_or(EditError::NodeNotFound(*nid))?;
             model
                 .add_nodal_load(idx, spec.fx, spec.fy, spec.fz, spec.mx, spec.my, spec.mz)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        for spring in &self.springs {
+            let ni = *id_to_idx
+                .get(&spring.node_i)
+                .ok_or(EditError::NodeNotFound(spring.node_i))?;
+            let nj = *id_to_idx
+                .get(&spring.node_j)
+                .ok_or(EditError::NodeNotFound(spring.node_j))?;
+            model
+                .add_spring(ni, nj, spring.stiffness, spring.ref_vec)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+        for gs in &self.ground_springs {
+            let ni = *id_to_idx
+                .get(&gs.node)
+                .ok_or(EditError::NodeNotFound(gs.node))?;
+            model
+                .add_ground_spring(ni, gs.dof, gs.stiffness)
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
         }
 
@@ -3870,5 +4091,66 @@ mod tests {
             "pin i: {:?}",
             &f[..5]
         );
+    }
+
+    #[test]
+    fn connectors_add_validate_and_transfer() {
+        use structural_analysis::SpringStiffness;
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(1.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+
+        let id = m
+            .add_spring(a, b, SpringStiffness::axial(1.0e6), [0.0, 0.0, 1.0])
+            .unwrap();
+        assert_eq!(id, ConnectorId(0));
+        assert_eq!(m.springs().len(), 1);
+
+        let gid = m.add_ground_spring(b, 0, 5.0e5).unwrap();
+        assert_eq!(gid, ConnectorId(1));
+        assert_eq!(m.ground_springs().len(), 1);
+
+        // Bad input is rejected and changes nothing.
+        let rev = m.revision();
+        assert!(
+            m.add_spring(a, a, SpringStiffness::axial(1.0), [0.0, 0.0, 1.0])
+                .is_err()
+        );
+        assert!(
+            m.add_spring(a, b, SpringStiffness::default(), [0.0, 0.0, 1.0])
+                .is_err()
+        );
+        assert!(m.add_ground_spring(b, 7, 1.0).is_err());
+        assert!(m.add_ground_spring(NodeId(99), 0, 1.0).is_err());
+        assert_eq!(m.revision(), rev);
+
+        // The springs transfer into the analysis model.
+        let fm = m.to_frame_model().unwrap();
+        assert_eq!(fm.n_springs(), 1);
+        assert_eq!(fm.n_ground_springs(), 1);
+
+        // Removal bumps the revision and drops the entry.
+        let rev = m.revision();
+        assert!(m.remove_spring(id));
+        assert!(m.remove_ground_spring(gid));
+        assert_ne!(m.revision(), rev);
+        assert!(!m.remove_spring(id));
+    }
+
+    #[test]
+    fn deleting_a_node_cascades_to_its_connectors() {
+        use structural_analysis::SpringStiffness;
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(2.0, 0.0, 0.0).unwrap();
+        m.add_spring(b, c, SpringStiffness::axial(1.0e6), [0.0, 0.0, 1.0])
+            .unwrap();
+        m.add_ground_spring(c, 0, 1.0e6).unwrap();
+        m.delete_node_cascade(c).unwrap();
+        assert!(m.springs().is_empty());
+        assert!(m.ground_springs().is_empty());
+        assert!(m.node(a).is_some() && m.node(b).is_some());
     }
 }
