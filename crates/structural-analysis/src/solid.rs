@@ -172,10 +172,11 @@ impl SolidStress {
     /// von Mises equivalent stress
     /// (`√(½[(σxx−σyy)² + (σyy−σzz)² + (σzz−σxx)² + 6(τxy²+τyz²+τzx²)])`).
     pub fn von_mises(&self) -> f64 {
-        let s = 0.5 * ((self.xx - self.yy).powi(2)
-            + (self.yy - self.zz).powi(2)
-            + (self.zz - self.xx).powi(2)
-            + 6.0 * (self.xy * self.xy + self.yz * self.yz + self.zx * self.zx));
+        let s = 0.5
+            * ((self.xx - self.yy).powi(2)
+                + (self.yy - self.zz).powi(2)
+                + (self.zz - self.xx).powi(2)
+                + 6.0 * (self.xy * self.xy + self.yz * self.yz + self.zx * self.zx));
         s.max(0.0).sqrt()
     }
 
@@ -246,10 +247,7 @@ impl SolidAnalysisResult {
     /// Whether global equilibrium holds: `ΣR + ΣF ≈ 0`.
     pub fn is_balanced(&self, tol: f64) -> bool {
         let r = self.total_reaction();
-        let scale = self
-            .total_load
-            .iter()
-            .fold(1.0_f64, |m, v| m.max(v.abs()));
+        let scale = self.total_load.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
         (0..3).all(|i| (r[i] + self.total_load[i]).abs() <= tol * scale)
     }
 }
@@ -331,7 +329,11 @@ impl SolidModel {
     ///
     /// [`FemError::InvalidModel`] if any node index is out of range or not
     /// distinct.
-    pub fn add_hex8(&mut self, nodes: [usize; 8], material: SolidMaterial) -> Result<usize, FemError> {
+    pub fn add_hex8(
+        &mut self,
+        nodes: [usize; 8],
+        material: SolidMaterial,
+    ) -> Result<usize, FemError> {
         self.validate_element(&nodes)?;
         self.elements.push(SolidElement::Hex8 { nodes, material });
         Ok(self.elements.len() - 1)
@@ -343,7 +345,11 @@ impl SolidModel {
     ///
     /// [`FemError::InvalidModel`] if any node index is out of range or not
     /// distinct.
-    pub fn add_tet4(&mut self, nodes: [usize; 4], material: SolidMaterial) -> Result<usize, FemError> {
+    pub fn add_tet4(
+        &mut self,
+        nodes: [usize; 4],
+        material: SolidMaterial,
+    ) -> Result<usize, FemError> {
         self.validate_element(&nodes)?;
         self.elements.push(SolidElement::Tet4 { nodes, material });
         Ok(self.elements.len() - 1)
@@ -476,9 +482,10 @@ impl SolidModel {
             f_global[3 * n + 1] = load[1];
             f_global[3 * n + 2] = load[2];
         }
-        let total_load = self.loads.iter().fold([0.0; 3], |a, l| {
-            [a[0] + l[0], a[1] + l[1], a[2] + l[2]]
-        });
+        let total_load = self
+            .loads
+            .iter()
+            .fold([0.0; 3], |a, l| [a[0] + l[0], a[1] + l[1], a[2] + l[2]]);
 
         let mut free_to_global = Vec::new();
         let mut global_to_free = vec![None; n_dof];
@@ -616,7 +623,12 @@ fn invert3(m: [[f64; 3]; 3]) -> Option<([[f64; 3]; 3], f64)> {
 }
 
 /// Build the Hex8 `B` (6×24) and `det J` at `(ξ, η, ζ)`.
-fn hex8_b(coords: &[[f64; 3]], xi: f64, eta: f64, zeta: f64) -> Result<([[f64; 24]; 6], f64), FemError> {
+fn hex8_b(
+    coords: &[[f64; 3]],
+    xi: f64,
+    eta: f64,
+    zeta: f64,
+) -> Result<([[f64; 24]; 6], f64), FemError> {
     let (_, dn) = hex8_shape(xi, eta, zeta);
     let mut j = [[0.0; 3]; 3];
     for i in 0..8 {
@@ -626,8 +638,9 @@ fn hex8_b(coords: &[[f64; 3]], xi: f64, eta: f64, zeta: f64) -> Result<([[f64; 2
             }
         }
     }
-    let (inv, det) = invert3(j)
-        .ok_or_else(|| FemError::InvalidModel("degenerate hexahedron (singular Jacobian)".to_string()))?;
+    let (inv, det) = invert3(j).ok_or_else(|| {
+        FemError::InvalidModel("degenerate hexahedron (singular Jacobian)".to_string())
+    })?;
     if det <= 0.0 {
         return Err(FemError::InvalidModel(
             "degenerate hexahedron (non-positive Jacobian)".to_string(),
@@ -660,9 +673,21 @@ fn hex8_b(coords: &[[f64; 3]], xi: f64, eta: f64, zeta: f64) -> Result<([[f64; 2
 fn tet4_b(coords: &[[f64; 3]]) -> Result<([[f64; 24]; 6], f64), FemError> {
     // J maps barycentric gradients of nodes 1..3 to physical gradients:
     // [N1,N2,N3]ᵀ = J⁻¹ (x − x0), J columns = (x1−x0, x2−x0, x3−x0).
-    let d1 = [coords[1][0] - coords[0][0], coords[1][1] - coords[0][1], coords[1][2] - coords[0][2]];
-    let d2 = [coords[2][0] - coords[0][0], coords[2][1] - coords[0][1], coords[2][2] - coords[0][2]];
-    let d3 = [coords[3][0] - coords[0][0], coords[3][1] - coords[0][1], coords[3][2] - coords[0][2]];
+    let d1 = [
+        coords[1][0] - coords[0][0],
+        coords[1][1] - coords[0][1],
+        coords[1][2] - coords[0][2],
+    ];
+    let d2 = [
+        coords[2][0] - coords[0][0],
+        coords[2][1] - coords[0][1],
+        coords[2][2] - coords[0][2],
+    ];
+    let d3 = [
+        coords[3][0] - coords[0][0],
+        coords[3][1] - coords[0][1],
+        coords[3][2] - coords[0][2],
+    ];
     // J[r][c]: row r is a coordinate direction? We need (x−x0) = J·[N1,N2,N3].
     // With columns d1,d2,d3, J = [[d1.x,d2.x,d3.x],[d1.y,d2.y,d3.y],[d1.z,d2.z,d3.z]].
     let j = [
@@ -670,8 +695,9 @@ fn tet4_b(coords: &[[f64; 3]]) -> Result<([[f64; 24]; 6], f64), FemError> {
         [d1[1], d2[1], d3[1]],
         [d1[2], d2[2], d3[2]],
     ];
-    let (inv, det) = invert3(j)
-        .ok_or_else(|| FemError::InvalidModel("degenerate tetrahedron (zero volume)".to_string()))?;
+    let (inv, det) = invert3(j).ok_or_else(|| {
+        FemError::InvalidModel("degenerate tetrahedron (zero volume)".to_string())
+    })?;
     let volume = det.abs() / 6.0;
     if volume <= 1e-14 {
         return Err(FemError::InvalidModel(
@@ -791,9 +817,7 @@ fn element_stress(
         SolidElement::Tet4 { .. } => {
             let (b, _) = tet4_b(coords)?;
             let s = stress_from_strain(&d, &strain_from_b(&b, 12, u_e));
-            Ok(SolidElementStress {
-                nodes: vec![s; 4],
-            })
+            Ok(SolidElementStress { nodes: vec![s; 4] })
         }
         SolidElement::Hex8 { .. } => {
             // Gauss-point stresses in HEX_SIGNS order.
@@ -877,7 +901,11 @@ mod tests {
             for (j, row) in plane.iter_mut().enumerate() {
                 for (i, slot) in row.iter_mut().enumerate() {
                     *slot = m
-                        .add_node(i as f64 / n as f64, j as f64 / n as f64, k as f64 / n as f64)
+                        .add_node(
+                            i as f64 / n as f64,
+                            j as f64 / n as f64,
+                            k as f64 / n as f64,
+                        )
                         .unwrap();
                 }
             }
@@ -994,7 +1022,11 @@ mod tests {
             .unwrap();
         let r = m.solve().unwrap();
         for s in &r.element_stresses[0].nodes {
-            assert!((s.xx - sigma0).abs() < 1.0, "σxx={} expected {sigma0}", s.xx);
+            assert!(
+                (s.xx - sigma0).abs() < 1.0,
+                "σxx={} expected {sigma0}",
+                s.xx
+            );
             assert!(s.yy.abs() < 1.0, "σyy={}", s.yy);
             assert!(s.zz.abs() < 1.0, "σzz={}", s.zz);
             assert!(s.xy.abs() < 1.0 && s.yz.abs() < 1.0 && s.zx.abs() < 1.0);
@@ -1047,7 +1079,10 @@ mod tests {
         }
         let r = m.solve().unwrap();
         for s in &r.element_stresses[0].nodes {
-            assert!(s.von_mises() < 1e-3, "rigid translation should be stress-free");
+            assert!(
+                s.von_mises() < 1e-3,
+                "rigid translation should be stress-free"
+            );
         }
     }
 
@@ -1089,7 +1124,12 @@ mod tests {
         }
         let r = m.solve().unwrap();
         for s in &r.element_stresses[0].nodes {
-            assert!((s.xx + sigma).abs() < 1e-6 * sigma, "σxx={} expected {}", s.xx, -sigma);
+            assert!(
+                (s.xx + sigma).abs() < 1e-6 * sigma,
+                "σxx={} expected {}",
+                s.xx,
+                -sigma
+            );
             assert!(s.yy.abs() < 1e-6 && s.zz.abs() < 1e-6);
         }
         assert!(r.is_balanced(1e-9));
@@ -1176,7 +1216,11 @@ mod tests {
             let corner = m
                 .nodes()
                 .iter()
-                .position(|p| (p[0] - 1.0).abs() < 1e-12 && (p[1] - 1.0).abs() < 1e-12 && (p[2] - 1.0).abs() < 1e-12)
+                .position(|p| {
+                    (p[0] - 1.0).abs() < 1e-12
+                        && (p[1] - 1.0).abs() < 1e-12
+                        && (p[2] - 1.0).abs() < 1e-12
+                })
                 .unwrap();
             m.nodal_load(corner, 100.0, -25.0, 40.0).unwrap();
             m.solve().unwrap()

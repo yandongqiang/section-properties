@@ -22,9 +22,16 @@
 //!   ends — `EndRelease` for the 2-D beam and `EndReleases3D` (per-axis
 //!   `rx`/`ry`/`rz` at each end) for the 3-D frame
 //! - **Loads**: nodal forces, nodal moments, uniform distributed loads,
-//!   trapezoidal distributed loads, member point loads, applied moments
+//!   trapezoidal distributed loads, member point loads, applied moments,
+//!   uniform temperature changes with through-depth gradients, and member
+//!   prestress (see [`FrameMemberLoad::Temperature`] and
+//!   [`FrameMemberLoad::Prestress`])
 //! - **Load cases & combinations**: named load cases with linear combination
 //!   factors
+//! - **Auto loads**: code-based lateral load generation — seismic equivalent
+//!   lateral force (ASCE 7 / GB 50011) and static wind (see [`auto_load`])
+//! - **Moving loads**: axle vehicles swept along straight member lanes, with
+//!   influence lines and response envelopes (see [`moving_load`])
 //! - **Results**: displacements, reactions, member end forces (local & global),
 //!   section forces `N(x)`, `V(x)`, `M(x)`, force diagrams, multi-case envelopes
 //! - **Diagnostics**: mechanism detection, rigid-body mode classification,
@@ -43,10 +50,35 @@
 //! - **Plates**: 4-node quadrilateral Mindlin–Reissner plate element with
 //!   selective reduced integration (full 2×2 bending, 1-point shear) and three
 //!   DOF per node (`w`, `φx`, `φy`). See [`plate`].
+//! - **Shells**: general 4-node flat shell (plane-stress membrane + Mindlin
+//!   bending) with six DOF per node and a local-frame transform, for modelling
+//!   folded plates and 3-D shells. See [`shell`].
+//! - **Modal analysis**: natural frequencies and mass-normalised mode shapes of
+//!   3-D frames from a lumped mass matrix, via static condensation and a Jacobi
+//!   eigensolver. See [`modal`] and [`FrameModel3D::modal`].
+//! - **Linear buckling**: critical load factors and buckling mode shapes of 3-D
+//!   frames from the consistent geometric stiffness of the reference static
+//!   solution. See [`buckling`] and [`FrameModel3D::buckling`].
+//! - **Response spectrum**: modal-superposition peak responses for a design
+//!   spectrum and excitation direction, with SRSS / CQC / absolute-sum
+//!   combination. See [`response_spectrum`].
+//! - **Connectors**: two-node elastic-link (spring) elements, grounded nodal
+//!   springs, and rigid links (master–slave constraints) for 3-D models. See
+//!   [`connector`].
+//! - **Steel design**: member-level AISC 360 LRFD and GB 50017 limit-state
+//!   checks (tension, compression buckling, flexure, shear and combined
+//!   axial–biaxial interaction). See [`steel_design`].
+//! - **Concrete design**: member-level checks for rectangular
+//!   reinforced-concrete members — ACI 318 and GB 50010 (SI) flexure, shear and
+//!   axial interaction, plus a strain-compatibility P–M interaction diagram and
+//!   a biaxial load-contour check. See [`rc_design`].
+//! - **Contours & reports**: smoothed nodal scalar fields (von Mises stress,
+//!   displacement magnitude, plate moments) for continuum and shell results,
+//!   plus plain-text result and design reports. See [`contour`] and [`report`].
 //!
-//! **Not supported** (and not claimed): general shell elements, general
-//! nonlinear analysis (beyond the tension-only cable switch), dynamic analysis,
-//! buckling, design code combinations.
+//! **Not supported** (and not claimed): curved or laminated (composite) shell
+//! elements, general nonlinear analysis (beyond the tension-only cable switch),
+//! time-history dynamics, dampers, design code combinations.
 //!
 //! ## Architecture
 //!
@@ -132,33 +164,61 @@
 //! - A single connected structural system is required.
 //! - `publish = false` — this crate is workspace-only, not on crates.io.
 
+pub mod auto_load;
 pub mod beam_fem;
+pub mod buckling;
 pub mod cable;
+pub mod connector;
+pub mod contour;
 pub mod frame;
 pub mod frame3d;
 pub mod load;
 pub mod mechanism;
+pub mod modal;
+pub mod moving_load;
 pub mod plane;
 pub mod plate;
 pub mod postprocessing;
+pub mod rc_design;
+pub mod report;
+pub mod response_spectrum;
+pub mod shell;
 pub mod solid;
+pub mod steel_design;
 pub mod truss;
 pub mod truss3d;
 
+pub use crate::auto_load::{
+    GlobalAxis, SeismicCode, SeismicLoad, Story, WindLoad, WindStory, apply_lateral_forces,
+    apply_story_forces,
+};
 pub use crate::beam_fem::{
     BeamAnalysis, BeamElement, BeamModel, BeamNode, BeamSection, BeamSolver, Dof, EndRelease,
     FemError,
 };
+pub use crate::buckling::{BucklingResult3D, solve_buckling};
 pub use crate::cable::{CableAnalysisResult, CableMember, CableModel};
+pub use crate::connector::{
+    ConnectorAnalysisResult, ConnectorModel, RigidLink, SpringElement, SpringStiffness,
+};
+pub use crate::contour::{
+    ContourField, plane_displacement_field, plane_von_mises_field, plate_deflection_field,
+    plate_moment_field, shell_displacement_field, shell_von_mises_field, solid_displacement_field,
+    solid_von_mises_field,
+};
 pub use crate::frame::{
     EquilibriumReport, FrameAnalysisResult, FrameModel, FrameSolver, MemberHandle, NodeHandle,
     PreparedFrameAnalysis, StructuralDiagnostic,
 };
 pub use crate::frame3d::{
     Dof3D, EndReleases3D, FrameAnalysisResult3D, FrameElement3D, FrameMemberLoad, FrameModel3D,
-    FrameNode3D, FrameSection3D, FrameSolver3D,
+    FrameNode3D, FrameSection3D, FrameSolver3D, FrameSpring,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
+pub use crate::modal::{ModalResult3D, solve_modal};
+pub use crate::moving_load::{
+    Axle, InfluenceSample, Lane, MovingLoad, MovingLoadEnvelope, Vehicle, influence_line,
+};
 pub use crate::plane::{
     PlaneAnalysisResult, PlaneElement, PlaneElementStress, PlaneKind, PlaneMaterial, PlaneModel,
     PlaneStress,
@@ -172,8 +232,28 @@ pub use crate::postprocessing::{
     Truss3DNodeReactionSample, TrussAxialForceSample, TrussEnvelope, TrussNodeDisplacementSample,
     TrussNodeReactionSample,
 };
+pub use crate::rc_design::{
+    ConcreteMaterial, PmDiagram, PmPoint, RcBiaxialCheck, RcDesignCode, RcDesignReport,
+    RcLayeredSection, RcMemberCheck, RcMemberDesignSpec, RcSection, RebarLayer, RebarMaterial,
+    check_biaxial, check_rc_members, design_pm_diagram, nominal_pm_diagram,
+};
+pub use crate::report::{
+    Report, contour_report_text, frame3d_summary_report, rc_design_report_text,
+    steel_design_report_text, write_text_report,
+};
+pub use crate::response_spectrum::{
+    ExcitationDirection, ModalCombination, ResponseSpectrum, ResponseSpectrumResult3D,
+    solve_response_spectrum,
+};
+pub use crate::shell::{
+    ShellAnalysisResult, ShellElement, ShellElementStress, ShellMaterial, ShellModel,
+};
 pub use crate::solid::{
     SolidAnalysisResult, SolidElement, SolidElementStress, SolidMaterial, SolidModel, SolidStress,
+};
+pub use crate::steel_design::{
+    DesignCode, MemberDesignCheck, MemberDesignSpec, SectionSlenderness, SteelDesignReport,
+    SteelMaterial, SteelSection, check_steel_members,
 };
 pub use crate::truss::{
     TrussAnalysisResult, TrussDof, TrussElement, TrussEquilibriumReport, TrussModel, TrussNode,

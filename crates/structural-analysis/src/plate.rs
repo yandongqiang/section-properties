@@ -459,9 +459,10 @@ impl PlateModel {
             f_global[3 * n + 1] = load[1];
             f_global[3 * n + 2] = load[2];
         }
-        let total_load = self.loads.iter().fold([0.0; 3], |a, l| {
-            [a[0] + l[0], a[1] + l[1], a[2] + l[2]]
-        });
+        let total_load = self
+            .loads
+            .iter()
+            .fold([0.0; 3], |a, l| [a[0] + l[0], a[1] + l[1], a[2] + l[2]]);
 
         let mut free_to_global = Vec::new();
         let mut global_to_free = vec![None; n_dof];
@@ -597,7 +598,16 @@ fn quad4_shape(
         dx[i] = (j[1][1] * dn[i][0] - j[0][1] * dn[i][1]) * inv_det;
         dy[i] = (-j[1][0] * dn[i][0] + j[0][0] * dn[i][1]) * inv_det;
     }
-    Ok((n, [[dx[0], dy[0]], [dx[1], dy[1]], [dx[2], dy[2]], [dx[3], dy[3]]], det))
+    Ok((
+        n,
+        [
+            [dx[0], dy[0]],
+            [dx[1], dy[1]],
+            [dx[2], dy[2]],
+            [dx[3], dy[3]],
+        ],
+        det,
+    ))
 }
 
 /// Bending `B` (3×12) at `(ξ, η)`. DOF order per node: `[w, φx, φy]`.
@@ -663,7 +673,7 @@ fn flatten2(m: &[[f64; 2]; 2]) -> [f64; 4] {
     [m[0][0], m[0][1], m[1][0], m[1][1]]
 }
 
-fn element_stiffness(
+pub(crate) fn element_stiffness(
     elem: &PlateElement,
     coords: &[[f64; 2]],
 ) -> Result<(Vec<f64>, usize), FemError> {
@@ -687,7 +697,7 @@ fn element_stiffness(
 }
 
 /// Moments/shears at the element's nodes.
-fn element_stress(
+pub(crate) fn element_stress(
     elem: &PlateElement,
     coords: &[[f64; 2]],
     u_e: &[f64],
@@ -733,7 +743,13 @@ fn element_stress(
             my += w[i] * m_gp[i].1;
             mxy += w[i] * m_gp[i].2;
         }
-        nodes.push(PlateStress { mx, my, mxy, qx, qy });
+        nodes.push(PlateStress {
+            mx,
+            my,
+            mxy,
+            qx,
+            qy,
+        });
     }
     Ok(PlateElementStress { nodes })
 }
@@ -952,7 +968,8 @@ mod tests {
         // Tip load shared over the free-end nodes.
         let p = 100.0;
         for j in 0..=ny {
-            m.nodal_load(idx[nx][j], -p / (ny + 1) as f64, 0.0, 0.0).unwrap();
+            m.nodal_load(idx[nx][j], -p / (ny + 1) as f64, 0.0, 0.0)
+                .unwrap();
         }
         let r = m.solve().unwrap();
         // Tip deflection averaged over the free edge.
@@ -964,11 +981,7 @@ mod tests {
         let inertia = b * t.powi(3) / 12.0;
         let delta = p * l.powi(3) / (3.0 * e * inertia);
         let rel = (tip.abs() - delta).abs() / delta;
-        assert!(
-            rel < 0.05,
-            "tip {} vs beam {delta} (rel {rel})",
-            tip.abs()
-        );
+        assert!(rel < 0.05, "tip {} vs beam {delta} (rel {rel})", tip.abs());
     }
 
     #[test]

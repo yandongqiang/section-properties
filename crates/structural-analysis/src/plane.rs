@@ -268,10 +268,7 @@ impl PlaneAnalysisResult {
     /// applied load (or to 1 when the load is zero).
     pub fn is_balanced(&self, tol: f64) -> bool {
         let r = self.total_reaction();
-        let scale = self
-            .total_load
-            .iter()
-            .fold(1.0_f64, |m, v| m.max(v.abs()));
+        let scale = self.total_load.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
         (r[0] + self.total_load[0]).abs() <= tol * scale
             && (r[1] + self.total_load[1]).abs() <= tol * scale
     }
@@ -530,9 +527,10 @@ impl PlaneModel {
             f_global[2 * n] = load[0];
             f_global[2 * n + 1] = load[1];
         }
-        let total_load = self.loads.iter().fold([0.0, 0.0], |a, l| {
-            [a[0] + l[0], a[1] + l[1]]
-        });
+        let total_load = self
+            .loads
+            .iter()
+            .fold([0.0, 0.0], |a, l| [a[0] + l[0], a[1] + l[1]]);
 
         // ── Partition free / constrained DOFs ───────────────────────────
         let mut free_to_global = Vec::new();
@@ -600,7 +598,12 @@ impl PlaneModel {
         // ── Recover reactions R = K·u − f ───────────────────────────────
         let ku = k.matvec(&u_global);
         let reactions: Vec<[f64; 2]> = (0..self.nodes.len())
-            .map(|n| [ku[2 * n] - f_global[2 * n], ku[2 * n + 1] - f_global[2 * n + 1]])
+            .map(|n| {
+                [
+                    ku[2 * n] - f_global[2 * n],
+                    ku[2 * n + 1] - f_global[2 * n + 1],
+                ]
+            })
             .collect();
         let displacements: Vec<[f64; 2]> = (0..self.nodes.len())
             .map(|n| [u_global[2 * n], u_global[2 * n + 1]])
@@ -701,7 +704,7 @@ fn accumulate_btdb(k: &mut [f64], dim: usize, b: &[[f64; 8]], d: &[[f64; 3]; 3],
 }
 
 /// Element stiffness (row-major, `dim × dim` where `dim = 2 * n_nodes`).
-fn element_stiffness(
+pub(crate) fn element_stiffness(
     elem: &PlaneElement,
     coords: &[[f64; 2]],
 ) -> Result<(Vec<f64>, usize), FemError> {
@@ -764,7 +767,7 @@ fn tri3_b(coords: &[[f64; 2]]) -> Result<([[f64; 8]; 3], f64), FemError> {
 /// Q4: stresses are evaluated at the 2×2 Gauss points and bilinearly
 /// extrapolated to the nodes.  T3: the constant stress is reported at every
 /// node.
-fn element_stress(
+pub(crate) fn element_stress(
     elem: &PlaneElement,
     coords: &[[f64; 2]],
     u_e: &[f64],
@@ -780,9 +783,7 @@ fn element_stress(
             let (b, _) = tri3_b(coords)?;
             let eps = strain_from_b(&b, 6, u_e);
             let s = stress_from_strain(eps);
-            Ok(PlaneElementStress {
-                nodes: vec![s; 3],
-            })
+            Ok(PlaneElementStress { nodes: vec![s; 3] })
         }
         PlaneElement::Quad4 { .. } => {
             // Gauss-point stresses, indexed [gy][gx] for the four points
@@ -860,7 +861,9 @@ mod tests {
         let mut idx = vec![vec![0usize; n + 1]; n + 1];
         for (j, row) in idx.iter_mut().enumerate() {
             for (i, slot) in row.iter_mut().enumerate() {
-                *slot = m.add_node(i as f64 / n as f64, j as f64 / n as f64).unwrap();
+                *slot = m
+                    .add_node(i as f64 / n as f64, j as f64 / n as f64)
+                    .unwrap();
             }
         }
         for j in 0..n {
@@ -954,7 +957,11 @@ mod tests {
         // Every element sees the applied uniaxial stress.
         for es in &r.element_stresses {
             for s in &es.nodes {
-                assert!((s.xx - sigma0).abs() < 1.0, "σxx={} expected {sigma0}", s.xx);
+                assert!(
+                    (s.xx - sigma0).abs() < 1.0,
+                    "σxx={} expected {sigma0}",
+                    s.xx
+                );
                 assert!(s.yy.abs() < 1.0, "σyy={} expected 0", s.yy);
                 assert!(s.xy.abs() < 1.0, "τxy={} expected 0", s.xy);
             }
@@ -967,16 +974,24 @@ mod tests {
     fn rigid_body_translation_is_stress_free() {
         let mut m = single_quad();
         // Prescribe a uniform translation on the whole element.
-        for (n, (ux, uy)) in [(1.0e-3, -2.0e-3), (1.0e-3, -2.0e-3), (1.0e-3, -2.0e-3), (1.0e-3, -2.0e-3)]
-            .into_iter()
-            .enumerate()
+        for (n, (ux, uy)) in [
+            (1.0e-3, -2.0e-3),
+            (1.0e-3, -2.0e-3),
+            (1.0e-3, -2.0e-3),
+            (1.0e-3, -2.0e-3),
+        ]
+        .into_iter()
+        .enumerate()
         {
             m.prescribe(n, 0, ux).unwrap();
             m.prescribe(n, 1, uy).unwrap();
         }
         let r = m.solve().unwrap();
         for s in &r.element_stresses[0].nodes {
-            assert!(s.von_mises() < 1e-3, "rigid translation should be stress-free");
+            assert!(
+                s.von_mises() < 1e-3,
+                "rigid translation should be stress-free"
+            );
         }
         let tr = r.total_reaction();
         assert!(tr[0].abs() < 1e-3 && tr[1].abs() < 1e-3);
@@ -996,8 +1011,13 @@ mod tests {
             let n1 = m.add_node(1.0, 0.0).unwrap();
             let n2 = m.add_node(1.0, 1.0).unwrap();
             let n3 = m.add_node(0.0, 1.0).unwrap();
-            m.add_quad4([n0, n1, n2, n3], PlaneMaterial::new(e, nu).unwrap(), 1.0, kind)
-                .unwrap();
+            m.add_quad4(
+                [n0, n1, n2, n3],
+                PlaneMaterial::new(e, nu).unwrap(),
+                1.0,
+                kind,
+            )
+            .unwrap();
             // No lateral strain: ux = 0 on both vertical edges.
             m.fix(n0, [true, true]).unwrap();
             m.fix(n3, [true, true]).unwrap();
@@ -1116,7 +1136,8 @@ mod tests {
         let a = m.add_node(0.0, 0.0).unwrap();
         let b = m.add_node(1.0, 0.0).unwrap();
         let c = m.add_node(2.0, 0.0).unwrap(); // collinear
-        m.add_tri3([a, b, c], steel(), 1.0, PlaneKind::Stress).unwrap();
+        m.add_tri3([a, b, c], steel(), 1.0, PlaneKind::Stress)
+            .unwrap();
         m.fix(a, [true, true]).unwrap();
         m.fix(b, [true, true]).unwrap();
         m.fix(c, [true, true]).unwrap();
@@ -1126,9 +1147,18 @@ mod tests {
         let a = m.add_node(0.0, 0.0).unwrap();
         let b = m.add_node(1.0, 0.0).unwrap();
         let c = m.add_node(1.0, 1.0).unwrap();
-        assert!(m.add_tri3([a, b, c], steel(), 0.0, PlaneKind::Stress).is_err());
-        assert!(m.add_tri3([a, b, 99], steel(), 1.0, PlaneKind::Stress).is_err());
-        assert!(m.add_tri3([a, a, c], steel(), 1.0, PlaneKind::Stress).is_err());
+        assert!(
+            m.add_tri3([a, b, c], steel(), 0.0, PlaneKind::Stress)
+                .is_err()
+        );
+        assert!(
+            m.add_tri3([a, b, 99], steel(), 1.0, PlaneKind::Stress)
+                .is_err()
+        );
+        assert!(
+            m.add_tri3([a, a, c], steel(), 1.0, PlaneKind::Stress)
+                .is_err()
+        );
     }
 
     /// Material validation enforces the physical ranges.
@@ -1162,8 +1192,10 @@ mod tests {
         let t1 = t.add_node(1.0, 0.0).unwrap();
         let t2 = t.add_node(1.0, 1.0).unwrap();
         let t3 = t.add_node(0.0, 1.0).unwrap();
-        t.add_tri3([t0, t1, t2], steel(), 1.0, PlaneKind::Stress).unwrap();
-        t.add_tri3([t0, t2, t3], steel(), 1.0, PlaneKind::Stress).unwrap();
+        t.add_tri3([t0, t1, t2], steel(), 1.0, PlaneKind::Stress)
+            .unwrap();
+        t.add_tri3([t0, t2, t3], steel(), 1.0, PlaneKind::Stress)
+            .unwrap();
         let rt = load(&mut t, &[t0, t1, t2, t3]);
         assert!(rt.is_balanced(1e-9), "T3 mesh must balance");
 
@@ -1173,7 +1205,8 @@ mod tests {
         let q1 = q.add_node(1.0, 0.0).unwrap();
         let q2 = q.add_node(1.0, 1.0).unwrap();
         let q3 = q.add_node(0.0, 1.0).unwrap();
-        q.add_quad4([q0, q1, q2, q3], steel(), 1.0, PlaneKind::Stress).unwrap();
+        q.add_quad4([q0, q1, q2, q3], steel(), 1.0, PlaneKind::Stress)
+            .unwrap();
         let rq = load(&mut q, &[q0, q1, q2, q3]);
         assert!(rq.is_balanced(1e-9), "Q4 mesh must balance");
 

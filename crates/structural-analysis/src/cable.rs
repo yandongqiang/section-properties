@@ -151,10 +151,7 @@ impl CableAnalysisResult {
     /// Whether global equilibrium holds: `ΣR + ΣF ≈ 0`.
     pub fn is_balanced(&self, tol: f64) -> bool {
         let r = self.total_reaction();
-        let scale = self
-            .total_load
-            .iter()
-            .fold(1.0_f64, |m, v| m.max(v.abs()));
+        let scale = self.total_load.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
         (0..3).all(|i| (r[i] + self.total_load[i]).abs() <= tol * scale)
     }
 }
@@ -260,7 +257,8 @@ impl CableModel {
                 )));
             }
         }
-        self.cables.push(CableMember::new([node_i, node_j], e, area)?);
+        self.cables
+            .push(CableMember::new([node_i, node_j], e, area)?);
         Ok(self.cables.len() - 1)
     }
 
@@ -399,9 +397,10 @@ impl CableModel {
             f_global[3 * n + 1] = load[1];
             f_global[3 * n + 2] = load[2];
         }
-        let total_load = self.loads.iter().fold([0.0; 3], |a, l| {
-            [a[0] + l[0], a[1] + l[1], a[2] + l[2]]
-        });
+        let total_load = self
+            .loads
+            .iter()
+            .fold([0.0; 3], |a, l| [a[0] + l[0], a[1] + l[1], a[2] + l[2]]);
 
         let mut free_to_global = Vec::new();
         let mut global_to_free = vec![None; n_dof];
@@ -613,7 +612,10 @@ mod tests {
         // Symmetric up-cables at 45°: vertical components sum to 500.
         let expected = 500.0 / 2.0_f64.sqrt();
         assert!((r.axial_force(0).unwrap() - expected).abs() < 1e-6);
-        assert!(r.iterations >= 2, "should need at least one slack iteration");
+        assert!(
+            r.iterations >= 2,
+            "should need at least one slack iteration"
+        );
         assert!(r.is_balanced(1e-9));
     }
 

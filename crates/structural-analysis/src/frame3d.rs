@@ -137,6 +137,7 @@
 #![allow(non_snake_case)]
 
 use crate::beam_fem::FemError;
+use crate::connector::{SpringStiffness, spring_global_stiffness, spring_local_force};
 use section_properties::fea::{
     SparseMatrix,
     solver::{SolverRegistry, SolverSelection},
@@ -154,10 +155,14 @@ use section_properties::fea::{
 ///
 /// # Validation
 ///
-/// All six scalars must be finite and strictly positive. The constructor
-/// rejects zero, negative, NaN, or infinite values. Fields are private;
-/// use the getter methods (`E()`, `G()`, `area()`, `iy()`, `iz()`, `j()`)
-/// to read and the validated setters (`set_E()`, …) to modify.
+/// All six stiffness scalars must be finite and strictly positive. The
+/// constructor rejects zero, negative, NaN, or infinite values. Fields are
+/// private; use the getter methods (`E()`, `G()`, `area()`, `iy()`, `iz()`,
+/// `j()`) to read and the validated setters (`set_E()`, …) to modify.
+///
+/// An optional coefficient of thermal expansion `alpha` (1/K) defaults to
+/// `0.0` and is only used by [`FrameMemberLoad::Temperature`] loads; set it
+/// with [`FrameSection3D::with_alpha`] or [`FrameSection3D::set_alpha`].
 ///
 /// # Euler–Bernoulli assumptions
 ///
@@ -178,6 +183,7 @@ pub struct FrameSection3D {
     iy: f64,
     iz: f64,
     j: f64,
+    alpha: f64,
 }
 
 impl FrameSection3D {
@@ -196,6 +202,7 @@ impl FrameSection3D {
             iy,
             iz,
             j,
+            alpha: 0.0,
         })
     }
 
@@ -231,7 +238,22 @@ impl FrameSection3D {
 
     /// Re-validate all parameters (solver-boundary defense).
     pub(crate) fn validate(&self) -> Result<(), FemError> {
-        Self::validate_params(self.E, self.G, self.area, self.iy, self.iz, self.j)
+        Self::validate_params(self.E, self.G, self.area, self.iy, self.iz, self.j)?;
+        Self::validate_alpha(self.alpha)
+    }
+
+    fn validate_alpha(alpha: f64) -> Result<(), FemError> {
+        if !alpha.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "coefficient of thermal expansion must be finite, got {alpha}"
+            )));
+        }
+        if alpha < 0.0 {
+            return Err(FemError::InvalidInput(format!(
+                "coefficient of thermal expansion must be non-negative, got {alpha}"
+            )));
+        }
+        Ok(())
     }
 
     /// Young's modulus `E`.
@@ -257,6 +279,32 @@ impl FrameSection3D {
     /// Saint-Venant torsional constant `J`.
     pub fn j(&self) -> f64 {
         self.j
+    }
+    /// Coefficient of thermal expansion `α` (1/K), used by temperature loads.
+    pub fn alpha(&self) -> f64 {
+        self.alpha
+    }
+
+    /// Set the coefficient of thermal expansion `α` (1/K) with validation.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `alpha` is non-finite or negative.
+    pub fn with_alpha(mut self, alpha: f64) -> Result<Self, FemError> {
+        Self::validate_alpha(alpha)?;
+        self.alpha = alpha;
+        Ok(self)
+    }
+
+    /// Set the coefficient of thermal expansion `α` (1/K) with validation.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `alpha` is non-finite or negative.
+    pub fn set_alpha(&mut self, alpha: f64) -> Result<(), FemError> {
+        Self::validate_alpha(alpha)?;
+        self.alpha = alpha;
+        Ok(())
     }
 
     /// Set Young's modulus with validation.
@@ -822,11 +870,7 @@ impl FrameElement3D {
     /// the released positions.  `k_local` is the **un-condensed** local
     /// stiffness (needed for `K_cr` / `K_rr`); `f` is the consistent load
     /// vector from [`FrameMemberLoad::equivalent_nodal_loads_local`].
-    pub fn condense_equivalent_loads(
-        &self,
-        f: [f64; 12],
-        k_local: &[[f64; 12]; 12],
-    ) -> [f64; 12] {
+    pub fn condense_equivalent_loads(&self, f: [f64; 12], k_local: &[[f64; 12]; 12]) -> [f64; 12] {
         let released = self.releases.released_dofs();
         if released.is_empty() {
             return f;
@@ -1114,6 +1158,36 @@ pub enum FrameMemberLoad {
         /// Local transverse force component (N), positive in local +z.
         f_z: f64,
     },
+    /// Uniform temperature change plus through-depth gradients on a member.
+    ///
+    /// Uses the section's [`FrameSection3D::alpha`]. `delta_t` produces an
+    /// axial thermal strain `ε₀ = α·ΔT`; the gradients produce free thermal
+    /// curvatures. Because the section carries no depth, the gradients are
+    /// supplied directly as temperature gradients (K/m) rather than edge
+    /// temperatures: `grad_y = dT/dy` (through the local-y dimension, bending
+    /// about local z) and `grad_z = dT/dz` (through the local-z dimension,
+    /// bending about local y).
+    Temperature {
+        /// Member index.
+        member_idx: usize,
+        /// Uniform temperature change ΔT (K), positive = heating.
+        delta_t: f64,
+        /// Temperature gradient `dT/dy` (K/m), causing bending about local z.
+        grad_y: f64,
+        /// Temperature gradient `dT/dz` (K/m), causing bending about local y.
+        grad_z: f64,
+    },
+    /// Member prestress: an initial axial force with **tension positive**.
+    ///
+    /// `force` (N) is the axial force in the member at zero displacement.
+    /// Positive values tension the member (equivalent to cooling for an
+    /// otherwise unrestrained member). Self-equilibrated within the member.
+    Prestress {
+        /// Member index.
+        member_idx: usize,
+        /// Initial axial force (N), tension positive.
+        force: f64,
+    },
 }
 
 impl FrameMemberLoad {
@@ -1125,7 +1199,9 @@ impl FrameMemberLoad {
             | FrameMemberLoad::UniformZ { member_idx, .. }
             | FrameMemberLoad::LinearY { member_idx, .. }
             | FrameMemberLoad::LinearZ { member_idx, .. }
-            | FrameMemberLoad::PointLoad { member_idx, .. } => member_idx,
+            | FrameMemberLoad::PointLoad { member_idx, .. }
+            | FrameMemberLoad::Temperature { member_idx, .. }
+            | FrameMemberLoad::Prestress { member_idx, .. } => member_idx,
         }
     }
 
@@ -1143,6 +1219,9 @@ impl FrameMemberLoad {
     ///   `+qL²/12` at i, `−qL²/12` at j.
     /// - **Bending about y** (local z load): `θ_y = −dw/dx`, moments
     ///   `−qL²/12` at i, `+qL²/12` at j.
+    /// Loads that depend on section/material data ([`FrameMemberLoad::Temperature`]
+    /// and [`FrameMemberLoad::Prestress`]) contribute nothing here; use
+    /// [`FrameMemberLoad::equivalent_nodal_loads_with_section`].
     pub fn equivalent_nodal_loads_local(&self, L: f64) -> [f64; 12] {
         let mut f = [0.0f64; 12];
         match *self {
@@ -1203,6 +1282,61 @@ impl FrameMemberLoad {
                     f[10] = -f_z * n4;
                 }
             }
+            // These variants need section/material data and contribute
+            // nothing here; use `equivalent_nodal_loads_with_section`.
+            FrameMemberLoad::Temperature { .. } | FrameMemberLoad::Prestress { .. } => {}
+        }
+        f
+    }
+
+    /// Like [`FrameMemberLoad::equivalent_nodal_loads_local`] but resolves
+    /// member loads that require section/material data.
+    ///
+    /// Geometry-only loads are delegated unchanged. Temperature and prestress
+    /// loads contribute as follows (all in local coordinates):
+    ///
+    /// - **Temperature** uses the section's thermal expansion coefficient
+    ///   `α`: the uniform part gives an axial thermal load
+    ///   `f[0] = -E·A·α·ΔT`, `f[6] = +E·A·α·ΔT` (a restrained member heats into
+    ///   compression); the gradient `grad_y = dT/dy` produces a free curvature
+    ///   about local z with end moments of magnitude `M_z = E·Iz·α·grad_y`,
+    ///   and `grad_z = dT/dz` a curvature about local y with
+    ///   `M_y = E·Iy·α·grad_z`.
+    /// - **Prestress** with tension-positive `N0` gives `f[0] = +N0`,
+    ///   `f[6] = -N0`.
+    ///
+    /// A section with `alpha == 0` makes temperature loads contribute nothing.
+    pub fn equivalent_nodal_loads_with_section(
+        &self,
+        L: f64,
+        section: &FrameSection3D,
+    ) -> [f64; 12] {
+        let mut f = self.equivalent_nodal_loads_local(L);
+        match *self {
+            FrameMemberLoad::Temperature {
+                delta_t,
+                grad_y,
+                grad_z,
+                ..
+            } => {
+                let alpha = section.alpha();
+                let n_th = section.E() * section.area() * alpha * delta_t;
+                f[0] -= n_th;
+                f[6] += n_th;
+
+                let m_z = section.E() * section.iz() * alpha * grad_y;
+                f[5] -= m_z;
+                f[11] += m_z;
+
+                let m_y = section.E() * section.iy() * alpha * grad_z;
+                f[4] += m_y;
+                f[10] -= m_y;
+            }
+            FrameMemberLoad::Prestress { force, .. } => {
+                f[0] += force;
+                f[6] -= force;
+            }
+            _ => {}
         }
         f
     }
@@ -1256,6 +1390,38 @@ impl FrameNode3D {
 // Model
 // ---------------------------------------------------------------------------
 
+/// A two-node **elastic link** (spring) added to a [`FrameModel3D`].
+///
+/// The link carries a diagonal stiffness in its own local axes (axial,
+/// transverse, torsional, bending — see [`SpringStiffness`]) and is assembled
+/// into the global system alongside the frame members.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameSpring {
+    node_i: usize,
+    node_j: usize,
+    stiffness: SpringStiffness,
+    ref_vec: [f64; 3],
+}
+
+impl FrameSpring {
+    /// Start node index.
+    pub fn node_i(&self) -> usize {
+        self.node_i
+    }
+    /// End node index.
+    pub fn node_j(&self) -> usize {
+        self.node_j
+    }
+    /// Local-axis diagonal stiffness.
+    pub fn stiffness(&self) -> SpringStiffness {
+        self.stiffness
+    }
+    /// Orientation reference vector for the local axes.
+    pub fn ref_vec(&self) -> [f64; 3] {
+        self.ref_vec
+    }
+}
+
 /// 3D frame model: nodes, members, nodal loads, and support conditions.
 ///
 /// # Global DOF mapping
@@ -1282,9 +1448,18 @@ impl FrameNode3D {
 pub struct FrameModel3D {
     nodes: Vec<FrameNode3D>,
     members: Vec<FrameElement3D>,
+    /// Two-node elastic links between members.
+    springs: Vec<FrameSpring>,
+    /// Grounded springs as `(node, dof, stiffness)`.
+    ground_springs: Vec<(usize, usize, f64)>,
     nodal_forces: Vec<(usize, usize, f64)>,
     fixed_dofs: Vec<(usize, usize, f64)>,
     member_loads: Vec<FrameMemberLoad>,
+    /// Distributed mass per unit length (ρ·A) of each member (parallel to
+    /// `members`); used by [`modal`](FrameModel3D::modal).
+    member_mass_per_length: Vec<f64>,
+    /// Extra point mass `[mx, my, mz]` at each node (parallel to `nodes`).
+    nodal_masses: Vec<[f64; 3]>,
 }
 
 impl Default for FrameModel3D {
@@ -1299,9 +1474,13 @@ impl FrameModel3D {
         Self {
             nodes: Vec::new(),
             members: Vec::new(),
+            springs: Vec::new(),
+            ground_springs: Vec::new(),
             nodal_forces: Vec::new(),
             fixed_dofs: Vec::new(),
             member_loads: Vec::new(),
+            member_mass_per_length: Vec::new(),
+            nodal_masses: Vec::new(),
         }
     }
 
@@ -1322,6 +1501,111 @@ impl FrameModel3D {
         self.members.get(idx)
     }
 
+    /// Number of two-node elastic links.
+    pub fn n_springs(&self) -> usize {
+        self.springs.len()
+    }
+    /// Number of grounded springs.
+    pub fn n_ground_springs(&self) -> usize {
+        self.ground_springs.len()
+    }
+    /// The elastic links.
+    pub fn springs(&self) -> &[FrameSpring] {
+        &self.springs
+    }
+    /// The grounded springs as `(node, dof, stiffness)`.
+    pub fn ground_springs(&self) -> &[(usize, usize, f64)] {
+        &self.ground_springs
+    }
+
+    /// Add a two-node elastic link between `node_i` and `node_j`.
+    ///
+    /// `ref_vec` defines the local transverse axes; use `[0.0, 0.0, 1.0]` when
+    /// the link is not parallel to global Z.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidNode`] if a node is out of range;
+    /// [`FemError::InvalidModel`] if `node_i == node_j`;
+    /// [`FemError::InvalidInput`] for an invalid stiffness.
+    pub fn add_spring(
+        &mut self,
+        node_i: usize,
+        node_j: usize,
+        stiffness: SpringStiffness,
+        ref_vec: [f64; 3],
+    ) -> Result<usize, FemError> {
+        if node_i >= self.nodes.len() {
+            return Err(FemError::InvalidNode(format!(
+                "spring node_i {node_i} out of bounds (max {})",
+                self.nodes.len().saturating_sub(1)
+            )));
+        }
+        if node_j >= self.nodes.len() {
+            return Err(FemError::InvalidNode(format!(
+                "spring node_j {node_j} out of bounds (max {})",
+                self.nodes.len().saturating_sub(1)
+            )));
+        }
+        if node_i == node_j {
+            return Err(FemError::InvalidModel(
+                "spring element needs two distinct nodes".to_string(),
+            ));
+        }
+        let d = stiffness.diagonal();
+        for (i, &v) in d.iter().enumerate() {
+            if !v.is_finite() || v < 0.0 {
+                return Err(FemError::InvalidInput(format!(
+                    "spring stiffness component {i} must be finite and non-negative, got {v}"
+                )));
+            }
+        }
+        if d.iter().all(|&v| v == 0.0) {
+            return Err(FemError::InvalidInput(
+                "spring must have at least one non-zero stiffness".to_string(),
+            ));
+        }
+        self.springs.push(FrameSpring {
+            node_i,
+            node_j,
+            stiffness,
+            ref_vec,
+        });
+        Ok(self.springs.len() - 1)
+    }
+
+    /// Add a grounded spring of `stiffness` on `dof` (0–5) of `node`.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidNode`] if `node` is out of range;
+    /// [`FemError::InvalidInput`] for a bad DOF or stiffness.
+    pub fn add_ground_spring(
+        &mut self,
+        node: usize,
+        dof: usize,
+        stiffness: f64,
+    ) -> Result<usize, FemError> {
+        if node >= self.nodes.len() {
+            return Err(FemError::InvalidNode(format!(
+                "ground-spring node {node} out of bounds (max {})",
+                self.nodes.len().saturating_sub(1)
+            )));
+        }
+        if dof > 5 {
+            return Err(FemError::InvalidInput(format!(
+                "dof must be 0..=5, got {dof}"
+            )));
+        }
+        if !stiffness.is_finite() || stiffness <= 0.0 {
+            return Err(FemError::InvalidInput(format!(
+                "ground-spring stiffness must be finite and positive, got {stiffness}"
+            )));
+        }
+        self.ground_springs.push((node, dof, stiffness));
+        Ok(self.ground_springs.len() - 1)
+    }
+
     /// Add a node at `(x, y, z)` and return its index.
     ///
     /// # Errors
@@ -1335,6 +1619,7 @@ impl FrameModel3D {
         }
         let id = self.nodes.len();
         self.nodes.push(FrameNode3D::new(id, x, y, z));
+        self.nodal_masses.push([0.0; 3]);
         Ok(id)
     }
 
@@ -1369,6 +1654,7 @@ impl FrameModel3D {
         let element = FrameElement3D::new(node_i, node_j, section, ref_vec)?;
         let idx = self.members.len();
         self.members.push(element);
+        self.member_mass_per_length.push(0.0);
         Ok(idx)
     }
 
@@ -1399,6 +1685,148 @@ impl FrameModel3D {
     /// bounds.
     pub fn member_releases(&self, member_idx: usize) -> Option<EndReleases3D> {
         self.members.get(member_idx).map(|m| m.releases())
+    }
+
+    /// Set the distributed mass per unit length (ρ·A) of member `member_idx`.
+    ///
+    /// This feeds the lumped mass matrix used by [`modal`](Self::modal); it
+    /// does not affect static analysis.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidMember`] if `member_idx` is out of bounds;
+    /// [`FemError::InvalidInput`] if `mass_per_length` is not finite or is
+    /// negative.
+    pub fn set_member_mass_per_length(
+        &mut self,
+        member_idx: usize,
+        mass_per_length: f64,
+    ) -> Result<(), FemError> {
+        if member_idx >= self.members.len() {
+            return Err(FemError::InvalidMember(format!(
+                "member {member_idx} out of bounds (max {})",
+                self.members.len().saturating_sub(1)
+            )));
+        }
+        if !mass_per_length.is_finite() || mass_per_length < 0.0 {
+            return Err(FemError::InvalidInput(format!(
+                "mass per length must be finite and non-negative, got {mass_per_length}"
+            )));
+        }
+        self.member_mass_per_length[member_idx] = mass_per_length;
+        Ok(())
+    }
+
+    /// Distributed mass per unit length of member `member_idx`, or `None` if
+    /// out of bounds.
+    pub fn member_mass_per_length(&self, member_idx: usize) -> Option<f64> {
+        self.member_mass_per_length.get(member_idx).copied()
+    }
+
+    /// Add a point mass at `node_idx`, equal in all three translation
+    /// directions.  Multiple calls accumulate.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidNode`] if `node_idx` is out of bounds;
+    /// [`FemError::InvalidInput`] if `mass` is not finite or is negative.
+    pub fn add_nodal_mass(&mut self, node_idx: usize, mass: f64) -> Result<(), FemError> {
+        if node_idx >= self.nodes.len() {
+            return Err(FemError::InvalidNode(format!(
+                "node index {node_idx} out of bounds (max {})",
+                self.nodes.len().saturating_sub(1)
+            )));
+        }
+        if !mass.is_finite() || mass < 0.0 {
+            return Err(FemError::InvalidInput(format!(
+                "nodal mass must be finite and non-negative, got {mass}"
+            )));
+        }
+        for d in 0..3 {
+            self.nodal_masses[node_idx][d] += mass;
+        }
+        Ok(())
+    }
+
+    /// The extra point mass `[mx, my, mz]` at `node_idx`, or `None` if out of
+    /// bounds.
+    pub fn nodal_mass(&self, node_idx: usize) -> Option<[f64; 3]> {
+        self.nodal_masses.get(node_idx).copied()
+    }
+
+    /// Restrained-DOF mask (`true` = fixed), indexed by global DOF.
+    pub(crate) fn restrained_dof_mask(&self) -> Vec<bool> {
+        let mut mask = vec![false; self.n_dof()];
+        for &(node_idx, dof, _) in &self.fixed_dofs {
+            mask[self.dof_index(node_idx, dof)] = true;
+        }
+        mask
+    }
+
+    /// Distributed-mass-per-length vector (parallel to `members`).
+    pub(crate) fn member_mass_per_lengths(&self) -> &[f64] {
+        &self.member_mass_per_length
+    }
+
+    /// Per-node extra point masses (parallel to `nodes`).
+    pub(crate) fn nodal_masses(&self) -> &[[f64; 3]] {
+        &self.nodal_masses
+    }
+
+    /// Natural-frequency (modal) analysis.
+    ///
+    /// Assembles the lumped mass matrix from
+    /// [`set_member_mass_per_length`](Self::set_member_mass_per_length) and
+    /// [`add_nodal_mass`](Self::add_nodal_mass), statically condenses the
+    /// massless rotational DOFs, and returns the lowest `n_modes` mass-normalised
+    /// mode shapes.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidModel`] for an empty model or a singular condensed
+    /// system; [`FemError::InvalidInput`] if `n_modes` is zero or exceeds the
+    /// number of dynamic (mass-carrying) free DOF.
+    pub fn modal(&self, n_modes: usize) -> Result<crate::modal::ModalResult3D, FemError> {
+        crate::modal::solve_modal(self, n_modes)
+    }
+
+    /// Linear (eigenvalue) buckling analysis.
+    ///
+    /// Uses the model's configured loads as the reference load case, recovers
+    /// the member axial forces from a static solution, and returns the lowest
+    /// `n_modes` critical load factors and buckling mode shapes.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidModel`] for an empty model, an unstable stiffness, or
+    /// a reference state with no compressive force; [`FemError::InvalidInput`]
+    /// if `n_modes` is zero.
+    pub fn buckling(&self, n_modes: usize) -> Result<crate::buckling::BucklingResult3D, FemError> {
+        crate::buckling::solve_buckling(self, n_modes)
+    }
+
+    /// Response-spectrum (modal-superposition) analysis.
+    ///
+    /// Runs a modal analysis with `n_modes` modes and superposes the peak modal
+    /// responses under `spectrum` applied in `direction`, using `combination`.
+    ///
+    /// # Errors
+    ///
+    /// See [`crate::response_spectrum::solve_response_spectrum`].
+    pub fn response_spectrum(
+        &self,
+        direction: &crate::response_spectrum::ExcitationDirection,
+        spectrum: &crate::response_spectrum::ResponseSpectrum,
+        combination: crate::response_spectrum::ModalCombination,
+        n_modes: usize,
+    ) -> Result<crate::response_spectrum::ResponseSpectrumResult3D, FemError> {
+        crate::response_spectrum::solve_response_spectrum(
+            self,
+            direction,
+            spectrum,
+            combination,
+            n_modes,
+        )
     }
 
     /// Apply a nodal force `(fx, fy, fz)` and moments `(mx, my, mz)` at
@@ -1636,6 +2064,52 @@ impl FrameModel3D {
         Ok(())
     }
 
+    /// Add a uniform temperature change and/or through-depth gradients to a
+    /// member.
+    ///
+    /// `delta_t` is a uniform temperature change (K, positive = heating).
+    /// `grad_y = dT/dy` and `grad_z = dT/dz` are temperature gradients (K/m)
+    /// that bend the member about its local z and y axes respectively. The
+    /// section's [`FrameSection3D::alpha`] supplies the expansion coefficient.
+    /// Multiple calls accumulate.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidMember`] if `member_idx` is out of bounds.
+    /// [`FemError::InvalidInput`] if any value is non-finite.
+    pub fn add_member_temperature(
+        &mut self,
+        member_idx: usize,
+        delta_t: f64,
+        grad_y: f64,
+        grad_z: f64,
+    ) -> Result<(), FemError> {
+        self.validate_member_load(member_idx, &[delta_t, grad_y, grad_z])?;
+        self.member_loads.push(FrameMemberLoad::Temperature {
+            member_idx,
+            delta_t,
+            grad_y,
+            grad_z,
+        });
+        Ok(())
+    }
+
+    /// Add a member prestress (initial axial force, tension positive).
+    ///
+    /// `force` is in N; positive values tension the member. Multiple calls
+    /// accumulate.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidMember`] if `member_idx` is out of bounds.
+    /// [`FemError::InvalidInput`] if `force` is non-finite.
+    pub fn add_member_prestress(&mut self, member_idx: usize, force: f64) -> Result<(), FemError> {
+        self.validate_member_load(member_idx, &[force])?;
+        self.member_loads
+            .push(FrameMemberLoad::Prestress { member_idx, force });
+        Ok(())
+    }
+
     fn validate_member_load(&self, member_idx: usize, intensities: &[f64]) -> Result<(), FemError> {
         if member_idx >= self.members.len() {
             return Err(FemError::InvalidMember(format!(
@@ -1806,6 +2280,43 @@ impl FrameSolver3D {
                 }
             }
         }
+        // Assemble elastic links (two-node springs).
+        for s in &model.springs {
+            let (xi, yi, zi) = model.nodes[s.node_i].coords();
+            let (xj, yj, zj) = model.nodes[s.node_j].coords();
+            let k_e = spring_global_stiffness(
+                [xi, yi, zi],
+                [xj, yj, zj],
+                &s.stiffness,
+                s.ref_vec,
+            )?;
+            let dof_map = [
+                model.dof_index(s.node_i, 0),
+                model.dof_index(s.node_i, 1),
+                model.dof_index(s.node_i, 2),
+                model.dof_index(s.node_i, 3),
+                model.dof_index(s.node_i, 4),
+                model.dof_index(s.node_i, 5),
+                model.dof_index(s.node_j, 0),
+                model.dof_index(s.node_j, 1),
+                model.dof_index(s.node_j, 2),
+                model.dof_index(s.node_j, 3),
+                model.dof_index(s.node_j, 4),
+                model.dof_index(s.node_j, 5),
+            ];
+            for a in 0..12 {
+                for b in 0..12 {
+                    if k_e[a][b] != 0.0 {
+                        k_global.add(dof_map[a], dof_map[b], k_e[a][b]);
+                    }
+                }
+            }
+        }
+        // Assemble grounded springs onto the global diagonal.
+        for &(node, dof, ks) in &model.ground_springs {
+            let idx = model.dof_index(node, dof);
+            k_global.add(idx, idx, ks);
+        }
         k_global.compress();
 
         // Assemble global load vector
@@ -1830,7 +2341,7 @@ impl FrameSolver3D {
             let pi = model.nodes[m.node_i].coords();
             let pj = model.nodes[m.node_j].coords();
             let L = m.length(pi, pj);
-            let mut f_eq_local = load.equivalent_nodal_loads_local(L);
+            let mut f_eq_local = load.equivalent_nodal_loads_with_section(L, m.section());
             for i in 0..12 {
                 if !f_eq_local[i].is_finite() {
                     return Err(FemError::InvalidInput(format!(
@@ -2078,10 +2589,37 @@ impl FrameSolver3D {
             .collect();
         let member_ref_vecs: Vec<[f64; 3]> = self.model.members.iter().map(|m| m.ref_vec).collect();
 
+        // Recover spring forces: local diagonal components (tension positive).
+        let mut spring_forces = Vec::with_capacity(self.model.springs.len());
+        for s in &self.model.springs {
+            let (xi, yi, zi) = self.model.nodes[s.node_i].coords();
+            let (xj, yj, zj) = self.model.nodes[s.node_j].coords();
+            let mut ui = [0.0_f64; 6];
+            let mut uj = [0.0_f64; 6];
+            ui.copy_from_slice(&u_global[self.model.dof_index(s.node_i, 0)..][..6]);
+            uj.copy_from_slice(&u_global[self.model.dof_index(s.node_j, 0)..][..6]);
+            spring_forces.push(spring_local_force(
+                [xi, yi, zi],
+                [xj, yj, zj],
+                &s.stiffness,
+                s.ref_vec,
+                ui,
+                uj,
+            )?);
+        }
+        let ground_spring_forces: Vec<f64> = self
+            .model
+            .ground_springs
+            .iter()
+            .map(|&(node, dof, ks)| -ks * u_global[self.model.dof_index(node, dof)])
+            .collect();
+
         Ok(FrameAnalysisResult3D {
             displacements: u_global,
             reactions,
             member_end_forces,
+            spring_forces,
+            ground_spring_forces,
             node_coords,
             member_nodes,
             member_ref_vecs,
@@ -2199,6 +2737,10 @@ pub struct FrameAnalysisResult3D {
     pub reactions: Vec<f64>,
     /// Member end forces (12 per member, local coordinates).
     pub member_end_forces: Vec<[f64; 12]>,
+    /// Elastic-link local forces (6 per spring, local axes).
+    pub spring_forces: Vec<[f64; 6]>,
+    /// Grounded-spring forces (`−k·u`, one per grounded spring).
+    pub ground_spring_forces: Vec<f64>,
     /// Node coordinates snapshot `(x, y, z)`.
     pub node_coords: Vec<(f64, f64, f64)>,
     /// Member node connectivity `(node_i, node_j)`.
