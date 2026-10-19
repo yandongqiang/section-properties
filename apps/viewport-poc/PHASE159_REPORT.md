@@ -22,17 +22,15 @@ Three user-requested chrome changes, landed after 159-D:
 2. **The menu-bar `◀ Inspector` toggle was removed.** The right panel's
    visibility remains controllable from the title bar's panel toggles, the
    **View → Right panel (Ctrl+I)** checkbox and the `Ctrl+I` shortcut.
-3. **The centre workspace tab bar was removed; the centre is now module-driven
-   (方案 B).** `WorkspaceTab { Model, Analysis, Results }` and its tab strip are
-   gone. The **top module strip** (`Model | Section | Load | Analysis |
-   Results`, `app.module`) is the single switcher and drives the centre content
-   via `ui::workspace::CentreContent::for_module`:
-
-   | active module | centre content |
-   |---|---|
-   | `Model` / `Section` / `Load` | the 3-D viewport |
-   | `Analysis` | the analysis job panel (`inspector::show_analysis_section`) |
-   | `Results` | the tabular results (nodal displacements / member end forces) |
+3. **The centre workspace tab bar was removed; the module drives the
+   inspector (方案 B).** `WorkspaceTab { Model, Analysis, Results }` and its tab
+   strip are gone. The top module buttons (`Model | Properties | Boundary |
+   Load | Analysis | Results | Design | Table | Tools`, alongside the
+   `File | Edit | View | Help` menus, `app.module`) are the single switcher.
+   They select the **inspector** body; the centre always keeps the 3-D
+   viewport (`ui::workspace::show_center_workspace`) and no module mirrors its
+   panel there.  Numeric result tables live in the bottom dock's **Results**
+   tab (and the Table module's inspector body).
 
    The centre-scoped bottom dock (`TopBottomPanel::bottom("workspace_output")
    .show_inside(ui, …)`) is **unchanged**: it stays nested inside the centre
@@ -47,11 +45,11 @@ Three user-requested chrome changes, landed after 159-D:
 |---|---|
 | HEAD | `d0ed2d9854089d1d1e4e740e7cbf04a73fafb9a6` (`feat(gui): wire Boundary and View ribbon placeholders`) |
 | Branch | `main` |
-| Working tree | carries **all of Phases 159-A → 159-D plus the 方案 B chrome revision** un-committed (project is under a no-commit instruction). New files: `src/commands.rs`, `src/ui/commands.rs`, `src/ui/palette.rs`, `src/ui/titlebar.rs`, `src/ui/workspace.rs` (now the module-driven centre composer). Deleted: `src/ui/ribbon.rs`. |
+| Working tree | carries **all of Phases 159-A → 159-D plus the 方案 B chrome revision** un-committed (project is under a no-commit instruction). New files: `src/commands.rs`, `src/ui/commands.rs`, `src/ui/palette.rs`, `src/ui/titlebar.rs`, `src/ui/workspace.rs` (the centre composer: always the viewport plus the centre-scoped dock). Deleted: `src/ui/ribbon.rs`. |
 
 Nothing was committed. The window title, the `.saproject` **model** format
-(v3) and `crates/**` are untouched; only the *settings* file grew additively
-(§7).
+(v4, the current `persistence::CURRENT_FORMAT_VERSION`) and `crates/**` are
+untouched; only the *settings* file grew additively (§7).
 
 ## 2. Final layout
 
@@ -59,14 +57,15 @@ Nothing was committed. The window title, the `.saproject` **model** format
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ My Project ●                                         ▤ ▥ ▨               │  title bar (B1/D1)
 ├──────────────────────────────────────────────────────────────────────────┤
-│ File Edit View Model Boundary Analysis Results Help                      │  menu bar
+│ File Edit View Model Properties Boundary Load Analysis Results Design …   │  menu bar
 ├──────────────────────────────────────────────────────────────────────────┤
-│ Model │ Section │ Load │ Analysis │ Results                              │  module strip (single switcher)
+│ Model │ Properties │ Boundary │ Load │ Analysis │ Results │ Design │ …   │  module strip (single switcher)
 ├───────────────┬──────────────────────────────────────┬───────────────────┤
 │ ▣ Project ◀   │            3-D viewport              │ ▤ Inspector ────  │
 │  Project file │           (+ view cube)              │ ▥ Agent           │
-│  Model        │       (or Analysis panel /           │ ▦ Outline   ▶Hide │
-│   Nodes (n)   │        Results tables per module)    │                   │
+│  Model        │     (always the viewport; the        │ ▦ Outline   ▶Hide │
+│   Nodes (n)   │      module's body is in the         │                   │
+│   Members (n) │      inspector / dock)               │  (mode body)      │
 │   Members (n) │                                      │  (mode body)      │
 │   Supports(n) │                                      │                   │
 │   Loads (n)   │                                      │                   │
@@ -79,14 +78,15 @@ Nothing was committed. The window title, the `.saproject` **model** format
 
 * Title bar: project name + `●` dirty marker; three panel toggles (Project /
   right panel / Output dock). No palette trigger (see §0.1).
-* Menu bar: `File Edit View Model Boundary Analysis Results Help`. No trailing
-  Inspector toggle (see §0.2).
-* Module strip (the single switcher): `Model | Section | Load | Analysis |
-  Results`. It drives both the inspector sections and the centre content.
+* Menu bar: `File Edit View` + module buttons `Model Properties Boundary Load
+  Analysis Results Design Table Tools` + `Help`. No trailing Inspector toggle
+  (see §0.2).
+* Module strip (the single switcher): the module buttons above. They select the
+  inspector body; the centre is always the 3-D viewport.
 * Left **Project** panel: header `▣ Project` + `◀ Hide`; `Project file`
   section; `Model Explorer` → `Nodes / Members / Supports / Loads`.
-* Centre workspace: the active module's content (viewport / Analysis panel /
-  Results tables) plus the centre-scoped Output dock — no tab bar.
+* Centre workspace: the 3-D viewport plus the centre-scoped Output dock — no
+  tab bar, and no mirrored inspector panel.
 * Right panel switcher: `Inspector | Agent | Outline`; body per mode.
 * Output dock tabs: `Problems (n) | Solver Log | History (n)`.
 * Status line: model + counts, `✗ n` / `⚠ n` badges, module, interaction mode,
@@ -193,11 +193,11 @@ same `EditModel` / `Project` / `EditHistory` lifecycle as the menus.
 
 ## 7. Module-driven centre, modes & persistence (D2 + 方案 B)
 
-* **No `WorkspaceTab`.** The centre is driven by the active work module via
-  `ui::workspace::CentreContent::for_module`: `Model` / `Section` / `Load` →
-  the 3-D viewport, `Analysis` → the analysis job panel (the same body as the
-  inspector's Analysis module, mirrored not duplicated), `Results` → the
-  tabular results. Switching a module touches nothing but `app.module`.
+* **No `WorkspaceTab`.** The top module buttons drive `app.module`, which
+  selects the inspector body (`ui::inspector::show_module_inspector`). The
+  centre is always the 3-D viewport (`ui::workspace::show_center_workspace`);
+  no module mirrors its body into the centre. Switching a module touches
+  nothing but `app.module`.
 * `RightPanelMode { Inspector, Agent, Outline }` — pure view state.
 * **Persisted** (159-D): `LayoutPrefs` gained the additive,
   `#[serde(default)]` field `right_panel_mode: Option<u8>` (index into the
@@ -229,7 +229,7 @@ were added this phase; everything else already existed.
 
 | # | Item | Result | Test(s) |
 |---|---|---|---|
-| 1 | Module switching (centre content) + dock tabs | **PASS** | `ui::workspace::tests::{centre_content_follows_the_active_module, switching_module_preserves_state, all_modules_draw_headlessly_without_mutation}` *(new)*; `ui::status::tests::{tab_labels_are_distinct_and_complete, messages_partition_into_problems_and_log, switching_dock_tab_does_not_mutate_state}` |
+| 1 | Module switching (inspector body; centre stays the viewport) + dock tabs | **PASS** | `ui::workspace::tests::{centre_is_always_the_viewport, switching_module_preserves_state, all_modules_draw_headlessly_without_mutation}` *(new)*; `ui::status::tests::{tab_labels_are_distinct_and_complete, messages_partition_into_problems_and_log, switching_dock_tab_does_not_mutate_state}` |
 | 2 | Panel visibility (left/right/bottom toggles; pure view state) | **PASS** | `ui::commands::tests::{dispatch_panel_toggles_are_pure_view_state, dispatch_view_mode_module_theme_and_panels}` |
 | 3 | Selection persistence (across module switches, panel toggles, mode switches) | **PASS** | `ui::workspace::tests::switching_module_preserves_state` *(new)*; `ui::commands::tests::dispatch_panel_toggles_are_pure_view_state`; `ui::inspector::tests::switching_mode_preserves_selection_and_model` |
 | 4 | Command Palette dispatch (enabled executes, disabled refused, one dispatcher) | **PASS** | `ui::commands::tests::{palette_flow_executes_the_highlighted_enabled_command, palette_flow_refuses_the_highlighted_disabled_command}`; `ui::palette::tests::{palette_typing_narrows_results_and_enter_executes, palette_lists_disabled_commands_but_refuses_to_run_them, palette_escape_closes_without_running}` |

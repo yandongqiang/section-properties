@@ -1,8 +1,15 @@
 //! Testable viewport modules — no GUI dependencies.
 //!
-//! The [`camera`], [`scene`], [`selection`], [`display`], [`model`], and
-//! [`project`] modules contain all logic that can be unit-tested without a
-//! display.  The binary (`main.rs`) wires these into an `eframe` app.
+//! `viewport-poc` is a **3-D frame workbench**: one project owns one
+//! multi-element [`edit_model::EditModel`] (nodes, members with local
+//! reference vectors, elastic links and grounded springs, supports, load
+//! cases and combinations), which is solved by the 3-D frame solver in
+//! `structural-analysis` and rendered by a 3-D viewport.
+//!
+//! The [`camera`], [`scene`], [`selection`], [`display`], [`model`],
+//! [`edit_model`], [`sectiondb`] and [`project`] modules contain all logic
+//! that can be unit-tested without a display.  The binary (`main.rs`) wires
+//! these into an `eframe` app; the `ui` modules are the thin GUI layer.
 
 pub mod app_state;
 pub mod camera;

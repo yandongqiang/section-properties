@@ -1,4 +1,4 @@
-//! `D:\code\sectiondb` profile library.
+//! Profile library (hot-rolled / cold-formed standard sections).
 //!
 //! The database is a set of JSON files, each holding one family of
 //! hot-rolled / cold-formed profiles (GB, EN, US and JIS series).  A record
@@ -15,6 +15,18 @@
 //! rather than failing the whole library, so a partial checkout still works.
 //! Values are converted to SI (**m²**, **m⁴**, **kg/m**) on ingest so the rest
 //! of the app never sees the catalogue's units.
+//!
+//! # Where the database lives
+//!
+//! There is no hard-coded machine path.  [`default_root`] resolves, in order:
+//!
+//! 1. an explicit setting (`SECTION_DB_DIR` environment variable);
+//! 2. a `sectiondb` directory next to the executable;
+//! 3. a `sectiondb` directory at a Cargo repository root above the working
+//!    directory / executable.
+//!
+//! When none exists it returns an actionable error (never a panic and never a
+//! silently empty picker); [`resolve_root_with`] is the pure, testable core.
 
 use std::path::{Path, PathBuf};
 
@@ -246,13 +258,106 @@ fn parse_record(record: &serde_json::Value, family: &str) -> Option<SectionProfi
     })
 }
 
-/// Default database root (`D:\code\sectiondb`).
-pub fn default_root() -> PathBuf {
-    // Overridable for tests / other machines.
-    if let Ok(p) = std::env::var("SECTION_DB_DIR") {
-        return PathBuf::from(p);
+/// Resolve the profile database root.
+///
+/// Order: explicit setting (the `SECTION_DB_DIR` environment variable, or a
+/// caller-supplied override) → `sectiondb` next to the executable → `sectiondb`
+/// at a repository root.  An explicit / environment value that does not exist
+/// is reported as a configuration error rather than silently falling through.
+///
+/// When nothing is found the error lists every directory that was tried and
+/// says exactly how to fix it, so the UI can show an actionable message.
+pub fn default_root() -> Result<PathBuf, String> {
+    let env = std::env::var_os("SECTION_DB_DIR").map(PathBuf::from);
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+
+    let mut repo_roots: Vec<PathBuf> = Vec::new();
+    for start in [std::env::current_dir().ok(), exe_dir.clone()] {
+        let Some(start) = start else { continue };
+        let mut cur: Option<&Path> = Some(&start);
+        for _ in 0..8 {
+            let Some(dir) = cur else { break };
+            if dir.join("Cargo.toml").is_file() && !repo_roots.iter().any(|r| r == dir) {
+                repo_roots.push(dir.to_path_buf());
+            }
+            cur = dir.parent();
+        }
     }
-    PathBuf::from(r"D:\code\sectiondb")
+
+    resolve_root_with(None, env.as_deref(), exe_dir.as_deref(), &repo_roots, |p| {
+        p.is_dir()
+    })
+}
+
+/// Pure resolution core (no filesystem access beyond the supplied predicate).
+///
+/// `explicit` is a caller-supplied setting (highest priority), `env_value` the
+/// `SECTION_DB_DIR` value, `exe_dir` the directory containing the executable
+/// and `repo_roots` the repository roots to try in order.  `is_dir` decides
+/// whether a candidate exists, which keeps the order fully unit-testable.
+pub fn resolve_root_with<F>(
+    explicit: Option<&Path>,
+    env_value: Option<&Path>,
+    exe_dir: Option<&Path>,
+    repo_roots: &[PathBuf],
+    is_dir: F,
+) -> Result<PathBuf, String>
+where
+    F: Fn(&Path) -> bool,
+{
+    if let Some(path) = explicit {
+        if is_dir(path) {
+            return Ok(path.to_path_buf());
+        }
+        return Err(format!(
+            "the configured profile-database directory '{}' does not exist or is not a \
+             directory",
+            path.display()
+        ));
+    }
+    if let Some(path) = env_value {
+        if is_dir(path) {
+            return Ok(path.to_path_buf());
+        }
+        return Err(format!(
+            "SECTION_DB_DIR points to '{}', which does not exist or is not a directory",
+            path.display()
+        ));
+    }
+
+    let mut searched: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = exe_dir {
+        let candidate = dir.join("sectiondb");
+        if is_dir(&candidate) {
+            return Ok(candidate);
+        }
+        searched.push(candidate);
+    }
+    for root in repo_roots {
+        let candidate = root.join("sectiondb");
+        if is_dir(&candidate) {
+            return Ok(candidate);
+        }
+        searched.push(candidate);
+    }
+
+    let tried = searched
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(format!(
+        "profile database not found. Set SECTION_DB_DIR to the folder containing the profile \
+         JSON files, or place a 'sectiondb' folder next to the executable or at the repository \
+         root. Searched: {}",
+        if tried.is_empty() {
+            "(no candidate paths)".to_string()
+        } else {
+            tried
+        }
+    ))
 }
 
 #[cfg(test)]
@@ -311,6 +416,69 @@ mod tests {
         let db = SectionDb::load(Path::new(r"D:\definitely\not\here"));
         assert!(db.is_empty());
         assert_eq!(db.skipped.len(), 1);
+    }
+
+    #[test]
+    fn resolution_order_is_explicit_env_exe_repo_then_error() {
+        let explicit = PathBuf::from("X:/explicit-db");
+        let env = PathBuf::from("X:/env-db");
+        let exe_dir = PathBuf::from("X:/app");
+        let exe_db = exe_dir.join("sectiondb");
+        let repo = PathBuf::from("X:/repo");
+        let repo_db = repo.join("sectiondb");
+        let roots = vec![repo.clone()];
+
+        let everything = |p: &Path| p == explicit || p == env || p == exe_db || p == repo_db;
+        // 1. Explicit setting wins over everything.
+        assert_eq!(
+            resolve_root_with(
+                Some(&explicit),
+                Some(&env),
+                Some(&exe_dir),
+                &roots,
+                everything
+            )
+            .unwrap(),
+            explicit
+        );
+        // 2. Then the environment variable.
+        assert_eq!(
+            resolve_root_with(None, Some(&env), Some(&exe_dir), &roots, everything).unwrap(),
+            env
+        );
+        // 3. Then the directory next to the executable.
+        assert_eq!(
+            resolve_root_with(None, None, Some(&exe_dir), &roots, everything).unwrap(),
+            exe_db
+        );
+        // 4. Then a repository root.
+        let only_repo = |p: &Path| p == repo_db;
+        assert_eq!(
+            resolve_root_with(None, None, Some(&exe_dir), &roots, only_repo).unwrap(),
+            repo_db
+        );
+        // 5. Nothing found → an actionable error that names every candidate.
+        let err = resolve_root_with(None, None, Some(&exe_dir), &roots, |_| false).unwrap_err();
+        assert!(
+            err.contains("SECTION_DB_DIR") && err.contains("sectiondb"),
+            "error should say how to fix it: {err}"
+        );
+        assert!(
+            err.contains(&exe_db.display().to_string())
+                && err.contains(&repo_db.display().to_string()),
+            "error should list the searched paths: {err}"
+        );
+    }
+
+    #[test]
+    fn bad_explicit_or_env_value_is_reported_not_silently_ignored() {
+        let explicit = PathBuf::from("X:/does-not-exist");
+        let err = resolve_root_with(Some(&explicit), None, None, &[], |_| false).unwrap_err();
+        assert!(err.contains(&explicit.display().to_string()), "{err}");
+
+        let env = PathBuf::from("X:/bad-env");
+        let err = resolve_root_with(None, Some(&env), None, &[], |_| false).unwrap_err();
+        assert!(err.contains("SECTION_DB_DIR"), "{err}");
     }
 
     #[test]

@@ -6,7 +6,8 @@
 //! cannot mutate the analysis data.
 
 use crate::edit_model::{
-    EditModel, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
+    EditModel, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId,
+    SupportSpec,
 };
 use crate::project::Vec3;
 use structural_analysis::FrameAnalysisResult3D;
@@ -45,6 +46,108 @@ impl SectionForces3D {
         [self.n, self.vy, self.vz, self.t, self.my, self.mz]
             .iter()
             .fold(0.0_f64, |a, &v| a.max(v.abs()))
+    }
+}
+
+/// The **resolved** member loads of one displayed result.
+///
+/// The model stores loads per load case, while the viewport may display a
+/// single case or a combination (`Σ factor·case`).  Recovering `M(x)`/`V(x)`
+/// needs exactly the loads that were applied to produce the displayed end
+/// forces, so this type carries that resolved set (indexed like the scene's
+/// members) instead of implicitly reading the *active editing* case.
+///
+/// It is built by [`MemberLoadSet::from_case`] for a case result and by
+/// [`MemberLoadSet::from_terms`] for a combination (each case's loads scaled
+/// by its combination factor and summed).  The sampler consumes the instance
+/// stored on [`ViewportScene`] via [`ViewportScene::set_diagram_loads`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MemberLoadSet {
+    /// Uniform distributed load per member (local axes), if any.
+    pub uniform: Vec<Option<MemberUniformLoad3D>>,
+    /// Point loads per member (local axes), in insertion order.
+    pub point: Vec<Vec<MemberPointLoad3D>>,
+}
+
+impl MemberLoadSet {
+    /// An empty set sized for `n_members` members.
+    pub fn empty(n_members: usize) -> Self {
+        Self {
+            uniform: vec![None; n_members],
+            point: vec![Vec::new(); n_members],
+        }
+    }
+
+    /// The loads applied by **one** load case.
+    pub fn from_case(model: &EditModel, case: LoadCaseId) -> Self {
+        let mut out = Self::empty(model.n_members());
+        for (member, load) in model.member_uniform_loads_in(case) {
+            if let Some(idx) = model.member_index(member) {
+                if let Some(slot) = out.uniform.get_mut(idx) {
+                    *slot = Some(load);
+                }
+            }
+        }
+        for (member, load) in model.member_point_loads_in(case) {
+            if let Some(idx) = model.member_index(member) {
+                if let Some(slot) = out.point.get_mut(idx) {
+                    slot.push(load);
+                }
+            }
+        }
+        out
+    }
+
+    /// The effective loads of a combination: `Σ factor·case` per member.
+    pub fn from_terms(model: &EditModel, terms: &[(LoadCaseId, f64)]) -> Self {
+        let mut out = Self::empty(model.n_members());
+        for &(case, factor) in terms {
+            out.add_scaled(&Self::from_case(model, case), factor);
+        }
+        out
+    }
+
+    /// Multiply every load component by `factor` in place.
+    pub fn scale_in_place(&mut self, factor: f64) {
+        if !factor.is_finite() || factor == 1.0 {
+            return;
+        }
+        for load in self.uniform.iter_mut().flatten() {
+            load.qx *= factor;
+            load.qy *= factor;
+            load.qz *= factor;
+        }
+        for load in self.point.iter_mut().flatten() {
+            load.fx *= factor;
+            load.fy *= factor;
+            load.fz *= factor;
+        }
+    }
+
+    /// Add `other × factor` into this set (uniform loads sum, point loads are
+    /// appended with scaled components — their positions are unchanged).
+    pub fn add_scaled(&mut self, other: &Self, factor: f64) {
+        if !factor.is_finite() || factor == 0.0 {
+            return;
+        }
+        if self.uniform.len() < other.uniform.len() {
+            self.uniform.resize(other.uniform.len(), None);
+        }
+        if self.point.len() < other.point.len() {
+            self.point.resize(other.point.len(), Vec::new());
+        }
+        for (dst, src) in self.uniform.iter_mut().zip(other.uniform.iter()) {
+            let Some(src) = src else { continue };
+            let dst = dst.get_or_insert_with(MemberUniformLoad3D::zero);
+            dst.qx += factor * src.qx;
+            dst.qy += factor * src.qy;
+            dst.qz += factor * src.qz;
+        }
+        for (dst, src) in self.point.iter_mut().zip(other.point.iter()) {
+            dst.extend(src.iter().map(|p| {
+                MemberPointLoad3D::new(p.xi, factor * p.fx, factor * p.fy, factor * p.fz)
+            }));
+        }
     }
 }
 
@@ -176,6 +279,11 @@ pub struct ViewportScene {
     /// Section stiffness properties for each member (parallel to
     /// `member_ids`).  Used by the GPU renderer to size equivalent prisms.
     pub member_sections: Vec<MemberSection>,
+    /// Loads that produced the currently displayed result, for the
+    /// internal-force sampler.  Defaults to the **active load case**; the app
+    /// replaces it with the displayed case's or combination's effective set
+    /// (see [`ViewportScene::set_diagram_loads`]).
+    pub diagram_loads: MemberLoadSet,
 }
 
 impl ViewportScene {
@@ -232,6 +340,8 @@ impl ViewportScene {
             })
             .collect();
 
+        let diagram_loads = MemberLoadSet::from_case(model, model.active_case());
+
         Self {
             node_positions,
             node_ids,
@@ -243,7 +353,23 @@ impl ViewportScene {
             member_loads,
             member_point_loads,
             member_sections,
+            diagram_loads,
         }
+    }
+
+    /// Replace the load set the section-force sampler uses.
+    ///
+    /// Callers that display a solved result pass that result's effective
+    /// loads ([`MemberLoadSet::from_case`] or [`MemberLoadSet::from_terms`]),
+    /// so a combination's diagrams are sampled with the combination's
+    /// factored loads rather than the active editing case's.
+    pub fn set_diagram_loads(&mut self, loads: MemberLoadSet) {
+        self.diagram_loads = loads;
+    }
+
+    /// The load set the section-force sampler currently uses.
+    pub fn diagram_loads(&self) -> &MemberLoadSet {
+        &self.diagram_loads
     }
 
     /// Number of nodes.
@@ -420,7 +546,8 @@ impl ViewportScene {
     }
 
     /// Sample the internal section forces `N / V / M` at normalized position
-    /// `xi ∈ [0, 1]` along member `member_idx`.
+    /// `xi ∈ [0, 1]` along member `member_idx`, using the scene's currently
+    /// resolved [`diagram_loads`](Self::diagram_loads).
     ///
     /// # Method
     ///
@@ -430,7 +557,7 @@ impl ViewportScene {
     /// therefore recovers the internal forces from statics of the left segment
     /// `[0, x]`, using the local end force `g` at end `i` from
     /// [`FrameAnalysisResult3D::member_end_forces`] plus the distributed and
-    /// point loads stored in this scene.  It reproduces
+    /// point loads resolved for the **displayed** result.  It reproduces
     /// `beam_fem::BeamSolver::element_section_forces` exactly for the local
     /// `x–y` plane and extends it to the `x–z` plane via the right-hand rule.
     ///
@@ -443,6 +570,40 @@ impl ViewportScene {
         member_idx: usize,
         xi: f64,
         result: &FrameAnalysisResult3D,
+    ) -> Option<SectionForces3D> {
+        self.member_section_forces_with_loads(member_idx, xi, result, &self.diagram_loads)
+    }
+
+    /// Sample the section forces with an **explicit** load set.
+    ///
+    /// Identical to [`member_section_forces`](Self::member_section_forces)
+    /// except that the resolved loads are passed in, which keeps the
+    /// displayed result and its load set visibly coupled (a case's own loads,
+    /// or a combination's factored sum).
+    pub fn member_section_forces_with_loads(
+        &self,
+        member_idx: usize,
+        xi: f64,
+        result: &FrameAnalysisResult3D,
+        loads: &MemberLoadSet,
+    ) -> Option<SectionForces3D> {
+        let uniform = loads.uniform.get(member_idx).copied().flatten();
+        let point = loads
+            .point
+            .get(member_idx)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        self.section_forces_from_loads(member_idx, xi, result, uniform, point)
+    }
+
+    /// Shared statics recovery for the two public samplers.
+    fn section_forces_from_loads(
+        &self,
+        member_idx: usize,
+        xi: f64,
+        result: &FrameAnalysisResult3D,
+        uniform: Option<MemberUniformLoad3D>,
+        point_loads: &[MemberPointLoad3D],
     ) -> Option<SectionForces3D> {
         let length = self.member_length(member_idx)?;
         if !length.is_finite() || length <= 1e-12 {
@@ -457,7 +618,7 @@ impl ViewportScene {
         let x = xi * length;
 
         // Uniform distributed load in local axes (force per unit length).
-        let (qx, qy, qz) = match self.member_loads.get(member_idx).copied().flatten() {
+        let (qx, qy, qz) = match uniform {
             Some(l) if l.is_finite() => (l.qx, l.qy, l.qz),
             _ => (0.0, 0.0, 0.0),
         };
@@ -469,19 +630,17 @@ impl ViewportScene {
         let mut sum_fz = 0.0;
         let mut mom_y = 0.0; // Σ (x_p − x)·fz
         let mut mom_z = 0.0; // Σ (x_p − x)·fy
-        if let Some(loads) = self.member_point_loads.get(member_idx) {
-            for pl in loads {
-                if !pl.is_finite() {
-                    continue;
-                }
-                let x_p = pl.xi * length;
-                if x_p < x {
-                    sum_fx += pl.fx;
-                    sum_fy += pl.fy;
-                    sum_fz += pl.fz;
-                    mom_y += (x_p - x) * pl.fz;
-                    mom_z += (x_p - x) * pl.fy;
-                }
+        for pl in point_loads {
+            if !pl.is_finite() {
+                continue;
+            }
+            let x_p = pl.xi * length;
+            if x_p < x {
+                sum_fx += pl.fx;
+                sum_fy += pl.fy;
+                sum_fz += pl.fz;
+                mom_y += (x_p - x) * pl.fz;
+                mom_z += (x_p - x) * pl.fy;
             }
         }
 
@@ -621,6 +780,7 @@ mod tests {
             member_loads: vec![None, None],
             member_point_loads: vec![vec![], vec![]],
             member_sections: vec![MemberSection::default(), MemberSection::default()],
+            diagram_loads: MemberLoadSet::default(),
         }
     }
 
@@ -645,6 +805,7 @@ mod tests {
             member_loads: vec![],
             member_point_loads: vec![],
             member_sections: vec![],
+            diagram_loads: MemberLoadSet::default(),
         };
         let (min, max) = s.bounding_box();
         assert_eq!(min, [0.0; 3]);
@@ -677,6 +838,7 @@ mod tests {
             member_loads: vec![],
             member_point_loads: vec![],
             member_sections: vec![],
+            diagram_loads: MemberLoadSet::default(),
         };
         assert_eq!(s.projection_range([1.0, 0.0, 0.0]), (0.0, 0.0));
         let d = dummy_scene();
@@ -868,6 +1030,154 @@ mod tests {
             assert!(f.vy.abs() < 1e-6 * p, "Vy right at xi={xi}: {}", f.vy);
             assert!(f.mz.abs() < 1e-6 * p * l, "Mz right at xi={xi}: {}", f.mz);
         }
+    }
+
+    // ── Combination load set (T2) ──────────────────────────────────────
+
+    /// Two UDL load cases on one cantilever: DL (`q = −1000`) and LL
+    /// (`q = −3000`), local `−y`, with the model viewing DL.
+    fn two_case_udl_cantilever() -> (EditModel, LoadCaseId, LoadCaseId) {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let mem = m.add_member(a, b).unwrap();
+        m.set_member_ref_vec(mem, [0.0, 1.0, 0.0]).unwrap();
+        m.fix_node(a).unwrap();
+        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -1000.0, 0.0))
+            .unwrap();
+        let ll = m.add_load_case("LL").unwrap();
+        m.set_active_case(ll).unwrap();
+        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -3000.0, 0.0))
+            .unwrap();
+        m.set_active_case(LoadCaseId(0)).unwrap();
+        (m, LoadCaseId(0), ll)
+    }
+
+    fn solve_case(m: &EditModel, case: LoadCaseId) -> FrameAnalysisResult3D {
+        m.to_frame_model_for_case(case).unwrap().solve().unwrap()
+    }
+
+    /// Halving the only term must halve every sampled ordinate.  The old
+    /// sampler read the **active** case's full UDL, so it produced a wrong
+    /// (not half) moment even though the end forces were halved.
+    #[test]
+    fn combination_half_factor_halves_the_diagram_ordinates() {
+        use crate::app_state::{AnalysisResult, CaseResult};
+        use crate::edit_model::ComboTerm;
+
+        let (m, dl, _ll) = two_case_udl_cantilever();
+        let res = solve_case(&m, dl);
+        let scene = ViewportScene::from_edit_model(&m);
+
+        let full = scene.member_section_forces(0, 0.5, &res).unwrap();
+        let cases = vec![CaseResult {
+            case: dl,
+            name: "DL".into(),
+            result: res,
+            loads: MemberLoadSet::from_case(&m, dl),
+        }];
+        let (half_res, half_loads) = AnalysisResult::combine(
+            &cases,
+            &[ComboTerm {
+                case: dl,
+                factor: 0.5,
+            }],
+        )
+        .unwrap();
+        let half = scene
+            .member_section_forces_with_loads(0, 0.5, &half_res, &half_loads)
+            .unwrap();
+
+        for (got, want) in [
+            (half.n, 0.5 * full.n),
+            (half.vy, 0.5 * full.vy),
+            (half.mz, 0.5 * full.mz),
+        ] {
+            assert!(
+                (got - want).abs() <= 1e-9 * (1.0 + want.abs()),
+                "half-factor ordinate {got} != {want}"
+            );
+        }
+
+        // Using the active case's (unfactored) UDL with the same end forces is
+        // demonstrably wrong — this is exactly the old behaviour.
+        let naive = scene.member_section_forces(0, 0.5, &half_res).unwrap();
+        assert!(
+            (naive.mz - half.mz).abs() > 1e-6 * (1.0 + half.mz.abs()),
+            "active-case loads must not reproduce the combination: {} vs {}",
+            naive.mz,
+            half.mz
+        );
+    }
+
+    /// Mixed factors must sample the factored loads, matching the linear
+    /// combination of the individual cases' diagrams.
+    #[test]
+    fn combination_mixed_factors_use_the_effective_load_set() {
+        use crate::app_state::{AnalysisResult, CaseResult};
+        use crate::edit_model::ComboTerm;
+
+        let (m, dl, ll) = two_case_udl_cantilever();
+        let res_dl = solve_case(&m, dl);
+        let res_ll = solve_case(&m, ll);
+        let scene = ViewportScene::from_edit_model(&m);
+
+        let cases = vec![
+            CaseResult {
+                case: dl,
+                name: "DL".into(),
+                result: res_dl.clone(),
+                loads: MemberLoadSet::from_case(&m, dl),
+            },
+            CaseResult {
+                case: ll,
+                name: "LL".into(),
+                result: res_ll.clone(),
+                loads: MemberLoadSet::from_case(&m, ll),
+            },
+        ];
+        let terms = [
+            ComboTerm {
+                case: dl,
+                factor: 0.5,
+            },
+            ComboTerm {
+                case: ll,
+                factor: 1.5,
+            },
+        ];
+        let (combo_res, combo_loads) = AnalysisResult::combine(&cases, &terms).unwrap();
+
+        let f_dl = scene
+            .member_section_forces_with_loads(0, 0.5, &res_dl, &cases[0].loads)
+            .unwrap();
+        let f_ll = scene
+            .member_section_forces_with_loads(0, 0.5, &res_ll, &cases[1].loads)
+            .unwrap();
+        let f_combo = scene
+            .member_section_forces_with_loads(0, 0.5, &combo_res, &combo_loads)
+            .unwrap();
+
+        for (got, want) in [
+            (f_combo.n, 0.5 * f_dl.n + 1.5 * f_ll.n),
+            (f_combo.vy, 0.5 * f_dl.vy + 1.5 * f_ll.vy),
+            (f_combo.mz, 0.5 * f_dl.mz + 1.5 * f_ll.mz),
+        ] {
+            assert!(
+                (got - want).abs() <= 1e-9 * (1.0 + want.abs()),
+                "mixed-factor ordinate {got} != {want}"
+            );
+        }
+
+        // The active editing case (DL) has a different UDL shape than the
+        // combination, so the old active-case path cannot match.
+        let naive = scene.member_section_forces(0, 0.5, &combo_res).unwrap();
+        assert!(
+            (naive.mz - f_combo.mz).abs() > 1e-6 * (1.0 + f_combo.mz.abs()),
+            "active-case loads must not reproduce the mixed combination: {} vs {}",
+            naive.mz,
+            f_combo.mz
+        );
     }
 
     // ── Deformed-shape (Hermite) sampler ───────────────────────────────

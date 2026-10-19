@@ -15,7 +15,7 @@ use structural_analysis::{
 
 use crate::display;
 use crate::edit_model::{ComboTerm, EditModel, LoadCaseId};
-use crate::scene::equivalent_rectangle;
+use crate::scene::{MemberLoadSet, equivalent_rectangle};
 
 // ── Messages ───────────────────────────────────────────────────────────
 
@@ -494,6 +494,8 @@ pub struct CaseResult {
     pub name: String,
     /// The solved linear-static result.
     pub result: FrameAnalysisResult3D,
+    /// The member loads of exactly this case, for the diagram sampler.
+    pub loads: MemberLoadSet,
 }
 
 /// One load combination's superposed result.
@@ -504,6 +506,9 @@ pub struct ComboResult {
     pub name: String,
     /// The superposed result (`Σ factor · case result`).
     pub result: FrameAnalysisResult3D,
+    /// The **effective** member loads (`Σ factor · case loads`), used to
+    /// sample the combination's diagrams — never the active editing case's.
+    pub loads: MemberLoadSet,
 }
 
 impl AnalysisResult {
@@ -572,16 +577,27 @@ impl AnalysisResult {
 
     /// Superpose a combination's terms over the per-case results.
     ///
-    /// Returns `None` when a term references a case that was not solved or
-    /// the per-case results are topology-incompatible (they cannot be: all
-    /// cases come from the same model revision).  Only the load-dependent
-    /// vectors (`displacements`, `reactions`, `member_end_forces`) are scaled
-    /// and summed; the model topology is copied from the first term.
-    pub fn combine(cases: &[CaseResult], terms: &[ComboTerm]) -> Option<FrameAnalysisResult3D> {
+    /// Returns the superposed result **and** the combination's effective
+    /// member-load set, or `None` when a term references a case that was not
+    /// solved / the per-case results are topology-incompatible (they cannot
+    /// be: all cases come from the same model revision).
+    ///
+    /// Every load-dependent vector is scaled and summed with the **same**
+    /// factors in the same order: `displacements`, `reactions`,
+    /// `member_end_forces`, `spring_forces` (connector elements) and
+    /// `ground_spring_forces`.  The model topology is copied from the first
+    /// term.  The returned [`MemberLoadSet`] is the factored sum of the
+    /// cases' member loads, so a combination's diagrams are sampled with the
+    /// loads that actually produced its end forces.
+    pub fn combine(
+        cases: &[CaseResult],
+        terms: &[ComboTerm],
+    ) -> Option<(FrameAnalysisResult3D, MemberLoadSet)> {
         let mut iter = terms.iter();
         let first = iter.next()?;
         let base = cases.iter().find(|c| c.case == first.case)?;
         let mut out = base.result.clone();
+        let mut loads = base.loads.clone();
         let scale = |v: &mut [f64], k: f64| {
             for x in v.iter_mut() {
                 *x *= k;
@@ -594,6 +610,13 @@ impl AnalysisResult {
                 *x *= first.factor;
             }
         }
+        for f in out.spring_forces.iter_mut() {
+            for x in f.iter_mut() {
+                *x *= first.factor;
+            }
+        }
+        scale(&mut out.ground_spring_forces, first.factor);
+        loads.scale_in_place(first.factor);
         for term in iter {
             let src = cases.iter().find(|c| c.case == term.case)?;
             for (o, &s) in out
@@ -615,8 +638,25 @@ impl AnalysisResult {
                     *x += term.factor * y;
                 }
             }
+            for (o, s) in out
+                .spring_forces
+                .iter_mut()
+                .zip(src.result.spring_forces.iter())
+            {
+                for (x, &y) in o.iter_mut().zip(s.iter()) {
+                    *x += term.factor * y;
+                }
+            }
+            for (o, &s) in out
+                .ground_spring_forces
+                .iter_mut()
+                .zip(src.result.ground_spring_forces.iter())
+            {
+                *o += term.factor * s;
+            }
+            loads.add_scaled(&src.loads, term.factor);
         }
-        Some(out)
+        Some((out, loads))
     }
 }
 
@@ -1252,6 +1292,43 @@ impl Project {
         }
     }
 
+    /// Load set used to sample the **displayed** result's internal-force
+    /// diagrams.
+    ///
+    /// * a displayed load case → that case's own loads (which may differ from
+    ///   the active *editing* case);
+    /// * a displayed combination → the effective `Σ factor · case` loads
+    ///   stored with the combination at solve time.
+    ///
+    /// While no result is current the active editing case's loads are
+    /// returned, matching what the viewport draws (no diagrams are shown
+    /// without a current result anyway).
+    pub fn diagram_member_loads(&self) -> MemberLoadSet {
+        if self.analysis_status() == AnalysisStatus::Current {
+            if let Some(a) = self.analysis.as_ref() {
+                let loads = match self.active_result_kind {
+                    ActiveResult::Case => a
+                        .cases
+                        .iter()
+                        .find(|c| c.case == self.active_result_id)
+                        .map(|c| &c.loads),
+                    ActiveResult::Combination => a
+                        .combinations
+                        .iter()
+                        .find(|c| c.combination == self.active_result_id)
+                        .map(|c| &c.loads),
+                };
+                if let Some(loads) = loads {
+                    return loads.clone();
+                }
+            }
+        }
+        self.model
+            .as_ref()
+            .map(|m| MemberLoadSet::from_case(m, m.active_case()))
+            .unwrap_or_default()
+    }
+
     /// Load a new model, replacing any current model.
     ///
     /// Existing analysis results are discarded — the new model has its
@@ -1285,12 +1362,58 @@ impl Project {
     /// Internal: produce a new analysis result without touching the
     /// failed flag.  Only modifies `self.analysis` on success.
     fn run_analysis(&mut self) -> Result<(), String> {
+        // Refuse an over-large model **before** assembling/solving it: the
+        // registry's dense-backed backends have hard size caps, and the
+        // dense O(n³) factorisation is unusably slow well before they fail.
+        // This keeps the failure a clear, actionable message instead of a
+        // long stall or a raw solver error.
+        if let Some(edit) = self.model.as_ref() {
+            self.check_solver_capacity(edit)?;
+        }
         match self.analysis_kind {
             AnalysisKind::Static => self.run_static_analysis(),
             AnalysisKind::Modal => self.run_modal_analysis(),
             AnalysisKind::Buckling => self.run_buckling_analysis(),
             AnalysisKind::ResponseSpectrum => self.run_response_spectrum_analysis(),
         }
+    }
+
+    /// Pre-check the free-DOF count against the selected backend's cap.
+    ///
+    /// The caps mirror the solver registry in `section-properties`
+    /// (`SolverCapabilities`): dense 500, Skyline LDLᵀ 10 000, Sparse LU
+    /// 3 000 (dense-backed), CG/ICCG unlimited.  `Auto` may select the
+    /// dense-backed Sparse LU for a large model, so 3 000 is its practical
+    /// cap.  The matrix dimension is the number of **free** DOFs (constrained
+    /// DOFs are eliminated), which is what `ModelSummary::free_dof` reports.
+    fn check_solver_capacity(&self, model: &EditModel) -> Result<(), String> {
+        let free = ModelSummary::from_model(model).free_dof();
+        let message = match self.solver_backend {
+            SolverBackend::Cg | SolverBackend::Iccg => return Ok(()),
+            SolverBackend::Auto if free > 3_000 => format!(
+                "model has {free} free DOF; the current dense-backed Sparse LU solver \
+                 (Auto-selected above 500 DOF) supports up to 3000 DOF \u{2014} reduce \
+                 the model or wait for a true sparse solver"
+            ),
+            SolverBackend::Auto => return Ok(()),
+            SolverBackend::Dense if free > 500 => format!(
+                "model has {free} free DOF; the dense solver supports up to 500 DOF \
+                 \u{2014} reduce the model or choose Sparse LU (up to 3000)"
+            ),
+            SolverBackend::Dense => return Ok(()),
+            SolverBackend::SkylineLdlt if free > 10_000 => format!(
+                "model has {free} free DOF; the Skyline LDL\u{1d40} solver supports up to \
+                 10000 DOF \u{2014} reduce the model or choose CG / ICCG (no size limit)"
+            ),
+            SolverBackend::SkylineLdlt => return Ok(()),
+            SolverBackend::SparseLu if free > 3_000 => format!(
+                "model has {free} free DOF; the dense-backed Sparse LU solver supports up to \
+                 3000 DOF \u{2014} reduce the model, choose CG / ICCG (no size limit), or \
+                 wait for a true sparse solver"
+            ),
+            SolverBackend::SparseLu => return Ok(()),
+        };
+        Err(message)
     }
 
     /// One linear-static solve per load case, then combinations by linear
@@ -1336,22 +1459,26 @@ impl Project {
                 case: case.id,
                 name: case.name.clone(),
                 result,
+                loads: MemberLoadSet::from_case(edit, case.id),
             });
         }
 
         // Combinations by linear superposition (exact for linear analysis).
         let mut combinations: Vec<ComboResult> = Vec::with_capacity(edit.n_combinations());
         for combo in edit.combinations() {
-            let result = AnalysisResult::combine(&cases, &combo.terms).ok_or_else(|| {
-                format!(
-                    "load combination '{}' references an unsolved load case",
-                    combo.name
-                )
-            })?;
+            let (result, loads) =
+                AnalysisResult::combine(&cases, &combo.terms).ok_or_else(|| {
+                    format!(
+                        "load combination '{}' references an unsolved load case",
+                        combo.name
+                    )
+                })?;
+            debug_assert_eq!(loads.uniform.len(), edit.n_members());
             combinations.push(ComboResult {
                 combination: combo.id,
                 name: combo.name.clone(),
                 result,
+                loads,
             });
         }
 
@@ -1635,6 +1762,10 @@ fn mode_cases_from_shapes(
                 case: LoadCaseId(k as u32),
                 name,
                 result,
+                // Eigen/response results carry no applied member loads (their
+                // diagrams are not load-driven), so the sampler gets an empty
+                // set rather than the active editing case's.
+                loads: MemberLoadSet::empty(n_members),
             }
         })
         .collect()
@@ -2178,6 +2309,199 @@ mod tests {
                 "superposed[{i}] = {c}, direct = {m}"
             );
         }
+    }
+
+    /// Combination superposition must scale **spring** outputs with the same
+    /// factors as displacements/reactions: elastic-link forces
+    /// (`spring_forces`) and grounded-spring forces
+    /// (`ground_spring_forces`).
+    #[test]
+    fn combination_scales_spring_forces_including_ground_springs() {
+        use crate::edit_model::SupportSpec;
+        use structural_analysis::SpringStiffness;
+
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(2.0, 0.0, 0.0).unwrap();
+        m.fix_node(a).unwrap();
+        let mem = m.add_member(a, b).unwrap();
+        m.set_member_ref_vec(mem, [0.0, 0.0, 1.0]).unwrap();
+        // A parallel elastic link (axial) and a grounded transverse spring, so
+        // both output vectors carry a non-zero force.
+        m.add_spring(a, b, SpringStiffness::axial(1.0e6), [0.0, 0.0, 1.0])
+            .unwrap();
+        m.add_ground_spring(b, 1, 5.0e5).unwrap();
+        // Constrain every DOF of `b` except ux/uy so the free model is stable
+        // while both springs are exercised.
+        let mut support = SupportSpec::free();
+        for dof in structural_analysis::Dof3D::ALL {
+            if !matches!(
+                dof,
+                structural_analysis::Dof3D::Ux | structural_analysis::Dof3D::Uy
+            ) {
+                support.set_dof(dof, Some(0.0));
+            }
+        }
+        m.set_support(b, support).unwrap();
+
+        // DL: axial 1 kN + transverse 0.2 kN.
+        m.set_nodal_load(b, NodalLoadSpec::new(1.0e3, 0.2e3, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        // LL: axial 3 kN − transverse 0.5 kN.
+        let ll = m.add_load_case("LL").unwrap();
+        m.set_active_case(ll).unwrap();
+        m.set_nodal_load(b, NodalLoadSpec::new(3.0e3, -0.5e3, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        m.set_active_case(LoadCaseId(0)).unwrap();
+
+        let combo = m.add_load_combination("0.5DL+2.0LL").unwrap();
+        m.set_combination_terms(
+            combo,
+            vec![
+                ComboTerm {
+                    case: LoadCaseId(0),
+                    factor: 0.5,
+                },
+                ComboTerm {
+                    case: ll,
+                    factor: 2.0,
+                },
+            ],
+        )
+        .unwrap();
+
+        let mut p = Project::empty();
+        p.load_model("Springs".into(), m);
+        p.solve().unwrap();
+        let a = p.analysis.as_ref().unwrap();
+        let s_dl = &a.case_result(LoadCaseId(0)).unwrap().spring_forces;
+        let s_ll = &a.case_result(ll).unwrap().spring_forces;
+        let s_combo = &a.combination_result(combo).unwrap().spring_forces;
+        assert_eq!(s_combo.len(), 1);
+        assert!(
+            s_dl[0].iter().any(|v| v.abs() > 1e-9),
+            "the elastic link must carry a force"
+        );
+        for i in 0..6 {
+            let want = 0.5 * s_dl[0][i] + 2.0 * s_ll[0][i];
+            assert!(
+                (s_combo[0][i] - want).abs() <= 1e-9 * (1.0 + want.abs()),
+                "spring force[{i}] = {}, want {want}",
+                s_combo[0][i]
+            );
+        }
+        // Naive (unfactored) summation is a different number, so the test
+        // would fail without the fix.
+        let naive = s_dl[0][0] + s_ll[0][0];
+        assert!(
+            (s_combo[0][0] - naive).abs() > 1e-6 * (1.0 + naive.abs()),
+            "the combined spring force must not equal the naive sum"
+        );
+
+        let g_dl = &a.case_result(LoadCaseId(0)).unwrap().ground_spring_forces;
+        let g_ll = &a.case_result(ll).unwrap().ground_spring_forces;
+        let g_combo = &a.combination_result(combo).unwrap().ground_spring_forces;
+        assert_eq!(g_combo.len(), 1);
+        assert!(
+            g_dl[0].abs() > 1e-9,
+            "the grounded spring must carry a force"
+        );
+        let want = 0.5 * g_dl[0] + 2.0 * g_ll[0];
+        assert!(
+            (g_combo[0] - want).abs() <= 1e-9 * (1.0 + want.abs()),
+            "ground spring force = {}, want {want}",
+            g_combo[0]
+        );
+    }
+
+    /// The diagram sampler's loads follow the **displayed** result, not the
+    /// active editing case: a combination carries `Σ factor·case` loads.
+    #[test]
+    fn diagram_loads_follow_the_displayed_combination() {
+        use crate::edit_model::MemberUniformLoad3D;
+
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let mem = m.add_member(a, b).unwrap();
+        m.fix_node(a).unwrap();
+        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -1000.0, 0.0))
+            .unwrap();
+        let ll = m.add_load_case("LL").unwrap();
+        m.set_active_case(ll).unwrap();
+        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -3000.0, 0.0))
+            .unwrap();
+        m.set_active_case(LoadCaseId(0)).unwrap();
+        let combo = m.add_load_combination("0.5DL+1.5LL").unwrap();
+        m.set_combination_terms(
+            combo,
+            vec![
+                ComboTerm {
+                    case: LoadCaseId(0),
+                    factor: 0.5,
+                },
+                ComboTerm {
+                    case: ll,
+                    factor: 1.5,
+                },
+            ],
+        )
+        .unwrap();
+
+        let mut p = Project::empty();
+        p.load_model("UDL".into(), m);
+        p.solve().unwrap();
+        p.set_active_combination(combo);
+
+        // The *editing* case is now LL, which must not leak into the sampler.
+        p.model.as_mut().unwrap().set_active_case(ll).unwrap();
+        let loads = p.diagram_member_loads();
+        let q = loads.uniform[0].expect("the combination has a UDL");
+        assert!(
+            (q.qy - (0.5 * -1000.0 + 1.5 * -3000.0)).abs() < 1e-9,
+            "effective qy = {}",
+            q.qy
+        );
+
+        // Displaying a case uses that case's own loads, even when another case
+        // is the active editing case.
+        p.set_active_case(LoadCaseId(0));
+        let loads = p.diagram_member_loads();
+        assert!((loads.uniform[0].unwrap().qy - -1000.0).abs() < 1e-9);
+    }
+
+    /// An over-cap model is refused with an actionable message **before** the
+    /// solve, instead of stalling in the dense O(n³) path.
+    #[test]
+    fn oversized_model_is_refused_before_solving() {
+        let mut m = EditModel::new();
+        for i in 0..502 {
+            m.add_node(i as f64, 0.0, 0.0).unwrap();
+        }
+        let mut p = Project::empty();
+        p.load_model("Big".into(), m);
+        p.set_solver_backend(SolverBackend::SparseLu);
+        let err = p.solve().unwrap_err();
+        assert!(
+            err.contains("3012") && err.contains("3000") && err.contains("DOF"),
+            "message should name the size and the cap: {err}"
+        );
+        assert_eq!(p.analysis_status(), AnalysisStatus::Failed);
+
+        // Auto also lands on the dense-backed Sparse LU for this size.
+        p.set_solver_backend(SolverBackend::Auto);
+        let err = p.solve().unwrap_err();
+        assert!(err.contains("3000"), "{err}");
+
+        // An explicit Dense backend is capped at 500.
+        let mut small = EditModel::new();
+        for i in 0..84 {
+            small.add_node(i as f64, 0.0, 0.0).unwrap();
+        }
+        p.load_model("Small-cap".into(), small);
+        p.set_solver_backend(SolverBackend::Dense);
+        let err = p.solve().unwrap_err();
+        assert!(err.contains("504") && err.contains("500"), "{err}");
     }
 
     #[test]

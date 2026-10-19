@@ -24,11 +24,20 @@
 use viewport_poc::i18n;
 
 /// The active work module.
+///
+/// `File` and `View` are retained as **routing** variants: the inspector still
+/// renders a body for them (and `ui::menu` matches them), but no current menu
+/// entry constructs them — the File / View *menus* own those actions now.
+/// They are kept rather than deleted so the exhaustive inspector/menu routes
+/// keep compiling; `ALL` is consumed by the module-switch tests in
+/// `ui::workspace`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkModule {
     /// Project / file operations (new, open, save, export).
+    #[allow(dead_code)]
     File,
     /// View controls: camera, renderer, panels, theme.
+    #[allow(dead_code)]
     View,
     /// Nodes and elements (geometry modelling).
     #[default]
@@ -53,6 +62,10 @@ pub enum WorkModule {
 
 impl WorkModule {
     /// All modules in taskbar order.
+    ///
+    /// Kept for the headless module-switch tests (`ui::workspace`); the live
+    /// strip is `ui::menu::MENU_LAYOUT`.
+    #[allow(dead_code)]
     pub const ALL: [WorkModule; 11] = [
         WorkModule::File,
         WorkModule::View,

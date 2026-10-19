@@ -18,9 +18,12 @@
 //!   through a channel, so the UI never freezes.
 //!
 //! The module also hosts the **profile database** browser
-//! ([`viewport_poc::sectiondb`]): the hot-rolled / cold-formed families from
-//! `D:\code\sectiondb`, from which a profile can be read directly into the
-//! builder and bound to the selected member.
+//! ([`viewport_poc::sectiondb`]): the hot-rolled / cold-formed families from the
+//! resolved `sectiondb` folder (see [`sectiondb::default_root`]), from which a
+//! profile is bound **directly to the selected member(s)** in one undoable
+//! edit.  The bind is explicit about what the table actually carries: `A`,
+//! `Ix` (major) and `Iy` (minor) are written; `J` is not in the database, so
+//! the member's existing value is kept and the UI says so.
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -107,22 +110,20 @@ pub struct SectionEditorState {
     pending: Option<TorsionPending>,
     /// Monotonic tag identifying the active solve; stale results are dropped.
     torsion_generation: u64,
-    /// Profile database (`D:\code\sectiondb`), loaded lazily on first use.
+    /// Profile database root resolution, loaded lazily on first use.
     pub db: Option<SectionDb>,
     /// Whether the database has been attempted (avoids repeated warnings).
     db_attempted: bool,
+    /// Actionable error when the database root could not be resolved.
+    db_error: Option<String>,
     /// Family currently shown in the browser.
     db_family: Option<String>,
     /// Search filter for the profile list.
     db_query: String,
     /// Profile picked in the browser (previewed in the property table).
     db_selected: Option<String>,
-    /// The database profile saved into the builder (its tabulated values).
-    db_profile: Option<SectionProfile>,
-    /// Young's modulus last adopted from the current material preset.
-    db_e: f64,
-    /// Shear modulus last adopted from the current material preset.
-    db_g: f64,
+    /// Last bind result: exactly what was applied and what was unavailable.
+    db_bind_report: Option<String>,
     /// Material-library category filter (None = all).
     mat_cat: Option<viewport_poc::materials::MaterialCategory>,
     /// Staging buffer for a new user material's name.
@@ -388,7 +389,7 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
             ui.separator();
 
-            // ── Profile database (D:\code\sectiondb) ─────────────────────
+            // ── Profile database browser ──────────────────────────────────
             show_profile_database(app, ui, text);
 
             ui.separator();
@@ -420,7 +421,7 @@ fn refresh_section_cache(app: &mut ViewportApp) {
     }
 }
 
-/// The `D:\code\sectiondb` profile browser.
+/// The resolved profile browser.
 ///
 /// A family picker, a designation search and a profile list.  Selecting a
 /// profile previews its published properties (SI) and can be written straight
@@ -431,21 +432,45 @@ pub(crate) fn show_profile_database(app: &mut ViewportApp, ui: &mut egui::Ui, te
     // Load on first use, then cache for the session.
     if !app.section_editor.db_attempted {
         app.section_editor.db_attempted = true;
-        let db = sectiondb::SectionDb::load(&sectiondb::default_root());
-        if db.is_empty() {
-            app.messages.push(AppMessage::warning(format!(
-                "Profile database not loaded ({}): {}",
-                sectiondb::default_root().display(),
-                db.skipped.join("; ")
-            )));
-        } else {
-            app.messages.push(AppMessage::info(format!(
-                "Profile database: {} family(ies), {} profiles.",
-                db.families.len(),
-                db.n_profiles()
-            )));
+        match sectiondb::default_root() {
+            Ok(root) => {
+                let db = sectiondb::SectionDb::load(&root);
+                if db.is_empty() {
+                    app.messages.push(AppMessage::warning(format!(
+                        "Profile database at {} contains no readable families: {}",
+                        root.display(),
+                        db.skipped.join("; ")
+                    )));
+                } else {
+                    app.messages.push(AppMessage::info(format!(
+                        "Profile database ({}): {} family(ies), {} profiles.",
+                        root.display(),
+                        db.families.len(),
+                        db.n_profiles()
+                    )));
+                }
+                app.section_editor.db = Some(db);
+                app.section_editor.db_error = None;
+            }
+            Err(err) => {
+                // Never a silent empty picker: keep the actionable reason and
+                // show it in the panel.
+                app.section_editor.db = None;
+                app.section_editor.db_error = Some(err.clone());
+                app.messages
+                    .push(AppMessage::error(format!("Profile database: {err}")));
+            }
         }
-        app.section_editor.db = Some(db);
+    }
+
+    if let Some(err) = app.section_editor.db_error.clone() {
+        ui.label(
+            egui::RichText::new(format!(
+                "\u{26a0} Profile database unavailable \u{2014} {err}"
+            ))
+            .color(text.error),
+        );
+        return;
     }
 
     // Snapshot the fields we need so the closure below can borrow app mutably.
@@ -483,6 +508,7 @@ pub(crate) fn show_profile_database(app: &mut ViewportApp, ui: &mut egui::Ui, te
                 });
             if ui.button("Reload").clicked() {
                 app.section_editor.db_attempted = false;
+                app.section_editor.db_bind_report = None;
             }
         });
 
@@ -520,6 +546,7 @@ pub(crate) fn show_profile_database(app: &mut ViewportApp, ui: &mut egui::Ui, te
                     let is_sel = selected.as_deref() == Some(p.name.as_str());
                     if ui.selectable_label(is_sel, &p.name).clicked() {
                         app.section_editor.db_selected = Some(p.name.clone());
+                        app.section_editor.db_bind_report = None;
                     }
                 }
             });
@@ -553,62 +580,138 @@ pub(crate) fn show_profile_database(app: &mut ViewportApp, ui: &mut egui::Ui, te
                     ui.end_row();
                 });
             ui.horizontal(|ui| {
-                if ui.button("Use in builder").clicked() {
-                    // Write the tabulated values into the builder's custom
-                    // material/section so the preview reflects them.
-                    use_profile_in_builder(app, p);
+                let n_selected = app.selected.member_count();
+                let label = if n_selected > 1 {
+                    format!("Bind to {n_selected} selected members")
+                } else {
+                    "Bind to selected member".to_string()
+                };
+                let response = ui.add_enabled(n_selected > 0, egui::Button::new(label));
+                if n_selected == 0 {
+                    response
+                        .clone()
+                        .on_disabled_hover_text("Select one or more members first.");
+                }
+                if response.clicked() {
+                    match bind_profile_to_selection(app, p) {
+                        Ok(report) => {
+                            app.section_editor.db_bind_report = Some(format!("\u{2713} {report}"));
+                            app.messages.push(AppMessage::info(report));
+                        }
+                        Err(err) => {
+                            app.section_editor.db_bind_report =
+                                Some(format!("\u{2717} Not applied: {err}"));
+                            app.messages
+                                .push(AppMessage::error(format!("Profile bind: {err}")));
+                        }
+                    }
                 }
             });
+            ui.label(
+                egui::RichText::new(
+                    "Writes A, Ix (major) \u{2192} Iz and Iy (minor) \u{2192} Iy. \
+                     J is not in the database, so the member's existing J is kept; \
+                     E / G are kept too (the table carries no material).",
+                )
+                .color(text.help)
+                .small(),
+            );
+            if let Some(report) = app.section_editor.db_bind_report.as_ref() {
+                ui.label(egui::RichText::new(report).color(text.help));
+            }
         }
     });
 }
 
-/// Adopt a database profile into the section builder's custom slots.
+/// Bind one database profile to every selected member in **one** undoable
+/// edit.
 ///
-/// The builder stays parametric (its shape + dimensions) but carries the
-/// family's published area / inertias, which is what the design workflow
-/// actually wants when sizing a member "to a table".
-fn use_profile_in_builder(app: &mut ViewportApp, p: &SectionProfile) {
-    use viewport_poc::section_def::SectionMaterial;
-    // Store the tabulated properties on the editor's stash.
-    app.section_editor.db_profile = Some(p.clone());
-    let material = SectionMaterial::default();
-    // Match the profile's Young's modulus via a steel-ish default so E·A/E·I
-    // stay meaningful until the user edits the material.
-    let e = match app.section_editor.def.material.preset {
-        MaterialPreset::Custom => app.section_editor.def.material.custom_e,
-        other => SectionMaterial {
-            preset: other,
-            ..SectionMaterial::default()
-        }
-        .material()
-        .youngs_modulus
-        .max(1.0),
-    };
-    let _ = material;
-    // G from the same preset.
-    let g = match app.section_editor.def.material.preset {
-        MaterialPreset::Custom => {
-            let nu = app.section_editor.def.material.custom_nu;
-            e / (2.0 * (1.0 + nu))
-        }
-        other => {
-            SectionMaterial {
-                preset: other,
-                ..SectionMaterial::default()
-            }
-            .material()
-            .shear_modulus
-        }
-    };
-    app.section_editor.db_e = e;
-    app.section_editor.db_g = g;
-    app.messages.push(AppMessage::info(format!(
-        "Profile {} loaded (A = {:.2} cm², Ix = {:.2} cm⁴).",
-        p.name,
-        p.area * 1e4,
-        p.ix * 1e8
-    )));
+/// The table carries `A`, `Ix` (major), `Iy` (minor), `H`, `B`, `W` only.
+/// It is bound honestly:
+///
+/// * `A` → the member's area;
+/// * `Ix` → the member's **Iz** (bending about the local z axis);
+/// * `Iy` → the member's **Iy** (bending about the local y axis);
+/// * `E`, `G` and `J` are **kept** from the member — the database has no
+///   material and no torsion constant, and inventing either would be wrong;
+/// * a missing / zero `Ix` or `Iy` leaves the member's value untouched and is
+///   named in the returned report;
+/// * `H`, `B`, `W` are catalogue metadata, not frame-section properties.
+///
+/// The whole selection is written through a single cloned model and one
+/// [`ViewportApp::commit_edit`], so one undo restores every member.
+fn bind_profile_to_selection(
+    app: &mut ViewportApp,
+    profile: &SectionProfile,
+) -> Result<String, String> {
+    let members: Vec<MemberId> = app.selected.members().to_vec();
+    if members.is_empty() {
+        return Err("select one or more members first".to_string());
+    }
+    let model = app
+        .project
+        .model
+        .as_ref()
+        .ok_or_else(|| "no model is loaded".to_string())?;
+    let mut candidate = model.clone();
+
+    let mut unavailable: Vec<&'static str> = Vec::new();
+    if !(profile.ix.is_finite() && profile.ix > 0.0) {
+        unavailable.push("Ix (Iz kept)");
+    }
+    if !(profile.iy.is_finite() && profile.iy > 0.0) {
+        unavailable.push("Iy (kept)");
+    }
+
+    for id in &members {
+        let section = model
+            .member_section(*id)
+            .ok_or_else(|| format!("member M{} no longer exists", id.0))?;
+        let area = if profile.area.is_finite() && profile.area > 0.0 {
+            profile.area
+        } else {
+            section.area()
+        };
+        let iy = if profile.iy.is_finite() && profile.iy > 0.0 {
+            profile.iy
+        } else {
+            section.iy()
+        };
+        let iz = if profile.ix.is_finite() && profile.ix > 0.0 {
+            profile.ix
+        } else {
+            section.iz()
+        };
+        candidate
+            .set_member_section(*id, section.E(), section.G(), area, iy, iz, section.j())
+            .map_err(|e| e.message())?;
+    }
+
+    let changed = candidate.revision() != model.revision();
+    if changed {
+        app.commit_edit(candidate, format!("Bind profile {}", profile.name));
+    }
+
+    let mut report = format!(
+        "{} \u{2192} {} member(s): A = {:.4} cm\u{00b2}, Iz (major, from Ix) = {:.2} cm\u{2074}, \
+         Iy (minor) = {:.2} cm\u{2074}. Kept: E, G, J (J is not in the database).",
+        profile.name,
+        members.len(),
+        profile.area * 1e4,
+        profile.ix * 1e8,
+        profile.iy * 1e8,
+    );
+    if !unavailable.is_empty() {
+        report.push_str(&format!(
+            " Unavailable in this record, existing value kept: {}.",
+            unavailable.join(", ")
+        ));
+    }
+    report.push_str(" Not frame-section properties: H, B, W.");
+    if !changed {
+        report.push_str(" (No change \u{2014} the selection already had these values.)");
+    }
+    Ok(report)
 }
 
 fn shape_controls(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextPalette) {
@@ -1145,4 +1248,147 @@ fn outline_max(loops: &[Vec<[f64; 2]>]) -> [f64; 2] {
         }
     }
     if m[0].is_finite() { m } else { [0.0, 0.0] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use viewport_poc::edit_model::EditModel;
+    use viewport_poc::persistence;
+
+    fn app_with_member() -> (ViewportApp, MemberId) {
+        let mut app = ViewportApp::new(
+            persistence::AppSettings::default(),
+            std::path::PathBuf::from("unused-settings.json"),
+            None,
+        );
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let id = m.add_member(a, b).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+        app.select_only(SelectionState::Member(id));
+        (app, id)
+    }
+
+    fn profile(ix_cm4: f64, iy_cm4: f64) -> SectionProfile {
+        SectionProfile {
+            family: "test".to_string(),
+            name: "TEST148X100".to_string(),
+            // Catalogue units: A cm², I cm⁴.
+            area: 26.35e-4,
+            ix: ix_cm4 * 1e-8,
+            iy: iy_cm4 * 1e-8,
+            height: 148.0,
+            width: 100.0,
+            mass: 20.7,
+        }
+    }
+
+    /// The bind changes the model in one undoable step: A / Iz (major) /
+    /// Iy (minor) are written, while E, G and J are kept; undo restores all.
+    #[test]
+    fn binding_a_db_profile_changes_the_model_and_undo_restores_it() {
+        let (mut app, id) = app_with_member();
+        let before = {
+            let s = app
+                .project
+                .model
+                .as_ref()
+                .unwrap()
+                .member_section(id)
+                .unwrap();
+            (s.E(), s.G(), s.area(), s.iy(), s.iz(), s.j())
+        };
+        let revision = app.project.model.as_ref().unwrap().revision();
+
+        let p = profile(995.3, 150.3);
+        let report = bind_profile_to_selection(&mut app, &p).expect("bind succeeds");
+
+        {
+            let s = app
+                .project
+                .model
+                .as_ref()
+                .unwrap()
+                .member_section(id)
+                .unwrap();
+            assert!((s.area() - p.area).abs() < 1e-15);
+            assert!((s.iz() - p.ix).abs() < 1e-18, "Ix (major) -> Iz");
+            assert!((s.iy() - p.iy).abs() < 1e-18, "Iy (minor) -> Iy");
+            // Missing from the database: never fabricated.
+            assert_eq!(s.E(), before.0);
+            assert_eq!(s.G(), before.1);
+            assert_eq!(s.j(), before.5);
+        }
+        assert!(
+            app.project.model.as_ref().unwrap().revision() > revision,
+            "one engineering edit"
+        );
+        // Exactly what happened is reported.
+        assert!(report.contains("A ="), "{report}");
+        assert!(report.contains("Iz") && report.contains("Iy"), "{report}");
+        assert!(report.contains("J is not in the database"), "{report}");
+
+        // One undo restores the old section.
+        app.do_undo();
+        let s = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .member_section(id)
+            .unwrap();
+        assert_eq!((s.E(), s.G(), s.area(), s.iy(), s.iz(), s.j()), before);
+    }
+
+    /// A record without Iy keeps the member's existing value and says so; J is
+    /// always reported as unavailable.
+    #[test]
+    fn binding_reports_missing_properties_instead_of_fabricating_them() {
+        let (mut app, id) = app_with_member();
+        let old_iy = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .member_section(id)
+            .unwrap()
+            .iy();
+
+        let p = profile(995.3, 0.0);
+        let report = bind_profile_to_selection(&mut app, &p).expect("bind succeeds");
+        let s = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .member_section(id)
+            .unwrap();
+        assert!(
+            (s.iy() - old_iy).abs() < 1e-18,
+            "a missing Iy must not overwrite the member's value"
+        );
+        assert!(report.contains("Iy"), "{report}");
+        assert!(
+            report.contains("J is not in the database") && report.contains("Unavailable"),
+            "{report}"
+        );
+    }
+
+    /// No member selected → a clear error, and the model is untouched.
+    #[test]
+    fn binding_without_a_member_is_refused() {
+        let (mut app, _id) = app_with_member();
+        app.clear_selection();
+        let before = app.project.model.as_ref().unwrap().fingerprint();
+        let err = bind_profile_to_selection(&mut app, &profile(995.3, 150.3)).unwrap_err();
+        assert!(err.contains("member"), "{err}");
+        assert_eq!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            before,
+            "a refused bind must not edit the model"
+        );
+    }
 }

@@ -139,6 +139,25 @@ pub(crate) fn dock_default_height(central_h: f32, restored: Option<f32>) -> f32 
     desired.clamp(DOCK_MIN_HEIGHT, dock_max_height(central_h))
 }
 
+/// Keep the viewport's diagram sampler in step with the displayed result.
+///
+/// The sampler recovers `M(x)`/`V(x)` from the solved end forces **plus** the
+/// applied member loads, so the load set must be the one belonging to the
+/// displayed result: a case's own loads, or a combination's factored sum
+/// ([`Project::diagram_member_loads`](viewport_poc::app_state::Project::diagram_member_loads)).
+/// This projection runs once per frame, before the centre viewport draws, and
+/// is shared by both the painter and GPU diagram paths (both read the scene).
+impl crate::ViewportApp {
+    fn sync_diagram_loads(&mut self) {
+        let loads = self.project.diagram_member_loads();
+        if let Some(scene) = self.scene.as_mut() {
+            if scene.diagram_loads() != &loads {
+                scene.set_diagram_loads(loads);
+            }
+        }
+    }
+}
+
 /// Draw the always-visible status strip.
 ///
 /// A **root-level** bottom panel added before the side panels, so it spans the
@@ -146,6 +165,7 @@ pub(crate) fn dock_default_height(central_h: f32, restored: Option<f32>) -> f32 
 /// output-dock collapse toggle plus the model / analysis / module / selection
 /// summary.
 pub fn show_status_line(app: &mut ViewportApp, ctx: &egui::Context) {
+    app.sync_diagram_loads();
     egui::TopBottomPanel::bottom("status_line").show(ctx, |ui| {
         ui.horizontal(|ui| {
             collapse_toggle(app, ui);
