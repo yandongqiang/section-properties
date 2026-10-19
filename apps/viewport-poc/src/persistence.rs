@@ -906,6 +906,8 @@ fn dto_to_model(dto: &ModelFileV1) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
             releases: [false; 6],
+            section_id: None,
+            material_id: None,
         })
         .collect();
 
@@ -1006,6 +1008,8 @@ fn dto_v2_to_model(dto: &ModelFileV2) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
             releases: [false; 6],
+            section_id: None,
+            material_id: None,
         })
         .collect();
 
@@ -1143,6 +1147,8 @@ fn dto_v3_to_model(dto: &ModelFileV3) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
             releases: [false; 6],
+            section_id: None,
+            material_id: None,
         })
         .collect();
 
@@ -1511,6 +1517,8 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: density_of(MemberId(m.id)),
             releases: m.releases,
+            section_id: None,
+            material_id: None,
         })
         .collect();
 
@@ -1684,26 +1692,39 @@ fn through_bridge(reference: EditModel) -> Result<(EditModel, Vec<String>), Pers
     Ok((model, warnings))
 }
 
+/// v1–v4 documents carry no section/material ids.
+///
+/// They still travel through the bridge (so validation and warnings are
+/// identical), but the rebuilt model is **detached** afterwards: legacy
+/// members keep their stored scalars and `None` ids, and a later v5 save
+/// deduplicates by fingerprint exactly as before.
+fn detached_legacy(
+    (mut model, warnings): (EditModel, Vec<String>),
+) -> Result<(EditModel, Vec<String>), PersistenceError> {
+    model.detach_section_material_identity();
+    Ok((model, warnings))
+}
+
 fn dto_to_model_bridged(dto: &ModelFileV1) -> Result<(EditModel, Vec<String>), PersistenceError> {
-    through_bridge(dto_to_model(dto)?)
+    detached_legacy(through_bridge(dto_to_model(dto)?)?)
 }
 
 fn dto_v2_to_model_bridged(
     dto: &ModelFileV2,
 ) -> Result<(EditModel, Vec<String>), PersistenceError> {
-    through_bridge(dto_v2_to_model(dto)?)
+    detached_legacy(through_bridge(dto_v2_to_model(dto)?)?)
 }
 
 fn dto_v3_to_model_bridged(
     dto: &ModelFileV3,
 ) -> Result<(EditModel, Vec<String>), PersistenceError> {
-    through_bridge(dto_v3_to_model(dto)?)
+    detached_legacy(through_bridge(dto_v3_to_model(dto)?)?)
 }
 
 fn dto_v4_to_model_bridged(
     dto: &ModelFileV4,
 ) -> Result<(EditModel, Vec<String>), PersistenceError> {
-    through_bridge(dto_v4_to_model(dto)?)
+    detached_legacy(through_bridge(dto_v4_to_model(dto)?)?)
 }
 
 // ── Validation ───────────────────────────────────────────────────────
@@ -3959,6 +3980,137 @@ mod tests {
             }),
             active_case: Some(active_case.0),
         }
+    }
+
+    /// Sharing survives a v5 save/load **by id**: two members assigned one
+    /// section/material entry reload with the same ids and one table object.
+    #[test]
+    fn v5_round_trip_preserves_shared_section_and_material_ids() {
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = model.add_node(2.0, 0.0, 0.0).unwrap();
+        let m0 = model.add_member(a, b).unwrap();
+        let m1 = model.add_member(b, c).unwrap();
+        let section = model
+            .add_section("Shared S", 1.25e-3, 5.5e-6, 2.5e-6, 7.5e-6)
+            .unwrap();
+        let material = model
+            .add_material("Shared M", 69e9, 26e9, 2700.0)
+            .unwrap();
+        for member in [m0, m1] {
+            model.assign_section(member, section).unwrap();
+            model.assign_material(member, material).unwrap();
+        }
+        // Drop the lazily-created defaults so exactly one of each remains.
+        let default_section = model.sections()[0].id;
+        let default_material = model.materials()[0].id;
+        if default_section != section {
+            model.delete_section(default_section).unwrap();
+        }
+        if default_material != material {
+            model.delete_material(default_material).unwrap();
+        }
+        assert_eq!(model.sections().len(), 1);
+        assert_eq!(model.materials().len(), 1);
+
+        let path = temp_project("test_v5_shared_ids.saproject");
+        save_project(&path, &model).unwrap();
+        let loaded = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(loaded.sections().len(), 1, "one section object");
+        assert_eq!(loaded.materials().len(), 1, "one material object");
+        assert_eq!(loaded.sections()[0].id, section);
+        assert_eq!(loaded.materials()[0].id, material);
+        for id in [m0, m1] {
+            let original = model.member(id).unwrap();
+            let reloaded = loaded.member(id).unwrap();
+            assert_eq!(reloaded.section_id, Some(section));
+            assert_eq!(reloaded.material_id, Some(material));
+            assert_eq!(
+                reloaded.section.area().to_bits(),
+                original.section.area().to_bits()
+            );
+            assert_eq!(
+                reloaded.section.iy().to_bits(),
+                original.section.iy().to_bits()
+            );
+            assert_eq!(
+                reloaded.section.iz().to_bits(),
+                original.section.iz().to_bits()
+            );
+            assert_eq!(
+                reloaded.section.j().to_bits(),
+                original.section.j().to_bits()
+            );
+            assert_eq!(
+                reloaded.section.E().to_bits(),
+                original.section.E().to_bits()
+            );
+            assert_eq!(
+                reloaded.section.G().to_bits(),
+                original.section.G().to_bits()
+            );
+            assert_eq!(reloaded.density.to_bits(), original.density.to_bits());
+        }
+        assert!(loaded.members_with_stale_properties().is_empty());
+    }
+
+    /// A version-4 file has no ids: it loads detached (`None`) with unchanged
+    /// scalars, is re-saved as v5 with fingerprint dedup, and reloads with the
+    /// same scalars and one shared section for the two identical members.
+    #[test]
+    fn legacy_v4_members_load_detached_and_resave_with_dedup() {
+        let json = r#"{"format_version":4,"model":{
+            "next_node_id":3,"next_member_id":2,"next_case_id":1,
+            "nodes":[
+                {"id":0,"x":0.0,"y":0.0,"z":0.0},
+                {"id":1,"x":2.0,"y":0.0,"z":0.0},
+                {"id":2,"x":4.0,"y":0.0,"z":0.0}
+            ],
+            "members":[
+                {"id":0,"node_i":0,"node_j":1,"ref_vec":[0.0,0.0,1.0],
+                 "e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6},
+                {"id":1,"node_i":1,"node_j":2,"ref_vec":[0.0,0.0,1.0],
+                 "e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}
+            ],
+            "supports":[],
+            "load_cases":[{"id":0,"name":"DL","self_weight":false}]
+        }}"#;
+
+        let legacy = deserialize_project(json).unwrap();
+        assert_eq!(legacy.n_members(), 2);
+        for member in legacy.members() {
+            assert_eq!(member.section_id, None, "v4 has no section ids");
+            assert_eq!(member.material_id, None, "v4 has no material ids");
+            assert_eq!(member.section.area().to_bits(), 1e-3f64.to_bits());
+            assert_eq!(member.section.E().to_bits(), 200e9f64.to_bits());
+        }
+
+        let path = temp_project("test_v4_legacy_ids.saproject");
+        save_project(&path, &legacy).unwrap();
+        let reloaded = load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(reloaded.n_members(), 2);
+        assert_eq!(reloaded.sections().len(), 1, "dedup: one section");
+        assert_eq!(reloaded.materials().len(), 1, "dedup: one material");
+        let first = reloaded.members()[0].clone();
+        let second = reloaded.members()[1].clone();
+        assert!(first.section_id.is_some());
+        assert_eq!(first.section_id, second.section_id);
+        assert_eq!(first.material_id, second.material_id);
+        assert_eq!(
+            first.section.area().to_bits(),
+            legacy.members()[0].section.area().to_bits(),
+            "scalars unchanged by the upgrade"
+        );
+        assert_eq!(
+            first.section.E().to_bits(),
+            legacy.members()[0].section.E().to_bits()
+        );
+        assert_models_field_equal(&legacy, &reloaded);
     }
 
     /// 1. Full cycle: model + app state survive, and the on-disk file really

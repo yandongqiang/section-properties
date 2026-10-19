@@ -36,8 +36,8 @@ pub use custom_section::{CustomSectionDef, MeshSummary};
 pub use display::ResultDisplayState;
 pub use edit_history::EditHistory;
 pub use edit_model::{
-    EditError, EditMember, EditModel, EditNode, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
-    NodalLoadSpec, NodeId, SupportSpec,
+    EditError, EditMaterial, EditMember, EditModel, EditNode, EditSection, MemberId,
+    MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
 };
 pub use i18n::{Lang, install_fonts, t};
 pub use materials::{LibraryMaterial, MaterialCategory, MaterialLibrary};

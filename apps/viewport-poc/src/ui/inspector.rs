@@ -1481,6 +1481,105 @@ fn show_member_geometry(
 
     // ──── Section / Material editing ————
     ui.collapsing("Section / Material", |ui| {
+        // Table identity: assign an existing entry through the normal commit
+        // path.  The properties beside it are read-only derived values.
+        let (current_section, current_material, sections, materials, derived) = {
+            match app
+                .project
+                .model
+                .as_ref()
+                .and_then(|model| model.member(id).map(|member| (model, member)))
+            {
+                Some((model, member)) => (
+                    member.section_id,
+                    member.material_id,
+                    model
+                        .sections()
+                        .iter()
+                        .map(|s| (s.id, s.name.clone()))
+                        .collect::<Vec<_>>(),
+                    model
+                        .materials()
+                        .iter()
+                        .map(|m| (m.id, m.name.clone()))
+                        .collect::<Vec<_>>(),
+                    (
+                        member.section.E(),
+                        member.section.G(),
+                        member.section.area(),
+                        member.section.iy(),
+                        member.section.iz(),
+                        member.section.j(),
+                        member.density,
+                    ),
+                ),
+                None => return,
+            }
+        };
+        let mut chosen_section = current_section;
+        let mut chosen_material = current_material;
+        ui.horizontal(|ui| {
+            ui.label("Section:");
+            let section_text = current_section
+                .and_then(|sid| sections.iter().find(|(id, _)| *id == sid))
+                .map(|(sid, name)| format!("S{} {name}", sid.0))
+                .unwrap_or_else(|| "(manual)".to_string());
+            egui::ComboBox::from_id_salt("member_section_table_picker")
+                .selected_text(section_text)
+                .show_ui(ui, |ui| {
+                    for (sid, name) in &sections {
+                        ui.selectable_value(
+                            &mut chosen_section,
+                            Some(*sid),
+                            format!("S{} {name}", sid.0),
+                        );
+                    }
+                });
+            ui.label("Material:");
+            let material_text = current_material
+                .and_then(|mid| materials.iter().find(|(id, _)| *id == mid))
+                .map(|(mid, name)| format!("Mat{} {name}", mid.0))
+                .unwrap_or_else(|| "(manual)".to_string());
+            egui::ComboBox::from_id_salt("member_material_table_picker")
+                .selected_text(material_text)
+                .show_ui(ui, |ui| {
+                    for (mid, name) in &materials {
+                        ui.selectable_value(
+                            &mut chosen_material,
+                            Some(*mid),
+                            format!("Mat{} {name}", mid.0),
+                        );
+                    }
+                });
+        });
+        if chosen_section != current_section {
+            if let Some(section) = chosen_section {
+                match app.assign_section_to_members(&[id], section) {
+                    Ok(()) => app.sync_member_edit_buffer(id),
+                    Err(error) => app
+                        .messages
+                        .push(viewport_poc::app_state::AppMessage::error(error)),
+                }
+            }
+        }
+        if chosen_material != current_material {
+            if let Some(material) = chosen_material {
+                match app.assign_material_to_members(&[id], material) {
+                    Ok(()) => app.sync_member_edit_buffer(id),
+                    Err(error) => app
+                        .messages
+                        .push(viewport_poc::app_state::AppMessage::error(error)),
+                }
+            }
+        }
+        ui.label(theme::small(format!(
+            "Derived: A={:.4e}  Iy={:.4e}  Iz={:.4e}  J={:.4e}  |  E={:.4e}  G={:.4e}  \u{03c1}={:.0}",
+            derived.2, derived.3, derived.4, derived.5, derived.0, derived.1, derived.6
+        )));
+        ui.separator();
+        ui.label(theme::small(
+            "Editing a scalar below detaches the member from the table.",
+        ));
         egui::Grid::new("member_section_grid")
             .num_columns(2)
             .spacing([10.0, 4.0])

@@ -8,19 +8,24 @@
 //! orientation as an exact `ref_vec` (with `beta` as a compatibility
 //! fallback).  This module owns both mappings.
 //!
-//! # Identity rules (deduplication)
+//! # Identity rules (1:1 when linked, dedup otherwise)
 //!
-//! The bridge creates **one** v5 entity per distinct fingerprint, in
-//! first-use order (so the result is deterministic):
+//! `EditModel` now owns section/material tables and a member may carry
+//! `section_id` / `material_id`.  When an id is present the table entry is
+//! emitted **1:1** (same id, name and properties), so two members sharing one
+//! entry stay shared across save/load.  Members without ids — legacy documents
+//! and manual scalar edits — keep the previous fingerprint dedup:
 //!
 //! | Entity | Fingerprint | Why |
 //! |---|---|---|
 //! | material | `(E, G, ρ)` — exact `f64` bit patterns | `E`/`G` name the material; `ρ` lives on the **member** in `EditModel` but on the **material** in v5, so it must be part of the identity or deduplication would merge members of different density. |
 //! | section | `(A, Iy, Iz, J)` — exact `f64` bit patterns | These are the only section properties `EditModel` stores.  Two members differing only in `J` therefore get two sections. |
 //!
-//! `E`/`G` are *not* part of the section identity (they are the material) and
-//! `A/Iy/Iz/J` are *not* part of the material identity.  Poisson's ratio is not
-//! `EditModel` data: it is derived as `E / (2G) − 1` when that lands in
+//! Dedup tables are pre-seeded with any already-emitted table entries, so a
+//! legacy member with the same fingerprint reuses that entry instead of
+//! allocating a colliding id.  `E`/`G` are *not* part of the section identity
+//! and `A/Iy/Iz/J` are *not* part of the material identity.  Poisson's ratio is
+//! not `EditModel` data: it is derived as `E / (2G) − 1` when that lands in
 //! `(-1, 0.5)`, otherwise `0.3`.  The material always carries an **explicit**
 //! `g`, so the stored `ν` never affects the material's shear modulus.
 //!
@@ -114,9 +119,9 @@
 //!   which is physically identical and never changes a component value.)
 
 use crate::edit_model::{
-    ComboTerm, ConnectorId, EditGroundSpring, EditLoadCase, EditLoadCombination, EditMember,
-    EditModel, EditNode, EditSpring, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
-    NodalLoadSpec, NodeId, SupportSpec,
+    ComboTerm, ConnectorId, EditGroundSpring, EditLoadCase, EditLoadCombination, EditMaterial,
+    EditMember, EditModel, EditNode, EditSection, EditSpring, LoadCaseId, MemberId,
+    MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
 };
 use structural_analysis::SpringStiffness;
 use structural_model::EndReleases;
@@ -415,8 +420,91 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     }
 
     // ── Materials / sections / members ────────────────────────────────
+    //
+    // Model-owned tables are emitted **1:1 first**, preserving their ids,
+    // names and sharing.  The fingerprint maps below are then pre-seeded with
+    // those entries so a legacy member (no ids) still deduplicates against
+    // them (and never allocates a colliding id).
     let mut materials: Vec<(MaterialKey, MaterialId)> = Vec::new();
     let mut sections: Vec<(SectionKey, SectionId)> = Vec::new();
+
+    for table_material in edit.materials() {
+        if model.material(table_material.id).is_some() {
+            report.add(
+                "material.id",
+                1,
+                format!("duplicate material id {}", table_material.id.0),
+            );
+            continue;
+        }
+        let material = Material::new(
+            table_material.id,
+            table_material.name.clone(),
+            table_material.e,
+            poisson_from(table_material.e, table_material.g),
+            table_material.rho,
+        )
+        .with_shear_modulus(table_material.g);
+        if let Err(error) = model.insert_material(material) {
+            report.add(
+                "material.id",
+                1,
+                format!("material {}: {error}", table_material.id.0),
+            );
+            continue;
+        }
+        materials.push((
+            (
+                table_material.e.to_bits(),
+                table_material.g.to_bits(),
+                table_material.rho.to_bits(),
+            ),
+            table_material.id,
+        ));
+    }
+
+    for table_section in edit.sections() {
+        if model.section(table_section.id).is_some() {
+            report.add(
+                "section.id",
+                1,
+                format!("duplicate section id {}", table_section.id.0),
+            );
+            continue;
+        }
+        let properties = SectionProperties::new(
+            table_section.area,
+            table_section.iy,
+            table_section.iz,
+        )
+        .with_torsion_constant(table_section.j);
+        let section = Section::new(
+            table_section.id,
+            table_section.name.clone(),
+            SectionShape::Database(DatabaseSection::new(
+                "bridge",
+                table_section.name.clone(),
+                properties,
+            )),
+        );
+        if let Err(error) = model.insert_section(section) {
+            report.add(
+                "section.id",
+                1,
+                format!("section {}: {error}", table_section.id.0),
+            );
+            continue;
+        }
+        sections.push((
+            (
+                table_section.area.to_bits(),
+                table_section.iy.to_bits(),
+                table_section.iz.to_bits(),
+                table_section.j.to_bits(),
+            ),
+            table_section.id,
+        ));
+    }
 
     let coords: Vec<(u32, f64, f64, f64)> = edit
         .nodes()
@@ -450,21 +538,62 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
             continue;
         };
 
-        let material = intern_material(
-            &mut model,
-            &mut materials,
-            member.section.E(),
-            member.section.G(),
-            member.density,
-        );
-        let section = intern_section(
-            &mut model,
-            &mut sections,
-            member.section.area(),
-            member.section.iy(),
-            member.section.iz(),
-            member.section.j(),
-        );
+        let material = match member.material_id {
+            Some(id) if model.material(id).is_some() => id,
+            Some(id) => {
+                report.add(
+                    "member.material_id",
+                    1,
+                    format!(
+                        "member {} references missing material {}; its baked scalars were used",
+                        member.id.0, id.0
+                    ),
+                );
+                intern_material(
+                    &mut model,
+                    &mut materials,
+                    member.section.E(),
+                    member.section.G(),
+                    member.density,
+                )
+            }
+            None => intern_material(
+                &mut model,
+                &mut materials,
+                member.section.E(),
+                member.section.G(),
+                member.density,
+            ),
+        };
+        let section = match member.section_id {
+            Some(id) if model.section(id).is_some() => id,
+            Some(id) => {
+                report.add(
+                    "member.section_id",
+                    1,
+                    format!(
+                        "member {} references missing section {}; its baked scalars were used",
+                        member.id.0, id.0
+                    ),
+                );
+                intern_section(
+                    &mut model,
+                    &mut sections,
+                    member.section.area(),
+                    member.section.iy(),
+                    member.section.iz(),
+                    member.section.j(),
+                )
+            }
+            None => intern_section(
+                &mut model,
+                &mut sections,
+                member.section.area(),
+                member.section.iy(),
+                member.section.iz(),
+                member.section.j(),
+            ),
+        };
 
         let axis = unit_axis([xj - xi, yj - yi, zj - zi]);
         // `ref_vec` is the exact orientation reference and wins over `beta`;
@@ -615,6 +744,25 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     counters.next_node = u64::from(edit.next_node_id());
     counters.next_member = u64::from(edit.next_member_id());
     counters.next_connector = u64::from(edit.next_connector_id());
+    // Section/material ids are `u64` in both representations.  The app's
+    // counters may already be ahead of `max(id) + 1` (retired ids), and the
+    // dedup path may have allocated above them, so take the largest floor.
+    counters.next_section = edit.next_section_id().max(
+        model
+            .sections()
+            .iter()
+            .map(|section| section.id.0.saturating_add(1))
+            .max()
+            .unwrap_or(1),
+    );
+    counters.next_material = edit.next_material_id().max(
+        model
+            .materials()
+            .iter()
+            .map(|material| material.id.0.saturating_add(1))
+            .max()
+            .unwrap_or(1),
+    );
     // The app shares one counter between its two-node links and grounded
     // springs; mirror it into the v5 spring counter so a spring added on the
     // v5 side also never reuses a retired id.
@@ -624,6 +772,20 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     model.set_next_ids(counters);
 
     (model, report)
+}
+
+/// Poisson's ratio the bridge stores for an explicit `(E, G)` pair.
+///
+/// The app keeps `E`/`G` (not `ν`); `E = 2G(1+ν)` is inverted when the result
+/// is physically admissible, otherwise the usual steel default `0.3` is kept.
+/// The material always carries an explicit `g`, so `ν` never changes `G`.
+fn poisson_from(e: f64, g: f64) -> f64 {
+    let derived = e / (2.0 * g) - 1.0;
+    if derived.is_finite() && derived > -1.0 && derived < 0.5 {
+        derived
+    } else {
+        0.3
+    }
 }
 
 fn intern_material(
@@ -637,20 +799,19 @@ fn intern_material(
     if let Some((_, id)) = table.iter().find(|(existing, _)| *existing == key) {
         return *id;
     }
-    let id = MaterialId::new(table.len() as u64 + 1);
-    let nu = {
-        let derived = e / (2.0 * g) - 1.0;
-        if derived.is_finite() && derived > -1.0 && derived < 0.5 {
-            derived
-        } else {
-            0.3
-        }
-    };
+    // Never collide with a table entry or an earlier dedup id.
+    let id = MaterialId::new(
+        table
+            .iter()
+            .map(|(_, id)| id.0.saturating_add(1))
+            .max()
+            .unwrap_or(1),
+    );
     let name = format!(
         "Mat{} (E={e:.3e}, G={g:.3e}, rho={rho:.1})",
         table.len() + 1
     );
-    let material = Material::new(id, name, e, nu, rho).with_shear_modulus(g);
+    let material = Material::new(id, name, e, poisson_from(e, g), rho).with_shear_modulus(g);
     let _ = model.insert_material(material);
     table.push((key, id));
     id
@@ -668,7 +829,13 @@ fn intern_section(
     if let Some((_, id)) = table.iter().find(|(existing, _)| *existing == key) {
         return *id;
     }
-    let id = SectionId::new(table.len() as u64 + 1);
+    let id = SectionId::new(
+        table
+            .iter()
+            .map(|(_, id)| id.0.saturating_add(1))
+            .max()
+            .unwrap_or(1),
+    );
     let name = format!(
         "Sec{} (A={area:.3e}, Iy={iy:.3e}, Iz={iz:.3e}, J={j:.3e})",
         table.len() + 1
@@ -749,16 +916,15 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     );
 
     // ── Materials and sections ────────────────────────────────────────
-    let material_props: Vec<(MaterialId, f64, f64, f64)> = model
+    let material_table: Vec<EditMaterial> = model
         .materials()
         .iter()
-        .map(|material| {
-            (
-                material.id,
-                material.e,
-                material.shear_modulus(),
-                material.rho,
-            )
+        .map(|material| EditMaterial {
+            id: material.id,
+            name: material.name.clone(),
+            e: material.e,
+            g: material.shear_modulus(),
+            rho: material.rho,
         })
         .collect();
 
@@ -776,6 +942,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
 
     let used_sections: Vec<SectionId> = model.members().iter().map(|m| m.section).collect();
     let mut baked: Vec<(SectionId, (f64, f64, f64, f64))> = Vec::new();
+    let mut section_table: Vec<EditSection> = Vec::new();
     let mut extra_section_properties = 0usize;
     let mut unused_shapes = 0usize;
     for section in model.sections() {
@@ -783,7 +950,17 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             SectionShape::Database(database) => {
                 let props = database.properties;
                 match props.j {
-                    Some(j) => baked.push((section.id, (props.area, props.iy, props.iz, j))),
+                    Some(j) => {
+                        baked.push((section.id, (props.area, props.iy, props.iz, j)));
+                        section_table.push(EditSection {
+                            id: section.id,
+                            name: section.name.clone(),
+                            area: props.area,
+                            iy: props.iy,
+                            iz: props.iz,
+                            j,
+                        });
+                    }
                     None => {
                         if used_sections.contains(&section.id) {
                             let member = model
@@ -843,10 +1020,10 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             .map(|(_, key)| *key)
     };
     let lookup_material = |id: MaterialId| -> Option<(f64, f64, f64)> {
-        material_props
+        material_table
             .iter()
-            .find(|(material, ..)| *material == id)
-            .map(|(_, e, g, rho)| (*e, *g, *rho))
+            .find(|material| material.id == id)
+            .map(|material| (material.e, material.g, material.rho))
     };
 
     // ── Nodes ─────────────────────────────────────────────────────────
@@ -1011,6 +1188,8 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             section,
             density: rho,
             releases,
+            section_id: Some(member.section),
+            material_id: Some(member.material),
         });
     }
     report.add(
@@ -1272,6 +1451,32 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     );
     edit.restore_connectors(springs, ground_springs);
     edit.restore_connector_counter(next_connector);
+    edit.restore_section_material_tables(
+        section_table,
+        material_table,
+        counters.next_section,
+        counters.next_material,
+    );
+    // Load/import is one of the derivation call sites: refresh every linked
+    // member from its (now present) table entries.  This is a no-op for the
+    // values just baked above, but keeps the one-code-path invariant.
+    let linked: Vec<MemberId> = edit
+        .members()
+        .iter()
+        .filter(|member| member.section_id.is_some() || member.material_id.is_some())
+        .map(|member| member.id)
+        .collect();
+    for member in linked {
+        edit.recompute_member_properties(member)
+            .map_err(|error| BridgeError::InvalidSection {
+                member: member.0 as u64,
+                detail: error.message(),
+            })?;
+    }
+    debug_assert!(
+        edit.members_with_stale_properties().is_empty(),
+        "v5 load left stale member caches"
+    );
     Ok(report)
 }
 
@@ -1814,14 +2019,32 @@ mod tests {
 
     #[test]
     fn deduplicates_materials_and_sections() {
-        let mut edit = EditModel::new();
-        let a = edit.add_node(0.0, 0.0, 0.0).unwrap();
-        let b = edit.add_node(1.0, 0.0, 0.0).unwrap();
-        let c = edit.add_node(2.0, 0.0, 0.0).unwrap();
-        let d = edit.add_node(3.0, 0.0, 0.0).unwrap();
-        let m1 = edit.add_member(a, b).unwrap();
-        let m2 = edit.add_member(b, c).unwrap();
-        let m3 = edit.add_member(c, d).unwrap();
+        // Build the members through the normal API, then **detach** them from
+        // the default identity tables: this test targets the legacy
+        // (no ids) fingerprint path, which must keep deduplicating.
+        let mut seeded = EditModel::new();
+        let a = seeded.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = seeded.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = seeded.add_node(2.0, 0.0, 0.0).unwrap();
+        let d = seeded.add_node(3.0, 0.0, 0.0).unwrap();
+        let m1 = seeded.add_member(a, b).unwrap();
+        let m2 = seeded.add_member(b, c).unwrap();
+        let m3 = seeded.add_member(c, d).unwrap();
+        let mut members = seeded.members().to_vec();
+        for member in &mut members {
+            member.section_id = None;
+            member.material_id = None;
+        }
+        let mut edit = EditModel::from_parts_single_case(
+            seeded.nodes().to_vec(),
+            members,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            seeded.next_node_id(),
+            seeded.next_member_id(),
+        );
         for member in [m1, m2, m3] {
             edit.set_member_section(member, 200e9, 80e9, 1e-3, 2e-6, 1e-6, 3e-6)
                 .unwrap();

@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 
 use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D, SpringStiffness};
+use structural_model::{MaterialId, SectionId};
 
 /// Tolerance for detecting near-parallel reference vectors.
 ///
@@ -58,6 +59,13 @@ pub struct EditNode {
 }
 
 /// Editable member.
+///
+/// `section` and `density` remain the **baked scalars** every existing reader
+/// uses.  When `section_id` / `material_id` are `Some`, those scalars are a
+/// derived cache of the model-owned [`EditModel::sections`] /
+/// [`EditModel::materials`] tables; `None` means "legacy or manually edited
+/// scalars" and the stored values are authoritative.  Use
+/// [`EditModel::recompute_member_properties`] to refresh the cache.
 #[derive(Debug, Clone)]
 pub struct EditMember {
     pub id: MemberId,
@@ -72,6 +80,58 @@ pub struct EditMember {
     /// A released rotation transmits no moment at that end (a pin) — see
     /// [`EndReleases3D`].  Default: fully rigid.
     pub releases: [bool; 6],
+    /// Model-owned section table entry, when linked.
+    ///
+    /// `None` for legacy documents (v1–v4 carry only scalars) and after a
+    /// manual scalar edit through [`EditModel::set_member_section`].
+    pub section_id: Option<SectionId>,
+    /// Model-owned material table entry, when linked (see `section_id`).
+    pub material_id: Option<MaterialId>,
+}
+
+/// One entry of the model-owned section table.
+///
+/// The app already has [`crate::section_def::SectionDef`] (a parametric shape
+/// that *computes* its properties, including an expensive torsion FEM) and
+/// [`crate::sectiondb::SectionDb`] (a read-only catalogue).  Neither is a
+/// per-model identity table: the derived cache needs the already-baked
+/// `{A, Iy, Iz, J}` so that a link never triggers a re-solve.  This type is
+/// therefore the minimal, model-owned source of truth, and it maps 1:1 onto a
+/// schema-v5 `Section` (database shape).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditSection {
+    /// Stable table id, shared with schema v5.
+    pub id: SectionId,
+    /// Display name (also the v5 profile name).
+    pub name: String,
+    /// Cross-sectional area `A` (m²).
+    pub area: f64,
+    /// Second moment about the local y axis (m⁴).
+    pub iy: f64,
+    /// Second moment about the local z axis (m⁴).
+    pub iz: f64,
+    /// Saint-Venant torsion constant `J` (m⁴).
+    pub j: f64,
+}
+
+/// One entry of the model-owned material table.
+///
+/// [`crate::materials::MaterialLibrary`] is a **global, app-settings**
+/// catalogue; this type is the per-model identity a member can reference and
+/// maps 1:1 onto a schema-v5 `Material` (`E`, `G`, `ρ`; `ν` is derived from
+/// `E`/`G` exactly as the bridge did before).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditMaterial {
+    /// Stable table id, shared with schema v5.
+    pub id: MaterialId,
+    /// Display name.
+    pub name: String,
+    /// Young's modulus `E` (Pa).
+    pub e: f64,
+    /// Shear modulus `G` (Pa).
+    pub g: f64,
+    /// Mass density `ρ` (kg/m³).
+    pub rho: f64,
 }
 
 /// A two-node **elastic link** between two nodes.
@@ -293,6 +353,22 @@ pub enum EditError {
     InvalidStiffness(String),
     /// Grounded-spring DOF is outside `0..=5`.
     InvalidDof(usize),
+    /// Section table id not found.
+    SectionNotFound(SectionId),
+    /// Material table id not found.
+    MaterialNotFound(MaterialId),
+    /// The section is still referenced by these members; deletion is refused.
+    SectionInUse {
+        section: SectionId,
+        members: Vec<MemberId>,
+    },
+    /// The material is still referenced by these members; deletion is refused.
+    MaterialInUse {
+        material: MaterialId,
+        members: Vec<MemberId>,
+    },
+    /// Invalid material table entry (non-finite or non-positive).
+    InvalidMaterial(String),
 }
 
 impl EditError {
@@ -326,6 +402,25 @@ impl EditError {
             EditError::InvalidDof(dof) => {
                 format!("Ground-spring DOF must be 0..=5, got {dof}")
             }
+            EditError::SectionNotFound(id) => format!("Section S{} not found", id.0),
+            EditError::MaterialNotFound(id) => format!("Material Mat{} not found", id.0),
+            EditError::SectionInUse { section, members } => {
+                let ids: Vec<String> = members.iter().map(|m| format!("M{}", m.0)).collect();
+                format!(
+                    "Section S{} is still assigned to member(s) {}; reassign or delete them first",
+                    section.0,
+                    ids.join(", ")
+                )
+            }
+            EditError::MaterialInUse { material, members } => {
+                let ids: Vec<String> = members.iter().map(|m| format!("M{}", m.0)).collect();
+                format!(
+                    "Material Mat{} is still assigned to member(s) {}; reassign or delete them first",
+                    material.0,
+                    ids.join(", ")
+                )
+            }
+            EditError::InvalidMaterial(detail) => format!("Invalid material: {detail}"),
         }
     }
 }
@@ -525,6 +620,10 @@ impl MemberPointLoad3D {
 pub struct EditModel {
     nodes: Vec<EditNode>,
     members: Vec<EditMember>,
+    /// Model-owned section identity table (see [`EditSection`]).
+    sections: Vec<EditSection>,
+    /// Model-owned material identity table (see [`EditMaterial`]).
+    materials: Vec<EditMaterial>,
     supports: Vec<(NodeId, SupportSpec)>,
     /// Named static load cases.  Always non-empty (a fresh model starts
     /// with the default dead-load case `DL`).
@@ -548,6 +647,8 @@ pub struct EditModel {
     next_node_id: u32,
     next_member_id: u32,
     next_connector_id: u32,
+    next_section_id: u64,
+    next_material_id: u64,
     revision: u64,
     /// Load-time diagnostics from the schema-v5 model bridge.
     ///
@@ -570,6 +671,8 @@ impl EditModel {
         Self {
             nodes: Vec::new(),
             members: Vec::new(),
+            sections: Vec::new(),
+            materials: Vec::new(),
             supports: Vec::new(),
             load_cases: vec![EditLoadCase::default()],
             combinations: Vec::new(),
@@ -584,6 +687,8 @@ impl EditModel {
             next_node_id: 0,
             next_member_id: 0,
             next_connector_id: 0,
+            next_section_id: 1,
+            next_material_id: 1,
             revision: 0,
             load_warnings: Vec::new(),
         }
@@ -628,6 +733,8 @@ impl EditModel {
         Self {
             nodes,
             members,
+            sections: Vec::new(),
+            materials: Vec::new(),
             supports,
             load_cases,
             combinations,
@@ -642,6 +749,8 @@ impl EditModel {
             next_node_id,
             next_member_id,
             next_connector_id: 0,
+            next_section_id: 1,
+            next_material_id: 1,
             revision: 0,
             load_warnings: Vec::new(),
         }
@@ -679,6 +788,464 @@ impl EditModel {
         self.next_connector_id = self.next_connector_id.max(next);
     }
 
+    // ── Section / material identity tables ────────────────────────────
+
+    /// Restore the model-owned section and material tables.
+    ///
+    /// Intended for deserialization (the v5 bridge): the caller passes the
+    /// counters read from [`structural_model::IdCounters`], and they are never
+    /// lowered below `max(id) + 1`, so a deleted entry's id stays retired.
+    pub fn restore_section_material_tables(
+        &mut self,
+        sections: Vec<EditSection>,
+        materials: Vec<EditMaterial>,
+        next_section: u64,
+        next_material: u64,
+    ) {
+        let section_floor = sections
+            .iter()
+            .map(|section| section.id.0.saturating_add(1))
+            .max()
+            .unwrap_or(1);
+        let material_floor = materials
+            .iter()
+            .map(|material| material.id.0.saturating_add(1))
+            .max()
+            .unwrap_or(1);
+        self.next_section_id = next_section.max(section_floor).max(1);
+        self.next_material_id = next_material.max(material_floor).max(1);
+        self.sections = sections;
+        self.materials = materials;
+    }
+
+    /// Drop all section/material identity and table data.
+    ///
+    /// Used by the v1–v4 load path: those documents have no ids, so their
+    /// members must stay on the legacy scalar path (there is nothing to map
+    /// 1:1).  A later v5 save then deduplicates by fingerprint exactly as it
+    /// did before identity existed.  Not an engineering edit — the revision is
+    /// deliberately left untouched (the caller is constructing a model).
+    pub fn detach_section_material_identity(&mut self) {
+        self.sections.clear();
+        self.materials.clear();
+        self.next_section_id = 1;
+        self.next_material_id = 1;
+        for member in &mut self.members {
+            member.section_id = None;
+            member.material_id = None;
+        }
+    }
+
+    /// All model-owned section table entries.
+    pub fn sections(&self) -> &[EditSection] {
+        &self.sections
+    }
+
+    /// All model-owned material table entries.
+    pub fn materials(&self) -> &[EditMaterial] {
+        &self.materials
+    }
+
+    /// One section table entry by id.
+    pub fn section(&self, id: SectionId) -> Option<&EditSection> {
+        self.sections.iter().find(|section| section.id == id)
+    }
+
+    /// One material table entry by id.
+    pub fn material(&self, id: MaterialId) -> Option<&EditMaterial> {
+        self.materials.iter().find(|material| material.id == id)
+    }
+
+    /// Next section id the table will allocate (never lowered on restore).
+    pub fn next_section_id(&self) -> u64 {
+        self.next_section_id
+    }
+
+    /// Next material id the table will allocate (never lowered on restore).
+    pub fn next_material_id(&self) -> u64 {
+        self.next_material_id
+    }
+
+    /// Add a section table entry and return its stable id.
+    pub fn add_section(
+        &mut self,
+        name: impl Into<String>,
+        area: f64,
+        iy: f64,
+        iz: f64,
+        j: f64,
+    ) -> Result<SectionId, EditError> {
+        validate_section_properties(area, iy, iz, j)?;
+        let id = SectionId(self.next_section_id.max(1));
+        self.next_section_id = id.0.saturating_add(1);
+        self.sections.push(EditSection {
+            id,
+            name: name.into(),
+            area,
+            iy,
+            iz,
+            j,
+        });
+        self.bump_revision();
+        Ok(id)
+    }
+
+    /// Add a material table entry and return its stable id.
+    pub fn add_material(
+        &mut self,
+        name: impl Into<String>,
+        e: f64,
+        g: f64,
+        rho: f64,
+    ) -> Result<MaterialId, EditError> {
+        validate_material(e, g, rho)?;
+        let id = MaterialId(self.next_material_id.max(1));
+        self.next_material_id = id.0.saturating_add(1);
+        self.materials.push(EditMaterial {
+            id,
+            name: name.into(),
+            e,
+            g,
+            rho,
+        });
+        self.bump_revision();
+        Ok(id)
+    }
+
+    /// Edit a section's properties and refresh **every** member linked to it
+    /// in the same mutation.
+    pub fn set_section_properties(
+        &mut self,
+        id: SectionId,
+        area: f64,
+        iy: f64,
+        iz: f64,
+        j: f64,
+    ) -> Result<(), EditError> {
+        validate_section_properties(area, iy, iz, j)?;
+        let entry = self
+            .sections
+            .iter_mut()
+            .find(|section| section.id == id)
+            .ok_or(EditError::SectionNotFound(id))?;
+        if entry.area == area && entry.iy == iy && entry.iz == iz && entry.j == j {
+            return Ok(());
+        }
+        entry.area = area;
+        entry.iy = iy;
+        entry.iz = iz;
+        entry.j = j;
+        let referencing: Vec<MemberId> = self
+            .members
+            .iter()
+            .filter(|member| member.section_id == Some(id))
+            .map(|member| member.id)
+            .collect();
+        for member in referencing {
+            self.recompute_member_properties(member)?;
+        }
+        self.bump_revision();
+        debug_assert!(
+            self.members_with_stale_properties().is_empty(),
+            "section edit left stale member caches"
+        );
+        Ok(())
+    }
+
+    /// Edit a material's `E`, `G` and `ρ` and refresh **every** member linked
+    /// to it in the same mutation.
+    pub fn set_material_properties(
+        &mut self,
+        id: MaterialId,
+        e: f64,
+        g: f64,
+        rho: f64,
+    ) -> Result<(), EditError> {
+        validate_material(e, g, rho)?;
+        let entry = self
+            .materials
+            .iter_mut()
+            .find(|material| material.id == id)
+            .ok_or(EditError::MaterialNotFound(id))?;
+        if entry.e == e && entry.g == g && entry.rho == rho {
+            return Ok(());
+        }
+        entry.e = e;
+        entry.g = g;
+        entry.rho = rho;
+        let referencing: Vec<MemberId> = self
+            .members
+            .iter()
+            .filter(|member| member.material_id == Some(id))
+            .map(|member| member.id)
+            .collect();
+        for member in referencing {
+            self.recompute_member_properties(member)?;
+        }
+        self.bump_revision();
+        debug_assert!(
+            self.members_with_stale_properties().is_empty(),
+            "material edit left stale member caches"
+        );
+        Ok(())
+    }
+
+    /// Assign a section table entry to a member and refresh its cache.
+    ///
+    /// This is the only identity-changing section path (besides member
+    /// creation); several members assigned the same id share the entry and are
+    /// all refreshed by [`set_section_properties`](Self::set_section_properties).
+    pub fn assign_section(
+        &mut self,
+        member: MemberId,
+        section: SectionId,
+    ) -> Result<(), EditError> {
+        if self.section(section).is_none() {
+            return Err(EditError::SectionNotFound(section));
+        }
+        let entry = self
+            .members
+            .iter_mut()
+            .find(|entry| entry.id == member)
+            .ok_or(EditError::MemberNotFound(member))?;
+        if entry.section_id == Some(section) {
+            return Ok(());
+        }
+        entry.section_id = Some(section);
+        self.recompute_member_properties(member)?;
+        self.bump_revision();
+        debug_assert!(
+            self.members_with_stale_properties().is_empty(),
+            "section assignment left a stale member cache"
+        );
+        Ok(())
+    }
+
+    /// Assign a material table entry to a member and refresh its cache.
+    pub fn assign_material(
+        &mut self,
+        member: MemberId,
+        material: MaterialId,
+    ) -> Result<(), EditError> {
+        if self.material(material).is_none() {
+            return Err(EditError::MaterialNotFound(material));
+        }
+        let entry = self
+            .members
+            .iter_mut()
+            .find(|entry| entry.id == member)
+            .ok_or(EditError::MemberNotFound(member))?;
+        if entry.material_id == Some(material) {
+            return Ok(());
+        }
+        entry.material_id = Some(material);
+        self.recompute_member_properties(member)?;
+        self.bump_revision();
+        debug_assert!(
+            self.members_with_stale_properties().is_empty(),
+            "material assignment left a stale member cache"
+        );
+        Ok(())
+    }
+
+    /// Delete a section table entry.
+    ///
+    /// **Refused** while any member still references it: no cascade, no
+    /// dangling ids, and the model is left untouched.
+    pub fn delete_section(&mut self, id: SectionId) -> Result<(), EditError> {
+        if self.section(id).is_none() {
+            return Err(EditError::SectionNotFound(id));
+        }
+        let members: Vec<MemberId> = self
+            .members
+            .iter()
+            .filter(|member| member.section_id == Some(id))
+            .map(|member| member.id)
+            .collect();
+        if !members.is_empty() {
+            return Err(EditError::SectionInUse {
+                section: id,
+                members,
+            });
+        }
+        self.sections.retain(|section| section.id != id);
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Delete a material table entry.
+    ///
+    /// **Refused** while any member still references it (see
+    /// [`delete_section`](Self::delete_section)).
+    pub fn delete_material(&mut self, id: MaterialId) -> Result<(), EditError> {
+        if self.material(id).is_none() {
+            return Err(EditError::MaterialNotFound(id));
+        }
+        let members: Vec<MemberId> = self
+            .members
+            .iter()
+            .filter(|member| member.material_id == Some(id))
+            .map(|member| member.id)
+            .collect();
+        if !members.is_empty() {
+            return Err(EditError::MaterialInUse {
+                material: id,
+                members,
+            });
+        }
+        self.materials.retain(|material| material.id != id);
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Recompute one member's baked scalars from its table ids.
+    ///
+    /// **The single derivation function.**  The section entry supplies
+    /// `A/Iy/Iz/J`, the material entry supplies `E/G/ρ`; a missing id leaves
+    /// that half of the scalars untouched (partial links are allowed).  The
+    /// member is modified only when a value actually changes, so callers can
+    /// treat a `false` result as "cache already current" and decide their own
+    /// revision/commit semantics.
+    ///
+    /// Errors only when the member or a referenced table entry is missing —
+    /// an invariant violation, never a normal edit outcome.
+    pub fn recompute_member_properties(&mut self, id: MemberId) -> Result<bool, EditError> {
+        let mut e;
+        let mut g;
+        let mut area;
+        let mut iy;
+        let mut iz;
+        let mut j;
+        let mut density;
+        {
+            let member = self
+                .members
+                .iter()
+                .find(|member| member.id == id)
+                .ok_or(EditError::MemberNotFound(id))?;
+            e = member.section.E();
+            g = member.section.G();
+            area = member.section.area();
+            iy = member.section.iy();
+            iz = member.section.iz();
+            j = member.section.j();
+            density = member.density;
+            if let Some(section_id) = member.section_id {
+                let section = self
+                    .section(section_id)
+                    .ok_or(EditError::SectionNotFound(section_id))?;
+                area = section.area;
+                iy = section.iy;
+                iz = section.iz;
+                j = section.j;
+            }
+            if let Some(material_id) = member.material_id {
+                let material = self
+                    .material(material_id)
+                    .ok_or(EditError::MaterialNotFound(material_id))?;
+                e = material.e;
+                g = material.g;
+                density = material.rho;
+            }
+        }
+        let section = FrameSection3D::new(e, g, area, iy, iz, j)
+            .map_err(|error| EditError::InvalidSection(error.to_string()))?;
+        let member = self
+            .members
+            .iter_mut()
+            .find(|member| member.id == id)
+            .expect("member existence checked above");
+        let unchanged = member.section.E() == e
+            && member.section.G() == g
+            && member.section.area() == area
+            && member.section.iy() == iy
+            && member.section.iz() == iz
+            && member.section.j() == j
+            && member.density == density;
+        if unchanged {
+            return Ok(false);
+        }
+        member.section = section;
+        member.density = density;
+        Ok(true)
+    }
+
+    /// Members whose stored scalars disagree with their table ids.
+    ///
+    /// A test/debug helper for the "derived == stored" invariant.  Members
+    /// with no ids are skipped (their scalars are authoritative).  A missing
+    /// table entry counts as stale.
+    pub fn members_with_stale_properties(&self) -> Vec<MemberId> {
+        self.members
+            .iter()
+            .filter(|member| member.section_id.is_some() || member.material_id.is_some())
+            .filter(|member| {
+                let mut e = member.section.E();
+                let mut g = member.section.G();
+                let mut area = member.section.area();
+                let mut iy = member.section.iy();
+                let mut iz = member.section.iz();
+                let mut j = member.section.j();
+                let mut density = member.density;
+                if let Some(section_id) = member.section_id {
+                    let Some(section) = self.section(section_id) else {
+                        return true;
+                    };
+                    area = section.area;
+                    iy = section.iy;
+                    iz = section.iz;
+                    j = section.j;
+                }
+                if let Some(material_id) = member.material_id {
+                    let Some(material) = self.material(material_id) else {
+                        return true;
+                    };
+                    e = material.e;
+                    g = material.g;
+                    density = material.rho;
+                }
+                member.section.E().to_bits() != e.to_bits()
+                    || member.section.G().to_bits() != g.to_bits()
+                    || member.section.area().to_bits() != area.to_bits()
+                    || member.section.iy().to_bits() != iy.to_bits()
+                    || member.section.iz().to_bits() != iz.to_bits()
+                    || member.section.j().to_bits() != j.to_bits()
+                    || member.density.to_bits() != density.to_bits()
+            })
+            .map(|member| member.id)
+            .collect()
+    }
+
+    /// Create the default table entries a brand-new member references.
+    ///
+    /// Values mirror [`default_section`] and [`DEFAULT_DENSITY`], so adding a
+    /// member keeps exactly the scalars it had before identity existed.
+    fn ensure_default_tables(&mut self) {
+        if self.sections.is_empty() {
+            let id = SectionId(self.next_section_id.max(1));
+            self.next_section_id = id.0.saturating_add(1);
+            self.sections.push(EditSection {
+                id,
+                name: "Default".to_string(),
+                area: 1e-3,
+                iy: 2e-6,
+                iz: 1e-6,
+                j: 3e-6,
+            });
+        }
+        if self.materials.is_empty() {
+            let id = MaterialId(self.next_material_id.max(1));
+            self.next_material_id = id.0.saturating_add(1);
+            self.materials.push(EditMaterial {
+                id,
+                name: "Steel".to_string(),
+                e: 200e9,
+                g: 80e9,
+                rho: DEFAULT_DENSITY,
+            });
+        }
+    }
+
     /// Construct an EditModel from **legacy single-case** parts.
     ///
     /// Every load is placed in load case 0 (which is created if `load_cases`
@@ -706,11 +1273,15 @@ impl EditModel {
                 section: m.section,
                 density: DEFAULT_DENSITY,
                 releases: m.releases,
+                section_id: None,
+                material_id: None,
             })
             .collect();
         Self {
             nodes,
             members,
+            sections: Vec::new(),
+            materials: Vec::new(),
             supports,
             load_cases,
             combinations: Vec::new(),
@@ -734,6 +1305,8 @@ impl EditModel {
             next_node_id,
             next_member_id,
             next_connector_id: 0,
+            next_section_id: 1,
+            next_material_id: 1,
             revision: 0,
             load_warnings: Vec::new(),
         }
@@ -1124,6 +1697,9 @@ impl EditModel {
         }
         let id = MemberId(self.next_member_id);
         self.next_member_id += 1;
+        self.ensure_default_tables();
+        let section_id = self.sections[0].id;
+        let material_id = self.materials[0].id;
         self.members.push(EditMember {
             id,
             node_i,
@@ -1132,7 +1708,12 @@ impl EditModel {
             section: default_section(),
             density: DEFAULT_DENSITY,
             releases: [false; 6],
+            section_id: Some(section_id),
+            material_id: Some(material_id),
         });
+        // The scalars above are only a starting point: creation goes through
+        // the one derivation function like every other assignment.
+        self.recompute_member_properties(id)?;
         self.bump_revision();
         Ok(id)
     }
@@ -1304,16 +1885,21 @@ impl EditModel {
             .find(|m| m.id == id)
             .ok_or(EditError::MemberNotFound(id))?;
         let old = &member.section;
-        if old.E() == e
-            && old.G() == g
-            && old.area() == area
-            && old.iy() == iy
-            && old.iz() == iz
-            && old.j() == j
-        {
+        let section_changed = old.area() != area || old.iy() != iy || old.iz() != iz || old.j() != j;
+        let material_changed = old.E() != e || old.G() != g;
+        if !section_changed && !material_changed {
             return Ok(());
         }
         member.section = section;
+        // A direct scalar write is a manual override: detach only the half
+        // that was overridden, so the other identity link (and its sharing)
+        // survives an unrelated edit.
+        if section_changed {
+            member.section_id = None;
+        }
+        if material_changed {
+            member.material_id = None;
+        }
         self.bump_revision();
         Ok(())
     }
@@ -1540,6 +2126,8 @@ impl EditModel {
             return Ok(());
         }
         m.density = density;
+        // Manual density override: detach from the material table.
+        m.material_id = None;
         self.bump_revision();
         Ok(())
     }
@@ -2440,6 +3028,41 @@ impl EditModel {
 /// Default steel I-section for MVP.
 fn default_section() -> FrameSection3D {
     FrameSection3D::new(200e9, 80e9, 1e-3, 2e-6, 1e-6, 3e-6).unwrap()
+}
+
+/// Validate the four baked section properties of a table entry.
+fn validate_section_properties(area: f64, iy: f64, iz: f64, j: f64) -> Result<(), EditError> {
+    for (label, value) in [("A", area), ("Iy", iy), ("Iz", iz), ("J", j)] {
+        if !value.is_finite() {
+            return Err(EditError::InvalidSection(format!(
+                "{label} must be finite, got {value}"
+            )));
+        }
+        if value <= 0.0 {
+            return Err(EditError::InvalidSection(format!(
+                "{label} must be positive, got {value}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Validate a material table entry.  Density may be zero (a massless
+/// placeholder, matching schema v5 and `Material::is_valid`).
+fn validate_material(e: f64, g: f64, rho: f64) -> Result<(), EditError> {
+    for (label, value) in [("E", e), ("G", g)] {
+        if !value.is_finite() || value <= 0.0 {
+            return Err(EditError::InvalidMaterial(format!(
+                "{label} must be finite and positive, got {value}"
+            )));
+        }
+    }
+    if !rho.is_finite() || rho < 0.0 {
+        return Err(EditError::InvalidMaterial(format!(
+            "density must be finite and non-negative, got {rho}"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -4188,5 +4811,185 @@ mod tests {
         assert!(m.springs().is_empty());
         assert!(m.ground_springs().is_empty());
         assert!(m.node(a).is_some() && m.node(b).is_some());
+    }
+
+    // ── Section / material identity + derived cache ───────────────────
+
+    /// Three collinear nodes → two members, one section entry and one
+    /// material entry, both assigned to member 0.
+    fn table_fixture() -> (EditModel, MemberId, MemberId, SectionId, MaterialId) {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let m0 = m.add_member(a, b).unwrap();
+        let m1 = m.add_member(b, c).unwrap();
+        let section = m.add_section("Test S", 1.25e-3, 5.0e-6, 2.0e-6, 7.0e-6).unwrap();
+        let material = m.add_material("Test M", 69.0e9, 26.0e9, 2700.0).unwrap();
+        m.assign_section(m0, section).unwrap();
+        m.assign_material(m0, material).unwrap();
+        (m, m0, m1, section, material)
+    }
+
+    /// Test 1: assigning table entries makes the scalars exactly the table
+    /// values and records the ids.
+    #[test]
+    fn assigning_section_and_material_derives_member_scalars() {
+        let (m, m0, _m1, section, material) = table_fixture();
+        let member = m.member(m0).unwrap();
+        assert_eq!(member.section_id, Some(section));
+        assert_eq!(member.material_id, Some(material));
+
+        let s = m.section(section).unwrap();
+        let mat = m.material(material).unwrap();
+        assert_eq!(member.section.area().to_bits(), s.area.to_bits());
+        assert_eq!(member.section.iy().to_bits(), s.iy.to_bits());
+        assert_eq!(member.section.iz().to_bits(), s.iz.to_bits());
+        assert_eq!(member.section.j().to_bits(), s.j.to_bits());
+        assert_eq!(member.section.E().to_bits(), mat.e.to_bits());
+        assert_eq!(member.section.G().to_bits(), mat.g.to_bits());
+        assert_eq!(member.density.to_bits(), mat.rho.to_bits());
+        assert!(m.members_with_stale_properties().is_empty());
+    }
+
+    /// Test 2: editing a material refreshes all linked members in one model
+    /// mutation; an unlinked member is untouched.
+    #[test]
+    fn material_edit_refreshes_linked_members_only() {
+        let (mut m, m0, m1, section, material) = table_fixture();
+        m.assign_material(m1, material).unwrap();
+        // Make a genuinely unlinked third member.
+        let d = m.add_node(3.0, 0.0, 0.0).unwrap();
+        let e = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let m2 = m.add_member(d, e).unwrap();
+        let unrelated_e = m.member(m2).unwrap().section.E();
+
+        m.set_material_properties(material, 71.0e9, 27.0e9, 2800.0)
+            .unwrap();
+        for id in [m0, m1] {
+            let member = m.member(id).unwrap();
+            assert_eq!(member.section.E().to_bits(), 71.0e9f64.to_bits());
+            assert_eq!(member.section.G().to_bits(), 27.0e9f64.to_bits());
+            assert_eq!(member.density.to_bits(), 2800.0f64.to_bits());
+        }
+        assert_eq!(
+            m.member(m2).unwrap().section.E().to_bits(),
+            unrelated_e.to_bits()
+        );
+        assert_eq!(m.material(material).unwrap().rho, 2800.0);
+        assert!(m.members_with_stale_properties().is_empty());
+        // The section geometry is unaffected by a material edit.
+        assert_eq!(
+            m.member(m0).unwrap().section.area().to_bits(),
+            m.section(section).unwrap().area.to_bits()
+        );
+    }
+
+    /// Test 3: editing a section's A/I/J refreshes every linked member.
+    #[test]
+    fn section_edit_refreshes_linked_members_only() {
+        let (mut m, m0, m1, section, _material) = table_fixture();
+        m.assign_section(m1, section).unwrap();
+        let d = m.add_node(3.0, 0.0, 0.0).unwrap();
+        let e = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let m2 = m.add_member(d, e).unwrap();
+        let unrelated_area = m.member(m2).unwrap().section.area();
+
+        m.set_section_properties(section, 2.0e-3, 9.0e-6, 3.0e-6, 1.1e-5)
+            .unwrap();
+        for id in [m0, m1] {
+            let member = m.member(id).unwrap();
+            assert_eq!(member.section.area().to_bits(), 2.0e-3f64.to_bits());
+            assert_eq!(member.section.iy().to_bits(), 9.0e-6f64.to_bits());
+            assert_eq!(member.section.iz().to_bits(), 3.0e-6f64.to_bits());
+            assert_eq!(member.section.j().to_bits(), 1.1e-5f64.to_bits());
+        }
+        assert_eq!(
+            m.member(m2).unwrap().section.area().to_bits(),
+            unrelated_area.to_bits()
+        );
+        assert!(m.members_with_stale_properties().is_empty());
+        // The material values are unaffected by a section edit.
+        let member = m.member(m0).unwrap();
+        assert_eq!(
+            member.section.E().to_bits(),
+            m.material(member.material_id.unwrap()).unwrap().e.to_bits()
+        );
+    }
+
+    /// Test 4: deleting a referenced entry is refused, with no mutation at
+    /// all (the caller therefore has nothing to commit).
+    #[test]
+    fn deleting_referenced_section_or_material_is_refused() {
+        let (mut m, m0, _m1, section, material) = table_fixture();
+        let revision = m.revision();
+        let section_err = m.delete_section(section).unwrap_err();
+        assert!(
+            matches!(section_err, EditError::SectionInUse { section: s, ref members } if s == section && members.as_slice() == [m0])
+        );
+        assert!(section_err.message().contains("still assigned"));
+        let material_err = m.delete_material(material).unwrap_err();
+        assert!(
+            matches!(material_err, EditError::MaterialInUse { material: mat, ref members } if mat == material && members.as_slice() == [m0])
+        );
+        assert!(material_err.message().contains("still assigned"));
+        assert_eq!(m.revision(), revision, "refused deletion must not mutate");
+        assert!(m.section(section).is_some());
+        assert!(m.material(material).is_some());
+
+        // Once unreferenced, deletion is allowed.
+        let other_section = m.add_section("Other", 1e-3, 1e-6, 1e-6, 1e-6).unwrap();
+        let other_material = m.add_material("Other", 1e9, 1e9, 1.0).unwrap();
+        m.assign_section(m0, other_section).unwrap();
+        m.assign_material(m0, other_material).unwrap();
+        m.delete_section(section).unwrap();
+        m.delete_material(material).unwrap();
+        assert!(m.section(section).is_none());
+        assert!(m.material(material).is_none());
+    }
+
+    /// Test 7: a representative sequence (create → assign → edit table →
+    /// add another member → edit again) never leaves `derived != stored`.
+    #[test]
+    fn representative_edit_sequence_keeps_derived_cache_current() {
+        let (mut m, m0, m1, section, material) = table_fixture();
+        m.assign_section(m1, section).unwrap();
+        m.assign_material(m1, material).unwrap();
+        assert!(m.members_with_stale_properties().is_empty());
+
+        m.set_section_properties(section, 3.0e-3, 8.0e-6, 4.0e-6, 9.0e-6)
+            .unwrap();
+        assert!(m.members_with_stale_properties().is_empty());
+
+        m.set_material_properties(material, 72.0e9, 28.0e9, 2750.0)
+            .unwrap();
+        assert!(m.members_with_stale_properties().is_empty());
+
+        let d = m.add_node(3.0, 0.0, 0.0).unwrap();
+        let e = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let m2 = m.add_member(d, e).unwrap();
+        m.assign_section(m2, section).unwrap();
+        m.assign_material(m2, material).unwrap();
+        m.set_material_properties(material, 73.0e9, 29.0e9, 2760.0)
+            .unwrap();
+        m.set_section_properties(section, 3.5e-3, 8.5e-6, 4.5e-6, 9.5e-6)
+            .unwrap();
+        assert_eq!(m.members_with_stale_properties(), Vec::new());
+
+        // Every linked member carries the final table values exactly.
+        let s = m.section(section).unwrap().clone();
+        let mat = m.material(material).unwrap().clone();
+        for id in [m0, m1, m2] {
+            let member = m.member(id).unwrap();
+            assert_eq!(member.section_id, Some(s.id));
+            assert_eq!(member.material_id, Some(mat.id));
+            assert_eq!(member.section.area().to_bits(), s.area.to_bits());
+            assert_eq!(member.section.iy().to_bits(), s.iy.to_bits());
+            assert_eq!(member.section.iz().to_bits(), s.iz.to_bits());
+            assert_eq!(member.section.j().to_bits(), s.j.to_bits());
+            assert_eq!(member.section.E().to_bits(), mat.e.to_bits());
+            assert_eq!(member.section.G().to_bits(), mat.g.to_bits());
+            assert_eq!(member.density.to_bits(), mat.rho.to_bits());
+        }
     }
 }

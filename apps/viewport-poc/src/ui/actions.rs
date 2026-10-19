@@ -19,6 +19,7 @@ use viewport_poc::edit_history::EditHistory;
 use viewport_poc::edit_model::{
     EditModel, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
 };
+use structural_model::{MaterialId, SectionId};
 use viewport_poc::scene::ViewportScene;
 use viewport_poc::selection::{ScreenRect, SelectionSet, SelectionState};
 use viewport_poc::{model, persistence, project};
@@ -1398,6 +1399,169 @@ impl ViewportApp {
         Ok(())
     }
 
+    /// Assign an existing section table entry to one or more members in a
+    /// **single undoable commit**.
+    ///
+    /// Sharing is automatic: every member stores the same [`SectionId`], and a
+    /// later [`edit_section_properties`](Self::edit_section_properties) refresh
+    /// updates them all in one model mutation.
+    pub(crate) fn assign_section_to_members(
+        &mut self,
+        members: &[MemberId],
+        section: SectionId,
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let Some(entry) = model.section(section) else {
+            return Err(format!("Section S{} not found", section.0));
+        };
+        let label = format!("Section S{} ({})", section.0, entry.name);
+        let mut candidate = model.clone();
+        let mut changed = false;
+        for &member in members {
+            let before = candidate.member(member).and_then(|m| m.section_id);
+            candidate.assign_section(member, section).map_err(|e| e.message())?;
+            if before != Some(section) {
+                changed = true;
+            }
+        }
+        if !changed {
+            self.messages.push(AppMessage::info("No changes to apply."));
+            return Ok(());
+        }
+        self.commit_edit(candidate, label.clone());
+        self.messages.push(AppMessage::info(format!(
+            "{label} assigned to {} member(s)",
+            members.len()
+        )));
+        Ok(())
+    }
+
+    /// Assign an existing material table entry to one or more members in a
+    /// **single undoable commit** (see
+    /// [`assign_section_to_members`](Self::assign_section_to_members)).
+    pub(crate) fn assign_material_to_members(
+        &mut self,
+        members: &[MemberId],
+        material: MaterialId,
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let Some(entry) = model.material(material) else {
+            return Err(format!("Material Mat{} not found", material.0));
+        };
+        let label = format!("Material Mat{} ({})", material.0, entry.name);
+        let mut candidate = model.clone();
+        let mut changed = false;
+        for &member in members {
+            let before = candidate.member(member).and_then(|m| m.material_id);
+            candidate
+                .assign_material(member, material)
+                .map_err(|e| e.message())?;
+            if before != Some(material) {
+                changed = true;
+            }
+        }
+        if !changed {
+            self.messages.push(AppMessage::info("No changes to apply."));
+            return Ok(());
+        }
+        self.commit_edit(candidate, label.clone());
+        self.messages.push(AppMessage::info(format!(
+            "{label} assigned to {} member(s)",
+            members.len()
+        )));
+        Ok(())
+    }
+
+    /// Edit a section table entry: all referencing members refresh in the
+    /// same model clone, so this is exactly one undo step.
+    ///
+    /// UI wiring (a table editor) is stage 1's next increment; the method is
+    /// exercised by the sharing/undo tests in this module.
+    #[allow(dead_code)]
+    pub(crate) fn edit_section_properties(
+        &mut self,
+        section: SectionId,
+        area: f64,
+        iy: f64,
+        iz: f64,
+        j: f64,
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let mut candidate = model.clone();
+        candidate
+            .set_section_properties(section, area, iy, iz, j)
+            .map_err(|e| e.message())?;
+        if candidate.revision() == model.revision() {
+            self.messages.push(AppMessage::info("No changes to apply."));
+            return Ok(());
+        }
+        self.commit_edit(candidate, format!("Edit section S{}", section.0));
+        Ok(())
+    }
+
+    /// Edit a material table entry: all referencing members refresh in the
+    /// same model clone, so this is exactly one undo step.
+    #[allow(dead_code)]
+    pub(crate) fn edit_material_properties(
+        &mut self,
+        material: MaterialId,
+        e: f64,
+        g: f64,
+        rho: f64,
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let mut candidate = model.clone();
+        candidate
+            .set_material_properties(material, e, g, rho)
+            .map_err(|e| e.message())?;
+        if candidate.revision() == model.revision() {
+            self.messages.push(AppMessage::info("No changes to apply."));
+            return Ok(());
+        }
+        self.commit_edit(candidate, format!("Edit material Mat{}", material.0));
+        Ok(())
+    }
+
+    /// Delete an unreferenced section table entry.
+    ///
+    /// A referenced entry is refused by the model; the error is returned
+    /// **before** any commit, so no undo entry is created and nothing changes.
+    #[allow(dead_code)]
+    pub(crate) fn delete_section_entry(&mut self, section: SectionId) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let mut candidate = model.clone();
+        candidate
+            .delete_section(section)
+            .map_err(|e| e.message())?;
+        self.commit_edit(candidate, format!("Delete section S{}", section.0));
+        Ok(())
+    }
+
+    /// Delete an unreferenced material table entry (see
+    /// [`delete_section_entry`](Self::delete_section_entry)).
+    #[allow(dead_code)]
+    pub(crate) fn delete_material_entry(&mut self, material: MaterialId) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let mut candidate = model.clone();
+        candidate
+            .delete_material(material)
+            .map_err(|e| e.message())?;
+        self.commit_edit(candidate, format!("Delete material Mat{}", material.0));
+        Ok(())
+    }
+
     /// Run the FEM analysis and rebuild the viewport scene.
     ///
     /// This is the **only** place the scene is rebuilt from analysis data.
@@ -2649,6 +2813,144 @@ mod tests {
         assert_eq!(m.n_nodes(), 2);
         assert_eq!(m.n_members(), 1);
         assert!((m.member(mid).unwrap().section.area() - 5e-3).abs() < 1e-12);
+    }
+
+    /// A material edit refreshes every linked member and is **one** undo
+    /// step for both the table entry and the member caches.
+    #[test]
+    fn material_edit_is_shared_and_undoes_in_one_step() {
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = model.add_node(2.0, 0.0, 0.0).unwrap();
+        let d = model.add_node(3.0, 0.0, 0.0).unwrap();
+        let m0 = model.add_member(a, b).unwrap();
+        let m1 = model.add_member(b, c).unwrap();
+        let m2 = model.add_member(c, d).unwrap();
+        let section = model
+            .add_section("Shared S", 1.2e-3, 5e-6, 2e-6, 7e-6)
+            .unwrap();
+        let material = model
+            .add_material("Shared M", 70e9, 27e9, 2700.0)
+            .unwrap();
+        for member in [m0, m1] {
+            model.assign_section(member, section).unwrap();
+            model.assign_material(member, material).unwrap();
+        }
+        let unrelated_e = model.member(m2).unwrap().section.E();
+
+        let mut app = empty_app();
+        app.project.load_model("shared".to_string(), model);
+        app.rebuild_scene();
+        app.history.clear();
+
+        app.edit_material_properties(material, 71e9, 28e9, 2800.0)
+            .unwrap();
+        {
+            let model = app.project.model.as_ref().unwrap();
+            assert_eq!(model.material(material).unwrap().e, 71e9);
+            for member in [m0, m1] {
+                let member = model.member(member).unwrap();
+                assert_eq!(member.section.E(), 71e9);
+                assert_eq!(member.section.G(), 28e9);
+                assert_eq!(member.density, 2800.0);
+            }
+            assert_eq!(model.member(m2).unwrap().section.E(), unrelated_e);
+            assert!(model.members_with_stale_properties().is_empty());
+        }
+        assert_eq!(app.history.undo_depth(), 1, "one undoable edit");
+
+        app.do_undo();
+        {
+            let model = app.project.model.as_ref().unwrap();
+            assert_eq!(model.material(material).unwrap().e, 70e9);
+            for member in [m0, m1] {
+                assert_eq!(model.member(member).unwrap().section.E(), 70e9);
+            }
+            assert_eq!(model.member(m2).unwrap().section.E(), unrelated_e);
+            assert!(model.members_with_stale_properties().is_empty());
+        }
+    }
+
+    /// A section edit refreshes all linked members and undoes in one step.
+    #[test]
+    fn section_edit_is_shared_and_undoes_in_one_step() {
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = model.add_node(2.0, 0.0, 0.0).unwrap();
+        let d = model.add_node(3.0, 0.0, 0.0).unwrap();
+        let m0 = model.add_member(a, b).unwrap();
+        let m1 = model.add_member(b, c).unwrap();
+        let m2 = model.add_member(c, d).unwrap();
+        let section = model
+            .add_section("Shared S", 1.2e-3, 5e-6, 2e-6, 7e-6)
+            .unwrap();
+        for member in [m0, m1] {
+            model.assign_section(member, section).unwrap();
+        }
+        let unrelated_area = model.member(m2).unwrap().section.area();
+
+        let mut app = empty_app();
+        app.project.load_model("shared".to_string(), model);
+        app.rebuild_scene();
+        app.history.clear();
+
+        app.edit_section_properties(section, 2.2e-3, 8e-6, 3e-6, 1e-5)
+            .unwrap();
+        {
+            let model = app.project.model.as_ref().unwrap();
+            for member in [m0, m1] {
+                let member = model.member(member).unwrap();
+                assert_eq!(member.section.area(), 2.2e-3);
+                assert_eq!(member.section.j(), 1e-5);
+            }
+            assert_eq!(
+                model.member(m2).unwrap().section.area(),
+                unrelated_area
+            );
+            assert!(model.members_with_stale_properties().is_empty());
+        }
+        assert_eq!(app.history.undo_depth(), 1);
+
+        app.do_undo();
+        {
+            let model = app.project.model.as_ref().unwrap();
+            assert_eq!(model.section(section).unwrap().area, 1.2e-3);
+            for member in [m0, m1] {
+                assert_eq!(model.member(member).unwrap().section.area(), 1.2e-3);
+            }
+            assert!(model.members_with_stale_properties().is_empty());
+        }
+    }
+
+    /// A refused deletion creates no undo entry and changes nothing.
+    #[test]
+    fn deleting_a_referenced_table_entry_is_refused_without_an_undo_entry() {
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(1.0, 0.0, 0.0).unwrap();
+        let member = model.add_member(a, b).unwrap();
+        let section = model
+            .add_section("In use", 1.2e-3, 5e-6, 2e-6, 7e-6)
+            .unwrap();
+        let material = model.add_material("In use", 70e9, 27e9, 2700.0).unwrap();
+        model.assign_section(member, section).unwrap();
+        model.assign_material(member, material).unwrap();
+
+        let mut app = empty_app();
+        app.project.load_model("in-use".to_string(), model);
+        app.rebuild_scene();
+        app.history.clear();
+
+        let section_error = app.delete_section_entry(section).unwrap_err();
+        assert!(section_error.contains("still assigned"), "{section_error}");
+        let material_error = app.delete_material_entry(material).unwrap_err();
+        assert!(material_error.contains("still assigned"), "{material_error}");
+        assert_eq!(app.history.undo_depth(), 0, "no undo entry");
+        let model = app.project.model.as_ref().unwrap();
+        assert!(model.section(section).is_some());
+        assert!(model.material(material).is_some());
     }
 
     // ── P1d-1: v5 app payload wiring (save → load) ─────────────────────
