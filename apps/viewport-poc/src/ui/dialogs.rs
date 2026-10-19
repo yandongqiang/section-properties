@@ -427,9 +427,11 @@ pub(crate) fn section_property_dialog_open(ctx: &egui::Context) -> bool {
 ///
 /// Two routes, both reusing existing surfaces and neither duplicating them:
 ///
-/// * **Database section** → the `D:\code\sectiondb` profile picker is embedded
-///   **directly in this window** (the same `show_profile_database` browser the
-///   Properties module shows — no navigation, no module switch).
+/// * **Database section** → the profile picker for the resolved section
+///   database folder (`SECTION_DB_DIR`, else next to the executable, else the
+///   repository root) is embedded **directly in this window** (the same
+///   `show_profile_database` browser the Properties module shows — no
+///   navigation, no module switch).
 /// * **Custom numeric section** → opens the existing calculator window
 ///   (`ui/calculator.rs::open_calculator`).
 ///

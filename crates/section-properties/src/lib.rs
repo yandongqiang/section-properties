@@ -1,10 +1,11 @@
 //! # section-properties
 //!
-//! Rust crate for structural cross-section analysis: geometric properties,
-//! plastic classification, warping/torsion constants, stress analysis,
-//! and section-level FEM.
+//! Rust crate for 2-D cross-section geometry and analysis: area, moments of
+//! inertia and principal axes, plastic classification, warping/torsion
+//! constants and section-level FEM, plus DXF/CSV/JSON/SVG/VTK I/O.
 //!
-//! For 2D beam/frame structural analysis, see the `structural-analysis` crate.
+//! This crate models cross-sections only; it is not a 3-D structural solver.
+//! For 2-D beam/frame analysis, see the `structural-analysis` crate.
 //!
 //! # Quick start — section properties
 //!
