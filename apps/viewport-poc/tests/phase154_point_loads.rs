@@ -357,12 +357,12 @@ fn v3_round_trip_point_loads() {
 }
 
 #[test]
-fn v4_format_version_in_json() {
+fn v5_version_in_json() {
     let m = EditModel::new();
     let json = persistence::serialize_project(&m).unwrap();
     assert!(
-        json.contains("\"format_version\": 4"),
-        "should contain format_version 4, got: {json}"
+        json.contains("\"version\": 5"),
+        "should contain version 5, got: {json}"
     );
 }
 

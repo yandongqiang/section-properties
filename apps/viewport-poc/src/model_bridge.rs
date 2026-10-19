@@ -86,7 +86,7 @@
 //! | `combinations` (id, name, terms) | `LoadCombination` (Linear) | exact; envelope reported |
 //! | `nodal_loads` | `NodalLoad.values` | exact |
 //! | `member_uniform_loads` | 1–3 `MemberLoadKind::Uniform` (local axes) | exact |
-//! | `member_point_loads` | 1–3 `MemberLoadKind::Point` (local axes) | exact; co-located records merge (reported) |
+//! | `member_point_loads` | 1–3 `MemberLoadKind::Point` (local axes) | exact; every record keeps its own load ids |
 //! | `next_*` counters | `IdCounters` (`next_ids`/`set_next_ids`) | exact; `next_connector` included |
 //! | `active_case` | — | view state; first case selected on apply |
 //! | `revision` | — | not engineering data; fresh model starts at 0 |
@@ -102,7 +102,16 @@
 //!   per non-zero component (an all-zero record becomes one zero load so the
 //!   record itself survives).
 //! * A point load is located by its fraction `xi` and split into one v5 load
-//!   per non-zero component at that position.
+//!   per non-zero component at that position.  Every source record gets its
+//!   own `LoadId`s, so several records at the same member/case/position stay
+//!   distinct loads (they are additive in v5, exactly as they are in the app).
+//!   The return trip rebuilds one record per group of loads that share a
+//!   member/case/position **and** act along different local axes: a record
+//!   never holds two loads for the same axis, so co-located duplicates become
+//!   co-located records instead of being summed.  (A single `Point` load
+//!   carries one direction, so the axis is what separates records; two
+//!   co-located records with disjoint axes are re-grouped into one record,
+//!   which is physically identical and never changes a component value.)
 
 use crate::edit_model::{
     ComboTerm, ConnectorId, EditGroundSpring, EditLoadCase, EditLoadCombination, EditMember,
@@ -576,15 +585,7 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
         }
     }
 
-    let mut seen_point_positions: Vec<(u32, u32, u64)> = Vec::new();
-    let mut duplicate_points = 0usize;
     for (member, load, case) in edit.member_point_loads_all() {
-        let key = (member.0, case.0, load.xi.to_bits());
-        if seen_point_positions.contains(&key) {
-            duplicate_points += 1;
-        } else {
-            seen_point_positions.push(key);
-        }
         let components = [
             (load.fx, LoadDirection::LocalX),
             (load.fy, LoadDirection::LocalY),
@@ -606,12 +607,6 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
             emitted += 1;
         }
     }
-    report.add(
-        "member_point_load.position",
-        duplicate_points,
-        "several point records share one member/case/position; v5 keeps them as \
-         additive components and the return trip merges them into one record",
-    );
 
     // ── App-only counters ─────────────────────────────────────────────
     // Counters are bookkeeping: they round-trip through the v5 model without
@@ -1171,12 +1166,24 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
                     None => {
                         point_groups.push(PointGroup {
                             key,
-                            components: [0.0; 3],
+                            records: Vec::new(),
                         });
                         point_groups.last_mut().expect("just pushed")
                     }
                 };
-                group.components[index] += *intensity;
+                // One v5 load uses one local axis, so a record can hold at
+                // most one load per axis.  A second load along an axis that a
+                // record already uses starts a new record: co-located source
+                // records are never summed back together.
+                let record = match group.records.iter_mut().find(|record| !record.seen[index]) {
+                    Some(record) => record,
+                    None => {
+                        group.records.push(PointRecord::default());
+                        group.records.last_mut().expect("just pushed")
+                    }
+                };
+                record.seen[index] = true;
+                record.components[index] = *intensity;
             }
         }
     }
@@ -1223,17 +1230,20 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
         .collect();
     let member_point_loads: Vec<(MemberId, MemberPointLoad3D, LoadCaseId)> = point_groups
         .into_iter()
-        .map(|group| {
-            (
-                group.key.0,
-                MemberPointLoad3D::new(
-                    f64::from_bits(group.key.2),
-                    group.components[0],
-                    group.components[1],
-                    group.components[2],
-                ),
-                group.key.1,
-            )
+        .flat_map(|group| {
+            let (member, case, position) = (group.key.0, group.key.1, group.key.2);
+            group.records.into_iter().map(move |record| {
+                (
+                    member,
+                    MemberPointLoad3D::new(
+                        f64::from_bits(position),
+                        record.components[0],
+                        record.components[1],
+                        record.components[2],
+                    ),
+                    case,
+                )
+            })
         })
         .collect();
 
@@ -1274,7 +1284,15 @@ struct UniformGroup {
 
 struct PointGroup {
     key: (MemberId, LoadCaseId, u64),
+    /// Co-located records; each holds at most one load per local axis.
+    records: Vec<PointRecord>,
+}
+
+/// One `EditModel` point-load record: up to one value per local axis.
+#[derive(Default)]
+struct PointRecord {
     components: [f64; 3],
+    seen: [bool; 3],
 }
 
 /// Clamp a v5 `u64` counter into the app's `u32` id space.
@@ -1662,6 +1680,75 @@ mod tests {
             backward
         );
         assert_same_edit(&original, &rebuilt);
+    }
+
+    /// Two point loads at the same member/case/position are two source
+    /// records.  They must stay two distinct v5 loads (not summed) and come
+    /// back as two records with their values intact.
+    #[test]
+    fn co_located_point_loads_stay_distinct() {
+        let mut original = EditModel::new();
+        let a = original.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = original.add_node(4.0, 0.0, 0.0).unwrap();
+        let member = original.add_member(a, b).unwrap();
+        original
+            .set_member_section(member, 200e9, 80e9, 1e-3, 2e-6, 1e-6, 3e-6)
+            .unwrap();
+        for _ in 0..2 {
+            original
+                .add_member_point_load(member, MemberPointLoad3D::new(0.5, 0.0, -2.0e3, 0.0))
+                .unwrap();
+        }
+        assert_eq!(original.member_point_loads_all().len(), 2);
+
+        let (v5, forward) = to_model(&original);
+        assert!(
+            forward.is_empty(),
+            "co-located loads are representable: {forward:?}"
+        );
+        v5.validate().expect("bridged model must validate");
+
+        let points: Vec<&MemberLoad> = v5
+            .member_loads()
+            .iter()
+            .filter(|load| matches!(load.kind, MemberLoadKind::Point { .. }))
+            .collect();
+        assert_eq!(points.len(), 2, "one v5 load per source record");
+        assert_ne!(points[0].id, points[1].id, "each load has its own id");
+        for load in &points {
+            assert_eq!(load.member.0, u64::from(member.0));
+            assert_eq!(load.case.0, u64::from(original.active_case().0));
+            match load.kind {
+                MemberLoadKind::Point {
+                    intensity,
+                    position,
+                    direction,
+                } => {
+                    assert_eq!(direction, LoadDirection::LocalY);
+                    assert_eq!(intensity.to_bits(), (-2.0e3f64).to_bits());
+                    assert_eq!(position.to_bits(), 0.5f64.to_bits());
+                }
+                ref other => panic!("expected a point load, got {other:?}"),
+            }
+        }
+
+        let mut rebuilt = EditModel::new();
+        let backward = apply_to_edit(&mut rebuilt, &v5).expect("apply");
+        assert!(backward.is_empty(), "return trip is lossless: {backward:?}");
+        let records = rebuilt.member_point_loads_all();
+        assert_eq!(records.len(), 2, "must not merge co-located records");
+        for (mid, load, case) in records {
+            assert_eq!(*mid, member);
+            assert_eq!(*case, original.active_case());
+            assert_eq!(load.xi.to_bits(), 0.5f64.to_bits());
+            assert_eq!(load.fx.to_bits(), 0.0f64.to_bits());
+            assert_eq!(
+                load.fy.to_bits(),
+                (-2.0e3f64).to_bits(),
+                "each record keeps its own value (never the sum)"
+            );
+            assert_eq!(load.fz.to_bits(), 0.0f64.to_bits());
+        }
     }
 
     #[test]

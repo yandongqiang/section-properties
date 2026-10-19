@@ -1,24 +1,44 @@
 //! Versioned project persistence
 //!
-//! The file format is JSON with an explicit `format_version` field.
-//! Only version 1 is currently supported.
+//! # On-disk formats
+//!
+//! * **v5 (current, written)**: `structural_model::ModelFile`
+//!   `{ "version": 5, "model": <schema-v5 model>, "app": <typed app payload> }`.
+//!   The engineering model is the crate-owned schema-v5 [`Model`], not a
+//!   GUI DTO.  `app` is a [`ProjectAppFileV1`] (see below) serialised to a
+//!   JSON value.
+//! * **v1–v4 (read-only)**: the legacy `format_version` DTO envelopes defined
+//!   in this file.  They are converted through [`model_bridge`] exactly as
+//!   before, then re-saved as v5.
+//!
+//! # `app` payload
+//!
+//! [`ProjectAppFileV1`] is a **typed struct** (not a free-form blob) that is
+//! converted with `serde_json::to_value` and stored opaquely in
+//! [`structural_model::ModelFile::app`].  It carries only view/application
+//! data: the Section-module definition, camera, viewport display flags, work
+//! module, bottom-dock state and the active load case.  The schema-v5 crate
+//! never inspects it.
 //!
 //! # Transaction safety
 //!
-//! - **Save**: serialize to a temporary file, then rename atomically.
+//! - **Save**: validate first, then write a sibling temporary file, flush it,
+//!   and rename it over the target (see [`write_atomic`]).
 //! - **Load**: parse and validate fully before replacing the current model.
 //!
 //! # Stable IDs
 //!
-//! Node and member IDs are preserved exactly across save/load cycles.
-//! The `next_node_id` / `next_member_id` counters are also preserved
-//! so that new entities created after loading do not collide with
-//! existing IDs.
+//! Node, member, connector and load-case IDs are preserved exactly across
+//! save/load cycles.  The `next_*` counters travel inside the v5 model's
+//! `IdCounters`, so new entities created after loading do not collide with
+//! existing IDs (and deleted IDs stay retired).
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::camera::Camera3D;
+use crate::display::{ContourQuantity, ResultDisplayState, ResultViewMode};
 use crate::edit_model::{
     ComboTerm, ConnectorId, DEFAULT_DENSITY, EditGroundSpring, EditLoadCase, EditLoadCombination,
     EditMember, EditModel, EditNode, EditSpring, LoadCaseId, MemberId, MemberPointLoad3D,
@@ -27,15 +47,16 @@ use crate::edit_model::{
 use crate::model_bridge;
 use crate::section_def::SectionDef;
 use structural_analysis::{FrameSection3D, SpringStiffness};
+use structural_model::{Model as StructuralModel, SCHEMA_VERSION};
 
 // ── File format version ───────────────────────────────────────────────
 
-/// Currently supported file format version.
+/// Currently supported (and written) project file version.
 ///
-/// Version 4 adds load cases, load combinations, per-member density and
-/// case-tagged loads.  Versions 1–3 remain loadable: every legacy load is
-/// migrated into load case 0 (`DL`) and members default to steel density.
-pub const CURRENT_FORMAT_VERSION: u32 = 4;
+/// Version 5 is the schema-v5 `ModelFile` envelope.  Versions 1–4 remain
+/// loadable: every legacy load is migrated into load case 0 (`DL`), members
+/// default to steel density and files are re-saved as v5.
+pub const CURRENT_FORMAT_VERSION: u32 = SCHEMA_VERSION;
 
 // ── DTO types ────────────────────────────────────────────────────────
 
@@ -372,7 +393,9 @@ impl std::fmt::Display for PersistenceError {
             Self::UnsupportedVersion { found, supported } => {
                 write!(
                     f,
-                    "unsupported format version {found} (only version {supported} is supported)"
+                    "unsupported project format version {found} (this build reads and writes \
+                     v1–v{supported}); the file may have been written by a newer build — \
+                     upgrade the application or open an older copy"
                 )
             }
             Self::JsonError(msg) => write!(f, "JSON error: {msg}"),
@@ -385,8 +408,303 @@ impl std::fmt::Display for PersistenceError {
 
 impl std::error::Error for PersistenceError {}
 
-// ── DTO conversion: EditModel → DTO ──────────────────────────────────
+// ── V5 application payload (typed, stored under `app`) ───────────────
 
+/// Legacy v4 data that schema v5 does **not** carry verbatim.
+///
+/// Every other v4 field has a v5 home (model or [`ProjectAppFileV1`]).  These
+/// two are deliberately normalised away; they contain no engineering data.
+/// The list is public so the classification is testable and cannot drift
+/// silently.
+pub const V4_DROPPED_FIELDS: &[(&str, &str)] = &[
+    (
+        "model.supports[].dofs where all six DOFs are free",
+        "v5 stores restraints/springs per node; an explicitly-free support entry has no v5 \
+         record and is normalised away (nothing engineering is lost)",
+    ),
+    (
+        "model.supports[] / model.ground_springs[] list order",
+        "v5 keeps supports on their nodes; the app list is rebuilt in node order (per-node \
+         spring order is preserved)",
+    ),
+];
+
+/// Camera view state stored in the `app` payload.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CameraFileV1 {
+    pub target: [f64; 3],
+    pub azimuth: f64,
+    pub elevation: f64,
+    pub distance: f64,
+    pub fov: f64,
+    pub near: f64,
+    pub far: f64,
+}
+
+impl CameraFileV1 {
+    /// Encode a live camera.
+    pub fn from_camera(camera: &Camera3D) -> Self {
+        Self {
+            target: camera.target,
+            azimuth: camera.azimuth,
+            elevation: camera.elevation,
+            distance: camera.distance,
+            fov: camera.fov,
+            near: camera.near,
+            far: camera.far,
+        }
+    }
+
+    /// Decode into a live camera.
+    pub fn to_camera(&self) -> Camera3D {
+        Camera3D {
+            target: self.target,
+            azimuth: self.azimuth,
+            elevation: self.elevation,
+            distance: self.distance,
+            fov: self.fov,
+            near: self.near,
+            far: self.far,
+        }
+    }
+
+    /// `true` when every component is finite (JSON cannot carry NaN/inf).
+    pub fn is_finite(&self) -> bool {
+        self.target.iter().all(|v| v.is_finite())
+            && self.azimuth.is_finite()
+            && self.elevation.is_finite()
+            && self.distance.is_finite()
+            && self.fov.is_finite()
+            && self.near.is_finite()
+            && self.far.is_finite()
+    }
+}
+
+/// Viewport display flags stored in the `app` payload.
+///
+/// The enum fields are stored as indices into their `ALL` lists so this file
+/// does not depend on serde derives in `display.rs`.  **View-only ephemeral
+/// state is deliberately excluded**: hidden node/member sets and the section
+/// cut plane are documented as never serialised, so they stay empty and
+/// defaulted after a load.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplayFileV1 {
+    pub mode: u8,
+    pub deformation_scale: f64,
+    pub contour_bands: usize,
+    pub contour_quantity: u8,
+    pub show_undeformed: bool,
+    pub show_local_axes: bool,
+    pub show_grid: bool,
+    pub show_global_axes: bool,
+    pub show_node_labels: bool,
+    pub show_diagrams: bool,
+    pub diagram_axial: bool,
+    pub diagram_shear: bool,
+    pub diagram_moment: bool,
+    pub diagram_scale: f64,
+    pub diagram_all_members: bool,
+}
+
+impl DisplayFileV1 {
+    /// Encode live display state.
+    pub fn from_display(display: &ResultDisplayState) -> Self {
+        let mode = ResultViewMode::ALL
+            .iter()
+            .position(|candidate| *candidate == display.mode)
+            .unwrap_or(0) as u8;
+        let contour_quantity = ContourQuantity::ALL
+            .iter()
+            .position(|candidate| *candidate == display.contour_quantity)
+            .unwrap_or(0) as u8;
+        Self {
+            mode,
+            deformation_scale: display.deformation_scale,
+            contour_bands: display.contour_bands,
+            contour_quantity,
+            show_undeformed: display.show_undeformed,
+            show_local_axes: display.show_local_axes,
+            show_grid: display.show_grid,
+            show_global_axes: display.show_global_axes,
+            show_node_labels: display.show_node_labels,
+            show_diagrams: display.show_diagrams,
+            diagram_axial: display.diagram_axial,
+            diagram_shear: display.diagram_shear,
+            diagram_moment: display.diagram_moment,
+            diagram_scale: display.diagram_scale,
+            diagram_all_members: display.diagram_all_members,
+        }
+    }
+
+    /// Decode into live display state, rejecting out-of-range indices and
+    /// non-finite scales (a corrupt payload must not silently render wrong).
+    pub fn to_display(&self) -> Result<ResultDisplayState, String> {
+        let mode = ResultViewMode::ALL
+            .get(usize::from(self.mode))
+            .copied()
+            .ok_or_else(|| format!("app.display.mode {} is out of range", self.mode))?;
+        let contour_quantity = ContourQuantity::ALL
+            .get(usize::from(self.contour_quantity))
+            .copied()
+            .ok_or_else(|| {
+                format!(
+                    "app.display.contour_quantity {} is out of range",
+                    self.contour_quantity
+                )
+            })?;
+        if !self.deformation_scale.is_finite() || !self.diagram_scale.is_finite() {
+            return Err("app.display has a non-finite scale".to_string());
+        }
+        if self.contour_bands == 0 {
+            return Err("app.display.contour_bands must be at least 1".to_string());
+        }
+        let mut display = ResultDisplayState::default();
+        display.mode = mode;
+        display.deformation_scale = self.deformation_scale;
+        display.contour_bands = self.contour_bands;
+        display.contour_quantity = contour_quantity;
+        display.show_undeformed = self.show_undeformed;
+        display.show_local_axes = self.show_local_axes;
+        display.show_grid = self.show_grid;
+        display.show_global_axes = self.show_global_axes;
+        display.show_node_labels = self.show_node_labels;
+        display.show_diagrams = self.show_diagrams;
+        display.diagram_axial = self.diagram_axial;
+        display.diagram_shear = self.diagram_shear;
+        display.diagram_moment = self.diagram_moment;
+        display.diagram_scale = self.diagram_scale;
+        display.diagram_all_members = self.diagram_all_members;
+        Ok(display)
+    }
+}
+
+/// Bottom-dock view state stored in the `app` payload.
+///
+/// `active_tab` is the UI's tab index and `height` the dock height in points;
+/// both are opaque to this module (the status-dock enum lives in the binary
+/// crate, which persistence cannot import).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DockFileV1 {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tab: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+}
+
+/// The typed v5 `app` payload.
+///
+/// Kept deliberately free of engineering data: everything here is view or
+/// application state that the schema-v5 model must not know about.  All
+/// fields are optional so a v5 file written by a minimal caller (or by an
+/// older build) still loads.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectAppFileV1 {
+    /// Section-module definition (was the legacy top-level `section` field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<SectionDef>,
+    /// Camera view state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraFileV1>,
+    /// Viewport display flags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<DisplayFileV1>,
+    /// Active work module (opaque UI name, e.g. `"Model"` / `"Load"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// Bottom-dock view state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock: Option<DockFileV1>,
+    /// Active load case at save time (view state; restored when it still
+    /// exists in the loaded model).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_case: Option<u32>,
+}
+
+impl ProjectAppFileV1 {
+    /// A payload carrying only the Section-module definition.
+    pub fn from_section(section: Option<&SectionDef>) -> Self {
+        Self {
+            section: section.cloned(),
+            ..Self::default()
+        }
+    }
+
+    /// Attach camera state.
+    pub fn with_camera(mut self, camera: &Camera3D) -> Self {
+        self.camera = Some(CameraFileV1::from_camera(camera));
+        self
+    }
+
+    /// Attach display state.
+    pub fn with_display(mut self, display: &ResultDisplayState) -> Self {
+        self.display = Some(DisplayFileV1::from_display(display));
+        self
+    }
+
+    /// Attach the active work-module name.
+    pub fn with_module(mut self, module: impl Into<String>) -> Self {
+        self.module = Some(module.into());
+        self
+    }
+
+    /// Attach bottom-dock state.
+    pub fn with_dock(mut self, dock: DockFileV1) -> Self {
+        self.dock = Some(dock);
+        self
+    }
+
+    /// Attach the active load case.
+    pub fn with_active_case(mut self, case: LoadCaseId) -> Self {
+        self.active_case = Some(case.0);
+        self
+    }
+
+    /// Decode the camera, if present.
+    pub fn camera(&self) -> Option<Camera3D> {
+        self.camera.as_ref().map(CameraFileV1::to_camera)
+    }
+
+    /// Decode the display state, if present.
+    pub fn display(&self) -> Result<Option<ResultDisplayState>, String> {
+        self.display
+            .as_ref()
+            .map(DisplayFileV1::to_display)
+            .transpose()
+    }
+
+    /// Reject a payload JSON cannot carry or the UI cannot render.
+    fn validate(&self) -> Result<(), PersistenceError> {
+        if let Some(camera) = &self.camera
+            && !camera.is_finite()
+        {
+            return Err(PersistenceError::Validation(
+                "app.camera contains a non-finite value".to_string(),
+            ));
+        }
+        if let Some(display) = &self.display {
+            display
+                .to_display()
+                .map_err(|detail| PersistenceError::Validation(format!("app.display: {detail}")))?;
+        }
+        if let Some(dock) = &self.dock
+            && let Some(height) = dock.height
+            && !height.is_finite()
+        {
+            return Err(PersistenceError::Validation(
+                "app.dock.height is not finite".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+// ── DTO conversion: EditModel → v4 DTO (test fixture only) ───────────
+//
+// Production saving writes schema v5.  This writer survives only as the
+// fixture builder for the v1–v4 upgrade tests, so there is exactly one live
+// write path.
+
+#[cfg(test)]
 fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
     let nodes: Vec<NodeFileV1> = model
         .nodes()
@@ -1350,9 +1668,8 @@ fn through_bridge(reference: EditModel) -> Result<(EditModel, Vec<String>), Pers
         )));
     }
     let mut model = EditModel::new();
-    let backward = model_bridge::apply_to_edit(&mut model, &v5).map_err(|error| {
-        PersistenceError::Validation(format!("model bridge failed: {error}"))
-    })?;
+    let backward = model_bridge::apply_to_edit(&mut model, &v5)
+        .map_err(|error| PersistenceError::Validation(format!("model bridge failed: {error}")))?;
 
     let mut warnings = forward.lines();
     warnings.extend(backward.lines());
@@ -1587,14 +1904,19 @@ fn validate_dto(dto: &ModelFileV1) -> Result<(), PersistenceError> {
 
 // ── Serialization API ───────────────────────────────────────────────
 
-/// A project loaded from disk: the structural model plus the optional
-/// Section-module state stored alongside it.
+/// A project loaded from disk: the structural model, the optional
+/// Section-module state, and the typed application payload.
 ///
-/// `section` is `None` for project files written before the section state was
-/// persisted (or when the writing app had no section to store).
+/// `section` is kept as a convenience alias of [`ProjectAppFileV1::section`]
+/// so existing callers keep working unchanged.
 pub struct LoadedProject {
     pub model: EditModel,
     pub section: Option<SectionDef>,
+    /// Typed view/application state from a v5 `app` payload.
+    ///
+    /// Empty for v1–v4 files (except `section`, which those files stored at
+    /// the top level).
+    pub app: ProjectAppFileV1,
     /// Bridge warnings: fields the schema-v5 model could not carry losslessly.
     ///
     /// The same lines are also available from
@@ -1603,103 +1925,258 @@ pub struct LoadedProject {
     pub warnings: Vec<String>,
 }
 
-/// Serialize an EditModel to a JSON string (no section state).
+/// Serialize an EditModel to a v5 JSON string (no section/app state).
 pub fn serialize_project(model: &EditModel) -> Result<String, PersistenceError> {
     serialize_project_with_section(model, None)
 }
 
-/// Serialize an EditModel plus optional Section-module state to JSON.
-///
-/// The section is an **additive, optional** top-level field, so a call with
-/// `None` produces exactly the same bytes as [`serialize_project`].
+/// Serialize an EditModel plus optional Section-module state to v5 JSON.
 pub fn serialize_project_with_section(
     model: &EditModel,
     section: Option<&SectionDef>,
 ) -> Result<String, PersistenceError> {
-    let file = ProjectFileV4 {
-        format_version: CURRENT_FORMAT_VERSION,
-        model: model_to_dto_v4(model),
-        section: section.cloned(),
+    serialize_project_with_app(model, &ProjectAppFileV1::from_section(section))
+}
+
+/// Serialize an EditModel plus a full typed application payload to v5 JSON.
+///
+/// The model is converted with [`model_bridge::to_model`] and validated
+/// **before** serialization.  A model that cannot be represented losslessly
+/// (apart from the documented support-list normalisation) or that fails
+/// [`StructuralModel::validate`] is refused with
+/// [`PersistenceError::Validation`] and every problem listed; nothing is
+/// written.
+///
+/// If `app.active_case` is `None`, the model's current active case is stored
+/// automatically (the active case is view state, not engineering data).
+pub fn serialize_project_with_app(
+    model: &EditModel,
+    app: &ProjectAppFileV1,
+) -> Result<String, PersistenceError> {
+    let v5 = validated_v5_model(model)?;
+    let mut app = app.clone();
+    if app.active_case.is_none() {
+        app.active_case = Some(model.active_case().0);
+    }
+    app.validate()?;
+    let app_value =
+        serde_json::to_value(&app).map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+    let file = structural_model::ModelFile {
+        version: SCHEMA_VERSION,
+        model: v5,
+        app: Some(app_value),
     };
     serde_json::to_string_pretty(&file).map_err(|e| PersistenceError::JsonError(e.to_string()))
 }
 
-/// Deserialize a JSON string to an EditModel (dropping any section state).
+/// Convert and validate an [`EditModel`] for writing.
 ///
-/// Supports version 1 (legacy, no member loads), version 2 (member
-/// uniform loads only), version 3 (member uniform and point loads), and
-/// version 4 (current: named load cases, load combinations, self-weight
-/// toggles, per-member density).
+/// Two independent gates:
+///
+/// 1. schema-v5 [`StructuralModel::validate`] must pass (engineering data);
+/// 2. the forward bridge must not report lossy fields.  The only permitted
+///    report is `support.free`, the documented normalisation of an
+///    explicitly-free support entry (see [`V4_DROPPED_FIELDS`]).
+///
+/// Everything else still refuses the save, with every problem listed.  In
+/// practice that is data schema v5 has no home for: a model that fails v5
+/// validation (e.g. a zero-length member), a duplicate grounded-spring id in a
+/// legacy model, and bridge-only shapes the app cannot produce (trapezoidal,
+/// global-direction or projected member loads, a point position outside
+/// `[0, 1]`).  Co-located point loads are **not** in this set: each record is
+/// written as its own `MemberLoad` with its own `LoadId`.
+fn validated_v5_model(model: &EditModel) -> Result<StructuralModel, PersistenceError> {
+    let (v5, report) = model_bridge::to_model(model);
+    if let Err(errors) = v5.validate() {
+        let detail = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(PersistenceError::Validation(format!(
+            "structural model validation failed: {detail}"
+        )));
+    }
+    let lossy: Vec<String> = report
+        .unrepresented
+        .iter()
+        .filter(|entry| entry.field != "support.free")
+        .map(|entry| format!("{} ({}): {}", entry.field, entry.count, entry.detail))
+        .collect();
+    if !lossy.is_empty() {
+        return Err(PersistenceError::Validation(format!(
+            "model cannot be written to schema v5 without losing data: {}",
+            lossy.join("; ")
+        )));
+    }
+    Ok(v5)
+}
+
+/// Deserialize a JSON string to an EditModel (dropping app/section state).
+///
+/// Supports v5 (current) and the legacy v1–v4 envelopes.
 pub fn deserialize_project(json: &str) -> Result<EditModel, PersistenceError> {
     Ok(deserialize_loaded_project(json)?.model)
 }
 
-/// Deserialize a JSON string into a [`LoadedProject`] (model + section state).
+/// Deserialize a JSON string into a [`LoadedProject`].
 ///
-/// Version 1 and 2 files carry no section state; version 3 files may or may
-/// not (the field is optional), so both old-style and new-style payloads load.
+/// * `version` → schema-v5 `ModelFile` → `validate()` → bridge → `app`;
+/// * `format_version` 1–4 → the legacy DTO path (unchanged);
+/// * any other version, or neither key, → an explicit error (no partial load).
 pub fn deserialize_loaded_project(json: &str) -> Result<LoadedProject, PersistenceError> {
-    #[derive(Deserialize)]
-    struct VersionProbe {
-        format_version: u32,
+    let probe: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+    let object = probe.as_object().ok_or_else(|| {
+        PersistenceError::JsonError("project file must be a JSON object".to_string())
+    })?;
+
+    // A v5 file is self-describing with a numeric `version` key.
+    if let Some(version) = object.get("version") {
+        let found = version.as_u64().ok_or_else(|| {
+            PersistenceError::JsonError("`version` must be an unsigned integer".to_string())
+        })?;
+        if found != u64::from(SCHEMA_VERSION) {
+            return Err(PersistenceError::UnsupportedVersion {
+                found: clamp_version(found),
+                supported: SCHEMA_VERSION,
+            });
+        }
+        return deserialize_v5(json);
     }
 
-    let probe: VersionProbe =
-        serde_json::from_str(json).map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+    // Legacy v1–v4 files use `format_version`.
+    let Some(format_version) = object.get("format_version") else {
+        return Err(PersistenceError::JsonError(
+            "project file has neither `version` nor `format_version`; expected a v1–v5 file"
+                .to_string(),
+        ));
+    };
+    let found = format_version.as_u64().ok_or_else(|| {
+        PersistenceError::JsonError("`format_version` must be an unsigned integer".to_string())
+    })?;
 
-    match probe.format_version {
+    match found {
         1 => {
             let file: ProjectFileV1 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
             let (model, warnings) = dto_to_model_bridged(&file.model)?;
-            Ok(LoadedProject {
-                model,
-                section: None,
-                warnings,
-            })
+            Ok(legacy_loaded(model, None, warnings))
         }
         2 => {
             let file: ProjectFileV2 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
             let (model, warnings) = dto_v2_to_model_bridged(&file.model)?;
-            Ok(LoadedProject {
-                model,
-                section: None,
-                warnings,
-            })
+            Ok(legacy_loaded(model, None, warnings))
         }
         3 => {
             let file: ProjectFileV3 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
             let (model, warnings) = dto_v3_to_model_bridged(&file.model)?;
-            Ok(LoadedProject {
-                model,
-                section: file.section,
-                warnings,
-            })
+            Ok(legacy_loaded(model, file.section, warnings))
         }
         4 => {
             let file: ProjectFileV4 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
             let (model, warnings) = dto_v4_to_model_bridged(&file.model)?;
-            Ok(LoadedProject {
-                model,
-                section: file.section,
-                warnings,
-            })
+            Ok(legacy_loaded(model, file.section, warnings))
         }
-        found => Err(PersistenceError::UnsupportedVersion {
-            found,
+        _ => Err(PersistenceError::UnsupportedVersion {
+            found: clamp_version(found),
             supported: CURRENT_FORMAT_VERSION,
         }),
     }
 }
 
-/// Write `contents` to `path` via a temporary file, then rename atomically.
+/// Read the current v5 `ModelFile` envelope.
+fn deserialize_v5(json: &str) -> Result<LoadedProject, PersistenceError> {
+    let file = structural_model::ModelFile::from_json(json).map_err(|error| match error {
+        structural_model::ModelFileError::UnsupportedSchemaVersion { found, supported } => {
+            PersistenceError::UnsupportedVersion {
+                found: clamp_version(found),
+                supported,
+            }
+        }
+        other => PersistenceError::JsonError(other.to_string()),
+    })?;
+
+    if let Err(errors) = file.model.validate() {
+        let detail = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(PersistenceError::Validation(format!(
+            "structural model validation failed: {detail}"
+        )));
+    }
+
+    let mut model = EditModel::new();
+    let report = model_bridge::apply_to_edit(&mut model, &file.model)
+        .map_err(|error| PersistenceError::Validation(format!("model bridge failed: {error}")))?;
+    let mut warnings = report.lines();
+
+    let app = parse_app(file.app)?;
+    app.validate()?;
+    if let Some(case) = app.active_case {
+        if model.set_active_case(LoadCaseId(case)).is_err() {
+            warnings.push(format!(
+                "app.active_case {case} does not exist in the model; the first load case is active"
+            ));
+        }
+    }
+    model.set_load_warnings(warnings.clone());
+
+    Ok(LoadedProject {
+        model,
+        section: app.section.clone(),
+        app,
+        warnings,
+    })
+}
+
+fn legacy_loaded(
+    model: EditModel,
+    section: Option<SectionDef>,
+    warnings: Vec<String>,
+) -> LoadedProject {
+    let app = ProjectAppFileV1::from_section(section.as_ref());
+    LoadedProject {
+        model,
+        section,
+        app,
+        warnings,
+    }
+}
+
+fn parse_app(value: Option<serde_json::Value>) -> Result<ProjectAppFileV1, PersistenceError> {
+    match value {
+        None | Some(serde_json::Value::Null) => Ok(ProjectAppFileV1::default()),
+        Some(value) => serde_json::from_value(value).map_err(|error| {
+            PersistenceError::JsonError(format!("invalid `app` payload: {error}"))
+        }),
+    }
+}
+
+fn clamp_version(found: u64) -> u32 {
+    u32::try_from(found).unwrap_or(u32::MAX)
+}
+
+/// Write `contents` to `path` via a sibling temporary file, then rename.
 ///
-/// The parent directory is created if necessary.  On Windows, rename-over-
-/// existing is not guaranteed atomic, but is the best available strategy
-/// without requiring filesystem locks.
+/// # Mechanism and crash safety
+///
+/// 1. create the parent directory if needed;
+/// 2. write `.{file_name}.tmp` **in the same directory** (same filesystem),
+///    then `sync_all()` it so the bytes are on disk;
+/// 3. `std::fs::rename(tmp, path)`.
+///
+/// On Windows `std::fs::rename` maps to `MoveFileExW` with
+/// `MOVEFILE_REPLACE_EXISTING`, so an existing target is replaced (it fails
+/// if the target is a directory or is open by another process).  The
+/// replacement is atomic on NTFS for a same-volume rename; a crash before the
+/// rename leaves the old file intact and at worst a stray temp file.  The temp
+/// file is removed on any failure.
 fn write_atomic(path: &Path, contents: &str) -> Result<(), PersistenceError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -1714,40 +2191,56 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), PersistenceError> {
         .unwrap_or_else(|| "tmp".to_string());
     tmp_path.set_file_name(format!(".{file_name}.tmp"));
 
-    std::fs::write(&tmp_path, contents.as_bytes())
-        .map_err(|e| PersistenceError::IoError(e.to_string()))?;
+    let result = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp_path)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp_path, path)
+    })();
 
-    std::fs::rename(&tmp_path, path).map_err(|e| {
+    if let Err(error) = result {
         let _ = std::fs::remove_file(&tmp_path);
-        PersistenceError::IoError(e.to_string())
-    })?;
+        return Err(PersistenceError::IoError(error.to_string()));
+    }
 
     Ok(())
 }
 
-/// Save an EditModel to a `.saproject` file (no section state).
+/// Save an EditModel to a `.saproject` file (no section/app state).
 pub fn save_project(path: &Path, model: &EditModel) -> Result<(), PersistenceError> {
     save_project_with_section(path, model, None)
 }
 
 /// Save an EditModel plus optional Section-module state to a `.saproject` file.
 ///
-/// Writes to a temporary file first, then renames atomically.
+/// Validates before writing, then writes atomically (see [`write_atomic`]).
 pub fn save_project_with_section(
     path: &Path,
     model: &EditModel,
     section: Option<&SectionDef>,
 ) -> Result<(), PersistenceError> {
-    let json = serialize_project_with_section(model, section)?;
+    save_project_with_app(path, model, &ProjectAppFileV1::from_section(section))
+}
+
+/// Save an EditModel plus a full typed application payload to a `.saproject`
+/// file.  This is the complete v5 write path.
+pub fn save_project_with_app(
+    path: &Path,
+    model: &EditModel,
+    app: &ProjectAppFileV1,
+) -> Result<(), PersistenceError> {
+    let json = serialize_project_with_app(model, app)?;
     write_atomic(path, &json)
 }
 
-/// Load an EditModel from a `.saproject` file (dropping any section state).
+/// Load an EditModel from a `.saproject` file (dropping app/section state).
 pub fn load_project(path: &Path) -> Result<EditModel, PersistenceError> {
     Ok(load_project_with_section(path)?.model)
 }
 
-/// Load a [`LoadedProject`] (model + section state) from a `.saproject` file.
+/// Load a [`LoadedProject`] (model + section + typed app state) from a file.
 ///
 /// Reads and validates the file fully before returning.  Does not modify any
 /// existing model — the caller is responsible for transactional replacement.
@@ -2252,8 +2745,10 @@ mod tests {
         m.add_spring(a, b, SpringStiffness::axial(1.0e6), [0.0, 0.0, 1.0])
             .unwrap();
         let json = serialize_project(&m).unwrap();
-        // Point the spring at a node that does not exist.
-        let broken = json.replace("\"node_j\": 1", "\"node_j\": 42");
+        // Point the v5 connector at a node that does not exist.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["model"]["connectors"][0]["end"] = serde_json::json!(42);
+        let broken = serde_json::to_string(&value).unwrap();
         assert!(deserialize_project(&broken).is_err());
     }
 
@@ -2932,10 +3427,16 @@ mod tests {
 
     #[test]
     fn serialized_project_without_section_omits_field() {
-        // Backward compatibility: the legacy API must not emit the new field,
-        // so files written before this feature are byte-for-byte unchanged.
+        // Backward compatibility: a save with no Section-module state must not
+        // invent one.  (v5 members legitimately carry a `section` id, so the
+        // check is structural, not a substring test.)
         let json = serialize_project(&sample_model()).unwrap();
-        assert!(!json.contains("\"section\""), "{json}");
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(value.get("section").is_none(), "{json}");
+        assert!(
+            value["app"].get("section").is_none(),
+            "the app payload must omit an absent section: {json}"
+        );
     }
 
     #[test]
@@ -3003,7 +3504,8 @@ mod tests {
         .unwrap();
 
         let json = serialize_project(&m).unwrap();
-        assert!(json.contains("\"format_version\": 4"));
+        assert!(json.contains("\"version\": 5"), "{json}");
+        assert!(!json.contains("\"format_version\""), "{json}");
         let back = deserialize_project(&json).unwrap();
 
         // Cases, loads, self-weight and combinations survive.
@@ -3012,7 +3514,9 @@ mod tests {
         assert!(back.load_case(ll).unwrap().self_weight);
         assert_eq!(back.nodal_loads_in(ll).len(), 1);
         assert_eq!(back.nodal_loads_in(LoadCaseId(0)).len(), 0);
-        assert_eq!(back.member_uniform_loads().len(), 1);
+        // The active case (LL) is persisted as view state now, so read the
+        // DL-owned uniform load through the all-cases accessor.
+        assert_eq!(back.member_uniform_loads_all().len(), 1);
         assert_eq!(back.member_density(mem), Some(2700.0));
 
         // Releases survive exactly.
@@ -3139,21 +3643,15 @@ mod tests {
 
         m.set_case_self_weight(LoadCaseId(0), true).unwrap();
         let ll = m.add_load_case("LL").unwrap();
-        m.set_nodal_load(
-            d,
-            NodalLoadSpec::new(0.0, 0.0, -9.0e3, 0.0, 0.0, 0.0),
-        )
-        .unwrap();
+        m.set_nodal_load(d, NodalLoadSpec::new(0.0, 0.0, -9.0e3, 0.0, 0.0, 0.0))
+            .unwrap();
         m.set_member_uniform_load(bottom, MemberUniformLoad3D::new(0.0, -1e3, 0.0))
             .unwrap();
         m.add_member_point_load(beam, MemberPointLoad3D::new(0.5, 0.0, -2e3, 0.0))
             .unwrap();
         m.set_active_case(ll).unwrap();
-        m.set_nodal_load(
-            c,
-            NodalLoadSpec::new(1e3, 0.0, 0.0, 0.0, 0.0, 0.0),
-        )
-        .unwrap();
+        m.set_nodal_load(c, NodalLoadSpec::new(1e3, 0.0, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
         let combo = m.add_load_combination("1.35DL+1.4LL").unwrap();
         m.set_combination_terms(
             combo,
@@ -3176,8 +3674,12 @@ mod tests {
     #[test]
     fn v4_load_through_the_bridge_matches_the_legacy_path() {
         let reference = v4_bridge_fixture();
-        let json = serialize_project(&reference).unwrap();
-        let file: ProjectFileV4 = serde_json::from_str(&json).unwrap();
+        let file = ProjectFileV4 {
+            format_version: 4,
+            model: model_to_dto_v4(&reference),
+            section: None,
+        };
+        let json = serde_json::to_string_pretty(&file).unwrap();
 
         let legacy = dto_v4_to_model(&file.model).unwrap();
         let bridged = deserialize_project(&json).unwrap();
@@ -3208,7 +3710,11 @@ mod tests {
         let bridged = deserialize_project(json).unwrap();
 
         assert_bridge_matches_reference(&legacy, &bridged);
-        assert!(bridged.load_warnings().is_empty(), "{:?}", bridged.load_warnings());
+        assert!(
+            bridged.load_warnings().is_empty(),
+            "{:?}",
+            bridged.load_warnings()
+        );
     }
 
     /// A member that the legacy checks accept (length ≥ 1e-12) but schema v5
@@ -3245,17 +3751,20 @@ mod tests {
     #[test]
     fn bridge_warnings_reach_the_analysis_panel() {
         let mut reference = v4_bridge_fixture();
-        // Schema v5 keeps one additive record per member/case/position, so a
-        // second point load at the same position is the remaining genuinely
-        // unrepresentable shape (support prescribed values, ref_vec and
-        // grounded-spring ids now cross exactly).
+        // A support entry whose six DOFs are all free has no v5 record (v5
+        // stores restraints/springs per node), so the bridge reports it.
+        // Co-located point loads, by contrast, now cross without a warning,
+        // which `co_located_point_loads_save_and_reload_as_distinct_records`
+        // pins.
         reference
-            .add_member_point_load(MemberId(2), MemberPointLoad3D::new(0.5, 100.0, 0.0, 0.0))
+            .set_support(NodeId(1), SupportSpec::custom([None; 6]))
             .unwrap();
-        reference
-            .add_member_point_load(MemberId(2), MemberPointLoad3D::new(0.5, 200.0, 0.0, 0.0))
-            .unwrap();
-        let json = serialize_project(&reference).unwrap();
+        let file = ProjectFileV4 {
+            format_version: 4,
+            model: model_to_dto_v4(&reference),
+            section: None,
+        };
+        let json = serde_json::to_string_pretty(&file).unwrap();
         let loaded = deserialize_loaded_project(&json).unwrap();
 
         assert!(!loaded.warnings.is_empty());
@@ -3269,5 +3778,417 @@ mod tests {
                 summary.warnings
             );
         }
+    }
+
+    // ── Schema-v5 write path ─────────────────────────────────────────
+
+    fn temp_project(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    /// Deep field equality through the v5 bridge: two `EditModel`s that map to
+    /// the same `Model` are equal in every field the app reads.
+    fn assert_models_field_equal(left: &EditModel, right: &EditModel) {
+        let (left_v5, left_report) = model_bridge::to_model(left);
+        let (right_v5, right_report) = model_bridge::to_model(right);
+        assert!(left_report.is_empty(), "{left_report:?}");
+        assert!(right_report.is_empty(), "{right_report:?}");
+        assert_eq!(left_v5, right_v5, "models differ in at least one v5 field");
+    }
+
+    fn sample_app(active_case: LoadCaseId) -> ProjectAppFileV1 {
+        let mut camera = Camera3D::default();
+        camera.target = [1.5, -2.0, 3.25];
+        camera.azimuth = 0.7;
+        camera.elevation = -0.2;
+        camera.distance = 18.0;
+        camera.fov = 0.9;
+        camera.near = 0.05;
+        camera.far = 500.0;
+
+        let mut display = ResultDisplayState::default();
+        display.mode = ResultViewMode::Contour;
+        display.deformation_scale = 250.0;
+        display.contour_bands = 12;
+        display.contour_quantity = ContourQuantity::Uz;
+        display.show_undeformed = false;
+        display.show_local_axes = false;
+        display.show_grid = false;
+        display.show_global_axes = false;
+        display.show_node_labels = false;
+        display.show_diagrams = true;
+        display.diagram_axial = false;
+        display.diagram_shear = true;
+        display.diagram_moment = false;
+        display.diagram_scale = 2.5;
+        display.diagram_all_members = true;
+        // View-only state must NOT be persisted (documented in display.rs).
+        display.hidden_nodes.insert(NodeId(0));
+
+        ProjectAppFileV1 {
+            section: Some(sample_section()),
+            camera: Some(CameraFileV1::from_camera(&camera)),
+            display: Some(DisplayFileV1::from_display(&display)),
+            module: Some("Load".to_string()),
+            dock: Some(DockFileV1 {
+                active_tab: Some(2),
+                height: Some(180.0),
+            }),
+            active_case: Some(active_case.0),
+        }
+    }
+
+    /// 1. Full cycle: model + app state survive, and the on-disk file really
+    ///    is the v5 envelope (not a legacy DTO dump).
+    #[test]
+    fn v5_full_cycle_preserves_model_and_app_payload() {
+        let original = v4_bridge_fixture();
+        let app = sample_app(LoadCaseId(1)); // LL
+        let path = temp_project("test_v5_full_cycle.saproject");
+
+        save_project_with_app(&path, &original, &app).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+
+        assert_eq!(value["version"], serde_json::json!(5));
+        assert!(
+            value.get("format_version").is_none(),
+            "must not write a legacy envelope: {text}"
+        );
+        let model = value["model"].as_object().expect("v5 model object");
+        for key in [
+            "nodes",
+            "materials",
+            "sections",
+            "members",
+            "connectors",
+            "load_cases",
+            "load_combinations",
+            "loads",
+            "next_ids",
+        ] {
+            assert!(
+                model.contains_key(key),
+                "v5 model is missing `{key}`: {text}"
+            );
+        }
+        assert!(!model.contains_key("member_densities"), "{text}");
+        assert!(
+            !model.contains_key("supports"),
+            "supports live on nodes: {text}"
+        );
+        assert!(
+            model["nodes"][0].get("support").is_some(),
+            "node supports must be present: {text}"
+        );
+        assert_eq!(value["app"]["module"], serde_json::json!("Load"));
+        assert!(value["app"]["section"].is_object(), "{text}");
+        assert_eq!(value["app"]["active_case"], serde_json::json!(1));
+
+        let loaded = load_project_with_section(&path).unwrap();
+        assert_models_field_equal(&original, &loaded.model);
+        assert_eq!(loaded.app, app, "typed app payload must round-trip");
+        assert_eq!(loaded.section, Some(sample_section()));
+        assert_eq!(loaded.model.active_case(), LoadCaseId(1));
+
+        let camera = loaded.app.camera().expect("camera");
+        assert_eq!(camera.target, [1.5, -2.0, 3.25]);
+        assert_eq!(camera.distance.to_bits(), 18.0f64.to_bits());
+        let display = loaded.app.display().unwrap().expect("display");
+        assert_eq!(display.mode, ResultViewMode::Contour);
+        assert_eq!(display.contour_quantity, ContourQuantity::Uz);
+        assert_eq!(display.contour_bands, 12);
+        assert!(display.show_diagrams);
+        assert!(
+            display.hidden_nodes.is_empty(),
+            "view-only hidden sets are not persisted"
+        );
+        assert!(
+            loaded.model.load_warnings().is_empty(),
+            "{:?}",
+            loaded.model.load_warnings()
+        );
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 2. A v4 fixture upgrades to v5 on save, and the reloaded model is the
+    ///    same model the v4 loader produced.
+    #[test]
+    fn v4_file_upgrades_to_v5_and_reloads_identically() {
+        let reference = v4_bridge_fixture();
+        let section = sample_section();
+        let v4_file = ProjectFileV4 {
+            format_version: 4,
+            model: model_to_dto_v4(&reference),
+            section: Some(section.clone()),
+        };
+        let v4_json = serde_json::to_string_pretty(&v4_file).unwrap();
+
+        let from_v4 = deserialize_loaded_project(&v4_json).unwrap();
+        assert_eq!(from_v4.section, Some(section.clone()));
+        assert!(from_v4.model.load_warnings().is_empty());
+
+        let path = temp_project("test_v4_upgrade.saproject");
+        save_project_with_section(&path, &from_v4.model, from_v4.section.as_ref()).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(!text.contains("\"format_version\""), "{text}");
+
+        let reloaded = load_project_with_section(&path).unwrap();
+        assert_models_field_equal(&from_v4.model, &reloaded.model);
+        assert_eq!(reloaded.section, Some(section));
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 3. v1 still loads and re-saves as v5.
+    #[test]
+    fn v1_file_still_loads_and_resaves_as_v5() {
+        let v1_json = r#"{"format_version":1,"model":{"next_node_id":3,"next_member_id":2,"nodes":[{"id":0,"x":0.0,"y":0.0,"z":0.0},{"id":1,"x":3.0,"y":0.0,"z":0.0},{"id":2,"x":3.0,"y":0.0,"z":2.5}],"members":[{"id":0,"node_i":0,"node_j":1,"ref_vec":[0.0,0.0,1.0],"e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6},{"id":1,"node_i":1,"node_j":2,"ref_vec":[1.0,0.0,0.0],"e":210e9,"g":81e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}],"supports":[{"node_id":0,"dofs":[0.0,0.0,0.0,0.0,0.0,0.0]}],"nodal_loads":[{"node_id":2,"fx":0.0,"fy":-1500.0,"fz":0.0,"mx":0.0,"my":0.0,"mz":0.0}]}}"#;
+
+        let from_v1 = deserialize_loaded_project(v1_json).unwrap();
+        assert_eq!(from_v1.model.n_nodes(), 3);
+        assert_eq!(from_v1.model.n_members(), 2);
+        assert!(from_v1.model.load_warnings().is_empty());
+
+        let path = temp_project("test_v1_resave.saproject");
+        save_project(&path, &from_v1.model).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(!text.contains("\"format_version\""), "{text}");
+
+        let reloaded = load_project(&path).unwrap();
+        assert_models_field_equal(&from_v1.model, &reloaded);
+        assert_eq!(reloaded.n_nodes(), 3);
+        assert_eq!(reloaded.n_members(), 2);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 4. A model that fails v5 validation is refused before any write; the
+    ///    existing file is byte- and mtime-identical afterwards.
+    #[test]
+    fn save_refuses_an_invalid_v5_model_and_leaves_the_file_untouched() {
+        let path = temp_project("test_v5_refusal.saproject");
+        let valid = sample_model();
+        save_project(&path, &valid).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let before_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        // Legacy add_member accepts a 5e-10 m member; schema v5 (correctly)
+        // rejects anything at or below its 1e-9 m zero-length tolerance.
+        let mut invalid = EditModel::new();
+        let a = invalid.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = invalid.add_node(5e-10, 0.0, 0.0).unwrap();
+        invalid.add_member(a, b).unwrap();
+
+        let error = save_project(&path, &invalid).unwrap_err();
+        assert!(
+            matches!(error, PersistenceError::Validation(_)),
+            "{error:?}"
+        );
+        assert!(
+            error.to_string().contains("zero length"),
+            "the refusal must name the problem: {error}"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            before,
+            "a refused save must not touch the file"
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before_mtime,
+            "a refused save must not bump the file mtime"
+        );
+        let temp = path.with_file_name(".test_v5_refusal.saproject.tmp");
+        assert!(!temp.exists(), "no temp file may be left behind");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 5. The temp-then-rename helper keeps the previous file intact when the
+    ///    temp write fails (a directory blocks the temp path).
+    #[test]
+    fn atomic_write_failure_preserves_the_previous_file() {
+        let path = temp_project("test_atomic_target.saproject");
+        write_atomic(&path, "original").unwrap();
+        let temp = path.with_file_name(".test_atomic_target.saproject.tmp");
+        // Block the temp path with a directory: `File::create` fails before
+        // the rename, which is exactly the crash-before-rename window.
+        std::fs::create_dir(&temp).unwrap();
+
+        let error = write_atomic(&path, "replacement").unwrap_err();
+        assert!(matches!(error, PersistenceError::IoError(_)), "{error:?}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "original",
+            "the previous file must survive a failed temp write"
+        );
+
+        std::fs::remove_dir(&temp).unwrap();
+        write_atomic(&path, "replacement").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
+        assert!(!temp.exists(), "a successful rename leaves no temp file");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 6. An unknown/newer version is refused with an actionable error.
+    #[test]
+    fn unknown_version_is_actionable_and_never_a_partial_load() {
+        let json = r#"{"version":99,"model":{"nodes":[]},"app":{}}"#;
+        let error = deserialize_project(json).unwrap_err();
+        assert_eq!(
+            error,
+            PersistenceError::UnsupportedVersion {
+                found: 99,
+                supported: 5
+            }
+        );
+        let message = error.to_string();
+        assert!(message.contains("version 99"), "{message}");
+        assert!(message.contains("newer build"), "{message}");
+        assert!(message.contains("v1–v5"), "{message}");
+
+        // The legacy envelope must reject the same way.
+        let legacy = r#"{"format_version":99,"model":{}}"#;
+        let error = deserialize_project(legacy).unwrap_err();
+        assert!(matches!(
+            error,
+            PersistenceError::UnsupportedVersion { found: 99, .. }
+        ));
+
+        // Neither key is a malformed file, not a silent empty model.
+        let error = deserialize_project(r#"{"model":{}}"#).unwrap_err();
+        assert!(matches!(error, PersistenceError::JsonError(_)), "{error:?}");
+        assert!(error.to_string().contains("neither"), "{error}");
+    }
+
+    /// 7. No silent loss: every v4 model field has a v5 home, the section
+    ///    lives in the typed `app` payload, and the only normalised-away data
+    ///    is the explicitly documented list.
+    #[test]
+    fn every_v4_field_has_a_v5_home_or_is_explicitly_dropped() {
+        let reference = v4_bridge_fixture();
+        let v4_file = ProjectFileV4 {
+            format_version: 4,
+            model: model_to_dto_v4(&reference),
+            section: Some(sample_section()),
+        };
+        let loaded =
+            deserialize_loaded_project(&serde_json::to_string_pretty(&v4_file).unwrap()).unwrap();
+        let v5_json = serialize_project_with_app(&loaded.model, &loaded.app).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&v5_json).unwrap();
+        let model = value["model"].as_object().expect("model");
+
+        // v4 `nodes`, `members`, `member_densities`, `supports`, `load_cases`,
+        // `combinations`, `nodal_loads`, `member_*_loads`, `springs`,
+        // `ground_springs` and all `next_*` counters map here.
+        for key in [
+            "nodes",
+            "materials",
+            "sections",
+            "members",
+            "connectors",
+            "load_cases",
+            "load_combinations",
+            "loads",
+            "next_ids",
+        ] {
+            assert!(model.contains_key(key), "missing v5 home for {key}");
+        }
+        // Per-node support data (restraints, prescribed values, springs).
+        assert!(model["nodes"][0]["support"]["restrained"].is_array());
+        assert!(model["nodes"][0]["support"]["prescribed"].is_array());
+        assert!(model["nodes"][2]["support"]["springs"].is_array());
+        // Member density travels as material `rho`, not a parallel table.
+        assert!(!model.contains_key("member_densities"));
+        assert!(
+            model["materials"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| { m["rho"].as_f64().map(|rho| rho == 2700.0).unwrap_or(false) })
+        );
+        // The Section-module state is app data now.
+        assert!(value["app"]["section"].is_object());
+        assert!(value["app"]["active_case"].is_number());
+
+        // The only data v4 had that v5 does not carry verbatim is listed by
+        // name in `V4_DROPPED_FIELDS`; that list is pinned in its own test.
+    }
+
+    /// The v4→v5 normalisations are exactly these two, and nothing else may
+    /// join the list silently.  Both entries describe data that is rebuilt on
+    /// load (support entries/order), never an engineering quantity.
+    #[test]
+    fn v4_dropped_fields_is_exactly_the_documented_normalisations() {
+        let fields: Vec<&str> = V4_DROPPED_FIELDS.iter().map(|(field, _)| *field).collect();
+        assert_eq!(
+            fields,
+            vec![
+                "model.supports[].dofs where all six DOFs are free",
+                "model.supports[] / model.ground_springs[] list order",
+            ],
+            "adding a dropped field is a data-loss change: update the list and this test together"
+        );
+        assert!(
+            V4_DROPPED_FIELDS.iter().all(|(_, why)| !why.is_empty()),
+            "{V4_DROPPED_FIELDS:?}"
+        );
+    }
+
+    /// Every record at one member/case/position is a separate `LoadId` in v5,
+    /// so a model with two co-located point loads saves (it used to refuse)
+    /// and reloads as two records whose values are preserved, not summed.
+    #[test]
+    fn co_located_point_loads_save_and_reload_as_distinct_records() {
+        let mut model = sample_model();
+        let member = MemberId(0);
+        let first = MemberPointLoad3D::new(0.5, 0.0, -2.0e3, 0.0);
+        model.add_member_point_load(member, first).unwrap();
+        model.add_member_point_load(member, first).unwrap();
+
+        let path = temp_project("test_v5_colocated_points.saproject");
+        save_project(&path, &model).expect("co-located point loads are representable in v5");
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let points: Vec<&serde_json::Value> = value["model"]["loads"]["member"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|load| load["type"] == serde_json::json!("point"))
+            .collect();
+        assert_eq!(points.len(), 2, "two loads, not one merged load: {text}");
+        assert_ne!(
+            points[0]["id"], points[1]["id"],
+            "each record keeps its own LoadId: {text}"
+        );
+
+        let loaded = load_project(&path).unwrap();
+        let records = loaded.member_point_loads_all();
+        assert_eq!(records.len(), 2, "two records, not one summed record");
+        for (mid, load, case) in records {
+            assert_eq!(*mid, member);
+            assert_eq!(*case, LoadCaseId(0));
+            assert_eq!(load.xi.to_bits(), 0.5f64.to_bits());
+            assert_eq!(load.fx.to_bits(), 0.0f64.to_bits());
+            assert_eq!(load.fy.to_bits(), (-2.0e3f64).to_bits());
+            assert_eq!(load.fz.to_bits(), 0.0f64.to_bits());
+        }
+        assert!(
+            loaded.load_warnings().is_empty(),
+            "{:?}",
+            loaded.load_warnings()
+        );
+
+        let _ = std::fs::remove_file(&path);
     }
 }
