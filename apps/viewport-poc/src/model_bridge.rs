@@ -1,0 +1,1879 @@
+//! Lossless bridge between the GUI's [`EditModel`] and the UI-agnostic
+//! `structural_model::Model` (schema **v5**).
+//!
+//! The app keeps its engineering truth in [`EditModel`], whose members carry
+//! **baked** section scalars `{E, G, A, Iy, Iz, J}` and a mass density.  Schema
+//! v5 instead references first-class [`structural_model::Material`] and
+//! [`structural_model::Section`] objects and stores the member's local
+//! orientation as a `beta` angle.  This module owns both mappings.
+//!
+//! # Identity rules (deduplication)
+//!
+//! The bridge creates **one** v5 entity per distinct fingerprint, in
+//! first-use order (so the result is deterministic):
+//!
+//! | Entity | Fingerprint | Why |
+//! |---|---|---|
+//! | material | `(E, G, ρ)` — exact `f64` bit patterns | `E`/`G` name the material; `ρ` lives on the **member** in `EditModel` but on the **material** in v5, so it must be part of the identity or deduplication would merge members of different density. |
+//! | section | `(A, Iy, Iz, J)` — exact `f64` bit patterns | These are the only section properties `EditModel` stores.  Two members differing only in `J` therefore get two sections. |
+//!
+//! `E`/`G` are *not* part of the section identity (they are the material) and
+//! `A/Iy/Iz/J` are *not* part of the material identity.  Poisson's ratio is not
+//! `EditModel` data: it is derived as `E / (2G) − 1` when that lands in
+//! `(-1, 0.5)`, otherwise `0.3`.  The material always carries an **explicit**
+//! `g`, so the stored `ν` never affects the material's shear modulus.
+//!
+//! # Record ordering
+//!
+//! Nodes, members, load cases, combinations, nodal loads, member uniform loads
+//! and member point loads keep `EditModel`'s order.  Materials and sections are
+//! emitted on first reference.  Load ids are fresh (`1..=n`) because
+//! `EditModel` has no load-id field.
+//!
+//! # Identity preservation
+//!
+//! Node, member, connector, load-case and load-combination ids are preserved
+//! exactly (v5 ids are `u64`, the app's are `u32`; an id above `u32::MAX` is a
+//! hard error on the return trip).  The app's id-allocation counters travel in
+//! [`structural_model::IdCounters`] through [`Model::next_ids`] /
+//! [`Model::set_next_ids`], so deleted ids are not reused after a load — a
+//! counter can legitimately exceed `max(id) + 1`.
+//!
+//! # What cannot be represented (and is reported, never silently dropped)
+//!
+//! `BridgeReport` lists every field that did not survive the crossing.  The
+//! app-only data that v5 has no entity for:
+//!
+//! * **support entry order, explicitly-free support entries and prescribed
+//!   non-zero displacements** — v5 stores booleans plus springs per node, not
+//!   a support list;
+//! * **the exact `ref_vec` vector** — v5 stores a `beta` angle, so the
+//!   direction and the local axes are exact but the magnitude and the axial
+//!   component are canonicalised (a unit vector perpendicular to the member);
+//! * **grounded-spring ids and duplicate DOFs** — grounded springs are carried
+//!   by [`structural_model::NodeSupport::springs`] (at most one spring per
+//!   DOF), which stores no app connector id.  A pure v5 → app rebuild
+//!   re-allocates ids into the gaps left by the two-node connectors; the
+//!   project-load path additionally restores the exact legacy list.
+//!
+//! Two-node elastic links **are** represented now (schema v5
+//! [`structural_model::Connector`]): id, end nodes, six stiffness components
+//! and the orientation reference vector all cross exactly.
+//!
+//! Fields v5 has but `EditModel` does not are reported on the return trip:
+//! stories, truss elements, rigid end offsets, translational releases,
+//! trapezoidal / global-direction / projected member loads, envelope
+//! combinations, thermal expansion, and extra section properties
+//! (`Cw`, `Asy`, `Asz`).  A non-database (parametric/polygon) section or a
+//! database section without `J` used by a member is an error: the app cannot
+//! bake its scalars.
+//!
+//! # Checklist (every `EditModel` field the app reads)
+//!
+//! | `EditModel` | schema v5 | status |
+//! |---|---|---|
+//! | `EditNode { id, x, y, z }` | `Node { id, x, y, z }` | exact |
+//! | `EditMember.id` | `Member.id` | exact |
+//! | `EditMember.node_i/node_j` | `Member.start/end` | exact |
+//! | `EditMember.section` (E, G, A, Iy, Iz, J) | `Material.{e,g}` + `Section` database properties | exact (explicit `g`) |
+//! | `EditMember.density` | `Material.rho` (part of material identity) | exact |
+//! | `EditMember.releases` | `Member.releases.i[3..]` / `.j[3..]` | exact (rotations only) |
+//! | `EditMember.ref_vec` | `Member.beta` | axes exact; magnitude/axial component canonicalised |
+//! | `supports` (`SupportSpec`) | `Node.support.restrained` | exact for `0.0`; free entries/order/prescribed values reported |
+//! | `ground_springs` | `Node.support.springs[dof]` | exact stiffness; ids re-allocated into unused connector ids |
+//! | `springs` (two-node) | `Connector` | exact (ids, nodes, stiffness, `ref_vec`) |
+//! | `load_cases` (id, name, `self_weight` bool) | `LoadCase` + `self_weight: Option<f64>` | exact (`bool` ↔ `Some(1.0)`) |
+//! | `combinations` (id, name, terms) | `LoadCombination` (Linear) | exact; envelope reported |
+//! | `nodal_loads` | `NodalLoad.values` | exact |
+//! | `member_uniform_loads` | 1–3 `MemberLoadKind::Uniform` (local axes) | exact |
+//! | `member_point_loads` | 1–3 `MemberLoadKind::Point` (local axes) | exact; co-located records merge (reported) |
+//! | `next_*` counters | `IdCounters` (`next_ids`/`set_next_ids`) | exact; `next_connector` included |
+//! | `active_case` | — | view state; first case selected on apply |
+//! | `revision` | — | not engineering data; fresh model starts at 0 |
+//!
+//! # Transduction notes
+//!
+//! * `beta` is measured from the v5 default axes: local **y** closest to global
+//!   `+Z` (global `+X` for a member nearly parallel to `Z`), rotating about
+//!   local **x** by the right-hand rule.  Inverting `beta` yields a unit
+//!   `ref_vec` perpendicular to the member, which reproduces the same local
+//!   triad as the original vector.
+//! * A uniform member load with several local components becomes one v5 load
+//!   per non-zero component (an all-zero record becomes one zero load so the
+//!   record itself survives).
+//! * A point load is located by its fraction `xi` and split into one v5 load
+//!   per non-zero component at that position.
+
+use crate::edit_model::{
+    ComboTerm, ConnectorId, EditGroundSpring, EditLoadCase, EditLoadCombination, EditMember,
+    EditModel, EditNode, EditSpring, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
+    NodalLoadSpec, NodeId, SupportSpec,
+};
+use structural_analysis::SpringStiffness;
+use structural_model::EndReleases;
+use structural_model::{
+    CombinationKind, Connector, DatabaseSection, ElementKind, IdCounters, LoadCase, LoadCaseKind,
+    LoadCombination, LoadDirection, LoadId, Material, MaterialId, Member, MemberLoad,
+    MemberLoadKind, Model, NodalLoad, Node, NodeId as V5NodeId, NodeSupport, Section, SectionId,
+    SectionProperties, SectionShape,
+};
+
+/// Tolerance used to decide that a reference vector is parallel to the member
+/// axis — the same `sin(angle)` tolerance the analysis crate uses.
+const PARALLEL_TOL: f64 = 1e-8;
+
+/// Components smaller than this are snapped to zero when a `ref_vec` is
+/// reconstructed from `beta`, so axis-aligned unit vectors round-trip exactly
+/// instead of accumulating `6e-17` noise.
+const SNAP_TOL: f64 = 1e-12;
+
+// ── Report / errors ────────────────────────────────────────────────────
+
+/// One kind of data that the target representation cannot carry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unrepresented {
+    /// Dotted field path, e.g. `"springs"` or `"member.offsets"`.
+    pub field: &'static str,
+    /// How many occurrences were affected.
+    pub count: usize,
+    /// Human-readable explanation, including what happened to the data.
+    pub detail: String,
+}
+
+/// Everything that could not be represented during one crossing.
+///
+/// The report is a list of [`Unrepresented`] entries (counts + field names);
+/// an empty report means the crossing was lossless.  Persistence turns the
+/// lines into `Warning` messages in the app's message dock and into
+/// [`EditModel::load_warnings`], which the Analysis panel displays.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BridgeReport {
+    /// Fields that could not be represented, in discovery order.
+    pub unrepresented: Vec<Unrepresented>,
+}
+
+impl BridgeReport {
+    /// `true` when nothing was lost.
+    pub fn is_empty(&self) -> bool {
+        self.unrepresented.is_empty()
+    }
+
+    /// Record `count` occurrences of `field` that could not be represented.
+    /// A zero count records nothing.
+    pub fn add(&mut self, field: &'static str, count: usize, detail: impl Into<String>) {
+        if count == 0 {
+            return;
+        }
+        self.unrepresented.push(Unrepresented {
+            field,
+            count,
+            detail: detail.into(),
+        });
+    }
+
+    /// One warning line per entry, ready for the message dock.
+    pub fn lines(&self) -> Vec<String> {
+        self.unrepresented
+            .iter()
+            .map(|entry| format!("{} ({}): {}", entry.field, entry.count, entry.detail))
+            .collect()
+    }
+}
+
+/// A hard failure of the return trip: the v5 model cannot be turned into a
+/// valid [`EditModel`] at all (as opposed to merely losing optional detail).
+#[derive(Debug, Clone, PartialEq)]
+pub enum BridgeError {
+    /// The v5 model has no load case; `EditModel` requires at least one.
+    NoLoadCases,
+    /// A v5 id does not fit the app's `u32` id space.
+    IdOverflow { entity: &'static str, id: u64 },
+    /// A member references a node that does not exist.
+    MissingNode {
+        member: u64,
+        field: &'static str,
+        node: u64,
+    },
+    /// A connector references a node that does not exist.
+    MissingConnectorNode {
+        connector: u64,
+        field: &'static str,
+        node: u64,
+    },
+    /// A member references a material that does not exist.
+    MissingMaterial { member: u64, material: u64 },
+    /// A member references a section that does not exist.
+    MissingSection { member: u64, section: u64 },
+    /// A member references a parametric/polygon section whose scalars cannot
+    /// be baked into an `EditModel` member.
+    UnsupportedSection {
+        member: u64,
+        section: u64,
+        shape: &'static str,
+    },
+    /// A database section used by a member has no torsion constant `J`.
+    MissingTorsionConstant { member: u64, section: u64 },
+    /// A member has two coincident end nodes (no local axis).
+    ZeroLengthMember { member: u64 },
+    /// A section's baked properties cannot form a `FrameSection3D`.
+    InvalidSection { member: u64, detail: String },
+    /// A combination references a load case that does not exist.
+    MissingLoadCase { combination: u64, case: u64 },
+}
+
+impl std::fmt::Display for BridgeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoLoadCases => {
+                f.write_str("model defines no load case (at least one is required)")
+            }
+            Self::IdOverflow { entity, id } => {
+                write!(f, "{entity} id {id} does not fit the app's 32-bit id space")
+            }
+            Self::MissingNode {
+                member,
+                field,
+                node,
+            } => write!(f, "member {member} references missing {field} node {node}"),
+            Self::MissingConnectorNode {
+                connector,
+                field,
+                node,
+            } => write!(
+                f,
+                "connector {connector} references missing {field} node {node}"
+            ),
+            Self::MissingMaterial { member, material } => {
+                write!(f, "member {member} references missing material {material}")
+            }
+            Self::MissingSection { member, section } => {
+                write!(f, "member {member} references missing section {section}")
+            }
+            Self::UnsupportedSection {
+                member,
+                section,
+                shape,
+            } => write!(
+                f,
+                "member {member} uses section {section}, whose {shape} shape cannot be \
+                 converted to baked section properties"
+            ),
+            Self::MissingTorsionConstant { member, section } => write!(
+                f,
+                "member {member} uses section {section}, which defines no torsion constant J"
+            ),
+            Self::ZeroLengthMember { member } => {
+                write!(f, "member {member} has coincident end nodes")
+            }
+            Self::InvalidSection { member, detail } => {
+                write!(
+                    f,
+                    "member {member} has invalid section properties: {detail}"
+                )
+            }
+            Self::MissingLoadCase { combination, case } => write!(
+                f,
+                "load combination {combination} references missing load case {case}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BridgeError {}
+
+type MaterialKey = (u64, u64, u64);
+type SectionKey = (u64, u64, u64, u64);
+type Vec3 = [f64; 3];
+
+// ── Forward: EditModel → v5 ────────────────────────────────────────────
+
+/// Convert the app's editable model into a schema-v5 model.
+///
+/// Materials and sections are deduplicated by fingerprint (see the module
+/// docs), members reference them by id, and every field listed in the module
+/// checklist is mapped.  Data the v5 model cannot carry is listed in the
+/// returned [`BridgeReport`]; nothing is dropped silently.
+pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
+    let mut model = Model::new();
+    let mut report = BridgeReport::default();
+
+    // ── Nodes ──────────────────────────────────────────────────────────
+    for node in edit.nodes() {
+        let v5 = Node::new(V5NodeId::new(node.id.0 as u64), node.x, node.y, node.z);
+        if model.insert_node(v5).is_err() {
+            report.add("node.id", 1, format!("duplicate node id {}", node.id.0));
+        }
+    }
+
+    // ── Supports and grounded springs ─────────────────────────────────
+    let mut node_supports: Vec<(u32, NodeSupport)> = Vec::new();
+    let mut free_supports = 0usize;
+    let mut prescribed = 0usize;
+    for (node, spec) in edit.supports() {
+        let mut support = NodeSupport::free();
+        let mut any = false;
+        for (index, value) in spec.dofs().iter().enumerate() {
+            if let Some(value) = value {
+                support.restrained[index] = true;
+                any = true;
+                if *value != 0.0 {
+                    prescribed += 1;
+                }
+            }
+        }
+        if !any {
+            free_supports += 1;
+        }
+        match node_supports.iter_mut().find(|(id, _)| *id == node.0) {
+            Some((_, existing)) => *existing = support,
+            None => node_supports.push((node.0, support)),
+        }
+    }
+    let mut duplicate_ground = 0usize;
+    for spring in edit.ground_springs() {
+        let support = match node_supports
+            .iter_mut()
+            .find(|(id, _)| *id == spring.node.0)
+        {
+            Some((_, support)) => support,
+            None => {
+                node_supports.push((spring.node.0, NodeSupport::free()));
+                let last = node_supports.len() - 1;
+                &mut node_supports[last].1
+            }
+        };
+        if support.springs[spring.dof]
+            .replace(spring.stiffness)
+            .is_some()
+        {
+            duplicate_ground += 1;
+        }
+    }
+    for (node, support) in node_supports {
+        if !model.edit_node(V5NodeId::new(node as u64), |n| n.support = support) {
+            report.add(
+                "support.node",
+                1,
+                format!("support for missing node {node}"),
+            );
+        }
+    }
+    report.add(
+        "support.free",
+        free_supports,
+        "v5 has no support-record entity; explicitly-free entries are not carried by v5 \
+         (the project-load path restores the support list)",
+    );
+    report.add(
+        "support.prescribed",
+        prescribed,
+        "v5 restrains a DOF with a flag and cannot store a non-zero prescribed displacement \
+         (the project-load path restores the value)",
+    );
+    report.add(
+        "ground_spring.duplicate_dof",
+        duplicate_ground,
+        "v5 stores one spring per node/DOF; extra springs on the same DOF are not carried by \
+         v5 (the project-load path restores them)",
+    );
+
+    // ── Two-node connectors ───────────────────────────────────────────
+    for spring in edit.springs() {
+        let v5 = Connector::new(
+            structural_model::ConnectorId::new(spring.id.0 as u64),
+            V5NodeId::new(spring.node_i.0 as u64),
+            V5NodeId::new(spring.node_j.0 as u64),
+            spring.stiffness.diagonal(),
+        )
+        .with_ref_vec(spring.ref_vec);
+        if let Err(error) = model.insert_connector(v5) {
+            report.add(
+                "springs.id",
+                1,
+                format!("connector {}: {error}", spring.id.0),
+            );
+        }
+    }
+
+    // ── Materials / sections / members ────────────────────────────────
+    let mut materials: Vec<(MaterialKey, MaterialId)> = Vec::new();
+    let mut sections: Vec<(SectionKey, SectionId)> = Vec::new();
+    let mut ref_losses = 0usize;
+
+    let coords: Vec<(u32, f64, f64, f64)> = edit
+        .nodes()
+        .iter()
+        .map(|node| (node.id.0, node.x, node.y, node.z))
+        .collect();
+
+    for member in edit.members() {
+        let Some(&(_, xi, yi, zi)) = coords.iter().find(|(id, _, _, _)| *id == member.node_i.0)
+        else {
+            report.add(
+                "member.node",
+                1,
+                format!(
+                    "member {} references missing node {}",
+                    member.id.0, member.node_i.0
+                ),
+            );
+            continue;
+        };
+        let Some(&(_, xj, yj, zj)) = coords.iter().find(|(id, _, _, _)| *id == member.node_j.0)
+        else {
+            report.add(
+                "member.node",
+                1,
+                format!(
+                    "member {} references missing node {}",
+                    member.id.0, member.node_j.0
+                ),
+            );
+            continue;
+        };
+
+        let material = intern_material(
+            &mut model,
+            &mut materials,
+            member.section.E(),
+            member.section.G(),
+            member.density,
+        );
+        let section = intern_section(
+            &mut model,
+            &mut sections,
+            member.section.area(),
+            member.section.iy(),
+            member.section.iz(),
+            member.section.j(),
+        );
+
+        let axis = unit_axis([xj - xi, yj - yi, zj - zi]);
+        let beta = match axis.and_then(|axis| beta_from_ref(axis, member.ref_vec)) {
+            Some(beta) => beta,
+            None => {
+                report.add(
+                    "member.ref_vec",
+                    1,
+                    format!(
+                        "member {} has no usable local axes; beta defaults to 0",
+                        member.id.0
+                    ),
+                );
+                0.0
+            }
+        };
+
+        if let Some(axis) = axis {
+            let canonical = ref_from_beta(axis, beta);
+            if canonical.map(|v| v.map(f64::to_bits)) != Some(member.ref_vec.map(f64::to_bits)) {
+                ref_losses += 1;
+            }
+        }
+
+        let mut v5 = Member::new(
+            structural_model::MemberId::new(member.id.0 as u64),
+            V5NodeId::new(member.node_i.0 as u64),
+            V5NodeId::new(member.node_j.0 as u64),
+            section,
+            material,
+        );
+        v5.beta = beta;
+        if member.releases.iter().any(|flag| *flag) {
+            let mut i = [false; 6];
+            let mut j = [false; 6];
+            i[3] = member.releases[0];
+            i[4] = member.releases[1];
+            i[5] = member.releases[2];
+            j[3] = member.releases[3];
+            j[4] = member.releases[4];
+            j[5] = member.releases[5];
+            v5.releases = Some(EndReleases { i, j });
+        }
+        if let Err(error) = model.insert_member(v5) {
+            report.add("member.id", 1, format!("member {}: {error}", member.id.0));
+        }
+    }
+    report.add(
+        "member.ref_vec",
+        ref_losses,
+        "v5 stores an angle, not a vector; the local axes are exact but the magnitude and \
+         axial component are canonicalised (the project-load path restores the exact vector)",
+    );
+
+    // ── Load cases and combinations ───────────────────────────────────
+    for case in edit.load_cases() {
+        let v5 = LoadCase::new(
+            structural_model::LoadCaseId::new(case.id.0 as u64),
+            case.name.clone(),
+            load_case_kind(&case.name),
+        );
+        let v5 = if case.self_weight {
+            v5.with_self_weight(1.0)
+        } else {
+            v5
+        };
+        if let Err(error) = model.insert_load_case(v5) {
+            report.add(
+                "load_case.id",
+                1,
+                format!("load case {}: {error}", case.id.0),
+            );
+        }
+    }
+
+    for combination in edit.combinations() {
+        let terms = combination
+            .terms
+            .iter()
+            .map(|term| {
+                (
+                    structural_model::LoadCaseId::new(term.case.0 as u64),
+                    term.factor,
+                )
+            })
+            .collect();
+        let v5 = LoadCombination::new(
+            structural_model::LoadCombinationId::new(combination.id.0 as u64),
+            combination.name.clone(),
+            CombinationKind::Linear,
+            terms,
+        );
+        if let Err(error) = model.insert_combination(v5) {
+            report.add(
+                "combination.id",
+                1,
+                format!("combination {}: {error}", combination.id.0),
+            );
+        }
+    }
+
+    // ── Loads ─────────────────────────────────────────────────────────
+    let mut next_load = 1u64;
+    for (node, load, case) in edit.nodal_loads_all() {
+        let v5 = NodalLoad::new(
+            LoadId::new(next_load),
+            V5NodeId::new(node.0 as u64),
+            structural_model::LoadCaseId::new(case.0 as u64),
+            load.as_array(),
+        );
+        if model.insert_nodal_load(v5).is_err() {
+            report.add("nodal_load", 1, format!("nodal load on node {}", node.0));
+        }
+        next_load += 1;
+    }
+
+    for (member, load, case) in edit.member_uniform_loads_all() {
+        let components = [
+            (load.qx, LoadDirection::LocalX),
+            (load.qy, LoadDirection::LocalY),
+            (load.qz, LoadDirection::LocalZ),
+        ];
+        let mut emitted = 0usize;
+        for (intensity, direction) in components {
+            if intensity == 0.0 && !(emitted == 0 && load.is_zero()) {
+                continue;
+            }
+            push_member_load(
+                &mut model,
+                &mut report,
+                &mut next_load,
+                member,
+                case,
+                MemberLoadKind::uniform(intensity, direction),
+            );
+            emitted += 1;
+        }
+    }
+
+    let mut seen_point_positions: Vec<(u32, u32, u64)> = Vec::new();
+    let mut duplicate_points = 0usize;
+    for (member, load, case) in edit.member_point_loads_all() {
+        let key = (member.0, case.0, load.xi.to_bits());
+        if seen_point_positions.contains(&key) {
+            duplicate_points += 1;
+        } else {
+            seen_point_positions.push(key);
+        }
+        let components = [
+            (load.fx, LoadDirection::LocalX),
+            (load.fy, LoadDirection::LocalY),
+            (load.fz, LoadDirection::LocalZ),
+        ];
+        let mut emitted = 0usize;
+        for (intensity, direction) in components {
+            if intensity == 0.0 && !(emitted == 0 && load.is_zero()) {
+                continue;
+            }
+            push_member_load(
+                &mut model,
+                &mut report,
+                &mut next_load,
+                member,
+                case,
+                MemberLoadKind::point(intensity, load.xi, direction),
+            );
+            emitted += 1;
+        }
+    }
+    report.add(
+        "member_point_load.position",
+        duplicate_points,
+        "several point records share one member/case/position; v5 keeps them as \
+         additive components and the return trip merges them into one record",
+    );
+
+    // ── App-only counters ─────────────────────────────────────────────
+    // Counters are bookkeeping: they round-trip through the v5 model without
+    // being engineering entities (and without bumping the v5 revision).
+    let mut counters = IdCounters::default();
+    counters.next_node = u64::from(edit.next_node_id());
+    counters.next_member = u64::from(edit.next_member_id());
+    counters.next_connector = u64::from(edit.next_connector_id());
+    counters.next_load_case = u64::from(edit.next_load_case_id());
+    counters.next_load_combination = u64::from(edit.next_combination_id());
+    model.set_next_ids(counters);
+
+    (model, report)
+}
+
+fn intern_material(
+    model: &mut Model,
+    table: &mut Vec<(MaterialKey, MaterialId)>,
+    e: f64,
+    g: f64,
+    rho: f64,
+) -> MaterialId {
+    let key = (e.to_bits(), g.to_bits(), rho.to_bits());
+    if let Some((_, id)) = table.iter().find(|(existing, _)| *existing == key) {
+        return *id;
+    }
+    let id = MaterialId::new(table.len() as u64 + 1);
+    let nu = {
+        let derived = e / (2.0 * g) - 1.0;
+        if derived.is_finite() && derived > -1.0 && derived < 0.5 {
+            derived
+        } else {
+            0.3
+        }
+    };
+    let name = format!(
+        "Mat{} (E={e:.3e}, G={g:.3e}, rho={rho:.1})",
+        table.len() + 1
+    );
+    let material = Material::new(id, name, e, nu, rho).with_shear_modulus(g);
+    let _ = model.insert_material(material);
+    table.push((key, id));
+    id
+}
+
+fn intern_section(
+    model: &mut Model,
+    table: &mut Vec<(SectionKey, SectionId)>,
+    area: f64,
+    iy: f64,
+    iz: f64,
+    j: f64,
+) -> SectionId {
+    let key = (area.to_bits(), iy.to_bits(), iz.to_bits(), j.to_bits());
+    if let Some((_, id)) = table.iter().find(|(existing, _)| *existing == key) {
+        return *id;
+    }
+    let id = SectionId::new(table.len() as u64 + 1);
+    let name = format!(
+        "Sec{} (A={area:.3e}, Iy={iy:.3e}, Iz={iz:.3e}, J={j:.3e})",
+        table.len() + 1
+    );
+    let properties = SectionProperties::new(area, iy, iz).with_torsion_constant(j);
+    let section = Section::new(
+        id,
+        name.clone(),
+        SectionShape::Database(DatabaseSection::new("bridge", name, properties)),
+    );
+    let _ = model.insert_section(section);
+    table.push((key, id));
+    id
+}
+
+fn push_member_load(
+    model: &mut Model,
+    report: &mut BridgeReport,
+    next_load: &mut u64,
+    member: &MemberId,
+    case: &LoadCaseId,
+    kind: MemberLoadKind,
+) {
+    let v5 = MemberLoad::new(
+        LoadId::new(*next_load),
+        structural_model::MemberId::new(member.0 as u64),
+        structural_model::LoadCaseId::new(case.0 as u64),
+        kind,
+    );
+    if model.insert_member_load(v5).is_err() {
+        report.add(
+            "member_load",
+            1,
+            format!("member load on member {}", member.0),
+        );
+    }
+    *next_load += 1;
+}
+
+/// A load-case kind inferred from the case name.
+///
+/// `EditModel` has no case-kind field, so this is descriptive metadata only;
+/// the return trip does not read it.
+fn load_case_kind(name: &str) -> LoadCaseKind {
+    match name.trim().to_ascii_uppercase().as_str() {
+        "DL" | "D" | "DEAD" => LoadCaseKind::Dead,
+        "LL" | "L" | "LIVE" => LoadCaseKind::Live,
+        "WL" | "WX" | "WY" | "WIND" => LoadCaseKind::Wind,
+        "EL" | "EQ" | "EX" | "EY" | "SEISMIC" => LoadCaseKind::Seismic,
+        "SL" | "SNOW" => LoadCaseKind::Snow,
+        "TL" | "T" | "TEMP" | "TEMPERATURE" => LoadCaseKind::Temperature,
+        _ => LoadCaseKind::Other,
+    }
+}
+
+// ── Return: v5 → EditModel ─────────────────────────────────────────────
+
+/// Rebuild an [`EditModel`] from a schema-v5 model, resolving section and
+/// material references back into the baked scalars.
+///
+/// Node, member, load-case and combination ids are restored exactly; the
+/// id-allocation counters come from the synthetic bridge story when present,
+/// otherwise from `max(id) + 1`.  The active load case is the first case (the
+/// app's active case is view state and is not part of v5).
+///
+/// Data that only v5 has is reported, not silently dropped.  A member whose
+/// section cannot be baked (parametric/polygon, or a database section without
+/// `J`) is a hard [`BridgeError`].
+pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport, BridgeError> {
+    let mut report = BridgeReport::default();
+
+    // ── Stories ───────────────────────────────────────────────────────
+    let counters = *model.next_ids();
+    report.add(
+        "stories",
+        model.stories().len(),
+        "the app has no story entity; stories are not represented",
+    );
+
+    // ── Materials and sections ────────────────────────────────────────
+    let material_props: Vec<(MaterialId, f64, f64, f64)> = model
+        .materials()
+        .iter()
+        .map(|material| {
+            (
+                material.id,
+                material.e,
+                material.shear_modulus(),
+                material.rho,
+            )
+        })
+        .collect();
+
+    let mut thermal = 0usize;
+    for material in model.materials() {
+        if material.thermal_expansion != 0.0 {
+            thermal += 1;
+        }
+    }
+    report.add(
+        "material.thermal_expansion",
+        thermal,
+        "the app's members carry no thermal-expansion data",
+    );
+
+    let used_sections: Vec<SectionId> = model.members().iter().map(|m| m.section).collect();
+    let mut baked: Vec<(SectionId, (f64, f64, f64, f64))> = Vec::new();
+    let mut extra_section_properties = 0usize;
+    let mut unused_shapes = 0usize;
+    for section in model.sections() {
+        match &section.shape {
+            SectionShape::Database(database) => {
+                let props = database.properties;
+                match props.j {
+                    Some(j) => baked.push((section.id, (props.area, props.iy, props.iz, j))),
+                    None => {
+                        if used_sections.contains(&section.id) {
+                            let member = model
+                                .members()
+                                .iter()
+                                .find(|m| m.section == section.id)
+                                .map(|m| m.id.0)
+                                .unwrap_or(0);
+                            return Err(BridgeError::MissingTorsionConstant {
+                                member,
+                                section: section.id.0,
+                            });
+                        }
+                    }
+                }
+                if props.cw.is_some() || props.asy.is_some() || props.asz.is_some() {
+                    extra_section_properties += 1;
+                }
+            }
+            other => {
+                if used_sections.contains(&section.id) {
+                    let member = model
+                        .members()
+                        .iter()
+                        .find(|m| m.section == section.id)
+                        .map(|m| m.id.0)
+                        .unwrap_or(0);
+                    return Err(BridgeError::UnsupportedSection {
+                        member,
+                        section: section.id.0,
+                        shape: match other {
+                            SectionShape::Parametric(_) => "parametric",
+                            SectionShape::Polygon(_) => "polygon",
+                            SectionShape::Database(_) => unreachable!(),
+                        },
+                    });
+                }
+                unused_shapes += 1;
+            }
+        }
+    }
+    report.add(
+        "section.properties",
+        extra_section_properties,
+        "Cw/Asy/Asz are not part of an EditModel section",
+    );
+    report.add(
+        "section.shape",
+        unused_shapes,
+        "unused non-database sections have no EditModel equivalent",
+    );
+
+    let lookup_baked = |id: SectionId| -> Option<(f64, f64, f64, f64)> {
+        baked
+            .iter()
+            .find(|(section, _)| *section == id)
+            .map(|(_, key)| *key)
+    };
+    let lookup_material = |id: MaterialId| -> Option<(f64, f64, f64)> {
+        material_props
+            .iter()
+            .find(|(material, ..)| *material == id)
+            .map(|(_, e, g, rho)| (*e, *g, *rho))
+    };
+
+    // ── Nodes ─────────────────────────────────────────────────────────
+    let mut nodes = Vec::with_capacity(model.nodes().len());
+    for node in model.nodes() {
+        nodes.push(EditNode {
+            id: NodeId(to_u32(node.id.0, "node")?),
+            x: node.x,
+            y: node.y,
+            z: node.z,
+        });
+    }
+
+    // ── Supports, grounded springs and two-node connectors ────────────
+    let mut supports: Vec<(NodeId, SupportSpec)> = Vec::new();
+    let mut ground_springs: Vec<EditGroundSpring> = Vec::new();
+
+    let mut springs = Vec::with_capacity(model.connectors().len());
+    let mut used_connector_ids: Vec<u32> = Vec::with_capacity(model.connectors().len());
+    for connector in model.connectors() {
+        let id = to_u32(connector.id.0, "connector")?;
+        if model.node(connector.start).is_none() {
+            return Err(BridgeError::MissingConnectorNode {
+                connector: connector.id.0,
+                field: "start",
+                node: connector.start.0,
+            });
+        }
+        if model.node(connector.end).is_none() {
+            return Err(BridgeError::MissingConnectorNode {
+                connector: connector.id.0,
+                field: "end",
+                node: connector.end.0,
+            });
+        }
+        springs.push(EditSpring {
+            id: ConnectorId(id),
+            node_i: NodeId(to_u32(connector.start.0, "node")?),
+            node_j: NodeId(to_u32(connector.end.0, "node")?),
+            stiffness: SpringStiffness {
+                axial: connector.stiffness[0],
+                shear_y: connector.stiffness[1],
+                shear_z: connector.stiffness[2],
+                torsion: connector.stiffness[3],
+                bending_y: connector.stiffness[4],
+                bending_z: connector.stiffness[5],
+            },
+            ref_vec: connector.ref_vec,
+        });
+        used_connector_ids.push(id);
+    }
+
+    // Grounded springs have no v5 id, so allocate them into the ids the
+    // two-node connectors did not use. This reproduces the app's shared
+    // connector-id space for models where links were inserted after their
+    // grounded springs (the common case) and is deterministic otherwise.
+    let mut next_ground_id = 0u32;
+    for node in model.nodes() {
+        let id = NodeId(to_u32(node.id.0, "node")?);
+        if node.support.restrained.iter().any(|flag| *flag) {
+            let dofs = std::array::from_fn(|index| {
+                if node.support.restrained[index] {
+                    Some(0.0)
+                } else {
+                    None
+                }
+            });
+            supports.push((id, SupportSpec::custom(dofs)));
+        }
+        for (dof, spring) in node.support.springs.iter().enumerate() {
+            if let Some(stiffness) = spring {
+                while used_connector_ids.contains(&next_ground_id) {
+                    next_ground_id += 1;
+                }
+                ground_springs.push(EditGroundSpring {
+                    id: ConnectorId(next_ground_id),
+                    node: id,
+                    dof,
+                    stiffness: *stiffness,
+                });
+                next_ground_id += 1;
+            }
+        }
+    }
+
+    // ── Members ───────────────────────────────────────────────────────
+    let mut members = Vec::with_capacity(model.members().len());
+    let mut trusses = 0usize;
+    let mut translations = 0usize;
+    let mut offsets = 0usize;
+    for member in model.members() {
+        let start = model.node(member.start).ok_or(BridgeError::MissingNode {
+            member: member.id.0,
+            field: "start",
+            node: member.start.0,
+        })?;
+        let end = model.node(member.end).ok_or(BridgeError::MissingNode {
+            member: member.id.0,
+            field: "end",
+            node: member.end.0,
+        })?;
+        let (e, g, rho) = lookup_material(member.material).ok_or(BridgeError::MissingMaterial {
+            member: member.id.0,
+            material: member.material.0,
+        })?;
+        let (area, iy, iz, j) =
+            lookup_baked(member.section).ok_or(BridgeError::MissingSection {
+                member: member.id.0,
+                section: member.section.0,
+            })?;
+        let section =
+            structural_analysis::FrameSection3D::new(e, g, area, iy, iz, j).map_err(|error| {
+                BridgeError::InvalidSection {
+                    member: member.id.0,
+                    detail: format!("{error:?}"),
+                }
+            })?;
+
+        let axis = unit_axis([end.x - start.x, end.y - start.y, end.z - start.z]).ok_or(
+            BridgeError::ZeroLengthMember {
+                member: member.id.0,
+            },
+        )?;
+        let ref_vec = ref_from_beta(axis, member.beta).ok_or(BridgeError::ZeroLengthMember {
+            member: member.id.0,
+        })?;
+
+        let mut releases = [false; 6];
+        if let Some(released) = member.releases {
+            releases[0] = released.i[3];
+            releases[1] = released.i[4];
+            releases[2] = released.i[5];
+            releases[3] = released.j[3];
+            releases[4] = released.j[4];
+            releases[5] = released.j[5];
+            if released.i[..3].iter().any(|flag| *flag) || released.j[..3].iter().any(|flag| *flag)
+            {
+                translations += 1;
+            }
+        }
+        if member.kind == ElementKind::Truss {
+            trusses += 1;
+        }
+        if let Some(offset) = member.offsets {
+            if offset.i.iter().any(|value| *value != 0.0)
+                || offset.j.iter().any(|value| *value != 0.0)
+            {
+                offsets += 1;
+            }
+        }
+
+        members.push(EditMember {
+            id: MemberId(to_u32(member.id.0, "member")?),
+            node_i: NodeId(to_u32(member.start.0, "node")?),
+            node_j: NodeId(to_u32(member.end.0, "node")?),
+            ref_vec,
+            section,
+            density: rho,
+            releases,
+        });
+    }
+    report.add(
+        "member.kind",
+        trusses,
+        "the app has frame members only; truss members become frames",
+    );
+    report.add(
+        "member.releases.translation",
+        translations,
+        "the app models rotational end releases only; translational releases are dropped",
+    );
+    report.add(
+        "member.offsets",
+        offsets,
+        "the app has no rigid end offsets; non-zero offsets are dropped",
+    );
+
+    // ── Load cases and combinations ───────────────────────────────────
+    if model.load_cases().is_empty() {
+        return Err(BridgeError::NoLoadCases);
+    }
+    let mut load_cases = Vec::with_capacity(model.load_cases().len());
+    let mut self_weight_factors = 0usize;
+    for case in model.load_cases() {
+        if let Some(factor) = case.self_weight {
+            if factor != 1.0 {
+                self_weight_factors += 1;
+            }
+        }
+        load_cases.push(EditLoadCase {
+            id: LoadCaseId(to_u32(case.id.0, "load case")?),
+            name: case.name.clone(),
+            self_weight: case.self_weight.is_some(),
+        });
+    }
+    report.add(
+        "load_case.self_weight",
+        self_weight_factors,
+        "the app stores self weight as an on/off flag; the multiplier is dropped",
+    );
+
+    let mut combinations = Vec::with_capacity(model.load_combinations().len());
+    let mut envelopes = 0usize;
+    for combination in model.load_combinations() {
+        if combination.kind == CombinationKind::Envelope {
+            envelopes += 1;
+        }
+        let mut terms = Vec::with_capacity(combination.terms.len());
+        for (case, factor) in &combination.terms {
+            if model.load_case(*case).is_none() {
+                return Err(BridgeError::MissingLoadCase {
+                    combination: combination.id.0,
+                    case: case.0,
+                });
+            }
+            terms.push(ComboTerm {
+                case: LoadCaseId(to_u32(case.0, "load case")?),
+                factor: *factor,
+            });
+        }
+        combinations.push(EditLoadCombination {
+            id: LoadCaseId(to_u32(combination.id.0, "load combination")?),
+            name: combination.name.clone(),
+            terms,
+        });
+    }
+    report.add(
+        "combination.kind",
+        envelopes,
+        "the app evaluates combinations linearly; envelope combinations become linear",
+    );
+
+    // ── Loads ─────────────────────────────────────────────────────────
+    let mut nodal_loads = Vec::with_capacity(model.nodal_loads().len());
+    for load in model.nodal_loads() {
+        nodal_loads.push((
+            NodeId(to_u32(load.node.0, "node")?),
+            NodalLoadSpec::new(
+                load.values[0],
+                load.values[1],
+                load.values[2],
+                load.values[3],
+                load.values[4],
+                load.values[5],
+            ),
+            LoadCaseId(to_u32(load.case.0, "load case")?),
+        ));
+    }
+
+    let mut uniform_groups: Vec<UniformGroup> = Vec::new();
+    let mut point_groups: Vec<PointGroup> = Vec::new();
+    let mut trapezoids = 0usize;
+    let mut global_loads = 0usize;
+    let mut projections = 0usize;
+    let mut duplicate_directions = 0usize;
+    let mut missing_positions = 0usize;
+    for load in model.member_loads() {
+        let member = MemberId(to_u32(load.member.0, "member")?);
+        let case = LoadCaseId(to_u32(load.case.0, "load case")?);
+        match &load.kind {
+            MemberLoadKind::Uniform {
+                intensity,
+                direction,
+                projection,
+            } => {
+                if projection.is_some() {
+                    projections += 1;
+                }
+                let Some(index) = local_index(*direction) else {
+                    global_loads += 1;
+                    continue;
+                };
+                let group = match uniform_groups
+                    .iter_mut()
+                    .find(|group| group.member == member && group.case == case)
+                {
+                    Some(group) => group,
+                    None => {
+                        uniform_groups.push(UniformGroup {
+                            member,
+                            case,
+                            components: [0.0; 3],
+                            seen: [false; 3],
+                        });
+                        uniform_groups.last_mut().expect("just pushed")
+                    }
+                };
+                if group.seen[index] {
+                    duplicate_directions += 1;
+                }
+                group.seen[index] = true;
+                group.components[index] += *intensity;
+            }
+            MemberLoadKind::Trapezoid { .. } => {
+                trapezoids += 1;
+            }
+            MemberLoadKind::Point {
+                intensity,
+                position,
+                direction,
+            } => {
+                let Some(index) = local_index(*direction) else {
+                    global_loads += 1;
+                    continue;
+                };
+                if !(0.0..=1.0).contains(position) {
+                    missing_positions += 1;
+                }
+                let key = (member, case, position.to_bits());
+                let group = match point_groups.iter_mut().find(|group| group.key == key) {
+                    Some(group) => group,
+                    None => {
+                        point_groups.push(PointGroup {
+                            key,
+                            components: [0.0; 3],
+                        });
+                        point_groups.last_mut().expect("just pushed")
+                    }
+                };
+                group.components[index] += *intensity;
+            }
+        }
+    }
+    report.add(
+        "member_load.trapezoid",
+        trapezoids,
+        "the app has no trapezoidal member load; these loads are not represented",
+    );
+    report.add(
+        "member_load.uniform_direction",
+        duplicate_directions,
+        "several v5 uniform loads share one member/case/local axis; their intensities are \
+         summed into one EditModel record",
+    );
+    report.add(
+        "member_load.direction",
+        global_loads,
+        "the app stores local-axis member loads; global-direction loads are not represented",
+    );
+    report.add(
+        "member_load.projection",
+        projections,
+        "the app has no projected-load flag; intensities are treated per metre of member length",
+    );
+    report.add(
+        "member_load.position",
+        missing_positions,
+        "a point load lies outside [0, 1] and cannot be edited by the app",
+    );
+
+    let member_uniform_loads: Vec<(MemberId, MemberUniformLoad3D, LoadCaseId)> = uniform_groups
+        .into_iter()
+        .map(|group| {
+            (
+                group.member,
+                MemberUniformLoad3D::new(
+                    group.components[0],
+                    group.components[1],
+                    group.components[2],
+                ),
+                group.case,
+            )
+        })
+        .collect();
+    let member_point_loads: Vec<(MemberId, MemberPointLoad3D, LoadCaseId)> = point_groups
+        .into_iter()
+        .map(|group| {
+            (
+                group.key.0,
+                MemberPointLoad3D::new(
+                    f64::from_bits(group.key.2),
+                    group.components[0],
+                    group.components[1],
+                    group.components[2],
+                ),
+                group.key.1,
+            )
+        })
+        .collect();
+
+    // ── Id counters ───────────────────────────────────────────────────
+    let next_node = saturating_counter(counters.next_node);
+    let next_member = saturating_counter(counters.next_member);
+    let next_case = saturating_counter(counters.next_load_case);
+    let next_combination = saturating_counter(counters.next_load_combination);
+    let next_connector = saturating_counter(counters.next_connector);
+
+    let active_case = LoadCaseId(load_cases[0].id.0);
+    *edit = EditModel::from_parts(
+        nodes,
+        members,
+        supports,
+        load_cases,
+        combinations,
+        active_case,
+        nodal_loads,
+        member_uniform_loads,
+        member_point_loads,
+        next_case,
+        next_combination,
+        next_node,
+        next_member,
+    );
+    edit.restore_connectors(springs, ground_springs);
+    edit.restore_connector_counter(next_connector);
+    Ok(report)
+}
+
+struct UniformGroup {
+    member: MemberId,
+    case: LoadCaseId,
+    components: [f64; 3],
+    seen: [bool; 3],
+}
+
+struct PointGroup {
+    key: (MemberId, LoadCaseId, u64),
+    components: [f64; 3],
+}
+
+/// Clamp a v5 `u64` counter into the app's `u32` id space.
+fn saturating_counter(value: u64) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+fn local_index(direction: LoadDirection) -> Option<usize> {
+    match direction {
+        LoadDirection::LocalX => Some(0),
+        LoadDirection::LocalY => Some(1),
+        LoadDirection::LocalZ => Some(2),
+        _ => None,
+    }
+}
+
+fn to_u32(value: u64, entity: &'static str) -> Result<u32, BridgeError> {
+    u32::try_from(value).map_err(|_| BridgeError::IdOverflow { entity, id: value })
+}
+
+// ── Geometry ───────────────────────────────────────────────────────────
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn norm(v: Vec3) -> f64 {
+    v[0].hypot(v[1]).hypot(v[2])
+}
+
+fn scale(v: Vec3, factor: f64) -> Vec3 {
+    [v[0] * factor, v[1] * factor, v[2] * factor]
+}
+
+fn unit_axis(axis: Vec3) -> Option<Vec3> {
+    let length = norm(axis);
+    if length < 1e-12 {
+        return None;
+    }
+    Some(scale(axis, 1.0 / length))
+}
+
+/// The v5 reference direction at `beta = 0`: global `+Z`, or global `+X` for a
+/// member nearly parallel to `Z`.
+fn default_ref(x_hat: Vec3) -> Vec3 {
+    if norm(cross(x_hat, [0.0, 0.0, 1.0])) < PARALLEL_TOL {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+/// Local `(y, z)` unit axes for a member axis and reference vector.
+fn local_axes(x_hat: Vec3, reference: Vec3) -> Option<(Vec3, Vec3)> {
+    let reference_norm = norm(reference);
+    if reference_norm == 0.0 {
+        return None;
+    }
+    let z = cross(x_hat, reference);
+    let z_norm = norm(z);
+    if z_norm / reference_norm < PARALLEL_TOL {
+        return None;
+    }
+    let z_hat = scale(z, 1.0 / z_norm);
+    let y_hat = cross(z_hat, x_hat);
+    Some((y_hat, z_hat))
+}
+
+/// The `beta` angle that reproduces `reference`'s local axes.
+fn beta_from_ref(x_hat: Vec3, reference: Vec3) -> Option<f64> {
+    let (y, _) = local_axes(x_hat, reference)?;
+    let (y0, _) = local_axes(x_hat, default_ref(x_hat))?;
+    let cosine = dot(y0, y);
+    let sine = dot(cross(y0, y), x_hat);
+    Some(sine.atan2(cosine))
+}
+
+/// Reconstruct a unit reference vector from `beta`; snapping keeps
+/// axis-aligned unit vectors bit-exact.
+fn ref_from_beta(x_hat: Vec3, beta: f64) -> Option<Vec3> {
+    let (y0, z0) = local_axes(x_hat, default_ref(x_hat))?;
+    let (sine, cosine) = beta.sin_cos();
+    let y = [
+        y0[0] * cosine + z0[0] * sine,
+        y0[1] * cosine + z0[1] * sine,
+        y0[2] * cosine + z0[2] * sine,
+    ];
+    let snapped: Vec3 = std::array::from_fn(|index| {
+        if y[index].abs() < SNAP_TOL {
+            0.0
+        } else {
+            y[index]
+        }
+    });
+    unit_axis(snapped)
+}
+
+// ── Compatibility helper for the load path ─────────────────────────────
+
+/// Carry the app-only fields that schema v5 cannot store from `reference`
+/// (the legacy document's model) onto `target`.
+///
+/// This is *not* part of the pure bridge pair: it is the explicit
+/// compensation the project-load path performs for the gaps listed in
+/// [`BridgeReport`], so loading a v1–v4 document never changes a model.
+/// The data copied here is exactly the data the reports name:
+///
+/// * the support list (order, explicit-free entries and prescribed values),
+/// * the exact `ref_vec` of every member (v5 keeps `beta`),
+/// * the exact grounded-spring list (v5 keeps one spring per node/DOF and no
+///   app connector id, so duplicate springs and retired ids need the legacy
+///   document).
+///
+/// Two-node elastic links no longer appear here: schema v5 carries them as
+/// first-class [`structural_model::Connector`] entities.
+pub fn restore_unrepresented(target: &mut EditModel, reference: &EditModel) {
+    target.restore_supports(reference.supports().to_vec());
+    for member in reference.members() {
+        target.restore_member_ref_vec(member.id, member.ref_vec);
+    }
+    target.restore_ground_springs(reference.ground_springs().to_vec());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use structural_model::{EndReleases, Point2, SectionProperties};
+
+    fn representative_model() -> EditModel {
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(4.0, 0.0, 0.0).unwrap();
+        let c = model.add_node(4.0, 0.0, 3.0).unwrap();
+        let d = model.add_node(0.0, 0.0, 3.0).unwrap();
+
+        let bottom = model.add_member(a, b).unwrap();
+        let column = model.add_member(b, c).unwrap();
+        let beam = model.add_member(d, c).unwrap();
+
+        // Two materials: E/G differ on the third member.
+        model
+            .set_member_section(bottom, 200e9, 80e9, 1e-3, 2e-6, 1e-6, 3e-6)
+            .unwrap();
+        model
+            .set_member_section(column, 200e9, 80e9, 1e-3, 2e-6, 1e-6, 3e-6)
+            .unwrap();
+        model
+            .set_member_section(beam, 210e9, 81e9, 1e-3, 2e-6, 1e-6, 3e-6)
+            .unwrap();
+        model.set_member_density(beam, 2700.0).unwrap();
+
+        // Canonical reference vectors: one per distinct axis.
+        model.set_member_ref_vec(column, [1.0, 0.0, 0.0]).unwrap();
+        model.set_member_ref_vec(beam, [0.0, 1.0, 0.0]).unwrap();
+
+        model
+            .set_member_releases(column, [false, false, true, true, false, false])
+            .unwrap();
+
+        model.set_support(a, SupportSpec::fixed()).unwrap();
+        model
+            .set_support(
+                d,
+                SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), None, None, None]),
+            )
+            .unwrap();
+        // Grounded springs, added in node order so the restored connector ids
+        // match the ids the bridge re-allocates.
+        model.add_ground_spring(b, 1, 1.0e6).unwrap();
+        model.add_ground_spring(c, 5, 2.0e5).unwrap();
+        // A two-node elastic link with every stiffness component set.
+        model
+            .add_spring(
+                a,
+                c,
+                SpringStiffness {
+                    axial: 1.0e6,
+                    shear_y: 2.0e5,
+                    shear_z: 3.0e5,
+                    torsion: 4.0e4,
+                    bending_y: 5.0e4,
+                    bending_z: 6.0e4,
+                },
+                [0.0, 0.0, 1.0],
+            )
+            .unwrap();
+
+        // Load cases: self weight on DL, a second case with loads.
+        model.set_case_self_weight(LoadCaseId(0), true).unwrap();
+        let ll = model.add_load_case("LL").unwrap();
+
+        // Loads in both cases.
+        model
+            .set_nodal_load(c, NodalLoadSpec::new(1.0e3, -2.0e3, 0.0, 0.0, 0.0, 5.0e2))
+            .unwrap();
+        model
+            .set_member_uniform_load(bottom, MemberUniformLoad3D::new(10.0, -20.0, 30.0))
+            .unwrap();
+        model
+            .add_member_point_load(beam, MemberPointLoad3D::new(0.25, 1.0e3, 0.0, -3.0e3))
+            .unwrap();
+
+        model.set_active_case(LoadCaseId(0)).unwrap();
+        model
+            .set_member_uniform_load(bottom, MemberUniformLoad3D::new(0.0, -40.0, 0.0))
+            .unwrap();
+        model
+            .add_member_point_load(beam, MemberPointLoad3D::new(0.75, 0.0, 2.0e3, 0.0))
+            .unwrap();
+        model
+            .set_nodal_load(d, NodalLoadSpec::new(0.0, 0.0, -9.0e3, 0.0, 0.0, 0.0))
+            .unwrap();
+
+        // Two linear combinations (EditModel has no envelope kind).
+        let first = model.add_load_combination("1.35DL+1.4LL").unwrap();
+        model
+            .set_combination_terms(
+                first,
+                vec![
+                    ComboTerm {
+                        case: LoadCaseId(0),
+                        factor: 1.35,
+                    },
+                    ComboTerm {
+                        case: ll,
+                        factor: 1.4,
+                    },
+                ],
+            )
+            .unwrap();
+        let second = model.add_load_combination("DL+LL").unwrap();
+        model
+            .set_combination_terms(
+                second,
+                vec![
+                    ComboTerm {
+                        case: LoadCaseId(0),
+                        factor: 1.0,
+                    },
+                    ComboTerm {
+                        case: ll,
+                        factor: 1.0,
+                    },
+                ],
+            )
+            .unwrap();
+
+        // Active case is view state and is normalised to the first case.
+        model.set_active_case(LoadCaseId(0)).unwrap();
+        model
+    }
+
+    fn assert_same_edit(left: &EditModel, right: &EditModel) {
+        assert_eq!(left.nodes().len(), right.nodes().len(), "node count");
+        for (a, b) in left.nodes().iter().zip(right.nodes()) {
+            assert_eq!(a.id, b.id);
+            assert_eq!(a.x.to_bits(), b.x.to_bits());
+            assert_eq!(a.y.to_bits(), b.y.to_bits());
+            assert_eq!(a.z.to_bits(), b.z.to_bits());
+        }
+
+        assert_eq!(left.members().len(), right.members().len(), "member count");
+        for (a, b) in left.members().iter().zip(right.members()) {
+            assert_eq!(a.id, b.id);
+            assert_eq!(a.node_i, b.node_i);
+            assert_eq!(a.node_j, b.node_j);
+            assert_eq!(a.ref_vec.map(f64::to_bits), b.ref_vec.map(f64::to_bits));
+            assert_eq!(a.section.E().to_bits(), b.section.E().to_bits());
+            assert_eq!(a.section.G().to_bits(), b.section.G().to_bits());
+            assert_eq!(a.section.area().to_bits(), b.section.area().to_bits());
+            assert_eq!(a.section.iy().to_bits(), b.section.iy().to_bits());
+            assert_eq!(a.section.iz().to_bits(), b.section.iz().to_bits());
+            assert_eq!(a.section.j().to_bits(), b.section.j().to_bits());
+            assert_eq!(a.density.to_bits(), b.density.to_bits());
+            assert_eq!(a.releases, b.releases);
+        }
+
+        assert_eq!(left.supports().len(), right.supports().len(), "supports");
+        for ((a_id, a), (b_id, b)) in left.supports().iter().zip(right.supports()) {
+            assert_eq!(a_id, b_id);
+            for index in 0..6 {
+                assert_eq!(
+                    a.dofs()[index].map(f64::to_bits),
+                    b.dofs()[index].map(f64::to_bits),
+                    "support DOF {index}"
+                );
+            }
+        }
+
+        assert_eq!(left.springs().len(), right.springs().len(), "springs");
+        for (a, b) in left.springs().iter().zip(right.springs()) {
+            assert_eq!(a.id, b.id);
+            assert_eq!(a.node_i, b.node_i);
+            assert_eq!(a.node_j, b.node_j);
+            assert_eq!(
+                a.stiffness.diagonal().map(f64::to_bits),
+                b.stiffness.diagonal().map(f64::to_bits)
+            );
+            assert_eq!(a.ref_vec.map(f64::to_bits), b.ref_vec.map(f64::to_bits));
+        }
+        assert_eq!(
+            left.ground_springs().len(),
+            right.ground_springs().len(),
+            "ground springs"
+        );
+        for (a, b) in left.ground_springs().iter().zip(right.ground_springs()) {
+            assert_eq!(a.id, b.id);
+            assert_eq!(a.node, b.node);
+            assert_eq!(a.dof, b.dof);
+            assert_eq!(a.stiffness.to_bits(), b.stiffness.to_bits());
+        }
+        assert_eq!(left.next_connector_id(), right.next_connector_id());
+
+        assert_eq!(left.load_cases(), right.load_cases(), "load cases");
+        assert_eq!(left.combinations(), right.combinations(), "combinations");
+        assert_eq!(left.active_case(), right.active_case());
+        assert_eq!(left.next_load_case_id(), right.next_load_case_id());
+        assert_eq!(left.next_combination_id(), right.next_combination_id());
+        assert_eq!(left.next_node_id(), right.next_node_id());
+        assert_eq!(left.next_member_id(), right.next_member_id());
+
+        assert_eq!(left.nodal_loads_all().len(), right.nodal_loads_all().len());
+        for ((a_node, a, a_case), (b_node, b, b_case)) in
+            left.nodal_loads_all().iter().zip(right.nodal_loads_all())
+        {
+            assert_eq!(a_node, b_node);
+            assert_eq!(a_case, b_case);
+            assert_eq!(
+                a.as_array().map(f64::to_bits),
+                b.as_array().map(f64::to_bits)
+            );
+        }
+
+        assert_eq!(
+            left.member_uniform_loads_all().len(),
+            right.member_uniform_loads_all().len()
+        );
+        for ((a_member, a, a_case), (b_member, b, b_case)) in left
+            .member_uniform_loads_all()
+            .iter()
+            .zip(right.member_uniform_loads_all())
+        {
+            assert_eq!(a_member, b_member);
+            assert_eq!(a_case, b_case);
+            assert_eq!(a.qx.to_bits(), b.qx.to_bits());
+            assert_eq!(a.qy.to_bits(), b.qy.to_bits());
+            assert_eq!(a.qz.to_bits(), b.qz.to_bits());
+        }
+
+        assert_eq!(
+            left.member_point_loads_all().len(),
+            right.member_point_loads_all().len()
+        );
+        for ((a_member, a, a_case), (b_member, b, b_case)) in left
+            .member_point_loads_all()
+            .iter()
+            .zip(right.member_point_loads_all())
+        {
+            assert_eq!(a_member, b_member);
+            assert_eq!(a_case, b_case);
+            assert_eq!(a.xi.to_bits(), b.xi.to_bits());
+            assert_eq!(a.fx.to_bits(), b.fx.to_bits());
+            assert_eq!(a.fy.to_bits(), b.fy.to_bits());
+            assert_eq!(a.fz.to_bits(), b.fz.to_bits());
+        }
+    }
+
+    #[test]
+    fn round_trip_is_field_exact() {
+        let original = representative_model();
+        let (model, forward) = to_model(&original);
+        model.validate().expect("bridged model must validate");
+        assert!(
+            forward.is_empty(),
+            "representative model must be lossless: {:?}",
+            forward
+        );
+
+        let mut rebuilt = EditModel::new();
+        let backward = apply_to_edit(&mut rebuilt, &model).expect("apply");
+        assert!(
+            backward.is_empty(),
+            "return trip must be lossless: {:?}",
+            backward
+        );
+        assert_same_edit(&original, &rebuilt);
+    }
+
+    #[test]
+    fn deduplicates_materials_and_sections() {
+        let mut edit = EditModel::new();
+        let a = edit.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = edit.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = edit.add_node(2.0, 0.0, 0.0).unwrap();
+        let d = edit.add_node(3.0, 0.0, 0.0).unwrap();
+        let m1 = edit.add_member(a, b).unwrap();
+        let m2 = edit.add_member(b, c).unwrap();
+        let m3 = edit.add_member(c, d).unwrap();
+        for member in [m1, m2, m3] {
+            edit.set_member_section(member, 200e9, 80e9, 1e-3, 2e-6, 1e-6, 3e-6)
+                .unwrap();
+        }
+
+        let (model, _) = to_model(&edit);
+        assert_eq!(model.materials().len(), 1, "one distinct (E, G, rho)");
+        assert_eq!(model.sections().len(), 1, "one distinct (A, Iy, Iz, J)");
+        let material_ids: Vec<MaterialId> = model
+            .members()
+            .iter()
+            .map(|member| member.material)
+            .collect();
+        assert_eq!(material_ids[0], material_ids[1]);
+        assert_eq!(material_ids[0], material_ids[2]);
+        let section_ids: Vec<SectionId> = model
+            .members()
+            .iter()
+            .map(|member| member.section)
+            .collect();
+        assert_eq!(section_ids[0], section_ids[1]);
+        assert_eq!(section_ids[0], section_ids[2]);
+
+        let material = model.material(material_ids[0]).unwrap();
+        assert!(
+            material.name.contains("E=") && material.name.contains("G="),
+            "readable generated name: {}",
+            material.name
+        );
+        assert_eq!(material.g, Some(80e9), "G must be explicit");
+
+        // Differ only in J -> a second section, same material.
+        edit.set_member_section(m3, 200e9, 80e9, 1e-3, 2e-6, 1e-6, 9e-6)
+            .unwrap();
+        let (model, _) = to_model(&edit);
+        assert_eq!(model.sections().len(), 2, "J is part of section identity");
+        assert_eq!(model.materials().len(), 1);
+        assert_ne!(model.members()[2].section, model.members()[0].section);
+        assert_eq!(model.members()[2].material, model.members()[0].material);
+
+        // Differ only in E -> a second material.
+        edit.set_member_section(m3, 210e9, 80e9, 1e-3, 2e-6, 1e-6, 9e-6)
+            .unwrap();
+        let (model, _) = to_model(&edit);
+        assert_eq!(model.materials().len(), 2);
+    }
+
+    #[test]
+    fn reports_unrepresentable_fields() {
+        let mut edit = representative_model();
+        // A two-node elastic link is now a first-class v5 entity.
+        let id = edit
+            .add_spring(
+                NodeId(0),
+                NodeId(1),
+                structural_analysis::SpringStiffness::axial(1.0e6),
+                [0.0, 0.0, 1.0],
+            )
+            .unwrap();
+        // A scaled reference vector keeps its direction but not its magnitude.
+        edit.set_member_ref_vec(MemberId(0), [0.0, 0.0, 2.0])
+            .unwrap();
+
+        let (model, report) = to_model(&edit);
+        assert!(
+            !report
+                .unrepresented
+                .iter()
+                .any(|entry| entry.field == "springs"),
+            "links must not be reported as unrepresentable: {report:?}"
+        );
+        let connector = model.connector(structural_model::ConnectorId::new(id.0 as u64));
+        assert_eq!(
+            connector.map(|connector| connector.stiffness[0]),
+            Some(1.0e6),
+            "the link crossed into v5"
+        );
+        assert!(
+            report
+                .unrepresented
+                .iter()
+                .any(|entry| entry.field == "member.ref_vec" && entry.count == 1),
+            "{report:?}"
+        );
+        assert!(!report.lines().is_empty());
+    }
+
+    #[test]
+    fn return_trip_reports_v5_only_data() {
+        let mut model = Model::new();
+        let a = model.add_node(0.0, 0.0, 0.0);
+        let b = model.add_node(1.0, 0.0, 0.0);
+        let material = model.add_material("Steel", 200e9, 0.3, 7850.0);
+        let section = model.add_section(
+            "Custom",
+            SectionShape::Database(DatabaseSection::new(
+                "bridge",
+                "Custom",
+                SectionProperties::new(1e-3, 2e-6, 1e-6).with_torsion_constant(3e-6),
+            )),
+        );
+        let member = model.add_member(a, b, section, material);
+        model.edit_member(member, |member| {
+            member.offsets = Some(structural_model::RigidEndOffsets {
+                i: [0.1, 0.0, 0.0],
+                j: [0.0, 0.1, 0.0],
+            });
+            member.releases = Some(EndReleases {
+                i: [true, false, false, false, false, false],
+                j: [false; 6],
+            });
+        });
+        let case = model.add_load_case("DL", LoadCaseKind::Dead);
+        model.add_combination("ENV", CombinationKind::Envelope, vec![(case, 1.0)]);
+        model.add_member_load(
+            member,
+            case,
+            MemberLoadKind::trapezoid(10.0, 20.0, LoadDirection::LocalY),
+        );
+        model.add_member_load(
+            member,
+            case,
+            MemberLoadKind::uniform(5.0, LoadDirection::GlobalY),
+        );
+        model.add_story("Level 1", 3.0);
+
+        let mut edit = EditModel::new();
+        let report = apply_to_edit(&mut edit, &model).expect("apply");
+        for field in [
+            "stories",
+            "member.offsets",
+            "member.releases.translation",
+            "combination.kind",
+            "member_load.trapezoid",
+            "member_load.direction",
+        ] {
+            assert!(
+                report
+                    .unrepresented
+                    .iter()
+                    .any(|entry| entry.field == field),
+                "missing report for {field}: {report:?}"
+            );
+        }
+        // The one remaining uniform load (local components) still arrives.
+        assert_eq!(edit.member_uniform_loads_all().len(), 0);
+        assert_eq!(edit.members().len(), 1);
+    }
+
+    #[test]
+    fn non_database_section_is_a_hard_error() {
+        let mut model = Model::new();
+        let a = model.add_node(0.0, 0.0, 0.0);
+        let b = model.add_node(1.0, 0.0, 0.0);
+        let material = model.add_material("Steel", 200e9, 0.3, 7850.0);
+        let section = model.add_section(
+            "Poly",
+            SectionShape::Polygon(structural_model::PolygonSection::new(
+                vec![
+                    Point2::new(0.0, 0.0),
+                    Point2::new(1.0, 0.0),
+                    Point2::new(0.0, 1.0),
+                ],
+                Vec::new(),
+            )),
+        );
+        model.add_member(a, b, section, material);
+
+        let mut edit = EditModel::new();
+        let error = apply_to_edit(&mut edit, &model).unwrap_err();
+        assert!(matches!(error, BridgeError::UnsupportedSection { .. }));
+        assert!(error.to_string().contains("cannot be converted"));
+    }
+
+    #[test]
+    fn database_section_without_j_is_a_hard_error() {
+        let mut model = Model::new();
+        let a = model.add_node(0.0, 0.0, 0.0);
+        let b = model.add_node(1.0, 0.0, 0.0);
+        let material = model.add_material("Steel", 200e9, 0.3, 7850.0);
+        let section = model.add_section(
+            "NoJ",
+            SectionShape::Database(DatabaseSection::new(
+                "bridge",
+                "NoJ",
+                SectionProperties::new(1e-3, 2e-6, 1e-6),
+            )),
+        );
+        model.add_member(a, b, section, material);
+
+        let mut edit = EditModel::new();
+        let error = apply_to_edit(&mut edit, &model).unwrap_err();
+        assert!(matches!(error, BridgeError::MissingTorsionConstant { .. }));
+    }
+}

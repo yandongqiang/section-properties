@@ -30,12 +30,14 @@
 //!
 //! ## Identity and references
 //!
-//! [`NodeId`], [`MemberId`], [`SectionId`], [`MaterialId`], [`StoryId`],
-//! [`LoadCaseId`], [`LoadCombinationId`] and [`LoadId`] are transparent
-//! newtypes over `u64`. They are allocated from counters stored in the model
-//! and are never reused after removal. Members reference sections and
+//! [`NodeId`], [`MemberId`], [`ConnectorId`], [`SectionId`], [`MaterialId`],
+//! [`StoryId`], [`LoadCaseId`], [`LoadCombinationId`] and [`LoadId`] are
+//! transparent newtypes over `u64`. They are allocated from counters stored in
+//! the model and are never reused after removal. Members reference sections and
 //! materials by id, so editing a section/material affects every member that
-//! uses it. A [`LoadId`] is unique across nodal and member loads.
+//! uses it. A [`LoadId`] is unique across nodal and member loads. Connectors
+//! reference their two end nodes; grounded springs live on
+//! [`NodeSupport::springs`].
 //!
 //! ## Revision policy
 //!
@@ -48,9 +50,11 @@
 //!
 //! Removal cascades:
 //!
-//! * node → its nodal loads, incident members, and those members' loads;
+//! * node → its nodal loads, incident members and connectors, and those
+//!   members' loads;
 //! * section/material → referencing members and their member loads;
 //! * member → its member loads;
+//! * connector → only the connector;
 //! * story → `Node::story = None` (nodes and loads stay);
 //! * load case → its nodal and member loads, plus its terms in combinations
 //!   (combinations stay);
@@ -73,15 +77,17 @@
 //! ## Validation
 //!
 //! [`Model::validate`] returns structural errors: duplicate ids, dangling
-//! references (including a load's `case`/`node`/`member`), identical end
-//! nodes, zero-length members, invalid material constants, invalid section
-//! geometry/properties, non-finite load magnitudes and a point load positioned
-//! outside `[0, 1]`.
+//! references (including a load's `case`/`node`/`member` and a connector's
+//! `start`/`end`), identical end nodes, zero-length members, invalid material
+//! constants, invalid section geometry/properties, non-finite load magnitudes,
+//! a point load positioned outside `[0, 1]`, and a connector with non-finite
+//! or negative stiffness or with no stiffness at all.
 //! [`Model::validate_report`] additionally returns warnings for unreferenced
 //! but harmless sections/materials/load cases.
 
 #![forbid(unsafe_code)]
 
+pub mod connector;
 pub mod element;
 pub mod ids;
 pub mod load;
@@ -94,9 +100,11 @@ pub mod persistence;
 pub mod section;
 pub mod validation;
 
+pub use connector::{Connector, STIFFNESS_COMPONENTS};
 pub use element::{ElementKind, EndReleases, Member, RigidEndOffsets};
 pub use ids::{
-    LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId, StoryId,
+    ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
+    StoryId,
 };
 pub use load::{CombinationKind, LoadCase, LoadCaseKind, LoadCombination};
 pub use loads::{LoadDirection, LoadProjection, Loads, MemberLoad, MemberLoadKind, NodalLoad};

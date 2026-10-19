@@ -1846,6 +1846,10 @@ impl ModelSummary {
                     .to_string(),
             );
         }
+        // Diagnostics from the schema-v5 load bridge (fields the model format
+        // could not carry).  Surfaced here so the Analysis panel's
+        // "Warnings / errors" list shows them instead of losing them.
+        warnings.extend(model.load_warnings().iter().cloned());
 
         Self {
             n_nodes,

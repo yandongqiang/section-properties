@@ -5,9 +5,11 @@
 //! failing the model.
 
 use crate::ZERO_LENGTH_TOLERANCE_M;
+use crate::connector::Connector;
 use crate::element::Member;
 use crate::ids::{
-    LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId, StoryId,
+    ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
+    StoryId,
 };
 use crate::loads::{MemberLoad, MemberLoadKind, NodalLoad};
 use crate::model::Model;
@@ -24,6 +26,8 @@ pub enum EntityKind {
     Material,
     Section,
     Member,
+    /// A two-node elastic connector.
+    Connector,
     LoadCase,
     LoadCombination,
     /// A nodal or member load (both share one id namespace).
@@ -38,6 +42,7 @@ impl fmt::Display for EntityKind {
             EntityKind::Material => "material",
             EntityKind::Section => "section",
             EntityKind::Member => "member",
+            EntityKind::Connector => "connector",
             EntityKind::LoadCase => "load case",
             EntityKind::LoadCombination => "load combination",
             EntityKind::Load => "load",
@@ -73,6 +78,19 @@ pub enum ModelError {
     IdenticalEndNodes { member: MemberId, node: NodeId },
     /// Two distinct nodes coincident in space produce a zero-length member.
     ZeroLengthMember { member: MemberId, length: f64 },
+    /// A connector's start and end ids are the same.
+    IdenticalConnectorEndNodes {
+        connector: ConnectorId,
+        node: NodeId,
+    },
+    /// A connector stiffness or reference-vector component is invalid.
+    InvalidConnector {
+        connector: ConnectorId,
+        field: &'static str,
+        value: f64,
+    },
+    /// Every stiffness component of a connector is zero.
+    ZeroConnectorStiffness { connector: ConnectorId },
     /// A material property is non-positive or non-finite.
     InvalidMaterialProperty {
         material: MaterialId,
@@ -175,6 +193,18 @@ impl fmt::Display for ModelError {
             ModelError::ZeroLengthMember { member, length } => {
                 write!(f, "member {member} has zero length ({length} m)")
             }
+            ModelError::IdenticalConnectorEndNodes { connector, node } => {
+                write!(f, "connector {connector} starts and ends at node {node}")
+            }
+            ModelError::InvalidConnector {
+                connector,
+                field,
+                value,
+            } => write!(f, "connector {connector} has invalid {field}: {value}"),
+            ModelError::ZeroConnectorStiffness { connector } => write!(
+                f,
+                "connector {connector} has no stiffness (at least one component must be non-zero)"
+            ),
             ModelError::InvalidMaterialProperty {
                 material,
                 property,
@@ -309,6 +339,11 @@ impl Model {
             &mut report.errors,
         );
         report_duplicates(
+            self.connectors().iter().map(|connector| connector.id.0),
+            EntityKind::Connector,
+            &mut report.errors,
+        );
+        report_duplicates(
             self.load_cases().iter().map(|case| case.id.0),
             EntityKind::LoadCase,
             &mut report.errors,
@@ -384,6 +419,10 @@ impl Model {
 
         for member in self.members() {
             validate_member(self, member, &mut report.errors);
+        }
+
+        for connector in self.connectors() {
+            validate_connector(self, connector, &mut report.errors);
         }
 
         for case in self.load_cases() {
@@ -594,6 +633,58 @@ fn validate_member(model: &Model, member: &Member, errors: &mut Vec<ModelError>)
                     value,
                 });
             }
+        }
+    }
+}
+
+fn validate_connector(model: &Model, connector: &Connector, errors: &mut Vec<ModelError>) {
+    if model.node(connector.start).is_none() {
+        errors.push(ModelError::DanglingReference {
+            source: EntityKind::Connector,
+            source_id: connector.id.0,
+            target: EntityKind::Node,
+            target_id: connector.start.0,
+            field: "start",
+        });
+    }
+    if model.node(connector.end).is_none() {
+        errors.push(ModelError::DanglingReference {
+            source: EntityKind::Connector,
+            source_id: connector.id.0,
+            target: EntityKind::Node,
+            target_id: connector.end.0,
+            field: "end",
+        });
+    }
+    if connector.start == connector.end {
+        errors.push(ModelError::IdenticalConnectorEndNodes {
+            connector: connector.id,
+            node: connector.start,
+        });
+    }
+
+    for (field, value) in connector.stiffness_components() {
+        if !value.is_finite() || value < 0.0 {
+            errors.push(ModelError::InvalidConnector {
+                connector: connector.id,
+                field,
+                value,
+            });
+        }
+    }
+    if connector.stiffness.iter().all(|value| *value == 0.0) {
+        errors.push(ModelError::ZeroConnectorStiffness {
+            connector: connector.id,
+        });
+    }
+
+    for (index, value) in connector.ref_vec.iter().enumerate() {
+        if !value.is_finite() {
+            errors.push(ModelError::InvalidConnector {
+                connector: connector.id,
+                field: ["ref_vec.x", "ref_vec.y", "ref_vec.z"][index],
+                value: *value,
+            });
         }
     }
 }

@@ -6,17 +6,19 @@
 //! [`Model::revision`] exactly once. Read-only accessors, `validate`,
 //! serialisation and deserialisation never change it. A failed `insert_*`
 //! (duplicate id) or a no-op `remove_*` does not bump it. The revision is
-//! serialised with the model and restored verbatim.
+//! serialised with the model and restored verbatim. [`Model::set_next_ids`]
+//! changes bookkeeping only and never bumps the revision.
 //!
 //! # Removal semantics
 //!
 //! Removal **cascades** and is documented per method:
 //!
-//! * removing a node removes every member incident to it, its nodal loads and
-//!   the member loads of those incident members;
+//! * removing a node removes every member and connector incident to it, its
+//!   nodal loads and the member loads of those incident members;
 //! * removing a section or material removes every member that references it
 //!   and those members' loads;
 //! * removing a member removes its member loads;
+//! * removing a connector removes only the connector;
 //! * removing a story sets `Node::story` to `None` (nodes and loads are kept);
 //! * removing a load case removes its nodal and member loads and its terms
 //!   from every combination (the combination itself is kept, possibly with no
@@ -25,9 +27,11 @@
 //!
 //! Identifiers of removed entities are retired: counters only move forward.
 
+use crate::connector::Connector;
 use crate::element::Member;
 use crate::ids::{
-    LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId, StoryId,
+    ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
+    StoryId,
 };
 use crate::load::{CombinationKind, LoadCase, LoadCombination};
 use crate::loads::{Loads, MemberLoad, MemberLoadKind, NodalLoad};
@@ -42,24 +46,31 @@ use serde::{Deserialize, Serialize};
 /// They survive serialisation, so reopening a file never reuses an id that was
 /// retired before saving. Explicit `insert_*` calls advance the relevant
 /// counter past the inserted id.
+///
+/// The fields are public so an application that owns its own id space (the
+/// viewport bridge) can round-trip its counters through [`Model::next_ids`] /
+/// [`Model::set_next_ids`]. See [`Model::set_next_ids`] for the revision and
+/// floor policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdCounters {
     #[serde(default)]
-    next_story: u64,
+    pub next_story: u64,
     #[serde(default)]
-    next_node: u64,
+    pub next_node: u64,
     #[serde(default)]
-    next_material: u64,
+    pub next_material: u64,
     #[serde(default)]
-    next_section: u64,
+    pub next_section: u64,
     #[serde(default)]
-    next_member: u64,
+    pub next_member: u64,
     #[serde(default)]
-    next_load_case: u64,
+    pub next_connector: u64,
     #[serde(default)]
-    next_load_combination: u64,
+    pub next_load_case: u64,
     #[serde(default)]
-    next_load: u64,
+    pub next_load_combination: u64,
+    #[serde(default)]
+    pub next_load: u64,
 }
 
 impl Default for IdCounters {
@@ -70,11 +81,18 @@ impl Default for IdCounters {
             next_material: 1,
             next_section: 1,
             next_member: 1,
+            next_connector: 1,
             next_load_case: 1,
             next_load_combination: 1,
             next_load: 1,
         }
     }
+}
+
+/// One past the largest id in `ids`, or `fallback` when the collection is
+/// empty.
+fn counter_floor(ids: impl Iterator<Item = u64>, fallback: u64) -> u64 {
+    ids.max().map(|id| id.saturating_add(1)).unwrap_or(fallback)
 }
 
 fn next_free(current: &mut u64, is_taken: impl Fn(u64) -> bool) -> u64 {
@@ -110,6 +128,8 @@ pub struct Model {
     #[serde(default)]
     members: Vec<Member>,
     #[serde(default)]
+    connectors: Vec<Connector>,
+    #[serde(default)]
     load_cases: Vec<LoadCase>,
     #[serde(default)]
     load_combinations: Vec<LoadCombination>,
@@ -136,6 +156,7 @@ impl Model {
             materials: Vec::new(),
             sections: Vec::new(),
             members: Vec::new(),
+            connectors: Vec::new(),
             load_cases: Vec::new(),
             load_combinations: Vec::new(),
             loads: Loads::new(),
@@ -147,6 +168,75 @@ impl Model {
     /// Current model revision.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// The id-allocation counters, including retired ids.
+    ///
+    /// The counters are bookkeeping, not engineering data: reading them never
+    /// bumps the revision.
+    pub fn next_ids(&self) -> &IdCounters {
+        &self.next_ids
+    }
+
+    /// Replaces the id-allocation counters.
+    ///
+    /// # Revision policy
+    ///
+    /// This is **bookkeeping**, not an engineering edit, so the revision is
+    /// **not** bumped. The counters are serialised with the model, so an
+    /// external owner (for example the viewport's bridge) can round-trip its
+    /// own allocator through [`Model::next_ids`] / `set_next_ids`.
+    ///
+    /// # Floor policy
+    ///
+    /// Each counter is clamped to at least `max(id) + 1` for the entities
+    /// currently in the model, so a stale or zero counter can never make
+    /// [`Model::add_*`] hand out an id that is already taken. Empty
+    /// collections accept the supplied value unchanged (the application's
+    /// counters legitimately start at `0`). Counters may be set *higher* than
+    /// the floor to preserve ids retired before the model was built.
+    ///
+    /// Deserialisation restores the serialised counters verbatim; allocation
+    /// still skips taken ids, so the no-reuse guarantee does not depend on
+    /// this clamp.
+    pub fn set_next_ids(&mut self, mut counters: IdCounters) {
+        counters.next_story = counters.next_story.max(counter_floor(
+            self.stories.iter().map(|story| story.id.0),
+            0,
+        ));
+        counters.next_node = counters
+            .next_node
+            .max(counter_floor(self.nodes.iter().map(|node| node.id.0), 0));
+        counters.next_material = counters.next_material.max(counter_floor(
+            self.materials.iter().map(|material| material.id.0),
+            0,
+        ));
+        counters.next_section = counters.next_section.max(counter_floor(
+            self.sections.iter().map(|section| section.id.0),
+            0,
+        ));
+        counters.next_member = counters.next_member.max(counter_floor(
+            self.members.iter().map(|member| member.id.0),
+            0,
+        ));
+        counters.next_connector = counters.next_connector.max(counter_floor(
+            self.connectors.iter().map(|connector| connector.id.0),
+            0,
+        ));
+        counters.next_load_case = counters.next_load_case.max(counter_floor(
+            self.load_cases.iter().map(|case| case.id.0),
+            0,
+        ));
+        counters.next_load_combination = counters.next_load_combination.max(counter_floor(
+            self.load_combinations
+                .iter()
+                .map(|combination| combination.id.0),
+            0,
+        ));
+        counters.next_load = counters
+            .next_load
+            .max(counter_floor(self.loads.ids().map(|id| id.0), 0));
+        self.next_ids = counters;
     }
 
     fn touch(&mut self) {
@@ -205,6 +295,16 @@ impl Model {
     /// Finds a member by id.
     pub fn member(&self, id: MemberId) -> Option<&Member> {
         self.members.iter().find(|member| member.id == id)
+    }
+
+    /// All two-node elastic connectors, in insertion order.
+    pub fn connectors(&self) -> &[Connector] {
+        &self.connectors
+    }
+
+    /// Finds a connector by id.
+    pub fn connector(&self, id: ConnectorId) -> Option<&Connector> {
+        self.connectors.iter().find(|connector| connector.id == id)
     }
 
     /// All load cases, in insertion order.
@@ -367,6 +467,31 @@ impl Model {
         id
     }
 
+    /// Adds a two-node elastic connector and returns its new id.
+    ///
+    /// `stiffness` is `[axial, shear_y, shear_z, torsion, bending_y,
+    /// bending_z]` in the connector's local axes. The reference vector
+    /// defaults to global `+Z`; use [`Model::edit_connector`] to set it.
+    /// References and stiffness are not checked here: building/importing may
+    /// temporarily leave the model invalid, and [`Model::validate`] is the
+    /// integrity boundary.
+    pub fn add_connector(
+        &mut self,
+        start: NodeId,
+        end: NodeId,
+        stiffness: [f64; 6],
+    ) -> ConnectorId {
+        let id = ConnectorId::new(next_free(&mut self.next_ids.next_connector, |candidate| {
+            self.connectors
+                .iter()
+                .any(|connector| connector.id.0 == candidate)
+        }));
+        self.connectors
+            .push(Connector::new(id, start, end, stiffness));
+        self.touch();
+        id
+    }
+
     /// Adds a load case with self weight excluded and returns its new id.
     pub fn add_load_case(
         &mut self,
@@ -510,6 +635,20 @@ impl Model {
         Ok(())
     }
 
+    /// Inserts a two-node elastic connector with an explicit id.
+    pub fn insert_connector(&mut self, connector: Connector) -> Result<(), ModelError> {
+        if self.connector(connector.id).is_some() {
+            return Err(ModelError::DuplicateId {
+                entity: EntityKind::Connector,
+                id: connector.id.0,
+            });
+        }
+        observe_id(&mut self.next_ids.next_connector, connector.id.0);
+        self.connectors.push(connector);
+        self.touch();
+        Ok(())
+    }
+
     /// Inserts a load case with an explicit id.
     pub fn insert_load_case(&mut self, case: LoadCase) -> Result<(), ModelError> {
         if self.load_case(case.id).is_some() {
@@ -629,6 +768,24 @@ impl Model {
         true
     }
 
+    /// Edits a connector in place. Returns `false` if the id does not exist.
+    ///
+    /// The revision is bumped whenever the connector exists (a no-op closure is
+    /// indistinguishable from a real edit). References and stiffness are not
+    /// re-checked; call [`Model::validate`] after editing.
+    pub fn edit_connector(&mut self, id: ConnectorId, edit: impl FnOnce(&mut Connector)) -> bool {
+        let Some(connector) = self
+            .connectors
+            .iter_mut()
+            .find(|connector| connector.id == id)
+        else {
+            return false;
+        };
+        edit(connector);
+        self.touch();
+        true
+    }
+
     /// Edits a load case in place. Returns `false` if the id does not exist.
     pub fn edit_load_case(&mut self, id: LoadCaseId, edit: impl FnOnce(&mut LoadCase)) -> bool {
         let Some(case) = self.load_cases.iter_mut().find(|case| case.id == id) else {
@@ -704,8 +861,10 @@ impl Model {
         true
     }
 
-    /// Removes a node, its nodal loads, and every member incident to it
-    /// together with those members' loads.
+    /// Removes a node, its nodal loads, every member and connector incident to
+    /// it, and those members' loads.
+    ///
+    /// The revision is bumped once, regardless of how many entities cascade.
     pub fn remove_node(&mut self, id: NodeId) -> bool {
         let Some(index) = self.nodes.iter().position(|node| node.id == id) else {
             return false;
@@ -719,6 +878,8 @@ impl Model {
         self.nodes.remove(index);
         self.members
             .retain(|member| member.start != id && member.end != id);
+        self.connectors
+            .retain(|connector| connector.start != id && connector.end != id);
         self.loads.remove_nodal_on_node(id);
         self.prune_member_loads(&removed_members);
         self.touch();
@@ -770,6 +931,22 @@ impl Model {
         };
         self.members.remove(index);
         self.prune_member_loads(&[id]);
+        self.touch();
+        true
+    }
+
+    /// Removes a two-node connector. Nothing else references it, so nothing
+    /// cascades. Returns `false` if the id does not exist (and does not bump
+    /// the revision).
+    pub fn remove_connector(&mut self, id: ConnectorId) -> bool {
+        let Some(index) = self
+            .connectors
+            .iter()
+            .position(|connector| connector.id == id)
+        else {
+            return false;
+        };
+        self.connectors.remove(index);
         self.touch();
         true
     }

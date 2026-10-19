@@ -24,6 +24,7 @@ use crate::edit_model::{
     EditMember, EditModel, EditNode, EditSpring, LoadCaseId, MemberId, MemberPointLoad3D,
     MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
 };
+use crate::model_bridge;
 use crate::section_def::SectionDef;
 use structural_analysis::{FrameSection3D, SpringStiffness};
 
@@ -1322,6 +1323,70 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
     Ok(model)
 }
 
+// ── Schema-v5 bridge (the production read path) ───────────────────────
+
+/// Run a legacy [`EditModel`] through the schema-v5 bridge and back.
+///
+/// The legacy construction is the **reference** model: this function never
+/// invents engineering data, it only re-expresses the reference in v5,
+/// validates the v5 model, and rebuilds an `EditModel` from it.  The
+/// reference's app-only data that v5 cannot store (support list details and
+/// the exact member `ref_vec`) is then carried across explicitly — see
+/// [`model_bridge::restore_unrepresented`] — so production loading produces
+/// the same `EditModel` as the legacy path.  Two-node links now travel through
+/// v5 as first-class connectors.
+///
+/// A v5 validation error fails the load with every error listed; a bridge
+/// report becomes warning text for the Analysis panel's diagnostics list (and
+/// the process log written by [`load_project_with_section`]).
+fn through_bridge(reference: EditModel) -> Result<(EditModel, Vec<String>), PersistenceError> {
+    let (v5, forward) = model_bridge::to_model(&reference);
+    if let Err(errors) = v5.validate() {
+        let detail = errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(PersistenceError::Validation(format!(
+            "structural model validation failed: {detail}"
+        )));
+    }
+    let mut model = EditModel::new();
+    let backward = model_bridge::apply_to_edit(&mut model, &v5).map_err(|error| {
+        PersistenceError::Validation(format!("model bridge failed: {error}"))
+    })?;
+
+    // Schema-v5 gaps: only the legacy document carries these.
+    model_bridge::restore_unrepresented(&mut model, &reference);
+
+    let mut warnings = forward.lines();
+    warnings.extend(backward.lines());
+    model.set_load_warnings(warnings.clone());
+    Ok((model, warnings))
+}
+
+fn dto_to_model_bridged(dto: &ModelFileV1) -> Result<(EditModel, Vec<String>), PersistenceError> {
+    through_bridge(dto_to_model(dto)?)
+}
+
+fn dto_v2_to_model_bridged(
+    dto: &ModelFileV2,
+) -> Result<(EditModel, Vec<String>), PersistenceError> {
+    through_bridge(dto_v2_to_model(dto)?)
+}
+
+fn dto_v3_to_model_bridged(
+    dto: &ModelFileV3,
+) -> Result<(EditModel, Vec<String>), PersistenceError> {
+    through_bridge(dto_v3_to_model(dto)?)
+}
+
+fn dto_v4_to_model_bridged(
+    dto: &ModelFileV4,
+) -> Result<(EditModel, Vec<String>), PersistenceError> {
+    through_bridge(dto_v4_to_model(dto)?)
+}
+
 // ── Validation ───────────────────────────────────────────────────────
 
 /// Validate a DTO before converting to EditModel.
@@ -1535,6 +1600,12 @@ fn validate_dto(dto: &ModelFileV1) -> Result<(), PersistenceError> {
 pub struct LoadedProject {
     pub model: EditModel,
     pub section: Option<SectionDef>,
+    /// Bridge warnings: fields the schema-v5 model could not carry losslessly.
+    ///
+    /// The same lines are also available from
+    /// [`EditModel::load_warnings`], which the Analysis panel renders in its
+    /// "Warnings / errors" list.  An empty list means the load was lossless.
+    pub warnings: Vec<String>,
 }
 
 /// Serialize an EditModel to a JSON string (no section state).
@@ -1585,33 +1656,41 @@ pub fn deserialize_loaded_project(json: &str) -> Result<LoadedProject, Persisten
         1 => {
             let file: ProjectFileV1 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+            let (model, warnings) = dto_to_model_bridged(&file.model)?;
             Ok(LoadedProject {
-                model: dto_to_model(&file.model)?,
+                model,
                 section: None,
+                warnings,
             })
         }
         2 => {
             let file: ProjectFileV2 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+            let (model, warnings) = dto_v2_to_model_bridged(&file.model)?;
             Ok(LoadedProject {
-                model: dto_v2_to_model(&file.model)?,
+                model,
                 section: None,
+                warnings,
             })
         }
         3 => {
             let file: ProjectFileV3 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+            let (model, warnings) = dto_v3_to_model_bridged(&file.model)?;
             Ok(LoadedProject {
-                model: dto_v3_to_model(&file.model)?,
+                model,
                 section: file.section,
+                warnings,
             })
         }
         4 => {
             let file: ProjectFileV4 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+            let (model, warnings) = dto_v4_to_model_bridged(&file.model)?;
             Ok(LoadedProject {
-                model: dto_v4_to_model(&file.model)?,
+                model,
                 section: file.section,
+                warnings,
             })
         }
         found => Err(PersistenceError::UnsupportedVersion {
@@ -1680,7 +1759,14 @@ pub fn load_project(path: &Path) -> Result<EditModel, PersistenceError> {
 pub fn load_project_with_section(path: &Path) -> Result<LoadedProject, PersistenceError> {
     let contents =
         std::fs::read_to_string(path).map_err(|e| PersistenceError::IoError(e.to_string()))?;
-    deserialize_loaded_project(&contents)
+    let loaded = deserialize_loaded_project(&contents)?;
+    // The message dock gets these through `EditModel::load_warnings` (rendered
+    // by the Analysis panel); mirror them to the process log as well so a
+    // headless/CI run still sees that the load was not lossless.
+    for warning in &loaded.warnings {
+        eprintln!("project load warning: {warning}");
+    }
+    Ok(loaded)
 }
 
 // ── Project path resolution (Open / Save) ────────────────────────────
@@ -2978,5 +3064,206 @@ mod tests {
         let err = deserialize_project(json).unwrap_err();
         assert!(matches!(err, PersistenceError::Validation(_)));
         assert!(err.to_string().contains("load case"));
+    }
+
+    // ── Schema-v5 bridge: the production read path ───────────────────
+
+    fn connector_ids(model: &EditModel) -> Vec<(u32, u32, u32, f64)> {
+        model
+            .springs()
+            .iter()
+            .map(|spring| {
+                (
+                    spring.id.0,
+                    spring.node_i.0,
+                    spring.node_j.0,
+                    spring.stiffness.axial,
+                )
+            })
+            .collect()
+    }
+
+    fn ground_connector_ids(model: &EditModel) -> Vec<(u32, u32, usize, f64)> {
+        model
+            .ground_springs()
+            .iter()
+            .map(|spring| (spring.id.0, spring.node.0, spring.dof, spring.stiffness))
+            .collect()
+    }
+
+    /// The legacy build and the bridge build must be the same model.
+    fn assert_bridge_matches_reference(reference: &EditModel, bridged: &EditModel) {
+        assert_eq!(
+            reference.fingerprint(),
+            bridged.fingerprint(),
+            "engineering fingerprint"
+        );
+        assert_eq!(reference.active_case(), bridged.active_case());
+        assert_eq!(reference.next_connector_id(), bridged.next_connector_id());
+        assert_eq!(connector_ids(reference), connector_ids(bridged));
+        assert_eq!(
+            ground_connector_ids(reference),
+            ground_connector_ids(bridged)
+        );
+    }
+
+    fn v4_bridge_fixture() -> EditModel {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(4.0, 0.0, 3.0).unwrap();
+        let d = m.add_node(0.0, 0.0, 3.0).unwrap();
+
+        let bottom = m.add_member(a, b).unwrap();
+        let column = m.add_member(b, c).unwrap();
+        let beam = m.add_member(d, c).unwrap();
+        m.set_member_section(bottom, 200e9, 80e9, 1e-3, 2e-6, 1e-6, 3e-6)
+            .unwrap();
+        m.set_member_section(column, 210e9, 81e9, 1e-3, 4e-6, 2e-6, 6e-6)
+            .unwrap();
+        m.set_member_section(beam, 200e9, 80e9, 2e-3, 4e-6, 2e-6, 6e-6)
+            .unwrap();
+        m.set_member_density(beam, 2700.0).unwrap();
+        // Non-canonical reference vector: v5 keeps only beta, the load path
+        // restores the exact vector.
+        m.set_member_ref_vec(column, [1.0, 0.0, 0.0]).unwrap();
+        m.set_member_ref_vec(beam, [0.0, 2.0, 0.0]).unwrap();
+        m.set_member_releases(column, [false, false, true, true, false, false])
+            .unwrap();
+
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+        m.set_support(
+            d,
+            SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), None, None, None]),
+        )
+        .unwrap();
+        m.add_ground_spring(c, 5, 2.5e5).unwrap();
+        // A two-node link is a schema-v5 gap; the load path must carry it over
+        // and warn.
+        m.add_spring(a, b, SpringStiffness::axial(1.0e6), [0.0, 0.0, 1.0])
+            .unwrap();
+
+        m.set_case_self_weight(LoadCaseId(0), true).unwrap();
+        let ll = m.add_load_case("LL").unwrap();
+        m.set_nodal_load(
+            d,
+            NodalLoadSpec::new(0.0, 0.0, -9.0e3, 0.0, 0.0, 0.0),
+        )
+        .unwrap();
+        m.set_member_uniform_load(bottom, MemberUniformLoad3D::new(0.0, -1e3, 0.0))
+            .unwrap();
+        m.add_member_point_load(beam, MemberPointLoad3D::new(0.5, 0.0, -2e3, 0.0))
+            .unwrap();
+        m.set_active_case(ll).unwrap();
+        m.set_nodal_load(
+            c,
+            NodalLoadSpec::new(1e3, 0.0, 0.0, 0.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let combo = m.add_load_combination("1.35DL+1.4LL").unwrap();
+        m.set_combination_terms(
+            combo,
+            vec![
+                ComboTerm {
+                    case: LoadCaseId(0),
+                    factor: 1.35,
+                },
+                ComboTerm {
+                    case: ll,
+                    factor: 1.4,
+                },
+            ],
+        )
+        .unwrap();
+        m.set_active_case(LoadCaseId(0)).unwrap();
+        m
+    }
+
+    #[test]
+    fn v4_load_through_the_bridge_matches_the_legacy_path() {
+        let reference = v4_bridge_fixture();
+        let json = serialize_project(&reference).unwrap();
+        let file: ProjectFileV4 = serde_json::from_str(&json).unwrap();
+
+        let legacy = dto_v4_to_model(&file.model).unwrap();
+        let bridged = deserialize_project(&json).unwrap();
+
+        assert_bridge_matches_reference(&legacy, &bridged);
+        // The v5 model must be structurally valid.
+        let (v5, _) = crate::model_bridge::to_model(&legacy);
+        assert!(v5.validate().is_ok(), "{:?}", v5.validate());
+        // The two-node link is carried through v5, keeping its app id.
+        assert_eq!(bridged.springs().len(), 1);
+        assert_eq!(bridged.springs()[0].id, legacy.springs()[0].id);
+        assert!(
+            !bridged
+                .load_warnings()
+                .iter()
+                .any(|warning| warning.contains("springs")),
+            "links are representable now: {:?}",
+            bridged.load_warnings()
+        );
+    }
+
+    #[test]
+    fn v1_load_through_the_bridge_matches_the_legacy_path() {
+        let json = r#"{"format_version":1,"model":{"next_node_id":3,"next_member_id":2,"nodes":[{"id":0,"x":0.0,"y":0.0,"z":0.0},{"id":1,"x":3.0,"y":0.0,"z":0.0},{"id":2,"x":3.0,"y":0.0,"z":2.5}],"members":[{"id":0,"node_i":0,"node_j":1,"ref_vec":[0.0,0.0,1.0],"e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6},{"id":1,"node_i":1,"node_j":2,"ref_vec":[1.0,0.0,0.0],"e":210e9,"g":81e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}],"supports":[{"node_id":0,"dofs":[0.0,0.0,0.0,0.0,0.0,0.0]}],"nodal_loads":[{"node_id":2,"fx":0.0,"fy":-1500.0,"fz":0.0,"mx":0.0,"my":0.0,"mz":0.0}]}}"#;
+        let file: ProjectFileV1 = serde_json::from_str(json).unwrap();
+
+        let legacy = dto_to_model(&file.model).unwrap();
+        let bridged = deserialize_project(json).unwrap();
+
+        assert_bridge_matches_reference(&legacy, &bridged);
+        assert!(bridged.load_warnings().is_empty(), "{:?}", bridged.load_warnings());
+    }
+
+    /// A member that the legacy checks accept (length ≥ 1e-12) but schema v5
+    /// rejects (≤ 1e-9) must fail the load with the v5 errors listed.
+    #[test]
+    fn v5_validation_failure_fails_the_load_with_a_clear_message() {
+        let json = r#"{"format_version":1,"model":{"next_node_id":2,"next_member_id":1,"nodes":[{"id":0,"x":0.0,"y":0.0,"z":0.0},{"id":1,"x":5e-10,"y":0.0,"z":0.0}],"members":[{"id":0,"node_i":0,"node_j":1,"ref_vec":[0.0,0.0,1.0],"e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}],"supports":[],"nodal_loads":[]}}"#;
+        let error = deserialize_project(json).unwrap_err();
+        assert!(matches!(error, PersistenceError::Validation(_)));
+        let message = error.to_string();
+        assert!(
+            message.contains("structural model validation failed"),
+            "{message}"
+        );
+        assert!(message.contains("zero length"), "{message}");
+    }
+
+    #[test]
+    fn dangling_reference_and_zero_length_fail_the_load() {
+        let dangling = r#"{"format_version":1,"model":{"next_node_id":1,"next_member_id":1,"nodes":[{"id":0,"x":0.0,"y":0.0,"z":0.0}],"members":[{"id":0,"node_i":0,"node_j":42,"ref_vec":[0.0,0.0,1.0],"e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}],"supports":[],"nodal_loads":[]}}"#;
+        let error = deserialize_project(dangling).unwrap_err();
+        assert!(matches!(error, PersistenceError::Validation(_)));
+        assert!(error.to_string().contains("nonexistent node_j 42"));
+
+        let zero = r#"{"format_version":1,"model":{"next_node_id":2,"next_member_id":1,"nodes":[{"id":0,"x":1.0,"y":2.0,"z":3.0},{"id":1,"x":1.0,"y":2.0,"z":3.0}],"members":[{"id":0,"node_i":0,"node_j":1,"ref_vec":[0.0,0.0,1.0],"e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}],"supports":[],"nodal_loads":[]}}"#;
+        let error = deserialize_project(zero).unwrap_err();
+        assert!(matches!(error, PersistenceError::Validation(_)));
+        assert!(error.to_string().contains("zero length"));
+    }
+
+    /// Anything the bridge cannot represent must reach the user: it is in
+    /// `LoadedProject::warnings`, on the model (for the Analysis panel) and in
+    /// `ModelSummary`'s diagnostics list — never silently dropped.
+    #[test]
+    fn bridge_warnings_reach_the_analysis_panel() {
+        let reference = v4_bridge_fixture();
+        let json = serialize_project(&reference).unwrap();
+        let loaded = deserialize_loaded_project(&json).unwrap();
+
+        assert!(!loaded.warnings.is_empty());
+        assert_eq!(loaded.model.load_warnings(), loaded.warnings.as_slice());
+
+        let summary = crate::app_state::ModelSummary::from_model(&loaded.model);
+        for warning in &loaded.warnings {
+            assert!(
+                summary.warnings.contains(warning),
+                "Analysis panel must show {warning:?}: {:?}",
+                summary.warnings
+            );
+        }
     }
 }

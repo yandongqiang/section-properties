@@ -108,6 +108,12 @@ fn sample_model() -> Model {
 
     let diagonal = model.add_member(n1, n3, custom, steel);
 
+    let link = model.add_connector(n1, n3, [1.0e8, 0.0, 0.0, 0.0, 2.0e7, 0.0]);
+    model.edit_connector(link, |connector| {
+        connector.ref_vec = [0.0, 1.0, 0.0];
+        connector.name = Some("Link 1".to_string());
+    });
+
     let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
     model.edit_load_case(dead, |case| {
         case.self_weight = Some(1.0);
@@ -186,6 +192,7 @@ fn v5_serde_round_trip_is_lossless() {
     assert!(value["app"].is_null());
     assert_eq!(value["model"]["sections"].as_array().unwrap().len(), 3);
     assert_eq!(value["model"]["members"].as_array().unwrap().len(), 3);
+    assert_eq!(value["model"]["connectors"].as_array().unwrap().len(), 1);
     assert_eq!(
         value["model"]["loads"]["nodal"].as_array().unwrap().len(),
         1
@@ -1087,4 +1094,277 @@ fn duplicate_load_ids_are_rejected_across_kinds() {
         }
     );
     assert_eq!(model.revision(), revision, "a failed insert does not bump");
+}
+
+// ── Connectors (two-node elastic links) ──────────────────────────────
+
+/// Two nodes and nothing else; enough for connector tests.
+fn connector_base() -> (Model, NodeId, NodeId) {
+    let mut model = Model::new();
+    let n1 = model.add_node(0.0, 0.0, 0.0);
+    let n2 = model.add_node(1.0, 0.0, 0.0);
+    (model, n1, n2)
+}
+
+#[test]
+fn connector_serde_crud_and_ids() {
+    let (mut model, n1, n2) = connector_base();
+    let id = model.add_connector(n1, n2, [1.0e6, 2.0e6, 3.0e6, 4.0e6, 5.0e6, 6.0e6]);
+    assert_eq!(id, ConnectorId::new(1));
+
+    assert!(model.edit_connector(id, |connector| {
+        connector.ref_vec = [0.0, 0.0, 2.0];
+        connector.name = Some("K1".to_string());
+    }));
+    let connector = model.connector(id).expect("connector exists");
+    assert_eq!(connector.start, n1);
+    assert_eq!(connector.end, n2);
+    assert_eq!(connector.ref_vec, [0.0, 0.0, 2.0]);
+    assert_eq!(connector.name.as_deref(), Some("K1"));
+    assert_eq!(
+        connector.stiffness_components(),
+        [
+            ("axial", 1.0e6),
+            ("shear_y", 2.0e6),
+            ("shear_z", 3.0e6),
+            ("torsion", 4.0e6),
+            ("bending_y", 5.0e6),
+            ("bending_z", 6.0e6),
+        ]
+    );
+    assert!(model.validate().is_ok());
+    assert!(!model.edit_connector(ConnectorId::new(99), |_| {}));
+
+    let json = model.to_json().expect("serialise");
+    let restored = Model::from_json(&json).expect("deserialise");
+    assert_eq!(restored, model, "connectors and counters round-trip");
+
+    let duplicate = model
+        .insert_connector(Connector::new(id, n1, n2, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
+        .expect_err("duplicate connector id");
+    assert_eq!(
+        duplicate,
+        ModelError::DuplicateId {
+            entity: EntityKind::Connector,
+            id: 1
+        }
+    );
+
+    model
+        .insert_connector(Connector::new(
+            ConnectorId::new(7),
+            n1,
+            n2,
+            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ))
+        .expect("explicit id");
+    assert_eq!(
+        model
+            .add_connector(n1, n2, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            .get(),
+        8,
+        "explicit inserts advance the counter"
+    );
+
+    let revision = model.revision();
+    assert!(model.remove_connector(id));
+    assert_eq!(model.revision(), revision + 1);
+    assert!(model.connector(id).is_none());
+    assert!(!model.remove_connector(id), "second removal is a no-op");
+}
+
+#[test]
+fn removing_a_node_cascades_to_incident_connectors_once() {
+    let (mut model, n1, n2) = connector_base();
+    let n3 = model.add_node(2.0, 0.0, 0.0);
+    model.add_connector(n1, n2, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    model.add_connector(n2, n3, [2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let survivor = model.add_connector(n1, n3, [3.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+
+    let revision = model.revision();
+    assert!(model.remove_node(n2));
+
+    assert_eq!(
+        model.connectors().len(),
+        1,
+        "only the non-incident link stays"
+    );
+    assert_eq!(model.connectors()[0].id, survivor);
+    assert_eq!(
+        model.revision(),
+        revision + 1,
+        "the cascade bumps the revision exactly once"
+    );
+}
+
+#[test]
+fn connector_validation_rejects_dangling_and_identical_ends() {
+    let (mut model, n1, _) = connector_base();
+    model
+        .insert_connector(Connector::new(
+            ConnectorId::new(1),
+            n1,
+            NodeId::new(42),
+            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ))
+        .expect("insert");
+    let errors = model.validate().expect_err("dangling end");
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::DanglingReference {
+            source: EntityKind::Connector,
+            field: "end",
+            target: EntityKind::Node,
+            ..
+        }
+    )));
+
+    let (mut model, n1, _) = connector_base();
+    model
+        .insert_connector(Connector::new(
+            ConnectorId::new(1),
+            n1,
+            n1,
+            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ))
+        .expect("insert");
+    let errors = model.validate().expect_err("identical end nodes");
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::IdenticalConnectorEndNodes { connector, node } if *connector == ConnectorId::new(1) && *node == n1
+    )));
+}
+
+#[test]
+fn connector_validation_rejects_invalid_stiffness() {
+    let (mut model, n1, n2) = connector_base();
+    model
+        .insert_connector(
+            Connector::new(
+                ConnectorId::new(1),
+                n1,
+                n2,
+                [1.0, -2.0, f64::NAN, 0.0, 0.0, 0.0],
+            )
+            .with_ref_vec([0.0, f64::INFINITY, 1.0]),
+        )
+        .expect("insert");
+    let errors = model.validate().expect_err("invalid stiffness/ref_vec");
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::InvalidConnector {
+            field: "shear_y",
+            ..
+        }
+    )));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::InvalidConnector {
+            field: "shear_z",
+            ..
+        }
+    )));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::InvalidConnector {
+            field: "ref_vec.y",
+            ..
+        }
+    )));
+
+    let (mut model, n1, n2) = connector_base();
+    model
+        .insert_connector(Connector::new(ConnectorId::new(1), n1, n2, [0.0; 6]))
+        .expect("insert");
+    let errors = model.validate().expect_err("no stiffness");
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::ZeroConnectorStiffness { connector } if *connector == ConnectorId::new(1)
+    )));
+}
+
+#[test]
+fn connector_ids_are_not_reused_after_removal() {
+    let (mut model, n1, n2) = connector_base();
+    let first = model.add_connector(n1, n2, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert!(model.remove_connector(first));
+    let second = model.add_connector(n1, n2, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(second.get(), first.get() + 1);
+}
+
+// ── Id-counter API (F2) ──────────────────────────────────────────────
+
+#[test]
+fn id_counters_survive_json_and_set_next_ids_does_not_bump_revision() {
+    let mut model = sample_model();
+    let mut counters = *model.next_ids();
+    counters.next_story = 100;
+    counters.next_node = 101;
+    counters.next_material = 102;
+    counters.next_section = 103;
+    counters.next_member = 104;
+    counters.next_connector = 105;
+    counters.next_load_case = 106;
+    counters.next_load_combination = 107;
+    counters.next_load = 108;
+
+    let revision = model.revision();
+    model.set_next_ids(counters);
+    assert_eq!(
+        model.revision(),
+        revision,
+        "counters are not engineering data"
+    );
+    assert_eq!(*model.next_ids(), counters);
+
+    let json = model.to_json().expect("serialise");
+    let restored = Model::from_json(&json).expect("deserialise");
+    assert_eq!(*restored.next_ids(), counters, "counters survive JSON");
+    assert_eq!(restored.revision(), revision);
+}
+
+#[test]
+fn set_next_ids_clamps_below_existing_ids() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let member = model.add_member(n1, n2, section, material);
+    let connector = model.add_connector(n1, n2, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let load = model.add_nodal_load(n1, case, [0.0; 6]);
+
+    let mut stale = IdCounters::default();
+    stale.next_story = 0;
+    stale.next_node = 0;
+    stale.next_material = 0;
+    stale.next_section = 0;
+    stale.next_member = 0;
+    stale.next_connector = 0;
+    stale.next_load_case = 0;
+    stale.next_load_combination = 0;
+    stale.next_load = 0;
+    model.set_next_ids(stale);
+
+    let counters = *model.next_ids();
+    assert_eq!(counters.next_story, 2);
+    assert_eq!(counters.next_node, n2.get() + 1);
+    assert_eq!(counters.next_material, material.get() + 1);
+    assert_eq!(counters.next_section, section.get() + 1);
+    assert_eq!(counters.next_member, member.get() + 1);
+    assert_eq!(counters.next_connector, connector.get() + 1);
+    assert_eq!(counters.next_load_case, case.get() + 1);
+    assert_eq!(counters.next_load_combination, 0);
+    assert_eq!(counters.next_load, load.get() + 1);
+
+    // A stale counter can never hand out a taken id.
+    assert_eq!(
+        model.add_member(n1, n2, section, material).get(),
+        member.get() + 1
+    );
+
+    let mut empty = Model::new();
+    empty.set_next_ids(stale);
+    assert_eq!(
+        empty.next_ids().next_node,
+        0,
+        "empty collections accept an application counter that starts at 0"
+    );
 }

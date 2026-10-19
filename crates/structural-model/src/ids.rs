@@ -50,6 +50,10 @@ macro_rules! define_id {
 
 define_id!(NodeId, "Identifier of a [`crate::Node`].");
 define_id!(MemberId, "Identifier of a [`crate::Member`].");
+define_id!(
+    ConnectorId,
+    "Identifier of a [`crate::Connector`] (a two-node elastic link)."
+);
 define_id!(SectionId, "Identifier of a [`crate::Section`].");
 define_id!(MaterialId, "Identifier of a [`crate::Material`].");
 define_id!(StoryId, "Identifier of a [`crate::Story`].");
