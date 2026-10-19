@@ -21,6 +21,7 @@ use viewport_poc::{
     scene::ViewportScene,
     selection::{SelectionSet, SelectionState},
 };
+use structural_analysis::SpringStiffness;
 
 use ui::WorkModule;
 use ui::inspector::RightPanelMode;
@@ -256,6 +257,16 @@ enum BoundaryPopup {
         fz: f64,
         error: Option<String>,
     },
+    /// Elastic link (spring) between two nodes: six local-axis stiffnesses
+    /// plus the orientation reference vector.
+    ElasticLink {
+        node_i: NodeId,
+        node_j: NodeId,
+        anchor: egui::Pos2,
+        stiffness: SpringStiffness,
+        ref_vec: [f64; 3],
+        error: Option<String>,
+    },
 }
 
 impl BoundaryPopup {
@@ -264,7 +275,8 @@ impl BoundaryPopup {
         match self {
             BoundaryPopup::Support { anchor, .. }
             | BoundaryPopup::NodeLoad { anchor, .. }
-            | BoundaryPopup::MemLoad { anchor, .. } => *anchor,
+            | BoundaryPopup::MemLoad { anchor, .. }
+            | BoundaryPopup::ElasticLink { anchor, .. } => *anchor,
         }
     }
 
@@ -273,7 +285,8 @@ impl BoundaryPopup {
         match self {
             BoundaryPopup::Support { error, .. }
             | BoundaryPopup::NodeLoad { error, .. }
-            | BoundaryPopup::MemLoad { error, .. } => error.as_deref(),
+            | BoundaryPopup::MemLoad { error, .. }
+            | BoundaryPopup::ElasticLink { error, .. } => error.as_deref(),
         }
     }
 
@@ -282,7 +295,8 @@ impl BoundaryPopup {
         match self {
             BoundaryPopup::Support { error, .. }
             | BoundaryPopup::NodeLoad { error, .. }
-            | BoundaryPopup::MemLoad { error, .. } => *error = Some(msg),
+            | BoundaryPopup::MemLoad { error, .. }
+            | BoundaryPopup::ElasticLink { error, .. } => *error = Some(msg),
         }
     }
 }

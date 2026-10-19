@@ -6,12 +6,13 @@
 
 use eframe::egui_glow;
 use egui;
-use structural_analysis::Dof3D;
+use structural_analysis::{ContourField, Dof3D};
 
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::camera::{Camera3D, ScreenPos, StandardView};
 use viewport_poc::display::{
-    ResultViewMode, displacement_magnitudes, fmt_eng, magnitude_color, max_abs, normalize,
+    ContourQuantity, ResultViewMode, contour_band_color, contour_values, fmt_eng, magnitude_color,
+    max_abs, normalize,
 };
 use viewport_poc::edit_model::{MemberPointLoad3D, SupportSpec};
 use viewport_poc::project;
@@ -807,13 +808,29 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
 
-        // ── Draw displacement color-coding ──
+        // ── Draw displacement / contour color-coding ──
         // In GPU mode the member prisms are contoured by the renderer; only the
         // node markers (software) and the legend stay on the painter.
-        if app.display.mode == ResultViewMode::Displacement {
+        if matches!(
+            app.display.mode,
+            ResultViewMode::Displacement | ResultViewMode::Contour
+        ) {
             if let Some(result) = app.analysis_result() {
-                let mags = displacement_magnitudes(&result.displacements, scene.n_nodes());
+                let is_contour = app.display.mode == ResultViewMode::Contour;
+                let mags = contour_values(
+                    &result.displacements,
+                    scene.n_nodes(),
+                    if is_contour {
+                        app.display.contour_quantity
+                    } else {
+                        ContourQuantity::Total
+                    },
+                );
                 let max_mag = max_abs(&mags);
+                let n_bands = app.display.contour_bands.max(1);
+                // Contour snaps node colours to discrete bands; the plain
+                // displacement mode keeps the continuous ramp.
+                let field = is_contour.then(|| ContourField::from_values(mags.clone()));
                 if !use_gpu {
                     for (i, &mag) in mags.iter().enumerate() {
                         if app.display.is_node_hidden(scene.node_ids[i]) {
@@ -826,49 +843,68 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         let Some(p) = app.camera.project(pos, w, h) else {
                             continue;
                         };
-                        let t = normalize(mag, max_mag);
-                        let [r, g, b] = magnitude_color(t);
-                        let col = egui::Color32::from_rgb(r, g, b);
-                        let radius = (5.0 + t * 4.0) as f32;
+                        let (col, radius) = match &field {
+                            Some(field) => {
+                                let band = field.band_index(i, n_bands).unwrap_or(0);
+                                let [r, g, b] = contour_band_color(band, n_bands);
+                                (egui::Color32::from_rgb(r, g, b), 6.0)
+                            }
+                            None => {
+                                let t = normalize(mag, max_mag);
+                                let [r, g, b] = magnitude_color(t);
+                                (egui::Color32::from_rgb(r, g, b), (5.0 + t * 4.0) as f32)
+                            }
+                        };
                         painter.circle_filled(scr(&p, rect), radius, col);
                     }
                 }
                 // Legend
-                if max_mag > 0.0 {
-                    let ly = rect.min.y + 20.0;
-                    let lx = rect.max.x - 180.0;
-                    painter.text(
-                        egui::pos2(lx, ly),
-                        egui::Align2::LEFT_TOP,
-                        format!("|u| max = {}", fmt_eng(max_mag)),
-                        egui::FontId::proportional(11.0),
-                        pal.label,
-                    );
-                    for j in 0..40 {
-                        let t = j as f64 / 39.0;
-                        let [r, g, b] = magnitude_color(t);
-                        painter.line_segment(
-                            [
-                                egui::pos2(lx + j as f32 * 3.0, ly + 20.0),
-                                egui::pos2(lx + j as f32 * 3.0, ly + 30.0),
-                            ],
-                            egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(r, g, b)),
+                match &field {
+                    Some(field) => draw_contour_legend(
+                        &painter,
+                        rect,
+                        field,
+                        app.display.contour_quantity,
+                        n_bands,
+                        &pal,
+                    ),
+                    None if max_mag > 0.0 => {
+                        let ly = rect.min.y + 20.0;
+                        let lx = rect.max.x - 180.0;
+                        painter.text(
+                            egui::pos2(lx, ly),
+                            egui::Align2::LEFT_TOP,
+                            format!("|u| max = {}", fmt_eng(max_mag)),
+                            egui::FontId::proportional(11.0),
+                            pal.label,
+                        );
+                        for j in 0..40 {
+                            let t = j as f64 / 39.0;
+                            let [r, g, b] = magnitude_color(t);
+                            painter.line_segment(
+                                [
+                                    egui::pos2(lx + j as f32 * 3.0, ly + 20.0),
+                                    egui::pos2(lx + j as f32 * 3.0, ly + 30.0),
+                                ],
+                                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(r, g, b)),
+                            );
+                        }
+                        painter.text(
+                            egui::pos2(lx, ly + 32.0),
+                            egui::Align2::LEFT_TOP,
+                            "0",
+                            egui::FontId::proportional(9.0),
+                            pal.label,
+                        );
+                        painter.text(
+                            egui::pos2(lx + 120.0, ly + 32.0),
+                            egui::Align2::LEFT_TOP,
+                            fmt_eng(max_mag),
+                            egui::FontId::proportional(9.0),
+                            pal.label,
                         );
                     }
-                    painter.text(
-                        egui::pos2(lx, ly + 32.0),
-                        egui::Align2::LEFT_TOP,
-                        "0",
-                        egui::FontId::proportional(9.0),
-                        pal.label,
-                    );
-                    painter.text(
-                        egui::pos2(lx + 120.0, ly + 32.0),
-                        egui::Align2::LEFT_TOP,
-                        format!("{}", fmt_eng(max_mag)),
-                        egui::FontId::proportional(9.0),
-                        pal.label,
-                    );
+                    None => {}
                 }
             }
         }
@@ -1110,6 +1146,59 @@ fn plane_basis(n: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let u = normalize3(cross3(n, reference));
     let v = cross3(n, u);
     (u, v)
+}
+
+/// Draw the banded contour legend: a horizontal swatch per band with the
+/// numeric value range underneath.
+///
+/// The band colours come from [`contour_band_color`], which samples the same
+/// ramp the members/nodes use, so the legend and geometry always agree.
+fn draw_contour_legend(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    field: &ContourField,
+    quantity: ContourQuantity,
+    n_bands: usize,
+    pal: &ViewportPalette,
+) {
+    let (Some(lo), Some(hi)) = (field.min(), field.max()) else {
+        return;
+    };
+    let lx = rect.max.x - 200.0;
+    let ly = rect.min.y + 20.0;
+    painter.text(
+        egui::pos2(lx, ly),
+        egui::Align2::LEFT_TOP,
+        format!("{} contour ({n_bands} bands)", quantity.label()),
+        egui::FontId::proportional(11.0),
+        pal.label,
+    );
+    let bar_y = ly + 20.0;
+    let bar_w = 160.0;
+    let band_w = bar_w / n_bands as f32;
+    for j in 0..n_bands {
+        let [r, g, b] = contour_band_color(j, n_bands);
+        let x0 = lx + j as f32 * band_w;
+        painter.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(x0, bar_y), egui::vec2(band_w, 12.0)),
+            0.0,
+            egui::Color32::from_rgb(r, g, b),
+        );
+    }
+    painter.text(
+        egui::pos2(lx, bar_y + 14.0),
+        egui::Align2::LEFT_TOP,
+        fmt_eng(lo),
+        egui::FontId::proportional(9.0),
+        pal.label,
+    );
+    painter.text(
+        egui::pos2(lx + bar_w, bar_y + 14.0),
+        egui::Align2::RIGHT_TOP,
+        fmt_eng(hi),
+        egui::FontId::proportional(9.0),
+        pal.label,
+    );
 }
 
 /// Draw a translucent indicator for the active section-cut plane.
@@ -2007,6 +2096,13 @@ pub fn show_boundary_popup(app: &mut ViewportApp, ctx: &egui::Context) {
                 };
                 app.apply_member_load_quick(*member, *qx, *qy, *qz, point)
             }
+            BoundaryPopup::ElasticLink {
+                node_i,
+                node_j,
+                stiffness,
+                ref_vec,
+                ..
+            } => app.apply_elastic_link_quick(*node_i, *node_j, *stiffness, *ref_vec),
         };
         match result {
             Ok(()) => close = true,
@@ -2027,6 +2123,12 @@ fn boundary_title(pop: &BoundaryPopup) -> String {
         }
         BoundaryPopup::MemLoad { member, .. } => {
             format!("Add member load \u{2014} Member M{}", member.0)
+        }
+        BoundaryPopup::ElasticLink { node_i, node_j, .. } => {
+            format!(
+                "Add elastic link \u{2014} N{} \u{2013} N{}",
+                node_i.0, node_j.0
+            )
         }
     }
 }
@@ -2139,6 +2241,34 @@ fn boundary_body(
                         ui.end_row();
                     });
             }
+        }
+        BoundaryPopup::ElasticLink {
+            stiffness, ref_vec, ..
+        } => {
+            ui.label("Stiffness (local axes; leave 0 for a pure axial spring):");
+            egui::Grid::new("boundary_spring_stiffness_grid")
+                .num_columns(2)
+                .spacing([8.0, 3.0])
+                .show(ui, |ui| {
+                    for (label, value) in [
+                        ("axial (N/m):", &mut stiffness.axial),
+                        ("shear y (N/m):", &mut stiffness.shear_y),
+                        ("shear z (N/m):", &mut stiffness.shear_z),
+                        ("torsion (N\u{00b7}m/rad):", &mut stiffness.torsion),
+                        ("bending y (N\u{00b7}m/rad):", &mut stiffness.bending_y),
+                        ("bending z (N\u{00b7}m/rad):", &mut stiffness.bending_z),
+                    ] {
+                        ui.label(label);
+                        ui.add(egui::DragValue::new(value).speed(1.0e6).range(0.0..=1e15));
+                        ui.end_row();
+                    }
+                });
+            ui.label("Orientation reference vector (use Z when not vertical):");
+            ui.horizontal(|ui| {
+                for value in ref_vec.iter_mut() {
+                    ui.add(egui::DragValue::new(value).speed(0.1).range(-1.0..=1.0));
+                }
+            });
         }
     }
     ui.separator();

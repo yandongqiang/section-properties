@@ -8,8 +8,11 @@
 
 use egui;
 
-use structural_analysis::FrameAnalysisResult3D;
-use viewport_poc::app_state::{AppMessage, Project};
+use structural_analysis::{
+    FrameAnalysisResult3D, SpringStiffness, frame3d_summary_report, rc_design_report_text,
+    steel_design_report_text, write_text_report,
+};
+use viewport_poc::app_state::{AppMessage, DesignOutcome, Project};
 use viewport_poc::camera::{Camera3D, StandardView};
 use viewport_poc::display::{CutAxis, ResultDisplayState, ResultViewMode};
 use viewport_poc::edit_history::EditHistory;
@@ -941,6 +944,36 @@ impl ViewportApp {
         });
     }
 
+    /// Open the elastic-link (spring) popup between two selected nodes.
+    ///
+    /// The first two selected nodes become the link's endpoints; when fewer
+    /// than two nodes are selected the model's first two are used.  Needs at
+    /// least two nodes.
+    pub(crate) fn open_elastic_link_popup(&mut self, ctx: &egui::Context) {
+        let selected: Vec<NodeId> = self.selected.nodes().to_vec();
+        let endpoints = if selected.len() >= 2 {
+            Some((selected[0], selected[1]))
+        } else {
+            self.project.model.as_ref().and_then(|m| {
+                let ids: Vec<NodeId> = m.nodes().iter().map(|n| n.id).take(2).collect();
+                (ids.len() == 2).then_some((ids[0], ids[1]))
+            })
+        };
+        let Some((node_i, node_j)) = endpoints else {
+            self.messages
+                .push(AppMessage::error("Need at least two nodes to add an elastic link"));
+            return;
+        };
+        self.boundary_popup = Some(BoundaryPopup::ElasticLink {
+            node_i,
+            node_j,
+            anchor: Self::popup_anchor(ctx),
+            stiffness: SpringStiffness::axial(1.0e6),
+            ref_vec: [0.0, 0.0, 1.0],
+            error: None,
+        });
+    }
+
     /// The primary selection's node, else the model's first node (which gets
     /// selected on the way, so the popup, the inspector and the viewport all
     /// agree on the target).  `None` when the model has no nodes at all.
@@ -1109,6 +1142,42 @@ impl ViewportApp {
             self.messages.push(AppMessage::info("No changes to apply."));
         }
         Ok(())
+    }
+
+    /// Apply the elastic-link popup: add the spring through the model's
+    /// `add_spring` setter and the shared edit/undo path.
+    ///
+    /// Returns `Err(message)` when the edit is rejected (missing node, bad
+    /// stiffness, …) so the popup can surface it.
+    pub(crate) fn apply_elastic_link_quick(
+        &mut self,
+        node_i: NodeId,
+        node_j: NodeId,
+        stiffness: SpringStiffness,
+        ref_vec: [f64; 3],
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let mut candidate = model.clone();
+        match candidate.add_spring(node_i, node_j, stiffness, ref_vec) {
+            Ok(id) => {
+                self.commit_edit(
+                    candidate,
+                    format!("Elastic link N{}\u{2013}N{}", node_i.0, node_j.0),
+                );
+                self.messages.push(AppMessage::info(format!(
+                    "Added elastic link L{} between N{} and N{}",
+                    id.0, node_i.0, node_j.0
+                )));
+                Ok(())
+            }
+            Err(e) => {
+                let msg = e.message();
+                self.messages.push(AppMessage::error(msg.clone()));
+                Err(msg)
+            }
+        }
     }
 
     /// Change a member's `i` / `j` nodes from text fields, if they parse and
@@ -1587,6 +1656,119 @@ impl ViewportApp {
         }
     }
 
+    /// Export a plain-text results report for the currently displayed result.
+    ///
+    /// The report is generated with
+    /// [`frame3d_summary_report`](structural_analysis::frame3d_summary_report)
+    /// from the active case / combination result and written to a `.txt` file
+    /// chosen in the native **Save** dialog (the typed project path directory
+    /// is used as the fallback start directory in headless builds).  A missing
+    /// or stale result is reported, never silently ignored.
+    pub(crate) fn export_results_report(&mut self) {
+        let text = match self.build_results_report() {
+            Ok(text) => text,
+            Err(msg) => {
+                self.messages.push(AppMessage::warning(msg));
+                return;
+            }
+        };
+
+        let start_dir = self.dialog_start_dir();
+        let default_name = self.default_report_name();
+        let path = match pick_report_file(start_dir.as_deref(), default_name.as_deref()) {
+            DialogOutcome::Picked(path) => Some(path),
+            DialogOutcome::Cancelled => return,
+            DialogOutcome::Unavailable => self.default_report_path(),
+        };
+        let Some(path) = path else {
+            self.reveal_project_path();
+            self.messages
+                .push(AppMessage::warning(Self::no_path_message(
+                    "Export Results Report",
+                )));
+            return;
+        };
+        self.write_report_to_path(&path, &text);
+    }
+
+    /// Build the plain-text results report for the displayed result.
+    ///
+    /// Returns the report text, or a user-facing reason why it cannot be
+    /// produced (no current result / model).
+    pub(crate) fn build_results_report(&self) -> Result<String, String> {
+        let result = self
+            .project
+            .analysis_result()
+            .ok_or("No current analysis result to export \u{2014} run the analysis first.")?;
+        let edit = self
+            .project
+            .model
+            .as_ref()
+            .ok_or("No model loaded to report on.")?;
+        let frame_model = edit.to_frame_model().map_err(|e| e.message())?;
+        let source = self
+            .project
+            .active_result_source()
+            .unwrap_or(structural_analysis::LoadSource::ModelLoads);
+        let mut text = frame3d_summary_report(&frame_model, result, &source)
+            .map_err(|e| format!("Report generation failed: {e}"))?;
+        // Append the member design report when a check is selected and can run.
+        match self.project.run_design() {
+            DesignOutcome::Steel(report) => {
+                text.push('\n');
+                text.push_str(&steel_design_report_text(&report));
+            }
+            DesignOutcome::Concrete(report) => {
+                text.push('\n');
+                text.push_str(&rc_design_report_text(&report));
+            }
+            DesignOutcome::None | DesignOutcome::Failed(_) => {}
+        }
+        Ok(text)
+    }
+
+    /// Write a report `text` to `path` and report the outcome in Messages.
+    pub(crate) fn write_report_to_path(&mut self, path: &std::path::Path, text: &str) {
+        match write_text_report(path, text) {
+            Ok(()) => self.messages.push(AppMessage::info(format!(
+                "Saved report to {}",
+                path.display()
+            ))),
+            Err(e) => self
+                .messages
+                .push(AppMessage::error(format!("Report export failed: {e}"))),
+        }
+    }
+
+    /// Default file name for the results report: `<project>.report.txt`.
+    fn default_report_name(&self) -> Option<String> {
+        let stem = self
+            .project_path
+            .as_ref()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| {
+                let name = self.project.name.trim();
+                if name.is_empty() {
+                    "project".to_string()
+                } else {
+                    name.to_string()
+                }
+            });
+        Some(format!("{stem}.report.txt"))
+    }
+
+    /// Headless fallback destination for the report: next to the known project
+    /// path, else `None` (the caller then guides the user to set a path).
+    fn default_report_path(&self) -> Option<std::path::PathBuf> {
+        self.known_project_path().map(|p| {
+            let name = p
+                .file_stem()
+                .map(|s| format!("{}.report.txt", s.to_string_lossy()))
+                .unwrap_or_else(|| "report.txt".to_string());
+            p.with_file_name(name)
+        })
+    }
+
     /// Execute the pending action after the unsaved-changes dialog.
     pub(crate) fn execute_pending(&mut self) {
         match self.pending_action {
@@ -1934,6 +2116,36 @@ fn pick_save_file(
         Some(mut path) => {
             if path.extension().is_none() {
                 path.set_extension(PROJECT_EXTENSION);
+            }
+            DialogOutcome::Picked(path)
+        }
+        None => DialogOutcome::Cancelled,
+    }
+}
+
+/// Show the native **Save** dialog for a results report (a `.txt` file),
+/// defaulting to `default_name`.  A chosen path without an extension gets
+/// `.txt` appended.
+fn pick_report_file(
+    start_dir: Option<&std::path::Path>,
+    default_name: Option<&str>,
+) -> DialogOutcome {
+    if !native_dialogs_available() {
+        return DialogOutcome::Unavailable;
+    }
+    let mut dialog = rfd::FileDialog::new()
+        .add_filter("Text report", &["txt"])
+        .add_filter("All files", &["*"]);
+    if let Some(dir) = start_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = default_name {
+        dialog = dialog.set_file_name(name);
+    }
+    match dialog.save_file() {
+        Some(mut path) => {
+            if path.extension().is_none() {
+                path.set_extension("txt");
             }
             DialogOutcome::Picked(path)
         }

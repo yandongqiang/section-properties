@@ -43,7 +43,7 @@ pub enum WorkModule {
     Analysis,
     /// Result display (deformed shape, contour, diagrams).
     Results,
-    /// Code-check / design (placeholder — not yet implemented).
+    /// Steel member code checks (AISC 360 LRFD / GB 50017).
     Design,
     /// Numeric result tables.
     Table,
@@ -121,7 +121,7 @@ impl WorkModule {
             (WorkModule::Load, i18n::Lang::Zh) => "荷载：荷载工况、节点与构件荷载、组合",
             (WorkModule::Analysis, i18n::Lang::Zh) => "分析：运行求解与求解器选项",
             (WorkModule::Results, i18n::Lang::Zh) => "结果：变形、内力与反力显示",
-            (WorkModule::Design, i18n::Lang::Zh) => "设计：规范验算(尚未实现)",
+            (WorkModule::Design, i18n::Lang::Zh) => "设计：钢构件规范验算(AISC/GB)",
             (WorkModule::Table, i18n::Lang::Zh) => "表格：节点与构件数值结果",
             (WorkModule::Tools, i18n::Lang::Zh) => "工具：截面特性计算器等",
             (_, _) => "",
@@ -139,7 +139,7 @@ impl WorkModule {
             WorkModule::Load => "Load cases, nodal/member loads, combinations",
             WorkModule::Analysis => "Run the solve and solver options",
             WorkModule::Results => "Deformed shape, internal forces, reactions",
-            WorkModule::Design => "Code checks (not implemented yet)",
+            WorkModule::Design => "Steel member code checks (AISC 360 / GB 50017)",
             WorkModule::Table => "Numeric result tables",
             WorkModule::Tools => "Section property calculator and utilities",
         }

@@ -66,7 +66,7 @@ use structural_analysis::FrameAnalysisResult3D;
 
 use viewport_poc::camera::Camera3D;
 use viewport_poc::display::{
-    ResultDisplayState, ResultViewMode, displacement_magnitudes, magnitude_color, max_abs,
+    ContourQuantity, ResultDisplayState, ResultViewMode, contour_values, magnitude_color, max_abs,
     normalize,
 };
 use viewport_poc::edit_model::SupportSpec;
@@ -470,9 +470,17 @@ impl GlGeometry {
         let glyph = (node_r * 2.0).max(1e-6);
 
         // ── Displacement magnitudes for the contour colouring (item 5) ──
-        let contour = if display.mode == ResultViewMode::Displacement {
+        let contour = if matches!(
+            display.mode,
+            ResultViewMode::Displacement | ResultViewMode::Contour
+        ) {
             result.map(|r| {
-                let mags = displacement_magnitudes(&r.displacements, scene.n_nodes());
+                let quantity = if display.mode == ResultViewMode::Contour {
+                    display.contour_quantity
+                } else {
+                    ContourQuantity::Total
+                };
+                let mags = contour_values(&r.displacements, scene.n_nodes(), quantity);
                 let max_mag = max_abs(&mags);
                 (mags, max_mag)
             })

@@ -8,9 +8,11 @@ use crate::ViewportApp;
 use egui;
 use structural_analysis::Dof3D;
 use viewport_poc::app_state::{
-    ActiveResult, AnalysisStatus, ModelSummary, ResultsSummary, SolverBackend,
+    ActiveResult, AnalysisKind, AnalysisStatus, ConcreteDesignStandard, DEFAULT_N_MODES,
+    DesignOutcome, DesignType, ModelSummary, ResultsSummary, SolverBackend, SpectralAxis,
+    SpectralCombination, SteelDesignStandard,
 };
-use viewport_poc::display::ResultViewMode;
+use viewport_poc::display::{ContourQuantity, ResultViewMode};
 use viewport_poc::edit_model::{
     ComboTerm, EditModel, LoadCaseId, MemberPointLoad3D, NodalLoadSpec, SupportSpec,
 };
@@ -183,6 +185,10 @@ pub fn show_inspector(app: &mut ViewportApp, ctx: &egui::Context) {
 fn show_module_inspector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     match app.module {
         WorkModule::Model => {
+            ui.label(theme::header(match app.lang {
+                viewport_poc::i18n::Lang::Zh => "几何：节点 / 单元",
+                viewport_poc::i18n::Lang::En => "Geometry: Nodes / Elements",
+            }));
             show_add_section(app, ui);
             show_selection_geometry(app, ui);
         }
@@ -204,7 +210,7 @@ fn show_module_inspector(app: &mut ViewportApp, ui: &mut egui::Ui) {
         WorkModule::View => show_view_module(app, ui),
         WorkModule::Table => show_table_module(app, ui),
         WorkModule::Tools => super::tools::show_property_calculator(app, ui),
-        WorkModule::Design => super::tools::show_placeholder_module(app, ui),
+        WorkModule::Design => show_design_section(app, ui),
     }
     ui.separator();
     show_camera_section(app, ui);
@@ -422,11 +428,15 @@ pub(crate) fn show_analysis_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.separator();
     show_model_summary(ui, summary.as_ref(), TextPalette::for_theme(app.dark_mode));
     ui.separator();
+    show_analysis_type(app, ui);
+    ui.separator();
     show_solver_options(app, ui);
     ui.separator();
     show_results_summary(app, ui);
     ui.separator();
     show_analysis_diagnostics(app, ui, summary.as_ref());
+    ui.separator();
+    show_design_section(app, ui);
 }
 
 /// Primary, always-visible Run control, placed at the very top of the panel. /// /// The button is never hidden: when the model cannot be solved it stays /// visible but disabled, with an adjacent one-line reason explaining why, so /// the run action can never silently appear absent.  It shares its handler /// ([`ViewportApp::run_solve`]) and its enabled predicate /// ([`ViewportApp::can_run_analysis`]) with the Analysis menu and the ///quick-action Solve button.
@@ -462,9 +472,14 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
     let response = if can_run {
         let hint = if status == AnalysisStatus::Stale {
-            "Model or solver changed \u{2014} recompute results"
+            "Model, solver or analysis type changed \u{2014} recompute results"
         } else {
-            "Run the linear-static FEM solve"
+            match app.project.analysis_kind() {
+                AnalysisKind::Static => "Run the linear-static FEM solve",
+                AnalysisKind::Modal => "Run the modal (eigenvalue) solve",
+                AnalysisKind::Buckling => "Run the buckling (eigenvalue) solve",
+                AnalysisKind::ResponseSpectrum => "Run the response-spectrum solve",
+            }
         };
         response.on_hover_text(hint)
     } else {
@@ -533,6 +548,135 @@ fn show_model_summary(ui: &mut egui::Ui, summary: Option<&ModelSummary>, text: T
                 );
             }
         });
+}
+
+///The analysis type (static / modal) and, for modal, the mode count.
+fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    egui::CollapsingHeader::new("Analysis type")
+        .default_open(true)
+        .show(ui, |ui| {
+            let current = app.project.analysis_kind();
+            ui.horizontal(|ui| {
+                ui.label("Type:");
+                egui::ComboBox::from_id_salt("analysis_kind_combo")
+                    .selected_text(current.label())
+                    .show_ui(ui, |ui| {
+                        for kind in AnalysisKind::ALL {
+                            if ui.selectable_label(kind == current, kind.label()).clicked()
+                                && kind != current
+                            {
+                                app.project.set_analysis_kind(kind);
+                            }
+                        }
+                    });
+            });
+            ui.label(theme::small(current.hint()).color(text.help));
+            if current != AnalysisKind::Static {
+                ui.horizontal(|ui| {
+                    ui.label("Modes:");
+                    let mut n = app.project.n_modes();
+                    if ui.add(egui::DragValue::new(&mut n).range(1..=50)).changed() {
+                        app.project.set_n_modes(n);
+                    }
+                    ui.label(theme::small(format!("(default {DEFAULT_N_MODES})")).color(text.help));
+                });
+                let extra = match current {
+                    AnalysisKind::Modal => "Mass = member density \u{00d7} area.",
+                    AnalysisKind::Buckling => "Reference case = the active load case.",
+                    AnalysisKind::ResponseSpectrum => {
+                        "Mass = member density \u{00d7} area; peak response is combined over modes."
+                    }
+                    AnalysisKind::Static => "",
+                };
+                ui.label(theme::small(extra).color(text.help));
+            }
+            if current == AnalysisKind::ResponseSpectrum {
+                show_spectrum_options(app, ui);
+            }
+        });
+}
+
+///Response-spectrum options: direction, mode combination and the design
+///spectrum `(period [s], Sa [m/s²])` points.
+fn show_spectrum_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    ui.add_space(2.0);
+    let axis = app.project.spectral_axis();
+    ui.horizontal(|ui| {
+        ui.label("Direction:");
+        egui::ComboBox::from_id_salt("spectral_axis_combo")
+            .selected_text(axis.label())
+            .show_ui(ui, |ui| {
+                for candidate in SpectralAxis::ALL {
+                    if ui
+                        .selectable_label(candidate == axis, candidate.label())
+                        .clicked()
+                        && candidate != axis
+                    {
+                        app.project.set_spectral_axis(candidate);
+                    }
+                }
+            });
+    });
+    let combination = app.project.spectral_combination();
+    ui.horizontal(|ui| {
+        ui.label("Combination:");
+        egui::ComboBox::from_id_salt("spectral_combination_combo")
+            .selected_text(combination.label())
+            .show_ui(ui, |ui| {
+                for candidate in SpectralCombination::ALL {
+                    if ui
+                        .selectable_label(candidate == combination, candidate.label())
+                        .clicked()
+                        && candidate != combination
+                    {
+                        app.project.set_spectral_combination(candidate);
+                    }
+                }
+            });
+    });
+
+    ui.label(theme::small("Design spectrum (period s, Sa m/s\u{00b2}):").color(text.help));
+    let mut remove: Option<usize> = None;
+    for i in 0..app.project.spectrum_points().len() {
+        let (mut period, mut sa) = app.project.spectrum_points()[i];
+        ui.horizontal(|ui| {
+            let changed = ui
+                .add(
+                    egui::DragValue::new(&mut period)
+                        .speed(0.01)
+                        .range(0.0..=100.0),
+                )
+                .changed();
+            let changed = ui.add(egui::DragValue::new(&mut sa).speed(0.01)).changed() || changed;
+            if changed {
+                app.project.set_spectrum_point(i, period, sa);
+            }
+            if ui
+                .small_button("\u{2715}")
+                .on_hover_text("Remove point")
+                .clicked()
+            {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        app.project.remove_spectrum_point(i);
+    }
+    ui.horizontal(|ui| {
+        if ui.small_button("+ Add point").clicked() {
+            app.project.add_spectrum_point();
+        }
+        if ui
+            .small_button("Reset")
+            .on_hover_text("Restore the default spectrum")
+            .clicked()
+        {
+            app.project.reset_spectrum();
+        }
+    });
 }
 
 ///The one real solver option: the linear backend. Plus reset-to-defaults.
@@ -624,13 +768,224 @@ fn show_analysis_diagnostics(app: &ViewportApp, ui: &mut egui::Ui, summary: Opti
         });
 }
 
+/// Member design checks: code, material and effective-length settings plus
+/// the per-member demand/capacity results.
+///
+/// The section is derived from each member's `(A, Iy, Iz, E)` with an
+/// equivalent rectangle (the strong second moment is reproduced exactly), so
+/// the DCRs are indicative rather than a substitute for a full section model.
+fn show_design_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    egui::CollapsingHeader::new("Design checks")
+        .default_open(false)
+        .show(ui, |ui| {
+            let current = app.project.design_type();
+            ui.horizontal(|ui| {
+                ui.label("Type:");
+                egui::ComboBox::from_id_salt("design_type_combo")
+                    .selected_text(current.label())
+                    .show_ui(ui, |ui| {
+                        for candidate in DesignType::ALL {
+                            if ui
+                                .selectable_label(candidate == current, candidate.label())
+                                .clicked()
+                                && candidate != current
+                            {
+                                app.project.set_design_type(candidate);
+                            }
+                        }
+                    });
+            });
+            ui.label(theme::small(current.hint()).color(text.help));
+            if current == DesignType::None {
+                return;
+            }
+
+            // Type-specific settings.
+            if current == DesignType::Steel {
+                let standard = app.project.steel_standard();
+                ui.horizontal(|ui| {
+                    ui.label("Code:");
+                    egui::ComboBox::from_id_salt("steel_standard_combo")
+                        .selected_text(standard.label())
+                        .show_ui(ui, |ui| {
+                            for candidate in SteelDesignStandard::ALL {
+                                if ui
+                                    .selectable_label(candidate == standard, candidate.label())
+                                    .clicked()
+                                    && candidate != standard
+                                {
+                                    app.project.set_steel_standard(candidate);
+                                }
+                            }
+                        });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("fy (MPa):");
+                    let mut fy = app.project.steel_fy() / 1.0e6;
+                    if ui
+                        .add(egui::DragValue::new(&mut fy).speed(5.0).range(1.0..=2000.0))
+                        .changed()
+                    {
+                        app.project.set_steel_fy(fy * 1.0e6);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("K_y:");
+                    let mut ky = app.project.steel_k_y();
+                    if ui
+                        .add(egui::DragValue::new(&mut ky).speed(0.05).range(0.1..=10.0))
+                        .changed()
+                    {
+                        app.project.set_steel_k_y(ky);
+                    }
+                    ui.label("K_z:");
+                    let mut kz = app.project.steel_k_z();
+                    if ui
+                        .add(egui::DragValue::new(&mut kz).speed(0.05).range(0.1..=10.0))
+                        .changed()
+                    {
+                        app.project.set_steel_k_z(kz);
+                    }
+                });
+            } else if current == DesignType::Concrete {
+                let standard = app.project.concrete_standard();
+                ui.horizontal(|ui| {
+                    ui.label("Code:");
+                    egui::ComboBox::from_id_salt("concrete_standard_combo")
+                        .selected_text(standard.label())
+                        .show_ui(ui, |ui| {
+                            for candidate in ConcreteDesignStandard::ALL {
+                                if ui
+                                    .selectable_label(candidate == standard, candidate.label())
+                                    .clicked()
+                                    && candidate != standard
+                                {
+                                    app.project.set_concrete_standard(candidate);
+                                }
+                            }
+                        });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("f'c (MPa):");
+                    let mut fc = app.project.concrete_fc() / 1.0e6;
+                    if ui
+                        .add(egui::DragValue::new(&mut fc).speed(1.0).range(10.0..=100.0))
+                        .changed()
+                    {
+                        app.project.set_concrete_fc(fc * 1.0e6);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("rebar fy (MPa):");
+                    let mut fy = app.project.rebar_fy() / 1.0e6;
+                    if ui
+                        .add(egui::DragValue::new(&mut fy).speed(5.0).range(200.0..=800.0))
+                        .changed()
+                    {
+                        app.project.set_rebar_fy(fy * 1.0e6);
+                    }
+                });
+                ui.label(
+                    theme::small(
+                        "Equivalent rectangle with default reinforcement (As \u{2248} 1% bh, 2\u{d7}\u{d8}10 stirrups @ 150).",
+                    )
+                    .color(text.help),
+                );
+            }
+            ui.separator();
+
+            match app.project.run_design() {
+                DesignOutcome::None => {}
+                DesignOutcome::Failed(msg) => {
+                    ui.label(theme::small(msg).color(text.stale));
+                }
+                DesignOutcome::Steel(report) => {
+                    let (verdict, vcolor) = if report.passed() {
+                        ("PASS", text.ok)
+                    } else {
+                        ("FAIL", text.error)
+                    };
+                    ui.label(
+                        theme::body(format!(
+                            "{} member(s) checked \u{2014} max DCR {:.3}",
+                            report.checks.len(),
+                            report.max_ratio(),
+                        ))
+                        .strong(),
+                    );
+                    ui.label(theme::small(verdict).color(vcolor).strong());
+                    egui::Grid::new("steel_design_grid")
+                        .num_columns(3)
+                        .striped(true)
+                        .spacing([12.0, 3.0])
+                        .show(ui, |ui| {
+                            ui.label(theme::body("Member").strong());
+                            ui.label(theme::body("DCR").strong());
+                            ui.label(theme::body("Check").strong());
+                            ui.end_row();
+                            for c in &report.checks {
+                                ui.label(format!("{}", c.member_idx));
+                                ui.label(format!("{:.3}", c.governing_ratio));
+                                let (txt, color) = if c.passed {
+                                    ("PASS", text.ok)
+                                } else {
+                                    ("FAIL", text.error)
+                                };
+                                ui.label(theme::body(txt).color(color));
+                                ui.end_row();
+                            }
+                        });
+                }
+                DesignOutcome::Concrete(report) => {
+                    let (verdict, vcolor) = if report.passed() {
+                        ("PASS", text.ok)
+                    } else {
+                        ("FAIL", text.error)
+                    };
+                    ui.label(
+                        theme::body(format!(
+                            "{} member(s) checked \u{2014} max DCR {:.3}",
+                            report.checks.len(),
+                            report.max_ratio(),
+                        ))
+                        .strong(),
+                    );
+                    ui.label(theme::small(verdict).color(vcolor).strong());
+                    egui::Grid::new("concrete_design_grid")
+                        .num_columns(5)
+                        .striped(true)
+                        .spacing([12.0, 3.0])
+                        .show(ui, |ui| {
+                            for head in ["Member", "M", "V", "DCR", "Check"] {
+                                ui.label(theme::body(head).strong());
+                            }
+                            ui.end_row();
+                            for c in &report.checks {
+                                ui.label(format!("{}", c.member_idx));
+                                ui.label(format!("{:.3e}", c.m));
+                                ui.label(format!("{:.3e}", c.v));
+                                ui.label(format!("{:.3}", c.governing_ratio));
+                                let (txt, color) = if c.passed {
+                                    ("PASS", text.ok)
+                                } else {
+                                    ("FAIL", text.error)
+                                };
+                                ui.label(theme::body(txt).color(color));
+                                ui.end_row();
+                            }
+                        });
+                }
+            }
+        });
+}
+
 ///Two-column grid row for an integer count.
 fn count_row(ui: &mut egui::Ui, label: &str, value: usize) {
     ui.label(label);
     ui.label(format!("{value}"));
     ui.end_row();
 }
-
 ///Two-column grid row for a pre-formatted value.
 fn value_row(ui: &mut egui::Ui, label: &str, value: String) {
     ui.label(label);
@@ -685,8 +1040,12 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     };
     for (id, name) in &cases {
         let selected = kind == ActiveResult::Case && active == *id;
+        let prefix = match app.project.analysis_kind() {
+            AnalysisKind::Static => "Case: ",
+            AnalysisKind::Modal | AnalysisKind::Buckling | AnalysisKind::ResponseSpectrum => "",
+        };
         if ui
-            .selectable_label(selected, format!("Case: {name}"))
+            .selectable_label(selected, format!("{prefix}{name}"))
             .clicked()
             && !selected
         {
@@ -752,6 +1111,30 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 if ui.button("Reset scale").clicked() {
                     app.display.deformation_scale = 100.0;
                 }
+                ui.separator();
+            }
+            if app.display.mode == ResultViewMode::Contour {
+                ui.horizontal(|ui| {
+                    ui.label("Quantity:");
+                    egui::ComboBox::from_id_salt("contour_quantity")
+                        .selected_text(app.display.contour_quantity.label())
+                        .show_ui(ui, |ui| {
+                            for quantity in ContourQuantity::ALL {
+                                ui.selectable_value(
+                                    &mut app.display.contour_quantity,
+                                    quantity,
+                                    quantity.label(),
+                                );
+                            }
+                        });
+                });
+                ui.add(
+                    egui::Slider::new(&mut app.display.contour_bands, 2..=16).text("Contour bands"),
+                );
+                ui.label(
+                    theme::small("Banded colour map; values coloured by magnitude.")
+                        .color(text.help),
+                );
                 ui.separator();
             }
             ui.checkbox(&mut app.display.show_local_axes, "Local axes (selected)");

@@ -268,6 +268,17 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.execute_command(Command::Screenshot, ctx);
                 ui.close_menu();
             }
+            let report_enabled = app.project.analysis_result().is_some();
+            if ui
+                .add_enabled(report_enabled, egui::Button::new("Results report\u{2026}"))
+                .on_hover_text(
+                    "Export a plain-text report of the displayed analysis result to a .txt file",
+                )
+                .clicked()
+            {
+                app.execute_command(Command::ExportReport, ctx);
+                ui.close_menu();
+            }
         });
         ui.separator();
         if ui.button("Clear project").clicked() {
@@ -543,12 +554,12 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 
 /// Boundary quick-adds (the former ribbon Boundary group).
 ///
-/// The three quick-add entries now live in the **Boundary module inspector**
+/// The quick-add entries now live in the **Boundary module inspector**
 /// (`ui::inspector`), reached through the single 边界 module button — there is
 /// no second top-bar "Boundary" menu.  This helper remains the one place that
 /// describes their labels, tooltips and dispatch order so the inspector body
 /// and any future surface cannot drift apart.
-pub(crate) fn boundary_quick_adds() -> [(Command, &'static str, &'static str); 3] {
+pub(crate) fn boundary_quick_adds() -> [(Command, &'static str, &'static str); 4] {
     [
         (
             Command::AddSupport,
@@ -564,6 +575,11 @@ pub(crate) fn boundary_quick_adds() -> [(Command, &'static str, &'static str); 3
             Command::AddMemberLoad,
             "Add Member Load\u{2026}",
             "Quick-add a member load on the selected member (or the first member)",
+        ),
+        (
+            Command::AddElasticLink,
+            "Add Elastic Link\u{2026}",
+            "Add an elastic link (spring) between two selected nodes",
         ),
     ]
 }
@@ -776,7 +792,7 @@ mod tests {
     /// their tooltips are still described by one shared helper (used by the
     /// Boundary module inspector).
     #[test]
-    fn boundary_quick_adds_keep_all_three_commands() {
+    fn boundary_quick_adds_keep_all_commands() {
         let items = boundary_quick_adds();
         let cmds: Vec<Command> = items.iter().map(|(c, _, _)| *c).collect();
         assert_eq!(
@@ -785,6 +801,7 @@ mod tests {
                 Command::AddSupport,
                 Command::AddNodeLoad,
                 Command::AddMemberLoad,
+                Command::AddElasticLink,
             ]
         );
         for (_, label, hint) in items {

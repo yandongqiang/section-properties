@@ -28,6 +28,7 @@ use egui;
 
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::edit_model::MemberId;
+use viewport_poc::i18n::Lang;
 use viewport_poc::section_def::{
     GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial,
     TorsionProperties, outline,
@@ -37,6 +38,54 @@ use viewport_poc::selection::SelectionState;
 
 use super::theme::{TextPalette, ViewportPalette};
 use crate::ViewportApp;
+
+/// Which editor the Properties module shows.
+///
+/// MIDAS Gen NX keeps **材料 (material)** and **截面 (section)** as separate
+/// property dialogs; here they are two panes of the one *Properties* inspector
+/// module, so the Menu-Tree leaves *材料特性* / *截面特性* open genuinely
+/// different content instead of the same panel.
+///
+/// This is pure view state (kept in egui memory, never in the project): it
+/// records which leaf opened the module, and the panel's own two-tab switch
+/// lets the user flip between the panes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PropertiesPane {
+    /// The material editor / library.
+    Material,
+    /// The cross-section builder (the module's original, default body).
+    #[default]
+    Section,
+}
+
+impl PropertiesPane {
+    /// Both panes in switch order.
+    pub const ALL: [PropertiesPane; 2] = [PropertiesPane::Material, PropertiesPane::Section];
+
+    /// Localised pane label.
+    pub fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (PropertiesPane::Material, Lang::Zh) => "材料",
+            (PropertiesPane::Material, Lang::En) => "Material",
+            (PropertiesPane::Section, Lang::Zh) => "截面",
+            (PropertiesPane::Section, Lang::En) => "Section",
+        }
+    }
+}
+
+/// egui-memory key for the active Properties pane.
+const PANE_KEY: &str = "section.editor.pane";
+
+/// Read the active Properties pane (view state; defaults to `Section`).
+pub fn properties_pane(ctx: &egui::Context) -> PropertiesPane {
+    ctx.data(|d| d.get_temp(egui::Id::new(PANE_KEY)))
+        .unwrap_or_default()
+}
+
+/// Select the active Properties pane (view state only).
+pub fn set_properties_pane(ctx: &egui::Context, pane: PropertiesPane) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(PANE_KEY), pane));
+}
 
 /// Persistent Section-module state (shape definition + cached results).
 #[derive(Default)]
@@ -270,30 +319,96 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
     // so the Section module reads correctly in light mode too.
     let pal = ViewportPalette::for_theme(app.dark_mode);
     let text = TextPalette::for_theme(app.dark_mode);
+    let lang = app.lang;
 
-    ui.heading("Section");
-    ui.label(
-        egui::RichText::new("Cross-section library \u{2014} compute and bind to a member")
-            .color(text.help),
-    );
+    // ── Pane switch: 材料 / 截面 ─────────────────────────────────────────
+    // The Menu-Tree leaves 材料特性 / 截面特性 select one of these panes, and
+    // the switch lets the user flip between them without leaving the module.
+    let mut pane = properties_pane(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for candidate in PropertiesPane::ALL {
+            if ui
+                .add(egui::SelectableLabel::new(
+                    pane == candidate,
+                    candidate.label(lang),
+                ))
+                .clicked()
+            {
+                pane = candidate;
+            }
+        }
+    });
+    set_properties_pane(ui.ctx(), pane);
     ui.separator();
 
-    // ── Shape + dimensions ──────────────────────────────────────────────
-    shape_controls(&mut app.section_editor, ui, text);
+    match pane {
+        // ── Material editor ─────────────────────────────────────────────
+        PropertiesPane::Material => {
+            ui.heading(PropertiesPane::Material.label(lang));
+            material_controls(app, ui);
+            refresh_section_cache(app);
+        }
+        // ── Cross-section builder ───────────────────────────────────────
+        PropertiesPane::Section => {
+            ui.heading("Section");
+            ui.label(
+                egui::RichText::new("Cross-section library \u{2014} compute and bind to a member")
+                    .color(text.help),
+            );
+            ui.separator();
 
-    // ── Material ────────────────────────────────────────────────────────
-    material_controls(app, ui);
+            // ── Shape + dimensions ──────────────────────────────────────
+            shape_controls(&mut app.section_editor, ui, text);
+            refresh_section_cache(app);
 
-    // Refresh the fast cache against whatever the controls just produced.
+            // ── Material ────────────────────────────────────────────────
+            // The section carries its own material numbers; the readout is
+            // shown here so the resulting E / G stay visible while editing.
+
+            ui.separator();
+
+            // ── Preview ─────────────────────────────────────────────────
+            ui.label(egui::RichText::new("Preview").strong());
+            match app.section_editor.geometry.as_ref() {
+                Some(cache) => draw_preview(ui, cache, pal),
+                None => {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("(no valid geometry to preview)").color(text.error),
+                        );
+                    });
+                }
+            }
+
+            ui.separator();
+
+            // ── Properties ──────────────────────────────────────────────
+            property_table(&mut app.section_editor, ui, text);
+
+            ui.separator();
+
+            // ── Profile database (D:\code\sectiondb) ─────────────────────
+            show_profile_database(app, ui, text);
+
+            ui.separator();
+
+            // ── Bind to member ──────────────────────────────────────────
+            bind_controls(app, ui, text);
+        }
+    }
+}
+
+/// Refresh the fast geometry cache and drain any finished background torsion
+/// solve, surfacing geometry errors once (shared by both Properties panes).
+fn refresh_section_cache(app: &mut ViewportApp) {
     app.section_editor.invalidate_torsion();
     app.section_editor.sync_geometry();
 
-    // Collect any torsion result the background worker has finished.
     if let Some(msg) = app.section_editor.poll_torsion() {
         app.messages.push(msg);
     }
 
-    // Surface geometry errors once, in the message log.
     if let Some(err) = app.section_editor.geometry_error.clone() {
         if app.section_editor.reported_error.as_ref() != Some(&err) {
             app.messages
@@ -303,34 +418,6 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
     } else {
         app.section_editor.reported_error = None;
     }
-
-    ui.separator();
-
-    // ── Preview ─────────────────────────────────────────────────────────
-    ui.label(egui::RichText::new("Preview").strong());
-    match app.section_editor.geometry.as_ref() {
-        Some(cache) => draw_preview(ui, cache, pal),
-        None => {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.label(egui::RichText::new("(no valid geometry to preview)").color(text.error));
-            });
-        }
-    }
-
-    ui.separator();
-
-    // ── Properties ──────────────────────────────────────────────────────
-    property_table(&mut app.section_editor, ui, text);
-
-    ui.separator();
-
-    // ── Profile database (D:\code\sectiondb) ─────────────────────────────
-    show_profile_database(app, ui, text);
-
-    ui.separator();
-
-    // ── Bind to member ──────────────────────────────────────────────────
-    bind_controls(app, ui, text);
 }
 
 /// The `D:\code\sectiondb` profile browser.

@@ -98,6 +98,8 @@ pub enum Command {
     Save,
     /// Save to the path in the file path input.
     SaveAs,
+    /// Export a plain-text results report for the active result.
+    ExportReport,
     /// Clear the project back to the empty state (dirty-guarded).
     ClearProject,
     /// Close the application.
@@ -178,6 +180,8 @@ pub enum Command {
     AddNodeLoad,
     /// Quick-add a member load on the primary selected member.
     AddMemberLoad,
+    /// Open the elastic-link (spring) dialog for the selected nodes.
+    AddElasticLink,
 
     // ── Tools ──
     /// Capture the viewport as a BMP image.
@@ -198,7 +202,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 68] = [
+    pub const ALL: [Command; 71] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -209,6 +213,7 @@ impl Command {
         Command::Open,
         Command::Save,
         Command::SaveAs,
+        Command::ExportReport,
         Command::ClearProject,
         Command::Exit,
         // Edit
@@ -239,6 +244,7 @@ impl Command {
         Command::ResultMode(ResultViewMode::Model),
         Command::ResultMode(ResultViewMode::Deformed),
         Command::ResultMode(ResultViewMode::Displacement),
+        Command::ResultMode(ResultViewMode::Contour),
         Command::ResultMode(ResultViewMode::Reaction),
         Command::ResultMode(ResultViewMode::MemberEndForces),
         Command::ToggleTheme,
@@ -270,6 +276,7 @@ impl Command {
         Command::AddSupport,
         Command::AddNodeLoad,
         Command::AddMemberLoad,
+        Command::AddElasticLink,
         // Tools
         Command::Screenshot,
         Command::TogglePalette,
@@ -287,6 +294,7 @@ impl Command {
             Command::Open => "file.open".into(),
             Command::Save => "file.save".into(),
             Command::SaveAs => "file.save_as".into(),
+            Command::ExportReport => "file.export_report".into(),
             Command::ClearProject => "file.clear".into(),
             Command::Exit => "file.exit".into(),
             Command::Undo => "edit.undo".into(),
@@ -323,6 +331,7 @@ impl Command {
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
+            Command::AddElasticLink => "boundary.elastic_link".into(),
             Command::Screenshot => "tools.screenshot".into(),
             Command::TogglePalette => "tools.palette".into(),
             Command::ShowCalculator => "tools.calculator".into(),
@@ -339,6 +348,7 @@ impl Command {
             Command::Open => "Open Project\u{2026}".into(),
             Command::Save => "Save".into(),
             Command::SaveAs => "Save Project As\u{2026}".into(),
+            Command::ExportReport => "Export Results Report\u{2026}".into(),
             Command::ClearProject => "Clear Project".into(),
             Command::Exit => "Exit".into(),
             Command::Undo => "Undo".into(),
@@ -373,6 +383,7 @@ impl Command {
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
+            Command::AddElasticLink => "Boundary: Add Elastic Link".into(),
             Command::Screenshot => "Viewport Screenshot".into(),
             Command::TogglePalette => "Command Palette".into(),
             Command::ShowCalculator => "Custom Section Calculator\u{2026}".into(),
@@ -389,6 +400,7 @@ impl Command {
             | Command::Open
             | Command::Save
             | Command::SaveAs
+            | Command::ExportReport
             | Command::ClearProject
             | Command::Exit => CommandCategory::File,
             Command::Undo | Command::Redo | Command::DeleteSelection | Command::ClearSelection => {
@@ -418,9 +430,10 @@ impl Command {
             }
             Command::RunAnalysis | Command::SolverBackend(_) => CommandCategory::Analysis,
             Command::SelectAll => CommandCategory::Selection,
-            Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
-                CommandCategory::Boundary
-            }
+            Command::AddSupport
+            | Command::AddNodeLoad
+            | Command::AddMemberLoad
+            | Command::AddElasticLink => CommandCategory::Boundary,
             Command::Screenshot | Command::TogglePalette | Command::ShowCalculator => {
                 CommandCategory::Tools
             }
@@ -502,6 +515,11 @@ impl ViewportApp {
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
             }
+            Command::ExportReport => self
+                .project
+                .analysis_result()
+                .is_none()
+                .then_some("No current analysis result to export"),
             Command::RendererGpu | Command::ToggleShading | Command::ToggleMsaa => {
                 (!gl_renderer::available()).then_some("GPU renderer unavailable")
             }
@@ -523,6 +541,13 @@ impl ViewportApp {
                 .and_then(|m| m.members().first())
                 .is_none()
                 .then_some("The model has no members"),
+            Command::AddElasticLink => self
+                .project
+                .model
+                .as_ref()
+                .and_then(|m| (m.nodes().len() >= 2).then_some(()))
+                .is_none()
+                .then_some("The model needs at least two nodes"),
             _ => None,
         }
     }
@@ -551,6 +576,9 @@ impl ViewportApp {
             }
             Command::SaveAs => {
                 self.do_save_as();
+            }
+            Command::ExportReport => {
+                self.export_results_report();
             }
             Command::ClearProject => self.request_clear(),
             Command::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -624,6 +652,7 @@ impl ViewportApp {
             Command::AddSupport => self.open_support_popup(ctx),
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),
             Command::AddMemberLoad => self.open_member_load_popup(ctx),
+            Command::AddElasticLink => self.open_elastic_link_popup(ctx),
             // ── Tools ──
             Command::Screenshot => super::screenshot::request(ctx),
             Command::TogglePalette => super::palette::toggle(self),
@@ -990,6 +1019,46 @@ mod tests {
         app.execute_command(Command::RunAnalysis, &ctx);
         assert!(last_message(&app).contains("Analysis complete"));
         assert!(app.analysis_result().is_some());
+    }
+
+    // ── Export results report ───────────────────────────────────────────
+
+    #[test]
+    fn export_report_disabled_until_a_result_exists() {
+        let app = empty_app();
+        assert!(app.command_disabled_reason(Command::ExportReport).is_some());
+
+        let app = solved_app();
+        assert!(app.command_disabled_reason(Command::ExportReport).is_none());
+    }
+
+    #[test]
+    fn export_report_builds_a_summary_for_a_solved_model() {
+        let app = solved_app();
+        let text = app.build_results_report().expect("report text");
+        assert!(text.contains("Structural Analysis Report"));
+        assert!(text.contains("Nodes"));
+        assert!(text.contains("Max translation"));
+    }
+
+    #[test]
+    fn export_report_without_a_result_explains_why() {
+        let app = empty_app();
+        let err = app.build_results_report().unwrap_err();
+        assert!(err.contains("No current analysis result"));
+    }
+
+    #[test]
+    fn export_report_writes_to_the_chosen_path() {
+        let mut app = solved_app();
+        let path = std::env::temp_dir().join("sp_export_report_test.txt");
+        let _ = std::fs::remove_file(&path);
+        let text = app.build_results_report().unwrap();
+        app.write_report_to_path(&path, &text);
+        let read = std::fs::read_to_string(&path).expect("report file written");
+        assert!(read.contains("Structural Analysis Report"));
+        assert!(last_message(&app).contains("Saved report"));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

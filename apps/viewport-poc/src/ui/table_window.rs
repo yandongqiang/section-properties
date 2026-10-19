@@ -23,7 +23,7 @@
 use egui;
 
 use structural_analysis::{Dof3D, FrameAnalysisResult3D};
-use viewport_poc::app_state::{AnalysisStatus, ModelSummary};
+use viewport_poc::app_state::{AnalysisStatus, DesignOutcome, ModelSummary};
 use viewport_poc::edit_model::{EditModel, NodeId};
 use viewport_poc::i18n::{Lang, t};
 
@@ -52,11 +52,17 @@ pub enum TableKind {
     Reactions,
     /// Member end forces (result).
     MemberForces,
+    /// Elastic links and grounded springs (input, with forces when solved).
+    Connectors,
+    /// Steel member design checks (result + design settings).
+    SteelDesign,
+    /// Reinforced-concrete member design checks (result + design settings).
+    ConcreteDesign,
 }
 
 impl TableKind {
     /// All tables in display order.
-    pub const ALL: [TableKind; 7] = [
+    pub const ALL: [TableKind; 10] = [
         TableKind::Nodes,
         TableKind::Elements,
         TableKind::Supports,
@@ -64,6 +70,9 @@ impl TableKind {
         TableKind::Displacements,
         TableKind::Reactions,
         TableKind::MemberForces,
+        TableKind::Connectors,
+        TableKind::SteelDesign,
+        TableKind::ConcreteDesign,
     ];
 
     /// i18n key for the table name.
@@ -76,6 +85,9 @@ impl TableKind {
             TableKind::Displacements => "table.displacements",
             TableKind::Reactions => "table.reactions",
             TableKind::MemberForces => "table.member_forces",
+            TableKind::Connectors => "table.connectors",
+            TableKind::SteelDesign => "table.steel_design",
+            TableKind::ConcreteDesign => "table.concrete_design",
         }
     }
 
@@ -88,7 +100,11 @@ impl TableKind {
     pub const fn is_result(self) -> bool {
         matches!(
             self,
-            TableKind::Displacements | TableKind::Reactions | TableKind::MemberForces
+            TableKind::Displacements
+                | TableKind::Reactions
+                | TableKind::MemberForces
+                | TableKind::SteelDesign
+                | TableKind::ConcreteDesign
         )
     }
 }
@@ -227,6 +243,8 @@ fn table_body(
             TableKind::Displacements => displacements_grid(ui, app, model, result),
             TableKind::Reactions => reactions_grid(ui, app, model, result),
             TableKind::MemberForces => member_forces_grid(ui, app, model, result),
+            TableKind::SteelDesign => steel_design_grid(ui, app, lang, text),
+            TableKind::ConcreteDesign => concrete_design_grid(ui, app, lang, text),
             _ => unreachable!("non-result kinds are handled below"),
         }
         return;
@@ -246,6 +264,7 @@ fn table_body(
         TableKind::Elements => elements_grid(ui, model),
         TableKind::Supports => supports_grid(ui, model),
         TableKind::Loads => loads_grid(ui, model),
+        TableKind::Connectors => connectors_grid(ui, app, model, lang, text),
         _ => unreachable!("result kinds are handled above"),
     }
 }
@@ -522,6 +541,189 @@ fn member_forces_grid(
         });
 }
 
+/// Connectors (input): the elastic links and grounded springs, with the
+/// recovered local forces when a current analysis result is available.
+fn connectors_grid(
+    ui: &mut egui::Ui,
+    app: &ViewportApp,
+    model: &EditModel,
+    lang: Lang,
+    text: TextPalette,
+) {
+    let springs = model.springs();
+    let ground = model.ground_springs();
+    if springs.is_empty() && ground.is_empty() {
+        ui.label(theme::small(t(lang, "table.no_connectors")).color(text.help));
+        return;
+    }
+    let result = app.analysis_result();
+    if !springs.is_empty() {
+        ui.label(theme::body("Elastic links").strong());
+        egui::Grid::new("task_connectors_springs")
+            .striped(true)
+            .num_columns(7)
+            .spacing([12.0, 3.0])
+            .show(ui, |ui| {
+                for h in ["Link", "Ni", "Nj", "axial (N/m)", "N", "Vy", "Vz"] {
+                    ui.strong(h);
+                }
+                ui.end_row();
+                for (i, s) in springs.iter().enumerate() {
+                    ui.label(theme::mono(format!("L{}", s.id.0)));
+                    ui.label(theme::mono(format!("N{}", s.node_i.0)));
+                    ui.label(theme::mono(format!("N{}", s.node_j.0)));
+                    ui.label(theme::mono(fmt(s.stiffness.axial)));
+                    match result.and_then(|r| r.spring_forces.get(i)) {
+                        Some(f) => {
+                            ui.label(theme::mono(fmt(f[0])));
+                            ui.label(theme::mono(fmt(f[1])));
+                            ui.label(theme::mono(fmt(f[2])));
+                        }
+                        None => {
+                            for _ in 0..3 {
+                                ui.label("\u{2014}");
+                            }
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+    }
+    if !ground.is_empty() {
+        if !springs.is_empty() {
+            ui.separator();
+        }
+        ui.label(theme::body("Grounded springs").strong());
+        egui::Grid::new("task_connectors_ground")
+            .striped(true)
+            .num_columns(4)
+            .spacing([12.0, 3.0])
+            .show(ui, |ui| {
+                for h in ["Spring", "Node", "DOF", "Stiffness / Force"] {
+                    ui.strong(h);
+                }
+                ui.end_row();
+                let dofs = ["Ux", "Uy", "Uz", "Rx", "Ry", "Rz"];
+                for (i, g) in ground.iter().enumerate() {
+                    ui.label(theme::mono(format!("G{}", g.id.0)));
+                    ui.label(theme::mono(format!("N{}", g.node.0)));
+                    ui.label(theme::mono(dofs.get(g.dof).copied().unwrap_or("?")));
+                    let force = result.and_then(|r| r.ground_spring_forces.get(i)).copied();
+                    let shown = match force {
+                        Some(f) => format!("{} / {}", fmt(g.stiffness), fmt(f)),
+                        None => fmt(g.stiffness),
+                    };
+                    ui.label(theme::mono(shown));
+                    ui.end_row();
+                }
+            });
+    }
+}
+
+/// Steel member design checks (result): per-member demand/capacity ratios from
+/// the active design settings, mirroring MIDAS Gen's design result table.
+fn steel_design_grid(ui: &mut egui::Ui, app: &ViewportApp, lang: Lang, text: TextPalette) {
+    match app.project.run_design() {
+        DesignOutcome::Steel(report) => {
+            ui.label(
+                theme::small(format!(
+                    "{} member(s) \u{b7} max DCR {:.3} \u{b7} {}",
+                    report.checks.len(),
+                    report.max_ratio(),
+                    if report.passed() { "PASS" } else { "FAIL" },
+                ))
+                .color(if report.passed() { text.ok } else { text.error }),
+            );
+            ui.separator();
+            egui::Grid::new("task_steel_design")
+                .striped(true)
+                .num_columns(6)
+                .spacing([12.0, 3.0])
+                .show(ui, |ui| {
+                    for h in ["Member", "Axial", "M_y", "M_z", "Shear", "DCR"] {
+                        ui.strong(h);
+                    }
+                    ui.end_row();
+                    for c in &report.checks {
+                        ui.label(theme::mono(format!("M{}", c.member_idx)));
+                        ui.label(theme::mono(fmt(c.axial_ratio)));
+                        ui.label(theme::mono(fmt(c.moment_y_ratio)));
+                        ui.label(theme::mono(fmt(c.moment_z_ratio)));
+                        ui.label(theme::mono(fmt(c.shear_ratio)));
+                        let (txt, color) = if c.passed {
+                            ("PASS", text.ok)
+                        } else {
+                            ("FAIL", text.error)
+                        };
+                        ui.label(
+                            theme::small(format!("{:.3} {txt}", c.governing_ratio)).color(color),
+                        );
+                        ui.end_row();
+                    }
+                });
+        }
+        DesignOutcome::Failed(msg) => {
+            ui.label(theme::small(msg).color(text.stale));
+        }
+        // No design type, or a different type selected: guide the user.
+        DesignOutcome::None | DesignOutcome::Concrete(_) => {
+            ui.label(theme::small(t(lang, "table.design_none")).color(text.help));
+        }
+    }
+}
+
+/// Reinforced-concrete member design checks (result), mirroring MIDAS Gen's
+/// concrete design result table.
+fn concrete_design_grid(ui: &mut egui::Ui, app: &ViewportApp, lang: Lang, text: TextPalette) {
+    match app.project.run_design() {
+        DesignOutcome::Concrete(report) => {
+            ui.label(
+                theme::small(format!(
+                    "{} member(s) \u{b7} max DCR {:.3} \u{b7} {}",
+                    report.checks.len(),
+                    report.max_ratio(),
+                    if report.passed() { "PASS" } else { "FAIL" },
+                ))
+                .color(if report.passed() { text.ok } else { text.error }),
+            );
+            ui.separator();
+            egui::Grid::new("task_concrete_design")
+                .striped(true)
+                .num_columns(6)
+                .spacing([12.0, 3.0])
+                .show(ui, |ui| {
+                    for h in ["Member", "M", "V", "Flexure", "Shear", "DCR"] {
+                        ui.strong(h);
+                    }
+                    ui.end_row();
+                    for c in &report.checks {
+                        ui.label(theme::mono(format!("M{}", c.member_idx)));
+                        ui.label(theme::mono(format!("{:.3e}", c.m)));
+                        ui.label(theme::mono(format!("{:.3e}", c.v)));
+                        ui.label(theme::mono(fmt(c.flexure_ratio)));
+                        ui.label(theme::mono(fmt(c.shear_ratio)));
+                        let (txt, color) = if c.passed {
+                            ("PASS", text.ok)
+                        } else {
+                            ("FAIL", text.error)
+                        };
+                        ui.label(
+                            theme::small(format!("{:.3} {txt}", c.governing_ratio)).color(color),
+                        );
+                        ui.end_row();
+                    }
+                });
+        }
+        DesignOutcome::Failed(msg) => {
+            ui.label(theme::small(msg).color(text.stale));
+        }
+        // No design type, or a different type selected: guide the user.
+        DesignOutcome::None | DesignOutcome::Steel(_) => {
+            ui.label(theme::small(t(lang, "table.design_none")).color(text.help));
+        }
+    }
+}
+
 /// Short DOF label for a table header (`Ux`, `Ry`, …).
 fn dof_label(dof: Dof3D) -> &'static str {
     match dof {
@@ -584,13 +786,17 @@ mod tests {
         }
     }
 
-    /// Only the three result tables are marked as needing a solved result.
+    /// Only the result tables are marked as needing a solved result.
     #[test]
     fn result_kinds_are_classified() {
         for kind in TableKind::ALL {
             let expected = matches!(
                 kind,
-                TableKind::Displacements | TableKind::Reactions | TableKind::MemberForces
+                TableKind::Displacements
+                    | TableKind::Reactions
+                    | TableKind::MemberForces
+                    | TableKind::SteelDesign
+                    | TableKind::ConcreteDesign
             );
             assert_eq!(kind.is_result(), expected, "{kind:?}");
         }
@@ -661,5 +867,82 @@ mod tests {
         // The edit is undoable.
         app.do_undo();
         assert_eq!(y(&app), 0.0, "undo must restore the original coordinate");
+    }
+
+    /// The steel design table renders a solved model with a steel check
+    /// selected (per-member DCR rows), headlessly.
+    #[test]
+    fn steel_design_table_draws_with_result() {
+        use viewport_poc::app_state::DesignType;
+        use viewport_poc::edit_model::NodalLoadSpec;
+
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(3.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+        m.set_nodal_load(b, NodalLoadSpec::new(0.0, -1.0e4, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        app.project.load_model("beam".to_string(), m);
+        app.project.set_design_type(DesignType::Steel);
+        app.rebuild_scene();
+        app.project.solve().unwrap();
+
+        let ctx = egui::Context::default();
+        open_table(&ctx, TableKind::SteelDesign);
+        frame(&mut app, &ctx);
+    }
+
+    /// The concrete design table renders a solved model with a concrete check
+    /// selected (per-member DCR rows), headlessly.
+    #[test]
+    fn concrete_design_table_draws_with_result() {
+        use viewport_poc::app_state::DesignType;
+        use viewport_poc::edit_model::NodalLoadSpec;
+
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(3.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+        m.set_nodal_load(b, NodalLoadSpec::new(0.0, -1.0e4, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        app.project.load_model("beam".to_string(), m);
+        app.project.set_design_type(DesignType::Concrete);
+        app.rebuild_scene();
+        app.project.solve().unwrap();
+
+        let ctx = egui::Context::default();
+        open_table(&ctx, TableKind::ConcreteDesign);
+        frame(&mut app, &ctx);
+    }
+
+    /// The connectors table renders both the input rows and the recovered
+    /// spring forces when a current result is available, headlessly.
+    #[test]
+    fn connectors_table_draws_with_springs() {
+        use structural_analysis::SpringStiffness;
+        use viewport_poc::edit_model::NodalLoadSpec;
+
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(3.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+        m.add_spring(a, b, SpringStiffness::axial(1.0e6), [0.0, 0.0, 1.0])
+            .unwrap();
+        m.add_ground_spring(b, 0, 5.0e5).unwrap();
+        m.set_nodal_load(b, NodalLoadSpec::new(0.0, -1.0e4, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        app.project.load_model("beam".to_string(), m);
+        app.rebuild_scene();
+        app.project.solve().unwrap();
+
+        let ctx = egui::Context::default();
+        open_table(&ctx, TableKind::Connectors);
+        frame(&mut app, &ctx);
     }
 }

@@ -267,10 +267,12 @@ fn row(ui: &mut egui::Ui, name: &str, si: String, mm: String) {
     ui.end_row();
 }
 
-/// Honest placeholder body for modules that are not implemented yet
-/// (Design, and the not-yet-built parts of File / View).
+/// Honest placeholder body for modules that are not implemented yet.
 ///
-/// Kept separate from the *real* bodies so nothing pretends to work.
+/// Kept separate from the *real* bodies so nothing pretends to work.  Not
+/// currently routed (every module now has a real body) but retained for future
+/// partially-built modules.
+#[allow(dead_code)]
 pub fn show_placeholder_module(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     let lang = app.lang;

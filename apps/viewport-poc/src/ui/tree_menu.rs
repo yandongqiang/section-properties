@@ -22,6 +22,7 @@ use viewport_poc::i18n::{t, Lang};
 
 use super::commands::Command;
 use super::module::WorkModule;
+use super::section::PropertiesPane;
 use super::table_window::TableKind;
 use super::theme;
 use crate::ViewportApp;
@@ -104,6 +105,8 @@ pub(crate) enum MenuAction {
     Command(Command),
     /// Open the Task Pane Table Window on a table (MIDAS Gen NX Task Pane).
     Table(TableKind),
+    /// Open the Properties inspector module on one of its panes (材料 / 截面).
+    PropertiesPane(PropertiesPane),
     /// Honest placeholder: the feature is not implemented yet.
     None,
 }
@@ -161,6 +164,23 @@ const fn tbl(
     }
 }
 
+/// A leaf that opens the Properties inspector module on a specific pane.
+const fn pane(
+    zh: &'static str,
+    en: &'static str,
+    hint_zh: &'static str,
+    hint_en: &'static str,
+    pane: PropertiesPane,
+) -> MenuItem {
+    MenuItem {
+        zh,
+        en,
+        hint_zh,
+        hint_en,
+        action: MenuAction::PropertiesPane(pane),
+    }
+}
+
 /// A placeholder leaf (feature not implemented yet).
 const fn todo(
     zh: &'static str,
@@ -194,19 +214,19 @@ pub(crate) const MENU_TREE: &[MenuGroup] = &[
                 "占位：结构体系 / 层数据",
                 "Placeholder: structure system / storey data",
             ),
-            cmd(
-                "材料特性…",
-                "Material Properties…",
-                "新增材料特性",
-                "Add a material property",
-                Command::AddMaterialProperty,
+            pane(
+                "材料特性",
+                "Material Properties",
+                "打开特性模块的材料编辑器",
+                "Open the material editor in the Properties module",
+                PropertiesPane::Material,
             ),
-            cmd(
-                "截面特性…",
-                "Section Properties…",
-                "新增截面特性",
-                "Add a section property",
-                Command::AddSectionProperty,
+            pane(
+                "截面特性",
+                "Section Properties",
+                "打开特性模块的截面编辑器",
+                "Open the section editor in the Properties module",
+                PropertiesPane::Section,
             ),
         ],
     ),
@@ -240,11 +260,12 @@ pub(crate) const MENU_TREE: &[MenuGroup] = &[
                 "Add a support at the selected node",
                 Command::AddSupport,
             ),
-            todo(
+            cmd(
                 "弹性连接…",
                 "Elastic Links…",
-                "占位：弹性 / 一般连接",
-                "Placeholder: elastic / general links",
+                "在所选节点间添加弹性连接",
+                "Add an elastic link between selected nodes",
+                Command::AddElasticLink,
             ),
         ],
     ),
@@ -327,6 +348,13 @@ pub(crate) const MENU_TREE: &[MenuGroup] = &[
                 Command::ResultMode(ResultViewMode::Displacement),
             ),
             cmd(
+                "云图",
+                "Contour",
+                "显示位移云图（分级）",
+                "Show banded displacement contour",
+                Command::ResultMode(ResultViewMode::Contour),
+            ),
+            cmd(
                 "反力",
                 "Reactions",
                 "显示支座反力",
@@ -346,17 +374,19 @@ pub(crate) const MENU_TREE: &[MenuGroup] = &[
         "设计",
         "Design",
         &[
-            todo(
-                "钢结构设计…",
-                "Steel Design…",
-                "占位：钢构件验算",
-                "Placeholder: steel member checks",
+            cmd(
+                "钢结构设计",
+                "Steel Design",
+                "打开设计模块，进行钢构件验算",
+                "Open the Design module for steel member checks",
+                Command::SwitchModule(WorkModule::Design),
             ),
-            todo(
-                "混凝土设计…",
-                "Concrete Design…",
-                "占位：混凝土构件验算",
-                "Placeholder: concrete member checks",
+            cmd(
+                "混凝土设计",
+                "Concrete Design",
+                "打开设计模块，进行混凝土构件验算",
+                "Open the Design module for concrete member checks",
+                Command::SwitchModule(WorkModule::Design),
             ),
         ],
     ),
@@ -407,6 +437,13 @@ pub(crate) const TABLES_TREE: &[MenuGroup] = &[
                 "Open the load table",
                 TableKind::Loads,
             ),
+            tbl(
+                "连接单元表",
+                "Connectors Table",
+                "打开弹性连接 / 接地弹簧表",
+                "Open the elastic-link / grounded-spring table",
+                TableKind::Connectors,
+            ),
             todo(
                 "材料 / 截面表…",
                 "Material / Section Tables…",
@@ -445,12 +482,22 @@ pub(crate) const TABLES_TREE: &[MenuGroup] = &[
     grp(
         "设计",
         "Design",
-        &[todo(
-            "钢 / 混凝土验算表…",
-            "Steel / Concrete Check Tables…",
-            "占位：设计表",
-            "Placeholder: design tables",
-        )],
+        &[
+            tbl(
+                "钢构件验算表",
+                "Steel Check Table",
+                "打开钢构件验算结果表",
+                "Open the steel member check table",
+                TableKind::SteelDesign,
+            ),
+            tbl(
+                "混凝土验算表",
+                "Concrete Check Table",
+                "打开混凝土构件验算结果表",
+                "Open the concrete member check table",
+                TableKind::ConcreteDesign,
+            ),
+        ],
     ),
     grp(
         "查询",
@@ -531,11 +578,27 @@ pub(crate) fn show_tree_menu(app: &mut ViewportApp, ui: &mut egui::Ui) {
 /// Render one command tree (Menu / Tables / Group): collapsible groups of
 /// command buttons.
 ///
+/// Whether a Menu Tree leaf reflects the currently active module (and, for the
+/// Properties panes, the active pane).
+///
+/// The Menu Tree is the workflow switcher for the right-hand inspector, so the
+/// leaf that drives the active module / pane is drawn as **selected** —
+/// clicking it is never a silent no-op: the left tree and the right inspector
+/// visibly track the same target.
+fn item_is_active(action: MenuAction, module: WorkModule, pane: PropertiesPane) -> bool {
+    match action {
+        MenuAction::Command(Command::SwitchModule(m)) => m == module,
+        MenuAction::PropertiesPane(p) => module == WorkModule::Properties && p == pane,
+        _ => false,
+    }
+}
+
 /// Executable items dispatch through the single execution path
 /// ([`ViewportApp::execute_command`]); placeholder items are disabled with an
 /// honest hint.
 fn show_command_tree(app: &mut ViewportApp, ui: &mut egui::Ui, tree: &'static [MenuGroup]) {
     let lang = app.lang;
+    let pane = super::section::properties_pane(ui.ctx());
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -549,12 +612,27 @@ fn show_command_tree(app: &mut ViewportApp, ui: &mut egui::Ui, tree: &'static [M
                             match item.action {
                                 MenuAction::Command(command) => {
                                     let enabled = app.command_is_enabled(command);
+                                    let active = item_is_active(item.action, app.module, pane);
                                     if ui
-                                        .add_enabled(enabled, egui::Button::new(label))
+                                        .add_enabled(
+                                            enabled,
+                                            egui::SelectableLabel::new(active, label),
+                                        )
                                         .on_hover_text(hint)
                                         .clicked()
                                     {
                                         app.execute_command(command, ui.ctx());
+                                    }
+                                }
+                                MenuAction::PropertiesPane(target) => {
+                                    let active = item_is_active(item.action, app.module, pane);
+                                    if ui
+                                        .add(egui::SelectableLabel::new(active, label))
+                                        .on_hover_text(hint)
+                                        .clicked()
+                                    {
+                                        app.select_module(WorkModule::Properties);
+                                        super::section::set_properties_pane(ui.ctx(), target);
                                     }
                                 }
                                 MenuAction::Table(kind) => {
@@ -629,12 +707,14 @@ mod tests {
     fn menu_tree_offers_real_commands_and_placeholders() {
         let mut commands = Vec::new();
         let mut placeholders = 0;
+        let mut panes = Vec::new();
         for group in MENU_TREE {
             assert!(!group.zh.is_empty() && !group.en.is_empty());
             for item in group.items {
                 match item.action {
                     MenuAction::Command(c) => commands.push(c),
                     MenuAction::Table(_) => {}
+                    MenuAction::PropertiesPane(p) => panes.push(p),
                     MenuAction::None => placeholders += 1,
                 }
                 assert!(
@@ -649,8 +729,6 @@ mod tests {
             }
         }
         for expected in [
-            Command::AddMaterialProperty,
-            Command::AddSectionProperty,
             Command::AddSupport,
             Command::AddNodeLoad,
             Command::AddMemberLoad,
@@ -662,10 +740,57 @@ mod tests {
                 "Menu Tree must offer {expected:?}"
             );
         }
+        // The Structure group opens both Properties panes, so 材料特性 and
+        // 截面特性 lead to genuinely different inspector content.
+        assert!(panes.contains(&PropertiesPane::Material));
+        assert!(panes.contains(&PropertiesPane::Section));
         assert!(
             placeholders > 0,
             "the Menu Tree should still carry honest placeholders"
         );
+    }
+
+    /// The Menu Tree highlights the leaf that drives the active module / pane,
+    /// so the left workflow and the right inspector stay visibly in sync.
+    #[test]
+    fn menu_tree_active_item_tracks_the_module() {
+        // The Geometry → Nodes / Elements leaf switches to the Model module.
+        let nodes = MENU_TREE
+            .iter()
+            .find(|g| g.en == "Geometry")
+            .and_then(|g| g.items.first())
+            .expect("Geometry group with a Nodes / Elements leaf");
+        assert!(
+            item_is_active(nodes.action, WorkModule::Model, PropertiesPane::Section),
+            "the Geometry leaf must read as active in the Model module"
+        );
+        assert!(
+            !item_is_active(nodes.action, WorkModule::Load, PropertiesPane::Section),
+            "the Geometry leaf must not read as active in another module"
+        );
+        // A non-module command (e.g. Run Analysis) is never a module highlight.
+        assert!(!item_is_active(
+            MenuAction::Command(Command::RunAnalysis),
+            WorkModule::Model,
+            PropertiesPane::Section,
+        ));
+        // The two Properties panes only highlight in the Properties module, and
+        // only the pane that is actually active.
+        assert!(item_is_active(
+            MenuAction::PropertiesPane(PropertiesPane::Material),
+            WorkModule::Properties,
+            PropertiesPane::Material,
+        ));
+        assert!(!item_is_active(
+            MenuAction::PropertiesPane(PropertiesPane::Material),
+            WorkModule::Properties,
+            PropertiesPane::Section,
+        ));
+        assert!(!item_is_active(
+            MenuAction::PropertiesPane(PropertiesPane::Section),
+            WorkModule::Model,
+            PropertiesPane::Section,
+        ));
     }
 
     /// The Tables Tree opens real Task Pane tables; the Group Tree is still an
