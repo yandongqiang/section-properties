@@ -8,5 +8,8 @@ rust_augmented_*.json
 rust_on_python_mesh_*.json
 global_matrix_exports/
 
+# Settings file written by viewport-poc tests into their working directory.
+unused-settings.json
+
 # --- IDE / tooling ---
 .workbuddy/
