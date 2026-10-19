@@ -1,0 +1,1090 @@
+//! Schema-v5 unit tests.
+//!
+//! Run with `cargo test -p structural-model`.
+
+use crate::*;
+use serde_json::Value;
+
+fn rectangle(width: f64, height: f64) -> SectionShape {
+    SectionShape::Parametric(ParametricShape::Rectangle { width, height })
+}
+
+/// Base fixture: a story, two nodes, a material and a section, no members.
+fn base() -> (Model, StoryId, NodeId, NodeId, MaterialId, SectionId) {
+    let mut model = Model::new();
+    let story = model.add_story("Ground", 0.0);
+    let n1 = model.add_node(0.0, 0.0, 0.0);
+    let n2 = model.add_node(1.0, 0.0, 0.0);
+    let material = model.add_material("Steel", 210.0e9, 0.3, 7850.0);
+    let section = model.add_section("Rect", rectangle(0.2, 0.1));
+    (model, story, n1, n2, material, section)
+}
+
+/// Fully populated fixture used by the round-trip test: two stories, three
+/// nodes, two materials, one database + one parametric + one polygon-with-hole
+/// section, three members (frame with releases/offsets, truss), supports with
+/// springs, three load cases, linear + envelope combinations, and one nodal,
+/// uniform, trapezoid and point load.
+fn sample_model() -> Model {
+    let mut model = Model::new();
+
+    let ground = model.add_story("Ground", 0.0);
+    let level_1 = model.add_story("Level 1", 3.2);
+
+    let n1 = model.add_node(0.0, 0.0, 0.0);
+    let n2 = model.add_node(4.0, 0.0, 0.0);
+    let n3 = model.add_node(4.0, 3.0, 0.0);
+
+    model.edit_node(n1, |node| {
+        node.story = Some(ground);
+        node.support = NodeSupport::fixed();
+    });
+    model.edit_node(n2, |node| {
+        node.story = Some(ground);
+        node.support = NodeSupport::free()
+            .restrain(Dof::Uz)
+            .with_spring(Dof::Ux, 1.0e8)
+            .with_spring(Dof::Rz, 2.0e7);
+    });
+    model.edit_node(n3, |node| {
+        node.story = Some(level_1);
+    });
+
+    let steel = model.add_material("S355", 210.0e9, 0.3, 7850.0);
+    model.edit_material(steel, |material| {
+        material.g = Some(80.8e9);
+        material.thermal_expansion = 1.2e-5;
+    });
+    let concrete = model.add_material("C30/37", 33.0e9, 0.2, 2500.0);
+
+    let database = model.add_section(
+        "W12x26",
+        SectionShape::Database(DatabaseSection::new(
+            "AISC",
+            "W12x26",
+            SectionProperties::new(4.94e-3, 5.68e-5, 1.91e-6)
+                .with_torsion_constant(1.76e-7)
+                .with_warping_constant(1.22e-6)
+                .with_shear_areas(2.02e-3, 8.90e-4),
+        )),
+    );
+    let custom = model.add_section(
+        "Custom",
+        SectionShape::Polygon(PolygonSection::new(
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(0.3, 0.0),
+                Point2::new(0.3, 0.2),
+                Point2::new(0.0, 0.2),
+            ],
+            vec![vec![
+                Point2::new(0.1, 0.05),
+                Point2::new(0.2, 0.05),
+                Point2::new(0.2, 0.15),
+                Point2::new(0.1, 0.15),
+            ]],
+        )),
+    );
+    let rectangle_section = model.add_section("200x100", rectangle(0.2, 0.1));
+
+    let frame = model.add_member(n1, n2, database, steel);
+    model.edit_member(frame, |member| {
+        member.beta = 0.1;
+        member.kind = ElementKind::Frame;
+        member.releases = Some(EndReleases {
+            i: [false, false, false, false, true, true],
+            j: [false; 6],
+        });
+        member.offsets = Some(RigidEndOffsets {
+            i: [0.15, 0.0, 0.0],
+            j: [0.20, 0.0, 0.0],
+        });
+    });
+
+    let truss = model.add_member(n2, n3, rectangle_section, concrete);
+    model.edit_member(truss, |member| {
+        member.kind = ElementKind::Truss;
+    });
+
+    let diagonal = model.add_member(n1, n3, custom, steel);
+
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    model.edit_load_case(dead, |case| {
+        case.self_weight = Some(1.0);
+    });
+    let live = model.add_load_case("Live", LoadCaseKind::Live);
+    let wind = model.add_load_case("Wind", LoadCaseKind::Wind);
+
+    model.add_combination(
+        "ULS-1",
+        CombinationKind::Linear,
+        vec![(dead, 1.35), (live, 1.5), (wind, 0.9)],
+    );
+    model.add_combination(
+        "ENV-1",
+        CombinationKind::Envelope,
+        vec![(dead, 1.0), (live, 1.0)],
+    );
+
+    // One load of each kind; ids are 1..=4 in this order.
+    assert_eq!(
+        model
+            .add_nodal_load(n2, live, [0.0, 0.0, -12_000.0, 0.0, 0.0, 0.0])
+            .get(),
+        1
+    );
+    assert_eq!(
+        model
+            .add_member_load(
+                frame,
+                dead,
+                MemberLoadKind::uniform_projected(
+                    -8_000.0,
+                    LoadDirection::GlobalZ,
+                    LoadProjection::Xy,
+                ),
+            )
+            .get(),
+        2
+    );
+    assert_eq!(
+        model
+            .add_member_load(
+                diagonal,
+                live,
+                MemberLoadKind::trapezoid(0.0, -4_000.0, LoadDirection::LocalY),
+            )
+            .get(),
+        3
+    );
+    assert_eq!(
+        model
+            .add_member_load(
+                truss,
+                wind,
+                MemberLoadKind::point(3_000.0, 0.25, LoadDirection::LocalZ),
+            )
+            .get(),
+        4
+    );
+
+    model
+}
+
+#[test]
+fn v5_serde_round_trip_is_lossless() {
+    let original = sample_model();
+    if let Err(errors) = original.validate() {
+        panic!("sample model should be valid: {errors:?}");
+    }
+    assert!(original.revision() > 0);
+    let revision = original.revision();
+
+    let json = original.to_json().expect("serialise v5 model");
+    let value: Value = serde_json::from_str(&json).expect("valid JSON");
+    assert_eq!(value["version"].as_u64(), Some(5));
+    assert!(value["app"].is_null());
+    assert_eq!(value["model"]["sections"].as_array().unwrap().len(), 3);
+    assert_eq!(value["model"]["members"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        value["model"]["loads"]["nodal"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        value["model"]["loads"]["member"].as_array().unwrap().len(),
+        3
+    );
+    // Ids are transparent u64 values.
+    assert_eq!(value["model"]["nodes"][0]["id"].as_u64(), Some(1));
+    // Combination terms are [LoadCaseId, factor] arrays.
+    assert_eq!(
+        value["model"]["load_combinations"][0]["terms"][0][0].as_u64(),
+        Some(1)
+    );
+    // Load references and magnitudes keep their SI values and tags.
+    assert_eq!(value["model"]["loads"]["nodal"][0]["id"].as_u64(), Some(1));
+    assert_eq!(
+        value["model"]["loads"]["nodal"][0]["node"].as_u64(),
+        Some(2)
+    );
+    assert_eq!(
+        value["model"]["loads"]["nodal"][0]["values"][2].as_f64(),
+        Some(-12_000.0)
+    );
+    assert_eq!(
+        value["model"]["loads"]["member"][0]["type"].as_str(),
+        Some("uniform")
+    );
+    assert_eq!(
+        value["model"]["loads"]["member"][0]["direction"].as_str(),
+        Some("global_z")
+    );
+    assert_eq!(
+        value["model"]["loads"]["member"][0]["projection"].as_str(),
+        Some("XY")
+    );
+    assert_eq!(
+        value["model"]["loads"]["member"][1]["type"].as_str(),
+        Some("trapezoid")
+    );
+    assert_eq!(
+        value["model"]["loads"]["member"][2]["type"].as_str(),
+        Some("point")
+    );
+    assert_eq!(
+        value["model"]["loads"]["member"][2]["position"].as_f64(),
+        Some(0.25)
+    );
+
+    let restored = Model::from_json(&json).expect("deserialise v5 model");
+    assert_eq!(
+        restored, original,
+        "ids, references, values, revision and id counters must round-trip"
+    );
+    assert_eq!(restored.nodal_loads(), original.nodal_loads());
+    assert_eq!(restored.member_loads(), original.member_loads());
+    assert_eq!(restored.nodal_loads()[0].id, LoadId::new(1));
+    assert_eq!(restored.member_loads()[2].id, LoadId::new(4));
+    assert_eq!(
+        restored.member_loads()[2].kind,
+        MemberLoadKind::point(3_000.0, 0.25, LoadDirection::LocalZ),
+        "load kind, position and direction survive JSON"
+    );
+    assert_eq!(
+        restored.revision(),
+        revision,
+        "revision is persisted, not re-derived"
+    );
+
+    // Counters are persisted too: the next allocated id matches on both sides.
+    let mut before = original.clone();
+    let mut after = restored;
+    assert_eq!(
+        before.add_node(9.0, 9.0, 9.0),
+        after.add_node(9.0, 9.0, 9.0)
+    );
+}
+
+#[test]
+fn duplicate_ids_are_rejected_on_insert_and_detected_by_validation() {
+    let mut model = Model::new();
+    model
+        .insert_node(Node::new(NodeId::new(1), 0.0, 0.0, 0.0))
+        .expect("first insert");
+    let revision = model.revision();
+
+    let error = model
+        .insert_node(Node::new(NodeId::new(1), 1.0, 0.0, 0.0))
+        .expect_err("duplicate id must be rejected");
+    assert_eq!(
+        error,
+        ModelError::DuplicateId {
+            entity: EntityKind::Node,
+            id: 1
+        }
+    );
+    assert_eq!(
+        model.revision(),
+        revision,
+        "a failed insert is not a mutation"
+    );
+
+    // Deserialisation can construct a duplicate that the public insertion API
+    // refuses; validation must catch it.
+    let json = r#"
+    {
+      "version": 5,
+      "model": {
+        "nodes": [
+          {"id": 1, "x": 0.0, "y": 0.0, "z": 0.0},
+          {"id": 1, "x": 1.0, "y": 0.0, "z": 0.0}
+        ]
+      },
+      "app": null
+    }
+    "#;
+    let deserialised = Model::from_json(json).expect("parse duplicate model");
+    let errors = deserialised
+        .validate()
+        .expect_err("duplicate must be invalid");
+    assert!(errors.contains(&ModelError::DuplicateId {
+        entity: EntityKind::Node,
+        id: 1
+    }));
+}
+
+#[test]
+fn validation_rejects_dangling_references() {
+    let mut model = Model::new();
+    let n1 = model.add_node(0.0, 0.0, 0.0);
+    let n2 = model.add_node(1.0, 0.0, 0.0);
+
+    let missing_section = SectionId::new(9001);
+    let missing_material = MaterialId::new(9002);
+    let member = model.add_member(n1, n2, missing_section, missing_material);
+
+    let missing_case = LoadCaseId::new(9003);
+    let combination =
+        model.add_combination("C", CombinationKind::Linear, vec![(missing_case, 1.2)]);
+
+    let missing_story = StoryId::new(9004);
+    model.edit_node(n1, |node| node.story = Some(missing_story));
+
+    let errors = model
+        .validate()
+        .expect_err("dangling references are invalid");
+
+    assert!(errors.contains(&ModelError::DanglingReference {
+        source: EntityKind::Member,
+        source_id: member.get(),
+        target: EntityKind::Section,
+        target_id: missing_section.get(),
+        field: "section",
+    }));
+    assert!(errors.contains(&ModelError::DanglingReference {
+        source: EntityKind::Member,
+        source_id: member.get(),
+        target: EntityKind::Material,
+        target_id: missing_material.get(),
+        field: "material",
+    }));
+    assert!(errors.contains(&ModelError::DanglingReference {
+        source: EntityKind::LoadCombination,
+        source_id: combination.get(),
+        target: EntityKind::LoadCase,
+        target_id: missing_case.get(),
+        field: "terms",
+    }));
+    assert!(errors.contains(&ModelError::DanglingReference {
+        source: EntityKind::Node,
+        source_id: n1.get(),
+        target: EntityKind::Story,
+        target_id: missing_story.get(),
+        field: "story",
+    }));
+}
+
+#[test]
+fn identical_end_nodes_and_zero_length_members_are_rejected() {
+    let mut model = Model::new();
+    let material = model.add_material("Steel", 210.0e9, 0.3, 7850.0);
+    let section = model.add_section("Rect", rectangle(0.2, 0.1));
+
+    let n1 = model.add_node(0.0, 0.0, 0.0);
+    let n2 = model.add_node(1.0, 0.0, 0.0);
+    let n3 = model.add_node(1.0, 0.0, 0.0); // coincident with n2
+
+    let identical = model.add_member(n1, n1, section, material);
+    let zero_length = model.add_member(n2, n3, section, material);
+
+    let errors = model
+        .validate()
+        .expect_err("degenerate members are invalid");
+
+    assert!(errors.contains(&ModelError::IdenticalEndNodes {
+        member: identical,
+        node: n1,
+    }));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::ZeroLengthMember { member, length }
+            if *member == zero_length && *length == 0.0
+    )));
+}
+
+#[test]
+fn invalid_material_constants_are_rejected() {
+    let mut model = Model::new();
+    let e_zero = model.add_material("E zero", 0.0, 0.3, 7850.0);
+    let nu_at_limit = model.add_material("nu 0.5", 210.0e9, 0.5, 7850.0);
+    let nu_at_negative_limit = model.add_material("nu -1", 210.0e9, -1.0, 7850.0);
+
+    let errors = model.validate().expect_err("invalid materials are invalid");
+
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::InvalidMaterialProperty { material, property: "E", .. }
+            if *material == e_zero
+    )));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::InvalidMaterialPoisson { material, value }
+            if *material == nu_at_limit && *value == 0.5
+    )));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::InvalidMaterialPoisson { material, value }
+            if *material == nu_at_negative_limit && *value == -1.0
+    )));
+}
+
+#[test]
+fn invalid_section_properties_and_geometry_are_rejected() {
+    let mut model = Model::new();
+
+    let rectangle_with_zero_width = model.add_section("Bad rect", rectangle(0.0, 0.1));
+    let database_with_negative_area = model.add_section(
+        "Bad database",
+        SectionShape::Database(DatabaseSection::new(
+            "TEST",
+            "BAD",
+            SectionProperties::new(-1.0, 1.0e-6, 1.0e-6),
+        )),
+    );
+    let polygon_with_two_vertices = model.add_section(
+        "Bad polygon",
+        SectionShape::Polygon(PolygonSection::new(
+            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+            Vec::new(),
+        )),
+    );
+
+    let errors = model.validate().expect_err("invalid sections are invalid");
+
+    assert!(errors.contains(&ModelError::InvalidSectionProperty {
+        section: rectangle_with_zero_width,
+        property: "width",
+        value: 0.0,
+    }));
+    assert!(errors.contains(&ModelError::InvalidSectionProperty {
+        section: database_with_negative_area,
+        property: "area",
+        value: -1.0,
+    }));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::InvalidSectionGeometry { section, message }
+            if *section == polygon_with_two_vertices
+                && message.contains("at least 3 vertices")
+    )));
+}
+
+#[test]
+fn removing_a_section_cascades_to_its_members() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let member = model.add_member(n1, n2, section, material);
+    let revision = model.revision();
+
+    assert!(model.remove_section(section));
+
+    assert!(model.section(section).is_none());
+    assert!(model.member(member).is_none());
+    assert_eq!(model.revision(), revision + 1);
+}
+
+#[test]
+fn removing_a_material_cascades_to_its_members() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let member = model.add_member(n1, n2, section, material);
+
+    assert!(model.remove_material(material));
+
+    assert!(model.material(material).is_none());
+    assert!(model.member(member).is_none());
+}
+
+#[test]
+fn removing_a_node_cascades_to_incident_members() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let member = model.add_member(n1, n2, section, material);
+
+    assert!(model.remove_node(n1));
+
+    assert!(model.node(n1).is_none());
+    assert!(model.node(n2).is_some());
+    assert!(model.member(member).is_none());
+}
+
+#[test]
+fn removing_a_story_detaches_nodes_without_deleting_them() {
+    let (mut model, story, n1, n2, _, _) = base();
+    model.edit_node(n1, |node| node.story = Some(story));
+    model.edit_node(n2, |node| node.story = Some(story));
+
+    assert!(model.remove_story(story));
+
+    assert!(model.story(story).is_none());
+    assert_eq!(model.node(n1).unwrap().story, None);
+    assert_eq!(model.node(n2).unwrap().story, None);
+    assert_eq!(model.nodes().len(), 2);
+}
+
+#[test]
+fn removing_a_load_case_prunes_combination_terms() {
+    let mut model = Model::new();
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let live = model.add_load_case("Live", LoadCaseKind::Live);
+    let combination = model.add_combination(
+        "ULS",
+        CombinationKind::Linear,
+        vec![(dead, 1.35), (live, 1.5)],
+    );
+
+    assert!(model.remove_load_case(dead));
+
+    let terms = &model.load_combination(combination).unwrap().terms;
+    assert_eq!(terms.len(), 1);
+    assert_eq!(terms[0].0, live);
+    assert_eq!(terms[0].1, 1.5);
+
+    let revision = model.revision();
+    assert!(!model.remove_load_case(dead), "already removed");
+    assert_eq!(model.revision(), revision, "no-op removal does not bump");
+}
+
+#[test]
+fn revision_bumps_on_mutation_and_not_on_read() {
+    let mut model = Model::new();
+    assert_eq!(model.revision(), 0);
+
+    let n1 = model.add_node(0.0, 0.0, 0.0);
+    assert_eq!(model.revision(), 1);
+
+    let _ = model.nodes();
+    let _ = model.node(n1);
+    let _ = model.validate_report();
+    let _ = model.to_json().unwrap();
+    assert_eq!(model.revision(), 1, "reads must not bump revision");
+
+    assert!(model.edit_node(n1, |node| node.x = 1.0));
+    assert_eq!(model.revision(), 2);
+
+    let n2 = model.add_node(1.0, 0.0, 0.0);
+    assert_eq!(model.revision(), 3);
+
+    assert!(model.remove_node(n2));
+    assert_eq!(model.revision(), 4);
+    assert!(!model.remove_node(n2));
+    assert_eq!(model.revision(), 4, "a no-op removal does not bump");
+
+    let error = model
+        .insert_node(Node::new(n1, 2.0, 0.0, 0.0))
+        .expect_err("duplicate id");
+    assert_eq!(
+        error,
+        ModelError::DuplicateId {
+            entity: EntityKind::Node,
+            id: n1.get()
+        }
+    );
+    assert_eq!(model.revision(), 4, "a failed insert does not bump");
+}
+
+#[test]
+fn ids_are_not_reused_after_removal() {
+    let mut model = Model::new();
+
+    let first = model.add_node(0.0, 0.0, 0.0);
+    assert_eq!(first.get(), 1);
+    assert!(model.remove_node(first));
+
+    let second = model.add_node(0.0, 0.0, 0.0);
+    assert_eq!(second.get(), 2, "retired id 1 must not be reused");
+    assert!(model.remove_node(second));
+
+    let third = model.add_node(0.0, 0.0, 0.0);
+    assert_eq!(third.get(), 3);
+
+    // An explicitly inserted high id advances the counter; removing it must
+    // not make it available again.
+    model
+        .insert_node(Node::new(NodeId::new(50), 2.0, 0.0, 0.0))
+        .unwrap();
+    assert!(model.remove_node(NodeId::new(50)));
+    let after_high_id = model.add_node(0.0, 0.0, 0.0);
+    assert_eq!(after_high_id.get(), 51);
+}
+
+#[test]
+fn si_unit_convention_uses_metres() {
+    // SI convention: a 200 x 100 mm section is entered as 0.2 x 0.1 m.
+    let width_m: f64 = 0.2;
+    let height_m: f64 = 0.1;
+    let area_m2 = width_m * height_m;
+    assert!((area_m2 - 0.02).abs() < 1.0e-12, "200 x 100 mm is 0.02 m^2");
+
+    let mut model = Model::new();
+    let parametric = model.add_section("200x100", rectangle(width_m, height_m));
+
+    match &model.section(parametric).unwrap().shape {
+        SectionShape::Parametric(ParametricShape::Rectangle { width, height }) => {
+            assert_eq!(*width, 0.2, "the model stores metres, not millimetres");
+            assert_eq!(*height, 0.1);
+            assert!((width * height - area_m2).abs() < 1.0e-12);
+        }
+        other => panic!("unexpected shape: {other:?}"),
+    }
+
+    // Catalogue areas are stored directly in m², with no unit scaling.
+    let database = model.add_section(
+        "Catalogue 200x100",
+        SectionShape::Database(DatabaseSection::new(
+            "TEST",
+            "R200x100",
+            SectionProperties::new(area_m2, 1.0e-6, 1.0e-6),
+        )),
+    );
+    let SectionShape::Database(profile) = &model.section(database).unwrap().shape else {
+        panic!("expected database section");
+    };
+    assert!((profile.properties.area - 0.02).abs() < 1.0e-12);
+
+    // Serialisation preserves the SI values unchanged.
+    let restored = Model::from_json(&model.to_json().unwrap()).unwrap();
+    assert_eq!(restored, model);
+}
+
+#[test]
+fn unreferenced_entities_are_warnings_not_errors() {
+    let mut model = Model::new();
+    model.add_material("Unused material", 210.0e9, 0.3, 7850.0);
+    model.add_section("Unused section", rectangle(0.2, 0.1));
+    model.add_load_case("Unused case", LoadCaseKind::Dead);
+
+    let report = model.validate_report();
+    assert!(report.is_valid(), "warnings alone are valid");
+    assert!(report.errors.is_empty());
+    assert_eq!(report.warnings.len(), 3);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| matches!(warning, ModelError::UnusedMaterial { .. }))
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| matches!(warning, ModelError::UnusedSection { .. }))
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| matches!(warning, ModelError::UnusedLoadCase { .. }))
+    );
+    assert!(model.validate().is_ok());
+}
+
+#[test]
+fn from_json_rejects_non_v5_documents() {
+    let json = r#"{"version": 4, "model": {}}"#;
+    match Model::from_json(json) {
+        Err(ModelFileError::UnsupportedSchemaVersion {
+            found: 4,
+            supported: 5,
+        }) => {}
+        other => panic!("expected unsupported schema version, got {other:?}"),
+    }
+
+    let json = r#"{"model": {}}"#;
+    assert!(matches!(
+        Model::from_json(json),
+        Err(ModelFileError::MissingSchemaVersion)
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// Loads
+// ---------------------------------------------------------------------------
+
+#[test]
+fn removing_a_node_cascades_to_nodal_and_incident_member_loads() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+    let on_n1 = model.add_nodal_load(n1, case, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let on_n2 = model.add_nodal_load(n2, case, [2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let on_member = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::uniform(-1_000.0, LoadDirection::LocalY),
+    );
+    let revision = model.revision();
+
+    assert!(model.remove_node(n1));
+
+    assert!(model.nodal_load(on_n1).is_none(), "load on the node goes");
+    assert!(model.nodal_load(on_n2).is_some(), "other node stays");
+    assert!(
+        model.member_load(on_member).is_none(),
+        "load on the incident member goes with it"
+    );
+    assert_eq!(model.revision(), revision + 1, "cascade is one mutation");
+}
+
+#[test]
+fn removing_a_member_cascades_to_its_member_loads_only() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+    let nodal = model.add_nodal_load(n1, case, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let member_load = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::trapezoid(0.0, -2_000.0, LoadDirection::LocalY),
+    );
+
+    assert!(model.remove_member(member));
+
+    assert!(model.member_load(member_load).is_none());
+    assert!(
+        model.nodal_load(nodal).is_some(),
+        "nodal loads are unrelated to the member"
+    );
+    assert!(
+        model.nodes().len() == 2,
+        "removing a member keeps its nodes"
+    );
+}
+
+#[test]
+fn removing_a_load_case_cascades_to_all_its_loads_and_combination_terms() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let live = model.add_load_case("Live", LoadCaseKind::Live);
+    let member = model.add_member(n1, n2, section, material);
+
+    let dead_nodal = model.add_nodal_load(n1, dead, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let dead_member = model.add_member_load(
+        member,
+        dead,
+        MemberLoadKind::uniform(-1_000.0, LoadDirection::GlobalZ),
+    );
+    let live_nodal = model.add_nodal_load(n2, live, [2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let live_member = model.add_member_load(
+        member,
+        live,
+        MemberLoadKind::point(500.0, 0.5, LoadDirection::GlobalZ),
+    );
+    let combination = model.add_combination(
+        "ULS",
+        CombinationKind::Linear,
+        vec![(dead, 1.35), (live, 1.5)],
+    );
+
+    assert!(model.remove_load_case(dead));
+
+    assert!(model.nodal_load(dead_nodal).is_none());
+    assert!(model.member_load(dead_member).is_none());
+    assert!(model.nodal_load(live_nodal).is_some());
+    assert!(model.member_load(live_member).is_some());
+    assert_eq!(model.nodal_loads_for_case(dead).count(), 0);
+    assert_eq!(model.member_loads_for_case(dead).count(), 0);
+    assert_eq!(model.nodal_loads_for_case(live).count(), 1);
+    assert_eq!(model.member_loads_for_case(live).count(), 1);
+
+    let terms = &model.load_combination(combination).unwrap().terms;
+    assert_eq!(terms.len(), 1);
+    assert_eq!(terms[0].0, live);
+}
+
+#[test]
+fn removing_a_combination_does_not_touch_loads() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+    let nodal = model.add_nodal_load(n1, case, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let member_load = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::uniform(1.0, LoadDirection::LocalX),
+    );
+    let combination = model.add_combination("ULS", CombinationKind::Linear, vec![(case, 1.0)]);
+
+    assert!(model.remove_combination(combination));
+
+    assert!(model.nodal_load(nodal).is_some());
+    assert!(model.member_load(member_load).is_some());
+}
+
+#[test]
+fn load_validation_rejects_dangling_references() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+
+    let missing_case = LoadCaseId::new(9001);
+    let missing_node = NodeId::new(9002);
+    let missing_member = MemberId::new(9003);
+
+    let bad_node = model.add_nodal_load(missing_node, case, [0.0; 6]);
+    let bad_case = model.add_nodal_load(n1, missing_case, [0.0; 6]);
+    let bad_member = model.add_member_load(
+        missing_member,
+        case,
+        MemberLoadKind::point(1.0, 0.5, LoadDirection::LocalY),
+    );
+    let bad_member_case = model.add_member_load(
+        member,
+        missing_case,
+        MemberLoadKind::uniform(1.0, LoadDirection::LocalY),
+    );
+
+    let errors = model
+        .validate()
+        .expect_err("dangling load references are invalid");
+
+    let expected = [
+        (bad_node, EntityKind::Node, missing_node.get(), "node"),
+        (bad_case, EntityKind::LoadCase, missing_case.get(), "case"),
+        (
+            bad_member,
+            EntityKind::Member,
+            missing_member.get(),
+            "member",
+        ),
+        (
+            bad_member_case,
+            EntityKind::LoadCase,
+            missing_case.get(),
+            "case",
+        ),
+    ];
+    for (load, target, target_id, field) in expected {
+        assert!(
+            errors.contains(&ModelError::DanglingReference {
+                source: EntityKind::Load,
+                source_id: load.get(),
+                target,
+                target_id,
+                field,
+            }),
+            "missing {target} reference for load {load} in `{field}`"
+        );
+    }
+}
+
+#[test]
+fn load_validation_rejects_non_finite_values() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+
+    let nodal = model.add_nodal_load(n1, case, [f64::NAN, 0.0, 0.0, 0.0, 0.0, f64::INFINITY]);
+    let uniform = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::uniform(f64::INFINITY, LoadDirection::LocalY),
+    );
+    let trapezoid = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::trapezoid(0.0, f64::NEG_INFINITY, LoadDirection::LocalY),
+    );
+    let point = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::point(f64::NAN, 0.5, LoadDirection::LocalY),
+    );
+
+    let errors = model.validate().expect_err("non-finite loads are invalid");
+
+    for (load, field) in [
+        (nodal, "Fx"),
+        (nodal, "Mz"),
+        (uniform, "intensity"),
+        (trapezoid, "end"),
+        (point, "intensity"),
+    ] {
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                ModelError::InvalidLoad { load: bad, field: bad_field, .. }
+                    if *bad == load && *bad_field == field
+            )),
+            "expected InvalidLoad for load {load}, field {field}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn point_load_position_must_be_within_unit_interval() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+
+    let at_start = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::point(1.0, 0.0, LoadDirection::LocalY),
+    );
+    let at_end = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::point(1.0, 1.0, LoadDirection::LocalY),
+    );
+    let below = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::point(1.0, -0.001, LoadDirection::LocalY),
+    );
+    let above = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::point(1.0, 1.001, LoadDirection::LocalY),
+    );
+    let not_a_number = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::point(1.0, f64::NAN, LoadDirection::LocalY),
+    );
+
+    let errors = model
+        .validate()
+        .expect_err("positions outside [0, 1] are invalid");
+
+    for bad in [below, above, not_a_number] {
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                ModelError::InvalidPointLoadPosition { load, .. } if *load == bad
+            )),
+            "expected position error for load {bad}: {errors:?}"
+        );
+    }
+    for good in [at_start, at_end] {
+        assert!(
+            !errors.iter().any(|error| matches!(
+                error,
+                ModelError::InvalidPointLoadPosition { load, .. } if *load == good
+            )),
+            "0 and 1 are valid positions"
+        );
+    }
+}
+
+#[test]
+fn zero_load_intensity_is_valid() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+
+    model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::uniform(0.0, LoadDirection::GlobalZ),
+    );
+    model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::trapezoid(0.0, 0.0, LoadDirection::GlobalZ),
+    );
+    model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::point(0.0, 0.5, LoadDirection::GlobalZ),
+    );
+
+    assert!(
+        model.validate().is_ok(),
+        "zero intensity is a legitimate (finite) load"
+    );
+}
+
+#[test]
+fn revision_bumps_on_load_mutations_and_not_on_reads() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+    let revision = model.revision();
+
+    let nodal = model.add_nodal_load(n1, case, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(model.revision(), revision + 1);
+    let member_load = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::uniform(1.0, LoadDirection::LocalY),
+    );
+    assert_eq!(model.revision(), revision + 2);
+
+    let _ = model.loads();
+    let _ = model.nodal_load(nodal);
+    let _ = model.member_load(member_load);
+    let _ = model.nodal_loads_for_case(case).count();
+    let _ = model.member_loads_for_case(case).count();
+    let _ = model.nodal_loads_on_node(n1).count();
+    let _ = model.member_loads_on_member(member).count();
+    let _ = model.validate_report();
+    assert_eq!(model.revision(), revision + 2, "reads do not bump");
+
+    assert!(model.edit_nodal_load(nodal, |load| load.values[0] = 2.0));
+    assert_eq!(model.revision(), revision + 3);
+    assert!(model.edit_member_load(member_load, |load| load.case = case));
+    assert_eq!(model.revision(), revision + 4);
+    assert!(!model.edit_nodal_load(LoadId::new(999), |_| {}));
+    assert_eq!(model.revision(), revision + 4, "missing edit does not bump");
+
+    assert!(model.remove_nodal_load(nodal));
+    assert_eq!(model.revision(), revision + 5);
+    assert!(!model.remove_nodal_load(nodal));
+    assert_eq!(
+        model.revision(),
+        revision + 5,
+        "no-op removal does not bump"
+    );
+    assert!(model.remove_member_load(member_load));
+    assert_eq!(model.revision(), revision + 6);
+}
+
+#[test]
+fn load_ids_are_not_reused_after_removal() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+
+    let first = model.add_nodal_load(n1, case, [0.0; 6]);
+    assert_eq!(first.get(), 1);
+    assert!(model.remove_nodal_load(first));
+
+    let second = model.add_member_load(
+        member,
+        case,
+        MemberLoadKind::uniform(1.0, LoadDirection::LocalY),
+    );
+    assert_eq!(
+        second.get(),
+        2,
+        "nodal and member loads share one id namespace; id 1 is retired"
+    );
+    assert!(model.remove_member_load(second));
+
+    let third = model.add_nodal_load(n1, case, [0.0; 6]);
+    assert_eq!(third.get(), 3);
+
+    model
+        .insert_nodal_load(NodalLoad::new(LoadId::new(50), n1, case, [0.0; 6]))
+        .unwrap();
+    assert!(model.remove_nodal_load(LoadId::new(50)));
+    let after_high_id = model.add_nodal_load(n1, case, [0.0; 6]);
+    assert_eq!(after_high_id.get(), 51);
+}
+
+#[test]
+fn duplicate_load_ids_are_rejected_across_kinds() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let member = model.add_member(n1, n2, section, material);
+
+    model
+        .insert_nodal_load(NodalLoad::new(LoadId::new(7), n1, case, [0.0; 6]))
+        .expect("first insert");
+    let revision = model.revision();
+
+    let error = model
+        .insert_member_load(MemberLoad::new(
+            LoadId::new(7),
+            member,
+            case,
+            MemberLoadKind::uniform(1.0, LoadDirection::LocalY),
+        ))
+        .expect_err("the shared id space must reject a duplicate");
+    assert_eq!(
+        error,
+        ModelError::DuplicateId {
+            entity: EntityKind::Load,
+            id: 7
+        }
+    );
+    assert_eq!(model.revision(), revision, "a failed insert does not bump");
+}

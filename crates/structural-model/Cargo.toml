@@ -1,0 +1,17 @@
+[package]
+name = "structural-model"
+version = "0.1.0"
+authors = ["yandongqiang <yandongqiang@gmail.com>"]
+edition = "2024"
+rust-version = "1.85"
+description = "UI-agnostic structural engineering model (schema v5): nodes, members, sections, materials, supports, stories, load cases, combinations and load magnitudes."
+license = "MIT"
+repository = "https://github.com/yandongqiang/section-properties"
+homepage = "https://github.com/yandongqiang/section-properties"
+keywords = ["structural", "model", "schema", "civil-engineering"]
+categories = ["science", "mathematics"]
+publish = false
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
