@@ -1524,6 +1524,11 @@ impl ViewportApp {
                 }
                 self.rebuild_scene();
                 self.clear_selection();
+                // Restore the view state *after* the scene exists, so the
+                // saved camera wins over the fit-on-load camera.  Missing
+                // fields are silence; malformed ones degrade with a warning
+                // (the project still opens).
+                let apply_warnings = self.apply_project_app(&loaded.app);
                 self.project_path = Some(path.clone());
                 self.saved_fingerprint = Some(fp);
                 self.history.clear();
@@ -1532,6 +1537,12 @@ impl ViewportApp {
                     "Project loaded from {}",
                     path.display()
                 )));
+                // Surface view-state degradation without aborting the open.
+                for warning in loaded.app_warnings.iter().chain(apply_warnings.iter()) {
+                    self.messages.push(AppMessage::warning(format!(
+                        "Project view state: {warning}"
+                    )));
+                }
             }
             Err(e) => {
                 // Guide the user back to the field so a bad/stale path can be
@@ -1541,6 +1552,58 @@ impl ViewportApp {
                     .push(AppMessage::error(format!("Load failed: {e}")));
             }
         }
+    }
+
+    /// Apply a loaded v5 `app` payload to the live view state.
+    ///
+    /// Must run **after** [`rebuild_scene`](Self::rebuild_scene): the scene
+    /// rebuild fits the camera, and a saved camera must win over that fit.
+    ///
+    /// Every field is optional, so a missing payload (v1–v4 and older v5
+    /// files) is a silent no-op.  A malformed value is skipped and returned as
+    /// a warning; it never aborts the project load.
+    ///
+    /// `app.dock.height` is intentionally **not** applied: the live panel
+    /// height is owned by egui's panel state for the session and is only
+    /// seeded at startup, so a mid-session load cannot resize it without a
+    /// `Context`.  The value is still written on save for the layout path.
+    pub(crate) fn apply_project_app(&mut self, app: &persistence::ProjectAppFileV1) -> Vec<String> {
+        let mut warnings = Vec::new();
+
+        if let Some(camera) = &app.camera {
+            if camera.is_finite() {
+                self.camera = camera.to_camera();
+            } else {
+                warnings
+                    .push("camera contains a non-finite value; kept the fitted view".to_string());
+            }
+        }
+
+        if let Some(display) = &app.display {
+            match display.to_display() {
+                Ok(display) => self.display = display,
+                Err(detail) => warnings.push(format!(
+                    "display settings could not be applied ({detail}); kept the current display"
+                )),
+            }
+        }
+
+        if let Some(name) = &app.module {
+            match WorkModule::from_name(name) {
+                Some(module) => self.select_module(module),
+                None => warnings.push(format!(
+                    "unknown work module {name:?}; kept the current module"
+                )),
+            }
+        }
+
+        if let Some(dock) = &app.dock
+            && let Some(collapsed) = dock.collapsed
+        {
+            self.bottom_dock_collapsed = collapsed;
+        }
+
+        warnings
     }
 
     /// Save the project.
@@ -1637,7 +1700,21 @@ impl ViewportApp {
         let fp = model.fingerprint();
         // Capture the Section module's current definition alongside the model.
         let section = self.section_editor.def.clone();
-        let result = persistence::save_project_with_section(path, model, Some(&section));
+        // Build the complete v5 `app` payload from live view state.  The dock
+        // tab index is deliberately `None`: the UI has no stable tab index to
+        // publish (the `BottomTab` enum owns its order), and inventing one
+        // here would couple the file to an implementation detail.
+        let app = persistence::ProjectAppFileV1::from_section(Some(&section))
+            .with_camera(&self.camera)
+            .with_display(&self.display)
+            .with_module(self.module.as_name())
+            .with_dock(persistence::DockFileV1 {
+                active_tab: None,
+                height: super::layout::published_dock_height(),
+                collapsed: Some(self.bottom_dock_collapsed),
+            })
+            .with_active_case(model.active_case());
+        let result = persistence::save_project_with_app(path, model, &app);
         match result {
             Ok(()) => {
                 self.project_path = Some(path.to_path_buf());
@@ -2572,5 +2649,189 @@ mod tests {
         assert_eq!(m.n_nodes(), 2);
         assert_eq!(m.n_members(), 1);
         assert!((m.member(mid).unwrap().section.area() - 5e-3).abs() < 1e-12);
+    }
+
+    // ── P1d-1: v5 app payload wiring (save → load) ─────────────────────
+
+    /// The save call site must write the **live** camera, display, module and
+    /// dock state, not just the Section definition.
+    #[test]
+    fn save_writes_camera_display_module_and_dock() {
+        use viewport_poc::display::{ContourQuantity, ResultViewMode};
+
+        let path = std::env::temp_dir().join("viewport_poc_app_payload_save.saproject");
+        let _ = std::fs::remove_file(&path);
+        let (mut app, _a, _mid) = beam_app();
+
+        app.camera.target = [1.5, -2.0, 3.25];
+        app.camera.azimuth = 0.7;
+        app.camera.elevation = -0.2;
+        app.camera.distance = 18.0;
+        app.camera.fov = 0.9;
+        app.camera.near = 0.05;
+        app.camera.far = 500.0;
+        app.display.mode = ResultViewMode::Contour;
+        app.display.deformation_scale = 250.0;
+        app.display.contour_bands = 12;
+        app.display.contour_quantity = ContourQuantity::Uz;
+        app.display.show_grid = false;
+        app.module = WorkModule::Load;
+        app.bottom_dock_collapsed = true;
+        // The dock publishes its live height on the UI thread; save must pick
+        // that up rather than inventing a number.
+        crate::ui::layout::publish_dock_height(&egui::Context::default(), 137.0);
+
+        app.project_path = Some(path.clone());
+        assert!(app.do_save(), "{}", last_message(&app));
+
+        let loaded = persistence::load_project_with_section(&path).unwrap();
+        assert_eq!(
+            loaded.app.camera,
+            Some(persistence::CameraFileV1::from_camera(&app.camera)),
+            "camera must round-trip exactly"
+        );
+        let display = loaded.app.display().unwrap().expect("display payload");
+        assert_eq!(display.mode, ResultViewMode::Contour);
+        assert_eq!(display.deformation_scale, 250.0);
+        assert_eq!(display.contour_bands, 12);
+        assert_eq!(display.contour_quantity, ContourQuantity::Uz);
+        assert!(!display.show_grid);
+        assert_eq!(loaded.app.module.as_deref(), Some("Load"));
+        assert_eq!(
+            loaded.app.dock,
+            Some(persistence::DockFileV1 {
+                active_tab: None,
+                height: Some(137.0),
+                collapsed: Some(true),
+            }),
+            "dock collapsed flag and published height must be written"
+        );
+        assert!(loaded.app_warnings.is_empty(), "{:?}", loaded.app_warnings);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Opening a project must apply the saved camera / display / module /
+    /// dock-collapsed state after the model loads.
+    #[test]
+    fn open_applies_camera_display_module_and_dock() {
+        use viewport_poc::display::{ContourQuantity, ResultViewMode};
+
+        let path = std::env::temp_dir().join("viewport_poc_app_payload_open.saproject");
+        let _ = std::fs::remove_file(&path);
+
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(2.0, 0.0, 0.0).unwrap();
+        model.add_member(a, b).unwrap();
+
+        let mut camera = Camera3D::default();
+        camera.target = [2.0, -1.0, 1.5];
+        camera.azimuth = 1.1;
+        camera.elevation = 0.3;
+        camera.distance = 9.5;
+
+        let mut display = ResultDisplayState::default();
+        display.mode = ResultViewMode::Contour;
+        display.contour_quantity = ContourQuantity::Uy;
+        display.deformation_scale = 33.0;
+
+        let saved = persistence::ProjectAppFileV1::default()
+            .with_camera(&camera)
+            .with_display(&display)
+            .with_module("Results")
+            .with_dock(persistence::DockFileV1 {
+                active_tab: None,
+                height: Some(150.0),
+                collapsed: Some(true),
+            });
+        persistence::save_project_with_app(&path, &model, &saved).unwrap();
+
+        let mut app = empty_app();
+        app.open_from_path(&path);
+        assert!(app.project.model.is_some(), "{}", last_message(&app));
+
+        assert_eq!(app.camera.target, camera.target);
+        assert_eq!(app.camera.azimuth, camera.azimuth);
+        assert_eq!(app.camera.elevation, camera.elevation);
+        assert_eq!(app.camera.distance, camera.distance);
+        assert_eq!(app.display.mode, ResultViewMode::Contour);
+        assert_eq!(app.display.contour_quantity, ContourQuantity::Uy);
+        assert_eq!(app.display.deformation_scale, 33.0);
+        assert_eq!(app.module, WorkModule::Results);
+        assert!(app.bottom_dock_collapsed);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// An unknown module name must warn and leave the current module alone;
+    /// the project still opens.
+    #[test]
+    fn open_unknown_module_name_warns_and_keeps_the_current_module() {
+        let path = std::env::temp_dir().join("viewport_poc_app_unknown_module.saproject");
+        let _ = std::fs::remove_file(&path);
+
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(2.0, 0.0, 0.0).unwrap();
+        model.add_member(a, b).unwrap();
+        let saved = persistence::ProjectAppFileV1::default().with_module("RetiredModule");
+        persistence::save_project_with_app(&path, &model, &saved).unwrap();
+
+        let mut app = empty_app();
+        app.module = WorkModule::Boundary;
+        app.open_from_path(&path);
+
+        assert!(app.project.model.is_some(), "the project must still open");
+        assert_eq!(
+            app.module,
+            WorkModule::Boundary,
+            "an unknown name must not switch the module"
+        );
+        assert!(
+            app.messages
+                .iter()
+                .any(|m| m.text.contains("unknown work module")),
+            "the fallback must warn: {:?}",
+            app.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+        );
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A malformed field inside `app` must degrade that field (with a warning)
+    /// and still open the project; the other fields are salvaged.
+    #[test]
+    fn open_bad_app_field_degrades_and_still_opens() {
+        let path = std::env::temp_dir().join("viewport_poc_app_bad_field.saproject");
+        let _ = std::fs::remove_file(&path);
+
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(2.0, 0.0, 0.0).unwrap();
+        model.add_member(a, b).unwrap();
+        let saved = persistence::ProjectAppFileV1::default().with_module("Load");
+        let json = persistence::serialize_project_with_app(&model, &saved).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        // Valid JSON, wrong type for a nested field: only the camera is lost.
+        value["app"]["camera"] = serde_json::json!({ "target": "not-a-vector" });
+        std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+
+        let mut app = empty_app();
+        app.open_from_path(&path);
+
+        assert_eq!(
+            app.project.model.as_ref().map(|m| m.n_nodes()),
+            Some(2),
+            "a bad app field must not abort the open"
+        );
+        assert_eq!(app.module, WorkModule::Load, "the module is salvaged");
+        assert!(
+            app.messages.iter().any(|m| m.text.contains("app.camera")),
+            "the skipped field must be reported: {:?}",
+            app.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
+        );
+
+        let _ = std::fs::remove_file(&path);
     }
 }

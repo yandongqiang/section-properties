@@ -28,6 +28,18 @@ const KEY_TREE_W: &str = "layout/tree_w";
 const KEY_INSPECTOR_W: &str = "layout/inspector_w";
 const KEY_DOCK_H: &str = "layout/dock_h";
 
+thread_local! {
+    /// Most recent dock height published on this thread.
+    ///
+    /// [`publish_dock_height`] already stores the value in egui's data map,
+    /// which is readable only with a `Context`.  Project save runs on the UI
+    /// thread without a `Context`, so the same value is mirrored here.  A
+    /// thread-local (rather than a global) keeps the UI thread's value
+    /// isolated and makes the value deterministic in per-thread tests.
+    static PUBLISHED_DOCK_HEIGHT: std::cell::Cell<Option<f32>> =
+        std::cell::Cell::new(None);
+}
+
 /// Store the layout restored from disk so the panels can size themselves
 /// from it on the first frames.
 pub fn install_restored(ctx: &egui::Context, layout: LayoutPrefs) {
@@ -52,6 +64,16 @@ pub fn publish_inspector_width(ctx: &egui::Context, width: f32) {
 /// Publish the live height of the bottom Messages / Results dock.
 pub fn publish_dock_height(ctx: &egui::Context, height: f32) {
     ctx.data_mut(|d| d.insert_persisted(egui::Id::new(KEY_DOCK_H), height));
+    PUBLISHED_DOCK_HEIGHT.with(|cell| cell.set(Some(height)));
+}
+
+/// The dock height most recently published on this thread.
+///
+/// This is the value project save writes into `app.dock.height`; it is the
+/// same number [`publish_dock_height`] hands to the layout preset, available
+/// without a `Context`.  `None` before the dock has ever been drawn.
+pub fn published_dock_height() -> Option<f32> {
+    PUBLISHED_DOCK_HEIGHT.with(std::cell::Cell::get)
 }
 
 /// Restored width of the model-tree panel, if one was persisted.

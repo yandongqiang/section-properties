@@ -589,6 +589,13 @@ pub struct DockFileV1 {
     pub active_tab: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f32>,
+    /// Whether the dock was collapsed at save time.
+    ///
+    /// Additive and optional: payloads written before this field existed load
+    /// with `None` (keep the current state) and this is nested inside `app`,
+    /// so the top-level v5 shape is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
 }
 
 /// The typed v5 `app` payload.
@@ -1923,6 +1930,13 @@ pub struct LoadedProject {
     /// [`EditModel::load_warnings`], which the Analysis panel renders in its
     /// "Warnings / errors" list.  An empty list means the load was lossless.
     pub warnings: Vec<String>,
+    /// Problems found while reading the `app` payload.
+    ///
+    /// A malformed or partially-invalid payload is **degraded**, not fatal:
+    /// the model still loads, the offending view fields are skipped, and one
+    /// short line is recorded here for the caller to surface.  Empty for a
+    /// missing payload (v1–v4 and older v5 files) — that is a silent no-op.
+    pub app_warnings: Vec<String>,
 }
 
 /// Serialize an EditModel to a v5 JSON string (no section/app state).
@@ -2116,8 +2130,10 @@ fn deserialize_v5(json: &str) -> Result<LoadedProject, PersistenceError> {
         .map_err(|error| PersistenceError::Validation(format!("model bridge failed: {error}")))?;
     let mut warnings = report.lines();
 
-    let app = parse_app(file.app)?;
-    app.validate()?;
+    // A bad app payload is view state only: degrade it field by field and
+    // keep the engineering model.  A *missing* payload is a silent no-op
+    // (every v1–v4 file and every older v5 file).
+    let (app, app_warnings) = parse_app(file.app);
     if let Some(case) = app.active_case {
         if model.set_active_case(LoadCaseId(case)).is_err() {
             warnings.push(format!(
@@ -2132,6 +2148,7 @@ fn deserialize_v5(json: &str) -> Result<LoadedProject, PersistenceError> {
         section: app.section.clone(),
         app,
         warnings,
+        app_warnings,
     })
 }
 
@@ -2146,16 +2163,116 @@ fn legacy_loaded(
         section,
         app,
         warnings,
+        app_warnings: Vec::new(),
     }
 }
 
-fn parse_app(value: Option<serde_json::Value>) -> Result<ProjectAppFileV1, PersistenceError> {
-    match value {
-        None | Some(serde_json::Value::Null) => Ok(ProjectAppFileV1::default()),
-        Some(value) => serde_json::from_value(value).map_err(|error| {
-            PersistenceError::JsonError(format!("invalid `app` payload: {error}"))
-        }),
+/// Read the `app` payload **field by field**, degrading bad fields to absent.
+///
+/// The payload is view/application state only, so one malformed field must
+/// never fail the whole project open.  Every field is therefore parsed
+/// independently:
+///
+/// * a missing (or `null`) key is a silent no-op;
+/// * a key of the wrong shape is skipped and reported in the returned
+///   warnings;
+/// * a parsed but non-finite camera / scale, an out-of-range enum index, or a
+///   non-finite dock height is also skipped and reported.
+///
+/// The result is always safe for the caller to apply.  A completely missing
+/// `app` produces no warnings at all.
+fn parse_app(value: Option<serde_json::Value>) -> (ProjectAppFileV1, Vec<String>) {
+    let mut app = ProjectAppFileV1::default();
+    let mut warnings = Vec::new();
+    let Some(value) = value else {
+        return (app, warnings);
+    };
+    if value.is_null() {
+        return (app, warnings);
     }
+    let Some(object) = value.as_object() else {
+        warnings.push("`app` is not a JSON object; view settings were not restored".to_string());
+        return (app, warnings);
+    };
+
+    // A `null` optional field means "absent" (the same as the derive would
+    // read), not a malformed value.
+    let field = |key: &str| object.get(key).filter(|value| !value.is_null()).cloned();
+
+    if let Some(raw) = field("section") {
+        match serde_json::from_value::<SectionDef>(raw) {
+            Ok(section) => app.section = Some(section),
+            Err(error) => warnings.push(format!(
+                "app.section is invalid ({error}); the Section definition was not restored"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("camera") {
+        match serde_json::from_value::<CameraFileV1>(raw) {
+            Ok(camera) if camera.is_finite() => app.camera = Some(camera),
+            Ok(_) => warnings.push(
+                "app.camera contains a non-finite value; the camera was not restored".to_string(),
+            ),
+            Err(error) => warnings.push(format!(
+                "app.camera is invalid ({error}); the camera was not restored"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("display") {
+        match serde_json::from_value::<DisplayFileV1>(raw) {
+            Ok(display) => match display.to_display() {
+                Ok(_) => app.display = Some(display),
+                Err(detail) => warnings.push(format!(
+                    "app.display is invalid ({detail}); display settings were not restored"
+                )),
+            },
+            Err(error) => warnings.push(format!(
+                "app.display is invalid ({error}); display settings were not restored"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("module") {
+        match serde_json::from_value::<String>(raw) {
+            Ok(module) => app.module = Some(module),
+            Err(error) => warnings.push(format!(
+                "app.module is invalid ({error}); the work module was not restored"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("dock") {
+        match serde_json::from_value::<DockFileV1>(raw) {
+            Ok(mut dock) => {
+                if let Some(height) = dock.height
+                    && !height.is_finite()
+                {
+                    warnings.push(
+                        "app.dock.height is not finite; the dock height was not restored"
+                            .to_string(),
+                    );
+                    dock.height = None;
+                }
+                app.dock = Some(dock);
+            }
+            Err(error) => warnings.push(format!(
+                "app.dock is invalid ({error}); dock settings were not restored"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("active_case") {
+        match serde_json::from_value::<u32>(raw) {
+            Ok(case) => app.active_case = Some(case),
+            Err(error) => warnings.push(format!(
+                "app.active_case is invalid ({error}); the first load case stays active"
+            )),
+        }
+    }
+
+    (app, warnings)
 }
 
 fn clamp_version(found: u64) -> u32 {
@@ -2253,6 +2370,9 @@ pub fn load_project_with_section(path: &Path) -> Result<LoadedProject, Persisten
     // headless/CI run still sees that the load was not lossless.
     for warning in &loaded.warnings {
         eprintln!("project load warning: {warning}");
+    }
+    for warning in &loaded.app_warnings {
+        eprintln!("project app warning: {warning}");
     }
     Ok(loaded)
 }
@@ -3835,6 +3955,7 @@ mod tests {
             dock: Some(DockFileV1 {
                 active_tab: Some(2),
                 height: Some(180.0),
+                collapsed: Some(false),
             }),
             active_case: Some(active_case.0),
         }
@@ -4190,5 +4311,107 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    // ── P1d-1: app payload degradation ─────────────────────────────────
+
+    /// A v5 file with no `app` key (every older v5 file) must load silently:
+    /// no warning, default view state.
+    #[test]
+    fn missing_app_payload_is_a_silent_no_op() {
+        let json = serialize_project(&sample_model()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value.as_object_mut().unwrap().remove("app");
+        let json = serde_json::to_string(&value).unwrap();
+
+        let loaded = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(loaded.app, ProjectAppFileV1::default());
+        assert!(
+            loaded.app_warnings.is_empty(),
+            "a missing app payload must not warn: {:?}",
+            loaded.app_warnings
+        );
+        assert_eq!(loaded.model.n_nodes(), 2);
+    }
+
+    /// An empty `app` object (an older writer that had no view state) is also
+    /// a silent no-op.
+    #[test]
+    fn empty_app_object_is_a_silent_no_op() {
+        let json = serialize_project(&sample_model()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["app"] = serde_json::json!({});
+        let json = serde_json::to_string(&value).unwrap();
+
+        let loaded = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(loaded.app, ProjectAppFileV1::default());
+        assert!(loaded.app_warnings.is_empty(), "{:?}", loaded.app_warnings);
+    }
+
+    /// A bad field is dropped with a warning; the model and the other view
+    /// fields still load.
+    #[test]
+    fn bad_app_field_degrades_with_a_warning_and_keeps_the_model() {
+        let model = sample_model();
+        let app = sample_app(LoadCaseId(0));
+        let json = serialize_project_with_app(&model, &app).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["app"]["camera"]["target"] = serde_json::json!("not-a-vector");
+        let json = serde_json::to_string(&value).unwrap();
+
+        let loaded = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(loaded.model.n_nodes(), 2, "the model must still load");
+        assert!(loaded.app.camera.is_none(), "only the camera is dropped");
+        assert_eq!(loaded.app.module.as_deref(), Some("Load"));
+        assert!(loaded.app.display.is_some(), "display is salvaged");
+        assert_eq!(loaded.app_warnings.len(), 1, "{:?}", loaded.app_warnings);
+        assert!(
+            loaded.app_warnings[0].contains("app.camera"),
+            "{:?}",
+            loaded.app_warnings
+        );
+    }
+
+    /// An out-of-range enum index inside `display` is rejected by the existing
+    /// display decoder; the payload degrades instead of failing the load.
+    #[test]
+    fn out_of_range_display_index_degrades_with_a_warning() {
+        let model = sample_model();
+        let app = sample_app(LoadCaseId(0));
+        let json = serialize_project_with_app(&model, &app).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["app"]["display"]["mode"] = serde_json::json!(99);
+        let json = serde_json::to_string(&value).unwrap();
+
+        let loaded = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(loaded.model.n_nodes(), 2);
+        assert!(loaded.app.display.is_none());
+        assert_eq!(loaded.app_warnings.len(), 1, "{:?}", loaded.app_warnings);
+        assert!(
+            loaded.app_warnings[0].contains("app.display"),
+            "{:?}",
+            loaded.app_warnings
+        );
+        assert_eq!(loaded.app.module.as_deref(), Some("Load"));
+    }
+
+    /// `app` that is not even an object (e.g. a number) must degrade, not
+    /// abort the open.
+    #[test]
+    fn non_object_app_payload_degrades_with_a_warning() {
+        let json = serialize_project(&sample_model()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["app"] = serde_json::json!(42);
+        let json = serde_json::to_string(&value).unwrap();
+
+        let loaded = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(loaded.model.n_nodes(), 2);
+        assert_eq!(loaded.app, ProjectAppFileV1::default());
+        assert_eq!(loaded.app_warnings.len(), 1, "{:?}", loaded.app_warnings);
+        assert!(
+            loaded.app_warnings[0].contains("not a JSON object"),
+            "{:?}",
+            loaded.app_warnings
+        );
     }
 }

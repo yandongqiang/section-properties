@@ -122,6 +122,50 @@ impl WorkModule {
         }
     }
 
+    /// Stable identifier written to the project's `app.module` payload.
+    ///
+    /// These names are deliberately **independent of the UI language** (they
+    /// happen to match the English labels): the file must stay readable after
+    /// the user switches to Chinese, and a name written today must keep
+    /// loading tomorrow.  Do not rename a variant's name without a migration.
+    pub const fn as_name(self) -> &'static str {
+        match self {
+            WorkModule::File => "File",
+            WorkModule::View => "View",
+            WorkModule::Model => "Model",
+            WorkModule::Properties => "Properties",
+            WorkModule::Boundary => "Boundary",
+            WorkModule::Load => "Load",
+            WorkModule::Analysis => "Analysis",
+            WorkModule::Results => "Results",
+            WorkModule::Design => "Design",
+            WorkModule::Table => "Table",
+            WorkModule::Tools => "Tools",
+        }
+    }
+
+    /// Decode a name written by [`as_name`](Self::as_name).
+    ///
+    /// Returns `None` for an unknown name (a newer build, a hand-edited file
+    /// or a typo).  Callers must warn and keep their current module rather
+    /// than failing the project load.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "File" => Some(WorkModule::File),
+            "View" => Some(WorkModule::View),
+            "Model" => Some(WorkModule::Model),
+            "Properties" => Some(WorkModule::Properties),
+            "Boundary" => Some(WorkModule::Boundary),
+            "Load" => Some(WorkModule::Load),
+            "Analysis" => Some(WorkModule::Analysis),
+            "Results" => Some(WorkModule::Results),
+            "Design" => Some(WorkModule::Design),
+            "Table" => Some(WorkModule::Table),
+            "Tools" => Some(WorkModule::Tools),
+            _ => None,
+        }
+    }
+
     /// One-line description of the module's job (used as a tooltip and as
     /// the placeholder body for the not-yet-implemented modules).
     pub fn describe(self, lang: i18n::Lang) -> &'static str {
@@ -204,5 +248,36 @@ mod tests {
     #[test]
     fn default_module_is_model() {
         assert_eq!(WorkModule::default(), WorkModule::Model);
+    }
+
+    /// Every module must survive the on-disk name round-trip, and the names
+    /// must be unique so a file can never decode to the wrong module.
+    #[test]
+    fn module_names_round_trip_and_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for module in WorkModule::ALL {
+            let name = module.as_name();
+            assert!(!name.is_empty(), "{module:?}");
+            assert!(seen.insert(name), "duplicate on-disk name {name:?}");
+            assert_eq!(
+                WorkModule::from_name(name),
+                Some(module),
+                "{name:?} must decode back to {module:?}"
+            );
+        }
+        assert_eq!(seen.len(), WorkModule::ALL.len());
+    }
+
+    /// An unknown / newer name must be rejected (the caller warns and keeps
+    /// the current module) rather than silently falling back to a valid one.
+    #[test]
+    fn unknown_module_name_returns_none() {
+        assert_eq!(WorkModule::from_name("Bogus"), None);
+        assert_eq!(WorkModule::from_name(""), None);
+        assert_eq!(
+            WorkModule::from_name("model"),
+            None,
+            "names are exact and case-sensitive"
+        );
     }
 }
