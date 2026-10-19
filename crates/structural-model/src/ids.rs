@@ -68,3 +68,9 @@ define_id!(
      kinds, so a `LoadId` is unique across [`crate::NodalLoad`] and \
      [`crate::MemberLoad`]."
 );
+define_id!(
+    SpringId,
+    "Identifier of a grounded [`crate::NodeSpring`] on a [`crate::NodeSupport`]. \
+     Ids come from their own `next_spring` counter and are unique across the \
+     whole model, not just within one node."
+);

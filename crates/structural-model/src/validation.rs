@@ -18,6 +18,10 @@ use crate::section::{Point2, Section, SectionProperties, SectionShape};
 use std::collections::BTreeSet;
 use std::fmt;
 
+/// `sin(angle)` below this value means a member's reference vector is
+/// effectively parallel to the member axis.  Matches the analysis crate.
+const PARALLEL_REF_TOL: f64 = 1.0e-8;
+
 /// Entity kinds used in validation errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityKind {
@@ -32,6 +36,8 @@ pub enum EntityKind {
     LoadCombination,
     /// A nodal or member load (both share one id namespace).
     Load,
+    /// A grounded spring on a node support.
+    Spring,
 }
 
 impl fmt::Display for EntityKind {
@@ -46,6 +52,7 @@ impl fmt::Display for EntityKind {
             EntityKind::LoadCase => "load case",
             EntityKind::LoadCombination => "load combination",
             EntityKind::Load => "load",
+            EntityKind::Spring => "spring",
         };
         f.write_str(name)
     }
@@ -122,6 +129,18 @@ pub enum ModelError {
         dof: &'static str,
         stiffness: f64,
     },
+    /// A prescribed support displacement is non-finite.
+    InvalidSupportDisplacement {
+        node: NodeId,
+        dof: &'static str,
+        value: f64,
+    },
+    /// A non-zero prescribed displacement is set on an unrestrained DOF.
+    PrescribedWithoutRestraint {
+        node: NodeId,
+        dof: &'static str,
+        value: f64,
+    },
     /// A story elevation is non-finite.
     InvalidStory { story: StoryId, elevation: f64 },
     /// A member scalar (beta, offset component) is non-finite.
@@ -129,6 +148,12 @@ pub enum ModelError {
         member: MemberId,
         property: &'static str,
         value: f64,
+    },
+    /// A member reference vector is zero-length or parallel to the member
+    /// axis.
+    InvalidMemberRefVec {
+        member: MemberId,
+        message: &'static str,
     },
     /// A load-case scalar (currently self-weight factor) is invalid.
     InvalidLoadCase {
@@ -233,6 +258,14 @@ impl fmt::Display for ModelError {
                 f,
                 "node {node} has invalid spring stiffness at {dof}: {stiffness}"
             ),
+            ModelError::InvalidSupportDisplacement { node, dof, value } => write!(
+                f,
+                "node {node} has non-finite prescribed displacement at {dof}: {value}"
+            ),
+            ModelError::PrescribedWithoutRestraint { node, dof, value } => write!(
+                f,
+                "node {node} prescribes {value} at {dof} without restraining that degree of freedom"
+            ),
             ModelError::InvalidStory { story, elevation } => {
                 write!(f, "story {story} has invalid elevation: {elevation}")
             }
@@ -241,6 +274,9 @@ impl fmt::Display for ModelError {
                 property,
                 value,
             } => write!(f, "member {member} has invalid {property}: {value}"),
+            ModelError::InvalidMemberRefVec { member, message } => {
+                write!(f, "member {member} has invalid ref_vec: {message}")
+            }
             ModelError::InvalidLoadCase {
                 load_case,
                 field,
@@ -358,6 +394,15 @@ impl Model {
         report_duplicates(
             self.loads().ids().map(|id| id.get()),
             EntityKind::Load,
+            &mut report.errors,
+        );
+        // Spring ids are model-wide, so a duplicate anywhere is an error (this
+        // also covers duplicates within one node's support).
+        report_duplicates(
+            self.nodes()
+                .iter()
+                .flat_map(|node| node.support.springs.iter().map(|spring| spring.id.0)),
+            EntityKind::Spring,
             &mut report.errors,
         );
 
@@ -539,14 +584,28 @@ fn validate_node(model: &Model, node: &Node, errors: &mut Vec<ModelError>) {
         }
     }
     for dof in Dof::ALL {
-        if let Some(stiffness) = node.support.spring(dof) {
-            if !stiffness.is_finite() || stiffness <= 0.0 {
-                errors.push(ModelError::InvalidSupport {
-                    node: node.id,
-                    dof: dof.name(),
-                    stiffness,
-                });
-            }
+        let prescribed = node.support.prescribed(dof);
+        if !prescribed.is_finite() {
+            errors.push(ModelError::InvalidSupportDisplacement {
+                node: node.id,
+                dof: dof.name(),
+                value: prescribed,
+            });
+        } else if prescribed != 0.0 && !node.support.is_restrained(dof) {
+            errors.push(ModelError::PrescribedWithoutRestraint {
+                node: node.id,
+                dof: dof.name(),
+                value: prescribed,
+            });
+        }
+    }
+    for spring in &node.support.springs {
+        if !spring.stiffness.is_finite() || spring.stiffness <= 0.0 {
+            errors.push(ModelError::InvalidSupport {
+                node: node.id,
+                dof: spring.dof.name(),
+                stiffness: spring.stiffness,
+            });
         }
     }
 }
@@ -613,6 +672,47 @@ fn validate_member(model: &Model, member: &Member, errors: &mut Vec<ModelError>)
             property: "beta",
             value: member.beta,
         });
+    }
+
+    if let Some(ref_vec) = member.ref_vec {
+        let mut finite = true;
+        for (index, value) in ref_vec.iter().enumerate() {
+            if !value.is_finite() {
+                errors.push(ModelError::InvalidMemberProperty {
+                    member: member.id,
+                    property: ["ref_vec.x", "ref_vec.y", "ref_vec.z"][index],
+                    value: *value,
+                });
+                finite = false;
+            }
+        }
+        if finite {
+            let norm = ref_vec[0].hypot(ref_vec[1]).hypot(ref_vec[2]);
+            if norm == 0.0 {
+                errors.push(ModelError::InvalidMemberRefVec {
+                    member: member.id,
+                    message: "reference vector must be non-zero",
+                });
+            } else if let (Some(start), Some(end)) = (start, end) {
+                let axis = [end.x - start.x, end.y - start.y, end.z - start.z];
+                let length = axis[0].hypot(axis[1]).hypot(axis[2]);
+                if length.is_finite() && length > ZERO_LENGTH_TOLERANCE_M {
+                    let cross = [
+                        axis[1] * ref_vec[2] - axis[2] * ref_vec[1],
+                        axis[2] * ref_vec[0] - axis[0] * ref_vec[2],
+                        axis[0] * ref_vec[1] - axis[1] * ref_vec[0],
+                    ];
+                    let sin_angle =
+                        cross[0].hypot(cross[1]).hypot(cross[2]) / (length * norm);
+                    if sin_angle < PARALLEL_REF_TOL {
+                        errors.push(ModelError::InvalidMemberRefVec {
+                            member: member.id,
+                            message: "reference vector is parallel to the member axis",
+                        });
+                    }
+                }
+            }
+        }
     }
 
     if let Some(offsets) = member.offsets {

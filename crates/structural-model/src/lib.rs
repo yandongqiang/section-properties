@@ -21,6 +21,8 @@
 //! | Stress, Young's/shear modulus | pascal | Pa |
 //! | Mass density | kilogram per cubic metre | kg/m³ |
 //! | Angle, beta angle | radian | rad |
+//! | Prescribed support displacement | metre | m |
+//! | Prescribed support rotation | radian | rad |
 //! | Translational spring stiffness | newton per metre | N/m |
 //! | Rotational spring stiffness | newton-metre per radian | N·m/rad |
 //! | Thermal expansion coefficient | reciprocal kelvin | 1/K |
@@ -31,13 +33,21 @@
 //! ## Identity and references
 //!
 //! [`NodeId`], [`MemberId`], [`ConnectorId`], [`SectionId`], [`MaterialId`],
-//! [`StoryId`], [`LoadCaseId`], [`LoadCombinationId`] and [`LoadId`] are
-//! transparent newtypes over `u64`. They are allocated from counters stored in
-//! the model and are never reused after removal. Members reference sections and
-//! materials by id, so editing a section/material affects every member that
-//! uses it. A [`LoadId`] is unique across nodal and member loads. Connectors
-//! reference their two end nodes; grounded springs live on
-//! [`NodeSupport::springs`].
+//! [`StoryId`], [`LoadCaseId`], [`LoadCombinationId`], [`LoadId`] and
+//! [`SpringId`] are transparent newtypes over `u64`. They are allocated from
+//! counters stored in the model and are never reused after removal. Members
+//! reference sections and materials by id, so editing a section/material
+//! affects every member that uses it. A [`LoadId`] is unique across nodal and
+//! member loads. Connectors reference their two end nodes; grounded springs
+//! live on [`NodeSupport::springs`] and have their own model-wide [`SpringId`]
+//! space (`next_spring`).
+//!
+//! ## Member orientation
+//!
+//! [`Member::ref_vec`] is the exact orientation reference vector when present
+//! and takes precedence over [`Member::beta`]; `beta` applies only when
+//! `ref_vec` is `None`. Validation rejects a non-finite, zero-length or
+//! member-axis-parallel reference vector.
 //!
 //! ## Revision policy
 //!
@@ -51,7 +61,9 @@
 //! Removal cascades:
 //!
 //! * node → its nodal loads, incident members and connectors, and those
-//!   members' loads;
+//!   members' loads; its support (including every grounded spring) goes with
+//!   the node;
+//! * a grounded spring → only that spring (via [`Model::remove_node_spring`]);
 //! * section/material → referencing members and their member loads;
 //! * member → its member loads;
 //! * connector → only the connector;
@@ -76,12 +88,16 @@
 //!
 //! ## Validation
 //!
-//! [`Model::validate`] returns structural errors: duplicate ids, dangling
-//! references (including a load's `case`/`node`/`member` and a connector's
-//! `start`/`end`), identical end nodes, zero-length members, invalid material
-//! constants, invalid section geometry/properties, non-finite load magnitudes,
-//! a point load positioned outside `[0, 1]`, and a connector with non-finite
-//! or negative stiffness or with no stiffness at all.
+//! [`Model::validate`] returns structural errors: duplicate ids (including
+//! duplicate grounded-spring ids), dangling references (including a load's
+//! `case`/`node`/`member` and a connector's `start`/`end`), identical end
+//! nodes, zero-length members, invalid material constants, invalid section
+//! geometry/properties, non-finite load magnitudes, a point load positioned
+//! outside `[0, 1]`, a connector with non-finite or negative stiffness or
+//! with no stiffness at all, a grounded spring with non-positive or
+//! non-finite stiffness, a non-zero prescribed support displacement on an
+//! unrestrained DOF, and a member `ref_vec` that is non-finite, zero-length
+//! or parallel to the member axis.
 //! [`Model::validate_report`] additionally returns warnings for unreferenced
 //! but harmless sections/materials/load cases.
 
@@ -104,13 +120,13 @@ pub use connector::{Connector, STIFFNESS_COMPONENTS};
 pub use element::{ElementKind, EndReleases, Member, RigidEndOffsets};
 pub use ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
-    StoryId,
+    SpringId, StoryId,
 };
 pub use load::{CombinationKind, LoadCase, LoadCaseKind, LoadCombination};
 pub use loads::{LoadDirection, LoadProjection, Loads, MemberLoad, MemberLoadKind, NodalLoad};
 pub use material::Material;
 pub use model::{IdCounters, Model};
-pub use node::{Dof, Node, NodeSupport, Story};
+pub use node::{Dof, Node, NodeSpring, NodeSupport, Story};
 pub use persistence::{ModelFile, ModelFileError};
 pub use section::{
     DatabaseSection, ParametricShape, Point2, PolygonSection, Section, SectionProperties,

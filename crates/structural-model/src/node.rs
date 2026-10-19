@@ -1,6 +1,6 @@
 //! Nodes, stories and nodal boundary conditions.
 
-use crate::ids::{NodeId, StoryId};
+use crate::ids::{NodeId, SpringId, StoryId};
 use serde::{Deserialize, Serialize};
 
 /// A named horizontal level in a building.
@@ -82,18 +82,79 @@ impl From<Dof> for usize {
     }
 }
 
-/// Nodal boundary conditions: six restraint flags plus optional spring stiffness.
+/// A grounded spring attached to one degree of freedom of a node.
 ///
-/// A degree of freedom may be restrained, sprung, both, or neither. Spring
-/// stiffnesses are in N/m for translations and N·m/rad for rotations.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// `stiffness` is in N/m for translations ([`Dof::Ux`], [`Dof::Uy`],
+/// [`Dof::Uz`]) and N·m/rad for rotations ([`Dof::Rx`], [`Dof::Ry`],
+/// [`Dof::Rz`]).  `name` is optional descriptive metadata.
+///
+/// Ids are allocated from the model's `next_spring` counter and are unique
+/// across the whole model (not just within one node).  Several springs may
+/// act on the same DOF of the same node; their stiffnesses add in the
+/// analysis (each is an independent grounded spring).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeSpring {
+    /// Stable spring id.
+    pub id: SpringId,
+    /// Degree of freedom the spring grounds.
+    pub dof: Dof,
+    /// Stiffness in N/m (translation) or N·m/rad (rotation).
+    pub stiffness: f64,
+    /// Optional descriptive name.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+impl NodeSpring {
+    /// Creates a spring with an explicit id and no name.
+    pub fn new(id: SpringId, dof: Dof, stiffness: f64) -> Self {
+        Self {
+            id,
+            dof,
+            stiffness,
+            name: None,
+        }
+    }
+
+    /// Attaches a descriptive name.
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+}
+
+/// Nodal boundary conditions: restraints, prescribed displacements and
+/// grounded springs.
+///
+/// # Restraints and prescribed displacements
+///
+/// `restrained[i]` fixes degree of freedom `i` (in [`Dof::ALL`] order).
+/// `prescribed[i]` is the **non-zero support displacement/rotation** applied
+/// to that degree of freedom, in SI units: metres for translations and radians
+/// for rotations.  It is only meaningful when `restrained[i]` is `true`; a
+/// non-zero `prescribed` value on an unrestrained DOF is a validation error
+/// (a zero value is the default and is always allowed).
+///
+/// # Springs
+///
+/// [`NodeSupport::springs`] holds any number of grounded springs.  A DOF may
+/// be restrained, sprung, both, or neither.  Multiple springs may share one
+/// DOF; each keeps its own stable [`SpringId`].  Spring stiffnesses are in
+/// N/m for translations and N·m/rad for rotations.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeSupport {
     /// Restraint flags in [`Dof::ALL`] order.
     #[serde(default)]
     pub restrained: [bool; 6],
-    /// Optional spring stiffness in [`Dof::ALL`] order.
+    /// Prescribed support displacements/rotations in [`Dof::ALL`] order.
+    ///
+    /// SI: metres for translations, radians for rotations.  Non-zero values
+    /// require the corresponding `restrained` flag to be `true`.
     #[serde(default)]
-    pub springs: [Option<f64>; 6],
+    pub prescribed: [f64; 6],
+    /// Grounded springs attached to this node.
+    #[serde(default)]
+    pub springs: Vec<NodeSpring>,
 }
 
 impl Default for NodeSupport {
@@ -103,19 +164,21 @@ impl Default for NodeSupport {
 }
 
 impl NodeSupport {
-    /// No restraints and no springs.
+    /// No restraints, no prescribed displacements and no springs.
     pub const fn free() -> Self {
         Self {
             restrained: [false; 6],
-            springs: [None; 6],
+            prescribed: [0.0; 6],
+            springs: Vec::new(),
         }
     }
 
-    /// All six degrees of freedom restrained.
+    /// All six degrees of freedom restrained to zero.
     pub const fn fixed() -> Self {
         Self {
             restrained: [true; 6],
-            springs: [None; 6],
+            prescribed: [0.0; 6],
+            springs: Vec::new(),
         }
     }
 
@@ -125,9 +188,18 @@ impl NodeSupport {
         self
     }
 
-    /// Adds a spring at one degree of freedom.
-    pub fn with_spring(mut self, dof: Dof, stiffness: f64) -> Self {
-        self.springs[dof.index()] = Some(stiffness);
+    /// Prescribes a non-zero displacement on an already-restrained DOF.
+    ///
+    /// This does **not** set the restraint flag; combine it with
+    /// [`NodeSupport::restrain`] (or [`NodeSupport::fixed`]).
+    pub fn prescribe(mut self, dof: Dof, value: f64) -> Self {
+        self.prescribed[dof.index()] = value;
+        self
+    }
+
+    /// Adds a grounded spring.
+    pub fn with_spring(mut self, spring: NodeSpring) -> Self {
+        self.springs.push(spring);
         self
     }
 
@@ -136,9 +208,14 @@ impl NodeSupport {
         self.restrained[dof.index()]
     }
 
-    /// Spring stiffness at the degree of freedom, if any.
-    pub fn spring(&self, dof: Dof) -> Option<f64> {
-        self.springs[dof.index()]
+    /// The prescribed displacement/rotation at `dof` (zero when unset).
+    pub fn prescribed(&self, dof: Dof) -> f64 {
+        self.prescribed[dof.index()]
+    }
+
+    /// All springs acting on `dof`, in storage order.
+    pub fn springs_on(&self, dof: Dof) -> impl Iterator<Item = &NodeSpring> {
+        self.springs.iter().filter(move |spring| spring.dof == dof)
     }
 }
 

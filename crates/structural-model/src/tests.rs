@@ -38,14 +38,20 @@ fn sample_model() -> Model {
     model.edit_node(n1, |node| {
         node.story = Some(ground);
         node.support = NodeSupport::fixed();
+        node.support.prescribed[Dof::Ux.index()] = 0.005;
     });
     model.edit_node(n2, |node| {
         node.story = Some(ground);
-        node.support = NodeSupport::free()
-            .restrain(Dof::Uz)
-            .with_spring(Dof::Ux, 1.0e8)
-            .with_spring(Dof::Rz, 2.0e7);
+        node.support = NodeSupport::free().restrain(Dof::Uz);
     });
+    // Multiple springs on one node, including two on the same DOF, and names.
+    model
+        .add_node_spring(n2, Dof::Ux, 1.0e8, Some("K-UX".to_string()))
+        .unwrap();
+    model.add_node_spring(n2, Dof::Rz, 2.0e7, None).unwrap();
+    model
+        .add_node_spring(n2, Dof::Ux, 3.0e7, None)
+        .unwrap();
     model.edit_node(n3, |node| {
         node.story = Some(level_1);
     });
@@ -90,6 +96,7 @@ fn sample_model() -> Model {
     let frame = model.add_member(n1, n2, database, steel);
     model.edit_member(frame, |member| {
         member.beta = 0.1;
+        member.ref_vec = Some([0.0, 0.0, 2.0]);
         member.kind = ElementKind::Frame;
         member.releases = Some(EndReleases {
             i: [false, false, false, false, true, true],
@@ -203,6 +210,23 @@ fn v5_serde_round_trip_is_lossless() {
     );
     // Ids are transparent u64 values.
     assert_eq!(value["model"]["nodes"][0]["id"].as_u64(), Some(1));
+    // Prescribed support displacements, multiple named springs and ref_vec are
+    // first-class schema fields.
+    assert_eq!(
+        value["model"]["nodes"][0]["support"]["prescribed"][0].as_f64(),
+        Some(0.005)
+    );
+    assert_eq!(
+        value["model"]["nodes"][1]["support"]["springs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        value["model"]["members"][0]["ref_vec"][2].as_f64(),
+        Some(2.0)
+    );
     // Combination terms are [LoadCaseId, factor] arrays.
     assert_eq!(
         value["model"]["load_combinations"][0]["terms"][0][0].as_u64(),
@@ -600,6 +624,205 @@ fn ids_are_not_reused_after_removal() {
     assert!(model.remove_node(NodeId::new(50)));
     let after_high_id = model.add_node(0.0, 0.0, 0.0);
     assert_eq!(after_high_id.get(), 51);
+}
+
+#[test]
+fn supports_prescribe_and_multiple_springs_round_trip() {
+    let mut model = Model::new();
+    let node = model.add_node(0.0, 0.0, 0.0);
+    model.edit_node(node, |node| {
+        node.support = NodeSupport::fixed()
+            .prescribe(Dof::Ux, 0.012)
+            .prescribe(Dof::Rz, -0.003);
+    });
+    let first = model
+        .add_node_spring(node, Dof::Ux, 4.0e7, Some("K-UX-1".to_string()))
+        .unwrap();
+    let second = model.add_node_spring(node, Dof::Ux, 6.0e7, None).unwrap();
+    let third = model
+        .add_node_spring(node, Dof::Ry, 1.5e5, Some("K-RY".to_string()))
+        .unwrap();
+
+    let restored = Model::from_json(&model.to_json().unwrap()).unwrap();
+    assert_eq!(restored, model);
+    let support = &restored.node(node).unwrap().support;
+    assert_eq!(support.prescribed(Dof::Ux).to_bits(), 0.012f64.to_bits());
+    assert_eq!(support.prescribed(Dof::Rz).to_bits(), (-0.003f64).to_bits());
+    assert_eq!(restored.next_ids().next_spring, 4);
+    let ids: Vec<u64> = support.springs.iter().map(|spring| spring.id.get()).collect();
+    assert_eq!(ids, vec![first.get(), second.get(), third.get()]);
+    assert_eq!(
+        support
+            .springs_on(Dof::Ux)
+            .map(|spring| spring.stiffness)
+            .collect::<Vec<_>>(),
+        vec![4.0e7, 6.0e7],
+        "several springs may act on the same DOF"
+    );
+    assert_eq!(support.springs[0].name.as_deref(), Some("K-UX-1"));
+    assert_eq!(support.springs[1].name, None);
+}
+
+#[test]
+fn node_support_missing_new_fields_uses_defaults() {
+    // v5 is unreleased, but documents written before the fields existed must
+    // still load: absent `prescribed`/`springs` mean zero/no springs.
+    let json = r#"{"version":5,"model":{"nodes":[{"id":1,"x":0.0,"y":0.0,"z":0.0,"support":{"restrained":[true,false,false,false,false,false]}}]}}"#;
+    let model = Model::from_json(json).expect("tolerant support deserialization");
+    let support = &model.node(NodeId::new(1)).unwrap().support;
+    assert_eq!(support.restrained, [true, false, false, false, false, false]);
+    assert_eq!(support.prescribed, [0.0; 6]);
+    assert!(support.springs.is_empty());
+    assert!(model.validate().is_ok());
+}
+
+#[test]
+fn validation_rejects_invalid_prescriptions_and_springs() {
+    let (mut model, _, n1, n2, _, _) = base();
+
+    // Prescribed value on an unrestrained DOF.
+    model.edit_node(n1, |node| {
+        node.support.prescribed[Dof::Ux.index()] = 0.02;
+    });
+    let errors = model.validate().expect_err("prescribed without restraint");
+    assert!(errors.contains(&ModelError::PrescribedWithoutRestraint {
+        node: n1,
+        dof: Dof::Ux.name(),
+        value: 0.02,
+    }));
+    // Restraining the DOF makes the same value valid.
+    model.edit_node(n1, |node| node.support.restrained[Dof::Ux.index()] = true);
+    assert!(model.validate().is_ok());
+
+    // Non-finite prescribed value.
+    model.edit_node(n1, |node| {
+        node.support.prescribed[Dof::Uy.index()] = f64::NAN;
+        node.support.restrained[Dof::Uy.index()] = true;
+    });
+    let errors = model.validate().expect_err("non-finite prescribed value");
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::InvalidSupportDisplacement { node, dof, .. }
+            if *node == n1 && *dof == Dof::Uy.name()
+    )));
+
+    // Non-positive/non-finite stiffnesses, including several springs on one
+    // node.
+    model.edit_node(n1, |node| {
+        node.support = NodeSupport::free();
+        node.support.springs = vec![
+            NodeSpring::new(SpringId::new(1), Dof::Ux, 0.0),
+            NodeSpring::new(SpringId::new(2), Dof::Uy, -1.0),
+            NodeSpring::new(SpringId::new(3), Dof::Uz, f64::NAN),
+            NodeSpring::new(SpringId::new(4), Dof::Rx, f64::INFINITY),
+        ];
+    });
+    let errors = model.validate().expect_err("invalid spring stiffnesses");
+    let invalid: Vec<&'static str> = errors
+        .iter()
+        .filter_map(|error| match error {
+            ModelError::InvalidSupport { node, dof, .. } if *node == n1 => Some(*dof),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(invalid, vec!["UX", "UY", "UZ", "RX"]);
+
+    // Duplicate spring ids are rejected even across nodes (the id space is
+    // model-wide).
+    model.edit_node(n1, |node| {
+        node.support.springs = vec![
+            NodeSpring::new(SpringId::new(7), Dof::Ux, 1.0e6),
+            NodeSpring::new(SpringId::new(7), Dof::Uy, 2.0e6),
+        ];
+    });
+    model.edit_node(n2, |node| {
+        node.support.springs = vec![NodeSpring::new(SpringId::new(7), Dof::Uz, 3.0e6)];
+    });
+    let errors = model.validate().expect_err("duplicate spring id");
+    assert!(errors.contains(&ModelError::DuplicateId {
+        entity: EntityKind::Spring,
+        id: 7,
+    }));
+}
+
+#[test]
+fn validation_rejects_invalid_member_ref_vectors() {
+    let (mut model, _, n1, n2, material, section) = base();
+    let member = model.add_member(n1, n2, section, material);
+
+    model.edit_member(member, |member| {
+        member.ref_vec = Some([f64::NAN, 0.0, 1.0]);
+    });
+    let errors = model.validate().expect_err("non-finite ref_vec");
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        ModelError::InvalidMemberProperty {
+            member: error_member,
+            property: "ref_vec.x",
+            value,
+        } if *error_member == member && value.is_nan()
+    )));
+
+    model.edit_member(member, |member| member.ref_vec = Some([0.0, 0.0, 0.0]));
+    let errors = model.validate().expect_err("zero ref_vec");
+    assert!(errors.contains(&ModelError::InvalidMemberRefVec {
+        member,
+        message: "reference vector must be non-zero",
+    }));
+
+    model.edit_member(member, |member| member.ref_vec = Some([1.0, 0.0, 0.0]));
+    let errors = model.validate().expect_err("parallel ref_vec");
+    assert!(errors.contains(&ModelError::InvalidMemberRefVec {
+        member,
+        message: "reference vector is parallel to the member axis",
+    }));
+
+    // A non-unit perpendicular vector is valid; magnitude is not significant.
+    model.edit_member(member, |member| member.ref_vec = Some([0.0, 0.0, 2.0]));
+    assert!(model.validate().is_ok());
+}
+
+#[test]
+fn removing_springs_and_nodes_cascades_and_retires_ids() {
+    let (mut model, _, n1, n2, _, _) = base();
+    let first = model
+        .add_node_spring(n1, Dof::Ux, 1.0e6, Some("first".to_string()))
+        .unwrap();
+    let second = model.add_node_spring(n1, Dof::Uy, 2.0e6, None).unwrap();
+    let third = model.add_node_spring(n2, Dof::Ux, 3.0e6, None).unwrap();
+    assert_eq!(first.get(), 1);
+    assert_eq!(second.get(), 2);
+    assert_eq!(third.get(), 3);
+
+    let revision = model.revision();
+    assert!(model.remove_node_spring(n1, first));
+    assert_eq!(model.revision(), revision + 1);
+    assert!(!model.remove_node_spring(n1, first), "already removed");
+    assert_eq!(model.revision(), revision + 1, "no-op does not bump");
+    assert_eq!(
+        model
+            .node(n1)
+            .unwrap()
+            .support
+            .springs
+            .iter()
+            .map(|spring| spring.id)
+            .collect::<Vec<_>>(),
+        vec![second]
+    );
+
+    // Removing the node removes the remaining spring on it.
+    let revision = model.revision();
+    assert!(model.remove_node(n1));
+    assert_eq!(model.revision(), revision + 1);
+    assert!(model.node(n1).is_none());
+    assert_eq!(model.node(n2).unwrap().support.springs.len(), 1);
+
+    // Ids 1..=3 are retired; the next spring gets 4 even though only one
+    // spring remains.
+    let fourth = model.add_node_spring(n2, Dof::Uz, 4.0e6, None).unwrap();
+    assert_eq!(fourth.get(), 4);
+    assert_eq!(model.next_ids().next_spring, 5);
 }
 
 #[test]

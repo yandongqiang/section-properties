@@ -57,8 +57,20 @@ pub struct Member {
     pub section: SectionId,
     pub material: MaterialId,
     /// Local-axis rotation (beta angle) in radians.
+    ///
+    /// Used only when [`Member::ref_vec`] is `None`; a present `ref_vec`
+    /// takes precedence over this angle.
     #[serde(default)]
     pub beta: f64,
+    /// Optional local-axis reference vector in global coordinates.
+    ///
+    /// When present this is the exact orientation reference the application
+    /// stores, and it takes precedence over [`Member::beta`].  It must be
+    /// finite, non-zero, and not parallel to the member axis (validation
+    /// rejects violations).  Magnitude is not significant: only the direction
+    /// defines the local axes.
+    #[serde(default)]
+    pub ref_vec: Option<[f64; 3]>,
     /// Optional end releases. `None` means both ends are fully continuous.
     #[serde(default)]
     pub releases: Option<EndReleases>,
@@ -68,7 +80,8 @@ pub struct Member {
 }
 
 impl Member {
-    /// Creates a frame member with zero beta angle, no releases and no offsets.
+    /// Creates a frame member with zero beta angle, no reference vector, no
+    /// releases and no offsets.
     pub fn new(
         id: MemberId,
         start: NodeId,
@@ -84,9 +97,17 @@ impl Member {
             section,
             material,
             beta: 0.0,
+            ref_vec: None,
             releases: None,
             offsets: None,
         }
+    }
+
+    /// Sets the exact local-axis reference vector (takes precedence over
+    /// [`Member::beta`]).
+    pub fn with_ref_vec(mut self, ref_vec: [f64; 3]) -> Self {
+        self.ref_vec = Some(ref_vec);
+        self
     }
 
     /// Sets the element kind.

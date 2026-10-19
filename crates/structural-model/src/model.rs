@@ -14,7 +14,10 @@
 //! Removal **cascades** and is documented per method:
 //!
 //! * removing a node removes every member and connector incident to it, its
-//!   nodal loads and the member loads of those incident members;
+//!   nodal loads, its support (including all grounded springs) and the member
+//!   loads of those incident members;
+//! * removing a grounded spring removes only that spring
+//!   ([`Model::remove_node_spring`]);
 //! * removing a section or material removes every member that references it
 //!   and those members' loads;
 //! * removing a member removes its member loads;
@@ -31,12 +34,12 @@ use crate::connector::Connector;
 use crate::element::Member;
 use crate::ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
-    StoryId,
+    SpringId, StoryId,
 };
 use crate::load::{CombinationKind, LoadCase, LoadCombination};
 use crate::loads::{Loads, MemberLoad, MemberLoadKind, NodalLoad};
 use crate::material::Material;
-use crate::node::{Node, Story};
+use crate::node::{Dof, Node, NodeSpring, Story};
 use crate::section::{Section, SectionShape};
 use crate::validation::{EntityKind, ModelError};
 use serde::{Deserialize, Serialize};
@@ -71,6 +74,8 @@ pub struct IdCounters {
     pub next_load_combination: u64,
     #[serde(default)]
     pub next_load: u64,
+    #[serde(default)]
+    pub next_spring: u64,
 }
 
 impl Default for IdCounters {
@@ -85,6 +90,7 @@ impl Default for IdCounters {
             next_load_case: 1,
             next_load_combination: 1,
             next_load: 1,
+            next_spring: 1,
         }
     }
 }
@@ -236,6 +242,12 @@ impl Model {
         counters.next_load = counters
             .next_load
             .max(counter_floor(self.loads.ids().map(|id| id.0), 0));
+        counters.next_spring = counters.next_spring.max(counter_floor(
+            self.nodes
+                .iter()
+                .flat_map(|node| node.support.springs.iter().map(|spring| spring.id.0)),
+            0,
+        ));
         self.next_ids = counters;
     }
 
@@ -413,6 +425,56 @@ impl Model {
         id
     }
 
+    /// Adds a grounded spring on `dof` of an existing node and returns its new
+    /// id, or `None` if the node does not exist.
+    ///
+    /// Ids come from the model-wide `next_spring` counter: they are never
+    /// reused after [`Model::remove_node_spring`] or [`Model::remove_node`].
+    /// Stiffness is not checked here (building may temporarily leave the model
+    /// invalid); [`Model::validate`] rejects non-positive or non-finite values.
+    /// Several springs may share one DOF.
+    pub fn add_node_spring(
+        &mut self,
+        node: NodeId,
+        dof: Dof,
+        stiffness: f64,
+        name: Option<String>,
+    ) -> Option<SpringId> {
+        let index = self.nodes.iter().position(|candidate| candidate.id == node)?;
+        let id = SpringId::new(next_free(&mut self.next_ids.next_spring, |candidate| {
+            self.nodes.iter().any(|node| {
+                node.support
+                    .springs
+                    .iter()
+                    .any(|spring| spring.id.0 == candidate)
+            })
+        }));
+        self.nodes[index]
+            .support
+            .springs
+            .push(NodeSpring { id, dof, stiffness, name });
+        self.touch();
+        Some(id)
+    }
+
+    /// Removes one grounded spring from a node.
+    ///
+    /// Returns `false` (and does not bump the revision) if the node or the
+    /// spring id does not exist.  Other springs on the same node and DOF are
+    /// untouched, and the removed id is retired permanently.
+    pub fn remove_node_spring(&mut self, node: NodeId, spring: SpringId) -> bool {
+        let Some(node) = self.nodes.iter_mut().find(|candidate| candidate.id == node) else {
+            return false;
+        };
+        let before = node.support.springs.len();
+        node.support.springs.retain(|candidate| candidate.id != spring);
+        if node.support.springs.len() == before {
+            return false;
+        }
+        self.touch();
+        true
+    }
+
     /// Adds a material and returns its new id.
     ///
     /// Use [`Model::edit_material`] to set an explicit `G` or thermal expansion.
@@ -588,6 +650,9 @@ impl Model {
             });
         }
         observe_id(&mut self.next_ids.next_node, node.id.0);
+        for spring in &node.support.springs {
+            observe_id(&mut self.next_ids.next_spring, spring.id.0);
+        }
         self.nodes.push(node);
         self.touch();
         Ok(())
@@ -861,10 +926,13 @@ impl Model {
         true
     }
 
-    /// Removes a node, its nodal loads, every member and connector incident to
-    /// it, and those members' loads.
+    /// Removes a node, its nodal loads, its support (including every grounded
+    /// spring), every member and connector incident to it, and those members'
+    /// loads.
     ///
     /// The revision is bumped once, regardless of how many entities cascade.
+    /// The node's grounded-spring ids are retired: later springs get fresh
+    /// ids from `next_spring`.
     pub fn remove_node(&mut self, id: NodeId) -> bool {
         let Some(index) = self.nodes.iter().position(|node| node.id == id) else {
             return false;

@@ -21,10 +21,11 @@
 //! values are stored in [`STIFFNESS_COMPONENTS`] order, which is exactly
 //! `SpringStiffness::diagonal()` / `[x, y, z, rx, ry, rz]`.
 //!
-//! Grounded springs are **not** connectors in schema v5: they are already
-//! represented by [`crate::NodeSupport::springs`].  The app shares one id
-//! counter between its links and grounded springs; the bridge preserves link
-//! ids exactly and re-allocates grounded-spring ids into the unused gaps.
+//! Grounded springs are **not** connectors in schema v5: they are represented
+//! by [`crate::NodeSupport::springs`] as [`crate::NodeSpring`] values with
+//! their own model-wide [`crate::SpringId`] space.  The app shares one id
+//! counter between its links and grounded springs; the bridge preserves both
+//! id spaces exactly.
 //!
 //! # Units (SI)
 //!

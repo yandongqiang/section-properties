@@ -1329,12 +1329,10 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
 ///
 /// The legacy construction is the **reference** model: this function never
 /// invents engineering data, it only re-expresses the reference in v5,
-/// validates the v5 model, and rebuilds an `EditModel` from it.  The
-/// reference's app-only data that v5 cannot store (support list details and
-/// the exact member `ref_vec`) is then carried across explicitly — see
-/// [`model_bridge::restore_unrepresented`] — so production loading produces
-/// the same `EditModel` as the legacy path.  Two-node links now travel through
-/// v5 as first-class connectors.
+/// validates the v5 model, and rebuilds an `EditModel` from it.  Schema v5 now
+/// carries prescribed support displacements, exact member `ref_vec`s and
+/// grounded-spring ids, so no compensation pass is needed.  Two-node links
+/// travel through v5 as first-class connectors.
 ///
 /// A v5 validation error fails the load with every error listed; a bridge
 /// report becomes warning text for the Analysis panel's diagnostics list (and
@@ -1355,9 +1353,6 @@ fn through_bridge(reference: EditModel) -> Result<(EditModel, Vec<String>), Pers
     let backward = model_bridge::apply_to_edit(&mut model, &v5).map_err(|error| {
         PersistenceError::Validation(format!("model bridge failed: {error}"))
     })?;
-
-    // Schema-v5 gaps: only the legacy document carries these.
-    model_bridge::restore_unrepresented(&mut model, &reference);
 
     let mut warnings = forward.lines();
     warnings.extend(backward.lines());
@@ -3124,8 +3119,8 @@ mod tests {
         m.set_member_section(beam, 200e9, 80e9, 2e-3, 4e-6, 2e-6, 6e-6)
             .unwrap();
         m.set_member_density(beam, 2700.0).unwrap();
-        // Non-canonical reference vector: v5 keeps only beta, the load path
-        // restores the exact vector.
+        // Non-unit reference vector: v5 now stores the exact `ref_vec`, so no
+        // compensation pass is needed.
         m.set_member_ref_vec(column, [1.0, 0.0, 0.0]).unwrap();
         m.set_member_ref_vec(beam, [0.0, 2.0, 0.0]).unwrap();
         m.set_member_releases(column, [false, false, true, true, false, false])
@@ -3138,8 +3133,7 @@ mod tests {
         )
         .unwrap();
         m.add_ground_spring(c, 5, 2.5e5).unwrap();
-        // A two-node link is a schema-v5 gap; the load path must carry it over
-        // and warn.
+        // Two-node links travel through v5 as first-class connectors.
         m.add_spring(a, b, SpringStiffness::axial(1.0e6), [0.0, 0.0, 1.0])
             .unwrap();
 
@@ -3250,7 +3244,17 @@ mod tests {
     /// `ModelSummary`'s diagnostics list — never silently dropped.
     #[test]
     fn bridge_warnings_reach_the_analysis_panel() {
-        let reference = v4_bridge_fixture();
+        let mut reference = v4_bridge_fixture();
+        // Schema v5 keeps one additive record per member/case/position, so a
+        // second point load at the same position is the remaining genuinely
+        // unrepresentable shape (support prescribed values, ref_vec and
+        // grounded-spring ids now cross exactly).
+        reference
+            .add_member_point_load(MemberId(2), MemberPointLoad3D::new(0.5, 100.0, 0.0, 0.0))
+            .unwrap();
+        reference
+            .add_member_point_load(MemberId(2), MemberPointLoad3D::new(0.5, 200.0, 0.0, 0.0))
+            .unwrap();
         let json = serialize_project(&reference).unwrap();
         let loaded = deserialize_loaded_project(&json).unwrap();
 

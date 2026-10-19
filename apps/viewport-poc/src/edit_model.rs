@@ -604,26 +604,6 @@ impl EditModel {
         self.load_warnings = warnings;
     }
 
-    /// Restore the support list verbatim without bumping the revision.
-    ///
-    /// Used by the project-load path to carry the support *order*, explicit
-    /// free entries and prescribed displacement values that schema v5 cannot
-    /// represent.
-    pub(crate) fn restore_supports(&mut self, supports: Vec<(NodeId, SupportSpec)>) {
-        self.supports = supports;
-    }
-
-    /// Restore a member's exact reference vector without bumping the revision
-    /// or re-running validation.
-    ///
-    /// Schema v5 stores a `beta` angle, so the precise vector is carried by
-    /// the project-load path rather than derived from the angle.
-    pub(crate) fn restore_member_ref_vec(&mut self, id: MemberId, ref_vec: [f64; 3]) {
-        if let Some(member) = self.members.iter_mut().find(|member| member.id == id) {
-            member.ref_vec = ref_vec;
-        }
-    }
-
     /// Construct an EditModel from pre-validated parts (case-tagged loads).
     ///
     /// Intended for deserialization: the caller is responsible for ensuring
@@ -685,19 +665,6 @@ impl EditModel {
             self.next_connector_id = self.next_connector_id.max(max + 1);
         }
         self.springs = springs;
-        self.ground_springs = ground_springs;
-    }
-
-    /// Restore the grounded-spring list verbatim without touching two-node
-    /// links or bumping the revision.
-    ///
-    /// Schema v5 stores at most one grounded spring per node/DOF and no app
-    /// connector id, so the project-load path uses this to keep duplicate
-    /// springs and retired ids exactly as the legacy document had them.
-    pub(crate) fn restore_ground_springs(&mut self, ground_springs: Vec<EditGroundSpring>) {
-        if let Some(max) = ground_springs.iter().map(|spring| spring.id.0).max() {
-            self.next_connector_id = self.next_connector_id.max(max + 1);
-        }
         self.ground_springs = ground_springs;
     }
 

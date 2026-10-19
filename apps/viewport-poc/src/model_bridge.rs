@@ -5,7 +5,8 @@
 //! **baked** section scalars `{E, G, A, Iy, Iz, J}` and a mass density.  Schema
 //! v5 instead references first-class [`structural_model::Material`] and
 //! [`structural_model::Section`] objects and stores the member's local
-//! orientation as a `beta` angle.  This module owns both mappings.
+//! orientation as an exact `ref_vec` (with `beta` as a compatibility
+//! fallback).  This module owns both mappings.
 //!
 //! # Identity rules (deduplication)
 //!
@@ -41,24 +42,23 @@
 //!
 //! # What cannot be represented (and is reported, never silently dropped)
 //!
-//! `BridgeReport` lists every field that did not survive the crossing.  The
-//! app-only data that v5 has no entity for:
+//! `BridgeReport` lists every field that did not survive the crossing.  After
+//! schema v5 gained prescribed support displacements, exact member `ref_vec`s
+//! and first-class grounded springs, the only remaining app-only detail is the
+//! **shape of the support list**:
 //!
-//! * **support entry order, explicitly-free support entries and prescribed
-//!   non-zero displacements** — v5 stores booleans plus springs per node, not
-//!   a support list;
-//! * **the exact `ref_vec` vector** — v5 stores a `beta` angle, so the
-//!   direction and the local axes are exact but the magnitude and the axial
-//!   component are canonicalised (a unit vector perpendicular to the member);
-//! * **grounded-spring ids and duplicate DOFs** — grounded springs are carried
-//!   by [`structural_model::NodeSupport::springs`] (at most one spring per
-//!   DOF), which stores no app connector id.  A pure v5 → app rebuild
-//!   re-allocates ids into the gaps left by the two-node connectors; the
-//!   project-load path additionally restores the exact legacy list.
+//! * a support entry with every DOF free has no v5 record (v5 stores only
+//!   restraints/springs per node) and is normalised away;
+//! * the list is rebuilt in node order, not the order the entries were first
+//!   set.  Neither is engineering data.
 //!
-//! Two-node elastic links **are** represented now (schema v5
-//! [`structural_model::Connector`]): id, end nodes, six stiffness components
-//! and the orientation reference vector all cross exactly.
+//! All engineering support data crosses exactly: restraint flags, non-zero
+//! prescribed displacements, and every grounded spring with its own id, DOF,
+//! stiffness and (optional) name.  Multiple springs on one DOF are allowed.
+//!
+//! Two-node elastic links are first-class v5 [`structural_model::Connector`]
+//! entities: id, end nodes, six stiffness components and the orientation
+//! reference vector all cross exactly.
 //!
 //! Fields v5 has but `EditModel` does not are reported on the return trip:
 //! stories, truss elements, rigid end offsets, translational releases,
@@ -78,9 +78,9 @@
 //! | `EditMember.section` (E, G, A, Iy, Iz, J) | `Material.{e,g}` + `Section` database properties | exact (explicit `g`) |
 //! | `EditMember.density` | `Material.rho` (part of material identity) | exact |
 //! | `EditMember.releases` | `Member.releases.i[3..]` / `.j[3..]` | exact (rotations only) |
-//! | `EditMember.ref_vec` | `Member.beta` | axes exact; magnitude/axial component canonicalised |
-//! | `supports` (`SupportSpec`) | `Node.support.restrained` | exact for `0.0`; free entries/order/prescribed values reported |
-//! | `ground_springs` | `Node.support.springs[dof]` | exact stiffness; ids re-allocated into unused connector ids |
+//! | `EditMember.ref_vec` | `Member.ref_vec` (wins) + `Member.beta` | bit-exact |
+//! | `supports` (`SupportSpec`) | `Node.support.restrained` + `.prescribed` | bit-exact; free entries/order normalised |
+//! | `ground_springs` | `Node.support.springs` (`NodeSpring`) | bit-exact (id, DOF, stiffness); names v5-only |
 //! | `springs` (two-node) | `Connector` | exact (ids, nodes, stiffness, `ref_vec`) |
 //! | `load_cases` (id, name, `self_weight` bool) | `LoadCase` + `self_weight: Option<f64>` | exact (`bool` ↔ `Some(1.0)`) |
 //! | `combinations` (id, name, terms) | `LoadCombination` (Linear) | exact; envelope reported |
@@ -112,10 +112,10 @@ use crate::edit_model::{
 use structural_analysis::SpringStiffness;
 use structural_model::EndReleases;
 use structural_model::{
-    CombinationKind, Connector, DatabaseSection, ElementKind, IdCounters, LoadCase, LoadCaseKind,
-    LoadCombination, LoadDirection, LoadId, Material, MaterialId, Member, MemberLoad,
-    MemberLoadKind, Model, NodalLoad, Node, NodeId as V5NodeId, NodeSupport, Section, SectionId,
-    SectionProperties, SectionShape,
+    CombinationKind, Connector, DatabaseSection, Dof as V5Dof, ElementKind, IdCounters, LoadCase,
+    LoadCaseKind, LoadCombination, LoadDirection, LoadId, Material, MaterialId, Member, MemberLoad,
+    MemberLoadKind, Model, NodalLoad, Node, NodeId as V5NodeId, NodeSpring, NodeSupport, Section,
+    SectionId, SectionProperties, SectionShape, SpringId,
 };
 
 /// Tolerance used to decide that a reference vector is parallel to the member
@@ -308,17 +308,14 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     // ── Supports and grounded springs ─────────────────────────────────
     let mut node_supports: Vec<(u32, NodeSupport)> = Vec::new();
     let mut free_supports = 0usize;
-    let mut prescribed = 0usize;
     for (node, spec) in edit.supports() {
         let mut support = NodeSupport::free();
         let mut any = false;
         for (index, value) in spec.dofs().iter().enumerate() {
             if let Some(value) = value {
                 support.restrained[index] = true;
+                support.prescribed[index] = *value;
                 any = true;
-                if *value != 0.0 {
-                    prescribed += 1;
-                }
             }
         }
         if !any {
@@ -329,8 +326,22 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
             None => node_supports.push((node.0, support)),
         }
     }
-    let mut duplicate_ground = 0usize;
+    let mut seen_spring_ids: Vec<u32> = Vec::new();
+    let mut duplicate_spring_ids = 0usize;
+    let mut invalid_dofs = 0usize;
     for spring in edit.ground_springs() {
+        // The app allocates ground-spring ids from its shared connector
+        // counter, so ids are unique.  A corrupt document could repeat one;
+        // report it rather than emit a duplicate v5 spring.
+        if seen_spring_ids.contains(&spring.id.0) {
+            duplicate_spring_ids += 1;
+            continue;
+        }
+        let Some(dof) = spring_dof(spring.dof) else {
+            invalid_dofs += 1;
+            continue;
+        };
+        seen_spring_ids.push(spring.id.0);
         let support = match node_supports
             .iter_mut()
             .find(|(id, _)| *id == spring.node.0)
@@ -342,12 +353,12 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
                 &mut node_supports[last].1
             }
         };
-        if support.springs[spring.dof]
-            .replace(spring.stiffness)
-            .is_some()
-        {
-            duplicate_ground += 1;
-        }
+        support.springs.push(NodeSpring {
+            id: SpringId::new(spring.id.0 as u64),
+            dof,
+            stiffness: spring.stiffness,
+            name: None,
+        });
     }
     for (node, support) in node_supports {
         if !model.edit_node(V5NodeId::new(node as u64), |n| n.support = support) {
@@ -361,20 +372,19 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     report.add(
         "support.free",
         free_supports,
-        "v5 has no support-record entity; explicitly-free entries are not carried by v5 \
-         (the project-load path restores the support list)",
+        "an explicitly-free support entry has no v5 record; v5 stores only restrained/spring \
+         data per node, so a free entry is normalised away (nothing engineering is lost)",
     );
     report.add(
-        "support.prescribed",
-        prescribed,
-        "v5 restrains a DOF with a flag and cannot store a non-zero prescribed displacement \
-         (the project-load path restores the value)",
+        "ground_spring.id",
+        duplicate_spring_ids,
+        "a grounded spring repeats an id already used on another spring; the duplicate was \
+         not carried into v5",
     );
     report.add(
-        "ground_spring.duplicate_dof",
-        duplicate_ground,
-        "v5 stores one spring per node/DOF; extra springs on the same DOF are not carried by \
-         v5 (the project-load path restores them)",
+        "ground_spring.dof",
+        invalid_dofs,
+        "a grounded spring has a DOF outside 0..=5 and was not carried into v5",
     );
 
     // ── Two-node connectors ───────────────────────────────────────────
@@ -398,7 +408,6 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     // ── Materials / sections / members ────────────────────────────────
     let mut materials: Vec<(MaterialKey, MaterialId)> = Vec::new();
     let mut sections: Vec<(SectionKey, SectionId)> = Vec::new();
-    let mut ref_losses = 0usize;
 
     let coords: Vec<(u32, f64, f64, f64)> = edit
         .nodes()
@@ -449,27 +458,13 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
         );
 
         let axis = unit_axis([xj - xi, yj - yi, zj - zi]);
-        let beta = match axis.and_then(|axis| beta_from_ref(axis, member.ref_vec)) {
-            Some(beta) => beta,
-            None => {
-                report.add(
-                    "member.ref_vec",
-                    1,
-                    format!(
-                        "member {} has no usable local axes; beta defaults to 0",
-                        member.id.0
-                    ),
-                );
-                0.0
-            }
-        };
-
-        if let Some(axis) = axis {
-            let canonical = ref_from_beta(axis, beta);
-            if canonical.map(|v| v.map(f64::to_bits)) != Some(member.ref_vec.map(f64::to_bits)) {
-                ref_losses += 1;
-            }
-        }
+        // `ref_vec` is the exact orientation reference and wins over `beta`;
+        // beta is still filled in for consumers that only understand the
+        // angle.  Invalid vectors (non-finite, zero, parallel) are rejected by
+        // `Model::validate`, not silently canonicalised.
+        let beta = axis
+            .and_then(|axis| beta_from_ref(axis, member.ref_vec))
+            .unwrap_or(0.0);
 
         let mut v5 = Member::new(
             structural_model::MemberId::new(member.id.0 as u64),
@@ -479,6 +474,7 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
             material,
         );
         v5.beta = beta;
+        v5.ref_vec = Some(member.ref_vec);
         if member.releases.iter().any(|flag| *flag) {
             let mut i = [false; 6];
             let mut j = [false; 6];
@@ -494,12 +490,6 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
             report.add("member.id", 1, format!("member {}: {error}", member.id.0));
         }
     }
-    report.add(
-        "member.ref_vec",
-        ref_losses,
-        "v5 stores an angle, not a vector; the local axes are exact but the magnitude and \
-         axial component are canonicalised (the project-load path restores the exact vector)",
-    );
 
     // ── Load cases and combinations ───────────────────────────────────
     for case in edit.load_cases() {
@@ -630,6 +620,10 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     counters.next_node = u64::from(edit.next_node_id());
     counters.next_member = u64::from(edit.next_member_id());
     counters.next_connector = u64::from(edit.next_connector_id());
+    // The app shares one counter between its two-node links and grounded
+    // springs; mirror it into the v5 spring counter so a spring added on the
+    // v5 side also never reuses a retired id.
+    counters.next_spring = u64::from(edit.next_connector_id());
     counters.next_load_case = u64::from(edit.next_load_case_id());
     counters.next_load_combination = u64::from(edit.next_combination_id());
     model.set_next_ids(counters);
@@ -740,10 +734,10 @@ fn load_case_kind(name: &str) -> LoadCaseKind {
 /// Rebuild an [`EditModel`] from a schema-v5 model, resolving section and
 /// material references back into the baked scalars.
 ///
-/// Node, member, load-case and combination ids are restored exactly; the
-/// id-allocation counters come from the synthetic bridge story when present,
-/// otherwise from `max(id) + 1`.  The active load case is the first case (the
-/// app's active case is view state and is not part of v5).
+/// Node, member, load-case, combination and grounded-spring ids are restored
+/// exactly; id-allocation counters come from the v5 [`IdCounters`].  The active
+/// load case is the first case (the app's active case is view state and is not
+/// part of v5).
 ///
 /// Data that only v5 has is reported, not silently dropped.  A member whose
 /// section cannot be baked (parametric/polygon, or a database section without
@@ -876,7 +870,6 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     let mut ground_springs: Vec<EditGroundSpring> = Vec::new();
 
     let mut springs = Vec::with_capacity(model.connectors().len());
-    let mut used_connector_ids: Vec<u32> = Vec::with_capacity(model.connectors().len());
     for connector in model.connectors() {
         let id = to_u32(connector.id.0, "connector")?;
         if model.node(connector.start).is_none() {
@@ -907,41 +900,42 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             },
             ref_vec: connector.ref_vec,
         });
-        used_connector_ids.push(id);
     }
 
-    // Grounded springs have no v5 id, so allocate them into the ids the
-    // two-node connectors did not use. This reproduces the app's shared
-    // connector-id space for models where links were inserted after their
-    // grounded springs (the common case) and is deterministic otherwise.
-    let mut next_ground_id = 0u32;
+    // Supports keep their prescribed values and ground springs keep their
+    // exact ids and DOFs.  v5 has no global ordering for either, so the app
+    // list is rebuilt in node order (per-node spring order is preserved).
+    let mut spring_names = 0usize;
     for node in model.nodes() {
         let id = NodeId(to_u32(node.id.0, "node")?);
-        if node.support.restrained.iter().any(|flag| *flag) {
+        let support = &node.support;
+        if support.restrained.iter().any(|flag| *flag) {
             let dofs = std::array::from_fn(|index| {
-                if node.support.restrained[index] {
-                    Some(0.0)
+                if support.restrained[index] {
+                    Some(support.prescribed[index])
                 } else {
                     None
                 }
             });
             supports.push((id, SupportSpec::custom(dofs)));
         }
-        for (dof, spring) in node.support.springs.iter().enumerate() {
-            if let Some(stiffness) = spring {
-                while used_connector_ids.contains(&next_ground_id) {
-                    next_ground_id += 1;
-                }
-                ground_springs.push(EditGroundSpring {
-                    id: ConnectorId(next_ground_id),
-                    node: id,
-                    dof,
-                    stiffness: *stiffness,
-                });
-                next_ground_id += 1;
+        for spring in &support.springs {
+            if spring.name.is_some() {
+                spring_names += 1;
             }
+            ground_springs.push(EditGroundSpring {
+                id: ConnectorId(to_u32(spring.id.0, "spring")?),
+                node: id,
+                dof: spring.dof.index(),
+                stiffness: spring.stiffness,
+            });
         }
     }
+    report.add(
+        "ground_spring.name",
+        spring_names,
+        "the app's grounded springs carry no name; v5 spring names are dropped",
+    );
 
     // ── Members ───────────────────────────────────────────────────────
     let mut members = Vec::with_capacity(model.members().len());
@@ -981,9 +975,14 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
                 member: member.id.0,
             },
         )?;
-        let ref_vec = ref_from_beta(axis, member.beta).ok_or(BridgeError::ZeroLengthMember {
-            member: member.id.0,
-        })?;
+        // Exact ref_vec wins; beta is the fallback for documents that only
+        // store an angle.
+        let ref_vec = match member.ref_vec {
+            Some(ref_vec) => ref_vec,
+            None => ref_from_beta(axis, member.beta).ok_or(BridgeError::ZeroLengthMember {
+                member: member.id.0,
+            })?,
+        };
 
         let mut releases = [false; 6];
         if let Some(released) = member.releases {
@@ -1296,6 +1295,11 @@ fn to_u32(value: u64, entity: &'static str) -> Result<u32, BridgeError> {
     u32::try_from(value).map_err(|_| BridgeError::IdOverflow { entity, id: value })
 }
 
+/// Map the app's `0..=5` DOF index onto the schema enum.
+fn spring_dof(index: usize) -> Option<V5Dof> {
+    V5Dof::ALL.get(index).copied()
+}
+
 // ── Geometry ───────────────────────────────────────────────────────────
 
 fn dot(a: Vec3, b: Vec3) -> f64 {
@@ -1383,29 +1387,11 @@ fn ref_from_beta(x_hat: Vec3, beta: f64) -> Option<Vec3> {
 
 // ── Compatibility helper for the load path ─────────────────────────────
 
-/// Carry the app-only fields that schema v5 cannot store from `reference`
-/// (the legacy document's model) onto `target`.
-///
-/// This is *not* part of the pure bridge pair: it is the explicit
-/// compensation the project-load path performs for the gaps listed in
-/// [`BridgeReport`], so loading a v1–v4 document never changes a model.
-/// The data copied here is exactly the data the reports name:
-///
-/// * the support list (order, explicit-free entries and prescribed values),
-/// * the exact `ref_vec` of every member (v5 keeps `beta`),
-/// * the exact grounded-spring list (v5 keeps one spring per node/DOF and no
-///   app connector id, so duplicate springs and retired ids need the legacy
-///   document).
-///
-/// Two-node elastic links no longer appear here: schema v5 carries them as
-/// first-class [`structural_model::Connector`] entities.
-pub fn restore_unrepresented(target: &mut EditModel, reference: &EditModel) {
-    target.restore_supports(reference.supports().to_vec());
-    for member in reference.members() {
-        target.restore_member_ref_vec(member.id, member.ref_vec);
-    }
-    target.restore_ground_springs(reference.ground_springs().to_vec());
-}
+// (No compensation is needed any more: schema v5 now carries prescribed
+// displacements, exact member `ref_vec`s and grounded-spring ids.  The only
+// app-side detail that is still not represented is the support *list* itself:
+// an explicitly-free entry and list order are normalised to node order, which
+// is reported as `support.free` and is not engineering data.)
 
 #[cfg(test)]
 mod tests {
@@ -1435,24 +1421,30 @@ mod tests {
             .unwrap();
         model.set_member_density(beam, 2700.0).unwrap();
 
-        // Canonical reference vectors: one per distinct axis.
+        // Non-canonical reference vectors: schema v5 stores the exact vector.
         model.set_member_ref_vec(column, [1.0, 0.0, 0.0]).unwrap();
-        model.set_member_ref_vec(beam, [0.0, 1.0, 0.0]).unwrap();
+        model.set_member_ref_vec(beam, [0.0, 2.0, 0.0]).unwrap();
 
         model
             .set_member_releases(column, [false, false, true, true, false, false])
             .unwrap();
 
-        model.set_support(a, SupportSpec::fixed()).unwrap();
+        // Prescribed non-zero support displacement on a restrained DOF.
+        model
+            .set_support(
+                a,
+                SupportSpec::custom([Some(0.005), Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(0.0)]),
+            )
+            .unwrap();
         model
             .set_support(
                 d,
-                SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), None, None, None]),
+                SupportSpec::custom([Some(0.0), Some(-0.002), Some(0.0), None, None, None]),
             )
             .unwrap();
-        // Grounded springs, added in node order so the restored connector ids
-        // match the ids the bridge re-allocates.
+        // Grounded springs, added in node order; two share one DOF.
         model.add_ground_spring(b, 1, 1.0e6).unwrap();
+        model.add_ground_spring(b, 1, 2.5e5).unwrap();
         model.add_ground_spring(c, 5, 2.0e5).unwrap();
         // A two-node elastic link with every stiffness component set.
         model
@@ -1673,6 +1665,67 @@ mod tests {
     }
 
     #[test]
+    fn support_prescribed_values_and_spring_ids_cross_exactly() {
+        let original = representative_model();
+        let (model, forward) = to_model(&original);
+        model.validate().expect("bridged model must validate");
+        assert!(forward.is_empty(), "news fields are representable: {forward:?}");
+
+        // Node a: prescribed Ux = 0.005 on a restrained DOF.
+        let node_a = model.node(V5NodeId::new(0)).unwrap();
+        assert!(node_a.support.restrained[0]);
+        assert_eq!(
+            node_a.support.prescribed[0].to_bits(),
+            0.005f64.to_bits(),
+            "prescribed displacement is bit-exact"
+        );
+        // Node d: prescribed Uy = -0.002; free rotations stay free.
+        let node_d = model.node(V5NodeId::new(3)).unwrap();
+        assert_eq!(node_d.support.prescribed[1].to_bits(), (-0.002f64).to_bits());
+        assert!(!node_d.support.restrained[3]);
+
+        // Springs keep their ids and can share a DOF.
+        let node_b = model.node(V5NodeId::new(1)).unwrap();
+        let springs: Vec<(u64, V5Dof, f64)> = node_b
+            .support
+            .springs
+            .iter()
+            .map(|spring| (spring.id.get(), spring.dof, spring.stiffness))
+            .collect();
+        assert_eq!(
+            springs,
+            vec![(0, V5Dof::Uy, 1.0e6), (1, V5Dof::Uy, 2.5e5)]
+        );
+        assert_eq!(node_b.support.springs_on(V5Dof::Uy).count(), 2);
+        let node_c = model.node(V5NodeId::new(2)).unwrap();
+        assert_eq!(
+            node_c
+                .support
+                .springs
+                .iter()
+                .map(|spring| (spring.id.get(), spring.dof, spring.stiffness))
+                .collect::<Vec<_>>(),
+            vec![(2, V5Dof::Rz, 2.0e5)]
+        );
+
+        // Member orientation is the exact app vector, not a canonical unit
+        // vector reconstructed from beta.
+        for (v5, app) in model.members().iter().zip(original.members()) {
+            assert_eq!(
+                v5.ref_vec.map(|v| v.map(f64::to_bits)),
+                Some(app.ref_vec.map(f64::to_bits)),
+                "member {} ref_vec",
+                app.id.0
+            );
+        }
+
+        let mut rebuilt = EditModel::new();
+        let backward = apply_to_edit(&mut rebuilt, &model).expect("apply");
+        assert!(backward.is_empty(), "{backward:?}");
+        assert_same_edit(&original, &rebuilt);
+    }
+
+    #[test]
     fn deduplicates_materials_and_sections() {
         let mut edit = EditModel::new();
         let a = edit.add_node(0.0, 0.0, 0.0).unwrap();
@@ -1741,7 +1794,7 @@ mod tests {
                 [0.0, 0.0, 1.0],
             )
             .unwrap();
-        // A scaled reference vector keeps its direction but not its magnitude.
+        // A scaled reference vector is now carried exactly, not canonicalised.
         edit.set_member_ref_vec(MemberId(0), [0.0, 0.0, 2.0])
             .unwrap();
 
@@ -1760,13 +1813,21 @@ mod tests {
             "the link crossed into v5"
         );
         assert!(
-            report
+            !report
                 .unrepresented
                 .iter()
-                .any(|entry| entry.field == "member.ref_vec" && entry.count == 1),
-            "{report:?}"
+                .any(|entry| entry.field == "member.ref_vec"),
+            "ref_vec is exact now: {report:?}"
         );
-        assert!(!report.lines().is_empty());
+        assert_eq!(
+            model.members()[0].ref_vec,
+            Some([0.0, 0.0, 2.0]),
+            "the exact vector crossed into v5"
+        );
+        assert!(
+            report.is_empty(),
+            "the representative model has no app-only data left: {report:?}"
+        );
     }
 
     #[test]
@@ -1807,6 +1868,12 @@ mod tests {
             MemberLoadKind::uniform(5.0, LoadDirection::GlobalY),
         );
         model.add_story("Level 1", 3.0);
+        model.add_node_spring(
+            a,
+            structural_model::Dof::Ux,
+            1.0e6,
+            Some("v5-only name".to_string()),
+        );
 
         let mut edit = EditModel::new();
         let report = apply_to_edit(&mut edit, &model).expect("apply");
@@ -1817,6 +1884,7 @@ mod tests {
             "combination.kind",
             "member_load.trapezoid",
             "member_load.direction",
+            "ground_spring.name",
         ] {
             assert!(
                 report
