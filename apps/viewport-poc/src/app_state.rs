@@ -16,7 +16,7 @@ use structural_analysis::{
 };
 
 use crate::display;
-use crate::edit_model::{CombinationKind, EditModel, LoadCaseId};
+use crate::edit_model::{CombinationKind, EditModel, EnvelopeSourceRef, LoadCaseId};
 use crate::model_bridge;
 use crate::scene::{MemberLoadSet, equivalent_rectangle};
 
@@ -566,6 +566,247 @@ impl ComboResult {
             CombinationKind::Linear => self.name.clone(),
             CombinationKind::Envelope => format!("ENV: {} (max)", self.name),
         }
+    }
+
+    /// The envelope's headline summary of `quantity`, or `None` for a linear
+    /// combination / a quantity that has no components.
+    ///
+    /// The reported component is the one with the largest absolute extreme
+    /// (`max(|max[k]|, |min[k]|)`, lowest index on a tie).  Its maximum **and**
+    /// minimum are reported, each with the source that governs it, because an
+    /// envelope's extremes come from *different* sources — neither number is a
+    /// sum.
+    ///
+    /// `sources` is the envelope's source list in model order, i.e. exactly the
+    /// order the governing indices refer to.  An index that no name resolves is
+    /// rendered `#index` instead of panicking.
+    pub fn envelope_summary(
+        &self,
+        quantity: EnvelopeQuantity,
+        sources: &[String],
+    ) -> Option<EnvelopeSummary> {
+        let envelope = self.envelope.as_ref()?;
+        let governing_max = quantity.governing(&envelope.governing_max);
+        let governing_min = quantity.governing(&envelope.governing_min);
+        let count = quantity
+            .components(&self.result)
+            .min(quantity.components(&envelope.min))
+            .min(governing_max.len())
+            .min(governing_min.len());
+
+        let mut worst: Option<(usize, f64)> = None;
+        for k in 0..count {
+            if !quantity.in_family(k) {
+                continue;
+            }
+            let magnitude = quantity
+                .component(&self.result, k)
+                .abs()
+                .max(quantity.component(&envelope.min, k).abs());
+            if !magnitude.is_finite() {
+                continue;
+            }
+            if worst.is_none_or(|(_, current)| magnitude > current) {
+                worst = Some((k, magnitude));
+            }
+        }
+        let (component, _) = worst?;
+
+        Some(EnvelopeSummary {
+            quantity,
+            component,
+            max: quantity.component(&self.result, component),
+            min: quantity.component(&envelope.min, component),
+            max_source: source_name(sources, governing_max[component]),
+            min_source: source_name(sources, governing_min[component]),
+        })
+    }
+}
+
+/// Which family of solved scalars an envelope summary reports.
+///
+/// The families mirror the stored component layout, so one index picks the
+/// same scalar out of `max`, `min` and both governing vectors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvelopeQuantity {
+    /// Member local end moments (`My`, `Mz`), reported in kN·m.
+    MemberMoment,
+    /// Member local end shears (`Vy`, `Vz`), reported in kN.
+    MemberShear,
+    /// Member local end axial forces (`N`), reported in kN.
+    MemberAxial,
+    /// Translational displacements, reported in m.
+    Displacement,
+    /// Reaction **forces** (`Rx`, `Ry`, `Rz`), reported in kN.
+    Reaction,
+}
+
+impl EnvelopeQuantity {
+    /// Name shown next to the envelope label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MemberMoment => "member moment M",
+            Self::MemberShear => "member shear V",
+            Self::MemberAxial => "member axial N",
+            Self::Displacement => "displacement u",
+            Self::Reaction => "reaction R",
+        }
+    }
+
+    /// Unit the summary lines report.
+    pub const fn unit(self) -> &'static str {
+        match self {
+            Self::MemberMoment => "kN\u{00b7}m",
+            Self::MemberShear | Self::MemberAxial | Self::Reaction => "kN",
+            Self::Displacement => "m",
+        }
+    }
+
+    /// Decimals used for the reported value.
+    const fn decimals(self) -> usize {
+        match self {
+            Self::Displacement => 3,
+            Self::MemberMoment | Self::MemberShear | Self::MemberAxial | Self::Reaction => 1,
+        }
+    }
+
+    /// The stored SI value (N, N·m, m) in the reported unit.
+    fn reported(self, value: f64) -> f64 {
+        match self {
+            Self::Displacement => value,
+            Self::MemberMoment | Self::MemberShear | Self::MemberAxial | Self::Reaction => {
+                value / 1000.0
+            }
+        }
+    }
+
+    /// `true` when flattened component `k` belongs to this family.
+    ///
+    /// Forces and displacements carry mixed translation/rotation scalars, so
+    /// only the translational triple of each 6-DOF block is used — otherwise a
+    /// moment would be reported in kN.
+    const fn in_family(self, k: usize) -> bool {
+        match self {
+            Self::MemberMoment => matches!(k % 12, 4 | 5),
+            Self::MemberShear => matches!(k % 12, 1 | 2 | 7 | 8),
+            Self::MemberAxial => matches!(k % 12, 0 | 6),
+            Self::Displacement | Self::Reaction => k % 6 < 3,
+        }
+    }
+
+    /// Component count of this family in `result`.
+    fn components(self, result: &FrameAnalysisResult3D) -> usize {
+        match self {
+            Self::Displacement => result.displacements.len(),
+            Self::Reaction => result.reactions.len(),
+            Self::MemberMoment | Self::MemberShear | Self::MemberAxial => {
+                result.member_end_forces.len() * 12
+            }
+        }
+    }
+
+    /// Flattened component `k` of `result` (caller keeps `k < components`).
+    fn component(self, result: &FrameAnalysisResult3D, k: usize) -> f64 {
+        match self {
+            Self::Displacement => result.displacements[k],
+            Self::Reaction => result.reactions[k],
+            Self::MemberMoment | Self::MemberShear | Self::MemberAxial => {
+                result.member_end_forces[k / 12][k % 12]
+            }
+        }
+    }
+
+    /// The governing-source vector matching this family.
+    fn governing<'a>(self, governing: &'a EnvelopeGoverning) -> &'a [usize] {
+        match self {
+            Self::Displacement => &governing.displacements,
+            Self::Reaction => &governing.reactions,
+            Self::MemberMoment | Self::MemberShear | Self::MemberAxial => {
+                &governing.member_end_forces
+            }
+        }
+    }
+}
+
+/// One envelope component's two extremes and the sources that govern them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnvelopeSummary {
+    /// The family this component belongs to.
+    pub quantity: EnvelopeQuantity,
+    /// Flattened component index (member `component / 12`, scalar `% 12`).
+    pub component: usize,
+    /// Largest value of this component across the sources (SI).
+    pub max: f64,
+    /// Smallest value of this component across the sources (SI).
+    pub min: f64,
+    /// Name of the source the maximum comes from.
+    pub max_source: String,
+    /// Name of the source the minimum comes from.
+    pub min_source: String,
+}
+
+impl EnvelopeSummary {
+    /// e.g. `max 12.4 kN·m (governed by ULS-2)`.
+    pub fn max_line(&self) -> String {
+        self.line("max", self.max, &self.max_source)
+    }
+
+    /// e.g. `min −9.1 kN·m (governed by ULS-1)`.
+    pub fn min_line(&self) -> String {
+        self.line("min", self.min, &self.min_source)
+    }
+
+    fn line(&self, tag: &str, value: f64, source: &str) -> String {
+        let text = format!(
+            "{:.*}",
+            self.quantity.decimals(),
+            self.quantity.reported(value)
+        );
+        format!(
+            "{tag} {} {} (governed by {source})",
+            text.replace('-', "\u{2212}"),
+            self.quantity.unit()
+        )
+    }
+}
+
+/// Name of source `index`, or `#index` when the list does not resolve it.
+fn source_name(sources: &[String], index: usize) -> String {
+    match sources.get(index) {
+        Some(name) if !name.trim().is_empty() => name.clone(),
+        _ => format!("#{index}"),
+    }
+}
+
+/// Whether the diagram toggle is available for the displayed result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiagramAvailability {
+    /// The toggle may be operated.
+    pub enabled: bool,
+    /// Why it may not be — shown as tooltip and inline hint.
+    pub reason: Option<&'static str>,
+}
+
+/// Explanation shown instead of the diagram toggle for an envelope.
+pub const ENVELOPE_DIAGRAMS_UNAVAILABLE: &str =
+    "envelope diagrams are not yet available \u{2014} the envelope maximum mixes load cases, \
+     so no single load set describes it. Switch to a linear combination or a load case.";
+
+/// Decide whether internal-force diagrams may be drawn for the displayed result.
+///
+/// `None` means a load case (or no combination) is displayed, which is always
+/// allowed.  An envelope is refused: its maximum is pieced together from
+/// different sources, so a diagram sampled from it would be wrong.
+pub fn diagram_availability(combo: Option<&ComboResult>) -> DiagramAvailability {
+    match combo {
+        Some(combo) if !combo.diagrams_ready() => DiagramAvailability {
+            enabled: false,
+            reason: Some(ENVELOPE_DIAGRAMS_UNAVAILABLE),
+        },
+        _ => DiagramAvailability {
+            enabled: true,
+            reason: None,
+        },
     }
 }
 
@@ -1282,8 +1523,7 @@ impl Project {
     /// minimum is stored beside it (`ComboResult::envelope`) and the result
     /// label reads `ENV: name (max)`, so the maximum is never presented as a
     /// linear sum.
-    pub fn analysis_result(&self) -> Option<&FrameAnalysisResult3D> {
-        if self.analysis_status() != AnalysisStatus::Current {
+    pub fn analysis_result(&self) -> Option<&FrameAnalysisResult3D> {        if self.analysis_status() != AnalysisStatus::Current {
             return None;
         }
         let a = self.analysis.as_ref()?;
@@ -1291,6 +1531,46 @@ impl Project {
             ActiveResult::Case => a.case_result(self.active_result_id),
             ActiveResult::Combination => a.combination_result(self.active_result_id),
         }
+    }
+
+    /// The displayed combination's stored result — kind, maximum and envelope
+    /// payload — or `None` when a load case is displayed or the results are
+    /// stale (the same gate as [`analysis_result`](Self::analysis_result)).
+    pub fn active_combo_result(&self) -> Option<&ComboResult> {
+        if self.analysis_status() != AnalysisStatus::Current {
+            return None;
+        }
+        if self.active_result_kind != ActiveResult::Combination {
+            return None;
+        }
+        self.analysis
+            .as_ref()?
+            .combination_entry(self.active_result_id)
+    }
+
+    /// Display names of an envelope combination's sources, in model order.
+    ///
+    /// The governing indices in [`ComboResult::envelope`] refer to exactly this
+    /// order.  A source that no longer exists is named `#id` (never dropped, so
+    /// an index always resolves to something).
+    pub fn envelope_source_names(&self, id: LoadCaseId) -> Vec<String> {
+        let Some(model) = self.model.as_ref() else {
+            return Vec::new();
+        };
+        model
+            .combination_envelope_sources(id)
+            .into_iter()
+            .map(|source| match source {
+                EnvelopeSourceRef::Case(case) => model
+                    .load_case(case)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| format!("#{}", case.0)),
+                EnvelopeSourceRef::Combination(combo) => model
+                    .combination(combo)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| format!("#{}", combo.0)),
+            })
+            .collect()
     }
 
     /// Load set used to sample the **displayed** result's internal-force
@@ -1304,8 +1584,7 @@ impl Project {
     /// While no result is current the active editing case's loads are
     /// returned, matching what the viewport draws (no diagrams are shown
     /// without a current result anyway).
-    pub fn diagram_member_loads(&self) -> MemberLoadSet {
-        if self.analysis_status() == AnalysisStatus::Current {
+    pub fn diagram_member_loads(&self) -> MemberLoadSet {        if self.analysis_status() == AnalysisStatus::Current {
             if let Some(a) = self.analysis.as_ref() {
                 let loads = match self.active_result_kind {
                     ActiveResult::Case => a

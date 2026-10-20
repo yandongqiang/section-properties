@@ -9,12 +9,13 @@ use egui;
 use structural_analysis::Dof3D;
 use viewport_poc::app_state::{
     ActiveResult, AnalysisKind, AnalysisStatus, ConcreteDesignStandard, DEFAULT_N_MODES,
-    DesignOutcome, DesignType, ModelSummary, ResultsSummary, SolverBackend, SpectralAxis,
-    SpectralCombination, SteelDesignStandard,
+    DesignOutcome, DesignType, EnvelopeQuantity, ModelSummary, ResultsSummary, SolverBackend,
+    SpectralAxis, SpectralCombination, SteelDesignStandard, diagram_availability,
 };
 use viewport_poc::display::{ContourQuantity, ResultViewMode};
 use viewport_poc::edit_model::{
-    ComboTerm, EditModel, LoadCaseId, MemberPointLoad3D, NodalLoadSpec, SupportSpec,
+    ComboTerm, CombinationKind, EditModel, EnvelopeSourceRef, LoadCaseId, MemberPointLoad3D,
+    NodalLoadSpec, SupportSpec,
 };
 use viewport_poc::i18n::t;
 use viewport_poc::selection::{SelectionSet, SelectionState};
@@ -1069,7 +1070,55 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 .small(),
         );
     }
+    show_envelope_summary(app, ui);
     ui.separator();
+}
+
+/// Envelope headline: **both** extremes of the displayed quantity, each with the
+/// source that governs it.
+///
+/// The heading keeps the `ENV: name (max)` label (the stored result *is* the
+/// maximum), and the second line is the minimum — the two numbers come from
+/// different sources, so neither may be read as a sum.
+fn show_envelope_summary(app: &ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    let Some(combo) = app.project.active_combo_result() else {
+        return;
+    };
+    if combo.envelope.is_none() {
+        return;
+    }
+    let sources = app.project.envelope_source_names(combo.combination);
+    match combo.envelope_summary(EnvelopeQuantity::MemberMoment, &sources) {
+        Some(summary) => {
+            ui.add_space(2.0);
+            ui.label(
+                theme::body(format!(
+                    "{} \u{00b7} {}",
+                    combo.display_label(),
+                    summary.quantity.label()
+                ))
+                .strong(),
+            );
+            ui.label(theme::body(summary.max_line()));
+            ui.label(theme::body(summary.min_line()));
+            ui.label(
+                theme::small("Extremes from different sources \u{2014} neither line is a sum.")
+                    .color(text.help),
+            );
+        }
+        //  No member end forces (a model without members): say so rather than
+        //  silently showing nothing.
+        None => {
+            ui.label(
+                theme::small(format!(
+                    "{} \u{00b7} no member moments to summarise",
+                    combo.display_label()
+                ))
+                .color(text.help),
+            );
+        }
+    }
 }
 fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
@@ -1143,7 +1192,22 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
             ui.checkbox(&mut app.display.show_node_labels, "Node labels");
             ui.separator();
             ui.label(theme::body("Internal-force diagrams").strong());
-            ui.checkbox(&mut app.display.show_diagrams, "Show diagrams");
+            //  An envelope has no single load set behind its maximum, so a
+            //  diagram sampled from it would be wrong.  Refuse the toggle and
+            //  force it off rather than quietly drawing the maximum as a sum.
+            let diagrams = diagram_availability(app.project.active_combo_result());
+            if diagrams.enabled {
+                ui.checkbox(&mut app.display.show_diagrams, "Show diagrams");
+            } else {
+                app.display.show_diagrams = false;
+                let mut off = false;
+                let response =
+                    ui.add_enabled(false, egui::Checkbox::new(&mut off, "Show diagrams"));
+                if let Some(reason) = diagrams.reason {
+                    response.on_disabled_hover_text(reason);
+                    ui.label(theme::small(reason).color(text.help));
+                }
+            }
             ui.add_enabled_ui(app.display.show_diagrams, |ui| {
                 ui.checkbox(&mut app.display.diagram_moment, "Moment (M)");
                 ui.checkbox(&mut app.display.diagram_shear, "Shear (V)");
@@ -1861,6 +1925,60 @@ impl ViewportApp {
         self.commit_edit(candidate, "Edit load combination");
         Ok(())
     }
+
+    ///Switch a combination between [`CombinationKind::Linear`] and
+    ///[`CombinationKind::Envelope`] (one undo entry).
+    ///
+    /// The model keeps **both** lists, so switching is lossless: the linear
+    /// terms stay stored while the envelope is active and the envelope sources
+    /// stay stored while the linear combination is active.  Nothing is staged
+    /// here, so a switch can never drop an already committed list.
+    pub(crate) fn set_combination_kind_edit(
+        &mut self,
+        id: LoadCaseId,
+        kind: CombinationKind,
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".into());
+        };
+        let mut candidate = model.clone();
+        candidate
+            .set_combination_kind(id, kind)
+            .map_err(|e| e.message())?;
+        if candidate.revision() == model.revision() {
+            return Ok(());
+        }
+        self.commit_edit(
+            candidate,
+            format!("Combination kind: {}", combination_kind_label(kind)),
+        );
+        Ok(())
+    }
+
+    ///Replace an envelope combination's ordered source list (one undo entry
+    /// per call — the whole list, not one entry per row).
+    ///
+    /// The model validates the list (non-empty, existing references, no nested
+    /// envelope, no duplicate); its error is returned **without committing**, so
+    /// an invalid edit can only ever be shown, never stored.
+    pub(crate) fn apply_envelope_sources(
+        &mut self,
+        id: LoadCaseId,
+        sources: Vec<EnvelopeSourceRef>,
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".into());
+        };
+        let mut candidate = model.clone();
+        candidate
+            .set_combination_envelope_sources(id, sources)
+            .map_err(|e| e.message())?;
+        if candidate.revision() == model.revision() {
+            return Ok(());
+        }
+        self.commit_edit(candidate, "Edit envelope sources");
+        Ok(())
+    }
 }
 
 /// Load-case manager + load-combination editor (Load module). /// /// The active case drives every load editor in this panel (and the load /// symbols drawn in the viewport); combinations are staged in a buffer and /// applied explicitly, so an abandoned edit never silently changes results. /// /// All model reads are snapshotted into owned values first: the immediate- /// mode body below needs `&mut ViewportApp` for its handlers, so no borrow of ///`project.model` may stay live across them.
@@ -1884,24 +2002,31 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .iter()
         .map(|c| (c.id, c.name.clone()))
         .collect();
-    let combos: Vec<(LoadCaseId, String, String)> = model
+    let combos: Vec<(LoadCaseId, String, CombinationKind, String)> = model
         .combinations()
         .iter()
         .map(|c| {
-            let terms = c
-                .terms
-                .iter()
-                .map(|t| {
-                    let name = case_names
-                        .iter()
-                        .find(|(cid, _)| *cid == t.case)
-                        .map(|(_, n)| n.clone())
-                        .unwrap_or_else(|| format!("#{}", t.case.0));
-                    format!("{:.3}{}", t.factor, name)
-                })
-                .collect::<Vec<_>>()
-                .join(" + ");
-            (c.id, c.name.clone(), terms)
+            let summary = match c.kind {
+                CombinationKind::Linear => c
+                    .terms
+                    .iter()
+                    .map(|t| {
+                        let name = case_names
+                            .iter()
+                            .find(|(cid, _)| *cid == t.case)
+                            .map(|(_, n)| n.clone())
+                            .unwrap_or_else(|| format!("#{}", t.case.0));
+                        format!("{:.3}{}", t.factor, name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" + "),
+                CombinationKind::Envelope => match c.envelope_sources.len() {
+                    0 => "no sources".to_string(),
+                    1 => "1 source".to_string(),
+                    n => format!("{n} sources"),
+                },
+            };
+            (c.id, c.name.clone(), c.kind, summary)
         })
         .collect();
     let name_of = |id: LoadCaseId| -> String {
@@ -1912,15 +2037,13 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
             .unwrap_or_else(|| format!("#{}", id.0))
     };
 
-    //Combination being edited: (name, staged terms from the model, dangling).
+    //Combination being edited: (name, kind, envelope sources, dangling cases).
     let editing = app.editing_combination.and_then(|id| {
         model.combination(id).map(|c| {
             (
                 c.name.clone(),
-                c.terms
-                    .iter()
-                    .map(|t| (t.case, t.factor))
-                    .collect::<Vec<_>>(),
+                c.kind,
+                c.envelope_sources.clone(),
                 model.dangling_combination_cases(id),
             )
         })
@@ -1986,13 +2109,13 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 .small(),
         );
     }
-    for (id, name, terms) in &combos {
+    for (id, name, kind, summary) in &combos {
         let selected_combo = app.editing_combination == Some(*id);
-        if ui
-            .selectable_label(selected_combo, format!("{name}  [{terms}]"))
-            .clicked()
-            && !selected_combo
-        {
+        let label = match kind {
+            CombinationKind::Linear => format!("{name}  [{summary}]"),
+            CombinationKind::Envelope => format!("ENV {name}  [{summary}]"),
+        };
+        if ui.selectable_label(selected_combo, label).clicked() && !selected_combo {
             //  Selecting a (re)loads the staging buffer from the model, so an
             // abandoned edit never writes anything.
             app.editing_combination = Some(*id);
@@ -2023,70 +2146,108 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     });
 
     // ──── Combination editor ————————————————————————————————————————————————————————————————————————————————————————
-    if let (Some(combo_id), Some((name, _, danglers))) = (app.editing_combination, editing.as_ref())
+    if let (Some(combo_id), Some((name, kind, sources, danglers))) =
+        (app.editing_combination, editing.as_ref())
     {
+        let kind = *kind;
         ui.separator();
-        ui.label(theme::body(format!("Terms of \u{201c}{name}\u{201d}")).strong());
-        let mut remove_row = None;
-        for (i, (case_id, factor)) in app.combo_terms_buffer.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt(format!("combo_term_case_{i}"))
-                    .selected_text(name_of(*case_id))
+        ui.horizontal(|ui| {
+            let heading = match kind {
+                CombinationKind::Linear => format!("Terms of \u{201c}{name}\u{201d}"),
+                CombinationKind::Envelope => format!("Sources of \u{201c}{name}\u{201d}"),
+            };
+            ui.label(theme::body(heading).strong());
+            //  Kind selector: Linear / Envelope.  Switching goes through the
+            //  model in ONE commit; both lists stay stored, so it is lossless.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("combination_kind")
+                    .selected_text(combination_kind_label(kind))
+                    .width(96.0)
                     .show_ui(ui, |ui| {
-                        for (cid, cname) in &case_names {
+                        for candidate in [CombinationKind::Linear, CombinationKind::Envelope] {
                             if ui
-                                .selectable_label(*case_id == *cid, cname.as_str())
+                                .selectable_label(kind == candidate, combination_kind_label(candidate))
                                 .clicked()
+                                && kind != candidate
                             {
-                                *case_id = *cid;
+                                match app.set_combination_kind_edit(combo_id, candidate) {
+                                    Ok(()) => set_combo_error(ui, combo_id, None),
+                                    Err(e) => set_combo_error(ui, combo_id, Some(e)),
+                                }
                             }
                         }
                     });
-                ui.add(egui::DragValue::new(factor).speed(0.05).range(-99.0..=99.0));
-                if ui.button("\u{2716}").clicked() {
-                    remove_row = Some(i);
-                }
             });
-        }
-        if let Some(i) = remove_row {
-            app.combo_terms_buffer.remove(i);
-        }
-        ui.horizontal(|ui| {
-            if ui.button("Add term").clicked() {
-                let first = case_names
-                    .first()
-                    .map(|(id, _)| (*id, 1.0))
-                    .unwrap_or((LoadCaseId(0), 1.0));
-                app.combo_terms_buffer.push(first);
-            }
-            let terms: Vec<ComboTerm> = app
-                .combo_terms_buffer
-                .iter()
-                .map(|(case, factor)| ComboTerm {
-                    case: *case,
-                    factor: *factor,
-                })
-                .collect();
-            if ui.button("Apply").clicked() {
-                if let Err(e) = app.apply_combination_terms(combo_id, None, terms) {
-                    app.messages
-                        .push(viewport_poc::app_state::AppMessage::error(e));
-                }
-            }
-            if ui.button("Delete").clicked() {
-                if let Err(e) = app.delete_load_combination(combo_id) {
-                    app.messages
-                        .push(viewport_poc::app_state::AppMessage::error(e));
-                }
-                app.editing_combination = None;
-                app.combo_terms_buffer.clear();
-            }
         });
+
+        match kind {
+            //  The linear factor editor is unchanged: staged terms + Apply.
+            CombinationKind::Linear => {
+                let mut remove_row = None;
+                for (i, (case_id, factor)) in app.combo_terms_buffer.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt(format!("combo_term_case_{i}"))
+                            .selected_text(name_of(*case_id))
+                            .show_ui(ui, |ui| {
+                                for (cid, cname) in &case_names {
+                                    if ui
+                                        .selectable_label(*case_id == *cid, cname.as_str())
+                                        .clicked()
+                                    {
+                                        *case_id = *cid;
+                                    }
+                                }
+                            });
+                        ui.add(egui::DragValue::new(factor).speed(0.05).range(-99.0..=99.0));
+                        if ui.button("\u{2716}").clicked() {
+                            remove_row = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove_row {
+                    app.combo_terms_buffer.remove(i);
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Add term").clicked() {
+                        let first = case_names
+                            .first()
+                            .map(|(id, _)| (*id, 1.0))
+                            .unwrap_or((LoadCaseId(0), 1.0));
+                        app.combo_terms_buffer.push(first);
+                    }
+                    let terms: Vec<ComboTerm> = app
+                        .combo_terms_buffer
+                        .iter()
+                        .map(|(case, factor)| ComboTerm {
+                            case: *case,
+                            factor: *factor,
+                        })
+                        .collect();
+                    if ui.button("Apply").clicked() {
+                        if let Err(e) = app.apply_combination_terms(combo_id, None, terms) {
+                            app.messages
+                                .push(viewport_poc::app_state::AppMessage::error(e));
+                        }
+                    }
+                    delete_combination_button(app, ui, combo_id);
+                });
+            }
+            //  Envelope: an ordered source list; every click commits the whole
+            //  list through the model (one undo entry per click).
+            CombinationKind::Envelope => {
+                show_envelope_sources(app, ui, combo_id, sources, &case_names, &combos);
+            }
+        }
+
         if !danglers.is_empty() {
             let ids: Vec<String> = danglers.iter().map(|d| format!("#{}", d.0)).collect();
+            let noun = match kind {
+                CombinationKind::Linear => "term(s)",
+                CombinationKind::Envelope => "source(s)",
+            };
             ui.label(
                 egui::RichText::new(format!(
-                    "Missing load case(s): {} \u{2014} fix or remove the term(s) to solve.",
+                    "Missing load case(s): {} \u{2014} fix or remove the {noun} to solve.",
                     ids.join(", ")
                 ))
                 .color(text.error),
@@ -2103,6 +2264,231 @@ fn terms_buffer_from_model(app: &ViewportApp, id: LoadCaseId) -> Vec<(LoadCaseId
         .and_then(|m| m.combination(id))
         .map(|c| c.terms.iter().map(|t| (t.case, t.factor)).collect())
         .unwrap_or_default()
+}
+
+/// Label of the combination-kind selector.
+fn combination_kind_label(kind: CombinationKind) -> &'static str {
+    match kind {
+        CombinationKind::Linear => "Linear",
+        CombinationKind::Envelope => "Envelope",
+    }
+}
+
+/// Shown when an envelope has no sources: the model cannot store such a list,
+/// but a combination switched to `Envelope` starts empty, and solving will
+/// refuse it until a source is added.
+const EMPTY_ENVELOPE_HINT: &str =
+    "No sources \u{2014} an envelope needs at least one load case or linear combination before it can be solved.";
+
+/// Candidates offered by the envelope source picker.
+///
+/// Every load case, plus every **linear** combination except `self_id` itself:
+/// an envelope may not nest another envelope, and a combination cannot be its
+/// own source.  Order: cases first, then combinations, both in model order.
+fn envelope_source_candidates(
+    cases: &[(LoadCaseId, String)],
+    combos: &[(LoadCaseId, String, CombinationKind, String)],
+    self_id: LoadCaseId,
+) -> Vec<(EnvelopeSourceRef, String)> {
+    let mut candidates: Vec<(EnvelopeSourceRef, String)> = cases
+        .iter()
+        .map(|(id, name)| (EnvelopeSourceRef::Case(*id), name.clone()))
+        .collect();
+    candidates.extend(
+        combos
+            .iter()
+            .filter(|(id, _, kind, _)| *id != self_id && *kind == CombinationKind::Linear)
+            .map(|(id, name, _, _)| (EnvelopeSourceRef::Combination(*id), name.clone())),
+    );
+    candidates
+}
+
+/// Move the source at `index` one slot up (`-1`) or down (`+1`).
+///
+/// Returns `true` when the list changed; an out-of-range move is a no-op, so a
+/// disabled up/down button can never corrupt the order.
+fn move_source(sources: &mut [EnvelopeSourceRef], index: usize, delta: isize) -> bool {
+    if index >= sources.len() {
+        return false;
+    }
+    let target = index as isize + delta;
+    if target < 0 || target as usize >= sources.len() {
+        return false;
+    }
+    sources.swap(index, target as usize);
+    true
+}
+
+/// Stable egui-memory key for the combination editor's inline error.
+fn combo_error_id(id: LoadCaseId) -> egui::Id {
+    egui::Id::new(("combo_editor_error", id.0))
+}
+
+/// The last edit error for `id`, shown inline until the next successful edit.
+fn combo_error(ui: &egui::Ui, id: LoadCaseId) -> Option<String> {
+    ui.data(|d| d.get_temp::<String>(combo_error_id(id)))
+}
+
+/// Store (or clear) the inline error for `id`.
+fn set_combo_error(ui: &egui::Ui, id: LoadCaseId, message: Option<String>) {
+    ui.data_mut(|d| match message {
+        Some(message) => {
+            d.insert_temp(combo_error_id(id), message);
+        }
+        None => {
+            d.remove_temp::<String>(combo_error_id(id));
+        }
+    });
+}
+
+/// Commit an envelope source list; a refusal is shown inline and **not**
+/// committed (the model is the single validator, so the UI cannot store an
+/// invalid list).
+fn commit_envelope_sources(
+    app: &mut ViewportApp,
+    ui: &egui::Ui,
+    id: LoadCaseId,
+    sources: Vec<EnvelopeSourceRef>,
+) {
+    match app.apply_envelope_sources(id, sources) {
+        Ok(()) => set_combo_error(ui, id, None),
+        Err(error) => set_combo_error(ui, id, Some(error)),
+    }
+}
+
+/// Delete the combination being edited (undoable; clears the editor).
+fn delete_combination_button(app: &mut ViewportApp, ui: &mut egui::Ui, id: LoadCaseId) {
+    if ui.button("Delete").clicked() {
+        if let Err(e) = app.delete_load_combination(id) {
+            app.messages
+                .push(viewport_poc::app_state::AppMessage::error(e));
+        }
+        set_combo_error(ui, id, None);
+        app.editing_combination = None;
+        app.combo_terms_buffer.clear();
+    }
+}
+
+/// Ordered envelope-source editor: rows with up/down/remove, two filtered
+/// pickers, and the inline diagnostics.
+///
+/// The list is model-backed (no staging buffer): every click commits the whole
+/// list via [`ViewportApp::apply_envelope_sources`], which is one undo entry.
+fn show_envelope_sources(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    combo_id: LoadCaseId,
+    sources: &[EnvelopeSourceRef],
+    cases: &[(LoadCaseId, String)],
+    combos: &[(LoadCaseId, String, CombinationKind, String)],
+) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    let source_name = |source: &EnvelopeSourceRef| -> String {
+        match source {
+            EnvelopeSourceRef::Case(id) => cases
+                .iter()
+                .find(|(cid, _)| cid == id)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| format!("#{}", id.0)),
+            EnvelopeSourceRef::Combination(id) => combos
+                .iter()
+                .find(|(cid, _, _, _)| cid == id)
+                .map(|(_, name, _, _)| name.clone())
+                .unwrap_or_else(|| format!("#{}", id.0)),
+        }
+    };
+
+    ui.label(
+        theme::small("Sources in priority order \u{2014} the first one wins a tie.").color(text.help),
+    );
+
+    let mut remove_row = None;
+    let mut move_row: Option<(usize, isize)> = None;
+    for (i, source) in sources.iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(theme::small(format!("{}.", i + 1)).color(text.help));
+            ui.label(theme::body(source_name(source)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("\u{2716}").on_hover_text("Remove source").clicked() {
+                    remove_row = Some(i);
+                }
+                if ui
+                    .add_enabled(
+                        i + 1 < sources.len(),
+                        egui::Button::new("\u{25bc}").small(),
+                    )
+                    .on_hover_text("Move down (lower priority)")
+                    .clicked()
+                {
+                    move_row = Some((i, 1));
+                }
+                if ui
+                    .add_enabled(i > 0, egui::Button::new("\u{25b2}").small())
+                    .on_hover_text("Move up (higher priority)")
+                    .clicked()
+                {
+                    move_row = Some((i, -1));
+                }
+            });
+        });
+    }
+
+    if let Some(i) = remove_row {
+        let mut next = sources.to_vec();
+        next.remove(i);
+        if next.is_empty() {
+            //  The model refuses an empty envelope: report it, commit nothing.
+            set_combo_error(ui, combo_id, Some(EMPTY_ENVELOPE_HINT.to_string()));
+        } else {
+            commit_envelope_sources(app, ui, combo_id, next);
+        }
+    } else if let Some((i, delta)) = move_row {
+        let mut next = sources.to_vec();
+        if move_source(&mut next, i, delta) {
+            commit_envelope_sources(app, ui, combo_id, next);
+        }
+    }
+
+    //  Add pickers.  "Add combination…" offers *linear* combinations only and
+    //  never the envelope being edited; duplicates stay selectable so the
+    //  model's duplicate check surfaces inline instead of hiding silently.
+    let candidates = envelope_source_candidates(cases, combos, combo_id);
+    ui.horizontal(|ui| {
+        for (caption, cases_only) in [
+            ("Add case\u{2026}", true),
+            ("Add combination\u{2026}", false),
+        ] {
+            egui::ComboBox::from_id_salt(("envelope_source_add", cases_only))
+                .selected_text(caption)
+                .width(entry_width(ui) * 1.4)
+                .show_ui(ui, |ui| {
+                    let mut offered = 0usize;
+                    for (source, label) in candidates.iter().filter(|(source, _)| {
+                        cases_only == matches!(source, EnvelopeSourceRef::Case(_))
+                    }) {
+                        offered += 1;
+                        if ui.selectable_label(false, label).clicked() {
+                            let mut next = sources.to_vec();
+                            next.push(*source);
+                            commit_envelope_sources(app, ui, combo_id, next);
+                        }
+                    }
+                    if offered == 0 {
+                        ui.label(theme::small("Nothing to add").color(text.help));
+                    }
+                });
+        }
+    });
+
+    if sources.is_empty() && combo_error(ui, combo_id).is_none() {
+        ui.label(egui::RichText::new(EMPTY_ENVELOPE_HINT).color(text.error));
+    }
+    if let Some(error) = combo_error(ui, combo_id) {
+        ui.label(egui::RichText::new(format!("\u{2717} {error}")).color(text.error));
+    }
+    ui.horizontal(|ui| {
+        delete_combination_button(app, ui, combo_id);
+    });
 }
 fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
@@ -2746,6 +3132,375 @@ mod tests {
         assert_eq!(
             app.project.model.as_ref().unwrap().member_releases(mid),
             Some([false; 6])
+        );
+    }
+
+    // ── Envelope combination editing (B3b-1) ──
+
+    /// Switching kind is one undo entry per switch and lossless: the linear
+    /// terms and the envelope sources both stay in the model, so a round trip
+    /// restores either list intact.
+    #[test]
+    fn switching_combination_kind_is_one_undo_step_and_lossless() {
+        let (mut app, _) = beam_app();
+        let dl = app.project.model.as_ref().unwrap().load_cases()[0].id;
+        let combo = app.add_load_combination("ULS").unwrap();
+        let terms = vec![ComboTerm {
+            case: dl,
+            factor: 1.4,
+        }];
+        app.apply_combination_terms(combo, None, terms.clone())
+            .unwrap();
+        let base = app.history.undo_depth();
+
+        let combination = |app: &ViewportApp| {
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .combination(combo)
+                .unwrap()
+                .clone()
+        };
+
+        // Linear → Envelope: exactly one undo entry, terms still stored.
+        app.set_combination_kind_edit(combo, CombinationKind::Envelope)
+            .unwrap();
+        assert_eq!(app.history.undo_depth(), base + 1, "one entry per switch");
+        assert_eq!(combination(&app).kind, CombinationKind::Envelope);
+        assert_eq!(combination(&app).terms, terms, "terms survive the switch");
+
+        // Sources can now be added; that is its own (single) entry.
+        app.apply_envelope_sources(combo, vec![EnvelopeSourceRef::Case(dl)])
+            .unwrap();
+        assert_eq!(app.history.undo_depth(), base + 2);
+        let after_sources = app.history.undo_depth();
+
+        // Envelope → Linear: one entry, and BOTH lists are still there.
+        app.set_combination_kind_edit(combo, CombinationKind::Linear)
+            .unwrap();
+        assert_eq!(app.history.undo_depth(), after_sources + 1);
+        let linear = combination(&app);
+        assert_eq!(linear.kind, CombinationKind::Linear);
+        assert_eq!(linear.terms, terms);
+        assert_eq!(linear.envelope_sources, vec![EnvelopeSourceRef::Case(dl)]);
+
+        // …and switching back to Envelope keeps the terms as well.
+        app.set_combination_kind_edit(combo, CombinationKind::Envelope)
+            .unwrap();
+        let envelope = combination(&app);
+        assert_eq!(envelope.kind, CombinationKind::Envelope);
+        assert_eq!(envelope.terms, terms);
+        assert_eq!(envelope.envelope_sources, vec![EnvelopeSourceRef::Case(dl)]);
+
+        // One undo reverts only the last switch.
+        app.do_undo();
+        assert_eq!(combination(&app).kind, CombinationKind::Linear);
+        assert_eq!(
+            app.project.model.as_ref().unwrap().combination(combo).unwrap().terms,
+            terms
+        );
+
+        //  Drawing the Load module with an envelope open must not mutate the
+        //  model (exercises the source editor headlessly).
+        app.set_combination_kind_edit(combo, CombinationKind::Envelope)
+            .unwrap();
+        app.editing_combination = Some(combo);
+        app.module = WorkModule::Load;
+        let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            show_inspector(&mut app, ctx);
+        });
+        assert_eq!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            fingerprint,
+            "drawing the envelope editor must not edit the model"
+        );
+    }
+
+    /// Adding sources and reordering them each go through the model once:
+    /// every click is one undo entry, and one undo restores the previous order.
+    #[test]
+    fn adding_and_reordering_envelope_sources_is_one_undo_step() {
+        let (mut app, _) = beam_app();
+        let dl = app.project.model.as_ref().unwrap().load_cases()[0].id;
+        let ll = app.add_load_case("LL").unwrap();
+        let combo = app.add_load_combination("WIND").unwrap();
+        app.set_combination_kind_edit(combo, CombinationKind::Envelope)
+            .unwrap();
+        let base = app.history.undo_depth();
+
+        app.apply_envelope_sources(combo, vec![EnvelopeSourceRef::Case(dl)])
+            .unwrap();
+        assert_eq!(app.history.undo_depth(), base + 1, "one entry per add");
+        app.apply_envelope_sources(
+            combo,
+            vec![EnvelopeSourceRef::Case(dl), EnvelopeSourceRef::Case(ll)],
+        )
+        .unwrap();
+        assert_eq!(app.history.undo_depth(), base + 2, "one entry per add");
+
+        // Reorder exactly like the ▲ row button: move index 1 up by one.
+        let mut reordered = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .combination_envelope_sources(combo);
+        assert!(move_source(&mut reordered, 1, -1));
+        assert_eq!(
+            reordered,
+            vec![EnvelopeSourceRef::Case(ll), EnvelopeSourceRef::Case(dl)]
+        );
+        let before_move = app.history.undo_depth();
+        app.apply_envelope_sources(combo, reordered.clone())
+            .unwrap();
+        assert_eq!(
+            app.history.undo_depth(),
+            before_move + 1,
+            "the whole list is one commit, not one per row"
+        );
+        assert_eq!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .combination_envelope_sources(combo),
+            reordered
+        );
+
+        // One undo restores the previous order (priority) exactly.
+        app.do_undo();
+        assert_eq!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .combination_envelope_sources(combo),
+            vec![EnvelopeSourceRef::Case(dl), EnvelopeSourceRef::Case(ll)]
+        );
+    }
+
+    /// The "Add combination…" picker offers linear combinations only, and never
+    /// the envelope being edited.
+    #[test]
+    fn envelope_picker_offers_only_linear_combinations() {
+        let (mut app, _) = beam_app();
+        let dl = app.project.model.as_ref().unwrap().load_cases()[0].id;
+        let ll = app.add_load_case("LL").unwrap();
+        let linear = app.add_load_combination("ULS").unwrap();
+        let other_envelope = app.add_load_combination("OTHER").unwrap();
+        app.set_combination_kind_edit(other_envelope, CombinationKind::Envelope)
+            .unwrap();
+        let itself = app.add_load_combination("SELF").unwrap();
+        app.set_combination_kind_edit(itself, CombinationKind::Envelope)
+            .unwrap();
+
+        let model = app.project.model.as_ref().unwrap();
+        let cases: Vec<(LoadCaseId, String)> = model
+            .load_cases()
+            .iter()
+            .map(|c| (c.id, c.name.clone()))
+            .collect();
+        let combos: Vec<(LoadCaseId, String, CombinationKind, String)> = model
+            .combinations()
+            .iter()
+            .map(|c| (c.id, c.name.clone(), c.kind, String::new()))
+            .collect();
+        let candidates = envelope_source_candidates(&cases, &combos, itself);
+
+        assert!(candidates.contains(&(EnvelopeSourceRef::Case(dl), "DL".into())));
+        assert!(candidates.contains(&(EnvelopeSourceRef::Case(ll), "LL".into())));
+        assert!(candidates.contains(&(EnvelopeSourceRef::Combination(linear), "ULS".into())));
+        for (source, name) in &candidates {
+            if let EnvelopeSourceRef::Combination(id) = source {
+                assert_ne!(*id, itself, "{name} must not offer the envelope itself");
+                assert_eq!(
+                    model.combination(*id).unwrap().kind,
+                    CombinationKind::Linear,
+                    "{name} is not a linear combination"
+                );
+            }
+        }
+        assert_eq!(candidates.len(), 3, "two cases + one linear combination");
+    }
+
+    /// Helper: one-member result whose local end forces are `forces`.
+    fn one_member_result(forces: [f64; 12]) -> structural_analysis::FrameAnalysisResult3D {
+        structural_analysis::FrameAnalysisResult3D {
+            displacements: vec![0.0; 6],
+            reactions: vec![0.0; 6],
+            member_end_forces: vec![forces],
+            spring_forces: Vec::new(),
+            ground_spring_forces: Vec::new(),
+            node_coords: vec![(0.0, 0.0, 0.0)],
+            member_nodes: vec![(0, 0)],
+            member_ref_vecs: vec![[0.0, 1.0, 0.0]],
+            constrained_dofs: Vec::new(),
+            n_nodes: 1,
+            n_members: 1,
+        }
+    }
+
+    /// Helper: governing indices for a one-member result.
+    fn governing(end_forces: [usize; 12]) -> structural_analysis::EnvelopeGoverning {
+        structural_analysis::EnvelopeGoverning {
+            displacements: vec![0; 6],
+            reactions: vec![0; 6],
+            member_end_forces: end_forces.to_vec(),
+            spring_forces: Vec::new(),
+            ground_spring_forces: Vec::new(),
+        }
+    }
+
+    /// Helper: a two-source envelope with hand-written extremes.
+    fn hand_written_envelope(
+        max: [f64; 12],
+        min: [f64; 12],
+        governing_max: [usize; 12],
+        governing_min: [usize; 12],
+    ) -> viewport_poc::app_state::ComboResult {
+        viewport_poc::app_state::ComboResult {
+            combination: LoadCaseId(7),
+            name: "WIND".into(),
+            kind: CombinationKind::Envelope,
+            result: one_member_result(max),
+            loads: Default::default(),
+            envelope: Some(viewport_poc::app_state::EnvelopePayload {
+                min: one_member_result(min),
+                governing_max: governing(governing_max),
+                governing_min: governing(governing_min),
+            }),
+        }
+    }
+
+    /// The summary shows max *and* min, each with its own governing source, and
+    /// an unresolvable governing index is printed instead of panicking.
+    #[test]
+    fn envelope_summary_shows_max_min_and_governing_source() {
+        // My (component 4) is +12.4 kN·m from source 1 and −9.1 kN·m from
+        // source 0; every other component is zero.
+        let mut max = [0.0; 12];
+        max[4] = 12_400.0;
+        let mut min = [0.0; 12];
+        min[4] = -9_100.0;
+        let mut governing_max = [0usize; 12];
+        governing_max[4] = 1;
+        let mut governing_min = [0usize; 12];
+        governing_min[4] = 0;
+        let combo = hand_written_envelope(max, min, governing_max, governing_min);
+
+        let sources = vec!["DL".to_string(), "ULS-2".to_string()];
+        let summary = combo
+            .envelope_summary(EnvelopeQuantity::MemberMoment, &sources)
+            .expect("an envelope over moments has a summary");
+        assert_eq!(
+            summary.max_line(),
+            "max 12.4 kN\u{00b7}m (governed by ULS-2)"
+        );
+        assert_eq!(
+            summary.min_line(),
+            "min \u{2212}9.1 kN\u{00b7}m (governed by DL)"
+        );
+        // Both values and both names are actually in the strings.
+        for needle in ["12.4", "9.1", "ULS-2", "DL"] {
+            assert!(
+                summary.max_line().contains(needle) || summary.min_line().contains(needle),
+                "{needle} missing from the summary lines"
+            );
+        }
+
+        // A governing index with no name is printed, not a panic.
+        let partial = combo
+            .envelope_summary(EnvelopeQuantity::MemberMoment, &sources[..1])
+            .unwrap();
+        assert_eq!(partial.max_source, "#1");
+        assert!(partial.max_line().contains("(governed by #1)"));
+    }
+
+    /// `diagrams_ready()` is false for envelopes, and the UI decision turns the
+    /// toggle off with a reason while linear combinations and cases keep it.
+    #[test]
+    fn envelope_diagram_toggle_is_disabled() {
+        let envelope = hand_written_envelope(
+            [0.0; 12],
+            [0.0; 12],
+            [0usize; 12],
+            [0usize; 12],
+        );
+        assert!(!envelope.diagrams_ready());
+        let decision = diagram_availability(Some(&envelope));
+        assert!(!decision.enabled);
+        let reason = decision.reason.expect("a refusal carries its reason");
+        assert!(
+            reason.contains("envelope diagrams are not yet available"),
+            "unexpected wording: {reason}"
+        );
+        assert_eq!(
+            reason,
+            viewport_poc::app_state::ENVELOPE_DIAGRAMS_UNAVAILABLE
+        );
+
+        // A linear combination still allows diagrams …
+        let linear = viewport_poc::app_state::ComboResult {
+            combination: LoadCaseId(8),
+            name: "ULS".into(),
+            kind: CombinationKind::Linear,
+            result: one_member_result([0.0; 12]),
+            loads: Default::default(),
+            envelope: None,
+        };
+        assert!(linear.diagrams_ready());
+        assert!(diagram_availability(Some(&linear)).enabled);
+        assert!(diagram_availability(Some(&linear)).reason.is_none());
+        // … and so does a displayed load case (no combination at all).
+        assert!(diagram_availability(None).enabled);
+        assert!(diagram_availability(None).reason.is_none());
+
+        //  The Results panel draws the summary and disables the toggle for a
+        //  displayed envelope; enabling the flag must be switched back off so a
+        //  wrong (max-based) diagram is never drawn.
+        let mut app = beam_app().0;
+        let revision = app.project.model.as_ref().unwrap().revision();
+        let backend = app.project.solver_backend();
+        let analysis_kind = app.project.analysis_kind();
+        app.project.analysis = Some(viewport_poc::app_state::AnalysisResult::new(
+            Vec::new(),
+            vec![envelope],
+            revision,
+            backend,
+            analysis_kind,
+        ));
+        app.project.set_active_combination(LoadCaseId(7));
+        assert_eq!(
+            app.project.active_result_label().as_deref(),
+            Some("ENV: WIND (max)"),
+            "the ENV marking must reach the panel"
+        );
+        app.display.show_diagrams = true;
+        app.module = WorkModule::Results;
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            show_inspector(&mut app, ctx);
+        });
+        assert!(
+            !app.display.show_diagrams,
+            "an envelope result must force the diagram toggle off"
         );
     }
 }
