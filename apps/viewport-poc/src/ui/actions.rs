@@ -1476,65 +1476,141 @@ impl ViewportApp {
         Ok(())
     }
 
-    /// Edit a section table entry: all referencing members refresh in the
-    /// same model clone, so this is exactly one undo step.
+    /// Create a section table entry as **one undoable commit**.
     ///
-    /// UI wiring (a table editor) is stage 1's next increment; the method is
-    /// exercised by the sharing/undo tests in this module.
-    #[allow(dead_code)]
-    pub(crate) fn edit_section_properties(
+    /// This is the write path behind the Properties module's **New**
+    /// (and, with copied fields, **Duplicate**) action.  The name is trimmed
+    /// and must not be empty; the numeric fields are validated by the model
+    /// (`add_section`), so there is exactly one validation rule.
+    pub(crate) fn create_section_entry(
         &mut self,
-        section: SectionId,
+        name: &str,
         area: f64,
         iy: f64,
         iz: f64,
         j: f64,
-    ) -> Result<(), String> {
+    ) -> Result<SectionId, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Section name must not be empty".to_string());
+        }
         let Some(model) = self.project.model.as_ref() else {
             return Err("No model loaded".to_string());
         };
         let mut candidate = model.clone();
+        let id = candidate
+            .add_section(name, area, iy, iz, j)
+            .map_err(|e| e.message())?;
+        self.commit_edit(candidate, format!("Add section S{} ({name})", id.0));
+        Ok(id)
+    }
+
+    /// Create a material table entry as **one undoable commit**.
+    pub(crate) fn create_material_entry(
+        &mut self,
+        name: &str,
+        e: f64,
+        g: f64,
+        rho: f64,
+    ) -> Result<MaterialId, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Material name must not be empty".to_string());
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let mut candidate = model.clone();
+        let id = candidate
+            .add_material(name, e, g, rho)
+            .map_err(|e| e.message())?;
+        self.commit_edit(candidate, format!("Add material Mat{} ({name})", id.0));
+        Ok(id)
+    }
+
+    /// Edit a section table entry (name and/or properties) so that **every**
+    /// referencing member refreshes in the same model clone — exactly one
+    /// undo step.  Returns the number of referencing members.
+    ///
+    /// The UI path uses this and never writes a table field directly.
+    pub(crate) fn edit_section_properties(
+        &mut self,
+        section: SectionId,
+        name: &str,
+        area: f64,
+        iy: f64,
+        iz: f64,
+        j: f64,
+    ) -> Result<usize, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Section name must not be empty".to_string());
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let affected = model
+            .members()
+            .iter()
+            .filter(|member| member.section_id == Some(section))
+            .count();
+        let mut candidate = model.clone();
+        candidate
+            .rename_section(section, name)
+            .map_err(|e| e.message())?;
         candidate
             .set_section_properties(section, area, iy, iz, j)
             .map_err(|e| e.message())?;
         if candidate.revision() == model.revision() {
             self.messages.push(AppMessage::info("No changes to apply."));
-            return Ok(());
+            return Ok(affected);
         }
         self.commit_edit(candidate, format!("Edit section S{}", section.0));
-        Ok(())
+        Ok(affected)
     }
 
-    /// Edit a material table entry: all referencing members refresh in the
-    /// same model clone, so this is exactly one undo step.
-    #[allow(dead_code)]
+    /// Edit a material table entry (name and/or properties): all referencing
+    /// members refresh in the same model clone, so this is exactly one undo
+    /// step.  Returns the number of referencing members.
     pub(crate) fn edit_material_properties(
         &mut self,
         material: MaterialId,
+        name: &str,
         e: f64,
         g: f64,
         rho: f64,
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Material name must not be empty".to_string());
+        }
         let Some(model) = self.project.model.as_ref() else {
             return Err("No model loaded".to_string());
         };
+        let affected = model
+            .members()
+            .iter()
+            .filter(|member| member.material_id == Some(material))
+            .count();
         let mut candidate = model.clone();
+        candidate
+            .rename_material(material, name)
+            .map_err(|e| e.message())?;
         candidate
             .set_material_properties(material, e, g, rho)
             .map_err(|e| e.message())?;
         if candidate.revision() == model.revision() {
             self.messages.push(AppMessage::info("No changes to apply."));
-            return Ok(());
+            return Ok(affected);
         }
         self.commit_edit(candidate, format!("Edit material Mat{}", material.0));
-        Ok(())
+        Ok(affected)
     }
 
     /// Delete an unreferenced section table entry.
     ///
     /// A referenced entry is refused by the model; the error is returned
     /// **before** any commit, so no undo entry is created and nothing changes.
-    #[allow(dead_code)]
     pub(crate) fn delete_section_entry(&mut self, section: SectionId) -> Result<(), String> {
         let Some(model) = self.project.model.as_ref() else {
             return Err("No model loaded".to_string());
@@ -1549,7 +1625,6 @@ impl ViewportApp {
 
     /// Delete an unreferenced material table entry (see
     /// [`delete_section_entry`](Self::delete_section_entry)).
-    #[allow(dead_code)]
     pub(crate) fn delete_material_entry(&mut self, material: MaterialId) -> Result<(), String> {
         let Some(model) = self.project.model.as_ref() else {
             return Err("No model loaded".to_string());
@@ -2844,8 +2919,12 @@ mod tests {
         app.rebuild_scene();
         app.history.clear();
 
-        app.edit_material_properties(material, 71e9, 28e9, 2800.0)
-            .unwrap();
+        assert_eq!(
+            app.edit_material_properties(material, "Shared M", 71e9, 28e9, 2800.0)
+                .unwrap(),
+            2,
+            "both linked members are reported"
+        );
         {
             let model = app.project.model.as_ref().unwrap();
             assert_eq!(model.material(material).unwrap().e, 71e9);
@@ -2896,8 +2975,11 @@ mod tests {
         app.rebuild_scene();
         app.history.clear();
 
-        app.edit_section_properties(section, 2.2e-3, 8e-6, 3e-6, 1e-5)
-            .unwrap();
+        assert_eq!(
+            app.edit_section_properties(section, "Shared S", 2.2e-3, 8e-6, 3e-6, 1e-5)
+                .unwrap(),
+            2
+        );
         {
             let model = app.project.model.as_ref().unwrap();
             for member in [m0, m1] {
@@ -2942,6 +3024,7 @@ mod tests {
         app.project.load_model("in-use".to_string(), model);
         app.rebuild_scene();
         app.history.clear();
+        let before = app.project.model.as_ref().unwrap().fingerprint();
 
         let section_error = app.delete_section_entry(section).unwrap_err();
         assert!(section_error.contains("still assigned"), "{section_error}");
@@ -2949,8 +3032,78 @@ mod tests {
         assert!(material_error.contains("still assigned"), "{material_error}");
         assert_eq!(app.history.undo_depth(), 0, "no undo entry");
         let model = app.project.model.as_ref().unwrap();
+        assert_eq!(model.fingerprint(), before, "a refused delete changes nothing");
         assert!(model.section(section).is_some());
         assert!(model.material(material).is_some());
+    }
+
+    /// Assigning one table entry to a multi-selection changes **every**
+    /// selected member in a single undo step.
+    #[test]
+    fn assigning_to_a_multi_selection_is_one_undo_step() {
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = model.add_node(2.0, 0.0, 0.0).unwrap();
+        let m0 = model.add_member(a, b).unwrap();
+        let m1 = model.add_member(b, c).unwrap();
+        let section = model
+            .add_section("Multi S", 2.5e-3, 9e-6, 4e-6, 1.1e-5)
+            .unwrap();
+        let material = model
+            .add_material("Multi M", 210e9, 81e9, 7850.0)
+            .unwrap();
+
+        let mut app = empty_app();
+        app.project.load_model("multi".to_string(), model);
+        app.rebuild_scene();
+        app.history.clear();
+        let (default_section, default_material) = {
+            let model = app.project.model.as_ref().unwrap();
+            let member = model.member(m0).unwrap();
+            (member.section_id, member.material_id)
+        };
+        let mut set = SelectionSet::default();
+        set.add_member(m0);
+        set.add_member(m1);
+        app.set_selection(set);
+        assert_eq!(app.selected.members(), &[m0, m1]);
+
+        app.assign_section_to_members(&[m0, m1], section)
+            .unwrap();
+        app.assign_material_to_members(&[m0, m1], material)
+            .unwrap();
+        {
+            let model = app.project.model.as_ref().unwrap();
+            for member in [m0, m1] {
+                let member = model.member(member).unwrap();
+                assert_eq!(member.section_id, Some(section));
+                assert_eq!(member.material_id, Some(material));
+                assert_eq!(member.section.area(), 2.5e-3);
+                assert_eq!(member.section.E(), 210e9);
+            }
+            assert!(model.members_with_stale_properties().is_empty());
+        }
+        assert_eq!(app.history.undo_depth(), 2, "one commit per assignment kind");
+
+        // A single undo reverts the material assignment for both members.
+        app.do_undo();
+        {
+            let model = app.project.model.as_ref().unwrap();
+            for member in [m0, m1] {
+                let member = model.member(member).unwrap();
+                assert_eq!(member.section_id, Some(section));
+                assert_eq!(member.material_id, default_material);
+            }
+        }
+        app.do_undo();
+        {
+            let model = app.project.model.as_ref().unwrap();
+            for member in [m0, m1] {
+                let member = model.member(member).unwrap();
+                assert_eq!(member.section_id, default_section);
+            }
+        }
     }
 
     // ── P1d-1: v5 app payload wiring (save → load) ─────────────────────

@@ -912,6 +912,51 @@ impl EditModel {
         Ok(id)
     }
 
+    /// Rename a section table entry.
+    ///
+    /// Names are trimmed; an empty name is refused.  Renaming does not change
+    /// any member's cached scalars, so no recomputation is needed.
+    pub fn rename_section(&mut self, id: SectionId, name: &str) -> Result<(), EditError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(EditError::InvalidSection(
+                "name must not be empty".to_string(),
+            ));
+        }
+        let entry = self
+            .sections
+            .iter_mut()
+            .find(|section| section.id == id)
+            .ok_or(EditError::SectionNotFound(id))?;
+        if entry.name == name {
+            return Ok(());
+        }
+        entry.name = name.to_string();
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Rename a material table entry (see [`rename_section`](Self::rename_section)).
+    pub fn rename_material(&mut self, id: MaterialId, name: &str) -> Result<(), EditError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(EditError::InvalidMaterial(
+                "name must not be empty".to_string(),
+            ));
+        }
+        let entry = self
+            .materials
+            .iter_mut()
+            .find(|material| material.id == id)
+            .ok_or(EditError::MaterialNotFound(id))?;
+        if entry.name == name {
+            return Ok(());
+        }
+        entry.name = name.to_string();
+        self.bump_revision();
+        Ok(())
+    }
+
     /// Edit a section's properties and refresh **every** member linked to it
     /// in the same mutation.
     pub fn set_section_properties(
@@ -3031,7 +3076,7 @@ fn default_section() -> FrameSection3D {
 }
 
 /// Validate the four baked section properties of a table entry.
-fn validate_section_properties(area: f64, iy: f64, iz: f64, j: f64) -> Result<(), EditError> {
+pub fn validate_section_properties(area: f64, iy: f64, iz: f64, j: f64) -> Result<(), EditError> {
     for (label, value) in [("A", area), ("Iy", iy), ("Iz", iz), ("J", j)] {
         if !value.is_finite() {
             return Err(EditError::InvalidSection(format!(

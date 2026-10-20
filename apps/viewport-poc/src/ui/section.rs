@@ -28,18 +28,19 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use egui;
+use structural_model::{MaterialId, SectionId};
 
 use viewport_poc::app_state::AppMessage;
-use viewport_poc::edit_model::MemberId;
+use viewport_poc::edit_model::{validate_section_properties, MemberId};
 use viewport_poc::i18n::Lang;
 use viewport_poc::section_def::{
-    GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial,
-    TorsionProperties, outline,
+    outline, GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial,
+    TorsionProperties,
 };
 use viewport_poc::sectiondb::{self, SectionDb, SectionProfile};
 use viewport_poc::selection::SelectionState;
 
-use super::theme::{TextPalette, ViewportPalette};
+use super::theme::{self, TextPalette, ViewportPalette};
 use crate::ViewportApp;
 
 /// Which editor the Properties module shows.
@@ -128,6 +129,51 @@ pub struct SectionEditorState {
     mat_cat: Option<viewport_poc::materials::MaterialCategory>,
     /// Staging buffer for a new user material's name.
     mat_new_name: String,
+    /// In-panel feedback for the last table mutation (success or refusal).
+    pub table_feedback: Option<String>,
+    /// Whether [`table_feedback`](Self::table_feedback) is an error.
+    pub table_feedback_is_error: bool,
+    /// Open section-table editor (`None` = closed).
+    pub section_table_dialog: Option<SectionTableDialog>,
+    /// Open material-table editor (`None` = closed).
+    pub material_table_dialog: Option<MaterialTableDialog>,
+}
+
+/// Staged state for the section **table entry** editor.
+///
+/// This is deliberately a small numeric editor, not a second section builder:
+/// it edits an existing model-owned `{A, Iy, Iz, J}` record (or creates one
+/// from those values).  When the Properties module's shape builder has a
+/// computed result, the dialog offers to load it — the builder remains the
+/// only place a shape is defined.
+pub struct SectionTableDialog {
+    /// `None` = create; `Some(id)` = edit that table entry.
+    pub id: Option<SectionId>,
+    pub name: String,
+    pub area: f64,
+    pub iy: f64,
+    pub iz: f64,
+    pub j: f64,
+    /// Inline validation / mutation error (never written to the model).
+    pub error: Option<String>,
+}
+
+/// Staged state for the material **table entry** editor.
+///
+/// Validation is the existing [`super::dialogs::validate_material`] — this
+/// type only holds the fields while the user edits them.
+pub struct MaterialTableDialog {
+    /// `None` = create; `Some(id)` = edit that table entry.
+    pub id: Option<MaterialId>,
+    pub name: String,
+    pub e: f64,
+    pub nu: f64,
+    pub rho: f64,
+    /// Whether `G` is entered explicitly (otherwise derived from `E`, `ν`).
+    pub g_explicit: bool,
+    pub g: f64,
+    /// Inline validation / mutation error (never written to the model).
+    pub error: Option<String>,
 }
 
 /// Result sent back from a background torsion worker.
@@ -343,6 +389,13 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
     set_properties_pane(ui.ctx(), pane);
     ui.separator();
 
+    // ── Model-owned property tables ─────────────────────────────────────
+    // The pickers in the Model module can only *assign* existing entries.
+    // This is the creation / editing surface: it is intentionally compact
+    // and stays visible in both panes.
+    show_tables(app, ui, text);
+    ui.separator();
+
     match pane {
         // ── Material editor ─────────────────────────────────────────────
         PropertiesPane::Material => {
@@ -397,6 +450,828 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
             // ── Bind to member ──────────────────────────────────────────
             bind_controls(app, ui, text);
         }
+    }
+
+    // Table editors are top-level windows; draw them from this module so no
+    // change is needed to `main.rs`'s frozen per-frame call list.
+    show_table_editors(app, ui.ctx());
+}
+
+/// One deferred click from the property tables.
+///
+/// The lists are drawn from snapshots, so the actual mutation happens after
+/// the UI closure — keeping every write on the single
+/// [`ViewportApp::commit_edit`](crate::ViewportApp) path.
+enum TableAction {
+    NewSection,
+    EditSection(SectionId),
+    DuplicateSection(SectionId),
+    DeleteSection(SectionId),
+    AssignSection(SectionId),
+    NewMaterial,
+    EditMaterial(MaterialId),
+    DuplicateMaterial(MaterialId),
+    DeleteMaterial(MaterialId),
+    AssignMaterial(MaterialId),
+}
+
+/// The compact **project tables** area of the Properties module.
+///
+/// Sections show `A / Iy / Iz / J`; materials show `E / ν / ρ` (G is derived,
+/// or explicit in the editor).  Both lists offer New / Duplicate / Edit /
+/// Delete and Assign-to-selection.  Every row action is deferred and applied
+/// through one undoable commit; a refused delete surfaces its model error in
+/// the panel's feedback line and creates no undo entry.
+fn show_tables(app: &mut ViewportApp, ui: &mut egui::Ui, text: TextPalette) {
+    let (sections, materials) = match app.project.model.as_ref() {
+        Some(model) => (model.sections().to_vec(), model.materials().to_vec()),
+        None => {
+            ui.label(theme::small("Project tables: no model loaded.").color(text.help));
+            return;
+        }
+    };
+    let selected_members = app.selected.members().to_vec();
+    let has_selection = !selected_members.is_empty();
+    let mut action: Option<TableAction> = None;
+
+    egui::CollapsingHeader::new(format!(
+        "Project tables ({} section(s), {} material(s))",
+        sections.len(),
+        materials.len()
+    ))
+    .default_open(true)
+    .show(ui, |ui| {
+        ui.label(
+            theme::small(if has_selection {
+                format!(
+                    "Assign target: {} selected member(s).",
+                    selected_members.len()
+                )
+            } else {
+                "Assign target: select one or more members first.".to_string()
+            })
+            .color(if has_selection { text.help } else { text.stale }),
+        );
+
+        // ── Sections ────────────────────────────────────────────────────
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Sections").strong());
+            if ui.small_button("New").clicked() {
+                action = Some(TableAction::NewSection);
+            }
+        });
+        if sections.is_empty() {
+            ui.label(theme::small("(no section entries yet)").color(text.help));
+        } else {
+            egui::Grid::new("project_section_table")
+                .num_columns(6)
+                .spacing([8.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for header in [
+                        "Name",
+                        "A (m\u{00b2})",
+                        "Iy (m\u{2074})",
+                        "Iz (m\u{2074})",
+                        "J (m\u{2074})",
+                        "",
+                    ] {
+                        ui.label(theme::small(header).strong());
+                    }
+                    ui.end_row();
+
+                    for entry in &sections {
+                        ui.label(format!("S{} {}", entry.id.0, entry.name));
+                        ui.label(theme::small(format!("{:.3e}", entry.area)));
+                        ui.label(theme::small(format!("{:.3e}", entry.iy)));
+                        ui.label(theme::small(format!("{:.3e}", entry.iz)));
+                        ui.label(theme::small(format!("{:.3e}", entry.j)));
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Edit").clicked() {
+                                action = Some(TableAction::EditSection(entry.id));
+                            }
+                            if ui.small_button("Dup").on_hover_text("Duplicate").clicked() {
+                                action = Some(TableAction::DuplicateSection(entry.id));
+                            }
+                            if ui.small_button("Del").clicked() {
+                                action = Some(TableAction::DeleteSection(entry.id));
+                            }
+                            let assign =
+                                ui.add_enabled(has_selection, egui::Button::new("Assign").small());
+                            if has_selection {
+                                assign.clone().on_hover_text("Assign to selected members");
+                            } else {
+                                assign.clone().on_disabled_hover_text(
+                                    "Assign to selected members \u{2014} select one or more first.",
+                                );
+                            }
+                            if assign.clicked() {
+                                action = Some(TableAction::AssignSection(entry.id));
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+        }
+
+        ui.separator();
+
+        // ── Materials ───────────────────────────────────────────────────
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Materials").strong());
+            if ui.small_button("New").clicked() {
+                action = Some(TableAction::NewMaterial);
+            }
+        });
+        if materials.is_empty() {
+            ui.label(theme::small("(no material entries yet)").color(text.help));
+        } else {
+            egui::Grid::new("project_material_table")
+                .num_columns(5)
+                .spacing([8.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for header in ["Name", "E (GPa)", "\u{03bd}", "\u{03c1} (kg/m\u{00b3})", ""] {
+                        ui.label(theme::small(header).strong());
+                    }
+                    ui.end_row();
+
+                    for entry in &materials {
+                        let nu = poisson_from(entry.e, entry.g);
+                        let row = ui.label(format!("Mat{} {}", entry.id.0, entry.name));
+                        row.on_hover_text(format!("G = {:.3} GPa", entry.g * 1e-9));
+                        ui.label(theme::small(format!("{:.1}", entry.e * 1e-9)));
+                        ui.label(theme::small(format!("{nu:.3}")));
+                        ui.label(theme::small(format!("{:.0}", entry.rho)));
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Edit").clicked() {
+                                action = Some(TableAction::EditMaterial(entry.id));
+                            }
+                            if ui.small_button("Dup").on_hover_text("Duplicate").clicked() {
+                                action = Some(TableAction::DuplicateMaterial(entry.id));
+                            }
+                            if ui.small_button("Del").clicked() {
+                                action = Some(TableAction::DeleteMaterial(entry.id));
+                            }
+                            let assign =
+                                ui.add_enabled(has_selection, egui::Button::new("Assign").small());
+                            if has_selection {
+                                assign.clone().on_hover_text("Assign to selected members");
+                            } else {
+                                assign.clone().on_disabled_hover_text(
+                                    "Assign to selected members \u{2014} select one or more first.",
+                                );
+                            }
+                            if assign.clicked() {
+                                action = Some(TableAction::AssignMaterial(entry.id));
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+        }
+    });
+
+    // Feedback is outside the collapsible body so a refusal stays visible
+    // even if the user collapses the tables.
+    if let Some(message) = app.section_editor.table_feedback.clone() {
+        let color = if app.section_editor.table_feedback_is_error {
+            text.error
+        } else {
+            text.ok
+        };
+        ui.label(theme::small(message).color(color));
+    }
+
+    if let Some(action) = action {
+        apply_table_action(app, action, &selected_members);
+    }
+}
+
+/// `ν` from an isotropic pair (`E`, `G`) — the same relation the bridge uses.
+fn poisson_from(e: f64, g: f64) -> f64 {
+    if g > 0.0 {
+        e / (2.0 * g) - 1.0
+    } else {
+        f64::NAN
+    }
+}
+
+/// A duplicate name that does not collide with an existing entry.
+fn copy_name(base: &str, existing: &[String]) -> String {
+    let first = format!("{base} copy");
+    if !existing.iter().any(|name| name == &first) {
+        return first;
+    }
+    for n in 2.. {
+        let candidate = format!("{base} copy {n}");
+        if !existing.iter().any(|name| name == &candidate) {
+            return candidate;
+        }
+    }
+    unreachable!("an unbounded copy counter always finds a free name")
+}
+
+/// Apply one deferred table click through the single commit path.
+fn apply_table_action(app: &mut ViewportApp, action: TableAction, members: &[MemberId]) {
+    match action {
+        TableAction::NewSection => open_section_table_dialog(app, None),
+        TableAction::EditSection(id) => open_section_table_dialog(app, Some(id)),
+        TableAction::DuplicateSection(id) => {
+            let Some(entry) = app
+                .project
+                .model
+                .as_ref()
+                .and_then(|model| model.section(id).cloned())
+            else {
+                set_table_feedback(app, format!("Section S{} not found.", id.0), true);
+                return;
+            };
+            let names: Vec<String> = app
+                .project
+                .model
+                .as_ref()
+                .map(|model| model.sections().iter().map(|s| s.name.clone()).collect())
+                .unwrap_or_default();
+            let name = copy_name(&entry.name, &names);
+            match app.create_section_entry(&name, entry.area, entry.iy, entry.iz, entry.j) {
+                Ok(new_id) => set_table_feedback(
+                    app,
+                    format!(
+                        "Duplicated S{} as S{} \u{201c}{name}\u{201d}.",
+                        id.0, new_id.0
+                    ),
+                    false,
+                ),
+                Err(error) => set_table_feedback(app, format!("\u{2717} {error}"), true),
+            }
+        }
+        TableAction::DeleteSection(id) => match app.delete_section_entry(id) {
+            Ok(()) => set_table_feedback(app, format!("Deleted section S{}.", id.0), false),
+            Err(error) => set_table_feedback(app, format!("\u{2717} {error}"), true),
+        },
+        TableAction::AssignSection(id) => {
+            if members.is_empty() {
+                set_table_feedback(app, "Select one or more members first.", true);
+                return;
+            }
+            match app.assign_section_to_members(members, id) {
+                Ok(()) => set_table_feedback(
+                    app,
+                    format!(
+                        "Assigned section S{} to {} member(s) in one undo step.",
+                        id.0,
+                        members.len()
+                    ),
+                    false,
+                ),
+                Err(error) => set_table_feedback(app, format!("\u{2717} {error}"), true),
+            }
+        }
+        TableAction::NewMaterial => open_material_table_dialog(app, None),
+        TableAction::EditMaterial(id) => open_material_table_dialog(app, Some(id)),
+        TableAction::DuplicateMaterial(id) => {
+            let Some(entry) = app
+                .project
+                .model
+                .as_ref()
+                .and_then(|model| model.material(id).cloned())
+            else {
+                set_table_feedback(app, format!("Material Mat{} not found.", id.0), true);
+                return;
+            };
+            let names: Vec<String> = app
+                .project
+                .model
+                .as_ref()
+                .map(|model| model.materials().iter().map(|m| m.name.clone()).collect())
+                .unwrap_or_default();
+            let name = copy_name(&entry.name, &names);
+            match app.create_material_entry(&name, entry.e, entry.g, entry.rho) {
+                Ok(new_id) => set_table_feedback(
+                    app,
+                    format!(
+                        "Duplicated Mat{} as Mat{} \u{201c}{name}\u{201d}.",
+                        id.0, new_id.0
+                    ),
+                    false,
+                ),
+                Err(error) => set_table_feedback(app, format!("\u{2717} {error}"), true),
+            }
+        }
+        TableAction::DeleteMaterial(id) => match app.delete_material_entry(id) {
+            Ok(()) => set_table_feedback(app, format!("Deleted material Mat{}.", id.0), false),
+            Err(error) => set_table_feedback(app, format!("\u{2717} {error}"), true),
+        },
+        TableAction::AssignMaterial(id) => {
+            if members.is_empty() {
+                set_table_feedback(app, "Select one or more members first.", true);
+                return;
+            }
+            match app.assign_material_to_members(members, id) {
+                Ok(()) => set_table_feedback(
+                    app,
+                    format!(
+                        "Assigned material Mat{} to {} member(s) in one undo step.",
+                        id.0,
+                        members.len()
+                    ),
+                    false,
+                ),
+                Err(error) => set_table_feedback(app, format!("\u{2717} {error}"), true),
+            }
+        }
+    }
+}
+
+fn set_table_feedback(app: &mut ViewportApp, message: impl Into<String>, error: bool) {
+    app.section_editor.table_feedback = Some(message.into());
+    app.section_editor.table_feedback_is_error = error;
+}
+
+/// Open the section table editor (create when `id` is `None`).
+fn open_section_table_dialog(app: &mut ViewportApp, id: Option<SectionId>) {
+    let (name, area, iy, iz, j) = match id {
+        Some(id) => match app
+            .project
+            .model
+            .as_ref()
+            .and_then(|model| model.section(id))
+        {
+            Some(entry) => (entry.name.clone(), entry.area, entry.iy, entry.iz, entry.j),
+            None => {
+                set_table_feedback(app, format!("Section S{} not found.", id.0), true);
+                return;
+            }
+        },
+        None => {
+            // Start from the shape builder's computed values when available —
+            // the builder remains the single shape-definition surface.
+            let (area, iy, iz) = app
+                .section_editor
+                .geometry
+                .as_ref()
+                .map(|g| (g.props.area, g.props.iy, g.props.iz))
+                .unwrap_or((1e-3, 2e-6, 1e-6));
+            let j = app
+                .section_editor
+                .current_torsion()
+                .map(|t| t.j)
+                .unwrap_or(3e-6);
+            let next = app
+                .project
+                .model
+                .as_ref()
+                .map(|model| model.next_section_id())
+                .unwrap_or(1);
+            (format!("Section {next}"), area, iy, iz, j)
+        }
+    };
+    app.section_editor.section_table_dialog = Some(SectionTableDialog {
+        id,
+        name,
+        area,
+        iy,
+        iz,
+        j,
+        error: None,
+    });
+}
+
+/// Open the material table editor (create when `id` is `None`).
+fn open_material_table_dialog(app: &mut ViewportApp, id: Option<MaterialId>) {
+    let (name, e, nu, rho, g) = match id {
+        Some(id) => match app
+            .project
+            .model
+            .as_ref()
+            .and_then(|model| model.material(id))
+        {
+            Some(entry) => (
+                entry.name.clone(),
+                entry.e,
+                poisson_from(entry.e, entry.g),
+                entry.rho,
+                entry.g,
+            ),
+            None => {
+                set_table_feedback(app, format!("Material Mat{} not found.", id.0), true);
+                return;
+            }
+        },
+        None => {
+            let next = app
+                .project
+                .model
+                .as_ref()
+                .map(|model| model.next_material_id())
+                .unwrap_or(1);
+            let e = app.section_editor.def.material.material().youngs_modulus;
+            let nu = app.section_editor.def.material.material().poissons_ratio;
+            let rho = app.section_editor.def.material.material().density;
+            (
+                format!("Material {next}"),
+                e,
+                nu,
+                rho,
+                super::dialogs::derive_shear(e, nu),
+            )
+        }
+    };
+    app.section_editor.material_table_dialog = Some(MaterialTableDialog {
+        id,
+        name,
+        e,
+        nu,
+        rho,
+        // The stored pair (E, G) is the source of truth; `ν` was derived from
+        // it.  Let the editor re-derive G unless the user asks for an explicit
+        // value.
+        g_explicit: false,
+        g,
+        error: None,
+    });
+}
+
+/// Pure UI-level section validation, reusing the model's single numeric rule.
+///
+/// Kept separate from rendering so the rejected cases are testable without a
+/// window.  Empty names are refused here (the model's `add_section` does not
+/// own a display-name policy).
+pub(crate) fn validate_section_entry(
+    name: &str,
+    area: f64,
+    iy: f64,
+    iz: f64,
+    j: f64,
+) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("Name must not be empty.".to_string());
+    }
+    validate_section_properties(area, iy, iz, j).map_err(|error| error.message())
+}
+
+/// UI-level material validation: the **existing** dialog rule, unchanged.
+pub(crate) fn validate_material_entry(
+    lang: Lang,
+    name: &str,
+    e: f64,
+    nu: f64,
+    rho: f64,
+    g_explicit: bool,
+    g: f64,
+) -> Result<super::dialogs::SavedMaterial, String> {
+    super::dialogs::validate_material(lang, name, e, nu, rho, g_explicit, g)
+}
+
+/// Draw the two table editors (top-level windows) for one frame.
+fn show_table_editors(app: &mut ViewportApp, ctx: &egui::Context) {
+    show_section_table_editor(app, ctx);
+    show_material_table_editor(app, ctx);
+}
+
+fn show_section_table_editor(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some(mut dlg) = app.section_editor.section_table_dialog.take() else {
+        return;
+    };
+    let mut open = true;
+    let mut applied = false;
+    let title = match dlg.id {
+        Some(id) => format!("Edit section S{}", id.0),
+        None => "New section".to_string(),
+    };
+
+    egui::Window::new(title)
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(320.0)
+        .show(ctx, |ui| {
+            egui::Grid::new("section_table_editor_grid")
+                .num_columns(2)
+                .spacing([10.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label("Name:");
+                    ui.add(egui::TextEdit::singleline(&mut dlg.name).desired_width(200.0));
+                    ui.end_row();
+
+                    ui.label("A (m\u{00b2}):");
+                    ui.add(egui::DragValue::new(&mut dlg.area).speed(1e-5));
+                    ui.end_row();
+
+                    ui.label("Iy (m\u{2074}):");
+                    ui.add(egui::DragValue::new(&mut dlg.iy).speed(1e-8));
+                    ui.end_row();
+
+                    ui.label("Iz (m\u{2074}):");
+                    ui.add(egui::DragValue::new(&mut dlg.iz).speed(1e-8));
+                    ui.end_row();
+
+                    ui.label("J (m\u{2074}):");
+                    ui.add(egui::DragValue::new(&mut dlg.j).speed(1e-8));
+                    ui.end_row();
+                });
+
+            // Reuse the shape builder's result instead of duplicating shape
+            // definitions here.
+            let builder = app
+                .section_editor
+                .geometry
+                .as_ref()
+                .map(|g| (g.props.area, g.props.iy, g.props.iz));
+            let torsion = app.section_editor.current_torsion().map(|t| t.j);
+            let db_profile = app
+                .section_editor
+                .db
+                .as_ref()
+                .and_then(|db| {
+                    app.section_editor
+                        .db_selected
+                        .as_deref()
+                        .and_then(|name| db.find(name))
+                })
+                .cloned();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(builder.is_some(), egui::Button::new("Use builder values"))
+                    .on_disabled_hover_text("Build a valid shape in the Section tab first.")
+                    .clicked()
+                {
+                    if let Some((area, iy, iz)) = builder {
+                        dlg.area = area;
+                        dlg.iy = iy;
+                        dlg.iz = iz;
+                    }
+                    if let Some(j) = torsion {
+                        dlg.j = j;
+                    } else {
+                        dlg.error = Some(
+                            "Builder J is not computed yet; compute torsion in the Section tab."
+                                .to_string(),
+                        );
+                    }
+                }
+                if ui
+                    .add_enabled(db_profile.is_some(), egui::Button::new("Use DB profile"))
+                    .on_disabled_hover_text(
+                        "Pick a profile in the Section tab's database browser first.",
+                    )
+                    .clicked()
+                {
+                    if let Some(profile) = db_profile {
+                        dlg.area = profile.area;
+                        // Database Ix is the major axis (member Iz), Iy minor.
+                        dlg.iz = profile.ix;
+                        dlg.iy = profile.iy;
+                        dlg.error = Some(
+                            "J is not in the database; enter it or compute it in the Section tab."
+                                .to_string(),
+                        );
+                    }
+                }
+            });
+
+            if let Some(error) = dlg.error.clone() {
+                ui.label(theme::small(format!("\u{2717} {error}")).color(
+                    TextPalette::for_theme(app.dark_mode).error,
+                ));
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Apply").clicked() {
+                    match validate_section_entry(
+                        &dlg.name, dlg.area, dlg.iy, dlg.iz, dlg.j,
+                    ) {
+                        Ok(()) => match dlg.id {
+                            Some(id) => {
+                                let old = app
+                                    .project
+                                    .model
+                                    .as_ref()
+                                    .and_then(|model| model.section(id).cloned());
+                                match app.edit_section_properties(
+                                    id, &dlg.name, dlg.area, dlg.iy, dlg.iz, dlg.j,
+                                ) {
+                                    Ok(count) => {
+                                        let props_changed = old.is_some_and(|entry| {
+                                            entry.area != dlg.area
+                                                || entry.iy != dlg.iy
+                                                || entry.iz != dlg.iz
+                                                || entry.j != dlg.j
+                                        });
+                                        set_table_feedback(
+                                            app,
+                                            if props_changed {
+                                                format!(
+                                                    "Updated section S{} \u{201c}{}\u{201d}; {count} member(s) refreshed in one undo step.",
+                                                    id.0,
+                                                    dlg.name.trim()
+                                                )
+                                            } else {
+                                                format!(
+                                                    "Renamed section S{} to \u{201c}{}\u{201d}; {count} member(s) reference it.",
+                                                    id.0,
+                                                    dlg.name.trim()
+                                                )
+                                            },
+                                            false,
+                                        );
+                                        applied = true;
+                                    }
+                                    Err(error) => {
+                                        dlg.error = Some(error);
+                                    }
+                                }
+                            }
+                            None => match app.create_section_entry(
+                                &dlg.name, dlg.area, dlg.iy, dlg.iz, dlg.j,
+                            ) {
+                                Ok(id) => {
+                                    set_table_feedback(
+                                        app,
+                                        format!(
+                                            "Added section S{} \u{201c}{}\u{201d}.",
+                                            id.0,
+                                            dlg.name.trim()
+                                        ),
+                                        false,
+                                    );
+                                    applied = true;
+                                }
+                                Err(error) => {
+                                    dlg.error = Some(error);
+                                }
+                            },
+                        },
+                        Err(error) => dlg.error = Some(error),
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    applied = true;
+                }
+            });
+        });
+
+    if !applied && open {
+        app.section_editor.section_table_dialog = Some(dlg);
+    }
+}
+
+fn show_material_table_editor(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some(mut dlg) = app.section_editor.material_table_dialog.take() else {
+        return;
+    };
+    let mut open = true;
+    let mut applied = false;
+    let title = match dlg.id {
+        Some(id) => format!("Edit material Mat{}", id.0),
+        None => "New material".to_string(),
+    };
+    let text = TextPalette::for_theme(app.dark_mode);
+
+    egui::Window::new(title)
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(340.0)
+        .show(ctx, |ui| {
+            egui::Grid::new("material_table_editor_grid")
+                .num_columns(2)
+                .spacing([10.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label("Name:");
+                    ui.add(egui::TextEdit::singleline(&mut dlg.name).desired_width(210.0));
+                    ui.end_row();
+
+                    ui.label("E (Pa):");
+                    ui.add(egui::DragValue::new(&mut dlg.e).speed(1e8));
+                    ui.end_row();
+
+                    ui.label("\u{03bd}:");
+                    ui.add(
+                        egui::DragValue::new(&mut dlg.nu)
+                            .speed(0.01)
+                            .fixed_decimals(3),
+                    );
+                    ui.end_row();
+
+                    ui.label("\u{03c1} (kg/m\u{00b3}):");
+                    ui.add(egui::DragValue::new(&mut dlg.rho).speed(10.0));
+                    ui.end_row();
+
+                    ui.label("G (Pa):");
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut dlg.g_explicit, "explicit");
+                        if dlg.g_explicit {
+                            ui.add(egui::DragValue::new(&mut dlg.g).speed(1e8));
+                        } else {
+                            ui.label(
+                                theme::small(format!(
+                                    "{:.3} GPa (derived)",
+                                    super::dialogs::derive_shear(dlg.e, dlg.nu) * 1e-9
+                                ))
+                                .color(text.help),
+                            );
+                        }
+                    });
+                    ui.end_row();
+                });
+
+            ui.label(
+                theme::small(
+                    "E, \u{03bd}, \u{03c1} are validated by the existing material dialog rule.",
+                )
+                .color(text.help),
+            );
+
+            if let Some(error) = dlg.error.clone() {
+                ui.label(theme::small(format!("\u{2717} {error}")).color(text.error));
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Apply").clicked() {
+                    match validate_material_entry(
+                        app.lang,
+                        &dlg.name,
+                        dlg.e,
+                        dlg.nu,
+                        dlg.rho,
+                        dlg.g_explicit,
+                        dlg.g,
+                    ) {
+                        Ok(material) => match dlg.id {
+                            Some(id) => {
+                                let old = app
+                                    .project
+                                    .model
+                                    .as_ref()
+                                    .and_then(|model| model.material(id).cloned());
+                                match app.edit_material_properties(
+                                    id,
+                                    &material.name,
+                                    material.e,
+                                    material.g,
+                                    material.density,
+                                ) {
+                                    Ok(count) => {
+                                        let props_changed = old.is_some_and(|entry| {
+                                            entry.e != material.e
+                                                || entry.g != material.g
+                                                || entry.rho != material.density
+                                        });
+                                        set_table_feedback(
+                                            app,
+                                            if props_changed {
+                                                format!(
+                                                    "Updated material Mat{} \u{201c}{}\u{201d}; {count} member(s) refreshed in one undo step.",
+                                                    id.0, material.name
+                                                )
+                                            } else {
+                                                format!(
+                                                    "Renamed material Mat{} to \u{201c}{}\u{201d}; {count} member(s) reference it.",
+                                                    id.0, material.name
+                                                )
+                                            },
+                                            false,
+                                        );
+                                        applied = true;
+                                    }
+                                    Err(error) => dlg.error = Some(error),
+                                }
+                            }
+                            None => match app.create_material_entry(
+                                &material.name,
+                                material.e,
+                                material.g,
+                                material.density,
+                            ) {
+                                Ok(id) => {
+                                    set_table_feedback(
+                                        app,
+                                        format!(
+                                            "Added material Mat{} \u{201c}{}\u{201d}.",
+                                            id.0, material.name
+                                        ),
+                                        false,
+                                    );
+                                    applied = true;
+                                }
+                                Err(error) => dlg.error = Some(error),
+                            },
+                        },
+                        Err(error) => dlg.error = Some(error),
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    applied = true;
+                }
+            });
+        });
+
+    if !applied && open {
+        app.section_editor.material_table_dialog = Some(dlg);
     }
 }
 
@@ -1236,7 +2111,11 @@ fn outline_min(loops: &[Vec<[f64; 2]>]) -> [f64; 2] {
             m[1] = m[1].min(p[1]);
         }
     }
-    if m[0].is_finite() { m } else { [0.0, 0.0] }
+    if m[0].is_finite() {
+        m
+    } else {
+        [0.0, 0.0]
+    }
 }
 
 fn outline_max(loops: &[Vec<[f64; 2]>]) -> [f64; 2] {
@@ -1247,7 +2126,11 @@ fn outline_max(loops: &[Vec<[f64; 2]>]) -> [f64; 2] {
             m[1] = m[1].max(p[1]);
         }
     }
-    if m[0].is_finite() { m } else { [0.0, 0.0] }
+    if m[0].is_finite() {
+        m
+    } else {
+        [0.0, 0.0]
+    }
 }
 
 #[cfg(test)]
@@ -1390,5 +2273,218 @@ mod tests {
             before,
             "a refused bind must not edit the model"
         );
+    }
+
+    // ── Project tables (sections / materials) ──────────────────────────
+
+    /// Creating an entry from the UI layer is exactly one undo step; undo
+    /// removes the table entry again.
+    #[test]
+    fn creating_table_entries_from_the_ui_is_one_undo_each() {
+        let (mut app, _id) = app_with_member();
+        app.history.clear();
+
+        let section = app
+            .create_section_entry("UI Section", 1.1e-3, 4e-6, 2e-6, 6e-6)
+            .expect("create section");
+        let material = app
+            .create_material_entry("UI Material", 205e9, 79e9, 7850.0)
+            .expect("create material");
+        {
+            let model = app.project.model.as_ref().unwrap();
+            assert_eq!(model.section(section).unwrap().name, "UI Section");
+            assert_eq!(model.material(material).unwrap().name, "UI Material");
+        }
+        assert_eq!(app.history.undo_depth(), 2, "one undo entry per create");
+
+        app.do_undo();
+        assert!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .material(material)
+                .is_none(),
+            "one undo removes the created material"
+        );
+        app.do_undo();
+        assert!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .section(section)
+                .is_none(),
+            "one undo removes the created section"
+        );
+    }
+
+    /// Editing a shared section's `A` refreshes **both** referencing members
+    /// in one commit, and one undo restores the table entry and both caches.
+    #[test]
+    fn editing_a_shared_section_refreshes_both_members_and_undoes_once() {
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = model.add_node(2.0, 0.0, 0.0).unwrap();
+        let m0 = model.add_member(a, b).unwrap();
+        let m1 = model.add_member(b, c).unwrap();
+        let section = model
+            .add_section("Before", 1.2e-3, 5e-6, 2e-6, 7e-6)
+            .unwrap();
+        for member in [m0, m1] {
+            model.assign_section(member, section).unwrap();
+        }
+
+        let mut app = ViewportApp::new(
+            persistence::AppSettings::default(),
+            std::path::PathBuf::from("unused-settings.json"),
+            None,
+        );
+        app.project.load_model("shared".to_string(), model);
+        app.rebuild_scene();
+        app.history.clear();
+
+        let affected = app
+            .edit_section_properties(section, "After", 2.4e-3, 9e-6, 4e-6, 1.1e-5)
+            .expect("edit shared section");
+        assert_eq!(affected, 2, "both referencing members are reported");
+        {
+            let model = app.project.model.as_ref().unwrap();
+            let entry = model.section(section).unwrap();
+            assert_eq!(entry.name, "After");
+            assert_eq!(entry.area, 2.4e-3);
+            for member in [m0, m1] {
+                assert_eq!(model.member(member).unwrap().section.area(), 2.4e-3);
+                assert_eq!(model.member(member).unwrap().section.j(), 1.1e-5);
+            }
+            assert!(model.members_with_stale_properties().is_empty());
+        }
+        assert_eq!(app.history.undo_depth(), 1, "one undoable edit");
+
+        app.do_undo();
+        {
+            let model = app.project.model.as_ref().unwrap();
+            let entry = model.section(section).unwrap();
+            assert_eq!(entry.name, "Before");
+            assert_eq!(entry.area, 1.2e-3);
+            for member in [m0, m1] {
+                assert_eq!(model.member(member).unwrap().section.area(), 1.2e-3);
+                assert_eq!(model.member(member).unwrap().section.j(), 7e-6);
+            }
+            assert!(model.members_with_stale_properties().is_empty());
+        }
+    }
+
+    /// Every invalid section / material input is rejected by the UI-layer
+    /// validators (the model's section rule and the existing material dialog
+    /// rule — no second validation).
+    #[test]
+    fn table_validation_rejects_each_invalid_input() {
+        assert!(validate_section_entry("", 1e-3, 1e-6, 1e-6, 1e-6).is_err());
+        assert!(validate_section_entry("   ", 1e-3, 1e-6, 1e-6, 1e-6).is_err());
+        for (area, iy, iz, j) in [
+            (0.0, 1e-6, 1e-6, 1e-6),
+            (-1.0, 1e-6, 1e-6, 1e-6),
+            (f64::NAN, 1e-6, 1e-6, 1e-6),
+            (1e-3, 0.0, 1e-6, 1e-6),
+            (1e-3, -1e-6, 1e-6, 1e-6),
+            (1e-3, 1e-6, 0.0, 1e-6),
+            (1e-3, 1e-6, 1e-6, -1e-6),
+        ] {
+            assert!(
+                validate_section_entry("S", area, iy, iz, j).is_err(),
+                "A={area} Iy={iy} Iz={iz} J={j} must be rejected"
+            );
+        }
+        assert!(validate_section_entry("S", 1e-3, 1e-6, 1e-6, 1e-6).is_ok());
+
+        // Material: reuse `dialogs::validate_material` verbatim.
+        let lang = Lang::En;
+        assert!(validate_material_entry(lang, "", 200e9, 0.3, 7850.0, false, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 0.0, 0.3, 7850.0, false, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", -1.0, 0.3, 7850.0, false, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 200e9, -1.0, 7850.0, false, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 200e9, 0.5, 7850.0, false, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 200e9, 0.3, -1.0, false, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 200e9, 0.3, 7850.0, true, 0.0).is_err());
+
+        let valid = validate_material_entry(lang, "M", 200e9, 0.3, 7850.0, false, 0.0)
+            .expect("valid material");
+        assert!((valid.g - super::super::dialogs::derive_shear(200e9, 0.3)).abs() < 1e-6);
+    }
+
+    /// The tables area (and its editors) draw without panicking in both
+    /// panes, with entries present.
+    #[test]
+    fn properties_tables_draw_headlessly_in_both_panes() {
+        let (mut app, _id) = app_with_member();
+        app.create_section_entry("Drawn S", 1.1e-3, 4e-6, 2e-6, 6e-6)
+            .unwrap();
+        app.create_material_entry("Drawn M", 205e9, 79e9, 7850.0)
+            .unwrap();
+
+        let ctx = egui::Context::default();
+        for pane in PropertiesPane::ALL {
+            set_properties_pane(&ctx, pane);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1200.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    show_section_module(&mut app, ui);
+                });
+            });
+        }
+    }
+
+    /// Create entries, assign them to two members, save v5, reload: the table
+    /// ids and the sharing links survive.
+    #[test]
+    fn table_round_trip_preserves_ids_and_sharing() {
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = model.add_node(2.0, 0.0, 0.0).unwrap();
+        let m0 = model.add_member(a, b).unwrap();
+        let m1 = model.add_member(b, c).unwrap();
+
+        let mut app = ViewportApp::new(
+            persistence::AppSettings::default(),
+            std::path::PathBuf::from("unused-settings.json"),
+            None,
+        );
+        app.project.load_model("round-trip".to_string(), model);
+        app.rebuild_scene();
+        app.history.clear();
+
+        let section = app
+            .create_section_entry("RT Section", 3.1e-3, 1.2e-5, 5e-6, 1.4e-5)
+            .unwrap();
+        let material = app
+            .create_material_entry("RT Material", 199e9, 76e9, 7800.0)
+            .unwrap();
+        app.assign_section_to_members(&[m0, m1], section).unwrap();
+        app.assign_material_to_members(&[m0, m1], material).unwrap();
+
+        let path = std::env::temp_dir().join("viewport_poc_table_round_trip.saproject");
+        let _ = std::fs::remove_file(&path);
+        persistence::save_project(&path, app.project.model.as_ref().unwrap()).unwrap();
+        let loaded = persistence::load_project(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(loaded.section(section).unwrap().name, "RT Section");
+        assert_eq!(loaded.material(material).unwrap().name, "RT Material");
+        for member in [m0, m1] {
+            let member = loaded.member(member).unwrap();
+            assert_eq!(member.section_id, Some(section));
+            assert_eq!(member.material_id, Some(material));
+            assert_eq!(member.section.area(), 3.1e-3);
+            assert_eq!(member.section.E(), 199e9);
+        }
     }
 }
