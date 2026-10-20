@@ -40,9 +40,9 @@ use serde::{Deserialize, Serialize};
 use crate::camera::Camera3D;
 use crate::display::{ContourQuantity, ResultDisplayState, ResultViewMode};
 use crate::edit_model::{
-    ComboTerm, ConnectorId, DEFAULT_DENSITY, EditGroundSpring, EditLoadCase, EditLoadCombination,
-    EditMember, EditModel, EditNode, EditSpring, LoadCaseId, MemberId, MemberPointLoad3D,
-    MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
+    CombinationKind, ComboTerm, ConnectorId, DEFAULT_DENSITY, EditGroundSpring, EditLoadCase,
+    EditLoadCombination, EditMember, EditModel, EditNode, EditSpring, LoadCaseId, MemberId,
+    MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
 };
 use crate::model_bridge;
 use crate::section_def::SectionDef;
@@ -1544,6 +1544,8 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         .map(|c| EditLoadCombination {
             id: LoadCaseId(c.id),
             name: c.name.clone(),
+            // Formats 1–4 predate combination kinds: everything is linear.
+            kind: CombinationKind::Linear,
             terms: c
                 .terms
                 .iter()
@@ -1552,6 +1554,7 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
                     factor: t.factor,
                 })
                 .collect(),
+            envelope_sources: Vec::new(),
         })
         .collect();
 
@@ -3673,6 +3676,125 @@ mod tests {
         assert!((back.combination(combo).unwrap().terms[1].factor - 1.4).abs() < 1e-15);
 
         // The restored model solves identically (same fingerprint).
+        assert_eq!(back.fingerprint(), m.fingerprint());
+    }
+
+    /// A model with one linear and one envelope combination keeps both kinds,
+    /// both term lists and both source lists across a v5 write/read, and the
+    /// bridge reports nothing unrepresentable about them.
+    #[test]
+    fn envelope_kind_round_trips_through_v5() {
+        use crate::edit_model::{CombinationKind, ComboTerm, EnvelopeSourceRef, LoadCaseId};
+
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(3.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.fix_node(a).unwrap();
+        m.set_nodal_load(
+            b,
+            crate::edit_model::NodalLoadSpec::new(0.0, -2e3, 0.0, 0.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let ll = m.add_load_case("LL").unwrap();
+        m.set_active_case(ll).unwrap();
+        m.set_nodal_load(
+            b,
+            crate::edit_model::NodalLoadSpec::new(0.0, 4e3, 0.0, 0.0, 0.0, 0.0),
+        )
+        .unwrap();
+        m.set_active_case(LoadCaseId(0)).unwrap();
+
+        let linear = m.add_load_combination("1.35DL+1.4LL").unwrap();
+        m.set_combination_terms(
+            linear,
+            vec![
+                ComboTerm {
+                    case: LoadCaseId(0),
+                    factor: 1.35,
+                },
+                ComboTerm {
+                    case: ll,
+                    factor: 1.4,
+                },
+            ],
+        )
+        .unwrap();
+
+        let envelope = m
+            .add_load_combination_with_kind("ENV", CombinationKind::Envelope)
+            .unwrap();
+        m.set_combination_envelope_sources(
+            envelope,
+            vec![
+                EnvelopeSourceRef::Case(LoadCaseId(0)),
+                EnvelopeSourceRef::Case(ll),
+            ],
+        )
+        .unwrap();
+
+        // Writing through the bridge must be lossless: `serialize_project`
+        // refuses any unrepresented field, so this call is itself the "no
+        // bridge warning about envelopes" assertion.
+        let json = serialize_project(&m).unwrap();
+        assert!(
+            json.contains("\"kind\": \"envelope\""),
+            "v5 must carry the envelope kind: {json}"
+        );
+        let (v5, report) = model_bridge::to_model(&m);
+        assert!(
+            report
+                .unrepresented
+                .iter()
+                .all(|entry| !entry.field.starts_with("combination")),
+            "no combination field may be dropped: {report:?}"
+        );
+        assert_eq!(v5.load_combinations().len(), 2);
+
+        let back = deserialize_project(&json).unwrap();
+
+        // Kinds.
+        assert_eq!(
+            back.combination(linear).unwrap().kind,
+            CombinationKind::Linear
+        );
+        assert_eq!(
+            back.combination(envelope).unwrap().kind,
+            CombinationKind::Envelope
+        );
+
+        // Terms of the linear combination, exactly as written.
+        assert_eq!(
+            back.combination(linear).unwrap().terms,
+            m.combination(linear).unwrap().terms
+        );
+        assert_eq!(back.combination(linear).unwrap().terms[1].factor, 1.4);
+
+        // Envelope sources, in order (the order is the tie-break priority).
+        assert_eq!(
+            back.combination(envelope).unwrap().envelope_sources,
+            vec![
+                EnvelopeSourceRef::Case(LoadCaseId(0)),
+                EnvelopeSourceRef::Case(ll),
+            ]
+        );
+        assert!(
+            back.combination(envelope).unwrap().terms.is_empty(),
+            "a loaded envelope carries sources, not linear terms"
+        );
+
+        // No warning text about envelopes either.
+        let loaded = deserialize_loaded_project(&json).unwrap();
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .all(|w| !w.to_lowercase().contains("envelope")),
+            "warnings: {:?}",
+            loaded.warnings
+        );
+
+        // Engineering identity (and therefore the solve) is unchanged.
         assert_eq!(back.fingerprint(), m.fingerprint());
     }
 

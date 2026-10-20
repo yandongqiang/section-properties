@@ -8,15 +8,15 @@
 use section_properties::SolverSelection;
 use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
-    ConcreteMaterial, DesignCode, Dof3D, ExcitationDirection, FrameAnalysisResult3D,
-    FrameLoadCase3D, FrameLoadCombination3D, FrameModel3D, LoadSource, MemberDesignSpec,
-    ModalCombination, RcDesignCode, RcDesignReport, RcMemberDesignSpec, RcSection, RebarMaterial,
-    ResponseSpectrum, SectionSlenderness, SteelDesignReport, SteelMaterial, SteelSection,
-    check_rc_members, check_steel_members,
+    ConcreteMaterial, DesignCode, Dof3D, EnvelopeGoverning, ExcitationDirection,
+    FrameAnalysisResult3D, FrameLoadCase3D, FrameLoadCombination3D, FrameModel3D, LoadSource,
+    MemberDesignSpec, ModalCombination, RcDesignCode, RcDesignReport, RcMemberDesignSpec, RcSection,
+    RebarMaterial, ResponseSpectrum, SectionSlenderness, SteelDesignReport, SteelMaterial,
+    SteelSection, check_rc_members, check_steel_members,
 };
 
 use crate::display;
-use crate::edit_model::{EditModel, LoadCaseId};
+use crate::edit_model::{CombinationKind, EditModel, LoadCaseId};
 use crate::model_bridge;
 use crate::scene::{MemberLoadSet, equivalent_rectangle};
 
@@ -503,17 +503,70 @@ pub struct CaseResult {
     pub loads: MemberLoadSet,
 }
 
-/// One load combination's superposed result.
+/// One load combination's solved result.
+///
+/// A **linear** combination stores only `result` (the factor-weighted sum);
+/// an **envelope** stores the per-component maximum in `result` — so every
+/// existing consumer keeps working — plus the minimum and the governing-source
+/// indices in [`envelope`](Self::envelope).  An envelope result is therefore
+/// *not* a sum: its label always says `ENV: … (max)` (see
+/// [`display_label`](Self::display_label)) and
+/// [`Project::analysis_result`] returns exactly that maximum.
 pub struct ComboResult {
     /// The combination ID this result belongs to.
     pub combination: LoadCaseId,
     /// Combination name at solve time (for the result selector).
     pub name: String,
-    /// The superposed result (`Σ factor · case result`).
+    /// How the combination was evaluated.
+    pub kind: CombinationKind,
+    /// The solved result: `Σ factor · case` for a linear combination, the
+    /// per-component **maximum** for an envelope.
     pub result: FrameAnalysisResult3D,
     /// The **effective** member loads (`Σ factor · case loads`), used to
     /// sample the combination's diagrams — never the active editing case's.
+    ///
+    /// Envelopes carry no single load set (their maximum is pieced together
+    /// from different sources) and leave this empty; see [`Self::diagrams_ready`].
     pub loads: MemberLoadSet,
+    /// Envelope-only payload: the minimum result and both governing vectors.
+    pub envelope: Option<EnvelopePayload>,
+}
+
+/// The extra data an envelope result needs on top of its maximum.
+pub struct EnvelopePayload {
+    /// Per-component minimum.
+    pub min: FrameAnalysisResult3D,
+    /// Index into the envelope's sources of each maximum component.
+    pub governing_max: EnvelopeGoverning,
+    /// Index into the envelope's sources of each minimum component.
+    pub governing_min: EnvelopeGoverning,
+}
+
+impl ComboResult {
+    /// The per-component minimum, or `None` for a linear combination.
+    pub fn envelope_min(&self) -> Option<&FrameAnalysisResult3D> {
+        self.envelope.as_ref().map(|e| &e.min)
+    }
+
+    /// `true` when [`loads`](Self::loads) describes the stored result, i.e.
+    /// diagrams sampled from this combination are meaningful.
+    ///
+    /// False for envelopes until per-source diagram sampling lands (B3b): the
+    /// maximum mixes sources, so there is no single load set for it.
+    pub fn diagrams_ready(&self) -> bool {
+        self.kind == CombinationKind::Linear
+    }
+
+    /// Name shown in the result selector and the result label.
+    ///
+    /// Envelopes are never presented as a plain sum: the label states that
+    /// the displayed numbers are the **maximum**.
+    pub fn display_label(&self) -> String {
+        match self.kind {
+            CombinationKind::Linear => self.name.clone(),
+            CombinationKind::Envelope => format!("ENV: {} (max)", self.name),
+        }
+    }
 }
 
 impl AnalysisResult {
@@ -557,11 +610,20 @@ impl AnalysisResult {
     }
 
     /// A combination's result, if that combination was solved.
+    ///
+    /// For an **envelope** combination this is the per-component **maximum**
+    /// ([`ComboResult::result`]); the minimum and the governing-source indices
+    /// are on [`ComboResult::envelope`].  The UI labels such a result
+    /// `ENV: name (max)` so it is never mistaken for a linear sum.
     pub fn combination_result(&self, combination: LoadCaseId) -> Option<&FrameAnalysisResult3D> {
+        self.combination_entry(combination).map(|c| &c.result)
+    }
+
+    /// Full stored combination result (kind, max, and any envelope payload).
+    pub fn combination_entry(&self, combination: LoadCaseId) -> Option<&ComboResult> {
         self.combinations
             .iter()
             .find(|c| c.combination == combination)
-            .map(|c| &c.result)
     }
 
     /// `(case id, name)` pairs for the result selector, in case order.
@@ -573,10 +635,13 @@ impl AnalysisResult {
     }
 
     /// `(combination id, name)` pairs for the result selector, in order.
+    ///
+    /// An envelope's label says `ENV: name (max)` — see
+    /// [`ComboResult::display_label`].
     pub fn combination_labels(&self) -> Vec<(LoadCaseId, String)> {
         self.combinations
             .iter()
-            .map(|c| (c.combination, c.name.clone()))
+            .map(|c| (c.combination, c.display_label()))
             .collect()
     }
 }
@@ -1155,12 +1220,19 @@ impl Project {
                     .combinations
                     .iter()
                     .find(|c| c.combination == self.active_result_id)?;
-                format!("Combo {}", c.name)
+                match c.kind {
+                    CombinationKind::Linear => format!("Combo {}", c.name),
+                    CombinationKind::Envelope => c.display_label(),
+                }
             }
         })
     }
 
     /// Raw (unprefixed) name of the currently displayed result.
+    ///
+    /// For an envelope this is [`ComboResult::display_label`] (`ENV: … (max)`):
+    /// the stored result is the maximum, and a plain name would invite reading
+    /// it as a linear sum.  Reports built from this name inherit that warning.
     pub fn active_result_name(&self) -> Option<String> {
         let a = self.analysis.as_ref()?;
         match self.active_result_kind {
@@ -1173,7 +1245,10 @@ impl Project {
                 .combinations
                 .iter()
                 .find(|c| c.combination == self.active_result_id)
-                .map(|c| c.name.clone()),
+                .map(|c| match c.kind {
+                    CombinationKind::Linear => c.name.clone(),
+                    CombinationKind::Envelope => c.display_label(),
+                }),
         }
     }
 
@@ -1202,6 +1277,11 @@ impl Project {
     /// When results are current this returns the result selected by
     /// [`set_active_case`](Self::set_active_case) /
     /// [`set_active_combination`](Self::set_active_combination).
+    ///
+    /// **Envelope combinations return the per-component maximum.**  The
+    /// minimum is stored beside it (`ComboResult::envelope`) and the result
+    /// label reads `ENV: name (max)`, so the maximum is never presented as a
+    /// linear sum.
     pub fn analysis_result(&self) -> Option<&FrameAnalysisResult3D> {
         if self.analysis_status() != AnalysisStatus::Current {
             return None;
@@ -1362,10 +1442,11 @@ impl Project {
     ///
     /// The stiffness matrix is assembled, condensed and factorised **once**
     /// ([`FrameModel3D::prepare_with`]); every load case then costs one
-    /// back-substitution and every combination one merged back-substitution
-    /// (`solve_all`).  Nothing is re-factored and nothing is summed in the app
-    /// layer: the per-case and per-combination results below are exactly what
-    /// the core returns.
+    /// back-substitution, every **linear** combination one merged
+    /// back-substitution (`solve_all`) and every **envelope** one
+    /// back-substitution per source (`solve_envelope`).  Nothing is
+    /// re-factored and nothing is summed in the app layer: the per-case and
+    /// per-combination results below are exactly what the core returns.
     ///
     /// `injected` supplies an external linear solver (used by the tests to
     /// count factorisations); production always passes `None`.
@@ -1381,20 +1462,33 @@ impl Project {
         // references a deleted load case can never be solved, and failing
         // here names the culprit instead of producing silently wrong sums.
         for combo in edit.combinations() {
-            let missing = edit.dangling_combination_cases(combo.id);
-            if !missing.is_empty() {
-                let ids: Vec<String> = missing.iter().map(|m| format!("#{}", m.0)).collect();
-                return Err(format!(
-                    "load combination '{}' references missing load case(s): {}",
-                    combo.name,
-                    ids.join(", ")
-                ));
-            }
-            if combo.terms.is_empty() {
-                return Err(format!(
-                    "load combination '{}' has no terms defined",
-                    combo.name
-                ));
+            match combo.kind {
+                CombinationKind::Linear => {
+                    let missing = edit.dangling_combination_cases(combo.id);
+                    if !missing.is_empty() {
+                        let ids: Vec<String> =
+                            missing.iter().map(|m| format!("#{}", m.0)).collect();
+                        return Err(format!(
+                            "load combination '{}' references missing load case(s): {}",
+                            combo.name,
+                            ids.join(", ")
+                        ));
+                    }
+                    if combo.terms.is_empty() {
+                        return Err(format!(
+                            "load combination '{}' has no terms defined",
+                            combo.name
+                        ));
+                    }
+                }
+                // An envelope can become invalid *after* it was edited (a case
+                // deleted, or a referenced combination switched to envelope),
+                // so the whole combination is re-checked here.  The messages
+                // name both the envelope and the offending source.
+                CombinationKind::Envelope => {
+                    edit.validate_combination(combo)
+                        .map_err(|e| e.message())?;
+                }
             }
         }
 
@@ -1414,6 +1508,8 @@ impl Project {
         let case_models = model_bridge::frame_load_cases(edit, &frame).map_err(|e| e.message())?;
         let combo_models =
             model_bridge::frame_load_combinations(edit, &case_models).map_err(|e| e.message())?;
+        let envelope_models = model_bridge::frame_envelopes(edit, &case_models, &combo_models)
+            .map_err(|e| e.message())?;
         let load_cases: Vec<FrameLoadCase3D> = case_models.iter().map(|(_, c)| c.clone()).collect();
         let load_combos: Vec<FrameLoadCombination3D> =
             combo_models.iter().map(|(_, c)| c.clone()).collect();
@@ -1427,8 +1523,21 @@ impl Project {
             .solve_all(&load_cases, &load_combos)
             .map_err(|e| format!("{e}"))?;
 
+        // Envelopes reuse the same factorisation: one back-substitution per
+        // source, exactly like a case or a linear combination.
+        let mut envelope_results = Vec::with_capacity(envelope_models.len());
+        for (_, envelope) in &envelope_models {
+            envelope_results.push(
+                prepared
+                    .solve_envelope(envelope, &load_cases, &load_combos)
+                    .map_err(|e| format!("{e}"))?,
+            );
+        }
+
         // Zip the solved results back onto the model's own case/combination
-        // definitions (the prepared solve preserves the requested order).
+        // definitions.  The prepared solve preserves the requested order, so
+        // `solved.cases` pairs with `edit.load_cases()` and
+        // `solved.combinations` with the **linear** combinations in order.
         let cases: Vec<CaseResult> = solved
             .cases
             .into_iter()
@@ -1440,25 +1549,68 @@ impl Project {
                 loads: MemberLoadSet::from_case(edit, def.id),
             })
             .collect();
-        let combinations: Vec<ComboResult> = solved
-            .combinations
-            .into_iter()
-            .zip(edit.combinations())
-            .map(|(solved_combo, def)| ComboResult {
-                combination: def.id,
-                name: def.name.clone(),
-                result: solved_combo.result,
-                // The combination's diagrams are sampled with its **effective**
-                // loads (`Σ factor · case`), never the active editing case's.
-                loads: MemberLoadSet::from_terms(
-                    edit,
-                    &def.terms
-                        .iter()
-                        .map(|t| (t.case, t.factor))
-                        .collect::<Vec<_>>(),
-                ),
+
+        let mut linear_iter = solved.combinations.into_iter();
+        let mut envelope_iter = envelope_results.into_iter();
+        let combinations: Vec<ComboResult> = edit
+            .combinations()
+            .iter()
+            .map(|def| -> Result<ComboResult, String> {
+                match def.kind {
+                    CombinationKind::Linear => {
+                        let solved_combo = linear_iter.next().ok_or_else(|| {
+                            format!(
+                                "internal error: linear combination '{}' was not solved",
+                                def.name
+                            )
+                        })?;
+                        Ok(ComboResult {
+                            combination: def.id,
+                            name: def.name.clone(),
+                            kind: def.kind,
+                            result: solved_combo.result,
+                            // The combination's diagrams are sampled with its
+                            // **effective** loads (`Σ factor · case`), never the
+                            // active editing case's.
+                            loads: MemberLoadSet::from_terms(
+                                edit,
+                                &def.terms
+                                    .iter()
+                                    .map(|t| (t.case, t.factor))
+                                    .collect::<Vec<_>>(),
+                            ),
+                            envelope: None,
+                        })
+                    }
+                    CombinationKind::Envelope => {
+                        let solved_envelope = envelope_iter.next().ok_or_else(|| {
+                            format!(
+                                "internal error: envelope combination '{}' was not solved",
+                                def.name
+                            )
+                        })?;
+                        Ok(ComboResult {
+                            combination: def.id,
+                            name: def.name.clone(),
+                            kind: def.kind,
+                            // The maximum is what every existing consumer
+                            // reads; the label says `(max)` and the minimum
+                            // travels alongside in `envelope`.
+                            result: solved_envelope.max,
+                            // An envelope has no single load set: its maximum
+                            // mixes sources, so diagrams must not be sampled
+                            // from it (see `ComboResult::diagrams_ready`).
+                            loads: MemberLoadSet::default(),
+                            envelope: Some(EnvelopePayload {
+                                min: solved_envelope.min,
+                                governing_max: solved_envelope.governing_max,
+                                governing_min: solved_envelope.governing_min,
+                            }),
+                        })
+                    }
+                }
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
 
         self.analysis = Some(AnalysisResult::new(
             cases,
@@ -1916,7 +2068,10 @@ impl ResultsSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit_model::{ComboTerm, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec};
+    use crate::edit_model::{
+        ComboTerm, CombinationKind, EnvelopeSourceRef, MemberPointLoad3D, MemberUniformLoad3D,
+        NodalLoadSpec,
+    };
     use crate::model;
 
     #[test]
@@ -2450,6 +2605,217 @@ mod tests {
         p.set_active_case(LoadCaseId(0));
         let loads = p.diagram_member_loads();
         assert!((loads.uniform[0].unwrap().qy - -1000.0).abs() < 1e-9);
+    }
+
+    // ── B3a: envelope combinations end to end ─────────────────────────
+
+    /// An envelope that became invalid *after* it was edited (a referenced
+    /// combination turned into an envelope) and an envelope with no sources
+    /// each fail the solve with a message naming the envelope, and store no
+    /// result.
+    #[test]
+    fn envelope_combination_is_validated() {
+        // ── nested: ENV references L1, which is later made an envelope ──
+        let mut m = two_case_portal();
+        let l1 = m.add_load_combination("L1").unwrap();
+        m.set_combination_terms(
+            l1,
+            vec![ComboTerm {
+                case: LoadCaseId(1),
+                factor: 1.0,
+            }],
+        )
+        .unwrap();
+        let env = m
+            .add_load_combination_with_kind("ENV", CombinationKind::Envelope)
+            .unwrap();
+        m.set_combination_envelope_sources(
+            env,
+            vec![
+                EnvelopeSourceRef::Case(LoadCaseId(0)),
+                EnvelopeSourceRef::Combination(l1),
+            ],
+        )
+        .unwrap();
+        // `L1` is a legitimate *linear* source at this point.  Turning it into
+        // an envelope is an edit the setter cannot forbid (the reference may
+        // legitimately be re-pointed later), so the solve must reject it.
+        m.set_combination_kind(l1, CombinationKind::Envelope).unwrap();
+        m.set_combination_envelope_sources(l1, vec![EnvelopeSourceRef::Case(LoadCaseId(1))])
+            .unwrap();
+
+        let mut p = Project::empty();
+        p.load_model("Nested".into(), m);
+        let err = p.solve().unwrap_err();
+        assert!(err.contains("ENV"), "error must name the envelope: {err}");
+        assert!(err.contains("L1"), "error must name the nested source: {err}");
+        assert!(
+            err.to_lowercase().contains("envelope"),
+            "error must explain the kind problem: {err}"
+        );
+        assert!(p.analysis.is_none(), "no result may be stored");
+        assert!(p.analysis_result().is_none());
+        assert_eq!(p.analysis_status(), AnalysisStatus::Failed);
+
+        // ── empty: an envelope with no sources ───────────────────────────
+        let mut m = two_case_portal();
+        m.add_load_combination_with_kind("EMPTY", CombinationKind::Envelope)
+            .unwrap();
+        let mut p = Project::empty();
+        p.load_model("Empty".into(), m);
+        let err = p.solve().unwrap_err();
+        assert!(err.contains("EMPTY"), "error must name the envelope: {err}");
+        assert!(
+            err.to_lowercase().contains("no sources"),
+            "error must explain the missing sources: {err}"
+        );
+        assert!(p.analysis.is_none());
+        assert!(p.analysis_result().is_none());
+    }
+
+    /// The stored envelope result exposes the maximum (`analysis_result`), the
+    /// minimum and both governing vectors — and its label says `(max)`.
+    #[test]
+    fn envelope_result_exposes_max_and_min() {
+        // Cantilever with two opposing tip loads, so max and min differ in
+        // sign at the tip and are governed by different sources.
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(2.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.fix_node(a).unwrap();
+        m.set_nodal_load(b, NodalLoadSpec::new(0.0, -1000.0, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        let ll = m.add_load_case("LL").unwrap();
+        m.set_active_case(ll).unwrap();
+        m.set_nodal_load(b, NodalLoadSpec::new(0.0, 2000.0, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        m.set_active_case(LoadCaseId(0)).unwrap();
+
+        let env = m
+            .add_load_combination_with_kind("WIND", CombinationKind::Envelope)
+            .unwrap();
+        m.set_combination_envelope_sources(
+            env,
+            vec![
+                EnvelopeSourceRef::Case(LoadCaseId(0)),
+                EnvelopeSourceRef::Case(ll),
+            ],
+        )
+        .unwrap();
+
+        // A second envelope whose source is a **linear combination**: 3·DL is
+        // more negative than DL, so the combination governs the minimum.
+        let triple = m.add_load_combination("3DL").unwrap();
+        m.set_combination_terms(
+            triple,
+            vec![ComboTerm {
+                case: LoadCaseId(0),
+                factor: 3.0,
+            }],
+        )
+        .unwrap();
+        let env_over_combo = m
+            .add_load_combination_with_kind("WIND3", CombinationKind::Envelope)
+            .unwrap();
+        m.set_combination_envelope_sources(
+            env_over_combo,
+            vec![
+                EnvelopeSourceRef::Case(ll),
+                EnvelopeSourceRef::Combination(triple),
+            ],
+        )
+        .unwrap();
+
+        let mut p = Project::empty();
+        p.load_model("Cantilever".into(), m);
+        p.solve().unwrap();
+
+        let (dl_uy, ll_uy, dl_reaction) = {
+            let a = p.analysis.as_ref().unwrap();
+            (
+                a.case_result(LoadCaseId(0)).unwrap().displacements[7],
+                a.case_result(ll).unwrap().displacements[7],
+                a.case_result(LoadCaseId(0)).unwrap().reactions[1],
+            )
+        };
+        assert!(dl_uy < 0.0 && ll_uy > 0.0, "opposing tip displacements");
+
+        // `analysis_result()` returns the documented maximum.
+        p.set_active_combination(env);
+        let shown = p.analysis_result().expect("envelope result is current");
+        assert_eq!(shown.displacements[7], ll_uy, "max is the LL tip uy");
+        // Independent components: the base reaction maximum comes from the
+        // other source, which is exactly what a per-component envelope means.
+        assert_eq!(shown.reactions[1], dl_reaction);
+
+        // The minimum is stored beside it.
+        let combo = p
+            .analysis
+            .as_ref()
+            .unwrap()
+            .combination_entry(env)
+            .expect("stored envelope combination");
+        assert_eq!(combo.kind, CombinationKind::Envelope);
+        let min = combo.envelope_min().expect("envelope stores its minimum");
+        assert_eq!(min.displacements[7], dl_uy, "min is the DL tip uy");
+        assert!(shown.displacements[7] >= min.displacements[7]);
+        let payload = combo.envelope.as_ref().unwrap();
+        assert_eq!(payload.governing_max.displacements[7], 1, "max from LL");
+        assert_eq!(payload.governing_min.displacements[7], 0, "min from DL");
+        assert_eq!(
+            payload.governing_max.displacements.len(),
+            shown.displacements.len(),
+            "one governing index per displacement scalar"
+        );
+
+        // The label never presents the maximum as a linear sum.
+        assert_eq!(
+            p.active_result_label().as_deref(),
+            Some("ENV: WIND (max)")
+        );
+        assert_eq!(
+            p.active_result_name().as_deref(),
+            Some("ENV: WIND (max)")
+        );
+        assert!(
+            p.analysis
+                .as_ref()
+                .unwrap()
+                .combination_labels()
+                .iter()
+                .any(|(id, label)| *id == env && label == "ENV: WIND (max)")
+        );
+        // Diagrams cannot be sampled from an envelope yet (no single load set).
+        assert!(!combo.diagrams_ready());
+        assert!(p.diagram_member_loads().uniform.is_empty());
+
+        // The envelope over a linear combination: the combination's tip uy is
+        // 3× the DL value and governs the minimum.
+        let over_combo = p
+            .analysis
+            .as_ref()
+            .unwrap()
+            .combination_entry(env_over_combo)
+            .unwrap();
+        let min = over_combo.envelope_min().unwrap();
+        assert!(
+            (min.displacements[7] - 3.0 * dl_uy).abs() <= 1e-12 * (1.0 + 3.0 * dl_uy.abs()),
+            "min uy {} should be 3·DL {}",
+            min.displacements[7],
+            3.0 * dl_uy
+        );
+        assert_eq!(
+            over_combo
+                .envelope
+                .as_ref()
+                .unwrap()
+                .governing_min
+                .displacements[7],
+            1,
+            "the linear combination is source 1 and governs the minimum"
+        );
+        assert_eq!(over_combo.result.displacements[7], ll_uy);
     }
 
     /// An over-cap model is refused with an actionable message **before** the

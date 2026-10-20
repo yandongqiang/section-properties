@@ -177,7 +177,7 @@ pub struct EditLoadCase {
     pub self_weight: bool,
 }
 
-/// One term of a load combination: a case scaled by its factor.
+/// One term of a linear load combination: a case scaled by its factor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ComboTerm {
     /// Source load case.
@@ -186,17 +186,55 @@ pub struct ComboTerm {
     pub factor: f64,
 }
 
-/// A named load combination: a linear sum of load cases.
+/// How a load combination is evaluated.
 ///
-/// Because the analysis is linear-static, the combination's results are the
-/// factor-weighted sum of the participating cases' results (superposition) —
-/// no second solve is ever needed for a combination.
+/// * `Linear` — the factor-weighted sum of its [`ComboTerm`]s.
+/// * `Envelope` — the per-component maximum **and** minimum over its
+///   [`EnvelopeSourceRef`]s (cases and *linear* combinations).  An envelope
+///   has no factors and cannot contain another envelope.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum CombinationKind {
+    /// Algebraic linear combination (`Σ factor · case`).
+    #[default]
+    Linear,
+    /// Per-component envelope of its sources.
+    Envelope,
+}
+
+/// One source of an **envelope** combination.
+///
+/// Unlike a [`ComboTerm`] an envelope source is unweighted, and it may name a
+/// combination as well as a case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EnvelopeSourceRef {
+    /// A load case.
+    Case(LoadCaseId),
+    /// Another combination — must be `Linear`; nesting is rejected.
+    Combination(LoadCaseId),
+}
+
+/// A named load combination.
+///
+/// For a **linear** combination the results are the factor-weighted sum of the
+/// participating cases' results (superposition) — no second solve is needed.
+/// For an **envelope** combination the results are the per-component maximum
+/// and minimum over its sources (again one solve per source, no re-analysis).
+///
+/// `kind` selects which list is authoritative: `terms` for `Linear`,
+/// `envelope_sources` for `Envelope`.  The other list is inert (normally
+/// empty); switching `kind` back therefore restores the previous list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditLoadCombination {
     pub id: LoadCaseId,
     pub name: String,
-    /// Zero or more `(case, factor)` terms; at least one is required to solve.
+    /// Evaluation kind — defaults to `Linear` for pre-kind documents.
+    pub kind: CombinationKind,
+    /// Linear terms (`(case, factor)` pairs; at least one is required to
+    /// solve).  Authoritative only when `kind == Linear`.
     pub terms: Vec<ComboTerm>,
+    /// Envelope sources (at least one is required to solve).  Authoritative
+    /// only when `kind == Envelope`.
+    pub envelope_sources: Vec<EnvelopeSourceRef>,
 }
 
 /// The default first load case's name (dead load).
@@ -347,6 +385,18 @@ pub enum EditError {
     LastLoadCase,
     /// Load combination references a load case that no longer exists.
     CombinationCaseMissing(LoadCaseId),
+    /// An envelope combination has no sources.
+    EmptyEnvelope(String),
+    /// An envelope combination references another envelope (nesting is not
+    /// allowed).  Carries `(envelope name, nested combination name)`.
+    NestedEnvelope(String, String),
+    /// An envelope source names a case or combination that does not exist.
+    /// Carries `(envelope name, source id)`.
+    EnvelopeSourceMissing(String, LoadCaseId),
+    /// An envelope source is listed twice (it can never change an extremum).
+    DuplicateEnvelopeSource(String, LoadCaseId),
+    /// Envelope sources were set on a linear combination (or vice versa).
+    CombinationKindMismatch(String),
     /// Mass density is not a positive finite number.
     InvalidDensity,
     /// Spring stiffness is not finite / column contains only zeros.
@@ -395,6 +445,24 @@ impl EditError {
             EditError::CombinationCaseMissing(id) => {
                 format!("Load combination references missing load case #{}", id.0)
             }
+            EditError::EmptyEnvelope(name) => {
+                format!("Envelope combination '{name}' has no sources")
+            }
+            EditError::NestedEnvelope(envelope, nested) => format!(
+                "Envelope combination '{envelope}' references combination '{nested}', \
+                 which is itself an envelope; an envelope of envelopes is not allowed"
+            ),
+            EditError::EnvelopeSourceMissing(envelope, id) => format!(
+                "Envelope combination '{envelope}' references missing source #{}",
+                id.0
+            ),
+            EditError::DuplicateEnvelopeSource(envelope, id) => format!(
+                "Envelope combination '{envelope}' lists source #{} more than once",
+                id.0
+            ),
+            EditError::CombinationKindMismatch(name) => format!(
+                "Load combination '{name}' is not of the kind this edit applies to"
+            ),
             EditError::InvalidDensity => "Mass density must be a positive finite number".into(),
             EditError::InvalidStiffness(detail) => {
                 format!("Invalid spring stiffness: {detail}")
@@ -1422,15 +1490,29 @@ impl EditModel {
             c.name.hash(&mut hasher);
             c.self_weight.hash(&mut hasher);
         }
-        // Load combinations.
+        // Load combinations (kind + the active term list of each kind).
         self.combinations.len().hash(&mut hasher);
         for combo in &self.combinations {
             combo.id.0.hash(&mut hasher);
             combo.name.hash(&mut hasher);
+            (combo.kind == CombinationKind::Envelope).hash(&mut hasher);
             combo.terms.len().hash(&mut hasher);
             for t in &combo.terms {
                 t.case.0.hash(&mut hasher);
                 t.factor.to_bits().hash(&mut hasher);
+            }
+            combo.envelope_sources.len().hash(&mut hasher);
+            for s in &combo.envelope_sources {
+                match s {
+                    EnvelopeSourceRef::Case(case) => {
+                        0u8.hash(&mut hasher);
+                        case.0.hash(&mut hasher);
+                    }
+                    EnvelopeSourceRef::Combination(other) => {
+                        1u8.hash(&mut hasher);
+                        other.0.hash(&mut hasher);
+                    }
+                }
             }
         }
         self.next_case_id.hash(&mut hasher);
@@ -2289,8 +2371,17 @@ impl EditModel {
         self.combinations.len()
     }
 
-    /// Add a new (empty) load combination.
+    /// Add a new (empty) **linear** load combination.
     pub fn add_load_combination(&mut self, name: &str) -> Result<LoadCaseId, EditError> {
+        self.add_load_combination_with_kind(name, CombinationKind::Linear)
+    }
+
+    /// Add a new (empty) load combination of the given kind.
+    pub fn add_load_combination_with_kind(
+        &mut self,
+        name: &str,
+        kind: CombinationKind,
+    ) -> Result<LoadCaseId, EditError> {
         let name = name.trim();
         if name.is_empty() {
             return Err(EditError::InvalidSection(
@@ -2302,10 +2393,187 @@ impl EditModel {
         self.combinations.push(EditLoadCombination {
             id,
             name: name.to_string(),
+            kind,
             terms: Vec::new(),
+            envelope_sources: Vec::new(),
         });
         self.bump_revision();
         Ok(id)
+    }
+
+    /// Switch a combination between the linear and the envelope kind.
+    ///
+    /// The two term lists are independent, so switching is lossless: the
+    /// previously active list stays in the model (inert) and becomes active
+    /// again if the kind is switched back.  Validity of the *now active* list
+    /// — non-empty, existing references, no nested envelope — is checked by
+    /// [`validate_combination`](Self::validate_combination) and by the
+    /// analysis path, not here: a half-edited combination must be storable.
+    pub fn set_combination_kind(
+        &mut self,
+        id: LoadCaseId,
+        kind: CombinationKind,
+    ) -> Result<(), EditError> {
+        let combo = self
+            .combinations
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or(EditError::LoadCaseNotFound(id))?;
+        if combo.kind == kind {
+            return Ok(());
+        }
+        combo.kind = kind;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Replace an **envelope** combination's sources.
+    ///
+    /// Every `Case(id)` must be an existing load case and every
+    /// `Combination(id)` an existing **linear** combination; duplicates are
+    /// rejected (they cannot change an extremum) and so is an empty list.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::CombinationKindMismatch`] if the combination is linear,
+    /// [`EditError::EmptyEnvelope`] for an empty list,
+    /// [`EditError::EnvelopeSourceMissing`] for a dangling reference,
+    /// [`EditError::NestedEnvelope`] for a combination source that is itself
+    /// an envelope, [`EditError::DuplicateEnvelopeSource`] for a repeat.
+    pub fn set_combination_envelope_sources(
+        &mut self,
+        id: LoadCaseId,
+        sources: Vec<EnvelopeSourceRef>,
+    ) -> Result<(), EditError> {
+        let combo = self
+            .combinations
+            .iter()
+            .find(|c| c.id == id)
+            .ok_or(EditError::LoadCaseNotFound(id))?;
+        if combo.kind != CombinationKind::Envelope {
+            return Err(EditError::CombinationKindMismatch(combo.name.clone()));
+        }
+        let name = combo.name.clone();
+
+        if sources.is_empty() {
+            return Err(EditError::EmptyEnvelope(name));
+        }
+        let mut validated: Vec<EnvelopeSourceRef> = Vec::with_capacity(sources.len());
+        for source in sources {
+            let source_id = match source {
+                EnvelopeSourceRef::Case(case) => {
+                    if self.load_case(case).is_none() {
+                        return Err(EditError::EnvelopeSourceMissing(name, case));
+                    }
+                    case
+                }
+                EnvelopeSourceRef::Combination(other) => {
+                    let other_combo = self
+                        .combination(other)
+                        .ok_or_else(|| EditError::EnvelopeSourceMissing(name.clone(), other))?;
+                    if other_combo.kind == CombinationKind::Envelope {
+                        return Err(EditError::NestedEnvelope(name, other_combo.name.clone()));
+                    }
+                    other
+                }
+            };
+            if validated.iter().any(|existing| match (existing, source) {
+                (EnvelopeSourceRef::Case(a), EnvelopeSourceRef::Case(b)) => a == &b,
+                (EnvelopeSourceRef::Combination(a), EnvelopeSourceRef::Combination(b)) => a == &b,
+                _ => false,
+            }) {
+                return Err(EditError::DuplicateEnvelopeSource(name, source_id));
+            }
+            validated.push(source);
+        }
+
+        let combo = self
+            .combinations
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or(EditError::LoadCaseNotFound(id))?;
+        if combo.envelope_sources == validated {
+            return Ok(());
+        }
+        combo.envelope_sources = validated;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// A combination's envelope sources (empty for a linear combination).
+    pub fn combination_envelope_sources(&self, id: LoadCaseId) -> Vec<EnvelopeSourceRef> {
+        self.combination(id)
+            .map(|c| c.envelope_sources.clone())
+            .unwrap_or_default()
+    }
+
+    /// Full validity check of one combination, **against the current model**.
+    ///
+    /// This is the gate the analysis path uses, because references can become
+    /// invalid after an edit that was legal when it was made (deleting a case,
+    /// or turning a referenced combination into an envelope):
+    ///
+    /// * `Linear` — at least one term, and every term names an existing case;
+    /// * `Envelope` — at least one source, every source exists, and no source
+    ///   is itself an envelope.
+    pub fn validate_combination(&self, combo: &EditLoadCombination) -> Result<(), EditError> {
+        match combo.kind {
+            CombinationKind::Linear => {
+                if combo.terms.is_empty() {
+                    return Err(EditError::InvalidSection(format!(
+                        "load combination '{}' has no terms",
+                        combo.name
+                    )));
+                }
+                for term in &combo.terms {
+                    if self.load_case(term.case).is_none() {
+                        return Err(EditError::CombinationCaseMissing(term.case));
+                    }
+                    if !term.factor.is_finite() {
+                        return Err(EditError::NonFiniteLoad);
+                    }
+                }
+                Ok(())
+            }
+            CombinationKind::Envelope => {
+                if combo.envelope_sources.is_empty() {
+                    return Err(EditError::EmptyEnvelope(combo.name.clone()));
+                }
+                let mut seen: Vec<&EnvelopeSourceRef> = Vec::new();
+                for source in &combo.envelope_sources {
+                    match *source {
+                        EnvelopeSourceRef::Case(case) => {
+                            if self.load_case(case).is_none() {
+                                return Err(EditError::EnvelopeSourceMissing(
+                                    combo.name.clone(),
+                                    case,
+                                ));
+                            }
+                        }
+                        EnvelopeSourceRef::Combination(other) => {
+                            let referenced = self.combination(other).ok_or_else(|| {
+                                EditError::EnvelopeSourceMissing(combo.name.clone(), other)
+                            })?;
+                            if referenced.kind == CombinationKind::Envelope {
+                                return Err(EditError::NestedEnvelope(
+                                    combo.name.clone(),
+                                    referenced.name.clone(),
+                                ));
+                            }
+                        }
+                    }
+                    if seen.contains(&source) {
+                        let id = match *source {
+                            EnvelopeSourceRef::Case(id)
+                            | EnvelopeSourceRef::Combination(id) => id,
+                        };
+                        return Err(EditError::DuplicateEnvelopeSource(combo.name.clone(), id));
+                    }
+                    seen.push(source);
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Rename a load combination.
@@ -2329,7 +2597,7 @@ impl EditModel {
         Ok(())
     }
 
-    /// Replace a load combination's terms.
+    /// Replace a **linear** combination's terms.
     ///
     /// Factors must be finite; duplicate cases are merged by summing their
     /// factors.  Every term must reference an existing load case.
@@ -2338,6 +2606,12 @@ impl EditModel {
         id: LoadCaseId,
         terms: Vec<ComboTerm>,
     ) -> Result<(), EditError> {
+        let current = self
+            .combination(id)
+            .ok_or(EditError::LoadCaseNotFound(id))?;
+        if current.kind != CombinationKind::Linear {
+            return Err(EditError::CombinationKindMismatch(current.name.clone()));
+        }
         let mut merged: Vec<ComboTerm> = Vec::new();
         for t in terms {
             if !t.factor.is_finite() {
@@ -2377,11 +2651,21 @@ impl EditModel {
 
     /// All load-case IDs referenced by a combination.
     ///
-    /// The solver uses this to validate a combination's case references
-    /// before solving it.
+    /// For a linear combination these are its terms' cases; for an envelope
+    /// only the `Case` sources (combination sources are not cases).
     pub fn combination_cases(&self, id: LoadCaseId) -> Vec<LoadCaseId> {
         self.combination(id)
-            .map(|c| c.terms.iter().map(|t| t.case).collect())
+            .map(|c| match c.kind {
+                CombinationKind::Linear => c.terms.iter().map(|t| t.case).collect(),
+                CombinationKind::Envelope => c
+                    .envelope_sources
+                    .iter()
+                    .filter_map(|s| match s {
+                        EnvelopeSourceRef::Case(case) => Some(*case),
+                        EnvelopeSourceRef::Combination(_) => None,
+                    })
+                    .collect(),
+            })
             .unwrap_or_default()
     }
 

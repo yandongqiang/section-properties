@@ -27,7 +27,9 @@
 //!   prestress (see [`FrameMemberLoad::Temperature`] and
 //!   [`FrameMemberLoad::Prestress`])
 //! - **Load cases & combinations**: named load cases with linear combination
-//!   factors
+//!   factors, plus per-component result envelopes over cases and linear
+//!   combinations, with the governing source of every extremum (see
+//!   [`envelope3d`])
 //! - **Auto loads**: code-based lateral load generation — seismic equivalent
 //!   lateral force (ASCE 7 / GB 50011) and static wind (see [`auto_load`])
 //! - **Moving loads**: axle vehicles swept along straight member lanes, with
@@ -170,6 +172,7 @@ pub mod buckling;
 pub mod cable;
 pub mod connector;
 pub mod contour;
+pub mod envelope3d;
 pub mod frame;
 pub mod frame3d;
 pub mod load;
@@ -206,6 +209,9 @@ pub use crate::contour::{
     ContourField, plane_displacement_field, plane_von_mises_field, plate_deflection_field,
     plate_moment_field, shell_displacement_field, shell_von_mises_field, solid_displacement_field,
     solid_von_mises_field,
+};
+pub use crate::envelope3d::{
+    EnvelopeGoverning, EnvelopeSource, FrameEnvelope3D, FrameEnvelopeResult3D,
 };
 pub use crate::frame::{
     EquilibriumReport, FrameAnalysisResult, FrameModel, FrameSolver, MemberHandle, NodeHandle,

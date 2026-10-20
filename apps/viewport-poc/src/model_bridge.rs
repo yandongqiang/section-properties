@@ -67,8 +67,8 @@
 //!
 //! Fields v5 has but `EditModel` does not are reported on the return trip:
 //! stories, truss elements, rigid end offsets, translational releases,
-//! trapezoidal / global-direction / projected member loads, envelope
-//! combinations, thermal expansion, and extra section properties
+//! trapezoidal / global-direction / projected member loads, thermal
+//! expansion, and extra section properties
 //! (`Cw`, `Asy`, `Asz`).  A non-database (parametric/polygon) section or a
 //! database section without `J` used by a member is an error: the app cannot
 //! bake its scalars.
@@ -88,7 +88,7 @@
 //! | `ground_springs` | `Node.support.springs` (`NodeSpring`) | bit-exact (id, DOF, stiffness); names v5-only |
 //! | `springs` (two-node) | `Connector` | exact (ids, nodes, stiffness, `ref_vec`) |
 //! | `load_cases` (id, name, `self_weight` bool) | `LoadCase` + `self_weight: Option<f64>` | exact (`bool` ↔ `Some(1.0)`) |
-//! | `combinations` (id, name, terms) | `LoadCombination` (Linear) | exact; envelope reported |
+//! | `combinations` (id, name, kind, terms / envelope sources) | `LoadCombination` (`kind` + terms) | exact; envelope combination sources reported |
 //! | `nodal_loads` | `NodalLoad.values` | exact |
 //! | `member_uniform_loads` | 1–3 `MemberLoadKind::Uniform` (local axes) | exact |
 //! | `member_point_loads` | 1–3 `MemberLoadKind::Point` (local axes) | exact; every record keeps its own load ids |
@@ -119,12 +119,14 @@
 //!   which is physically identical and never changes a component value.)
 
 use crate::edit_model::{
-    ComboTerm, ConnectorId, EditError, EditGroundSpring, EditLoadCase, EditLoadCombination,
-    EditMaterial, EditMember, EditModel, EditNode, EditSection, EditSpring, LoadCaseId, MemberId,
-    MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec, GRAVITY,
+    CombinationKind as AppCombinationKind, ComboTerm, ConnectorId, EditError, EditGroundSpring,
+    EditLoadCase, EditLoadCombination, EditMaterial, EditMember, EditModel, EditNode, EditSection,
+    EditSpring, EnvelopeSourceRef, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
+    NodalLoadSpec, NodeId, SupportSpec, GRAVITY,
 };
 use structural_analysis::{
-    FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad, FrameModel3D, SpringStiffness,
+    EnvelopeSource, FrameEnvelope3D, FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad,
+    FrameModel3D, SpringStiffness,
 };
 use structural_model::EndReleases;
 use structural_model::{
@@ -653,20 +655,55 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     }
 
     for combination in edit.combinations() {
-        let terms = combination
-            .terms
-            .iter()
-            .map(|term| {
+        let (kind, terms, unrepresentable) = match combination.kind {
+            AppCombinationKind::Linear => (
+                CombinationKind::Linear,
+                combination
+                    .terms
+                    .iter()
+                    .map(|term| {
+                        (
+                            structural_model::LoadCaseId::new(term.case.0 as u64),
+                            term.factor,
+                        )
+                    })
+                    .collect(),
+                None,
+            ),
+            // v5's envelope kind is unweighted and its terms name **cases**,
+            // so an envelope maps to factor-1 case terms.  A combination
+            // source has no v5 home at all and is reported, never dropped in
+            // silence.
+            AppCombinationKind::Envelope => {
+                let mut terms = Vec::with_capacity(combination.envelope_sources.len());
+                let mut combination_sources = 0usize;
+                for source in &combination.envelope_sources {
+                    match *source {
+                        EnvelopeSourceRef::Case(case) => terms.push((
+                            structural_model::LoadCaseId::new(case.0 as u64),
+                            1.0,
+                        )),
+                        EnvelopeSourceRef::Combination(_) => combination_sources += 1,
+                    }
+                }
                 (
-                    structural_model::LoadCaseId::new(term.case.0 as u64),
-                    term.factor,
+                    CombinationKind::Envelope,
+                    terms,
+                    (combination_sources > 0).then_some(combination_sources),
                 )
-            })
-            .collect();
+            }
+        };
+        if let Some(count) = unrepresentable {
+            report.add(
+                "combination.envelope_source",
+                count,
+                "schema v5 envelope combinations list cases only; combination sources are dropped",
+            );
+        }
         let v5 = LoadCombination::new(
             structural_model::LoadCombinationId::new(combination.id.0 as u64),
             combination.name.clone(),
-            CombinationKind::Linear,
+            kind,
             terms,
         );
         if let Err(error) = model.insert_combination(v5) {
@@ -1235,11 +1272,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     );
 
     let mut combinations = Vec::with_capacity(model.load_combinations().len());
-    let mut envelopes = 0usize;
     for combination in model.load_combinations() {
-        if combination.kind == CombinationKind::Envelope {
-            envelopes += 1;
-        }
         let mut terms = Vec::with_capacity(combination.terms.len());
         for (case, factor) in &combination.terms {
             if model.load_case(*case).is_none() {
@@ -1253,17 +1286,34 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
                 factor: *factor,
             });
         }
+        // An envelope carries its sources in the app's own list; v5 stores
+        // them as factor-1 case terms (its envelope kind is unweighted), so
+        // the terms are moved across to the source list here, in order — the
+        // order is the envelope's tie-break priority.
+        let kind = match combination.kind {
+            CombinationKind::Linear => AppCombinationKind::Linear,
+            CombinationKind::Envelope => AppCombinationKind::Envelope,
+        };
+        let envelope_sources = if kind == AppCombinationKind::Envelope {
+            terms
+                .iter()
+                .map(|t| EnvelopeSourceRef::Case(t.case))
+                .collect()
+        } else {
+            Vec::new()
+        };
         combinations.push(EditLoadCombination {
             id: LoadCaseId(to_u32(combination.id.0, "load combination")?),
             name: combination.name.clone(),
-            terms,
+            kind,
+            terms: if kind == AppCombinationKind::Envelope {
+                Vec::new()
+            } else {
+                terms
+            },
+            envelope_sources,
         });
     }
-    report.add(
-        "combination.kind",
-        envelopes,
-        "the app evaluates combinations linearly; envelope combinations become linear",
-    );
 
     // ── Loads ─────────────────────────────────────────────────────────
     let mut nodal_loads = Vec::with_capacity(model.nodal_loads().len());
@@ -1767,7 +1817,10 @@ pub fn frame_load_cases(
     Ok(out)
 }
 
-/// Build the load combinations for a **prepared** 3-D frame analysis.
+/// Build the **linear** load combinations for a prepared 3-D frame analysis.
+///
+/// Envelope combinations are skipped: they are not a merged right-hand side
+/// but an extremum over several solves, and are built by [`frame_envelopes`].
 ///
 /// Terms reference cases by their **position** in `cases` (the slice passed to
 /// the prepared solve), not by `LoadCaseId`; a term naming a case that is not
@@ -1778,6 +1831,9 @@ pub fn frame_load_combinations(
 ) -> Result<Vec<(LoadCaseId, FrameLoadCombination3D)>, EditError> {
     let mut out = Vec::with_capacity(edit.n_combinations());
     for combo in edit.combinations() {
+        if combo.kind != AppCombinationKind::Linear {
+            continue;
+        }
         let mut built = FrameLoadCombination3D::new(combo.name.clone());
         for term in &combo.terms {
             let index = cases
@@ -1785,6 +1841,46 @@ pub fn frame_load_combinations(
                 .position(|(id, _)| *id == term.case)
                 .ok_or(EditError::CombinationCaseMissing(term.case))?;
             built.add_term(index, term.factor).map_err(load_build)?;
+        }
+        out.push((combo.id, built));
+    }
+    Ok(out)
+}
+
+/// Build the **envelope** combinations for a prepared 3-D frame analysis.
+///
+/// A case source becomes [`EnvelopeSource::Case`] with the case's position in
+/// `cases`; a combination source becomes [`EnvelopeSource::Combination`] with
+/// the combination's position in `combos` (the **linear** combination list
+/// returned by [`frame_load_combinations`]).  Source order is preserved — it
+/// is the envelope's tie-break priority.
+pub fn frame_envelopes(
+    edit: &EditModel,
+    cases: &[(LoadCaseId, FrameLoadCase3D)],
+    combos: &[(LoadCaseId, FrameLoadCombination3D)],
+) -> Result<Vec<(LoadCaseId, FrameEnvelope3D)>, EditError> {
+    let mut out = Vec::new();
+    for combo in edit.combinations() {
+        if combo.kind != AppCombinationKind::Envelope {
+            continue;
+        }
+        let mut built = FrameEnvelope3D::new(combo.name.clone());
+        for source in &combo.envelope_sources {
+            let resolved = match *source {
+                EnvelopeSourceRef::Case(case) => cases
+                    .iter()
+                    .position(|(id, _)| *id == case)
+                    .map(EnvelopeSource::Case)
+                    .ok_or(EditError::CombinationCaseMissing(case))?,
+                EnvelopeSourceRef::Combination(other) => combos
+                    .iter()
+                    .position(|(id, _)| *id == other)
+                    .map(EnvelopeSource::Combination)
+                    .ok_or_else(|| {
+                        EditError::EnvelopeSourceMissing(combo.name.clone(), other)
+                    })?,
+            };
+            built.add_source(resolved).map_err(load_build)?;
         }
         out.push((combo.id, built));
     }
@@ -2366,7 +2462,6 @@ mod tests {
             "stories",
             "member.offsets",
             "member.releases.translation",
-            "combination.kind",
             "member_load.trapezoid",
             "member_load.direction",
             "ground_spring.name",
@@ -2379,6 +2474,26 @@ mod tests {
                 "missing report for {field}: {report:?}"
             );
         }
+        // An envelope combination is **representable** now: its kind and its
+        // case sources cross, so nothing about combinations is reported.
+        assert!(
+            report
+                .unrepresented
+                .iter()
+                .all(|entry| !entry.field.starts_with("combination")),
+            "envelope combinations must not be reported as unrepresented: {report:?}"
+        );
+        let combination = edit
+            .combinations()
+            .first()
+            .expect("the envelope combination arrives");
+        assert_eq!(combination.kind, AppCombinationKind::Envelope);
+        assert_eq!(
+            combination.envelope_sources,
+            vec![EnvelopeSourceRef::Case(LoadCaseId(
+                edit.load_cases()[0].id.0
+            ))]
+        );
         // The one remaining uniform load (local components) still arrives.
         assert_eq!(edit.member_uniform_loads_all().len(), 0);
         assert_eq!(edit.members().len(), 1);
