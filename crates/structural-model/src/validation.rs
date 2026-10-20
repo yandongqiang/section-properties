@@ -9,13 +9,14 @@ use crate::connector::Connector;
 use crate::element::Member;
 use crate::ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
-    StoryId,
+    ShellId, StoryId,
 };
 use crate::load::{CombinationKind, EnvelopeSource, LoadCombination};
-use crate::loads::{MemberLoad, MemberLoadKind, NodalLoad};
+use crate::loads::{MemberLoad, MemberLoadKind, NodalLoad, ShellLoad};
 use crate::model::Model;
 use crate::node::{Dof, Node};
 use crate::section::{Point2, Section, SectionProperties, SectionShape};
+use crate::shell::{self, Shell};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -31,11 +32,13 @@ pub enum EntityKind {
     Material,
     Section,
     Member,
+    /// A flat four-node shell element.
+    Shell,
     /// A two-node elastic connector.
     Connector,
     LoadCase,
     LoadCombination,
-    /// A nodal or member load (both share one id namespace).
+    /// A nodal, member or shell load (all kinds share one id namespace).
     Load,
     /// A grounded spring on a node support.
     Spring,
@@ -49,6 +52,7 @@ impl fmt::Display for EntityKind {
             EntityKind::Material => "material",
             EntityKind::Section => "section",
             EntityKind::Member => "member",
+            EntityKind::Shell => "shell",
             EntityKind::Connector => "connector",
             EntityKind::LoadCase => "load case",
             EntityKind::LoadCombination => "load combination",
@@ -86,6 +90,29 @@ pub enum ModelError {
     IdenticalEndNodes { member: MemberId, node: NodeId },
     /// Two distinct nodes coincident in space produce a zero-length member.
     ZeroLengthMember { member: MemberId, length: f64 },
+    /// A shell lists the same node id more than once.
+    DuplicateShellNode { shell: ShellId, node: NodeId },
+    /// A shell's quad is geometrically unusable (coincident corners, zero
+    /// area, collinear nodes, or a self-intersecting node order).
+    InvalidShellGeometry {
+        shell: ShellId,
+        message: &'static str,
+    },
+    /// A shell's four nodes are not coplanar, so it cannot be projected onto
+    /// its flat reference surface.
+    WarpedShell {
+        shell: ShellId,
+        /// Largest out-of-plane node deviation, in metres.
+        deviation: f64,
+        /// Largest accepted deviation, in metres (`1e-6 ×` the diagonal).
+        tolerance: f64,
+    },
+    /// A shell's thickness or shear correction factor is invalid.
+    InvalidShellProperty {
+        shell: ShellId,
+        property: &'static str,
+        value: f64,
+    },
     /// A connector's start and end ids are the same.
     IdenticalConnectorEndNodes {
         connector: ConnectorId,
@@ -240,6 +267,26 @@ impl fmt::Display for ModelError {
             ModelError::ZeroLengthMember { member, length } => {
                 write!(f, "member {member} has zero length ({length} m)")
             }
+            ModelError::DuplicateShellNode { shell, node } => {
+                write!(f, "shell {shell} lists node {node} more than once")
+            }
+            ModelError::InvalidShellGeometry { shell, message } => {
+                write!(f, "shell {shell} has invalid geometry: {message}")
+            }
+            ModelError::WarpedShell {
+                shell,
+                deviation,
+                tolerance,
+            } => write!(
+                f,
+                "shell {shell} is warped: a node deviates {deviation:.3e} m from the element \
+                 plane (tolerance {tolerance:.3e} m)"
+            ),
+            ModelError::InvalidShellProperty {
+                shell,
+                property,
+                value,
+            } => write!(f, "shell {shell} has invalid {property}: {value}"),
             ModelError::IdenticalConnectorEndNodes { connector, node } => {
                 write!(f, "connector {connector} starts and ends at node {node}")
             }
@@ -353,7 +400,7 @@ impl fmt::Display for ModelError {
                 write!(f, "section {section} is not referenced by any member")
             }
             ModelError::UnusedMaterial { material } => {
-                write!(f, "material {material} is not referenced by any member")
+                write!(f, "material {material} is not referenced by any member or shell")
             }
             ModelError::UnusedLoadCase { load_case } => {
                 write!(
@@ -424,6 +471,11 @@ impl Model {
         report_duplicates(
             self.members().iter().map(|member| member.id.0),
             EntityKind::Member,
+            &mut report.errors,
+        );
+        report_duplicates(
+            self.shells().iter().map(|shell| shell.id.0),
+            EntityKind::Shell,
             &mut report.errors,
         );
         report_duplicates(
@@ -518,6 +570,10 @@ impl Model {
             validate_member(self, member, &mut report.errors);
         }
 
+        for shell in self.shells() {
+            validate_shell(self, shell, &mut report.errors);
+        }
+
         for connector in self.connectors() {
             validate_connector(self, connector, &mut report.errors);
         }
@@ -562,6 +618,9 @@ impl Model {
         for load in self.member_loads() {
             validate_member_load(self, load, &mut report.errors);
         }
+        for load in self.shell_loads() {
+            validate_shell_load(self, load, &mut report.errors);
+        }
 
         let used_sections: BTreeSet<SectionId> =
             self.members().iter().map(|member| member.section).collect();
@@ -569,6 +628,7 @@ impl Model {
             .members()
             .iter()
             .map(|member| member.material)
+            .chain(self.shells().iter().map(|shell| shell.material))
             .collect();
         let used_cases: BTreeSet<LoadCaseId> = self
             .load_combinations()
@@ -873,6 +933,91 @@ fn validate_member(model: &Model, member: &Member, errors: &mut Vec<ModelError>)
     }
 }
 
+fn validate_shell(model: &Model, shell: &Shell, errors: &mut Vec<ModelError>) {
+    // ── References ────────────────────────────────────────────────────
+    let fields = ["nodes[0]", "nodes[1]", "nodes[2]", "nodes[3]"];
+    let mut corners: [Option<[f64; 3]>; 4] = [None; 4];
+    for (index, node) in shell.nodes.iter().enumerate() {
+        match model.node(*node) {
+            Some(found) => corners[index] = Some([found.x, found.y, found.z]),
+            None => errors.push(ModelError::DanglingReference {
+                source: EntityKind::Shell,
+                source_id: shell.id.0,
+                target: EntityKind::Node,
+                target_id: node.0,
+                field: fields[index],
+            }),
+        }
+    }
+    if model.material(shell.material).is_none() {
+        errors.push(ModelError::DanglingReference {
+            source: EntityKind::Shell,
+            source_id: shell.id.0,
+            target: EntityKind::Material,
+            target_id: shell.material.0,
+            field: "material",
+        });
+    }
+
+    // ── Distinct nodes ────────────────────────────────────────────────
+    if !shell.nodes_are_distinct() {
+        let mut seen = BTreeSet::new();
+        for node in shell.nodes {
+            if !seen.insert(node) {
+                errors.push(ModelError::DuplicateShellNode {
+                    shell: shell.id,
+                    node,
+                });
+            }
+        }
+    }
+
+    // ── Scalars ───────────────────────────────────────────────────────
+    if !shell.thickness.is_finite() || shell.thickness <= 0.0 {
+        errors.push(ModelError::InvalidShellProperty {
+            shell: shell.id,
+            property: "thickness",
+            value: shell.thickness,
+        });
+    }
+    if !shell.shear_correction.is_finite()
+        || shell.shear_correction <= 0.0
+        || shell.shear_correction > 1.0
+    {
+        errors.push(ModelError::InvalidShellProperty {
+            shell: shell.id,
+            property: "shear_correction",
+            value: shell.shear_correction,
+        });
+    }
+
+    // ── Geometry (only with all four corners present) ─────────────────
+    let [Some(p0), Some(p1), Some(p2), Some(p3)] = corners else {
+        return;
+    };
+    let coords = [p0, p1, p2, p3];
+
+    // The flat-shell formulation projects the undeformed quad onto one plane,
+    // so a warped quad is rejected instead of being silently flattened.
+    let (deviation, tolerance) = shell::quad_coplanarity(&coords);
+    if deviation > tolerance {
+        errors.push(ModelError::WarpedShell {
+            shell: shell.id,
+            deviation,
+            tolerance,
+        });
+        // The remaining checks assume a plane; a warped quad already fails.
+        return;
+    }
+
+    if let Err(message) = shell::validate_quad_geometry(&coords) {
+        errors.push(ModelError::InvalidShellGeometry {
+            shell: shell.id,
+            message,
+        });
+    }
+}
+
 fn validate_connector(model: &Model, connector: &Connector, errors: &mut Vec<ModelError>) {
     if model.node(connector.start).is_none() {
         errors.push(ModelError::DanglingReference {
@@ -1004,6 +1149,28 @@ fn validate_member_load(model: &Model, load: &MemberLoad, errors: &mut Vec<Model
             }
         }
     }
+}
+
+fn validate_shell_load(model: &Model, load: &ShellLoad, errors: &mut Vec<ModelError>) {
+    if model.shell(load.shell).is_none() {
+        errors.push(ModelError::DanglingReference {
+            source: EntityKind::Load,
+            source_id: load.id.0,
+            target: EntityKind::Shell,
+            target_id: load.shell.0,
+            field: "shell",
+        });
+    }
+    if model.load_case(load.case).is_none() {
+        errors.push(ModelError::DanglingReference {
+            source: EntityKind::Load,
+            source_id: load.id.0,
+            target: EntityKind::LoadCase,
+            target_id: load.case.0,
+            field: "case",
+        });
+    }
+    check_finite_load(load.id, "pressure", load.pressure, errors);
 }
 
 fn check_finite_load(load: LoadId, field: &'static str, value: f64, errors: &mut Vec<ModelError>) {

@@ -38,7 +38,12 @@ pub struct LoadCase {
     pub id: LoadCaseId,
     pub name: String,
     pub kind: LoadCaseKind,
-    /// Optional self-weight multiplier. `None` excludes self weight from the case.
+    /// Optional self-weight multiplier. `None` excludes self weight from the
+    /// case.
+    ///
+    /// **Frame members only**: v5 has no shell mass, so this multiplier does
+    /// not add self weight for [`crate::Shell`] elements (see the crate
+    /// documentation).
     #[serde(default)]
     pub self_weight: Option<f64>,
 }

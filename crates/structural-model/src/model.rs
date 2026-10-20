@@ -13,19 +13,22 @@
 //!
 //! Removal **cascades** and is documented per method:
 //!
-//! * removing a node removes every member and connector incident to it, its
-//!   nodal loads, its support (including all grounded springs) and the member
-//!   loads of those incident members;
+//! * removing a node removes every member, connector and shell incident to
+//!   it, its nodal loads, its support (including all grounded springs), the
+//!   member loads of those incident members and the pressure loads of those
+//!   incident shells;
 //! * removing a grounded spring removes only that spring
 //!   ([`Model::remove_node_spring`]);
 //! * removing a section or material removes every member that references it
-//!   and those members' loads;
+//!   and those members' loads; removing a material also removes every shell
+//!   that references it and those shells' pressure loads;
 //! * removing a member removes its member loads;
+//! * removing a shell removes its pressure loads;
 //! * removing a connector removes only the connector;
 //! * removing a story sets `Node::story` to `None` (nodes and loads are kept);
-//! * removing a load case removes its nodal and member loads and its terms
-//!   from every combination (the combination itself is kept, possibly with no
-//!   terms);
+//! * removing a load case removes its nodal, member and shell loads and its
+//!   terms from every combination (the combination itself is kept, possibly
+//!   with no terms);
 //! * removing a load combination does not touch any load.
 //!
 //! Identifiers of removed entities are retired: counters only move forward.
@@ -34,13 +37,14 @@ use crate::connector::Connector;
 use crate::element::Member;
 use crate::ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
-    SpringId, StoryId,
+    ShellId, SpringId, StoryId,
 };
 use crate::load::{CombinationKind, EnvelopeSource, LoadCase, LoadCombination};
-use crate::loads::{Loads, MemberLoad, MemberLoadKind, NodalLoad};
+use crate::loads::{Loads, MemberLoad, MemberLoadKind, NodalLoad, ShellLoad};
 use crate::material::Material;
 use crate::node::{Dof, Node, NodeSpring, Story};
 use crate::section::{Section, SectionShape};
+use crate::shell::Shell;
 use crate::validation::{EntityKind, ModelError};
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +71,8 @@ pub struct IdCounters {
     #[serde(default)]
     pub next_member: u64,
     #[serde(default)]
+    pub next_shell: u64,
+    #[serde(default)]
     pub next_connector: u64,
     #[serde(default)]
     pub next_load_case: u64,
@@ -86,6 +92,7 @@ impl Default for IdCounters {
             next_material: 1,
             next_section: 1,
             next_member: 1,
+            next_shell: 1,
             next_connector: 1,
             next_load_case: 1,
             next_load_combination: 1,
@@ -134,6 +141,8 @@ pub struct Model {
     #[serde(default)]
     members: Vec<Member>,
     #[serde(default)]
+    shells: Vec<Shell>,
+    #[serde(default)]
     connectors: Vec<Connector>,
     #[serde(default)]
     load_cases: Vec<LoadCase>,
@@ -162,6 +171,7 @@ impl Model {
             materials: Vec::new(),
             sections: Vec::new(),
             members: Vec::new(),
+            shells: Vec::new(),
             connectors: Vec::new(),
             load_cases: Vec::new(),
             load_combinations: Vec::new(),
@@ -225,6 +235,9 @@ impl Model {
             self.members.iter().map(|member| member.id.0),
             0,
         ));
+        counters.next_shell = counters
+            .next_shell
+            .max(counter_floor(self.shells.iter().map(|shell| shell.id.0), 0));
         counters.next_connector = counters.next_connector.max(counter_floor(
             self.connectors.iter().map(|connector| connector.id.0),
             0,
@@ -309,6 +322,16 @@ impl Model {
         self.members.iter().find(|member| member.id == id)
     }
 
+    /// All flat shell elements, in insertion order.
+    pub fn shells(&self) -> &[Shell] {
+        &self.shells
+    }
+
+    /// Finds a shell by id.
+    pub fn shell(&self, id: ShellId) -> Option<&Shell> {
+        self.shells.iter().find(|shell| shell.id == id)
+    }
+
     /// All two-node elastic connectors, in insertion order.
     pub fn connectors(&self) -> &[Connector] {
         &self.connectors
@@ -370,7 +393,7 @@ impl Model {
         }
     }
 
-    /// All loads (nodal and member), grouped by target kind.
+    /// All loads (nodal, member and shell), grouped by target kind.
     pub fn loads(&self) -> &Loads {
         &self.loads
     }
@@ -385,6 +408,11 @@ impl Model {
         self.loads.member()
     }
 
+    /// All shell pressure loads, in insertion order.
+    pub fn shell_loads(&self) -> &[ShellLoad] {
+        self.loads.shell()
+    }
+
     /// Finds a nodal load by id.
     pub fn nodal_load(&self, id: LoadId) -> Option<&NodalLoad> {
         self.loads.nodal_load(id)
@@ -393,6 +421,11 @@ impl Model {
     /// Finds a member load by id.
     pub fn member_load(&self, id: LoadId) -> Option<&MemberLoad> {
         self.loads.member_load(id)
+    }
+
+    /// Finds a shell pressure load by id.
+    pub fn shell_load(&self, id: LoadId) -> Option<&ShellLoad> {
+        self.loads.shell_load(id)
     }
 
     /// Nodal loads belonging to `case`.
@@ -425,6 +458,22 @@ impl Model {
             .member()
             .iter()
             .filter(move |load| load.member == member)
+    }
+
+    /// Shell pressure loads belonging to `case`.
+    pub fn shell_loads_for_case(&self, case: LoadCaseId) -> impl Iterator<Item = &ShellLoad> {
+        self.loads
+            .shell()
+            .iter()
+            .filter(move |load| load.case == case)
+    }
+
+    /// Shell pressure loads applied to `shell`.
+    pub fn shell_loads_on_shell(&self, shell: ShellId) -> impl Iterator<Item = &ShellLoad> {
+        self.loads
+            .shell()
+            .iter()
+            .filter(move |load| load.shell == shell)
     }
 
     // ---------------------------------------------------------------------
@@ -558,6 +607,27 @@ impl Model {
         id
     }
 
+    /// Adds a flat four-node shell and returns its new id.
+    ///
+    /// `nodes` is counter-clockwise seen from the element's positive normal;
+    /// the shell starts with the default shear correction factor (`5/6`) and no
+    /// name — use [`Model::edit_shell`] to set either.  References and geometry
+    /// are not checked here: building/importing may temporarily leave the model
+    /// invalid, and [`Model::validate`] is the integrity boundary.
+    pub fn add_shell(
+        &mut self,
+        nodes: [NodeId; 4],
+        material: MaterialId,
+        thickness: f64,
+    ) -> ShellId {
+        let id = ShellId::new(next_free(&mut self.next_ids.next_shell, |candidate| {
+            self.shells.iter().any(|shell| shell.id.0 == candidate)
+        }));
+        self.shells.push(Shell::new(id, nodes, material, thickness));
+        self.touch();
+        id
+    }
+
     /// Adds a two-node elastic connector and returns its new id.
     ///
     /// `stiffness` is `[axial, shear_y, shear_z, torsion, bending_y,
@@ -652,6 +722,27 @@ impl Model {
         id
     }
 
+    /// Adds a uniform pressure load (N/m²) on a shell and returns its new id.
+    ///
+    /// The pressure acts along the shell's positive local normal (see
+    /// [`crate::Shell`]) on its flat reference surface.  References and
+    /// magnitudes are not checked here; [`Model::validate`] is the integrity
+    /// boundary.
+    pub fn add_shell_pressure(
+        &mut self,
+        shell: ShellId,
+        case: LoadCaseId,
+        pressure: f64,
+    ) -> LoadId {
+        let id = LoadId::new(next_free(&mut self.next_ids.next_load, |candidate| {
+            self.loads.contains_id(LoadId::new(candidate))
+        }));
+        self.loads
+            .push_shell(ShellLoad::new(id, shell, case, pressure));
+        self.touch();
+        id
+    }
+
     // ---------------------------------------------------------------------
     // Insert (explicit ids, for import/migration/tests)
     // ---------------------------------------------------------------------
@@ -725,6 +816,20 @@ impl Model {
         }
         observe_id(&mut self.next_ids.next_member, member.id.0);
         self.members.push(member);
+        self.touch();
+        Ok(())
+    }
+
+    /// Inserts a shell with an explicit id.
+    pub fn insert_shell(&mut self, shell: Shell) -> Result<(), ModelError> {
+        if self.shell(shell.id).is_some() {
+            return Err(ModelError::DuplicateId {
+                entity: EntityKind::Shell,
+                id: shell.id.0,
+            });
+        }
+        observe_id(&mut self.next_ids.next_shell, shell.id.0);
+        self.shells.push(shell);
         self.touch();
         Ok(())
     }
@@ -805,6 +910,23 @@ impl Model {
         Ok(())
     }
 
+    /// Inserts a shell pressure load with an explicit id.
+    ///
+    /// Fails if the id is already used by any other load kind, because all
+    /// kinds share one [`LoadId`] namespace.
+    pub fn insert_shell_load(&mut self, load: ShellLoad) -> Result<(), ModelError> {
+        if self.loads.contains_id(load.id) {
+            return Err(ModelError::DuplicateId {
+                entity: EntityKind::Load,
+                id: load.id.0,
+            });
+        }
+        observe_id(&mut self.next_ids.next_load, load.id.0);
+        self.loads.push_shell(load);
+        self.touch();
+        Ok(())
+    }
+
     // ---------------------------------------------------------------------
     // Edit (bump revision if the entity exists)
     // ---------------------------------------------------------------------
@@ -858,6 +980,20 @@ impl Model {
             return false;
         };
         edit(member);
+        self.touch();
+        true
+    }
+
+    /// Edits a shell in place. Returns `false` if the id does not exist.
+    ///
+    /// The revision is bumped whenever the shell exists (a no-op closure is
+    /// indistinguishable from a real edit). References and geometry are not
+    /// re-checked; call [`Model::validate`] after editing.
+    pub fn edit_shell(&mut self, id: ShellId, edit: impl FnOnce(&mut Shell)) -> bool {
+        let Some(shell) = self.shells.iter_mut().find(|shell| shell.id == id) else {
+            return false;
+        };
+        edit(shell);
         self.touch();
         true
     }
@@ -933,6 +1069,19 @@ impl Model {
         true
     }
 
+    /// Edits a shell pressure load in place. Returns `false` if the id does not
+    /// exist.
+    ///
+    /// The revision is bumped whenever the load exists. References and
+    /// magnitudes are not re-checked; call [`Model::validate`] after editing.
+    pub fn edit_shell_load(&mut self, id: LoadId, edit: impl FnOnce(&mut ShellLoad)) -> bool {
+        if !self.loads.edit_shell(id, edit) {
+            return false;
+        }
+        self.touch();
+        true
+    }
+
     // ---------------------------------------------------------------------
     // Remove (cascading)
     // ---------------------------------------------------------------------
@@ -956,8 +1105,8 @@ impl Model {
     }
 
     /// Removes a node, its nodal loads, its support (including every grounded
-    /// spring), every member and connector incident to it, and those members'
-    /// loads.
+    /// spring), every member, connector and shell incident to it, the removed
+    /// members' loads and the removed shells' pressure loads.
     ///
     /// The revision is bumped once, regardless of how many entities cascade.
     /// The node's grounded-spring ids are retired: later springs get fresh
@@ -972,19 +1121,29 @@ impl Model {
             .filter(|member| member.start == id || member.end == id)
             .map(|member| member.id)
             .collect();
+        let removed_shells: Vec<ShellId> = self
+            .shells
+            .iter()
+            .filter(|shell| shell.nodes.contains(&id))
+            .map(|shell| shell.id)
+            .collect();
         self.nodes.remove(index);
         self.members
             .retain(|member| member.start != id && member.end != id);
+        self.shells
+            .retain(|shell| !shell.nodes.contains(&id));
         self.connectors
             .retain(|connector| connector.start != id && connector.end != id);
         self.loads.remove_nodal_on_node(id);
         self.prune_member_loads(&removed_members);
+        self.prune_shell_loads(&removed_shells);
         self.touch();
         true
     }
 
-    /// Removes a material, every member that references it, and those
-    /// members' loads.
+    /// Removes a material, every member that references it (and those members'
+    /// loads), and every shell that references it (and those shells' pressure
+    /// loads).
     pub fn remove_material(&mut self, id: MaterialId) -> bool {
         let Some(index) = self.materials.iter().position(|material| material.id == id) else {
             return false;
@@ -995,9 +1154,17 @@ impl Model {
             .filter(|member| member.material == id)
             .map(|member| member.id)
             .collect();
+        let removed_shells: Vec<ShellId> = self
+            .shells
+            .iter()
+            .filter(|shell| shell.material == id)
+            .map(|shell| shell.id)
+            .collect();
         self.materials.remove(index);
         self.members.retain(|member| member.material != id);
+        self.shells.retain(|shell| shell.material != id);
         self.prune_member_loads(&removed_members);
+        self.prune_shell_loads(&removed_shells);
         self.touch();
         true
     }
@@ -1032,6 +1199,20 @@ impl Model {
         true
     }
 
+    /// Removes a shell and its pressure loads.
+    ///
+    /// Returns `false` if the id does not exist (and does not bump the
+    /// revision).  The shell id is retired permanently.
+    pub fn remove_shell(&mut self, id: ShellId) -> bool {
+        let Some(index) = self.shells.iter().position(|shell| shell.id == id) else {
+            return false;
+        };
+        self.shells.remove(index);
+        self.prune_shell_loads(&[id]);
+        self.touch();
+        true
+    }
+
     /// Removes a two-node connector. Nothing else references it, so nothing
     /// cascades. Returns `false` if the id does not exist (and does not bump
     /// the revision).
@@ -1048,8 +1229,8 @@ impl Model {
         true
     }
 
-    /// Removes a load case, its nodal and member loads, and its references
-    /// from every combination (linear `terms` and envelope
+    /// Removes a load case, its nodal, member and shell loads, and its
+    /// references from every combination (linear `terms` and envelope
     /// [`EnvelopeSource::Case`]s).
     ///
     /// Combinations are kept even if they end up with no terms. Call
@@ -1102,6 +1283,15 @@ impl Model {
         true
     }
 
+    /// Removes a shell pressure load. Returns `false` if the id does not exist.
+    pub fn remove_shell_load(&mut self, id: LoadId) -> bool {
+        if !self.loads.remove_shell(id) {
+            return false;
+        }
+        self.touch();
+        true
+    }
+
     /// Drops member loads attached to the removed members (cascade helper).
     fn prune_member_loads(&mut self, removed: &[MemberId]) {
         if removed.is_empty() {
@@ -1109,5 +1299,14 @@ impl Model {
         }
         self.loads
             .retain_member_loads(|load| !removed.contains(&load.member));
+    }
+
+    /// Drops pressure loads attached to the removed shells (cascade helper).
+    fn prune_shell_loads(&mut self, removed: &[ShellId]) {
+        if removed.is_empty() {
+            return;
+        }
+        self.loads
+            .retain_shell_loads(|load| !removed.contains(&load.shell));
     }
 }

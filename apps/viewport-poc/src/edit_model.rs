@@ -19,6 +19,11 @@ use structural_model::{MaterialId, SectionId};
 /// reference vector is effectively parallel to the member axis.
 const PARALLEL_TOL: f64 = 1e-8;
 
+/// Default Mindlin shear correction factor for a new shell (`5/6`).
+///
+/// Taken from the schema so the app and the model cannot drift apart.
+const SHELL_DEFAULT_SHEAR: f64 = structural_model::DEFAULT_SHEAR_CORRECTION;
+
 // ── Identifiers ────────────────────────────────────────────────────────
 
 /// Stable node identifier.
@@ -32,6 +37,10 @@ pub struct MemberId(pub u32);
 /// Stable connector identifier (elastic link or grounded spring).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ConnectorId(pub u32);
+
+/// Stable shell identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ShellId(pub u32);
 
 /// Stable load-case / load-combination identifier.
 ///
@@ -162,6 +171,26 @@ pub struct EditGroundSpring {
     pub stiffness: f64,
 }
 
+/// A flat four-node shell (plate) element.
+///
+/// `nodes` is counter-clockwise **seen from the element's positive normal**,
+/// which is also the direction of a positive pressure load.  The material is a
+/// reference into [`EditModel::materials`] — it must be a table entry, because
+/// a shell needs `E` and `ν` and the app has no baked scalar for them.  A
+/// `None` material is allowed while building, but the analysis refuses it
+/// rather than guessing a material.
+#[derive(Debug, Clone, Copy)]
+pub struct EditShell {
+    pub id: ShellId,
+    pub nodes: [NodeId; 4],
+    /// Model-owned material table entry (see [`EditModel::materials`]).
+    pub material_id: Option<MaterialId>,
+    /// Thickness in metres.
+    pub thickness: f64,
+    /// Mindlin shear correction factor, in `(0, 1]` (default `5/6`).
+    pub shear_correction: f64,
+}
+
 /// A named static load case (one independent pattern of loads).
 ///
 /// Loads are stored *in* the case they were created in, so the model can
@@ -174,6 +203,9 @@ pub struct EditLoadCase {
     pub id: LoadCaseId,
     pub name: String,
     /// Include member self weight (`density × g × A`) as global `-Y` loads.
+    ///
+    /// **Frame members only**: shells have no mass in the analysis core, so
+    /// this flag does not add shell self-weight.
     pub self_weight: bool,
 }
 
@@ -419,6 +451,24 @@ pub enum EditError {
     },
     /// Invalid material table entry (non-finite or non-positive).
     InvalidMaterial(String),
+    /// Shell ID not found in the model.
+    ShellNotFound(ShellId),
+    /// A shell's four corners are not a usable planar quad.
+    InvalidShellGeometry(String),
+    /// A shell's thickness is not a positive finite number.
+    InvalidShellThickness(String),
+    /// A shell's shear correction factor is outside `(0, 1]`.
+    InvalidShearCorrection(String),
+    /// A shell has no material table entry, so it cannot be analysed (the app
+    /// refuses to guess `E`/`ν`).
+    ShellMaterialMissing(ShellId),
+    /// The material is still referenced by these shells; deletion is refused.
+    MaterialInUseByShells {
+        material: MaterialId,
+        shells: Vec<ShellId>,
+    },
+    /// The node is referenced by these shells; `delete_node` refuses.
+    NodeInUseByShells(Vec<ShellId>),
 }
 
 impl EditError {
@@ -489,6 +539,32 @@ impl EditError {
                 )
             }
             EditError::InvalidMaterial(detail) => format!("Invalid material: {detail}"),
+            EditError::ShellNotFound(id) => format!("Shell SH{} not found", id.0),
+            EditError::InvalidShellGeometry(detail) => {
+                format!("Invalid shell geometry: {detail}")
+            }
+            EditError::InvalidShellThickness(detail) => {
+                format!("Invalid shell thickness: {detail}")
+            }
+            EditError::InvalidShearCorrection(detail) => {
+                format!("Invalid shear correction factor: {detail}")
+            }
+            EditError::ShellMaterialMissing(id) => format!(
+                "Shell SH{} has no material; assign a model material before solving",
+                id.0
+            ),
+            EditError::MaterialInUseByShells { material, shells } => {
+                let ids: Vec<String> = shells.iter().map(|s| format!("SH{}", s.0)).collect();
+                format!(
+                    "Material Mat{} is still assigned to shell(s) {}; reassign or delete them first",
+                    material.0,
+                    ids.join(", ")
+                )
+            }
+            EditError::NodeInUseByShells(shells) => {
+                let ids: Vec<String> = shells.iter().map(|s| format!("SH{}", s.0)).collect();
+                format!("Node is referenced by shell(s): {}", ids.join(", "))
+            }
         }
     }
 }
@@ -710,11 +786,16 @@ pub struct EditModel {
     springs: Vec<EditSpring>,
     /// Grounded springs.
     ground_springs: Vec<EditGroundSpring>,
+    /// Flat four-node shell elements.
+    shells: Vec<EditShell>,
+    /// Case-tagged shell pressures: `(shell, pressure [N/m²], case)`.
+    shell_pressures: Vec<(ShellId, f64, LoadCaseId)>,
     next_case_id: u32,
     next_combo_id: u32,
     next_node_id: u32,
     next_member_id: u32,
     next_connector_id: u32,
+    next_shell_id: u32,
     next_section_id: u64,
     next_material_id: u64,
     revision: u64,
@@ -750,11 +831,14 @@ impl EditModel {
             member_point_loads: Vec::new(),
             springs: Vec::new(),
             ground_springs: Vec::new(),
+            shells: Vec::new(),
+            shell_pressures: Vec::new(),
             next_case_id: 1,
             next_combo_id: 0,
             next_node_id: 0,
             next_member_id: 0,
             next_connector_id: 0,
+            next_shell_id: 0,
             next_section_id: 1,
             next_material_id: 1,
             revision: 0,
@@ -812,11 +896,14 @@ impl EditModel {
             member_point_loads,
             springs: Vec::new(),
             ground_springs: Vec::new(),
+            shells: Vec::new(),
+            shell_pressures: Vec::new(),
             next_case_id,
             next_combo_id,
             next_node_id,
             next_member_id,
             next_connector_id: 0,
+            next_shell_id: 0,
             next_section_id: 1,
             next_material_id: 1,
             revision: 0,
@@ -854,6 +941,297 @@ impl EditModel {
     /// stores no entity for it.
     pub(crate) fn restore_connector_counter(&mut self, next: u32) {
         self.next_connector_id = self.next_connector_id.max(next);
+    }
+
+    /// Restore the shell list and shell pressures.
+    ///
+    /// Intended for deserialization (the v5 bridge) after
+    /// [`from_parts`](Self::from_parts): the caller has already validated the
+    /// node/material references. The shell-id allocator is never lowered below
+    /// `max(id) + 1`, and `next_shell` (carried through
+    /// [`structural_model::IdCounters`](structural_model::IdCounters)) keeps
+    /// retired ids retired across a save/load.
+    pub fn restore_shells(
+        &mut self,
+        shells: Vec<EditShell>,
+        shell_pressures: Vec<(ShellId, f64, LoadCaseId)>,
+        next_shell: u32,
+    ) {
+        let floor = shells
+            .iter()
+            .map(|shell| shell.id.0.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        self.next_shell_id = self.next_shell_id.max(next_shell).max(floor);
+        self.shells = shells;
+        self.shell_pressures = shell_pressures;
+    }
+
+    // ── Shells ────────────────────────────────────────────────────────
+
+    /// All flat shell elements, in insertion order.
+    pub fn shells(&self) -> &[EditShell] {
+        &self.shells
+    }
+
+    /// One shell by id.
+    pub fn shell(&self, id: ShellId) -> Option<&EditShell> {
+        self.shells.iter().find(|shell| shell.id == id)
+    }
+
+    /// Position of a shell in [`shells`](Self::shells) — the index the
+    /// analysis crate assigns it, in insertion order.
+    pub fn shell_index(&self, id: ShellId) -> Option<usize> {
+        self.shells.iter().position(|shell| shell.id == id)
+    }
+
+    /// Number of shell elements.
+    pub fn n_shells(&self) -> usize {
+        self.shells.len()
+    }
+
+    /// Next shell id the model will allocate (never reused).
+    pub fn next_shell_id(&self) -> u32 {
+        self.next_shell_id
+    }
+
+    /// Add a flat four-node shell and return its stable id.
+    ///
+    /// The corners must exist, be distinct, and define a non-degenerate
+    /// coplanar quad (the same checks schema v5 applies).  The shell starts
+    /// with the default Mindlin shear correction factor `5/6`; use
+    /// [`set_shell_thickness`](Self::set_shell_thickness) /
+    /// [`set_shell_material`](Self::set_shell_material) afterwards.
+    pub fn add_shell(
+        &mut self,
+        nodes: [NodeId; 4],
+        material_id: Option<MaterialId>,
+        thickness: f64,
+    ) -> Result<ShellId, EditError> {
+        self.validate_shell_inputs(nodes, material_id, thickness, SHELL_DEFAULT_SHEAR)?;
+        let id = ShellId(self.next_shell_id);
+        self.next_shell_id = self.next_shell_id.saturating_add(1);
+        self.shells.push(EditShell {
+            id,
+            nodes,
+            material_id,
+            thickness,
+            shear_correction: SHELL_DEFAULT_SHEAR,
+        });
+        self.bump_revision();
+        Ok(id)
+    }
+
+    /// Delete a shell and its pressure loads.
+    pub fn remove_shell(&mut self, id: ShellId) -> Result<(), EditError> {
+        if self.shell(id).is_none() {
+            return Err(EditError::ShellNotFound(id));
+        }
+        self.shells.retain(|shell| shell.id != id);
+        self.shell_pressures.retain(|(shell, _, _)| *shell != id);
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Assign (or clear) a shell's material table entry.
+    pub fn set_shell_material(
+        &mut self,
+        id: ShellId,
+        material_id: Option<MaterialId>,
+    ) -> Result<(), EditError> {
+        if let Some(material) = material_id {
+            if self.material(material).is_none() {
+                return Err(EditError::MaterialNotFound(material));
+            }
+        }
+        let shell = self
+            .shells
+            .iter_mut()
+            .find(|shell| shell.id == id)
+            .ok_or(EditError::ShellNotFound(id))?;
+        if shell.material_id == material_id {
+            return Ok(());
+        }
+        shell.material_id = material_id;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Set a shell's thickness (metres), keeping the shear correction factor.
+    pub fn set_shell_thickness(&mut self, id: ShellId, thickness: f64) -> Result<(), EditError> {
+        validate_shell_thickness(thickness)?;
+        let shell = self
+            .shells
+            .iter_mut()
+            .find(|shell| shell.id == id)
+            .ok_or(EditError::ShellNotFound(id))?;
+        if shell.thickness == thickness {
+            return Ok(());
+        }
+        shell.thickness = thickness;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Set a shell's Mindlin shear correction factor, which must lie in
+    /// `(0, 1]`.
+    pub fn set_shell_shear_correction(
+        &mut self,
+        id: ShellId,
+        shear_correction: f64,
+    ) -> Result<(), EditError> {
+        validate_shear_correction(shear_correction)?;
+        let shell = self
+            .shells
+            .iter_mut()
+            .find(|shell| shell.id == id)
+            .ok_or(EditError::ShellNotFound(id))?;
+        if shell.shear_correction == shear_correction {
+            return Ok(());
+        }
+        shell.shear_correction = shear_correction;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Shared validation for [`add_shell`](Self::add_shell): node references,
+    /// distinctness, the planar-quad geometry rules and a valid material id.
+    ///
+    /// The geometry check reuses the schema-v5 rules
+    /// ([`structural_model::validate_quad_geometry`]), so the app cannot create
+    /// a shell that v5 would reject.
+    fn validate_shell_inputs(
+        &self,
+        nodes: [NodeId; 4],
+        material_id: Option<MaterialId>,
+        thickness: f64,
+        shear_correction: f64,
+    ) -> Result<(), EditError> {
+        for node in nodes {
+            if self.node(node).is_none() {
+                return Err(EditError::NodeNotFound(node));
+            }
+        }
+        for (index, node) in nodes.iter().enumerate() {
+            if nodes[index + 1..].contains(node) {
+                return Err(EditError::InvalidShellGeometry(format!(
+                    "node N{} is used more than once",
+                    node.0
+                )));
+            }
+        }
+        validate_shell_thickness(thickness)?;
+        validate_shear_correction(shear_correction)?;
+        if let Some(material) = material_id {
+            if self.material(material).is_none() {
+                return Err(EditError::MaterialNotFound(material));
+            }
+        }
+        let coords = self.shell_coords(nodes);
+        structural_model::validate_quad_geometry(&coords)
+            .map_err(|message| EditError::InvalidShellGeometry(message.to_string()))?;
+        Ok(())
+    }
+
+    /// Global coordinates of four shell corners, in element order.
+    fn shell_coords(&self, nodes: [NodeId; 4]) -> [[f64; 3]; 4] {
+        std::array::from_fn(|index| {
+            let node = self
+                .node(nodes[index])
+                .expect("validate_shell_inputs checked the corners");
+            [node.x, node.y, node.z]
+        })
+    }
+
+    // ── Case-tagged shell pressure operations ─────────────────────────
+
+    /// Set the uniform pressure (N/m²) on a shell in the **active** case,
+    /// replacing any existing pressure for that (shell, case).
+    ///
+    /// A positive pressure acts along the shell's positive normal (its
+    /// counter-clockwise node order).  The value must be finite; `0.0` is a
+    /// valid (zero) pressure.
+    pub fn set_shell_pressure(&mut self, id: ShellId, pressure: f64) -> Result<(), EditError> {
+        if !pressure.is_finite() {
+            return Err(EditError::NonFiniteLoad);
+        }
+        if self.shell(id).is_none() {
+            return Err(EditError::ShellNotFound(id));
+        }
+        let case = self.active_case;
+        if let Some((_, existing, _)) = self
+            .shell_pressures
+            .iter_mut()
+            .find(|(shell, _, c)| *shell == id && *c == case)
+        {
+            if *existing == pressure {
+                return Ok(());
+            }
+            *existing = pressure;
+        } else {
+            self.shell_pressures.push((id, pressure, case));
+        }
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Clear the pressure on a shell in the **active** case.
+    pub fn clear_shell_pressure(&mut self, id: ShellId) -> Result<(), EditError> {
+        if self.shell(id).is_none() {
+            return Err(EditError::ShellNotFound(id));
+        }
+        let case = self.active_case;
+        let had_load = self
+            .shell_pressures
+            .iter()
+            .any(|(shell, _, c)| *shell == id && *c == case);
+        if !had_load {
+            return Ok(());
+        }
+        self.shell_pressures
+            .retain(|(shell, _, c)| !(*shell == id && *c == case));
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Pressure on a shell in the **active** case, if any.
+    pub fn shell_pressure(&self, id: ShellId) -> Option<f64> {
+        let case = self.active_case;
+        self.shell_pressures
+            .iter()
+            .find(|(shell, _, c)| *shell == id && *c == case)
+            .map(|(_, pressure, _)| *pressure)
+    }
+
+    /// Shell pressures of the **active** case (shell id + pressure).
+    pub fn shell_pressures(&self) -> Vec<(ShellId, f64)> {
+        self.shell_pressures
+            .iter()
+            .filter(|(_, _, c)| *c == self.active_case)
+            .map(|(shell, pressure, _)| (*shell, *pressure))
+            .collect()
+    }
+
+    /// Shell pressures of **every** case, with their case tag.
+    pub fn shell_pressures_all(&self) -> &[(ShellId, f64, LoadCaseId)] {
+        &self.shell_pressures
+    }
+
+    /// Shell pressures of a **specific** case (shell id + pressure).
+    pub fn shell_pressures_in(&self, case: LoadCaseId) -> Vec<(ShellId, f64)> {
+        self.shell_pressures
+            .iter()
+            .filter(|(_, _, c)| *c == case)
+            .map(|(shell, pressure, _)| (*shell, *pressure))
+            .collect()
+    }
+
+    /// Number of shell pressure records in the active case.
+    pub fn n_shell_pressures(&self) -> usize {
+        self.shell_pressures
+            .iter()
+            .filter(|(_, _, c)| *c == self.active_case)
+            .count()
     }
 
     // ── Section / material identity tables ────────────────────────────
@@ -1188,7 +1566,7 @@ impl EditModel {
 
     /// Delete a material table entry.
     ///
-    /// **Refused** while any member still references it (see
+    /// **Refused** while any member or shell still references it (see
     /// [`delete_section`](Self::delete_section)).
     pub fn delete_material(&mut self, id: MaterialId) -> Result<(), EditError> {
         if self.material(id).is_none() {
@@ -1204,6 +1582,18 @@ impl EditModel {
             return Err(EditError::MaterialInUse {
                 material: id,
                 members,
+            });
+        }
+        let shells: Vec<ShellId> = self
+            .shells
+            .iter()
+            .filter(|shell| shell.material_id == Some(id))
+            .map(|shell| shell.id)
+            .collect();
+        if !shells.is_empty() {
+            return Err(EditError::MaterialInUseByShells {
+                material: id,
+                shells,
             });
         }
         self.materials.retain(|material| material.id != id);
@@ -1413,11 +1803,14 @@ impl EditModel {
                 .collect(),
             springs: Vec::new(),
             ground_springs: Vec::new(),
+            shells: Vec::new(),
+            shell_pressures: Vec::new(),
             next_case_id: 1,
             next_combo_id: 0,
             next_node_id,
             next_member_id,
             next_connector_id: 0,
+            next_shell_id: 0,
             next_section_id: 1,
             next_material_id: 1,
             revision: 0,
@@ -1564,9 +1957,28 @@ impl EditModel {
             load.fy.to_bits().hash(&mut hasher);
             load.fz.to_bits().hash(&mut hasher);
         }
+        // Shells (id, corner order, material, thickness, shear correction).
+        self.shells.len().hash(&mut hasher);
+        for shell in &self.shells {
+            shell.id.0.hash(&mut hasher);
+            for node in shell.nodes {
+                node.0.hash(&mut hasher);
+            }
+            shell.material_id.map(|id| id.0).hash(&mut hasher);
+            shell.thickness.to_bits().hash(&mut hasher);
+            shell.shear_correction.to_bits().hash(&mut hasher);
+        }
+        // Shell pressures (with the case they belong to).
+        self.shell_pressures.len().hash(&mut hasher);
+        for (shell, pressure, case) in &self.shell_pressures {
+            shell.0.hash(&mut hasher);
+            case.0.hash(&mut hasher);
+            pressure.to_bits().hash(&mut hasher);
+        }
         // ID allocation state
         self.next_node_id.hash(&mut hasher);
         self.next_member_id.hash(&mut hasher);
+        self.next_shell_id.hash(&mut hasher);
         // Member end releases (pins) are engineering data.
         for m in &self.members {
             for r in &m.releases {
@@ -1616,9 +2028,10 @@ impl EditModel {
 
     /// Delete a node.
     ///
-    /// Fails if the node is referenced by any member.  The caller receives
-    /// the list of referencing member IDs in the error so the user can be
-    /// told which members block deletion.
+    /// Fails if the node is referenced by any member or shell.  The caller
+    /// receives the list of referencing member IDs in the error so the user
+    /// can be told which members block deletion (shells are reported by
+    /// [`EditError::NodeInUseByShells`]).
     pub fn delete_node(&mut self, id: NodeId) -> Result<(), EditError> {
         if self.nodes.iter().all(|n| n.id != id) {
             return Err(EditError::NodeNotFound(id));
@@ -1631,6 +2044,10 @@ impl EditModel {
             .collect();
         if !referencing.is_empty() {
             return Err(EditError::NodeInUse(referencing));
+        }
+        let shells = self.shells_referencing_node(id);
+        if !shells.is_empty() {
+            return Err(EditError::NodeInUseByShells(shells));
         }
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
@@ -1652,7 +2069,23 @@ impl EditModel {
     /// the "delete the selection" variant used by the viewport context menu
     /// and the ribbon Delete command.  Remaining nodes and members keep their
     /// stable IDs; only their storage order can change.
+    ///
+    /// Shells incident to the node are removed as well, together with their
+    /// pressure loads (see [`delete_node_cascade_with_shells`]
+    /// (Self::delete_node_cascade_with_shells) for the full report).
     pub fn delete_node_cascade(&mut self, id: NodeId) -> Result<Vec<MemberId>, EditError> {
+        self.delete_node_cascade_with_shells(id).map(|(members, _)| members)
+    }
+
+    /// [`delete_node_cascade`](Self::delete_node_cascade) that also reports the
+    /// shells removed by the cascade.
+    ///
+    /// One revision bump covers the node, its members, its shells and every
+    /// load removed with them.
+    pub fn delete_node_cascade_with_shells(
+        &mut self,
+        id: NodeId,
+    ) -> Result<(Vec<MemberId>, Vec<ShellId>), EditError> {
         if self.nodes.iter().all(|n| n.id != id) {
             return Err(EditError::NodeNotFound(id));
         }
@@ -1662,18 +2095,31 @@ impl EditModel {
             .filter(|m| m.node_i == id || m.node_j == id)
             .map(|m| m.id)
             .collect();
+        let removed_shells = self.shells_referencing_node(id);
         self.members.retain(|m| m.node_i != id && m.node_j != id);
+        self.shells.retain(|shell| !shell.nodes.contains(&id));
         self.member_uniform_loads
             .retain(|(mid, _, _)| !removed.contains(mid));
         self.member_point_loads
             .retain(|(mid, _, _)| !removed.contains(mid));
+        self.shell_pressures
+            .retain(|(shell, _, _)| !removed_shells.contains(shell));
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
         self.springs.retain(|s| s.node_i != id && s.node_j != id);
         self.ground_springs.retain(|g| g.node != id);
         self.bump_revision();
-        Ok(removed)
+        Ok((removed, removed_shells))
+    }
+
+    /// Shells whose four corners include `id`, in storage order.
+    pub fn shells_referencing_node(&self, id: NodeId) -> Vec<ShellId> {
+        self.shells
+            .iter()
+            .filter(|shell| shell.nodes.contains(&id))
+            .map(|shell| shell.id)
+            .collect()
     }
 
     // ── Connector operations ──────────────────────────────────────────
@@ -3138,6 +3584,15 @@ impl EditModel {
     /// their prescribed values / spring stiffnesses.  Only the loads tagged
     /// with `case` are applied, plus the members' self weight when the case
     /// has [`self_weight`](EditLoadCase::self_weight) enabled.
+    ///
+    /// Shells are added in storage order (so shell index == position in
+    /// [`shells`](Self::shells)) with their material table entry resolved to
+    /// `E` / `ν`; their pressures are added along the element's positive
+    /// normal.  A shell without a material is refused with
+    /// [`EditError::ShellMaterialMissing`] rather than guessing one.
+    ///
+    /// **Shell self-weight is not applied**: the core has no shell mass, so
+    /// `self_weight` covers frame members only.
     pub fn to_frame_model_for_case(&self, case: LoadCaseId) -> Result<FrameModel3D, EditError> {
         let case_def = self
             .load_case(case)
@@ -3165,6 +3620,39 @@ impl EditModel {
             model
                 .set_member_releases(idx, EndReleases3D::from_array(member.releases))
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        // Shells share the frame's global DOF, so a shell node and a member
+        // node are the same node.  Index == storage position, which is what
+        // the pressure loads below (and the bridge's prepared cases) use.
+        let mut shell_id_to_idx: HashMap<ShellId, usize> = HashMap::new();
+        for shell in &self.shells {
+            let material_id = shell
+                .material_id
+                .ok_or(EditError::ShellMaterialMissing(shell.id))?;
+            let material = self
+                .material(material_id)
+                .ok_or(EditError::MaterialNotFound(material_id))?;
+            let shell_material = structural_analysis::ShellMaterial::new(
+                material.e,
+                poisson_from(material.e, material.g),
+            )
+            .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            let mut nodes = [0usize; 4];
+            for (index, node) in shell.nodes.iter().enumerate() {
+                nodes[index] = *id_to_idx
+                    .get(node)
+                    .ok_or(EditError::NodeNotFound(*node))?;
+            }
+            let idx = model
+                .add_shell_quad4_with_shear(
+                    nodes,
+                    shell_material,
+                    shell.thickness,
+                    shell.shear_correction,
+                )
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            shell_id_to_idx.insert(shell.id, idx);
         }
 
         for (nid, spec) in &self.supports {
@@ -3261,9 +3749,25 @@ impl EditModel {
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
         }
 
+        // Shell pressures act on the element's flat reference surface, along
+        // its positive normal (fixed, not a follower load).
+        for (shell, pressure, c) in &self.shell_pressures {
+            if *c != case {
+                continue;
+            }
+            let idx = *shell_id_to_idx
+                .get(shell)
+                .ok_or(EditError::ShellNotFound(*shell))?;
+            model
+                .add_shell_pressure(idx, *pressure)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
         // Self weight: a global −Y line load of `w = ρ·g·A` per member length,
         // resolved into the member's (constant) local axes.  For a vertical
         // member this degenerates to a pure axial load, which is correct.
+        // Shell self-weight is **not** applied: the analysis core has no shell
+        // mass, so this flag covers frame members only.
         if case_def.self_weight {
             for member in &self.members {
                 let node_i = self
@@ -3392,6 +3896,42 @@ fn validate_material(e: f64, g: f64, rho: f64) -> Result<(), EditError> {
         )));
     }
     Ok(())
+}
+
+/// A shell thickness must be a positive finite number of metres.
+fn validate_shell_thickness(thickness: f64) -> Result<(), EditError> {
+    if !thickness.is_finite() || thickness <= 0.0 {
+        return Err(EditError::InvalidShellThickness(format!(
+            "must be finite and positive, got {thickness}"
+        )));
+    }
+    Ok(())
+}
+
+/// A Mindlin shear correction factor must be finite and lie in `(0, 1]`.
+fn validate_shear_correction(shear_correction: f64) -> Result<(), EditError> {
+    if !shear_correction.is_finite() || shear_correction <= 0.0 || shear_correction > 1.0 {
+        return Err(EditError::InvalidShearCorrection(format!(
+            "must be finite and in (0, 1], got {shear_correction}"
+        )));
+    }
+    Ok(())
+}
+
+/// Poisson's ratio from the app's `E`/`G` pair: `ν = E/(2G) − 1`.
+///
+/// The app stores `E` and `G` but not `ν`, while a shell element (like schema
+/// v5's `Material.nu`) needs one.  The inversion is used when the result is
+/// physically admissible (`-1 < ν < 0.5`); otherwise the usual steel default
+/// `0.3` is kept.  The v5 bridge applies exactly the same rule, so a shell
+/// behaves identically before and after a save/load.
+pub(crate) fn poisson_from(e: f64, g: f64) -> f64 {
+    let derived = e / (2.0 * g) - 1.0;
+    if derived.is_finite() && derived > -1.0 && derived < 0.5 {
+        derived
+    } else {
+        0.3
+    }
 }
 
 #[cfg(test)]

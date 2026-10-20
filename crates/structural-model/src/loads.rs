@@ -51,9 +51,12 @@
 //! edits and match the element-level `xi` convention used by the analysis
 //! crate.
 //!
-//! Area loads are intentionally not modelled yet; see [`Loads`].
+//! Area loads are modelled as **uniform pressure on a flat shell**
+//! ([`ShellLoad`]).  A pressure acts along the element's positive local normal
+//! in N/m² of the undeformed (flat reference) surface; see
+//! [`crate::Shell`] for the node-order convention that fixes the normal.
 
-use crate::ids::{LoadCaseId, LoadId, MemberId, NodeId};
+use crate::ids::{LoadCaseId, LoadId, MemberId, NodeId, ShellId};
 use serde::{Deserialize, Serialize};
 
 /// A concentrated load applied to a node.
@@ -256,19 +259,52 @@ impl MemberLoad {
     }
 }
 
+/// A uniform pressure load on a flat shell, belonging to one load case.
+///
+/// `pressure` is in N/m² on the element's **flat reference surface** (the
+/// undeformed quad) and is positive along the element's **positive local
+/// normal** — the right-hand-rule normal of the shell's counter-clockwise node
+/// order.  Reversing the shell's node order therefore reverses the load
+/// direction; a negative pressure acts against the normal.
+///
+/// The load is not a follower pressure: linear static analysis does not update
+/// the geometry, so the direction stays fixed at the undeformed configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShellLoad {
+    /// Stable load id (shared with nodal and member loads).
+    pub id: LoadId,
+    /// Loaded shell.
+    pub shell: ShellId,
+    /// Load case the load belongs to.
+    pub case: LoadCaseId,
+    /// Pressure in N/m², positive along the element's positive local normal.
+    pub pressure: f64,
+}
+
+impl ShellLoad {
+    /// Creates a shell pressure load. References and magnitudes are not checked
+    /// here; validation is the integrity boundary.
+    pub fn new(id: LoadId, shell: ShellId, case: LoadCaseId, pressure: f64) -> Self {
+        Self {
+            id,
+            shell,
+            case,
+            pressure,
+        }
+    }
+}
+
 /// All load magnitudes in a model, split by target kind.
 ///
-/// Insertion order is preserved. Both vectors share one [`LoadId`] namespace.
-///
-/// Area loads are deliberately absent: the model has no shell/surface
-/// elements to attach them to, and adding an `AreaLoad` enum now would imply
-/// support that neither the model nor the solver has.
+/// Insertion order is preserved. Every vector shares one [`LoadId`] namespace.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Loads {
     #[serde(default)]
     nodal: Vec<NodalLoad>,
     #[serde(default)]
     member: Vec<MemberLoad>,
+    #[serde(default)]
+    shell: Vec<ShellLoad>,
 }
 
 impl Loads {
@@ -277,14 +313,14 @@ impl Loads {
         Self::default()
     }
 
-    /// True when no nodal or member loads exist.
+    /// True when no load of any kind exists.
     pub fn is_empty(&self) -> bool {
-        self.nodal.is_empty() && self.member.is_empty()
+        self.nodal.is_empty() && self.member.is_empty() && self.shell.is_empty()
     }
 
-    /// Total number of loads of both kinds.
+    /// Total number of loads of all kinds.
     pub fn len(&self) -> usize {
-        self.nodal.len() + self.member.len()
+        self.nodal.len() + self.member.len() + self.shell.len()
     }
 
     /// All nodal loads, in insertion order.
@@ -297,6 +333,11 @@ impl Loads {
         &self.member
     }
 
+    /// All shell pressure loads, in insertion order.
+    pub fn shell(&self) -> &[ShellLoad] {
+        &self.shell
+    }
+
     /// Finds a nodal load by id.
     pub fn nodal_load(&self, id: LoadId) -> Option<&NodalLoad> {
         self.nodal.iter().find(|load| load.id == id)
@@ -307,12 +348,18 @@ impl Loads {
         self.member.iter().find(|load| load.id == id)
     }
 
-    /// All load ids of both kinds, nodal first.
+    /// Finds a shell pressure load by id.
+    pub fn shell_load(&self, id: LoadId) -> Option<&ShellLoad> {
+        self.shell.iter().find(|load| load.id == id)
+    }
+
+    /// All load ids of every kind, nodal first, shell last.
     pub fn ids(&self) -> impl Iterator<Item = LoadId> + '_ {
         self.nodal
             .iter()
             .map(|load| load.id)
             .chain(self.member.iter().map(|load| load.id))
+            .chain(self.shell.iter().map(|load| load.id))
     }
 
     pub(crate) fn contains_id(&self, id: LoadId) -> bool {
@@ -327,6 +374,10 @@ impl Loads {
         self.member.push(load);
     }
 
+    pub(crate) fn push_shell(&mut self, load: ShellLoad) {
+        self.shell.push(load);
+    }
+
     pub(crate) fn edit_nodal(&mut self, id: LoadId, edit: impl FnOnce(&mut NodalLoad)) -> bool {
         let Some(load) = self.nodal.iter_mut().find(|load| load.id == id) else {
             return false;
@@ -337,6 +388,14 @@ impl Loads {
 
     pub(crate) fn edit_member(&mut self, id: LoadId, edit: impl FnOnce(&mut MemberLoad)) -> bool {
         let Some(load) = self.member.iter_mut().find(|load| load.id == id) else {
+            return false;
+        };
+        edit(load);
+        true
+    }
+
+    pub(crate) fn edit_shell(&mut self, id: LoadId, edit: impl FnOnce(&mut ShellLoad)) -> bool {
+        let Some(load) = self.shell.iter_mut().find(|load| load.id == id) else {
             return false;
         };
         edit(load);
@@ -359,6 +418,14 @@ impl Loads {
         true
     }
 
+    pub(crate) fn remove_shell(&mut self, id: LoadId) -> bool {
+        let Some(index) = self.shell.iter().position(|load| load.id == id) else {
+            return false;
+        };
+        self.shell.remove(index);
+        true
+    }
+
     pub(crate) fn remove_nodal_on_node(&mut self, node: NodeId) {
         self.nodal.retain(|load| load.node != node);
     }
@@ -367,8 +434,13 @@ impl Loads {
         self.member.retain(keep);
     }
 
+    pub(crate) fn retain_shell_loads(&mut self, keep: impl FnMut(&ShellLoad) -> bool) {
+        self.shell.retain(keep);
+    }
+
     pub(crate) fn remove_for_case(&mut self, case: LoadCaseId) {
         self.nodal.retain(|load| load.case != case);
         self.member.retain(|load| load.case != case);
+        self.shell.retain(|load| load.case != case);
     }
 }

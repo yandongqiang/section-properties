@@ -31,8 +31,9 @@
 //!
 //! # Record ordering
 //!
-//! Nodes, members, load cases, combinations, nodal loads, member uniform loads
-//! and member point loads keep `EditModel`'s order.  Materials and sections are
+//! Nodes, members, shells, load cases, combinations, nodal loads, member
+//! uniform loads, member point loads and shell pressures keep `EditModel`'s
+//! order.  Materials and sections are
 //! emitted on first reference.  Load ids are fresh (`1..=n`) because
 //! `EditModel` has no load-id field.
 //!
@@ -65,6 +66,14 @@
 //! entities: id, end nodes, six stiffness components and the orientation
 //! reference vector all cross exactly.
 //!
+//! Flat shells are first-class v5 [`structural_model::Shell`] entities: id,
+//! corner node order, material reference, thickness and shear correction
+//! factor cross exactly, as do their uniform pressure loads (N/m² along the
+//! shell's positive normal).  A shell carries no baked scalars in the app, so
+//! its material **must** be a model material-table entry: a shell without one
+//! is reported as `shell.material` and the save is refused, rather than
+//! guessing `E`/`ν`.
+//!
 //! Fields v5 has but `EditModel` does not are reported on the return trip:
 //! stories, truss elements, rigid end offsets, translational releases,
 //! trapezoidal / global-direction / projected member loads, thermal
@@ -87,6 +96,8 @@
 //! | `supports` (`SupportSpec`) | `Node.support.restrained` + `.prescribed` | bit-exact; free entries/order normalised |
 //! | `ground_springs` | `Node.support.springs` (`NodeSpring`) | bit-exact (id, DOF, stiffness); names v5-only |
 //! | `springs` (two-node) | `Connector` | exact (ids, nodes, stiffness, `ref_vec`) |
+//! | `shells` (id, corner order, material, thickness, shear correction) | `Shell` | exact; the material **must** be a table entry |
+//! | `shell_pressures` | `ShellLoad.pressure` | exact (N/m² along the +normal) |
 //! | `load_cases` (id, name, `self_weight` bool) | `LoadCase` + `self_weight: Option<f64>` | exact (`bool` ↔ `Some(1.0)`) |
 //! | `combinations` (id, name, kind, terms / envelope sources) | `LoadCombination` (`kind` + `terms` / `envelope_sources`) | exact (case **and** combination sources, in order) |
 //! | `nodal_loads` | `NodalLoad.values` | exact |
@@ -121,19 +132,19 @@
 use crate::edit_model::{
     CombinationKind as AppCombinationKind, ComboTerm, ConnectorId, EditError, EditGroundSpring,
     EditLoadCase, EditLoadCombination, EditMaterial, EditMember, EditModel, EditNode, EditSection,
-    EditSpring, EnvelopeSourceRef, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
-    NodalLoadSpec, NodeId, SupportSpec, GRAVITY,
+    EditShell, EditSpring, EnvelopeSourceRef, LoadCaseId, MemberId, MemberPointLoad3D,
+    MemberUniformLoad3D, NodalLoadSpec, NodeId, ShellId, SupportSpec, GRAVITY,
 };
 use structural_analysis::{
     EnvelopeSource, FrameEnvelope3D, FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad,
-    FrameModel3D, SpringStiffness,
+    FrameModel3D, FrameShellLoad, SpringStiffness,
 };
 use structural_model::EndReleases;
 use structural_model::{
     CombinationKind, Connector, DatabaseSection, Dof as V5Dof, ElementKind, IdCounters, LoadCase,
     LoadCaseKind, LoadCombination, LoadDirection, LoadId, Material, MaterialId, Member, MemberLoad,
     MemberLoadKind, Model, NodalLoad, Node, NodeId as V5NodeId, NodeSpring, NodeSupport, Section,
-    SectionId, SectionProperties, SectionShape, SpringId,
+    SectionId, SectionProperties, SectionShape, Shell, ShellLoad, SpringId,
 };
 
 /// Tolerance used to decide that a reference vector is parallel to the member
@@ -633,6 +644,50 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
         }
     }
 
+    // ── Shells ────────────────────────────────────────────────────────
+    //
+    // A shell's material must be a **table entry**: the app keeps no baked
+    // shell scalars (unlike a member's `FrameSection3D`), so there is nothing
+    // to fall back on. Refusing (and reporting) is better than guessing `E`/`ν`.
+    let mut written_shells: Vec<u32> = Vec::new();
+    for shell in edit.shells() {
+        let Some(material) = shell.material_id else {
+            report.add(
+                "shell.material",
+                1,
+                format!(
+                    "shell SH{} has no material table entry and was not written; \
+                     assign a material before saving",
+                    shell.id.0
+                ),
+            );
+            continue;
+        };
+        if model.material(material).is_none() {
+            report.add(
+                "shell.material",
+                1,
+                format!(
+                    "shell SH{} references missing material Mat{} and was not written",
+                    shell.id.0, material.0
+                ),
+            );
+            continue;
+        }
+        let v5 = Shell::new(
+            structural_model::ShellId::new(shell.id.0 as u64),
+            shell.nodes.map(|node| V5NodeId::new(node.0 as u64)),
+            material,
+            shell.thickness,
+        )
+        .with_shear_correction(shell.shear_correction);
+        if let Err(error) = model.insert_shell(v5) {
+            report.add("shell.id", 1, format!("shell {}: {error}", shell.id.0));
+            continue;
+        }
+        written_shells.push(shell.id.0);
+    }
+
     // ── Load cases and combinations ───────────────────────────────────
     for case in edit.load_cases() {
         let v5 = LoadCase::new(
@@ -769,6 +824,26 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
         }
     }
 
+    // ── Shell pressures ───────────────────────────────────────────────
+    // Uniform pressure (N/m²) along the shell's positive normal. Only shells
+    // that were actually written get their loads, so a skipped shell cannot
+    // leave a dangling load behind.
+    for (shell, pressure, case) in edit.shell_pressures_all() {
+        if !written_shells.contains(&shell.0) {
+            continue;
+        }
+        let v5 = ShellLoad::new(
+            LoadId::new(next_load),
+            structural_model::ShellId::new(shell.0 as u64),
+            structural_model::LoadCaseId::new(case.0 as u64),
+            *pressure,
+        );
+        if model.insert_shell_load(v5).is_err() {
+            report.add("shell_load", 1, format!("pressure on shell {}", shell.0));
+        }
+        next_load += 1;
+    }
+
     // ── App-only counters ─────────────────────────────────────────────
     // Counters are bookkeeping: they round-trip through the v5 model without
     // being engineering entities (and without bumping the v5 revision).
@@ -776,6 +851,7 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     counters.next_node = u64::from(edit.next_node_id());
     counters.next_member = u64::from(edit.next_member_id());
     counters.next_connector = u64::from(edit.next_connector_id());
+    counters.next_shell = u64::from(edit.next_shell_id());
     // Section/material ids are `u64` in both representations.  The app's
     // counters may already be ahead of `max(id) + 1` (retired ids), and the
     // dedup path may have allocated above them, so take the largest floor.
@@ -811,13 +887,12 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
 /// The app keeps `E`/`G` (not `ν`); `E = 2G(1+ν)` is inverted when the result
 /// is physically admissible, otherwise the usual steel default `0.3` is kept.
 /// The material always carries an explicit `g`, so `ν` never changes `G`.
+///
+/// This is [`crate::edit_model::poisson_from`] — the same rule the analysis
+/// path uses to build a shell's `ShellMaterial`, so a shell has identical
+/// properties before and after a save/load.
 fn poisson_from(e: f64, g: f64) -> f64 {
-    let derived = e / (2.0 * g) - 1.0;
-    if derived.is_finite() && derived > -1.0 && derived < 0.5 {
-        derived
-    } else {
-        0.3
-    }
+    crate::edit_model::poisson_from(e, g)
 }
 
 fn intern_material(
@@ -1499,6 +1574,35 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     let next_case = saturating_counter(counters.next_load_case);
     let next_combination = saturating_counter(counters.next_load_combination);
     let next_connector = saturating_counter(counters.next_connector);
+    let next_shell = saturating_counter(counters.next_shell);
+
+    // ── Shells and their pressures ────────────────────────────────────
+    // Node order, material reference, thickness and shear correction cross
+    // exactly; the node ids are already known to exist (validation ran before
+    // the bridge).
+    let mut shells = Vec::with_capacity(model.shells().len());
+    for shell in model.shells() {
+        shells.push(EditShell {
+            id: ShellId(to_u32(shell.id.0, "shell")?),
+            nodes: [
+                NodeId(to_u32(shell.nodes[0].0, "node")?),
+                NodeId(to_u32(shell.nodes[1].0, "node")?),
+                NodeId(to_u32(shell.nodes[2].0, "node")?),
+                NodeId(to_u32(shell.nodes[3].0, "node")?),
+            ],
+            material_id: Some(shell.material),
+            thickness: shell.thickness,
+            shear_correction: shell.shear_correction,
+        });
+    }
+    let mut shell_pressures = Vec::with_capacity(model.shell_loads().len());
+    for load in model.shell_loads() {
+        shell_pressures.push((
+            ShellId(to_u32(load.shell.0, "shell")?),
+            load.pressure,
+            LoadCaseId(to_u32(load.case.0, "load case")?),
+        ));
+    }
 
     let active_case = LoadCaseId(load_cases[0].id.0);
     *edit = EditModel::from_parts(
@@ -1518,6 +1622,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     );
     edit.restore_connectors(springs, ground_springs);
     edit.restore_connector_counter(next_connector);
+    edit.restore_shells(shells, shell_pressures, next_shell);
     edit.restore_section_material_tables(
         section_table,
         material_table,
@@ -1699,8 +1804,12 @@ fn load_build(e: structural_analysis::FemError) -> EditError {
 ///
 /// * nodal forces/moments in global axes,
 /// * uniform and point member loads in member-local axes,
+/// * shell pressures (N/m² along each shell's positive normal) as
+///   [`FrameShellLoad`]s indexed by the shell's position in
+///   [`EditModel::shells`](EditModel::shells),
 /// * the members' self weight as a global `−Y` line load when the case has
-///   [`self_weight`](EditLoadCase::self_weight) enabled.
+///   [`self_weight`](EditLoadCase::self_weight) enabled (frame members only —
+///   the core has no shell mass).
 ///
 /// `frame` must be the stiffness model built from the same `edit` (any case
 /// works: `prepare` uses geometry, sections, supports and springs only).
@@ -1780,6 +1889,23 @@ pub fn frame_load_cases(
                 f_x: load.fx,
                 f_y: load.fy,
                 f_z: load.fz,
+            })
+            .map_err(load_build)?;
+        }
+
+        // Shell pressures. `shell_index` is the position in
+        // `EditModel::shells`, which is exactly how `to_frame_model_for_case`
+        // (and therefore the prepared stiffness model) numbers its shells.
+        for (shell, pressure, c) in edit.shell_pressures_all() {
+            if *c != case_def.id {
+                continue;
+            }
+            let idx = edit
+                .shell_index(*shell)
+                .ok_or(EditError::ShellNotFound(*shell))?;
+            case.add_shell_load(FrameShellLoad {
+                shell: idx,
+                pressure: *pressure,
             })
             .map_err(load_build)?;
         }

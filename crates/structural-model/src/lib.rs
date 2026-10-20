@@ -2,10 +2,10 @@
 //!
 //! UI-agnostic structural engineering model, schema **v5**.
 //!
-//! This crate is the single source of truth for nodes, members, sections,
-//! materials, supports, stories, load-case identity, load combinations and
-//! load magnitudes. It has no GUI or solver dependency. The application is not
-//! wired to it yet; this stage is additive.
+//! This crate is the single source of truth for nodes, members, flat shells,
+//! sections, materials, supports, stories, load-case identity, load
+//! combinations and load magnitudes. It has no GUI or solver dependency. The
+//! application is not wired to it yet; this stage is additive.
 //!
 //! ## Units (SI everywhere)
 //!
@@ -32,15 +32,24 @@
 //!
 //! ## Identity and references
 //!
-//! [`NodeId`], [`MemberId`], [`ConnectorId`], [`SectionId`], [`MaterialId`],
-//! [`StoryId`], [`LoadCaseId`], [`LoadCombinationId`], [`LoadId`] and
-//! [`SpringId`] are transparent newtypes over `u64`. They are allocated from
-//! counters stored in the model and are never reused after removal. Members
-//! reference sections and materials by id, so editing a section/material
-//! affects every member that uses it. A [`LoadId`] is unique across nodal and
-//! member loads. Connectors reference their two end nodes; grounded springs
-//! live on [`NodeSupport::springs`] and have their own model-wide [`SpringId`]
-//! space (`next_spring`).
+//! [`NodeId`], [`MemberId`], [`ShellId`], [`ConnectorId`], [`SectionId`],
+//! [`MaterialId`], [`StoryId`], [`LoadCaseId`], [`LoadCombinationId`],
+//! [`LoadId`] and [`SpringId`] are transparent newtypes over `u64`. They are
+//! allocated from counters stored in the model and are never reused after
+//! removal. Members reference sections and materials by id, so editing a
+//! section/material affects every member that uses it. A [`LoadId`] is unique
+//! across nodal, member and shell loads. Connectors reference their two end
+//! nodes; grounded springs live on [`NodeSupport::springs`] and have their own
+//! model-wide [`SpringId`] space (`next_spring`).
+//!
+//! ## Flat shells
+//!
+//! [`Shell`] is a four-node Mindlin plate referencing four nodes, a material
+//! and a thickness (no section). `nodes` is counter-clockwise seen from the
+//! element's positive normal, which is also the direction of a positive
+//! [`ShellLoad`] pressure. Shells are validated for non-coincident, distinct
+//! corners, non-zero area, coplanarity (`1e-6 ×` the diagonal) and a
+//! non-self-intersecting winding.
 //!
 //! ## Member orientation
 //!
@@ -60,15 +69,17 @@
 //!
 //! Removal cascades:
 //!
-//! * node → its nodal loads, incident members and connectors, and those
-//!   members' loads; its support (including every grounded spring) goes with
-//!   the node;
+//! * node → its nodal loads, incident members, connectors and shells, the
+//!   removed members' loads and the removed shells' pressure loads; its
+//!   support (including every grounded spring) goes with the node;
 //! * a grounded spring → only that spring (via [`Model::remove_node_spring`]);
-//! * section/material → referencing members and their member loads;
+//! * section → referencing members and their member loads;
+//! * material → referencing members **and shells**, and their loads;
 //! * member → its member loads;
+//! * shell → its pressure loads;
 //! * connector → only the connector;
 //! * story → `Node::story = None` (nodes and loads stay);
-//! * load case → its nodal and member loads, plus its references in
+//! * load case → its nodal, member and shell loads, plus its references in
 //!   combinations (`terms` and envelope case sources; combinations stay);
 //! * load combination → nothing but the combination itself.
 //!
@@ -76,8 +87,13 @@
 //!
 //! [`NodalLoad`] stores global `[Fx, Fy, Fz, Mx, My, Mz]`. [`MemberLoad`] is
 //! a member id, a case, and a [`MemberLoadKind`] (`Uniform`, `Trapezoid` or
-//! `Point`). See the [`loads`] module for the local-axis, sign, projection and
-//! point-position conventions. Area loads are not modelled yet.
+//! `Point`). [`ShellLoad`] is a uniform pressure (N/m²) on a shell, positive
+//! along its positive normal. See the [`loads`] module for the local-axis,
+//! sign, projection and point-position conventions.
+//!
+//! Shell **self-weight is not modelled**: v5 has no shell mass, so a load
+//! case's `self_weight` flag covers frame members only (the analysis crate
+//! likewise has no shell mass).
 //!
 //! ## Load combinations
 //!
@@ -100,17 +116,25 @@
 //! `terms`; [`ModelFile::from_json`] upgrades that to `envelope_sources` on
 //! read (the only non-verbatim read-time adaptation).
 //!
+//! Shells and shell pressure loads are additive in the same way: `Model.shells`
+//! and `Loads.shell` are `#[serde(default)]` (absent ⇒ empty, and a model with
+//! no shells writes an empty array), `Shell.shear_correction` defaults to
+//! `5/6`, and `IdCounters.next_shell` defaults to `0` (allocation clamps to at
+//! least 1 and skips taken ids), so every existing v5 document loads
+//! unchanged.
+//!
 //! ## Validation
 //!
 //! [`Model::validate`] returns structural errors: duplicate ids (including
 //! duplicate grounded-spring ids), dangling references (including a load's
-//! `case`/`node`/`member`, a connector's `start`/`end`, and an envelope's
-//! sources), identical end nodes, zero-length members, invalid material
-//! constants, invalid section geometry/properties, non-finite load magnitudes,
-//! a point load positioned outside `[0, 1]`, a connector with non-finite or
-//! negative stiffness or with no stiffness at all, a grounded spring with
-//! non-positive or non-finite stiffness, a non-zero prescribed support
-//! displacement on an unrestrained DOF, a member `ref_vec` that is
+//! `case`/`node`/`member`/`shell`, a connector's `start`/`end`, a shell's
+//! corners/material, and an envelope's sources), identical end nodes,
+//! zero-length members, invalid material constants, invalid section
+//! geometry/properties, degenerate or warped shell quads, non-finite load
+//! magnitudes, a point load positioned outside `[0, 1]`, a connector with
+//! non-finite or negative stiffness or with no stiffness at all, a grounded
+//! spring with non-positive or non-finite stiffness, a non-zero prescribed
+//! support displacement on an unrestrained DOF, a member `ref_vec` that is
 //! non-finite, zero-length or parallel to the member axis, and malformed
 //! envelope/linear reference lists (mixed kinds, empty envelopes, duplicate
 //! sources, nested or self-referential envelopes).
@@ -130,16 +154,19 @@ pub mod model;
 pub mod node;
 pub mod persistence;
 pub mod section;
+pub mod shell;
 pub mod validation;
 
 pub use connector::{Connector, STIFFNESS_COMPONENTS};
 pub use element::{ElementKind, EndReleases, Member, RigidEndOffsets};
 pub use ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
-    SpringId, StoryId,
+    ShellId, SpringId, StoryId,
 };
 pub use load::{CombinationKind, EnvelopeSource, LoadCase, LoadCaseKind, LoadCombination};
-pub use loads::{LoadDirection, LoadProjection, Loads, MemberLoad, MemberLoadKind, NodalLoad};
+pub use loads::{
+    LoadDirection, LoadProjection, Loads, MemberLoad, MemberLoadKind, NodalLoad, ShellLoad,
+};
 pub use material::Material;
 pub use model::{IdCounters, Model};
 pub use node::{Dof, Node, NodeSpring, NodeSupport, Story};
@@ -147,6 +174,9 @@ pub use persistence::{ModelFile, ModelFileError};
 pub use section::{
     DatabaseSection, ParametricShape, Point2, PolygonSection, Section, SectionProperties,
     SectionShape,
+};
+pub use shell::{
+    COPLANARITY_TOLERANCE, DEFAULT_SHEAR_CORRECTION, Shell, validate_quad_geometry,
 };
 pub use validation::{EntityKind, ModelError, Severity, ValidationReport};
 

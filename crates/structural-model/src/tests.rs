@@ -1878,3 +1878,354 @@ fn envelope_case_sources_count_as_using_a_load_case() {
         report.warnings
     );
 }
+
+// ── Shells ─────────────────────────────────────────────────────────────
+
+/// A flat 1 m × 1 m plate in the global XY plane, corners counter-clockwise
+/// seen from `+Z`, plus one material.
+fn plate() -> (Model, MaterialId, [NodeId; 4]) {
+    let mut model = Model::new();
+    let n0 = model.add_node(0.0, 0.0, 0.0);
+    let n1 = model.add_node(1.0, 0.0, 0.0);
+    let n2 = model.add_node(1.0, 1.0, 0.0);
+    let n3 = model.add_node(0.0, 1.0, 0.0);
+    let material = model.add_material("Steel", 210.0e9, 0.3, 7850.0);
+    (model, material, [n0, n1, n2, n3])
+}
+
+#[test]
+fn shell_serde_round_trip_and_pre_change_documents_load() {
+    let (mut model, material, nodes) = plate();
+    let case = model.add_load_case("Wind", LoadCaseKind::Wind);
+    let shell = model.add_shell(nodes, material, 0.02);
+    model.edit_shell(shell, |shell| {
+        shell.shear_correction = 0.80;
+        shell.name = Some("P1".to_string());
+    });
+    let load = model.add_shell_pressure(shell, case, -1500.0);
+    assert_eq!(load, LoadId::new(1), "shell loads share the LoadId space");
+    assert!(model.validate().is_ok(), "{:?}", model.validate());
+
+    let json = model.to_json().expect("serialise");
+    let restored = Model::from_json(&json).expect("deserialise");
+    assert_eq!(restored, model, "shells and pressure loads round-trip");
+
+    let shell = restored.shell(shell).expect("shell survives the trip");
+    assert_eq!(shell.nodes, nodes, "node order is preserved");
+    assert_eq!(shell.material, material);
+    assert_eq!(shell.thickness, 0.02);
+    assert_eq!(shell.shear_correction, 0.80);
+    assert_eq!(shell.name.as_deref(), Some("P1"));
+    assert_eq!(restored.shell_loads()[0].pressure, -1500.0);
+    assert_eq!(restored.shell_loads()[0].case, case);
+
+    // A pre-change document has neither a `shells` array nor a `shell` load
+    // list. Remove both keys and check the document still loads.
+    let mut legacy: Value = serde_json::from_str(&json).expect("json");
+    legacy["model"]
+        .as_object_mut()
+        .expect("model object")
+        .remove("shells");
+    legacy["model"]["loads"]
+        .as_object_mut()
+        .expect("loads object")
+        .remove("shell");
+    let legacy = Model::from_json(&serde_json::to_string(&legacy).expect("json")).expect("load");
+    assert!(legacy.shells().is_empty(), "absent shells default to empty");
+    assert!(
+        legacy.shell_loads().is_empty(),
+        "absent loads default to empty"
+    );
+    assert_eq!(legacy.nodes(), model.nodes());
+    assert_eq!(legacy.members(), model.members());
+    assert_eq!(legacy.load_cases(), model.load_cases());
+}
+
+#[test]
+fn shell_crud_and_ids_are_not_reused() {
+    let (mut model, material, nodes) = plate();
+    let id = model.add_shell(nodes, material, 0.02);
+    assert_eq!(id, ShellId::new(1));
+    assert_eq!(
+        model.shell(id).expect("shell exists").shear_correction,
+        DEFAULT_SHEAR_CORRECTION
+    );
+
+    let revision = model.revision();
+    assert!(model.edit_shell(id, |shell| shell.thickness = 0.03));
+    assert_eq!(model.revision(), revision + 1);
+    assert_eq!(model.shell(id).expect("shell").thickness, 0.03);
+    assert!(!model.edit_shell(ShellId::new(99), |_| {}));
+
+    let duplicate = model
+        .insert_shell(Shell::new(id, nodes, material, 0.02))
+        .expect_err("duplicate shell id");
+    assert_eq!(
+        duplicate,
+        ModelError::DuplicateId {
+            entity: EntityKind::Shell,
+            id: 1
+        }
+    );
+
+    model
+        .insert_shell(Shell::new(ShellId::new(7), nodes, material, 0.02))
+        .expect("explicit id");
+    assert_eq!(
+        model.add_shell(nodes, material, 0.02).get(),
+        8,
+        "explicit inserts advance the counter"
+    );
+
+    let revision = model.revision();
+    assert!(model.remove_shell(id));
+    assert_eq!(model.revision(), revision + 1);
+    assert!(model.shell(id).is_none());
+    assert!(!model.remove_shell(id), "second removal is a no-op");
+    assert_eq!(
+        model.add_shell(nodes, material, 0.02).get(),
+        9,
+        "a removed shell id is never reused"
+    );
+    assert_eq!(model.revision(), revision + 2);
+}
+
+#[test]
+fn shell_validation_rejects_bad_geometry_and_parameters() {
+    let (mut model, material, nodes) = plate();
+
+    // A well-formed shell is valid.
+    let good = model.add_shell(nodes, material, 0.02);
+    assert!(
+        model.validate().is_ok(),
+        "{:?}",
+        model.validate_report().errors
+    );
+
+    // Duplicate corner.
+    let repeated = model.add_shell([nodes[0], nodes[1], nodes[1], nodes[2]], material, 0.02);
+    assert!(
+        model
+            .validate()
+            .unwrap_err()
+            .contains(&ModelError::DuplicateShellNode {
+                shell: repeated,
+                node: nodes[1],
+            })
+    );
+    model.remove_shell(repeated);
+
+    // Collinear nodes (zero area).
+    let a = model.add_node(0.0, 2.0, 0.0);
+    let b = model.add_node(1.0, 2.0, 0.0);
+    let c = model.add_node(2.0, 2.0, 0.0);
+    let d = model.add_node(3.0, 2.0, 0.0);
+    let collinear = model.add_shell([a, b, c, d], material, 0.02);
+    let errors = model.validate().expect_err("collinear quad");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::InvalidShellGeometry { shell, .. } if *shell == collinear
+        )),
+        "{errors:?}"
+    );
+    model.remove_shell(collinear);
+
+    // Self-intersecting ("bow-tie") winding on a non-degenerate quad: the
+    // crossed diagonals leave a non-zero shoelace area, so only the
+    // segment-crossing test can reject it.
+    let w0 = model.add_node(10.0, 0.0, 0.0);
+    let w1 = model.add_node(13.0, 0.0, 0.0);
+    let w2 = model.add_node(10.0, 1.0, 0.0);
+    let w3 = model.add_node(11.0, 1.0, 0.0);
+    let bowtie = model.add_shell([w0, w1, w2, w3], material, 0.02);
+    let errors = model.validate().expect_err("self-intersecting quad");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::InvalidShellGeometry { message, .. }
+                if message.contains("winds on itself")
+        )),
+        "{errors:?}"
+    );
+    model.remove_shell(bowtie);
+
+    // Warped quad.
+    let p0 = model.add_node(20.0, 0.0, 0.0);
+    let p1 = model.add_node(21.0, 0.0, 0.0);
+    let p2 = model.add_node(21.0, 1.0, 0.0);
+    let p3 = model.add_node(20.0, 1.0, 0.1);
+    let warped = model.add_shell([p0, p1, p2, p3], material, 0.02);
+    let errors = model.validate().expect_err("warped quad");
+    assert!(
+        errors
+            .iter()
+            .any(|error| matches!(error, ModelError::WarpedShell { shell, .. } if *shell == warped)),
+        "{errors:?}"
+    );
+    model.remove_shell(warped);
+
+    // Thickness must be finite and positive; shear correction in (0, 1].
+    for (property, set) in [
+        (
+            "thickness",
+            Box::new(|shell: &mut Shell| shell.thickness = 0.0)
+                as Box<dyn Fn(&mut Shell)>,
+        ),
+        (
+            "thickness",
+            Box::new(|shell: &mut Shell| shell.thickness = f64::NAN),
+        ),
+        (
+            "shear_correction",
+            Box::new(|shell: &mut Shell| shell.shear_correction = 0.0),
+        ),
+        (
+            "shear_correction",
+            Box::new(|shell: &mut Shell| shell.shear_correction = 1.5),
+        ),
+    ] {
+        model.edit_shell(good, |shell| set(shell));
+        let errors = model.validate().expect_err(property);
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                ModelError::InvalidShellProperty { shell, property: field, .. }
+                    if *shell == good && *field == property
+            )),
+            "{property}: {errors:?}"
+        );
+    }
+    model.edit_shell(good, |shell| {
+        shell.thickness = 0.02;
+        shell.shear_correction = DEFAULT_SHEAR_CORRECTION;
+    });
+    assert!(
+        model.validate().is_ok(),
+        "{:?}",
+        model.validate_report().errors
+    );
+
+    // Missing material.
+    let dangling_material = model.add_shell(nodes, MaterialId::new(999), 0.02);
+    let errors = model.validate().expect_err("missing material");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::DanglingReference {
+                target: EntityKind::Material,
+                target_id,
+                ..
+            } if *target_id == 999
+        )),
+        "{errors:?}"
+    );
+    model.remove_shell(dangling_material);
+
+    // Missing shell for a pressure load.
+    let case = model.add_load_case("Wind", LoadCaseKind::Wind);
+    let dangling_load = model.add_shell_pressure(ShellId::new(999), case, 1000.0);
+    let errors = model.validate().expect_err("missing shell");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::DanglingReference {
+                source: EntityKind::Load,
+                source_id,
+                target: EntityKind::Shell,
+                ..
+            } if *source_id == dangling_load.0
+        )),
+        "{errors:?}"
+    );
+    model.remove_shell_load(dangling_load);
+
+    // A non-finite pressure is an InvalidLoad.
+    let non_finite = model.add_shell_pressure(good, case, f64::INFINITY);
+    let errors = model.validate().expect_err("non-finite pressure");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::InvalidLoad { load, field: "pressure", .. } if *load == non_finite
+        )),
+        "{errors:?}"
+    );
+    model.remove_shell_load(non_finite);
+    assert!(
+        model.validate().is_ok(),
+        "{:?}",
+        model.validate_report().errors
+    );
+}
+
+/// Two quads sharing the edge 1–2 of a 2 m × 1 m strip, one material, one case.
+fn shell_strip() -> (Model, MaterialId, LoadCaseId, [ShellId; 2]) {
+    let mut model = Model::new();
+    let n0 = model.add_node(0.0, 0.0, 0.0);
+    let n1 = model.add_node(1.0, 0.0, 0.0);
+    let n2 = model.add_node(1.0, 1.0, 0.0);
+    let n3 = model.add_node(0.0, 1.0, 0.0);
+    let n4 = model.add_node(2.0, 0.0, 0.0);
+    let n5 = model.add_node(2.0, 1.0, 0.0);
+    let material = model.add_material("Steel", 210.0e9, 0.3, 7850.0);
+    let case = model.add_load_case("Wind", LoadCaseKind::Wind);
+    let left = model.add_shell([n0, n1, n2, n3], material, 0.02);
+    let right = model.add_shell([n1, n4, n5, n2], material, 0.02);
+    (model, material, case, [left, right])
+}
+
+#[test]
+fn shell_cascades_bump_the_revision_once() {
+    let (mut model, material, case, [left, right]) = shell_strip();
+    let left_load = model.add_shell_pressure(left, case, 900.0);
+    let right_load = model.add_shell_pressure(right, case, -400.0);
+    let nodal = model.add_nodal_load(NodeId::new(1), case, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert!(model.validate().is_ok(), "{:?}", model.validate_report().errors);
+
+    // Shell removal prunes only that shell's loads.
+    let revision = model.revision();
+    assert!(model.remove_shell(left));
+    assert_eq!(model.revision(), revision + 1, "one bump per mutation");
+    assert!(model.shell_load(left_load).is_none());
+    assert!(model.shell_load(right_load).is_some());
+    assert!(model.nodal_load(nodal).is_some(), "other kinds are untouched");
+
+    // Material removal removes the remaining shell and its pressure load.
+    let revision = model.revision();
+    assert!(model.remove_material(material));
+    assert_eq!(model.revision(), revision + 1, "one bump per mutation");
+    assert!(model.shells().is_empty());
+    assert!(model.shell_loads().is_empty(), "pressure loads cascade");
+    assert!(model.shell_load(right_load).is_none());
+    assert!(model.nodal_load(nodal).is_some());
+
+    // Removing a load case prunes shell pressures (and nodal loads).
+    let (mut model, _material, case, [shell, _]) = shell_strip();
+    let load = model.add_shell_pressure(shell, case, 500.0);
+    let revision = model.revision();
+    assert!(model.remove_load_case(case));
+    assert_eq!(model.revision(), revision + 1);
+    assert!(model.shell_load(load).is_none());
+    assert!(model.shell(shell).is_some(), "the shell itself stays");
+
+    // Removing a shell load through the LoadId API.
+    let case = model.add_load_case("Wind 2", LoadCaseKind::Wind);
+    let load = model.add_shell_pressure(shell, case, 250.0);
+    assert!(model.remove_shell_load(load));
+    assert!(!model.remove_shell_load(load));
+}
+
+#[test]
+fn removing_a_node_cascades_to_incident_shells_and_their_loads() {
+    let (mut model, _material, case, _) = shell_strip();
+    let n2 = NodeId::new(2);
+    // Both strip shells use node 2, so removing it removes both.
+    let left_load = model.add_shell_pressure(ShellId::new(1), case, 1000.0);
+    let right_load = model.add_shell_pressure(ShellId::new(2), case, 1000.0);
+    let revision = model.revision();
+    assert!(model.remove_node(n2));
+    assert_eq!(model.revision(), revision + 1);
+    assert!(model.shells().is_empty(), "both shells touch node 2");
+    assert!(model.shell_load(left_load).is_none());
+    assert!(model.shell_load(right_load).is_none());
+}

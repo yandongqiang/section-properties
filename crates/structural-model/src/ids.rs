@@ -56,6 +56,11 @@ define_id!(
 );
 define_id!(SectionId, "Identifier of a [`crate::Section`].");
 define_id!(MaterialId, "Identifier of a [`crate::Material`].");
+define_id!(
+    ShellId,
+    "Identifier of a [`crate::Shell`] (a flat four-node shell element). Ids \
+     come from their own `next_shell` counter and are never reused."
+);
 define_id!(StoryId, "Identifier of a [`crate::Story`].");
 define_id!(LoadCaseId, "Identifier of a [`crate::LoadCase`].");
 define_id!(
@@ -64,9 +69,9 @@ define_id!(
 );
 define_id!(
     LoadId,
-    "Identifier of a nodal or member load. The id space is shared by both load \
-     kinds, so a `LoadId` is unique across [`crate::NodalLoad`] and \
-     [`crate::MemberLoad`]."
+    "Identifier of a nodal, member or shell load. The id space is shared by \
+     all load kinds, so a `LoadId` is unique across [`crate::NodalLoad`], \
+     [`crate::MemberLoad`] and [`crate::ShellLoad`]."
 );
 define_id!(
     SpringId,
