@@ -10,7 +10,7 @@ use structural_analysis::Dof3D;
 use viewport_poc::app_state::{
     ActiveResult, AnalysisKind, AnalysisStatus, ConcreteDesignStandard, DEFAULT_N_MODES,
     DesignOutcome, DesignType, EnvelopeQuantity, ModelSummary, ResultsSummary, SolverBackend,
-    SpectralAxis, SpectralCombination, SteelDesignStandard, diagram_availability,
+    SpectralAxis, SpectralCombination, SteelDesignStandard,
 };
 use viewport_poc::display::{ContourQuantity, ResultViewMode};
 use viewport_poc::edit_model::{
@@ -1192,22 +1192,10 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
             ui.checkbox(&mut app.display.show_node_labels, "Node labels");
             ui.separator();
             ui.label(theme::body("Internal-force diagrams").strong());
-            //  An envelope has no single load set behind its maximum, so a
-            //  diagram sampled from it would be wrong.  Refuse the toggle and
-            //  force it off rather than quietly drawing the maximum as a sum.
-            let diagrams = diagram_availability(app.project.active_combo_result());
-            if diagrams.enabled {
-                ui.checkbox(&mut app.display.show_diagrams, "Show diagrams");
-            } else {
-                app.display.show_diagrams = false;
-                let mut off = false;
-                let response =
-                    ui.add_enabled(false, egui::Checkbox::new(&mut off, "Show diagrams"));
-                if let Some(reason) = diagrams.reason {
-                    response.on_disabled_hover_text(reason);
-                    ui.label(theme::small(reason).color(text.help));
-                }
-            }
+            //  Envelopes draw both per-position bounds (`max` / `min`), so the
+            //  toggle is available for every displayed result — case, linear
+            //  combination or envelope.
+            ui.checkbox(&mut app.display.show_diagrams, "Show diagrams");
             ui.add_enabled_ui(app.display.show_diagrams, |ui| {
                 ui.checkbox(&mut app.display.diagram_moment, "Moment (M)");
                 ui.checkbox(&mut app.display.diagram_shear, "Shear (V)");
@@ -3368,6 +3356,14 @@ mod tests {
         governing_max: [usize; 12],
         governing_min: [usize; 12],
     ) -> viewport_poc::app_state::ComboResult {
+        // One retained source is enough for `diagrams_ready()`; the sampler
+        // itself is covered by the scene tests.
+        let source = viewport_poc::scene::EnvelopeDiagramSource {
+            index: 0,
+            name: "DL".into(),
+            result: one_member_result(max),
+            loads: Default::default(),
+        };
         viewport_poc::app_state::ComboResult {
             combination: LoadCaseId(7),
             name: "WIND".into(),
@@ -3378,6 +3374,9 @@ mod tests {
                 min: one_member_result(min),
                 governing_max: governing(governing_max),
                 governing_min: governing(governing_min),
+                diagrams: std::sync::Arc::new(viewport_poc::scene::EnvelopeDiagramData {
+                    sources: vec![source],
+                }),
             }),
         }
     }
@@ -3426,28 +3425,19 @@ mod tests {
         assert!(partial.max_line().contains("(governed by #1)"));
     }
 
-    /// `diagrams_ready()` is false for envelopes, and the UI decision turns the
-    /// toggle off with a reason while linear combinations and cases keep it.
+    /// `diagrams_ready()` is true for a solved envelope (it retained its
+    /// sources) and the toggle stays on; linear combinations and cases are
+    /// unaffected.
     #[test]
-    fn envelope_diagram_toggle_is_disabled() {
+    fn envelope_diagram_toggle_is_enabled() {
         let envelope = hand_written_envelope(
             [0.0; 12],
             [0.0; 12],
             [0usize; 12],
             [0usize; 12],
         );
-        assert!(!envelope.diagrams_ready());
-        let decision = diagram_availability(Some(&envelope));
-        assert!(!decision.enabled);
-        let reason = decision.reason.expect("a refusal carries its reason");
-        assert!(
-            reason.contains("envelope diagrams are not yet available"),
-            "unexpected wording: {reason}"
-        );
-        assert_eq!(
-            reason,
-            viewport_poc::app_state::ENVELOPE_DIAGRAMS_UNAVAILABLE
-        );
+        assert!(envelope.diagrams_ready());
+        assert!(envelope.diagram_loads().envelope().is_some());
 
         // A linear combination still allows diagrams …
         let linear = viewport_poc::app_state::ComboResult {
@@ -3459,15 +3449,9 @@ mod tests {
             envelope: None,
         };
         assert!(linear.diagrams_ready());
-        assert!(diagram_availability(Some(&linear)).enabled);
-        assert!(diagram_availability(Some(&linear)).reason.is_none());
-        // … and so does a displayed load case (no combination at all).
-        assert!(diagram_availability(None).enabled);
-        assert!(diagram_availability(None).reason.is_none());
+        assert!(linear.diagram_loads().envelope().is_none());
 
-        //  The Results panel draws the summary and disables the toggle for a
-        //  displayed envelope; enabling the flag must be switched back off so a
-        //  wrong (max-based) diagram is never drawn.
+        //  The Results panel no longer forces the toggle off for an envelope.
         let mut app = beam_app().0;
         let revision = app.project.model.as_ref().unwrap().revision();
         let backend = app.project.solver_backend();
@@ -3499,8 +3483,8 @@ mod tests {
             show_inspector(&mut app, ctx);
         });
         assert!(
-            !app.display.show_diagrams,
-            "an envelope result must force the diagram toggle off"
+            app.display.show_diagrams,
+            "an envelope must leave the diagram toggle enabled"
         );
     }
 }

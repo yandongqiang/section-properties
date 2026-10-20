@@ -5,12 +5,14 @@
 //! reference to the solver or model, so camera and selection operations
 //! cannot mutate the analysis data.
 
+use std::sync::Arc;
+
 use crate::edit_model::{
     EditModel, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId,
     SupportSpec,
 };
 use crate::project::Vec3;
-use structural_analysis::FrameAnalysisResult3D;
+use structural_analysis::{FemError, FrameAnalysisResult3D};
 
 /// Internal section forces along a 3D frame member, in the member's **local**
 /// axes (SI units: N and N·m).
@@ -49,6 +51,342 @@ impl SectionForces3D {
     }
 }
 
+/// Which member-local section force an envelope diagram reports.
+///
+/// Mirrors the components of [`SectionForces3D`] that the overlay draws.  The
+/// sampler is component-wise: an envelope of `Mz` is *not* the envelope of any
+/// other component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagramComponent {
+    /// Axial force (tension positive).
+    N,
+    /// Shear along local `+y`.
+    Vy,
+    /// Shear along local `+z`.
+    Vz,
+    /// Bending moment about local `+z` (sagging positive).
+    Mz,
+    /// Bending moment about local `+y`.
+    My,
+}
+
+impl DiagramComponent {
+    /// The scalar this component selects out of one sample.
+    pub fn value(self, f: &SectionForces3D) -> f64 {
+        match self {
+            Self::N => f.n,
+            Self::Vy => f.vy,
+            Self::Vz => f.vz,
+            Self::Mz => f.mz,
+            Self::My => f.my,
+        }
+    }
+
+    /// Short label used by the diagram legend.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::N => "N",
+            Self::Vy => "Vy",
+            Self::Vz => "Vz",
+            Self::Mz => "Mz",
+            Self::My => "My",
+        }
+    }
+}
+
+/// One retained envelope source: the solved result **and** the loads that
+/// produced it.
+///
+/// An envelope's maximum mixes sources, so the per-position bounds cannot be
+/// recovered from the envelope result alone: each source's curve needs that
+/// source's end forces (from [`result`](Self::result)) *and* its applied member
+/// loads (from [`loads`](Self::loads)).
+///
+/// # Memory
+///
+/// Retaining one source costs one [`FrameAnalysisResult3D`] (roughly
+/// `12·n_nodes + 12·n_members` floats for displacement, reactions and end
+/// forces, plus the geometry snapshot) and one [`MemberLoadSet`]
+/// (`n_members` slots plus any point loads).  An envelope over `K` sources on
+/// `N` members therefore costs `O(K·N)` — about `K` times one case result.
+/// Only envelopes retain sources; linear combinations and load cases store
+/// nothing extra.
+#[derive(Debug, Clone)]
+pub struct EnvelopeDiagramSource {
+    /// Position in the envelope's source list — the tie-break order.  Two
+    /// sources with the same extreme value are resolved by the lower index.
+    pub index: usize,
+    /// Source name at solve time (a case or linear-combination name).
+    pub name: String,
+    /// That source's solved result.
+    pub result: FrameAnalysisResult3D,
+    /// The loads applied to produce [`result`](Self::result).
+    pub loads: MemberLoadSet,
+}
+
+impl EnvelopeDiagramSource {
+    /// Length of `member` from this source's geometry snapshot.
+    pub fn member_length(&self, member: usize) -> Option<f64> {
+        member_length_of(&self.result, member)
+    }
+
+    /// Section force `component` at normalized position `xi ∈ [0, 1]`.
+    ///
+    /// Values at a point-load position are the **left-hand limit**: point
+    /// loads strictly left of the cut contribute, the load exactly at the cut
+    /// does not (the same convention as the single-result sampler).
+    pub fn value_at(
+        &self,
+        member: usize,
+        component: DiagramComponent,
+        xi: f64,
+    ) -> Option<f64> {
+        let length = self.member_length(member)?;
+        let end_forces = self.result.member_end_forces(member).ok()?;
+        let uniform = self.loads.uniform.get(member).copied().flatten();
+        let point = self.loads.point.get(member).map(Vec::as_slice).unwrap_or(&[]);
+        section_forces_at(length, end_forces, xi, uniform, point).map(|f| component.value(&f))
+    }
+}
+
+/// Every retained source of one envelope, in tie-break order.
+///
+/// The vector index is the `upper_source` / `lower_source` reported by
+/// [`envelope_diagram`] and matches the envelope's own source list exactly.
+#[derive(Debug, Clone, Default)]
+pub struct EnvelopeDiagramData {
+    /// Sources in the same order as the envelope definition.
+    pub sources: Vec<EnvelopeDiagramSource>,
+}
+
+/// One position of a per-position envelope.
+///
+/// `upper(x) = max_k f_k(x)` and `lower(x) = min_k f_k(x)` over **all**
+/// sources at that same position — not the curve of whichever source governs
+/// at an end.  `upper_source` / `lower_source` index the source list (ties keep
+/// the earliest source, matching the envelope's own tie-break).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnvelopeDiagramSample {
+    /// Distance from the member's `i` end, in metres.
+    pub x: f64,
+    /// `max_k f_k(x)`.
+    pub upper: f64,
+    /// `min_k f_k(x)`.
+    pub lower: f64,
+    /// Source index of [`upper`](Self::upper).
+    pub upper_source: usize,
+    /// Source index of [`lower`](Self::lower).
+    pub lower_source: usize,
+}
+
+/// Sample the per-position envelope of `member` for `component`.
+///
+/// # Grid
+///
+/// One **common** grid is built for every source: `samples` equally spaced
+/// positions over `[0, L]` (both ends included, exactly the grid the
+/// single-result overlay uses) plus every point-load position of every source.
+/// A load discontinuity is therefore sampled rather than interpolated across.
+/// `samples` is the base resolution; the returned length is the size of the
+/// union.  A value sampled exactly at a point load is its left-hand limit
+/// (see [`EnvelopeDiagramSource::value_at`]).
+///
+/// # Errors
+///
+/// - [`FemError::InvalidInput`] for an empty source list, `samples < 2`, a
+///   degenerate member, sources with different member lengths, or a sample that
+///   is not finite (never returned silently);
+/// - [`FemError::InvalidMember`] when `member` is out of range.
+pub fn envelope_diagram(
+    sources: &[EnvelopeDiagramSource],
+    member: usize,
+    component: DiagramComponent,
+    samples: usize,
+) -> Result<Vec<EnvelopeDiagramSample>, FemError> {
+    let first = sources.first().ok_or_else(|| {
+        FemError::InvalidInput("envelope diagram has no sources".to_string())
+    })?;
+    if samples < 2 {
+        return Err(FemError::InvalidInput(format!(
+            "an envelope diagram needs at least 2 samples per member, got {samples}"
+        )));
+    }
+    let n_members = first.result.n_members;
+    if member >= n_members {
+        return Err(FemError::InvalidMember(format!(
+            "member index {member} out of bounds (max {})",
+            n_members.saturating_sub(1)
+        )));
+    }
+    let length = first.member_length(member).ok_or_else(|| {
+        FemError::InvalidInput(format!("envelope source 0 has no geometry for member {member}"))
+    })?;
+    if !length.is_finite() || length <= 1e-12 {
+        return Err(FemError::InvalidInput(format!(
+            "envelope member {member} has a degenerate length ({length})"
+        )));
+    }
+    for (slot, source) in sources.iter().enumerate().skip(1) {
+        if source.result.n_members != n_members {
+            return Err(FemError::InvalidInput(format!(
+                "envelope source {slot} has {} members, source 0 has {n_members}; \
+                 sources must describe the same structure",
+                source.result.n_members
+            )));
+        }
+        let other = source.member_length(member).ok_or_else(|| {
+            FemError::InvalidInput(format!(
+                "envelope source {slot} has no geometry for member {member}"
+            ))
+        })?;
+        if (other - length).abs() > 1e-9 * (1.0 + length) {
+            return Err(FemError::InvalidInput(format!(
+                "envelope source {slot} has member {member} length {other}, source 0 has {length}; \
+                 sources must describe the same structure"
+            )));
+        }
+    }
+
+    // One common grid: uniform base positions plus every point-load position.
+    let mut xis: Vec<f64> = (0..samples)
+        .map(|s| s as f64 / (samples - 1) as f64)
+        .collect();
+    for source in sources {
+        for load in source.loads.point.get(member).into_iter().flatten() {
+            if load.xi.is_finite() {
+                xis.push(load.xi.clamp(0.0, 1.0));
+            }
+        }
+    }
+    xis.sort_by(f64::total_cmp);
+    xis.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+
+    let mut out = Vec::with_capacity(xis.len());
+    for &xi in &xis {
+        let mut upper = f64::NEG_INFINITY;
+        let mut lower = f64::INFINITY;
+        let mut upper_source = 0usize;
+        let mut lower_source = 0usize;
+        for (slot, source) in sources.iter().enumerate() {
+            let value = source.value_at(member, component, xi).ok_or_else(|| {
+                FemError::InvalidInput(format!(
+                    "envelope source {slot} could not be sampled at member {member}, x={}",
+                    xi * length
+                ))
+            })?;
+            if !value.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "envelope source {slot} produced a non-finite {} at member {member}, x={}",
+                    component.label(),
+                    xi * length
+                )));
+            }
+            // Strict comparisons: the earliest source keeps a tie.
+            if value > upper {
+                upper = value;
+                upper_source = slot;
+            }
+            if value < lower {
+                lower = value;
+                lower_source = slot;
+            }
+        }
+        out.push(EnvelopeDiagramSample {
+            x: xi * length,
+            upper,
+            lower,
+            upper_source,
+            lower_source,
+        });
+    }
+    Ok(out)
+}
+
+/// Member length from a solved result's geometry snapshot.
+fn member_length_of(result: &FrameAnalysisResult3D, member: usize) -> Option<f64> {
+    let (ni, nj) = *result.member_nodes.get(member)?;
+    let pi = result.node_coords.get(ni)?;
+    let pj = result.node_coords.get(nj)?;
+    let d = [pj.0 - pi.0, pj.1 - pi.1, pj.2 - pi.2];
+    let length = d[0].hypot(d[1]).hypot(d[2]);
+    length.is_finite().then_some(length)
+}
+
+/// Recover section forces from a member's local end forces plus its applied
+/// loads at normalized position `xi ∈ [0, 1]`.
+///
+/// The statics are the single source of truth for both samplers (single
+/// result and envelope), so an envelope source's curve is recovered with
+/// exactly the same formulas the linear/case overlay uses.
+///
+/// Point loads **strictly left** of the cut contribute; a load exactly at the
+/// cut does not, so a sample at a point-load position is the right-hand limit
+/// (matching the crate's `element_section_forces`).
+fn section_forces_at(
+    length: f64,
+    g: &[f64; 12],
+    xi: f64,
+    uniform: Option<MemberUniformLoad3D>,
+    point_loads: &[MemberPointLoad3D],
+) -> Option<SectionForces3D> {
+    if !length.is_finite() || length <= 1e-12 {
+        return None;
+    }
+    if !g.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+
+    let xi = xi.clamp(0.0, 1.0);
+    let x = xi * length;
+
+    // Uniform distributed load in local axes (force per unit length).
+    let (qx, qy, qz) = match uniform {
+        Some(l) if l.is_finite() => (l.qx, l.qy, l.qz),
+        _ => (0.0, 0.0, 0.0),
+    };
+
+    let mut sum_fx = 0.0;
+    let mut sum_fy = 0.0;
+    let mut sum_fz = 0.0;
+    let mut mom_y = 0.0; // Σ (x_p − x)·fz
+    let mut mom_z = 0.0; // Σ (x_p − x)·fy
+    for pl in point_loads {
+        if !pl.is_finite() {
+            continue;
+        }
+        let x_p = pl.xi * length;
+        if x_p < x {
+            sum_fx += pl.fx;
+            sum_fy += pl.fy;
+            sum_fz += pl.fz;
+            mom_y += (x_p - x) * pl.fz;
+            mom_z += (x_p - x) * pl.fy;
+        }
+    }
+
+    // Integrals of the uniform load over [0, x].
+    let qx_t = qx * x;
+    let qy_t = qy * x;
+    let qz_t = qz * x;
+
+    // Local end force at end i: `[fx, fy, fz, mx, my, mz]`.
+    let n = -(g[0] + qx_t + sum_fx);
+    let vy = g[1] + qy_t + sum_fy;
+    let vz = g[2] + qz_t + sum_fz;
+    let t = -g[3];
+    let my = -g[4] - x * g[2] - 0.5 * qz * x * x + mom_y;
+    let mz = -g[5] + x * g[1] + 0.5 * qy * x * x - mom_z;
+
+    Some(SectionForces3D {
+        n,
+        vy,
+        vz,
+        t,
+        my,
+        mz,
+    })
+}
+
 /// The **resolved** member loads of one displayed result.
 ///
 /// The model stores loads per load case, while the viewport may display a
@@ -61,12 +399,40 @@ impl SectionForces3D {
 /// [`MemberLoadSet::from_terms`] for a combination (each case's loads scaled
 /// by its combination factor and summed).  The sampler consumes the instance
 /// stored on [`ViewportScene`] via [`ViewportScene::set_diagram_loads`].
-#[derive(Debug, Clone, Default, PartialEq)]
+///
+/// # Envelope sources
+///
+/// An envelope has no single effective load set, so it leaves `uniform` /
+/// `point` empty and instead carries its retained per-source results and loads
+/// in [`envelope`](Self::envelope).  That is the channel by which the diagram
+/// overlay (which only sees the scene) learns that it must draw two bounds.
+#[derive(Debug, Clone, Default)]
 pub struct MemberLoadSet {
     /// Uniform distributed load per member (local axes), if any.
     pub uniform: Vec<Option<MemberUniformLoad3D>>,
     /// Point loads per member (local axes), in insertion order.
     pub point: Vec<Vec<MemberPointLoad3D>>,
+    /// Envelope-only: the retained sources of the displayed envelope.
+    ///
+    /// `None` for load cases and linear combinations.  Shared with the stored
+    /// [`EnvelopePayload`](crate::app_state::EnvelopePayload) so the per-frame
+    /// sync is a cheap `Arc` clone and compares by pointer identity.
+    pub envelope: Option<Arc<EnvelopeDiagramData>>,
+}
+
+/// Equality ignores the envelope payload's *contents*: the `Arc` is shared
+/// with the stored result, so pointer identity is both exact (a re-solve
+/// allocates a new one) and cheap enough for the per-frame sync.
+impl PartialEq for MemberLoadSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.uniform == other.uniform
+            && self.point == other.point
+            && match (&self.envelope, &other.envelope) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
 }
 
 impl MemberLoadSet {
@@ -75,7 +441,24 @@ impl MemberLoadSet {
         Self {
             uniform: vec![None; n_members],
             point: vec![Vec::new(); n_members],
+            envelope: None,
         }
+    }
+
+    /// The sampler set of a displayed **envelope**: no single effective loads,
+    /// but the retained per-source results and loads.
+    pub fn from_envelope(data: Arc<EnvelopeDiagramData>) -> Self {
+        Self {
+            uniform: Vec::new(),
+            point: Vec::new(),
+            envelope: Some(data),
+        }
+    }
+
+    /// The retained envelope sources, or `None` for a case / linear
+    /// combination.
+    pub fn envelope(&self) -> Option<&EnvelopeDiagramData> {
+        self.envelope.as_deref()
     }
 
     /// The loads applied by **one** load case.
@@ -606,65 +989,8 @@ impl ViewportScene {
         point_loads: &[MemberPointLoad3D],
     ) -> Option<SectionForces3D> {
         let length = self.member_length(member_idx)?;
-        if !length.is_finite() || length <= 1e-12 {
-            return None;
-        }
         let g = result.member_end_forces(member_idx).ok()?;
-        if !g.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-
-        let xi = xi.clamp(0.0, 1.0);
-        let x = xi * length;
-
-        // Uniform distributed load in local axes (force per unit length).
-        let (qx, qy, qz) = match uniform {
-            Some(l) if l.is_finite() => (l.qx, l.qy, l.qz),
-            _ => (0.0, 0.0, 0.0),
-        };
-
-        // Point loads strictly to the left of the cut (left-limit convention),
-        // matching the crate's `element_section_forces`.
-        let mut sum_fx = 0.0;
-        let mut sum_fy = 0.0;
-        let mut sum_fz = 0.0;
-        let mut mom_y = 0.0; // Σ (x_p − x)·fz
-        let mut mom_z = 0.0; // Σ (x_p − x)·fy
-        for pl in point_loads {
-            if !pl.is_finite() {
-                continue;
-            }
-            let x_p = pl.xi * length;
-            if x_p < x {
-                sum_fx += pl.fx;
-                sum_fy += pl.fy;
-                sum_fz += pl.fz;
-                mom_y += (x_p - x) * pl.fz;
-                mom_z += (x_p - x) * pl.fy;
-            }
-        }
-
-        // Integrals of the uniform load over [0, x].
-        let qx_t = qx * x;
-        let qy_t = qy * x;
-        let qz_t = qz * x;
-
-        // Local end force at end i: `[fx, fy, fz, mx, my, mz]`.
-        let n = -(g[0] + qx_t + sum_fx);
-        let vy = g[1] + qy_t + sum_fy;
-        let vz = g[2] + qz_t + sum_fz;
-        let t = -g[3];
-        let my = -g[4] - x * g[2] - 0.5 * qz * x * x + mom_y;
-        let mz = -g[5] + x * g[1] + 0.5 * qy * x * x - mom_z;
-
-        Some(SectionForces3D {
-            n,
-            vy,
-            vz,
-            t,
-            my,
-            mz,
-        })
+        section_forces_at(length, g, xi, uniform, point_loads)
     }
 
     /// Sample a member's **deformed** shape at normalized position
@@ -1310,5 +1636,238 @@ mod tests {
         assert!((s.iy - 2e-6).abs() < 1e-15);
         assert!((s.iz - 1e-6).abs() < 1e-15);
         assert!(scene.member_section(99).is_none());
+    }
+
+    // ── Envelope diagrams ──────────────────────────────────────────────
+
+    /// Simply supported beam along +X (pin at `i`, roller at `j`, torsion
+    /// restrained at `i`), the classic determinate member for envelope tests.
+    fn simply_supported(l: f64) -> (EditModel, crate::edit_model::MemberId) {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(l, 0.0, 0.0).unwrap();
+        let mem = m.add_member(a, b).unwrap();
+        m.set_member_ref_vec(mem, [0.0, 1.0, 0.0]).unwrap();
+        m.set_support(
+            a,
+            SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), None, None]),
+        )
+        .unwrap();
+        m.set_support(b, SupportSpec::pinned()).unwrap();
+        (m, mem)
+    }
+
+    /// Solve one case and pair it with that case's resolved loads.
+    fn envelope_source(
+        m: &EditModel,
+        case: LoadCaseId,
+        index: usize,
+        name: &str,
+    ) -> EnvelopeDiagramSource {
+        let result = m.to_frame_model_for_case(case).unwrap().solve().unwrap();
+        EnvelopeDiagramSource {
+            index,
+            name: name.to_string(),
+            result,
+            loads: MemberLoadSet::from_case(m, case),
+        }
+    }
+
+    fn assert_close(actual: f64, expected: f64) {
+        let tol = 1e-9 * (1.0 + expected.abs());
+        assert!(
+            (actual - expected).abs() <= tol,
+            "expected {expected}, got {actual} (tol {tol})"
+        );
+    }
+
+    /// **The anti-pattern test.**  Source A is a UDL over the whole span,
+    /// source B a point load at mid-span (`P = 0.75·q·L`).  A governs near both
+    /// supports, B governs mid-span.  A renderer that draws the end-governing
+    /// source's whole curve would report A at mid-span and be *below* the true
+    /// envelope; this fails that bug.
+    #[test]
+    fn envelope_curve_switches_governing_source_mid_span() {
+        let l = 10.0;
+        let q = 1000.0;
+        let (mut m, mem) = simply_supported(l);
+        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -q, 0.0))
+            .unwrap();
+        let b = m.add_load_case("B").unwrap();
+        m.set_active_case(b).unwrap();
+        let p = 0.75 * q * l;
+        m.add_member_point_load(mem, MemberPointLoad3D::new(0.5, 0.0, -p, 0.0))
+            .unwrap();
+        m.set_active_case(LoadCaseId(0)).unwrap();
+
+        let sources = [envelope_source(&m, LoadCaseId(0), 0, "A"), envelope_source(&m, b, 1, "B")];
+        let s = envelope_diagram(&sources, 0, DiagramComponent::Mz, 21).unwrap();
+        assert_eq!(s.len(), 21, "the mid-span point load is already on the grid");
+        assert_eq!(s[0].x, 0.0);
+        assert_eq!(s[10].x, l / 2.0);
+        assert_eq!(s[20].x, l);
+
+        // A governs at both ends (zero moment on a tie, earliest source) …
+        assert_eq!(s[0].upper_source, 0);
+        assert_eq!(s[20].upper_source, 0);
+        // … and B at mid-span.  *This* is what the end-governing-source bug
+        // gets wrong: it would keep A and peak at q·L²/8 = 12 500.
+        assert_eq!(s[10].upper_source, 1, "mid-span is governed by B");
+        assert!(
+            s[10].upper > 15_000.0,
+            "true envelope {} must exceed A's mid-span {}",
+            s[10].upper,
+            12_500.0
+        );
+        assert_close(s[10].upper, p * l / 4.0);
+        assert_close(s[10].lower, q * l * l / 8.0);
+
+        // The governing source really switches between adjacent samples.
+        let flips: Vec<usize> = s
+            .windows(2)
+            .enumerate()
+            .filter(|(_, w)| w[0].upper_source != w[1].upper_source)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(flips, vec![5, 14], "A→B at x=2.5 and B→A at x=7.5");
+    }
+
+    /// No sampled position may sit outside its own sources' range.
+    #[test]
+    fn envelope_curve_is_never_below_any_source() {
+        let l = 10.0;
+        let (mut m, mem) = simply_supported(l);
+        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -1000.0, 0.0))
+            .unwrap();
+        let b = m.add_load_case("B").unwrap();
+        m.set_active_case(b).unwrap();
+        m.add_member_point_load(mem, MemberPointLoad3D::new(0.5, 0.0, -7500.0, 0.0))
+            .unwrap();
+        let c = m.add_load_case("C").unwrap();
+        m.set_active_case(c).unwrap();
+        m.add_member_point_load(mem, MemberPointLoad3D::new(0.62, 0.0, -3000.0, 0.0))
+            .unwrap();
+        m.set_active_case(LoadCaseId(0)).unwrap();
+
+        let sources = [
+            envelope_source(&m, LoadCaseId(0), 0, "A"),
+            envelope_source(&m, b, 1, "B"),
+            envelope_source(&m, c, 2, "C"),
+        ];
+        let s = envelope_diagram(&sources, 0, DiagramComponent::Mz, 21).unwrap();
+        for sample in &s {
+            let xi = sample.x / l;
+            for (k, source) in sources.iter().enumerate() {
+                let value = source.value_at(0, DiagramComponent::Mz, xi).unwrap();
+                let tol = 1e-9 * (1.0 + value.abs());
+                assert!(
+                    sample.upper >= value - tol,
+                    "upper {} below source {k} ({value}) at x={}",
+                    sample.upper,
+                    sample.x
+                );
+                assert!(
+                    sample.lower <= value + tol,
+                    "lower {} above source {k} ({value}) at x={}",
+                    sample.lower,
+                    sample.x
+                );
+            }
+        }
+    }
+
+    /// Two symmetric point loads: the envelope is known in closed form.
+    ///
+    /// With `a = L/4` and `a = 3L/4` the exact bounds are
+    /// `upper(L/4) = 3PL/16`, `lower(L/4) = PL/16` and both equal `PL/8` at
+    /// mid-span.
+    #[test]
+    fn envelope_curve_matches_a_direct_superposition_check() {
+        let l = 10.0;
+        let p = 4000.0;
+        let (mut m, mem) = simply_supported(l);
+        m.add_member_point_load(mem, MemberPointLoad3D::new(0.25, 0.0, -p, 0.0))
+            .unwrap();
+        let b = m.add_load_case("B").unwrap();
+        m.set_active_case(b).unwrap();
+        m.add_member_point_load(mem, MemberPointLoad3D::new(0.75, 0.0, -p, 0.0))
+            .unwrap();
+        m.set_active_case(LoadCaseId(0)).unwrap();
+
+        let sources = [envelope_source(&m, LoadCaseId(0), 0, "A"), envelope_source(&m, b, 1, "B")];
+        let s = envelope_diagram(&sources, 0, DiagramComponent::Mz, 5).unwrap();
+        assert_eq!(s.len(), 5);
+
+        assert_close(s[1].upper, 3.0 * p * l / 16.0);
+        assert_close(s[1].lower, p * l / 16.0);
+        assert_close(s[2].upper, p * l / 8.0);
+        assert_close(s[2].lower, p * l / 8.0);
+        // Mirror symmetry about mid-span.
+        assert_close(s[3].upper, s[1].upper);
+        assert_close(s[3].lower, s[1].lower);
+    }
+
+    /// A point load is added to the common grid even when it is off-grid, and
+    /// the value there is the documented one-sided (left) limit.
+    #[test]
+    fn envelope_curve_includes_point_load_positions() {
+        let l = 10.0;
+        let p = 4000.0;
+        let a = 0.37;
+        let (mut m, mem) = simply_supported(l);
+        m.add_member_point_load(mem, MemberPointLoad3D::new(a, 0.0, -p, 0.0))
+            .unwrap();
+        let sources = [envelope_source(&m, LoadCaseId(0), 0, "P")];
+
+        let s = envelope_diagram(&sources, 0, DiagramComponent::Vy, 5).unwrap();
+        // 5 uniform positions (0, 2.5, 5, 7.5, 10) plus x = 3.7.
+        assert_eq!(s.len(), 6);
+        let at = s
+            .iter()
+            .find(|sample| (sample.x - a * l).abs() <= 1e-12)
+            .expect("a sample exists at the point-load position");
+
+        let left = sources[0].value_at(0, DiagramComponent::Vy, a - 1e-6).unwrap();
+        let right = sources[0].value_at(0, DiagramComponent::Vy, a + 1e-6).unwrap();
+        assert_close(at.upper, left);
+        assert_close(at.upper, at.lower);
+        assert!(
+            (right - left).abs() > 0.99 * p,
+            "shear must jump by P across the load: {left} → {right}"
+        );
+    }
+
+    /// One source: both bounds coincide with that source's own curve.
+    #[test]
+    fn envelope_single_source_curve_equals_that_source() {
+        let l = 10.0;
+        let (mut m, mem) = simply_supported(l);
+        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -800.0, 0.0))
+            .unwrap();
+        let sources = [envelope_source(&m, LoadCaseId(0), 0, "A")];
+
+        let s = envelope_diagram(&sources, 0, DiagramComponent::Mz, 7).unwrap();
+        for sample in &s {
+            assert_eq!(sample.upper, sample.lower);
+            assert_eq!(sample.upper_source, 0);
+            assert_eq!(sample.lower_source, 0);
+            let value = sources[0]
+                .value_at(0, DiagramComponent::Mz, sample.x / l)
+                .unwrap();
+            assert_close(sample.upper, value);
+        }
+    }
+
+    /// Malformed requests are rejected, never answered with `NaN` or a panic.
+    #[test]
+    fn envelope_diagram_rejects_invalid_requests() {
+        let (mut m, mem) = simply_supported(10.0);
+        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -1000.0, 0.0))
+            .unwrap();
+        let sources = [envelope_source(&m, LoadCaseId(0), 0, "A")];
+
+        assert!(envelope_diagram(&[], 0, DiagramComponent::Mz, 21).is_err());
+        assert!(envelope_diagram(&sources, 0, DiagramComponent::Mz, 1).is_err());
+        assert!(envelope_diagram(&sources, 99, DiagramComponent::Mz, 21).is_err());
     }
 }

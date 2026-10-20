@@ -5,10 +5,12 @@
 //! analysis results directly; solving is an explicit operation via
 //! [`Project::solve`].
 
+use std::sync::Arc;
+
 use section_properties::SolverSelection;
 use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
-    ConcreteMaterial, DesignCode, Dof3D, EnvelopeGoverning, ExcitationDirection,
+    ConcreteMaterial, DesignCode, Dof3D, EnvelopeGoverning, EnvelopeSource, ExcitationDirection,
     FrameAnalysisResult3D, FrameLoadCase3D, FrameLoadCombination3D, FrameModel3D, LoadSource,
     MemberDesignSpec, ModalCombination, RcDesignCode, RcDesignReport, RcMemberDesignSpec, RcSection,
     RebarMaterial, ResponseSpectrum, SectionSlenderness, SteelDesignReport, SteelMaterial,
@@ -18,7 +20,9 @@ use structural_analysis::{
 use crate::display;
 use crate::edit_model::{CombinationKind, EditModel, EnvelopeSourceRef, LoadCaseId};
 use crate::model_bridge;
-use crate::scene::{MemberLoadSet, equivalent_rectangle};
+use crate::scene::{
+    EnvelopeDiagramData, EnvelopeDiagramSource, MemberLoadSet, equivalent_rectangle,
+};
 
 // ── Messages ───────────────────────────────────────────────────────────
 
@@ -525,8 +529,10 @@ pub struct ComboResult {
     /// The **effective** member loads (`Σ factor · case loads`), used to
     /// sample the combination's diagrams — never the active editing case's.
     ///
-    /// Envelopes carry no single load set (their maximum is pieced together
-    /// from different sources) and leave this empty; see [`Self::diagrams_ready`].
+    /// Envelopes have no single effective load set (their maximum is pieced
+    /// together from different sources) and leave this empty; their per-source
+    /// results and loads live in [`EnvelopePayload::diagrams`] and reach the
+    /// sampler through [`diagram_loads`](Self::diagram_loads).
     pub loads: MemberLoadSet,
     /// Envelope-only payload: the minimum result and both governing vectors.
     pub envelope: Option<EnvelopePayload>,
@@ -540,6 +546,13 @@ pub struct EnvelopePayload {
     pub governing_max: EnvelopeGoverning,
     /// Index into the envelope's sources of each minimum component.
     pub governing_min: EnvelopeGoverning,
+    /// Retained per-source results and loads, in source (tie-break) order.
+    ///
+    /// This is what lets the per-position bounds `max_k f_k(x)` / `min_k f_k(x)`
+    /// be sampled without re-solving.  The cost is documented on
+    /// [`EnvelopeDiagramSource`](crate::scene::EnvelopeDiagramSource):
+    /// one result + one load set per source, kept for envelopes only.
+    pub diagrams: Arc<EnvelopeDiagramData>,
 }
 
 impl ComboResult {
@@ -548,13 +561,32 @@ impl ComboResult {
         self.envelope.as_ref().map(|e| &e.min)
     }
 
-    /// `true` when [`loads`](Self::loads) describes the stored result, i.e.
-    /// diagrams sampled from this combination are meaningful.
+    /// Loads the internal-force sampler uses for this combination.
     ///
-    /// False for envelopes until per-source diagram sampling lands (B3b): the
-    /// maximum mixes sources, so there is no single load set for it.
+    /// A linear combination returns its effective `Σ factor · case` loads; an
+    /// envelope returns a set carrying its retained sources (and no effective
+    /// loads — there is no single load set behind a per-component maximum).
+    pub fn diagram_loads(&self) -> MemberLoadSet {
+        match &self.envelope {
+            Some(payload) => MemberLoadSet::from_envelope(Arc::clone(&payload.diagrams)),
+            None => self.loads.clone(),
+        }
+    }
+
+    /// `true` when diagrams sampled from this combination are meaningful.
+    ///
+    /// True for a linear combination, whose stored loads describe its result,
+    /// and for an envelope that retained its sources — its two bounds are then
+    /// sampled per position from every source rather than drawn from one
+    /// governing curve.
     pub fn diagrams_ready(&self) -> bool {
-        self.kind == CombinationKind::Linear
+        match self.kind {
+            CombinationKind::Linear => true,
+            CombinationKind::Envelope => self
+                .envelope
+                .as_ref()
+                .is_some_and(|payload| !payload.diagrams.sources.is_empty()),
+        }
     }
 
     /// Name shown in the result selector and the result label.
@@ -775,38 +807,6 @@ fn source_name(sources: &[String], index: usize) -> String {
     match sources.get(index) {
         Some(name) if !name.trim().is_empty() => name.clone(),
         _ => format!("#{index}"),
-    }
-}
-
-/// Whether the diagram toggle is available for the displayed result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DiagramAvailability {
-    /// The toggle may be operated.
-    pub enabled: bool,
-    /// Why it may not be — shown as tooltip and inline hint.
-    pub reason: Option<&'static str>,
-}
-
-/// Explanation shown instead of the diagram toggle for an envelope.
-pub const ENVELOPE_DIAGRAMS_UNAVAILABLE: &str =
-    "envelope diagrams are not yet available \u{2014} the envelope maximum mixes load cases, \
-     so no single load set describes it. Switch to a linear combination or a load case.";
-
-/// Decide whether internal-force diagrams may be drawn for the displayed result.
-///
-/// `None` means a load case (or no combination) is displayed, which is always
-/// allowed.  An envelope is refused: its maximum is pieced together from
-/// different sources, so a diagram sampled from it would be wrong.
-pub fn diagram_availability(combo: Option<&ComboResult>) -> DiagramAvailability {
-    match combo {
-        Some(combo) if !combo.diagrams_ready() => DiagramAvailability {
-            enabled: false,
-            reason: Some(ENVELOPE_DIAGRAMS_UNAVAILABLE),
-        },
-        _ => DiagramAvailability {
-            enabled: true,
-            reason: None,
-        },
     }
 }
 
@@ -1578,8 +1578,11 @@ impl Project {
     ///
     /// * a displayed load case → that case's own loads (which may differ from
     ///   the active *editing* case);
-    /// * a displayed combination → the effective `Σ factor · case` loads
-    ///   stored with the combination at solve time.
+    /// * a displayed linear combination → the effective `Σ factor · case`
+    ///   loads stored with the combination at solve time;
+    /// * a displayed envelope → no effective loads, but the retained
+    ///   per-source results and loads ([`ComboResult::diagram_loads`]), which
+    ///   is what lets the overlay draw both bounds per position.
     ///
     /// While no result is current the active editing case's loads are
     /// returned, matching what the viewport draws (no diagrams are shown
@@ -1591,15 +1594,15 @@ impl Project {
                         .cases
                         .iter()
                         .find(|c| c.case == self.active_result_id)
-                        .map(|c| &c.loads),
+                        .map(|c| c.loads.clone()),
                     ActiveResult::Combination => a
                         .combinations
                         .iter()
                         .find(|c| c.combination == self.active_result_id)
-                        .map(|c| &c.loads),
+                        .map(ComboResult::diagram_loads),
                 };
                 if let Some(loads) = loads {
-                    return loads.clone();
+                    return loads;
                 }
             }
         }
@@ -1813,6 +1816,89 @@ impl Project {
             );
         }
 
+        // Retain every source's solved result **and** resolved loads so the
+        // per-position bounds can be sampled later without solving again.
+        // These are exactly the results `solve_envelope` just used — the cases
+        // and linear combinations were solved above — so keeping them costs no
+        // extra back-substitution, only memory (one result + one load set per
+        // source; see `EnvelopeDiagramSource`).
+        let mut envelope_diagrams = Vec::with_capacity(envelope_models.len());
+        for (_, envelope) in &envelope_models {
+            let mut sources = Vec::with_capacity(envelope.sources.len());
+            for (slot, source) in envelope.sources.iter().enumerate() {
+                let (name, result, loads) = match *source {
+                    EnvelopeSource::Case(index) => {
+                        let def = edit.load_cases().get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' references case {index}, \
+                                 which is not in the model",
+                                envelope.name
+                            )
+                        })?;
+                        let result = solved
+                            .cases
+                            .get(index)
+                            .ok_or_else(|| {
+                                format!(
+                                    "internal error: envelope '{}' case source {index} \
+                                     was not solved",
+                                    envelope.name
+                                )
+                            })?
+                            .result
+                            .clone();
+                        (
+                            def.name.clone(),
+                            result,
+                            MemberLoadSet::from_case(edit, def.id),
+                        )
+                    }
+                    EnvelopeSource::Combination(index) => {
+                        let (id, _) = combo_models.get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' references combination \
+                                 {index}, which is not in the model",
+                                envelope.name
+                            )
+                        })?;
+                        let def = edit.combination(*id).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' combination source {index} \
+                                 has no definition",
+                                envelope.name
+                            )
+                        })?;
+                        let result = solved
+                            .combinations
+                            .get(index)
+                            .ok_or_else(|| {
+                                format!(
+                                    "internal error: envelope '{}' combination source \
+                                     {index} was not solved",
+                                    envelope.name
+                                )
+                            })?
+                            .result
+                            .clone();
+                        let terms: Vec<(LoadCaseId, f64)> =
+                            def.terms.iter().map(|t| (t.case, t.factor)).collect();
+                        (
+                            def.name.clone(),
+                            result,
+                            MemberLoadSet::from_terms(edit, &terms),
+                        )
+                    }
+                };
+                sources.push(EnvelopeDiagramSource {
+                    index: slot,
+                    name,
+                    result,
+                    loads,
+                });
+            }
+            envelope_diagrams.push(Arc::new(EnvelopeDiagramData { sources }));
+        }
+
         // Zip the solved results back onto the model's own case/combination
         // definitions.  The prepared solve preserves the requested order, so
         // `solved.cases` pairs with `edit.load_cases()` and
@@ -1831,6 +1917,7 @@ impl Project {
 
         let mut linear_iter = solved.combinations.into_iter();
         let mut envelope_iter = envelope_results.into_iter();
+        let mut diagram_iter = envelope_diagrams.into_iter();
         let combinations: Vec<ComboResult> = edit
             .combinations()
             .iter()
@@ -1868,6 +1955,12 @@ impl Project {
                                 def.name
                             )
                         })?;
+                        let diagrams = diagram_iter.next().ok_or_else(|| {
+                            format!(
+                                "internal error: envelope combination '{}' has no retained sources",
+                                def.name
+                            )
+                        })?;
                         Ok(ComboResult {
                             combination: def.id,
                             name: def.name.clone(),
@@ -1876,14 +1969,14 @@ impl Project {
                             // reads; the label says `(max)` and the minimum
                             // travels alongside in `envelope`.
                             result: solved_envelope.max,
-                            // An envelope has no single load set: its maximum
-                            // mixes sources, so diagrams must not be sampled
-                            // from it (see `ComboResult::diagrams_ready`).
+                            // An envelope has no single effective load set; the
+                            // sampler gets its retained sources instead.
                             loads: MemberLoadSet::default(),
                             envelope: Some(EnvelopePayload {
                                 min: solved_envelope.min,
                                 governing_max: solved_envelope.governing_max,
                                 governing_min: solved_envelope.governing_min,
+                                diagrams,
                             }),
                         })
                     }
@@ -3065,9 +3158,19 @@ mod tests {
                 .iter()
                 .any(|(id, label)| *id == env && label == "ENV: WIND (max)")
         );
-        // Diagrams cannot be sampled from an envelope yet (no single load set).
-        assert!(!combo.diagrams_ready());
-        assert!(p.diagram_member_loads().uniform.is_empty());
+        // Per-position diagrams are sampled from the retained sources, in the
+        // envelope's own tie-break order.
+        assert!(combo.diagrams_ready());
+        let diagram_loads = p.diagram_member_loads();
+        assert!(diagram_loads.uniform.is_empty());
+        let retained = diagram_loads
+            .envelope()
+            .expect("an envelope carries its retained sources");
+        assert_eq!(retained.sources.len(), 2);
+        assert_eq!(retained.sources[0].name, "DL");
+        assert_eq!(retained.sources[1].name, "LL");
+        assert_eq!(retained.sources[0].index, 0);
+        assert_eq!(retained.sources[1].index, 1);
 
         // The envelope over a linear combination: the combination's tip uy is
         // 3× the DL value and governs the minimum.
