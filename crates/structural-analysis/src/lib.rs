@@ -258,6 +258,7 @@ pub use crate::response_spectrum::{
 };
 pub use crate::shell::{
     ShellAnalysisResult, ShellElement, ShellElementStress, ShellMaterial, ShellModel,
+    element_global_stiffness, element_stress_global,
 };
 pub use crate::solid::{
     SolidAnalysisResult, SolidElement, SolidElementStress, SolidMaterial, SolidModel, SolidStress,

@@ -100,9 +100,10 @@ impl BucklingResult3D {
 ///
 /// # Errors
 ///
-/// [`FemError::InvalidModel`] for an empty model, a singular (unstable) or
-/// fully restrained stiffness, or a reference load state with no compressive
-/// force (so no positive buckling factor exists); [`FemError::InvalidInput`]
+/// [`FemError::InvalidModel`] for an empty model, a model containing shell
+/// elements (shells contribute no geometric stiffness), a singular (unstable)
+/// or fully restrained stiffness, or a reference load state with no
+/// compressive force (so no positive buckling factor exists); [`FemError::InvalidInput`]
 /// if `n_modes` is zero.  Errors from the reference static solve are propagated.
 pub fn solve_buckling(model: &FrameModel3D, n_modes: usize) -> Result<BucklingResult3D, FemError> {
     if n_modes == 0 {
@@ -112,6 +113,14 @@ pub fn solve_buckling(model: &FrameModel3D, n_modes: usize) -> Result<BucklingRe
     }
     if model.n_nodes() == 0 {
         return Err(FemError::InvalidModel("model has no nodes".to_string()));
+    }
+    if model.n_shells() > 0 {
+        return Err(FemError::InvalidModel(format!(
+            "buckling analysis does not support shell elements, but the model has {} shell(s): \
+             shells contribute no geometric stiffness, so the eigenproblem would \
+             ignore their plate-buckling modes and report a wrong critical factor",
+            model.n_shells()
+        )));
     }
     if model.n_members() == 0 {
         return Err(FemError::InvalidModel("model has no members".to_string()));

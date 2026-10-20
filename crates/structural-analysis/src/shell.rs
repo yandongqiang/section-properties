@@ -576,6 +576,78 @@ impl ShellModel {
 }
 
 // ---------------------------------------------------------------------------
+// Public element-level API (for mixed assembly into a 3-D frame model)
+// ---------------------------------------------------------------------------
+
+/// Element stiffness in the **global** frame, row-major 24×24.
+///
+/// `coords` are the four node coordinates in element order (node 0 → 3);
+/// DOF indexing is `6 * node + d` with `d` in `[ux, uy, uz, rx, ry, rz]` and
+/// `node` the **local** (element-order) node, `0..=3`.  That is the same
+/// global DOF order used by
+/// [`FrameModel3D`](crate::FrameModel3D) (`6·node + dof`), so the returned
+/// block scatters into a frame model with no reordering.
+///
+/// The matrix is `K_g = R · K_l · Rᵀ` with `R` the element frame built by the
+/// same routine that [`ShellModel`] uses: its columns are `[ex, ey, ez]`,
+/// with `x` along node 0 → 1, `z` normal to the element, `y = z × x`.
+///
+/// # Winding
+///
+/// Nodes must be ordered counter-clockwise **seen from the positive local
+/// normal** (`+z`).  Reversing the order flips the normal, and therefore the
+/// sign of the bending/shear coupling terms relative to the global axes.
+///
+/// # Errors
+///
+/// [`FemError::InvalidModel`] for degenerate geometry (coincident nodes 0/1,
+/// zero area, or colinear nodes).
+pub fn element_global_stiffness(
+    elem: &ShellElement,
+    coords: &[[f64; 3]; 4],
+) -> Result<[f64; 576], FemError> {
+    let (frame, proj) = local_frame(coords)?;
+    let klocal = local_stiffness(elem, &proj)?;
+    Ok(rotate_to_global(&klocal, &frame))
+}
+
+/// Membrane/bending fields recovered from a **global** element DOF vector.
+///
+/// `u_e_global` holds the 24 element DOFs in `6 * local_node + d` order with
+/// `d` in `[ux, uy, uz, rx, ry, rz]`; the same order
+/// [`element_global_stiffness`] uses, so `u_e_global` is the slice of a
+/// [`FrameAnalysisResult3D`](crate::FrameAnalysisResult3D) displacement
+/// vector gathered at a shell's nodes.  The nodal DOF are rotated into the
+/// element frame before the membrane (plane stress) and bending (Mindlin
+/// plate) fields are evaluated, exactly as [`ShellModel`] does internally.
+///
+/// Winding follows [`element_global_stiffness`]: counter-clockwise seen from
+/// the positive local normal.
+///
+/// # Errors
+///
+/// [`FemError::InvalidInput`] if `u_e_global` is not exactly 24 long;
+/// [`FemError::InvalidModel`] for degenerate geometry.
+pub fn element_stress_global(
+    elem: &ShellElement,
+    coords: &[[f64; 3]; 4],
+    u_e_global: &[f64],
+) -> Result<ShellElementStress, FemError> {
+    if u_e_global.len() != 24 {
+        return Err(FemError::InvalidInput(format!(
+            "shell element DOF vector must have 24 components, got {}",
+            u_e_global.len()
+        )));
+    }
+    element_stress(elem, coords, u_e_global)
+}
+
+/// Validate a shell's geometry without forming its stiffness.
+pub(crate) fn validate_geometry(coords: &[[f64; 3]; 4]) -> Result<(), FemError> {
+    local_frame(coords).map(|_| ())
+}
+
+// ---------------------------------------------------------------------------
 // Element formulation
 // ---------------------------------------------------------------------------
 

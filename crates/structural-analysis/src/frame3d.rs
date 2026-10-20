@@ -142,6 +142,7 @@ use crate::loadcase3d::{
     FrameCaseResult3D, FrameCaseSet3D, FrameCombinationResult3D, FrameLoadCase3D,
     FrameLoadCombination3D,
 };
+use crate::shell::{self, ShellElement, ShellElementStress, ShellMaterial};
 use section_properties::fea::{
     SparseMatrix,
     solver::{LinearSolver, SolverRegistry, SolverSelection},
@@ -1558,6 +1559,9 @@ impl FrameSpring {
 /// Each node has 6 **global** DOFs `[ux, uy, uz, rx, ry, rz]`.
 /// DOF index: `dof(node, d) = 6·node + d`.
 ///
+/// Flat shell elements ([`add_shell_quad4`](Self::add_shell_quad4)) use the
+/// same six DOF per node, so a shell and a member meeting at a node share it.
+///
 /// # Conventions
 ///
 /// - Nodal loads are in **global** coordinates.
@@ -1579,6 +1583,8 @@ pub struct FrameModel3D {
     members: Vec<FrameElement3D>,
     /// Two-node elastic links between members.
     springs: Vec<FrameSpring>,
+    /// Flat 4-node shell elements sharing the frame's global DOF.
+    shells: Vec<ShellElement>,
     /// Grounded springs as `(node, dof, stiffness)`.
     ground_springs: Vec<(usize, usize, f64)>,
     nodal_forces: Vec<(usize, usize, f64)>,
@@ -1604,6 +1610,7 @@ impl FrameModel3D {
             nodes: Vec::new(),
             members: Vec::new(),
             springs: Vec::new(),
+            shells: Vec::new(),
             ground_springs: Vec::new(),
             nodal_forces: Vec::new(),
             fixed_dofs: Vec::new(),
@@ -1645,6 +1652,167 @@ impl FrameModel3D {
     /// The grounded springs as `(node, dof, stiffness)`.
     pub fn ground_springs(&self) -> &[(usize, usize, f64)] {
         &self.ground_springs
+    }
+
+    /// Number of flat shell elements.
+    pub fn n_shells(&self) -> usize {
+        self.shells.len()
+    }
+    /// Borrow the shell element at `idx`, or `None` if out of bounds.
+    pub fn shell(&self, idx: usize) -> Option<&ShellElement> {
+        self.shells.get(idx)
+    }
+    /// The flat shell elements, in insertion order.
+    pub fn shells(&self) -> &[ShellElement] {
+        &self.shells
+    }
+
+    /// Add a flat 4-node shell element with the default shear correction
+    /// factor (`5/6`).
+    ///
+    /// The element shares the frame's **global** DOF — `6·node + d` with
+    /// `[ux, uy, uz, rx, ry, rz]` — so a node used by a shell and by a member
+    /// is one and the same node, and a frame member framing into a plate
+    /// transfers force and moment through it.
+    ///
+    /// # Winding
+    ///
+    /// `nodes` must be ordered counter-clockwise **seen from the element's
+    /// positive local normal** (the normal follows from the node order; see
+    /// [`shell::element_global_stiffness`]).
+    ///
+    /// # Modelling limitation — drilling stiffness
+    ///
+    /// The flat shell's drilling rotation (rotation about the element normal)
+    /// is not coupled to either the membrane or the bending field; it is only
+    /// stabilised by an artificial stiffness of `1e-3 · G · t · A` on the
+    /// local-normal rotation.  A frame member framing **into** a plate
+    /// therefore appears torsionally weak about that normal: the plate offers
+    /// almost no rotational restraint there.  That is a limitation of the
+    /// flat-shell formulation, not an assembly error, and it is why shells
+    /// cannot be used for buckling or modal analysis (see [`Self::modal`] and
+    /// [`Self::buckling`]).
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `thickness` is not finite and positive;
+    /// [`FemError::InvalidModel`] if a node index is out of range, the four
+    /// indices are not distinct, or the geometry is degenerate (coincident
+    /// nodes, zero area, colinear nodes).
+    pub fn add_shell_quad4(
+        &mut self,
+        nodes: [usize; 4],
+        material: ShellMaterial,
+        thickness: f64,
+    ) -> Result<usize, FemError> {
+        self.add_shell_quad4_with_shear(
+            nodes,
+            material,
+            thickness,
+            crate::plate::DEFAULT_SHEAR_CORRECTION,
+        )
+    }
+
+    /// Add a flat 4-node shell element with an explicit shear correction
+    /// factor.
+    ///
+    /// See [`Self::add_shell_quad4`] for the DOF convention, the winding
+    /// requirement and the drilling-stiffness limitation.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `thickness` or `shear_correction` is not
+    /// finite and positive; [`FemError::InvalidModel`] if a node index is out
+    /// of range, the four indices are not distinct, or the geometry is
+    /// degenerate.
+    pub fn add_shell_quad4_with_shear(
+        &mut self,
+        nodes: [usize; 4],
+        material: ShellMaterial,
+        thickness: f64,
+        shear_correction: f64,
+    ) -> Result<usize, FemError> {
+        if !thickness.is_finite() || thickness <= 0.0 {
+            return Err(FemError::InvalidInput(format!(
+                "shell thickness must be finite and positive, got {thickness}"
+            )));
+        }
+        if !shear_correction.is_finite() || shear_correction <= 0.0 {
+            return Err(FemError::InvalidInput(format!(
+                "shear correction factor must be finite and positive, got {shear_correction}"
+            )));
+        }
+        for (i, a) in nodes.iter().enumerate() {
+            if *a >= self.nodes.len() {
+                return Err(FemError::InvalidModel(format!(
+                    "shell references node {a}, but only {} nodes exist",
+                    self.nodes.len()
+                )));
+            }
+            if nodes[i + 1..].contains(a) {
+                return Err(FemError::InvalidModel(format!(
+                    "shell has a repeated node index {a}"
+                )));
+            }
+        }
+        let coords = self.shell_coords(&nodes);
+        shell::validate_geometry(&coords)?;
+        self.shells.push(ShellElement {
+            nodes,
+            material,
+            thickness,
+            shear_correction,
+        });
+        Ok(self.shells.len() - 1)
+    }
+
+    /// Global coordinates of a shell's four nodes, in element order.
+    fn shell_coords(&self, nodes: &[usize; 4]) -> [[f64; 3]; 4] {
+        let mut coords = [[0.0_f64; 3]; 4];
+        for (i, &n) in nodes.iter().enumerate() {
+            coords[i] = [self.nodes[n].x, self.nodes[n].y, self.nodes[n].z];
+        }
+        coords
+    }
+
+    /// Recover membrane/bending fields for every shell element from a solved
+    /// result.
+    ///
+    /// The 24 element DOF are gathered from `result.displacements` at the
+    /// shell's nodes (`6·node + d`) and passed to
+    /// [`shell::element_stress_global`].  Results are returned in model shell
+    /// order, parallel to [`Self::shells`].
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `result` was not produced by a model with
+    /// the same node count; [`FemError::InvalidModel`] for degenerate shell
+    /// geometry.
+    pub fn shell_stresses(
+        &self,
+        result: &FrameAnalysisResult3D,
+    ) -> Result<Vec<ShellElementStress>, FemError> {
+        if result.n_nodes != self.n_nodes() || result.displacements.len() != self.n_dof() {
+            return Err(FemError::InvalidInput(format!(
+                "result has {} nodes / {} DOF, but this model has {} nodes / {} DOF",
+                result.n_nodes,
+                result.displacements.len(),
+                self.n_nodes(),
+                self.n_dof()
+            )));
+        }
+        let mut stresses = Vec::with_capacity(self.shells.len());
+        for elem in &self.shells {
+            let coords = self.shell_coords(&elem.nodes);
+            let mut u_e = [0.0_f64; 24];
+            for (i, &n) in elem.nodes.iter().enumerate() {
+                for d in 0..6 {
+                    u_e[6 * i + d] = result.displacements[self.dof_index(n, d)];
+                }
+            }
+            stresses.push(shell::element_stress_global(elem, &coords, &u_e)?);
+        }
+        Ok(stresses)
     }
 
     /// Add a two-node elastic link between `node_i` and `node_j`.
@@ -2512,6 +2680,33 @@ impl FrameSolver3D {
             m.local_axes(pi, pj)?;
         }
 
+        // Validate shells (solver-boundary re-validation, since the model's
+        // fields are only guarded by the `add_*` methods).
+        for (idx, s) in model.shells.iter().enumerate() {
+            for &n in &s.nodes {
+                if n >= model.nodes.len() {
+                    return Err(FemError::InvalidModel(format!(
+                        "shell {idx}: node {n} out of bounds (max {})",
+                        model.nodes.len().saturating_sub(1)
+                    )));
+                }
+            }
+            if !s.thickness.is_finite() || s.thickness <= 0.0 {
+                return Err(FemError::InvalidInput(format!(
+                    "shell {idx}: thickness must be finite and positive, got {}",
+                    s.thickness
+                )));
+            }
+            if !s.shear_correction.is_finite() || s.shear_correction <= 0.0 {
+                return Err(FemError::InvalidInput(format!(
+                    "shell {idx}: shear correction factor must be finite and \
+                     positive, got {}",
+                    s.shear_correction
+                )));
+            }
+            shell::validate_geometry(&model.shell_coords(&s.nodes))?;
+        }
+
         // Assemble global stiffness
         let mut k_global = SparseMatrix::new(n_dof);
         for m in &model.members {
@@ -2536,6 +2731,28 @@ impl FrameSolver3D {
                 for b in 0..12 {
                     if k_e[a][b] != 0.0 {
                         k_global.add(dof_map[a], dof_map[b], k_e[a][b]);
+                    }
+                }
+            }
+        }
+        // Assemble flat shell elements.  The element's 24 global DOF are
+        // `6*local_node + d`, identical to the frame's `6·node + d`, so the
+        // scatter below is a pure index gather — no rotation is applied here
+        // (the element stiffness is already global).
+        for s in &model.shells {
+            let coords = model.shell_coords(&s.nodes);
+            let k_e = shell::element_global_stiffness(s, &coords)?;
+            let mut dof_map = [0usize; 24];
+            for (i, &n) in s.nodes.iter().enumerate() {
+                for d in 0..6 {
+                    dof_map[6 * i + d] = model.dof_index(n, d);
+                }
+            }
+            for a in 0..24 {
+                for b in 0..24 {
+                    let v = k_e[a * 24 + b];
+                    if v != 0.0 {
+                        k_global.add(dof_map[a], dof_map[b], v);
                     }
                 }
             }

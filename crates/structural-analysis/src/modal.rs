@@ -143,8 +143,9 @@ pub(crate) fn assemble_lumped_mass(model: &FrameModel3D) -> Vec<f64> {
 ///
 /// # Errors
 ///
-/// [`FemError::InvalidModel`] for an empty model (no nodes/members) or a
-/// singular condensed stiffness; [`FemError::InvalidInput`] if `n_modes` is
+/// [`FemError::InvalidModel`] for an empty model (no nodes/members), a model
+/// containing shell elements (shells carry no mass, so their inertia would be
+/// silently omitted), or a singular condensed stiffness; [`FemError::InvalidInput`] if `n_modes` is
 /// zero or exceeds the number of dynamic free DOF.
 pub fn solve_modal(model: &FrameModel3D, n_modes: usize) -> Result<ModalResult3D, FemError> {
     if n_modes == 0 {
@@ -154,6 +155,14 @@ pub fn solve_modal(model: &FrameModel3D, n_modes: usize) -> Result<ModalResult3D
     }
     if model.n_nodes() == 0 {
         return Err(FemError::InvalidModel("model has no nodes".to_string()));
+    }
+    if model.n_shells() > 0 {
+        return Err(FemError::InvalidModel(format!(
+            "modal analysis does not support shell elements, but the model has {} shell(s): \
+             shells carry no lumped mass per unit area, so the assembled mass matrix \
+             would omit their inertia and the reported frequencies would be wrong",
+            model.n_shells()
+        )));
     }
     if model.n_members() == 0 {
         return Err(FemError::InvalidModel("model has no members".to_string()));
