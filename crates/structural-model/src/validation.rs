@@ -11,6 +11,7 @@ use crate::ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
     StoryId,
 };
+use crate::load::{CombinationKind, EnvelopeSource, LoadCombination};
 use crate::loads::{MemberLoad, MemberLoadKind, NodalLoad};
 use crate::model::Model;
 use crate::node::{Dof, Node};
@@ -167,6 +168,27 @@ pub enum ModelError {
         field: &'static str,
         value: f64,
     },
+    /// A **linear** combination carries envelope sources; the two reference
+    /// lists are mutually exclusive.
+    EnvelopeSourcesOnLinear { combination: LoadCombinationId },
+    /// An **envelope** combination carries linear terms; the two reference
+    /// lists are mutually exclusive.
+    TermsOnEnvelope { combination: LoadCombinationId },
+    /// An envelope combination has no sources.
+    EnvelopeWithoutSources { combination: LoadCombinationId },
+    /// An envelope lists the same source more than once (a repeat can never
+    /// change an extremum).
+    DuplicateEnvelopeSource {
+        combination: LoadCombinationId,
+        source: EnvelopeSource,
+    },
+    /// An envelope lists itself as a source.
+    SelfReferentialEnvelopeSource { combination: LoadCombinationId },
+    /// An envelope source is another envelope; envelopes do not nest.
+    NestedEnvelopeSource {
+        combination: LoadCombinationId,
+        nested: LoadCombinationId,
+    },
     /// A load magnitude (nodal component or member intensity) is non-finite.
     InvalidLoad {
         load: LoadId,
@@ -289,6 +311,36 @@ impl fmt::Display for ModelError {
             } => write!(
                 f,
                 "load combination {combination} has invalid {field}: {value}"
+            ),
+            ModelError::EnvelopeSourcesOnLinear { combination } => write!(
+                f,
+                "load combination {combination} is linear but lists envelope sources"
+            ),
+            ModelError::TermsOnEnvelope { combination } => write!(
+                f,
+                "load combination {combination} is an envelope but lists linear terms"
+            ),
+            ModelError::EnvelopeWithoutSources { combination } => write!(
+                f,
+                "load combination {combination} is an envelope with no sources"
+            ),
+            ModelError::DuplicateEnvelopeSource {
+                combination,
+                source,
+            } => write!(
+                f,
+                "load combination {combination} lists envelope source {source} more than once"
+            ),
+            ModelError::SelfReferentialEnvelopeSource { combination } => write!(
+                f,
+                "load combination {combination} is an envelope that lists itself as a source"
+            ),
+            ModelError::NestedEnvelopeSource {
+                combination,
+                nested,
+            } => write!(
+                f,
+                "load combination {combination} is an envelope whose source combination {nested} is also an envelope"
             ),
             ModelError::InvalidLoad { load, field, value } => {
                 write!(f, "load {load} has invalid {field}: {value}")
@@ -501,6 +553,7 @@ impl Model {
                     });
                 }
             }
+            validate_combination_sources(self, combination, &mut report.errors);
         }
 
         for load in self.nodal_loads() {
@@ -520,7 +573,17 @@ impl Model {
         let used_cases: BTreeSet<LoadCaseId> = self
             .load_combinations()
             .iter()
-            .flat_map(|combination| combination.terms.iter().map(|(case, _)| *case))
+            .flat_map(|combination| {
+                combination.terms.iter().map(|(case, _)| *case).chain(
+                    combination
+                        .envelope_sources
+                        .iter()
+                        .filter_map(|source| match source {
+                            EnvelopeSource::Case(case) => Some(*case),
+                            EnvelopeSource::Combination(_) => None,
+                        }),
+                )
+            })
             .collect();
 
         for section in self.sections() {
@@ -558,6 +621,79 @@ fn report_duplicates(
     for id in ids {
         if !seen.insert(id) {
             errors.push(ModelError::DuplicateId { entity, id });
+        }
+    }
+}
+
+fn validate_combination_sources(
+    model: &Model,
+    combination: &LoadCombination,
+    errors: &mut Vec<ModelError>,
+) {
+    match combination.kind {
+        CombinationKind::Linear => {
+            if !combination.envelope_sources.is_empty() {
+                errors.push(ModelError::EnvelopeSourcesOnLinear {
+                    combination: combination.id,
+                });
+            }
+        }
+        CombinationKind::Envelope => {
+            if !combination.terms.is_empty() {
+                errors.push(ModelError::TermsOnEnvelope {
+                    combination: combination.id,
+                });
+            }
+            if combination.envelope_sources.is_empty() {
+                errors.push(ModelError::EnvelopeWithoutSources {
+                    combination: combination.id,
+                });
+            }
+            let mut seen = BTreeSet::new();
+            for source in &combination.envelope_sources {
+                if !seen.insert(*source) {
+                    errors.push(ModelError::DuplicateEnvelopeSource {
+                        combination: combination.id,
+                        source: *source,
+                    });
+                    continue;
+                }
+                match *source {
+                    EnvelopeSource::Case(case) => {
+                        if model.load_case(case).is_none() {
+                            errors.push(ModelError::DanglingReference {
+                                source: EntityKind::LoadCombination,
+                                source_id: combination.id.0,
+                                target: EntityKind::LoadCase,
+                                target_id: case.0,
+                                field: "envelope_sources",
+                            });
+                        }
+                    }
+                    EnvelopeSource::Combination(other) => {
+                        if other == combination.id {
+                            errors.push(ModelError::SelfReferentialEnvelopeSource {
+                                combination: combination.id,
+                            });
+                        } else if let Some(target) = model.load_combination(other) {
+                            if target.kind == CombinationKind::Envelope {
+                                errors.push(ModelError::NestedEnvelopeSource {
+                                    combination: combination.id,
+                                    nested: other,
+                                });
+                            }
+                        } else {
+                            errors.push(ModelError::DanglingReference {
+                                source: EntityKind::LoadCombination,
+                                source_id: combination.id.0,
+                                target: EntityKind::LoadCombination,
+                                target_id: other.0,
+                                field: "envelope_sources",
+                            });
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -19,6 +19,12 @@
 //! [`MigrationError::UnsupportedSchemaVersion`] for everything else, so callers
 //! get a structured error rather than a panic.
 //!
+//! Within v5, one **additive** change needs a read-time upgrade: envelope
+//! combinations used to carry their case list as factor-1 `terms` and now use
+//! [`crate::LoadCombination::envelope_sources`]. `migrate_to_current` applies
+//! the same upgrade as [`crate::ModelFile::from_json`]; a current document
+//! with `envelope_sources` passes through untouched.
+//!
 //! TODO(next stage): implement v1–v4 converted migrations here.
 
 use crate::ModelFile;
@@ -83,5 +89,10 @@ pub fn migrate_to_current(value: Value) -> Result<ModelFile, MigrationError> {
         });
     }
 
-    serde_json::from_value(value).map_err(MigrationError::InvalidDocument)
+    let mut file: ModelFile =
+        serde_json::from_value(value).map_err(MigrationError::InvalidDocument)?;
+    // The same in-version upgrade as `ModelFile::from_json`: a pre-change
+    // envelope stored its unweighted case list as factor-1 `terms`.
+    file.model.upgrade_legacy_envelope_sources();
+    Ok(file)
 }

@@ -88,7 +88,7 @@
 //! | `ground_springs` | `Node.support.springs` (`NodeSpring`) | bit-exact (id, DOF, stiffness); names v5-only |
 //! | `springs` (two-node) | `Connector` | exact (ids, nodes, stiffness, `ref_vec`) |
 //! | `load_cases` (id, name, `self_weight` bool) | `LoadCase` + `self_weight: Option<f64>` | exact (`bool` ↔ `Some(1.0)`) |
-//! | `combinations` (id, name, kind, terms / envelope sources) | `LoadCombination` (`kind` + terms) | exact; envelope combination sources reported |
+//! | `combinations` (id, name, kind, terms / envelope sources) | `LoadCombination` (`kind` + `terms` / `envelope_sources`) | exact (case **and** combination sources, in order) |
 //! | `nodal_loads` | `NodalLoad.values` | exact |
 //! | `member_uniform_loads` | 1–3 `MemberLoadKind::Uniform` (local axes) | exact |
 //! | `member_point_loads` | 1–3 `MemberLoadKind::Point` (local axes) | exact; every record keeps its own load ids |
@@ -655,7 +655,7 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     }
 
     for combination in edit.combinations() {
-        let (kind, terms, unrepresentable) = match combination.kind {
+        let (kind, terms, envelope_sources) = match combination.kind {
             AppCombinationKind::Linear => (
                 CombinationKind::Linear,
                 combination
@@ -668,44 +668,37 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
                         )
                     })
                     .collect(),
-                None,
+                Vec::new(),
             ),
-            // v5's envelope kind is unweighted and its terms name **cases**,
-            // so an envelope maps to factor-1 case terms.  A combination
-            // source has no v5 home at all and is reported, never dropped in
-            // silence.
-            AppCombinationKind::Envelope => {
-                let mut terms = Vec::with_capacity(combination.envelope_sources.len());
-                let mut combination_sources = 0usize;
-                for source in &combination.envelope_sources {
-                    match *source {
-                        EnvelopeSourceRef::Case(case) => terms.push((
+            // An envelope is unweighted and carries its ordered sources
+            // (cases **and** linear combinations) 1:1 in v5's own
+            // `envelope_sources` list; `terms` stays empty.
+            AppCombinationKind::Envelope => (
+                CombinationKind::Envelope,
+                Vec::new(),
+                combination
+                    .envelope_sources
+                    .iter()
+                    .map(|source| match *source {
+                        EnvelopeSourceRef::Case(case) => structural_model::EnvelopeSource::Case(
                             structural_model::LoadCaseId::new(case.0 as u64),
-                            1.0,
-                        )),
-                        EnvelopeSourceRef::Combination(_) => combination_sources += 1,
-                    }
-                }
-                (
-                    CombinationKind::Envelope,
-                    terms,
-                    (combination_sources > 0).then_some(combination_sources),
-                )
-            }
+                        ),
+                        EnvelopeSourceRef::Combination(other) => {
+                            structural_model::EnvelopeSource::Combination(
+                                structural_model::LoadCombinationId::new(other.0 as u64),
+                            )
+                        }
+                    })
+                    .collect(),
+            ),
         };
-        if let Some(count) = unrepresentable {
-            report.add(
-                "combination.envelope_source",
-                count,
-                "schema v5 envelope combinations list cases only; combination sources are dropped",
-            );
-        }
         let v5 = LoadCombination::new(
             structural_model::LoadCombinationId::new(combination.id.0 as u64),
             combination.name.clone(),
             kind,
             terms,
-        );
+        )
+        .with_envelope_sources(envelope_sources);
         if let Err(error) = model.insert_combination(v5) {
             report.add(
                 "combination.id",
@@ -1286,19 +1279,41 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
                 factor: *factor,
             });
         }
-        // An envelope carries its sources in the app's own list; v5 stores
-        // them as factor-1 case terms (its envelope kind is unweighted), so
-        // the terms are moved across to the source list here, in order — the
-        // order is the envelope's tie-break priority.
         let kind = match combination.kind {
             CombinationKind::Linear => AppCombinationKind::Linear,
             CombinationKind::Envelope => AppCombinationKind::Envelope,
         };
+        // An envelope's sources cross 1:1, in order — the order is the
+        // envelope's tie-break priority.  A source combination id is carried
+        // as-is; `validate_combination` reports dangling/nested ids with the
+        // combination's name when the model is solved.
         let envelope_sources = if kind == AppCombinationKind::Envelope {
-            terms
-                .iter()
-                .map(|t| EnvelopeSourceRef::Case(t.case))
-                .collect()
+            if combination.envelope_sources.is_empty() {
+                // Pre-`envelope_sources` v5 documents stored the unweighted
+                // case list as factor-1 terms. `ModelFile::from_json` upgrades
+                // them on read; this fallback covers a model built directly in
+                // memory with the legacy shape.
+                terms
+                    .iter()
+                    .map(|term| EnvelopeSourceRef::Case(term.case))
+                    .collect()
+            } else {
+                combination
+                    .envelope_sources
+                    .iter()
+                    .map(|source| match *source {
+                        structural_model::EnvelopeSource::Case(case) => Ok(
+                            EnvelopeSourceRef::Case(LoadCaseId(to_u32(case.0, "load case")?)),
+                        ),
+                        structural_model::EnvelopeSource::Combination(other) => {
+                            Ok(EnvelopeSourceRef::Combination(LoadCaseId(to_u32(
+                                other.0,
+                                "load combination",
+                            )?)))
+                        }
+                    })
+                    .collect::<Result<Vec<_>, BridgeError>>()?
+            }
         } else {
             Vec::new()
         };

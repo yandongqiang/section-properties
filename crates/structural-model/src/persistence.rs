@@ -18,6 +18,21 @@
 //! [`crate::Model::validate`]. Import flows may need to load a temporarily
 //! invalid model (for example while repairing references), so validation is an
 //! explicit boundary.
+//!
+//! # Schema evolution within v5
+//!
+//! v5 is additive: a field may appear without a version bump when its absence
+//! is meaningful. [`crate::LoadCombination::envelope_sources`] is such a
+//! field — missing on pre-change documents (empty list), omitted when empty
+//! (linear combinations keep their exact old JSON).
+//!
+//! One shape needs more than a default: before envelope sources existed, an
+//! envelope combination stored its unweighted case list as factor-1 `terms`.
+//! `from_json` upgrades that legacy shape to
+//! [`crate::EnvelopeSource::Case`]s via
+//! `Model::upgrade_legacy_envelope_sources`, so old files load into the
+//! current invariant (envelope ⇒ no `terms`). Linear combinations are never
+//! rewritten.
 
 use crate::SCHEMA_VERSION;
 use crate::model::Model;
@@ -80,7 +95,9 @@ impl ModelFile {
                 supported: SCHEMA_VERSION,
             });
         }
-        serde_json::from_value(value).map_err(ModelFileError::Json)
+        let mut file: Self = serde_json::from_value(value).map_err(ModelFileError::Json)?;
+        file.model.upgrade_legacy_envelope_sources();
+        Ok(file)
     }
 }
 

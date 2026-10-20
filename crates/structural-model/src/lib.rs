@@ -68,8 +68,8 @@
 //! * member → its member loads;
 //! * connector → only the connector;
 //! * story → `Node::story = None` (nodes and loads stay);
-//! * load case → its nodal and member loads, plus its terms in combinations
-//!   (combinations stay);
+//! * load case → its nodal and member loads, plus its references in
+//!   combinations (`terms` and envelope case sources; combinations stay);
 //! * load combination → nothing but the combination itself.
 //!
 //! ## Loads
@@ -79,6 +79,13 @@
 //! `Point`). See the [`loads`] module for the local-axis, sign, projection and
 //! point-position conventions. Area loads are not modelled yet.
 //!
+//! ## Load combinations
+//!
+//! [`LoadCombination`] is linear (`terms`: `(case, factor)` pairs) or an
+//! envelope (`envelope_sources`: unweighted cases **or linear combinations**,
+//! in tie-break priority order). The two lists are mutually exclusive and
+//! envelopes do not nest; [`Model::validate`] enforces both.
+//!
 //! ## Schema and migration
 //!
 //! [`SCHEMA_VERSION`] is `5`. [`ModelFile`] is the JSON envelope
@@ -86,18 +93,27 @@
 //! write it, and `from_json` rejects other versions. Migration of v1–v4 is
 //! intentionally a stub in [`migrate`] for the next stage.
 //!
+//! Schema v5 is **additive** within the version: [`LoadCombination::envelope_sources`]
+//! arrived without a bump, defaults to empty when absent, and is omitted when
+//! empty, so pre-change documents load unchanged and linear-combination JSON
+//! is byte-identical. A pre-change envelope stored its factor-1 case list in
+//! `terms`; [`ModelFile::from_json`] upgrades that to `envelope_sources` on
+//! read (the only non-verbatim read-time adaptation).
+//!
 //! ## Validation
 //!
 //! [`Model::validate`] returns structural errors: duplicate ids (including
 //! duplicate grounded-spring ids), dangling references (including a load's
-//! `case`/`node`/`member` and a connector's `start`/`end`), identical end
-//! nodes, zero-length members, invalid material constants, invalid section
-//! geometry/properties, non-finite load magnitudes, a point load positioned
-//! outside `[0, 1]`, a connector with non-finite or negative stiffness or
-//! with no stiffness at all, a grounded spring with non-positive or
-//! non-finite stiffness, a non-zero prescribed support displacement on an
-//! unrestrained DOF, and a member `ref_vec` that is non-finite, zero-length
-//! or parallel to the member axis.
+//! `case`/`node`/`member`, a connector's `start`/`end`, and an envelope's
+//! sources), identical end nodes, zero-length members, invalid material
+//! constants, invalid section geometry/properties, non-finite load magnitudes,
+//! a point load positioned outside `[0, 1]`, a connector with non-finite or
+//! negative stiffness or with no stiffness at all, a grounded spring with
+//! non-positive or non-finite stiffness, a non-zero prescribed support
+//! displacement on an unrestrained DOF, a member `ref_vec` that is
+//! non-finite, zero-length or parallel to the member axis, and malformed
+//! envelope/linear reference lists (mixed kinds, empty envelopes, duplicate
+//! sources, nested or self-referential envelopes).
 //! [`Model::validate_report`] additionally returns warnings for unreferenced
 //! but harmless sections/materials/load cases.
 
@@ -122,7 +138,7 @@ pub use ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
     SpringId, StoryId,
 };
-pub use load::{CombinationKind, LoadCase, LoadCaseKind, LoadCombination};
+pub use load::{CombinationKind, EnvelopeSource, LoadCase, LoadCaseKind, LoadCombination};
 pub use loads::{LoadDirection, LoadProjection, Loads, MemberLoad, MemberLoadKind, NodalLoad};
 pub use material::Material;
 pub use model::{IdCounters, Model};

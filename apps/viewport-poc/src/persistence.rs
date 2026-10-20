@@ -3798,6 +3798,231 @@ mod tests {
         assert_eq!(back.fingerprint(), m.fingerprint());
     }
 
+    /// An envelope whose sources are a **case** and **linear combinations**
+    /// crosses v5 exactly: kinds, order and source identity survive, nothing
+    /// is reported as unrepresentable.
+    #[test]
+    fn envelope_over_combinations_round_trips() {
+        use crate::edit_model::{CombinationKind, ComboTerm, EnvelopeSourceRef, LoadCaseId};
+
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.fix_node(a).unwrap();
+        let dead = LoadCaseId(0);
+        let live = m.add_load_case("LL").unwrap();
+        let wind = m.add_load_case("WL").unwrap();
+
+        let uls = m.add_load_combination("1.35DL+1.4LL").unwrap();
+        m.set_combination_terms(
+            uls,
+            vec![
+                ComboTerm {
+                    case: dead,
+                    factor: 1.35,
+                },
+                ComboTerm {
+                    case: live,
+                    factor: 1.4,
+                },
+            ],
+        )
+        .unwrap();
+        let uplift = m.add_load_combination("1.0DL+1.4WL").unwrap();
+        m.set_combination_terms(
+            uplift,
+            vec![
+                ComboTerm {
+                    case: dead,
+                    factor: 1.0,
+                },
+                ComboTerm {
+                    case: wind,
+                    factor: 1.4,
+                },
+            ],
+        )
+        .unwrap();
+
+        let envelope = m
+            .add_load_combination_with_kind("ENV", CombinationKind::Envelope)
+            .unwrap();
+        let sources = vec![
+            EnvelopeSourceRef::Combination(uls),
+            EnvelopeSourceRef::Case(wind),
+            EnvelopeSourceRef::Combination(uplift),
+        ];
+        m.set_combination_envelope_sources(envelope, sources.clone())
+            .unwrap();
+
+        // The formerly reported gap must be gone: no combination field is
+        // lossy any more.
+        let (v5, report) = model_bridge::to_model(&m);
+        assert!(
+            report
+                .unrepresented
+                .iter()
+                .all(|entry| !entry.field.starts_with("combination")),
+            "combinations must cross without a report: {report:?}"
+        );
+        let v5_envelope = v5
+            .load_combination(structural_model::LoadCombinationId::new(envelope.0 as u64))
+            .expect("the envelope reaches v5");
+        assert!(v5_envelope.terms.is_empty(), "sources, not terms");
+        assert_eq!(
+            v5_envelope.envelope_sources,
+            vec![
+                structural_model::EnvelopeSource::Combination(
+                    structural_model::LoadCombinationId::new(uls.0 as u64)
+                ),
+                structural_model::EnvelopeSource::Case(structural_model::LoadCaseId::new(
+                    wind.0 as u64
+                )),
+                structural_model::EnvelopeSource::Combination(
+                    structural_model::LoadCombinationId::new(uplift.0 as u64)
+                ),
+            ]
+        );
+
+        let json = serialize_project(&m).expect("save an envelope over combinations");
+        assert!(
+            json.contains("\"envelope_sources\""),
+            "the sources must be on disk: {json}"
+        );
+
+        let loaded = deserialize_loaded_project(&json).expect("reload");
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .all(|warning| !warning.contains("combination")),
+            "no combination warning may be produced: {:?}",
+            loaded.warnings
+        );
+
+        let restored = loaded
+            .model
+            .combination(envelope)
+            .expect("envelope reloads");
+        assert_eq!(restored.kind, CombinationKind::Envelope);
+        assert_eq!(
+            restored.envelope_sources, sources,
+            "kind, order and source identity must be preserved"
+        );
+        assert!(restored.terms.is_empty(), "an envelope has no linear terms");
+        assert_eq!(loaded.model.fingerprint(), m.fingerprint());
+    }
+
+    /// A nested envelope (constructed behind the setter's back) is refused by
+    /// schema validation when saving and by `validate_combination` when
+    /// solving, with a named error and no mutation of the model.
+    #[test]
+    fn envelope_nesting_is_rejected_on_save_and_on_solve() {
+        use crate::edit_model::{
+            CombinationKind, ComboTerm, EditError, EnvelopeSourceRef, LoadCaseId,
+        };
+
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.fix_node(a).unwrap();
+        let dead = LoadCaseId(0);
+
+        // INNER starts linear so OUTER may legally name it.
+        let inner = m.add_load_combination("INNER").unwrap();
+        m.set_combination_terms(
+            inner,
+            vec![ComboTerm {
+                case: dead,
+                factor: 1.0,
+            }],
+        )
+        .unwrap();
+        let outer = m
+            .add_load_combination_with_kind("OUTER", CombinationKind::Envelope)
+            .unwrap();
+        m.set_combination_envelope_sources(outer, vec![EnvelopeSourceRef::Combination(inner)])
+            .unwrap();
+
+        // Turn INNER into an envelope afterwards: the model now holds a nested
+        // envelope even though the setter would have refused it.
+        m.set_combination_kind(inner, CombinationKind::Envelope)
+            .unwrap();
+        m.set_combination_envelope_sources(inner, vec![EnvelopeSourceRef::Case(dead)])
+            .unwrap();
+
+        // Save: schema validation names the nested pair (by id).
+        let fingerprint = m.fingerprint();
+        let revision = m.revision();
+        let error = serialize_project(&m).expect_err("a nested envelope must not save");
+        assert!(
+            matches!(error, PersistenceError::Validation(_)),
+            "{error:?}"
+        );
+        let text = error.to_string();
+        assert!(text.contains("also an envelope"), "{text}");
+        assert!(text.contains(&format!("combination {}", outer.0)), "{text}");
+        assert!(text.contains(&format!("combination {}", inner.0)), "{text}");
+        assert_eq!(m.fingerprint(), fingerprint, "a refused save cannot mutate");
+        assert_eq!(m.revision(), revision, "a refused save cannot mutate");
+
+        // Solve: the combination gate names both combinations.
+        let error = m
+            .validate_combination(m.combination(outer).unwrap())
+            .expect_err("a nested envelope must not solve");
+        assert!(
+            matches!(error, EditError::NestedEnvelope(_, _)),
+            "{error:?}"
+        );
+        let text = error.message();
+        assert!(text.contains("OUTER"), "{text}");
+        assert!(text.contains("INNER"), "{text}");
+        assert_eq!(
+            m.fingerprint(),
+            fingerprint,
+            "a refused solve cannot mutate"
+        );
+    }
+
+    /// A pre-change v5 file (no `envelope_sources` key) loads, and re-saving a
+    /// linear combination keeps its JSON exactly — no key is added.
+    #[test]
+    fn pre_change_v5_linear_combination_resaves_unchanged() {
+        let json = r#"{
+            "version": 5,
+            "model": {
+                "load_cases": [
+                    {"id": 1, "name": "DL", "kind": "dead"},
+                    {"id": 2, "name": "LL", "kind": "live"}
+                ],
+                "load_combinations": [
+                    {"id": 1, "name": "ULS", "kind": "linear",
+                     "terms": [[1, 1.35], [2, 1.4]]}
+                ]
+            }
+        }"#;
+
+        let model = deserialize_project(json).expect("pre-change v5 must load");
+        let combination = model.combination(LoadCaseId(1)).expect("combination loads");
+        assert_eq!(combination.terms.len(), 2);
+        assert!(combination.envelope_sources.is_empty());
+
+        let resaved = serialize_project(&model).expect("re-save");
+        assert!(
+            !resaved.contains("envelope_sources"),
+            "linear combinations must not grow the key: {resaved}"
+        );
+
+        let before: serde_json::Value = serde_json::from_str(json).unwrap();
+        let after: serde_json::Value = serde_json::from_str(&resaved).unwrap();
+        assert_eq!(
+            after["model"]["load_combinations"], before["model"]["load_combinations"],
+            "the combination object must be byte-for-byte the same shape"
+        );
+    }
+
     #[test]
     fn v3_files_load_with_default_releases_and_density() {
         let json = r#"{"format_version":3,"model":{"next_node_id":2,"next_member_id":1,"nodes":[{"id":0,"x":0.0,"y":0.0,"z":0.0},{"id":1,"x":3.0,"y":0.0,"z":0.0}],"members":[{"id":0,"node_i":0,"node_j":1,"ref_vec":[0.0,0.0,1.0],"e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}],"supports":[{"node_id":0,"dofs":[0.0,0.0,0.0,null,null,null]}],"nodal_loads":[{"node_id":1,"fx":0.0,"fy":-1000.0,"fz":0.0,"mx":0.0,"my":0.0,"mz":0.0}],"member_uniform_loads":[],"member_point_loads":[]}}"#;

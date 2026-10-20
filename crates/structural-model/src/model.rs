@@ -36,7 +36,7 @@ use crate::ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
     SpringId, StoryId,
 };
-use crate::load::{CombinationKind, LoadCase, LoadCombination};
+use crate::load::{CombinationKind, EnvelopeSource, LoadCase, LoadCombination};
 use crate::loads::{Loads, MemberLoad, MemberLoadKind, NodalLoad};
 use crate::material::Material;
 use crate::node::{Dof, Node, NodeSpring, Story};
@@ -339,6 +339,35 @@ impl Model {
         self.load_combinations
             .iter()
             .find(|combination| combination.id == id)
+    }
+
+    /// Upgrades the pre-`envelope_sources` envelope shape in place.
+    ///
+    /// Schema v5 envelopes used to store their unweighted case list as
+    /// factor-1 `terms` (v5 had no envelope source field). Reading such a
+    /// document converts that legacy list into [`EnvelopeSource::Case`]s when
+    /// no sources are present, so the model meets the current invariant
+    /// ("envelope ⇒ `terms` empty"). Linear combinations are never touched,
+    /// and neither is an envelope that already has sources.
+    ///
+    /// This is a **read-time** adaptation only: it is not part of
+    /// [`Model::validate`] and does not bump the revision. Callers are
+    /// [`crate::ModelFile::from_json`] and
+    /// [`crate::migrate::migrate_to_current`].
+    pub(crate) fn upgrade_legacy_envelope_sources(&mut self) {
+        for combination in &mut self.load_combinations {
+            if combination.kind == CombinationKind::Envelope
+                && combination.envelope_sources.is_empty()
+                && !combination.terms.is_empty()
+            {
+                combination.envelope_sources = combination
+                    .terms
+                    .iter()
+                    .map(|(case, _)| EnvelopeSource::Case(*case))
+                    .collect();
+                combination.terms.clear();
+            }
+        }
     }
 
     /// All loads (nodal and member), grouped by target kind.
@@ -1019,8 +1048,9 @@ impl Model {
         true
     }
 
-    /// Removes a load case, its nodal and member loads, and its terms from
-    /// every combination.
+    /// Removes a load case, its nodal and member loads, and its references
+    /// from every combination (linear `terms` and envelope
+    /// [`EnvelopeSource::Case`]s).
     ///
     /// Combinations are kept even if they end up with no terms. Call
     /// [`Model::validate_report`] to see unused-case warnings.
@@ -1031,6 +1061,9 @@ impl Model {
         self.load_cases.remove(index);
         for combination in &mut self.load_combinations {
             combination.terms.retain(|(case, _)| *case != id);
+            combination.envelope_sources.retain(|source| {
+                !matches!(source, EnvelopeSource::Case(case) if *case == id)
+            });
         }
         self.loads.remove_for_case(id);
         self.touch();

@@ -128,16 +128,18 @@ fn sample_model() -> Model {
     let live = model.add_load_case("Live", LoadCaseKind::Live);
     let wind = model.add_load_case("Wind", LoadCaseKind::Wind);
 
-    model.add_combination(
+    let uls = model.add_combination(
         "ULS-1",
         CombinationKind::Linear,
         vec![(dead, 1.35), (live, 1.5), (wind, 0.9)],
     );
-    model.add_combination(
-        "ENV-1",
-        CombinationKind::Envelope,
-        vec![(dead, 1.0), (live, 1.0)],
-    );
+    // An envelope over a case and another (linear) combination: both source
+    // kinds live in the fixture so the round trip covers them.
+    let env = model.add_combination("ENV-1", CombinationKind::Envelope, Vec::new());
+    model.edit_combination(env, |combination| {
+        combination.envelope_sources =
+            vec![EnvelopeSource::Case(dead), EnvelopeSource::Combination(uls)];
+    });
 
     // One load of each kind; ids are 1..=4 in this order.
     assert_eq!(
@@ -541,7 +543,7 @@ fn removing_a_story_detaches_nodes_without_deleting_them() {
 }
 
 #[test]
-fn removing_a_load_case_prunes_combination_terms() {
+fn removing_a_load_case_prunes_combination_terms_and_envelope_sources() {
     let mut model = Model::new();
     let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
     let live = model.add_load_case("Live", LoadCaseKind::Live);
@@ -550,6 +552,10 @@ fn removing_a_load_case_prunes_combination_terms() {
         CombinationKind::Linear,
         vec![(dead, 1.35), (live, 1.5)],
     );
+    let envelope = model.add_combination("ENV", CombinationKind::Envelope, Vec::new());
+    model.edit_combination(envelope, |combination| {
+        combination.envelope_sources = vec![EnvelopeSource::Case(dead), EnvelopeSource::Case(live)];
+    });
 
     assert!(model.remove_load_case(dead));
 
@@ -557,6 +563,13 @@ fn removing_a_load_case_prunes_combination_terms() {
     assert_eq!(terms.len(), 1);
     assert_eq!(terms[0].0, live);
     assert_eq!(terms[0].1, 1.5);
+
+    assert_eq!(
+        model.load_combination(envelope).unwrap().envelope_sources,
+        vec![EnvelopeSource::Case(live)],
+        "the removed case must leave envelope sources too"
+    );
+    model.validate().expect("pruning keeps the model valid");
 
     let revision = model.revision();
     assert!(!model.remove_load_case(dead), "already removed");
@@ -1589,5 +1602,279 @@ fn set_next_ids_clamps_below_existing_ids() {
         empty.next_ids().next_node,
         0,
         "empty collections accept an application counter that starts at 0"
+    );
+}
+
+// ── Envelope sources (schema v5, additive) ────────────────────────────
+
+/// A model with two load cases and an envelope whose sources are set
+/// verbatim (no validation), for exercising the validation rules.
+fn envelope_fixture(
+    sources: Vec<EnvelopeSource>,
+) -> (Model, LoadCaseId, LoadCaseId, LoadCombinationId) {
+    let mut model = Model::new();
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let live = model.add_load_case("Live", LoadCaseKind::Live);
+    let envelope = model.add_combination("ENV", CombinationKind::Envelope, Vec::new());
+    model.edit_combination(envelope, |combination| {
+        combination.envelope_sources = sources;
+    });
+    (model, dead, live, envelope)
+}
+
+#[test]
+fn linear_combination_json_keeps_no_envelope_sources_key() {
+    let mut model = Model::new();
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let combination = model.add_combination("ULS", CombinationKind::Linear, vec![(case, 1.35)]);
+
+    let json = model.to_json().expect("serialise");
+    // Field order and formatting are unchanged from before envelope sources
+    // existed: the key is skipped when the list is empty.
+    assert!(
+        json.contains(r#""id":1,"name":"ULS","kind":"linear","terms":[[1,1.35]]"#),
+        "linear combination JSON must not change: {json}"
+    );
+    assert!(
+        !json.contains("envelope_sources"),
+        "an empty source list must be omitted: {json}"
+    );
+
+    let restored = Model::from_json(&json).expect("deserialise");
+    let restored_combination = restored.load_combination(combination).unwrap();
+    assert!(restored_combination.envelope_sources.is_empty());
+    assert_eq!(restored_combination.terms, vec![(case, 1.35)]);
+    assert_eq!(restored, model);
+}
+
+#[test]
+fn envelope_sources_round_trip_in_order() {
+    let mut model = Model::new();
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let live = model.add_load_case("Live", LoadCaseKind::Live);
+    let linear = model.add_combination(
+        "1.35D+1.4L",
+        CombinationKind::Linear,
+        vec![(dead, 1.35), (live, 1.4)],
+    );
+    let envelope = model.add_combination("ENV", CombinationKind::Envelope, Vec::new());
+    model.edit_combination(envelope, |combination| {
+        combination.envelope_sources = vec![
+            EnvelopeSource::Combination(linear),
+            EnvelopeSource::Case(dead),
+        ];
+    });
+
+    let json = model.to_json().expect("serialise");
+    // Externally tagged, self-describing source JSON.
+    assert!(
+        json.contains(r#""envelope_sources":[{"combination":1},{"case":1}]"#),
+        "source JSON shape: {json}"
+    );
+
+    let restored = Model::from_json(&json).expect("deserialise");
+    let combination = restored.load_combination(envelope).unwrap();
+    assert_eq!(
+        combination.envelope_sources,
+        vec![
+            EnvelopeSource::Combination(linear),
+            EnvelopeSource::Case(dead),
+        ],
+        "order is the envelope tie-break priority"
+    );
+    assert!(
+        combination.terms.is_empty(),
+        "an envelope carries sources, not terms"
+    );
+    assert_eq!(restored, model);
+    restored
+        .validate()
+        .expect("a case + linear combination envelope is valid");
+}
+
+#[test]
+fn pre_change_v5_document_loads_with_empty_envelope_sources() {
+    // Written before `envelope_sources` existed: no such key anywhere. The
+    // envelope's legacy factor-1 case list lives in `terms`.
+    let json = r#"{
+        "version": 5,
+        "model": {
+            "load_cases": [
+                {"id": 1, "name": "DL", "kind": "dead"},
+                {"id": 2, "name": "LL", "kind": "live"}
+            ],
+            "load_combinations": [
+                {"id": 1, "name": "ULS", "kind": "linear", "terms": [[1, 1.35], [2, 1.4]]},
+                {"id": 2, "name": "ENV", "kind": "envelope", "terms": [[1, 1.0], [2, 1.0]]}
+            ]
+        }
+    }"#;
+
+    let model = Model::from_json(json).expect("pre-change v5 must load");
+    let linear = model.load_combination(LoadCombinationId::new(1)).unwrap();
+    assert!(
+        linear.envelope_sources.is_empty(),
+        "a missing key is an empty list"
+    );
+    assert_eq!(linear.terms.len(), 2, "linear terms are untouched");
+
+    // The legacy envelope shape is upgraded on read.
+    let envelope = model.load_combination(LoadCombinationId::new(2)).unwrap();
+    assert!(envelope.terms.is_empty());
+    assert_eq!(
+        envelope.envelope_sources,
+        vec![
+            EnvelopeSource::Case(LoadCaseId::new(1)),
+            EnvelopeSource::Case(LoadCaseId::new(2)),
+        ]
+    );
+    model.validate().expect("the upgraded document is valid");
+}
+
+#[test]
+fn validation_rejects_an_envelope_without_sources() {
+    let (model, _, _, envelope) = envelope_fixture(Vec::new());
+    let errors = model.validate().expect_err("empty envelope is invalid");
+    assert!(errors.contains(&ModelError::EnvelopeWithoutSources {
+        combination: envelope,
+    }));
+}
+
+#[test]
+fn validation_rejects_a_duplicate_envelope_source() {
+    let (model, dead, _, envelope) = envelope_fixture(Vec::new());
+    let mut model = model;
+    model.edit_combination(envelope, |combination| {
+        combination.envelope_sources = vec![EnvelopeSource::Case(dead), EnvelopeSource::Case(dead)];
+    });
+    let errors = model.validate().expect_err("duplicate source is invalid");
+    assert!(errors.contains(&ModelError::DuplicateEnvelopeSource {
+        combination: envelope,
+        source: EnvelopeSource::Case(dead),
+    }));
+}
+
+#[test]
+fn validation_rejects_a_dangling_envelope_case() {
+    let missing = LoadCaseId::new(9001);
+    let (model, _, _, envelope) = envelope_fixture(vec![EnvelopeSource::Case(missing)]);
+    let errors = model.validate().expect_err("dangling case is invalid");
+    assert!(errors.contains(&ModelError::DanglingReference {
+        source: EntityKind::LoadCombination,
+        source_id: envelope.get(),
+        target: EntityKind::LoadCase,
+        target_id: missing.get(),
+        field: "envelope_sources",
+    }));
+}
+
+#[test]
+fn validation_rejects_a_dangling_envelope_combination() {
+    let missing = LoadCombinationId::new(9002);
+    let (model, _, _, envelope) = envelope_fixture(vec![EnvelopeSource::Combination(missing)]);
+    let errors = model
+        .validate()
+        .expect_err("dangling combination is invalid");
+    assert!(errors.contains(&ModelError::DanglingReference {
+        source: EntityKind::LoadCombination,
+        source_id: envelope.get(),
+        target: EntityKind::LoadCombination,
+        target_id: missing.get(),
+        field: "envelope_sources",
+    }));
+}
+
+#[test]
+fn validation_rejects_a_nested_envelope_source() {
+    let mut model = Model::new();
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let inner = model.add_combination("ENV-INNER", CombinationKind::Envelope, Vec::new());
+    model.edit_combination(inner, |combination| {
+        combination.envelope_sources = vec![EnvelopeSource::Case(dead)];
+    });
+    let outer = model.add_combination("ENV-OUTER", CombinationKind::Envelope, Vec::new());
+    model.edit_combination(outer, |combination| {
+        combination.envelope_sources = vec![EnvelopeSource::Combination(inner)];
+    });
+
+    let errors = model.validate().expect_err("nested envelopes are invalid");
+    assert!(errors.contains(&ModelError::NestedEnvelopeSource {
+        combination: outer,
+        nested: inner,
+    }));
+    assert!(
+        !errors.contains(&ModelError::EnvelopeWithoutSources { combination: inner }),
+        "the inner envelope itself is well formed: {errors:?}"
+    );
+}
+
+#[test]
+fn validation_rejects_a_self_referential_envelope() {
+    let mut model = Model::new();
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let envelope = LoadCombination::new_envelope(
+        LoadCombinationId::new(7),
+        "ENV-SELF",
+        vec![
+            EnvelopeSource::Case(dead),
+            EnvelopeSource::Combination(LoadCombinationId::new(7)),
+        ],
+    );
+    model.insert_combination(envelope).unwrap();
+
+    let errors = model.validate().expect_err("a self-reference is invalid");
+    assert!(errors.contains(&ModelError::SelfReferentialEnvelopeSource {
+        combination: LoadCombinationId::new(7),
+    }));
+}
+
+#[test]
+fn validation_rejects_envelope_sources_on_a_linear_combination() {
+    let mut model = Model::new();
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let linear = model.add_combination("ULS", CombinationKind::Linear, vec![(dead, 1.35)]);
+    model.edit_combination(linear, |combination| {
+        combination.envelope_sources = vec![EnvelopeSource::Case(dead)];
+    });
+
+    let errors = model.validate().expect_err("mixed lists are invalid");
+    assert!(errors.contains(&ModelError::EnvelopeSourcesOnLinear {
+        combination: linear,
+    }));
+}
+
+#[test]
+fn validation_rejects_terms_on_an_envelope() {
+    let mut model = Model::new();
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let envelope = model.add_combination("ENV", CombinationKind::Envelope, vec![(dead, 1.0)]);
+    model.edit_combination(envelope, |combination| {
+        combination.envelope_sources = vec![EnvelopeSource::Case(dead)];
+    });
+
+    let errors = model.validate().expect_err("mixed lists are invalid");
+    assert!(errors.contains(&ModelError::TermsOnEnvelope {
+        combination: envelope,
+    }));
+}
+
+#[test]
+fn envelope_case_sources_count_as_using_a_load_case() {
+    let mut model = Model::new();
+    let dead = model.add_load_case("Dead", LoadCaseKind::Dead);
+    let envelope = model.add_combination("ENV", CombinationKind::Envelope, Vec::new());
+    model.edit_combination(envelope, |combination| {
+        combination.envelope_sources = vec![EnvelopeSource::Case(dead)];
+    });
+
+    let report = model.validate_report();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|warning| matches!(warning, ModelError::UnusedLoadCase { .. })),
+        "an envelope source is a real use: {:?}",
+        report.warnings
     );
 }
