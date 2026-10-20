@@ -6,15 +6,18 @@
 //! [`Project::solve`].
 
 use section_properties::SolverSelection;
+use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
-    ConcreteMaterial, DesignCode, Dof3D, ExcitationDirection, FrameAnalysisResult3D, FrameModel3D,
-    FrameSolver3D, LoadSource, MemberDesignSpec, ModalCombination, RcDesignCode, RcDesignReport,
-    RcMemberDesignSpec, RcSection, RebarMaterial, ResponseSpectrum, SectionSlenderness,
-    SteelDesignReport, SteelMaterial, SteelSection, check_rc_members, check_steel_members,
+    ConcreteMaterial, DesignCode, Dof3D, ExcitationDirection, FrameAnalysisResult3D,
+    FrameLoadCase3D, FrameLoadCombination3D, FrameModel3D, LoadSource, MemberDesignSpec,
+    ModalCombination, RcDesignCode, RcDesignReport, RcMemberDesignSpec, RcSection, RebarMaterial,
+    ResponseSpectrum, SectionSlenderness, SteelDesignReport, SteelMaterial, SteelSection,
+    check_rc_members, check_steel_members,
 };
 
 use crate::display;
-use crate::edit_model::{ComboTerm, EditModel, LoadCaseId};
+use crate::edit_model::{EditModel, LoadCaseId};
+use crate::model_bridge;
 use crate::scene::{MemberLoadSet, equivalent_rectangle};
 
 // ── Messages ───────────────────────────────────────────────────────────
@@ -472,10 +475,12 @@ pub enum ActiveResult {
 /// records the requested solver so that changing the backend also marks the
 /// result stale.
 ///
-/// Every **load case** is solved independently (the stiffness matrix is
-/// identical, only the load vector differs), and every **combination** is
-/// assembled from them by linear superposition — exact for a linear-static
-/// analysis and far cheaper than re-solving.
+/// Every **load case** and every **combination** is produced by one prepared
+/// 3-D frame analysis: the stiffness is assembled, condensed and factorised
+/// **once**, each case costs one back-substitution and each combination one
+/// merged back-substitution.  The combination results come from the core
+/// (`FrameCombinationResult3D`); this type stores them, it never computes a
+/// sum itself.
 pub struct AnalysisResult {
     /// Per-case results, in model case order.
     pub cases: Vec<CaseResult>,
@@ -573,90 +578,6 @@ impl AnalysisResult {
             .iter()
             .map(|c| (c.combination, c.name.clone()))
             .collect()
-    }
-
-    /// Superpose a combination's terms over the per-case results.
-    ///
-    /// Returns the superposed result **and** the combination's effective
-    /// member-load set, or `None` when a term references a case that was not
-    /// solved / the per-case results are topology-incompatible (they cannot
-    /// be: all cases come from the same model revision).
-    ///
-    /// Every load-dependent vector is scaled and summed with the **same**
-    /// factors in the same order: `displacements`, `reactions`,
-    /// `member_end_forces`, `spring_forces` (connector elements) and
-    /// `ground_spring_forces`.  The model topology is copied from the first
-    /// term.  The returned [`MemberLoadSet`] is the factored sum of the
-    /// cases' member loads, so a combination's diagrams are sampled with the
-    /// loads that actually produced its end forces.
-    pub fn combine(
-        cases: &[CaseResult],
-        terms: &[ComboTerm],
-    ) -> Option<(FrameAnalysisResult3D, MemberLoadSet)> {
-        let mut iter = terms.iter();
-        let first = iter.next()?;
-        let base = cases.iter().find(|c| c.case == first.case)?;
-        let mut out = base.result.clone();
-        let mut loads = base.loads.clone();
-        let scale = |v: &mut [f64], k: f64| {
-            for x in v.iter_mut() {
-                *x *= k;
-            }
-        };
-        scale(&mut out.displacements, first.factor);
-        scale(&mut out.reactions, first.factor);
-        for f in out.member_end_forces.iter_mut() {
-            for x in f.iter_mut() {
-                *x *= first.factor;
-            }
-        }
-        for f in out.spring_forces.iter_mut() {
-            for x in f.iter_mut() {
-                *x *= first.factor;
-            }
-        }
-        scale(&mut out.ground_spring_forces, first.factor);
-        loads.scale_in_place(first.factor);
-        for term in iter {
-            let src = cases.iter().find(|c| c.case == term.case)?;
-            for (o, &s) in out
-                .displacements
-                .iter_mut()
-                .zip(src.result.displacements.iter())
-            {
-                *o += term.factor * s;
-            }
-            for (o, &s) in out.reactions.iter_mut().zip(src.result.reactions.iter()) {
-                *o += term.factor * s;
-            }
-            for (o, s) in out
-                .member_end_forces
-                .iter_mut()
-                .zip(src.result.member_end_forces.iter())
-            {
-                for (x, &y) in o.iter_mut().zip(s.iter()) {
-                    *x += term.factor * y;
-                }
-            }
-            for (o, s) in out
-                .spring_forces
-                .iter_mut()
-                .zip(src.result.spring_forces.iter())
-            {
-                for (x, &y) in o.iter_mut().zip(s.iter()) {
-                    *x += term.factor * y;
-                }
-            }
-            for (o, &s) in out
-                .ground_spring_forces
-                .iter_mut()
-                .zip(src.result.ground_spring_forces.iter())
-            {
-                *o += term.factor * s;
-            }
-            loads.add_scaled(&src.loads, term.factor);
-        }
-        Some((out, loads))
     }
 }
 
@@ -1371,11 +1292,32 @@ impl Project {
             self.check_solver_capacity(edit)?;
         }
         match self.analysis_kind {
-            AnalysisKind::Static => self.run_static_analysis(),
+            AnalysisKind::Static => self.run_static_analysis(None),
             AnalysisKind::Modal => self.run_modal_analysis(),
             AnalysisKind::Buckling => self.run_buckling_analysis(),
             AnalysisKind::ResponseSpectrum => self.run_response_spectrum_analysis(),
         }
+    }
+
+    /// Run a **static** analysis with a caller-supplied linear solver.
+    ///
+    /// Test-only: it exercises the production static path with a counting
+    /// solver so a test can prove the whole run factorises once.  The model,
+    /// load-case and combination handling is identical to [`Project::solve`].
+    #[cfg(test)]
+    pub(crate) fn solve_with_solver(
+        &mut self,
+        solver: Box<dyn LinearSolver>,
+    ) -> Result<(), String> {
+        let outcome = match self.model.as_ref() {
+            Some(edit) => self
+                .check_solver_capacity(edit)
+                .and_then(|()| self.run_static_analysis(Some(solver))),
+            None => Err("No model loaded".to_string()),
+        };
+        self.last_solve_failed = outcome.is_err();
+        self.last_solve_error = outcome.as_ref().err().cloned();
+        outcome
     }
 
     /// Pre-check the free-DOF count against the selected backend's cap.
@@ -1416,9 +1358,21 @@ impl Project {
         Err(message)
     }
 
-    /// One linear-static solve per load case, then combinations by linear
-    /// superposition (exact for linear analysis).
-    fn run_static_analysis(&mut self) -> Result<(), String> {
+    /// One **prepared** linear-static analysis.
+    ///
+    /// The stiffness matrix is assembled, condensed and factorised **once**
+    /// ([`FrameModel3D::prepare_with`]); every load case then costs one
+    /// back-substitution and every combination one merged back-substitution
+    /// (`solve_all`).  Nothing is re-factored and nothing is summed in the app
+    /// layer: the per-case and per-combination results below are exactly what
+    /// the core returns.
+    ///
+    /// `injected` supplies an external linear solver (used by the tests to
+    /// count factorisations); production always passes `None`.
+    fn run_static_analysis(
+        &mut self,
+        injected: Option<Box<dyn LinearSolver>>,
+    ) -> Result<(), String> {
         let edit = self.model.as_ref().ok_or("No model loaded")?;
         let revision = edit.revision();
         let backend = self.solver_backend;
@@ -1444,43 +1398,67 @@ impl Project {
             }
         }
 
-        // Solve every load case.  The stiffness matrix is identical across
-        // cases; only the load vector (and self weight) differs, so this is
-        // a per-case re-solve rather than a full re-assembly each time.
-        let mut cases: Vec<CaseResult> = Vec::with_capacity(edit.n_load_cases());
-        for case in edit.load_cases() {
-            let frame_model = edit
-                .to_frame_model_for_case(case.id)
-                .map_err(|e| e.message())?;
-            let mut solver = FrameSolver3D::from_model(&frame_model).map_err(|e| format!("{e}"))?;
-            solver.set_solver(backend.to_selection());
-            let result = solver.solve().map_err(|e| format!("{e}"))?;
-            cases.push(CaseResult {
-                case: case.id,
-                name: case.name.clone(),
-                result,
-                loads: MemberLoadSet::from_case(edit, case.id),
-            });
-        }
+        // One stiffness model serves every case: geometry, sections, supports
+        // and springs are case-independent, and `prepare` discards whatever
+        // load vector the model carries.  `frame_load_cases` re-derives each
+        // case's loads from the model instead of from this model's RHS.
+        let base_case = edit
+            .load_cases()
+            .first()
+            .ok_or("The model has no load cases")?
+            .id;
+        let frame = edit
+            .to_frame_model_for_case(base_case)
+            .map_err(|e| e.message())?;
 
-        // Combinations by linear superposition (exact for linear analysis).
-        let mut combinations: Vec<ComboResult> = Vec::with_capacity(edit.n_combinations());
-        for combo in edit.combinations() {
-            let (result, loads) =
-                AnalysisResult::combine(&cases, &combo.terms).ok_or_else(|| {
-                    format!(
-                        "load combination '{}' references an unsolved load case",
-                        combo.name
-                    )
-                })?;
-            debug_assert_eq!(loads.uniform.len(), edit.n_members());
-            combinations.push(ComboResult {
-                combination: combo.id,
-                name: combo.name.clone(),
-                result,
-                loads,
-            });
+        let case_models = model_bridge::frame_load_cases(edit, &frame).map_err(|e| e.message())?;
+        let combo_models =
+            model_bridge::frame_load_combinations(edit, &case_models).map_err(|e| e.message())?;
+        let load_cases: Vec<FrameLoadCase3D> = case_models.iter().map(|(_, c)| c.clone()).collect();
+        let load_combos: Vec<FrameLoadCombination3D> =
+            combo_models.iter().map(|(_, c)| c.clone()).collect();
+
+        let prepared = match injected {
+            Some(solver) => frame.prepare_with_solver(solver),
+            None => frame.prepare_with(backend.to_selection()),
         }
+        .map_err(|e| format!("{e}"))?;
+        let solved = prepared
+            .solve_all(&load_cases, &load_combos)
+            .map_err(|e| format!("{e}"))?;
+
+        // Zip the solved results back onto the model's own case/combination
+        // definitions (the prepared solve preserves the requested order).
+        let cases: Vec<CaseResult> = solved
+            .cases
+            .into_iter()
+            .zip(edit.load_cases())
+            .map(|(solved_case, def)| CaseResult {
+                case: def.id,
+                name: def.name.clone(),
+                result: solved_case.result,
+                loads: MemberLoadSet::from_case(edit, def.id),
+            })
+            .collect();
+        let combinations: Vec<ComboResult> = solved
+            .combinations
+            .into_iter()
+            .zip(edit.combinations())
+            .map(|(solved_combo, def)| ComboResult {
+                combination: def.id,
+                name: def.name.clone(),
+                result: solved_combo.result,
+                // The combination's diagrams are sampled with its **effective**
+                // loads (`Σ factor · case`), never the active editing case's.
+                loads: MemberLoadSet::from_terms(
+                    edit,
+                    &def.terms
+                        .iter()
+                        .map(|t| (t.case, t.factor))
+                        .collect::<Vec<_>>(),
+                ),
+            })
+            .collect();
 
         self.analysis = Some(AnalysisResult::new(
             cases,
@@ -1938,7 +1916,7 @@ impl ResultsSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit_model::{ComboTerm, NodalLoadSpec};
+    use crate::edit_model::{ComboTerm, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec};
     use crate::model;
 
     #[test]
@@ -3080,5 +3058,559 @@ mod tests {
 
         p.set_concrete_standard(ConcreteDesignStandard::Gb50010);
         assert_eq!(p.concrete_standard(), ConcreteDesignStandard::Gb50010);
+    }
+
+    // ── B2: prepared (factor-once) analysis ────────────────────────────
+
+    /// Representative model for the prepared-path tests: two sections /
+    /// materials, three load cases (self weight + nodal, uniform + point,
+    /// nodal + moment), an elastic link, a grounded spring and one combination.
+    fn b2_frame() -> EditModel {
+        use structural_analysis::SpringStiffness;
+
+        let mut m = EditModel::new();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let n2 = m.add_node(0.0, 3.0, 0.0).unwrap();
+        let n3 = m.add_node(4.0, 3.0, 0.0).unwrap();
+
+        let c0 = m.add_member(n0, n2).unwrap();
+        let beam = m.add_member(n2, n3).unwrap();
+        let c1 = m.add_member(n1, n3).unwrap();
+        // Two distinct materials/sections.
+        for c in [c0, c1] {
+            m.set_member_section(c, 205e9, 79e9, 1.2e-2, 9.0e-5, 4.0e-5, 1.5e-5)
+                .unwrap();
+        }
+        m.set_member_section(beam, 200e9, 77e9, 8.0e-3, 6.0e-5, 2.0e-5, 1.0e-5)
+            .unwrap();
+        m.set_member_density(beam, 2700.0).unwrap();
+
+        m.fix_node(n0).unwrap();
+        m.fix_node(n1).unwrap();
+        // Both spring output vectors carry a force.
+        m.add_spring(n0, n2, SpringStiffness::axial(5.0e6), [0.0, 0.0, 1.0])
+            .unwrap();
+        m.add_ground_spring(n2, 0, 3.0e5).unwrap();
+
+        // DL: self weight + a nodal force.
+        m.set_case_self_weight(LoadCaseId(0), true).unwrap();
+        m.set_nodal_load(n2, NodalLoadSpec::new(5.0e3, 0.0, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+
+        // LL: uniform + point load on the beam.
+        let ll = m.add_load_case("LL").unwrap();
+        m.set_member_uniform_load(beam, MemberUniformLoad3D::new(0.0, -8.0e3, 0.0))
+            .unwrap();
+        m.add_member_point_load(beam, MemberPointLoad3D::new(0.4, 0.0, -2.0e3, 1.0e3))
+            .unwrap();
+
+        // WX: nodal force + moment.
+        let _wx = m.add_load_case("WX").unwrap();
+        m.set_nodal_load(n3, NodalLoadSpec::new(6.0e3, 0.0, 0.0, 0.0, 0.0, 1.0e3))
+            .unwrap();
+
+        m.set_active_case(LoadCaseId(0)).unwrap();
+        let combo = m.add_load_combination("1.35DL+1.4LL").unwrap();
+        m.set_combination_terms(
+            combo,
+            vec![
+                ComboTerm {
+                    case: LoadCaseId(0),
+                    factor: 1.35,
+                },
+                ComboTerm {
+                    case: ll,
+                    factor: 1.4,
+                },
+            ],
+        )
+        .unwrap();
+        m
+    }
+
+    /// Assert two vectors agree to `tol·(1 + |expected|)`, element by element.
+    fn assert_close(actual: &[f64], expected: &[f64], tol: f64, label: &str) {
+        assert_eq!(
+            actual.len(),
+            expected.len(),
+            "{label}: length mismatch ({} vs {})",
+            actual.len(),
+            expected.len()
+        );
+        for (i, (&a, &e)) in actual.iter().zip(expected).enumerate() {
+            assert!(
+                (a - e).abs() <= tol * (1.0 + e.abs()),
+                "{label}[{i}]: got {a}, expected {e}"
+            );
+        }
+    }
+
+    fn flat_ends(r: &FrameAnalysisResult3D) -> Vec<f64> {
+        r.member_end_forces.iter().flatten().copied().collect()
+    }
+
+    fn flat_springs(r: &FrameAnalysisResult3D) -> Vec<f64> {
+        r.spring_forces.iter().flatten().copied().collect()
+    }
+
+    /// Compare every load-dependent output vector of two results.
+    fn assert_results_match(
+        got: &FrameAnalysisResult3D,
+        want: &FrameAnalysisResult3D,
+        tol: f64,
+        label: &str,
+    ) {
+        assert_close(
+            &got.displacements,
+            &want.displacements,
+            tol,
+            &format!("{label}.displacements"),
+        );
+        assert_close(
+            &got.reactions,
+            &want.reactions,
+            tol,
+            &format!("{label}.reactions"),
+        );
+        assert_close(
+            &flat_ends(got),
+            &flat_ends(want),
+            tol,
+            &format!("{label}.member_end_forces"),
+        );
+        assert_close(
+            &flat_springs(got),
+            &flat_springs(want),
+            tol,
+            &format!("{label}.spring_forces"),
+        );
+        assert_close(
+            &got.ground_spring_forces,
+            &want.ground_spring_forces,
+            tol,
+            &format!("{label}.ground_spring_forces"),
+        );
+    }
+
+    /// The **pre-B2** path, kept as the oracle: one full assembly and
+    /// factorisation per load case, combinations by exact superposition of the
+    /// case results.  Nothing in production calls this any more.
+    fn legacy_per_case(
+        edit: &EditModel,
+    ) -> (
+        Vec<(LoadCaseId, FrameAnalysisResult3D)>,
+        Vec<(LoadCaseId, FrameAnalysisResult3D)>,
+    ) {
+        use structural_analysis::FrameSolver3D;
+
+        let mut cases = Vec::new();
+        for case in edit.load_cases() {
+            let frame = edit.to_frame_model_for_case(case.id).unwrap();
+            let result = FrameSolver3D::from_model(&frame).unwrap().solve().unwrap();
+            cases.push((case.id, result));
+        }
+        let combos = edit
+            .combinations()
+            .iter()
+            .map(|combo| {
+                let terms: Vec<(&FrameAnalysisResult3D, f64)> = combo
+                    .terms
+                    .iter()
+                    .map(|t| {
+                        let (_, r) = cases.iter().find(|(id, _)| *id == t.case).unwrap();
+                        (r, t.factor)
+                    })
+                    .collect();
+                (combo.id, FrameAnalysisResult3D::superpose(&terms).unwrap())
+            })
+            .collect();
+        (cases, combos)
+    }
+
+    /// **Equivalence**: the prepared path stores exactly the results the old
+    /// per-case path produced, for every output vector.
+    #[test]
+    fn prepared_path_matches_the_legacy_per_case_path() {
+        let model = b2_frame();
+        let (legacy_cases, legacy_combos) = legacy_per_case(&model);
+
+        let mut p = Project::empty();
+        p.load_model("B2".into(), model.clone());
+        p.solve().unwrap();
+        let stored = p.analysis.as_ref().expect("analysis");
+
+        assert_eq!(stored.cases.len(), legacy_cases.len());
+        for (got, (id, want)) in stored.cases.iter().zip(&legacy_cases) {
+            assert_eq!(got.case, *id);
+            assert_results_match(&got.result, want, 1e-10, &format!("case {id:?}"));
+            // Diagram loads are still the case's own resolved loads.
+            assert_eq!(got.loads, MemberLoadSet::from_case(&model, *id));
+        }
+
+        assert_eq!(stored.combinations.len(), legacy_combos.len());
+        for (got, (id, want)) in stored.combinations.iter().zip(&legacy_combos) {
+            assert_eq!(got.combination, *id);
+            assert_results_match(&got.result, want, 1e-10, &format!("combination {id:?}"));
+        }
+
+        // Guard against a vacuous comparison: every vector must be non-trivial.
+        let first = &stored.cases[0].result;
+        assert!(first.displacements.iter().any(|v| v.abs() > 1e-12));
+        assert!(first.reactions.iter().any(|v| v.abs() > 1e-6));
+        assert!(flat_ends(first).iter().any(|v| v.abs() > 1e-6));
+        assert!(flat_springs(first).iter().any(|v| v.abs() > 1e-6));
+        assert!(first.ground_spring_forces.iter().any(|v| v.abs() > 1e-6));
+    }
+
+    /// **Combination parity**: the stored combination equals both the
+    /// superposition of the stored case results and an independent direct
+    /// solve of the merged loads.
+    #[test]
+    fn prepared_combination_equals_superposition_and_a_direct_merged_solve() {
+        use structural_analysis::FrameSolver3D;
+
+        let model = b2_frame();
+        let mut p = Project::empty();
+        p.load_model("B2".into(), model.clone());
+        p.solve().unwrap();
+        let a = p.analysis.as_ref().unwrap();
+        let combo = a.combinations[0].result.clone();
+        let def = &model.combinations()[0];
+
+        // (a) superpose the stored case results.
+        let terms: Vec<(&FrameAnalysisResult3D, f64)> = def
+            .terms
+            .iter()
+            .map(|t| (a.case_result(t.case).unwrap(), t.factor))
+            .collect();
+        let superposed = FrameAnalysisResult3D::superpose(&terms).unwrap();
+        assert_results_match(&combo, &superposed, 1e-9, "combo/superpose");
+
+        // (b) a direct solve of the merged loads on a load-free model.  An
+        // extra empty case gives us the unloaded stiffness model.
+        let mut merged_model = model.clone();
+        let empty = merged_model.add_load_case("EMPTY").unwrap();
+        let mut direct = merged_model.to_frame_model_for_case(empty).unwrap();
+
+        let mut nodal: std::collections::BTreeMap<usize, [f64; 6]> =
+            std::collections::BTreeMap::new();
+        let mut member_loads = Vec::new();
+        for t in &def.terms {
+            for (node, load, case) in model.nodal_loads_all() {
+                if *case != t.case {
+                    continue;
+                }
+                let idx = model.node_index(*node).unwrap();
+                let slot = nodal.entry(idx).or_insert([0.0; 6]);
+                for (d, v) in [load.fx, load.fy, load.fz, load.mx, load.my, load.mz]
+                    .into_iter()
+                    .enumerate()
+                {
+                    slot[d] += t.factor * v;
+                }
+            }
+        }
+        // Member loads: resolved from the model, scaled by each term's factor.
+        for t in &def.terms {
+            for (member, load, case) in model.member_uniform_loads_all() {
+                if *case != t.case {
+                    continue;
+                }
+                let idx = model.member_index(*member).unwrap();
+                if load.qx != 0.0 {
+                    member_loads.push(structural_analysis::FrameMemberLoad::UniformAxial {
+                        member_idx: idx,
+                        q_x: t.factor * load.qx,
+                    });
+                }
+                if load.qy != 0.0 {
+                    member_loads.push(structural_analysis::FrameMemberLoad::UniformY {
+                        member_idx: idx,
+                        q_y: t.factor * load.qy,
+                    });
+                }
+                if load.qz != 0.0 {
+                    member_loads.push(structural_analysis::FrameMemberLoad::UniformZ {
+                        member_idx: idx,
+                        q_z: t.factor * load.qz,
+                    });
+                }
+            }
+            for (member, load, case) in model.member_point_loads_all() {
+                if *case != t.case {
+                    continue;
+                }
+                let idx = model.member_index(*member).unwrap();
+                member_loads.push(structural_analysis::FrameMemberLoad::PointLoad {
+                    member_idx: idx,
+                    xi: load.xi,
+                    f_x: t.factor * load.fx,
+                    f_y: t.factor * load.fy,
+                    f_z: t.factor * load.fz,
+                });
+            }
+            // Self weight of the term's case, resolved exactly as the mapping
+            // does (global −Y → local), so the direct solve sees the same load.
+            if model.load_case(t.case).unwrap().self_weight {
+                for (idx, m) in model.members().iter().enumerate() {
+                    let element = direct.member(idx).unwrap();
+                    let ni = model.node(m.node_i).unwrap();
+                    let nj = model.node(m.node_j).unwrap();
+                    let (x_hat, y_hat, z_hat) = element
+                        .local_axes((ni.x, ni.y, ni.z), (nj.x, nj.y, nj.z))
+                        .unwrap();
+                    let w = m.density * crate::edit_model::GRAVITY * m.section.area();
+                    let q = [0.0, -w, 0.0];
+                    let (qx, qy, qz) = (
+                        q[0] * x_hat[0] + q[1] * x_hat[1] + q[2] * x_hat[2],
+                        q[0] * y_hat[0] + q[1] * y_hat[1] + q[2] * y_hat[2],
+                        q[0] * z_hat[0] + q[1] * z_hat[1] + q[2] * z_hat[2],
+                    );
+                    for (component, value) in [qx, qy, qz].into_iter().enumerate() {
+                        if value == 0.0 {
+                            continue;
+                        }
+                        let load = if component == 0 {
+                            structural_analysis::FrameMemberLoad::UniformAxial {
+                                member_idx: idx,
+                                q_x: t.factor * value,
+                            }
+                        } else if component == 1 {
+                            structural_analysis::FrameMemberLoad::UniformY {
+                                member_idx: idx,
+                                q_y: t.factor * value,
+                            }
+                        } else {
+                            structural_analysis::FrameMemberLoad::UniformZ {
+                                member_idx: idx,
+                                q_z: t.factor * value,
+                            }
+                        };
+                        member_loads.push(load);
+                    }
+                }
+            }
+        }
+        for (idx, f) in nodal {
+            direct
+                .add_nodal_load(idx, f[0], f[1], f[2], f[3], f[4], f[5])
+                .unwrap();
+        }
+        for load in member_loads {
+            direct.add_member_load(load).unwrap();
+        }
+        let direct_result = FrameSolver3D::from_model(&direct).unwrap().solve().unwrap();
+        assert_results_match(&combo, &direct_result, 1e-9, "combo/direct");
+
+        // The stored combination is not the same as either case alone.
+        assert_ne!(combo.displacements, a.cases[0].result.displacements);
+        assert_eq!(
+            a.combinations[0].loads,
+            MemberLoadSet::from_terms(
+                &model,
+                &def.terms
+                    .iter()
+                    .map(|t| (t.case, t.factor))
+                    .collect::<Vec<_>>()
+            )
+        );
+    }
+
+    /// Counting backend: proves the whole run factorises **once**.
+    struct CountingSolver {
+        inner: Box<dyn LinearSolver>,
+        factor_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        solve_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl LinearSolver for CountingSolver {
+        fn name(&self) -> &'static str {
+            "counting"
+        }
+        fn capabilities(&self) -> section_properties::fea::solver::SolverCapabilities {
+            self.inner.capabilities()
+        }
+        fn factor(
+            &mut self,
+            matrix: &section_properties::fea::SparseMatrix,
+        ) -> Result<(), section_properties::fea::solver::SolverError> {
+            self.factor_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.factor(matrix)
+        }
+        fn solve(
+            &self,
+            rhs: &[f64],
+        ) -> Result<Vec<f64>, section_properties::fea::solver::SolverError> {
+            self.solve_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.solve(rhs)
+        }
+    }
+
+    #[test]
+    fn whole_analysis_run_factorises_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let factor_calls = Arc::new(AtomicUsize::new(0));
+        let solve_calls = Arc::new(AtomicUsize::new(0));
+        let inner = section_properties::fea::solver::SolverRegistry::default()
+            .create("dense")
+            .expect("dense backend is registered by default");
+
+        let model = b2_frame();
+        let n_cases = model.n_load_cases();
+        let n_combos = model.n_combinations();
+        assert_eq!(n_cases, 3);
+        assert_eq!(n_combos, 1);
+
+        let mut p = Project::empty();
+        p.load_model("B2".into(), model);
+        p.solve_with_solver(Box::new(CountingSolver {
+            inner,
+            factor_calls: Arc::clone(&factor_calls),
+            solve_calls: Arc::clone(&solve_calls),
+        }))
+        .unwrap();
+
+        assert_eq!(
+            factor_calls.load(Ordering::SeqCst),
+            1,
+            "the stiffness matrix must be factorised exactly once for cases + combinations"
+        );
+        assert_eq!(
+            solve_calls.load(Ordering::SeqCst),
+            n_cases + n_combos,
+            "one back-substitution per case and one per combination"
+        );
+        assert!(p.has_results());
+    }
+
+    /// **Case switching**: every selection returns a reference into the stored
+    /// set — no recomputation, no cross-case mix-up.
+    #[test]
+    fn selecting_a_case_or_combination_returns_the_stored_result() {
+        let model = b2_frame();
+        let combo_id = model.combinations()[0].id;
+        let mut p = Project::empty();
+        p.load_model("B2".into(), model);
+        p.solve().unwrap();
+
+        let stored = p.analysis.as_ref().unwrap() as *const AnalysisResult;
+        let case_ids: Vec<LoadCaseId> = p
+            .analysis
+            .as_ref()
+            .unwrap()
+            .cases
+            .iter()
+            .map(|c| c.case)
+            .collect();
+        assert_eq!(case_ids.len(), 3);
+
+        for (i, id) in case_ids.iter().enumerate() {
+            p.set_active_case(*id);
+            assert_eq!(p.active_result_kind(), ActiveResult::Case);
+            assert_eq!(p.active_result_id(), *id);
+            let shown = p.analysis_result().unwrap() as *const FrameAnalysisResult3D;
+            let want = &p.analysis.as_ref().unwrap().cases[i].result as *const _;
+            assert!(
+                std::ptr::eq(shown, want),
+                "case {i} must show its own stored result"
+            );
+            // Sanity: cases differ from each other.
+            if i > 0 {
+                assert_ne!(
+                    p.analysis_result().unwrap().displacements,
+                    p.analysis.as_ref().unwrap().cases[0].result.displacements
+                );
+            }
+        }
+
+        p.set_active_combination(combo_id);
+        assert_eq!(p.active_result_kind(), ActiveResult::Combination);
+        let shown = p.analysis_result().unwrap() as *const FrameAnalysisResult3D;
+        let want = &p.analysis.as_ref().unwrap().combinations[0].result as *const _;
+        assert!(std::ptr::eq(shown, want));
+        assert!(p.diagram_member_loads() != MemberLoadSet::default());
+
+        // The stored set is the same object throughout: selecting never solves.
+        assert_eq!(
+            p.analysis.as_ref().unwrap() as *const AnalysisResult,
+            stored
+        );
+    }
+
+    /// A solve failure still surfaces through the existing error path
+    /// (`Err(message)` → `last_solve_error`), never as a silent unanalysed
+    /// state.
+    #[test]
+    fn solve_failure_keeps_the_existing_error_path() {
+        // Validation failure (unchanged pre-solve check).
+        let mut m = two_case_portal();
+        let combo = m.add_load_combination("1.4LL").unwrap();
+        m.set_combination_terms(
+            combo,
+            vec![ComboTerm {
+                case: LoadCaseId(1),
+                factor: 1.4,
+            }],
+        )
+        .unwrap();
+        m.delete_load_case(LoadCaseId(1)).unwrap();
+        let mut p = Project::empty();
+        p.load_model("Portal".into(), m);
+        let err = p.solve().unwrap_err();
+        assert_eq!(
+            err,
+            "load combination '1.4LL' references missing load case(s): #1"
+        );
+        assert_eq!(p.last_solve_error(), Some(err.as_str()));
+        assert_eq!(p.analysis_status(), AnalysisStatus::Failed);
+        assert!(p.analysis_result().is_none());
+
+        // A failure inside the prepared solve (factorisation) is propagated
+        // with the solver's own message, not swallowed.
+        struct FailingSolver;
+        impl LinearSolver for FailingSolver {
+            fn name(&self) -> &'static str {
+                "failing"
+            }
+            fn capabilities(&self) -> section_properties::fea::solver::SolverCapabilities {
+                section_properties::fea::solver::SolverCapabilities::dense()
+            }
+            fn factor(
+                &mut self,
+                _matrix: &section_properties::fea::SparseMatrix,
+            ) -> Result<(), section_properties::fea::solver::SolverError> {
+                Err(
+                    section_properties::fea::solver::SolverError::SingularMatrix(
+                        "injected failure".to_string(),
+                    ),
+                )
+            }
+            fn solve(
+                &self,
+                _rhs: &[f64],
+            ) -> Result<Vec<f64>, section_properties::fea::solver::SolverError> {
+                Err(
+                    section_properties::fea::solver::SolverError::SingularMatrix(
+                        "injected failure".to_string(),
+                    ),
+                )
+            }
+        }
+
+        let mut q = Project::empty();
+        q.load_model("B2".into(), b2_frame());
+        let err = q.solve_with_solver(Box::new(FailingSolver)).unwrap_err();
+        assert!(
+            err.to_lowercase().contains("singular"),
+            "the solver's message must reach the user, got: {err}"
+        );
+        assert_eq!(q.last_solve_error(), Some(err.as_str()));
+        assert_eq!(q.analysis_status(), AnalysisStatus::Failed);
+        assert!(q.analysis_result().is_none());
     }
 }

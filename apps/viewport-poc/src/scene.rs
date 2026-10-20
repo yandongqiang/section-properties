@@ -1062,28 +1062,13 @@ mod tests {
     /// (not half) moment even though the end forces were halved.
     #[test]
     fn combination_half_factor_halves_the_diagram_ordinates() {
-        use crate::app_state::{AnalysisResult, CaseResult};
-        use crate::edit_model::ComboTerm;
-
         let (m, dl, _ll) = two_case_udl_cantilever();
         let res = solve_case(&m, dl);
         let scene = ViewportScene::from_edit_model(&m);
 
         let full = scene.member_section_forces(0, 0.5, &res).unwrap();
-        let cases = vec![CaseResult {
-            case: dl,
-            name: "DL".into(),
-            result: res,
-            loads: MemberLoadSet::from_case(&m, dl),
-        }];
-        let (half_res, half_loads) = AnalysisResult::combine(
-            &cases,
-            &[ComboTerm {
-                case: dl,
-                factor: 0.5,
-            }],
-        )
-        .unwrap();
+        let half_res = FrameAnalysisResult3D::superpose(&[(&res, 0.5)]).unwrap();
+        let half_loads = MemberLoadSet::from_terms(&m, &[(dl, 0.5)]);
         let half = scene
             .member_section_forces_with_loads(0, 0.5, &half_res, &half_loads)
             .unwrap();
@@ -1114,45 +1099,23 @@ mod tests {
     /// combination of the individual cases' diagrams.
     #[test]
     fn combination_mixed_factors_use_the_effective_load_set() {
-        use crate::app_state::{AnalysisResult, CaseResult};
-        use crate::edit_model::ComboTerm;
-
         let (m, dl, ll) = two_case_udl_cantilever();
         let res_dl = solve_case(&m, dl);
         let res_ll = solve_case(&m, ll);
         let scene = ViewportScene::from_edit_model(&m);
 
-        let cases = vec![
-            CaseResult {
-                case: dl,
-                name: "DL".into(),
-                result: res_dl.clone(),
-                loads: MemberLoadSet::from_case(&m, dl),
-            },
-            CaseResult {
-                case: ll,
-                name: "LL".into(),
-                result: res_ll.clone(),
-                loads: MemberLoadSet::from_case(&m, ll),
-            },
-        ];
-        let terms = [
-            ComboTerm {
-                case: dl,
-                factor: 0.5,
-            },
-            ComboTerm {
-                case: ll,
-                factor: 1.5,
-            },
-        ];
-        let (combo_res, combo_loads) = AnalysisResult::combine(&cases, &terms).unwrap();
+        let loads_dl = MemberLoadSet::from_case(&m, dl);
+        let loads_ll = MemberLoadSet::from_case(&m, ll);
+        let combo_res =
+            FrameAnalysisResult3D::superpose(&[(&res_dl, 0.5), (&res_ll, 1.5)]).unwrap();
+        let combo_loads =
+            MemberLoadSet::from_terms(&m, &[(dl, 0.5), (ll, 1.5)]);
 
         let f_dl = scene
-            .member_section_forces_with_loads(0, 0.5, &res_dl, &cases[0].loads)
+            .member_section_forces_with_loads(0, 0.5, &res_dl, &loads_dl)
             .unwrap();
         let f_ll = scene
-            .member_section_forces_with_loads(0, 0.5, &res_ll, &cases[1].loads)
+            .member_section_forces_with_loads(0, 0.5, &res_ll, &loads_ll)
             .unwrap();
         let f_combo = scene
             .member_section_forces_with_loads(0, 0.5, &combo_res, &combo_loads)

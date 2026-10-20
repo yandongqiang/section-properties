@@ -119,11 +119,13 @@
 //!   which is physically identical and never changes a component value.)
 
 use crate::edit_model::{
-    ComboTerm, ConnectorId, EditGroundSpring, EditLoadCase, EditLoadCombination, EditMaterial,
-    EditMember, EditModel, EditNode, EditSection, EditSpring, LoadCaseId, MemberId,
-    MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
+    ComboTerm, ConnectorId, EditError, EditGroundSpring, EditLoadCase, EditLoadCombination,
+    EditMaterial, EditMember, EditModel, EditNode, EditSection, EditSpring, LoadCaseId, MemberId,
+    MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec, GRAVITY,
 };
-use structural_analysis::SpringStiffness;
+use structural_analysis::{
+    FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad, FrameModel3D, SpringStiffness,
+};
 use structural_model::EndReleases;
 use structural_model::{
     CombinationKind, Connector, DatabaseSection, Dof as V5Dof, ElementKind, IdCounters, LoadCase,
@@ -1615,6 +1617,179 @@ fn ref_from_beta(x_hat: Vec3, beta: f64) -> Option<Vec3> {
 // app-side detail that is still not represented is the support *list* itself:
 // an explicitly-free entry and list order are normalised to node order, which
 // is reported as `support.free` and is not engineering data.)
+
+// ── Prepared-analysis loads ────────────────────────────────────────────
+
+/// Convert a [`FemError`](structural_analysis::FemError) into the app's error.
+fn load_build(e: structural_analysis::FemError) -> EditError {
+    EditError::FrameModelBuild(format!("{e}"))
+}
+
+/// Build the per-case load sets for a **prepared** 3-D frame analysis.
+///
+/// One [`FrameLoadCase3D`] per [`EditModel`] load case, returned in
+/// [`load_cases`](EditModel::load_cases) order together with the case id.  The
+/// loads are exactly the ones [`EditModel::to_frame_model_for_case`] bakes into
+/// a per-case [`FrameModel3D`]:
+///
+/// * nodal forces/moments in global axes,
+/// * uniform and point member loads in member-local axes,
+/// * the members' self weight as a global `−Y` line load when the case has
+///   [`self_weight`](EditLoadCase::self_weight) enabled.
+///
+/// `frame` must be the stiffness model built from the same `edit` (any case
+/// works: `prepare` uses geometry, sections, supports and springs only).
+/// Self weight is resolved through [`FrameElement3D::local_axes`], i.e. by the
+/// same code that builds the solver's member triad, so a prepared solve sees
+/// exactly the direction a direct solve would.
+///
+/// [`FrameElement3D::local_axes`]: structural_analysis::FrameElement3D::local_axes
+pub fn frame_load_cases(
+    edit: &EditModel,
+    frame: &FrameModel3D,
+) -> Result<Vec<(LoadCaseId, FrameLoadCase3D)>, EditError> {
+    let mut out = Vec::with_capacity(edit.n_load_cases());
+    for case_def in edit.load_cases() {
+        let mut case = FrameLoadCase3D::new(case_def.name.clone());
+
+        for (node, load, c) in edit.nodal_loads_all() {
+            if *c != case_def.id {
+                continue;
+            }
+            let idx = edit.node_index(*node).ok_or(EditError::NodeNotFound(*node))?;
+            for (dof, value) in [
+                load.fx,
+                load.fy,
+                load.fz,
+                load.mx,
+                load.my,
+                load.mz,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                case.add_nodal_load(idx, dof, value).map_err(load_build)?;
+            }
+        }
+
+        for (member, load, c) in edit.member_uniform_loads_all() {
+            if *c != case_def.id {
+                continue;
+            }
+            let idx = edit
+                .member_index(*member)
+                .ok_or(EditError::MemberNotFound(*member))?;
+            if load.qx != 0.0 {
+                case.add_member_load(FrameMemberLoad::UniformAxial {
+                    member_idx: idx,
+                    q_x: load.qx,
+                })
+                .map_err(load_build)?;
+            }
+            if load.qy != 0.0 {
+                case.add_member_load(FrameMemberLoad::UniformY {
+                    member_idx: idx,
+                    q_y: load.qy,
+                })
+                .map_err(load_build)?;
+            }
+            if load.qz != 0.0 {
+                case.add_member_load(FrameMemberLoad::UniformZ {
+                    member_idx: idx,
+                    q_z: load.qz,
+                })
+                .map_err(load_build)?;
+            }
+        }
+
+        for (member, load, c) in edit.member_point_loads_all() {
+            if *c != case_def.id {
+                continue;
+            }
+            let idx = edit
+                .member_index(*member)
+                .ok_or(EditError::MemberNotFound(*member))?;
+            case.add_member_load(FrameMemberLoad::PointLoad {
+                member_idx: idx,
+                xi: load.xi,
+                f_x: load.fx,
+                f_y: load.fy,
+                f_z: load.fz,
+            })
+            .map_err(load_build)?;
+        }
+
+        if case_def.self_weight {
+            for (idx, member) in edit.members().iter().enumerate() {
+                let element = frame.member(idx).ok_or_else(|| {
+                    EditError::FrameModelBuild(format!("member {idx} is missing from the frame"))
+                })?;
+                let ni = edit
+                    .node(member.node_i)
+                    .ok_or(EditError::NodeNotFound(member.node_i))?;
+                let nj = edit
+                    .node(member.node_j)
+                    .ok_or(EditError::NodeNotFound(member.node_j))?;
+                let (x_hat, y_hat, z_hat) = element
+                    .local_axes((ni.x, ni.y, ni.z), (nj.x, nj.y, nj.z))
+                    .map_err(load_build)?;
+                // Global −Y line load of w = ρ·g·A, resolved into local axes.
+                let q = [0.0, -member.density * GRAVITY * member.section.area(), 0.0];
+                let qx = q[0] * x_hat[0] + q[1] * x_hat[1] + q[2] * x_hat[2];
+                let qy = q[0] * y_hat[0] + q[1] * y_hat[1] + q[2] * y_hat[2];
+                let qz = q[0] * z_hat[0] + q[1] * z_hat[1] + q[2] * z_hat[2];
+                if qx != 0.0 {
+                    case.add_member_load(FrameMemberLoad::UniformAxial {
+                        member_idx: idx,
+                        q_x: qx,
+                    })
+                    .map_err(load_build)?;
+                }
+                if qy != 0.0 {
+                    case.add_member_load(FrameMemberLoad::UniformY {
+                        member_idx: idx,
+                        q_y: qy,
+                    })
+                    .map_err(load_build)?;
+                }
+                if qz != 0.0 {
+                    case.add_member_load(FrameMemberLoad::UniformZ {
+                        member_idx: idx,
+                        q_z: qz,
+                    })
+                    .map_err(load_build)?;
+                }
+            }
+        }
+
+        out.push((case_def.id, case));
+    }
+    Ok(out)
+}
+
+/// Build the load combinations for a **prepared** 3-D frame analysis.
+///
+/// Terms reference cases by their **position** in `cases` (the slice passed to
+/// the prepared solve), not by `LoadCaseId`; a term naming a case that is not
+/// in `cases` is an error rather than a silently dropped term.
+pub fn frame_load_combinations(
+    edit: &EditModel,
+    cases: &[(LoadCaseId, FrameLoadCase3D)],
+) -> Result<Vec<(LoadCaseId, FrameLoadCombination3D)>, EditError> {
+    let mut out = Vec::with_capacity(edit.n_combinations());
+    for combo in edit.combinations() {
+        let mut built = FrameLoadCombination3D::new(combo.name.clone());
+        for term in &combo.terms {
+            let index = cases
+                .iter()
+                .position(|(id, _)| *id == term.case)
+                .ok_or(EditError::CombinationCaseMissing(term.case))?;
+            built.add_term(index, term.factor).map_err(load_build)?;
+        }
+        out.push((combo.id, built));
+    }
+    Ok(out)
+}
 
 #[cfg(test)]
 mod tests {
