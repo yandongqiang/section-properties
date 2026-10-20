@@ -173,6 +173,7 @@ pub mod contour;
 pub mod frame;
 pub mod frame3d;
 pub mod load;
+pub mod loadcase3d;
 pub mod mechanism;
 pub mod modal;
 pub mod moving_load;
@@ -212,9 +213,13 @@ pub use crate::frame::{
 };
 pub use crate::frame3d::{
     Dof3D, EndReleases3D, FrameAnalysisResult3D, FrameElement3D, FrameMemberLoad, FrameModel3D,
-    FrameNode3D, FrameSection3D, FrameSolver3D, FrameSpring,
+    FrameNode3D, FrameSection3D, FrameSolver3D, FrameSpring, PreparedFrameAnalysis3D,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
+pub use crate::loadcase3d::{
+    FrameCaseResult3D, FrameCaseSet3D, FrameCombinationResult3D, FrameLoadCase3D,
+    FrameLoadCombination3D,
+};
 pub use crate::modal::{ModalResult3D, solve_modal};
 pub use crate::moving_load::{
     Axle, InfluenceSample, Lane, MovingLoad, MovingLoadEnvelope, Vehicle, influence_line,
