@@ -647,6 +647,97 @@ pub(crate) fn validate_geometry(coords: &[[f64; 3]; 4]) -> Result<(), FemError> 
     local_frame(coords).map(|_| ())
 }
 
+/// Consistent nodal load vector for a **uniform pressure** on a flat quad,
+/// in the **global** frame: 24 components in `6 * local_node + d` order with
+/// `d` in `[ux, uy, uz, rx, ry, rz]` — the same order
+/// [`element_global_stiffness`] uses.
+///
+/// # Formula
+///
+/// ```text
+/// f_e[6·i + k] = ∫ N_i(ξ, η) · q · n_k dA     k = 0,1,2
+/// ```
+///
+/// with `N_i` the bilinear Q4 shape functions, `q` the pressure (N/m²,
+/// positive along the element's **positive local normal**) and `n` that
+/// normal as a unit vector in global coordinates.  The integral is evaluated
+/// with **2×2 Gauss** on the flat reference surface: `∫ N_i dA ≈ Σ_gp N_i(ξ_gp,
+/// η_gp) · det J(ξ_gp)`.  Rotational DOFs receive **exactly zero** — a pressure
+/// on a flat element has no moment resultant per node.
+///
+/// Because the shape functions form a partition of unity, `Σ_i ∫N_i dA` is the
+/// element area exactly, so the translational resultant is `q·A·n`.
+///
+/// # Normal
+///
+/// The normal is the element frame's `z` axis from the same routine that
+/// builds the stiffness (`x` along node 0 → 1, `z` normal to the element,
+/// `y = z × x`).  Nodes must be ordered counter-clockwise **seen from the
+/// positive local normal**; reversing them flips the load direction.
+///
+/// # Scope
+///
+/// Pressure acts on the flat reference surface and is **not** a follower load:
+/// the direction is fixed by the undeformed geometry (linear static analysis,
+/// no geometry update).
+///
+/// # Errors
+///
+/// [`FemError::InvalidInput`] if `pressure` is not finite;
+/// [`FemError::InvalidModel`] for degenerate geometry (coincident nodes 0/1,
+/// zero area, colinear nodes, non-positive Jacobian).
+pub fn element_pressure_load(coords: &[[f64; 3]; 4], pressure: f64) -> Result<[f64; 24], FemError> {
+    if !pressure.is_finite() {
+        return Err(FemError::InvalidInput(format!(
+            "shell pressure must be finite, got {pressure}"
+        )));
+    }
+    let (r, proj) = local_frame(coords)?;
+    // Third column of the frame matrix: the unit normal in global coordinates.
+    let normal = [r[0][2], r[1][2], r[2][2]];
+
+    // ∫ N_i dA by 2×2 Gauss (both weights are 1 on [-1,1]²).
+    let g = 1.0_f64 / 3.0_f64.sqrt();
+    let mut integral = [0.0_f64; 4];
+    for xi in [-g, g] {
+        for eta in [-g, g] {
+            let (n, _) = plane::quad4_shape(xi, eta);
+            let det = quad4_det_j(&proj, xi, eta)?;
+            for i in 0..4 {
+                integral[i] += n[i] * det;
+            }
+        }
+    }
+
+    let mut f = [0.0_f64; 24];
+    for i in 0..4 {
+        for k in 0..3 {
+            f[NDOF * i + k] = pressure * normal[k] * integral[i];
+        }
+    }
+    Ok(f)
+}
+
+/// Determinant of the Q4 Jacobian at `(ξ, η)` for nodes projected into the
+/// local plane.
+fn quad4_det_j(proj: &[[f64; 2]; 4], xi: f64, eta: f64) -> Result<f64, FemError> {
+    let (_, dn) = plane::quad4_shape(xi, eta);
+    let mut j = [[0.0_f64; 2]; 2];
+    for i in 0..4 {
+        for r in 0..2 {
+            j[r][0] += dn[i][r] * proj[i][0];
+            j[r][1] += dn[i][r] * proj[i][1];
+        }
+    }
+    let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+    if !det.is_finite() || det <= 0.0 {
+        return Err(FemError::InvalidModel(format!(
+            "degenerate quadrilateral (non-positive Jacobian {det} at ξ={xi}, η={eta})"
+        )));
+    }
+    Ok(det)
+}
+
 // ---------------------------------------------------------------------------
 // Element formulation
 // ---------------------------------------------------------------------------

@@ -206,9 +206,10 @@ pub use crate::connector::{
     ConnectorAnalysisResult, ConnectorModel, RigidLink, SpringElement, SpringStiffness,
 };
 pub use crate::contour::{
-    ContourField, plane_displacement_field, plane_von_mises_field, plate_deflection_field,
-    plate_moment_field, shell_displacement_field, shell_von_mises_field, solid_displacement_field,
-    solid_von_mises_field,
+    ContourField, FrameShellContour, frame_shell_displacement_field, frame_shell_membrane_field,
+    frame_shell_von_mises_field, plane_displacement_field, plane_von_mises_field,
+    plate_deflection_field, plate_moment_field, shell_displacement_field, shell_von_mises_field,
+    solid_displacement_field, solid_von_mises_field,
 };
 pub use crate::envelope3d::{
     EnvelopeGoverning, EnvelopeSource, FrameEnvelope3D, FrameEnvelopeResult3D,
@@ -219,7 +220,8 @@ pub use crate::frame::{
 };
 pub use crate::frame3d::{
     Dof3D, EndReleases3D, FrameAnalysisResult3D, FrameElement3D, FrameMemberLoad, FrameModel3D,
-    FrameNode3D, FrameSection3D, FrameSolver3D, FrameSpring, PreparedFrameAnalysis3D,
+    FrameNode3D, FrameSection3D, FrameShellLoad, FrameSolver3D, FrameSpring,
+    PreparedFrameAnalysis3D,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 pub use crate::loadcase3d::{
@@ -258,7 +260,7 @@ pub use crate::response_spectrum::{
 };
 pub use crate::shell::{
     ShellAnalysisResult, ShellElement, ShellElementStress, ShellMaterial, ShellModel,
-    element_global_stiffness, element_stress_global,
+    element_global_stiffness, element_pressure_load, element_stress_global,
 };
 pub use crate::solid::{
     SolidAnalysisResult, SolidElement, SolidElementStress, SolidMaterial, SolidModel, SolidStress,

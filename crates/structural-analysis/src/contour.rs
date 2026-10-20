@@ -12,6 +12,9 @@
 //! - solid: von Mises stress, displacement magnitude
 //! - plate: maximum absolute bending moment, deflection magnitude
 //! - shell: membrane von Mises stress, displacement magnitude
+//! - **mixed 3-D frame + shells**: [`FrameShellContour`], built from a
+//!   [`FrameModel3D`] and its [`FrameAnalysisResult3D`] (additive to the frame
+//!   result, which has no shell fields of its own)
 //!
 //! # Example
 //!
@@ -42,9 +45,11 @@
 //! # }
 //! ```
 
+use crate::beam_fem::FemError;
+use crate::frame3d::{FrameAnalysisResult3D, FrameModel3D};
 use crate::plane::{PlaneAnalysisResult, PlaneModel};
 use crate::plate::{PlateAnalysisResult, PlateModel};
-use crate::shell::{ShellAnalysisResult, ShellModel};
+use crate::shell::{ShellAnalysisResult, ShellElementStress, ShellModel};
 use crate::solid::{SolidAnalysisResult, SolidModel};
 
 // ---------------------------------------------------------------------------
@@ -300,4 +305,232 @@ pub fn shell_displacement_field(model: &ShellModel, result: &ShellAnalysisResult
         }
     }
     field.finalize()
+}
+
+// ---------------------------------------------------------------------------
+// Mixed 3-D frame + shells
+// ---------------------------------------------------------------------------
+
+/// A scalar contour field over the nodes of a [`FrameModel3D`], built from the
+/// membrane stresses / displacements of its flat shell elements.
+///
+/// [`FrameAnalysisResult3D`] carries no shell fields (frame-only results are
+/// required to stay bit-identical), so the shell stresses are recovered on
+/// demand by [`FrameModel3D::shell_stresses`] and smoothed here.  Nothing in
+/// the frame result or the frame numerics is touched.
+///
+/// # Averaging policy
+///
+/// A value at a shared node is the **unweighted arithmetic mean** of the
+/// values contributed by every incident shell element, each element counting
+/// once per node (element-level values are reported at the element's own
+/// nodes, so a node touched by `k` shells gets `(v_1 + … + v_k) / k`).  This
+/// is the same accumulation order and weighting
+/// [`shell_von_mises_field`] uses for a [`ShellModel`], so a shells-only
+/// frame model reproduces that field exactly.
+///
+/// # Node coverage (NaN policy)
+///
+/// A node that belongs to **no** shell element has no shell value at all.  It
+/// is reported as [`values`](Self::values)`[i] = f64::NAN` with
+/// [`has_shell`](Self::has_shell)`[i] = false`, so a consumer cannot mistake
+/// it for a zero result; `min`/`max` (and [`finite_range`](Self::finite_range))
+/// ignore such nodes.  This matters in a mixed model, where frame members can
+/// reach nodes the shells never touch.
+///
+/// # Errors
+///
+/// The builders reject a model with no shells and a result whose node/DOF
+/// count does not match the model (see the individual functions).
+#[derive(Debug, Clone)]
+pub struct FrameShellContour {
+    /// Value per model node; `NaN` where [`has_shell`](Self::has_shell) is
+    /// `false`.
+    pub values: Vec<f64>,
+    /// Largest finite value (over nodes touched by a shell), or `NaN` if there
+    /// is none.
+    pub max: f64,
+    /// Smallest finite value (over nodes touched by a shell), or `NaN` if
+    /// there is none.
+    pub min: f64,
+    /// `true` for nodes touched by at least one shell element.
+    pub has_shell: Vec<bool>,
+}
+
+impl FrameShellContour {
+    /// Number of nodes (field length).
+    pub fn n_nodes(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Number of nodes (field length), alias of [`n_nodes`](Self::n_nodes).
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// `true` if the field has no nodes.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// The value at `node`, or `None` if the node is not touched by any shell
+    /// (and out-of-range nodes).
+    pub fn value(&self, node: usize) -> Option<f64> {
+        match self.values.get(node).zip(self.has_shell.get(node)) {
+            Some((v, true)) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// `(min, max)` over the **finite** values, ignoring nodes without a shell
+    /// (and, defensively, any non-finite entry); `None` if there is none.
+    pub fn finite_range(&self) -> Option<(f64, f64)> {
+        let mut it = self.values.iter().copied().filter(|v| v.is_finite());
+        let first = it.next()?;
+        Some(it.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v))))
+    }
+}
+
+/// Build a contour, deriving `min`/`max` from the finite values.
+fn contour_from_values(values: Vec<f64>, has_shell: Vec<bool>) -> FrameShellContour {
+    let mut contour = FrameShellContour {
+        values,
+        max: f64::NAN,
+        min: f64::NAN,
+        has_shell,
+    };
+    if let Some((lo, hi)) = contour.finite_range() {
+        contour.min = lo;
+        contour.max = hi;
+    }
+    contour
+}
+
+/// Node coverage and values from per-element contributions.
+fn finish_frame_shell_contour(n_nodes: usize, sum: Vec<f64>, count: Vec<u32>) -> FrameShellContour {
+    let mut values = vec![f64::NAN; n_nodes];
+    let mut has_shell = vec![false; n_nodes];
+    for node in 0..n_nodes {
+        if count[node] > 0 {
+            values[node] = sum[node] / f64::from(count[node]);
+            has_shell[node] = true;
+        }
+    }
+    contour_from_values(values, has_shell)
+}
+
+/// Reject results that cannot belong to `model`.
+fn check_frame_result_shape(
+    model: &FrameModel3D,
+    result: &FrameAnalysisResult3D,
+) -> Result<(), FemError> {
+    if result.n_nodes != model.n_nodes() || result.displacements.len() != model.n_dof() {
+        return Err(FemError::InvalidInput(format!(
+            "result has {} nodes / {} DOF, but the model has {} nodes / {} DOF",
+            result.n_nodes,
+            result.displacements.len(),
+            model.n_nodes(),
+            model.n_dof()
+        )));
+    }
+    Ok(())
+}
+
+/// Shared element-field builder: validate, recover stresses, smooth.
+fn frame_shell_element_field(
+    model: &FrameModel3D,
+    result: &FrameAnalysisResult3D,
+    value: impl Fn(&ShellElementStress, usize) -> f64,
+) -> Result<FrameShellContour, FemError> {
+    if model.n_shells() == 0 {
+        return Err(FemError::InvalidInput(
+            "model has no shell elements; a shell contour field needs at least one".to_string(),
+        ));
+    }
+    let stresses = model.shell_stresses(result)?;
+    let n = model.n_nodes();
+    let mut sum = vec![0.0_f64; n];
+    let mut count = vec![0u32; n];
+    for (elem, s) in model.shells().iter().zip(&stresses) {
+        for i in 0..4 {
+            let node = elem.nodes[i];
+            sum[node] += value(s, i);
+            count[node] += 1;
+        }
+    }
+    Ok(finish_frame_shell_contour(n, sum, count))
+}
+
+/// Nodal membrane von Mises stress for the shells of a mixed 3-D frame model.
+///
+/// Values come from [`FrameModel3D::shell_stresses`] (membrane component
+/// `PlaneStress::von_mises`) and are averaged over incident shells — see
+/// [`FrameShellContour`] for the weighting and the `NaN` policy.  This is the
+/// frame-model counterpart of [`shell_von_mises_field`] and produces identical
+/// numbers on the same mesh.
+///
+/// # Errors
+///
+/// [`FemError::InvalidInput`] if the model has no shells or `result` does not
+/// belong to it; [`FemError::InvalidModel`] for degenerate shell geometry.
+pub fn frame_shell_von_mises_field(
+    model: &FrameModel3D,
+    result: &FrameAnalysisResult3D,
+) -> Result<FrameShellContour, FemError> {
+    frame_shell_element_field(model, result, |s, i| s.membrane[i].von_mises())
+}
+
+/// Nodal von Mises stress of the **membrane** components for the shells of a
+/// mixed 3-D frame model.
+///
+/// The flat-shell element reports membrane stress and bending moments
+/// separately, and only the membrane part is a stress (the bending part is a
+/// moment resultant per unit width).  This builder names that quantity
+/// explicitly; its values are identical to
+/// [`frame_shell_von_mises_field`], which exists for parity with
+/// [`shell_von_mises_field`].
+///
+/// # Errors
+///
+/// Same as [`frame_shell_von_mises_field`].
+pub fn frame_shell_membrane_field(
+    model: &FrameModel3D,
+    result: &FrameAnalysisResult3D,
+) -> Result<FrameShellContour, FemError> {
+    frame_shell_element_field(model, result, |s, i| s.membrane[i].von_mises())
+}
+
+/// Nodal displacement magnitude `|u| = √(ux² + uy² + uz²)` for the nodes of
+/// the shells of a mixed 3-D frame model.
+///
+/// Displacements are nodal, so nothing is averaged; only coverage is decided
+/// by the shells.  Nodes without an incident shell are `NaN` with
+/// `has_shell = false` — see [`FrameShellContour`].
+///
+/// # Errors
+///
+/// [`FemError::InvalidInput`] if the model has no shells or `result` does not
+/// belong to it.
+pub fn frame_shell_displacement_field(
+    model: &FrameModel3D,
+    result: &FrameAnalysisResult3D,
+) -> Result<FrameShellContour, FemError> {
+    if model.n_shells() == 0 {
+        return Err(FemError::InvalidInput(
+            "model has no shell elements; a shell contour field needs at least one".to_string(),
+        ));
+    }
+    check_frame_result_shape(model, result)?;
+    let n = model.n_nodes();
+    let mut values = vec![f64::NAN; n];
+    let mut has_shell = vec![false; n];
+    for elem in model.shells() {
+        for &node in &elem.nodes {
+            has_shell[node] = true;
+            let b = 6 * node;
+            let d = &result.displacements[b..b + 3];
+            values[node] = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        }
+    }
+    Ok(contour_from_values(values, has_shell))
 }

@@ -1,7 +1,8 @@
 //! 3-D frame load cases and combinations, with exact linear superposition.
 //!
 //! A [`FrameLoadCase3D`] is a named bag of **nodal forces** (raw global DOF
-//! indices) and [`FrameMemberLoad`]s.  It carries no stiffness information:
+//! indices), [`FrameMemberLoad`]s and [`FrameShellLoad`]s (uniform shell
+//! pressures).  It carries no stiffness information:
 //! the supporting [`FrameModel3D`](crate::frame3d::FrameModel3D) owns the
 //! geometry, sections, supports and springs.
 //!
@@ -36,7 +37,7 @@
 //! for the combined loading.
 
 use crate::beam_fem::FemError;
-use crate::frame3d::{FrameAnalysisResult3D, FrameMemberLoad};
+use crate::frame3d::{FrameAnalysisResult3D, FrameMemberLoad, FrameShellLoad};
 
 /// A named 3-D frame load case.
 ///
@@ -54,6 +55,13 @@ use crate::frame3d::{FrameAnalysisResult3D, FrameMemberLoad};
 ///
 /// `member_loads` holds [`FrameMemberLoad`]s in the member's **local** axes.
 ///
+/// # Shell pressure loads
+///
+/// `shell_loads` holds [`FrameShellLoad`]s: a pressure per unit **flat
+/// reference** area along each element's own normal (not a follower load).
+/// They are turned into consistent nodal loads by the same assembly path the
+/// model's own loads use, so a prepared case and a direct solve agree.
+///
 /// # Construction
 ///
 /// Fields are public for structural construction; the `add_*` methods are the
@@ -66,6 +74,12 @@ pub struct FrameLoadCase3D {
     pub nodal_forces: Vec<(usize, usize, f64)>,
     /// Member loads in member-local coordinates.
     pub member_loads: Vec<FrameMemberLoad>,
+    /// Uniform pressure loads on the model's shell elements.
+    ///
+    /// A shell pressure acts along the element's positive local normal (from
+    /// its counter-clockwise node order) on the flat reference surface; see
+    /// [`FrameShellLoad`].
+    pub shell_loads: Vec<FrameShellLoad>,
     /// Prescribed displacement overrides as `(node, dof, value)`.
     ///
     /// Every `(node, dof)` here must already be constrained in the model at
@@ -80,6 +94,7 @@ impl FrameLoadCase3D {
             name: name.into(),
             nodal_forces: Vec::new(),
             member_loads: Vec::new(),
+            shell_loads: Vec::new(),
             prescribed_displacements: Vec::new(),
         }
     }
@@ -131,6 +146,27 @@ impl FrameLoadCase3D {
             }
         }
         self.member_loads.push(load);
+        Ok(())
+    }
+
+    /// Add a uniform pressure load on a shell element.
+    ///
+    /// `load.pressure` is in N/m² along the element's positive local normal
+    /// (the right-hand-rule normal of its counter-clockwise node order) and
+    /// acts on the flat reference surface; it is not a follower load.  The
+    /// shell index is validated against the model when the case is solved.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `load.pressure` is not finite.
+    pub fn add_shell_load(&mut self, load: FrameShellLoad) -> Result<(), FemError> {
+        if !load.pressure.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "shell pressure on shell {} must be finite, got {}",
+                load.shell, load.pressure
+            )));
+        }
+        self.shell_loads.push(load);
         Ok(())
     }
 

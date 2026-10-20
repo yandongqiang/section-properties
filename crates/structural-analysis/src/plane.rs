@@ -633,7 +633,7 @@ impl PlaneModel {
 // ---------------------------------------------------------------------------
 
 /// Q4 shape functions and their natural-coordinate derivatives at `(ξ, η)`.
-fn quad4_shape(xi: f64, eta: f64) -> ([f64; 4], [[f64; 2]; 4]) {
+pub(crate) fn quad4_shape(xi: f64, eta: f64) -> ([f64; 4], [[f64; 2]; 4]) {
     let signs = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
     let mut n = [0.0; 4];
     let mut dn = [[0.0; 2]; 4];

@@ -1552,6 +1552,30 @@ impl FrameSpring {
     }
 }
 
+/// A uniform pressure load on a flat shell element of a
+/// [`FrameModel3D`] / [`FrameLoadCase3D`](crate::loadcase3d::FrameLoadCase3D).
+///
+/// # Direction
+///
+/// `pressure` acts along the element's **positive local normal** — the
+/// right-hand-rule normal of the counter-clockwise node order (see
+/// [`FrameModel3D::add_shell_quad4`]).  Reversing the node order flips the
+/// load direction rather than requiring a negative pressure.
+///
+/// # Units and surface
+///
+/// N/m² on the element's **flat reference surface** (the undeformed quad).
+/// The load is **not** a follower pressure: linear static analysis does not
+/// update the geometry, so the direction stays fixed at the undeformed
+/// configuration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameShellLoad {
+    /// Index into [`FrameModel3D::shells`].
+    pub shell: usize,
+    /// Pressure in N/m², positive along the element's positive local normal.
+    pub pressure: f64,
+}
+
 /// 3D frame model: nodes, members, nodal loads, and support conditions.
 ///
 /// # Global DOF mapping
@@ -1585,6 +1609,9 @@ pub struct FrameModel3D {
     springs: Vec<FrameSpring>,
     /// Flat 4-node shell elements sharing the frame's global DOF.
     shells: Vec<ShellElement>,
+    /// Uniform pressure loads on the shells (model-level, see
+    /// [`FrameModel3D::add_shell_pressure`]).
+    shell_loads: Vec<FrameShellLoad>,
     /// Grounded springs as `(node, dof, stiffness)`.
     ground_springs: Vec<(usize, usize, f64)>,
     nodal_forces: Vec<(usize, usize, f64)>,
@@ -1611,6 +1638,7 @@ impl FrameModel3D {
             members: Vec::new(),
             springs: Vec::new(),
             shells: Vec::new(),
+            shell_loads: Vec::new(),
             ground_springs: Vec::new(),
             nodal_forces: Vec::new(),
             fixed_dofs: Vec::new(),
@@ -1773,6 +1801,39 @@ impl FrameModel3D {
             coords[i] = [self.nodes[n].x, self.nodes[n].y, self.nodes[n].z];
         }
         coords
+    }
+
+    /// The model's shell pressure loads, in insertion order.
+    pub fn shell_loads(&self) -> &[FrameShellLoad] {
+        &self.shell_loads
+    }
+
+    /// Add a uniform pressure (N/m²) on shell `shell`.
+    ///
+    /// The pressure acts along the element's **positive local normal** (the
+    /// right-hand-rule normal of its counter-clockwise node order) on the flat
+    /// reference surface.  Multiple calls accumulate; the consistent nodal
+    /// loads are formed at assembly time by
+    /// [`shell::element_pressure_load`] (2×2 Gauss, translational DOFs only).
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `pressure` is not finite or `shell` is
+    /// out of bounds.
+    pub fn add_shell_pressure(&mut self, shell: usize, pressure: f64) -> Result<(), FemError> {
+        if !pressure.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "shell pressure must be finite, got {pressure}"
+            )));
+        }
+        if shell >= self.shells.len() {
+            return Err(FemError::InvalidInput(format!(
+                "shell pressure references shell {shell} out of bounds (max {})",
+                self.shells.len().saturating_sub(1)
+            )));
+        }
+        self.shell_loads.push(FrameShellLoad { shell, pressure });
+        Ok(())
     }
 
     /// Recover membrane/bending fields for every shell element from a solved
@@ -2470,15 +2531,22 @@ impl FrameModel3D {
     /// [`FrameLoadCase3D`](crate::loadcase3d::FrameLoadCase3D)'s loads), so a
     /// prepared solve cannot silently diverge from a direct solve.
     ///
+    /// Shell pressure loads are converted with
+    /// [`shell::element_pressure_load`] and scattered onto the shared
+    /// translational DOF: `f_e[i] = ∫ N_i q dA` along the element normal,
+    /// rotations zero.
+    ///
     /// # Errors
     ///
     /// [`FemError::InvalidMember`] if a load references a member that does not
-    /// exist; [`FemError::InvalidInput`] if a condensed equivalent load is
-    /// non-finite.
+    /// exist; [`FemError::InvalidInput`] if a shell load references a shell
+    /// that does not exist, a load value is non-finite, or a condensed /
+    /// consistent equivalent load is non-finite.
     pub(crate) fn assemble_load_vector(
         &self,
         nodal_forces: &[(usize, usize, f64)],
         member_loads: &[FrameMemberLoad],
+        shell_loads: &[FrameShellLoad],
     ) -> Result<(Vec<f64>, Vec<[f64; 12]>), FemError> {
         let n_dof = self.n_dof();
 
@@ -2549,6 +2617,31 @@ impl FrameModel3D {
                     f_global_a += T[b][a] * f_eq_local[b];
                 }
                 f_global[dof_map[a]] += f_global_a;
+            }
+        }
+
+        // Shell pressures: consistent nodal loads along the element normal,
+        // translational DOF only.
+        for load in shell_loads {
+            let s = self.shells.get(load.shell).ok_or_else(|| {
+                FemError::InvalidInput(format!(
+                    "shell pressure references shell {} out of bounds (max {})",
+                    load.shell,
+                    self.shells.len().saturating_sub(1)
+                ))
+            })?;
+            if !load.pressure.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "shell pressure on shell {} must be finite, got {}",
+                    load.shell, load.pressure
+                )));
+            }
+            let coords = self.shell_coords(&s.nodes);
+            let f_e = shell::element_pressure_load(&coords, load.pressure)?;
+            for (i, &node) in s.nodes.iter().enumerate() {
+                for d in 0..3 {
+                    f_global[self.dof_index(node, d)] += f_e[6 * i + d];
+                }
             }
         }
 
@@ -2799,8 +2892,11 @@ impl FrameSolver3D {
         // Assemble global load vector from the model's own loads.  The single
         // implementation lives in `assemble_load_vector`, shared with the
         // prepared (pre-factored) path.
-        let (f_global, member_equiv_loads) =
-            model.assemble_load_vector(&model.nodal_forces, &model.member_loads)?;
+        let (f_global, member_equiv_loads) = model.assemble_load_vector(
+            &model.nodal_forces,
+            &model.member_loads,
+            &model.shell_loads,
+        )?;
 
         // Apply boundary conditions
         let mut fixed_dofs = vec![false; n_dof];
@@ -3293,8 +3389,9 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
 
     /// Solve one load case using the pre-factored stiffness matrix.
     ///
-    /// Only the right-hand side is assembled: nodal forces plus the equivalent
-    /// nodal loads of the member loads (via the shared
+    /// Only the right-hand side is assembled: nodal forces, the equivalent
+    /// nodal loads of the member loads, and the consistent nodal loads of the
+    /// shell pressures (via the shared
     /// [`FrameModel3D::assemble_load_vector`]).  The per-member equivalent
     /// loads are retained and passed to end-force recovery, so
     /// `member_end_forces` includes the `−f_eq_local` correction.
@@ -3310,6 +3407,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
         let result = self.solve_loads(
             &case.nodal_forces,
             &case.member_loads,
+            &case.shell_loads,
             &case.prescribed_displacements,
         )?;
         Ok(FrameCaseResult3D {
@@ -3338,9 +3436,10 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
     /// Solve a load combination with **one** back-substitution.
     ///
     /// The right-hand sides of the participating cases are merged as
-    /// `f = Σ factor_i · f_i` (nodal and equivalent member loads) before
-    /// reduction, then solved once.  This is algebraically identical to
-    /// superposing the individual case results, but touches the solver once.
+    /// `f = Σ factor_i · f_i` (nodal, equivalent member and consistent shell
+    /// pressure loads) before reduction, then solved once.  This is
+    /// algebraically identical to superposing the individual case results, but
+    /// touches the solver once.
     ///
     /// # Errors
     ///
@@ -3363,6 +3462,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
 
         let mut nodal_forces = Vec::new();
         let mut member_loads = Vec::new();
+        let mut shell_loads = Vec::new();
         for (term, &(case_index, factor)) in combo.terms.iter().enumerate() {
             if !factor.is_finite() {
                 return Err(FemError::InvalidInput(format!(
@@ -3392,9 +3492,15 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
             for load in &case.member_loads {
                 member_loads.push(load.scaled(factor)?);
             }
+            for load in &case.shell_loads {
+                shell_loads.push(FrameShellLoad {
+                    shell: load.shell,
+                    pressure: factor * load.pressure,
+                });
+            }
         }
 
-        let result = self.solve_loads(&nodal_forces, &member_loads, &[])?;
+        let result = self.solve_loads(&nodal_forces, &member_loads, &shell_loads, &[])?;
         Ok(FrameCombinationResult3D {
             combination: combo.clone(),
             result,
@@ -3429,6 +3535,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
         &self,
         nodal_forces: &[(usize, usize, f64)],
         member_loads: &[FrameMemberLoad],
+        shell_loads: &[FrameShellLoad],
         prescribed: &[(usize, usize, f64)],
     ) -> Result<FrameAnalysisResult3D, FemError> {
         let n_nodes = self.model.n_nodes();
@@ -3485,7 +3592,8 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
 
         // RHS assembly — the only per-case global-sized work.
         let (f_global, member_equiv_loads) =
-            self.model.assemble_load_vector(nodal_forces, member_loads)?;
+            self.model
+                .assemble_load_vector(nodal_forces, member_loads, shell_loads)?;
 
         let mut u_global = vec![0.0; self.n_dof];
         let n_free = self.free_to_global.len();
