@@ -10,6 +10,7 @@
 //! * Nodal forces are newtons (N) and moments newton-metres (N·m).
 //! * Member distributed intensities are newtons per metre (N/m).
 //! * Member point loads are newtons (N).
+//! * Solid body loads are newtons (N) in total, along a unit direction.
 //!
 //! # Local axes
 //!
@@ -55,8 +56,12 @@
 //! ([`ShellLoad`]).  A pressure acts along the element's positive local normal
 //! in N/m² of the undeformed (flat reference) surface; see
 //! [`crate::Shell`] for the node-order convention that fixes the normal.
+//!
+//! Solid elements carry **body loads** ([`SolidLoad`]): a total force in
+//! newtons along a unit direction, which the analysis bridge distributes over
+//! the element as an equivalent force per unit volume.
 
-use crate::ids::{LoadCaseId, LoadId, MemberId, NodeId, ShellId};
+use crate::ids::{LoadCaseId, LoadId, MemberId, NodeId, ShellId, SolidId};
 use serde::{Deserialize, Serialize};
 
 /// A concentrated load applied to a node.
@@ -294,6 +299,70 @@ impl ShellLoad {
     }
 }
 
+/// A uniform **body load** on a solid element, belonging to one load case.
+///
+/// `magnitude` is the **total force** in newtons, signed along `direction`
+/// (a unit vector, normalised on construction): the load applied to the
+/// element is `magnitude · direction`.  The analysis bridge distributes it
+/// over the element as the equivalent body force
+/// (`magnitude / volume` N/m³), which the solver turns into consistent nodal
+/// loads acting at the element's centroid.
+///
+/// The load is not a follower load: linear static analysis does not update
+/// the geometry, so the direction stays fixed at the undeformed configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SolidLoad {
+    /// Stable load id (shared with nodal, member and shell loads).
+    pub id: LoadId,
+    /// Loaded solid element (a `Tet4` or a `Hex8`).
+    pub solid: SolidId,
+    /// Load case the load belongs to.
+    pub case: LoadCaseId,
+    /// Unit vector giving the load axis (normalised on construction).
+    pub direction: [f64; 3],
+    /// Total force in N, positive along `direction`.
+    pub magnitude: f64,
+}
+
+impl SolidLoad {
+    /// Creates a solid body load.  `direction` is **normalised** here; a
+    /// zero or non-finite direction cannot be normalised and is stored as
+    /// given — [`crate::Model::validate`] rejects it.  References and
+    /// magnitudes are not checked here; validation is the integrity boundary.
+    pub fn new(
+        id: LoadId,
+        solid: SolidId,
+        case: LoadCaseId,
+        direction: [f64; 3],
+        magnitude: f64,
+    ) -> Self {
+        Self {
+            id,
+            solid,
+            case,
+            direction: unit_or_raw(direction),
+            magnitude,
+        }
+    }
+}
+
+/// Unit-normalises `direction`; a zero or non-finite vector has no direction
+/// and is returned unchanged for validation to reject.
+pub(crate) fn unit_or_raw(direction: [f64; 3]) -> [f64; 3] {
+    if !direction.iter().all(|component| component.is_finite()) {
+        return direction;
+    }
+    let norm = direction[0].hypot(direction[1]).hypot(direction[2]);
+    if norm == 0.0 {
+        return direction;
+    }
+    [
+        direction[0] / norm,
+        direction[1] / norm,
+        direction[2] / norm,
+    ]
+}
+
 /// All load magnitudes in a model, split by target kind.
 ///
 /// Insertion order is preserved. Every vector shares one [`LoadId`] namespace.
@@ -305,6 +374,8 @@ pub struct Loads {
     member: Vec<MemberLoad>,
     #[serde(default)]
     shell: Vec<ShellLoad>,
+    #[serde(default)]
+    solid: Vec<SolidLoad>,
 }
 
 impl Loads {
@@ -315,12 +386,15 @@ impl Loads {
 
     /// True when no load of any kind exists.
     pub fn is_empty(&self) -> bool {
-        self.nodal.is_empty() && self.member.is_empty() && self.shell.is_empty()
+        self.nodal.is_empty()
+            && self.member.is_empty()
+            && self.shell.is_empty()
+            && self.solid.is_empty()
     }
 
     /// Total number of loads of all kinds.
     pub fn len(&self) -> usize {
-        self.nodal.len() + self.member.len() + self.shell.len()
+        self.nodal.len() + self.member.len() + self.shell.len() + self.solid.len()
     }
 
     /// All nodal loads, in insertion order.
@@ -338,6 +412,11 @@ impl Loads {
         &self.shell
     }
 
+    /// All solid body loads, in insertion order.
+    pub fn solid(&self) -> &[SolidLoad] {
+        &self.solid
+    }
+
     /// Finds a nodal load by id.
     pub fn nodal_load(&self, id: LoadId) -> Option<&NodalLoad> {
         self.nodal.iter().find(|load| load.id == id)
@@ -353,13 +432,19 @@ impl Loads {
         self.shell.iter().find(|load| load.id == id)
     }
 
-    /// All load ids of every kind, nodal first, shell last.
+    /// Finds a solid body load by id.
+    pub fn solid_load(&self, id: LoadId) -> Option<&SolidLoad> {
+        self.solid.iter().find(|load| load.id == id)
+    }
+
+    /// All load ids of every kind, nodal first, solid last.
     pub fn ids(&self) -> impl Iterator<Item = LoadId> + '_ {
         self.nodal
             .iter()
             .map(|load| load.id)
             .chain(self.member.iter().map(|load| load.id))
             .chain(self.shell.iter().map(|load| load.id))
+            .chain(self.solid.iter().map(|load| load.id))
     }
 
     pub(crate) fn contains_id(&self, id: LoadId) -> bool {
@@ -376,6 +461,10 @@ impl Loads {
 
     pub(crate) fn push_shell(&mut self, load: ShellLoad) {
         self.shell.push(load);
+    }
+
+    pub(crate) fn push_solid(&mut self, load: SolidLoad) {
+        self.solid.push(load);
     }
 
     pub(crate) fn edit_nodal(&mut self, id: LoadId, edit: impl FnOnce(&mut NodalLoad)) -> bool {
@@ -396,6 +485,14 @@ impl Loads {
 
     pub(crate) fn edit_shell(&mut self, id: LoadId, edit: impl FnOnce(&mut ShellLoad)) -> bool {
         let Some(load) = self.shell.iter_mut().find(|load| load.id == id) else {
+            return false;
+        };
+        edit(load);
+        true
+    }
+
+    pub(crate) fn edit_solid(&mut self, id: LoadId, edit: impl FnOnce(&mut SolidLoad)) -> bool {
+        let Some(load) = self.solid.iter_mut().find(|load| load.id == id) else {
             return false;
         };
         edit(load);
@@ -426,6 +523,14 @@ impl Loads {
         true
     }
 
+    pub(crate) fn remove_solid(&mut self, id: LoadId) -> bool {
+        let Some(index) = self.solid.iter().position(|load| load.id == id) else {
+            return false;
+        };
+        self.solid.remove(index);
+        true
+    }
+
     pub(crate) fn remove_nodal_on_node(&mut self, node: NodeId) {
         self.nodal.retain(|load| load.node != node);
     }
@@ -438,9 +543,14 @@ impl Loads {
         self.shell.retain(keep);
     }
 
+    pub(crate) fn retain_solid_loads(&mut self, keep: impl FnMut(&SolidLoad) -> bool) {
+        self.solid.retain(keep);
+    }
+
     pub(crate) fn remove_for_case(&mut self, case: LoadCaseId) {
         self.nodal.retain(|load| load.case != case);
         self.member.retain(|load| load.case != case);
         self.shell.retain(|load| load.case != case);
+        self.solid.retain(|load| load.case != case);
     }
 }

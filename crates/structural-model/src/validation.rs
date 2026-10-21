@@ -9,14 +9,15 @@ use crate::connector::Connector;
 use crate::element::Member;
 use crate::ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
-    ShellId, StoryId,
+    ShellId, SolidId, StoryId,
 };
 use crate::load::{CombinationKind, EnvelopeSource, LoadCombination};
-use crate::loads::{MemberLoad, MemberLoadKind, NodalLoad, ShellLoad};
+use crate::loads::{MemberLoad, MemberLoadKind, NodalLoad, ShellLoad, SolidLoad};
 use crate::model::Model;
 use crate::node::{Dof, Node};
 use crate::section::{Point2, Section, SectionProperties, SectionShape};
 use crate::shell::{self, Shell};
+use crate::solid::{self, SolidHex8, SolidTet4};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -34,11 +35,15 @@ pub enum EntityKind {
     Member,
     /// A flat four-node shell element.
     Shell,
+    /// A solid continuum element (`Tet4` or `Hex8`); both kinds share one
+    /// [`SolidId`] space.
+    Solid,
     /// A two-node elastic connector.
     Connector,
     LoadCase,
     LoadCombination,
-    /// A nodal, member or shell load (all kinds share one id namespace).
+    /// A nodal, member, shell or solid load (all kinds share one id
+    /// namespace).
     Load,
     /// A grounded spring on a node support.
     Spring,
@@ -53,6 +58,7 @@ impl fmt::Display for EntityKind {
             EntityKind::Section => "section",
             EntityKind::Member => "member",
             EntityKind::Shell => "shell",
+            EntityKind::Solid => "solid",
             EntityKind::Connector => "connector",
             EntityKind::LoadCase => "load case",
             EntityKind::LoadCombination => "load combination",
@@ -113,6 +119,18 @@ pub enum ModelError {
         property: &'static str,
         value: f64,
     },
+    /// A solid element lists the same node id more than once.
+    DuplicateSolidNode { solid: SolidId, node: NodeId },
+    /// A solid element's geometry is unusable: a degenerate or inverted
+    /// `Tet4`, or an inverted `Hex8` (inward-wound face or non-positive
+    /// centre Jacobian).
+    InvalidSolidGeometry {
+        solid: SolidId,
+        message: &'static str,
+    },
+    /// A solid load's direction is the zero vector, so it cannot be
+    /// normalised into a load axis.
+    ZeroSolidLoadDirection { load: LoadId },
     /// A connector's start and end ids are the same.
     IdenticalConnectorEndNodes {
         connector: ConnectorId,
@@ -287,6 +305,15 @@ impl fmt::Display for ModelError {
                 property,
                 value,
             } => write!(f, "shell {shell} has invalid {property}: {value}"),
+            ModelError::DuplicateSolidNode { solid, node } => {
+                write!(f, "solid {solid} lists node {node} more than once")
+            }
+            ModelError::InvalidSolidGeometry { solid, message } => {
+                write!(f, "solid {solid} has invalid geometry: {message}")
+            }
+            ModelError::ZeroSolidLoadDirection { load } => {
+                write!(f, "solid load {load} has a zero direction vector")
+            }
             ModelError::IdenticalConnectorEndNodes { connector, node } => {
                 write!(f, "connector {connector} starts and ends at node {node}")
             }
@@ -400,7 +427,10 @@ impl fmt::Display for ModelError {
                 write!(f, "section {section} is not referenced by any member")
             }
             ModelError::UnusedMaterial { material } => {
-                write!(f, "material {material} is not referenced by any member or shell")
+                write!(
+                    f,
+                    "material {material} is not referenced by any member, shell or solid"
+                )
             }
             ModelError::UnusedLoadCase { load_case } => {
                 write!(
@@ -476,6 +506,16 @@ impl Model {
         report_duplicates(
             self.shells().iter().map(|shell| shell.id.0),
             EntityKind::Shell,
+            &mut report.errors,
+        );
+        // Both solid kinds share one id space, so a duplicate across kinds is
+        // an error just like a duplicate within one collection.
+        report_duplicates(
+            self.solid_tet4s()
+                .iter()
+                .map(|solid| solid.id.0)
+                .chain(self.solid_hex8s().iter().map(|solid| solid.id.0)),
+            EntityKind::Solid,
             &mut report.errors,
         );
         report_duplicates(
@@ -574,6 +614,13 @@ impl Model {
             validate_shell(self, shell, &mut report.errors);
         }
 
+        for solid in self.solid_tet4s() {
+            validate_solid_tet4(self, solid, &mut report.errors);
+        }
+        for solid in self.solid_hex8s() {
+            validate_solid_hex8(self, solid, &mut report.errors);
+        }
+
         for connector in self.connectors() {
             validate_connector(self, connector, &mut report.errors);
         }
@@ -621,6 +668,9 @@ impl Model {
         for load in self.shell_loads() {
             validate_shell_load(self, load, &mut report.errors);
         }
+        for load in self.solid_loads() {
+            validate_solid_load(self, load, &mut report.errors);
+        }
 
         let used_sections: BTreeSet<SectionId> =
             self.members().iter().map(|member| member.section).collect();
@@ -629,6 +679,12 @@ impl Model {
             .iter()
             .map(|member| member.material)
             .chain(self.shells().iter().map(|shell| shell.material))
+            .chain(
+                self.solid_tet4s()
+                    .iter()
+                    .map(|solid| solid.material)
+                    .chain(self.solid_hex8s().iter().map(|solid| solid.material)),
+            )
             .collect();
         let used_cases: BTreeSet<LoadCaseId> = self
             .load_combinations()
@@ -898,8 +954,7 @@ fn validate_member(model: &Model, member: &Member, errors: &mut Vec<ModelError>)
                         axis[2] * ref_vec[0] - axis[0] * ref_vec[2],
                         axis[0] * ref_vec[1] - axis[1] * ref_vec[0],
                     ];
-                    let sin_angle =
-                        cross[0].hypot(cross[1]).hypot(cross[2]) / (length * norm);
+                    let sin_angle = cross[0].hypot(cross[1]).hypot(cross[2]) / (length * norm);
                     if sin_angle < PARALLEL_REF_TOL {
                         errors.push(ModelError::InvalidMemberRefVec {
                             member: member.id,
@@ -1016,6 +1071,152 @@ fn validate_shell(model: &Model, shell: &Shell, errors: &mut Vec<ModelError>) {
             message,
         });
     }
+}
+
+/// Shared reference/distinctness validation for a solid element of either
+/// kind: every node must exist, the material must exist, and no node may be
+/// listed twice.
+fn validate_solid_references(
+    model: &Model,
+    id: SolidId,
+    nodes: &[NodeId],
+    material: MaterialId,
+    distinct: bool,
+    errors: &mut Vec<ModelError>,
+) {
+    for (index, node) in nodes.iter().enumerate() {
+        if model.node(*node).is_none() {
+            errors.push(ModelError::DanglingReference {
+                source: EntityKind::Solid,
+                source_id: id.0,
+                target: EntityKind::Node,
+                target_id: node.0,
+                field: [
+                    "nodes[0]", "nodes[1]", "nodes[2]", "nodes[3]", "nodes[4]", "nodes[5]",
+                    "nodes[6]", "nodes[7]",
+                ][index],
+            });
+        }
+    }
+    if model.material(material).is_none() {
+        errors.push(ModelError::DanglingReference {
+            source: EntityKind::Solid,
+            source_id: id.0,
+            target: EntityKind::Material,
+            target_id: material.0,
+            field: "material",
+        });
+    }
+    if !distinct {
+        let mut seen = BTreeSet::new();
+        for node in nodes {
+            if !seen.insert(*node) {
+                errors.push(ModelError::DuplicateSolidNode {
+                    solid: id,
+                    node: *node,
+                });
+            }
+        }
+    }
+}
+
+/// Coordinates of a solid's nodes in element order, or `None` when any node
+/// is missing (the geometry check is skipped then).
+fn solid_coords(model: &Model, nodes: &[NodeId]) -> Option<Vec<[f64; 3]>> {
+    let mut coords = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let found = model.node(*node)?;
+        coords.push([found.x, found.y, found.z]);
+    }
+    Some(coords)
+}
+
+fn validate_solid_tet4(model: &Model, solid: &SolidTet4, errors: &mut Vec<ModelError>) {
+    validate_solid_references(
+        model,
+        solid.id,
+        &solid.nodes,
+        solid.material,
+        solid.nodes_are_distinct(),
+        errors,
+    );
+    // Geometry only with all four corners present.
+    let Some(coords) = solid_coords(model, &solid.nodes) else {
+        return;
+    };
+    let coords: [[f64; 3]; 4] = [coords[0], coords[1], coords[2], coords[3]];
+    if let Err(message) = solid::validate_tet4_geometry(&coords) {
+        errors.push(ModelError::InvalidSolidGeometry {
+            solid: solid.id,
+            message,
+        });
+    }
+}
+
+fn validate_solid_hex8(model: &Model, solid: &SolidHex8, errors: &mut Vec<ModelError>) {
+    validate_solid_references(
+        model,
+        solid.id,
+        &solid.nodes,
+        solid.material,
+        solid.nodes_are_distinct(),
+        errors,
+    );
+    // Geometry only with all eight corners present.
+    let Some(coords) = solid_coords(model, &solid.nodes) else {
+        return;
+    };
+    let coords: [[f64; 3]; 8] = std::array::from_fn(|index| coords[index]);
+    if let Err(message) = solid::validate_hex8_geometry(&coords) {
+        errors.push(ModelError::InvalidSolidGeometry {
+            solid: solid.id,
+            message,
+        });
+    }
+}
+
+fn validate_solid_load(model: &Model, load: &SolidLoad, errors: &mut Vec<ModelError>) {
+    if !model.has_solid(load.solid) {
+        errors.push(ModelError::DanglingReference {
+            source: EntityKind::Load,
+            source_id: load.id.0,
+            target: EntityKind::Solid,
+            target_id: load.solid.0,
+            field: "solid",
+        });
+    }
+    if model.load_case(load.case).is_none() {
+        errors.push(ModelError::DanglingReference {
+            source: EntityKind::Load,
+            source_id: load.id.0,
+            target: EntityKind::LoadCase,
+            target_id: load.case.0,
+            field: "case",
+        });
+    }
+    for (field, value) in [
+        ("direction[0]", load.direction[0]),
+        ("direction[1]", load.direction[1]),
+        ("direction[2]", load.direction[2]),
+    ] {
+        if !value.is_finite() {
+            errors.push(ModelError::InvalidLoad {
+                load: load.id,
+                field,
+                value,
+            });
+        }
+    }
+    // A zero direction cannot be normalised into a load axis (a non-finite
+    // component is already reported above).
+    if load.direction.iter().all(|value| value.is_finite())
+        && load.direction[0] == 0.0
+        && load.direction[1] == 0.0
+        && load.direction[2] == 0.0
+    {
+        errors.push(ModelError::ZeroSolidLoadDirection { load: load.id });
+    }
+    check_finite_load(load.id, "magnitude", load.magnitude, errors);
 }
 
 fn validate_connector(model: &Model, connector: &Connector, errors: &mut Vec<ModelError>) {

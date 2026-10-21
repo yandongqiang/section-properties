@@ -49,9 +49,7 @@ fn sample_model() -> Model {
         .add_node_spring(n2, Dof::Ux, 1.0e8, Some("K-UX".to_string()))
         .unwrap();
     model.add_node_spring(n2, Dof::Rz, 2.0e7, None).unwrap();
-    model
-        .add_node_spring(n2, Dof::Ux, 3.0e7, None)
-        .unwrap();
+    model.add_node_spring(n2, Dof::Ux, 3.0e7, None).unwrap();
     model.edit_node(n3, |node| {
         node.story = Some(level_1);
     });
@@ -662,7 +660,11 @@ fn supports_prescribe_and_multiple_springs_round_trip() {
     assert_eq!(support.prescribed(Dof::Ux).to_bits(), 0.012f64.to_bits());
     assert_eq!(support.prescribed(Dof::Rz).to_bits(), (-0.003f64).to_bits());
     assert_eq!(restored.next_ids().next_spring, 4);
-    let ids: Vec<u64> = support.springs.iter().map(|spring| spring.id.get()).collect();
+    let ids: Vec<u64> = support
+        .springs
+        .iter()
+        .map(|spring| spring.id.get())
+        .collect();
     assert_eq!(ids, vec![first.get(), second.get(), third.get()]);
     assert_eq!(
         support
@@ -683,7 +685,10 @@ fn node_support_missing_new_fields_uses_defaults() {
     let json = r#"{"version":5,"model":{"nodes":[{"id":1,"x":0.0,"y":0.0,"z":0.0,"support":{"restrained":[true,false,false,false,false,false]}}]}}"#;
     let model = Model::from_json(json).expect("tolerant support deserialization");
     let support = &model.node(NodeId::new(1)).unwrap().support;
-    assert_eq!(support.restrained, [true, false, false, false, false, false]);
+    assert_eq!(
+        support.restrained,
+        [true, false, false, false, false, false]
+    );
     assert_eq!(support.prescribed, [0.0; 6]);
     assert!(support.springs.is_empty());
     assert!(model.validate().is_ok());
@@ -2058,9 +2063,9 @@ fn shell_validation_rejects_bad_geometry_and_parameters() {
     let warped = model.add_shell([p0, p1, p2, p3], material, 0.02);
     let errors = model.validate().expect_err("warped quad");
     assert!(
-        errors
-            .iter()
-            .any(|error| matches!(error, ModelError::WarpedShell { shell, .. } if *shell == warped)),
+        errors.iter().any(
+            |error| matches!(error, ModelError::WarpedShell { shell, .. } if *shell == warped)
+        ),
         "{errors:?}"
     );
     model.remove_shell(warped);
@@ -2069,8 +2074,7 @@ fn shell_validation_rejects_bad_geometry_and_parameters() {
     for (property, set) in [
         (
             "thickness",
-            Box::new(|shell: &mut Shell| shell.thickness = 0.0)
-                as Box<dyn Fn(&mut Shell)>,
+            Box::new(|shell: &mut Shell| shell.thickness = 0.0) as Box<dyn Fn(&mut Shell)>,
         ),
         (
             "thickness",
@@ -2180,7 +2184,11 @@ fn shell_cascades_bump_the_revision_once() {
     let left_load = model.add_shell_pressure(left, case, 900.0);
     let right_load = model.add_shell_pressure(right, case, -400.0);
     let nodal = model.add_nodal_load(NodeId::new(1), case, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-    assert!(model.validate().is_ok(), "{:?}", model.validate_report().errors);
+    assert!(
+        model.validate().is_ok(),
+        "{:?}",
+        model.validate_report().errors
+    );
 
     // Shell removal prunes only that shell's loads.
     let revision = model.revision();
@@ -2188,7 +2196,10 @@ fn shell_cascades_bump_the_revision_once() {
     assert_eq!(model.revision(), revision + 1, "one bump per mutation");
     assert!(model.shell_load(left_load).is_none());
     assert!(model.shell_load(right_load).is_some());
-    assert!(model.nodal_load(nodal).is_some(), "other kinds are untouched");
+    assert!(
+        model.nodal_load(nodal).is_some(),
+        "other kinds are untouched"
+    );
 
     // Material removal removes the remaining shell and its pressure load.
     let revision = model.revision();
@@ -2228,4 +2239,366 @@ fn removing_a_node_cascades_to_incident_shells_and_their_loads() {
     assert!(model.shells().is_empty(), "both shells touch node 2");
     assert!(model.shell_load(left_load).is_none());
     assert!(model.shell_load(right_load).is_none());
+}
+
+// ── Solid elements ───────────────────────────────────────────────────
+
+/// Unit cube corners in the `Hex8` order: bottom face counter-clockwise,
+/// then the top face in the same order.
+fn cube_corners() -> [[f64; 3]; 8] {
+    [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 1.0],
+        [1.0, 1.0, 1.0],
+        [0.0, 1.0, 1.0],
+    ]
+}
+
+/// Eight cube nodes, one material and one load case.
+fn block() -> (Model, MaterialId, LoadCaseId, [NodeId; 8]) {
+    let mut model = Model::new();
+    let mut nodes = [NodeId::new(0); 8];
+    for (index, corner) in cube_corners().iter().enumerate() {
+        nodes[index] = model.add_node(corner[0], corner[1], corner[2]);
+    }
+    let material = model.add_material("Steel", 210.0e9, 0.3, 7850.0);
+    let case = model.add_load_case("Dead", LoadCaseKind::Dead);
+    (model, material, case, nodes)
+}
+
+#[test]
+fn solid_serde_round_trip_and_pre_change_documents_load() {
+    let (mut model, material, case, nodes) = block();
+    // A Tet4 living inside the cube's corner (nodes 0, 1, 3, 4).
+    let tet = model.add_solid_tet4([nodes[0], nodes[1], nodes[3], nodes[4]], material);
+    model.edit_solid_tet4(tet, |solid| {
+        solid.name = Some("T1".to_string());
+    });
+    let hex = model.add_solid_hex8(nodes, material);
+    let tet_load = model.add_solid_load(tet, case, [0.0, 0.0, -2.0], 500.0);
+    let hex_load = model.add_solid_load(hex, case, [0.0, -3.0, 0.0], -1200.0);
+    // Direction is normalised on add.
+    assert_eq!(
+        model.solid_load(tet_load).expect("load").direction,
+        [0.0, 0.0, -1.0]
+    );
+    assert!((model.solid_load(hex_load).expect("load").direction[1] + 1.0).abs() < 1e-12);
+    assert!(
+        model.validate().is_ok(),
+        "{:?}",
+        model.validate_report().errors
+    );
+
+    let json = model.to_json().expect("serialise");
+    let restored = Model::from_json(&json).expect("deserialise");
+    assert_eq!(restored, model, "solids and body loads round-trip");
+
+    let tet = restored.solid_tet4(tet).expect("tet survives");
+    assert_eq!(tet.nodes, [nodes[0], nodes[1], nodes[3], nodes[4]]);
+    assert_eq!(tet.material, material);
+    assert_eq!(tet.name.as_deref(), Some("T1"));
+    let hex = restored.solid_hex8(hex).expect("hex survives");
+    assert_eq!(hex.nodes, nodes, "node order is preserved");
+    assert_eq!(restored.solid_loads().len(), 2);
+    assert_eq!(
+        restored.solid_load(tet_load).expect("load").magnitude,
+        500.0
+    );
+    assert_eq!(
+        restored.solid_load(hex_load).expect("load").magnitude,
+        -1200.0
+    );
+
+    // A pre-change document has no solid collections and no solid load list.
+    let mut legacy: Value = serde_json::from_str(&json).expect("json");
+    legacy["model"]
+        .as_object_mut()
+        .expect("model object")
+        .remove("solid_tet4");
+    legacy["model"]
+        .as_object_mut()
+        .expect("model object")
+        .remove("solid_hex8");
+    legacy["model"]["loads"]
+        .as_object_mut()
+        .expect("loads object")
+        .remove("solid");
+    let legacy = Model::from_json(&serde_json::to_string(&legacy).expect("json")).expect("load");
+    assert!(
+        legacy.solid_tet4s().is_empty(),
+        "absent tet4s default to empty"
+    );
+    assert!(
+        legacy.solid_hex8s().is_empty(),
+        "absent hex8s default to empty"
+    );
+    assert!(
+        legacy.solid_loads().is_empty(),
+        "absent loads default to empty"
+    );
+    assert_eq!(legacy.nodes(), model.nodes());
+    assert_eq!(legacy.materials(), model.materials());
+    assert_eq!(legacy.load_cases(), model.load_cases());
+}
+
+#[test]
+fn solid_crud_and_ids_are_not_reused() {
+    let (mut model, material, _case, nodes) = block();
+    let tet = model.add_solid_tet4([nodes[0], nodes[1], nodes[3], nodes[4]], material);
+    assert_eq!(tet, SolidId::new(1));
+    let hex = model.add_solid_hex8(nodes, material);
+    assert_eq!(hex, SolidId::new(2), "both kinds share one counter");
+
+    let revision = model.revision();
+    assert!(model.edit_solid_tet4(tet, |solid| solid.name = Some("T".into())));
+    assert_eq!(model.revision(), revision + 1);
+    assert!(model.edit_solid_hex8(hex, |solid| solid.name = Some("H".into())));
+    assert_eq!(model.revision(), revision + 2);
+    assert!(!model.edit_solid_tet4(SolidId::new(99), |_| {}));
+    assert!(!model.edit_solid_hex8(SolidId::new(99), |_| {}));
+
+    // Duplicate ids are refused across kinds (one shared id space).
+    let duplicate = model
+        .insert_solid_hex8(SolidHex8::new(tet, nodes, material))
+        .expect_err("duplicate solid id across kinds");
+    assert_eq!(
+        duplicate,
+        ModelError::DuplicateId {
+            entity: EntityKind::Solid,
+            id: 1
+        }
+    );
+    let duplicate = model
+        .insert_solid_tet4(SolidTet4::new(
+            hex,
+            [nodes[0], nodes[1], nodes[3], nodes[4]],
+            material,
+        ))
+        .expect_err("duplicate solid id across kinds");
+    assert_eq!(
+        duplicate,
+        ModelError::DuplicateId {
+            entity: EntityKind::Solid,
+            id: 2
+        }
+    );
+
+    model
+        .insert_solid_hex8(SolidHex8::new(SolidId::new(7), nodes, material))
+        .expect("explicit id");
+    assert_eq!(
+        model
+            .add_solid_tet4([nodes[0], nodes[1], nodes[3], nodes[4]], material)
+            .get(),
+        8,
+        "explicit inserts advance the shared counter"
+    );
+
+    let revision = model.revision();
+    assert!(model.remove_solid_tet4(tet));
+    assert_eq!(model.revision(), revision + 1);
+    assert!(model.solid_tet4(tet).is_none());
+    assert!(!model.remove_solid_tet4(tet), "second removal is a no-op");
+    assert!(
+        !model.remove_solid_hex8(tet),
+        "the other kind does not hold it"
+    );
+    assert_eq!(
+        model.add_solid_hex8(nodes, material).get(),
+        9,
+        "a removed solid id is never reused"
+    );
+    assert_eq!(model.revision(), revision + 2);
+}
+
+#[test]
+fn solid_validation_rejects_bad_geometry_and_references() {
+    let (mut model, material, case, nodes) = block();
+
+    // A well-formed pair is valid (and a solid-only material is "used").
+    let tet = model.add_solid_tet4([nodes[0], nodes[1], nodes[3], nodes[4]], material);
+    let hex = model.add_solid_hex8(nodes, material);
+    assert!(model.has_solid(tet) && model.has_solid(hex));
+    assert!(
+        model.validate().is_ok(),
+        "{:?}",
+        model.validate_report().errors
+    );
+    assert!(
+        model
+            .validate_report()
+            .warnings
+            .iter()
+            .all(|warning| !matches!(warning, ModelError::UnusedMaterial { .. })),
+        "a material used only by solids is not unused"
+    );
+
+    // Duplicate node (Tet4 and Hex8).
+    let repeated_tet = model.add_solid_tet4([nodes[0], nodes[1], nodes[1], nodes[4]], material);
+    let repeated_hex = model.add_solid_hex8(
+        [
+            nodes[0], nodes[1], nodes[2], nodes[3], nodes[4], nodes[5], nodes[6], nodes[0],
+        ],
+        material,
+    );
+    let errors = model.validate().expect_err("duplicate nodes");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::DuplicateSolidNode { solid, node } if *solid == repeated_tet && *node == nodes[1]
+        )),
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::DuplicateSolidNode { solid, node } if *solid == repeated_hex && *node == nodes[0]
+        )),
+        "{errors:?}"
+    );
+    model.remove_solid_tet4(repeated_tet);
+    model.remove_solid_hex8(repeated_hex);
+
+    // Degenerate Tet4: four collinear nodes (zero volume).
+    let line: Vec<NodeId> = (0..4)
+        .map(|index| model.add_node(index as f64, 0.0, 0.0))
+        .collect();
+    let flat = model.add_solid_tet4([line[0], line[1], line[2], line[3]], material);
+    // Inverted Tet4: swapping two nodes negates the signed volume.
+    let inverted = model.add_solid_tet4([nodes[1], nodes[0], nodes[3], nodes[4]], material);
+    let errors = model.validate().expect_err("degenerate and inverted tets");
+    for (solid, label) in [(flat, "flat"), (inverted, "inverted")] {
+        assert!(
+            errors.iter().any(|error| matches!(
+                error,
+                ModelError::InvalidSolidGeometry { solid: bad, .. } if *bad == solid
+            )),
+            "{label} Tet4 must be rejected: {errors:?}"
+        );
+    }
+    model.remove_solid_tet4(flat);
+    model.remove_solid_tet4(inverted);
+
+    // A coplanar (zero-volume) Hex8 with eight distinct nodes.
+    let mut coplanar = [NodeId::new(0); 8];
+    for (index, (x, y)) in [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (2.0, 0.0),
+        (3.0, 0.0),
+        (0.0, 1.0),
+        (1.0, 1.0),
+        (2.0, 1.0),
+        (3.0, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        coplanar[index] = model.add_node(x, y, 0.0);
+    }
+    let flat_hex = model.add_solid_hex8(coplanar, material);
+    let errors = model.validate().expect_err("coplanar Hex8");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::InvalidSolidGeometry { solid, .. } if *solid == flat_hex
+        )),
+        "{errors:?}"
+    );
+    model.remove_solid_hex8(flat_hex);
+
+    // Dangling node and material references are reported, not panicked on.
+    model
+        .insert_solid_tet4(SolidTet4::new(
+            SolidId::new(900),
+            [nodes[0], nodes[1], nodes[3], NodeId::new(999)],
+            material,
+        ))
+        .expect("explicit insert");
+    model
+        .insert_solid_tet4(SolidTet4::new(
+            SolidId::new(901),
+            [nodes[0], nodes[1], nodes[3], nodes[4]],
+            MaterialId::new(999),
+        ))
+        .expect("explicit insert");
+    // The two kinds share one SolidId space, so an id is unique across kinds.
+    assert!(matches!(
+        model.insert_solid_hex8(SolidHex8::new(SolidId::new(900), nodes, material)),
+        Err(ModelError::DuplicateId {
+            entity: EntityKind::Solid,
+            id: 900
+        })
+    ));
+    let errors = model.validate().expect_err("dangling solid references");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::DanglingReference {
+                source: EntityKind::Solid,
+                target: EntityKind::Node,
+                target_id: 999,
+                ..
+            }
+        )),
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::DanglingReference {
+                source: EntityKind::Solid,
+                target: EntityKind::Material,
+                target_id: 999,
+                ..
+            }
+        )),
+        "{errors:?}"
+    );
+    model.remove_solid_tet4(SolidId::new(900));
+    model.remove_solid_tet4(SolidId::new(901));
+
+    // Body-load validation: missing solid, missing case and zero direction.
+    let dangling_load = model.add_solid_load(SolidId::new(999), case, [0.0, 0.0, -1.0], 10.0);
+    let dangling_case_load =
+        model.add_solid_load(tet, LoadCaseId::new(999), [0.0, 0.0, -1.0], 10.0);
+    let zero_load = model.add_solid_load(tet, case, [0.0, 0.0, 0.0], 10.0);
+    let errors = model.validate().expect_err("bad body loads");
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::DanglingReference {
+                source: EntityKind::Load,
+                source_id,
+                target: EntityKind::Solid,
+                target_id: 999,
+                ..
+            } if *source_id == dangling_load.get()
+        )),
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::DanglingReference {
+                source: EntityKind::Load,
+                source_id,
+                target: EntityKind::LoadCase,
+                target_id: 999,
+                ..
+            } if *source_id == dangling_case_load.get()
+        )),
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|error| matches!(
+            error,
+            ModelError::ZeroSolidLoadDirection { load } if *load == zero_load
+        )),
+        "{errors:?}"
+    );
 }

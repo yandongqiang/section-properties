@@ -61,6 +61,12 @@ define_id!(
     "Identifier of a [`crate::Shell`] (a flat four-node shell element). Ids \
      come from their own `next_shell` counter and are never reused."
 );
+define_id!(
+    SolidId,
+    "Identifier of a solid continuum element ([`crate::SolidTet4`] or \
+     [`crate::SolidHex8`]). Ids come from their own `next_solid` counter and \
+     are never reused; the two element kinds share one id space."
+);
 define_id!(StoryId, "Identifier of a [`crate::Story`].");
 define_id!(LoadCaseId, "Identifier of a [`crate::LoadCase`].");
 define_id!(
@@ -69,9 +75,10 @@ define_id!(
 );
 define_id!(
     LoadId,
-    "Identifier of a nodal, member or shell load. The id space is shared by \
-     all load kinds, so a `LoadId` is unique across [`crate::NodalLoad`], \
-     [`crate::MemberLoad`] and [`crate::ShellLoad`]."
+    "Identifier of a nodal, member, shell or solid load. The id space is \
+     shared by all load kinds, so a `LoadId` is unique across \
+     [`crate::NodalLoad`], [`crate::MemberLoad`], [`crate::ShellLoad`] and \
+     [`crate::SolidLoad`]."
 );
 define_id!(
     SpringId,

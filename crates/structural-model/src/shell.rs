@@ -29,8 +29,8 @@
 //! Coordinates are metres and `thickness` is metres.  `shear_correction` is
 //! dimensionless and defaults to `5/6`, the standard Mindlin value.
 
-use crate::ids::{MaterialId, NodeId, ShellId};
 use crate::ZERO_LENGTH_TOLERANCE_M;
+use crate::ids::{MaterialId, NodeId, ShellId};
 use serde::{Deserialize, Serialize};
 
 /// Default shear correction factor for a Mindlin plate (`5/6`).

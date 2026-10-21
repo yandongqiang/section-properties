@@ -14,20 +14,23 @@
 //! Removal **cascades** and is documented per method:
 //!
 //! * removing a node removes every member, connector and shell incident to
-//!   it, its nodal loads, its support (including all grounded springs), the
-//!   member loads of those incident members and the pressure loads of those
-//!   incident shells;
+//!   it, its nodal loads, its support (including all grounded springs), every
+//!   solid element referencing it, the member loads of those incident
+//!   members, the pressure loads of those incident shells and the body loads
+//!   of those solids;
 //! * removing a grounded spring removes only that spring
 //!   ([`Model::remove_node_spring`]);
 //! * removing a section or material removes every member that references it
 //!   and those members' loads; removing a material also removes every shell
-//!   that references it and those shells' pressure loads;
+//!   and every solid that references it, and those shells' pressure loads and
+//!   those solids' body loads;
 //! * removing a member removes its member loads;
 //! * removing a shell removes its pressure loads;
+//! * removing a solid (either kind) removes its body loads;
 //! * removing a connector removes only the connector;
 //! * removing a story sets `Node::story` to `None` (nodes and loads are kept);
-//! * removing a load case removes its nodal, member and shell loads and its
-//!   terms from every combination (the combination itself is kept, possibly
+//! * removing a load case removes its nodal, member, shell and solid loads and
+//!   its terms from every combination (the combination itself is kept, possibly
 //!   with no terms);
 //! * removing a load combination does not touch any load.
 //!
@@ -37,14 +40,15 @@ use crate::connector::Connector;
 use crate::element::Member;
 use crate::ids::{
     ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
-    ShellId, SpringId, StoryId,
+    ShellId, SolidId, SpringId, StoryId,
 };
 use crate::load::{CombinationKind, EnvelopeSource, LoadCase, LoadCombination};
-use crate::loads::{Loads, MemberLoad, MemberLoadKind, NodalLoad, ShellLoad};
+use crate::loads::{Loads, MemberLoad, MemberLoadKind, NodalLoad, ShellLoad, SolidLoad};
 use crate::material::Material;
 use crate::node::{Dof, Node, NodeSpring, Story};
 use crate::section::{Section, SectionShape};
 use crate::shell::Shell;
+use crate::solid::{SolidHex8, SolidTet4};
 use crate::validation::{EntityKind, ModelError};
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +77,8 @@ pub struct IdCounters {
     #[serde(default)]
     pub next_shell: u64,
     #[serde(default)]
+    pub next_solid: u64,
+    #[serde(default)]
     pub next_connector: u64,
     #[serde(default)]
     pub next_load_case: u64,
@@ -93,6 +99,7 @@ impl Default for IdCounters {
             next_section: 1,
             next_member: 1,
             next_shell: 1,
+            next_solid: 1,
             next_connector: 1,
             next_load_case: 1,
             next_load_combination: 1,
@@ -143,6 +150,10 @@ pub struct Model {
     #[serde(default)]
     shells: Vec<Shell>,
     #[serde(default)]
+    solid_tet4: Vec<SolidTet4>,
+    #[serde(default)]
+    solid_hex8: Vec<SolidHex8>,
+    #[serde(default)]
     connectors: Vec<Connector>,
     #[serde(default)]
     load_cases: Vec<LoadCase>,
@@ -172,6 +183,8 @@ impl Model {
             sections: Vec::new(),
             members: Vec::new(),
             shells: Vec::new(),
+            solid_tet4: Vec::new(),
+            solid_hex8: Vec::new(),
             connectors: Vec::new(),
             load_cases: Vec::new(),
             load_combinations: Vec::new(),
@@ -238,6 +251,15 @@ impl Model {
         counters.next_shell = counters
             .next_shell
             .max(counter_floor(self.shells.iter().map(|shell| shell.id.0), 0));
+        // Both solid kinds share one id space, so the floor is the maximum
+        // over both collections.
+        counters.next_solid = counters.next_solid.max(counter_floor(
+            self.solid_tet4
+                .iter()
+                .map(|solid| solid.id.0)
+                .chain(self.solid_hex8.iter().map(|solid| solid.id.0)),
+            0,
+        ));
         counters.next_connector = counters.next_connector.max(counter_floor(
             self.connectors.iter().map(|connector| connector.id.0),
             0,
@@ -332,6 +354,31 @@ impl Model {
         self.shells.iter().find(|shell| shell.id == id)
     }
 
+    /// All `Tet4` solid elements, in insertion order.
+    pub fn solid_tet4s(&self) -> &[SolidTet4] {
+        &self.solid_tet4
+    }
+
+    /// Finds a `Tet4` solid by id.
+    pub fn solid_tet4(&self, id: SolidId) -> Option<&SolidTet4> {
+        self.solid_tet4.iter().find(|solid| solid.id == id)
+    }
+
+    /// All `Hex8` solid elements, in insertion order.
+    pub fn solid_hex8s(&self) -> &[SolidHex8] {
+        &self.solid_hex8
+    }
+
+    /// Finds a `Hex8` solid by id.
+    pub fn solid_hex8(&self, id: SolidId) -> Option<&SolidHex8> {
+        self.solid_hex8.iter().find(|solid| solid.id == id)
+    }
+
+    /// True when any solid element (of either kind) carries `id`.
+    pub fn has_solid(&self, id: SolidId) -> bool {
+        self.solid_tet4(id).is_some() || self.solid_hex8(id).is_some()
+    }
+
     /// All two-node elastic connectors, in insertion order.
     pub fn connectors(&self) -> &[Connector] {
         &self.connectors
@@ -393,7 +440,7 @@ impl Model {
         }
     }
 
-    /// All loads (nodal, member and shell), grouped by target kind.
+    /// All loads (nodal, member, shell and solid), grouped by target kind.
     pub fn loads(&self) -> &Loads {
         &self.loads
     }
@@ -476,6 +523,32 @@ impl Model {
             .filter(move |load| load.shell == shell)
     }
 
+    /// All solid body loads, in insertion order.
+    pub fn solid_loads(&self) -> &[SolidLoad] {
+        self.loads.solid()
+    }
+
+    /// Finds a solid body load by id.
+    pub fn solid_load(&self, id: LoadId) -> Option<&SolidLoad> {
+        self.loads.solid_load(id)
+    }
+
+    /// Solid body loads belonging to `case`.
+    pub fn solid_loads_for_case(&self, case: LoadCaseId) -> impl Iterator<Item = &SolidLoad> {
+        self.loads
+            .solid()
+            .iter()
+            .filter(move |load| load.case == case)
+    }
+
+    /// Solid body loads applied to `solid`.
+    pub fn solid_loads_on_solid(&self, solid: SolidId) -> impl Iterator<Item = &SolidLoad> {
+        self.loads
+            .solid()
+            .iter()
+            .filter(move |load| load.solid == solid)
+    }
+
     // ---------------------------------------------------------------------
     // Add (automatic ids)
     // ---------------------------------------------------------------------
@@ -518,7 +591,10 @@ impl Model {
         stiffness: f64,
         name: Option<String>,
     ) -> Option<SpringId> {
-        let index = self.nodes.iter().position(|candidate| candidate.id == node)?;
+        let index = self
+            .nodes
+            .iter()
+            .position(|candidate| candidate.id == node)?;
         let id = SpringId::new(next_free(&mut self.next_ids.next_spring, |candidate| {
             self.nodes.iter().any(|node| {
                 node.support
@@ -527,10 +603,12 @@ impl Model {
                     .any(|spring| spring.id.0 == candidate)
             })
         }));
-        self.nodes[index]
-            .support
-            .springs
-            .push(NodeSpring { id, dof, stiffness, name });
+        self.nodes[index].support.springs.push(NodeSpring {
+            id,
+            dof,
+            stiffness,
+            name,
+        });
         self.touch();
         Some(id)
     }
@@ -545,7 +623,9 @@ impl Model {
             return false;
         };
         let before = node.support.springs.len();
-        node.support.springs.retain(|candidate| candidate.id != spring);
+        node.support
+            .springs
+            .retain(|candidate| candidate.id != spring);
         if node.support.springs.len() == before {
             return false;
         }
@@ -624,6 +704,40 @@ impl Model {
             self.shells.iter().any(|shell| shell.id.0 == candidate)
         }));
         self.shells.push(Shell::new(id, nodes, material, thickness));
+        self.touch();
+        id
+    }
+
+    /// Adds a four-node tetrahedron (`Tet4`) solid and returns its new id.
+    ///
+    /// `nodes` is counter-clockwise seen from node 3 (positive volume); the
+    /// solid starts unnamed — use [`Model::edit_solid_tet4`] to set a name.
+    /// Ids come from the shared `next_solid` counter, so a `Tet4` and a
+    /// `Hex8` never share an id.  References and geometry are not checked
+    /// here: building/importing may temporarily leave the model invalid, and
+    /// [`Model::validate`] is the integrity boundary.
+    pub fn add_solid_tet4(&mut self, nodes: [NodeId; 4], material: MaterialId) -> SolidId {
+        let id = SolidId::new(next_free(&mut self.next_ids.next_solid, |candidate| {
+            self.solid_tet4.iter().any(|solid| solid.id.0 == candidate)
+                || self.solid_hex8.iter().any(|solid| solid.id.0 == candidate)
+        }));
+        self.solid_tet4.push(SolidTet4::new(id, nodes, material));
+        self.touch();
+        id
+    }
+
+    /// Adds an eight-node hexahedron (`Hex8`) solid and returns its new id.
+    ///
+    /// `nodes` is the bottom face counter-clockwise followed by the top face
+    /// in the same order; the solid starts unnamed — use
+    /// [`Model::edit_solid_hex8`] to set a name.  Ids, references and geometry
+    /// follow [`Model::add_solid_tet4`].
+    pub fn add_solid_hex8(&mut self, nodes: [NodeId; 8], material: MaterialId) -> SolidId {
+        let id = SolidId::new(next_free(&mut self.next_ids.next_solid, |candidate| {
+            self.solid_tet4.iter().any(|solid| solid.id.0 == candidate)
+                || self.solid_hex8.iter().any(|solid| solid.id.0 == candidate)
+        }));
+        self.solid_hex8.push(SolidHex8::new(id, nodes, material));
         self.touch();
         id
     }
@@ -743,6 +857,31 @@ impl Model {
         id
     }
 
+    /// Adds a uniform body load (N, total force) on a solid element and
+    /// returns its new id.
+    ///
+    /// `direction` is **normalised** on add (a zero or non-finite vector is
+    /// stored as given and rejected by [`Model::validate`]); `magnitude` is
+    /// the total force in newtons, signed along the unit direction.  The
+    /// analysis bridge distributes it over the element as an equivalent force
+    /// per unit volume.  References and magnitudes are not checked here;
+    /// [`Model::validate`] is the integrity boundary.
+    pub fn add_solid_load(
+        &mut self,
+        solid: SolidId,
+        case: LoadCaseId,
+        direction: [f64; 3],
+        magnitude: f64,
+    ) -> LoadId {
+        let id = LoadId::new(next_free(&mut self.next_ids.next_load, |candidate| {
+            self.loads.contains_id(LoadId::new(candidate))
+        }));
+        self.loads
+            .push_solid(SolidLoad::new(id, solid, case, direction, magnitude));
+        self.touch();
+        id
+    }
+
     // ---------------------------------------------------------------------
     // Insert (explicit ids, for import/migration/tests)
     // ---------------------------------------------------------------------
@@ -830,6 +969,40 @@ impl Model {
         }
         observe_id(&mut self.next_ids.next_shell, shell.id.0);
         self.shells.push(shell);
+        self.touch();
+        Ok(())
+    }
+
+    /// Inserts a `Tet4` solid with an explicit id.
+    ///
+    /// Fails if the id is already used by a solid of **either** kind, because
+    /// both kinds share one [`SolidId`] space.
+    pub fn insert_solid_tet4(&mut self, solid: SolidTet4) -> Result<(), ModelError> {
+        if self.has_solid(solid.id) {
+            return Err(ModelError::DuplicateId {
+                entity: EntityKind::Solid,
+                id: solid.id.0,
+            });
+        }
+        observe_id(&mut self.next_ids.next_solid, solid.id.0);
+        self.solid_tet4.push(solid);
+        self.touch();
+        Ok(())
+    }
+
+    /// Inserts a `Hex8` solid with an explicit id.
+    ///
+    /// Fails if the id is already used by a solid of **either** kind, because
+    /// both kinds share one [`SolidId`] space.
+    pub fn insert_solid_hex8(&mut self, solid: SolidHex8) -> Result<(), ModelError> {
+        if self.has_solid(solid.id) {
+            return Err(ModelError::DuplicateId {
+                entity: EntityKind::Solid,
+                id: solid.id.0,
+            });
+        }
+        observe_id(&mut self.next_ids.next_solid, solid.id.0);
+        self.solid_hex8.push(solid);
         self.touch();
         Ok(())
     }
@@ -927,6 +1100,23 @@ impl Model {
         Ok(())
     }
 
+    /// Inserts a solid body load with an explicit id.
+    ///
+    /// Fails if the id is already used by any other load kind, because all
+    /// kinds share one [`LoadId`] namespace.
+    pub fn insert_solid_load(&mut self, load: SolidLoad) -> Result<(), ModelError> {
+        if self.loads.contains_id(load.id) {
+            return Err(ModelError::DuplicateId {
+                entity: EntityKind::Load,
+                id: load.id.0,
+            });
+        }
+        observe_id(&mut self.next_ids.next_load, load.id.0);
+        self.loads.push_solid(load);
+        self.touch();
+        Ok(())
+    }
+
     // ---------------------------------------------------------------------
     // Edit (bump revision if the entity exists)
     // ---------------------------------------------------------------------
@@ -994,6 +1184,36 @@ impl Model {
             return false;
         };
         edit(shell);
+        self.touch();
+        true
+    }
+
+    /// Edits a `Tet4` solid in place. Returns `false` if the id does not
+    /// exist.
+    ///
+    /// The revision is bumped whenever the solid exists (a no-op closure is
+    /// indistinguishable from a real edit). References and geometry are not
+    /// re-checked; call [`Model::validate`] after editing.
+    pub fn edit_solid_tet4(&mut self, id: SolidId, edit: impl FnOnce(&mut SolidTet4)) -> bool {
+        let Some(solid) = self.solid_tet4.iter_mut().find(|solid| solid.id == id) else {
+            return false;
+        };
+        edit(solid);
+        self.touch();
+        true
+    }
+
+    /// Edits a `Hex8` solid in place. Returns `false` if the id does not
+    /// exist.
+    ///
+    /// The revision is bumped whenever the solid exists (a no-op closure is
+    /// indistinguishable from a real edit). References and geometry are not
+    /// re-checked; call [`Model::validate`] after editing.
+    pub fn edit_solid_hex8(&mut self, id: SolidId, edit: impl FnOnce(&mut SolidHex8)) -> bool {
+        let Some(solid) = self.solid_hex8.iter_mut().find(|solid| solid.id == id) else {
+            return false;
+        };
+        edit(solid);
         self.touch();
         true
     }
@@ -1082,6 +1302,19 @@ impl Model {
         true
     }
 
+    /// Edits a solid body load in place. Returns `false` if the id does not
+    /// exist.
+    ///
+    /// The revision is bumped whenever the load exists. References and
+    /// magnitudes are not re-checked; call [`Model::validate`] after editing.
+    pub fn edit_solid_load(&mut self, id: LoadId, edit: impl FnOnce(&mut SolidLoad)) -> bool {
+        if !self.loads.edit_solid(id, edit) {
+            return false;
+        }
+        self.touch();
+        true
+    }
+
     // ---------------------------------------------------------------------
     // Remove (cascading)
     // ---------------------------------------------------------------------
@@ -1105,8 +1338,9 @@ impl Model {
     }
 
     /// Removes a node, its nodal loads, its support (including every grounded
-    /// spring), every member, connector and shell incident to it, the removed
-    /// members' loads and the removed shells' pressure loads.
+    /// spring), every member, connector and shell incident to it, every solid
+    /// element that references it, the removed members' loads, the removed
+    /// shells' pressure loads and the removed solids' body loads.
     ///
     /// The revision is bumped once, regardless of how many entities cascade.
     /// The node's grounded-spring ids are retired: later springs get fresh
@@ -1127,23 +1361,38 @@ impl Model {
             .filter(|shell| shell.nodes.contains(&id))
             .map(|shell| shell.id)
             .collect();
+        let removed_solids: Vec<SolidId> = self
+            .solid_tet4
+            .iter()
+            .filter(|solid| solid.nodes.contains(&id))
+            .map(|solid| solid.id)
+            .chain(
+                self.solid_hex8
+                    .iter()
+                    .filter(|solid| solid.nodes.contains(&id))
+                    .map(|solid| solid.id),
+            )
+            .collect();
         self.nodes.remove(index);
         self.members
             .retain(|member| member.start != id && member.end != id);
-        self.shells
-            .retain(|shell| !shell.nodes.contains(&id));
+        self.shells.retain(|shell| !shell.nodes.contains(&id));
+        self.solid_tet4.retain(|solid| !solid.nodes.contains(&id));
+        self.solid_hex8.retain(|solid| !solid.nodes.contains(&id));
         self.connectors
             .retain(|connector| connector.start != id && connector.end != id);
         self.loads.remove_nodal_on_node(id);
         self.prune_member_loads(&removed_members);
         self.prune_shell_loads(&removed_shells);
+        self.prune_solid_loads(&removed_solids);
         self.touch();
         true
     }
 
     /// Removes a material, every member that references it (and those members'
-    /// loads), and every shell that references it (and those shells' pressure
-    /// loads).
+    /// loads), every shell that references it (and those shells' pressure
+    /// loads), and every solid element that references it (and those solids'
+    /// body loads).
     pub fn remove_material(&mut self, id: MaterialId) -> bool {
         let Some(index) = self.materials.iter().position(|material| material.id == id) else {
             return false;
@@ -1160,11 +1409,26 @@ impl Model {
             .filter(|shell| shell.material == id)
             .map(|shell| shell.id)
             .collect();
+        let removed_solids: Vec<SolidId> = self
+            .solid_tet4
+            .iter()
+            .filter(|solid| solid.material == id)
+            .map(|solid| solid.id)
+            .chain(
+                self.solid_hex8
+                    .iter()
+                    .filter(|solid| solid.material == id)
+                    .map(|solid| solid.id),
+            )
+            .collect();
         self.materials.remove(index);
         self.members.retain(|member| member.material != id);
         self.shells.retain(|shell| shell.material != id);
+        self.solid_tet4.retain(|solid| solid.material != id);
+        self.solid_hex8.retain(|solid| solid.material != id);
         self.prune_member_loads(&removed_members);
         self.prune_shell_loads(&removed_shells);
+        self.prune_solid_loads(&removed_solids);
         self.touch();
         true
     }
@@ -1213,6 +1477,34 @@ impl Model {
         true
     }
 
+    /// Removes a `Tet4` solid and its body loads.
+    ///
+    /// Returns `false` if the id does not exist (and does not bump the
+    /// revision).  The solid id is retired permanently.
+    pub fn remove_solid_tet4(&mut self, id: SolidId) -> bool {
+        let Some(index) = self.solid_tet4.iter().position(|solid| solid.id == id) else {
+            return false;
+        };
+        self.solid_tet4.remove(index);
+        self.prune_solid_loads(&[id]);
+        self.touch();
+        true
+    }
+
+    /// Removes a `Hex8` solid and its body loads.
+    ///
+    /// Returns `false` if the id does not exist (and does not bump the
+    /// revision).  The solid id is retired permanently.
+    pub fn remove_solid_hex8(&mut self, id: SolidId) -> bool {
+        let Some(index) = self.solid_hex8.iter().position(|solid| solid.id == id) else {
+            return false;
+        };
+        self.solid_hex8.remove(index);
+        self.prune_solid_loads(&[id]);
+        self.touch();
+        true
+    }
+
     /// Removes a two-node connector. Nothing else references it, so nothing
     /// cascades. Returns `false` if the id does not exist (and does not bump
     /// the revision).
@@ -1229,7 +1521,7 @@ impl Model {
         true
     }
 
-    /// Removes a load case, its nodal, member and shell loads, and its
+    /// Removes a load case, its nodal, member, shell and solid loads, and its
     /// references from every combination (linear `terms` and envelope
     /// [`EnvelopeSource::Case`]s).
     ///
@@ -1242,9 +1534,9 @@ impl Model {
         self.load_cases.remove(index);
         for combination in &mut self.load_combinations {
             combination.terms.retain(|(case, _)| *case != id);
-            combination.envelope_sources.retain(|source| {
-                !matches!(source, EnvelopeSource::Case(case) if *case == id)
-            });
+            combination
+                .envelope_sources
+                .retain(|source| !matches!(source, EnvelopeSource::Case(case) if *case == id));
         }
         self.loads.remove_for_case(id);
         self.touch();
@@ -1292,6 +1584,15 @@ impl Model {
         true
     }
 
+    /// Removes a solid body load. Returns `false` if the id does not exist.
+    pub fn remove_solid_load(&mut self, id: LoadId) -> bool {
+        if !self.loads.remove_solid(id) {
+            return false;
+        }
+        self.touch();
+        true
+    }
+
     /// Drops member loads attached to the removed members (cascade helper).
     fn prune_member_loads(&mut self, removed: &[MemberId]) {
         if removed.is_empty() {
@@ -1308,5 +1609,14 @@ impl Model {
         }
         self.loads
             .retain_shell_loads(|load| !removed.contains(&load.shell));
+    }
+
+    /// Drops body loads attached to the removed solids (cascade helper).
+    fn prune_solid_loads(&mut self, removed: &[SolidId]) {
+        if removed.is_empty() {
+            return;
+        }
+        self.loads
+            .retain_solid_loads(|load| !removed.contains(&load.solid));
     }
 }
