@@ -37,7 +37,7 @@
 //! for the combined loading.
 
 use crate::beam_fem::FemError;
-use crate::frame3d::{FrameAnalysisResult3D, FrameMemberLoad, FrameShellLoad};
+use crate::frame3d::{FrameAnalysisResult3D, FrameMemberLoad, FrameShellLoad, FrameSolidLoad};
 
 /// A named 3-D frame load case.
 ///
@@ -62,6 +62,13 @@ use crate::frame3d::{FrameAnalysisResult3D, FrameMemberLoad, FrameShellLoad};
 /// They are turned into consistent nodal loads by the same assembly path the
 /// model's own loads use, so a prepared case and a direct solve agree.
 ///
+/// # Solid body loads
+///
+/// `solid_loads` holds [`FrameSolidLoad`]s: a force per unit volume along a
+/// (unit) direction on each solid element.  They are turned into consistent
+/// nodal loads by the same assembly path the model's own loads use, so a
+/// prepared case and a direct solve agree.
+///
 /// # Construction
 ///
 /// Fields are public for structural construction; the `add_*` methods are the
@@ -80,6 +87,12 @@ pub struct FrameLoadCase3D {
     /// its counter-clockwise node order) on the flat reference surface; see
     /// [`FrameShellLoad`].
     pub shell_loads: Vec<FrameShellLoad>,
+    /// Uniform body loads on the model's solid elements.
+    ///
+    /// A solid body load acts along a unit `direction` with `magnitude` newtons
+    /// per cubic metre on the undeformed element volume; see
+    /// [`FrameSolidLoad`].
+    pub solid_loads: Vec<FrameSolidLoad>,
     /// Prescribed displacement overrides as `(node, dof, value)`.
     ///
     /// Every `(node, dof)` here must already be constrained in the model at
@@ -95,6 +108,7 @@ impl FrameLoadCase3D {
             nodal_forces: Vec::new(),
             member_loads: Vec::new(),
             shell_loads: Vec::new(),
+            solid_loads: Vec::new(),
             prescribed_displacements: Vec::new(),
         }
     }
@@ -167,6 +181,36 @@ impl FrameLoadCase3D {
             )));
         }
         self.shell_loads.push(load);
+        Ok(())
+    }
+
+    /// Add a uniform body load on a solid element.
+    ///
+    /// `load.magnitude` is the force per unit volume (N/m³) along
+    /// `load.direction` (expected to be a unit vector; the model's
+    /// [`FrameModel3D::add_solid_load`](crate::FrameModel3D::add_solid_load)
+    /// normalises on add).  The element index is validated against the model
+    /// when the case is solved.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `load.magnitude` or a direction component
+    /// is not finite.
+    pub fn add_solid_load(&mut self, load: FrameSolidLoad) -> Result<(), FemError> {
+        if !load.magnitude.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "solid load on element {} must be finite, got {}",
+                load.element, load.magnitude
+            )));
+        }
+        for (k, &c) in load.direction.iter().enumerate() {
+            if !c.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "solid load direction component {k} must be finite, got {c}"
+                )));
+            }
+        }
+        self.solid_loads.push(load);
         Ok(())
     }
 

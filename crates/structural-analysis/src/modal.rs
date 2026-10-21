@@ -164,6 +164,14 @@ pub fn solve_modal(model: &FrameModel3D, n_modes: usize) -> Result<ModalResult3D
             model.n_shells()
         )));
     }
+    if model.n_solids() > 0 {
+        return Err(FemError::InvalidModel(format!(
+            "modal analysis does not support solid elements, but the model has {} solid(s): \
+             solids carry no lumped mass per unit volume, so the assembled mass matrix \
+             would omit their inertia and the reported frequencies would be wrong",
+            model.n_solids()
+        )));
+    }
     if model.n_members() == 0 {
         return Err(FemError::InvalidModel("model has no members".to_string()));
     }

@@ -138,11 +138,15 @@
 
 use crate::beam_fem::FemError;
 use crate::connector::{SpringStiffness, spring_global_stiffness, spring_local_force};
+use crate::dofmap::{
+    DofMap, FULL_NODE_DOFS, NodeDofSet, TRANSLATIONS_ONLY_NODE_DOFS,
+};
 use crate::loadcase3d::{
     FrameCaseResult3D, FrameCaseSet3D, FrameCombinationResult3D, FrameLoadCase3D,
     FrameLoadCombination3D,
 };
 use crate::shell::{self, ShellElement, ShellElementStress, ShellMaterial};
+use crate::solid::{self, SolidElement, SolidElementStress, SolidMaterial};
 use section_properties::fea::{
     SparseMatrix,
     solver::{LinearSolver, SolverRegistry, SolverSelection},
@@ -1576,6 +1580,34 @@ pub struct FrameShellLoad {
     pub pressure: f64,
 }
 
+/// A uniform **body load** on a solid element of a
+/// [`FrameModel3D`] / [`FrameLoadCase3D`](crate::loadcase3d::FrameLoadCase3D).
+///
+/// # Direction and magnitude
+///
+/// `direction` is the load axis; [`FrameModel3D::add_solid_load`] unit-normalises
+/// it, so a stored `FrameSolidLoad` always carries a unit vector.
+/// `magnitude` is the force per unit **volume** (N/m³) — a self-weight is
+/// `magnitude = ρ·g` with `direction` pointing along gravity.  The total force
+/// applied to the element is `magnitude · V · direction` and it acts at the
+/// element's centroid (the consistent nodal loads are statically equivalent to
+/// that resultant, see [`solid::element_body_load`]).
+///
+/// # Units
+///
+/// N/m³ on the undeformed element volume.  The load is not a follower load:
+/// linear static analysis does not update the geometry, so the direction stays
+/// fixed at the undeformed configuration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameSolidLoad {
+    /// Index into [`FrameModel3D::solids`].
+    pub element: usize,
+    /// Unit vector giving the load axis (unit-normalised on add).
+    pub direction: [f64; 3],
+    /// Force per unit volume (N/m³), positive along `direction`.
+    pub magnitude: f64,
+}
+
 /// 3D frame model: nodes, members, nodal loads, and support conditions.
 ///
 /// # Global DOF mapping
@@ -1585,6 +1617,17 @@ pub struct FrameShellLoad {
 ///
 /// Flat shell elements ([`add_shell_quad4`](Self::add_shell_quad4)) use the
 /// same six DOF per node, so a shell and a member meeting at a node share it.
+///
+/// Solid continuum elements ([`add_solid_tet4`](Self::add_solid_tet4),
+/// [`add_solid_hex8`](Self::add_solid_hex8)) need only the three translations
+/// of a node, so they introduce a per-node **DOF set**
+/// ([`NodeDofSet`](crate::NodeDofSet)): a node claimed by a solid and by
+/// nothing else carries `[ux, uy, uz]`, every other node keeps all six.  The
+/// resulting global numbering is produced by a [`DofMap`](crate::DofMap): it is
+/// exactly `6·node + dof` for every model without 3-DOF nodes (so all
+/// pre-solid results stay bit-identical), and a deterministic compaction
+/// otherwise.  See [`dof_map`](Self::dof_map) and the
+/// [`dofmap`](crate::dofmap) module for the numbering rule.
 ///
 /// # Conventions
 ///
@@ -1612,6 +1655,11 @@ pub struct FrameModel3D {
     /// Uniform pressure loads on the shells (model-level, see
     /// [`FrameModel3D::add_shell_pressure`]).
     shell_loads: Vec<FrameShellLoad>,
+    /// Solid continuum elements (`Tet4` / `Hex8`) sharing the global system.
+    solids: Vec<SolidElement>,
+    /// Uniform body loads on the solid elements (model-level, see
+    /// [`FrameModel3D::add_solid_load`]).
+    solid_loads: Vec<FrameSolidLoad>,
     /// Grounded springs as `(node, dof, stiffness)`.
     ground_springs: Vec<(usize, usize, f64)>,
     nodal_forces: Vec<(usize, usize, f64)>,
@@ -1622,6 +1670,22 @@ pub struct FrameModel3D {
     member_mass_per_length: Vec<f64>,
     /// Extra point mass `[mx, my, mz]` at each node (parallel to `nodes`).
     nodal_masses: Vec<[f64; 3]>,
+    /// Per-node DOF-set claim state, parallel to `nodes`.  A node starts
+    /// [`NodeDofClaim::Unset`] (implicitly 6 DOFs); a solid claims it
+    /// [`NodeDofClaim::Solid`] (3 DOFs) unless a 6-DOF element already claimed
+    /// it [`NodeDofClaim::Full`].
+    node_dof_claims: Vec<NodeDofClaim>,
+}
+
+/// How a node's DOF set was established while elements were added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NodeDofClaim {
+    /// No element has claimed the node yet — it carries the default 6 DOFs.
+    Unset,
+    /// A 6-DOF element (member / shell / spring) claimed the node: 6 DOFs.
+    Full,
+    /// A solid element claimed the node: translations only (3 DOFs).
+    Solid,
 }
 
 impl Default for FrameModel3D {
@@ -1639,12 +1703,15 @@ impl FrameModel3D {
             springs: Vec::new(),
             shells: Vec::new(),
             shell_loads: Vec::new(),
+            solids: Vec::new(),
+            solid_loads: Vec::new(),
             ground_springs: Vec::new(),
             nodal_forces: Vec::new(),
             fixed_dofs: Vec::new(),
             member_loads: Vec::new(),
             member_mass_per_length: Vec::new(),
             nodal_masses: Vec::new(),
+            node_dof_claims: Vec::new(),
         }
     }
 
@@ -1785,6 +1852,10 @@ impl FrameModel3D {
         }
         let coords = self.shell_coords(&nodes);
         shell::validate_geometry(&coords)?;
+        let shell_idx = self.shells.len();
+        for &n in &nodes {
+            self.claim_node_full(n, &format!("shell {shell_idx}"))?;
+        }
         self.shells.push(ShellElement {
             nodes,
             material,
@@ -1876,6 +1947,350 @@ impl FrameModel3D {
         Ok(stresses)
     }
 
+    // --- Solid continuum elements -------------------------------------------
+
+    /// Number of solid elements.
+    pub fn n_solids(&self) -> usize {
+        self.solids.len()
+    }
+
+    /// Borrow the solid element at `idx`, or `None` if out of bounds.
+    pub fn solid(&self, idx: usize) -> Option<&SolidElement> {
+        self.solids.get(idx)
+    }
+
+    /// The solid elements, in insertion order.
+    pub fn solids(&self) -> &[SolidElement] {
+        &self.solids
+    }
+
+    /// The model's solid body loads, in insertion order.
+    pub fn solid_loads(&self) -> &[FrameSolidLoad] {
+        &self.solid_loads
+    }
+
+    /// Global coordinates of a solid element's nodes, in element order.
+    fn solid_coords(&self, elem: &SolidElement) -> Vec<[f64; 3]> {
+        elem.nodes()
+            .iter()
+            .map(|&n| [self.nodes[n].x, self.nodes[n].y, self.nodes[n].z])
+            .collect()
+    }
+
+    /// Add a 4-node tetrahedron (`Tet4`) solid element.
+    ///
+    /// The element needs only the three **translations** of each node, so a
+    /// node claimed by solids (and by nothing else) carries 3 DOFs; a node a
+    /// member/shell/spring already uses keeps its 6 DOFs and the solid simply
+    /// scatters into the translational subset (see
+    /// [`add_member`](Self::add_member) for the opposite order, which is a DOF
+    /// conflict).
+    ///
+    /// # Validation
+    ///
+    /// Node indices must exist and be distinct, and the geometry must be
+    /// non-degenerate with a **positive** volume (a right-handed node order);
+    /// an inverted or flat tetrahedron is rejected.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidModel`] for an out-of-range or repeated node index,
+    /// or a degenerate / inverted element; [`FemError::InvalidInput`] for an
+    /// invalid material.
+    pub fn add_solid_tet4(
+        &mut self,
+        nodes: [usize; 4],
+        material: SolidMaterial,
+    ) -> Result<usize, FemError> {
+        self.add_solid(SolidElement::Tet4 { nodes, material }, "Tet4")
+    }
+
+    /// Add an 8-node hexahedron (`Hex8`) solid element.
+    ///
+    /// Node order follows the [`solid`](crate::solid) module convention: the
+    /// bottom face counter-clockwise, then the top face in the same order.
+    /// DOF sharing follows [`add_solid_tet4`](Self::add_solid_tet4).
+    ///
+    /// # Validation
+    ///
+    /// Node indices must exist and be distinct, and the element must not be
+    /// inverted: the Jacobian has to be positive at all eight 2×2×2 Gauss
+    /// points.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`add_solid_tet4`](Self::add_solid_tet4).
+    pub fn add_solid_hex8(
+        &mut self,
+        nodes: [usize; 8],
+        material: SolidMaterial,
+    ) -> Result<usize, FemError> {
+        self.add_solid(SolidElement::Hex8 { nodes, material }, "Hex8")
+    }
+
+    fn add_solid(&mut self, elem: SolidElement, kind: &str) -> Result<usize, FemError> {
+        for (i, &a) in elem.nodes().iter().enumerate() {
+            if a >= self.nodes.len() {
+                return Err(FemError::InvalidModel(format!(
+                    "{kind} references node {a}, but only {} nodes exist",
+                    self.nodes.len()
+                )));
+            }
+            if elem.nodes()[i + 1..].contains(&a) {
+                return Err(FemError::InvalidModel(format!(
+                    "{kind} has a repeated node index {a}"
+                )));
+            }
+        }
+        let coords = self.solid_coords(&elem);
+        solid::validate_element_geometry(&elem, &coords)?;
+        for &n in elem.nodes() {
+            self.claim_node_solid(n);
+        }
+        self.solids.push(elem);
+        Ok(self.solids.len() - 1)
+    }
+
+    /// Add a uniform body load (N/m³) along `direction` on solid element
+    /// `element`.
+    ///
+    /// `direction` is unit-normalised here, so a stored
+    /// [`FrameSolidLoad`] always carries a unit vector; `magnitude` is the
+    /// force per unit volume.  The consistent nodal loads
+    /// (`f_e[3·i + k] = magnitude · direction[k] · ∫ N_i dV`, 2×2×2 Gauss for
+    /// `Hex8` and the exact one-point rule for `Tet4`) are formed at assembly
+    /// time by [`solid::element_body_load`], so a prepared case and a direct
+    /// solve agree.  Multiple calls accumulate.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `element` is out of bounds, `magnitude`
+    /// or a direction component is non-finite, or `direction` is a zero
+    /// vector.
+    pub fn add_solid_load(
+        &mut self,
+        element: usize,
+        direction: [f64; 3],
+        magnitude: f64,
+    ) -> Result<(), FemError> {
+        if element >= self.solids.len() {
+            return Err(FemError::InvalidInput(format!(
+                "solid load references element {element} out of bounds (max {})",
+                self.solids.len().saturating_sub(1)
+            )));
+        }
+        if !magnitude.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "solid load magnitude must be finite, got {magnitude}"
+            )));
+        }
+        for (k, &c) in direction.iter().enumerate() {
+            if !c.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "solid load direction component {k} must be finite, got {c}"
+                )));
+            }
+        }
+        let norm = direction[0]
+            .hypot(direction[1])
+            .hypot(direction[2]);
+        if norm == 0.0 {
+            return Err(FemError::InvalidInput(
+                "solid load direction must be a non-zero vector".to_string(),
+            ));
+        }
+        let unit = [
+            direction[0] / norm,
+            direction[1] / norm,
+            direction[2] / norm,
+        ];
+        self.solid_loads.push(FrameSolidLoad {
+            element,
+            direction: unit,
+            magnitude,
+        });
+        Ok(())
+    }
+
+    /// Recover the stress field for every solid element from a solved result.
+    ///
+    /// Each element's `3 · n_nodes` translations are gathered from
+    /// `result.displacements` at the element's nodes (`6·node + d`, the
+    /// result layout) and passed to [`solid::element_stress_global`].  Results
+    /// are returned in model solid order, parallel to [`Self::solids`].
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `result` was not produced by a model with
+    /// the same node count; [`FemError::InvalidModel`] for degenerate element
+    /// geometry.
+    pub fn solid_stresses(
+        &self,
+        result: &FrameAnalysisResult3D,
+    ) -> Result<Vec<SolidElementStress>, FemError> {
+        if result.n_nodes != self.n_nodes() || result.displacements.len() != self.n_dof() {
+            return Err(FemError::InvalidInput(format!(
+                "result has {} nodes / {} DOF, but this model has {} nodes / {} DOF",
+                result.n_nodes,
+                result.displacements.len(),
+                self.n_nodes(),
+                self.n_dof()
+            )));
+        }
+        let mut stresses = Vec::with_capacity(self.solids.len());
+        for elem in &self.solids {
+            let coords = self.solid_coords(elem);
+            let mut u_e = Vec::with_capacity(3 * elem.n_nodes());
+            for &n in elem.nodes() {
+                for d in 0..3 {
+                    u_e.push(result.displacements[self.dof_index(n, d)]);
+                }
+            }
+            stresses.push(solid::element_stress_global(elem, &coords, &u_e)?);
+        }
+        Ok(stresses)
+    }
+
+    /// System indices of a solid element's DOFs (translations only), in
+    /// element order: `[3·i, 3·i+1, 3·i+2]` gathered through the `DofMap`.
+    fn solid_dof_indices(&self, elem: &SolidElement, map: &DofMap) -> Vec<usize> {
+        elem.nodes()
+            .iter()
+            .flat_map(|&n| (0..TRANSLATIONS_ONLY_NODE_DOFS).map(move |d| map.index(n, d)))
+            .collect()
+    }
+
+    /// Solver-boundary DOF-conflict check: every 6-DOF element (member, shell,
+    /// spring) must scatter into nodes that carry all six DOFs.
+    ///
+    /// The `add_*` methods already refuse a member or shell on a node a solid
+    /// has claimed as translations-only; this pass is defense-in-depth so no
+    /// future path can silently drop an element's rotational coupling.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidModel`] naming the element and the offending node.
+    fn validate_element_dofs(&self, map: &DofMap) -> Result<(), FemError> {
+        let check = |what: &str, nodes: &[usize]| -> Result<(), FemError> {
+            for &n in nodes {
+                for d in 0..FULL_NODE_DOFS {
+                    if !map.has_dof(n, d) {
+                        return Err(FemError::InvalidModel(format!(
+                            "DOF conflict: {what} references node {n}, which carries {} \
+                             DOFs (translations only, claimed by a solid element); the \
+                             element needs the node's rotational DOFs and would silently \
+                             lose its rotational coupling",
+                            map.node_dof_count(n)
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        };
+        for (idx, m) in self.members.iter().enumerate() {
+            check(&format!("member {idx}"), &[m.node_i, m.node_j])?;
+        }
+        for (idx, s) in self.shells.iter().enumerate() {
+            check(&format!("shell {idx}"), &s.nodes)?;
+        }
+        for (idx, s) in self.springs.iter().enumerate() {
+            check(&format!("spring {idx}"), &[s.node_i, s.node_j])?;
+        }
+        Ok(())
+    }
+
+    /// Solver-boundary singularity guard (structural): a node that a solid
+    /// element shares with the 6-DOF world must have its **rotations**
+    /// restrained.
+    ///
+    /// A solid couples translations only, so at a node where a solid meets the
+    /// frame the rotational DOFs exist (the node is 6-DOF) but only
+    /// members/shells, prescribed rotations and rotational ground springs can
+    /// hold them.  A two-node spring counts as restraint only when its far
+    /// node's rotations are themselves held **and** the spring is rotationally
+    /// stiff in all three directions (a pure axial bolt holds nothing).  If
+    /// some rotation is unrestrained the compacted system is singular — the
+    /// natural failure when a solid is bolted to a frame node that no member
+    /// frames into — and this reports it by name instead of letting the
+    /// factorisation fail cryptically.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidModel`] naming the node and the unrestrained
+    /// rotation.
+    fn validate_rotational_restraint(&self) -> Result<(), FemError> {
+        if self.solids.is_empty() {
+            return Ok(());
+        }
+        let n = self.nodes.len();
+        // held[node][d - 3]: is that rotation restrained?
+        let mut held = vec![[false; 3]; n];
+        for m in &self.members {
+            held[m.node_i] = [true; 3];
+            held[m.node_j] = [true; 3];
+        }
+        for s in &self.shells {
+            for &node in &s.nodes {
+                held[node] = [true; 3];
+            }
+        }
+        for &(node, dof, _) in &self.fixed_dofs {
+            if (TRANSLATIONS_ONLY_NODE_DOFS..FULL_NODE_DOFS).contains(&dof) {
+                held[node][dof - TRANSLATIONS_ONLY_NODE_DOFS] = true;
+            }
+        }
+        for &(node, dof, _) in &self.ground_springs {
+            if (TRANSLATIONS_ONLY_NODE_DOFS..FULL_NODE_DOFS).contains(&dof) {
+                held[node][dof - TRANSLATIONS_ONLY_NODE_DOFS] = true;
+            }
+        }
+        // Spring relaxation: a rotationally stiff spring between a held node
+        // and a free node holds the free node's rotations too.
+        let spring_holds = |s: &FrameSpring| {
+            s.stiffness.torsion > 0.0 && s.stiffness.bending_y > 0.0 && s.stiffness.bending_z > 0.0
+        };
+        let mut changed = true;
+        let mut rounds = 0;
+        while changed && rounds <= self.springs.len() {
+            changed = false;
+            rounds += 1;
+            for s in &self.springs {
+                if !spring_holds(s) {
+                    continue;
+                }
+                if held[s.node_i] == [true; 3] && held[s.node_j] != [true; 3] {
+                    held[s.node_j] = [true; 3];
+                    changed = true;
+                }
+                if held[s.node_j] == [true; 3] && held[s.node_i] != [true; 3] {
+                    held[s.node_i] = [true; 3];
+                    changed = true;
+                }
+            }
+        }
+        for (si, elem) in self.solids.iter().enumerate() {
+            for &node in elem.nodes() {
+                if self.node_dof_set(node) != Some(NodeDofSet::TranslationsOnly) {
+                    for d in TRANSLATIONS_ONLY_NODE_DOFS..FULL_NODE_DOFS {
+                        if !held[node][d - TRANSLATIONS_ONLY_NODE_DOFS] {
+                            return Err(FemError::InvalidModel(format!(
+                                "node {node} (shared by solid element {si}) carries \
+                                 rotational DOFs but nothing restrains rotation {}: solids \
+                                 couple translations only, and no frame member or shell \
+                                 frames into the node, so the compacted system is \
+                                 singular — connect the solid to a member/shell node, \
+                                 restrain the rotation, or do not bolt it with a \
+                                 rotationally soft spring",
+                                Dof3D::ALL[d].name()
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Add a two-node elastic link between `node_i` and `node_j`.
     ///
     /// `ref_vec` defines the local transverse axes; use `[0.0, 0.0, 1.0]` when
@@ -1923,6 +2338,12 @@ impl FrameModel3D {
                 "spring must have at least one non-zero stiffness".to_string(),
             ));
         }
+        // A spring is an elastic link ("soft bolt"): unlike a member or a
+        // shell it may be attached to a node a solid has claimed.  The node
+        // then carries 6 DOFs, and the solver-boundary rotational-restraint
+        // check verifies the rotations are actually held.
+        self.node_dof_claims[node_i] = NodeDofClaim::Full;
+        self.node_dof_claims[node_j] = NodeDofClaim::Full;
         self.springs.push(FrameSpring {
             node_i,
             node_j,
@@ -1955,6 +2376,7 @@ impl FrameModel3D {
                 "dof must be 0..=5, got {dof}"
             )));
         }
+        self.require_existing_dof(node, dof, "ground spring")?;
         if !stiffness.is_finite() || stiffness <= 0.0 {
             return Err(FemError::InvalidInput(format!(
                 "ground-spring stiffness must be finite and positive, got {stiffness}"
@@ -1978,6 +2400,7 @@ impl FrameModel3D {
         let id = self.nodes.len();
         self.nodes.push(FrameNode3D::new(id, x, y, z));
         self.nodal_masses.push([0.0; 3]);
+        self.node_dof_claims.push(NodeDofClaim::Unset);
         Ok(id)
     }
 
@@ -2009,6 +2432,8 @@ impl FrameModel3D {
                 n.saturating_sub(1)
             )));
         }
+        self.claim_node_full(node_i, &format!("member {}", self.members.len()))?;
+        self.claim_node_full(node_j, &format!("member {}", self.members.len()))?;
         let element = FrameElement3D::new(node_i, node_j, section, ref_vec)?;
         let idx = self.members.len();
         self.members.push(element);
@@ -2043,6 +2468,90 @@ impl FrameModel3D {
     /// bounds.
     pub fn member_releases(&self, member_idx: usize) -> Option<EndReleases3D> {
         self.members.get(member_idx).map(|m| m.releases())
+    }
+
+    // --- Per-node DOF sets -------------------------------------------------
+
+    /// Claim `node` for a 6-DOF element (frame member or flat shell).
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidModel`] — the **DOF conflict** — if a solid element
+    /// has already claimed the node as translations-only: the 6-DOF element
+    /// would silently lose its rotational coupling.
+    fn claim_node_full(&mut self, node: usize, what: &str) -> Result<(), FemError> {
+        if self.node_dof_claims[node] == NodeDofClaim::Solid {
+            return Err(FemError::InvalidModel(format!(
+                "DOF conflict: {what} references node {node}, which carries 3 DOFs \
+                 (translations only, claimed by a solid element); a frame member / \
+                 shell needs the node's rotational DOFs and would silently lose its \
+                 rotational coupling — add the 6-DOF element before the solid, or do \
+                 not share the node with the solid region"
+            )));
+        }
+        self.node_dof_claims[node] = NodeDofClaim::Full;
+        Ok(())
+    }
+
+    /// Claim `node` for a 3-DOF solid element.  A node a 6-DOF element already
+    /// uses stays full (the element union is 6 DOFs; the solid scatters into
+    /// the translational subset).
+    fn claim_node_solid(&mut self, node: usize) {
+        if self.node_dof_claims[node] != NodeDofClaim::Full {
+            self.node_dof_claims[node] = NodeDofClaim::Solid;
+        }
+    }
+
+    /// Verify that `(node, dof)` exists before a load / constraint uses it.
+    ///
+    /// Rotational DOFs of a translations-only node do not exist, so a moment,
+    /// a rotational restraint or a rotational ground spring there is rejected
+    /// instead of being silently dropped.
+    fn require_existing_dof(&self, node: usize, dof: usize, what: &str) -> Result<(), FemError> {
+        if self.node_dof_claims[node] == NodeDofClaim::Solid && dof >= TRANSLATIONS_ONLY_NODE_DOFS {
+            return Err(FemError::InvalidInput(format!(
+                "{what} uses node {node}, DOF {} (rotation), but the node carries 3 DOFs \
+                 (translations only, claimed by a solid element): that rotational DOF \
+                 does not exist",
+                Dof3D::ALL[dof].name()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The DOF set carried by `node`, or `None` if out of range.
+    ///
+    /// [`NodeDofSet::TranslationsOnly`] means the node is claimed by solid
+    /// elements and nothing else; see the
+    /// [`dofmap`](crate::dofmap) module for the rules.
+    pub fn node_dof_set(&self, node: usize) -> Option<NodeDofSet> {
+        self.node_dof_claims.get(node).map(|c| match c {
+            NodeDofClaim::Solid => NodeDofSet::TranslationsOnly,
+            NodeDofClaim::Unset | NodeDofClaim::Full => NodeDofSet::Full,
+        })
+    }
+
+    /// The model's [`DofMap`]: `(node, dof) → global equation index`.
+    ///
+    /// The map is the identity `6·node + dof` whenever no node is
+    /// translations-only (every model without solids), and a deterministic
+    /// compaction otherwise.  It is a pure function of the model's element
+    /// and node sets, so repeated calls return equal maps.
+    pub fn dof_map(&self) -> DofMap {
+        let sets: Vec<NodeDofSet> = (0..self.nodes.len())
+            .map(|n| self.node_dof_set(n).unwrap_or(NodeDofSet::Full))
+            .collect();
+        DofMap::from_sets(&sets)
+    }
+
+    /// Total number of DOFs in the **result** layout: `6 · n_nodes`.
+    ///
+    /// This is the length of [`FrameAnalysisResult3D::displacements`] and
+    /// [`FrameAnalysisResult3D::reactions`].  The *system* solved internally
+    /// may be smaller when the model has translations-only nodes — its size is
+    /// [`DofMap::n_global`](crate::DofMap::n_global) of [`dof_map`](Self::dof_map).
+    pub fn n_dof(&self) -> usize {
+        self.nodes.len() * FULL_NODE_DOFS
     }
 
     /// Set the distributed mass per unit length (ρ·A) of member `member_idx`.
@@ -2227,6 +2736,14 @@ impl FrameModel3D {
                 )));
             }
         }
+        // A moment needs a rotational DOF: reject it on a translations-only
+        // (solid) node instead of silently dropping it.  Zero moments are
+        // inert and need no DOF.
+        for (d, m) in [(3, mx), (4, my), (5, mz)] {
+            if m != 0.0 {
+                self.require_existing_dof(node_idx, d, "nodal moment")?;
+            }
+        }
         self.nodal_forces.push((node_idx, 0, fx));
         self.nodal_forces.push((node_idx, 1, fy));
         self.nodal_forces.push((node_idx, 2, fz));
@@ -2263,6 +2780,7 @@ impl FrameModel3D {
             )));
         }
         let dof_idx = dof.index();
+        self.require_existing_dof(node_idx, dof_idx, "prescribed displacement")?;
         for &(n, d, v) in &self.fixed_dofs {
             if n == node_idx && d == dof_idx {
                 if v == value {
@@ -2531,30 +3049,62 @@ impl FrameModel3D {
     /// [`FrameLoadCase3D`](crate::loadcase3d::FrameLoadCase3D)'s loads), so a
     /// prepared solve cannot silently diverge from a direct solve.
     ///
+    /// `f_global` is in the **system layout** of `map` ([`DofMap`]): the
+    /// compacted numbering, which is `6·node + dof` for every model without
+    /// translations-only nodes.
+    ///
     /// Shell pressure loads are converted with
     /// [`shell::element_pressure_load`] and scattered onto the shared
     /// translational DOF: `f_e[i] = ∫ N_i q dA` along the element normal,
-    /// rotations zero.
+    /// rotations zero.  Solid body loads are converted with
+    /// [`solid::element_body_load`]:
+    /// `f_e[3·i + k] = magnitude · direction[k] · ∫ N_i dV`
+    /// (2×2×2 Gauss for `Hex8`, the exact one-point rule for `Tet4`), scattered
+    /// onto the translations.
     ///
     /// # Errors
     ///
     /// [`FemError::InvalidMember`] if a load references a member that does not
-    /// exist; [`FemError::InvalidInput`] if a shell load references a shell
-    /// that does not exist, a load value is non-finite, or a condensed /
-    /// consistent equivalent load is non-finite.
+    /// exist; [`FemError::InvalidInput`] if a shell or solid load references an
+    /// element that does not exist, a load value is non-finite, a load
+    /// references a DOF the node does not carry (a moment on a
+    /// translations-only node), or a condensed / consistent equivalent load is
+    /// non-finite.
     pub(crate) fn assemble_load_vector(
         &self,
         nodal_forces: &[(usize, usize, f64)],
         member_loads: &[FrameMemberLoad],
         shell_loads: &[FrameShellLoad],
+        solid_loads: &[FrameSolidLoad],
+        map: &DofMap,
     ) -> Result<(Vec<f64>, Vec<[f64; 12]>), FemError> {
-        let n_dof = self.n_dof();
+        let n_dof = map.n_global();
 
         // Assemble global load vector
         let mut f_global = vec![0.0; n_dof];
         for &(node_idx, dof, value) in nodal_forces {
-            let idx = self.dof_index(node_idx, dof);
-            f_global[idx] += value;
+            if dof >= FULL_NODE_DOFS {
+                return Err(FemError::InvalidInput(format!(
+                    "nodal load at node {node_idx} has dof {dof}, expected 0..=5"
+                )));
+            }
+            if !map.has_dof(node_idx, dof) {
+                // A zero load is inert: `add_nodal_load` records all six
+                // components, so a translations-only node legitimately carries
+                // `(node, rx..rz, 0.0)` entries.  Only a **non-zero** moment on
+                // a solid node is a modelling error.
+                if value != 0.0 {
+                    return Err(FemError::InvalidInput(format!(
+                        "nodal load at node {node_idx}, DOF {dof} ({}): the node carries {} \
+                         DOFs (translations only, claimed by a solid element) — a moment \
+                         cannot be applied to a solid node",
+                        Dof3D::ALL[dof].name(),
+                        map.node_dof_count(node_idx)
+                    )));
+                }
+                continue;
+            }
+            f_global[map.index(node_idx, dof)] += value;
         }
 
         // Compute equivalent nodal loads for member loads and add to global RHS.
@@ -2598,18 +3148,18 @@ impl FrameModel3D {
             // Transform to global: f_eq_global = Tᵀ · f_eq_local, then scatter
             let T = m.transformation_matrix(pi, pj)?;
             let dof_map = [
-                self.dof_index(m.node_i, 0),
-                self.dof_index(m.node_i, 1),
-                self.dof_index(m.node_i, 2),
-                self.dof_index(m.node_i, 3),
-                self.dof_index(m.node_i, 4),
-                self.dof_index(m.node_i, 5),
-                self.dof_index(m.node_j, 0),
-                self.dof_index(m.node_j, 1),
-                self.dof_index(m.node_j, 2),
-                self.dof_index(m.node_j, 3),
-                self.dof_index(m.node_j, 4),
-                self.dof_index(m.node_j, 5),
+                map.index(m.node_i, 0),
+                map.index(m.node_i, 1),
+                map.index(m.node_i, 2),
+                map.index(m.node_i, 3),
+                map.index(m.node_i, 4),
+                map.index(m.node_i, 5),
+                map.index(m.node_j, 0),
+                map.index(m.node_j, 1),
+                map.index(m.node_j, 2),
+                map.index(m.node_j, 3),
+                map.index(m.node_j, 4),
+                map.index(m.node_j, 5),
             ];
             for a in 0..12 {
                 let mut f_global_a = 0.0;
@@ -2640,7 +3190,32 @@ impl FrameModel3D {
             let f_e = shell::element_pressure_load(&coords, load.pressure)?;
             for (i, &node) in s.nodes.iter().enumerate() {
                 for d in 0..3 {
-                    f_global[self.dof_index(node, d)] += f_e[6 * i + d];
+                    f_global[map.index(node, d)] += f_e[6 * i + d];
+                }
+            }
+        }
+
+        // Solid body loads: consistent nodal loads through the element shape
+        // functions, translational DOF only.
+        for load in solid_loads {
+            let elem = self.solids.get(load.element).ok_or_else(|| {
+                FemError::InvalidInput(format!(
+                    "solid load references element {} out of bounds (max {})",
+                    load.element,
+                    self.solids.len().saturating_sub(1)
+                ))
+            })?;
+            if !load.magnitude.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "solid load on element {} must be finite, got {}",
+                    load.element, load.magnitude
+                )));
+            }
+            let coords = self.solid_coords(elem);
+            let f_e = solid::element_body_load(elem, &coords, load.direction, load.magnitude)?;
+            for (i, &node) in elem.nodes().iter().enumerate() {
+                for d in 0..3 {
+                    f_global[map.index(node, d)] += f_e[3 * i + d];
                 }
             }
         }
@@ -2648,14 +3223,13 @@ impl FrameModel3D {
         Ok((f_global, member_equiv_loads))
     }
 
-    /// Total number of DOFs.
-    pub fn n_dof(&self) -> usize {
-        self.nodes.len() * 6
-    }
-
-    /// Global DOF index: `6·node + dof`.
+    /// Global DOF index in the **result** layout: `6·node + dof`.
+    ///
+    /// This is the layout of [`FrameAnalysisResult3D`].  The internal system
+    /// uses [`DofMap`](crate::DofMap) numbering instead, which coincides with
+    /// this formula for every model without translations-only nodes.
     pub(crate) fn dof_index(&self, node_idx: usize, dof: usize) -> usize {
-        node_idx * 6 + dof
+        node_idx * FULL_NODE_DOFS + dof
     }
 
     /// Solve the 3D frame model and return an owned analysis result.
@@ -2682,6 +3256,10 @@ impl FrameModel3D {
 ///
 /// The solver is immutable after construction. [`solve`](Self::solve) returns
 /// an owned [`FrameAnalysisResult3D`] snapshot.
+///
+/// The internal system uses the model's [`DofMap`] numbering (the identity
+/// `6·node + dof` unless the model has translations-only nodes); the returned
+/// result is always expanded to the full `6·node + dof` layout.
 pub struct FrameSolver3D {
     k_global: SparseMatrix,
     f_global: Vec<f64>,
@@ -2689,6 +3267,8 @@ pub struct FrameSolver3D {
     prescribed_values: Vec<Option<f64>>,
     k_original: SparseMatrix,
     n_dof: usize,
+    /// DOF registry the system was assembled with.
+    dof_map: DofMap,
     model: FrameModel3D,
     solver_selection: SolverSelection,
     member_equiv_loads: Vec<[f64; 12]>,
@@ -2700,13 +3280,28 @@ impl FrameSolver3D {
     /// Clones the model, assembles the global stiffness matrix, and applies
     /// boundary conditions.
     ///
+    /// The global system is assembled in the **system layout** of the model's
+    /// [`DofMap`](crate::DofMap): exactly `6·node + dof` for every model
+    /// without translations-only nodes, and the deterministic compaction
+    /// otherwise.  The returned [`FrameAnalysisResult3D`] is always expanded
+    /// back to the full `6·node + dof` layout, so the two layouts coincide
+    /// bit-for-bit for all pre-solid models.
+    ///
     /// # Errors
     ///
-    /// [`FemError::InvalidModel`] if the model has no nodes, or if any member
+    /// [`FemError::InvalidModel`] if the model has no nodes, if any member
     /// references an out-of-bounds node or has zero length / invalid
-    /// orientation.
+    /// orientation, if a 6-DOF element references a translations-only node
+    /// (DOF conflict), if a solid node's rotations are unrestrained, or if a
+    /// free DOF has no stiffness at all (nothing couples to it);
+    /// [`FemError::InvalidInput`] for non-finite model data.
     pub fn from_model(model: &FrameModel3D) -> Result<Self, FemError> {
-        let n_dof = model.n_dof();
+        // --- DOF registry ---------------------------------------------------
+        // The map is the identity `6·node + dof` unless the model has at
+        // least one translations-only (solid) node, in which case the
+        // compaction pass is active.
+        let dof_map = model.dof_map();
+        let n_dof = dof_map.n_global();
         if n_dof == 0 {
             return Err(FemError::InvalidModel("model has no nodes".to_string()));
         }
@@ -2800,30 +3395,56 @@ impl FrameSolver3D {
             shell::validate_geometry(&model.shell_coords(&s.nodes))?;
         }
 
+        // Validate solids (solver-boundary re-validation of the same geometry
+        // gates `add_solid_*` applies).
+        for (idx, s) in model.solids.iter().enumerate() {
+            for &n in s.nodes() {
+                if n >= model.nodes.len() {
+                    return Err(FemError::InvalidModel(format!(
+                        "solid {idx}: node {n} out of bounds (max {})",
+                        model.nodes.len().saturating_sub(1)
+                    )));
+                }
+            }
+            solid::validate_element_geometry(s, &model.solid_coords(s))?;
+        }
+
+        // DOF-conflict defense: every 6-DOF element must scatter into nodes
+        // that actually carry the rotational DOFs.  The `add_*` methods
+        // already refuse a member/shell on a solid-claimed node; this is the
+        // solver-boundary belt-and-braces pass, so no future path can silently
+        // lose an element's rotational coupling.
+        model.validate_element_dofs(&dof_map)?;
+
+        // Singularity guard (structural): a node that a solid element shares
+        // with the 6-DOF world must have its rotations restrained, because the
+        // solid couples translations only.
+        model.validate_rotational_restraint()?;
+
         // Assemble global stiffness
         let mut k_global = SparseMatrix::new(n_dof);
         for m in &model.members {
             let pi = model.nodes[m.node_i].coords();
             let pj = model.nodes[m.node_j].coords();
             let k_e = m.global_stiffness(pi, pj)?;
-            let dof_map = [
-                model.dof_index(m.node_i, 0),
-                model.dof_index(m.node_i, 1),
-                model.dof_index(m.node_i, 2),
-                model.dof_index(m.node_i, 3),
-                model.dof_index(m.node_i, 4),
-                model.dof_index(m.node_i, 5),
-                model.dof_index(m.node_j, 0),
-                model.dof_index(m.node_j, 1),
-                model.dof_index(m.node_j, 2),
-                model.dof_index(m.node_j, 3),
-                model.dof_index(m.node_j, 4),
-                model.dof_index(m.node_j, 5),
+            let dof_idx = [
+                dof_map.index(m.node_i, 0),
+                dof_map.index(m.node_i, 1),
+                dof_map.index(m.node_i, 2),
+                dof_map.index(m.node_i, 3),
+                dof_map.index(m.node_i, 4),
+                dof_map.index(m.node_i, 5),
+                dof_map.index(m.node_j, 0),
+                dof_map.index(m.node_j, 1),
+                dof_map.index(m.node_j, 2),
+                dof_map.index(m.node_j, 3),
+                dof_map.index(m.node_j, 4),
+                dof_map.index(m.node_j, 5),
             ];
             for a in 0..12 {
                 for b in 0..12 {
                     if k_e[a][b] != 0.0 {
-                        k_global.add(dof_map[a], dof_map[b], k_e[a][b]);
+                        k_global.add(dof_idx[a], dof_idx[b], k_e[a][b]);
                     }
                 }
             }
@@ -2835,17 +3456,17 @@ impl FrameSolver3D {
         for s in &model.shells {
             let coords = model.shell_coords(&s.nodes);
             let k_e = shell::element_global_stiffness(s, &coords)?;
-            let mut dof_map = [0usize; 24];
+            let mut dof_idx = [0usize; 24];
             for (i, &n) in s.nodes.iter().enumerate() {
                 for d in 0..6 {
-                    dof_map[6 * i + d] = model.dof_index(n, d);
+                    dof_idx[6 * i + d] = dof_map.index(n, d);
                 }
             }
             for a in 0..24 {
                 for b in 0..24 {
                     let v = k_e[a * 24 + b];
                     if v != 0.0 {
-                        k_global.add(dof_map[a], dof_map[b], v);
+                        k_global.add(dof_idx[a], dof_idx[b], v);
                     }
                 }
             }
@@ -2860,34 +3481,79 @@ impl FrameSolver3D {
                 &s.stiffness,
                 s.ref_vec,
             )?;
-            let dof_map = [
-                model.dof_index(s.node_i, 0),
-                model.dof_index(s.node_i, 1),
-                model.dof_index(s.node_i, 2),
-                model.dof_index(s.node_i, 3),
-                model.dof_index(s.node_i, 4),
-                model.dof_index(s.node_i, 5),
-                model.dof_index(s.node_j, 0),
-                model.dof_index(s.node_j, 1),
-                model.dof_index(s.node_j, 2),
-                model.dof_index(s.node_j, 3),
-                model.dof_index(s.node_j, 4),
-                model.dof_index(s.node_j, 5),
+            let dof_idx = [
+                dof_map.index(s.node_i, 0),
+                dof_map.index(s.node_i, 1),
+                dof_map.index(s.node_i, 2),
+                dof_map.index(s.node_i, 3),
+                dof_map.index(s.node_i, 4),
+                dof_map.index(s.node_i, 5),
+                dof_map.index(s.node_j, 0),
+                dof_map.index(s.node_j, 1),
+                dof_map.index(s.node_j, 2),
+                dof_map.index(s.node_j, 3),
+                dof_map.index(s.node_j, 4),
+                dof_map.index(s.node_j, 5),
             ];
             for a in 0..12 {
                 for b in 0..12 {
                     if k_e[a][b] != 0.0 {
-                        k_global.add(dof_map[a], dof_map[b], k_e[a][b]);
+                        k_global.add(dof_idx[a], dof_idx[b], k_e[a][b]);
                     }
                 }
             }
         }
         // Assemble grounded springs onto the global diagonal.
         for &(node, dof, ks) in &model.ground_springs {
-            let idx = model.dof_index(node, dof);
+            let idx = dof_map.index(node, dof);
             k_global.add(idx, idx, ks);
         }
+        // Assemble solid elements.  The element's `3·n_nodes` global DOF are
+        // `3*local_node + d` with `d` in `[ux, uy, uz]` — the solid
+        // formulation is already global, so the scatter is a pure index gather
+        // through the DofMap.
+        for elem in &model.solids {
+            let coords = model.solid_coords(elem);
+            let (k_e, dim) = solid::element_global_stiffness(elem, &coords)?;
+            let dof_idx = model.solid_dof_indices(elem, &dof_map);
+            for a in 0..dim {
+                for b in 0..dim {
+                    let v = k_e[a * dim + b];
+                    if v != 0.0 {
+                        k_global.add(dof_idx[a], dof_idx[b], v);
+                    }
+                }
+            }
+        }
         k_global.compress();
+
+        // Singularity guard (algebraic): a free DOF whose row of the
+        // unconstrained matrix is empty has no stiffness at all — nothing
+        // couples to it — so the system would be singular.  Report it by name
+        // instead of letting the factorisation fail cryptically.
+        let fixed_dofs = {
+            let mut fixed = vec![false; n_dof];
+            for &(node_idx, dof, _value) in &model.fixed_dofs {
+                let idx = dof_map.index(node_idx, dof);
+                fixed[idx] = true;
+            }
+            fixed
+        };
+        {
+            let row_ptr = k_global.row_ptr();
+            for i in 0..n_dof {
+                if fixed_dofs[i] || row_ptr[i] != row_ptr[i + 1] {
+                    continue;
+                }
+                let (node, dof) = dof_map.owner(i);
+                return Err(FemError::InvalidModel(format!(
+                    "DOF {} at node {node} has no stiffness: no element couples to it, \
+                     so the system is singular — add an element that uses this node, or \
+                     restrain the DOF",
+                    Dof3D::ALL[dof].name()
+                )));
+            }
+        }
 
         // Assemble global load vector from the model's own loads.  The single
         // implementation lives in `assemble_load_vector`, shared with the
@@ -2896,14 +3562,14 @@ impl FrameSolver3D {
             &model.nodal_forces,
             &model.member_loads,
             &model.shell_loads,
+            &model.solid_loads,
+            &dof_map,
         )?;
 
         // Apply boundary conditions
-        let mut fixed_dofs = vec![false; n_dof];
         let mut prescribed_values = vec![None; n_dof];
         for &(node_idx, dof, value) in &model.fixed_dofs {
-            let idx = model.dof_index(node_idx, dof);
-            fixed_dofs[idx] = true;
+            let idx = dof_map.index(node_idx, dof);
             prescribed_values[idx] = Some(value);
         }
 
@@ -2916,6 +3582,7 @@ impl FrameSolver3D {
             prescribed_values,
             k_original,
             n_dof,
+            dof_map,
             model: model.clone(),
             solver_selection: SolverSelection::Auto,
             member_equiv_loads,
@@ -3025,6 +3692,7 @@ impl FrameSolver3D {
         // Recover reactions and internal forces from the displacement field.
         recover_frame_result_3d(
             &self.model,
+            &self.dof_map,
             &self.fixed_dofs,
             &self.k_original,
             u_global,
@@ -3048,14 +3716,20 @@ impl FrameSolver3D {
 /// both report identical formulas (and a prepared solve cannot drift from a
 /// direct solve).
 ///
-/// - Reactions: `R = K_original·u − f_global` (global).
+/// - Reactions: `R = K_original·u − f_global` (global, system layout).
 /// - Member end forces: `f_local = K_local·u_local − f_eq_local`, with
 ///   `f_eq_local` the condensed equivalent load from `member_equiv_loads`
 ///   (zero for unloaded members) and released rotations masked to zero.
 /// - Spring forces: local diagonal components, tension positive.
 /// - Grounded-spring forces: `−k·u`.
+///
+/// `u_global` is in the **system layout** of `dof_map`; the returned result is
+/// expanded to the full `6·node + dof` layout (rotational slots of
+/// translations-only nodes are exactly zero).  For the identity map the
+/// expansion is a straight copy, so pre-solid results are bit-identical.
 fn recover_frame_result_3d(
     model: &FrameModel3D,
+    dof_map: &DofMap,
     fixed_dofs: &[bool],
     k_original: &SparseMatrix,
     u_global: Vec<f64>,
@@ -3064,7 +3738,7 @@ fn recover_frame_result_3d(
 ) -> Result<FrameAnalysisResult3D, FemError> {
     let n_dof = u_global.len();
 
-    // Recover reactions: R = K·u - f
+    // Recover reactions: R = K·u - f (system layout)
     let ku = k_original.matvec(&u_global);
     let reactions: Vec<f64> = (0..n_dof).map(|i| ku[i] - f_global[i]).collect();
 
@@ -3080,20 +3754,20 @@ fn recover_frame_result_3d(
         let k_local = m.stiffness_with_releases(pi, pj)?;
         let T = m.transformation_matrix(pi, pj)?;
 
-        // Extract 12 global DOFs for this member
+        // Extract 12 global DOFs for this member (through the DofMap)
         let u_global_e: [f64; 12] = [
-            u_global[model.dof_index(m.node_i, 0)],
-            u_global[model.dof_index(m.node_i, 1)],
-            u_global[model.dof_index(m.node_i, 2)],
-            u_global[model.dof_index(m.node_i, 3)],
-            u_global[model.dof_index(m.node_i, 4)],
-            u_global[model.dof_index(m.node_i, 5)],
-            u_global[model.dof_index(m.node_j, 0)],
-            u_global[model.dof_index(m.node_j, 1)],
-            u_global[model.dof_index(m.node_j, 2)],
-            u_global[model.dof_index(m.node_j, 3)],
-            u_global[model.dof_index(m.node_j, 4)],
-            u_global[model.dof_index(m.node_j, 5)],
+            u_global[dof_map.index(m.node_i, 0)],
+            u_global[dof_map.index(m.node_i, 1)],
+            u_global[dof_map.index(m.node_i, 2)],
+            u_global[dof_map.index(m.node_i, 3)],
+            u_global[dof_map.index(m.node_i, 4)],
+            u_global[dof_map.index(m.node_i, 5)],
+            u_global[dof_map.index(m.node_j, 0)],
+            u_global[dof_map.index(m.node_j, 1)],
+            u_global[dof_map.index(m.node_j, 2)],
+            u_global[dof_map.index(m.node_j, 3)],
+            u_global[dof_map.index(m.node_j, 4)],
+            u_global[dof_map.index(m.node_j, 5)],
         ];
 
         // Transform to local: u_local = T · u_global
@@ -3121,13 +3795,20 @@ fn recover_frame_result_3d(
         member_end_forces.push(f_local);
     }
 
-    // Constrained DOFs as (node_idx, dof)
-    let constrained_dofs: Vec<(usize, usize)> = fixed_dofs
-        .iter()
-        .enumerate()
-        .filter(|&(_, &fixed)| fixed)
-        .map(|(i, _)| (i / 6, i % 6))
-        .collect();
+    // Constrained DOFs as (node_idx, dof), in system-index (== map) order so
+    // the list is identical to the pre-compaction ordering whenever the map
+    // is the identity.
+    let constrained_dofs: Vec<(usize, usize)> = {
+        let mut out = Vec::new();
+        for node in 0..model.n_nodes() {
+            for dof in 0..dof_map.node_dof_count(node) {
+                if fixed_dofs[dof_map.index(node, dof)] {
+                    out.push((node, dof));
+                }
+            }
+        }
+        out
+    };
 
     let node_coords: Vec<(f64, f64, f64)> = model.nodes.iter().map(|n| n.coords()).collect();
     let member_nodes: Vec<(usize, usize)> = model
@@ -3144,8 +3825,10 @@ fn recover_frame_result_3d(
         let (xj, yj, zj) = model.nodes[s.node_j].coords();
         let mut ui = [0.0_f64; 6];
         let mut uj = [0.0_f64; 6];
-        ui.copy_from_slice(&u_global[model.dof_index(s.node_i, 0)..][..6]);
-        uj.copy_from_slice(&u_global[model.dof_index(s.node_j, 0)..][..6]);
+        for d in 0..6 {
+            ui[d] = u_global[dof_map.index(s.node_i, d)];
+            uj[d] = u_global[dof_map.index(s.node_j, d)];
+        }
         spring_forces.push(spring_local_force(
             [xi, yi, zi],
             [xj, yj, zj],
@@ -3158,11 +3841,16 @@ fn recover_frame_result_3d(
     let ground_spring_forces: Vec<f64> = model
         .ground_springs
         .iter()
-        .map(|&(node, dof, ks)| -ks * u_global[model.dof_index(node, dof)])
+        .map(|&(node, dof, ks)| -ks * u_global[dof_map.index(node, dof)])
         .collect();
 
+    // Expand the system-layout vectors into the full `6·node + dof` result
+    // layout (absent rotational slots read exactly 0.0).
+    let displacements = dof_map.expand(&u_global);
+    let reactions = dof_map.expand(&reactions);
+
     Ok(FrameAnalysisResult3D {
-        displacements: u_global,
+        displacements,
         reactions,
         member_end_forces,
         spring_forces,
@@ -3320,6 +4008,7 @@ impl FrameModel3D {
         Ok(PreparedFrameAnalysis3D {
             model: self,
             n_dof,
+            dof_map: frame.dof_map.clone(),
             fixed_dofs: frame.fixed_dofs.clone(),
             prescribed_values: frame.prescribed_values.clone(),
             free_to_global,
@@ -3354,6 +4043,8 @@ impl FrameModel3D {
 pub struct PreparedFrameAnalysis3D<'a> {
     model: &'a FrameModel3D,
     n_dof: usize,
+    /// DOF registry the factorisation was built with (system layout).
+    dof_map: DofMap,
     fixed_dofs: Vec<bool>,
     prescribed_values: Vec<Option<f64>>,
     /// Global index of each free DOF (row order of `K_ff`).
@@ -3408,6 +4099,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
             &case.nodal_forces,
             &case.member_loads,
             &case.shell_loads,
+            &case.solid_loads,
             &case.prescribed_displacements,
         )?;
         Ok(FrameCaseResult3D {
@@ -3463,6 +4155,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
         let mut nodal_forces = Vec::new();
         let mut member_loads = Vec::new();
         let mut shell_loads = Vec::new();
+        let mut solid_loads = Vec::new();
         for (term, &(case_index, factor)) in combo.terms.iter().enumerate() {
             if !factor.is_finite() {
                 return Err(FemError::InvalidInput(format!(
@@ -3498,9 +4191,22 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
                     pressure: factor * load.pressure,
                 });
             }
+            for load in &case.solid_loads {
+                solid_loads.push(FrameSolidLoad {
+                    element: load.element,
+                    direction: load.direction,
+                    magnitude: factor * load.magnitude,
+                });
+            }
         }
 
-        let result = self.solve_loads(&nodal_forces, &member_loads, &shell_loads, &[])?;
+        let result = self.solve_loads(
+            &nodal_forces,
+            &member_loads,
+            &shell_loads,
+            &solid_loads,
+            &[],
+        )?;
         Ok(FrameCombinationResult3D {
             combination: combo.clone(),
             result,
@@ -3536,6 +4242,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
         nodal_forces: &[(usize, usize, f64)],
         member_loads: &[FrameMemberLoad],
         shell_loads: &[FrameShellLoad],
+        solid_loads: &[FrameSolidLoad],
         prescribed: &[(usize, usize, f64)],
     ) -> Result<FrameAnalysisResult3D, FemError> {
         let n_nodes = self.model.n_nodes();
@@ -3579,7 +4286,16 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
                     "prescribed displacement at node {node}, dof {dof} is non-finite: {value}"
                 )));
             }
-            let idx = self.model.dof_index(node, dof);
+            if !self.dof_map.has_dof(node, dof) {
+                return Err(FemError::InvalidInput(format!(
+                    "prescribed displacement at node {node}, DOF {dof} ({}): the node \
+                     carries {} DOFs (translations only, claimed by a solid element) — \
+                     that rotational DOF does not exist",
+                    Dof3D::ALL[dof].name(),
+                    self.dof_map.node_dof_count(node)
+                )));
+            }
+            let idx = self.dof_map.index(node, dof);
             if !self.fixed_dofs[idx] {
                 return Err(FemError::InvalidInput(format!(
                     "prescribed displacement at node {node} DOF {dof} constrains a previously \
@@ -3591,9 +4307,13 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
         }
 
         // RHS assembly — the only per-case global-sized work.
-        let (f_global, member_equiv_loads) =
-            self.model
-                .assemble_load_vector(nodal_forces, member_loads, shell_loads)?;
+        let (f_global, member_equiv_loads) = self.model.assemble_load_vector(
+            nodal_forces,
+            member_loads,
+            shell_loads,
+            solid_loads,
+            &self.dof_map,
+        )?;
 
         let mut u_global = vec![0.0; self.n_dof];
         let n_free = self.free_to_global.len();
@@ -3647,6 +4367,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
 
         recover_frame_result_3d(
             self.model,
+            &self.dof_map,
             &self.fixed_dofs,
             &self.k_original,
             u_global,

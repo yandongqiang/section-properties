@@ -46,7 +46,11 @@
 //!   in-plane DOF per node. See [`plane`].
 //! - **3-D continuum**: `Hex8` (8-node isoparametric hexahedron) and `Tet4`
 //!   (constant-strain tetrahedron) elements with three translational DOF per
-//!   node. See [`solid`].
+//!   node. See [`solid`].  Solid elements can also be added to
+//!   [`FrameModel3D`], where they share the global system through a per-node
+//!   DOF registry ([`DofMap`]): nodes used only by solids carry 3 DOFs, every
+//!   other node keeps 6, and the all-6 numbering stays exactly `6·node + dof`.
+//!   See [`dofmap`].
 //! - **Cables**: tension-only 3-D axial members with an active-set iteration
 //!   that slackens members in compression. See [`cable`].
 //! - **Plates**: 4-node quadrilateral Mindlin–Reissner plate element with
@@ -172,6 +176,7 @@ pub mod buckling;
 pub mod cable;
 pub mod connector;
 pub mod contour;
+pub mod dofmap;
 pub mod envelope3d;
 pub mod frame;
 pub mod frame3d;
@@ -211,6 +216,9 @@ pub use crate::contour::{
     plate_deflection_field, plate_moment_field, shell_displacement_field, shell_von_mises_field,
     solid_displacement_field, solid_von_mises_field,
 };
+pub use crate::dofmap::{
+    DofMap, FULL_NODE_DOFS, NodeDofSet, TRANSLATIONS_ONLY_NODE_DOFS,
+};
 pub use crate::envelope3d::{
     EnvelopeGoverning, EnvelopeSource, FrameEnvelope3D, FrameEnvelopeResult3D,
 };
@@ -220,7 +228,7 @@ pub use crate::frame::{
 };
 pub use crate::frame3d::{
     Dof3D, EndReleases3D, FrameAnalysisResult3D, FrameElement3D, FrameMemberLoad, FrameModel3D,
-    FrameNode3D, FrameSection3D, FrameShellLoad, FrameSolver3D, FrameSpring,
+    FrameNode3D, FrameSection3D, FrameShellLoad, FrameSolidLoad, FrameSolver3D, FrameSpring,
     PreparedFrameAnalysis3D,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
@@ -264,6 +272,9 @@ pub use crate::shell::{
 };
 pub use crate::solid::{
     SolidAnalysisResult, SolidElement, SolidElementStress, SolidMaterial, SolidModel, SolidStress,
+    element_body_load as solid_element_body_load,
+    element_global_stiffness as solid_element_global_stiffness,
+    element_stress_global as solid_element_stress_global,
 };
 pub use crate::steel_design::{
     DesignCode, MemberDesignCheck, MemberDesignSpec, SectionSlenderness, SteelDesignReport,

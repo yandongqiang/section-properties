@@ -122,6 +122,14 @@ pub fn solve_buckling(model: &FrameModel3D, n_modes: usize) -> Result<BucklingRe
             model.n_shells()
         )));
     }
+    if model.n_solids() > 0 {
+        return Err(FemError::InvalidModel(format!(
+            "buckling analysis does not support solid elements, but the model has {} solid(s): \
+             solids contribute no geometric stiffness, so the eigenproblem would \
+             ignore their buckling modes and report a wrong critical factor",
+            model.n_solids()
+        )));
+    }
     if model.n_members() == 0 {
         return Err(FemError::InvalidModel("model has no members".to_string()));
     }

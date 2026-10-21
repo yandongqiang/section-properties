@@ -466,7 +466,7 @@ impl SolidModel {
         let mut k = SparseMatrix::new(n_dof);
         for elem in &self.elements {
             let coords = self.element_coords(elem);
-            let (ke, dim) = element_stiffness(elem, &coords)?;
+            let (ke, dim) = element_global_stiffness(elem, &coords)?;
             let dofs = self.element_dofs(elem);
             for i in 0..dim {
                 for j in 0..dim {
@@ -569,7 +569,7 @@ impl SolidModel {
             let coords = self.element_coords(elem);
             let dofs = self.element_dofs(elem);
             let u_e: Vec<f64> = dofs.iter().map(|&g| u_global[g]).collect();
-            element_stresses.push(element_stress(elem, &coords, &u_e)?);
+            element_stresses.push(element_stress_global(elem, &coords, &u_e)?);
         }
 
         Ok(SolidAnalysisResult {
@@ -752,8 +752,28 @@ fn accumulate_btdb(k: &mut [f64], dim: usize, b: &[[f64; 24]], d: &[[f64; 6]; 6]
     }
 }
 
-/// Element stiffness (row-major, `dim = 3 · n_nodes`).
-fn element_stiffness(
+/// Element stiffness in the **global** frame, row-major `dim × dim` with
+/// `dim = 3 · n_nodes` (24 for `Hex8`, 12 for `Tet4`).
+///
+/// `coords` are the node coordinates in element order; DOF indexing is
+/// `3 * local_node + d` with `d` in `[ux, uy, uz]` and `local_node` the
+/// **element-order** node.  That is the same global DOF order
+/// [`SolidModel`](self::SolidModel) uses (`3·node + d`), and it scatters into
+/// a [`FrameModel3D`](crate::FrameModel3D) through its
+/// [`DofMap`](crate::DofMap) with no reordering.
+///
+/// The solid formulation is written directly in global coordinates — there is
+/// no local element frame to rotate through — so the returned matrix *is* the
+/// global stiffness.  It is assembled as
+/// `K = ∫ Bᵀ·D·B dV`: full 2×2×2 Gauss (eight points) for `Hex8`, one
+/// exact point for the constant-strain `Tet4`, with `D` the isotropic 6×6
+/// elastic matrix in strain order `[εxx, εyy, εzz, γxy, γyz, γzx]`.
+///
+/// # Errors
+///
+/// [`FemError::InvalidModel`] for degenerate geometry (a singular or
+/// non-positive Jacobian for `Hex8`, zero volume for `Tet4`).
+pub fn element_global_stiffness(
     elem: &SolidElement,
     coords: &[[f64; 3]],
 ) -> Result<(Vec<f64>, usize), FemError> {
@@ -806,17 +826,199 @@ fn strain_from_b(b: &[[f64; 24]; 6], dim: usize, u_e: &[f64]) -> [f64; 6] {
     eps
 }
 
-/// Element stresses at the element's nodes.
-fn element_stress(
+/// Signed volume of a `Tet4` (positive for a right-handed node order).
+///
+/// This is the volume check [`FrameModel3D::add_solid_tet4`](crate::FrameModel3D::add_solid_tet4)
+/// applies: a solid element added to a frame model must have a **positive**
+/// volume, so an inverted node order is rejected rather than silently
+/// producing a negative-Jacobian element.  ([`SolidModel`] accepts either
+/// orientation — it only rejects a zero volume.)
+///
+/// # Errors
+///
+/// [`FemError::InvalidModel`] if the four nodes are coplanar (zero volume).
+pub(crate) fn tet4_signed_volume(coords: &[[f64; 3]]) -> Result<f64, FemError> {
+    let j = [
+        [
+            coords[1][0] - coords[0][0],
+            coords[2][0] - coords[0][0],
+            coords[3][0] - coords[0][0],
+        ],
+        [
+            coords[1][1] - coords[0][1],
+            coords[2][1] - coords[0][1],
+            coords[3][1] - coords[0][1],
+        ],
+        [
+            coords[1][2] - coords[0][2],
+            coords[2][2] - coords[0][2],
+            coords[3][2] - coords[0][2],
+        ],
+    ];
+    let (_, det) = invert3(j)
+        .ok_or_else(|| FemError::InvalidModel("degenerate tetrahedron (zero volume)".to_string()))?;
+    Ok(det / 6.0)
+}
+
+/// Validate a solid element's geometry without forming its stiffness.
+///
+/// This is the check [`FrameModel3D`](crate::FrameModel3D) applies at
+/// `add_solid_*` time (and again at the solver boundary):
+///
+/// - `Tet4`: the signed volume must be **positive** (right-handed node order,
+///   non-degenerate);
+/// - `Hex8`: the Jacobian must be non-singular and positive at **all eight**
+///   2×2×2 Gauss points, i.e. the element is not inverted or tangled.
+///
+/// `coords` must be given in **element** node order (as
+/// [`FrameModel3D::solid_coords`](crate::FrameModel3D) and
+/// [`SolidModel::element_coords`] produce).
+///
+/// # Errors
+///
+/// [`FemError::InvalidModel`] describing the degeneracy.
+pub(crate) fn validate_element_geometry(
     elem: &SolidElement,
     coords: &[[f64; 3]],
-    u_e: &[f64],
+) -> Result<(), FemError> {
+    match elem {
+        SolidElement::Tet4 { .. } => {
+            let vol = tet4_signed_volume(coords)?;
+            if vol <= 1e-14 {
+                return Err(FemError::InvalidModel(format!(
+                    "solid Tet4 has non-positive volume {vol:.6e}: the node order is \
+                     inverted or the element is degenerate"
+                )));
+            }
+            Ok(())
+        }
+        SolidElement::Hex8 { .. } => {
+            for &[sx, sy, sz] in &HEX_SIGNS {
+                hex8_b(coords, G * sx, G * sy, G * sz)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Consistent nodal loads for a **uniform body load** on a solid element, in
+/// the **global** frame: `dim = 3 · n_nodes` components in
+/// `3 * local_node + d` order with `d` in `[ux, uy, uz]` — the same order
+/// [`element_global_stiffness`] uses.
+///
+/// # Formula
+///
+/// ```text
+/// f_e[3·i + k] = magnitude · direction[k] · ∫_V N_i(ξ, η, ζ) dV
+/// ```
+///
+/// with `N_i` the element shape functions, `direction` the load axis and
+/// `magnitude` the force per unit **volume** (N/m³).  The integral is evaluated
+/// with the Gauss order of the element family:
+///
+/// - `Hex8`: **2×2×2** (eight points, unit weights), `∫ N_i dV = Σ_gp N_i(gp)·detJ(gp)`;
+/// - `Tet4`: **one point** (exact for the linear shape functions),
+///   `∫ N_i dV = V/4` for every node.
+///
+/// Because the shape functions form a partition of unity, `Σ_i f_e[3·i + k]`
+/// is exactly `magnitude · V · direction[k]`, and the moment of the consistent
+/// loads about the origin is exactly `(magnitude · V · direction) × r_centroid`
+/// — the load vector is statically equivalent to the resultant acting at the
+/// element's centroid.
+///
+/// # Errors
+///
+/// [`FemError::InvalidInput`] if `magnitude` or any component of `direction`
+/// is non-finite, or a resulting load component is non-finite;
+/// [`FemError::InvalidModel`] for degenerate geometry.
+pub fn element_body_load(
+    elem: &SolidElement,
+    coords: &[[f64; 3]],
+    direction: [f64; 3],
+    magnitude: f64,
+) -> Result<Vec<f64>, FemError> {
+    if !magnitude.is_finite() {
+        return Err(FemError::InvalidInput(format!(
+            "solid load magnitude must be finite, got {magnitude}"
+        )));
+    }
+    for (k, &c) in direction.iter().enumerate() {
+        if !c.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "solid load direction component {k} must be finite, got {c}"
+            )));
+        }
+    }
+    let n_nodes = elem.n_nodes();
+    // ∫ N_i dV per node.
+    let integrals: Vec<f64> = match elem {
+        SolidElement::Hex8 { .. } => {
+            // 2×2×2 Gauss, unit weights: ∫ N_i dV = Σ_gp N_i(gp) · detJ(gp).
+            let mut acc = vec![0.0; 8];
+            for &[sx, sy, sz] in &HEX_SIGNS {
+                let (_, det) = hex8_b(coords, G * sx, G * sy, G * sz)?;
+                let (n, _) = hex8_shape(G * sx, G * sy, G * sz);
+                for i in 0..8 {
+                    acc[i] += n[i] * det;
+                }
+            }
+            acc
+        }
+        SolidElement::Tet4 { .. } => {
+            let (_, vol) = tet4_b(coords)?;
+            vec![vol / 4.0; 4]
+        }
+    };
+    let mut f = vec![0.0; 3 * n_nodes];
+    for i in 0..n_nodes {
+        for k in 0..3 {
+            let v = magnitude * direction[k] * integrals[i];
+            if !v.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "solid load produced a non-finite component at node {i}, axis {k}: {v}"
+                )));
+            }
+            f[3 * i + k] = v;
+        }
+    }
+    Ok(f)
+}
+
+/// Element stresses at the element's nodes, from a **global** element DOF
+/// vector.
+///
+/// `u_e_global` holds the `3 · n_nodes` element DOFs in
+/// `3 * local_node + d` order with `d` in `[ux, uy, uz]` — the same order
+/// [`element_global_stiffness`] uses, so it is the slice of a
+/// [`FrameAnalysisResult3D`](crate::FrameAnalysisResult3D) displacement
+/// vector gathered at a solid element's nodes (translations only).
+///
+/// `Tet4` is constant-strain: all four nodal samples are identical.  `Hex8`
+/// stresses are evaluated at the eight 2×2×2 Gauss points and trilinearly
+/// extrapolated to the nodes.
+///
+/// # Errors
+///
+/// [`FemError::InvalidInput`] if `u_e_global` does not have exactly
+/// `3 · n_nodes` components; [`FemError::InvalidModel`] for degenerate
+/// geometry.
+pub fn element_stress_global(
+    elem: &SolidElement,
+    coords: &[[f64; 3]],
+    u_e_global: &[f64],
 ) -> Result<SolidElementStress, FemError> {
+    let dim = 3 * elem.n_nodes();
+    if u_e_global.len() != dim {
+        return Err(FemError::InvalidInput(format!(
+            "solid element DOF vector must have {dim} components, got {}",
+            u_e_global.len()
+        )));
+    }
     let d = elem.material().d_matrix();
     match elem {
         SolidElement::Tet4 { .. } => {
             let (b, _) = tet4_b(coords)?;
-            let s = stress_from_strain(&d, &strain_from_b(&b, 12, u_e));
+            let s = stress_from_strain(&d, &strain_from_b(&b, 12, u_e_global));
             Ok(SolidElementStress { nodes: vec![s; 4] })
         }
         SolidElement::Hex8 { .. } => {
@@ -831,7 +1033,7 @@ fn element_stress(
             }; 8];
             for (idx, &[sx, sy, sz]) in HEX_SIGNS.iter().enumerate() {
                 let (b, _) = hex8_b(coords, G * sx, G * sy, G * sz)?;
-                s_gp[idx] = stress_from_strain(&d, &strain_from_b(&b, 24, u_e));
+                s_gp[idx] = stress_from_strain(&d, &strain_from_b(&b, 24, u_e_global));
             }
             // Trilinear extrapolation from the 2×2×2 Gauss grid to each node.
             let mut nodes = Vec::with_capacity(8);
@@ -967,7 +1169,7 @@ mod tests {
         let m = unit_hex();
         let elem = &m.elements()[0];
         let coords = m.element_coords(elem);
-        let (k, dim) = element_stiffness(elem, &coords).unwrap();
+        let (k, dim) = element_global_stiffness(elem, &coords).unwrap();
         assert_eq!(dim, 24);
         // Exact symmetry after the mirrored accumulation.
         for i in 0..dim {
@@ -982,7 +1184,7 @@ mod tests {
         let m = unit_tet_cube();
         let elem = &m.elements()[0];
         let coords = m.element_coords(elem);
-        let (k, dim) = element_stiffness(elem, &coords).unwrap();
+        let (k, dim) = element_global_stiffness(elem, &coords).unwrap();
         assert_eq!(dim, 12);
         for i in 0..dim {
             for j in 0..dim {
@@ -1234,5 +1436,170 @@ mod tests {
             assert!((sh[i] + rh.total_load[i]).abs() < 1e-9 * 100.0);
             assert!((st[i] + rt.total_load[i]).abs() < 1e-9 * 100.0);
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Public element-level API (mixed assembly into FrameModel3D)
+    // -----------------------------------------------------------------------
+
+    /// A single Tet4: nodes (0,0,0), (1,0,0), (0,1,0), (0,0,1).
+    fn unit_tet() -> (SolidElement, Vec<[f64; 3]>) {
+        let elem = SolidElement::Tet4 {
+            nodes: [0, 1, 2, 3],
+            material: steel(),
+        };
+        let coords = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        (elem, coords)
+    }
+
+    #[test]
+    fn public_stiffness_matches_model_assembly() {
+        // The public element API returns exactly the block the model scatters:
+        // a 12×12 row-major matrix in `3*local_node + d` order.
+        let (elem, coords) = unit_tet();
+        let (k, dim) = element_global_stiffness(&elem, &coords).unwrap();
+        assert_eq!(dim, 12);
+        assert_eq!(k.len(), 144);
+        for i in 0..dim {
+            for j in 0..dim {
+                assert_eq!(k[i * dim + j], k[j * dim + i], "K[{i}][{j}]");
+            }
+        }
+        // Rigid translation must be in the null space of the block.
+        for d in 0..3 {
+            for i in 0..dim {
+                let mut row = 0.0;
+                for j in 0..dim {
+                    if j % 3 == d {
+                        row += k[i * dim + j];
+                    }
+                }
+                assert!(row.abs() < 1e-6 * k[i * dim + i].abs().max(1.0), "row {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn body_load_is_statically_equivalent_to_the_resultant() {
+        // Hex8: the consistent nodal loads of a uniform body force sum to
+        // magnitude·V·direction and carry the moment of the centroid resultant.
+        let m = unit_hex();
+        let elem = &m.elements()[0];
+        let coords = m.element_coords(elem);
+        let dir = {
+            let d: [f64; 3] = [0.2672612419124244, 0.5345224838248488, 0.8017837257242732]; // unit
+            let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            [d[0] / n, d[1] / n, d[2] / n]
+        };
+        let mag = 7.5e3;
+        let f = element_body_load(elem, &coords, dir, mag).unwrap();
+        assert_eq!(f.len(), 24);
+
+        let mut sum = [0.0; 3];
+        let mut moment = [0.0; 3];
+        for i in 0..8 {
+            let p = coords[i];
+            for k in 0..3 {
+                sum[k] += f[3 * i + k];
+            }
+            // r × f
+            moment[0] += p[1] * f[3 * i + 2] - p[2] * f[3 * i + 1];
+            moment[1] += p[2] * f[3 * i + 0] - p[0] * f[3 * i + 2];
+            moment[2] += p[0] * f[3 * i + 1] - p[1] * f[3 * i + 0];
+        }
+        for k in 0..3 {
+            assert!(
+                (sum[k] - mag * dir[k]).abs() <= 1e-9 * mag,
+                "resultant component {k}: {} vs {}",
+                sum[k],
+                mag * dir[k]
+            );
+        }
+        // Centroid of the unit cube at (0.5, 0.5, 0.5), volume 1.
+        let expected = [
+            0.5 * mag * dir[2] - 0.5 * mag * dir[1],
+            0.5 * mag * dir[0] - 0.5 * mag * dir[2],
+            0.5 * mag * dir[1] - 0.5 * mag * dir[0],
+        ];
+        for k in 0..3 {
+            assert!(
+                (moment[k] - expected[k]).abs() <= 1e-9 * mag,
+                "moment component {k}: {} vs {}",
+                moment[k],
+                expected[k]
+            );
+        }
+
+        // Tet4: one-point rule gives exactly V/4 per node.
+        let (tet, tcoords) = unit_tet();
+        let ft = element_body_load(&tet, &tcoords, dir, mag).unwrap();
+        let vol = 1.0 / 6.0;
+        for i in 0..4 {
+            for k in 0..3 {
+                assert!(
+                    (ft[3 * i + k] - mag * dir[k] * vol / 4.0).abs() <= 1e-9 * mag * vol,
+                    "tet node {i} axis {k}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn body_load_rejects_non_finite_input() {
+        let (elem, coords) = unit_tet();
+        assert!(element_body_load(&elem, &coords, [1.0, 0.0, 0.0], f64::NAN).is_err());
+        assert!(element_body_load(&elem, &coords, [f64::NAN, 0.0, 0.0], 1.0).is_err());
+        assert!(element_body_load(&elem, &coords, [1.0, 0.0, 0.0], f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn stress_global_validates_length() {
+        let (elem, coords) = unit_tet();
+        let u = vec![0.0; 12];
+        assert!(element_stress_global(&elem, &coords, &u).is_ok());
+        assert!(element_stress_global(&elem, &coords, &u[..11]).is_err());
+        assert!(element_stress_global(&elem, &coords, &[0.0; 24]).is_err());
+    }
+
+    #[test]
+    fn geometry_validation_rejects_inverted_and_degenerate() {
+        let mat = steel();
+        // Inverted Tet4: swap two nodes of the unit tet (negative volume).
+        // `coords` is in element order, so the swap shows up as swapped
+        // coordinates 1 and 2.
+        let inverted = SolidElement::Tet4 {
+            nodes: [0, 2, 1, 3],
+            material: mat,
+        };
+        let coords = vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        let err = validate_element_geometry(&inverted, &coords).unwrap_err();
+        assert!(err.to_string().contains("volume"), "{err}");
+
+        // Flat (coplanar) Tet4.
+        let flat = SolidElement::Tet4 {
+            nodes: [0, 1, 2, 3],
+            material: mat,
+        };
+        let flat_coords = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+        ];
+        assert!(validate_element_geometry(&flat, &flat_coords).is_err());
+
+        // Inverted Hex8: reverse the top face node order.
+        let m = unit_hex();
+        let hex_elem = &m.elements()[0];
+        assert!(validate_element_geometry(hex_elem, &m.element_coords(hex_elem)).is_ok());
+        let mut bad = m.element_coords(hex_elem);
+        bad.swap(4, 7);
+        bad.swap(5, 6);
+        assert!(validate_element_geometry(hex_elem, &bad).is_err());
     }
 }

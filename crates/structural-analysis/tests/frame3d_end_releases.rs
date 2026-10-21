@@ -235,11 +235,10 @@ fn rigid_simply_supported_beam_matches_closed_form() {
     released.fix_dof(1, Dof3D::Uz, 0.0).unwrap();
     released.add_uniform_z(0, w).unwrap();
     let err = FrameSolver3D::from_model(&released)
-        .unwrap()
-        .solve()
+        .and_then(|s| s.solve())
         .expect_err("a doubly-released lone member is a mechanism");
     assert!(
-        matches!(err, FemError::SolverError { .. }),
+        matches!(err, FemError::SolverError { .. } | FemError::InvalidModel(_)),
         "expected a solver/mechanism error, got {err:?}"
     );
 }
@@ -457,7 +456,15 @@ fn solver_sees_the_releases_through_the_model() {
     // released member (no torsion flow) is asserted analytically in
     // `torsion_release_blocks_torsion_flow_into_the_sibling`; here we only
     // assert the accessor chain used by the GUI surface.
-    let m = x_beam(6.0, both_pins().array());
+    let mut m = x_beam(6.0, both_pins().array());
+    // A doubly-released lone member carries no rotational stiffness; hold the
+    // freed rotations so the model is constructible (the solver now reports an
+    // unheld DOF by name instead of failing cryptically at factorisation).
+    for node in [0, 1] {
+        for d in [Dof3D::Rx, Dof3D::Ry, Dof3D::Rz] {
+            m.fix_dof(node, d, 0.0).unwrap();
+        }
+    }
     let solver = FrameSolver3D::from_model(&m).unwrap();
     assert_eq!(solver.model().member_releases(0).unwrap(), both_pins());
 }
