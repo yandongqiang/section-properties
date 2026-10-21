@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/section-properties",
+    "crates/design-codes",
     "crates/structural-analysis",
     "crates/structural-model",
     "apps/viewport-poc",

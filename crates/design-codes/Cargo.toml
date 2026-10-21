@@ -1,0 +1,10 @@
+[package]
+name = "design-codes"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Member design checks as pure functions: SI quantities in, utilisation ratios out. No solver dependency."
+license = "MIT"
+
+# Deliberately empty. This crate takes numbers, not geometry or solver types.
+[dependencies]
