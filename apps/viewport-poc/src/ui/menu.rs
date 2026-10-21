@@ -355,6 +355,28 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::CreateSolid, ctx);
             ui.close_menu();
         }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::CreateShellMesh),
+                egui::Button::new("Mesh shell panel\u{2026}"),
+            )
+            .on_hover_text("Fill a parallelogram with a regular grid of shell quads")
+            .clicked()
+        {
+            app.execute_command(Command::CreateShellMesh, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::CreateHexMesh),
+                egui::Button::new("Mesh hex block\u{2026}"),
+            )
+            .on_hover_text("Fill a parallelepiped with a regular grid of hex solids")
+            .clicked()
+        {
+            app.execute_command(Command::CreateHexMesh, ctx);
+            ui.close_menu();
+        }
         if ui.button("Add support / load").clicked() {
             app.execute_command(Command::SwitchModule(WorkModule::Load), ctx);
             ui.close_menu();

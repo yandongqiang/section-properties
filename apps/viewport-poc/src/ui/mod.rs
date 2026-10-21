@@ -16,6 +16,7 @@ pub mod icons;
 pub mod inspector;
 pub mod layout;
 pub mod menu;
+pub mod mesh;
 pub mod module;
 pub mod palette;
 pub mod screenshot;

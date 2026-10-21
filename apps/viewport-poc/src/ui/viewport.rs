@@ -1169,6 +1169,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
 
+        // ── Mesh dialog: nodes the pending mesh will weld onto ──
+        // Drawn from the dialog's cached dry run (real welded ids), so the
+        // seam is visible before the mesh is committed.
+        super::mesh::paint_seam_nodes(app, &painter, rect, pal.selected);
+
         // ── Help text ──
         painter.text(
             rect.min + egui::vec2(10.0, rect.height() - 10.0),

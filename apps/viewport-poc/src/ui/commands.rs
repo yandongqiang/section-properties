@@ -116,6 +116,10 @@ pub enum Command {
     CreateShell,
     /// Create a solid (Tet4 from 4 nodes, or Hex8 from 8 selected nodes).
     CreateSolid,
+    /// Fill a parallelogram region with a regular grid of Quad4 shells.
+    CreateShellMesh,
+    /// Fill a parallelepiped block with a regular grid of Hex8 solids.
+    CreateHexMesh,
 
     // ── View ──
     /// Fit / zoom extents.
@@ -206,7 +210,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 73] = [
+    pub const ALL: [Command; 75] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -227,6 +231,8 @@ impl Command {
         Command::ClearSelection,
         Command::CreateShell,
         Command::CreateSolid,
+        Command::CreateShellMesh,
+        Command::CreateHexMesh,
         // View
         Command::Fit,
         Command::ResetView,
@@ -309,6 +315,8 @@ impl Command {
             Command::ClearSelection => "edit.clear_selection".into(),
             Command::CreateShell => "edit.create_shell".into(),
             Command::CreateSolid => "edit.create_solid".into(),
+            Command::CreateShellMesh => "edit.mesh_shell".into(),
+            Command::CreateHexMesh => "edit.mesh_hex".into(),
             Command::Fit => "view.fit".into(),
             Command::ResetView => "view.reset".into(),
             Command::StandardView(v) => format!("view.standard.{}", slug(v.label())),
@@ -365,6 +373,8 @@ impl Command {
             Command::ClearSelection => "Clear Selection".into(),
             Command::CreateShell => "Create Shell".into(),
             Command::CreateSolid => "Create Solid".into(),
+            Command::CreateShellMesh => "Mesh Shell Panel\u{2026}".into(),
+            Command::CreateHexMesh => "Mesh Hex Block\u{2026}".into(),
             Command::Fit => "Fit / Zoom Extents".into(),
             Command::ResetView => "Reset View".into(),
             Command::StandardView(v) => format!("Standard View: {}", v.label()),
@@ -418,6 +428,7 @@ impl Command {
             }
             Command::CreateShell => CommandCategory::Edit,
         Command::CreateSolid => CommandCategory::Edit,
+            Command::CreateShellMesh | Command::CreateHexMesh => CommandCategory::Edit,
             Command::Fit
             | Command::ResetView
             | Command::StandardView(_)
@@ -531,6 +542,13 @@ impl ViewportApp {
                     .solid_create_nodes(viewport_poc::edit_model::EditSolidKind::Hex8)
                     .is_none())
             .then_some("Select exactly 4 nodes (Tet4) or 8 nodes (Hex8)"),
+            // The mesh dialogs generate their own nodes, so they need no
+            // selection — only a loaded model to weld against.
+            Command::CreateShellMesh | Command::CreateHexMesh => self
+                .project
+                .model
+                .is_none()
+                .then_some("No model loaded"),
             Command::SelectAll => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
@@ -612,6 +630,8 @@ impl ViewportApp {
             Command::ClearSelection => self.clear_selection(),
             Command::CreateShell => self.open_shell_create_dialog(ctx),
             Command::CreateSolid => self.open_solid_create_dialog(ctx),
+            Command::CreateShellMesh => self.open_shell_mesh_dialog(ctx),
+            Command::CreateHexMesh => self.open_hex_mesh_dialog(ctx),
             // ── View ──
             Command::Fit => self.fit_view(),
             Command::ResetView => self.camera.reset(),
