@@ -246,10 +246,13 @@ pub struct EditSolidHex8 {
 pub struct EditLoadCase {
     pub id: LoadCaseId,
     pub name: String,
-    /// Include member self weight (`density × g × A`) as global `-Y` loads.
+    /// Include self weight as global `-Y` loads.
     ///
-    /// **Frame members only**: shells have no mass in the analysis core, so
-    /// this flag does not add shell self-weight.
+    /// Members contribute `density × g × A` per unit length, shells
+    /// `density × g × thickness` per unit area (a body load along gravity, not
+    /// a pressure along the element normal) and solids `density × g` per unit
+    /// volume.  An element whose material has zero density is excluded and
+    /// reported (see [`EditModel::self_weight_warnings`]).
     pub self_weight: bool,
 }
 
@@ -4069,8 +4072,9 @@ impl EditModel {
     ///
     /// Nodes and members are added in storage order; supports transfer with
     /// their prescribed values / spring stiffnesses.  Only the loads tagged
-    /// with `case` are applied, plus the members' self weight when the case
-    /// has [`self_weight`](EditLoadCase::self_weight) enabled.
+    /// with `case` are applied, plus **self weight** (members, shells and
+    /// solids) when the case has
+    /// [`self_weight`](EditLoadCase::self_weight) enabled.
     ///
     /// Shells are added in storage order (so shell index == position in
     /// [`shells`](Self::shells)) with their material table entry resolved to
@@ -4078,14 +4082,17 @@ impl EditModel {
     /// normal.  A shell without a material is refused with
     /// [`EditError::ShellMaterialMissing`] rather than guessing one.
     ///
-    /// **Shell self-weight is not applied**: the core has no shell mass, so
-    /// `self_weight` covers frame members only.
+    /// **Shell self weight is applied** when the case enables it, as a body
+    /// load `ρ·g·t` along global `−Y` (not a pressure: a wall's normal is
+    /// horizontal).  A shell whose material has zero density is excluded and
+    /// listed by [`Self::self_weight_warnings`].
     ///
     /// Solids are added in group order (all `Tet4`s, then all `Hex8`s) with
     /// their material resolved to `E` / `ν`; a solid without a material is
     /// refused with [`EditError::SolidMaterialMissing`].  Body loads are stored
     /// as a total force and converted to force per unit volume by the element
-    /// volume.  Solid self-weight is not applied.
+    /// volume.  **Solid self weight is applied** as `ρ·g` (N/m³) along global
+    /// `−Y`, with the same zero-density exclusion and reporting as shells.
     pub fn to_frame_model_for_case(&self, case: LoadCaseId) -> Result<FrameModel3D, EditError> {
         let case_def = self
             .load_case(case)
@@ -4320,8 +4327,10 @@ impl EditModel {
         // Self weight: a global −Y line load of `w = ρ·g·A` per member length,
         // resolved into the member's (constant) local axes.  For a vertical
         // member this degenerates to a pure axial load, which is correct.
-        // Shell self-weight is **not** applied: the analysis core has no shell
-        // mass, so this flag covers frame members only.
+        //
+        // Shells and solids get **body loads along gravity**, never pressures:
+        // a vertical wall's normal is horizontal, so a pressure would load it
+        // sideways.  Shells use `ρ·g·t` (N/m²), solids `ρ·g` (N/m³).
         if case_def.self_weight {
             for member in &self.members {
                 let node_i = self
@@ -4333,9 +4342,92 @@ impl EditModel {
                 let gravity = [0.0, -1.0, 0.0];
                 self.add_self_weight(&mut model, idx, member, node_i, gravity)?;
             }
+
+            let gravity = [0.0, -1.0, 0.0];
+            for (idx, shell) in self.shells.iter().enumerate() {
+                model
+                    .add_shell_self_weight(
+                        idx,
+                        self.material_density(shell.material_id),
+                        gravity,
+                        GRAVITY,
+                        1.0,
+                    )
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
+            for (id, material_id) in self.solid_material_refs() {
+                let idx = *solid_id_to_idx
+                    .get(&id)
+                    .ok_or(EditError::SolidNotFound(id))?;
+                model
+                    .add_solid_self_weight(
+                        idx,
+                        self.material_density(material_id),
+                        gravity,
+                        GRAVITY,
+                        1.0,
+                    )
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
         }
 
         Ok(model)
+    }
+
+    /// Material density (kg/m³) for an element's material reference.
+    ///
+    /// `None` when the element names no material or the entry is missing.
+    /// A zero density is returned as `Some(0.0)`; the core's self-weight
+    /// helpers turn that into an explicit exclusion.
+    pub(crate) fn material_density(&self, material_id: Option<MaterialId>) -> Option<f64> {
+        material_id.and_then(|id| self.material(id)).map(|m| m.rho)
+    }
+
+    /// `(id, material)` for every solid, `Tet4`s first then `Hex8`s — the
+    /// order the analysis numbers them in.
+    pub(crate) fn solid_material_refs(&self) -> Vec<(SolidId, Option<MaterialId>)> {
+        self.solid_tet4s
+            .iter()
+            .map(|s| (s.id, s.material_id))
+            .chain(self.solid_hex8s.iter().map(|s| (s.id, s.material_id)))
+            .collect()
+    }
+
+    /// Warnings for shells and solids **excluded** from `case`'s self weight.
+    ///
+    /// Empty when the case does not enable self weight, or when every shell
+    /// and solid has a positive material density.  A zero (or missing) density
+    /// means the material declares no mass, so the element contributes no
+    /// weight; it is listed here rather than silently treated as massless.
+    /// Members are reported by [`Self::member_self_weight`] but keep their
+    /// historical zero-density behaviour.
+    pub fn self_weight_warnings(&self, case: LoadCaseId) -> Vec<String> {
+        let Some(case_def) = self.load_case(case) else {
+            return Vec::new();
+        };
+        if !case_def.self_weight {
+            return Vec::new();
+        }
+        let mut warnings = Vec::new();
+        for shell in &self.shells {
+            if usable_density(self.material_density(shell.material_id)).is_none() {
+                warnings.push(format!(
+                    "Self weight: shell SH{} skipped \u{2014} its material has no density \
+                     (rho = 0 or missing).",
+                    shell.id.0
+                ));
+            }
+        }
+        for (id, material_id) in self.solid_material_refs() {
+            if usable_density(self.material_density(material_id)).is_none() {
+                warnings.push(format!(
+                    "Self weight: solid So{} skipped \u{2014} its material has no density \
+                     (rho = 0 or missing).",
+                    id.0
+                ));
+            }
+        }
+        warnings
     }
 
     /// Resolve a solid's material table entry to the analysis `E` / `ν`.
@@ -4464,6 +4556,12 @@ fn validate_material(e: f64, g: f64, rho: f64) -> Result<(), EditError> {
         )));
     }
     Ok(())
+}
+
+/// A density usable for self weight: present, finite and strictly positive.
+/// Zero is the schema's "massless placeholder", so it is not usable.
+pub(crate) fn usable_density(density: Option<f64>) -> Option<f64> {
+    density.filter(|d| d.is_finite() && *d > 0.0)
 }
 
 /// A shell thickness must be a positive finite number of metres.

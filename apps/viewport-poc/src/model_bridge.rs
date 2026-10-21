@@ -140,7 +140,7 @@ use crate::edit_model::{
 };
 use structural_analysis::{
     EnvelopeSource, FrameEnvelope3D, FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad,
-    FrameModel3D, FrameShellLoad, FrameSolidLoad, SpringStiffness,
+    FrameModel3D, FrameShellBodyLoad, FrameShellLoad, FrameSolidLoad, SpringStiffness,
 };
 use structural_model::EndReleases;
 use structural_model::{
@@ -1951,9 +1951,13 @@ fn load_build(e: structural_analysis::FemError) -> EditError {
 /// * shell pressures (N/m² along each shell's positive normal) as
 ///   [`FrameShellLoad`]s indexed by the shell's position in
 ///   [`EditModel::shells`](EditModel::shells),
-/// * the members' self weight as a global `−Y` line load when the case has
-///   [`self_weight`](EditLoadCase::self_weight) enabled (frame members only —
-///   the core has no shell mass).
+/// * solid body loads as [`FrameSolidLoad`]s,
+/// * the elements' self weight when the case has
+///   [`self_weight`](EditLoadCase::self_weight) enabled: members as a global
+///   `−Y` line load (ρ·g·A), shells as [`FrameShellBodyLoad`]s (ρ·g·t along
+///   gravity, *not* a pressure along the normal) and solids as
+///   [`FrameSolidLoad`]s (ρ·g).  Elements whose material has no density are
+///   skipped; [`EditModel::self_weight_warnings`] reports them.
 ///
 /// `frame` must be the stiffness model built from the same `edit` (any case
 /// works: `prepare` uses geometry, sections, supports and springs only).
@@ -2122,6 +2126,40 @@ pub fn frame_load_cases(
                     })
                     .map_err(load_build)?;
                 }
+            }
+
+            // Shells and solids: body loads along gravity, never pressures.
+            // Shells use ρ·g·t (N/m²), solids ρ·g (N/m³); an element whose
+            // material has no density is skipped here and reported by
+            // `EditModel::self_weight_warnings`.
+            let gravity = [0.0, -1.0, 0.0];
+            for shell in edit.shells() {
+                let Some(density) =
+                    crate::edit_model::usable_density(edit.material_density(shell.material_id))
+                else {
+                    continue;
+                };
+                let idx = edit
+                    .shell_index(shell.id)
+                    .ok_or(EditError::ShellNotFound(shell.id))?;
+                let load =
+                    FrameShellBodyLoad::new(idx, gravity, density * GRAVITY * shell.thickness)
+                        .map_err(load_build)?;
+                case.add_shell_body_load(load).map_err(load_build)?;
+            }
+            for (id, material_id) in edit.solid_material_refs() {
+                let Some(density) =
+                    crate::edit_model::usable_density(edit.material_density(material_id))
+                else {
+                    continue;
+                };
+                let idx = edit.solid_index(id).ok_or(EditError::SolidNotFound(id))?;
+                case.add_solid_load(FrameSolidLoad {
+                    element: idx,
+                    direction: gravity,
+                    magnitude: density * GRAVITY,
+                })
+                .map_err(load_build)?;
             }
         }
 

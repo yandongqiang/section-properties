@@ -1,8 +1,9 @@
 //! 3-D frame load cases and combinations, with exact linear superposition.
 //!
-//! A [`FrameLoadCase3D`] is a named bag of **nodal forces** (raw global DOF
-//! indices), [`FrameMemberLoad`]s and [`FrameShellLoad`]s (uniform shell
-//! pressures).  It carries no stiffness information:
+//! A [`FrameLoadCase3D`] is a named bag of **nodal forces**, [`FrameMemberLoad`]s,
+//! [`FrameShellLoad`]s (uniform shell pressures), [`FrameShellBodyLoad`]s
+//! (uniform shell body loads along an explicit direction, e.g. self weight) and
+//! [`FrameSolidLoad`](crate::FrameSolidLoad)s.  It carries no stiffness information:
 //! the supporting [`FrameModel3D`](crate::frame3d::FrameModel3D) owns the
 //! geometry, sections, supports and springs.
 //!
@@ -37,7 +38,9 @@
 //! for the combined loading.
 
 use crate::beam_fem::FemError;
-use crate::frame3d::{FrameAnalysisResult3D, FrameMemberLoad, FrameShellLoad, FrameSolidLoad};
+use crate::frame3d::{
+    FrameAnalysisResult3D, FrameMemberLoad, FrameShellBodyLoad, FrameShellLoad, FrameSolidLoad,
+};
 
 /// A named 3-D frame load case.
 ///
@@ -61,6 +64,14 @@ use crate::frame3d::{FrameAnalysisResult3D, FrameMemberLoad, FrameShellLoad, Fra
 /// reference** area along each element's own normal (not a follower load).
 /// They are turned into consistent nodal loads by the same assembly path the
 /// model's own loads use, so a prepared case and a direct solve agree.
+///
+/// # Shell body loads
+///
+/// `shell_body_loads` holds [`FrameShellBodyLoad`]s: a force per unit area
+/// along an explicit **global direction** — `ρ·g·t` for a self weight, which
+/// is *not* a pressure because a wall's normal may be horizontal.  They are
+/// turned into consistent nodal loads by the same assembly path the model's
+/// own loads use, so a prepared case and a direct solve agree.
 ///
 /// # Solid body loads
 ///
@@ -87,6 +98,12 @@ pub struct FrameLoadCase3D {
     /// its counter-clockwise node order) on the flat reference surface; see
     /// [`FrameShellLoad`].
     pub shell_loads: Vec<FrameShellLoad>,
+    /// Uniform body loads on the model's shell elements.
+    ///
+    /// A shell body load acts along an explicit unit `direction` with
+    /// `magnitude` newtons per square metre of flat reference area; it is
+    /// **not** a pressure (see [`FrameShellBodyLoad`]).
+    pub shell_body_loads: Vec<FrameShellBodyLoad>,
     /// Uniform body loads on the model's solid elements.
     ///
     /// A solid body load acts along a unit `direction` with `magnitude` newtons
@@ -108,6 +125,7 @@ impl FrameLoadCase3D {
             nodal_forces: Vec::new(),
             member_loads: Vec::new(),
             shell_loads: Vec::new(),
+            shell_body_loads: Vec::new(),
             solid_loads: Vec::new(),
             prescribed_displacements: Vec::new(),
         }
@@ -181,6 +199,43 @@ impl FrameLoadCase3D {
             )));
         }
         self.shell_loads.push(load);
+        Ok(())
+    }
+
+    /// Add a uniform **body** load on a shell element.
+    ///
+    /// Unlike [`add_shell_load`](Self::add_shell_load), the load acts along
+    /// `load.direction` (a unit vector, see [`FrameShellBodyLoad::new`]) rather
+    /// than the element normal: this is how self weight is applied to a wall.
+    /// `load.magnitude` is the force per unit flat reference area (N/m²).  The
+    /// shell index is validated against the model when the case is solved.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `load.magnitude`, a direction component is
+    /// not finite, or the direction is the zero vector.
+    pub fn add_shell_body_load(&mut self, load: FrameShellBodyLoad) -> Result<(), FemError> {
+        if !load.magnitude.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "shell body load on shell {} must be finite, got {}",
+                load.shell, load.magnitude
+            )));
+        }
+        let mut norm_sq = 0.0;
+        for (k, &c) in load.direction.iter().enumerate() {
+            if !c.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "shell body load direction component {k} must be finite, got {c}"
+                )));
+            }
+            norm_sq += c * c;
+        }
+        if norm_sq == 0.0 {
+            return Err(FemError::InvalidInput(
+                "shell body load direction must be a non-zero vector".to_string(),
+            ));
+        }
+        self.shell_body_loads.push(load);
         Ok(())
     }
 

@@ -1580,6 +1580,93 @@ pub struct FrameShellLoad {
     pub pressure: f64,
 }
 
+/// A uniform **body load** on a flat shell element of a
+/// [`FrameModel3D`] / [`FrameLoadCase3D`](crate::loadcase3d::FrameLoadCase3D).
+///
+/// # Direction and magnitude
+///
+/// Unlike [`FrameShellLoad`] (a pressure along the element's **normal**), this
+/// load has its own global `direction`, so it can represent gravity on a wall
+/// whose normal is horizontal.  [`FrameShellBodyLoad::new`] unit-normalises the
+/// direction, so a stored load always carries a unit vector.
+///
+/// `magnitude` is the force per unit **area** (N/m²) of the element's flat
+/// reference surface.  A self weight is `magnitude = ρ · g · t` with
+/// `direction` along gravity and `t` the shell thickness.  The consistent
+/// nodal loads are formed by [`shell::element_body_load`]:
+///
+/// ```text
+/// f_e[6·i + k] = magnitude · direction[k] · ∫ N_i dA
+/// ```
+///
+/// (2×2 Gauss, translational DOFs only).  The resultant is
+/// `magnitude · A · direction` acting at the element centroid.
+///
+/// # Units
+///
+/// N/m² on the undeformed element area.  Not a follower load: linear static
+/// analysis keeps the direction fixed at the undeformed configuration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameShellBodyLoad {
+    /// Index into [`FrameModel3D::shells`].
+    pub shell: usize,
+    /// Unit vector giving the load axis (unit-normalised by [`Self::new`]).
+    pub direction: [f64; 3],
+    /// Force per unit area (N/m²), positive along `direction`.
+    pub magnitude: f64,
+}
+
+impl FrameShellBodyLoad {
+    /// Create a validated body load, unit-normalising `direction`.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `magnitude` or a direction component is
+    /// not finite, or if `direction` is the zero vector.
+    pub fn new(shell: usize, direction: [f64; 3], magnitude: f64) -> Result<Self, FemError> {
+        if !magnitude.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "shell body load magnitude must be finite, got {magnitude}"
+            )));
+        }
+        for (k, &c) in direction.iter().enumerate() {
+            if !c.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "shell body load direction component {k} must be finite, got {c}"
+                )));
+            }
+        }
+        let norm = direction[0].hypot(direction[1]).hypot(direction[2]);
+        if norm == 0.0 {
+            return Err(FemError::InvalidInput(
+                "shell body load direction must be a non-zero vector".to_string(),
+            ));
+        }
+        Ok(Self {
+            shell,
+            direction: [
+                direction[0] / norm,
+                direction[1] / norm,
+                direction[2] / norm,
+            ],
+            magnitude,
+        })
+    }
+}
+
+/// Outcome of one element's self-weight contribution.
+///
+/// A material with no usable density is **excluded** from self weight rather
+/// than treated as massless-by-assumption: no load is added, and the caller is
+/// told so it can report the element instead of silently dropping its weight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelfWeightStatus {
+    /// A body load with `ρ · g` (or `ρ · g · t` for a shell) was added.
+    Applied,
+    /// The density was missing or zero, so nothing was added.
+    NoDensity,
+}
+
 /// A uniform **body load** on a solid element of a
 /// [`FrameModel3D`] / [`FrameLoadCase3D`](crate::loadcase3d::FrameLoadCase3D).
 ///
@@ -1655,6 +1742,10 @@ pub struct FrameModel3D {
     /// Uniform pressure loads on the shells (model-level, see
     /// [`FrameModel3D::add_shell_pressure`]).
     shell_loads: Vec<FrameShellLoad>,
+    /// Uniform body loads on the shells along an explicit global direction
+    /// (model-level, see [`FrameModel3D::add_shell_body_load`]).  Kept apart
+    /// from `shell_loads` because a body load is **not** a pressure.
+    shell_body_loads: Vec<FrameShellBodyLoad>,
     /// Solid continuum elements (`Tet4` / `Hex8`) sharing the global system.
     solids: Vec<SolidElement>,
     /// Uniform body loads on the solid elements (model-level, see
@@ -1703,6 +1794,7 @@ impl FrameModel3D {
             springs: Vec::new(),
             shells: Vec::new(),
             shell_loads: Vec::new(),
+            shell_body_loads: Vec::new(),
             solids: Vec::new(),
             solid_loads: Vec::new(),
             ground_springs: Vec::new(),
@@ -1905,6 +1997,129 @@ impl FrameModel3D {
         }
         self.shell_loads.push(FrameShellLoad { shell, pressure });
         Ok(())
+    }
+
+    /// The model's shell **body** loads, in insertion order.
+    ///
+    /// These are separate from [`shell_loads`](Self::shell_loads): each one
+    /// acts along its own global `direction`, not along the element normal.
+    pub fn shell_body_loads(&self) -> &[FrameShellBodyLoad] {
+        &self.shell_body_loads
+    }
+
+    /// Add a uniform body load (N/m²) along `direction` on shell `shell`.
+    ///
+    /// `direction` is unit-normalised here, so a stored
+    /// [`FrameShellBodyLoad`] always carries a unit vector; `magnitude` is the
+    /// force per unit area of the flat reference surface.  The consistent
+    /// nodal loads (`f_e[6·i + k] = magnitude · direction[k] · ∫ N_i dA`,
+    /// 2×2 Gauss, translations only) are formed at assembly time by
+    /// [`shell::element_body_load`], so a prepared case and a direct solve
+    /// agree.  Multiple calls accumulate.
+    ///
+    /// This is **not** a pressure: a pressure follows the element normal,
+    /// while a body load keeps the global direction you pass — use this one
+    /// for self weight on a wall whose normal is horizontal.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `shell` is out of bounds, `magnitude` or
+    /// a direction component is non-finite, or `direction` is a zero vector.
+    pub fn add_shell_body_load(
+        &mut self,
+        shell: usize,
+        direction: [f64; 3],
+        magnitude: f64,
+    ) -> Result<(), FemError> {
+        if shell >= self.shells.len() {
+            return Err(FemError::InvalidInput(format!(
+                "shell body load references shell {shell} out of bounds (max {})",
+                self.shells.len().saturating_sub(1)
+            )));
+        }
+        self.shell_body_loads
+            .push(FrameShellBodyLoad::new(shell, direction, magnitude)?);
+        Ok(())
+    }
+
+    /// Add one shell's self weight as a body load along `gravity`.
+    ///
+    /// The load is `magnitude = density · g · thickness` (N/m² on the shell's
+    /// flat reference area), applied along `gravity`, which is unit-normalised
+    /// into the load direction; `g` is the gravitational acceleration (m/s²)
+    /// and `factor` the load-case self-weight multiplier.  The shell thickness
+    /// comes from the element, so a 200 mm slab is heavier than a 100 mm one.
+    ///
+    /// `density` is the material's mass density in kg/m³.  A `None` or zero
+    /// density means the material declares no mass: **nothing is added** and
+    /// [`SelfWeightStatus::NoDensity`] is returned so the caller can report the
+    /// element.  The density is never guessed and a missing value is never
+    /// silently read as zero mass.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `shell` is out of bounds, `gravity` is
+    /// non-finite or zero, `g` or `factor` is non-finite, `g` is negative, or
+    /// `density` is non-finite or negative.
+    pub fn add_shell_self_weight(
+        &mut self,
+        shell: usize,
+        density: Option<f64>,
+        gravity: [f64; 3],
+        g: f64,
+        factor: f64,
+    ) -> Result<SelfWeightStatus, FemError> {
+        if shell >= self.shells.len() {
+            return Err(FemError::InvalidInput(format!(
+                "shell self weight references shell {shell} out of bounds (max {})",
+                self.shells.len().saturating_sub(1)
+            )));
+        }
+        validate_gravity_args(gravity, g, factor)?;
+        let Some(density) = usable_density(density, "shell", shell)? else {
+            return Ok(SelfWeightStatus::NoDensity);
+        };
+        let thickness = self.shells[shell].thickness;
+        let magnitude = density * g * thickness * factor;
+        self.shell_body_loads
+            .push(FrameShellBodyLoad::new(shell, gravity, magnitude)?);
+        Ok(SelfWeightStatus::Applied)
+    }
+
+    /// Add one solid's self weight as a body load along `gravity`.
+    ///
+    /// The load is `magnitude = density · g` (N/m³), with `gravity`
+    /// unit-normalised into the load direction; `g` is the gravitational
+    /// acceleration and `factor` the load-case self-weight multiplier.  The
+    /// density rules are those of
+    /// [`add_shell_self_weight`](Self::add_shell_self_weight): a missing or
+    /// zero density adds nothing and returns
+    /// [`SelfWeightStatus::NoDensity`].
+    ///
+    /// # Errors
+    ///
+    /// Same as [`add_shell_self_weight`](Self::add_shell_self_weight).
+    pub fn add_solid_self_weight(
+        &mut self,
+        element: usize,
+        density: Option<f64>,
+        gravity: [f64; 3],
+        g: f64,
+        factor: f64,
+    ) -> Result<SelfWeightStatus, FemError> {
+        if element >= self.solids.len() {
+            return Err(FemError::InvalidInput(format!(
+                "solid self weight references element {element} out of bounds (max {})",
+                self.solids.len().saturating_sub(1)
+            )));
+        }
+        validate_gravity_args(gravity, g, factor)?;
+        let Some(density) = usable_density(density, "solid", element)? else {
+            return Ok(SelfWeightStatus::NoDensity);
+        };
+        let magnitude = density * g * factor;
+        self.add_solid_load(element, gravity, magnitude)?;
+        Ok(SelfWeightStatus::Applied)
     }
 
     /// Recover membrane/bending fields for every shell element from a solved
@@ -3056,8 +3271,10 @@ impl FrameModel3D {
     /// Shell pressure loads are converted with
     /// [`shell::element_pressure_load`] and scattered onto the shared
     /// translational DOF: `f_e[i] = ∫ N_i q dA` along the element normal,
-    /// rotations zero.  Solid body loads are converted with
-    /// [`solid::element_body_load`]:
+    /// rotations zero.  Shell **body** loads use the same quadrature with an
+    /// explicit global direction ([`shell::element_body_load`]):
+    /// `f_e[k] = magnitude · direction[k] · ∫ N_i dA`.  Solid body loads are
+    /// converted with [`solid::element_body_load`]:
     /// `f_e[3·i + k] = magnitude · direction[k] · ∫ N_i dV`
     /// (2×2×2 Gauss for `Hex8`, the exact one-point rule for `Tet4`), scattered
     /// onto the translations.
@@ -3075,6 +3292,7 @@ impl FrameModel3D {
         nodal_forces: &[(usize, usize, f64)],
         member_loads: &[FrameMemberLoad],
         shell_loads: &[FrameShellLoad],
+        shell_body_loads: &[FrameShellBodyLoad],
         solid_loads: &[FrameSolidLoad],
         map: &DofMap,
     ) -> Result<(Vec<f64>, Vec<[f64; 12]>), FemError> {
@@ -3195,6 +3413,31 @@ impl FrameModel3D {
             }
         }
 
+        // Shell body loads: same 2×2 Gauss integrals as a pressure, but along
+        // an explicit global direction (self weight on a vertical wall).
+        for load in shell_body_loads {
+            let s = self.shells.get(load.shell).ok_or_else(|| {
+                FemError::InvalidInput(format!(
+                    "shell body load references shell {} out of bounds (max {})",
+                    load.shell,
+                    self.shells.len().saturating_sub(1)
+                ))
+            })?;
+            if !load.magnitude.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "shell body load on shell {} must be finite, got {}",
+                    load.shell, load.magnitude
+                )));
+            }
+            let coords = self.shell_coords(&s.nodes);
+            let f_e = shell::element_body_load(&coords, load.direction, load.magnitude)?;
+            for (i, &node) in s.nodes.iter().enumerate() {
+                for d in 0..3 {
+                    f_global[map.index(node, d)] += f_e[6 * i + d];
+                }
+            }
+        }
+
         // Solid body loads: consistent nodal loads through the element shape
         // functions, translational DOF only.
         for load in solid_loads {
@@ -3244,6 +3487,50 @@ impl FrameModel3D {
     /// See [`FrameSolver3D::from_model`] and [`FrameSolver3D::solve`].
     pub fn solve(&self) -> Result<FrameAnalysisResult3D, FemError> {
         FrameSolver3D::from_model(self)?.solve()
+    }
+}
+
+/// Validate the shared self-weight inputs: the gravity axis, its magnitude and
+/// the load-case multiplier.
+fn validate_gravity_args(gravity: [f64; 3], g: f64, factor: f64) -> Result<(), FemError> {
+    for (k, &c) in gravity.iter().enumerate() {
+        if !c.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "gravity direction component {k} must be finite, got {c}"
+            )));
+        }
+    }
+    if gravity[0] == 0.0 && gravity[1] == 0.0 && gravity[2] == 0.0 {
+        return Err(FemError::InvalidInput(
+            "gravity direction must be a non-zero vector".to_string(),
+        ));
+    }
+    if !g.is_finite() || g < 0.0 {
+        return Err(FemError::InvalidInput(format!(
+            "gravitational acceleration must be finite and non-negative, got {g}"
+        )));
+    }
+    if !factor.is_finite() {
+        return Err(FemError::InvalidInput(format!(
+            "self-weight factor must be finite, got {factor}"
+        )));
+    }
+    Ok(())
+}
+
+/// Resolve a material density for self weight.
+///
+/// `Ok(None)` means "no usable density": the element is excluded from self
+/// weight and the caller reports it.  A negative or non-finite density is a
+/// modelling error, not a silent exclusion.
+fn usable_density(density: Option<f64>, kind: &str, index: usize) -> Result<Option<f64>, FemError> {
+    match density {
+        None => Ok(None),
+        Some(d) if !d.is_finite() || d < 0.0 => Err(FemError::InvalidInput(format!(
+            "{kind} {index}: density must be finite and non-negative, got {d}"
+        ))),
+        Some(0.0) => Ok(None),
+        Some(d) => Ok(Some(d)),
     }
 }
 
@@ -3562,6 +3849,7 @@ impl FrameSolver3D {
             &model.nodal_forces,
             &model.member_loads,
             &model.shell_loads,
+            &model.shell_body_loads,
             &model.solid_loads,
             &dof_map,
         )?;
@@ -4082,7 +4370,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
     ///
     /// Only the right-hand side is assembled: nodal forces, the equivalent
     /// nodal loads of the member loads, and the consistent nodal loads of the
-    /// shell pressures (via the shared
+    /// shell pressures, shell body loads and solid body loads (via the shared
     /// [`FrameModel3D::assemble_load_vector`]).  The per-member equivalent
     /// loads are retained and passed to end-force recovery, so
     /// `member_end_forces` includes the `−f_eq_local` correction.
@@ -4099,6 +4387,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
             &case.nodal_forces,
             &case.member_loads,
             &case.shell_loads,
+            &case.shell_body_loads,
             &case.solid_loads,
             &case.prescribed_displacements,
         )?;
@@ -4128,8 +4417,9 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
     /// Solve a load combination with **one** back-substitution.
     ///
     /// The right-hand sides of the participating cases are merged as
-    /// `f = Σ factor_i · f_i` (nodal, equivalent member and consistent shell
-    /// pressure loads) before reduction, then solved once.  This is
+    /// `f = Σ factor_i · f_i` (nodal, equivalent member, consistent shell
+    /// pressure / shell body and solid body loads) before reduction, then
+    /// solved once.  This is
     /// algebraically identical to superposing the individual case results, but
     /// touches the solver once.
     ///
@@ -4155,6 +4445,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
         let mut nodal_forces = Vec::new();
         let mut member_loads = Vec::new();
         let mut shell_loads = Vec::new();
+        let mut shell_body_loads = Vec::new();
         let mut solid_loads = Vec::new();
         for (term, &(case_index, factor)) in combo.terms.iter().enumerate() {
             if !factor.is_finite() {
@@ -4191,6 +4482,13 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
                     pressure: factor * load.pressure,
                 });
             }
+            for load in &case.shell_body_loads {
+                shell_body_loads.push(FrameShellBodyLoad {
+                    shell: load.shell,
+                    direction: load.direction,
+                    magnitude: factor * load.magnitude,
+                });
+            }
             for load in &case.solid_loads {
                 solid_loads.push(FrameSolidLoad {
                     element: load.element,
@@ -4204,6 +4502,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
             &nodal_forces,
             &member_loads,
             &shell_loads,
+            &shell_body_loads,
             &solid_loads,
             &[],
         )?;
@@ -4242,6 +4541,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
         nodal_forces: &[(usize, usize, f64)],
         member_loads: &[FrameMemberLoad],
         shell_loads: &[FrameShellLoad],
+        shell_body_loads: &[FrameShellBodyLoad],
         solid_loads: &[FrameSolidLoad],
         prescribed: &[(usize, usize, f64)],
     ) -> Result<FrameAnalysisResult3D, FemError> {
@@ -4311,6 +4611,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
             nodal_forces,
             member_loads,
             shell_loads,
+            shell_body_loads,
             solid_loads,
             &self.dof_map,
         )?;

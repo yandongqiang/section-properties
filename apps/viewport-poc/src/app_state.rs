@@ -2294,7 +2294,8 @@ pub struct ModelSummary {
     pub n_load_cases: usize,
     /// Number of load combinations.
     pub n_combinations: usize,
-    /// Whether the active load case includes member self weight.
+    /// Whether the active load case includes self weight (members, shells and
+    /// solids).
     pub self_weight: bool,
     /// Distinct member materials, identified by their `(E, G)` pair.
     pub n_materials: usize,
@@ -2352,6 +2353,10 @@ impl ModelSummary {
         // could not carry).  Surfaced here so the Analysis panel's
         // "Warnings / errors" list shows them instead of losing them.
         warnings.extend(model.load_warnings().iter().cloned());
+        // Elements excluded from the active case's self weight because their
+        // material has no density: the weight is missing, and the user must
+        // see that rather than trust an under-reported total.
+        warnings.extend(model.self_weight_warnings(model.active_case()));
 
         Self {
             n_nodes,

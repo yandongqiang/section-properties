@@ -41,9 +41,11 @@ pub struct LoadCase {
     /// Optional self-weight multiplier. `None` excludes self weight from the
     /// case.
     ///
-    /// **Frame members only**: v5 has no shell mass, so this multiplier does
-    /// not add self weight for [`crate::Shell`] elements (see the crate
-    /// documentation).
+    /// The multiplier scales the weight of **every element that has a
+    /// material density**: frame members (`ρ·A·g` per unit length), shells
+    /// (`ρ·t·g` per unit area, along gravity — a body load, not a pressure
+    /// along the element normal) and solids (`ρ·g` per unit volume).  See the
+    /// crate documentation for the density rules.
     #[serde(default)]
     pub self_weight: Option<f64>,
 }

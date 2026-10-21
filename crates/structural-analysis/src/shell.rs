@@ -718,6 +718,81 @@ pub fn element_pressure_load(coords: &[[f64; 3]; 4], pressure: f64) -> Result<[f
     Ok(f)
 }
 
+/// Consistent nodal loads for a uniform **body** load on a flat shell.
+///
+/// Unlike a pressure ([`element_pressure_load`], which acts along the element
+/// normal), this load has an independent global `direction` — self weight is
+/// the motivating case: a vertical wall has a horizontal normal but a vertical
+/// weight, so reusing the pressure direction would load the wall sideways.
+///
+/// `direction` is expected to be a **unit** vector (the model's
+/// [`add_shell_body_load`](crate::FrameModel3D::add_shell_body_load)
+/// unit-normalises it); `magnitude` is in N/m² of the element's flat reference
+/// area.  The consistent nodal load on the translational DOFs is
+///
+/// ```text
+/// f_e[6·i + k] = magnitude · direction[k] · ∫ N_i dA
+/// ```
+///
+/// with `∫ N_i dA` evaluated by the same 2×2 Gauss rule as the pressure load.
+/// Rotational DOFs get zero.  On a rectangle the four integrals are each
+/// `A/4`, so the resultant is `magnitude · A · direction` applied at the
+/// centroid.
+///
+/// # Errors
+///
+/// [`FemError::InvalidInput`] if `magnitude` or a direction component is not
+/// finite; [`FemError::InvalidModel`] for degenerate geometry (same rules as
+/// [`element_pressure_load`]).
+pub fn element_body_load(
+    coords: &[[f64; 3]; 4],
+    direction: [f64; 3],
+    magnitude: f64,
+) -> Result<[f64; 24], FemError> {
+    if !magnitude.is_finite() {
+        return Err(FemError::InvalidInput(format!(
+            "shell body load magnitude must be finite, got {magnitude}"
+        )));
+    }
+    for (k, &c) in direction.iter().enumerate() {
+        if !c.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "shell body load direction component {k} must be finite, got {c}"
+            )));
+        }
+    }
+
+    let (_, proj) = local_frame(coords)?;
+
+    // ∫ N_i dA by 2×2 Gauss (both weights are 1 on [-1,1]²).
+    let g = 1.0_f64 / 3.0_f64.sqrt();
+    let mut integral = [0.0_f64; 4];
+    for xi in [-g, g] {
+        for eta in [-g, g] {
+            let (n, _) = plane::quad4_shape(xi, eta);
+            let det = quad4_det_j(&proj, xi, eta)?;
+            for i in 0..4 {
+                integral[i] += n[i] * det;
+            }
+        }
+    }
+
+    let mut f = [0.0_f64; 24];
+    for i in 0..4 {
+        for k in 0..3 {
+            let v = magnitude * direction[k] * integral[i];
+            if !v.is_finite() {
+                return Err(FemError::InvalidInput(format!(
+                    "shell body load produced a non-finite component at node {i}, \
+                     axis {k}: {v}"
+                )));
+            }
+            f[NDOF * i + k] = v;
+        }
+    }
+    Ok(f)
+}
+
 /// Determinant of the Q4 Jacobian at `(ξ, η)` for nodes projected into the
 /// local plane.
 fn quad4_det_j(proj: &[[f64; 2]; 4], xi: f64, eta: f64) -> Result<f64, FemError> {

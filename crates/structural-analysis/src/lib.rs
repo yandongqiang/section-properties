@@ -228,8 +228,8 @@ pub use crate::frame::{
 };
 pub use crate::frame3d::{
     Dof3D, EndReleases3D, FrameAnalysisResult3D, FrameElement3D, FrameMemberLoad, FrameModel3D,
-    FrameNode3D, FrameSection3D, FrameShellLoad, FrameSolidLoad, FrameSolver3D, FrameSpring,
-    PreparedFrameAnalysis3D,
+    FrameNode3D, FrameSection3D, FrameShellBodyLoad, FrameShellLoad, FrameSolidLoad, FrameSolver3D,
+    FrameSpring, PreparedFrameAnalysis3D, SelfWeightStatus,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 pub use crate::loadcase3d::{
@@ -268,7 +268,7 @@ pub use crate::response_spectrum::{
 };
 pub use crate::shell::{
     ShellAnalysisResult, ShellElement, ShellElementStress, ShellMaterial, ShellModel,
-    element_global_stiffness, element_pressure_load, element_stress_global,
+    element_body_load, element_global_stiffness, element_pressure_load, element_stress_global,
 };
 pub use crate::solid::{
     SolidAnalysisResult, SolidElement, SolidElementStress, SolidMaterial, SolidModel, SolidStress,

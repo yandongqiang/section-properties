@@ -60,12 +60,14 @@
 //! orders are the analysis crate's: a `Tet4` is counter-clockwise seen from
 //! node 3 (positive volume, tolerance [`SOLID_VOLUME_TOLERANCE_M3`]), a
 //! `Hex8` is the bottom face counter-clockwise followed by the top face in
-//! the same order (every face wound outward).  Solids carry **no mass and no
-//! geometric stiffness**, so modal and buckling analyses refuse them (as does
-//! the analysis crate); they participate in linear static analysis only.  A
-//! [`SolidLoad`] is a total force in newtons along a unit direction, which
+//! the same order (every face wound outward).  Solids carry **no mass matrix
+//! and no geometric stiffness**, so modal and buckling analyses refuse them (as
+//! does the analysis crate); they participate in linear static analysis only.
+//! A [`SolidLoad`] is a total force in newtons along a unit direction, which
 //! the analysis bridge distributes as an equivalent body force per unit
-//! volume.  Solid self-weight is **not** modelled: v5 stores no solid mass.
+//! volume.  Solid **self-weight** is applied from the material density
+//! (`ρ·g` in N/m³ along gravity) when the load case enables it; a material
+//! with zero density contributes nothing and is reported.
 //!
 //! ## Member orientation
 //!
@@ -111,11 +113,15 @@
 //! direction on a solid element. See the [`loads`] module for the local-axis,
 //! sign, projection and point-position conventions.
 //!
-//! Shell **self-weight is not modelled**: v5 has no shell mass, so a load
-//! case's `self_weight` flag covers frame members only (the analysis crate
-//! likewise has no shell mass).  Solid self-weight is not modelled either —
-//! solids carry no mass in v5, and the analysis core gives them no mass
-//! matrix, so modal/buckling analyses refuse them.
+//! A load case's `self_weight` flag covers **frame members, shells and
+//! solids**: members contribute `ρ·A·g` per unit length, shells
+//! `ρ·t·g` per unit area (a body load along gravity, *not* a pressure along
+//! the element normal) and solids `ρ·g` per unit volume.  Density comes from
+//! the material (`Material::rho`, kg/m³); an element whose material has no
+//! density (`rho == 0`, the "massless placeholder" convention) is excluded
+//! from self weight and reported, never silently treated as zero mass.
+//! Solids still carry no **mass matrix**, so modal and buckling analyses
+//! refuse them.
 //!
 //! ## Load combinations
 //!
