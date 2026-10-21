@@ -28,6 +28,14 @@
 //!   member's local axes.  Triangles carry flat per-face normals and are
 //!   Lambert-shaded by a single world-space directional light + ambient.
 //! * **Nodes** as low-poly (icosahedron) shaded spheres.
+//! * **Shells** (Phase B4b-2a) as flat quads: two front-facing triangles per
+//!   quad in the same `solids` buffer, so they share the members' lighting,
+//!   depth test, MSAA target and back-face culling.  The face normal is the
+//!   right-hand normal of the element's node order.  In a contour display the
+//!   corners are coloured individually; a corner with no shell data is drawn
+//!   in [`viewport_poc::scene::SHELL_NO_DATA_RGB`], never in the ramp's
+//!   zero-stress colour.  The selected shell's outline is a depth-tested
+//!   overlay line, so it stays visible even when the face is culled.
 //! * **Ground grid** as blended lines that alpha-fade with distance from the
 //!   camera (a soft horizon), plus the opaque **global axes**.
 //!
@@ -62,7 +70,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
 
-use structural_analysis::FrameAnalysisResult3D;
+use structural_analysis::{FrameAnalysisResult3D, FrameShellContour};
 
 use viewport_poc::camera::Camera3D;
 use viewport_poc::display::{
@@ -70,7 +78,9 @@ use viewport_poc::display::{
     normalize,
 };
 use viewport_poc::edit_model::SupportSpec;
-use viewport_poc::scene::{ViewportScene, equivalent_rectangle};
+use viewport_poc::scene::{
+    SHELL_NO_DATA_RGB, ViewportScene, equivalent_rectangle, quad_normal,
+};
 use viewport_poc::selection::SelectionSet;
 
 use super::theme::ViewportPalette;
@@ -488,6 +498,15 @@ impl GlGeometry {
             None
         };
 
+        // Shell contour over the *shell* nodes only.  Nodes without an
+        // incident shell are `NaN` / `has_shell == false` and are never
+        // coloured as zero (see [`shell_corner_colour`] and
+        // `ViewportScene::shell_contour`).
+        let shell_field = contour
+            .as_ref()
+            .and_then(|(mags, _)| scene.shell_contour(mags));
+        let contour_max = contour.as_ref().map_or(0.0, |(_, max)| *max);
+
         // ── Members (extruded prisms) and nodes (spheres) ──
         if show_base {
             for mi in 0..scene.n_members() {
@@ -548,6 +567,36 @@ impl GlGeometry {
                     ci,
                     cj,
                 );
+            }
+
+            // ── Shells as flat quads (two triangles) ──
+            // Same `solids` buffer as the member prisms, so the shell faces ride
+            // the identical lit / depth-tested / MSAA / culled pass (see
+            // `GlRenderer::draw`).  A shell's `normal` is the right-hand normal
+            // of its node order; the triangles are wound CCW around it.
+            for quad in &scene.shells {
+                let selected = scene.is_shell_selected(quad.id);
+                let colours = match &shell_field {
+                    Some(field) => {
+                        let mut cs = [[0.0_f32; 4]; 4];
+                        for (slot, &node) in quad.nodes.iter().enumerate() {
+                            cs[slot] = shell_corner_colour(field, node, contour_max)
+                                .unwrap_or_else(|| rgb(SHELL_NO_DATA_RGB));
+                        }
+                        cs
+                    }
+                    None => [if selected {
+                        rgba(pal.selected)
+                    } else {
+                        rgba(pal.member)
+                    }; 4],
+                };
+                push_shell_quad(&mut solids, &quad.corners, quad.normal, colours);
+                if selected {
+                    // The outline is a line, so it survives back-face culling
+                    // even when the face itself is flipped away from the eye.
+                    push_shell_outline(&mut overlay.verts, &quad.corners, rgba(pal.selected));
+                }
             }
 
             for (i, &pos) in scene.node_positions.iter().enumerate() {
@@ -787,6 +836,31 @@ impl GlGeometry {
                     }
                     if pts.len() >= 2 {
                         push_sweep(&mut solids, &pts, &section, rgba(pal.def_member), true);
+                    }
+                }
+                // Deformed shells: the quad's four corners are moved by their
+                // own nodal translations (linear-corner display, *not* the
+                // shell element's internal field) and the face normal is
+                // recomputed so the shading follows the rotation.
+                for (si, quad) in scene.shells.iter().enumerate() {
+                    let Some(corners) =
+                        scene.deformed_shell_corners(si, &res.displacements, scale)
+                    else {
+                        continue;
+                    };
+                    let mut normal = quad_normal(&corners);
+                    if normal == [0.0; 3] {
+                        normal = quad.normal;
+                    }
+                    let selected = scene.is_shell_selected(quad.id);
+                    let colour = if selected {
+                        rgba(pal.selected)
+                    } else {
+                        rgba(pal.def_member)
+                    };
+                    push_shell_quad(&mut solids, &corners, normal, [colour; 4]);
+                    if selected {
+                        push_shell_outline(&mut overlay.verts, &corners, rgba(pal.selected));
                     }
                 }
                 for (i, &pos) in deformed.iter().enumerate() {
@@ -1030,6 +1104,68 @@ fn push_quad_c(
 ) {
     push_tri_c(buf, a, b, c, n, ca, cb, cc);
     push_tri_c(buf, a, c, d, n, ca, cc, cd);
+}
+
+/// Append one shell quad as **two triangles** with per-corner colours.
+///
+/// `corners` are counter-clockwise seen from `normal`, so the triangles
+/// `(0,1,2)` and `(0,2,3)` carry `(b−a)×(c−a)` along `normal` and are wound
+/// the same way as the member prisms (CCW as seen from outside).  The
+/// renderer's `GL_CULL_FACE`/`GL_BACK`/`CCW` state therefore keeps the face's
+/// positive side and culls the negative one.
+fn push_shell_quad(
+    buf: &mut Vec<f32>,
+    corners: &[[f64; 3]; 4],
+    normal: [f64; 3],
+    colours: [[f32; 4]; 4],
+) {
+    push_tri_c(
+        buf,
+        corners[0],
+        corners[1],
+        corners[2],
+        normal,
+        colours[0],
+        colours[1],
+        colours[2],
+    );
+    push_tri_c(
+        buf,
+        corners[0],
+        corners[2],
+        corners[3],
+        normal,
+        colours[0],
+        colours[2],
+        colours[3],
+    );
+}
+
+/// Append a shell's four boundary edges (the selection outline).
+///
+/// Lines are never back-face culled, so the outline stays visible even for a
+/// shell whose face normal points away from the eye.
+fn push_shell_outline(buf: &mut Vec<f32>, corners: &[[f64; 3]; 4], colour: [f32; 4]) {
+    for k in 0..4 {
+        push_line(buf, corners[k], corners[(k + 1) % 4], colour);
+    }
+}
+
+/// Contour colour of one shell corner, or `None` when the node has **no shell
+/// data**.
+///
+/// [`FrameShellContour::value`] is `None` for `has_shell == false` (which
+/// includes `NaN` values), and this routine propagates that as `None` instead
+/// of treating it as a zero value.  Callers paint
+/// [`SHELL_NO_DATA_RGB`] for `None`, so "no data" can never be confused with
+/// the ramp's zero-stress end.
+fn shell_corner_colour(
+    field: &FrameShellContour,
+    node: usize,
+    max: f64,
+) -> Option<[f32; 4]> {
+    let value = field.value(node)?;
+    Some(contour_colour(normalize(value, max)))
 }
 
 /// Append a closed rectangular prism from `pi` to `pj`.
@@ -3204,6 +3340,172 @@ mod tests {
                     "axis {axis:?} flip {flip}: negated plane painted nothing"
                 );
             }
+        }
+    }
+
+    // ── Shells (B4b-2a) ─────────────────────────────────────────────────
+
+    /// Four coplanar nodes (z = 0, CCW from +z) and one shell element.
+    fn shell_scene() -> ViewportScene {
+        let mut m = EditModel::new();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let n2 = m.add_node(2.0, 2.0, 0.0).unwrap();
+        let n3 = m.add_node(0.0, 2.0, 0.0).unwrap();
+        m.add_shell([n0, n1, n2, n3], None, 0.1).unwrap();
+        ViewportScene::from_edit_model(&m)
+    }
+
+    /// A result carrying only translations (enough for the contour path).
+    fn result_with_displacements(
+        displacements: Vec<f64>,
+        n_nodes: usize,
+    ) -> FrameAnalysisResult3D {
+        FrameAnalysisResult3D {
+            displacements,
+            reactions: vec![0.0; n_nodes * 6],
+            member_end_forces: Vec::new(),
+            spring_forces: Vec::new(),
+            ground_spring_forces: Vec::new(),
+            node_coords: Vec::new(),
+            member_nodes: Vec::new(),
+            member_ref_vecs: Vec::new(),
+            constrained_dofs: Vec::new(),
+            n_nodes,
+            n_members: 0,
+        }
+    }
+
+    /// Two front-facing triangles per shell land in the lit `solids` buffer —
+    /// the pass `draw` runs with `DEPTH_TEST`/`LESS` and `CULL_FACE`/`BACK` —
+    /// and a selected shell adds its clipped, depth-tested outline.
+    #[test]
+    fn renderer_emits_shell_triangles() {
+        let mut scene = shell_scene();
+        let cam = Camera3D::fit([0.0, 0.0, 0.0], [2.0, 2.0, 0.0]);
+        let d = ResultDisplayState::default();
+        let pal = ViewportPalette::dark();
+        let geom = GlGeometry::build(
+            &cam,
+            &scene,
+            &d,
+            &SelectionSet::default(),
+            None,
+            true,
+            1.0,
+            1.0,
+            pal,
+        );
+        // Axes + grid: the shell is a solid, not a line overlay.
+        assert_eq!(geom.line_batches.len(), 2);
+        // One quad = 2 triangles (6 vertices), then one sphere per node.
+        assert_eq!(
+            geom.solids.len(),
+            (2 * 3 + 4 * SPHERE_VERTS) * FLOATS_PER_VERTEX
+        );
+        assert!(geom.solids.iter().all(|v| v.is_finite()));
+
+        let tris = sim_tris(&geom.solids[..2 * 3 * FLOATS_PER_VERTEX]);
+        assert_eq!(tris.len(), 2, "two triangles per quad");
+        // Corner order: (0,1,2) and (0,2,3).
+        assert_eq!(tris[0].v[0], [0.0, 0.0, 0.0]);
+        assert_eq!(tris[0].v[1], [2.0, 0.0, 0.0]);
+        assert_eq!(tris[0].v[2], [2.0, 2.0, 0.0]);
+        assert_eq!(tris[1].v[0], [0.0, 0.0, 0.0]);
+        assert_eq!(tris[1].v[1], [2.0, 2.0, 0.0]);
+        assert_eq!(tris[1].v[2], [0.0, 2.0, 0.0]);
+        for t in &tris {
+            assert_eq!(t.n, [0.0, 0.0, 1.0], "flat normal from the node order");
+            let wind = sim_cross(sim_sub(t.v[1], t.v[0]), sim_sub(t.v[2], t.v[0]));
+            assert!(wind[2] > 0.0, "triangle must wind CCW around its normal");
+        }
+
+        // Selection: the highlight outline (4 edges = 8 vertices) joins the
+        // depth-tested, clipped overlay batch, and the face is tinted.
+        let id = scene.shells[0].id;
+        scene.set_selected_shell(Some(id));
+        let geom = GlGeometry::build(
+            &cam,
+            &scene,
+            &d,
+            &SelectionSet::default(),
+            None,
+            true,
+            1.0,
+            1.0,
+            pal,
+        );
+        assert_eq!(geom.line_batches.len(), 3, "axes + overlay + grid");
+        let overlay = &geom.line_batches[1];
+        assert!(overlay.clip, "the outline obeys the section cut");
+        assert_eq!(overlay.verts.len(), 8 * FLOATS_PER_VERTEX);
+        assert!(contains_colour(&geom.solids, rgba(pal.selected)));
+    }
+
+    /// A node that belongs to no shell is contour no-data: it is skipped (and
+    /// may be painted grey), never mapped to the ramp's zero-stress colour.
+    #[test]
+    fn contour_skips_nodes_without_shells() {
+        let mut m = EditModel::new();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let n2 = m.add_node(2.0, 2.0, 0.0).unwrap();
+        let n3 = m.add_node(0.0, 2.0, 0.0).unwrap();
+        m.add_shell([n0, n1, n2, n3], None, 0.1).unwrap();
+        // Detached frame node: no incident shell.
+        m.add_node(5.0, 5.0, 0.0).unwrap();
+        let scene = ViewportScene::from_edit_model(&m);
+        assert_eq!(scene.n_nodes(), 5);
+
+        let mut disp = vec![0.0; 5 * 6];
+        for k in 0..4 {
+            disp[k * 6] = k as f64 + 1.0; // |u| = 1, 2, 3, 4 at the corners
+        }
+        let res = result_with_displacements(disp, 5);
+        let mut d = ResultDisplayState::default();
+        d.mode = ResultViewMode::Contour;
+        let cam = Camera3D::fit([0.0, 0.0, 0.0], [5.0, 5.0, 0.0]);
+        let geom = GlGeometry::build(
+            &cam,
+            &scene,
+            &d,
+            &SelectionSet::default(),
+            Some(&res),
+            true,
+            1.0,
+            1.0,
+            ViewportPalette::dark(),
+        );
+
+        let mags = contour_values(&res.displacements, 5, ContourQuantity::Total);
+        assert_eq!(mags, vec![1.0, 2.0, 3.0, 4.0, 0.0]);
+        let field = scene.shell_contour(&mags).unwrap();
+        assert!(!field.has_shell[4]);
+        assert!(field.values[4].is_nan());
+        assert_eq!(field.value(4), None, "no-data must not read as a zero");
+
+        let max = max_abs(&mags);
+        for quad in &scene.shells {
+            for &node in &quad.nodes {
+                let c = shell_corner_colour(&field, node, max).expect("shell node has data");
+                assert!(c.iter().all(|v| v.is_finite()));
+                assert_ne!(
+                    c,
+                    contour_colour(0.0),
+                    "node {node} must not take the zero-stress colour"
+                );
+            }
+        }
+        // A NaN corner value is skipped as well (grey, not zero).
+        let nan_field = scene.shell_contour(&[1.0, 2.0, f64::NAN, 4.0, 5.0]).unwrap();
+        assert_eq!(nan_field.value(2), None);
+        assert_eq!(shell_corner_colour(&nan_field, 2, 4.0), None);
+
+        // Every emitted face vertex is finite and none is the zero colour.
+        let face = &geom.solids[..6 * FLOATS_PER_VERTEX];
+        for v in face.chunks_exact(FLOATS_PER_VERTEX) {
+            assert!(v.iter().all(|x| x.is_finite()));
+            assert_ne!([v[6], v[7], v[8], v[9]], contour_colour(0.0));
         }
     }
 }

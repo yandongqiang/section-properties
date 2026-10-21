@@ -19,6 +19,8 @@ fn empty_scene_bounding_box() {
         member_point_loads: vec![],
         member_sections: vec![],
         diagram_loads: Default::default(),
+        shells: vec![],
+        selected_shell: None,
     };
     let (min, max) = scene.bounding_box();
     assert_eq!(min, [0.0; 3]);
@@ -39,6 +41,8 @@ fn empty_scene_deformed_positions() {
         member_point_loads: vec![],
         member_sections: vec![],
         diagram_loads: Default::default(),
+        shells: vec![],
+        selected_shell: None,
     };
     let deformed = scene.deformed_positions(&[], 100.0);
     assert!(deformed.is_empty());
@@ -58,6 +62,8 @@ fn single_node_scene() {
         member_point_loads: vec![],
         member_sections: vec![],
         diagram_loads: Default::default(),
+        shells: vec![],
+        selected_shell: None,
     };
     let (min, max) = scene.bounding_box();
     assert_eq!(min, [1.0, 2.0, 3.0]);
@@ -89,6 +95,8 @@ fn coincident_nodes_bounding_box() {
             viewport_poc::scene::MemberSection::default(),
         ],
         diagram_loads: Default::default(),
+        shells: vec![],
+        selected_shell: None,
     };
     let (min, max) = scene.bounding_box();
     assert_eq!(min, [2.0, 2.0, 2.0]);
@@ -116,6 +124,8 @@ fn non_finite_displacement_returns_original() {
         member_point_loads: vec![],
         member_sections: vec![],
         diagram_loads: Default::default(),
+        shells: vec![],
+        selected_shell: None,
     };
     let disp = vec![
         f64::NAN,
@@ -168,6 +178,8 @@ fn zero_length_member() {
         member_point_loads: vec![vec![]],
         member_sections: vec![viewport_poc::scene::MemberSection::default()],
         diagram_loads: Default::default(),
+        shells: vec![],
+        selected_shell: None,
     };
     let len = scene.member_length(0).unwrap();
     assert_eq!(len, 0.0);

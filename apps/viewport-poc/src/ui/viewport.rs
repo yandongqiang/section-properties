@@ -866,6 +866,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         field,
                         app.display.contour_quantity,
                         n_bands,
+                        scene.n_shells() > 0,
                         &pal,
                     ),
                     None if max_mag > 0.0 => {
@@ -1153,12 +1154,18 @@ fn plane_basis(n: [f64; 3]) -> ([f64; 3], [f64; 3]) {
 ///
 /// The band colours come from [`contour_band_color`], which samples the same
 /// ramp the members/nodes use, so the legend and geometry always agree.
+///
+/// `has_shells` adds the shell **no-data** key: a grey swatch labelled
+/// `— no shell data`.  Shell corners that belong to no shell (or carry no
+/// finite result) are drawn in that grey rather than the ramp, so "no data" is
+/// never mistaken for "zero".
 fn draw_contour_legend(
     painter: &egui::Painter,
     rect: egui::Rect,
     field: &ContourField,
     quantity: ContourQuantity,
     n_bands: usize,
+    has_shells: bool,
     pal: &ViewportPalette,
 ) {
     let (Some(lo), Some(hi)) = (field.min(), field.max()) else {
@@ -1199,6 +1206,24 @@ fn draw_contour_legend(
         egui::FontId::proportional(9.0),
         pal.label,
     );
+    if has_shells {
+        // Shell no-data key: same grey the renderer uses for a shell corner
+        // that has no shell value.  Never part of the blue→red ramp.
+        let [r, g, b] = viewport_poc::scene::SHELL_NO_DATA_RGB;
+        let key_y = bar_y + 30.0;
+        painter.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(lx, key_y), egui::vec2(14.0, 9.0)),
+            0.0,
+            egui::Color32::from_rgb(r, g, b),
+        );
+        painter.text(
+            egui::pos2(lx + 18.0, key_y),
+            egui::Align2::LEFT_TOP,
+            "— no shell data",
+            egui::FontId::proportional(9.0),
+            pal.label,
+        );
+    }
 }
 
 /// Draw a translucent indicator for the active section-cut plane.

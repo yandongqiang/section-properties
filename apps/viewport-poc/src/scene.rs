@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 use crate::edit_model::{
     EditModel, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId,
-    SupportSpec,
+    ShellId, SupportSpec,
 };
 use crate::project::Vec3;
-use structural_analysis::{FemError, FrameAnalysisResult3D};
+use structural_analysis::{FemError, FrameAnalysisResult3D, FrameShellContour};
 
 /// Internal section forces along a 3D frame member, in the member's **local**
 /// axes (SI units: N and N·m).
@@ -634,6 +634,85 @@ pub fn equivalent_rectangle(area: f64, iy: f64, iz: f64, length: f64) -> (f64, f
     if iz_is_strong { (h, b) } else { (b, h) }
 }
 
+/// Grey used for a shell face whose contour has **no data** at a corner.
+///
+/// Deliberately not part of the blue→red contour ramp (see
+/// [`crate::display::magnitude_color`]): painting a no-data node with the
+/// ramp's low end would read as "zero stress".  Shared with the painter legend
+/// (`ui/viewport.rs`), which shows the same swatch next to a `—` label.
+pub const SHELL_NO_DATA_RGB: [u8; 3] = [145, 145, 145];
+
+/// One shell element as a **display** quad, in the element's node order.
+///
+/// The four corners are counter-clockwise **seen from
+/// [`normal`](Self::normal)**, exactly the order
+/// [`EditShell`](crate::edit_model::EditShell) uses, so the two triangles
+/// `(0, 1, 2)` and `(0, 2, 3)` are front-facing from the positive side.  The
+/// normal is `(p₁ − p₀) × (p₂ − p₀)` normalised — the right-hand rule on the
+/// node order — and is **zero** for a degenerate (collinear) quad.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShellQuad {
+    /// Stable shell ID (survives edits).
+    pub id: ShellId,
+    /// Corner indices into [`ViewportScene::node_positions`], in element order.
+    pub nodes: [usize; 4],
+    /// Undeformed corner positions.
+    pub corners: [Vec3; 4],
+    /// Unit outward normal from the node order (zero when degenerate).
+    pub normal: Vec3,
+}
+
+impl ShellQuad {
+    /// The two display triangles, `(0, 1, 2)` and `(0, 2, 3)`.
+    ///
+    /// Both are wound counter-clockwise around [`normal`](Self::normal), and
+    /// both carry that one face normal: a flat quad is one plane, so the
+    /// display is linear per corner, not an element-internal field.
+    pub fn triangles(&self) -> [[Vec3; 3]; 2] {
+        [
+            [self.corners[0], self.corners[1], self.corners[2]],
+            [self.corners[0], self.corners[2], self.corners[3]],
+        ]
+    }
+
+    /// The quad's four boundary edges (for the selection outline).
+    pub fn edges(&self) -> [([Vec3; 2]); 4] {
+        let c = self.corners;
+        [[c[0], c[1]], [c[1], c[2]], [c[2], c[3]], [c[3], c[0]]]
+    }
+}
+
+/// Right-hand unit normal of a quad's node order, or zero if degenerate.
+///
+/// Uses the first triangle; a quad whose first three corners are collinear but
+/// whose second triangle is not falls back to `(p₂ − p₀) × (p₃ − p₀)` so
+/// such a quad still gets a usable normal.  Re-used by the GPU renderer for
+/// deformed shells, whose corners no longer match
+/// [`ShellQuad::corners`].
+pub fn quad_normal(corners: &[Vec3; 4]) -> Vec3 {
+    let sub = |a: Vec3, b: Vec3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let normalise = |n: Vec3| {
+        let len = n[0].hypot(n[1]).hypot(n[2]);
+        if len.is_finite() && len > 1e-12 {
+            [n[0] / len, n[1] / len, n[2] / len]
+        } else {
+            [0.0; 3]
+        }
+    };
+    let cross = |a: Vec3, b: Vec3| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let n = normalise(cross(sub(corners[1], corners[0]), sub(corners[2], corners[0])));
+    if n != [0.0; 3] {
+        return n;
+    }
+    normalise(cross(sub(corners[2], corners[0]), sub(corners[3], corners[0])))
+}
+
 /// Stable display geometry.
 #[derive(Debug, Clone)]
 pub struct ViewportScene {
@@ -662,6 +741,19 @@ pub struct ViewportScene {
     /// Section stiffness properties for each member (parallel to
     /// `member_ids`).  Used by the GPU renderer to size equivalent prisms.
     pub member_sections: Vec<MemberSection>,
+    /// Shell elements as display quads (parallel to the model's shells).
+    ///
+    /// A **scene-side** vector: the shell geometry is derived here rather than
+    /// stored on [`ViewportApp`](crate::ViewportApp), whose shape is frozen
+    /// (see `ui/actions.rs`).  Corners are node positions, so shells also feed
+    /// the bounding box / fit-to-view.
+    pub shells: Vec<ShellQuad>,
+    /// View-only selected shell, if any.
+    ///
+    /// [`SelectionSet`](crate::selection::SelectionSet) has no shell variant
+    /// yet, so the shell highlight channel lives here.  B4b-2b (shell
+    /// create/select) sets this from its pick; a scene rebuild resets it.
+    pub selected_shell: Option<ShellId>,
     /// Loads that produced the currently displayed result, for the
     /// internal-force sampler.  Defaults to the **active load case**; the app
     /// replaces it with the displayed case's or combination's effective set
@@ -723,6 +815,32 @@ impl ViewportScene {
             })
             .collect();
 
+        // Shell display quads.  A shell whose corners cannot be resolved to
+        // scene nodes is skipped (the model validates its own references, so
+        // this is defensive only).
+        let shells: Vec<ShellQuad> = model
+            .shells()
+            .iter()
+            .filter_map(|shell| {
+                let mut nodes = [0usize; 4];
+                for (slot, &node) in shell.nodes.iter().enumerate() {
+                    nodes[slot] = model.node_index(node)?;
+                }
+                let corners = [
+                    node_positions[nodes[0]],
+                    node_positions[nodes[1]],
+                    node_positions[nodes[2]],
+                    node_positions[nodes[3]],
+                ];
+                Some(ShellQuad {
+                    id: shell.id,
+                    nodes,
+                    corners,
+                    normal: quad_normal(&corners),
+                })
+            })
+            .collect();
+
         let diagram_loads = MemberLoadSet::from_case(model, model.active_case());
 
         Self {
@@ -736,6 +854,8 @@ impl ViewportScene {
             member_loads,
             member_point_loads,
             member_sections,
+            shells,
+            selected_shell: None,
             diagram_loads,
         }
     }
@@ -765,6 +885,44 @@ impl ViewportScene {
         self.member_nodes.len()
     }
 
+    /// Number of shell elements.
+    pub fn n_shells(&self) -> usize {
+        self.shells.len()
+    }
+
+    /// The shell at `index`, if any.
+    pub fn shell_quad(&self, index: usize) -> Option<&ShellQuad> {
+        self.shells.get(index)
+    }
+
+    /// Look up the Vec index for a stable shell ID.
+    pub fn shell_index(&self, id: ShellId) -> Option<usize> {
+        self.shells.iter().position(|q| q.id == id)
+    }
+
+    /// Flat triangle list of every shell quad (two per shell).
+    ///
+    /// Used by tests and by any renderer that wants the raw triangles; the GPU
+    /// path walks [`shells`](Self::shells) directly so it can attach per-corner
+    /// contour colours.
+    pub fn shell_triangles(&self) -> Vec<[Vec3; 3]> {
+        self.shells
+            .iter()
+            .flat_map(|q| q.triangles())
+            .collect()
+    }
+
+    /// Mark `id` as the (view-only) selected shell, or clear with `None`.
+    pub fn set_selected_shell(&mut self, id: Option<ShellId>) {
+        self.selected_shell = id;
+    }
+
+    /// Is this shell the selected one?  Always `false` while nothing is
+    /// selected — the renderer uses this for the highlight.
+    pub fn is_shell_selected(&self, id: ShellId) -> bool {
+        self.selected_shell == Some(id)
+    }
+
     /// Look up the Vec index for a stable node ID.
     pub fn node_index(&self, id: NodeId) -> Option<usize> {
         self.node_ids.iter().position(|&nid| nid == id)
@@ -783,16 +941,19 @@ impl ViewportScene {
         self.member_sections.get(member_idx).copied()
     }
 
-    /// Axis-aligned bounding box of the node positions.
+    /// Axis-aligned bounding box of the display geometry.
     ///
-    /// Returns `([0;3],[0;3])` for an empty scene.
+    /// Covers the node positions **and** every shell quad's corners, so a
+    /// shells-only model (nodes + shells, no members) is not treated as empty
+    /// and fit-to-view has a real extent.  Returns `([0;3],[0;3])` for an
+    /// empty scene.
     pub fn bounding_box(&self) -> (Vec3, Vec3) {
-        if self.node_positions.is_empty() {
+        if self.node_positions.is_empty() && self.shells.is_empty() {
             return ([0.0; 3], [0.0; 3]);
         }
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
-        for &p in &self.node_positions {
+        let mut include = |p: &Vec3| {
             for i in 0..3 {
                 if p[i] < min[i] {
                     min[i] = p[i];
@@ -800,6 +961,14 @@ impl ViewportScene {
                 if p[i] > max[i] {
                     max[i] = p[i];
                 }
+            }
+        };
+        for p in &self.node_positions {
+            include(p);
+        }
+        for quad in &self.shells {
+            for corner in &quad.corners {
+                include(corner);
             }
         }
         (min, max)
@@ -856,6 +1025,94 @@ impl ViewportScene {
                 ]
             })
             .collect()
+    }
+
+    /// Deformed corners of shell `shell_idx`: `corner + scale · u(node)`.
+    ///
+    /// # Approximation
+    ///
+    /// The display uses the **four corner translations only** (a linear /
+    /// piecewise-linear corner interpolation across the two triangles).  It is
+    /// *not* the flat-shell element's internal displacement field, which also
+    /// carries rotations and a Mindlin through-thickness term.  A flat quad
+    /// stays flat under corner interpolation, so this is the right level of
+    /// detail for a display surface.
+    ///
+    /// Non-finite or missing DOFs keep the undeformed corner (matching
+    /// [`deformed_positions`](Self::deformed_positions)).  Returns `None` only
+    /// for an out-of-range shell index.
+    pub fn deformed_shell_corners(
+        &self,
+        shell_idx: usize,
+        displacements: &[f64],
+        scale: f64,
+    ) -> Option<[Vec3; 4]> {
+        let quad = self.shells.get(shell_idx)?;
+        let mut corners = quad.corners;
+        for (slot, &node) in quad.nodes.iter().enumerate() {
+            let base = node * 6;
+            if base + 2 >= displacements.len() {
+                continue;
+            }
+            let d = [
+                displacements[base],
+                displacements[base + 1],
+                displacements[base + 2],
+            ];
+            if !d.iter().all(|v| v.is_finite()) || !scale.is_finite() {
+                continue;
+            }
+            for axis in 0..3 {
+                corners[slot][axis] = quad.corners[slot][axis] + scale * d[axis];
+            }
+        }
+        Some(corners)
+    }
+
+    /// Shell contour over this scene's shell nodes, from per-node `values`.
+    ///
+    /// A node that is **not** a corner of any shell, or whose value is missing
+    /// / non-finite, is reported as `values[i] = NaN` with
+    /// `has_shell[i] = false` — the [`FrameShellContour`] no-data policy.  A
+    /// consumer must skip such a node (see [`FrameShellContour::value`]) and
+    /// paint a no-data colour at most; mapping `NaN` to `0.0` would show "no
+    /// data" as "zero stress".
+    ///
+    /// Returns `None` when the scene has no shells (there is then no shell
+    /// field to contour).
+    pub fn shell_contour(&self, values: &[f64]) -> Option<FrameShellContour> {
+        if self.shells.is_empty() {
+            return None;
+        }
+        let n = self.node_positions.len();
+        let mut field_values = vec![f64::NAN; n];
+        let mut has_shell = vec![false; n];
+        for quad in &self.shells {
+            for &node in &quad.nodes {
+                if node >= n {
+                    continue;
+                }
+                // `has_shell` means "usable shell data at this node": an
+                // incident shell with a finite value.  Keeping it false for a
+                // non-finite value makes `FrameShellContour::value` the single
+                // skip API for consumers.
+                if let Some(v) = values.get(node).copied().filter(|v| v.is_finite()) {
+                    field_values[node] = v;
+                    has_shell[node] = true;
+                }
+            }
+        }
+        let mut contour = FrameShellContour {
+            values: field_values,
+            max: f64::NAN,
+            min: f64::NAN,
+            has_shell,
+        };
+        if let Some((lo, hi)) = contour.finite_range() {
+            contour.min = lo;
+            contour.max = hi;
+        }
+        Some(contour)
     }
 
     /// Member midpoint (world coordinates).
@@ -1106,6 +1363,8 @@ mod tests {
             member_loads: vec![None, None],
             member_point_loads: vec![vec![], vec![]],
             member_sections: vec![MemberSection::default(), MemberSection::default()],
+            shells: vec![],
+            selected_shell: None,
             diagram_loads: MemberLoadSet::default(),
         }
     }
@@ -1131,6 +1390,8 @@ mod tests {
             member_loads: vec![],
             member_point_loads: vec![],
             member_sections: vec![],
+            shells: vec![],
+            selected_shell: None,
             diagram_loads: MemberLoadSet::default(),
         };
         let (min, max) = s.bounding_box();
@@ -1164,6 +1425,8 @@ mod tests {
             member_loads: vec![],
             member_point_loads: vec![],
             member_sections: vec![],
+            shells: vec![],
+            selected_shell: None,
             diagram_loads: MemberLoadSet::default(),
         };
         assert_eq!(s.projection_range([1.0, 0.0, 0.0]), (0.0, 0.0));
@@ -1869,5 +2132,191 @@ mod tests {
         assert!(envelope_diagram(&[], 0, DiagramComponent::Mz, 21).is_err());
         assert!(envelope_diagram(&sources, 0, DiagramComponent::Mz, 1).is_err());
         assert!(envelope_diagram(&sources, 99, DiagramComponent::Mz, 21).is_err());
+    }
+
+    // ── Shell display geometry (B4b-2a) ───────────────────────────────
+
+    /// Two coplanar quads in the `z = 0` plane sharing the edge `n1–n2`.
+    /// Node order is CCW seen from `+z`, so both normals are `+z`.
+    fn shell_pair_model() -> (EditModel, [ShellId; 2]) {
+        let mut m = EditModel::new();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(1.0, 0.0, 0.0).unwrap();
+        let n2 = m.add_node(1.0, 1.0, 0.0).unwrap();
+        let n3 = m.add_node(0.0, 1.0, 0.0).unwrap();
+        let n4 = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let n5 = m.add_node(2.0, 1.0, 0.0).unwrap();
+        let a = m.add_shell([n0, n1, n2, n3], None, 0.1).unwrap();
+        let b = m.add_shell([n1, n4, n5, n2], None, 0.1).unwrap();
+        (m, [a, b])
+    }
+
+    fn cross(a: Vec3, b: Vec3) -> Vec3 {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+
+    fn sub(a: Vec3, b: Vec3) -> Vec3 {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+
+    /// Two shells produce four display triangles, in element node order, each
+    /// wound CCW around the quad's right-hand normal.
+    #[test]
+    fn scene_builds_shell_quads() {
+        let (m, [a, b]) = shell_pair_model();
+        let scene = ViewportScene::from_edit_model(&m);
+
+        assert_eq!(scene.n_shells(), 2);
+        assert_eq!(scene.shell_quad(0).unwrap().id, a);
+        assert_eq!(scene.shell_quad(1).unwrap().id, b);
+        // Two triangles per shell.
+        assert_eq!(scene.shell_triangles().len(), 4);
+
+        let first = scene.shell_quad(0).unwrap();
+        assert_eq!(
+            first.corners,
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0]
+            ],
+            "corners keep the element's node order"
+        );
+        assert_eq!(first.normal, [0.0, 0.0, 1.0], "CCW from +z ⇒ normal +z");
+        assert_eq!(scene.shell_quad(1).unwrap().normal, [0.0, 0.0, 1.0]);
+
+        // Every triangle's winding agrees with its face normal.
+        for tri in scene.shell_triangles() {
+            let n = cross(sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+            assert!(
+                n[2] > 0.0,
+                "triangle {tri:?} is not CCW around the +z normal (got {n:?})"
+            );
+        }
+    }
+
+    /// A shells-only model (no members) has a real bounding box, and
+    /// fit-to-view frames that extent rather than collapsing to the origin.
+    #[test]
+    fn shells_are_included_in_the_bounding_box() {
+        let (m, _) = shell_pair_model();
+        let scene = ViewportScene::from_edit_model(&m);
+        assert_eq!(scene.n_members(), 0, "the fixture is shells-only");
+
+        let (min, max) = scene.bounding_box();
+        assert_eq!(min, [0.0, 0.0, 0.0]);
+        assert_eq!(max, [2.0, 1.0, 0.0]);
+
+        let cam = crate::camera::Camera3D::fit(min, max);
+        assert_eq!(cam.target, [1.0, 0.5, 0.0], "camera centres on the shells");
+        assert!(
+            cam.distance.is_finite() && cam.distance > 0.0,
+            "fit distance must not be degenerate: {}",
+            cam.distance
+        );
+    }
+
+    /// Deformed corners follow the four nodal translations; a pure translation
+    /// moves every corner by the same vector.
+    #[test]
+    fn deformed_shell_uses_corner_displacements() {
+        let (m, _) = shell_pair_model();
+        let scene = ViewportScene::from_edit_model(&m);
+        let n = scene.n_nodes();
+
+        // Pure translation by (0.5, −0.25, 1) at every node.
+        let mut translation = vec![0.0; n * 6];
+        for i in 0..n {
+            translation[i * 6] = 0.5;
+            translation[i * 6 + 1] = -0.25;
+            translation[i * 6 + 2] = 1.0;
+        }
+        let scale = 2.0;
+        let moved = scene.deformed_shell_corners(0, &translation, scale).unwrap();
+        let base = scene.shell_quad(0).unwrap().corners;
+        for k in 0..4 {
+            let want = [
+                base[k][0] + scale * 0.5,
+                base[k][1] + scale * -0.25,
+                base[k][2] + scale * 1.0,
+            ];
+            assert_eq!(moved[k], want, "corner {k} under uniform translation");
+        }
+
+        // A field linear in x: u_x = x ⇒ every x coordinate doubles at scale 1.
+        let mut stretch = vec![0.0; n * 6];
+        for (i, &p) in scene.node_positions.iter().enumerate() {
+            stretch[i * 6] = p[0];
+        }
+        let stretched = scene.deformed_shell_corners(1, &stretch, 1.0).unwrap();
+        let base1 = scene.shell_quad(1).unwrap().corners;
+        for k in 0..4 {
+            assert!(
+                (stretched[k][0] - 2.0 * base1[k][0]).abs() < 1e-15,
+                "corner {k} x: {} vs {}",
+                stretched[k][0],
+                2.0 * base1[k][0]
+            );
+            assert_eq!(stretched[k][1], base1[k][1]);
+            assert_eq!(stretched[k][2], base1[k][2]);
+        }
+
+        // A too-short vector keeps the undeformed corners (never NaN).
+        let short = scene.deformed_shell_corners(0, &[0.0; 3], 1.0).unwrap();
+        assert_eq!(short, base);
+        assert!(scene.deformed_shell_corners(99, &translation, 1.0).is_none());
+    }
+
+    /// Exactly the selected shell is flagged; clearing the selection flags none.
+    #[test]
+    fn selected_shell_is_flagged_for_highlight() {
+        let (m, [a, b]) = shell_pair_model();
+        let mut scene = ViewportScene::from_edit_model(&m);
+        assert!(!scene.is_shell_selected(a) && !scene.is_shell_selected(b));
+
+        scene.set_selected_shell(Some(b));
+        assert!(!scene.is_shell_selected(a), "the other shell stays unselected");
+        assert!(scene.is_shell_selected(b), "exactly the selected shell is flagged");
+
+        scene.set_selected_shell(None);
+        assert!(!scene.is_shell_selected(a) && !scene.is_shell_selected(b));
+    }
+
+    /// The shell contour reports nodes without shells as `NaN` / no-shell and
+    /// never as a zero value.
+    #[test]
+    fn shell_contour_marks_detached_nodes_as_no_data() {
+        let (mut m, _) = shell_pair_model();
+        let detached = m.add_node(9.0, 9.0, 0.0).unwrap();
+        let scene = ViewportScene::from_edit_model(&m);
+        let detached_idx = scene.node_index(detached).unwrap();
+
+        let values = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, f64::NAN];
+        let field = scene.shell_contour(&values).unwrap();
+
+        // The detached node is no-data: NaN, has_shell false, and `value` is
+        // `None` (the single skip API) rather than `Some(0.0)`.
+        assert!(field.values[detached_idx].is_nan());
+        assert!(!field.has_shell[detached_idx]);
+        assert_eq!(field.value(detached_idx), None);
+
+        // Every shell corner carries finite data.
+        for quad in &scene.shells {
+            for &node in &quad.nodes {
+                assert!(field.has_shell[node], "shell node {node} lost its data");
+                let v = field.value(node).expect("shell node has a value");
+                assert!(v.is_finite());
+            }
+        }
+        assert_eq!(field.finite_range(), Some((1.0, 6.0)));
+        assert!(scene.shell_contour(&values).is_some());
+        assert!(ViewportScene::from_edit_model(&EditModel::new())
+            .shell_contour(&[])
+            .is_none());
     }
 }
