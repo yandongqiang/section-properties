@@ -112,6 +112,8 @@ pub enum Command {
     DeleteSelection,
     /// Clear the selection.
     ClearSelection,
+    /// Create a flat shell (plate) from exactly four selected nodes.
+    CreateShell,
 
     // ── View ──
     /// Fit / zoom extents.
@@ -202,7 +204,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 71] = [
+    pub const ALL: [Command; 72] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -221,6 +223,7 @@ impl Command {
         Command::Redo,
         Command::DeleteSelection,
         Command::ClearSelection,
+        Command::CreateShell,
         // View
         Command::Fit,
         Command::ResetView,
@@ -301,6 +304,7 @@ impl Command {
             Command::Redo => "edit.redo".into(),
             Command::DeleteSelection => "edit.delete".into(),
             Command::ClearSelection => "edit.clear_selection".into(),
+            Command::CreateShell => "edit.create_shell".into(),
             Command::Fit => "view.fit".into(),
             Command::ResetView => "view.reset".into(),
             Command::StandardView(v) => format!("view.standard.{}", slug(v.label())),
@@ -355,6 +359,7 @@ impl Command {
             Command::Redo => "Redo".into(),
             Command::DeleteSelection => "Delete Selection".into(),
             Command::ClearSelection => "Clear Selection".into(),
+            Command::CreateShell => "Create Shell".into(),
             Command::Fit => "Fit / Zoom Extents".into(),
             Command::ResetView => "Reset View".into(),
             Command::StandardView(v) => format!("Standard View: {}", v.label()),
@@ -406,6 +411,7 @@ impl Command {
             Command::Undo | Command::Redo | Command::DeleteSelection | Command::ClearSelection => {
                 CommandCategory::Edit
             }
+            Command::CreateShell => CommandCategory::Edit,
             Command::Fit
             | Command::ResetView
             | Command::StandardView(_)
@@ -510,6 +516,10 @@ impl ViewportApp {
             Command::DeleteSelection | Command::ClearSelection => {
                 self.selected.is_empty().then_some("Nothing is selected")
             }
+            Command::CreateShell => self
+                .shell_create_nodes()
+                .is_none()
+                .then_some("Select exactly 4 nodes to create a shell"),
             Command::SelectAll => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
@@ -589,6 +599,7 @@ impl ViewportApp {
                 self.delete_selection();
             }
             Command::ClearSelection => self.clear_selection(),
+            Command::CreateShell => self.open_shell_create_dialog(ctx),
             // ── View ──
             Command::Fit => self.fit_view(),
             Command::ResetView => self.camera.reset(),

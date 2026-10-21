@@ -64,6 +64,7 @@ fn deformation_amplification_scales_linearly() {
         member_sections: vec![viewport_poc::scene::MemberSection::default()],
         diagram_loads: Default::default(),
         shells: vec![],
+        shell_pressures: vec![],
         selected_shell: None,
     };
     let disp = vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];

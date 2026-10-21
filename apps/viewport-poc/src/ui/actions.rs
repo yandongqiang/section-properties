@@ -2113,6 +2113,16 @@ impl ViewportApp {
             Some(set) => self.set_selection(set),
             None => self.clear_selection(),
         }
+        // Same for the (view-only) shell selection: a shell that no longer
+        // exists in the rebuilt scene is dropped, so the highlight and the
+        // property panel can never point at a deleted shell.
+        if let Some(scene) = self.scene.as_mut() {
+            if let Some(shell) = scene.selected_shell {
+                if scene.shell_index(shell).is_none() {
+                    scene.set_selected_shell(None);
+                }
+            }
+        }
     }
 
     /// Hit-test the mouse position against nodes and members.

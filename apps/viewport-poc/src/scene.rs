@@ -642,6 +642,10 @@ pub fn equivalent_rectangle(area: f64, iy: f64, iz: f64, length: f64) -> (f64, f
 /// (`ui/viewport.rs`), which shows the same swatch next to a `—` label.
 pub const SHELL_NO_DATA_RGB: [u8; 3] = [145, 145, 145];
 
+/// Length of a shell pressure arrow as a fraction of the scene's bounding-box
+/// diagonal (see [`ViewportScene::shell_pressure_arrow`]).
+pub const SHELL_PRESSURE_ARROW_FRACTION: f64 = 0.25;
+
 /// One shell element as a **display** quad, in the element's node order.
 ///
 /// The four corners are counter-clockwise **seen from
@@ -676,9 +680,40 @@ impl ShellQuad {
     }
 
     /// The quad's four boundary edges (for the selection outline).
-    pub fn edges(&self) -> [([Vec3; 2]); 4] {
+    pub fn edges(&self) -> [[Vec3; 2]; 4] {
         let c = self.corners;
         [[c[0], c[1]], [c[1], c[2]], [c[2], c[3]], [c[3], c[0]]]
+    }
+
+    /// Centroid (mean of the four corners).
+    pub fn centre(&self) -> Vec3 {
+        let c = self.corners;
+        [
+            (c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4.0,
+            (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4.0,
+            (c[0][2] + c[1][2] + c[2][2] + c[3][2]) / 4.0,
+        ]
+    }
+
+    /// Planar area of the quad: half the magnitude of the diagonal cross
+    /// product `(p₂ − p₀) × (p₃ − p₁)` (zero for a degenerate quad).
+    pub fn area(&self) -> f64 {
+        let a = [
+            self.corners[2][0] - self.corners[0][0],
+            self.corners[2][1] - self.corners[0][1],
+            self.corners[2][2] - self.corners[0][2],
+        ];
+        let b = [
+            self.corners[3][0] - self.corners[1][0],
+            self.corners[3][1] - self.corners[1][1],
+            self.corners[3][2] - self.corners[1][2],
+        ];
+        let cross = [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
+        0.5 * cross[0].hypot(cross[1]).hypot(cross[2])
     }
 }
 
@@ -748,6 +783,11 @@ pub struct ViewportScene {
     /// (see `ui/actions.rs`).  Corners are node positions, so shells also feed
     /// the bounding box / fit-to-view.
     pub shells: Vec<ShellQuad>,
+    /// Pressure (N/m²) on each shell of the **active load case**, parallel to
+    /// [`shells`](Self::shells); `None` when that case carries no pressure on
+    /// the shell.  A scene-side vector like [`shells`](Self::shells) — the
+    /// renderers draw a pressure arrow from it and the shell panel reports it.
+    pub shell_pressures: Vec<Option<f64>>,
     /// View-only selected shell, if any.
     ///
     /// [`SelectionSet`](crate::selection::SelectionSet) has no shell variant
@@ -843,6 +883,13 @@ impl ViewportScene {
 
         let diagram_loads = MemberLoadSet::from_case(model, model.active_case());
 
+        // Active-case pressures, parallel to the shells (same storage order).
+        let shell_pressures: Vec<Option<f64>> = model
+            .shells()
+            .iter()
+            .map(|shell| model.shell_pressure(shell.id))
+            .collect();
+
         Self {
             node_positions,
             node_ids,
@@ -855,6 +902,7 @@ impl ViewportScene {
             member_point_loads,
             member_sections,
             shells,
+            shell_pressures,
             selected_shell: None,
             diagram_loads,
         }
@@ -915,6 +963,42 @@ impl ViewportScene {
     /// Mark `id` as the (view-only) selected shell, or clear with `None`.
     pub fn set_selected_shell(&mut self, id: Option<ShellId>) {
         self.selected_shell = id;
+    }
+
+    /// Pressure (N/m²) on the shell at `index` in the active case.
+    pub fn shell_pressure(&self, index: usize) -> Option<f64> {
+        self.shell_pressures.get(index).copied().flatten()
+    }
+
+    /// World-space arrow (base → tip) visualising the pressure on the shell at
+    /// `index`, or `None` when that shell carries no (non-zero) pressure.
+    ///
+    /// The shaft starts at the quad's centroid and points along
+    /// `sign(pressure) · normal` — a positive pressure along the element's
+    /// positive normal (its counter-clockwise node order), a negative one
+    /// against it.  The length is a fixed fraction of the scene's bounding-box
+    /// diagonal, so the glyph stays legible at any model scale.
+    pub fn shell_pressure_arrow(&self, index: usize) -> Option<[Vec3; 2]> {
+        let quad = self.shells.get(index)?;
+        let pressure = self.shell_pressure(index)?;
+        if pressure == 0.0 || !pressure.is_finite() {
+            return None;
+        }
+        if quad.normal == [0.0; 3] {
+            return None;
+        }
+        let (min, max) = self.bounding_box();
+        let diag = (max[0] - min[0])
+            .hypot(max[1] - min[1])
+            .hypot(max[2] - min[2])
+            .max(1e-9);
+        let len = SHELL_PRESSURE_ARROW_FRACTION * diag;
+        let base = quad.centre();
+        let mut tip = [0.0; 3];
+        for axis in 0..3 {
+            tip[axis] = base[axis] + pressure.signum() * len * quad.normal[axis];
+        }
+        Some([base, tip])
     }
 
     /// Is this shell the selected one?  Always `false` while nothing is
@@ -1364,6 +1448,7 @@ mod tests {
             member_point_loads: vec![vec![], vec![]],
             member_sections: vec![MemberSection::default(), MemberSection::default()],
             shells: vec![],
+            shell_pressures: vec![],
             selected_shell: None,
             diagram_loads: MemberLoadSet::default(),
         }
@@ -1391,6 +1476,7 @@ mod tests {
             member_point_loads: vec![],
             member_sections: vec![],
             shells: vec![],
+            shell_pressures: vec![],
             selected_shell: None,
             diagram_loads: MemberLoadSet::default(),
         };
@@ -1426,6 +1512,7 @@ mod tests {
             member_point_loads: vec![],
             member_sections: vec![],
             shells: vec![],
+            shell_pressures: vec![],
             selected_shell: None,
             diagram_loads: MemberLoadSet::default(),
         };
@@ -2285,6 +2372,72 @@ mod tests {
 
         scene.set_selected_shell(None);
         assert!(!scene.is_shell_selected(a) && !scene.is_shell_selected(b));
+    }
+
+    /// The quad centroid is the mean of the four corners and the area is half
+    /// the diagonal cross product (1 m² for the 1 × 1 fixture quads).
+    #[test]
+    fn shell_quad_centre_and_area() {
+        let (m, _) = shell_pair_model();
+        let scene = ViewportScene::from_edit_model(&m);
+        let quad = scene.shell_quad(0).unwrap();
+        assert_eq!(quad.centre(), [0.5, 0.5, 0.0]);
+        assert_eq!(quad.area(), 1.0);
+        // The second quad spans x ∈ [1, 2], y ∈ [0, 1].
+        let second = scene.shell_quad(1).unwrap();
+        assert_eq!(second.centre(), [1.5, 0.5, 0.0]);
+        assert_eq!(second.area(), 1.0);
+    }
+
+    /// Scene shell pressures come from the **active** load case, parallel to
+    /// the shells; a case without a pressure reports `None`.
+    #[test]
+    fn shell_pressures_come_from_the_active_case() {
+        let (mut m, [a, _]) = shell_pair_model();
+        let second = m.add_load_case("Live").unwrap();
+        m.set_active_case(second).unwrap();
+        m.set_shell_pressure(a, -2_500.0).unwrap();
+
+        let scene = ViewportScene::from_edit_model(&m);
+        assert_eq!(scene.shell_pressure(0), Some(-2_500.0));
+        assert_eq!(scene.shell_pressure(1), None);
+
+        // Back on the first case the same shell carries no pressure.
+        m.set_active_case(crate::edit_model::LoadCaseId(0))
+            .unwrap();
+        let scene = ViewportScene::from_edit_model(&m);
+        assert_eq!(scene.shell_pressure(0), None);
+    }
+
+    /// The pressure arrow starts at the centroid and points along
+    /// `sign(p) · normal`; a zero / absent pressure has no arrow, and a
+    /// degenerate quad (zero normal) never produces one either.
+    #[test]
+    fn shell_pressure_arrow_follows_the_normal_and_sign() {
+        let (mut m, [a, _]) = shell_pair_model();
+        m.set_shell_pressure(a, 1_000.0).unwrap();
+        let scene = ViewportScene::from_edit_model(&m);
+
+        let [base, tip] = scene.shell_pressure_arrow(0).expect("a pressure exists");
+        assert_eq!(base, [0.5, 0.5, 0.0], "the shaft starts at the centroid");
+        // CCW from +z ⇒ normal +z; a positive pressure points along it.
+        assert!(tip[2] > base[2], "positive pressure goes along +normal");
+        assert!((tip[0] - base[0]).abs() < 1e-12 && (tip[1] - base[1]).abs() < 1e-12);
+
+        // A negative pressure reverses the arrow.
+        m.set_shell_pressure(a, -1_000.0).unwrap();
+        let scene = ViewportScene::from_edit_model(&m);
+        let [base, tip] = scene.shell_pressure_arrow(0).expect("a pressure exists");
+        assert!(tip[2] < base[2], "negative pressure goes against +normal");
+
+        // Zero pressure and no pressure at all: no arrow.
+        m.set_shell_pressure(a, 0.0).unwrap();
+        let scene = ViewportScene::from_edit_model(&m);
+        assert!(scene.shell_pressure_arrow(0).is_none());
+        m.clear_shell_pressure(a).unwrap();
+        let scene = ViewportScene::from_edit_model(&m);
+        assert!(scene.shell_pressure_arrow(0).is_none());
+        assert!(scene.shell_pressure_arrow(99).is_none());
     }
 
     /// The shell contour reports nodes without shells as `NaN` / no-shell and

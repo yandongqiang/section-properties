@@ -1251,8 +1251,14 @@ fn show_selection_geometry(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .show(ui, |ui| match set.single() {
             Some(SelectionState::Node(id)) => show_node_geometry(app, ui, id),
             Some(SelectionState::Member(id)) => show_member_geometry(app, ui, id),
+            // A selected shell (mutually exclusive with the node/member
+            // selection) shows the shell property panel.
+            _ if set.is_empty() && app.selected_shell().is_some() => {
+                let shell = app.selected_shell().expect("checked in the guard");
+                super::shells::show_shell_property_panel(app, ui, shell);
+            }
             _ if set.is_empty() => {
-                ui.label("Nothing selected. Click a node or member.");
+                ui.label("Nothing selected. Click a node, member or shell.");
             }
             _ => show_multi_selection(app, ui, &set),
         });
@@ -2495,7 +2501,13 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 show_member_loads(app, ui, id);
             }
             _ if set.is_empty() => {
-                ui.label("Nothing selected. Click a node or member.");
+                // A selected shell edits its pressure here (the shell property
+                // panel itself lives in the Model module's Selection).
+                if let Some(shell) = app.selected_shell() {
+                    super::shells::show_shell_pressure_panel(app, ui, shell);
+                } else {
+                    ui.label("Nothing selected. Click a node, member or shell.");
+                }
             }
             _ => {
                 ui.strong(format!("{} entities selected", set.len()));

@@ -25,7 +25,9 @@ use viewport_poc::{
 
 use structural_analysis::{
     FrameLoadCase3D, FrameModel3D, FrameSection3D, FrameShellLoad, ShellMaterial,
+    element_pressure_load,
 };
+use viewport_poc::scene::quad_normal;
 
 const E: f64 = 200e9;
 const G: f64 = 80e9;
@@ -273,9 +275,93 @@ fn shell_without_material_is_refused_with_a_clear_error() {
     persistence::serialize_project(&m).expect("and saves");
 }
 
+/// The same four corners in both windings: the right-hand normal negates and
+/// the consistent pressure load (and its resultant `Σf`) negates with it —
+/// so a "flip winding" in the create dialog can never be a surprise for the
+/// pressure direction.
 #[test]
-fn legacy_project_unaffected() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+fn flip_winding_reverses_the_normal_and_the_pressure_direction() {
+    let ccw: [[f64; 3]; 4] = [
+        [0.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [2.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+    ];
+    // Reversed order, exactly what the dialog's "flip winding" commits.
+    let flipped: [[f64; 3]; 4] = [ccw[0], ccw[3], ccw[2], ccw[1]];
+
+    // ── Normal ──
+    let n_ccw = quad_normal(&ccw);
+    let n_flipped = quad_normal(&flipped);
+    assert_eq!(n_ccw, [0.0, 0.0, 1.0], "CCW seen from +z ⇒ normal +z");
+    assert_eq!(n_flipped, [0.0, 0.0, -1.0], "the flipped winding negates it");
+
+    // ── Consistent load ──
+    let pressure = 2_500.0;
+    let f_ccw = element_pressure_load(&ccw, pressure).expect("ccw is a valid quad");
+    let f_flipped =
+        element_pressure_load(&flipped, pressure).expect("flipped is a valid quad");
+
+    // Component-wise negation of the whole 24-DOF consistent load.
+    for dof in 0..24 {
+        assert_eq!(
+            f_ccw[dof], -f_flipped[dof],
+            "component {dof}: {} vs {}",
+            f_ccw[dof], f_flipped[dof]
+        );
+    }
+
+    // The resultant Σf is q·A·n along the element normal, so it negates too.
+    let resultant = |f: &[f64; 24]| -> [f64; 3] {
+        let mut sum = [0.0; 3];
+        for node in 0..4 {
+            for axis in 0..3 {
+                sum[axis] += f[6 * node + axis];
+            }
+        }
+        sum
+    };
+    let area = 2.0; // 2 m × 1 m
+    let sum_ccw = resultant(&f_ccw);
+    let sum_flipped = resultant(&f_flipped);
+    for axis in 0..3 {
+        assert!(
+            (sum_ccw[axis] + sum_flipped[axis]).abs() <= 1e-9 * (pressure * area),
+            "Σf axis {axis} must negate: {sum_ccw:?} vs {sum_flipped:?}"
+        );
+    }
+    assert!((sum_ccw[2] - pressure * area).abs() < 1e-9, "Σf_z = q·A·(+n)");
+    assert!((sum_flipped[2] + pressure * area).abs() < 1e-9, "Σf_z = q·A·(−n)");
+
+    // And through the model layer: `add_shell` accepts both windings, and the
+    // frame model keeps each shell's own node order (so its +normal — and the
+    // direction of its pressure — follows the winding).
+    let mut m = EditModel::new();
+    let mut nodes = Vec::new();
+    for corner in &ccw {
+        nodes.push(m.add_node(corner[0], corner[1], corner[2]).unwrap());
+    }
+    let material = m.add_material("Steel", E, G, RHO).unwrap();
+    m.add_shell(
+        [nodes[0], nodes[1], nodes[2], nodes[3]],
+        Some(material),
+        THICKNESS,
+    )
+    .unwrap();
+    m.add_shell([nodes[0], nodes[3], nodes[2], nodes[1]], Some(material), THICKNESS)
+        .unwrap();
+    let frame = m.to_frame_model().expect("both windings are valid shells");
+    assert_eq!(frame.n_shells(), 2);
+    assert_eq!(frame.shell(0).unwrap().nodes, [0, 1, 2, 3], "CCW order preserved");
+    assert_eq!(
+        frame.shell(1).unwrap().nodes,
+        [0, 3, 2, 1],
+        "flipped order preserved"
+    );
+}
+
+#[test]
+fn legacy_project_unaffected() {    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("golden_v1.saproject");
     let model = persistence::load_project(&path).expect("golden fixture loads");

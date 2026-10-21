@@ -273,14 +273,27 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // also dismisses the quick-edit popup ("click away to close").
         //
         // Phase P6 modifiers: plain = replace, Shift = toggle, Ctrl/Cmd = add.
+        //
+        // Shells (B4b): a click on a shell **face** selects that shell
+        // (replacing any node/member selection); a click on a node marker or a
+        // member keeps the previous behaviour and clears the shell selection.
+        // The two are therefore always distinguishable, and a click on empty
+        // space behaves exactly as before.
         if response.clicked() {
             if let Some(pos) = response.interact_pointer_pos() {
                 if !gizmo_rect.contains(pos) {
-                    let hit = pick_at(app, pos, rect, w, h);
-                    match click_select(mods) {
-                        ClickSelect::Toggle => app.select_toggle(hit),
-                        ClickSelect::Add => app.select_add(hit),
-                        ClickSelect::Replace => app.select_only(hit),
+                    let mouse = [
+                        pos.x as f64 - rect.min.x as f64,
+                        pos.y as f64 - rect.min.y as f64,
+                    ];
+                    if !app.select_shell_at(mouse, [w, h]) {
+                        app.clear_shell_selection();
+                        let hit = pick_at(app, pos, rect, w, h);
+                        match click_select(mods) {
+                            ClickSelect::Toggle => app.select_toggle(hit),
+                            ClickSelect::Add => app.select_add(hit),
+                            ClickSelect::Replace => app.select_only(hit),
+                        }
                     }
                     app.quick_edit = None;
                     app.boundary_popup = None;
@@ -415,6 +428,47 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // ── Depth-sort members ──
         let order: Vec<usize> = (0..scene.n_members()).collect();
+
+        // ── Draw shell faces (software renderer only; GPU draws lit quads) ──
+        // Flat quads as translucent filled polygons in element node order, then
+        // the boundary edges; drawn before the members / nodes so their markers
+        // stay legible on top.  The section cut is a GPU-only effect (the
+        // painter cannot depth-test), so software shells are not clipped.
+        if show_base && !use_gpu {
+            for quad in &scene.shells {
+                let mut pts = [egui::Pos2::ZERO; 4];
+                let mut complete = true;
+                for (slot, &corner) in quad.corners.iter().enumerate() {
+                    match app.camera.project(corner, w, h) {
+                        Some(p) => pts[slot] = scr(&p, rect),
+                        None => {
+                            complete = false;
+                            break;
+                        }
+                    }
+                }
+                if !complete {
+                    continue;
+                }
+                let selected = scene.is_shell_selected(quad.id);
+                let base = if selected { pal.selected } else { pal.member };
+                let fill = egui::Color32::from_rgba_unmultiplied(
+                    base.r(),
+                    base.g(),
+                    base.b(),
+                    if selected { 90 } else { 55 },
+                );
+                painter.add(egui::Shape::convex_polygon(
+                    pts.to_vec(),
+                    fill,
+                    egui::Stroke::NONE,
+                ));
+                let stroke = egui::Stroke::new(if selected { 2.5_f32 } else { 1.5_f32 }, base);
+                for k in 0..4 {
+                    painter.line_segment([pts[k], pts[(k + 1) % 4]], stroke);
+                }
+            }
+        }
 
         // ── Draw undeformed members (software renderer only) ──
         if show_base && !use_gpu {
@@ -739,6 +793,29 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         .line_segment([s_base, s_tip], egui::Stroke::new(2.5_f32, pal.member_load));
                     painter.circle_filled(s_tip, 4.0, pal.member_load);
                 }
+            }
+        }
+
+        // ── Draw shell pressure indicators (Software only; GPU 3-D arrows) ──
+        // One arrow per shell carrying a non-zero pressure in the active load
+        // case: base at the quad's centroid, tip along `sign(p)·normal` — the
+        // documented sign convention (a positive pressure along the element's
+        // +normal, the right-hand rule of its node order).
+        if show_base && !use_gpu {
+            for index in 0..scene.n_shells() {
+                let Some([base, tip]) = scene.shell_pressure_arrow(index) else {
+                    continue;
+                };
+                let (Some(p_base), Some(p_tip)) = (
+                    app.camera.project(base, w, h),
+                    app.camera.project(tip, w, h),
+                ) else {
+                    continue;
+                };
+                let s_base = scr(&p_base, rect);
+                let s_tip = scr(&p_tip, rect);
+                painter.line_segment([s_base, s_tip], egui::Stroke::new(2.5_f32, pal.load_f));
+                painter.circle_filled(s_tip, 4.0, pal.load_f);
             }
         }
 

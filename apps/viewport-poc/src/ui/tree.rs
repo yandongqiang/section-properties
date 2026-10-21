@@ -100,15 +100,21 @@ pub(crate) fn show_works_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.label(theme::header(t(lang, "panel.explorer")));
 
     let mut clicked: Option<SelectionState> = None;
+    let mut clicked_shell: Option<viewport_poc::edit_model::ShellId> = None;
 
     if let Some(model) = app.project.model.as_ref() {
         // Snapshot the rows under the model borrow, then render with
         // `&mut app` so the row context menus can run app commands.
-        let rows = collect_tree(model, &app.selected, app.units);
+        let rows = collect_tree(
+            model,
+            &app.selected,
+            app.selected_shell(),
+            app.units,
+        );
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                render_tree(app, ui, &rows, &mut clicked);
+                render_tree(app, ui, &rows, &mut clicked, &mut clicked_shell);
             });
     } else {
         ui.label(t(app.lang, "status.no_model"));
@@ -126,6 +132,11 @@ pub(crate) fn show_works_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
             app.select_only(sel);
         }
     }
+    // A shell row selects the shell (it replaces the node/member selection —
+    // the two are mutually exclusive, exactly like a viewport click).
+    if let Some(shell) = clicked_shell {
+        app.select_shell_only(shell);
+    }
 }
 
 /// One Model Explorer group.
@@ -133,15 +144,17 @@ pub(crate) fn show_works_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
 enum TreeGroup {
     Nodes,
     Members,
+    Shells,
     Supports,
     Loads,
 }
 
 impl TreeGroup {
     /// All groups in display order.
-    const ALL: [TreeGroup; 4] = [
+    const ALL: [TreeGroup; 5] = [
         TreeGroup::Nodes,
         TreeGroup::Members,
+        TreeGroup::Shells,
         TreeGroup::Supports,
         TreeGroup::Loads,
     ];
@@ -150,6 +163,7 @@ impl TreeGroup {
         match self {
             TreeGroup::Nodes => "Nodes",
             TreeGroup::Members => "Members",
+            TreeGroup::Shells => "Shells",
             TreeGroup::Supports => "Supports",
             TreeGroup::Loads => "Loads",
         }
@@ -162,6 +176,9 @@ struct TreeRow {
     text: String,
     selected: bool,
     target: SelectionState,
+    /// Set for shell rows: shells are selected through the scene's
+    /// view-only shell selection, not through [`SelectionState`].
+    shell: Option<viewport_poc::edit_model::ShellId>,
 }
 
 /// Snapshot every Model Explorer group into rows.
@@ -172,6 +189,7 @@ struct TreeRow {
 fn collect_tree(
     model: &EditModel,
     selection: &SelectionSet,
+    selected_shell: Option<viewport_poc::edit_model::ShellId>,
     app_units: viewport_poc::units::UnitSystem,
 ) -> Vec<(TreeGroup, Vec<TreeRow>)> {
     let mut out: Vec<(TreeGroup, Vec<TreeRow>)> = Vec::with_capacity(TreeGroup::ALL.len());
@@ -201,6 +219,7 @@ fn collect_tree(
             ),
             selected: is_sel,
             target: SelectionState::Node(node.id),
+            shell: None,
         });
     }
     out.push((TreeGroup::Nodes, nodes));
@@ -236,9 +255,40 @@ fn collect_tree(
             ),
             selected: is_sel,
             target: SelectionState::Member(member.id),
+            shell: None,
         });
     }
     out.push((TreeGroup::Members, members));
+
+    // Shells: flat four-node plates.  They are selected through the scene's
+    // shell selection (not `SelectionState`), so their rows carry a shell id.
+    let mut shells = Vec::new();
+    for shell in model.shells() {
+        let pressure_label = match model.shell_pressure(shell.id) {
+            Some(p) if p != 0.0 => format!(" [p={p:+.3e}]"),
+            _ => String::new(),
+        };
+        let material_label = match shell.material_id {
+            Some(_) => String::new(),
+            None => " [\u{26a0}no material]".to_string(),
+        };
+        shells.push(TreeRow {
+            text: format!(
+                "SH{}: N{} \u{2192} N{} \u{2192} N{} \u{2192} N{}{}{}",
+                shell.id.0,
+                shell.nodes[0].0,
+                shell.nodes[1].0,
+                shell.nodes[2].0,
+                shell.nodes[3].0,
+                material_label,
+                pressure_label
+            ),
+            selected: selected_shell == Some(shell.id),
+            target: SelectionState::None,
+            shell: Some(shell.id),
+        });
+    }
+    out.push((TreeGroup::Shells, shells));
 
     let mut supports = Vec::new();
     for node in model.nodes() {
@@ -247,6 +297,7 @@ fn collect_tree(
                 text: format!("N{}: {}", node.id.0, spec.label()),
                 selected: selection.contains_node(node.id),
                 target: SelectionState::Node(node.id),
+                shell: None,
             });
         }
     }
@@ -262,6 +313,7 @@ fn collect_tree(
                 ),
                 selected: selection.contains_node(node.id),
                 target: SelectionState::Node(node.id),
+                shell: None,
             });
         }
     }
@@ -277,6 +329,7 @@ fn collect_tree(
                 ),
                 selected: selection.contains_member(member.id),
                 target: SelectionState::Member(member.id),
+                shell: None,
             });
         }
         for pl in model.member_point_loads_for(member.id) {
@@ -287,6 +340,7 @@ fn collect_tree(
                 ),
                 selected: selection.contains_member(member.id),
                 target: SelectionState::Member(member.id),
+                shell: None,
             });
         }
     }
@@ -300,33 +354,76 @@ fn collect_tree(
 ///
 /// Every row and every group header carries a right-click menu — the CAD
 /// tree's select / activate / delete vocabulary — implemented by
-/// [`entity_context_menu`] and [`group_context_menu`].
+/// [`entity_context_menu`], [`shell_context_menu`] and [`group_context_menu`].
 fn render_tree(
     app: &mut ViewportApp,
     ui: &mut egui::Ui,
     rows: &[(TreeGroup, Vec<TreeRow>)],
     clicked: &mut Option<SelectionState>,
+    clicked_shell: &mut Option<viewport_poc::edit_model::ShellId>,
 ) {
     for (group, group_rows) in rows {
         let group = *group;
         let header =
             egui::CollapsingHeader::new(format!("{} ({})", group.label(), group_rows.len()))
-                .default_open(matches!(group, TreeGroup::Nodes | TreeGroup::Members))
+                .default_open(matches!(
+                    group,
+                    TreeGroup::Nodes | TreeGroup::Members | TreeGroup::Shells
+                ))
                 .show(ui, |ui| {
                     for row in group_rows {
-                        let response = ui.selectable_label(row.selected, &row.text);
-                        if response.clicked() {
-                            *clicked = Some(row.target);
+                        if let Some(shell) = row.shell {
+                            // Shell rows select through the scene's shell
+                            // selection (one shell at a time).
+                            let response = ui.selectable_label(row.selected, &row.text);
+                            if response.clicked() {
+                                *clicked_shell = Some(shell);
+                            }
+                            response.context_menu(|ui| {
+                                shell_context_menu(app, ui, shell);
+                            });
+                        } else {
+                            let response = ui.selectable_label(row.selected, &row.text);
+                            if response.clicked() {
+                                *clicked = Some(row.target);
+                            }
+                            let target = row.target;
+                            response.context_menu(|ui| {
+                                entity_context_menu(app, ui, target);
+                            });
                         }
-                        let target = row.target;
-                        response.context_menu(|ui| {
-                            entity_context_menu(app, ui, target);
-                        });
                     }
                 });
         header
             .header_response
             .context_menu(|ui| group_context_menu(app, ui, group));
+    }
+}
+
+/// Right-click menu for a shell row: the select / delete vocabulary.  Shells
+/// have no view-only hide state (only nodes and members do), so the
+/// activate family is absent rather than fake.
+fn shell_context_menu(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    shell: viewport_poc::edit_model::ShellId,
+) {
+    ui.label(theme::header(format!("Shell SH{}", shell.0)));
+    if ui.button("Select").clicked() {
+        app.select_shell_only(shell);
+        ui.close_menu();
+    }
+    if ui.button("Unselect").clicked() {
+        if app.selected_shell() == Some(shell) {
+            app.clear_shell_selection();
+        }
+        ui.close_menu();
+    }
+    ui.separator();
+    if ui.button("Delete").clicked() {
+        // One undo step; the model's cascade removes the shell's pressures.
+        app.delete_shell(shell);
+        ui.close_menu();
     }
 }
 
@@ -394,7 +491,11 @@ fn group_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, group: TreeGroup
     }
     if matches!(
         group,
-        TreeGroup::Nodes | TreeGroup::Members | TreeGroup::Supports | TreeGroup::Loads
+        TreeGroup::Nodes
+            | TreeGroup::Members
+            | TreeGroup::Shells
+            | TreeGroup::Supports
+            | TreeGroup::Loads
     ) {
         ui.separator();
         ui.label(theme::small("Right-click a row for its own menu."));
@@ -522,16 +623,18 @@ mod tests {
         use viewport_poc::selection::{SelectionSet, SelectionState};
         let (app, a, mem) = tree_app();
         let model = app.project.model.as_ref().unwrap();
-        let rows = collect_tree(model, &SelectionSet::default(), app.units);
-        assert_eq!(rows.len(), 4);
+        let rows = collect_tree(model, &SelectionSet::default(), None, app.units);
+        assert_eq!(rows.len(), 5);
         assert_eq!(rows[0].0, TreeGroup::Nodes);
         assert_eq!(rows[0].1.len(), 2);
         assert_eq!(rows[1].0, TreeGroup::Members);
         assert_eq!(rows[1].1.len(), 1);
-        assert_eq!(rows[2].0, TreeGroup::Supports);
-        assert_eq!(rows[2].1.len(), 1, "the fixed node shows under Supports");
-        assert_eq!(rows[3].0, TreeGroup::Loads);
-        assert!(rows[3].1.is_empty(), "no loads in this model");
+        assert_eq!(rows[2].0, TreeGroup::Shells);
+        assert!(rows[2].1.is_empty(), "no shells in this model");
+        assert_eq!(rows[3].0, TreeGroup::Supports);
+        assert_eq!(rows[3].1.len(), 1, "the fixed node shows under Supports");
+        assert_eq!(rows[4].0, TreeGroup::Loads);
+        assert!(rows[4].1.is_empty(), "no loads in this model");
 
         // Member rows carry the connectivity text.
         assert_eq!(rows[1].1[0].target, SelectionState::Member(mem));

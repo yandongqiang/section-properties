@@ -69,6 +69,14 @@ pub fn show_center_workspace(app: &mut ViewportApp, ctx: &egui::Context) {
         // dock, so the centre never duplicates the right panel.
         super::viewport::show_viewport(app, ui);
     });
+
+    // ── Create-shell dialog (shells are first-class model entities) ─────
+    // A modal model-editing window drawn over the centre workspace.  Its
+    // state lives in egui's data map (the `ViewportApp` field list is
+    // frozen), and the always-on centre workspace is the one `ctx`-level
+    // hook every frame reaches without touching `main.rs` — the same
+    // single-command-layer path the palette / Edit menu dispatch through.
+    super::shells::show_shell_create_dialog(app, ctx);
 }
 
 /// Results tables: the tabular analysis results (nodal displacements /

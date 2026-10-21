@@ -20,6 +20,7 @@ fn empty_scene_bounding_box() {
         member_sections: vec![],
         diagram_loads: Default::default(),
         shells: vec![],
+        shell_pressures: vec![],
         selected_shell: None,
     };
     let (min, max) = scene.bounding_box();
@@ -42,6 +43,7 @@ fn empty_scene_deformed_positions() {
         member_sections: vec![],
         diagram_loads: Default::default(),
         shells: vec![],
+        shell_pressures: vec![],
         selected_shell: None,
     };
     let deformed = scene.deformed_positions(&[], 100.0);
@@ -63,6 +65,7 @@ fn single_node_scene() {
         member_sections: vec![],
         diagram_loads: Default::default(),
         shells: vec![],
+        shell_pressures: vec![],
         selected_shell: None,
     };
     let (min, max) = scene.bounding_box();
@@ -96,6 +99,7 @@ fn coincident_nodes_bounding_box() {
         ],
         diagram_loads: Default::default(),
         shells: vec![],
+        shell_pressures: vec![],
         selected_shell: None,
     };
     let (min, max) = scene.bounding_box();
@@ -125,6 +129,7 @@ fn non_finite_displacement_returns_original() {
         member_sections: vec![],
         diagram_loads: Default::default(),
         shells: vec![],
+        shell_pressures: vec![],
         selected_shell: None,
     };
     let disp = vec![
@@ -179,6 +184,7 @@ fn zero_length_member() {
         member_sections: vec![viewport_poc::scene::MemberSection::default()],
         diagram_loads: Default::default(),
         shells: vec![],
+        shell_pressures: vec![],
         selected_shell: None,
     };
     let len = scene.member_length(0).unwrap();

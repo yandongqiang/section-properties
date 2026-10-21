@@ -599,6 +599,34 @@ impl GlGeometry {
                 }
             }
 
+            // ── Shell pressure arrows ──
+            // One arrow per shell carrying a non-zero pressure in the active
+            // load case: the shaft starts at the quad's centroid and points
+            // along `sign(pressure) · normal` — the documented sign convention
+            // (positive pressure along the element's +normal).  Drawn into the
+            // depth-tested overlay buffer (like the selected shell's outline)
+            // so the glyph stays visible when the face is culled away.
+            for index in 0..scene.n_shells() {
+                let Some([base, tip]) = scene.shell_pressure_arrow(index) else {
+                    continue;
+                };
+                let dir = [tip[0] - base[0], tip[1] - base[1], tip[2] - base[2]];
+                let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+                if len <= 1e-12 {
+                    continue;
+                }
+                push_arrow(
+                    &mut overlay.verts,
+                    base,
+                    [dir[0] / len, dir[1] / len, dir[2] / len],
+                    len,
+                    glyph * 0.12,
+                    len * 0.35,
+                    glyph * 0.32,
+                    rgba(pal.load_f),
+                );
+            }
+
             for (i, &pos) in scene.node_positions.iter().enumerate() {
                 if scene
                     .node_ids

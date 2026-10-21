@@ -333,6 +333,17 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::SwitchModule(WorkModule::Model), ctx);
             ui.close_menu();
         }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::CreateShell),
+                egui::Button::new("Create shell"),
+            )
+            .on_hover_text("Create a flat shell (plate) from exactly 4 selected nodes")
+            .clicked()
+        {
+            app.execute_command(Command::CreateShell, ctx);
+            ui.close_menu();
+        }
         if ui.button("Add support / load").clicked() {
             app.execute_command(Command::SwitchModule(WorkModule::Load), ctx);
             ui.close_menu();
