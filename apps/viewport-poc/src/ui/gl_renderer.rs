@@ -77,7 +77,7 @@ use viewport_poc::display::{
     ContourQuantity, ResultDisplayState, ResultViewMode, contour_values, magnitude_color, max_abs,
     normalize,
 };
-use viewport_poc::edit_model::SupportSpec;
+use viewport_poc::edit_model::{EditSolidKind, SupportSpec};
 use viewport_poc::scene::{
     SHELL_NO_DATA_RGB, ViewportScene, equivalent_rectangle, quad_normal,
 };
@@ -599,6 +599,28 @@ impl GlGeometry {
                 }
             }
 
+            // ── Solid boundary faces ──
+            // A Tet4 contributes four triangles, a Hex8 six quads; both are
+            // wound outward so the same culling/lit pass applies.  Selection
+            // adds the (unculled) boundary-edge outline.
+            for cell in &scene.solids {
+                let selected = scene.is_solid_selected(cell.id);
+                let colour = if selected {
+                    rgba(pal.selected)
+                } else {
+                    rgba(pal.member)
+                };
+                push_solid(&mut solids, cell.kind, &cell.corners, colour);
+                if selected {
+                    push_solid_outline(
+                        &mut overlay.verts,
+                        cell.kind,
+                        &cell.corners,
+                        rgba(pal.selected),
+                    );
+                }
+            }
+
             // ── Shell pressure arrows ──
             // One arrow per shell carrying a non-zero pressure in the active
             // load case: the shaft starts at the quad's centroid and points
@@ -891,6 +913,31 @@ impl GlGeometry {
                         push_shell_outline(&mut overlay.verts, &corners, rgba(pal.selected));
                     }
                 }
+                // Deformed solids: corners move by their nodal translations
+                // (linear-corner display); face normals are recomputed from the
+                // deformed winding.
+                for (si, cell) in scene.solids.iter().enumerate() {
+                    let Some(corners) =
+                        scene.deformed_solid_corners(si, &res.displacements, scale)
+                    else {
+                        continue;
+                    };
+                    let selected = scene.is_solid_selected(cell.id);
+                    let colour = if selected {
+                        rgba(pal.selected)
+                    } else {
+                        rgba(pal.def_member)
+                    };
+                    push_solid(&mut solids, cell.kind, &corners, colour);
+                    if selected {
+                        push_solid_outline(
+                            &mut overlay.verts,
+                            cell.kind,
+                            &corners,
+                            rgba(pal.selected),
+                        );
+                    }
+                }
                 for (i, &pos) in deformed.iter().enumerate() {
                     if scene
                         .node_ids
@@ -1176,6 +1223,81 @@ fn push_shell_quad(
 fn push_shell_outline(buf: &mut Vec<f32>, corners: &[[f64; 3]; 4], colour: [f32; 4]) {
     for k in 0..4 {
         push_line(buf, corners[k], corners[(k + 1) % 4], colour);
+    }
+}
+
+/// Outward boundary triangles of a solid, as index triples.
+const TET_FACES: [[usize; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]];
+/// Outward boundary quads of a `Hex8`, as index quads.
+const HEX_FACES: [[usize; 4]; 6] = [
+    [0, 3, 2, 1],
+    [4, 5, 6, 7],
+    [0, 1, 5, 4],
+    [1, 2, 6, 5],
+    [2, 3, 7, 6],
+    [3, 0, 4, 7],
+];
+
+/// Append a solid's outward boundary faces, flat-shaded per face.
+fn push_solid(
+    buf: &mut Vec<f32>,
+    kind: EditSolidKind,
+    corners: &[[f64; 3]; 8],
+    colour: [f32; 4],
+) {
+    match kind {
+        EditSolidKind::Tet4 => {
+            for [a, b, c] in TET_FACES {
+                let normal = tri_normal(corners[a], corners[b], corners[c]);
+                push_tri_c(
+                    buf, corners[a], corners[b], corners[c], normal, colour, colour, colour,
+                );
+            }
+        }
+        EditSolidKind::Hex8 => {
+            for [a, b, c, d] in HEX_FACES {
+                let normal = tri_normal(corners[a], corners[b], corners[c]);
+                push_quad_c(
+                    buf, corners[a], corners[b], corners[c], corners[d], normal, colour, colour,
+                    colour, colour,
+                );
+            }
+        }
+    }
+}
+
+/// Boundary edges of a solid, as index pairs.
+fn solid_edges(kind: EditSolidKind) -> &'static [[usize; 2]] {
+    const TET_EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+    const HEX_EDGES: [[usize; 2]; 12] = [
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 0],
+        [4, 5],
+        [5, 6],
+        [6, 7],
+        [7, 4],
+        [0, 4],
+        [1, 5],
+        [2, 6],
+        [3, 7],
+    ];
+    match kind {
+        EditSolidKind::Tet4 => &TET_EDGES,
+        EditSolidKind::Hex8 => &HEX_EDGES,
+    }
+}
+
+/// Append a solid's boundary edges (the selection outline; never culled).
+fn push_solid_outline(
+    buf: &mut Vec<f32>,
+    kind: EditSolidKind,
+    corners: &[[f64; 3]; 8],
+    colour: [f32; 4],
+) {
+    for [a, b] in solid_edges(kind) {
+        push_line(buf, corners[*a], corners[*b], colour);
     }
 }
 

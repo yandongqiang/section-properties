@@ -66,6 +66,8 @@ fn deformation_amplification_scales_linearly() {
         shells: vec![],
         shell_pressures: vec![],
         selected_shell: None,
+        solids: vec![],
+        selected_solid: None,
     };
     let disp = vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 

@@ -22,6 +22,8 @@ fn empty_scene_bounding_box() {
         shells: vec![],
         shell_pressures: vec![],
         selected_shell: None,
+        solids: vec![],
+        selected_solid: None,
     };
     let (min, max) = scene.bounding_box();
     assert_eq!(min, [0.0; 3]);
@@ -45,6 +47,8 @@ fn empty_scene_deformed_positions() {
         shells: vec![],
         shell_pressures: vec![],
         selected_shell: None,
+        solids: vec![],
+        selected_solid: None,
     };
     let deformed = scene.deformed_positions(&[], 100.0);
     assert!(deformed.is_empty());
@@ -67,6 +71,8 @@ fn single_node_scene() {
         shells: vec![],
         shell_pressures: vec![],
         selected_shell: None,
+        solids: vec![],
+        selected_solid: None,
     };
     let (min, max) = scene.bounding_box();
     assert_eq!(min, [1.0, 2.0, 3.0]);
@@ -101,6 +107,8 @@ fn coincident_nodes_bounding_box() {
         shells: vec![],
         shell_pressures: vec![],
         selected_shell: None,
+        solids: vec![],
+        selected_solid: None,
     };
     let (min, max) = scene.bounding_box();
     assert_eq!(min, [2.0, 2.0, 2.0]);
@@ -131,6 +139,8 @@ fn non_finite_displacement_returns_original() {
         shells: vec![],
         shell_pressures: vec![],
         selected_shell: None,
+        solids: vec![],
+        selected_solid: None,
     };
     let disp = vec![
         f64::NAN,
@@ -186,6 +196,8 @@ fn zero_length_member() {
         shells: vec![],
         shell_pressures: vec![],
         selected_shell: None,
+        solids: vec![],
+        selected_solid: None,
     };
     let len = scene.member_length(0).unwrap();
     assert_eq!(len, 0.0);

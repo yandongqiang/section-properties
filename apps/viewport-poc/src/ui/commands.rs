@@ -114,6 +114,8 @@ pub enum Command {
     ClearSelection,
     /// Create a flat shell (plate) from exactly four selected nodes.
     CreateShell,
+    /// Create a solid (Tet4 from 4 nodes, or Hex8 from 8 selected nodes).
+    CreateSolid,
 
     // ── View ──
     /// Fit / zoom extents.
@@ -204,7 +206,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 72] = [
+    pub const ALL: [Command; 73] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -224,6 +226,7 @@ impl Command {
         Command::DeleteSelection,
         Command::ClearSelection,
         Command::CreateShell,
+        Command::CreateSolid,
         // View
         Command::Fit,
         Command::ResetView,
@@ -305,6 +308,7 @@ impl Command {
             Command::DeleteSelection => "edit.delete".into(),
             Command::ClearSelection => "edit.clear_selection".into(),
             Command::CreateShell => "edit.create_shell".into(),
+            Command::CreateSolid => "edit.create_solid".into(),
             Command::Fit => "view.fit".into(),
             Command::ResetView => "view.reset".into(),
             Command::StandardView(v) => format!("view.standard.{}", slug(v.label())),
@@ -360,6 +364,7 @@ impl Command {
             Command::DeleteSelection => "Delete Selection".into(),
             Command::ClearSelection => "Clear Selection".into(),
             Command::CreateShell => "Create Shell".into(),
+            Command::CreateSolid => "Create Solid".into(),
             Command::Fit => "Fit / Zoom Extents".into(),
             Command::ResetView => "Reset View".into(),
             Command::StandardView(v) => format!("Standard View: {}", v.label()),
@@ -412,6 +417,7 @@ impl Command {
                 CommandCategory::Edit
             }
             Command::CreateShell => CommandCategory::Edit,
+        Command::CreateSolid => CommandCategory::Edit,
             Command::Fit
             | Command::ResetView
             | Command::StandardView(_)
@@ -520,6 +526,11 @@ impl ViewportApp {
                 .shell_create_nodes()
                 .is_none()
                 .then_some("Select exactly 4 nodes to create a shell"),
+            Command::CreateSolid => (self.solid_create_nodes(viewport_poc::edit_model::EditSolidKind::Tet4).is_none()
+                && self
+                    .solid_create_nodes(viewport_poc::edit_model::EditSolidKind::Hex8)
+                    .is_none())
+            .then_some("Select exactly 4 nodes (Tet4) or 8 nodes (Hex8)"),
             Command::SelectAll => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
@@ -600,6 +611,7 @@ impl ViewportApp {
             }
             Command::ClearSelection => self.clear_selection(),
             Command::CreateShell => self.open_shell_create_dialog(ctx),
+            Command::CreateSolid => self.open_solid_create_dialog(ctx),
             // ── View ──
             Command::Fit => self.fit_view(),
             Command::ResetView => self.camera.reset(),

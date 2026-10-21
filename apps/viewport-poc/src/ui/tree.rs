@@ -101,6 +101,7 @@ pub(crate) fn show_works_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
     let mut clicked: Option<SelectionState> = None;
     let mut clicked_shell: Option<viewport_poc::edit_model::ShellId> = None;
+    let mut clicked_solid: Option<viewport_poc::edit_model::SolidId> = None;
 
     if let Some(model) = app.project.model.as_ref() {
         // Snapshot the rows under the model borrow, then render with
@@ -109,12 +110,20 @@ pub(crate) fn show_works_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
             model,
             &app.selected,
             app.selected_shell(),
+            app.selected_solid(),
             app.units,
         );
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                render_tree(app, ui, &rows, &mut clicked, &mut clicked_shell);
+                render_tree(
+                    app,
+                    ui,
+                    &rows,
+                    &mut clicked,
+                    &mut clicked_shell,
+                    &mut clicked_solid,
+                );
             });
     } else {
         ui.label(t(app.lang, "status.no_model"));
@@ -137,6 +146,9 @@ pub(crate) fn show_works_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
     if let Some(shell) = clicked_shell {
         app.select_shell_only(shell);
     }
+    if let Some(solid) = clicked_solid {
+        app.select_solid_only(solid);
+    }
 }
 
 /// One Model Explorer group.
@@ -145,16 +157,18 @@ enum TreeGroup {
     Nodes,
     Members,
     Shells,
+    Solids,
     Supports,
     Loads,
 }
 
 impl TreeGroup {
     /// All groups in display order.
-    const ALL: [TreeGroup; 5] = [
+    const ALL: [TreeGroup; 6] = [
         TreeGroup::Nodes,
         TreeGroup::Members,
         TreeGroup::Shells,
+        TreeGroup::Solids,
         TreeGroup::Supports,
         TreeGroup::Loads,
     ];
@@ -164,6 +178,7 @@ impl TreeGroup {
             TreeGroup::Nodes => "Nodes",
             TreeGroup::Members => "Members",
             TreeGroup::Shells => "Shells",
+            TreeGroup::Solids => "Solids",
             TreeGroup::Supports => "Supports",
             TreeGroup::Loads => "Loads",
         }
@@ -179,6 +194,9 @@ struct TreeRow {
     /// Set for shell rows: shells are selected through the scene's
     /// view-only shell selection, not through [`SelectionState`].
     shell: Option<viewport_poc::edit_model::ShellId>,
+    /// Set for solid rows: selected through the scene's view-only solid
+    /// selection, like shells.
+    solid: Option<viewport_poc::edit_model::SolidId>,
 }
 
 /// Snapshot every Model Explorer group into rows.
@@ -190,6 +208,7 @@ fn collect_tree(
     model: &EditModel,
     selection: &SelectionSet,
     selected_shell: Option<viewport_poc::edit_model::ShellId>,
+    selected_solid: Option<viewport_poc::edit_model::SolidId>,
     app_units: viewport_poc::units::UnitSystem,
 ) -> Vec<(TreeGroup, Vec<TreeRow>)> {
     let mut out: Vec<(TreeGroup, Vec<TreeRow>)> = Vec::with_capacity(TreeGroup::ALL.len());
@@ -220,6 +239,7 @@ fn collect_tree(
             selected: is_sel,
             target: SelectionState::Node(node.id),
             shell: None,
+            solid: None,
         });
     }
     out.push((TreeGroup::Nodes, nodes));
@@ -256,6 +276,7 @@ fn collect_tree(
             selected: is_sel,
             target: SelectionState::Member(member.id),
             shell: None,
+            solid: None,
         });
     }
     out.push((TreeGroup::Members, members));
@@ -286,9 +307,71 @@ fn collect_tree(
             selected: selected_shell == Some(shell.id),
             target: SelectionState::None,
             shell: Some(shell.id),
+            solid: None,
         });
     }
     out.push((TreeGroup::Shells, shells));
+
+    // Solids: Tet4 and Hex8 continuum elements, selected through the scene's
+    // solid selection (not `SelectionState`), like shells.
+    let mut solids = Vec::new();
+    for solid in model.solid_tet4s() {
+        let material_label = match solid.material_id {
+            Some(_) => String::new(),
+            None => " [\u{26a0}no material]".to_string(),
+        };
+        let load_label = match model.solid_load(solid.id) {
+            Some((_, magnitude)) if magnitude != 0.0 => format!(" [F={magnitude:+.3e} N]"),
+            _ => String::new(),
+        };
+        solids.push(TreeRow {
+            text: format!(
+                "So{}: Tet4 {} {} {} {}{}{}",
+                solid.id.0,
+                solid.nodes[0].0,
+                solid.nodes[1].0,
+                solid.nodes[2].0,
+                solid.nodes[3].0,
+                material_label,
+                load_label
+            ),
+            selected: selected_solid == Some(solid.id),
+            target: SelectionState::None,
+            shell: None,
+            solid: Some(solid.id),
+        });
+    }
+    for solid in model.solid_hex8s() {
+        let material_label = match solid.material_id {
+            Some(_) => String::new(),
+            None => " [\u{26a0}no material]".to_string(),
+        };
+        let load_label = match model.solid_load(solid.id) {
+            Some((_, magnitude)) if magnitude != 0.0 => format!(" [F={magnitude:+.3e} N]"),
+            _ => String::new(),
+        };
+        solids.push(TreeRow {
+            text: format!(
+                "So{}: Hex8 {} {} {} {} {} {} {} {}{}{}",
+                solid.id.0,
+                solid.nodes[0].0,
+                solid.nodes[1].0,
+                solid.nodes[2].0,
+                solid.nodes[3].0,
+                solid.nodes[4].0,
+                solid.nodes[5].0,
+                solid.nodes[6].0,
+                solid.nodes[7].0,
+                material_label,
+                load_label
+            ),
+            selected: selected_solid == Some(solid.id),
+            target: SelectionState::None,
+            shell: None,
+            solid: Some(solid.id),
+        });
+    }
+    out.push((TreeGroup::Solids, solids));
 
     let mut supports = Vec::new();
     for node in model.nodes() {
@@ -298,6 +381,7 @@ fn collect_tree(
                 selected: selection.contains_node(node.id),
                 target: SelectionState::Node(node.id),
                 shell: None,
+                solid: None,
             });
         }
     }
@@ -314,6 +398,7 @@ fn collect_tree(
                 selected: selection.contains_node(node.id),
                 target: SelectionState::Node(node.id),
                 shell: None,
+                solid: None,
             });
         }
     }
@@ -330,6 +415,7 @@ fn collect_tree(
                 selected: selection.contains_member(member.id),
                 target: SelectionState::Member(member.id),
                 shell: None,
+                solid: None,
             });
         }
         for pl in model.member_point_loads_for(member.id) {
@@ -341,6 +427,7 @@ fn collect_tree(
                 selected: selection.contains_member(member.id),
                 target: SelectionState::Member(member.id),
                 shell: None,
+                solid: None,
             });
         }
     }
@@ -361,6 +448,7 @@ fn render_tree(
     rows: &[(TreeGroup, Vec<TreeRow>)],
     clicked: &mut Option<SelectionState>,
     clicked_shell: &mut Option<viewport_poc::edit_model::ShellId>,
+    clicked_solid: &mut Option<viewport_poc::edit_model::SolidId>,
 ) {
     for (group, group_rows) in rows {
         let group = *group;
@@ -368,7 +456,7 @@ fn render_tree(
             egui::CollapsingHeader::new(format!("{} ({})", group.label(), group_rows.len()))
                 .default_open(matches!(
                     group,
-                    TreeGroup::Nodes | TreeGroup::Members | TreeGroup::Shells
+                    TreeGroup::Nodes | TreeGroup::Members | TreeGroup::Shells | TreeGroup::Solids
                 ))
                 .show(ui, |ui| {
                     for row in group_rows {
@@ -381,6 +469,16 @@ fn render_tree(
                             }
                             response.context_menu(|ui| {
                                 shell_context_menu(app, ui, shell);
+                            });
+                        } else if let Some(solid) = row.solid {
+                            // Solid rows select through the scene's solid
+                            // selection (one solid at a time).
+                            let response = ui.selectable_label(row.selected, &row.text);
+                            if response.clicked() {
+                                *clicked_solid = Some(solid);
+                            }
+                            response.context_menu(|ui| {
+                                solid_context_menu(app, ui, solid);
                             });
                         } else {
                             let response = ui.selectable_label(row.selected, &row.text);
@@ -423,6 +521,31 @@ fn shell_context_menu(
     if ui.button("Delete").clicked() {
         // One undo step; the model's cascade removes the shell's pressures.
         app.delete_shell(shell);
+        ui.close_menu();
+    }
+}
+
+/// Right-click menu for a solid row: the select / delete vocabulary.
+fn solid_context_menu(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    solid: viewport_poc::edit_model::SolidId,
+) {
+    ui.label(theme::header(format!("Solid So{}", solid.0)));
+    if ui.button("Select").clicked() {
+        app.select_solid_only(solid);
+        ui.close_menu();
+    }
+    if ui.button("Unselect").clicked() {
+        if app.selected_solid() == Some(solid) {
+            app.clear_solid_selection();
+        }
+        ui.close_menu();
+    }
+    ui.separator();
+    if ui.button("Delete").clicked() {
+        // One undo step; the model's cascade removes the solid's body loads.
+        app.delete_solid(solid);
         ui.close_menu();
     }
 }
@@ -494,6 +617,7 @@ fn group_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, group: TreeGroup
         TreeGroup::Nodes
             | TreeGroup::Members
             | TreeGroup::Shells
+            | TreeGroup::Solids
             | TreeGroup::Supports
             | TreeGroup::Loads
     ) {
@@ -623,18 +747,20 @@ mod tests {
         use viewport_poc::selection::{SelectionSet, SelectionState};
         let (app, a, mem) = tree_app();
         let model = app.project.model.as_ref().unwrap();
-        let rows = collect_tree(model, &SelectionSet::default(), None, app.units);
-        assert_eq!(rows.len(), 5);
+        let rows = collect_tree(model, &SelectionSet::default(), None, None, app.units);
+        assert_eq!(rows.len(), 6);
         assert_eq!(rows[0].0, TreeGroup::Nodes);
         assert_eq!(rows[0].1.len(), 2);
         assert_eq!(rows[1].0, TreeGroup::Members);
         assert_eq!(rows[1].1.len(), 1);
         assert_eq!(rows[2].0, TreeGroup::Shells);
         assert!(rows[2].1.is_empty(), "no shells in this model");
-        assert_eq!(rows[3].0, TreeGroup::Supports);
-        assert_eq!(rows[3].1.len(), 1, "the fixed node shows under Supports");
-        assert_eq!(rows[4].0, TreeGroup::Loads);
-        assert!(rows[4].1.is_empty(), "no loads in this model");
+        assert_eq!(rows[3].0, TreeGroup::Solids);
+        assert!(rows[3].1.is_empty(), "no solids in this model");
+        assert_eq!(rows[4].0, TreeGroup::Supports);
+        assert_eq!(rows[4].1.len(), 1, "the fixed node shows under Supports");
+        assert_eq!(rows[5].0, TreeGroup::Loads);
+        assert!(rows[5].1.is_empty(), "no loads in this model");
 
         // Member rows carry the connectivity text.
         assert_eq!(rows[1].1[0].target, SelectionState::Member(mem));

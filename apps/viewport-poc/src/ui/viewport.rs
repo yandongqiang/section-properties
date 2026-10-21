@@ -286,7 +286,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         pos.x as f64 - rect.min.x as f64,
                         pos.y as f64 - rect.min.y as f64,
                     ];
-                    if !app.select_shell_at(mouse, [w, h]) {
+                    if app.select_solid_at(mouse, [w, h]) {
+                        // Solid selection replaces every other selection.
+                        app.clear_shell_selection();
+                    } else if !app.select_shell_at(mouse, [w, h]) {
+                        app.clear_solid_selection();
                         app.clear_shell_selection();
                         let hit = pick_at(app, pos, rect, w, h);
                         match click_select(mods) {
@@ -294,6 +298,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                             ClickSelect::Add => app.select_add(hit),
                             ClickSelect::Replace => app.select_only(hit),
                         }
+                    } else {
+                        app.clear_solid_selection();
                     }
                     app.quick_edit = None;
                     app.boundary_popup = None;

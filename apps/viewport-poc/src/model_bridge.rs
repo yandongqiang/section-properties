@@ -98,6 +98,8 @@
 //! | `springs` (two-node) | `Connector` | exact (ids, nodes, stiffness, `ref_vec`) |
 //! | `shells` (id, corner order, material, thickness, shear correction) | `Shell` | exact; the material **must** be a table entry |
 //! | `shell_pressures` | `ShellLoad.pressure` | exact (N/m² along the +normal) |
+//! | `solid_tet4s` / `solid_hex8s` (id, corner order, material) | `SolidTet4` / `SolidHex8` | exact; shared id space, material **must** be a table entry |
+//! | `solid_loads` | `SolidLoad` (normalised direction + total N) | exact |
 //! | `load_cases` (id, name, `self_weight` bool) | `LoadCase` + `self_weight: Option<f64>` | exact (`bool` ↔ `Some(1.0)`) |
 //! | `combinations` (id, name, kind, terms / envelope sources) | `LoadCombination` (`kind` + `terms` / `envelope_sources`) | exact (case **and** combination sources, in order) |
 //! | `nodal_loads` | `NodalLoad.values` | exact |
@@ -132,19 +134,21 @@
 use crate::edit_model::{
     CombinationKind as AppCombinationKind, ComboTerm, ConnectorId, EditError, EditGroundSpring,
     EditLoadCase, EditLoadCombination, EditMaterial, EditMember, EditModel, EditNode, EditSection,
-    EditShell, EditSpring, EnvelopeSourceRef, LoadCaseId, MemberId, MemberPointLoad3D,
-    MemberUniformLoad3D, NodalLoadSpec, NodeId, ShellId, SupportSpec, GRAVITY,
+    EditShell, EditSolidHex8, EditSolidTet4, EditSpring, EnvelopeSourceRef, LoadCaseId, MemberId,
+    MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, ShellId, SolidId, SupportSpec,
+    GRAVITY,
 };
 use structural_analysis::{
     EnvelopeSource, FrameEnvelope3D, FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad,
-    FrameModel3D, FrameShellLoad, SpringStiffness,
+    FrameModel3D, FrameShellLoad, FrameSolidLoad, SpringStiffness,
 };
 use structural_model::EndReleases;
 use structural_model::{
     CombinationKind, Connector, DatabaseSection, Dof as V5Dof, ElementKind, IdCounters, LoadCase,
     LoadCaseKind, LoadCombination, LoadDirection, LoadId, Material, MaterialId, Member, MemberLoad,
     MemberLoadKind, Model, NodalLoad, Node, NodeId as V5NodeId, NodeSpring, NodeSupport, Section,
-    SectionId, SectionProperties, SectionShape, Shell, ShellLoad, SpringId,
+    SectionId, SectionProperties, SectionShape, Shell, ShellLoad, SolidHex8, SolidLoad, SolidTet4,
+    SpringId,
 };
 
 /// Tolerance used to decide that a reference vector is parallel to the member
@@ -688,6 +692,82 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
         written_shells.push(shell.id.0);
     }
 
+    // ── Solids ────────────────────────────────────────────────────────
+    //
+    // Like a shell, a solid's material must be a table entry: the analysis
+    // resolves `E` / `ν` from it, so refusing to write is better than guessing.
+    let mut written_solids: Vec<u32> = Vec::new();
+    for solid in edit.solid_tet4s() {
+        let Some(material) = solid.material_id else {
+            report.add(
+                "solid.material",
+                1,
+                format!(
+                    "solid So{} has no material table entry and was not written; \
+                     assign a material before saving",
+                    solid.id.0
+                ),
+            );
+            continue;
+        };
+        if model.material(material).is_none() {
+            report.add(
+                "solid.material",
+                1,
+                format!(
+                    "solid So{} references missing material Mat{} and was not written",
+                    solid.id.0, material.0
+                ),
+            );
+            continue;
+        }
+        let v5 = SolidTet4::new(
+            structural_model::SolidId::new(solid.id.0 as u64),
+            solid.nodes.map(|node| V5NodeId::new(node.0 as u64)),
+            material,
+        );
+        if let Err(error) = model.insert_solid_tet4(v5) {
+            report.add("solid.id", 1, format!("solid {}: {error}", solid.id.0));
+            continue;
+        }
+        written_solids.push(solid.id.0);
+    }
+    for solid in edit.solid_hex8s() {
+        let Some(material) = solid.material_id else {
+            report.add(
+                "solid.material",
+                1,
+                format!(
+                    "solid So{} has no material table entry and was not written; \
+                     assign a material before saving",
+                    solid.id.0
+                ),
+            );
+            continue;
+        };
+        if model.material(material).is_none() {
+            report.add(
+                "solid.material",
+                1,
+                format!(
+                    "solid So{} references missing material Mat{} and was not written",
+                    solid.id.0, material.0
+                ),
+            );
+            continue;
+        }
+        let v5 = SolidHex8::new(
+            structural_model::SolidId::new(solid.id.0 as u64),
+            solid.nodes.map(|node| V5NodeId::new(node.0 as u64)),
+            material,
+        );
+        if let Err(error) = model.insert_solid_hex8(v5) {
+            report.add("solid.id", 1, format!("solid {}: {error}", solid.id.0));
+            continue;
+        }
+        written_solids.push(solid.id.0);
+    }
+
     // ── Load cases and combinations ───────────────────────────────────
     for case in edit.load_cases() {
         let v5 = LoadCase::new(
@@ -844,6 +924,26 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
         next_load += 1;
     }
 
+    // ── Solid body loads ──────────────────────────────────────────────
+    // A body load on a solid that was not written cannot be represented, so it
+    // is skipped with its element (mirrors shell pressures).
+    for (solid, direction, magnitude, case) in edit.solid_loads_all() {
+        if !written_solids.contains(&solid.0) {
+            continue;
+        }
+        let v5 = SolidLoad::new(
+            LoadId::new(next_load),
+            structural_model::SolidId::new(solid.0 as u64),
+            structural_model::LoadCaseId::new(case.0 as u64),
+            *direction,
+            *magnitude,
+        );
+        if model.insert_solid_load(v5).is_err() {
+            report.add("solid_load", 1, format!("body load on solid {}", solid.0));
+        }
+        next_load += 1;
+    }
+
     // ── App-only counters ─────────────────────────────────────────────
     // Counters are bookkeeping: they round-trip through the v5 model without
     // being engineering entities (and without bumping the v5 revision).
@@ -852,6 +952,7 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     counters.next_member = u64::from(edit.next_member_id());
     counters.next_connector = u64::from(edit.next_connector_id());
     counters.next_shell = u64::from(edit.next_shell_id());
+    counters.next_solid = u64::from(edit.next_solid_id());
     // Section/material ids are `u64` in both representations.  The app's
     // counters may already be ahead of `max(id) + 1` (retired ids), and the
     // dedup path may have allocated above them, so take the largest floor.
@@ -1575,6 +1676,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     let next_combination = saturating_counter(counters.next_load_combination);
     let next_connector = saturating_counter(counters.next_connector);
     let next_shell = saturating_counter(counters.next_shell);
+    let next_solid = saturating_counter(counters.next_solid);
 
     // ── Shells and their pressures ────────────────────────────────────
     // Node order, material reference, thickness and shear correction cross
@@ -1604,6 +1706,47 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
         ));
     }
 
+    // ── Solids and their body loads ───────────────────────────────────
+    let mut solid_tet4s = Vec::with_capacity(model.solid_tet4s().len());
+    for solid in model.solid_tet4s() {
+        solid_tet4s.push(EditSolidTet4 {
+            id: SolidId(to_u32(solid.id.0, "solid")?),
+            nodes: [
+                NodeId(to_u32(solid.nodes[0].0, "node")?),
+                NodeId(to_u32(solid.nodes[1].0, "node")?),
+                NodeId(to_u32(solid.nodes[2].0, "node")?),
+                NodeId(to_u32(solid.nodes[3].0, "node")?),
+            ],
+            material_id: Some(solid.material),
+        });
+    }
+    let mut solid_hex8s = Vec::with_capacity(model.solid_hex8s().len());
+    for solid in model.solid_hex8s() {
+        solid_hex8s.push(EditSolidHex8 {
+            id: SolidId(to_u32(solid.id.0, "solid")?),
+            nodes: [
+                NodeId(to_u32(solid.nodes[0].0, "node")?),
+                NodeId(to_u32(solid.nodes[1].0, "node")?),
+                NodeId(to_u32(solid.nodes[2].0, "node")?),
+                NodeId(to_u32(solid.nodes[3].0, "node")?),
+                NodeId(to_u32(solid.nodes[4].0, "node")?),
+                NodeId(to_u32(solid.nodes[5].0, "node")?),
+                NodeId(to_u32(solid.nodes[6].0, "node")?),
+                NodeId(to_u32(solid.nodes[7].0, "node")?),
+            ],
+            material_id: Some(solid.material),
+        });
+    }
+    let mut solid_loads = Vec::with_capacity(model.solid_loads().len());
+    for load in model.solid_loads() {
+        solid_loads.push((
+            SolidId(to_u32(load.solid.0, "solid")?),
+            load.direction,
+            load.magnitude,
+            LoadCaseId(to_u32(load.case.0, "load case")?),
+        ));
+    }
+
     let active_case = LoadCaseId(load_cases[0].id.0);
     *edit = EditModel::from_parts(
         nodes,
@@ -1623,6 +1766,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     edit.restore_connectors(springs, ground_springs);
     edit.restore_connector_counter(next_connector);
     edit.restore_shells(shells, shell_pressures, next_shell);
+    edit.restore_solids(solid_tet4s, solid_hex8s, solid_loads, next_solid);
     edit.restore_section_material_tables(
         section_table,
         material_table,
@@ -1906,6 +2050,34 @@ pub fn frame_load_cases(
             case.add_shell_load(FrameShellLoad {
                 shell: idx,
                 pressure: *pressure,
+            })
+            .map_err(load_build)?;
+        }
+
+        // Solid body loads. `solid_index` numbers Tet4s first then Hex8s,
+        // exactly how `to_frame_model_for_case` adds them (and therefore how
+        // the prepared stiffness model numbers its solids).  The app stores the
+        // **total** force, the core wants force per unit volume.
+        for (solid, direction, magnitude, c) in edit.solid_loads_all() {
+            if *c != case_def.id {
+                continue;
+            }
+            let idx = edit
+                .solid_index(*solid)
+                .ok_or(EditError::SolidNotFound(*solid))?;
+            let volume = edit
+                .solid_volume(*solid)
+                .ok_or(EditError::SolidNotFound(*solid))?;
+            if volume <= 0.0 {
+                return Err(EditError::InvalidSolidGeometry(format!(
+                    "solid So{} has non-positive volume",
+                    solid.0
+                )));
+            }
+            case.add_solid_load(FrameSolidLoad {
+                element: idx,
+                direction: *direction,
+                magnitude: *magnitude / volume,
             })
             .map_err(load_build)?;
         }
@@ -2276,6 +2448,84 @@ mod tests {
             assert_eq!(a.fy.to_bits(), b.fy.to_bits());
             assert_eq!(a.fz.to_bits(), b.fz.to_bits());
         }
+    }
+
+    /// Solids and their body loads survive the v5 round trip: geometry, shared
+    /// id space, material reference, normalised direction, total force and the
+    /// `next_solid` counter.
+    #[test]
+    fn solids_and_body_loads_round_trip() {
+        use crate::edit_model::EditSolidKind;
+
+        let mut original = EditModel::new();
+        let material = original
+            .add_material("Steel", 200e9, 80e9, 7850.0)
+            .expect("material");
+        let t0 = original.add_node(0.0, 0.0, 0.0).unwrap();
+        let t1 = original.add_node(1.0, 0.0, 0.0).unwrap();
+        let t2 = original.add_node(0.0, 1.0, 0.0).unwrap();
+        let t3 = original.add_node(0.0, 0.0, 1.0).unwrap();
+        let tet = original
+            .add_solid_tet4([t0, t1, t2, t3], Some(material))
+            .unwrap();
+
+        let base = [
+            (2.0, 0.0, 0.0),
+            (3.0, 0.0, 0.0),
+            (3.0, 1.0, 0.0),
+            (2.0, 1.0, 0.0),
+            (2.0, 0.0, 1.0),
+            (3.0, 0.0, 1.0),
+            (3.0, 1.0, 1.0),
+            (2.0, 1.0, 1.0),
+        ];
+        let mut hex_nodes = [t0; 8];
+        for (slot, (x, y, z)) in base.into_iter().enumerate() {
+            hex_nodes[slot] = original.add_node(x, y, z).unwrap();
+        }
+        let hex = original
+            .add_solid_hex8(hex_nodes, Some(material))
+            .unwrap();
+        original
+            .set_solid_load(tet, [0.0, -2.0, 0.0], 1.0e3)
+            .unwrap();
+        original
+            .set_solid_load(hex, [0.0, 0.0, 1.0], -2.0e3)
+            .unwrap();
+
+        let (model, forward) = to_model(&original);
+        model.validate().expect("bridged model must validate");
+        assert!(forward.is_empty(), "solids must be lossless: {forward:?}");
+
+        let mut rebuilt = EditModel::new();
+        let backward = apply_to_edit(&mut rebuilt, &model).expect("apply");
+        assert!(
+            backward.is_empty(),
+            "solid return trip must be lossless: {backward:?}"
+        );
+        assert_eq!(rebuilt.n_solids(), 2);
+        assert_eq!(rebuilt.solid_kind(tet), Some(EditSolidKind::Tet4));
+        assert_eq!(rebuilt.solid_kind(hex), Some(EditSolidKind::Hex8));
+        assert_eq!(
+            rebuilt.solid_nodes(tet).unwrap(),
+            original.solid_nodes(tet).unwrap()
+        );
+        assert_eq!(
+            rebuilt.solid_material(tet),
+            Some(Some(material)),
+            "material reference survives"
+        );
+        assert_eq!(
+            rebuilt.solid_load(tet),
+            Some(([0.0, -1.0, 0.0], 1.0e3)),
+            "direction is normalised, magnitude is the total force"
+        );
+        assert_eq!(rebuilt.solid_load(hex), Some(([0.0, 0.0, 1.0], -2.0e3)));
+        assert_eq!(
+            rebuilt.next_solid_id(),
+            original.next_solid_id(),
+            "the shared solid counter survives"
+        );
     }
 
     #[test]

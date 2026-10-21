@@ -1253,12 +1253,16 @@ fn show_selection_geometry(app: &mut ViewportApp, ui: &mut egui::Ui) {
             Some(SelectionState::Member(id)) => show_member_geometry(app, ui, id),
             // A selected shell (mutually exclusive with the node/member
             // selection) shows the shell property panel.
+            _ if set.is_empty() && app.selected_solid().is_some() => {
+                let solid = app.selected_solid().expect("checked in the guard");
+                super::solids::show_solid_property_panel(app, ui, solid);
+            }
             _ if set.is_empty() && app.selected_shell().is_some() => {
                 let shell = app.selected_shell().expect("checked in the guard");
                 super::shells::show_shell_property_panel(app, ui, shell);
             }
             _ if set.is_empty() => {
-                ui.label("Nothing selected. Click a node, member or shell.");
+                ui.label("Nothing selected. Click a node, member, shell or solid.");
             }
             _ => show_multi_selection(app, ui, &set),
         });
@@ -2502,11 +2506,14 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
             _ if set.is_empty() => {
                 // A selected shell edits its pressure here (the shell property
-                // panel itself lives in the Model module's Selection).
-                if let Some(shell) = app.selected_shell() {
+                // panel itself lives in the Model module's Selection).  A
+                // selected solid edits its body load.
+                if let Some(solid) = app.selected_solid() {
+                    super::solids::show_solid_body_load_panel(app, ui, solid);
+                } else if let Some(shell) = app.selected_shell() {
                     super::shells::show_shell_pressure_panel(app, ui, shell);
                 } else {
-                    ui.label("Nothing selected. Click a node, member or shell.");
+                    ui.label("Nothing selected. Click a node, member, shell or solid.");
                 }
             }
             _ => {

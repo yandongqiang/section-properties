@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use crate::edit_model::{
-    EditModel, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId,
-    ShellId, SupportSpec,
+    EditModel, EditSolidKind, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
+    NodalLoadSpec, NodeId, ShellId, SolidId, SupportSpec,
 };
 use crate::project::Vec3;
 use structural_analysis::{FemError, FrameAnalysisResult3D, FrameShellContour};
@@ -748,6 +748,120 @@ pub fn quad_normal(corners: &[Vec3; 4]) -> Vec3 {
     normalise(cross(sub(corners[2], corners[0]), sub(corners[3], corners[0])))
 }
 
+/// Display geometry of a solid element (`Tet4` or `Hex8`).
+///
+/// Corners are node positions in element order, so a solid feeds the same
+/// bounding box / fit-to-view path as shells.  [`triangles`](Self::triangles)
+/// returns **outward-facing** boundary triangles (CCW seen from outside), which
+/// the GPU renderer draws with back-face culling exactly like member prisms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolidCell {
+    /// Stable solid ID (survives edits).
+    pub id: SolidId,
+    /// Tet4 or Hex8 (also fixes how many of [`nodes`](Self::nodes) are used).
+    pub kind: EditSolidKind,
+    /// Node indices into [`ViewportScene::node_positions`], in element order.
+    pub nodes: [usize; 8],
+    /// Undeformed corner positions (only the first 4 are used for a `Tet4`).
+    pub corners: [Vec3; 8],
+}
+
+impl SolidCell {
+    /// Number of corner nodes: 4 for a `Tet4`, 8 for a `Hex8`.
+    pub fn vertex_count(&self) -> usize {
+        match self.kind {
+            EditSolidKind::Tet4 => 4,
+            EditSolidKind::Hex8 => 8,
+        }
+    }
+
+    /// Used node indices (4 or 8).
+    pub fn node_indices(&self) -> &[usize] {
+        &self.nodes[..self.vertex_count()]
+    }
+
+    /// Used corners (4 or 8).
+    pub fn used_corners(&self) -> &[Vec3] {
+        &self.corners[..self.vertex_count()]
+    }
+
+    /// Centroid (mean of the used corners).
+    pub fn centre(&self) -> Vec3 {
+        let corners = self.used_corners();
+        let mut centre = [0.0; 3];
+        for corner in corners {
+            for axis in 0..3 {
+                centre[axis] += corner[axis];
+            }
+        }
+        let n = corners.len() as f64;
+        [centre[0] / n, centre[1] / n, centre[2] / n]
+    }
+
+    /// Outward-facing boundary triangles (4 for a `Tet4`, 12 for a `Hex8`).
+    ///
+    /// Winding follows the element convention: a `Tet4`'s positive volume puts
+    /// node 3 above the `0-1-2` base (CCW seen from node 3); a `Hex8`'s bottom
+    /// face `0-1-2-3` is CCW seen from the top face `4-5-6-7`.
+    pub fn triangles(&self) -> Vec<[Vec3; 3]> {
+        let c = &self.corners;
+        match self.kind {
+            EditSolidKind::Tet4 => vec![
+                [c[0], c[2], c[1]],
+                [c[0], c[1], c[3]],
+                [c[1], c[2], c[3]],
+                [c[0], c[3], c[2]],
+            ],
+            EditSolidKind::Hex8 => {
+                let quads = [
+                    [0, 3, 2, 1],
+                    [4, 5, 6, 7],
+                    [0, 1, 5, 4],
+                    [1, 2, 6, 5],
+                    [2, 3, 7, 6],
+                    [3, 0, 4, 7],
+                ];
+                let mut triangles = Vec::with_capacity(12);
+                for [a, b, cnode, d] in quads {
+                    triangles.push([c[a], c[b], c[cnode]]);
+                    triangles.push([c[a], c[cnode], c[d]]);
+                }
+                triangles
+            }
+        }
+    }
+
+    /// Boundary edges for the selection outline (6 for a `Tet4`, 12 for a
+    /// `Hex8`), deduplicated.
+    pub fn boundary_edges(&self) -> Vec<[Vec3; 2]> {
+        let c = &self.corners;
+        match self.kind {
+            EditSolidKind::Tet4 => vec![
+                [c[0], c[1]],
+                [c[1], c[2]],
+                [c[2], c[0]],
+                [c[0], c[3]],
+                [c[1], c[3]],
+                [c[2], c[3]],
+            ],
+            EditSolidKind::Hex8 => vec![
+                [c[0], c[1]],
+                [c[1], c[2]],
+                [c[2], c[3]],
+                [c[3], c[0]],
+                [c[4], c[5]],
+                [c[5], c[6]],
+                [c[6], c[7]],
+                [c[7], c[4]],
+                [c[0], c[4]],
+                [c[1], c[5]],
+                [c[2], c[6]],
+                [c[3], c[7]],
+            ],
+        }
+    }
+}
+
 /// Stable display geometry.
 #[derive(Debug, Clone)]
 pub struct ViewportScene {
@@ -794,6 +908,10 @@ pub struct ViewportScene {
     /// yet, so the shell highlight channel lives here.  B4b-2b (shell
     /// create/select) sets this from its pick; a scene rebuild resets it.
     pub selected_shell: Option<ShellId>,
+    /// Solid elements as display cells (parallel to the model's solids).
+    pub solids: Vec<SolidCell>,
+    /// View-only selected solid, if any.
+    pub selected_solid: Option<SolidId>,
     /// Loads that produced the currently displayed result, for the
     /// internal-force sampler.  Defaults to the **active load case**; the app
     /// replaces it with the displayed case's or combination's effective set
@@ -890,6 +1008,62 @@ impl ViewportScene {
             .map(|shell| model.shell_pressure(shell.id))
             .collect();
 
+        // Solid display cells.  Both kinds share one id space; a solid whose
+        // nodes cannot be resolved is skipped (defensive, the model validates).
+        let mut solids: Vec<SolidCell> = Vec::new();
+        for solid in model.solid_tet4s() {
+            let mut nodes = [0usize; 8];
+            let mut ok = true;
+            for (slot, &node) in solid.nodes.iter().enumerate() {
+                match model.node_index(node) {
+                    Some(index) => nodes[slot] = index,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let mut corners = [[0.0; 3]; 8];
+            for slot in 0..4 {
+                corners[slot] = node_positions[nodes[slot]];
+            }
+            solids.push(SolidCell {
+                id: solid.id,
+                kind: EditSolidKind::Tet4,
+                nodes,
+                corners,
+            });
+        }
+        for solid in model.solid_hex8s() {
+            let mut nodes = [0usize; 8];
+            let mut ok = true;
+            for (slot, &node) in solid.nodes.iter().enumerate() {
+                match model.node_index(node) {
+                    Some(index) => nodes[slot] = index,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let mut corners = [[0.0; 3]; 8];
+            for slot in 0..8 {
+                corners[slot] = node_positions[nodes[slot]];
+            }
+            solids.push(SolidCell {
+                id: solid.id,
+                kind: EditSolidKind::Hex8,
+                nodes,
+                corners,
+            });
+        }
+
         Self {
             node_positions,
             node_ids,
@@ -904,6 +1078,8 @@ impl ViewportScene {
             shells,
             shell_pressures,
             selected_shell: None,
+            solids,
+            selected_solid: None,
             diagram_loads,
         }
     }
@@ -1007,6 +1183,39 @@ impl ViewportScene {
         self.selected_shell == Some(id)
     }
 
+    /// Number of solid elements.
+    pub fn n_solids(&self) -> usize {
+        self.solids.len()
+    }
+
+    /// The solid at `index`, if any.
+    pub fn solid_cell(&self, index: usize) -> Option<&SolidCell> {
+        self.solids.get(index)
+    }
+
+    /// Look up the Vec index for a stable solid ID.
+    pub fn solid_index(&self, id: SolidId) -> Option<usize> {
+        self.solids.iter().position(|cell| cell.id == id)
+    }
+
+    /// Flat triangle list of every solid's boundary (outward winding).
+    pub fn solid_triangles(&self) -> Vec<[Vec3; 3]> {
+        self.solids
+            .iter()
+            .flat_map(|cell| cell.triangles())
+            .collect()
+    }
+
+    /// Mark `id` as the (view-only) selected solid, or clear with `None`.
+    pub fn set_selected_solid(&mut self, id: Option<SolidId>) {
+        self.selected_solid = id;
+    }
+
+    /// Is this solid the selected one?
+    pub fn is_solid_selected(&self, id: SolidId) -> bool {
+        self.selected_solid == Some(id)
+    }
+
     /// Look up the Vec index for a stable node ID.
     pub fn node_index(&self, id: NodeId) -> Option<usize> {
         self.node_ids.iter().position(|&nid| nid == id)
@@ -1032,7 +1241,7 @@ impl ViewportScene {
     /// and fit-to-view has a real extent.  Returns `([0;3],[0;3])` for an
     /// empty scene.
     pub fn bounding_box(&self) -> (Vec3, Vec3) {
-        if self.node_positions.is_empty() && self.shells.is_empty() {
+        if self.node_positions.is_empty() && self.shells.is_empty() && self.solids.is_empty() {
             return ([0.0; 3], [0.0; 3]);
         }
         let mut min = [f64::INFINITY; 3];
@@ -1052,6 +1261,11 @@ impl ViewportScene {
         }
         for quad in &self.shells {
             for corner in &quad.corners {
+                include(corner);
+            }
+        }
+        for cell in &self.solids {
+            for corner in cell.used_corners() {
                 include(corner);
             }
         }
@@ -1148,6 +1362,40 @@ impl ViewportScene {
             }
             for axis in 0..3 {
                 corners[slot][axis] = quad.corners[slot][axis] + scale * d[axis];
+            }
+        }
+        Some(corners)
+    }
+
+    /// Deformed corners of solid `solid_idx`: `corner + scale · u(node)`.
+    ///
+    /// Uses the corner translations only (a piecewise-linear display of the
+    /// element), like [`deformed_shell_corners`](Self::deformed_shell_corners).
+    /// Non-finite or missing DOFs keep the undeformed corner.
+    pub fn deformed_solid_corners(
+        &self,
+        solid_idx: usize,
+        displacements: &[f64],
+        scale: f64,
+    ) -> Option<[Vec3; 8]> {
+        let cell = self.solids.get(solid_idx)?;
+        let mut corners = cell.corners;
+        for slot in 0..cell.vertex_count() {
+            let node = cell.nodes[slot];
+            let base = node * 6;
+            if base + 2 >= displacements.len() {
+                continue;
+            }
+            let d = [
+                displacements[base],
+                displacements[base + 1],
+                displacements[base + 2],
+            ];
+            if !d.iter().all(|v| v.is_finite()) || !scale.is_finite() {
+                continue;
+            }
+            for axis in 0..3 {
+                corners[slot][axis] = cell.corners[slot][axis] + scale * d[axis];
             }
         }
         Some(corners)
@@ -1450,6 +1698,8 @@ mod tests {
             shells: vec![],
             shell_pressures: vec![],
             selected_shell: None,
+            solids: vec![],
+            selected_solid: None,
             diagram_loads: MemberLoadSet::default(),
         }
     }
@@ -1478,6 +1728,8 @@ mod tests {
             shells: vec![],
             shell_pressures: vec![],
             selected_shell: None,
+            solids: vec![],
+            selected_solid: None,
             diagram_loads: MemberLoadSet::default(),
         };
         let (min, max) = s.bounding_box();
@@ -1514,6 +1766,8 @@ mod tests {
             shells: vec![],
             shell_pressures: vec![],
             selected_shell: None,
+            solids: vec![],
+            selected_solid: None,
             diagram_loads: MemberLoadSet::default(),
         };
         assert_eq!(s.projection_range([1.0, 0.0, 0.0]), (0.0, 0.0));

@@ -10,7 +10,10 @@
 
 use std::collections::HashMap;
 
-use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D, SpringStiffness};
+use structural_analysis::{
+    Dof3D, EndReleases3D, FrameModel3D, FrameSection3D, NodeDofSet, SolidMaterial,
+    SpringStiffness,
+};
 use structural_model::{MaterialId, SectionId};
 
 /// Tolerance for detecting near-parallel reference vectors.
@@ -41,6 +44,22 @@ pub struct ConnectorId(pub u32);
 /// Stable shell identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShellId(pub u32);
+
+/// Stable solid identifier.
+///
+/// `Tet4` and `Hex8` solids share one id space (as in schema v5 and the
+/// analysis core), so a `SolidId` always names exactly one element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SolidId(pub u32);
+
+/// Which continuum element a [`SolidId`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EditSolidKind {
+    /// Four-node tetrahedron.
+    Tet4,
+    /// Eight-node hexahedron.
+    Hex8,
+}
 
 /// Stable load-case / load-combination identifier.
 ///
@@ -189,6 +208,31 @@ pub struct EditShell {
     pub thickness: f64,
     /// Mindlin shear correction factor, in `(0, 1]` (default `5/6`).
     pub shear_correction: f64,
+}
+
+/// A four-node tetrahedron (`Tet4`) continuum element.
+///
+/// `nodes[0..3]` are counter-clockwise **seen from node 3** (right-hand rule),
+/// so the signed volume `det[p1−p0, p2−p0, p3−p0] / 6` is positive.  The
+/// material is a table reference; a `None` material is allowed while building,
+/// but the analysis refuses it rather than guessing `E` / `ν`.
+#[derive(Debug, Clone, Copy)]
+pub struct EditSolidTet4 {
+    pub id: SolidId,
+    pub nodes: [NodeId; 4],
+    pub material_id: Option<MaterialId>,
+}
+
+/// An eight-node hexahedron (`Hex8`) continuum element.
+///
+/// Node order is the **bottom face counter-clockwise, then the top face in the
+/// same order**.  Every face is wound outward.  The material rule is the same
+/// as [`EditSolidTet4`].
+#[derive(Debug, Clone, Copy)]
+pub struct EditSolidHex8 {
+    pub id: SolidId,
+    pub nodes: [NodeId; 8],
+    pub material_id: Option<MaterialId>,
 }
 
 /// A named static load case (one independent pattern of loads).
@@ -469,6 +513,22 @@ pub enum EditError {
     },
     /// The node is referenced by these shells; `delete_node` refuses.
     NodeInUseByShells(Vec<ShellId>),
+    /// Solid ID not found in the model.
+    SolidNotFound(SolidId),
+    /// A solid's node set or geometry is unusable.
+    InvalidSolidGeometry(String),
+    /// A solid has no material table entry, so it cannot be analysed (the app
+    /// refuses to guess `E`/`ν`).
+    SolidMaterialMissing(SolidId),
+    /// A solid body load has a non-finite value or a zero direction.
+    InvalidSolidLoad(String),
+    /// The material is still referenced by these solids; deletion is refused.
+    MaterialInUseBySolids {
+        material: MaterialId,
+        solids: Vec<SolidId>,
+    },
+    /// The node is referenced by these solids; `delete_node` refuses.
+    NodeInUseBySolids(Vec<SolidId>),
 }
 
 impl EditError {
@@ -564,6 +624,27 @@ impl EditError {
             EditError::NodeInUseByShells(shells) => {
                 let ids: Vec<String> = shells.iter().map(|s| format!("SH{}", s.0)).collect();
                 format!("Node is referenced by shell(s): {}", ids.join(", "))
+            }
+            EditError::SolidNotFound(id) => format!("Solid So{} not found", id.0),
+            EditError::InvalidSolidGeometry(detail) => {
+                format!("Invalid solid geometry: {detail}")
+            }
+            EditError::SolidMaterialMissing(id) => format!(
+                "Solid So{} has no material; assign a model material before solving",
+                id.0
+            ),
+            EditError::InvalidSolidLoad(detail) => format!("Invalid solid body load: {detail}"),
+            EditError::MaterialInUseBySolids { material, solids } => {
+                let ids: Vec<String> = solids.iter().map(|s| format!("So{}", s.0)).collect();
+                format!(
+                    "Material Mat{} is still assigned to solid(s) {}; reassign or delete them first",
+                    material.0,
+                    ids.join(", ")
+                )
+            }
+            EditError::NodeInUseBySolids(solids) => {
+                let ids: Vec<String> = solids.iter().map(|s| format!("So{}", s.0)).collect();
+                format!("Node is referenced by solid(s): {}", ids.join(", "))
             }
         }
     }
@@ -790,12 +871,19 @@ pub struct EditModel {
     shells: Vec<EditShell>,
     /// Case-tagged shell pressures: `(shell, pressure [N/m²], case)`.
     shell_pressures: Vec<(ShellId, f64, LoadCaseId)>,
+    /// Four-node tetrahedron solids, in insertion order.
+    solid_tet4s: Vec<EditSolidTet4>,
+    /// Eight-node hexahedron solids, in insertion order.
+    solid_hex8s: Vec<EditSolidHex8>,
+    /// Case-tagged solid body loads: `(solid, unit direction, total force N, case)`.
+    solid_loads: Vec<(SolidId, [f64; 3], f64, LoadCaseId)>,
     next_case_id: u32,
     next_combo_id: u32,
     next_node_id: u32,
     next_member_id: u32,
     next_connector_id: u32,
     next_shell_id: u32,
+    next_solid_id: u32,
     next_section_id: u64,
     next_material_id: u64,
     revision: u64,
@@ -833,12 +921,16 @@ impl EditModel {
             ground_springs: Vec::new(),
             shells: Vec::new(),
             shell_pressures: Vec::new(),
+            solid_tet4s: Vec::new(),
+            solid_hex8s: Vec::new(),
+            solid_loads: Vec::new(),
             next_case_id: 1,
             next_combo_id: 0,
             next_node_id: 0,
             next_member_id: 0,
             next_connector_id: 0,
             next_shell_id: 0,
+            next_solid_id: 0,
             next_section_id: 1,
             next_material_id: 1,
             revision: 0,
@@ -898,12 +990,16 @@ impl EditModel {
             ground_springs: Vec::new(),
             shells: Vec::new(),
             shell_pressures: Vec::new(),
+            solid_tet4s: Vec::new(),
+            solid_hex8s: Vec::new(),
+            solid_loads: Vec::new(),
             next_case_id,
             next_combo_id,
             next_node_id,
             next_member_id,
             next_connector_id: 0,
             next_shell_id: 0,
+            next_solid_id: 0,
             next_section_id: 1,
             next_material_id: 1,
             revision: 0,
@@ -965,6 +1061,32 @@ impl EditModel {
         self.next_shell_id = self.next_shell_id.max(next_shell).max(floor);
         self.shells = shells;
         self.shell_pressures = shell_pressures;
+    }
+
+    /// Restore the solid lists and their body loads.
+    ///
+    /// Intended for deserialization (the v5 bridge) after
+    /// [`from_parts`](Self::from_parts): the caller has already validated the
+    /// node/material references.  `Tet4` and `Hex8` share one id space, so the
+    /// allocator floor is the maximum id across both lists.
+    pub fn restore_solids(
+        &mut self,
+        solid_tet4s: Vec<EditSolidTet4>,
+        solid_hex8s: Vec<EditSolidHex8>,
+        solid_loads: Vec<(SolidId, [f64; 3], f64, LoadCaseId)>,
+        next_solid: u32,
+    ) {
+        let floor = solid_tet4s
+            .iter()
+            .map(|solid| solid.id.0)
+            .chain(solid_hex8s.iter().map(|solid| solid.id.0))
+            .max()
+            .map(|id| id.saturating_add(1))
+            .unwrap_or(0);
+        self.next_solid_id = self.next_solid_id.max(next_solid).max(floor);
+        self.solid_tet4s = solid_tet4s;
+        self.solid_hex8s = solid_hex8s;
+        self.solid_loads = solid_loads;
     }
 
     // ── Shells ────────────────────────────────────────────────────────
@@ -1232,6 +1354,328 @@ impl EditModel {
             .iter()
             .filter(|(_, _, c)| *c == self.active_case)
             .count()
+    }
+
+    // ── Solids ────────────────────────────────────────────────────────
+
+    /// All four-node tetrahedron solids, in insertion order.
+    pub fn solid_tet4s(&self) -> &[EditSolidTet4] {
+        &self.solid_tet4s
+    }
+
+    /// All eight-node hexahedron solids, in insertion order.
+    pub fn solid_hex8s(&self) -> &[EditSolidHex8] {
+        &self.solid_hex8s
+    }
+
+    /// Number of solid elements of both kinds.
+    pub fn n_solids(&self) -> usize {
+        self.solid_tet4s.len() + self.solid_hex8s.len()
+    }
+
+    /// Next solid id the model will allocate (never reused).
+    pub fn next_solid_id(&self) -> u32 {
+        self.next_solid_id
+    }
+
+    /// Which kind a solid id names, if it exists.
+    pub fn solid_kind(&self, id: SolidId) -> Option<EditSolidKind> {
+        if self.solid_tet4s.iter().any(|solid| solid.id == id) {
+            Some(EditSolidKind::Tet4)
+        } else if self.solid_hex8s.iter().any(|solid| solid.id == id) {
+            Some(EditSolidKind::Hex8)
+        } else {
+            None
+        }
+    }
+
+    /// A solid's node list, in element order.
+    pub fn solid_nodes(&self, id: SolidId) -> Option<Vec<NodeId>> {
+        if let Some(solid) = self.solid_tet4s.iter().find(|solid| solid.id == id) {
+            return Some(solid.nodes.to_vec());
+        }
+        self.solid_hex8s
+            .iter()
+            .find(|solid| solid.id == id)
+            .map(|solid| solid.nodes.to_vec())
+    }
+
+    /// A solid's material table entry (`None` when unassigned or missing).
+    pub fn solid_material(&self, id: SolidId) -> Option<Option<MaterialId>> {
+        if let Some(solid) = self.solid_tet4s.iter().find(|solid| solid.id == id) {
+            return Some(solid.material_id);
+        }
+        self.solid_hex8s
+            .iter()
+            .find(|solid| solid.id == id)
+            .map(|solid| solid.material_id)
+    }
+
+    /// Add a four-node tetrahedron and return its stable id.
+    pub fn add_solid_tet4(
+        &mut self,
+        nodes: [NodeId; 4],
+        material_id: Option<MaterialId>,
+    ) -> Result<SolidId, EditError> {
+        self.validate_solid_nodes(&nodes)?;
+        self.validate_solid_material(material_id)?;
+        let coords = self.solid_coords(&nodes);
+        structural_model::validate_tet4_geometry(&coords)
+            .map_err(|message| EditError::InvalidSolidGeometry(message.to_string()))?;
+        let id = SolidId(self.next_solid_id);
+        self.next_solid_id = self.next_solid_id.saturating_add(1);
+        self.solid_tet4s.push(EditSolidTet4 {
+            id,
+            nodes,
+            material_id,
+        });
+        self.bump_revision();
+        Ok(id)
+    }
+
+    /// Add an eight-node hexahedron and return its stable id.
+    pub fn add_solid_hex8(
+        &mut self,
+        nodes: [NodeId; 8],
+        material_id: Option<MaterialId>,
+    ) -> Result<SolidId, EditError> {
+        self.validate_solid_nodes(&nodes)?;
+        self.validate_solid_material(material_id)?;
+        let coords = self.solid_coords(&nodes);
+        structural_model::validate_hex8_geometry(&coords)
+            .map_err(|message| EditError::InvalidSolidGeometry(message.to_string()))?;
+        let id = SolidId(self.next_solid_id);
+        self.next_solid_id = self.next_solid_id.saturating_add(1);
+        self.solid_hex8s.push(EditSolidHex8 {
+            id,
+            nodes,
+            material_id,
+        });
+        self.bump_revision();
+        Ok(id)
+    }
+
+    /// Delete a solid (either kind) and its body loads.
+    pub fn remove_solid(&mut self, id: SolidId) -> Result<(), EditError> {
+        if self.solid_kind(id).is_none() {
+            return Err(EditError::SolidNotFound(id));
+        }
+        self.solid_tet4s.retain(|solid| solid.id != id);
+        self.solid_hex8s.retain(|solid| solid.id != id);
+        self.solid_loads.retain(|(solid, _, _, _)| *solid != id);
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Assign (or clear) a solid's material table entry.
+    pub fn set_solid_material(
+        &mut self,
+        id: SolidId,
+        material_id: Option<MaterialId>,
+    ) -> Result<(), EditError> {
+        self.validate_solid_material(material_id)?;
+        let current = self.solid_material(id).ok_or(EditError::SolidNotFound(id))?;
+        if current == material_id {
+            return Ok(());
+        }
+        if let Some(solid) = self.solid_tet4s.iter_mut().find(|solid| solid.id == id) {
+            solid.material_id = material_id;
+        } else if let Some(solid) = self.solid_hex8s.iter_mut().find(|solid| solid.id == id) {
+            solid.material_id = material_id;
+        }
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Signed volume of a solid (positive for the accepted node orders).
+    pub fn solid_volume(&self, id: SolidId) -> Option<f64> {
+        if let Some(solid) = self.solid_tet4s.iter().find(|solid| solid.id == id) {
+            let coords = self.solid_coords(&solid.nodes);
+            return Some(structural_model::tet4_signed_volume(&coords));
+        }
+        self.solid_hex8s
+            .iter()
+            .find(|solid| solid.id == id)
+            .map(|solid| structural_model::hex8_volume(&self.solid_coords(&solid.nodes)))
+    }
+
+    /// Analysis element index of a solid: Tet4s first (storage order), then
+    /// Hex8s, matching the order [`to_frame_model_for_case`] adds them.
+    pub fn solid_index(&self, id: SolidId) -> Option<usize> {
+        if let Some(index) = self.solid_tet4s.iter().position(|solid| solid.id == id) {
+            return Some(index);
+        }
+        self.solid_hex8s
+            .iter()
+            .position(|solid| solid.id == id)
+            .map(|index| self.solid_tet4s.len() + index)
+    }
+
+    /// Node references, distinctness and existence for either solid kind.
+    fn validate_solid_nodes<const N: usize>(&self, nodes: &[NodeId; N]) -> Result<(), EditError> {
+        for node in nodes {
+            if self.node(*node).is_none() {
+                return Err(EditError::NodeNotFound(*node));
+            }
+        }
+        for (index, node) in nodes.iter().enumerate() {
+            if nodes[index + 1..].contains(node) {
+                return Err(EditError::InvalidSolidGeometry(format!(
+                    "node N{} is used more than once",
+                    node.0
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// A solid's material must exist when one is assigned.
+    fn validate_solid_material(
+        &self,
+        material_id: Option<MaterialId>,
+    ) -> Result<(), EditError> {
+        if let Some(material) = material_id {
+            if self.material(material).is_none() {
+                return Err(EditError::MaterialNotFound(material));
+            }
+        }
+        Ok(())
+    }
+
+    /// Global coordinates of a solid's nodes, in element order.
+    fn solid_coords<const N: usize>(&self, nodes: &[NodeId; N]) -> [[f64; 3]; N] {
+        std::array::from_fn(|index| {
+            let node = self
+                .node(nodes[index])
+                .expect("validate_solid_nodes checked the nodes");
+            [node.x, node.y, node.z]
+        })
+    }
+
+    // ── Case-tagged solid body-load operations ────────────────────────
+
+    /// Set a solid's uniform body load in the **active** case: `direction`
+    /// (normalised here, must be non-zero) and the **total** force in newtons.
+    pub fn set_solid_load(
+        &mut self,
+        id: SolidId,
+        direction: [f64; 3],
+        magnitude: f64,
+    ) -> Result<(), EditError> {
+        if !magnitude.is_finite() {
+            return Err(EditError::InvalidSolidLoad(
+                "magnitude must be finite".into(),
+            ));
+        }
+        if direction.iter().any(|value| !value.is_finite()) {
+            return Err(EditError::InvalidSolidLoad(
+                "direction components must be finite".into(),
+            ));
+        }
+        let norm = direction[0].hypot(direction[1]).hypot(direction[2]);
+        if norm == 0.0 {
+            return Err(EditError::InvalidSolidLoad(
+                "direction must be a non-zero vector".into(),
+            ));
+        }
+        if self.solid_kind(id).is_none() {
+            return Err(EditError::SolidNotFound(id));
+        }
+        let unit = [
+            direction[0] / norm,
+            direction[1] / norm,
+            direction[2] / norm,
+        ];
+        let case = self.active_case;
+        if let Some((_, existing_direction, existing_magnitude, _)) = self
+            .solid_loads
+            .iter_mut()
+            .find(|(solid, _, _, c)| *solid == id && *c == case)
+        {
+            if *existing_direction == unit && *existing_magnitude == magnitude {
+                return Ok(());
+            }
+            *existing_direction = unit;
+            *existing_magnitude = magnitude;
+        } else {
+            self.solid_loads.push((id, unit, magnitude, case));
+        }
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Clear a solid's body load in the **active** case.
+    pub fn clear_solid_load(&mut self, id: SolidId) -> Result<(), EditError> {
+        if self.solid_kind(id).is_none() {
+            return Err(EditError::SolidNotFound(id));
+        }
+        let case = self.active_case;
+        let had_load = self
+            .solid_loads
+            .iter()
+            .any(|(solid, _, _, c)| *solid == id && *c == case);
+        if !had_load {
+            return Ok(());
+        }
+        self.solid_loads
+            .retain(|(solid, _, _, c)| !(*solid == id && *c == case));
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// A solid's body load in the **active** case: unit direction + total N.
+    pub fn solid_load(&self, id: SolidId) -> Option<([f64; 3], f64)> {
+        let case = self.active_case;
+        self.solid_loads
+            .iter()
+            .find(|(solid, _, _, c)| *solid == id && *c == case)
+            .map(|(_, direction, magnitude, _)| (*direction, *magnitude))
+    }
+
+    /// Body loads of the **active** case: solid id + unit direction + total N.
+    pub fn solid_loads(&self) -> Vec<(SolidId, [f64; 3], f64)> {
+        self.solid_loads
+            .iter()
+            .filter(|(_, _, _, c)| *c == self.active_case)
+            .map(|(solid, direction, magnitude, _)| (*solid, *direction, *magnitude))
+            .collect()
+    }
+
+    /// Body loads of **every** case, with their case tag.
+    pub fn solid_loads_all(&self) -> &[(SolidId, [f64; 3], f64, LoadCaseId)] {
+        &self.solid_loads
+    }
+
+    /// Body loads of a **specific** case.
+    pub fn solid_loads_in(&self, case: LoadCaseId) -> Vec<(SolidId, [f64; 3], f64)> {
+        self.solid_loads
+            .iter()
+            .filter(|(_, _, _, c)| *c == case)
+            .map(|(solid, direction, magnitude, _)| (*solid, *direction, *magnitude))
+            .collect()
+    }
+
+    /// Number of solid body-load records in the active case.
+    pub fn n_solid_loads(&self) -> usize {
+        self.solid_loads
+            .iter()
+            .filter(|(_, _, _, c)| *c == self.active_case)
+            .count()
+    }
+
+    /// Solids (either kind) whose node list includes `id`, in storage order.
+    pub fn solids_referencing_node(&self, id: NodeId) -> Vec<SolidId> {
+        self.solid_tet4s
+            .iter()
+            .filter(|solid| solid.nodes.contains(&id))
+            .map(|solid| solid.id)
+            .chain(
+                self.solid_hex8s
+                    .iter()
+                    .filter(|solid| solid.nodes.contains(&id))
+                    .map(|solid| solid.id),
+            )
+            .collect()
     }
 
     // ── Section / material identity tables ────────────────────────────
@@ -1596,6 +2040,24 @@ impl EditModel {
                 shells,
             });
         }
+        let solids: Vec<SolidId> = self
+            .solid_tet4s
+            .iter()
+            .filter(|solid| solid.material_id == Some(id))
+            .map(|solid| solid.id)
+            .chain(
+                self.solid_hex8s
+                    .iter()
+                    .filter(|solid| solid.material_id == Some(id))
+                    .map(|solid| solid.id),
+            )
+            .collect();
+        if !solids.is_empty() {
+            return Err(EditError::MaterialInUseBySolids {
+                material: id,
+                solids,
+            });
+        }
         self.materials.retain(|material| material.id != id);
         self.bump_revision();
         Ok(())
@@ -1805,12 +2267,16 @@ impl EditModel {
             ground_springs: Vec::new(),
             shells: Vec::new(),
             shell_pressures: Vec::new(),
+            solid_tet4s: Vec::new(),
+            solid_hex8s: Vec::new(),
+            solid_loads: Vec::new(),
             next_case_id: 1,
             next_combo_id: 0,
             next_node_id,
             next_member_id,
             next_connector_id: 0,
             next_shell_id: 0,
+            next_solid_id: 0,
             next_section_id: 1,
             next_material_id: 1,
             revision: 0,
@@ -2049,6 +2515,10 @@ impl EditModel {
         if !shells.is_empty() {
             return Err(EditError::NodeInUseByShells(shells));
         }
+        let solids = self.solids_referencing_node(id);
+        if !solids.is_empty() {
+            return Err(EditError::NodeInUseBySolids(solids));
+        }
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
@@ -2086,6 +2556,18 @@ impl EditModel {
         &mut self,
         id: NodeId,
     ) -> Result<(Vec<MemberId>, Vec<ShellId>), EditError> {
+        self.delete_node_cascade_with_solids(id)
+            .map(|(members, shells, _)| (members, shells))
+    }
+
+    /// Full cascade report: members, shells and solids removed with a node.
+    ///
+    /// Solids incident to the node are removed together with their body
+    /// loads.  One revision bump covers everything.
+    pub fn delete_node_cascade_with_solids(
+        &mut self,
+        id: NodeId,
+    ) -> Result<(Vec<MemberId>, Vec<ShellId>, Vec<SolidId>), EditError> {
         if self.nodes.iter().all(|n| n.id != id) {
             return Err(EditError::NodeNotFound(id));
         }
@@ -2096,21 +2578,26 @@ impl EditModel {
             .map(|m| m.id)
             .collect();
         let removed_shells = self.shells_referencing_node(id);
+        let removed_solids = self.solids_referencing_node(id);
         self.members.retain(|m| m.node_i != id && m.node_j != id);
         self.shells.retain(|shell| !shell.nodes.contains(&id));
+        self.solid_tet4s.retain(|solid| !solid.nodes.contains(&id));
+        self.solid_hex8s.retain(|solid| !solid.nodes.contains(&id));
         self.member_uniform_loads
             .retain(|(mid, _, _)| !removed.contains(mid));
         self.member_point_loads
             .retain(|(mid, _, _)| !removed.contains(mid));
         self.shell_pressures
             .retain(|(shell, _, _)| !removed_shells.contains(shell));
+        self.solid_loads
+            .retain(|(solid, _, _, _)| !removed_solids.contains(solid));
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
         self.springs.retain(|s| s.node_i != id && s.node_j != id);
         self.ground_springs.retain(|g| g.node != id);
         self.bump_revision();
-        Ok((removed, removed_shells))
+        Ok((removed, removed_shells, removed_solids))
     }
 
     /// Shells whose four corners include `id`, in storage order.
@@ -3593,6 +4080,12 @@ impl EditModel {
     ///
     /// **Shell self-weight is not applied**: the core has no shell mass, so
     /// `self_weight` covers frame members only.
+    ///
+    /// Solids are added in group order (all `Tet4`s, then all `Hex8`s) with
+    /// their material resolved to `E` / `ν`; a solid without a material is
+    /// refused with [`EditError::SolidMaterialMissing`].  Body loads are stored
+    /// as a total force and converted to force per unit volume by the element
+    /// volume.  Solid self-weight is not applied.
     pub fn to_frame_model_for_case(&self, case: LoadCaseId) -> Result<FrameModel3D, EditError> {
         let case_def = self
             .load_case(case)
@@ -3655,12 +4148,50 @@ impl EditModel {
             shell_id_to_idx.insert(shell.id, idx);
         }
 
+        // Solids reference a material table entry for `E` / `ν`, exactly like
+        // shells.  Both kinds share one id space; the analysis numbers them
+        // Tet4s first then Hex8s (the order added below), which is exactly
+        // `EditModel::solid_index`'s contract.
+        let mut solid_id_to_idx: HashMap<SolidId, usize> = HashMap::new();
+        for solid in &self.solid_tet4s {
+            let solid_material = self.solid_material_for_analysis(solid.material_id, solid.id)?;
+            let mut nodes = [0usize; 4];
+            for (index, node) in solid.nodes.iter().enumerate() {
+                nodes[index] = *id_to_idx
+                    .get(node)
+                    .ok_or(EditError::NodeNotFound(*node))?;
+            }
+            let idx = model
+                .add_solid_tet4(nodes, solid_material)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            solid_id_to_idx.insert(solid.id, idx);
+        }
+        for solid in &self.solid_hex8s {
+            let solid_material = self.solid_material_for_analysis(solid.material_id, solid.id)?;
+            let mut nodes = [0usize; 8];
+            for (index, node) in solid.nodes.iter().enumerate() {
+                nodes[index] = *id_to_idx
+                    .get(node)
+                    .ok_or(EditError::NodeNotFound(*node))?;
+            }
+            let idx = model
+                .add_solid_hex8(nodes, solid_material)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            solid_id_to_idx.insert(solid.id, idx);
+        }
+
         for (nid, spec) in &self.supports {
             let idx = *id_to_idx.get(nid).ok_or(EditError::NodeNotFound(*nid))?;
             if spec.is_fixed() {
-                model
-                    .fix_node(idx)
-                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+                // A solid-only node carries translations only, so "fixed" can
+                // only mean its three translations (the core rejects a
+                // rotational restraint on a DOF that does not exist).
+                if model.node_dof_set(idx) == Some(NodeDofSet::TranslationsOnly) {
+                    model.pin_node(idx)
+                } else {
+                    model.fix_node(idx)
+                }
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
             } else if spec.is_pinned() {
                 model
                     .pin_node(idx)
@@ -3763,6 +4294,29 @@ impl EditModel {
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
         }
 
+        // Solid body loads: the model stores the **total** force (N) along a
+        // unit direction; the analysis wants force per unit volume (N/m³).
+        for (solid, direction, magnitude, c) in &self.solid_loads {
+            if *c != case {
+                continue;
+            }
+            let idx = *solid_id_to_idx
+                .get(solid)
+                .ok_or(EditError::SolidNotFound(*solid))?;
+            let volume = self
+                .solid_volume(*solid)
+                .ok_or(EditError::SolidNotFound(*solid))?;
+            if volume <= 0.0 {
+                return Err(EditError::InvalidSolidGeometry(format!(
+                    "solid So{} has non-positive volume",
+                    solid.0
+                )));
+            }
+            model
+                .add_solid_load(idx, *direction, *magnitude / volume)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
         // Self weight: a global −Y line load of `w = ρ·g·A` per member length,
         // resolved into the member's (constant) local axes.  For a vertical
         // member this degenerates to a pure axial load, which is correct.
@@ -3782,6 +4336,20 @@ impl EditModel {
         }
 
         Ok(model)
+    }
+
+    /// Resolve a solid's material table entry to the analysis `E` / `ν`.
+    fn solid_material_for_analysis(
+        &self,
+        material_id: Option<MaterialId>,
+        solid: SolidId,
+    ) -> Result<SolidMaterial, EditError> {
+        let material_id = material_id.ok_or(EditError::SolidMaterialMissing(solid))?;
+        let material = self
+            .material(material_id)
+            .ok_or(EditError::MaterialNotFound(material_id))?;
+        SolidMaterial::new(material.e, poisson_from(material.e, material.g))
+            .map_err(|e| EditError::FrameModelBuild(format!("{e}")))
     }
 
     /// Append one member's self-weight line load to a `FrameModel3D`.
@@ -5250,6 +5818,83 @@ mod tests {
     }
 
     #[test]
+    fn to_frame_model_carries_solids_and_converts_body_loads() {
+        let mut m = EditModel::new();
+        let material = m.add_material("Steel", 200e9, 80e9, 7850.0).unwrap();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(1.0, 0.0, 0.0).unwrap();
+        let n2 = m.add_node(0.0, 1.0, 0.0).unwrap();
+        let n3 = m.add_node(0.0, 0.0, 1.0).unwrap();
+        let solid = m
+            .add_solid_tet4([n0, n1, n2, n3], Some(material))
+            .unwrap();
+        // 6000 N down (−Y): the schema stores the total force, the analysis
+        // wants N/m³, so the unit tetrahedron (V = 1/6 m³) carries 36000 N/m³.
+        m.set_solid_load(solid, [0.0, -2.0, 0.0], 6000.0).unwrap();
+
+        let frame = m.to_frame_model().unwrap();
+        assert_eq!(frame.n_solids(), 1);
+        let load = &frame.solid_loads()[0];
+        assert_eq!(load.element, 0);
+        assert_eq!(load.direction, [0.0, -1.0, 0.0], "direction normalised");
+        assert!(
+            (load.magnitude - 36_000.0).abs() < 1e-9,
+            "total force / volume, got {}",
+            load.magnitude
+        );
+    }
+
+    #[test]
+    fn solid_node_and_material_cascades_are_explicit() {
+        let mut m = EditModel::new();
+        let material = m.add_material("Steel", 200e9, 80e9, 7850.0).unwrap();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(1.0, 0.0, 0.0).unwrap();
+        let n2 = m.add_node(0.0, 1.0, 0.0).unwrap();
+        let n3 = m.add_node(0.0, 0.0, 1.0).unwrap();
+        let solid = m
+            .add_solid_tet4([n0, n1, n2, n3], Some(material))
+            .unwrap();
+        m.set_solid_load(solid, [0.0, -1.0, 0.0], 10.0).unwrap();
+
+        // A direct node delete refuses while a solid uses it.
+        assert!(matches!(
+            m.delete_node(n0),
+            Err(EditError::NodeInUseBySolids(found)) if found == vec![solid]
+        ));
+        // A direct material delete refuses while a solid uses it.
+        assert!(matches!(
+            m.delete_material(material),
+            Err(EditError::MaterialInUseBySolids { material: found, solids })
+                if found == material && solids == vec![solid]
+        ));
+
+        // The cascade removes the solid and its body load in one step.
+        let revision = m.revision();
+        let (_, _, solids) = m.delete_node_cascade_with_solids(n0).unwrap();
+        assert_eq!(solids, vec![solid]);
+        assert_eq!(m.n_solids(), 0);
+        assert_eq!(m.solid_load(solid), None);
+        assert_eq!(m.revision(), revision + 1, "one bump for the whole cascade");
+        // With no solid left, the material can go.
+        assert!(m.delete_material(material).is_ok());
+    }
+
+    #[test]
+    fn to_frame_model_refuses_a_solid_without_material() {
+        let mut m = EditModel::new();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(1.0, 0.0, 0.0).unwrap();
+        let n2 = m.add_node(0.0, 1.0, 0.0).unwrap();
+        let n3 = m.add_node(0.0, 0.0, 1.0).unwrap();
+        let solid = m.add_solid_tet4([n0, n1, n2, n3], None).unwrap();
+        assert!(matches!(
+            m.to_frame_model(),
+            Err(EditError::SolidMaterialMissing(found)) if found == solid
+        ));
+    }
+
+    #[test]
     fn to_frame_model_for_case_includes_only_that_case() {
         let mut m = EditModel::new();
         let a = m.add_node(0.0, 0.0, 0.0).unwrap();
@@ -5266,7 +5911,7 @@ mod tests {
         let fm_dl = m.to_frame_model_for_case(LoadCaseId(0)).unwrap();
         let fm_ll = m.to_frame_model_for_case(ll).unwrap();
         // A fixed-free model under a single load: the tip displacement must
-        // differ between cases (different loads → different response).
+        // differ between cases (different loads -> different response).
         let res_dl = fm_dl.solve().unwrap();
         let res_ll = fm_ll.solve().unwrap();
         assert_ne!(res_dl.displacements, res_ll.displacements);

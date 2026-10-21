@@ -2122,6 +2122,11 @@ impl ViewportApp {
                     scene.set_selected_shell(None);
                 }
             }
+            if let Some(solid) = scene.selected_solid {
+                if scene.solid_index(solid).is_none() {
+                    scene.set_selected_solid(None);
+                }
+            }
         }
     }
 

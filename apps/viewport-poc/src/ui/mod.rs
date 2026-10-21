@@ -21,6 +21,7 @@ pub mod palette;
 pub mod screenshot;
 pub mod section;
 pub mod shells;
+pub mod solids;
 pub mod status;
 pub mod table_window;
 pub mod theme;
