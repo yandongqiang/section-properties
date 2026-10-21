@@ -141,11 +141,20 @@ impl EnvelopeDiagramSource {
         component: DiagramComponent,
         xi: f64,
     ) -> Option<f64> {
+        self.forces_at(member, xi).map(|f| component.value(&f))
+    }
+
+    /// All six internal-force components of this source at `xi` (same statics
+    /// as [`value_at`](Self::value_at), which is a projection of this).
+    ///
+    /// Used by the design adapter, which needs the whole force vector at one
+    /// section rather than a single diagram ordinate.
+    pub fn forces_at(&self, member: usize, xi: f64) -> Option<SectionForces3D> {
         let length = self.member_length(member)?;
         let end_forces = self.result.member_end_forces(member).ok()?;
         let uniform = self.loads.uniform.get(member).copied().flatten();
         let point = self.loads.point.get(member).map(Vec::as_slice).unwrap_or(&[]);
-        section_forces_at(length, end_forces, xi, uniform, point).map(|f| component.value(&f))
+        section_forces_at(length, end_forces, xi, uniform, point)
     }
 }
 
@@ -303,13 +312,38 @@ pub fn envelope_diagram(
 }
 
 /// Member length from a solved result's geometry snapshot.
-fn member_length_of(result: &FrameAnalysisResult3D, member: usize) -> Option<f64> {
+pub(crate) fn member_length_of(result: &FrameAnalysisResult3D, member: usize) -> Option<f64> {
     let (ni, nj) = *result.member_nodes.get(member)?;
     let pi = result.node_coords.get(ni)?;
     let pj = result.node_coords.get(nj)?;
     let d = [pj.0 - pi.0, pj.1 - pi.1, pj.2 - pi.2];
     let length = d[0].hypot(d[1]).hypot(d[2]);
     length.is_finite().then_some(length)
+}
+
+/// Sample the internal forces of one member of a **solved** frame at
+/// normalized position `xi ∈ [0, 1]`.
+///
+/// This is the display-independent entry point to the same statics the
+/// diagram overlay uses ([`section_forces_at`]): the member's local end forces
+/// from `result` plus the loads that produced them.  `loads` must be the load
+/// set belonging to `result` (a case's own loads, a combination's factored
+/// sum, or — for an envelope — the retained sources, which this function does
+/// not handle; use [`EnvelopeDiagramSource::forces_at`] for those).
+///
+/// Returns `None` for an invalid member index, a degenerate member, or a
+/// sample that is not finite — never a silently clamped value.
+pub fn solved_member_forces(
+    result: &FrameAnalysisResult3D,
+    member: usize,
+    xi: f64,
+    loads: &MemberLoadSet,
+) -> Option<SectionForces3D> {
+    let length = member_length_of(result, member)?;
+    let end_forces = result.member_end_forces(member).ok()?;
+    let uniform = loads.uniform.get(member).copied().flatten();
+    let point = loads.point.get(member).map(Vec::as_slice).unwrap_or(&[]);
+    section_forces_at(length, end_forces, xi, uniform, point)
 }
 
 /// Recover section forces from a member's local end forces plus its applied

@@ -419,6 +419,22 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             ui.close_menu();
         }
         ui.separator();
+        // Panel openers: routes to a dock tab, not a second view of the model.
+        ui.label(theme::header("Panels"));
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::ShowDesignChecks),
+                egui::Button::new("Design: GB 50017 checks"),
+            )
+            .on_hover_text(
+                "Check every steel member at its worst section along the member                  and show the report in the Output dock",
+            )
+            .clicked()
+        {
+            app.execute_command(Command::ShowDesignChecks, ctx);
+            ui.close_menu();
+        }
+        ui.separator();
         // Section cut plane (Phase P5).
         ui.menu_button("Section cut", |ui| {
             let mut enabled = app.display.section_cut.enabled;

@@ -176,6 +176,8 @@ pub enum Command {
     RunAnalysis,
     /// Select the linear-solver backend.
     SolverBackend(SolverBackend),
+    /// Show the GB 50017 member checks of the displayed result in the dock.
+    ShowDesignChecks,
 
     // ── Selection ──
     /// Select every visible node and member.
@@ -210,7 +212,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 75] = [
+    pub const ALL: [Command; 76] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -282,6 +284,7 @@ impl Command {
         Command::SolverBackend(SolverBackend::SparseLu),
         Command::SolverBackend(SolverBackend::Cg),
         Command::SolverBackend(SolverBackend::Iccg),
+        Command::ShowDesignChecks,
         // Selection
         Command::SelectAll,
         // Boundary
@@ -343,6 +346,7 @@ impl Command {
             Command::SolverBackend(b) => {
                 format!("analysis.backend.{}", b.name().unwrap_or("auto"))
             }
+            Command::ShowDesignChecks => "design.gb50017".into(),
             Command::SelectAll => "selection.all".into(),
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
@@ -399,6 +403,7 @@ impl Command {
             Command::ToggleBottomDock => "Toggle Output Dock".into(),
             Command::RunAnalysis => "Run Analysis".into(),
             Command::SolverBackend(b) => format!("Solver Backend: {}", b.label()),
+            Command::ShowDesignChecks => "Design: GB 50017 checks".into(),
             Command::SelectAll => "Select All Visible".into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
@@ -451,7 +456,9 @@ impl Command {
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
             }
-            Command::RunAnalysis | Command::SolverBackend(_) => CommandCategory::Analysis,
+            Command::RunAnalysis | Command::SolverBackend(_) | Command::ShowDesignChecks => {
+                CommandCategory::Analysis
+            }
             Command::SelectAll => CommandCategory::Selection,
             Command::AddSupport
             | Command::AddNodeLoad
@@ -559,6 +566,11 @@ impl ViewportApp {
                 .analysis_result()
                 .is_none()
                 .then_some("No current analysis result to export"),
+            Command::ShowDesignChecks => self
+                .project
+                .analysis_result()
+                .is_none()
+                .then_some("No current analysis result to check"),
             Command::RendererGpu | Command::ToggleShading | Command::ToggleMsaa => {
                 (!gl_renderer::available()).then_some("GPU renderer unavailable")
             }
@@ -689,6 +701,13 @@ impl ViewportApp {
             // ── Analysis ──
             Command::RunAnalysis => self.run_solve(),
             Command::SolverBackend(backend) => self.project.set_solver_backend(backend),
+            Command::ShowDesignChecks => {
+                // Route to the Design module and open its dock tab: the panel
+                // is a *view* of the displayed result, not a second model.
+                self.select_module(WorkModule::Design);
+                self.bottom_tab = super::status::BottomTab::Design;
+                self.bottom_dock_collapsed = false;
+            }
             // ── Selection ──
             Command::SelectAll => self.select_all_visible(),
             // ── Boundary ──
@@ -1185,6 +1204,45 @@ mod tests {
         assert!(app.command_is_enabled(Command::ShowAll));
         app.execute_command(Command::ShowAll, &ctx);
         assert!(!app.display.has_hidden());
+    }
+
+    /// The design check command is one path for the palette and the View menu:
+    /// it routes to the Design module, opens its dock tab, and touches nothing
+    /// but view state.
+    #[test]
+    fn dispatch_show_design_checks_opens_the_design_dock_tab() {
+        use super::super::status::BottomTab;
+
+        let mut app = solved_app();
+        assert!(app.command_is_enabled(Command::ShowDesignChecks));
+        app.bottom_tab = BottomTab::Problems;
+        app.bottom_dock_collapsed = true;
+        let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
+
+        let ctx = egui::Context::default();
+        app.execute_command(Command::ShowDesignChecks, &ctx);
+
+        assert_eq!(app.module, WorkModule::Design);
+        assert_eq!(app.bottom_tab, BottomTab::Design);
+        assert!(!app.bottom_dock_collapsed);
+        assert!(app.project.analysis_result().is_some());
+        assert_eq!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            fingerprint,
+            "opening the report must not touch the model"
+        );
+
+        // Without a current result the command is refused with a reason.
+        let mut empty = empty_app();
+        empty.bottom_tab = BottomTab::Problems;
+        assert!(!empty.command_is_enabled(Command::ShowDesignChecks));
+        assert_eq!(
+            empty.command_disabled_reason(Command::ShowDesignChecks),
+            Some("No current analysis result to check")
+        );
+        empty.execute_command(Command::ShowDesignChecks, &ctx);
+        assert_eq!(empty.bottom_tab, BottomTab::Problems);
+        assert!(last_message(&empty).contains("unavailable"));
     }
 
     #[test]

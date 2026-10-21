@@ -9,6 +9,7 @@ pub mod actions;
 pub mod calculator;
 pub mod command_line;
 pub mod commands;
+pub mod design;
 pub mod diagrams;
 pub mod dialogs;
 pub mod gl_renderer;

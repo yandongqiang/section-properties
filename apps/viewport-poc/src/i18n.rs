@@ -464,6 +464,7 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
         ("tab.solver_log", "Solver Log", "求解日志"),
         ("tab.history", "History", "历史"),
         ("tab.results", "Results", "结果"),
+        ("tab.design", "Design", "设计"),
         ("tab.problems_hint", "Warnings and errors", "警告与错误"),
         (
             "tab.log_hint",
@@ -474,6 +475,11 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
             "tab.history_hint",
             "Edit history (newest first)",
             "编辑历史 (最新在前)",
+        ),
+        (
+            "tab.design_hint",
+            "GB 50017 steel member checks of the displayed result",
+            "当前结果显示结果的 GB 50017 钢构件验算",
         ),
         (
             "tab.results_hint",
@@ -840,10 +846,12 @@ mod tests {
             "tab.solver_log",
             "tab.history",
             "tab.results",
+            "tab.design",
             "tab.problems_hint",
             "tab.log_hint",
             "tab.history_hint",
             "tab.results_hint",
+            "tab.design_hint",
             "tab.problems_clear",
             "tab.clear_hint",
             "status.no_model",

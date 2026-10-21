@@ -50,14 +50,17 @@ pub enum BottomTab {
     /// Numeric result tables (nodal displacements / reactions, member end
     /// forces) for the currently displayed load case / combination.
     Results,
+    /// GB 50017 member design checks for the currently displayed result.
+    Design,
 }
 
 impl BottomTab {
-    const ALL: [BottomTab; 4] = [
+    const ALL: [BottomTab; 5] = [
         BottomTab::Problems,
         BottomTab::SolverLog,
         BottomTab::History,
         BottomTab::Results,
+        BottomTab::Design,
     ];
 
     fn label(self, lang: viewport_poc::i18n::Lang) -> &'static str {
@@ -66,6 +69,7 @@ impl BottomTab {
             BottomTab::SolverLog => t(lang, "tab.solver_log"),
             BottomTab::History => t(lang, "tab.history"),
             BottomTab::Results => t(lang, "tab.results"),
+            BottomTab::Design => t(lang, "tab.design"),
         }
     }
 
@@ -76,6 +80,7 @@ impl BottomTab {
             BottomTab::SolverLog => icons::sliders,
             BottomTab::History => icons::history,
             BottomTab::Results => icons::table,
+            BottomTab::Design => icons::section_i,
         }
     }
 }
@@ -277,6 +282,18 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                                 super::workspace::results_view(app, ui);
                             });
                     }
+                    BottomTab::Design => {
+                        // GB 50017 member checks of the displayed result.
+                        // The panel runs the adapter itself (it is the only
+                        // consumer), so switching tabs re-checks the current
+                        // result rather than showing a stale table.
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                super::design::design_view(app, ui);
+                            });
+                    }
                 });
 
             // Publish the live dock height for layout-preset persistence
@@ -297,6 +314,7 @@ fn tab_hint(tab: BottomTab, lang: viewport_poc::i18n::Lang) -> &'static str {
         BottomTab::SolverLog => t(lang, "tab.log_hint"),
         BottomTab::History => t(lang, "tab.history_hint"),
         BottomTab::Results => t(lang, "tab.results_hint"),
+        BottomTab::Design => t(lang, "tab.design_hint"),
     }
 }
 
@@ -543,12 +561,15 @@ mod tests {
     /// Every tab has a distinct, non-empty label and a glyph.
     #[test]
     fn tab_labels_are_distinct_and_complete() {
-        assert_eq!(BottomTab::ALL.len(), 4);
+        assert_eq!(BottomTab::ALL.len(), 5);
         let labels: Vec<&str> = BottomTab::ALL
             .iter()
             .map(|t| t.label(viewport_poc::i18n::Lang::En))
             .collect();
-        assert_eq!(labels, vec!["Problems", "Solver Log", "History", "Results"]);
+        assert_eq!(
+            labels,
+            vec!["Problems", "Solver Log", "History", "Results", "Design"]
+        );
         for tab in BottomTab::ALL {
             let _ = tab.icon();
             assert!(!tab_hint(tab, viewport_poc::i18n::Lang::En).is_empty());
