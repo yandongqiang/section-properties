@@ -235,6 +235,57 @@ pub struct EditSolidHex8 {
     pub material_id: Option<MaterialId>,
 }
 
+/// A parallelogram region to fill with a flat `Quad4` mesh.
+///
+/// `u` and `v` are the **edge vectors of the whole region** (origin → the
+/// opposite corner is `u + v`), not the edges of one element.  The generated
+/// quads are wound counter-clockwise seen from `normalize(u × v)`, which is
+/// therefore the direction of a positive pressure load (see
+/// [`EditModel::add_shell_mesh`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshAxes {
+    /// Corner node of the region (node `(0, 0)`).
+    pub origin: [f64; 3],
+    /// Edge vector along the first grid direction.
+    pub u: [f64; 3],
+    /// Edge vector along the second grid direction, not parallel to `u`.
+    pub v: [f64; 3],
+}
+
+/// A parallelepiped block to fill with a `Hex8` mesh.
+///
+/// `u`, `v` and `w` are the **edge vectors of the whole block**.  `w` is the
+/// extrusion vector and must point to the positive-normal side of `u × v`
+/// (`det[u, v, w] > 0`), so every generated hexahedron has positive volume
+/// (see [`EditModel::add_hex_mesh`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshBox {
+    /// Corner node of the block (node `(0, 0, 0)`).
+    pub origin: [f64; 3],
+    /// Edge vector along the first grid direction.
+    pub u: [f64; 3],
+    /// Edge vector along the second grid direction, not parallel to `u`.
+    pub v: [f64; 3],
+    /// Extrusion vector, on the positive side of `u × v`.
+    pub w: [f64; 3],
+}
+
+/// What one mesh command did, including how many nodes were **welded** onto
+/// nodes that already existed.
+///
+/// `nodes_reused` is the diagnostic that matters: a mesh built next to
+/// another must report the shared seam here.  A zero reuse count on a
+/// geometrically adjacent mesh means the two panels are separate structures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MeshReport {
+    /// Nodes allocated by this command.
+    pub nodes_created: usize,
+    /// Grid positions that welded onto an existing node (shared seam).
+    pub nodes_reused: usize,
+    /// Elements created (`nu·nv` quads, or `nu·nv·nw` hexahedra).
+    pub elements_created: usize,
+}
+
 /// A named static load case (one independent pattern of loads).
 ///
 /// Loads are stored *in* the case they were created in, so the model can
@@ -533,6 +584,21 @@ pub enum EditError {
     },
     /// The node is referenced by these solids; `delete_node` refuses.
     NodeInUseBySolids(Vec<SolidId>),
+    /// A mesh request has an unusable region, block, division count, or the
+    /// grid would generate degenerate elements.
+    InvalidMeshSpec(String),
+    /// A mesh request would create more nodes or elements than the app allows
+    /// (see [`MESH_MAX_NODES`] / [`MESH_MAX_ELEMENTS`]).
+    MeshTooLarge {
+        /// Nodes the request would create (grid nodes, before welding).
+        nodes: usize,
+        /// Elements the request would create.
+        elements: usize,
+        /// Allowed node count.
+        max_nodes: usize,
+        /// Allowed element count.
+        max_elements: usize,
+    },
 }
 
 impl EditError {
@@ -650,6 +716,17 @@ impl EditError {
                 let ids: Vec<String> = solids.iter().map(|s| format!("So{}", s.0)).collect();
                 format!("Node is referenced by solid(s): {}", ids.join(", "))
             }
+            EditError::InvalidMeshSpec(detail) => format!("Invalid mesh: {detail}"),
+            EditError::MeshTooLarge {
+                nodes,
+                elements,
+                max_nodes,
+                max_elements,
+            } => format!(
+                "Mesh would create {nodes} nodes and {elements} elements, over the \
+                 {max_nodes}-node / {max_elements}-element limit; use fewer divisions \
+                 or split the region"
+            ),
         }
     }
 }
@@ -1680,6 +1757,313 @@ impl EditModel {
                     .map(|solid| solid.id),
             )
             .collect()
+    }
+
+    // ── Regular-grid mesh generation ──────────────────────────────────
+
+    /// Fill a parallelogram-shaped region with a regular `nu × nv` grid of
+    /// flat `Quad4` shells.
+    ///
+    /// `region.u` and `region.v` are the **edge vectors of the whole region**
+    /// (not of one element): the grid runs from `origin` to `origin + u` in
+    /// `nu` divisions and to `origin + v` in `nv` divisions.  All nodes are
+    /// welded against the existing model first (see [`MESH_WELD_TOL_RELATIVE`]),
+    /// so a mesh generated next to an earlier one shares the seam
+    /// **nodes, not just coordinates** — otherwise the two panels would look
+    /// continuous and be structurally disconnected.
+    ///
+    /// # Conventions
+    ///
+    /// * Node `(i, j)` sits at `origin + u·(i/nu) + v·(j/nv)`; the flat
+    ///   node index is `i·(nv+1) + j`.
+    /// * Cell `(i, j)` is `[(i,j), (i+1,j), (i+1,j+1), (i,j+1)]`, i.e.
+    ///   **counter-clockwise seen from the positive normal**
+    ///   `normalize(u × v)` — the same order [`EditShell`] and
+    ///   [`scene::quad_normal`](crate::scene::quad_normal) use, so a positive
+    ///   pressure pushes along `+u × v`.
+    /// * The material may be `None` while building; the analysis refuses such
+    ///   a shell rather than guessing `E`/`ν` ([`EditError::ShellMaterialMissing`]).
+    ///
+    /// The whole mesh is **one atomic edit**: every argument and every
+    /// generated element is validated before the model is touched, and a
+    /// success bumps [`revision`](Self::revision) exactly once, so one undo
+    /// removes the whole mesh.
+    pub fn add_shell_mesh(
+        &mut self,
+        region: MeshAxes,
+        nu: usize,
+        nv: usize,
+        material: Option<MaterialId>,
+        thickness: f64,
+        shear_correction: f64,
+    ) -> Result<MeshReport, EditError> {
+        if nu < 1 || nv < 1 {
+            return Err(EditError::InvalidMeshSpec(format!(
+                "the divisions must be at least 1, got {nu} (u) × {nv} (v)"
+            )));
+        }
+        let length_u = mesh_edge_length("u", region.u)?;
+        let length_v = mesh_edge_length("v", region.v)?;
+        mesh_origin(region.origin)?;
+        mesh_normal(region.u, region.v, length_u, length_v)?;
+        validate_shell_thickness(thickness)?;
+        validate_shear_correction(shear_correction)?;
+        if let Some(material) = material
+            && self.material(material).is_none()
+        {
+            return Err(EditError::MaterialNotFound(material));
+        }
+
+        let (node_count, element_count) = mesh_counts(nu, nv)?;
+        let tol = mesh_weld_tolerance(length_u.max(length_v));
+
+        // 1. Plan every grid node (welding against the existing model) without
+        //    mutating `self`.
+        let nodes_wide = nv + 1;
+        let mut positions = Vec::with_capacity(node_count);
+        for i in 0..=nu {
+            let a = i as f64 / nu as f64;
+            for j in 0..=nv {
+                let b = j as f64 / nv as f64;
+                positions.push([
+                    region.origin[0] + region.u[0] * a + region.v[0] * b,
+                    region.origin[1] + region.u[1] * a + region.v[1] * b,
+                    region.origin[2] + region.u[2] * a + region.v[2] * b,
+                ]);
+            }
+        }
+        let plan = self.plan_mesh_nodes(&positions, tol);
+        let node_at = |i: usize, j: usize| plan.ids[i * nodes_wide + j];
+        let position_of = |id: NodeId| plan.position(id);
+
+        // 2. Build and validate every quad before touching the model, so a
+        //    degenerate cell cannot leave a half-generated mesh behind.
+        let mut quads = Vec::with_capacity(element_count);
+        for i in 0..nu {
+            for j in 0..nv {
+                let quad = [
+                    node_at(i, j),
+                    node_at(i + 1, j),
+                    node_at(i + 1, j + 1),
+                    node_at(i, j + 1),
+                ];
+                let coords = [
+                    position_of(quad[0]),
+                    position_of(quad[1]),
+                    position_of(quad[2]),
+                    position_of(quad[3]),
+                ];
+                structural_model::validate_quad_geometry(&coords).map_err(|message| {
+                    EditError::InvalidShellGeometry(format!(
+                        "cell ({i}, {j}): {message}; check the divisions and u/v"
+                    ))
+                })?;
+                quads.push(quad);
+            }
+        }
+
+        // 3. Commit: nodes, then elements, one revision bump for the lot.
+        let (created, reused) = plan.commit_nodes(&mut self.nodes, &mut self.next_node_id);
+        for quad in &quads {
+            let id = ShellId(self.next_shell_id);
+            self.next_shell_id = self.next_shell_id.saturating_add(1);
+            self.shells.push(EditShell {
+                id,
+                nodes: *quad,
+                material_id: material,
+                thickness,
+                shear_correction,
+            });
+        }
+        self.bump_revision();
+        Ok(MeshReport {
+            nodes_created: created,
+            nodes_reused: reused,
+            elements_created: quads.len(),
+        })
+    }
+
+    /// Fill a parallelepiped-shaped block with a regular `nu × nv × nw` grid
+    /// of `Hex8` solids.
+    ///
+    /// `block.u`, `block.v` and `block.w` are the **edge vectors of the whole
+    /// block**; the grid runs from `origin` to `origin + u + v + w`.  Nodes
+    /// are welded exactly as in [`add_shell_mesh`](Self::add_shell_mesh).
+    ///
+    /// # Conventions
+    ///
+    /// * Node `(i, j, k)` sits at `origin + u·(i/nu) + v·(j/nv) + w·(k/nw)`.
+    /// * Cell `(i, j, k)` uses the core element's order — the **bottom face
+    ///   counter-clockwise seen from `+u × v`, then the top face offset by one
+    ///   `w` step in the same order**:
+    ///   `[(i,j,k), (i+1,j,k), (i+1,j+1,k), (i,j+1,k)]` followed by the same
+    ///   four one `k+1` level up.  This is exactly
+    ///   [`EditSolidHex8`]'s / `structural-analysis`'s convention, so every
+    ///   face is wound outward and the volume is positive.
+    /// * `w` must therefore point to the **positive-normal side**:
+    ///   `det[u, v, w] > 0`.  A block extruded along `−normal` is rejected as
+    ///   inverted rather than silently generating negative-volume elements.
+    ///
+    /// Like the shell mesh, the whole block is one atomic edit: arguments and
+    /// every element are validated first, then one revision bump covers all
+    /// of it.
+    pub fn add_hex_mesh(
+        &mut self,
+        block: MeshBox,
+        nu: usize,
+        nv: usize,
+        nw: usize,
+        material: Option<MaterialId>,
+    ) -> Result<MeshReport, EditError> {
+        if nu < 1 || nv < 1 || nw < 1 {
+            return Err(EditError::InvalidMeshSpec(format!(
+                "the divisions must be at least 1, got {nu} (u) × {nv} (v) × {nw} (w)"
+            )));
+        }
+        let length_u = mesh_edge_length("u", block.u)?;
+        let length_v = mesh_edge_length("v", block.v)?;
+        let length_w = mesh_edge_length("w", block.w)?;
+        mesh_origin(block.origin)?;
+        mesh_normal(block.u, block.v, length_u, length_v)?;
+        let det = dot3(block.u, cross3(block.v, block.w));
+        if !det.is_finite() {
+            return Err(EditError::InvalidMeshSpec(
+                "the block's w vector is not finite".into(),
+            ));
+        }
+        let volume_scale = length_u * length_v * length_w;
+        if det <= 1e-12 * volume_scale {
+            return Err(EditError::InvalidMeshSpec(format!(
+                "the block is inverted or degenerate: det[u, v, w] = {det:e} must be \
+                 positive (w has to point to the +u × v side)"
+            )));
+        }
+        if let Some(material) = material
+            && self.material(material).is_none()
+        {
+            return Err(EditError::MaterialNotFound(material));
+        }
+
+        let (node_count, element_count) = mesh_counts_3(nu, nv, nw)?;
+        let tol = mesh_weld_tolerance(length_u.max(length_v).max(length_w));
+
+        let stride_j = nw + 1;
+        let stride_i = (nv + 1) * stride_j;
+        let mut positions = Vec::with_capacity(node_count);
+        for i in 0..=nu {
+            let a = i as f64 / nu as f64;
+            for j in 0..=nv {
+                let b = j as f64 / nv as f64;
+                for k in 0..=nw {
+                    let c = k as f64 / nw as f64;
+                    positions.push([
+                        block.origin[0] + block.u[0] * a + block.v[0] * b + block.w[0] * c,
+                        block.origin[1] + block.u[1] * a + block.v[1] * b + block.w[1] * c,
+                        block.origin[2] + block.u[2] * a + block.v[2] * b + block.w[2] * c,
+                    ]);
+                }
+            }
+        }
+        let plan = self.plan_mesh_nodes(&positions, tol);
+        let node_at = |i: usize, j: usize, k: usize| plan.ids[i * stride_i + j * stride_j + k];
+        let position_of = |id: NodeId| plan.position(id);
+
+        let mut hexes = Vec::with_capacity(element_count);
+        for i in 0..nu {
+            for j in 0..nv {
+                for k in 0..nw {
+                    let hex = [
+                        node_at(i, j, k),
+                        node_at(i + 1, j, k),
+                        node_at(i + 1, j + 1, k),
+                        node_at(i, j + 1, k),
+                        node_at(i, j, k + 1),
+                        node_at(i + 1, j, k + 1),
+                        node_at(i + 1, j + 1, k + 1),
+                        node_at(i, j + 1, k + 1),
+                    ];
+                    let coords = [
+                        position_of(hex[0]),
+                        position_of(hex[1]),
+                        position_of(hex[2]),
+                        position_of(hex[3]),
+                        position_of(hex[4]),
+                        position_of(hex[5]),
+                        position_of(hex[6]),
+                        position_of(hex[7]),
+                    ];
+                    structural_model::validate_hex8_geometry(&coords).map_err(|message| {
+                        EditError::InvalidSolidGeometry(format!(
+                            "cell ({i}, {j}, {k}): {message}; check the divisions and u/v/w"
+                        ))
+                    })?;
+                    hexes.push(hex);
+                }
+            }
+        }
+
+        let (created, reused) = plan.commit_nodes(&mut self.nodes, &mut self.next_node_id);
+        for hex in &hexes {
+            let id = SolidId(self.next_solid_id);
+            self.next_solid_id = self.next_solid_id.saturating_add(1);
+            self.solid_hex8s.push(EditSolidHex8 {
+                id,
+                nodes: *hex,
+                material_id: material,
+            });
+        }
+        self.bump_revision();
+        Ok(MeshReport {
+            nodes_created: created,
+            nodes_reused: reused,
+            elements_created: hexes.len(),
+        })
+    }
+
+    /// Weld-aware placement plan for one mesh: maps every requested position
+    /// to an existing node (within `tol`) or to a freshly reserved id.
+    ///
+    /// Ids are reserved from [`next_node_id`](Self::next_node_id) in request
+    /// order but nothing is written to the model until
+    /// [`MeshNodePlan::commit_nodes`], so a validation failure upstream leaves
+    /// the model untouched.
+    fn plan_mesh_nodes(&self, positions: &[[f64; 3]], tol: f64) -> MeshNodePlan {
+        let mut welder = NodeWelder::new(&self.nodes, tol);
+        let mut ids = Vec::with_capacity(positions.len());
+        let mut created: Vec<(NodeId, [f64; 3])> = Vec::new();
+        let mut resolved: HashMap<NodeId, [f64; 3]> = HashMap::new();
+        let mut next = self.next_node_id;
+        for &position in positions {
+            match welder.find(position) {
+                Some(existing) => ids.push(existing),
+                None => {
+                    let id = NodeId(next);
+                    next = next.saturating_add(1);
+                    welder.insert(id, position);
+                    created.push((id, position));
+                    resolved.insert(id, position);
+                    ids.push(id);
+                }
+            }
+        }
+        // One pass over the model resolves the welded (pre-existing) ids.
+        let wanted: std::collections::HashSet<NodeId> = ids
+            .iter()
+            .copied()
+            .filter(|id| !resolved.contains_key(id))
+            .collect();
+        if !wanted.is_empty() {
+            for node in &self.nodes {
+                if wanted.contains(&node.id) {
+                    resolved.insert(node.id, [node.x, node.y, node.z]);
+                }
+            }
+        }
+        MeshNodePlan {
+            ids,
+            created,
+            positions: resolved,
+        }
     }
 
     // ── Section / material identity tables ────────────────────────────
@@ -4606,6 +4990,231 @@ pub(crate) fn usable_density(density: Option<f64>) -> Option<f64> {
 }
 
 /// A shell thickness must be a positive finite number of metres.
+/// Relative node-weld tolerance for mesh generation.
+///
+/// A generated node is welded onto an existing one when the two positions are
+/// at most `MESH_WELD_TOL_RELATIVE × max(|u|, |v|[, |w|])` apart — i.e. the
+/// tolerance scales with the size of the region being meshed, so a 100 m panel
+/// and a 0.1 m detail both weld at a physically comparable precision.  For a
+/// 1 m edge this is **1 µm**, far above the rounding noise of
+/// `origin + u·(i/nu) + v·(j/nv)` yet far below any real structural offset.
+///
+/// Do not loosen this to "make meshes connect": two panels whose seams are
+/// deliberately offset by more than the tolerance are *not* connected, and
+/// that is a modelling error the analysis (not the welder) must expose.
+pub const MESH_WELD_TOL_RELATIVE: f64 = 1.0e-6;
+
+/// Largest number of nodes one mesh command may touch (before welding).
+pub const MESH_MAX_NODES: usize = 50_000;
+
+/// Largest number of elements one mesh command may create.
+pub const MESH_MAX_ELEMENTS: usize = 50_000;
+
+/// The weld tolerance for a mesh whose longest edge is `scale`:
+/// `MESH_WELD_TOL_RELATIVE × scale`.
+pub fn mesh_weld_tolerance(scale: f64) -> f64 {
+    MESH_WELD_TOL_RELATIVE * scale
+}
+
+/// A finite, non-zero mesh edge vector; returns its length.
+fn mesh_edge_length(name: &str, edge: [f64; 3]) -> Result<f64, EditError> {
+    if edge.iter().any(|value| !value.is_finite()) {
+        return Err(EditError::InvalidMeshSpec(format!(
+            "the edge vector {name} must have finite components, got {edge:?}"
+        )));
+    }
+    let length = edge[0].hypot(edge[1]).hypot(edge[2]);
+    if length == 0.0 {
+        return Err(EditError::InvalidMeshSpec(format!(
+            "the edge vector {name} must be non-zero"
+        )));
+    }
+    Ok(length)
+}
+
+/// The mesh origin must be finite.
+fn mesh_origin(origin: [f64; 3]) -> Result<(), EditError> {
+    if origin.iter().any(|value| !value.is_finite()) {
+        return Err(EditError::NonFiniteCoordinate);
+    }
+    Ok(())
+}
+
+/// `u × v` must define a plane: neither vector may be zero (checked by the
+/// caller) and they must not be parallel.  Returns the unit normal.
+///
+/// Parallelism is judged relatively (`|u × v| ≤ 1e-12·|u|·|v|`) so the test is
+/// independent of the region's size; a planar grid needs a well-defined
+/// normal for its winding and pressure direction.
+fn mesh_normal(
+    u: [f64; 3],
+    v: [f64; 3],
+    length_u: f64,
+    length_v: f64,
+) -> Result<[f64; 3], EditError> {
+    let normal = cross3(u, v);
+    let length = normal[0].hypot(normal[1]).hypot(normal[2]);
+    if !length.is_finite() || length <= 1e-12 * length_u * length_v {
+        return Err(EditError::InvalidMeshSpec(
+            "u and v must not be parallel: |u × v| is zero, so the grid has no normal".into(),
+        ));
+    }
+    Ok([normal[0] / length, normal[1] / length, normal[2] / length])
+}
+
+/// Grid dimensions of a `nu × nv` shell region: `(nodes, elements)`, checked
+/// against [`MESH_MAX_NODES`] / [`MESH_MAX_ELEMENTS`].
+fn mesh_counts(nu: usize, nv: usize) -> Result<(usize, usize), EditError> {
+    let nodes = nu.saturating_add(1).saturating_mul(nv.saturating_add(1));
+    let elements = nu.saturating_mul(nv);
+    check_mesh_size(nodes, elements)?;
+    Ok((nodes, elements))
+}
+
+/// Grid dimensions of a `nu × nv × nw` block: `(nodes, elements)`, checked
+/// against the same caps.
+fn mesh_counts_3(nu: usize, nv: usize, nw: usize) -> Result<(usize, usize), EditError> {
+    let nodes = nu
+        .saturating_add(1)
+        .saturating_mul(nv.saturating_add(1))
+        .saturating_mul(nw.saturating_add(1));
+    let elements = nu.saturating_mul(nv).saturating_mul(nw);
+    check_mesh_size(nodes, elements)?;
+    Ok((nodes, elements))
+}
+
+fn check_mesh_size(nodes: usize, elements: usize) -> Result<(), EditError> {
+    if nodes > MESH_MAX_NODES || elements > MESH_MAX_ELEMENTS {
+        return Err(EditError::MeshTooLarge {
+            nodes,
+            elements,
+            max_nodes: MESH_MAX_NODES,
+            max_elements: MESH_MAX_ELEMENTS,
+        });
+    }
+    Ok(())
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// A mesh's node plan: the `NodeId` for every requested grid position, the
+/// nodes it would create, and the position of every referenced node.
+struct MeshNodePlan {
+    /// `NodeId` per grid position, in the order the positions were supplied.
+    ids: Vec<NodeId>,
+    /// Nodes that do not exist yet, in id order.
+    created: Vec<(NodeId, [f64; 3])>,
+    /// Position of every id in `ids` (welded and newly reserved).
+    positions: HashMap<NodeId, [f64; 3]>,
+}
+
+impl MeshNodePlan {
+    fn position(&self, id: NodeId) -> [f64; 3] {
+        *self
+            .positions
+            .get(&id)
+            .expect("every planned id resolved to a position")
+    }
+
+    /// Append the planned nodes to `nodes`, reserve their ids, and return
+    /// `(created, reused)`.
+    fn commit_nodes(&self, nodes: &mut Vec<EditNode>, next_node_id: &mut u32) -> (usize, usize) {
+        for (id, position) in &self.created {
+            nodes.push(EditNode {
+                id: *id,
+                x: position[0],
+                y: position[1],
+                z: position[2],
+            });
+            *next_node_id = next_node_id.saturating_add(1);
+        }
+        (self.created.len(), self.ids.len() - self.created.len())
+    }
+}
+
+/// Integer cell of the weld spatial hash.
+type WeldCell = (i64, i64, i64);
+/// Nodes sharing one weld cell.
+type WeldBucket = Vec<(NodeId, [f64; 3])>;
+
+/// Spatial hash used to weld a generated grid onto the nodes that already
+/// exist.  The cell size is the tolerance itself, so any two points within
+/// `tol` necessarily fall in the same or an adjacent cell: a lookup checks
+/// the 27 surrounding cells and nothing else, keeping mesh generation
+/// `O(nodes)` instead of quadratic.
+struct NodeWelder {
+    tol: f64,
+    cells: HashMap<WeldCell, WeldBucket>,
+}
+
+impl NodeWelder {
+    fn new(existing: &[EditNode], tol: f64) -> Self {
+        let tol = tol.max(f64::MIN_POSITIVE);
+        let mut welder = Self {
+            tol,
+            cells: HashMap::new(),
+        };
+        for node in existing {
+            welder.insert(node.id, [node.x, node.y, node.z]);
+        }
+        welder
+    }
+
+    fn cell(&self, position: [f64; 3]) -> WeldCell {
+        (
+            (position[0] / self.tol).floor() as i64,
+            (position[1] / self.tol).floor() as i64,
+            (position[2] / self.tol).floor() as i64,
+        )
+    }
+
+    /// The lowest-id node within `tol` of `position`, if any.  Choosing the
+    /// lowest id (rather than whichever the hash map yields first) makes the
+    /// result deterministic.
+    fn find(&self, position: [f64; 3]) -> Option<NodeId> {
+        let (cx, cy, cz) = self.cell(position);
+        let tol2 = self.tol * self.tol;
+        let mut best: Option<NodeId> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(candidates) = self.cells.get(&(cx + dx, cy + dy, cz + dz)) else {
+                        continue;
+                    };
+                    for (id, other) in candidates {
+                        let d = [
+                            other[0] - position[0],
+                            other[1] - position[1],
+                            other[2] - position[2],
+                        ];
+                        if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= tol2
+                            && best.is_none_or(|current| id.0 < current.0)
+                        {
+                            best = Some(*id);
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    fn insert(&mut self, id: NodeId, position: [f64; 3]) {
+        let cell = self.cell(position);
+        self.cells.entry(cell).or_default().push((id, position));
+    }
+}
+
 fn validate_shell_thickness(thickness: f64) -> Result<(), EditError> {
     if !thickness.is_finite() || thickness <= 0.0 {
         return Err(EditError::InvalidShellThickness(format!(
