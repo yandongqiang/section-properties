@@ -3,10 +3,11 @@
 //!
 //! Nine acceptance gates:
 //!
-//! 1. `frame_only_subset_is_bit_identical` — adding solid support must not
-//!    perturb a frame-only model by a single bit.  The reference values are
-//!    the ones captured in `mixed_shell_frame.rs` at HEAD `3e79338` (before
-//!    `frame3d.rs` was touched); they are re-used verbatim here.
+//! 1. `frame_only_subset_is_still_bit_identical` — adding solid support must
+//!    not perturb a frame-only model by a single bit.  The reference values are
+//!    the checked-in `tests/golden/frame_baseline.txt` captured at HEAD
+//!    `3e79338` (before `frame3d.rs` was touched), shared verbatim with the
+//!    shell gate instead of being copied into a second set of literals.
 //! 2. `solid_only_model_matches_solid_model` — solids-only `FrameModel3D`
 //!    models reproduce `SolidModel` on the same meshes (Tet4 and Hex8).
 //! 3. `solid_patch_test` — an exact linear displacement field prescribed on
@@ -30,6 +31,8 @@
 
 #![allow(non_snake_case)]
 #![allow(clippy::needless_range_loop)]
+
+mod golden;
 
 use structural_analysis::{
     Dof3D, DofMap, FemError, FrameAnalysisResult3D, FrameModel3D, FrameSection3D,
@@ -60,147 +63,14 @@ fn max_abs(v: &[f64]) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Frame-only bit-exactness gate (captured at HEAD 3e79338, re-used verbatim
-//    from mixed_shell_frame.rs)
+// 1. Frame-only bit-exactness gate (captured at HEAD 3e79338, shared with
+//    the shell gate through `tests/golden/frame_baseline.txt`)
 // ---------------------------------------------------------------------------
 
-// (a) `tests/frame3d.rs::phase134_cantilever_bending_xy`: cantilever along +x,
-// fixed at node 0, tip load fy = 1e3 N.
-const CANT_U: [u64; 12] = [
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x3f5b4e81b4e81b4f,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x3f647ae147ae147b,
-];
-const CANT_R: [u64; 12] = [
-    0x0000000000000000,
-    0xc08f400000000004,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xc08f400000000002,
-    0x0000000000000000,
-    0x3d60000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xbd50000000000000,
-];
-const CANT_F: [u64; 12] = [
-    0x0000000000000000,
-    0xc08f400000000004,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xc08f400000000002,
-    0x0000000000000000,
-    0x408f400000000004,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xbd50000000000000,
-];
-
-// (b) three-member portal frame: a(0,0,0)-b(0,0,3)-c(4,0,3)-d(4,0,0), both
-// bases fixed, loads (1e4,0,0) at b and (2e3,-5e3,0) at c.
-const PORTAL_U: [u64; 24] = [
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x3faabe467077f230,
-    0xbfb1e5b90c545ab0,
-    0x3f0cf172aba0303e,
-    0x3fa547eb50e3aa3d,
-    0x3f8935e763e79976,
-    0xbf9136f6c41c7e4b,
-    0x3faab3cc408fcc3a,
-    0xbfc3d9f046a29f76,
-    0xbf0cf172aba0303e,
-    0x3fb228d7245af7af,
-    0x3f8926aa06f30526,
-    0xbf9136f6c41c7e4a,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-];
-const PORTAL_R: [u64; 24] = [
-    0xc0b7733ace7eb588,
-    0x408503983a64c828,
-    0xc0acc0a00d0703dc,
-    0xc0ad87420b6eb828,
-    0xc0c4cb141f1b2332,
-    0x409503983a64c82b,
-    0x0000000000000000,
-    0xbd68000000000000,
-    0x0000000000000000,
-    0xbd70000000000000,
-    0x3d84000000000000,
-    0xbd70000000000000,
-    0x3db6800000000000,
-    0xbd80000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xc0b76cc531814afa,
-    0x40b0e78cf8b366fc,
-    0x40acc0a00d0703dc,
-    0xc0c5ea2f7d2451f9,
-    0xc0c4c44bd3ddd9b6,
-    0x409503983a64c829,
-];
-const PORTAL_F: [u64; 36] = [
-    0xc0acc0a00d0703dc,
-    0x408503983a64c828,
-    0x40b7733ace7eb588,
-    0x409503983a64c82b,
-    0xc0c4cb141f1b2332,
-    0x40ad87420b6eb828,
-    0x40acc0a00d0703dc,
-    0xc08503983a64c828,
-    0xc0b7733ace7eb588,
-    0xc09503983a64c82b,
-    0xc0bcc3882d45da36,
-    0xc09b891fbf464410,
-    0x40af398a63029400,
-    0x408503983a64c826,
-    0xc0acc0a00d0703dc,
-    0xc09b891fbf464414,
-    0x40bcc3882d45da36,
-    0x409503983a64c824,
-    0xc0af398a63029400,
-    0xc08503983a64c826,
-    0x40acc0a00d0703dc,
-    0x409b891fbf464414,
-    0x40bcbdb7ecc82d84,
-    0x409503983a64c828,
-    0x40acc0a00d0703dc,
-    0xc0b0e78cf8b366fc,
-    0x40b76cc531814afa,
-    0x409503983a64c829,
-    0xc0bcbdb7ecc82d83,
-    0xc09b891fbf464420,
-    0xc0acc0a00d0703dc,
-    0x40b0e78cf8b366fc,
-    0xc0b76cc531814afa,
-    0xc09503983a64c829,
-    0xc0c4c44bd3ddd9b6,
-    0xc0c5ea2f7d2451f9,
-];
+// The reference words are the checked-in `frame_baseline.txt`, the same file
+// `mixed_shell_frame.rs` reads: solids must not perturb the frame-only model by
+// one bit, and there is now a single source for those words instead of two
+// hand-copied array sets.
 
 fn phase134_cantilever() -> FrameAnalysisResult3D {
     let mut model = FrameModel3D::new();
@@ -237,26 +107,39 @@ fn three_member_portal() -> FrameAnalysisResult3D {
 
 #[test]
 fn frame_only_subset_is_still_bit_identical() {
+    let file =
+        golden::GoldenFile::load("frame_baseline.txt").unwrap_or_else(|error| panic!("{error}"));
+
     // (a) phase134 cantilever.
     let r = phase134_cantilever();
     assert_eq!(r.displacements.len(), 12);
-    assert_eq!(bits(&r.displacements), CANT_U.to_vec(), "cantilever u");
-    assert_eq!(bits(&r.reactions), CANT_R.to_vec(), "cantilever R");
-    assert_eq!(
-        bits(&r.member_end_forces.iter().flatten().copied().collect::<Vec<_>>()),
-        CANT_F.to_vec(),
-        "cantilever end forces"
+    file.assert_bits("cantilever.u", &bits(&r.displacements));
+    file.assert_bits("cantilever.r", &bits(&r.reactions));
+    file.assert_bits(
+        "cantilever.f",
+        &bits(
+            &r.member_end_forces
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<Vec<_>>(),
+        ),
     );
 
     // (b) three-member portal.
     let r = three_member_portal();
     assert_eq!(r.displacements.len(), 24);
-    assert_eq!(bits(&r.displacements), PORTAL_U.to_vec(), "portal u");
-    assert_eq!(bits(&r.reactions), PORTAL_R.to_vec(), "portal R");
-    assert_eq!(
-        bits(&r.member_end_forces.iter().flatten().copied().collect::<Vec<_>>()),
-        PORTAL_F.to_vec(),
-        "portal end forces"
+    file.assert_bits("portal.u", &bits(&r.displacements));
+    file.assert_bits("portal.r", &bits(&r.reactions));
+    file.assert_bits(
+        "portal.f",
+        &bits(
+            &r.member_end_forces
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<Vec<_>>(),
+        ),
     );
 }
 

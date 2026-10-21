@@ -10,7 +10,9 @@
 //! 3. `solid_self_weight_magnitude` — `Σf = ρ·g·V` and the reactions cancel it.
 //! 4. `frame_only_self_weight_is_bit_identical` — a frame-only model with
 //!    member self weight reproduces, bit for bit, the values captured at HEAD
-//!    `bd39877` (before shell/solid body loads existed).
+//!    `bd39877` (before shell/solid body loads existed).  The words live in
+//!    `tests/golden/self_weight_frame_baseline.txt`; rewriting them requires
+//!    `SECTION_PROPS_BLESS_GOLDEN=1` (see the `bless` test).
 //! 5. `mixed_model_self_weight_totals` — frame + shell + solid total weight is
 //!    the sum of the three contributions and the reactions cancel it.
 //! 6. `missing_density_is_excluded_and_reported` — an element with no/zero
@@ -19,6 +21,8 @@
 //!    sees shell/solid self weight exactly like a direct solve.
 
 #![allow(clippy::needless_range_loop)]
+
+mod golden;
 
 use structural_analysis::{
     FrameAnalysisResult3D, FrameLoadCase3D, FrameMemberLoad, FrameModel3D, FrameSection3D,
@@ -269,99 +273,10 @@ fn solid_self_weight_magnitude() {
 // 4. Frame-only self weight: bit-identical to HEAD bd39877
 // ---------------------------------------------------------------------------
 
-// Captured at HEAD `bd39877`, before this stage, by solving the model built in
-// `frame_only_model()` with `f64::to_bits()` printed as hex literals.  They are
-// not re-derived values.
-const FRAME_U: [u64; 24] = [
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x3e88514b3f00b9d6,
-    0xbf555b7b862eed2f,
-    0xbf5feca9daec1c92,
-    0x3f4924acda4e5d8e,
-    0x3f40ecd651752ecc,
-    0xbf2da87bc740374c,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-];
-const FRAME_R: [u64; 24] = [
-    0x0000000000000000,
-    0x405cde4a9bcfd4bf,
-    0x0000000000000000,
-    0xc04cde4a9bcfd4bf,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xc0221e34962e3655,
-    0x4074d434b59ee370,
-    0x40412a551db8d26c,
-    0x4027655b6dc95760,
-    0xc0579f2dbf3bae0e,
-    0x406f9d75b8c50fe4,
-    0x0000000000000000,
-    0xbd7a000000000000,
-    0x3d82800000000000,
-    0xbd2c000000000000,
-    0x3d00000000000000,
-    0x3d10000000000000,
-    0x40221e34962e3656,
-    0x4076fb3d896e4f9c,
-    0xc0412a551db8d242,
-    0xc0734cf97f7246a2,
-    0xc038b7bd5aa9a4d3,
-    0x403d8e97c9dbfd1e,
-];
-const FRAME_F: [u64; 36] = [
-    0x0000000000000000,
-    0x0000000000000000,
-    0x405cde4a9bcfd4bf,
-    0x0000000000000000,
-    0xc04cde4a9bcfd4bf,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x405cde4a9bcfd4bf,
-    0x0000000000000000,
-    0x404cde4a9bcfd4bf,
-    0x0000000000000000,
-    0xc0221e34962e3655,
-    0x40412a551db8d26c,
-    0xc06b39441d55dc80,
-    0xc04704f3c05d7ee7,
-    0x406f9d75b8c50fe4,
-    0x40579f2dbf3bae0e,
-    0x40221e34962e3655,
-    0xc0412a551db8d26c,
-    0xc05688e964d3d3a7,
-    0x404704f3c05d7ee7,
-    0x40030a4744b55d60,
-    0x40456af8f86bed94,
-    0xc05782cb106d8e28,
-    0xc0221e34962e3653,
-    0x40356f745b871aa0,
-    0x40427b1817ec84c2,
-    0xc04704f3c05d7ee7,
-    0xc035c7db35f3b0ab,
-    0x40744fd812034de9,
-    0x40221e34962e3653,
-    0xc065eccaf350c67e,
-    0xc0427b1817ec84c2,
-    0xc0734cf97f7246a2,
-    0xc025c3932ac91cb1,
-];
+// The reference words live in `tests/golden/self_weight_frame_baseline.txt`
+// (captured at HEAD bd39877 and migrated mechanically, not retyped).  The
+// loader rejects a truncated or reordered file; regenerating it requires the
+// env-gated `bless` test below.
 
 /// Column (0,0,0)→(0,0,3), beam →(4,0,3), inclined member →(4,3,1).
 fn frame_only_model() -> FrameModel3D {
@@ -382,26 +297,22 @@ fn frame_only_model() -> FrameModel3D {
 
 #[test]
 fn frame_only_self_weight_is_bit_identical() {
+    let file = golden::GoldenFile::load("self_weight_frame_baseline.txt")
+        .unwrap_or_else(|error| panic!("{error}"));
     let r = frame_only_model().solve().unwrap();
 
-    for (i, (&got, &want)) in bits(&r.displacements)
-        .iter()
-        .zip(FRAME_U.iter())
-        .enumerate()
-    {
-        assert_eq!(got, want, "displacement bit {i}");
-    }
-    assert_eq!(r.displacements.len(), FRAME_U.len());
-    for (i, (&got, &want)) in bits(&r.reactions).iter().zip(FRAME_R.iter()).enumerate() {
-        assert_eq!(got, want, "reaction bit {i}");
-    }
-    assert_eq!(r.reactions.len(), FRAME_R.len());
-
-    let end_forces: Vec<f64> = r.member_end_forces.iter().flatten().copied().collect();
-    for (i, (&got, &want)) in bits(&end_forces).iter().zip(FRAME_F.iter()).enumerate() {
-        assert_eq!(got, want, "member end force bit {i}");
-    }
-    assert_eq!(end_forces.len(), FRAME_F.len());
+    file.assert_bits("frame.u", &bits(&r.displacements));
+    file.assert_bits("frame.r", &bits(&r.reactions));
+    file.assert_bits(
+        "frame.f",
+        &bits(
+            &r.member_end_forces
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<Vec<_>>(),
+        ),
+    );
 
     // The gate is not vacuous: the model really carries self weight.
     let f = applied_resultant(&r);
@@ -412,6 +323,40 @@ fn frame_only_self_weight_is_bit_identical() {
         -f[1], weight
     );
     assert!((f[1].abs() - weight).abs() <= 1e-9 * weight);
+}
+
+/// Regenerates `tests/golden/self_weight_frame_baseline.txt` from the current
+/// build.  Opt-in twice: `#[ignore]` plus `SECTION_PROPS_BLESS_GOLDEN=1`; a
+/// normal test run never touches the checked-in file.
+#[test]
+#[ignore = "rewrites tests/golden/self_weight_frame_baseline.txt; requires SECTION_PROPS_BLESS_GOLDEN=1"]
+fn bless_self_weight_frame_baseline() {
+    if !golden::bless_enabled() {
+        panic!(
+            "refusing to rewrite the golden baseline: set {}=1",
+            golden::BLESS_ENV
+        );
+    }
+    let r = frame_only_model().solve().unwrap();
+    golden::GoldenDraft::new(
+        "frame-only self weight: column + beam + inclined member (captured at HEAD bd39877)",
+        "self_weight_shells_solids",
+    )
+    .field("frame.u", 'U', &bits(&r.displacements))
+    .field("frame.r", 'R', &bits(&r.reactions))
+    .field(
+        "frame.f",
+        'F',
+        &bits(
+            &r.member_end_forces
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<Vec<_>>(),
+        ),
+    )
+    .write("self_weight_frame_baseline.txt")
+    .unwrap();
 }
 
 // ---------------------------------------------------------------------------

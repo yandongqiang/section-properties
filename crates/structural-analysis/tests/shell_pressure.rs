@@ -14,10 +14,12 @@
 //! 9. `pressure_shapes_membrane_and_bending` — a pressure on a **folded** plate
 //!    produces both membrane and bending stress, along the element normal.
 //! 10. `no_pressure_regressions` — a frame-only solve is bit-identical to the
-//!     values captured at HEAD `3e79338`, and a shells-only model with no
-//!     pressure still matches `ShellModel`.
+//!     values captured at HEAD `3e79338` in `tests/golden/frame_baseline.txt`,
+//!     and a shells-only model with no pressure still matches `ShellModel`.
 
 #![allow(clippy::needless_range_loop)]
+
+mod golden;
 
 use structural_analysis::{
     Dof3D, FrameAnalysisResult3D, FrameLoadCase3D, FrameLoadCombination3D, FrameModel3D,
@@ -551,50 +553,9 @@ fn pressure_shapes_membrane_and_bending() {
 // 10. Regression: nothing changes without shell loads
 // ---------------------------------------------------------------------------
 
-// Captured at HEAD `3e79338` (see `tests/mixed_shell_frame.rs`), reproduced
-// verbatim to prove this stage left frame-only results bit-identical.
-const CANT_U: [u64; 12] = [
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x3f5b4e81b4e81b4f,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x3f647ae147ae147b,
-];
-const CANT_R: [u64; 12] = [
-    0x0000000000000000,
-    0xc08f400000000004,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xc08f400000000002,
-    0x0000000000000000,
-    0x3d60000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xbd50000000000000,
-];
-const CANT_F: [u64; 12] = [
-    0x0000000000000000,
-    0xc08f400000000004,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xc08f400000000002,
-    0x0000000000000000,
-    0x408f400000000004,
-    0x0000000000000000,
-    0x0000000000000000,
-    0x0000000000000000,
-    0xbd50000000000000,
-];
+// The reference words are the checked-in `tests/golden/frame_baseline.txt`
+// (`cantilever.*`), captured at HEAD 3e79338.  There is one source for these
+// bits instead of a third hand-copied array set.
 
 #[test]
 fn no_pressure_regressions() {
@@ -611,19 +572,20 @@ fn no_pressure_regressions() {
         .unwrap();
     assert!(model.shell_loads().is_empty());
     let r = model.solve().unwrap();
+    let file =
+        golden::GoldenFile::load("frame_baseline.txt").unwrap_or_else(|error| panic!("{error}"));
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-    assert_eq!(bits(&r.displacements), CANT_U.to_vec(), "cantilever u");
-    assert_eq!(bits(&r.reactions), CANT_R.to_vec(), "cantilever R");
-    assert_eq!(
-        bits(
+    file.assert_bits("cantilever.u", &bits(&r.displacements));
+    file.assert_bits("cantilever.r", &bits(&r.reactions));
+    file.assert_bits(
+        "cantilever.f",
+        &bits(
             &r.member_end_forces
                 .iter()
                 .flatten()
                 .copied()
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>(),
         ),
-        CANT_F.to_vec(),
-        "cantilever end forces"
     );
 
     // (b) a shells-only model with a nodal load and **no** pressure still

@@ -2088,6 +2088,13 @@ pub fn frame_load_cases(
 
         if case_def.self_weight {
             for (idx, member) in edit.members().iter().enumerate() {
+                // A zero (or missing) density contributes no member load;
+                // skip it explicitly instead of relying on the zero line load
+                // being filtered out below.  `EditModel::self_weight_warnings`
+                // reports it, exactly as it does for shells and solids.
+                if crate::edit_model::usable_density(Some(member.density)).is_none() {
+                    continue;
+                }
                 let element = frame.member(idx).ok_or_else(|| {
                     EditError::FrameModelBuild(format!("member {idx} is missing from the frame"))
                 })?;

@@ -11,8 +11,8 @@
 use std::collections::HashMap;
 
 use structural_analysis::{
-    Dof3D, EndReleases3D, FrameModel3D, FrameSection3D, NodeDofSet, SolidMaterial,
-    SpringStiffness,
+    Dof3D, EndReleases3D, FrameModel3D, FrameSection3D, NodeDofSet, SelfWeightStatus,
+    SolidMaterial, SpringStiffness,
 };
 use structural_model::{MaterialId, SectionId};
 
@@ -251,8 +251,9 @@ pub struct EditLoadCase {
     /// Members contribute `density × g × A` per unit length, shells
     /// `density × g × thickness` per unit area (a body load along gravity, not
     /// a pressure along the element normal) and solids `density × g` per unit
-    /// volume.  An element whose material has zero density is excluded and
-    /// reported (see [`EditModel::self_weight_warnings`]).
+    /// volume.  A member, shell or solid whose density is zero (or missing) is
+    /// excluded — it contributes exactly no weight — and reported (see
+    /// [`EditModel::self_weight_warnings`]).
     pub self_weight: bool,
 }
 
@@ -3201,6 +3202,10 @@ impl EditModel {
     }
 
     /// Member self weight (N, `density × g × A × L`), or `None` if missing.
+    ///
+    /// A member whose density is zero (or missing) returns `Some(0.0)`: it is
+    /// excluded from the self-weight load and reported by
+    /// [`Self::self_weight_warnings`], exactly like a zero-density shell.
     pub fn member_self_weight(&self, id: MemberId) -> Option<f64> {
         let len = self.member_length(id)?;
         let m = self.member(id)?;
@@ -4082,6 +4087,11 @@ impl EditModel {
     /// normal.  A shell without a material is refused with
     /// [`EditError::ShellMaterialMissing`] rather than guessing one.
     ///
+    /// **Member self weight** is a global `−Y` line load `ρ·g·A`.  A member
+    /// whose density is zero (or missing) is excluded — it already contributed
+    /// exactly zero — and listed by [`Self::self_weight_warnings`], the same
+    /// channel shells and solids use.
+    ///
     /// **Shell self weight is applied** when the case enables it, as a body
     /// load `ρ·g·t` along global `−Y` (not a pressure: a wall's normal is
     /// horizontal).  A shell whose material has zero density is excluded and
@@ -4393,14 +4403,14 @@ impl EditModel {
             .collect()
     }
 
-    /// Warnings for shells and solids **excluded** from `case`'s self weight.
+    /// Warnings for elements **excluded** from `case`'s self weight.
     ///
-    /// Empty when the case does not enable self weight, or when every shell
-    /// and solid has a positive material density.  A zero (or missing) density
+    /// Empty when the case does not enable self weight, or when every member,
+    /// shell and solid has a positive density.  A zero (or missing) density
     /// means the material declares no mass, so the element contributes no
     /// weight; it is listed here rather than silently treated as massless.
-    /// Members are reported by [`Self::member_self_weight`] but keep their
-    /// historical zero-density behaviour.
+    /// Members use the same rule, wording and channel as shells and solids —
+    /// the zero is unchanged, only the silence is gone.
     pub fn self_weight_warnings(&self, case: LoadCaseId) -> Vec<String> {
         let Some(case_def) = self.load_case(case) else {
             return Vec::new();
@@ -4409,6 +4419,15 @@ impl EditModel {
             return Vec::new();
         }
         let mut warnings = Vec::new();
+        for member in &self.members {
+            if member_self_weight_status(member) == SelfWeightStatus::NoDensity {
+                warnings.push(format!(
+                    "Self weight: member M{} skipped \u{2014} its material has no density \
+                     (rho = 0 or missing).",
+                    member.id.0
+                ));
+            }
+        }
         for shell in &self.shells {
             if usable_density(self.material_density(shell.material_id)).is_none() {
                 warnings.push(format!(
@@ -4449,9 +4468,12 @@ impl EditModel {
     /// Private helper for [`to_frame_model_for_case`](Self::to_frame_model_for_case):
     /// mirrors `FrameElement3D::local_axes` to resolve the global `−Y` load
     /// into local `q` components, so the magnitude a solver sees is exactly
-    /// `ρ·g·A` per unit length.  Returns silently when the member's local
-    /// axes are degenerate (mirrored ref vec); the analysis itself would
-    /// reject the element later with a clear error anyway.
+    /// `ρ·g·A` per unit length.  A member with no usable density adds nothing
+    /// and returns [`SelfWeightStatus::NoDensity`] — the same classification
+    /// the core's shell/solid helpers use — so the caller can report it
+    /// instead of silently dropping its weight.  Returns silently when the
+    /// member's local axes are degenerate (mirrored ref vec); the analysis
+    /// itself would reject the element later with a clear error anyway.
     fn add_self_weight(
         &self,
         model: &mut FrameModel3D,
@@ -4459,8 +4481,11 @@ impl EditModel {
         member: &EditMember,
         node_i: &EditNode,
         gravity_dir: [f64; 3],
-    ) -> Result<(), EditError> {
+    ) -> Result<SelfWeightStatus, EditError> {
         let build = |e: structural_analysis::FemError| EditError::FrameModelBuild(format!("{e}"));
+        if member_self_weight_status(member) == SelfWeightStatus::NoDensity {
+            return Ok(SelfWeightStatus::NoDensity);
+        }
         let nj = self
             .node(member.node_j)
             .ok_or(EditError::NodeNotFound(member.node_j))?;
@@ -4514,7 +4539,7 @@ impl EditModel {
         if qz != 0.0 {
             model.add_uniform_z(member_idx, qz).map_err(build)?;
         }
-        Ok(())
+        Ok(SelfWeightStatus::Applied)
     }
 }
 
@@ -4556,6 +4581,22 @@ fn validate_material(e: f64, g: f64, rho: f64) -> Result<(), EditError> {
         )));
     }
     Ok(())
+}
+
+/// The core's self-weight classification for a member.
+///
+/// Members carry a baked density scalar rather than a live material reference,
+/// so the "missing" case is a stored zero (schema v5 lets a material declare
+/// `rho = 0`, and the bridge caches it).  The rule is the one the core applies
+/// to shells and solids: only a finite, strictly positive density
+/// contributes, so a zero member still contributes exactly nothing while now
+/// being reportable.
+fn member_self_weight_status(member: &EditMember) -> SelfWeightStatus {
+    if usable_density(Some(member.density)).is_some() {
+        SelfWeightStatus::Applied
+    } else {
+        SelfWeightStatus::NoDensity
+    }
 }
 
 /// A density usable for self weight: present, finite and strictly positive.
@@ -6089,6 +6130,161 @@ mod tests {
         assert!(
             (ry - weight).abs() / weight < 1e-12,
             "ΣRy {ry} should equal weight {weight}"
+        );
+    }
+
+    /// A member with `rho == 0` is excluded from self weight **and reported**,
+    /// with the same wording and channel a zero-density shell uses.
+    #[test]
+    fn zero_density_member_is_reported_not_silent() {
+        let mut m = EditModel::new();
+
+        // A member linked to a material that declares rho = 0.  Create it
+        // first so the default steel material exists, then hand it the
+        // massless one.
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(3.0, 0.0, 0.0).unwrap();
+        let member = m.add_member(a, b).unwrap();
+        let massless = m.add_material("Massless", 200e9, 80e9, 0.0).unwrap();
+        m.assign_material(member, massless).unwrap();
+        assert_eq!(m.member_density(member), Some(0.0));
+        assert_eq!(
+            m.member_self_weight(member),
+            Some(0.0),
+            "the contribution is still exactly zero"
+        );
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+
+        // A shell on the same material, standing beside it, for the wording.
+        let s0 = m.add_node(10.0, 0.0, 0.0).unwrap();
+        let s1 = m.add_node(12.0, 0.0, 0.0).unwrap();
+        let s2 = m.add_node(12.0, 2.0, 0.0).unwrap();
+        let s3 = m.add_node(10.0, 2.0, 0.0).unwrap();
+        m.add_shell([s0, s1, s2, s3], Some(massless), 0.2).unwrap();
+        for node in [s0, s1, s2, s3] {
+            m.set_support(node, SupportSpec::fixed()).unwrap();
+        }
+        m.set_case_self_weight(LoadCaseId(0), true).unwrap();
+
+        let warnings = m.self_weight_warnings(LoadCaseId(0));
+        assert_eq!(
+            warnings,
+            [
+                "Self weight: member M0 skipped \u{2014} its material has no density \
+                 (rho = 0 or missing)."
+                    .to_string(),
+                "Self weight: shell SH0 skipped \u{2014} its material has no density \
+                 (rho = 0 or missing)."
+                    .to_string(),
+            ],
+            "one exclusion per element, member first, same channel and style"
+        );
+
+        // The Analysis panel reads `ModelSummary::warnings`; the member must
+        // reach that list, not just the model-local helper.
+        let summary = crate::app_state::ModelSummary::from_model(&m);
+        assert!(
+            summary
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("member M0") && warning.contains("no density")),
+            "ModelSummary must surface the excluded member: {:?}",
+            summary.warnings
+        );
+
+        // Excluded means excluded: this model carries no load at all.
+        let r = m.to_frame_model().unwrap().solve().unwrap();
+        assert!(
+            r.reactions.iter().all(|v| *v == 0.0),
+            "reactions must stay exactly zero: {:?}",
+            r.reactions
+        );
+        assert!(
+            r.displacements.iter().all(|v| *v == 0.0),
+            "displacements must stay exactly zero"
+        );
+    }
+
+    /// The reporting change must not move a single bit: a zero-density member
+    /// contributes no load, so the self-weight solve is identical to one where
+    /// only the positive-density member's load is replayed explicitly.
+    #[test]
+    fn zero_density_numbers_unchanged() {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let steel_member = m.add_member(a, b).unwrap();
+        let zero_member = m.add_member(b, c).unwrap();
+        let massless = m.add_material("Massless", 200e9, 80e9, 0.0).unwrap();
+        m.assign_material(zero_member, massless).unwrap();
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+        m.set_case_self_weight(LoadCaseId(0), true).unwrap();
+        assert_eq!(m.member(steel_member).unwrap().density, DEFAULT_DENSITY);
+        assert_eq!(m.member_self_weight(zero_member), Some(0.0));
+
+        let with_self_weight = m.to_frame_model().unwrap().solve().unwrap();
+
+        // Replay the steel member's self weight as an explicit uniform load,
+        // resolved through the same `local_axes` the self-weight path uses, on
+        // a copy with self weight switched off.  Everything about the model is
+        // otherwise identical, including the massless member's stiffness.
+        let mut manual = m.clone();
+        manual.set_case_self_weight(LoadCaseId(0), false).unwrap();
+        let (qx, qy, qz) = {
+            let frame = manual.to_frame_model().unwrap();
+            let element = frame.member(0).unwrap();
+            let pi = frame.node(element.node_i()).unwrap();
+            let pj = frame.node(element.node_j()).unwrap();
+            let (x_hat, y_hat, z_hat) = element
+                .local_axes((pi.x(), pi.y(), pi.z()), (pj.x(), pj.y(), pj.z()))
+                .unwrap();
+            let steel = manual.member(steel_member).unwrap();
+            let w = steel.density * GRAVITY * steel.section.area();
+            let q = [0.0, -w, 0.0];
+            (
+                q[0] * x_hat[0] + q[1] * x_hat[1] + q[2] * x_hat[2],
+                q[0] * y_hat[0] + q[1] * y_hat[1] + q[2] * y_hat[2],
+                q[0] * z_hat[0] + q[1] * z_hat[1] + q[2] * z_hat[2],
+            )
+        };
+        manual
+            .set_member_uniform_load(steel_member, MemberUniformLoad3D::new(qx, qy, qz))
+            .unwrap();
+        let replayed = manual.to_frame_model().unwrap().solve().unwrap();
+
+        let words = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        assert_eq!(
+            words(&with_self_weight.displacements),
+            words(&replayed.displacements),
+            "displacements must be bit-identical"
+        );
+        assert_eq!(
+            words(&with_self_weight.reactions),
+            words(&replayed.reactions),
+            "reactions must be bit-identical"
+        );
+        let end_forces = |r: &structural_analysis::FrameAnalysisResult3D| {
+            words(
+                &r.member_end_forces
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            end_forces(&with_self_weight),
+            end_forces(&replayed),
+            "member end forces must be bit-identical"
+        );
+
+        // And the model really carries the steel member's weight.
+        let total = with_self_weight.reactions[1] + with_self_weight.reactions[6 + 1];
+        assert!(
+            total > 0.0,
+            "the positive-density member is loaded: total {total}, reactions {:?}",
+            with_self_weight.reactions
         );
     }
 
