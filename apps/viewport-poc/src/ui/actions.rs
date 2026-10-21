@@ -9,10 +9,9 @@
 use egui;
 
 use structural_analysis::{
-    FrameAnalysisResult3D, SpringStiffness, frame3d_summary_report, rc_design_report_text,
-    steel_design_report_text, write_text_report,
+    FrameAnalysisResult3D, SpringStiffness, frame3d_summary_report, write_text_report,
 };
-use viewport_poc::app_state::{AppMessage, DesignOutcome, Project};
+use viewport_poc::app_state::{AppMessage, Project};
 use viewport_poc::camera::{Camera3D, StandardView};
 use viewport_poc::display::{CutAxis, ResultDisplayState, ResultViewMode};
 use viewport_poc::edit_history::EditHistory;
@@ -2026,20 +2025,8 @@ impl ViewportApp {
             .project
             .active_result_source()
             .unwrap_or(structural_analysis::LoadSource::ModelLoads);
-        let mut text = frame3d_summary_report(&frame_model, result, &source)
+        let text = frame3d_summary_report(&frame_model, result, &source)
             .map_err(|e| format!("Report generation failed: {e}"))?;
-        // Append the member design report when a check is selected and can run.
-        match self.project.run_design() {
-            DesignOutcome::Steel(report) => {
-                text.push('\n');
-                text.push_str(&steel_design_report_text(&report));
-            }
-            DesignOutcome::Concrete(report) => {
-                text.push('\n');
-                text.push_str(&rc_design_report_text(&report));
-            }
-            DesignOutcome::None | DesignOutcome::Failed(_) => {}
-        }
         Ok(text)
     }
 

@@ -1,4 +1,5 @@
 //! Right-hand panel: Inspector | Agent | Outline (Phase 159-B). //! //! A compact mode switcher at the top selects one of three modes: //! //! * **Inspector** —— the context-sensitive property editing, selected by the //!   active [`WorkModule`](super::module::WorkModule).  The entity-editing code //!   was split out of the former monolithic `show_selection_section` so that //!   geometry/support editing (Model) and load editing (Load) can live on //!   separate tabs while sharing the same handlers. //! * **Agent** —— an honest, disconnected placeholder for a future assistant. //!   It never fakes a connection and never mutates the model. //! * **Outline** —— a compact read-only summary of the model, built from the //!   existing model data. //! //! Switching modes is pure view state: it never touches the model, the //!selection or the analysis.
+use super::commands::Command;
 use super::icons::{self, IconFn};
 use super::layout;
 use super::module::WorkModule;
@@ -8,9 +9,8 @@ use crate::ViewportApp;
 use egui;
 use structural_analysis::Dof3D;
 use viewport_poc::app_state::{
-    ActiveResult, AnalysisKind, AnalysisStatus, ConcreteDesignStandard, DEFAULT_N_MODES,
-    DesignOutcome, DesignType, EnvelopeQuantity, ModelSummary, ResultsSummary, SolverBackend,
-    SpectralAxis, SpectralCombination, SteelDesignStandard,
+    ActiveResult, AnalysisKind, AnalysisStatus, DEFAULT_N_MODES, EnvelopeQuantity, ModelSummary,
+    ResultsSummary, SolverBackend, SpectralAxis, SpectralCombination,
 };
 use viewport_poc::display::{ContourQuantity, ResultViewMode};
 use viewport_poc::edit_model::{
@@ -211,7 +211,7 @@ fn show_module_inspector(app: &mut ViewportApp, ui: &mut egui::Ui) {
         WorkModule::View => show_view_module(app, ui),
         WorkModule::Table => show_table_module(app, ui),
         WorkModule::Tools => super::tools::show_property_calculator(app, ui),
-        WorkModule::Design => show_design_section(app, ui),
+        WorkModule::Design => show_design_pointer(app, ui),
     }
     ui.separator();
     show_camera_section(app, ui);
@@ -436,8 +436,6 @@ pub(crate) fn show_analysis_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
     show_results_summary(app, ui);
     ui.separator();
     show_analysis_diagnostics(app, ui, summary.as_ref());
-    ui.separator();
-    show_design_section(app, ui);
 }
 
 /// Primary, always-visible Run control, placed at the very top of the panel. /// /// The button is never hidden: when the model cannot be solved it stays /// visible but disabled, with an adjacent one-line reason explaining why, so /// the run action can never silently appear absent.  It shares its handler /// ([`ViewportApp::run_solve`]) and its enabled predicate /// ([`ViewportApp::can_run_analysis`]) with the Analysis menu and the ///quick-action Solve button.
@@ -769,216 +767,20 @@ fn show_analysis_diagnostics(app: &ViewportApp, ui: &mut egui::Ui, summary: Opti
         });
 }
 
-/// Member design checks: code, material and effective-length settings plus
-/// the per-member demand/capacity results.
+/// The Design module body: a pointer to the one design surface.
 ///
-/// The section is derived from each member's `(A, Iy, Iz, E)` with an
-/// equivalent rectangle (the strong second moment is reproduced exactly), so
-/// the DCRs are indicative rather than a substitute for a full section model.
-fn show_design_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
-    let text = TextPalette::for_theme(app.dark_mode);
-    egui::CollapsingHeader::new("Design checks")
-        .default_open(false)
-        .show(ui, |ui| {
-            let current = app.project.design_type();
-            ui.horizontal(|ui| {
-                ui.label("Type:");
-                egui::ComboBox::from_id_salt("design_type_combo")
-                    .selected_text(current.label())
-                    .show_ui(ui, |ui| {
-                        for candidate in DesignType::ALL {
-                            if ui
-                                .selectable_label(candidate == current, candidate.label())
-                                .clicked()
-                                && candidate != current
-                            {
-                                app.project.set_design_type(candidate);
-                            }
-                        }
-                    });
-            });
-            ui.label(theme::small(current.hint()).color(text.help));
-            if current == DesignType::None {
-                return;
-            }
-
-            // Type-specific settings.
-            if current == DesignType::Steel {
-                let standard = app.project.steel_standard();
-                ui.horizontal(|ui| {
-                    ui.label("Code:");
-                    egui::ComboBox::from_id_salt("steel_standard_combo")
-                        .selected_text(standard.label())
-                        .show_ui(ui, |ui| {
-                            for candidate in SteelDesignStandard::ALL {
-                                if ui
-                                    .selectable_label(candidate == standard, candidate.label())
-                                    .clicked()
-                                    && candidate != standard
-                                {
-                                    app.project.set_steel_standard(candidate);
-                                }
-                            }
-                        });
-                });
-                ui.horizontal(|ui| {
-                    ui.label("fy (MPa):");
-                    let mut fy = app.project.steel_fy() / 1.0e6;
-                    if ui
-                        .add(egui::DragValue::new(&mut fy).speed(5.0).range(1.0..=2000.0))
-                        .changed()
-                    {
-                        app.project.set_steel_fy(fy * 1.0e6);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("K_y:");
-                    let mut ky = app.project.steel_k_y();
-                    if ui
-                        .add(egui::DragValue::new(&mut ky).speed(0.05).range(0.1..=10.0))
-                        .changed()
-                    {
-                        app.project.set_steel_k_y(ky);
-                    }
-                    ui.label("K_z:");
-                    let mut kz = app.project.steel_k_z();
-                    if ui
-                        .add(egui::DragValue::new(&mut kz).speed(0.05).range(0.1..=10.0))
-                        .changed()
-                    {
-                        app.project.set_steel_k_z(kz);
-                    }
-                });
-            } else if current == DesignType::Concrete {
-                let standard = app.project.concrete_standard();
-                ui.horizontal(|ui| {
-                    ui.label("Code:");
-                    egui::ComboBox::from_id_salt("concrete_standard_combo")
-                        .selected_text(standard.label())
-                        .show_ui(ui, |ui| {
-                            for candidate in ConcreteDesignStandard::ALL {
-                                if ui
-                                    .selectable_label(candidate == standard, candidate.label())
-                                    .clicked()
-                                    && candidate != standard
-                                {
-                                    app.project.set_concrete_standard(candidate);
-                                }
-                            }
-                        });
-                });
-                ui.horizontal(|ui| {
-                    ui.label("f'c (MPa):");
-                    let mut fc = app.project.concrete_fc() / 1.0e6;
-                    if ui
-                        .add(egui::DragValue::new(&mut fc).speed(1.0).range(10.0..=100.0))
-                        .changed()
-                    {
-                        app.project.set_concrete_fc(fc * 1.0e6);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("rebar fy (MPa):");
-                    let mut fy = app.project.rebar_fy() / 1.0e6;
-                    if ui
-                        .add(egui::DragValue::new(&mut fy).speed(5.0).range(200.0..=800.0))
-                        .changed()
-                    {
-                        app.project.set_rebar_fy(fy * 1.0e6);
-                    }
-                });
-                ui.label(
-                    theme::small(
-                        "Equivalent rectangle with default reinforcement (As \u{2248} 1% bh, 2\u{d7}\u{d8}10 stirrups @ 150).",
-                    )
-                    .color(text.help),
-                );
-            }
-            ui.separator();
-
-            match app.project.run_design() {
-                DesignOutcome::None => {}
-                DesignOutcome::Failed(msg) => {
-                    ui.label(theme::small(msg).color(text.stale));
-                }
-                DesignOutcome::Steel(report) => {
-                    let (verdict, vcolor) = if report.passed() {
-                        ("PASS", text.ok)
-                    } else {
-                        ("FAIL", text.error)
-                    };
-                    ui.label(
-                        theme::body(format!(
-                            "{} member(s) checked \u{2014} max DCR {:.3}",
-                            report.checks.len(),
-                            report.max_ratio(),
-                        ))
-                        .strong(),
-                    );
-                    ui.label(theme::small(verdict).color(vcolor).strong());
-                    egui::Grid::new("steel_design_grid")
-                        .num_columns(3)
-                        .striped(true)
-                        .spacing([12.0, 3.0])
-                        .show(ui, |ui| {
-                            ui.label(theme::body("Member").strong());
-                            ui.label(theme::body("DCR").strong());
-                            ui.label(theme::body("Check").strong());
-                            ui.end_row();
-                            for c in &report.checks {
-                                ui.label(format!("{}", c.member_idx));
-                                ui.label(format!("{:.3}", c.governing_ratio));
-                                let (txt, color) = if c.passed {
-                                    ("PASS", text.ok)
-                                } else {
-                                    ("FAIL", text.error)
-                                };
-                                ui.label(theme::body(txt).color(color));
-                                ui.end_row();
-                            }
-                        });
-                }
-                DesignOutcome::Concrete(report) => {
-                    let (verdict, vcolor) = if report.passed() {
-                        ("PASS", text.ok)
-                    } else {
-                        ("FAIL", text.error)
-                    };
-                    ui.label(
-                        theme::body(format!(
-                            "{} member(s) checked \u{2014} max DCR {:.3}",
-                            report.checks.len(),
-                            report.max_ratio(),
-                        ))
-                        .strong(),
-                    );
-                    ui.label(theme::small(verdict).color(vcolor).strong());
-                    egui::Grid::new("concrete_design_grid")
-                        .num_columns(5)
-                        .striped(true)
-                        .spacing([12.0, 3.0])
-                        .show(ui, |ui| {
-                            for head in ["Member", "M", "V", "DCR", "Check"] {
-                                ui.label(theme::body(head).strong());
-                            }
-                            ui.end_row();
-                            for c in &report.checks {
-                                ui.label(format!("{}", c.member_idx));
-                                ui.label(format!("{:.3e}", c.m));
-                                ui.label(format!("{:.3e}", c.v));
-                                ui.label(format!("{:.3}", c.governing_ratio));
-                                let (txt, color) = if c.passed {
-                                    ("PASS", text.ok)
-                                } else {
-                                    ("FAIL", text.error)
-                                };
-                                ui.label(theme::body(txt).color(color));
-                                ui.end_row();
-                            }
-                        });
-                }
-            }
-        });
+/// The inspector used to run its own check here from the **end forces only**.
+/// For a simply supported beam under a uniform load both end moments are zero,
+/// so that panel reported a bending utilisation of `0` while the Design tab
+/// sampled the member and reported `qL²/8`.  Two contradictory numbers for one
+/// member were worse than one, so the inspector no longer computes or shows a
+/// utilisation at all: it says where the checks are and opens that panel.
+fn show_design_pointer(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    ui.label(theme::header(t(app.lang, "module.design")));
+    ui.label(theme::small(t(app.lang, "design.moved")));
+    if ui.button(t(app.lang, "design.open")).clicked() {
+        app.execute_command(Command::ShowDesignChecks, ui.ctx());
+    }
 }
 
 ///Two-column grid row for an integer count.
@@ -2970,6 +2772,134 @@ mod tests {
             });
         }
         assert_eq!(app.selected.primary(), SelectionState::Node(a));
+    }
+
+    /// Append every painted string in `shape` to `out`.
+    fn collect_text(shape: &egui::epaint::Shape, out: &mut String) {
+        match shape {
+            egui::epaint::Shape::Text(text) => {
+                out.push_str(text.galley.text());
+                out.push('\n');
+            }
+            egui::epaint::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_text(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Draw the panel and return every string painted.
+    fn painted_text(
+        ctx: &egui::Context,
+        app: &mut ViewportApp,
+        run: &viewport_poc::design::DesignRun,
+    ) -> String {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::SidePanel::left("inspector").show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| show_design_pointer(app, ui));
+            });
+            egui::CentralPanel::default().show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    crate::ui::design::show(ui, run, true);
+                });
+            });
+        });
+        let mut text = String::new();
+        for clipped in &output.shapes {
+            collect_text(&clipped.shape, &mut text);
+        }
+        text
+    }
+
+    /// One member must have **one** utilisation in the application.
+    ///
+    /// The inspector used to compute its own DCR from the end forces; for this
+    /// simply supported UDL beam both end moments are zero, so it painted
+    /// `0.000` while the Design tab (sampling mid-span) painted `qL²/8`.  This
+    /// test renders the inspector pointer and the Design panel into one
+    /// headless frame and counts occurrences of the panel's formatted
+    /// utilisation: exactly one, and none of them in the inspector.
+    #[test]
+    fn exactly_one_utilisation_across_inspector_and_design_panel() {
+        use viewport_poc::design::{run_design_checks, DesignScope};
+        use viewport_poc::edit_model::{LoadCaseId, MemberUniformLoad3D, SupportSpec};
+        use viewport_poc::scene::MemberLoadSet;
+
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(10.0, 0.0, 0.0).unwrap();
+        let member = m.add_member(a, b).unwrap();
+        m.set_member_ref_vec(member, [0.0, 1.0, 0.0]).unwrap();
+        // Pin at `i` (torsion restrained) and roller at `j`: a determinate beam.
+        m.set_support(
+            a,
+            SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), None, None]),
+        )
+        .unwrap();
+        m.set_support(b, SupportSpec::pinned()).unwrap();
+        m.set_member_uniform_load(member, MemberUniformLoad3D::new(0.0, 0.0, -1000.0))
+            .unwrap();
+        app.project.load_model("udl".to_string(), m);
+        app.rebuild_scene();
+        app.run_solve();
+
+        let model = app.project.model.as_ref().unwrap();
+        let result = app.project.analysis_result().expect("solved");
+        let loads = MemberLoadSet::from_case(model, LoadCaseId(0));
+        let run = run_design_checks(model, result, &DesignScope::case("DL", &loads));
+        assert_eq!(run.checked.len(), 1);
+        let utilisation = run.checked[0].report.max_utilization;
+        assert!(
+            utilisation > 0.0,
+            "a UDL beam has a mid-span moment, so its utilisation cannot be zero"
+        );
+        let formatted = format!("{utilisation:.3}");
+
+        let ctx = egui::Context::default();
+        let painted = painted_text(&ctx, &mut app, &run);
+        assert_eq!(
+            painted.matches(&formatted).count(),
+            1,
+            "expected exactly one `{formatted}` (the Design panel's), painted: {painted}"
+        );
+
+        // Pinpoint the inspector: it must carry no utilisation at all.
+        let inspector_only = {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(400.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show_design_pointer(&mut app, ui));
+            });
+            let mut text = String::new();
+            for clipped in &output.shapes {
+                collect_text(&clipped.shape, &mut text);
+            }
+            text
+        };
+        assert!(
+            !inspector_only.contains(&formatted) && !inspector_only.contains("DCR"),
+            "the inspector must show no utilisation, painted: {inspector_only}"
+        );
+        assert!(
+            inspector_only.contains("Design tab"),
+            "the pointer must name the Design tab; painted: {inspector_only}"
+        );
     }
 
     // ──── Load-case manager (app-level helpers) ————————————————————————————————————————————————————

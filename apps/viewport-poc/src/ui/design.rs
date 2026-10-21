@@ -641,6 +641,56 @@ mod tests {
         );
     }
 
+    /// Draw `design_view` once headlessly and return every string it painted.
+    fn rendered_view(app: &ViewportApp) -> String {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1000.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| design_view(app, ui));
+            });
+        });
+        let mut text = String::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut text);
+        }
+        text
+    }
+
+    /// With no model, or a model that has not been solved, the panel says why
+    /// it cannot check instead of showing an empty or fabricated utilisation.
+    /// (Re-targets the old adapter test that asserted the same refusal.)
+    #[test]
+    fn panel_refuses_without_a_model_or_result() {
+        use viewport_poc::model::PresetModel;
+        use viewport_poc::persistence;
+
+        let mut app = ViewportApp::new(
+            persistence::AppSettings::default(),
+            std::path::PathBuf::from("unused-settings.json"),
+            None,
+        );
+        let painted = rendered_view(&app);
+        assert!(
+            painted.contains("No model loaded"),
+            "the panel must say there is no model; painted: {painted}"
+        );
+
+        app.project
+            .load_model("portal".to_string(), PresetModel::Portal.build_edit());
+        let painted = rendered_view(&app);
+        assert!(
+            painted.contains("no current result"),
+            "the panel must ask for a solve; painted: {painted}"
+        );
+    }
+
     // ── 8. Skipped members ──────────────────────────────────────────────
 
     #[test]

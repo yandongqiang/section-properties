@@ -23,7 +23,7 @@
 use egui;
 
 use structural_analysis::{Dof3D, FrameAnalysisResult3D};
-use viewport_poc::app_state::{AnalysisStatus, DesignOutcome, ModelSummary};
+use viewport_poc::app_state::{AnalysisStatus, ModelSummary};
 use viewport_poc::edit_model::{EditModel, NodeId};
 use viewport_poc::i18n::{Lang, t};
 
@@ -54,9 +54,9 @@ pub enum TableKind {
     MemberForces,
     /// Elastic links and grounded springs (input, with forces when solved).
     Connectors,
-    /// Steel member design checks (result + design settings).
+    /// Pointer to the Design tab (no check is computed here).
     SteelDesign,
-    /// Reinforced-concrete member design checks (result + design settings).
+    /// Pointer to the Design tab (no check is computed here).
     ConcreteDesign,
 }
 
@@ -620,108 +620,26 @@ fn connectors_grid(
     }
 }
 
-/// Steel member design checks (result): per-member demand/capacity ratios from
-/// the active design settings, mirroring MIDAS Gen's design result table.
-fn steel_design_grid(ui: &mut egui::Ui, app: &ViewportApp, lang: Lang, text: TextPalette) {
-    match app.project.run_design() {
-        DesignOutcome::Steel(report) => {
-            ui.label(
-                theme::small(format!(
-                    "{} member(s) \u{b7} max DCR {:.3} \u{b7} {}",
-                    report.checks.len(),
-                    report.max_ratio(),
-                    if report.passed() { "PASS" } else { "FAIL" },
-                ))
-                .color(if report.passed() { text.ok } else { text.error }),
-            );
-            ui.separator();
-            egui::Grid::new("task_steel_design")
-                .striped(true)
-                .num_columns(6)
-                .spacing([12.0, 3.0])
-                .show(ui, |ui| {
-                    for h in ["Member", "Axial", "M_y", "M_z", "Shear", "DCR"] {
-                        ui.strong(h);
-                    }
-                    ui.end_row();
-                    for c in &report.checks {
-                        ui.label(theme::mono(format!("M{}", c.member_idx)));
-                        ui.label(theme::mono(fmt(c.axial_ratio)));
-                        ui.label(theme::mono(fmt(c.moment_y_ratio)));
-                        ui.label(theme::mono(fmt(c.moment_z_ratio)));
-                        ui.label(theme::mono(fmt(c.shear_ratio)));
-                        let (txt, color) = if c.passed {
-                            ("PASS", text.ok)
-                        } else {
-                            ("FAIL", text.error)
-                        };
-                        ui.label(
-                            theme::small(format!("{:.3} {txt}", c.governing_ratio)).color(color),
-                        );
-                        ui.end_row();
-                    }
-                });
-        }
-        DesignOutcome::Failed(msg) => {
-            ui.label(theme::small(msg).color(text.stale));
-        }
-        // No design type, or a different type selected: guide the user.
-        DesignOutcome::None | DesignOutcome::Concrete(_) => {
-            ui.label(theme::small(t(lang, "table.design_none")).color(text.help));
-        }
-    }
+/// Where the member checks live.
+///
+/// This table used to render per-member DCRs computed from the member's **end
+/// forces**.  A simply supported beam under a uniform load has zero end
+/// moments, so it showed a bending utilisation of `0` while the Design tab
+/// sampled the span and showed `qL²/8`.  One member must not have two
+/// utilisation numbers: the table now points at the single design surface and
+/// computes nothing itself.
+fn design_moved_note(ui: &mut egui::Ui, lang: Lang, text: TextPalette) {
+    ui.label(theme::small(t(lang, "design.moved")).color(text.help));
 }
 
-/// Reinforced-concrete member design checks (result), mirroring MIDAS Gen's
-/// concrete design result table.
-fn concrete_design_grid(ui: &mut egui::Ui, app: &ViewportApp, lang: Lang, text: TextPalette) {
-    match app.project.run_design() {
-        DesignOutcome::Concrete(report) => {
-            ui.label(
-                theme::small(format!(
-                    "{} member(s) \u{b7} max DCR {:.3} \u{b7} {}",
-                    report.checks.len(),
-                    report.max_ratio(),
-                    if report.passed() { "PASS" } else { "FAIL" },
-                ))
-                .color(if report.passed() { text.ok } else { text.error }),
-            );
-            ui.separator();
-            egui::Grid::new("task_concrete_design")
-                .striped(true)
-                .num_columns(6)
-                .spacing([12.0, 3.0])
-                .show(ui, |ui| {
-                    for h in ["Member", "M", "V", "Flexure", "Shear", "DCR"] {
-                        ui.strong(h);
-                    }
-                    ui.end_row();
-                    for c in &report.checks {
-                        ui.label(theme::mono(format!("M{}", c.member_idx)));
-                        ui.label(theme::mono(format!("{:.3e}", c.m)));
-                        ui.label(theme::mono(format!("{:.3e}", c.v)));
-                        ui.label(theme::mono(fmt(c.flexure_ratio)));
-                        ui.label(theme::mono(fmt(c.shear_ratio)));
-                        let (txt, color) = if c.passed {
-                            ("PASS", text.ok)
-                        } else {
-                            ("FAIL", text.error)
-                        };
-                        ui.label(
-                            theme::small(format!("{:.3} {txt}", c.governing_ratio)).color(color),
-                        );
-                        ui.end_row();
-                    }
-                });
-        }
-        DesignOutcome::Failed(msg) => {
-            ui.label(theme::small(msg).color(text.stale));
-        }
-        // No design type, or a different type selected: guide the user.
-        DesignOutcome::None | DesignOutcome::Steel(_) => {
-            ui.label(theme::small(t(lang, "table.design_none")).color(text.help));
-        }
-    }
+/// Steel table entry: a pointer to the Design tab (no DCR is computed here).
+fn steel_design_grid(ui: &mut egui::Ui, _app: &ViewportApp, lang: Lang, text: TextPalette) {
+    design_moved_note(ui, lang, text);
+}
+
+/// Concrete table entry: a pointer to the Design tab (no DCR is computed here).
+fn concrete_design_grid(ui: &mut egui::Ui, _app: &ViewportApp, lang: Lang, text: TextPalette) {
+    design_moved_note(ui, lang, text);
 }
 
 /// Short DOF label for a table header (`Ux`, `Ry`, …).
@@ -773,6 +691,44 @@ mod tests {
         let _ = ctx.run(input, |ctx| {
             show_table_window(app, ctx);
         });
+    }
+
+    /// Draw one frame and return every string painted.
+    fn frame_text(app: &mut ViewportApp, ctx: &egui::Context) -> String {
+        fn collect(shape: &egui::epaint::Shape, out: &mut String) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    out.push_str(text.galley.text());
+                    out.push('\n');
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        collect(shape, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // The floating window is laid out over two frames (its first frame is
+        // an auto-sized placeholder), so warm it up before capturing.
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input.clone(), |ctx| {
+            show_table_window(app, ctx);
+        });
+        let output = ctx.run(input, |ctx| {
+            show_table_window(app, ctx);
+        });
+        let mut text = String::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut text);
+        }
+        text
     }
 
     /// Each table has a distinct, non-empty label in both languages.
@@ -869,11 +825,10 @@ mod tests {
         assert_eq!(y(&app), 0.0, "undo must restore the original coordinate");
     }
 
-    /// The steel design table renders a solved model with a steel check
-    /// selected (per-member DCR rows), headlessly.
+    /// The steel table no longer computes a DCR: it points at the Design tab,
+    /// the only surface allowed to show a member utilisation.
     #[test]
-    fn steel_design_table_draws_with_result() {
-        use viewport_poc::app_state::DesignType;
+    fn steel_design_table_points_at_the_design_tab() {
         use viewport_poc::edit_model::NodalLoadSpec;
 
         let mut app = empty_app();
@@ -885,20 +840,25 @@ mod tests {
         m.set_nodal_load(b, NodalLoadSpec::new(0.0, -1.0e4, 0.0, 0.0, 0.0, 0.0))
             .unwrap();
         app.project.load_model("beam".to_string(), m);
-        app.project.set_design_type(DesignType::Steel);
         app.rebuild_scene();
         app.project.solve().unwrap();
 
         let ctx = egui::Context::default();
         open_table(&ctx, TableKind::SteelDesign);
-        frame(&mut app, &ctx);
+        let painted = frame_text(&mut app, &ctx);
+        assert!(
+            painted.contains(t(Lang::En, "design.moved")),
+            "the table must point at the Design tab; painted: {painted}"
+        );
+        assert!(
+            !painted.contains("DCR"),
+            "the table must not compute an end-force DCR; painted: {painted}"
+        );
     }
 
-    /// The concrete design table renders a solved model with a concrete check
-    /// selected (per-member DCR rows), headlessly.
+    /// The concrete table likewise points at the Design tab and shows no DCR.
     #[test]
-    fn concrete_design_table_draws_with_result() {
-        use viewport_poc::app_state::DesignType;
+    fn concrete_design_table_points_at_the_design_tab() {
         use viewport_poc::edit_model::NodalLoadSpec;
 
         let mut app = empty_app();
@@ -910,13 +870,20 @@ mod tests {
         m.set_nodal_load(b, NodalLoadSpec::new(0.0, -1.0e4, 0.0, 0.0, 0.0, 0.0))
             .unwrap();
         app.project.load_model("beam".to_string(), m);
-        app.project.set_design_type(DesignType::Concrete);
         app.rebuild_scene();
         app.project.solve().unwrap();
 
         let ctx = egui::Context::default();
         open_table(&ctx, TableKind::ConcreteDesign);
-        frame(&mut app, &ctx);
+        let painted = frame_text(&mut app, &ctx);
+        assert!(
+            painted.contains(t(Lang::En, "design.moved")),
+            "the table must point at the Design tab; painted: {painted}"
+        );
+        assert!(
+            !painted.contains("DCR"),
+            "the table must not compute an end-force DCR; painted: {painted}"
+        );
     }
 
     /// The connectors table renders both the input rows and the recovered

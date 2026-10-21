@@ -447,11 +447,6 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
         ),
         ("table.steel_design", "Steel Check", "钢构件验算"),
         ("table.concrete_design", "Concrete Check", "混凝土构件验算"),
-        (
-            "table.design_none",
-            "Select a design type in the Design module (设计).",
-            "请在 设计 模块选择设计类型。",
-        ),
         ("cmdline.label", "Command", "命令"),
         (
             "cmdline.hint",
@@ -465,6 +460,12 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
         ("tab.history", "History", "历史"),
         ("tab.results", "Results", "结果"),
         ("tab.design", "Design", "设计"),
+        (
+            "design.moved",
+            "The member design checks are in the Design tab. The utilisation shown there is sampled along the member, not read at its ends.",
+            "构件验算在设计选项卡中；那里显示的利用率沿构件全长采样，而不是取自杆端。",
+        ),
+        ("design.open", "Open Design tab", "打开设计选项卡"),
         ("tab.problems_hint", "Warnings and errors", "警告与错误"),
         (
             "tab.log_hint",
@@ -479,7 +480,7 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
         (
             "tab.design_hint",
             "GB 50017 steel member checks of the displayed result",
-            "当前结果显示结果的 GB 50017 钢构件验算",
+            "当前显示结果的 GB 50017 钢构件验算",
         ),
         (
             "tab.results_hint",
@@ -837,7 +838,6 @@ mod tests {
             "table.no_connectors",
             "table.steel_design",
             "table.concrete_design",
-            "table.design_none",
             "cmdline.label",
             "cmdline.hint",
             "cmdline.unknown",
@@ -847,6 +847,8 @@ mod tests {
             "tab.history",
             "tab.results",
             "tab.design",
+            "design.moved",
+            "design.open",
             "tab.problems_hint",
             "tab.log_hint",
             "tab.history_hint",

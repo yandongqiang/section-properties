@@ -10,19 +10,14 @@ use std::sync::Arc;
 use section_properties::SolverSelection;
 use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
-    ConcreteMaterial, DesignCode, Dof3D, EnvelopeGoverning, EnvelopeSource, ExcitationDirection,
-    FrameAnalysisResult3D, FrameLoadCase3D, FrameLoadCombination3D, FrameModel3D, LoadSource,
-    MemberDesignSpec, ModalCombination, RcDesignCode, RcDesignReport, RcMemberDesignSpec, RcSection,
-    RebarMaterial, ResponseSpectrum, SectionSlenderness, SteelDesignReport, SteelMaterial,
-    SteelSection, check_rc_members, check_steel_members,
+    EnvelopeGoverning, EnvelopeSource, ExcitationDirection, FrameAnalysisResult3D, FrameLoadCase3D,
+    FrameLoadCombination3D, FrameModel3D, LoadSource, ModalCombination, ResponseSpectrum,
 };
 
 use crate::display;
 use crate::edit_model::{CombinationKind, EditModel, EnvelopeSourceRef, LoadCaseId};
 use crate::model_bridge;
-use crate::scene::{
-    EnvelopeDiagramData, EnvelopeDiagramSource, MemberLoadSet, equivalent_rectangle,
-};
+use crate::scene::{EnvelopeDiagramData, EnvelopeDiagramSource, MemberLoadSet};
 
 // ── Messages ───────────────────────────────────────────────────────────
 
@@ -301,161 +296,13 @@ pub const DEFAULT_SPECTRUM: [(f64, f64); 4] = [(0.0, 2.5), (0.5, 2.5), (2.0, 0.6
 /// Default number of modes requested by a modal analysis.
 pub const DEFAULT_N_MODES: usize = 6;
 
-// ── Design checks ──────────────────────────────────────────────────────
-
-/// Which member design check the GUI runs on a solved model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DesignType {
-    /// No design check.
-    #[default]
-    None,
-    /// Steel member strength checks (AISC 360 LRFD / GB 50017).
-    Steel,
-    /// Reinforced-concrete member checks (ACI 318 / GB 50010).
-    Concrete,
-}
-
-impl DesignType {
-    /// All design types in menu order.
-    pub const ALL: [DesignType; 3] = [DesignType::None, DesignType::Steel, DesignType::Concrete];
-
-    /// Short label for the GUI combo box.
-    pub const fn label(self) -> &'static str {
-        match self {
-            DesignType::None => "None",
-            DesignType::Steel => "Steel",
-            DesignType::Concrete => "Concrete",
-        }
-    }
-
-    /// One-line description for the GUI hint.
-    pub const fn hint(self) -> &'static str {
-        match self {
-            DesignType::None => "No design check is run.",
-            DesignType::Steel => {
-                "Steel member strength checks (DCR) from the current result, assuming an equivalent rectangular section."
-            }
-            DesignType::Concrete => {
-                "Reinforced-concrete member checks (DCR) from the current result, assuming an equivalent rectangular section with default reinforcement."
-            }
-        }
-    }
-}
-
-/// Steel design code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SteelDesignStandard {
-    /// AISC 360-16 LRFD.
-    #[default]
-    Aisc360Lrfd,
-    /// GB 50017-2017.
-    Gb50017,
-}
-
-impl SteelDesignStandard {
-    /// All codes in menu order.
-    pub const ALL: [SteelDesignStandard; 2] = [
-        SteelDesignStandard::Aisc360Lrfd,
-        SteelDesignStandard::Gb50017,
-    ];
-
-    /// Short label for the GUI combo box.
-    pub const fn label(self) -> &'static str {
-        match self {
-            SteelDesignStandard::Aisc360Lrfd => "AISC 360 LRFD",
-            SteelDesignStandard::Gb50017 => "GB 50017",
-        }
-    }
-
-    fn to_design_code(self) -> DesignCode {
-        match self {
-            SteelDesignStandard::Aisc360Lrfd => DesignCode::Aisc360Lrfd,
-            SteelDesignStandard::Gb50017 => DesignCode::Gb50017,
-        }
-    }
-}
+// ── Steel design settings ───────────────────────────────────────────────
 
 /// Default steel yield strength (Pa) — grade S250 / Q235-ish.
 pub const DEFAULT_STEEL_FY: f64 = 250.0e6;
 
 /// Default effective-length factor for buckling.
 pub const DEFAULT_STEEL_K: f64 = 1.0;
-
-/// Concrete design code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ConcreteDesignStandard {
-    /// ACI 318-19 LRFD (SI).
-    #[default]
-    Aci318,
-    /// GB 50010-2010.
-    Gb50010,
-}
-
-impl ConcreteDesignStandard {
-    /// All codes in menu order.
-    pub const ALL: [ConcreteDesignStandard; 2] = [
-        ConcreteDesignStandard::Aci318,
-        ConcreteDesignStandard::Gb50010,
-    ];
-
-    /// Short label for the GUI combo box.
-    pub const fn label(self) -> &'static str {
-        match self {
-            ConcreteDesignStandard::Aci318 => "ACI 318 LRFD",
-            ConcreteDesignStandard::Gb50010 => "GB 50010",
-        }
-    }
-
-    fn to_design_code(self) -> RcDesignCode {
-        match self {
-            ConcreteDesignStandard::Aci318 => RcDesignCode::Aci318,
-            ConcreteDesignStandard::Gb50010 => RcDesignCode::Gb50010,
-        }
-    }
-}
-
-/// Default concrete compressive strength `f'c` (Pa): C30.
-pub const DEFAULT_CONCRETE_FC: f64 = 30.0e6;
-
-/// Default concrete tensile strength as a fraction of `f'c`.
-///
-/// The frame section model carries no concrete tensile strength, so the GB 50010
-/// shear check derives `ft` from `f'c` with this ratio (≈ 0.07, close to C30).
-pub const DEFAULT_CONCRETE_FT_FRACTION: f64 = 0.07;
-
-/// Default rebar yield strength (Pa): grade HRB400.
-pub const DEFAULT_REBAR_FY: f64 = 420.0e6;
-
-/// Default rebar elastic modulus (Pa).
-pub const DEFAULT_REBAR_ES: f64 = 200.0e9;
-
-/// Effective-depth fraction of the gross depth (`d = 0.9·h`).
-const RC_DEPTH_FRACTION: f64 = 0.9;
-
-/// Compression-steel depth fraction of the gross depth (`d' = 0.1·h`).
-const RC_COMPRESSION_DEPTH_FRACTION: f64 = 0.1;
-
-/// Default tension-reinforcement ratio (`As/bh`).
-const RC_TENSION_RATIO: f64 = 0.01;
-
-/// Default total stirrup area (m²): 2 legs of Ø10.
-const RC_STIRRUP_AREA: f64 = 2.0 * std::f64::consts::PI * 2.5e-5;
-
-/// Default stirrup spacing (m).
-const RC_STIRRUP_SPACING: f64 = 0.15;
-
-/// Result of a design run on the current model.
-#[derive(Debug, Clone)]
-pub enum DesignOutcome {
-    /// No design type selected.
-    None,
-    /// A steel design report over the checked members.
-    Steel(SteelDesignReport),
-    /// A reinforced-concrete design report over the checked members.
-    Concrete(RcDesignReport),
-    /// The check could not be run; the message explains why.
-    Failed(String),
-}
 
 // ── Analysis result ────────────────────────────────────────────────────
 
@@ -910,22 +757,12 @@ pub struct Project {
     spectral_combination: SpectralCombination,
     /// Design spectrum `(period [s], Sa [m/s²])` points.
     spectrum_points: Vec<(f64, f64)>,
-    /// Member design check selected for the GUI.
-    design_type: DesignType,
-    /// Steel design code.
-    steel_standard: SteelDesignStandard,
     /// Steel yield strength (Pa).
     steel_fy: f64,
     /// Effective-length factor for buckling about local y.
     steel_k_y: f64,
     /// Effective-length factor for buckling about local z.
     steel_k_z: f64,
-    /// Concrete design code.
-    concrete_standard: ConcreteDesignStandard,
-    /// Concrete compressive strength `f'c` (Pa).
-    concrete_fc: f64,
-    /// Rebar yield strength (Pa).
-    rebar_fy: f64,
     last_solve_failed: bool,
     /// Message from the most recent failed solve attempt (for the job panel).
     last_solve_error: Option<String>,
@@ -955,14 +792,9 @@ impl Project {
             spectral_axis: SpectralAxis::default(),
             spectral_combination: SpectralCombination::default(),
             spectrum_points: DEFAULT_SPECTRUM.to_vec(),
-            design_type: DesignType::default(),
-            steel_standard: SteelDesignStandard::default(),
             steel_fy: DEFAULT_STEEL_FY,
             steel_k_y: DEFAULT_STEEL_K,
             steel_k_z: DEFAULT_STEEL_K,
-            concrete_standard: ConcreteDesignStandard::default(),
-            concrete_fc: DEFAULT_CONCRETE_FC,
-            rebar_fy: DEFAULT_REBAR_FY,
             last_solve_failed: false,
             last_solve_error: None,
             active_result_id: LoadCaseId(0),
@@ -1099,26 +931,6 @@ impl Project {
         self.spectrum_points = DEFAULT_SPECTRUM.to_vec();
     }
 
-    /// Member design check selected for the GUI.
-    pub fn design_type(&self) -> DesignType {
-        self.design_type
-    }
-
-    /// Select the member design check.
-    pub fn set_design_type(&mut self, design_type: DesignType) {
-        self.design_type = design_type;
-    }
-
-    /// Steel design code.
-    pub fn steel_standard(&self) -> SteelDesignStandard {
-        self.steel_standard
-    }
-
-    /// Select the steel design code.
-    pub fn set_steel_standard(&mut self, standard: SteelDesignStandard) {
-        self.steel_standard = standard;
-    }
-
     /// Steel yield strength (Pa).
     pub fn steel_fy(&self) -> f64 {
         self.steel_fy
@@ -1153,217 +965,6 @@ impl Project {
     pub fn set_steel_k_z(&mut self, k: f64) {
         if k.is_finite() && k > 0.0 {
             self.steel_k_z = k;
-        }
-    }
-
-    /// Concrete design code.
-    pub fn concrete_standard(&self) -> ConcreteDesignStandard {
-        self.concrete_standard
-    }
-
-    /// Select the concrete design code.
-    pub fn set_concrete_standard(&mut self, standard: ConcreteDesignStandard) {
-        self.concrete_standard = standard;
-    }
-
-    /// Concrete compressive strength `f'c` (Pa).
-    pub fn concrete_fc(&self) -> f64 {
-        self.concrete_fc
-    }
-
-    /// Set the concrete compressive strength (Pa).  Non-finite or non-positive
-    /// values are ignored so the design input never becomes invalid.
-    pub fn set_concrete_fc(&mut self, fc: f64) {
-        if fc.is_finite() && fc > 0.0 {
-            self.concrete_fc = fc;
-        }
-    }
-
-    /// Rebar yield strength (Pa).
-    pub fn rebar_fy(&self) -> f64 {
-        self.rebar_fy
-    }
-
-    /// Set the rebar yield strength (Pa).  Non-finite or non-positive values are
-    /// ignored so the design input never becomes invalid.
-    pub fn set_rebar_fy(&mut self, fy: f64) {
-        if fy.is_finite() && fy > 0.0 {
-            self.rebar_fy = fy;
-        }
-    }
-
-    /// Run the selected member design check against the current result.
-    ///
-    /// Returns [`DesignOutcome::None`] when no design type is selected, a
-    /// [`DesignOutcome::Failed`] message when the model or result is missing,
-    /// or a [`DesignOutcome::Steel`] report on success.
-    ///
-    /// # Section model
-    ///
-    /// The frame model stores only `(A, Iy, Iz, J)` per member, so the section
-    /// moduli and shear areas that steel design needs are derived from an
-    /// **equivalent rectangle** (the strong second moment is reproduced
-    /// exactly; the weak axis and shear areas are approximations).  Effective
-    /// lengths default to the member length with the configured `k` factors.
-    pub fn run_design(&self) -> DesignOutcome {
-        match self.design_type {
-            DesignType::None => DesignOutcome::None,
-            DesignType::Steel => self.run_steel_design(),
-            DesignType::Concrete => self.run_concrete_design(),
-        }
-    }
-
-    fn run_steel_design(&self) -> DesignOutcome {
-        let Some(edit) = self.model.as_ref() else {
-            return DesignOutcome::Failed("No model loaded.".to_string());
-        };
-        let Some(result) = self.analysis_result() else {
-            return DesignOutcome::Failed(
-                "No current result \u{2014} run the analysis first.".to_string(),
-            );
-        };
-        let frame = match edit.to_frame_model() {
-            Ok(f) => f,
-            Err(e) => return DesignOutcome::Failed(e.message()),
-        };
-        let code = self.steel_standard.to_design_code();
-        let mut specs = Vec::with_capacity(frame.n_members());
-        for mi in 0..frame.n_members() {
-            if frame.member(mi).is_none() {
-                continue;
-            }
-            let len = member_length(&frame, mi);
-            let (area, iy, iz, e) = {
-                let Some(edit_member) = edit.members().get(mi) else {
-                    continue;
-                };
-                let s = &edit_member.section;
-                (s.area(), s.iy(), s.iz(), s.E())
-            };
-            if !(len.is_finite() && len > 0.0) {
-                continue;
-            }
-            let (dim_y, dim_z) = equivalent_rectangle(area, iy, iz, len);
-            // Elastic section moduli of the equivalent rectangle:
-            //   My resists bending about local y → S_y = dim_y·dim_z² / 6
-            //   Mz resists bending about local z → S_z = dim_z·dim_y² / 6
-            let sy = dim_y * dim_z * dim_z / 6.0;
-            let sz = dim_z * dim_y * dim_y / 6.0;
-            // Timoshenko shear-correction factor for a solid rectangle.
-            let shear = 5.0 / 6.0 * area;
-            let section = match SteelSection::from_properties(
-                area,
-                iy,
-                iz,
-                sy,
-                sz,
-                None,
-                None,
-                shear,
-                shear,
-                SectionSlenderness::Compact,
-            ) {
-                Ok(s) => s,
-                Err(e) => return DesignOutcome::Failed(format!("Member {mi} section: {e}")),
-            };
-            let material = match SteelMaterial::new(self.steel_fy, e) {
-                Ok(m) => m,
-                Err(e) => return DesignOutcome::Failed(format!("Member {mi} material: {e}")),
-            };
-            specs.push(MemberDesignSpec {
-                member_idx: mi,
-                code,
-                material,
-                section,
-                k_y: self.steel_k_y,
-                k_z: self.steel_k_z,
-                l_y: len,
-                l_z: len,
-            });
-        }
-        if specs.is_empty() {
-            return DesignOutcome::Failed("No members with a valid section to check.".to_string());
-        }
-        match check_steel_members(&frame, result, &specs) {
-            Ok(report) => DesignOutcome::Steel(report),
-            Err(e) => DesignOutcome::Failed(format!("Steel design failed: {e}")),
-        }
-    }
-
-    fn run_concrete_design(&self) -> DesignOutcome {
-        let Some(edit) = self.model.as_ref() else {
-            return DesignOutcome::Failed("No model loaded.".to_string());
-        };
-        let Some(result) = self.analysis_result() else {
-            return DesignOutcome::Failed(
-                "No current result \u{2014} run the analysis first.".to_string(),
-            );
-        };
-        let frame = match edit.to_frame_model() {
-            Ok(f) => f,
-            Err(e) => return DesignOutcome::Failed(e.message()),
-        };
-        let code = self.concrete_standard.to_design_code();
-        let concrete = match ConcreteMaterial::with_tensile(
-            self.concrete_fc,
-            self.concrete_fc * DEFAULT_CONCRETE_FT_FRACTION,
-        ) {
-            Ok(m) => m,
-            Err(e) => return DesignOutcome::Failed(format!("Concrete material: {e}")),
-        };
-        let rebar = match RebarMaterial::new(self.rebar_fy, DEFAULT_REBAR_ES) {
-            Ok(m) => m,
-            Err(e) => return DesignOutcome::Failed(format!("Rebar material: {e}")),
-        };
-        let mut specs = Vec::with_capacity(frame.n_members());
-        for mi in 0..frame.n_members() {
-            if frame.member(mi).is_none() {
-                continue;
-            }
-            let len = member_length(&frame, mi);
-            let (area, iy, iz) = {
-                let Some(edit_member) = edit.members().get(mi) else {
-                    continue;
-                };
-                let s = &edit_member.section;
-                (s.area(), s.iy(), s.iz())
-            };
-            if !(len.is_finite() && len > 0.0) {
-                continue;
-            }
-            // Equivalent rectangle: strong axis to the depth `h`, weak axis to
-            // the width `b` (bending about local z, the default axis).
-            let (dim_y, dim_z) = equivalent_rectangle(area, iy, iz, len);
-            let (b, h) = (dim_z, dim_y);
-            let gross = b * h;
-            let section = match RcSection::new(
-                b,
-                h,
-                h * RC_DEPTH_FRACTION,
-                h * RC_COMPRESSION_DEPTH_FRACTION,
-                RC_TENSION_RATIO * gross,
-                0.0,
-                RC_STIRRUP_AREA,
-                RC_STIRRUP_SPACING,
-            ) {
-                Ok(s) => s,
-                Err(e) => return DesignOutcome::Failed(format!("Member {mi} section: {e}")),
-            };
-            specs.push(RcMemberDesignSpec {
-                member_idx: mi,
-                concrete,
-                rebar,
-                section,
-                moment_axis: Dof3D::Rz,
-                code,
-            });
-        }
-        if specs.is_empty() {
-            return DesignOutcome::Failed("No members with a valid section to check.".to_string());
-        }
-        match check_rc_members(&frame, result, &specs) {
-            Ok(report) => DesignOutcome::Concrete(report),
-            Err(e) => DesignOutcome::Failed(format!("Concrete design failed: {e}")),
         }
     }
 
@@ -2200,21 +1801,6 @@ impl Project {
         self.active_result_kind = ActiveResult::Case;
         self.active_result_id = case;
     }
-}
-
-// ── Design helpers ─────────────────────────────────────────────────────
-
-/// Euclidean length of a frame member, or `0.0` if its nodes are missing.
-fn member_length(frame: &FrameModel3D, member_idx: usize) -> f64 {
-    let Some(member) = frame.member(member_idx) else {
-        return 0.0;
-    };
-    let (Some(a), Some(b)) = (frame.node(member.node_i()), frame.node(member.node_j())) else {
-        return 0.0;
-    };
-    let (ax, ay, az) = a.coords();
-    let (bx, by, bz) = b.coords();
-    ((bx - ax).powi(2) + (by - ay).powi(2) + (bz - az).powi(2)).sqrt()
 }
 
 // ── Eigen-mode result synthesis ────────────────────────────────────────
@@ -3693,58 +3279,17 @@ mod tests {
         assert!(r.reactions.iter().all(|&v| v == 0.0));
     }
 
-    // ── Design checks ──
+    // ── Steel design settings ──
 
+    /// The values the Design panel feeds the adapter: Q235 yield and pinned
+    /// effective lengths (`μ = 1.0`).  There is deliberately no "design type"
+    /// any more — the panel is the one design surface.
     #[test]
-    fn design_type_defaults_to_none() {
+    fn steel_design_settings_default_to_q235_pinned() {
         let p = Project::empty();
-        assert_eq!(p.design_type(), DesignType::None);
-        assert_eq!(DesignType::ALL.len(), 3);
-        assert_eq!(p.steel_standard(), SteelDesignStandard::Aisc360Lrfd);
         assert_eq!(p.steel_fy(), DEFAULT_STEEL_FY);
         assert_eq!(p.steel_k_y(), DEFAULT_STEEL_K);
         assert_eq!(p.steel_k_z(), DEFAULT_STEEL_K);
-        assert_eq!(p.concrete_standard(), ConcreteDesignStandard::Aci318);
-        assert_eq!(p.concrete_fc(), DEFAULT_CONCRETE_FC);
-        assert_eq!(p.rebar_fy(), DEFAULT_REBAR_FY);
-        assert!(matches!(p.run_design(), DesignOutcome::None));
-    }
-
-    #[test]
-    fn design_without_model_or_result_fails() {
-        let mut p = Project::empty();
-        p.set_design_type(DesignType::Steel);
-        match p.run_design() {
-            DesignOutcome::Failed(msg) => assert!(msg.contains("No model"), "{msg}"),
-            other => panic!("expected failure, got {other:?}"),
-        }
-
-        p.load_model("Column".into(), compression_column_edit());
-        match p.run_design() {
-            DesignOutcome::Failed(msg) => {
-                assert!(msg.to_lowercase().contains("result"), "{msg}")
-            }
-            other => panic!("expected failure, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn steel_design_runs_on_current_static_result() {
-        let mut p = Project::empty();
-        p.load_model("Column".into(), compression_column_edit());
-        p.solve().unwrap();
-        p.set_design_type(DesignType::Steel);
-
-        match p.run_design() {
-            DesignOutcome::Steel(report) => {
-                assert_eq!(report.checks.len(), 1);
-                let c = &report.checks[0];
-                assert_eq!(c.member_idx, 0);
-                assert!(c.governing_ratio.is_finite() && c.governing_ratio >= 0.0);
-                assert!(c.phi_pn_compression > 0.0);
-            }
-            other => panic!("expected steel report, got {other:?}"),
-        }
     }
 
     #[test]
@@ -3761,56 +3306,6 @@ mod tests {
         assert_eq!(p.steel_k_y(), 2.0);
         p.set_steel_k_z(0.7);
         assert_eq!(p.steel_k_z(), 0.7);
-
-        p.set_steel_standard(SteelDesignStandard::Gb50017);
-        assert_eq!(p.steel_standard(), SteelDesignStandard::Gb50017);
-    }
-
-    #[test]
-    fn concrete_design_runs_on_current_static_result() {
-        let mut p = Project::empty();
-        p.load_model("Column".into(), compression_column_edit());
-        p.solve().unwrap();
-        p.set_design_type(DesignType::Concrete);
-
-        match p.run_design() {
-            DesignOutcome::Concrete(report) => {
-                assert_eq!(report.checks.len(), 1);
-                let c = &report.checks[0];
-                assert_eq!(c.member_idx, 0);
-                assert!(c.governing_ratio.is_finite() && c.governing_ratio >= 0.0);
-                assert!(c.phi_mn > 0.0);
-                assert!(c.phi_vn > 0.0);
-            }
-            other => panic!("expected concrete report, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn gb_concrete_design_runs() {
-        let mut p = Project::empty();
-        p.load_model("Column".into(), compression_column_edit());
-        p.solve().unwrap();
-        p.set_design_type(DesignType::Concrete);
-        p.set_concrete_standard(ConcreteDesignStandard::Gb50010);
-        // GB shear needs ft, which we derive from f'c — the run must succeed.
-        assert!(matches!(p.run_design(), DesignOutcome::Concrete(_)));
-    }
-
-    #[test]
-    fn concrete_setters_reject_invalid_values() {
-        let mut p = Project::empty();
-        p.set_concrete_fc(40.0e6);
-        p.set_concrete_fc(-1.0);
-        p.set_concrete_fc(f64::NAN);
-        assert_eq!(p.concrete_fc(), 40.0e6);
-
-        p.set_rebar_fy(500.0e6);
-        p.set_rebar_fy(0.0);
-        assert_eq!(p.rebar_fy(), 500.0e6);
-
-        p.set_concrete_standard(ConcreteDesignStandard::Gb50010);
-        assert_eq!(p.concrete_standard(), ConcreteDesignStandard::Gb50010);
     }
 
     // ── B2: prepared (factor-once) analysis ────────────────────────────
