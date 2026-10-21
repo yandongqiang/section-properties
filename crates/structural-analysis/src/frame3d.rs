@@ -2414,98 +2414,6 @@ impl FrameModel3D {
         Ok(())
     }
 
-    /// Solver-boundary singularity guard (structural): a node that a solid
-    /// element shares with the 6-DOF world must have its **rotations**
-    /// restrained.
-    ///
-    /// A solid couples translations only, so at a node where a solid meets the
-    /// frame the rotational DOFs exist (the node is 6-DOF) but only
-    /// members/shells, prescribed rotations and rotational ground springs can
-    /// hold them.  A two-node spring counts as restraint only when its far
-    /// node's rotations are themselves held **and** the spring is rotationally
-    /// stiff in all three directions (a pure axial bolt holds nothing).  If
-    /// some rotation is unrestrained the compacted system is singular — the
-    /// natural failure when a solid is bolted to a frame node that no member
-    /// frames into — and this reports it by name instead of letting the
-    /// factorisation fail cryptically.
-    ///
-    /// # Errors
-    ///
-    /// [`FemError::InvalidModel`] naming the node and the unrestrained
-    /// rotation.
-    fn validate_rotational_restraint(&self) -> Result<(), FemError> {
-        if self.solids.is_empty() {
-            return Ok(());
-        }
-        let n = self.nodes.len();
-        // held[node][d - 3]: is that rotation restrained?
-        let mut held = vec![[false; 3]; n];
-        for m in &self.members {
-            held[m.node_i] = [true; 3];
-            held[m.node_j] = [true; 3];
-        }
-        for s in &self.shells {
-            for &node in &s.nodes {
-                held[node] = [true; 3];
-            }
-        }
-        for &(node, dof, _) in &self.fixed_dofs {
-            if (TRANSLATIONS_ONLY_NODE_DOFS..FULL_NODE_DOFS).contains(&dof) {
-                held[node][dof - TRANSLATIONS_ONLY_NODE_DOFS] = true;
-            }
-        }
-        for &(node, dof, _) in &self.ground_springs {
-            if (TRANSLATIONS_ONLY_NODE_DOFS..FULL_NODE_DOFS).contains(&dof) {
-                held[node][dof - TRANSLATIONS_ONLY_NODE_DOFS] = true;
-            }
-        }
-        // Spring relaxation: a rotationally stiff spring between a held node
-        // and a free node holds the free node's rotations too.
-        let spring_holds = |s: &FrameSpring| {
-            s.stiffness.torsion > 0.0 && s.stiffness.bending_y > 0.0 && s.stiffness.bending_z > 0.0
-        };
-        let mut changed = true;
-        let mut rounds = 0;
-        while changed && rounds <= self.springs.len() {
-            changed = false;
-            rounds += 1;
-            for s in &self.springs {
-                if !spring_holds(s) {
-                    continue;
-                }
-                if held[s.node_i] == [true; 3] && held[s.node_j] != [true; 3] {
-                    held[s.node_j] = [true; 3];
-                    changed = true;
-                }
-                if held[s.node_j] == [true; 3] && held[s.node_i] != [true; 3] {
-                    held[s.node_i] = [true; 3];
-                    changed = true;
-                }
-            }
-        }
-        for (si, elem) in self.solids.iter().enumerate() {
-            for &node in elem.nodes() {
-                if self.node_dof_set(node) != Some(NodeDofSet::TranslationsOnly) {
-                    for d in TRANSLATIONS_ONLY_NODE_DOFS..FULL_NODE_DOFS {
-                        if !held[node][d - TRANSLATIONS_ONLY_NODE_DOFS] {
-                            return Err(FemError::InvalidModel(format!(
-                                "node {node} (shared by solid element {si}) carries \
-                                 rotational DOFs but nothing restrains rotation {}: solids \
-                                 couple translations only, and no frame member or shell \
-                                 frames into the node, so the compacted system is \
-                                 singular — connect the solid to a member/shell node, \
-                                 restrain the rotation, or do not bolt it with a \
-                                 rotationally soft spring",
-                                Dof3D::ALL[d].name()
-                            )));
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Add a two-node elastic link between `node_i` and `node_j`.
     ///
     /// `ref_vec` defines the local transverse axes; use `[0.0, 0.0, 1.0]` when
@@ -2555,8 +2463,8 @@ impl FrameModel3D {
         }
         // A spring is an elastic link ("soft bolt"): unlike a member or a
         // shell it may be attached to a node a solid has claimed.  The node
-        // then carries 6 DOFs, and the solver-boundary rotational-restraint
-        // check verifies the rotations are actually held.
+        // then carries 6 DOFs, and the pivot-based singularity check in
+        // `crate::singularity` verifies that the rotations are actually held.
         self.node_dof_claims[node_i] = NodeDofClaim::Full;
         self.node_dof_claims[node_j] = NodeDofClaim::Full;
         self.springs.push(FrameSpring {
@@ -3579,9 +3487,17 @@ impl FrameSolver3D {
     /// [`FemError::InvalidModel`] if the model has no nodes, if any member
     /// references an out-of-bounds node or has zero length / invalid
     /// orientation, if a 6-DOF element references a translations-only node
-    /// (DOF conflict), if a solid node's rotations are unrestrained, or if a
-    /// free DOF has no stiffness at all (nothing couples to it);
-    /// [`FemError::InvalidInput`] for non-finite model data.
+    /// (DOF conflict), or if a free DOF has no stiffness at all (nothing
+    /// couples to it, so its row is empty); [`FemError::InvalidInput`] for
+    /// non-finite model data.
+    ///
+    /// A *near*-null mode — a mechanism, where the DOFs are coupled but the
+    /// constrained system is rank deficient (a free-ended member, a doubly
+    /// released member, a solid node whose rotations nothing holds) — is not a
+    /// property of the element list and is therefore detected from the
+    /// factorisation's pivots by
+    /// [`singularity::reject_if_mechanism`](crate::singularity), at
+    /// [`solve`](FrameSolver3D::solve) / [`prepare`](Self::prepare) time.
     pub fn from_model(model: &FrameModel3D) -> Result<Self, FemError> {
         // --- DOF registry ---------------------------------------------------
         // The map is the identity `6·node + dof` unless the model has at
@@ -3701,12 +3617,12 @@ impl FrameSolver3D {
         // already refuse a member/shell on a solid-claimed node; this is the
         // solver-boundary belt-and-braces pass, so no future path can silently
         // lose an element's rotational coupling.
+        //
+        // Singularity (a rank-deficient `K_ff`, e.g. a solid node whose
+        // rotations nothing holds) is **not** decided here: it is detected from
+        // the pivots of the actual factorisation, in
+        // [`singularity::reject_if_mechanism`](crate::singularity).
         model.validate_element_dofs(&dof_map)?;
-
-        // Singularity guard (structural): a node that a solid element shares
-        // with the 6-DOF world must have its rotations restrained, because the
-        // solid couples translations only.
-        model.validate_rotational_restraint()?;
 
         // Assemble global stiffness
         let mut k_global = SparseMatrix::new(n_dof);
@@ -3834,9 +3750,10 @@ impl FrameSolver3D {
                 }
                 let (node, dof) = dof_map.owner(i);
                 return Err(FemError::InvalidModel(format!(
-                    "DOF {} at node {node} has no stiffness: no element couples to it, \
+                    "DOF {} ({}) at node {node} has no stiffness: no element couples to it, \
                      so the system is singular — add an element that uses this node, or \
                      restrain the DOF",
+                    crate::singularity::dof_label(dof),
                     Dof3D::ALL[dof].name()
                 )));
             }
@@ -3886,9 +3803,13 @@ impl FrameSolver3D {
     ///
     /// # Errors
     ///
-    /// [`FemError::InvalidModel`] if all DOFs are constrained.
-    /// [`FemError::SolverError`] if the reduced stiffness matrix is singular
-    /// or the linear solve fails.
+    /// [`FemError::InvalidModel`] if all DOFs are constrained, or if the
+    /// constrained system has a near-null mode (a structural mechanism) —
+    /// detected from the factorisation's pivots and reported with the DOFs
+    /// that carry the mode, see
+    /// [`singularity`](crate::singularity).
+    /// [`FemError::SolverError`] if the linear solve fails for any other
+    /// reason.
     pub fn solve(&self) -> Result<FrameAnalysisResult3D, FemError> {
         let n_dof = self.n_dof;
 
@@ -3949,7 +3870,22 @@ impl FrameSolver3D {
                 .map_err(FemError::from)?;
             let solver_name = solver.name().to_string();
 
-            solver.factor(&k_ff)?;
+            // Detect a (near-)null mode of the **constrained** system from the
+            // pivots of the factorization we are about to use.  On the healthy
+            // path this is a scan of already-computed pivots; the named mode
+            // shape is only recovered when the system is rejected.  A
+            // near-singular `K_ff` must never be back-substituted: the answer
+            // would be round-off amplified without bound.
+            let factor_result = solver.factor(&k_ff);
+            if let Some(mechanism) = crate::singularity::reject_if_mechanism(
+                &k_ff,
+                solver.as_ref(),
+                &self.dof_map,
+                &free_to_global,
+            ) {
+                return Err(mechanism);
+            }
+            factor_result?;
             let u_free = solver.solve(&f_reduced)?;
 
             // Check for non-finite solution
@@ -4187,8 +4123,10 @@ impl FrameModel3D {
     ///
     /// # Errors
     ///
-    /// Same as [`FrameSolver3D::from_model`], plus [`FemError::SolverError`]
-    /// if factorising `K_ff` fails.
+    /// Same as [`FrameSolver3D::from_model`], plus
+    /// [`FemError::InvalidModel`] if the constrained system has a structural
+    /// mechanism (see [`crate::singularity`]) and [`FemError::SolverError`] if
+    /// factorising `K_ff` fails.
     pub fn prepare(&self) -> Result<PreparedFrameAnalysis3D<'_>, FemError> {
         self.prepare_with(SolverSelection::Auto)
     }
@@ -4279,7 +4217,16 @@ impl FrameModel3D {
             (None, _) => (None, None),
             (Some(k_ff), Some(mut solver)) => {
                 let name = solver.name().to_string();
-                solver.factor(k_ff)?;
+                let factor_result = solver.factor(k_ff);
+                if let Some(mechanism) = crate::singularity::reject_if_mechanism(
+                    k_ff,
+                    solver.as_ref(),
+                    &frame.dof_map,
+                    &free_to_global,
+                ) {
+                    return Err(mechanism);
+                }
+                factor_result?;
                 (Some(solver), Some(name))
             }
             (Some(k_ff), None) => {
@@ -4288,7 +4235,16 @@ impl FrameModel3D {
                     .create_selected(k_ff, &selection)
                     .map_err(FemError::from)?;
                 let name = solver.name().to_string();
-                solver.factor(k_ff)?;
+                let factor_result = solver.factor(k_ff);
+                if let Some(mechanism) = crate::singularity::reject_if_mechanism(
+                    k_ff,
+                    solver.as_ref(),
+                    &frame.dof_map,
+                    &free_to_global,
+                ) {
+                    return Err(mechanism);
+                }
+                factor_result?;
                 (Some(solver), Some(name))
             }
         };

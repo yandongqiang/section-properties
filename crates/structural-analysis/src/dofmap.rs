@@ -36,9 +36,8 @@
 //!   is a [`FemError::InvalidModel`] *DOF conflict*: the element would silently
 //!   lose its rotational coupling.  (Two-node **springs** are exempt — an
 //!   elastic link is a "soft bolt"; the node becomes `Full` and the
-//!   solver-boundary rotational-restraint check in
-//!   [`FrameModel3D`](crate::FrameModel3D) then verifies the rotations are
-//!   actually held.)
+//!   pivot-based singularity check in [`singularity`](crate::singularity) then
+//!   verifies that the rotations are actually held.)
 //!
 //! Loads, prescribed displacements and ground springs may only reference DOFs
 //! the node actually carries: a moment or a rotational restraint on a

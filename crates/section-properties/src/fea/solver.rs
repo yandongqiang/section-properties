@@ -227,6 +227,54 @@ pub trait LinearSolver: Send + Sync {
     fn solve_many(&self, rhs: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, SolverError> {
         rhs.iter().map(|rhs| self.solve(rhs)).collect()
     }
+
+    /// Pivot statistics of the **most recent** [`factor`](Self::factor) call.
+    ///
+    /// Direct backends return the smallest and largest pivot magnitude they
+    /// actually divided by, so a caller can tell a genuine rank deficiency from
+    /// mere ill-conditioning *without* a second factorization or an
+    /// eigen-analysis. The default is `None`: iterative backends (CG/ICCG) have
+    /// no pivots, and a backend that does not report them is simply not
+    /// scanned.
+    ///
+    /// The scan is recorded even when `factor` fails, so `rejected` is `true`
+    /// for a rejected factorization.
+    fn pivot_scan(&self) -> Option<PivotScan> {
+        None
+    }
+}
+
+/// Pivot magnitudes recorded by a direct factorization.
+///
+/// Both fields are **absolute** magnitudes of the pivots the elimination
+/// divided by; a singularity claim must compare them *relative* to each other
+/// (see [`Self::relative_min`]), never to an absolute epsilon, because the
+/// pivots carry the stiffness units of the assembled system.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PivotScan {
+    /// Smallest `|pivot|` seen by the factorization.
+    pub min_abs: f64,
+    /// Largest `|pivot|` seen by the factorization.
+    pub max_abs: f64,
+    /// `true` when the factorization itself rejected a pivot as singular.
+    pub rejected: bool,
+}
+
+impl PivotScan {
+    /// `min_abs / max_abs`, or `0.0` for an all-zero scan.
+    ///
+    /// This ratio is dimensionless and invariant under a uniform change of
+    /// units, which is what makes it a usable near-null test: it says how far
+    /// the weakest pivot is below the strongest *of the same matrix*.
+    pub fn relative_min(&self) -> f64 {
+        if self.max_abs > 0.0 && self.max_abs.is_finite() {
+            self.min_abs / self.max_abs
+        } else if self.rejected {
+            0.0
+        } else {
+            1.0
+        }
+    }
 }
 
 /// How a linear solver is chosen for a system.

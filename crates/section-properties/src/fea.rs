@@ -1926,6 +1926,15 @@ impl SkylineLdlt {
         self.scale
     }
 
+    /// The LDLᵀ pivots `d_i`, in **RCM (factorization) order**.
+    ///
+    /// A near-null mode of the matrix shows up as `|d_i|` many orders of
+    /// magnitude below the largest pivot. Every entry is positive for a
+    /// successful factorization.
+    pub fn pivots(&self) -> &[f64] {
+        &self.diag
+    }
+
     pub fn factor(matrix: &SparseMatrix) -> Result<Self, crate::fea::FemError> {
         use std::collections::HashMap;
 

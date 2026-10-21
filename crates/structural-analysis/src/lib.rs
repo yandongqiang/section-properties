@@ -192,6 +192,7 @@ pub mod rc_design;
 pub mod report;
 pub mod response_spectrum;
 pub mod shell;
+pub mod singularity;
 pub mod solid;
 pub mod steel_design;
 pub mod truss;

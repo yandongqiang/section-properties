@@ -1385,6 +1385,12 @@ fn member_before_solid_shares_the_node() {
 /// The singularity rule: a solid bolted to a frame node that no member frames
 /// into leaves the node's rotations unrestrained, and the solve says so
 /// instead of failing cryptically or returning NaN.
+///
+/// The message contract changed when the element-list heuristic
+/// (`validate_rotational_restraint`) was replaced by a real pivot scan: it now
+/// names the offending DOF as `rotation about X (rx)` instead of speaking about
+/// "rotational DOFs" in general. The substance — rejection, node and rotation
+/// named, "singular" stated — is unchanged.
 #[test]
 fn solid_node_with_unrestrained_rotations_is_rejected() {
     let mat = steel();
@@ -1407,8 +1413,8 @@ fn solid_node_with_unrestrained_rotations_is_rejected() {
         let err = m.solve().unwrap_err();
         let msg = err.to_string();
         assert!(
-            msg.contains("rotational DOFs") && msg.contains("singular"),
-            "unrestrained rotations must be reported: {msg}"
+            msg.contains("rotation about") && msg.contains("node 0") && msg.contains("singular"),
+            "unrestrained rotations must be reported by node and DOF: {msg}"
         );
         println!("singularity error (spring bolt): {err}");
     }
