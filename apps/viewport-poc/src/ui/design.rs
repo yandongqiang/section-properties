@@ -27,6 +27,7 @@ use viewport_poc::design::{
 };
 use viewport_poc::app_state::AnalysisKind;
 use viewport_poc::edit_model::{CombinationKind, MemberId};
+use viewport_poc::section_def::SectionKind;
 
 use super::theme::{self, TextPalette};
 use crate::ViewportApp;
@@ -210,9 +211,14 @@ pub fn show(ui: &mut egui::Ui, run: &DesignRun, dark: bool) {
     ui.label(
         theme::small(format!(
             "Governing forces are sampled along each member ({} positions plus every \
-             point-load position), not read at its ends.  Section properties and the \
-             design strength f are derived from the model (A/Iy/Iz \u{2192} equivalent solid \
-             rectangle; f = fy / \u{03b3}R with \u{03b3}R = {RESISTANCE_FACTOR}).",
+             point-load position), not read at its ends.  Section properties \u{2014} A, \
+             I_y, I_z and the elastic moduli W_y, W_z \u{2014} are computed from the section \
+             definition by the section-properties crate; the definition is read from the \
+             section table's name (e.g. IPE300 or RECT 100\u{00d7}200) and must reproduce \
+             the table's A/Iy/Iz.  The shear area A_w is GB 50017's web area per family: \
+             I/H h_w\u{00b7}t_w, box h_w\u{00b7}(2t), solid rectangle A.  Shapes with no \
+             web area (circle, tube, triangle) are skipped.  f = fy / \u{03b3}R with \
+             \u{03b3}R = {RESISTANCE_FACTOR}.",
             design::SAMPLE_COUNT,
         ))
         .color(text.help),
@@ -321,9 +327,10 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
     let source = &checked.source;
     ui.label(
         theme::body(format!(
-            "M{} \u{2014} {} / {} \u{2014} from {} at x = {:.3} m",
+            "M{} \u{2014} {} ({}) / {} \u{2014} from {} at x = {:.3} m",
             checked.member.0,
             checked.section_name,
+            checked.section_kind.label(),
             checked.material_name,
             source.label(),
             checked.governing_x,
@@ -338,6 +345,20 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
             checked.input.effective_length_factor[1],
             checked.input.material.fy / 1.0e6,
             checked.input.material.f / 1.0e6,
+        ))
+        .color(text.help),
+    );
+    // Where the section properties came from, and the family's A_w rule.
+    let section = &checked.input.section;
+    ui.label(
+        theme::small(format!(
+            "computed from the section definition: W_y = {:.4e} m\u{00b3}, W_z = {:.4e} m\u{00b3}, \
+             A = {:.4e} m\u{00b2}  \u{b7}  A_w = h_w\u{00b7}t_w = {:.4e} m\u{00b2} ({})",
+            section.wy,
+            section.wz,
+            section.area,
+            section.web_area(),
+            web_area_rule(checked.section_kind),
         ))
         .color(text.help),
     );
@@ -379,6 +400,17 @@ fn unit_of(name: &str) -> &'static str {
         // The interaction is dimensionless: `capacity == 1.0`.
         "combined_axial_bending" => "",
         _ => FORCE_UNIT,
+    }
+}
+
+/// The GB 50017 web-area rule that produced this member's `A_w`.
+fn web_area_rule(kind: SectionKind) -> &'static str {
+    match kind {
+        SectionKind::IBeam => "GB 50017 web area, h_w = h \u{2212} 2t_f",
+        SectionKind::Box => "GB 50017 web area, both webs, h_w = h \u{2212} 2t",
+        SectionKind::Rectangle => "GB 50017 web area, the whole solid section",
+        // Unreachable for a checked member: these families are skipped.
+        SectionKind::Circle | SectionKind::Tube | SectionKind::Triangle => "no GB web area",
     }
 }
 
@@ -443,6 +475,7 @@ mod tests {
         MemberDesignInput {
             member: MemberId(id),
             section_name: "S1".to_string(),
+            section_kind: SectionKind::Rectangle,
             material_name: "Q235".to_string(),
             input,
             report,
@@ -582,8 +615,40 @@ mod tests {
         );
     }
 
-    // ── 9. End to end: the panel reads the app's displayed result ───────
+    // ── 7b. The section-property source ─────────────────────────────────
 
+    /// The panel must state where the section properties came from.  The old
+    /// equivalent-rectangle wording is gone, the computed source is named, and
+    /// the per-family web-area rule is spelled out.
+    #[test]
+    fn panel_labels_the_property_source() {
+        let run = run_with(vec![fake_member(0, 0.4)], Vec::new());
+        let painted = rendered(&run);
+        let lower = painted.to_lowercase();
+
+        assert!(
+            !lower.contains("equivalent"),
+            "the panel must not describe the properties as an equivalent shape; painted: {painted}"
+        );
+        assert!(
+            painted.contains("computed from the section definition"),
+            "the computed source must be named; painted: {painted}"
+        );
+        assert!(
+            painted.contains("section-properties"),
+            "the crate that computes them must be named; painted: {painted}"
+        );
+        assert!(
+            painted.contains("A_w is GB 50017's web area per family"),
+            "the shear-area rule must be stated; painted: {painted}"
+        );
+        assert!(
+            painted.contains("I/H h_w\u{00b7}t_w") && painted.contains("solid rectangle A"),
+            "the family rules must be listed; painted: {painted}"
+        );
+    }
+
+    // ── 9. End to end: the panel reads the app's displayed result ───────
     /// `design_view` resolves the displayed source, runs the adapter and
     /// paints the table — the wiring the pure `show` tests cannot cover.
     #[test]

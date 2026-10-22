@@ -2,10 +2,22 @@
 //!
 //! The numbers here are hand-computed statics (`qL²/8`, `R·a`, `PL/4`) and the
 //! open-form code expressions, not values copied from a previous run.
+//!
+//! # Sections
+//!
+//! The adapter takes a member's section from its **definition**, which it reads
+//! back from the section table entry's name (the entry stores a name and baked
+//! `A`/`Iy`/`Iz` only — no dimensions).  Every fixture therefore names its
+//! section by a designation the app can build, and the properties come from
+//! `section-properties`; a name it cannot resolve, or a family with no GB web
+//! area, is *skipped* rather than checked with a guessed shear area.
 
-use design_codes::units::{SteelSectionMm, MM2_TO_M2, MM4_TO_M4};
+use design_codes::units::{SteelSectionMm, MM2_TO_M2, MM3_TO_M3, MM4_TO_M4, MM_TO_M};
+use design_codes::gb50017::SHEAR_STRENGTH_RATIO;
 use design_codes::{check_member, DesignInput};
+use section_properties::SectionProperties;
 use structural_analysis::{FrameAnalysisResult3D, FrameSection3D};
+use structural_model::SectionId;
 use viewport_poc::design::{
     run_design_checks, run_design_checks_with, DesignRun, DesignScope, DesignSettings, DesignSkip,
     DesignSource, MemberDesignInput, RESISTANCE_FACTOR,
@@ -15,6 +27,7 @@ use viewport_poc::edit_model::{
     SupportSpec,
 };
 use viewport_poc::scene::{EnvelopeDiagramData, EnvelopeDiagramSource, MemberLoadSet, ViewportScene};
+use viewport_poc::section_def::{SectionDef, SectionKind};
 
 /// Simply supported beam along +X: pin at `i`, roller at `j`, torsion
 /// restrained at `i` (the determinate member the diagram tests use).
@@ -31,7 +44,34 @@ fn simply_supported(length: f64) -> (EditModel, MemberId) {
         )
         .unwrap();
     model.set_support(b, SupportSpec::pinned()).unwrap();
+    // A section the adapter can resolve: its name is the definition.
+    assign_definition(&mut model, member, "RECT 100×200");
     (model, member)
+}
+
+/// Give `member` a section table entry built from a named definition.
+///
+/// The entry's `A`/`Iy`/`Iz` are the definition's own crate-computed values,
+/// which is exactly what the Section module writes into the table.
+fn assign_definition(model: &mut EditModel, member: MemberId, designation: &str) -> SectionId {
+    let definition = SectionDef::from_designation(designation)
+        .unwrap_or_else(|| panic!("{designation:?} must be a designation"));
+    let (area, iy, iz, j) = definition_properties(&definition);
+    let id = model
+        .add_section(designation, area, iy, iz, j)
+        .expect("valid section properties");
+    model.assign_section(member, id).expect("member exists");
+    id
+}
+
+/// `(A, Iy, Iz, J)` of a definition: `A`, `Iy` and `Iz` from the crate, `J`
+/// from the app's own torsion path (unused by these checks, so a plain
+/// positive value is used where the FEM would be slow).
+fn definition_properties(definition: &SectionDef) -> (f64, f64, f64, f64) {
+    let (_, geo) = definition
+        .compute_geometry()
+        .unwrap_or_else(|error| panic!("{definition:?}: {error}"));
+    (geo.area, geo.iy, geo.iz, 1.0e-5)
 }
 
 fn solve_case(model: &EditModel, case: LoadCaseId) -> FrameAnalysisResult3D {
@@ -252,7 +292,7 @@ fn skipped_members_are_reported_with_reasons() {
     let section = FrameSection3D::new(200e9, 80e9, 1e-3, 2e-6, 1e-6, 3e-6).unwrap();
     let mut members = Vec::new();
     let mut nodes = Vec::new();
-    for step in 0..4u32 {
+    for step in 0..5u32 {
         nodes.push(viewport_poc::edit_model::EditNode {
             id: NodeId(step),
             x: step as f64 * 4.0,
@@ -280,20 +320,30 @@ fn skipped_members_are_reported_with_reasons() {
         Vec::new(),
         Vec::new(),
         Vec::new(),
+        5,
         4,
-        3,
     );
     // Member 0 keeps no links at all → NoSection.
-    let section_id = model.add_section("R", 1e-3, 2e-6, 1e-6, 3e-6).unwrap();
+    // The name is the section's only record of its shape, so a table entry the
+    // adapter is meant to check must be named by a designation it can build.
+    let rect = SectionDef::from_designation("RECT 100×200").unwrap();
+    let (rect_a, rect_iy, rect_iz, _) = definition_properties(&rect);
+    let section_id = model
+        .add_section("RECT 100×200", rect_a, rect_iy, rect_iz, 3e-6)
+        .unwrap();
     model.assign_section(MemberId(1), section_id).unwrap(); // no material → NoMaterial
     model.assign_section(MemberId(2), section_id).unwrap();
     let concrete = model.add_material("C30", 30e9, 12.5e9, 2400.0).unwrap();
     model.assign_material(MemberId(2), concrete).unwrap(); // non-steel
+    // A name that is not a designation → NoSectionDefinition, even though the
+    // table's A/Iy/Iz are perfectly usable scalars.
+    let opaque = model.add_section("R200x400", 1e-3, 2e-6, 1e-6, 3e-6).unwrap();
+    model.assign_section(MemberId(3), opaque).unwrap();
 
     let result = solve_case(&model, LoadCaseId(0));
     // A member added after the solve is not part of the solved frame.
-    let extra_node = model.add_node(16.0, 0.0, 0.0).unwrap();
-    let extra = model.add_member(NodeId(3), extra_node).unwrap();
+    let extra_node = model.add_node(20.0, 0.0, 0.0).unwrap();
+    let extra = model.add_member(NodeId(0), extra_node).unwrap();
 
     let loads = MemberLoadSet::from_case(&model, LoadCaseId(0));
     let run = run_design_checks(&model, &result, &DesignScope::case("DL", &loads));
@@ -308,6 +358,7 @@ fn skipped_members_are_reported_with_reasons() {
     assert_eq!(reason(MemberId(0)), DesignSkip::NoSection);
     assert_eq!(reason(MemberId(1)), DesignSkip::NoMaterial);
     assert_eq!(reason(MemberId(2)), DesignSkip::NonSteelMaterial);
+    assert_eq!(reason(MemberId(3)), DesignSkip::NoSectionDefinition);
     assert_eq!(reason(extra), DesignSkip::NotAFrameMember);
     assert!(
         run.checked.is_empty(),
@@ -324,7 +375,7 @@ fn skipped_members_are_reported_with_reasons() {
         .collect();
     reasons.sort_unstable();
     reasons.dedup();
-    assert_eq!(reasons.len(), 4, "each skip needs its own reason");
+    assert_eq!(reasons.len(), 5, "each skip needs its own reason");
 }
 
 // ── 5. One conversion path ─────────────────────────────────────────────
@@ -351,9 +402,12 @@ fn section_units_are_converted_once() {
             .to_si();
 
     let (mut model, member) = simply_supported(4.0);
+    // Named by its designation, so the adapter recovers the definition from it.
+    // A rectangle takes `member_section`'s exact pair, so the numbers are the
+    // ones computed below — unchanged by the definition path.
     let section = model
         .add_section(
-            "R200x400",
+            "RECT 200×400",
             area_mm2 * MM2_TO_M2,
             iy_mm4 * MM4_TO_M4,
             iz_mm4 * MM4_TO_M4,
@@ -457,5 +511,328 @@ fn design_strength_is_derived_with_the_documented_factor() {
     assert!(
         (checked.input.material.f - 250e6 / RESISTANCE_FACTOR).abs() <= 1e-9,
         "f = fy / γ_R for the fallback yield too"
+    );
+}
+
+// ── 7. Section properties come from the definition ─────────────────────
+
+/// A simply supported beam of the given section, loaded so it bends about its
+/// strong axis and is also sheared.
+fn beam_with(designation: &str, q: f64) -> (EditModel, MemberId) {
+    let (mut model, member) = simply_supported(4.0);
+    assign_definition(&mut model, member, designation);
+    model
+        .set_member_uniform_load(member, MemberUniformLoad3D::new(0.0, 0.0, -q))
+        .unwrap();
+    (model, member)
+}
+
+/// Run the adapter over a model whose only member carries `designation`.
+fn run_for(designation: &str, q: f64) -> (DesignRun, MemberId) {
+    let (model, member) = beam_with(designation, q);
+    let case = LoadCaseId(0);
+    let result = solve_case(&model, case);
+    let loads = MemberLoadSet::from_case(&model, case);
+    (
+        run_design_checks(&model, &result, &DesignScope::case("DL", &loads)),
+        member,
+    )
+}
+
+/// `W_y` and `A_w` the adapter produced for `designation`, plus its run.
+fn resolved(designation: &str) -> (f64, f64, DesignRun) {
+    let (run, _) = run_for(designation, 1.0e4);
+    let checked = checked_one(&run);
+    (
+        checked.input.section.wy,
+        checked.input.section.web_area(),
+        run,
+    )
+}
+
+/// The `W_y` and `A_w` of the **equivalent-rectangle** derivation this adapter
+/// replaced, for the same table entry.
+///
+/// It is reproduced here from the published formulas — `d_y = √(12·I_y/A)`,
+/// `W_y = 2·I_y/d_y`, `h_w = max(d_y, d_z)`, `t_w = A/h_w`, `A_w = h_w·t_w` —
+/// in the order the old code used, so the comparison is against the old rule
+/// and not against another reimplementation.  The inputs are the table entry's
+/// **SI** scalars, which is what the old derivation was called with.
+fn equivalent_rectangle(area: f64, iy: f64, iz: f64) -> design_codes::SteelSection {
+    let d_y = (12.0 * iy / area).sqrt();
+    let d_z = (12.0 * iz / area).sqrt();
+    let wy = 2.0 * iy / d_y;
+    let wz = 2.0 * iz / d_z;
+    let h_w = d_y.max(d_z);
+    let t_w = area / h_w;
+    SteelSectionMm::new(
+        area / MM2_TO_M2,
+        area / MM2_TO_M2,
+        wy / MM3_TO_M3,
+        wz / MM3_TO_M3,
+        iy / MM4_TO_M4,
+        iz / MM4_TO_M4,
+        t_w / MM_TO_M,
+        h_w / MM_TO_M,
+    )
+    .to_si()
+}
+
+/// An I-section's `W_y` is the **crate's own value for that shape**, not a
+/// rectangle fitted to `A`/`I_y`/`I_z`.
+///
+/// The old derivation is wrong here in the direction that matters: fitting a
+/// solid rectangle to a thin-walled profile's second moments *under*-states the
+/// modulus.  So this test pins the fix in both directions — the adapter must
+/// agree with `section-properties` to `1e-12`, and must differ measurably from
+/// the equivalent rectangle, in the conservative direction.
+#[test]
+fn i_section_uses_computed_modulus_not_an_equivalent_rectangle() {
+    // IPE300: h = 300, b = 150, t_w = 7.1, t_f = 10.7, r = 15 mm.
+    let (computed_wy, computed_aw, run) = resolved("IPE300");
+
+    // The crate's value, computed independently of the adapter.
+    let definition = SectionDef::from_designation("IPE300").expect("IPE300");
+    let props = SectionProperties::try_from_section(&definition.build_section().unwrap())
+        .expect("IPE300 is a valid section");
+    let crate_wy = props.section_modulus_x();
+
+    assert!(
+        (computed_wy - crate_wy).abs() <= 1e-12 * crate_wy.abs().max(1.0),
+        "adapter W_y {computed_wy:.17e} != section-properties W_y {crate_wy:.17e}"
+    );
+
+    // And what the replaced derivation would have said for the same entry.
+    let entry = definition_properties(&definition);
+    let rectangle = equivalent_rectangle(entry.0, entry.1, entry.2);
+    assert!(
+        (rectangle.wy - crate_wy).abs() > 0.05 * crate_wy,
+        "the test is only meaningful if the two derivations differ: \
+         rectangle {:.6e} vs computed {:.6e}",
+        rectangle.wy,
+        crate_wy
+    );
+    // The rectangle is the smaller one: fitting a solid rectangle to a
+    // thin-walled profile under-states W (the old conservative bias).
+    assert!(
+        rectangle.wy < crate_wy,
+        "rectangle W_y {:.6e} should be below the computed {:.6e}",
+        rectangle.wy,
+        crate_wy
+    );
+
+    // The shear area is the web, not the whole section: A_w = (h − 2t_f)·t_w.
+    let (area, _, _, _) = definition_properties(&definition);
+    let h_w = definition.params.height - 2.0 * definition.params.thickness;
+    assert!(
+        (computed_aw - h_w * definition.params.web_thickness * 1e-6).abs()
+            <= 1e-15 * h_w.max(1.0),
+        "A_w must be h_w·t_w for the web, not A"
+    );
+    assert!(
+        computed_aw < area,
+        "A_w must be smaller than A for a thin-walled section"
+    );
+
+    // The utilisation follows the computed modulus.  The bending capacity is
+    // γ_x·W_y·f, so it must be built from the computed W_y and must *not*
+    // match the rectangle's.
+    let checked = checked_one(&run);
+    let gamma_x = checked.input.gamma_x;
+    let rect_capacity = gamma_x * rectangle.wy * checked.input.material.f;
+    let got_capacity = check(checked, "bending_major").capacity;
+    assert!(
+        (got_capacity - rect_capacity).abs() > 1e-6 * rect_capacity,
+        "bending capacity {got_capacity:.6e} still matches the rectangle's {rect_capacity:.6e}"
+    );
+    let computed_capacity = gamma_x * computed_wy * checked.input.material.f;
+    assert!(
+        (got_capacity - computed_capacity).abs() <= 1e-9 * computed_capacity,
+        "bending capacity must be γ_x·W_y·f with the computed W_y"
+    );
+}
+
+/// A solid rectangle's numbers are **unchanged**.
+///
+/// The old derivation was exact for a rectangle (`2·I/d = b·h²/6` and
+/// `A_w = h_w·t_w = A`), so its results must be bit-identical to the values
+/// that derivation produced.  This is the guard that the change touched only
+/// non-rectangular sections.
+#[test]
+fn rectangular_section_results_are_unchanged() {
+    for designation in ["RECT 100×200", "RECT 200×400"] {
+        let (run, _) = run_for(designation, 1.0e4);
+        let checked = checked_one(&run);
+
+        // Exactly what the equivalent-rectangle derivation produced for this
+        // same table entry — computed by the same expressions, in the same
+        // order, and asserted equal bit-for-bit.
+        let definition = SectionDef::from_designation(designation).unwrap();
+        let (area, iy, iz, _) = definition_properties(&definition);
+        let rectangle = equivalent_rectangle(area, iy, iz);
+
+        let got = checked.input.section;
+        for (value, want, what) in [
+            (got.area, rectangle.area, "area"),
+            (got.wy, rectangle.wy, "wy"),
+            (got.wz, rectangle.wz, "wz"),
+            (got.iy, rectangle.iy, "iy"),
+            (got.iz, rectangle.iz, "iz"),
+            (got.tw, rectangle.tw, "tw"),
+            (got.hw, rectangle.hw, "hw"),
+        ] {
+            assert_eq!(
+                value.to_bits(),
+                want.to_bits(),
+                "{designation} {what}: {value:.17e} != the previous derivation's {want:.17e}"
+            );
+        }
+
+        // And therefore the whole report, utilisation included.
+        let previous = check_member(&DesignInput {
+            section: rectangle,
+            ..checked.input
+        })
+        .unwrap();
+        assert_eq!(
+            checked.report.max_utilization.to_bits(),
+            previous.max_utilization.to_bits(),
+            "{designation} utilisation must be bit-identical"
+        );
+    }
+}
+
+/// `A_w` follows the **shape family**, and the shear utilisation follows it.
+#[test]
+fn web_area_depends_on_the_shape_family() {
+    // Each case: the designation, the documented A_w in m², the family the
+    // adapter must report, and a one-line statement of the rule.  `None` means
+    // the family has no web area.
+    let cases: [(&str, Option<(f64, SectionKind, &str)>); 4] = [
+        // I/H: one web, h_w = h − 2·t_f clear depth.
+        (
+            "IPE300",
+            Some((
+                (300.0 - 2.0 * 10.7) * 7.1 * 1e-6,
+                SectionKind::IBeam,
+                "I/H: one web, h_w·t_w = (h − 2t_f)·t_w",
+            )),
+        ),
+        // Box: two webs, h_w = h − 2t clear depth.
+        (
+            "SHS 100×100×5.0",
+            Some((
+                (100.0 - 2.0 * 5.0) * 2.0 * 5.0 * 1e-6,
+                SectionKind::Box,
+                "box: two webs",
+            )),
+        ),
+        // Solid rectangle: the whole section, A_w = A.
+        (
+            "RECT 100×200",
+            Some((
+                100.0 * 200.0 * 1e-6,
+                SectionKind::Rectangle,
+                "solid rectangle: A_w = A",
+            )),
+        ),
+        // Circle: GB 50017 defines no web area → skipped, never A_w = A.
+        ("CIRC Ø100", None),
+    ];
+
+    for (designation, expected) in cases {
+        let (run, _) = run_for(designation, 1.0e4);
+        match expected {
+            None => {
+                // Skipped, with the family named in the reason.
+                assert!(
+                    run.checked.is_empty(),
+                    "{designation} has no web area and must not be checked"
+                );
+                assert_eq!(run.skipped.len(), 1, "{designation}");
+                let (member, skip) = run.skipped[0];
+                assert_eq!(skip, DesignSkip::NoWebArea, "{designation}");
+                assert!(
+                    skip.reason().contains("web area"),
+                    "{designation}: the reason must name the missing web area, got {:?}",
+                    skip.reason()
+                );
+                let _ = member;
+            }
+            Some((want, kind, rule)) => {
+                let checked = checked_one(&run);
+                let got = checked.input.section.web_area();
+                assert!(
+                    (got - want).abs() <= 1e-12 * want.abs().max(1.0),
+                    "{designation} ({rule}): A_w {got:.17e} != {want:.17e}"
+                );
+
+                // The shear capacity is A_w·f_v, so it follows A_w.
+                let shear = check(checked, "shear");
+                let fv = SHEAR_STRENGTH_RATIO * checked.input.material.f;
+                assert!(
+                    (shear.capacity - got * fv).abs() <= 1e-9 * shear.capacity.abs(),
+                    "{designation}: shear capacity must be A_w·f_v with A_w = {want:.17e}, \
+                     got {:.17e}",
+                    shear.capacity
+                );
+                // The family is reported, so the panel can name the rule.
+                assert_eq!(checked.section_kind, kind, "{designation}");
+            }
+        }
+    }
+}
+
+/// `A_w = A` was the unconservative bug: it over-states the shear area and
+/// under-reports utilisation.  A family that cannot supply the geometry must
+/// appear in `skipped` with a specific reason instead.
+#[test]
+fn unavailable_geometry_skips_instead_of_assuming_a_full_area() {
+    for designation in ["CIRC Ø100", "CHS Ø100×5.0", "TRI 100×100"] {
+        let (run, member) = run_for(designation, 1.0e4);
+        assert!(
+            run.checked.is_empty(),
+            "{designation} must be skipped, not checked"
+        );
+        assert_eq!(run.skipped.len(), 1, "{designation}");
+        let (id, skip) = run.skipped[0];
+        assert_eq!(id, member);
+        assert_eq!(skip, DesignSkip::NoWebArea, "{designation}");
+
+        // The reason is specific — it names the web area and the families that
+        // do have one, rather than a bare "skipped".
+        let reason = skip.reason();
+        assert!(reason.contains("web area"), "{designation}: {reason:?}");
+        assert!(
+            reason.contains("I/H") && reason.contains("box") && reason.contains("rectangle"),
+            "{designation}: the reason should list the families that do have a \
+             web area, got {reason:?}"
+        );
+
+        // No report exists, so there is no number that could have been derived
+        // from a guessed A_w = A.
+        assert!(
+            run.checked
+                .iter()
+                .all(|c| c.section_kind != SectionKind::Circle
+                    && c.section_kind != SectionKind::Tube
+                    && c.section_kind != SectionKind::Triangle),
+            "{designation} must not appear as checked"
+        );
+    }
+
+    // Contrast: a family that *can* supply it is checked, and its A_w really is
+    // smaller than A — which is precisely what the old derivation got wrong.
+    let (run, _) = run_for("IPE300", 1.0e4);
+    let checked = checked_one(&run);
+    let area = checked.input.section.area;
+    let aw = checked.input.section.web_area();
+    assert!(
+        aw < area,
+        "an I-section's web area {aw:.6e} must be below its gross area {area:.6e}"
+    );
+    assert!(
+        aw < area * 0.5,
+        "the web is a small fraction of an I-section: {aw:.6e} vs {area:.6e}"
     );
 }

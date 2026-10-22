@@ -824,7 +824,17 @@ fn open_section_table_dialog(app: &mut ViewportApp, id: Option<SectionId>) {
                 .as_ref()
                 .map(|model| model.next_section_id())
                 .unwrap_or(1);
-            (format!("Section {next}"), area, iy, iz, j)
+            // The name is the entry's only record of the shape: the design
+            // adapter reads the definition back from it.  So a builder-backed
+            // entry is named by the builder's designation (e.g. "IPE300" or
+            // "RECT 100×200"), which round-trips; the placeholder name is kept
+            // only when the builder has no valid geometry yet.
+            let name = if app.section_editor.geometry.is_some() {
+                app.section_editor.def.designation()
+            } else {
+                format!("Section {next}")
+            };
+            (name, area, iy, iz, j)
         }
     };
     app.section_editor.section_table_dialog = Some(SectionTableDialog {

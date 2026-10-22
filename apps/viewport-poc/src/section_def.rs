@@ -588,19 +588,147 @@ impl SectionDef {
     }
 
     /// Human-readable designation, e.g. `"I 300×150"` or `"RECT 100×200"`.
+    ///
+    /// This is the **only** description of a shape that survives into other
+    /// tables (the model's section table stores a name, not dimensions), so it
+    /// is written in a form [`SectionDef::from_designation`] reads back.  A
+    /// non-zero root radius is appended as ` r<mm>`, because the four
+    /// dimension fields alone would not reproduce the section.
     pub fn designation(&self) -> String {
         let p = &self.params;
         match self.kind {
             SectionKind::Rectangle => format!("RECT {:.0}×{:.0}", p.width, p.height),
             SectionKind::Circle => format!("CIRC Ø{:.0}", p.diameter),
             SectionKind::Tube => format!("CHS Ø{:.0}×{:.1}", p.diameter, p.thickness),
-            SectionKind::IBeam => format!(
-                "I {:.0}×{:.0}×{:.1}×{:.1}",
-                p.height, p.width, p.web_thickness, p.thickness
-            ),
+            SectionKind::IBeam => {
+                let mut text = format!(
+                    "I {:.0}×{:.0}×{:.1}×{:.1}",
+                    p.height, p.width, p.web_thickness, p.thickness
+                );
+                if p.radius > 0.0 {
+                    text.push_str(&format!(" r{:.1}", p.radius));
+                }
+                text
+            }
             SectionKind::Box => format!("SHS {:.0}×{:.0}×{:.1}", p.width, p.height, p.thickness),
             SectionKind::Triangle => format!("TRI {:.0}×{:.0}", p.width, p.height),
         }
+    }
+
+    /// Read a shape definition back from a designation string.
+    ///
+    /// Two forms are accepted:
+    ///
+    /// * the app's own [`designation`](Self::designation) output —
+    ///   `RECT 100×200`, `CIRC Ø100`, `CHS Ø100×5.0`, `I 300×150×7.0×10.0`
+    ///   (optionally with ` r15.0` for the root radius), `SHS 100×100×5.0`,
+    ///   `TRI 100×100`.  The separator may be `×`, `x` or `X`;
+    /// * a **standard hot-rolled I designation** the crate's section library
+    ///   knows (`IPE300`, `HEA200`, `HEB300`, …), whose tabulated dimensions
+    ///   are used verbatim.
+    ///
+    /// The result is validated with [`validate`](Self::validate), so `None`
+    /// means "not a shape this app can build" — never a guessed shape.  The
+    /// material is the default (steel); a section's design material comes from
+    /// the model's material table, not from here.
+    ///
+    /// **Round-trip caveat:** dimensions are printed with 1 mm / 0.1 mm
+    /// precision, so a shape whose dimensions are not representable at that
+    /// precision does not round-trip exactly.  A caller that already holds the
+    /// properties must therefore check the recovered definition against them
+    /// (the design adapter does: see `design::DEFINITION_MATCH_TOLERANCE`)
+    /// instead of trusting the name.
+    pub fn from_designation(text: &str) -> Option<SectionDef> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+
+        // Standard hot-rolled I profiles: the crate owns the table.
+        if let Some(profile) = ISection::from_designation(text) {
+            let mut params = SectionKind::IBeam.default_params();
+            params.width = profile.flange_width / MM;
+            params.height = profile.height / MM;
+            params.thickness = profile.flange_thickness / MM;
+            params.web_thickness = profile.web_thickness / MM;
+            params.radius = profile.root_radius / MM;
+            let definition = SectionDef {
+                kind: SectionKind::IBeam,
+                params,
+                material: SectionMaterial::default(),
+            };
+            return definition.validate().ok().map(|()| definition);
+        }
+
+        let (prefix, rest) = text.split_once(char::is_whitespace)?;
+        let prefix = prefix.to_uppercase();
+        let rest = rest.trim().trim_start_matches(['Ø', 'ø']);
+
+        // Optional ` r<mm>` root-radius suffix (I-sections only).
+        let (rest, radius) = match rest.rsplit_once(['r', 'R']) {
+            Some((head, tail)) => match tail.trim().parse::<f64>() {
+                Ok(value) => (head.trim(), value),
+                Err(_) => (rest, 0.0),
+            },
+            None => (rest, 0.0),
+        };
+
+        let numbers: Vec<f64> = rest
+            .split(['×', 'x', 'X'])
+            .map(|part| part.trim().parse::<f64>().ok())
+            .collect::<Option<Vec<f64>>>()?;
+
+        // Start from the family's own defaults so every unused dimension keeps
+        // the value `default_params` would have given it.
+        let (kind, params) = match (prefix.as_str(), numbers.as_slice()) {
+            ("RECT", [width, height]) => {
+                let mut p = SectionKind::Rectangle.default_params();
+                p.width = *width;
+                p.height = *height;
+                (SectionKind::Rectangle, p)
+            }
+            ("CIRC", [diameter]) => {
+                let mut p = SectionKind::Circle.default_params();
+                p.diameter = *diameter;
+                (SectionKind::Circle, p)
+            }
+            ("CHS", [diameter, thickness]) => {
+                let mut p = SectionKind::Tube.default_params();
+                p.diameter = *diameter;
+                p.thickness = *thickness;
+                (SectionKind::Tube, p)
+            }
+            ("I", [height, width, web, flange]) => {
+                let mut p = SectionKind::IBeam.default_params();
+                p.height = *height;
+                p.width = *width;
+                p.web_thickness = *web;
+                p.thickness = *flange;
+                p.radius = radius;
+                (SectionKind::IBeam, p)
+            }
+            ("SHS", [width, height, thickness]) => {
+                let mut p = SectionKind::Box.default_params();
+                p.width = *width;
+                p.height = *height;
+                p.thickness = *thickness;
+                (SectionKind::Box, p)
+            }
+            ("TRI", [width, height]) => {
+                let mut p = SectionKind::Triangle.default_params();
+                p.width = *width;
+                p.height = *height;
+                (SectionKind::Triangle, p)
+            }
+            _ => return None,
+        };
+
+        let definition = SectionDef {
+            kind,
+            params,
+            material: SectionMaterial::default(),
+        };
+        definition.validate().ok().map(|()| definition)
     }
 }
 
@@ -1006,6 +1134,91 @@ mod tests {
             "I 300×150×7.0×10.0"
         );
         assert_eq!(def_of(SectionKind::Tube).designation(), "CHS Ø100×5.0");
+    }
+
+    #[test]
+    fn designation_round_trips_every_family() {
+        for kind in SectionKind::ALL {
+            let def = def_of(kind);
+            let text = def.designation();
+            let back = SectionDef::from_designation(&text)
+                .unwrap_or_else(|| panic!("{text:?} must parse back"));
+            assert_eq!(back.kind, kind, "{text}");
+            // Every default dimension is representable at the printed
+            // precision, so the round trip is exact and reproduces the crate
+            // properties to the last bit.
+            assert_eq!(back.params, def.params, "{text}");
+            assert_eq!(
+                back.compute_geometry().unwrap().1,
+                def.compute_geometry().unwrap().1,
+                "{text} must reproduce the same properties"
+            );
+        }
+    }
+
+    #[test]
+    fn designation_round_trips_a_root_radius() {
+        let def = SectionDef {
+            kind: SectionKind::IBeam,
+            params: SectionParams {
+                height: 300.0,
+                width: 150.0,
+                thickness: 10.0,
+                web_thickness: 7.0,
+                radius: 15.0,
+                ..SectionKind::IBeam.default_params()
+            },
+            material: SectionMaterial::default(),
+        };
+        let text = def.designation();
+        assert_eq!(text, "I 300×150×7.0×10.0 r15.0");
+        let back = SectionDef::from_designation(&text).unwrap();
+        assert_eq!(back.params, def.params);
+        assert_eq!(
+            back.compute_geometry().unwrap().1,
+            def.compute_geometry().unwrap().1
+        );
+    }
+
+    #[test]
+    fn standard_i_designations_come_from_the_crate_table() {
+        let ipe = SectionDef::from_designation("IPE300").expect("IPE300 is a standard profile");
+        assert_eq!(ipe.kind, SectionKind::IBeam);
+        assert_eq!(ipe.params.height, 300.0);
+        assert_eq!(ipe.params.width, 150.0);
+        assert_eq!(ipe.params.web_thickness, 7.1);
+        assert_eq!(ipe.params.thickness, 10.7);
+        assert_eq!(ipe.params.radius, 15.0);
+        // Case-insensitive, like the crate's own lookup.
+        assert!(SectionDef::from_designation("ipe300").is_some());
+        // … and it really is the crate's geometry.
+        let (_, p) = ipe.compute_geometry().unwrap();
+        assert!(p.area > 0.0 && p.iy > 0.0 && p.iz > 0.0);
+    }
+
+    #[test]
+    fn unrecognised_designations_return_none() {
+        for text in [
+            "",
+            "   ",
+            "Default",
+            "Section 7",
+            "IPE300x",
+            "RECT 100",
+            "RECT 100×200×5",
+            "I 300×150×7.0",
+            "CHS Ø0×5.0",
+            "SHS 100×100×60",
+        ] {
+            assert!(
+                SectionDef::from_designation(text).is_none(),
+                "{text:?} must not resolve to a definition"
+            );
+        }
+        // A valid one still does.
+        assert!(SectionDef::from_designation("RECT 100×200").is_some());
+        // `x` is accepted as the separator, and whitespace is ignored.
+        assert!(SectionDef::from_designation("  rect 100x200 ").is_some());
     }
 
     #[test]

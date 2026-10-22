@@ -2849,6 +2849,17 @@ mod tests {
         m.set_support(b, SupportSpec::pinned()).unwrap();
         m.set_member_uniform_load(member, MemberUniformLoad3D::new(0.0, 0.0, -1000.0))
             .unwrap();
+        // The design adapter reads a member's section from the section table,
+        // and the table entry's name is its definition, so it must be named by
+        // a designation the app can build.  A solid rectangle keeps this
+        // test's numbers identical to the pre-definition adapter's.
+        let rect = viewport_poc::section_def::SectionDef::from_designation("RECT 100×200")
+            .expect("RECT 100×200 is a designation");
+        let geo = rect.compute_geometry().unwrap().1;
+        let section_id = m
+            .add_section(rect.designation(), geo.area, geo.iy, geo.iz, 1.0e-6)
+            .unwrap();
+        m.assign_section(member, section_id).unwrap();
         app.project.load_model("udl".to_string(), m);
         app.rebuild_scene();
         app.run_solve();
