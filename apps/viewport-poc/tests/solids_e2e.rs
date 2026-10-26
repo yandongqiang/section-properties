@@ -21,9 +21,7 @@ use viewport_poc::{
     persistence,
 };
 
-use structural_analysis::{
-    FrameLoadCase3D, FrameModel3D, FrameSolidLoad, SolidMaterial,
-};
+use structural_analysis::{FrameLoadCase3D, FrameModel3D, FrameSolidLoad, SolidMaterial};
 
 const E: f64 = 200e9;
 const G: f64 = 80e9;
@@ -172,7 +170,11 @@ fn solid_block_solves_through_the_app_path() {
                 sum[axis] += p[axis];
             }
         }
-        [sum[0] / ids.len() as f64, sum[1] / ids.len() as f64, sum[2] / ids.len() as f64]
+        [
+            sum[0] / ids.len() as f64,
+            sum[1] / ids.len() as f64,
+            sum[2] / ids.len() as f64,
+        ]
     };
     let tet_centroid = centroid(&model.solid_nodes(tet).unwrap());
     let hex_centroid = centroid(&model.solid_nodes(hex).unwrap());
@@ -218,7 +220,9 @@ fn solid_block_solves_through_the_app_path() {
     let moment_residual = (0..3)
         .map(|axis| (sum_m[axis] + applied_moment[axis]).abs())
         .fold(0.0_f64, f64::max);
-    println!("ΣR = {sum_r:?} N, applied = {applied_force:?} N, force residual = {force_residual:e}");
+    println!(
+        "ΣR = {sum_r:?} N, applied = {applied_force:?} N, force residual = {force_residual:e}"
+    );
     println!(
         "ΣM = {sum_m:?} N·m, applied = {applied_moment:?} N·m, moment residual = {moment_residual:e}"
     );
@@ -318,7 +322,9 @@ fn solid_without_material_is_refused_with_a_clear_error() {
     let solid = m.add_solid_tet4([n0, n1, n2, n3], None).unwrap();
     assert_eq!(solid, SolidId(0));
 
-    let error = m.to_frame_model().expect_err("no material to build E/ν from");
+    let error = m
+        .to_frame_model()
+        .expect_err("no material to build E/ν from");
     assert_eq!(error, EditError::SolidMaterialMissing(solid));
     let message = error.message();
     assert!(
@@ -341,7 +347,8 @@ fn solid_without_material_is_refused_with_a_clear_error() {
     // Assigning a material fixes both paths.
     let material = m.add_material("Steel", E, G, RHO).unwrap();
     m.set_solid_material(solid, Some(material)).unwrap();
-    m.to_frame_model().expect("a solid with a table entry builds");
+    m.to_frame_model()
+        .expect("a solid with a table entry builds");
     persistence::serialize_project(&m).expect("and saves");
 }
 

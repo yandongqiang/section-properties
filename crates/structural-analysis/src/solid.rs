@@ -855,8 +855,9 @@ pub(crate) fn tet4_signed_volume(coords: &[[f64; 3]]) -> Result<f64, FemError> {
             coords[3][2] - coords[0][2],
         ],
     ];
-    let (_, det) = invert3(j)
-        .ok_or_else(|| FemError::InvalidModel("degenerate tetrahedron (zero volume)".to_string()))?;
+    let (_, det) = invert3(j).ok_or_else(|| {
+        FemError::InvalidModel("degenerate tetrahedron (zero volume)".to_string())
+    })?;
     Ok(det / 6.0)
 }
 
@@ -1448,7 +1449,12 @@ mod tests {
             nodes: [0, 1, 2, 3],
             material: steel(),
         };
-        let coords = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let coords = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
         (elem, coords)
     }
 

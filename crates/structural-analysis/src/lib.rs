@@ -217,9 +217,7 @@ pub use crate::contour::{
     plate_deflection_field, plate_moment_field, shell_displacement_field, shell_von_mises_field,
     solid_displacement_field, solid_von_mises_field,
 };
-pub use crate::dofmap::{
-    DofMap, FULL_NODE_DOFS, NodeDofSet, TRANSLATIONS_ONLY_NODE_DOFS,
-};
+pub use crate::dofmap::{DofMap, FULL_NODE_DOFS, NodeDofSet, TRANSLATIONS_ONLY_NODE_DOFS};
 pub use crate::envelope3d::{
     EnvelopeGoverning, EnvelopeSource, FrameEnvelope3D, FrameEnvelopeResult3D,
 };

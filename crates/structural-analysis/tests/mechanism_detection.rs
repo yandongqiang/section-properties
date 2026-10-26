@@ -210,15 +210,16 @@ fn doubly_released_member_is_rejected() {
 #[test]
 fn unrestrained_rotation_is_rejected_with_named_dofs() {
     let m = solid_node_with_axial_bolt();
-    let err = m
-        .solve()
-        .expect_err("an axial bolt restrains no rotation");
+    let err = m.solve().expect_err("an axial bolt restrains no rotation");
     println!("unrestrained rotation: {err}");
     assert_named_mechanism(&err, "rotation about");
     // The bolt holds the node, so one of the rotations must be the named one.
     let msg = err.to_string();
     assert!(
-        msg.contains("node ") && (msg.contains("rotation about X") || msg.contains("rotation about Y") || msg.contains("rotation about Z")),
+        msg.contains("node ")
+            && (msg.contains("rotation about X")
+                || msg.contains("rotation about Y")
+                || msg.contains("rotation about Z")),
         "at least one rotation of the bolted node must be named: {msg}"
     );
 }
@@ -476,7 +477,9 @@ fn bit_identity_gates_still_pass() {
     let checked = m_checked.prepare().unwrap().solve_case(&case).unwrap();
     let m_bare = mixed_model();
     let bare = m_bare
-        .prepare_with_solver(Box::new(WithoutDetection(Box::new(DenseGaussianSolver::new()))))
+        .prepare_with_solver(Box::new(WithoutDetection(Box::new(
+            DenseGaussianSolver::new(),
+        ))))
         .unwrap()
         .solve_case(&case)
         .unwrap();
@@ -573,8 +576,10 @@ fn detection_cost_is_bounded() {
         checked = checked.min(t0.elapsed().as_secs_f64());
 
         let t1 = Instant::now();
-        m.prepare_with_solver(Box::new(WithoutDetection(Box::new(SkylineLdltSolver::new()))))
-            .expect("healthy model must prepare without detection");
+        m.prepare_with_solver(Box::new(WithoutDetection(Box::new(
+            SkylineLdltSolver::new(),
+        ))))
+        .expect("healthy model must prepare without detection");
         bare = bare.min(t1.elapsed().as_secs_f64());
     }
 

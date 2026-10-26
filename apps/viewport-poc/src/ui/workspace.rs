@@ -76,13 +76,13 @@ pub fn show_center_workspace(app: &mut ViewportApp, ctx: &egui::Context) {
     // frozen), and the always-on centre workspace is the one `ctx`-level
     // hook every frame reaches without touching `main.rs` — the same
     // single-command-layer path the palette / Edit menu dispatch through.
-        super::shells::show_shell_create_dialog(app, ctx);
-        super::solids::show_solid_create_dialog(app, ctx);
-        // ── Mesh generation dialogs (shell grid / hex block) ───────────
-        // Same single-command path and the same data-map state; both carry a
-        // cached dry run whose welded nodes the viewport highlights.
-        super::mesh::show_shell_mesh_dialog(app, ctx);
-        super::mesh::show_hex_mesh_dialog(app, ctx);
+    super::shells::show_shell_create_dialog(app, ctx);
+    super::solids::show_solid_create_dialog(app, ctx);
+    // ── Mesh generation dialogs (shell grid / hex block) ───────────
+    // Same single-command path and the same data-map state; both carry a
+    // cached dry run whose welded nodes the viewport highlights.
+    super::mesh::show_shell_mesh_dialog(app, ctx);
+    super::mesh::show_hex_mesh_dialog(app, ctx);
 }
 
 /// Results tables: the tabular analysis results (nodal displacements /

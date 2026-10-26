@@ -142,12 +142,7 @@ impl FrameLoadCase3D {
     /// [`FemError::InvalidInput`] if `dof > 5` or `value` is not finite.
     /// `node` is not checked here — it is validated against the model when the
     /// case is solved (see [`FemError::InvalidNode`]).
-    pub fn add_nodal_load(
-        &mut self,
-        node: usize,
-        dof: usize,
-        value: f64,
-    ) -> Result<(), FemError> {
+    pub fn add_nodal_load(&mut self, node: usize, dof: usize, value: f64) -> Result<(), FemError> {
         if dof > 5 {
             return Err(FemError::InvalidInput(format!(
                 "nodal load dof must be 0..=5, got {dof}"
@@ -377,7 +372,9 @@ impl FrameCaseSet3D {
 
     /// Look up a combination result by name.
     pub fn combination(&self, name: &str) -> Option<&FrameCombinationResult3D> {
-        self.combinations.iter().find(|c| c.combination.name == name)
+        self.combinations
+            .iter()
+            .find(|c| c.combination.name == name)
     }
 }
 
@@ -446,7 +443,11 @@ impl FrameAnalysisResult3D {
             for (label, got, want) in [
                 ("displacements", result.displacements.len(), n_displacement),
                 ("reactions", result.reactions.len(), n_reaction),
-                ("member_end_forces", result.member_end_forces.len(), n_end_force),
+                (
+                    "member_end_forces",
+                    result.member_end_forces.len(),
+                    n_end_force,
+                ),
                 ("spring_forces", result.spring_forces.len(), n_spring),
                 (
                     "ground_spring_forces",

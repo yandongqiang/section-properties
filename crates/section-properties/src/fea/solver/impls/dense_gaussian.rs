@@ -92,7 +92,11 @@ impl LinearSolver for DenseGaussianSolver {
                 pivot_min = pivot_min.min(max_val);
                 pivot_max = pivot_max.max(max_val);
                 self.scan = Some(PivotScan {
-                    min_abs: if pivot_min.is_finite() { pivot_min } else { 0.0 },
+                    min_abs: if pivot_min.is_finite() {
+                        pivot_min
+                    } else {
+                        0.0
+                    },
                     max_abs: pivot_max,
                     rejected: true,
                 });

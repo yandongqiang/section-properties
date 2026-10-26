@@ -3632,11 +3632,7 @@ fn phase136_temperature_gradient_fully_restrained_moment() {
 
     let r = m.solve().unwrap();
     let f = r.member_end_forces(0).unwrap();
-    assert!(
-        (f[5].abs() - m_z).abs() < 1e-9 * m_z,
-        "Mz(i): got {}",
-        f[5]
-    );
+    assert!((f[5].abs() - m_z).abs() < 1e-9 * m_z, "Mz(i): got {}", f[5]);
     assert!(
         (f[11].abs() - m_z).abs() < 1e-9 * m_z,
         "Mz(j): got {}",
@@ -3682,7 +3678,10 @@ fn phase136_prestress_free_end_relaxes_to_zero() {
     let r = m.solve().unwrap();
     let ux = r.displacement(n1, Dof3D::Ux).unwrap();
     let expected = -n0_force * l / (E136 * A136);
-    assert!((ux - expected).abs() < 1e-12, "ux: got {ux}, expected {expected}");
+    assert!(
+        (ux - expected).abs() < 1e-12,
+        "ux: got {ux}, expected {expected}"
+    );
 
     // Statically determinate: the member ends up stress-free.
     let f = r.member_end_forces(0).unwrap();
@@ -3700,11 +3699,13 @@ fn phase136_temperature_and_prestress_validation() {
 
     assert!(m.add_member_temperature(0, f64::NAN, 0.0, 0.0).is_err());
     assert!(m.add_member_temperature(99, 1.0, 0.0, 0.0).is_err());
-    assert!(m.add_member_temperature(0, 0.0, f64::INFINITY, 0.0).is_err());
+    assert!(
+        m.add_member_temperature(0, 0.0, f64::INFINITY, 0.0)
+            .is_err()
+    );
 
     assert!(m.add_member_prestress(0, f64::NAN).is_err());
     assert!(m.add_member_prestress(99, 1.0).is_err());
     assert!(m.add_member_temperature(0, 10.0, 0.0, 0.0).is_ok());
     assert!(m.add_member_prestress(0, 1e3).is_ok());
 }
-

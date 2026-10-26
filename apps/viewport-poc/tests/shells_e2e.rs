@@ -248,7 +248,9 @@ fn shell_without_material_is_refused_with_a_clear_error() {
     let shell = m.add_shell([a, b, c, d], None, THICKNESS).unwrap();
     assert_eq!(shell, ShellId(0));
 
-    let error = m.to_frame_model().expect_err("no material to build E/ν from");
+    let error = m
+        .to_frame_model()
+        .expect_err("no material to build E/ν from");
     assert_eq!(error, EditError::ShellMaterialMissing(shell));
     let message = error.message();
     assert!(
@@ -271,7 +273,8 @@ fn shell_without_material_is_refused_with_a_clear_error() {
     // Assigning a material fixes both paths.
     let material = m.add_material("Steel", E, G, RHO).unwrap();
     m.set_shell_material(shell, Some(material)).unwrap();
-    m.to_frame_model().expect("a shell with a table entry builds");
+    m.to_frame_model()
+        .expect("a shell with a table entry builds");
     persistence::serialize_project(&m).expect("and saves");
 }
 
@@ -294,13 +297,16 @@ fn flip_winding_reverses_the_normal_and_the_pressure_direction() {
     let n_ccw = quad_normal(&ccw);
     let n_flipped = quad_normal(&flipped);
     assert_eq!(n_ccw, [0.0, 0.0, 1.0], "CCW seen from +z ⇒ normal +z");
-    assert_eq!(n_flipped, [0.0, 0.0, -1.0], "the flipped winding negates it");
+    assert_eq!(
+        n_flipped,
+        [0.0, 0.0, -1.0],
+        "the flipped winding negates it"
+    );
 
     // ── Consistent load ──
     let pressure = 2_500.0;
     let f_ccw = element_pressure_load(&ccw, pressure).expect("ccw is a valid quad");
-    let f_flipped =
-        element_pressure_load(&flipped, pressure).expect("flipped is a valid quad");
+    let f_flipped = element_pressure_load(&flipped, pressure).expect("flipped is a valid quad");
 
     // Component-wise negation of the whole 24-DOF consistent load.
     for dof in 0..24 {
@@ -330,8 +336,14 @@ fn flip_winding_reverses_the_normal_and_the_pressure_direction() {
             "Σf axis {axis} must negate: {sum_ccw:?} vs {sum_flipped:?}"
         );
     }
-    assert!((sum_ccw[2] - pressure * area).abs() < 1e-9, "Σf_z = q·A·(+n)");
-    assert!((sum_flipped[2] + pressure * area).abs() < 1e-9, "Σf_z = q·A·(−n)");
+    assert!(
+        (sum_ccw[2] - pressure * area).abs() < 1e-9,
+        "Σf_z = q·A·(+n)"
+    );
+    assert!(
+        (sum_flipped[2] + pressure * area).abs() < 1e-9,
+        "Σf_z = q·A·(−n)"
+    );
 
     // And through the model layer: `add_shell` accepts both windings, and the
     // frame model keeps each shell's own node order (so its +normal — and the
@@ -348,11 +360,19 @@ fn flip_winding_reverses_the_normal_and_the_pressure_direction() {
         THICKNESS,
     )
     .unwrap();
-    m.add_shell([nodes[0], nodes[3], nodes[2], nodes[1]], Some(material), THICKNESS)
-        .unwrap();
+    m.add_shell(
+        [nodes[0], nodes[3], nodes[2], nodes[1]],
+        Some(material),
+        THICKNESS,
+    )
+    .unwrap();
     let frame = m.to_frame_model().expect("both windings are valid shells");
     assert_eq!(frame.n_shells(), 2);
-    assert_eq!(frame.shell(0).unwrap().nodes, [0, 1, 2, 3], "CCW order preserved");
+    assert_eq!(
+        frame.shell(0).unwrap().nodes,
+        [0, 1, 2, 3],
+        "CCW order preserved"
+    );
     assert_eq!(
         frame.shell(1).unwrap().nodes,
         [0, 3, 2, 1],
@@ -361,7 +381,8 @@ fn flip_winding_reverses_the_normal_and_the_pressure_direction() {
 }
 
 #[test]
-fn legacy_project_unaffected() {    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+fn legacy_project_unaffected() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("golden_v1.saproject");
     let model = persistence::load_project(&path).expect("golden fixture loads");
@@ -397,7 +418,11 @@ fn legacy_project_unaffected() {    let path = PathBuf::from(env!("CARGO_MANIFES
     let json = persistence::serialize_project(&model).expect("save the legacy model as v5");
     let reloaded = persistence::deserialize_project(&json).expect("load it back");
     assert_eq!(reloaded.n_shells(), 0);
-    assert!(reloaded.load_warnings().is_empty(), "{:?}", reloaded.load_warnings());
+    assert!(
+        reloaded.load_warnings().is_empty(),
+        "{:?}",
+        reloaded.load_warnings()
+    );
     let reloaded_result = reloaded.to_frame_model().unwrap().solve().unwrap();
     assert_eq!(
         reloaded_result.displacements, result.displacements,

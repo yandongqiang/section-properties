@@ -10,9 +10,7 @@ fn cantilever() -> (FrameModel3D, usize, Vec<usize>) {
     let mut model = FrameModel3D::new();
     let a = model.add_node(0.0, 0.0, 0.0).unwrap();
     let b = model.add_node(4.0, 0.0, 0.0).unwrap();
-    let m = model
-        .add_member(a, b, section(), [0.0, 0.0, 1.0])
-        .unwrap();
+    let m = model.add_member(a, b, section(), [0.0, 0.0, 1.0]).unwrap();
     model.fix_node(a).unwrap();
     (model, a, vec![m])
 }

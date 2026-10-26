@@ -13,7 +13,10 @@ fn section() -> FrameSection3D {
 
 #[test]
 fn asce_base_shear_and_distribution() {
-    let stories = vec![Story::new(3.0, 1.0e6).unwrap(), Story::new(6.0, 1.0e6).unwrap()];
+    let stories = vec![
+        Story::new(3.0, 1.0e6).unwrap(),
+        Story::new(6.0, 1.0e6).unwrap(),
+    ];
     let seismic = SeismicLoad::new(
         stories,
         0.4,
@@ -38,7 +41,10 @@ fn asce_base_shear_and_distribution() {
 
 #[test]
 fn asce_period_dependent_cap() {
-    let stories = vec![Story::new(3.0, 1.0e6).unwrap(), Story::new(6.0, 1.0e6).unwrap()];
+    let stories = vec![
+        Story::new(3.0, 1.0e6).unwrap(),
+        Story::new(6.0, 1.0e6).unwrap(),
+    ];
     let seismic = SeismicLoad::new(
         stories,
         2.0,
@@ -59,8 +65,17 @@ fn asce_period_dependent_cap() {
 
 #[test]
 fn gb_base_shear_and_distribution() {
-    let stories = vec![Story::new(3.0, 1.0e6).unwrap(), Story::new(6.0, 1.0e6).unwrap()];
-    let seismic = SeismicLoad::new(stories, 0.4, 1.0, 1.0, SeismicCode::Gb50011 { alpha1: 0.08 });
+    let stories = vec![
+        Story::new(3.0, 1.0e6).unwrap(),
+        Story::new(6.0, 1.0e6).unwrap(),
+    ];
+    let seismic = SeismicLoad::new(
+        stories,
+        0.4,
+        1.0,
+        1.0,
+        SeismicCode::Gb50011 { alpha1: 0.08 },
+    );
     assert!((seismic.effective_weight() - 1.7e6).abs() < 1e-6);
     assert!((seismic.base_shear() - 136_000.0).abs() < 1e-6);
 
@@ -122,17 +137,24 @@ fn applied_story_forces_reach_equilibrium() {
     let base = model.add_node(0.0, 0.0, 0.0).unwrap();
     let mid = model.add_node(0.0, 0.0, 3.0).unwrap();
     let top = model.add_node(0.0, 0.0, 6.0).unwrap();
-    model.add_member(base, mid, section(), [1.0, 0.0, 0.0]).unwrap();
-    model.add_member(mid, top, section(), [1.0, 0.0, 0.0]).unwrap();
+    model
+        .add_member(base, mid, section(), [1.0, 0.0, 0.0])
+        .unwrap();
+    model
+        .add_member(mid, top, section(), [1.0, 0.0, 0.0])
+        .unwrap();
     model.fix_node(base).unwrap();
 
-    let total = apply_story_forces(&mut model, &[1, 2], &[50_000.0, 75_000.0], GlobalAxis::X)
-        .unwrap();
+    let total =
+        apply_story_forces(&mut model, &[1, 2], &[50_000.0, 75_000.0], GlobalAxis::X).unwrap();
     assert!((total - 125_000.0).abs() < 1e-9);
 
     let result = model.solve().unwrap();
     let rxn = result.reaction(base, Dof3D::Ux).unwrap();
-    assert!((rxn + total).abs() < 1.0, "base reaction {rxn} should oppose {total}");
+    assert!(
+        (rxn + total).abs() < 1.0,
+        "base reaction {rxn} should oppose {total}"
+    );
     assert!(result.displacement(top, Dof3D::Ux).unwrap() > 0.0);
 }
 

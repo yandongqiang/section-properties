@@ -135,12 +135,7 @@ impl EnvelopeDiagramSource {
     /// Values at a point-load position are the **left-hand limit**: point
     /// loads strictly left of the cut contribute, the load exactly at the cut
     /// does not (the same convention as the single-result sampler).
-    pub fn value_at(
-        &self,
-        member: usize,
-        component: DiagramComponent,
-        xi: f64,
-    ) -> Option<f64> {
+    pub fn value_at(&self, member: usize, component: DiagramComponent, xi: f64) -> Option<f64> {
         self.forces_at(member, xi).map(|f| component.value(&f))
     }
 
@@ -153,7 +148,12 @@ impl EnvelopeDiagramSource {
         let length = self.member_length(member)?;
         let end_forces = self.result.member_end_forces(member).ok()?;
         let uniform = self.loads.uniform.get(member).copied().flatten();
-        let point = self.loads.point.get(member).map(Vec::as_slice).unwrap_or(&[]);
+        let point = self
+            .loads
+            .point
+            .get(member)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         section_forces_at(length, end_forces, xi, uniform, point)
     }
 }
@@ -212,9 +212,9 @@ pub fn envelope_diagram(
     component: DiagramComponent,
     samples: usize,
 ) -> Result<Vec<EnvelopeDiagramSample>, FemError> {
-    let first = sources.first().ok_or_else(|| {
-        FemError::InvalidInput("envelope diagram has no sources".to_string())
-    })?;
+    let first = sources
+        .first()
+        .ok_or_else(|| FemError::InvalidInput("envelope diagram has no sources".to_string()))?;
     if samples < 2 {
         return Err(FemError::InvalidInput(format!(
             "an envelope diagram needs at least 2 samples per member, got {samples}"
@@ -228,7 +228,9 @@ pub fn envelope_diagram(
         )));
     }
     let length = first.member_length(member).ok_or_else(|| {
-        FemError::InvalidInput(format!("envelope source 0 has no geometry for member {member}"))
+        FemError::InvalidInput(format!(
+            "envelope source 0 has no geometry for member {member}"
+        ))
     })?;
     if !length.is_finite() || length <= 1e-12 {
         return Err(FemError::InvalidInput(format!(
@@ -775,11 +777,17 @@ pub fn quad_normal(corners: &[Vec3; 4]) -> Vec3 {
             a[0] * b[1] - a[1] * b[0],
         ]
     };
-    let n = normalise(cross(sub(corners[1], corners[0]), sub(corners[2], corners[0])));
+    let n = normalise(cross(
+        sub(corners[1], corners[0]),
+        sub(corners[2], corners[0]),
+    ));
     if n != [0.0; 3] {
         return n;
     }
-    normalise(cross(sub(corners[2], corners[0]), sub(corners[3], corners[0])))
+    normalise(cross(
+        sub(corners[2], corners[0]),
+        sub(corners[3], corners[0]),
+    ))
 }
 
 /// Display geometry of a solid element (`Tet4` or `Hex8`).
@@ -1164,10 +1172,7 @@ impl ViewportScene {
     /// path walks [`shells`](Self::shells) directly so it can attach per-corner
     /// contour colours.
     pub fn shell_triangles(&self) -> Vec<[Vec3; 3]> {
-        self.shells
-            .iter()
-            .flat_map(|q| q.triangles())
-            .collect()
+        self.shells.iter().flat_map(|q| q.triangles()).collect()
     }
 
     /// Mark `id` as the (view-only) selected shell, or clear with `None`.
@@ -2072,8 +2077,7 @@ mod tests {
         let loads_ll = MemberLoadSet::from_case(&m, ll);
         let combo_res =
             FrameAnalysisResult3D::superpose(&[(&res_dl, 0.5), (&res_ll, 1.5)]).unwrap();
-        let combo_loads =
-            MemberLoadSet::from_terms(&m, &[(dl, 0.5), (ll, 1.5)]);
+        let combo_loads = MemberLoadSet::from_terms(&m, &[(dl, 0.5), (ll, 1.5)]);
 
         let f_dl = scene
             .member_section_forces_with_loads(0, 0.5, &res_dl, &loads_dl)
@@ -2338,9 +2342,16 @@ mod tests {
             .unwrap();
         m.set_active_case(LoadCaseId(0)).unwrap();
 
-        let sources = [envelope_source(&m, LoadCaseId(0), 0, "A"), envelope_source(&m, b, 1, "B")];
+        let sources = [
+            envelope_source(&m, LoadCaseId(0), 0, "A"),
+            envelope_source(&m, b, 1, "B"),
+        ];
         let s = envelope_diagram(&sources, 0, DiagramComponent::Mz, 21).unwrap();
-        assert_eq!(s.len(), 21, "the mid-span point load is already on the grid");
+        assert_eq!(
+            s.len(),
+            21,
+            "the mid-span point load is already on the grid"
+        );
         assert_eq!(s[0].x, 0.0);
         assert_eq!(s[10].x, l / 2.0);
         assert_eq!(s[20].x, l);
@@ -2432,7 +2443,10 @@ mod tests {
             .unwrap();
         m.set_active_case(LoadCaseId(0)).unwrap();
 
-        let sources = [envelope_source(&m, LoadCaseId(0), 0, "A"), envelope_source(&m, b, 1, "B")];
+        let sources = [
+            envelope_source(&m, LoadCaseId(0), 0, "A"),
+            envelope_source(&m, b, 1, "B"),
+        ];
         let s = envelope_diagram(&sources, 0, DiagramComponent::Mz, 5).unwrap();
         assert_eq!(s.len(), 5);
 
@@ -2465,8 +2479,12 @@ mod tests {
             .find(|sample| (sample.x - a * l).abs() <= 1e-12)
             .expect("a sample exists at the point-load position");
 
-        let left = sources[0].value_at(0, DiagramComponent::Vy, a - 1e-6).unwrap();
-        let right = sources[0].value_at(0, DiagramComponent::Vy, a + 1e-6).unwrap();
+        let left = sources[0]
+            .value_at(0, DiagramComponent::Vy, a - 1e-6)
+            .unwrap();
+        let right = sources[0]
+            .value_at(0, DiagramComponent::Vy, a + 1e-6)
+            .unwrap();
         assert_close(at.upper, left);
         assert_close(at.upper, at.lower);
         assert!(
@@ -2612,7 +2630,9 @@ mod tests {
             translation[i * 6 + 2] = 1.0;
         }
         let scale = 2.0;
-        let moved = scene.deformed_shell_corners(0, &translation, scale).unwrap();
+        let moved = scene
+            .deformed_shell_corners(0, &translation, scale)
+            .unwrap();
         let base = scene.shell_quad(0).unwrap().corners;
         for k in 0..4 {
             let want = [
@@ -2644,7 +2664,11 @@ mod tests {
         // A too-short vector keeps the undeformed corners (never NaN).
         let short = scene.deformed_shell_corners(0, &[0.0; 3], 1.0).unwrap();
         assert_eq!(short, base);
-        assert!(scene.deformed_shell_corners(99, &translation, 1.0).is_none());
+        assert!(
+            scene
+                .deformed_shell_corners(99, &translation, 1.0)
+                .is_none()
+        );
     }
 
     /// Exactly the selected shell is flagged; clearing the selection flags none.
@@ -2655,8 +2679,14 @@ mod tests {
         assert!(!scene.is_shell_selected(a) && !scene.is_shell_selected(b));
 
         scene.set_selected_shell(Some(b));
-        assert!(!scene.is_shell_selected(a), "the other shell stays unselected");
-        assert!(scene.is_shell_selected(b), "exactly the selected shell is flagged");
+        assert!(
+            !scene.is_shell_selected(a),
+            "the other shell stays unselected"
+        );
+        assert!(
+            scene.is_shell_selected(b),
+            "exactly the selected shell is flagged"
+        );
 
         scene.set_selected_shell(None);
         assert!(!scene.is_shell_selected(a) && !scene.is_shell_selected(b));
@@ -2691,8 +2721,7 @@ mod tests {
         assert_eq!(scene.shell_pressure(1), None);
 
         // Back on the first case the same shell carries no pressure.
-        m.set_active_case(crate::edit_model::LoadCaseId(0))
-            .unwrap();
+        m.set_active_case(crate::edit_model::LoadCaseId(0)).unwrap();
         let scene = ViewportScene::from_edit_model(&m);
         assert_eq!(scene.shell_pressure(0), None);
     }
@@ -2756,8 +2785,10 @@ mod tests {
         }
         assert_eq!(field.finite_range(), Some((1.0, 6.0)));
         assert!(scene.shell_contour(&values).is_some());
-        assert!(ViewportScene::from_edit_model(&EditModel::new())
-            .shell_contour(&[])
-            .is_none());
+        assert!(
+            ViewportScene::from_edit_model(&EditModel::new())
+                .shell_contour(&[])
+                .is_none()
+        );
     }
 }

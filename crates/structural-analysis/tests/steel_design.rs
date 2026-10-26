@@ -111,7 +111,8 @@ fn aisc_compression_governing_axis() {
     let area = B * H;
     let rz = (H * B * B * B / 12.0 / area).sqrt();
     let ry = (B * H * H * H / 12.0 / area).sqrt();
-    let expected = aisc_compression_expected(area, rz, l).min(aisc_compression_expected(area, ry, l));
+    let expected =
+        aisc_compression_expected(area, rz, l).min(aisc_compression_expected(area, ry, l));
 
     assert!(
         (c.phi_pn_compression - expected).abs() < 1e-9 * expected,
@@ -143,7 +144,11 @@ fn aisc_flexure_about_strong_axis() {
 
     let zz = H * B * B / 4.0;
     let cap = 0.9 * FY * zz;
-    assert!((c.phi_mn_z - cap).abs() < 1e-9 * cap, "phi_mn_z={}", c.phi_mn_z);
+    assert!(
+        (c.phi_mn_z - cap).abs() < 1e-9 * cap,
+        "phi_mn_z={}",
+        c.phi_mn_z
+    );
     assert!((c.m_z - q * l).abs() < 1e-6 * q * l, "m_z={}", c.m_z);
     assert!((c.moment_z_ratio - (q * l) / cap).abs() < 1e-12);
     assert!(c.moment_y_ratio.abs() < 1e-12);
@@ -216,8 +221,16 @@ fn gb_phi_reference_values() {
     let phi_at = gb_phi(0.215);
     assert!((phi_prev - phi_at).abs() < 1e-6, "curve discontinuity");
     assert!((phi_at - 0.96997).abs() < 1e-4, "phi(0.215)={phi_at}");
-    assert!((gb_phi(0.5) - 0.871_77).abs() < 1e-4, "phi(0.5)={}", gb_phi(0.5));
-    assert!((gb_phi(1.0) - 0.600_95).abs() < 1e-4, "phi(1.0)={}", gb_phi(1.0));
+    assert!(
+        (gb_phi(0.5) - 0.871_77).abs() < 1e-4,
+        "phi(0.5)={}",
+        gb_phi(0.5)
+    );
+    assert!(
+        (gb_phi(1.0) - 0.600_95).abs() < 1e-4,
+        "phi(1.0)={}",
+        gb_phi(1.0)
+    );
     assert_eq!(gb_phi(0.0), 1.0);
     assert_eq!(gb_phi(-1.0), 1.0);
 }
@@ -299,7 +312,8 @@ fn report_governing_and_pass_flag() {
     m.fix_dof(n1, Dof3D::Rx, 0.0).unwrap();
     m.fix_dof(n1, Dof3D::Ry, 0.0).unwrap();
     m.fix_dof(n1, Dof3D::Rz, 0.0).unwrap();
-    m.add_nodal_load(n2, 1.0e6, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap();
+    m.add_nodal_load(n2, 1.0e6, 0.0, 0.0, 0.0, 0.0, 0.0)
+        .unwrap();
 
     let r = m.solve().unwrap();
     let specs = [
@@ -324,7 +338,8 @@ fn design_validation_errors() {
     m.add_member(n0, n1, frame_section(), [0.0, 1.0, 0.0])
         .unwrap();
     m.fix_node(n0).unwrap();
-    m.add_nodal_load(n1, 1.0e3, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap();
+    m.add_nodal_load(n1, 1.0e3, 0.0, 0.0, 0.0, 0.0, 0.0)
+        .unwrap();
     let r = m.solve().unwrap();
 
     // Out-of-bounds member.
@@ -348,7 +363,18 @@ fn design_validation_errors() {
     assert!(SteelSection::rectangle(0.0, H).is_err());
     assert!(SteelSection::rectangle(B, f64::INFINITY).is_err());
     assert!(
-        SteelSection::from_properties(0.01, 1e-5, 1e-5, 1e-4, 1e-4, Some(-1.0), None, 0.01, 0.01, structural_analysis::SectionSlenderness::Compact)
-            .is_err()
+        SteelSection::from_properties(
+            0.01,
+            1e-5,
+            1e-5,
+            1e-4,
+            1e-4,
+            Some(-1.0),
+            None,
+            0.01,
+            0.01,
+            structural_analysis::SectionSlenderness::Compact
+        )
+        .is_err()
     );
 }

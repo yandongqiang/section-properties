@@ -206,7 +206,8 @@ fn rc_report_aggregation() {
     for d in [Dof3D::Uy, Dof3D::Uz, Dof3D::Rx, Dof3D::Ry, Dof3D::Rz] {
         m.fix_dof(n1, d, 0.0).unwrap();
     }
-    m.add_nodal_load(n2, 5.0e5, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap();
+    m.add_nodal_load(n2, 5.0e5, 0.0, 0.0, 0.0, 0.0, 0.0)
+        .unwrap();
 
     let r = m.solve().unwrap();
     let rep = check_rc_members(&m, &r, &[spec(0), spec(1)]).unwrap();
@@ -225,7 +226,8 @@ fn rc_validation_errors() {
     m.add_member(n0, n1, frame_section(), [0.0, 1.0, 0.0])
         .unwrap();
     m.fix_node(n0).unwrap();
-    m.add_nodal_load(n1, 1.0e5, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap();
+    m.add_nodal_load(n1, 1.0e5, 0.0, 0.0, 0.0, 0.0, 0.0)
+        .unwrap();
     let r = m.solve().unwrap();
 
     // Out-of-bounds member.

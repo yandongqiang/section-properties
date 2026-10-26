@@ -4342,9 +4342,7 @@ mod tests {
         let section = model
             .add_section("Shared S", 1.25e-3, 5.5e-6, 2.5e-6, 7.5e-6)
             .unwrap();
-        let material = model
-            .add_material("Shared M", 69e9, 26e9, 2700.0)
-            .unwrap();
+        let material = model.add_material("Shared M", 69e9, 26e9, 2700.0).unwrap();
         for member in [m0, m1] {
             model.assign_section(member, section).unwrap();
             model.assign_material(member, material).unwrap();

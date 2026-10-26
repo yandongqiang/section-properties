@@ -1124,7 +1124,8 @@ impl Project {
     /// minimum is stored beside it (`ComboResult::envelope`) and the result
     /// label reads `ENV: name (max)`, so the maximum is never presented as a
     /// linear sum.
-    pub fn analysis_result(&self) -> Option<&FrameAnalysisResult3D> {        if self.analysis_status() != AnalysisStatus::Current {
+    pub fn analysis_result(&self) -> Option<&FrameAnalysisResult3D> {
+        if self.analysis_status() != AnalysisStatus::Current {
             return None;
         }
         let a = self.analysis.as_ref()?;
@@ -1188,7 +1189,8 @@ impl Project {
     /// While no result is current the active editing case's loads are
     /// returned, matching what the viewport draws (no diagrams are shown
     /// without a current result anyway).
-    pub fn diagram_member_loads(&self) -> MemberLoadSet {        if self.analysis_status() == AnalysisStatus::Current {
+    pub fn diagram_member_loads(&self) -> MemberLoadSet {
+        if self.analysis_status() == AnalysisStatus::Current {
             if let Some(a) = self.analysis.as_ref() {
                 let loads = match self.active_result_kind {
                     ActiveResult::Case => a
@@ -1369,8 +1371,7 @@ impl Project {
                 // so the whole combination is re-checked here.  The messages
                 // name both the envelope and the offending source.
                 CombinationKind::Envelope => {
-                    edit.validate_combination(combo)
-                        .map_err(|e| e.message())?;
+                    edit.validate_combination(combo).map_err(|e| e.message())?;
                 }
             }
         }
@@ -2032,7 +2033,7 @@ impl ResultsSummary {
 mod tests {
     use super::*;
     use crate::edit_model::{
-        ComboTerm, CombinationKind, EnvelopeSourceRef, MemberPointLoad3D, MemberUniformLoad3D,
+        CombinationKind, ComboTerm, EnvelopeSourceRef, MemberPointLoad3D, MemberUniformLoad3D,
         NodalLoadSpec,
     };
     use crate::model;
@@ -2603,7 +2604,8 @@ mod tests {
         // `L1` is a legitimate *linear* source at this point.  Turning it into
         // an envelope is an edit the setter cannot forbid (the reference may
         // legitimately be re-pointed later), so the solve must reject it.
-        m.set_combination_kind(l1, CombinationKind::Envelope).unwrap();
+        m.set_combination_kind(l1, CombinationKind::Envelope)
+            .unwrap();
         m.set_combination_envelope_sources(l1, vec![EnvelopeSourceRef::Case(LoadCaseId(1))])
             .unwrap();
 
@@ -2611,7 +2613,10 @@ mod tests {
         p.load_model("Nested".into(), m);
         let err = p.solve().unwrap_err();
         assert!(err.contains("ENV"), "error must name the envelope: {err}");
-        assert!(err.contains("L1"), "error must name the nested source: {err}");
+        assert!(
+            err.contains("L1"),
+            "error must name the nested source: {err}"
+        );
         assert!(
             err.to_lowercase().contains("envelope"),
             "error must explain the kind problem: {err}"
@@ -2733,14 +2738,8 @@ mod tests {
         );
 
         // The label never presents the maximum as a linear sum.
-        assert_eq!(
-            p.active_result_label().as_deref(),
-            Some("ENV: WIND (max)")
-        );
-        assert_eq!(
-            p.active_result_name().as_deref(),
-            Some("ENV: WIND (max)")
-        );
+        assert_eq!(p.active_result_label().as_deref(), Some("ENV: WIND (max)"));
+        assert_eq!(p.active_result_name().as_deref(), Some("ENV: WIND (max)"));
         assert!(
             p.analysis
                 .as_ref()

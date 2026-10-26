@@ -11,6 +11,7 @@
 // application state defined below.
 mod ui;
 
+use structural_analysis::SpringStiffness;
 use viewport_poc::{
     app_state::{AppMessage, Project},
     camera::Camera3D,
@@ -21,7 +22,6 @@ use viewport_poc::{
     scene::ViewportScene,
     selection::{SelectionSet, SelectionState},
 };
-use structural_analysis::SpringStiffness;
 
 use ui::WorkModule;
 use ui::inspector::RightPanelMode;

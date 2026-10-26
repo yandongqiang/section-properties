@@ -3,9 +3,9 @@
 #![allow(non_snake_case)]
 
 use structural_analysis::{
-    ConcreteMaterial, Dof3D, FemError, FrameModel3D, FrameSection3D, RcDesignCode, RcLayeredSection,
-    RcMemberDesignSpec, RcSection, RebarLayer, RebarMaterial, check_biaxial, check_rc_members,
-    design_pm_diagram, nominal_pm_diagram,
+    ConcreteMaterial, Dof3D, FemError, FrameModel3D, FrameSection3D, RcDesignCode,
+    RcLayeredSection, RcMemberDesignSpec, RcSection, RebarLayer, RebarMaterial, check_biaxial,
+    check_rc_members, design_pm_diagram, nominal_pm_diagram,
 };
 
 const E_SECTION: f64 = 200e9;
@@ -168,7 +168,12 @@ fn design_pm_applies_phi_and_caps_compression() {
 
     // Compression branch capped at phi Pn,max.
     let cap = 0.65 * 0.80 * (0.85 * 30e6 * (0.3 * 0.5 - 1500e-6) + 420e6 * 1500e-6);
-    assert!((d.max_axial() - cap).abs() < 1e-6 * cap, "{} vs {}", d.max_axial(), cap);
+    assert!(
+        (d.max_axial() - cap).abs() < 1e-6 * cap,
+        "{} vs {}",
+        d.max_axial(),
+        cap
+    );
 }
 
 #[test]
@@ -208,17 +213,23 @@ fn biaxial_load_contour() {
     let pu = 1.0e6;
 
     // Symmetric section -> equal capacities about both axes.
-    let probe = check_biaxial(
-        &s, &s, &fc, &rebar, RcDesignCode::Aci318, 1.0, pu, 0.0, 0.0,
-    )
-    .unwrap();
+    let probe =
+        check_biaxial(&s, &s, &fc, &rebar, RcDesignCode::Aci318, 1.0, pu, 0.0, 0.0).unwrap();
     assert!((probe.phi_mny - probe.phi_mnz).abs() < 1e-9);
     assert!(probe.phi_mny > 0.0);
 
     // 50 % + 50 % is on the contour for alpha = 1.
     let half = 0.5 * probe.phi_mny;
     let on = check_biaxial(
-        &s, &s, &fc, &rebar, RcDesignCode::Aci318, 1.0, pu, half, half,
+        &s,
+        &s,
+        &fc,
+        &rebar,
+        RcDesignCode::Aci318,
+        1.0,
+        pu,
+        half,
+        half,
     )
     .unwrap();
     assert!((on.interaction - 1.0).abs() < 1e-9);
@@ -241,9 +252,5 @@ fn biaxial_load_contour() {
     assert!(!over.passed);
 
     // Invalid alpha.
-    assert!(check_biaxial(
-        &s, &s, &fc, &rebar, RcDesignCode::Aci318, 0.0, pu, 0.0, 0.0
-    )
-    .is_err());
+    assert!(check_biaxial(&s, &s, &fc, &rebar, RcDesignCode::Aci318, 0.0, pu, 0.0, 0.0).is_err());
 }
-

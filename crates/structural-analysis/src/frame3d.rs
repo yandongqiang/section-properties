@@ -138,9 +138,7 @@
 
 use crate::beam_fem::FemError;
 use crate::connector::{SpringStiffness, spring_global_stiffness, spring_local_force};
-use crate::dofmap::{
-    DofMap, FULL_NODE_DOFS, NodeDofSet, TRANSLATIONS_ONLY_NODE_DOFS,
-};
+use crate::dofmap::{DofMap, FULL_NODE_DOFS, NodeDofSet, TRANSLATIONS_ONLY_NODE_DOFS};
 use crate::loadcase3d::{
     FrameCaseResult3D, FrameCaseSet3D, FrameCombinationResult3D, FrameLoadCase3D,
     FrameLoadCombination3D,
@@ -2306,9 +2304,7 @@ impl FrameModel3D {
                 )));
             }
         }
-        let norm = direction[0]
-            .hypot(direction[1])
-            .hypot(direction[2]);
+        let norm = direction[0].hypot(direction[1]).hypot(direction[2]);
         if norm == 0.0 {
             return Err(FemError::InvalidInput(
                 "solid load direction must be a non-zero vector".to_string(),
@@ -3678,12 +3674,7 @@ impl FrameSolver3D {
         for s in &model.springs {
             let (xi, yi, zi) = model.nodes[s.node_i].coords();
             let (xj, yj, zj) = model.nodes[s.node_j].coords();
-            let k_e = spring_global_stiffness(
-                [xi, yi, zi],
-                [xj, yj, zj],
-                &s.stiffness,
-                s.ref_vec,
-            )?;
+            let k_e = spring_global_stiffness([xi, yi, zi], [xj, yj, zj], &s.stiffness, s.ref_vec)?;
             let dof_idx = [
                 dof_map.index(s.node_i, 0),
                 dof_map.index(s.node_i, 1),
@@ -4035,11 +4026,8 @@ fn recover_frame_result_3d(
     };
 
     let node_coords: Vec<(f64, f64, f64)> = model.nodes.iter().map(|n| n.coords()).collect();
-    let member_nodes: Vec<(usize, usize)> = model
-        .members
-        .iter()
-        .map(|m| (m.node_i, m.node_j))
-        .collect();
+    let member_nodes: Vec<(usize, usize)> =
+        model.members.iter().map(|m| (m.node_i, m.node_j)).collect();
     let member_ref_vecs: Vec<[f64; 3]> = model.members.iter().map(|m| m.ref_vec).collect();
 
     // Recover spring forces: local diagonal components (tension positive).

@@ -14,7 +14,7 @@ use viewport_poc::app_state::{
 };
 use viewport_poc::display::{ContourQuantity, ResultViewMode};
 use viewport_poc::edit_model::{
-    ComboTerm, CombinationKind, EditModel, EnvelopeSourceRef, LoadCaseId, MemberPointLoad3D,
+    CombinationKind, ComboTerm, EditModel, EnvelopeSourceRef, LoadCaseId, MemberPointLoad3D,
     NodalLoadSpec, SupportSpec,
 };
 use viewport_poc::i18n::t;
@@ -1966,7 +1966,10 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     .show_ui(ui, |ui| {
                         for candidate in [CombinationKind::Linear, CombinationKind::Envelope] {
                             if ui
-                                .selectable_label(kind == candidate, combination_kind_label(candidate))
+                                .selectable_label(
+                                    kind == candidate,
+                                    combination_kind_label(candidate),
+                                )
                                 .clicked()
                                 && kind != candidate
                             {
@@ -2077,8 +2080,7 @@ fn combination_kind_label(kind: CombinationKind) -> &'static str {
 /// Shown when an envelope has no sources: the model cannot store such a list,
 /// but a combination switched to `Envelope` starts empty, and solving will
 /// refuse it until a source is added.
-const EMPTY_ENVELOPE_HINT: &str =
-    "No sources \u{2014} an envelope needs at least one load case or linear combination before it can be solved.";
+const EMPTY_ENVELOPE_HINT: &str = "No sources \u{2014} an envelope needs at least one load case or linear combination before it can be solved.";
 
 /// Candidates offered by the envelope source picker.
 ///
@@ -2199,7 +2201,8 @@ fn show_envelope_sources(
     };
 
     ui.label(
-        theme::small("Sources in priority order \u{2014} the first one wins a tie.").color(text.help),
+        theme::small("Sources in priority order \u{2014} the first one wins a tie.")
+            .color(text.help),
     );
 
     let mut remove_row = None;
@@ -2209,14 +2212,15 @@ fn show_envelope_sources(
             ui.label(theme::small(format!("{}.", i + 1)).color(text.help));
             ui.label(theme::body(source_name(source)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("\u{2716}").on_hover_text("Remove source").clicked() {
+                if ui
+                    .button("\u{2716}")
+                    .on_hover_text("Remove source")
+                    .clicked()
+                {
                     remove_row = Some(i);
                 }
                 if ui
-                    .add_enabled(
-                        i + 1 < sources.len(),
-                        egui::Button::new("\u{25bc}").small(),
-                    )
+                    .add_enabled(i + 1 < sources.len(), egui::Button::new("\u{25bc}").small())
                     .on_hover_text("Move down (lower priority)")
                     .clicked()
                 {
@@ -2830,7 +2834,7 @@ mod tests {
     /// utilisation: exactly one, and none of them in the inspector.
     #[test]
     fn exactly_one_utilisation_across_inspector_and_design_panel() {
-        use viewport_poc::design::{run_design_checks, DesignScope};
+        use viewport_poc::design::{DesignScope, run_design_checks};
         use viewport_poc::edit_model::{LoadCaseId, MemberUniformLoad3D, SupportSpec};
         use viewport_poc::scene::MemberLoadSet;
 
@@ -3145,7 +3149,13 @@ mod tests {
         app.do_undo();
         assert_eq!(combination(&app).kind, CombinationKind::Linear);
         assert_eq!(
-            app.project.model.as_ref().unwrap().combination(combo).unwrap().terms,
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .combination(combo)
+                .unwrap()
+                .terms,
             terms
         );
 
@@ -3390,12 +3400,7 @@ mod tests {
     /// unaffected.
     #[test]
     fn envelope_diagram_toggle_is_enabled() {
-        let envelope = hand_written_envelope(
-            [0.0; 12],
-            [0.0; 12],
-            [0usize; 12],
-            [0usize; 12],
-        );
+        let envelope = hand_written_envelope([0.0; 12], [0.0; 12], [0usize; 12], [0usize; 12]);
         assert!(envelope.diagrams_ready());
         assert!(envelope.diagram_loads().envelope().is_some());
 

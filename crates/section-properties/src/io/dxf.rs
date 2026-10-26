@@ -781,8 +781,12 @@ fn push_contour(
 
 /// Largest bounding-box dimension across all collected points (0 if none).
 fn drawing_extent(closed: &[Vec<Point>], open: &[Vec<Point>]) -> f64 {
-    let (mut min_x, mut max_x, mut min_y, mut max_y) =
-        (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
     for p in closed.iter().chain(open.iter()).flatten() {
         min_x = min_x.min(p.x);
         max_x = max_x.max(p.x);
@@ -930,10 +934,7 @@ fn append_bulge_segment(
 
 /// Merge endpoint-sharing open chains, then split into closed loops and the
 /// leftover open runs.
-fn chain_and_close(
-    mut chains: Vec<Vec<Point>>,
-    tol: f64,
-) -> (Vec<Vec<Point>>, Vec<Vec<Point>>) {
+fn chain_and_close(mut chains: Vec<Vec<Point>>, tol: f64) -> (Vec<Vec<Point>>, Vec<Vec<Point>>) {
     loop {
         let mut merged = false;
         'outer: for i in 0..chains.len() {
@@ -989,7 +990,10 @@ fn join_chains(a: &[Point], b: &[Point], tol: f64) -> Option<Vec<Point>> {
         return Some(concat(a, &b[1..]));
     }
     if points_close(al, bl, tol) {
-        return Some(concat(a, &b[..b.len() - 1].iter().rev().copied().collect::<Vec<_>>()));
+        return Some(concat(
+            a,
+            &b[..b.len() - 1].iter().rev().copied().collect::<Vec<_>>(),
+        ));
     }
     if points_close(af, bl, tol) {
         return Some(concat(b, &a[1..]));
@@ -1303,8 +1307,8 @@ mod tests {
         assert!((as_metres[0].area() - 1.0e6).abs() < 1.0);
 
         // Explicit millimetre conversion → 1 m².
-        let as_mm = from_dxf_with_options(dxf, DxfImportOptions::from_unit(DxfUnit::Millimetres))
-            .unwrap();
+        let as_mm =
+            from_dxf_with_options(dxf, DxfImportOptions::from_unit(DxfUnit::Millimetres)).unwrap();
         assert!((as_mm[0].area() - 1.0).abs() < 1e-9);
 
         assert_eq!(DxfUnit::from_insunits(4), Some(DxfUnit::Millimetres));

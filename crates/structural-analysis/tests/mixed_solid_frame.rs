@@ -35,9 +35,8 @@
 mod golden;
 
 use structural_analysis::{
-    Dof3D, DofMap, FemError, FrameAnalysisResult3D, FrameModel3D, FrameSection3D,
-    FrameSolidLoad, NodeDofSet, SolidMaterial, SolidModel,
-    solid_element_body_load, solid_element_global_stiffness,
+    Dof3D, DofMap, FemError, FrameAnalysisResult3D, FrameModel3D, FrameSection3D, FrameSolidLoad,
+    NodeDofSet, SolidMaterial, SolidModel, solid_element_body_load, solid_element_global_stiffness,
 };
 
 fn steel() -> SolidMaterial {
@@ -98,10 +97,8 @@ fn three_member_portal() -> FrameAnalysisResult3D {
     }
     m.fix_node(a).unwrap();
     m.fix_node(d).unwrap();
-    m.add_nodal_load(b, 1e4, 0.0, 0.0, 0.0, 0.0, 0.0)
-        .unwrap();
-    m.add_nodal_load(c, 2e3, -5e3, 0.0, 0.0, 0.0, 0.0)
-        .unwrap();
+    m.add_nodal_load(b, 1e4, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap();
+    m.add_nodal_load(c, 2e3, -5e3, 0.0, 0.0, 0.0, 0.0).unwrap();
     m.solve().unwrap()
 }
 
@@ -316,7 +313,10 @@ fn compare_with_solid_model(
         .iter()
         .flatten()
         .fold(0.0_f64, |a, b| a.max(b.abs()));
-    assert!(u_scale > 1e-12, "{label}: expected a non-trivial displacement");
+    assert!(
+        u_scale > 1e-12,
+        "{label}: expected a non-trivial displacement"
+    );
     let mut du = 0.0_f64;
     for node in 0..n {
         for d in 0..3 {
@@ -352,11 +352,18 @@ fn compare_with_solid_model(
     );
 
     let got = frame.solid_stresses(fr).unwrap();
-    assert_eq!(got.len(), sr.element_stresses.len(), "{label}: stress count");
+    assert_eq!(
+        got.len(),
+        sr.element_stresses.len(),
+        "{label}: stress count"
+    );
     let mut scale = [0.0_f64; 6];
     for s in &sr.element_stresses {
         for st in &s.nodes {
-            for (k, v) in [st.xx, st.yy, st.zz, st.xy, st.yz, st.zx].iter().enumerate() {
+            for (k, v) in [st.xx, st.yy, st.zz, st.xy, st.yz, st.zx]
+                .iter()
+                .enumerate()
+            {
                 scale[k] = scale[k].max(v.abs());
             }
         }
@@ -412,7 +419,8 @@ fn solid_patch_test() {
         }
     }
 
-    let boundary = |i: usize, j: usize, k: usize| i == 0 || i == 2 || j == 0 || j == 2 || k == 0 || k == 2;
+    let boundary =
+        |i: usize, j: usize, k: usize| i == 0 || i == 2 || j == 0 || j == 2 || k == 0 || k == 2;
     for k in 0..3 {
         for j in 0..3 {
             for i in 0..3 {
@@ -518,11 +526,7 @@ fn reaction_equals_applied_load_solid() {
             sum_r[d] += r.reactions[6 * n + d];
         }
     }
-    let f_total = [
-        f[0] + f_solid[0],
-        f[1] + f_solid[1],
-        f[2] + f_solid[2],
-    ];
+    let f_total = [f[0] + f_solid[0], f[1] + f_solid[1], f[2] + f_solid[2]];
     let f_norm = f_total.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
     for d in 0..3 {
         let residual = sum_r[d] + f_total[d];
@@ -536,7 +540,11 @@ fn reaction_equals_applied_load_solid() {
     let mut sum_m = [0.0_f64; 3];
     for n in 0..m.n_nodes() {
         let p = coords(n);
-        let rf = [r.reactions[6 * n], r.reactions[6 * n + 1], r.reactions[6 * n + 2]];
+        let rf = [
+            r.reactions[6 * n],
+            r.reactions[6 * n + 1],
+            r.reactions[6 * n + 2],
+        ];
         sum_m[0] += p[1] * rf[2] - p[2] * rf[1];
         sum_m[1] += p[2] * rf[0] - p[0] * rf[2];
         sum_m[2] += p[0] * rf[1] - p[1] * rf[0];
@@ -813,7 +821,12 @@ fn mixed_dof_numbering_is_the_identity_without_solids() {
     for j in 0..2 {
         for i in 0..2 {
             m.add_shell_quad4(
-                [j * 3 + i, j * 3 + i + 1, (j + 1) * 3 + i + 1, (j + 1) * 3 + i],
+                [
+                    j * 3 + i,
+                    j * 3 + i + 1,
+                    (j + 1) * 3 + i + 1,
+                    (j + 1) * 3 + i,
+                ],
                 structural_analysis::ShellMaterial::new(200e9, 0.3).unwrap(),
                 0.05,
             )
@@ -967,7 +980,11 @@ fn solid_load_flows_through_prepared_cases() {
 
     let u_scale = max_abs(&direct.displacements).max(1.0);
     let mut du = 0.0_f64;
-    for (a, b) in direct.displacements.iter().zip(got.result.displacements.iter()) {
+    for (a, b) in direct
+        .displacements
+        .iter()
+        .zip(got.result.displacements.iter())
+    {
         du = du.max((a - b).abs());
     }
     assert!(
@@ -1017,7 +1034,10 @@ fn solid_load_flows_through_prepared_cases() {
     {
         dc = dc.max((a - b).abs());
     }
-    assert!(dc <= 1e-10 * u_scale, "combination vs merged case: {dc:.3e}");
+    assert!(
+        dc <= 1e-10 * u_scale,
+        "combination vs merged case: {dc:.3e}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1035,11 +1055,7 @@ fn modal_and_buckling_refuse_solids() {
     m.add_member(s, t, phase134_section(), [0.0, 1.0, 0.0])
         .unwrap();
     m.fix_node(t).unwrap();
-    m.add_solid_tet4(
-        [s, t, n2, n3],
-        steel(),
-    )
-    .unwrap();
+    m.add_solid_tet4([s, t, n2, n3], steel()).unwrap();
     // The member axis runs through S and T, so the tet's two remaining nodes
     // would spin about it unrestrained: hold them.
     m.pin_node(n2).unwrap();
@@ -1094,7 +1110,10 @@ fn solid_validation_rejects_bad_geometry_and_dof_conflicts() {
     // Swapping two nodes reverses the orientation → negative volume.
     let err = m.add_solid_tet4([n0, n2, n1, n3], mat).unwrap_err();
     let msg = err.to_string();
-    assert!(msg.contains("volume"), "inverted Tet4 must be rejected: {msg}");
+    assert!(
+        msg.contains("volume"),
+        "inverted Tet4 must be rejected: {msg}"
+    );
     // The same element with a valid order is accepted.
     assert!(m.add_solid_tet4([n0, n1, n2, n3], mat).is_ok());
 
@@ -1114,7 +1133,12 @@ fn solid_validation_rejects_bad_geometry_and_dof_conflicts() {
     .map(|&[x, y, z]| h.add_node(x, y, z).unwrap())
     .collect();
     let err = h
-        .add_solid_hex8([ids[0], ids[1], ids[2], ids[2], ids[4], ids[5], ids[6], ids[7]], mat)
+        .add_solid_hex8(
+            [
+                ids[0], ids[1], ids[2], ids[2], ids[4], ids[5], ids[6], ids[7],
+            ],
+            mat,
+        )
         .unwrap_err();
     assert!(
         err.to_string().contains("repeated node"),
@@ -1137,9 +1161,14 @@ fn solid_validation_rejects_bad_geometry_and_dof_conflicts() {
     let d = m.add_node(0.0, 0.0, 0.1).unwrap();
     m.add_solid_tet4([a, b, c, d], mat).unwrap();
     let e = m.add_node(0.0, 0.0, 1.0).unwrap();
-    let err = m.add_member(a, e, phase134_section(), [0.0, 1.0, 0.0]).unwrap_err();
+    let err = m
+        .add_member(a, e, phase134_section(), [0.0, 1.0, 0.0])
+        .unwrap_err();
     let msg = err.to_string();
-    assert!(msg.contains("DOF conflict"), "error must name the conflict: {msg}");
+    assert!(
+        msg.contains("DOF conflict"),
+        "error must name the conflict: {msg}"
+    );
     assert!(msg.contains("node 0"), "error must name the node: {msg}");
     assert!(
         msg.contains("rotational coupling"),
@@ -1176,7 +1205,9 @@ fn solid_validation_rejects_bad_geometry_and_dof_conflicts() {
     let d = m.add_node(0.0, 0.0, 0.1).unwrap();
     m.add_solid_tet4([a, b, c, d], mat).unwrap();
     // A moment needs a rotational DOF the node does not carry.
-    let err = m.add_nodal_load(a, 0.0, 0.0, 0.0, 5.0, 0.0, 0.0).unwrap_err();
+    let err = m
+        .add_nodal_load(a, 0.0, 0.0, 0.0, 5.0, 0.0, 0.0)
+        .unwrap_err();
     assert!(
         err.to_string().contains("rotation"),
         "moment on a solid node must be refused: {err}"
@@ -1202,8 +1233,12 @@ fn solid_validation_rejects_bad_geometry_and_dof_conflicts() {
     m.add_solid_load(0, [0.0, 0.0, -2.0], 100.0).unwrap();
     // The direction is unit-normalised on add.
     let load = m.solid_loads()[0];
-    let n = (load.direction[0].powi(2) + load.direction[1].powi(2) + load.direction[2].powi(2)).sqrt();
-    assert!((n - 1.0).abs() <= 1e-15, "direction must be unit, got norm {n}");
+    let n =
+        (load.direction[0].powi(2) + load.direction[1].powi(2) + load.direction[2].powi(2)).sqrt();
+    assert!(
+        (n - 1.0).abs() <= 1e-15,
+        "direction must be unit, got norm {n}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1228,7 +1263,8 @@ fn member_before_solid_shares_the_node() {
         m.pin_node(n).unwrap();
     }
     m.fix_node(t).unwrap();
-    m.add_nodal_load(s, 1.0e3, -500.0, 250.0, 0.0, 0.0, 0.0).unwrap();
+    m.add_nodal_load(s, 1.0e3, -500.0, 250.0, 0.0, 0.0, 0.0)
+        .unwrap();
     let r = m.solve().unwrap();
 
     assert_eq!(m.node_dof_set(s), Some(NodeDofSet::Full));
@@ -1290,8 +1326,13 @@ fn solid_node_with_unrestrained_rotations_is_rejected() {
             m.pin_node(n).unwrap();
         }
         let q = m.add_node(0.0, 0.0, 1.0).unwrap();
-        m.add_spring(a, q, structural_analysis::SpringStiffness::axial(1.0e5), [0.0, 1.0, 0.0])
-            .unwrap();
+        m.add_spring(
+            a,
+            q,
+            structural_analysis::SpringStiffness::axial(1.0e5),
+            [0.0, 1.0, 0.0],
+        )
+        .unwrap();
         m.add_nodal_load(a, 1.0e3, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap();
         let err = m.solve().unwrap_err();
         let msg = err.to_string();
@@ -1346,7 +1387,8 @@ fn dof_with_no_stiffness_is_reported() {
         m.pin_node(n).unwrap();
     }
     let stray = m.add_node(5.0, 5.0, 5.0).unwrap();
-    m.add_nodal_load(stray, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap();
+    m.add_nodal_load(stray, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        .unwrap();
     let err = m.solve().unwrap_err();
     let msg = err.to_string();
     assert!(
@@ -1374,7 +1416,8 @@ fn solid_stresses_rejects_foreign_result() {
     let mut o = FrameModel3D::new();
     let x = o.add_node(0.0, 0.0, 0.0).unwrap();
     let y = o.add_node(1.0, 0.0, 0.0).unwrap();
-    o.add_member(x, y, phase134_section(), [0.0, 1.0, 0.0]).unwrap();
+    o.add_member(x, y, phase134_section(), [0.0, 1.0, 0.0])
+        .unwrap();
     o.fix_node(x).unwrap();
     o.add_nodal_load(y, 0.0, -1e3, 0.0, 0.0, 0.0, 0.0).unwrap();
     let r2 = o.solve().unwrap();

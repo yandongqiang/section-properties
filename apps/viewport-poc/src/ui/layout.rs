@@ -132,11 +132,7 @@ pub fn set_last_saved(ctx: &egui::Context, layout: LayoutPrefs) {
 /// Shrinks only — a size that already fits is returned unchanged — and never
 /// goes below `min`, so the minimum usable window always wins even when the
 /// available area is smaller than it.
-pub fn clamp_window_size(
-    desired: [f32; 2],
-    available: [f32; 2],
-    min: [f32; 2],
-) -> [f32; 2] {
+pub fn clamp_window_size(desired: [f32; 2], available: [f32; 2], min: [f32; 2]) -> [f32; 2] {
     [
         desired[0].clamp(min[0], available[0].max(min[0])),
         desired[1].clamp(min[1], available[1].max(min[1])),
@@ -153,7 +149,10 @@ pub fn clamp_window_size(
 /// off-screen.  This performs a single corrective resize + re-centre, then
 /// never runs again, so it can never fight the user's own resizing.
 pub fn fit_window_to_monitor(ctx: &egui::Context, min: [f32; 2], margin: f32) {
-    if ctx.data_mut(|d| d.get_temp::<bool>(egui::Id::new(KEY_WINDOW_FITTED)).unwrap_or(false)) {
+    if ctx.data_mut(|d| {
+        d.get_temp::<bool>(egui::Id::new(KEY_WINDOW_FITTED))
+            .unwrap_or(false)
+    }) {
         return;
     }
     let (monitor, inner) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().inner_rect));

@@ -18,7 +18,7 @@
 use egui;
 
 use viewport_poc::display::ResultViewMode;
-use viewport_poc::i18n::{t, Lang};
+use viewport_poc::i18n::{Lang, t};
 
 use super::commands::Command;
 use super::module::WorkModule;

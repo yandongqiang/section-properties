@@ -432,7 +432,7 @@ impl Command {
                 CommandCategory::Edit
             }
             Command::CreateShell => CommandCategory::Edit,
-        Command::CreateSolid => CommandCategory::Edit,
+            Command::CreateSolid => CommandCategory::Edit,
             Command::CreateShellMesh | Command::CreateHexMesh => CommandCategory::Edit,
             Command::Fit
             | Command::ResetView
@@ -544,18 +544,18 @@ impl ViewportApp {
                 .shell_create_nodes()
                 .is_none()
                 .then_some("Select exactly 4 nodes to create a shell"),
-            Command::CreateSolid => (self.solid_create_nodes(viewport_poc::edit_model::EditSolidKind::Tet4).is_none()
+            Command::CreateSolid => (self
+                .solid_create_nodes(viewport_poc::edit_model::EditSolidKind::Tet4)
+                .is_none()
                 && self
                     .solid_create_nodes(viewport_poc::edit_model::EditSolidKind::Hex8)
                     .is_none())
             .then_some("Select exactly 4 nodes (Tet4) or 8 nodes (Hex8)"),
             // The mesh dialogs generate their own nodes, so they need no
             // selection — only a loaded model to weld against.
-            Command::CreateShellMesh | Command::CreateHexMesh => self
-                .project
-                .model
-                .is_none()
-                .then_some("No model loaded"),
+            Command::CreateShellMesh | Command::CreateHexMesh => {
+                self.project.model.is_none().then_some("No model loaded")
+            }
             Command::SelectAll => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {

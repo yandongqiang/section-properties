@@ -38,9 +38,7 @@ use egui;
 use structural_analysis::FrameAnalysisResult3D;
 use viewport_poc::camera::Camera3D;
 use viewport_poc::display::{ResultDisplayState, fmt_eng};
-use viewport_poc::scene::{
-    DiagramComponent, SectionForces3D, ViewportScene, envelope_diagram,
-};
+use viewport_poc::scene::{DiagramComponent, SectionForces3D, ViewportScene, envelope_diagram};
 use viewport_poc::selection::SelectionState;
 
 use super::theme::ViewportPalette;
@@ -446,10 +444,7 @@ pub(crate) fn compute(
             {
                 (m.forces.iter().map(|f| c.value(f)).collect(), None)
             } else {
-                (
-                    m.bounds[ci].upper.clone(),
-                    Some(m.bounds[ci].lower.clone()),
-                )
+                (m.bounds[ci].upper.clone(), Some(m.bounds[ci].lower.clone()))
             };
 
             // Offset polyline, remembering the extreme sample.

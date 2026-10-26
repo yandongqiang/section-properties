@@ -81,10 +81,11 @@ pub fn show_command_line(app: &mut ViewportApp, ctx: &egui::Context) {
                             if !enabled {
                                 preview.push_str(" (unavailable)");
                             }
-                            ui.label(
-                                theme::small(preview)
-                                    .color(if enabled { text.help } else { text.stale }),
-                            );
+                            ui.label(theme::small(preview).color(if enabled {
+                                text.help
+                            } else {
+                                text.stale
+                            }));
                         }
                         None => {
                             ui.label(theme::small(t(lang, "cmdline.unknown")).color(text.stale));
@@ -171,7 +172,10 @@ mod tests {
             msg.contains("Toggle Deformed Shape"),
             "status should name the command: {msg}"
         );
-        assert_eq!(app.display.mode, viewport_poc::display::ResultViewMode::Deformed);
+        assert_eq!(
+            app.display.mode,
+            viewport_poc::display::ResultViewMode::Deformed
+        );
     }
 
     /// An unknown query reports rather than silently doing nothing.
@@ -182,7 +186,10 @@ mod tests {
         let lang = app.lang;
         let msg = run_input(&mut app, &ctx, "zzz not a command", lang);
         assert!(msg.contains("zzz not a command"), "got {msg}");
-        assert_eq!(msg, format!("{}: zzz not a command", t(lang, "cmdline.unknown")));
+        assert_eq!(
+            msg,
+            format!("{}: zzz not a command", t(lang, "cmdline.unknown"))
+        );
     }
 
     /// A disabled command is refused with its reason (nothing runs).

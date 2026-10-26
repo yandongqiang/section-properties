@@ -233,7 +233,11 @@ impl ViewportApp {
         // The material is applied **only** when the user explicitly confirms
         // it; otherwise the shell is created unassigned and the analysis path
         // refuses it with `ShellMaterialMissing` (it must not be guessed).
-        let material = if dlg.assign_material { dlg.material } else { None };
+        let material = if dlg.assign_material {
+            dlg.material
+        } else {
+            None
+        };
 
         let mut candidate = model.clone();
         match candidate.add_shell(nodes, material, dlg.thickness) {
@@ -241,7 +245,8 @@ impl ViewportApp {
                 // A non-default shear correction is a second validated write on
                 // the same candidate — still a single undo step.
                 if dlg.shear_correction != structural_model::DEFAULT_SHEAR_CORRECTION {
-                    if let Err(e) = candidate.set_shell_shear_correction(shell_id, dlg.shear_correction)
+                    if let Err(e) =
+                        candidate.set_shell_shear_correction(shell_id, dlg.shear_correction)
                     {
                         let message = e.message();
                         self.set_shell_dialog_error(ctx, message.clone());
@@ -512,7 +517,10 @@ impl ViewportApp {
     /// picker.  Shell picking therefore never changes what the existing picker
     /// selected; it only resolves the clicks it used to report as empty space.
     pub(crate) fn select_shell_at(&mut self, mouse: [f64; 2], screen: [f64; 2]) -> bool {
-        if matches!(self.pick(mouse, screen), viewport_poc::SelectionState::Node(_)) {
+        if matches!(
+            self.pick(mouse, screen),
+            viewport_poc::SelectionState::Node(_)
+        ) {
             return false;
         }
         let Some(id) = self.pick_shell(mouse, screen) else {
@@ -544,10 +552,8 @@ impl ViewportApp {
             return;
         };
         if model.shell(id).is_none() {
-            self.messages.push(AppMessage::error(format!(
-                "Shell SH{} not found",
-                id.0
-            )));
+            self.messages
+                .push(AppMessage::error(format!("Shell SH{} not found", id.0)));
             return;
         }
         if model.shell_pressure(id) == Some(pressure) {
@@ -772,7 +778,11 @@ impl ViewportApp {
         if let Some(area) = self
             .scene
             .as_ref()
-            .and_then(|scene| scene.shell_index(id).and_then(|index| scene.shell_quad(index)))
+            .and_then(|scene| {
+                scene
+                    .shell_index(id)
+                    .and_then(|index| scene.shell_quad(index))
+            })
             .map(|quad| quad.area())
         {
             rows.push(ShellPropertyRow {
@@ -852,7 +862,6 @@ impl ViewportApp {
         }
     }
 }
-
 
 // ── Tests ─────────────────────────────────────────────────────────────
 
@@ -965,7 +974,10 @@ mod tests {
             app.command_disabled_reason(Command::CreateShell),
             Some("Select exactly 4 nodes to create a shell")
         );
-        select_nodes(&mut app, &[nodes[0], nodes[1], nodes[2], nodes[3], NodeId(5)]);
+        select_nodes(
+            &mut app,
+            &[nodes[0], nodes[1], nodes[2], nodes[3], NodeId(5)],
+        );
         assert!(!app.command_is_enabled(Command::CreateShell));
 
         // Run the whole flow through the single command path.
@@ -1170,7 +1182,10 @@ mod tests {
         // One undo removes it.
         app.do_undo();
         let model = app.project.model.as_ref().unwrap();
-        assert!(model.shell_pressures_all().is_empty(), "one undo removes it");
+        assert!(
+            model.shell_pressures_all().is_empty(),
+            "one undo removes it"
+        );
         assert_eq!(model.shell_pressure(a), None);
 
         // Re-apply, then remove: each is its own single undo step.
@@ -1188,9 +1203,18 @@ mod tests {
     fn deleting_a_shell_removes_its_pressure() {
         let (mut app, [a, b]) = shell_app();
         app.apply_shell_pressure(a, -800.0);
-        assert_eq!(app.history.undo_depth(), 1, "the pressure apply is one step");
         assert_eq!(
-            app.project.model.as_ref().unwrap().shell_pressures_all().len(),
+            app.history.undo_depth(),
+            1,
+            "the pressure apply is one step"
+        );
+        assert_eq!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .shell_pressures_all()
+                .len(),
             1
         );
 
@@ -1242,9 +1266,10 @@ mod tests {
             "the warning says the material is missing: {}",
             material.value
         );
-        assert!(rows
-            .iter()
-            .any(|row| row.label == "Shell" && row.value == "SH0"));
+        assert!(
+            rows.iter()
+                .any(|row| row.label == "Shell" && row.value == "SH0")
+        );
         assert!(rows.iter().any(|row| row.label == "Nodes"));
         assert!(rows.iter().any(|row| row.label == "Thickness"));
         assert!(rows.iter().any(|row| row.label == "Shear correction"));
@@ -1325,9 +1350,10 @@ mod tests {
         let ctx = egui::Context::default();
         select_nodes(&mut app, &quad_nodes());
         app.execute_command(Command::CreateShell, &ctx);
-        assert!(ctx.data(|d| d
-            .get_temp::<ShellCreateDialog>(egui::Id::new(SHELL_CREATE_DIALOG_ID))
-            .is_some_and(|dlg| dlg.open)));
+        assert!(ctx.data(|d| {
+            d.get_temp::<ShellCreateDialog>(egui::Id::new(SHELL_CREATE_DIALOG_ID))
+                .is_some_and(|dlg| dlg.open)
+        }));
 
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -1341,13 +1367,15 @@ mod tests {
         });
         // Still open after a frame (nothing was clicked), and closing keeps
         // the state for a later re-seed.
-        assert!(ctx.data(|d| d
-            .get_temp::<ShellCreateDialog>(egui::Id::new(SHELL_CREATE_DIALOG_ID))
-            .is_some_and(|dlg| dlg.open)));
+        assert!(ctx.data(|d| {
+            d.get_temp::<ShellCreateDialog>(egui::Id::new(SHELL_CREATE_DIALOG_ID))
+                .is_some_and(|dlg| dlg.open)
+        }));
         app.close_shell_create_dialog(&ctx);
-        assert!(ctx.data(|d| d
-            .get_temp::<ShellCreateDialog>(egui::Id::new(SHELL_CREATE_DIALOG_ID))
-            .is_some_and(|dlg| !dlg.open)));
+        assert!(ctx.data(|d| {
+            d.get_temp::<ShellCreateDialog>(egui::Id::new(SHELL_CREATE_DIALOG_ID))
+                .is_some_and(|dlg| !dlg.open)
+        }));
     }
 
     /// The staged pressure editor re-seeds when the selected shell changes,

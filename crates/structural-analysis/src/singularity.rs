@@ -194,7 +194,12 @@ pub fn reject_if_mechanism(
         return None;
     }
     let mode = null_mode(k_ff, free_to_global.len());
-    Some(mechanism_error(scan, mode.as_deref(), dof_map, free_to_global))
+    Some(mechanism_error(
+        scan,
+        mode.as_deref(),
+        dof_map,
+        free_to_global,
+    ))
 }
 
 /// Build the [`FemError`] for a detected near-null mode.
@@ -223,9 +228,8 @@ fn mechanism_error(
             scan.relative_min(),
         )
     };
-    let mut message = format!(
-        "structural mechanism: the constrained stiffness system is singular — {evidence}"
-    );
+    let mut message =
+        format!("structural mechanism: the constrained stiffness system is singular — {evidence}");
 
     if participants.is_empty() {
         message.push_str(

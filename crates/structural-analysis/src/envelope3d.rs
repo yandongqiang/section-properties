@@ -389,7 +389,11 @@ fn check_layout(
             other.displacements.len(),
             reference.displacements.len(),
         ),
-        ("reactions", other.reactions.len(), reference.reactions.len()),
+        (
+            "reactions",
+            other.reactions.len(),
+            reference.reactions.len(),
+        ),
         (
             "member_end_forces",
             other.member_end_forces.len(),

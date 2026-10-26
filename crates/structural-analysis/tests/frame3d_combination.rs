@@ -69,9 +69,24 @@ fn spring_forces(r: &FrameAnalysisResult3D) -> Vec<f64> {
     r.spring_forces.iter().flatten().copied().collect()
 }
 
-fn comparison_against(result: &FrameAnalysisResult3D, expected: &FrameAnalysisResult3D, tol: f64, label: &str) {
-    assert_close(&result.displacements, &expected.displacements, tol, &format!("{label}.displacements"));
-    assert_close(&result.reactions, &expected.reactions, tol, &format!("{label}.reactions"));
+fn comparison_against(
+    result: &FrameAnalysisResult3D,
+    expected: &FrameAnalysisResult3D,
+    tol: f64,
+    label: &str,
+) {
+    assert_close(
+        &result.displacements,
+        &expected.displacements,
+        tol,
+        &format!("{label}.displacements"),
+    );
+    assert_close(
+        &result.reactions,
+        &expected.reactions,
+        tol,
+        &format!("{label}.reactions"),
+    );
     assert_close(
         &end_forces(result),
         &end_forces(expected),
@@ -165,7 +180,10 @@ fn combination_superposition_matches_direct_solve() {
     comparison_against(&by_combination, &direct, 1e-9, "combination");
 
     // Sanity: the combination is not trivially zero.
-    let max_u = direct.displacements.iter().fold(0.0f64, |a, b| a.max(b.abs()));
+    let max_u = direct
+        .displacements
+        .iter()
+        .fold(0.0f64, |a, b| a.max(b.abs()));
     assert!(max_u > 1e-12, "reference solve produced no displacement");
 }
 
@@ -199,7 +217,9 @@ fn superpose_rejects_incompatible_topology() {
     rotated.add_member(r0, r1, section(), REF_COLUMN).unwrap();
     // The beam runs along global x; [0, 1, 0] is perpendicular to it, so the
     // model is valid — but its local y/z axes are swapped relative to REF.
-    rotated.add_member(r1, r2, section(), [0.0, 1.0, 0.0]).unwrap();
+    rotated
+        .add_member(r1, r2, section(), [0.0, 1.0, 0.0])
+        .unwrap();
     rotated.add_member(r2, r3, section(), REF_COLUMN).unwrap();
     rotated.fix_node(r0).unwrap();
     rotated.fix_node(r3).unwrap();

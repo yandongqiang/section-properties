@@ -8,8 +8,8 @@
 
 #![allow(non_snake_case)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use section_properties::fea::SparseMatrix;
 use section_properties::fea::solver::{
@@ -215,7 +215,12 @@ fn prepared_matches_individual() {
         apply(&mut oracle_model, case);
         let want = oracle_model.solve().unwrap();
 
-        assert_results_match(&got.result, &want, 1e-10, &format!("case{i}({})", case.name));
+        assert_results_match(
+            &got.result,
+            &want,
+            1e-10,
+            &format!("case{i}({})", case.name),
+        );
 
         // The result echoes the case's own member loads.
         assert_eq!(got.member_loads.len(), case.member_loads.len());
@@ -223,7 +228,10 @@ fn prepared_matches_individual() {
 
         // Guard against a vacuous comparison: the case must actually move
         // the structure, and at least one member end force must be non-zero.
-        let max_u = want.displacements.iter().fold(0.0f64, |a, b| a.max(b.abs()));
+        let max_u = want
+            .displacements
+            .iter()
+            .fold(0.0f64, |a, b| a.max(b.abs()));
         assert!(max_u > 1e-14, "case {i} produced no displacement");
         let max_f = end_forces(&want).iter().fold(0.0f64, |a, b| a.max(b.abs()));
         assert!(max_f > 1e-6, "case {i} produced no member end forces");
@@ -357,10 +365,14 @@ fn prepared_combination_equals_merged_rhs() {
             .unwrap();
     }
     for load in &cases[0].member_loads {
-        merged_model.add_member_load(load.scaled(1.35).unwrap()).unwrap();
+        merged_model
+            .add_member_load(load.scaled(1.35).unwrap())
+            .unwrap();
     }
     for load in &cases[1].member_loads {
-        merged_model.add_member_load(load.scaled(1.4).unwrap()).unwrap();
+        merged_model
+            .add_member_load(load.scaled(1.4).unwrap())
+            .unwrap();
     }
     let want = merged_model.solve().unwrap();
 

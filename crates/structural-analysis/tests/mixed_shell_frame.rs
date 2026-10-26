@@ -85,10 +85,8 @@ fn three_member_portal() -> FrameAnalysisResult3D {
     }
     m.fix_node(a).unwrap();
     m.fix_node(d).unwrap();
-    m.add_nodal_load(b, 1e4, 0.0, 0.0, 0.0, 0.0, 0.0)
-        .unwrap();
-    m.add_nodal_load(c, 2e3, -5e3, 0.0, 0.0, 0.0, 0.0)
-        .unwrap();
+    m.add_nodal_load(b, 1e4, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap();
+    m.add_nodal_load(c, 2e3, -5e3, 0.0, 0.0, 0.0, 0.0).unwrap();
     m.solve().unwrap()
 }
 
@@ -340,7 +338,12 @@ fn shell_patch_test_in_global_system() {
     for j in 0..2 {
         for i in 0..2 {
             m.add_shell_quad4(
-                [j * 3 + i, j * 3 + i + 1, (j + 1) * 3 + i + 1, (j + 1) * 3 + i],
+                [
+                    j * 3 + i,
+                    j * 3 + i + 1,
+                    (j + 1) * 3 + i + 1,
+                    (j + 1) * 3 + i,
+                ],
                 ShellMaterial::new(e, nu).unwrap(),
                 thick,
             )
@@ -400,11 +403,7 @@ fn shell_patch_test_in_global_system() {
             );
         }
         for bending in &s.bending {
-            for (label, val) in [
-                ("mx", bending.mx),
-                ("my", bending.my),
-                ("mxy", bending.mxy),
-            ] {
+            for (label, val) in [("mx", bending.mx), ("my", bending.my), ("mxy", bending.mxy)] {
                 assert!(
                     val.abs() <= 1e-6 * thick * thick * sigma_ref,
                     "element {elem_idx}: {label} = {val:.3e} (expected ~0)"
@@ -460,7 +459,11 @@ fn reaction_equals_applied_load() {
     let mut sum_m = [0.0_f64; 3];
     for n in 0..m.n_nodes() {
         let p = coords(n);
-        let rf = [r.reactions[6 * n], r.reactions[6 * n + 1], r.reactions[6 * n + 2]];
+        let rf = [
+            r.reactions[6 * n],
+            r.reactions[6 * n + 1],
+            r.reactions[6 * n + 2],
+        ];
         let rm = [
             r.reactions[6 * n + 3],
             r.reactions[6 * n + 4],
@@ -500,8 +503,7 @@ fn moment_about_plate_normal_is_absorbed_by_drilling() {
     let (mut m, _, _) = clamped_plate(2, 0.2, 0.0);
     let node = 4;
     let mz = 50.0;
-    m.add_nodal_load(node, 0.0, 0.0, 0.0, 0.0, 0.0, mz)
-        .unwrap();
+    m.add_nodal_load(node, 0.0, 0.0, 0.0, 0.0, 0.0, mz).unwrap();
     let r = m.solve().unwrap();
 
     let coords = |n: usize| {
@@ -512,7 +514,11 @@ fn moment_about_plate_normal_is_absorbed_by_drilling() {
     let mut sum = [0.0_f64; 3];
     for n in 0..m.n_nodes() {
         let p = coords(n);
-        let rf = [r.reactions[6 * n], r.reactions[6 * n + 1], r.reactions[6 * n + 2]];
+        let rf = [
+            r.reactions[6 * n],
+            r.reactions[6 * n + 1],
+            r.reactions[6 * n + 2],
+        ];
         sum[0] += p[1] * rf[2] - p[2] * rf[1] + r.reactions[6 * n + 3];
         sum[1] += p[2] * rf[0] - p[0] * rf[2] + r.reactions[6 * n + 4];
         sum[2] += p[0] * rf[1] - p[1] * rf[0] + r.reactions[6 * n + 5];
@@ -767,8 +773,17 @@ fn beam_shell_shared_node_continuity() {
         max_r <= bound,
         "rigid motion: max|R| = {max_r:.3e} > {bound:.3e} (max diag K {max_diag:.3e})"
     );
-    let end_forces = max_abs(&r.member_end_forces.iter().flatten().copied().collect::<Vec<_>>());
-    assert!(end_forces < 1e-6, "rigid motion: end force {end_forces:.3e}");
+    let end_forces = max_abs(
+        &r.member_end_forces
+            .iter()
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>(),
+    );
+    assert!(
+        end_forces < 1e-6,
+        "rigid motion: end force {end_forces:.3e}"
+    );
     let vm = m
         .shell_stresses(&r)
         .unwrap()
@@ -846,9 +861,9 @@ fn modal_and_buckling_refuse_mixed_models() {
         m.fix_node(j * 3 + 2).unwrap();
     }
     let T = m.add_node(0.0, 0.0, 1.0).unwrap();
-    m.add_member(0, T, phase134_section(), [0.0, 1.0, 0.0]).unwrap();
-    m.add_nodal_load(T, 1e3, 0.0, 0.0, 0.0, 0.0, 0.0)
+    m.add_member(0, T, phase134_section(), [0.0, 1.0, 0.0])
         .unwrap();
+    m.add_nodal_load(T, 1e3, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap();
     assert_eq!(m.n_shells(), 4);
 
     let err = m.modal(2).unwrap_err();
@@ -864,7 +879,10 @@ fn modal_and_buckling_refuse_mixed_models() {
     let err = m.buckling(2).unwrap_err();
     match &err {
         FemError::InvalidModel(msg) => {
-            assert!(msg.contains("shell"), "buckling error must name shells: {msg}");
+            assert!(
+                msg.contains("shell"),
+                "buckling error must name shells: {msg}"
+            );
             assert!(
                 msg.contains("geometric stiffness"),
                 "buckling error must say why: {msg}"

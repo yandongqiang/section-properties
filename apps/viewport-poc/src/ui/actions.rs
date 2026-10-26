@@ -11,6 +11,7 @@ use egui;
 use structural_analysis::{
     FrameAnalysisResult3D, SpringStiffness, frame3d_summary_report, write_text_report,
 };
+use structural_model::{MaterialId, SectionId};
 use viewport_poc::app_state::{AppMessage, Project};
 use viewport_poc::camera::{Camera3D, StandardView};
 use viewport_poc::display::{CutAxis, ResultDisplayState, ResultViewMode};
@@ -18,7 +19,6 @@ use viewport_poc::edit_history::EditHistory;
 use viewport_poc::edit_model::{
     EditModel, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
 };
-use structural_model::{MaterialId, SectionId};
 use viewport_poc::scene::ViewportScene;
 use viewport_poc::selection::{ScreenRect, SelectionSet, SelectionState};
 use viewport_poc::{model, persistence, project};
@@ -960,8 +960,9 @@ impl ViewportApp {
             })
         };
         let Some((node_i, node_j)) = endpoints else {
-            self.messages
-                .push(AppMessage::error("Need at least two nodes to add an elastic link"));
+            self.messages.push(AppMessage::error(
+                "Need at least two nodes to add an elastic link",
+            ));
             return;
         };
         self.boundary_popup = Some(BoundaryPopup::ElasticLink {
@@ -1420,7 +1421,9 @@ impl ViewportApp {
         let mut changed = false;
         for &member in members {
             let before = candidate.member(member).and_then(|m| m.section_id);
-            candidate.assign_section(member, section).map_err(|e| e.message())?;
+            candidate
+                .assign_section(member, section)
+                .map_err(|e| e.message())?;
             if before != Some(section) {
                 changed = true;
             }
@@ -1615,9 +1618,7 @@ impl ViewportApp {
             return Err("No model loaded".to_string());
         };
         let mut candidate = model.clone();
-        candidate
-            .delete_section(section)
-            .map_err(|e| e.message())?;
+        candidate.delete_section(section).map_err(|e| e.message())?;
         self.commit_edit(candidate, format!("Delete section S{}", section.0));
         Ok(())
     }
@@ -2907,9 +2908,7 @@ mod tests {
         let section = model
             .add_section("Shared S", 1.2e-3, 5e-6, 2e-6, 7e-6)
             .unwrap();
-        let material = model
-            .add_material("Shared M", 70e9, 27e9, 2700.0)
-            .unwrap();
+        let material = model.add_material("Shared M", 70e9, 27e9, 2700.0).unwrap();
         for member in [m0, m1] {
             model.assign_section(member, section).unwrap();
             model.assign_material(member, material).unwrap();
@@ -2989,10 +2988,7 @@ mod tests {
                 assert_eq!(member.section.area(), 2.2e-3);
                 assert_eq!(member.section.j(), 1e-5);
             }
-            assert_eq!(
-                model.member(m2).unwrap().section.area(),
-                unrelated_area
-            );
+            assert_eq!(model.member(m2).unwrap().section.area(), unrelated_area);
             assert!(model.members_with_stale_properties().is_empty());
         }
         assert_eq!(app.history.undo_depth(), 1);
@@ -3031,10 +3027,17 @@ mod tests {
         let section_error = app.delete_section_entry(section).unwrap_err();
         assert!(section_error.contains("still assigned"), "{section_error}");
         let material_error = app.delete_material_entry(material).unwrap_err();
-        assert!(material_error.contains("still assigned"), "{material_error}");
+        assert!(
+            material_error.contains("still assigned"),
+            "{material_error}"
+        );
         assert_eq!(app.history.undo_depth(), 0, "no undo entry");
         let model = app.project.model.as_ref().unwrap();
-        assert_eq!(model.fingerprint(), before, "a refused delete changes nothing");
+        assert_eq!(
+            model.fingerprint(),
+            before,
+            "a refused delete changes nothing"
+        );
         assert!(model.section(section).is_some());
         assert!(model.material(material).is_some());
     }
@@ -3052,9 +3055,7 @@ mod tests {
         let section = model
             .add_section("Multi S", 2.5e-3, 9e-6, 4e-6, 1.1e-5)
             .unwrap();
-        let material = model
-            .add_material("Multi M", 210e9, 81e9, 7850.0)
-            .unwrap();
+        let material = model.add_material("Multi M", 210e9, 81e9, 7850.0).unwrap();
 
         let mut app = empty_app();
         app.project.load_model("multi".to_string(), model);
@@ -3071,10 +3072,8 @@ mod tests {
         app.set_selection(set);
         assert_eq!(app.selected.members(), &[m0, m1]);
 
-        app.assign_section_to_members(&[m0, m1], section)
-            .unwrap();
-        app.assign_material_to_members(&[m0, m1], material)
-            .unwrap();
+        app.assign_section_to_members(&[m0, m1], section).unwrap();
+        app.assign_material_to_members(&[m0, m1], material).unwrap();
         {
             let model = app.project.model.as_ref().unwrap();
             for member in [m0, m1] {
@@ -3086,7 +3085,11 @@ mod tests {
             }
             assert!(model.members_with_stale_properties().is_empty());
         }
-        assert_eq!(app.history.undo_depth(), 2, "one commit per assignment kind");
+        assert_eq!(
+            app.history.undo_depth(),
+            2,
+            "one commit per assignment kind"
+        );
 
         // A single undo reverts the material assignment for both members.
         app.do_undo();

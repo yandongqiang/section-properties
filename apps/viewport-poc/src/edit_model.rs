@@ -640,9 +640,9 @@ impl EditError {
                 "Envelope combination '{envelope}' lists source #{} more than once",
                 id.0
             ),
-            EditError::CombinationKindMismatch(name) => format!(
-                "Load combination '{name}' is not of the kind this edit applies to"
-            ),
+            EditError::CombinationKindMismatch(name) => {
+                format!("Load combination '{name}' is not of the kind this edit applies to")
+            }
             EditError::InvalidDensity => "Mass density must be a positive finite number".into(),
             EditError::InvalidStiffness(detail) => {
                 format!("Invalid spring stiffness: {detail}")
@@ -1555,7 +1555,9 @@ impl EditModel {
         material_id: Option<MaterialId>,
     ) -> Result<(), EditError> {
         self.validate_solid_material(material_id)?;
-        let current = self.solid_material(id).ok_or(EditError::SolidNotFound(id))?;
+        let current = self
+            .solid_material(id)
+            .ok_or(EditError::SolidNotFound(id))?;
         if current == material_id {
             return Ok(());
         }
@@ -1611,10 +1613,7 @@ impl EditModel {
     }
 
     /// A solid's material must exist when one is assigned.
-    fn validate_solid_material(
-        &self,
-        material_id: Option<MaterialId>,
-    ) -> Result<(), EditError> {
+    fn validate_solid_material(&self, material_id: Option<MaterialId>) -> Result<(), EditError> {
         if let Some(material) = material_id {
             if self.material(material).is_none() {
                 return Err(EditError::MaterialNotFound(material));
@@ -2932,7 +2931,8 @@ impl EditModel {
     /// pressure loads (see [`delete_node_cascade_with_shells`]
     /// (Self::delete_node_cascade_with_shells) for the full report).
     pub fn delete_node_cascade(&mut self, id: NodeId) -> Result<Vec<MemberId>, EditError> {
-        self.delete_node_cascade_with_shells(id).map(|(members, _)| members)
+        self.delete_node_cascade_with_shells(id)
+            .map(|(members, _)| members)
     }
 
     /// [`delete_node_cascade`](Self::delete_node_cascade) that also reports the
@@ -3333,7 +3333,8 @@ impl EditModel {
             .find(|m| m.id == id)
             .ok_or(EditError::MemberNotFound(id))?;
         let old = &member.section;
-        let section_changed = old.area() != area || old.iy() != iy || old.iz() != iz || old.j() != j;
+        let section_changed =
+            old.area() != area || old.iy() != iy || old.iz() != iz || old.j() != j;
         let material_changed = old.E() != e || old.G() != g;
         if !section_changed && !material_changed {
             return Ok(());
@@ -3889,8 +3890,7 @@ impl EditModel {
                     }
                     if seen.contains(&source) {
                         let id = match *source {
-                            EnvelopeSourceRef::Case(id)
-                            | EnvelopeSourceRef::Combination(id) => id,
+                            EnvelopeSourceRef::Case(id) | EnvelopeSourceRef::Combination(id) => id,
                         };
                         return Err(EditError::DuplicateEnvelopeSource(combo.name.clone(), id));
                     }
@@ -4534,9 +4534,7 @@ impl EditModel {
             .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
             let mut nodes = [0usize; 4];
             for (index, node) in shell.nodes.iter().enumerate() {
-                nodes[index] = *id_to_idx
-                    .get(node)
-                    .ok_or(EditError::NodeNotFound(*node))?;
+                nodes[index] = *id_to_idx.get(node).ok_or(EditError::NodeNotFound(*node))?;
             }
             let idx = model
                 .add_shell_quad4_with_shear(
@@ -4558,9 +4556,7 @@ impl EditModel {
             let solid_material = self.solid_material_for_analysis(solid.material_id, solid.id)?;
             let mut nodes = [0usize; 4];
             for (index, node) in solid.nodes.iter().enumerate() {
-                nodes[index] = *id_to_idx
-                    .get(node)
-                    .ok_or(EditError::NodeNotFound(*node))?;
+                nodes[index] = *id_to_idx.get(node).ok_or(EditError::NodeNotFound(*node))?;
             }
             let idx = model
                 .add_solid_tet4(nodes, solid_material)
@@ -4571,9 +4567,7 @@ impl EditModel {
             let solid_material = self.solid_material_for_analysis(solid.material_id, solid.id)?;
             let mut nodes = [0usize; 8];
             for (index, node) in solid.nodes.iter().enumerate() {
-                nodes[index] = *id_to_idx
-                    .get(node)
-                    .ok_or(EditError::NodeNotFound(*node))?;
+                nodes[index] = *id_to_idx.get(node).ok_or(EditError::NodeNotFound(*node))?;
             }
             let idx = model
                 .add_solid_hex8(nodes, solid_material)
@@ -6573,9 +6567,7 @@ mod tests {
         let n1 = m.add_node(1.0, 0.0, 0.0).unwrap();
         let n2 = m.add_node(0.0, 1.0, 0.0).unwrap();
         let n3 = m.add_node(0.0, 0.0, 1.0).unwrap();
-        let solid = m
-            .add_solid_tet4([n0, n1, n2, n3], Some(material))
-            .unwrap();
+        let solid = m.add_solid_tet4([n0, n1, n2, n3], Some(material)).unwrap();
         // 6000 N down (−Y): the schema stores the total force, the analysis
         // wants N/m³, so the unit tetrahedron (V = 1/6 m³) carries 36000 N/m³.
         m.set_solid_load(solid, [0.0, -2.0, 0.0], 6000.0).unwrap();
@@ -6600,9 +6592,7 @@ mod tests {
         let n1 = m.add_node(1.0, 0.0, 0.0).unwrap();
         let n2 = m.add_node(0.0, 1.0, 0.0).unwrap();
         let n3 = m.add_node(0.0, 0.0, 1.0).unwrap();
-        let solid = m
-            .add_solid_tet4([n0, n1, n2, n3], Some(material))
-            .unwrap();
+        let solid = m.add_solid_tet4([n0, n1, n2, n3], Some(material)).unwrap();
         m.set_solid_load(solid, [0.0, -1.0, 0.0], 10.0).unwrap();
 
         // A direct node delete refuses while a solid uses it.
@@ -7241,7 +7231,9 @@ mod tests {
         let c = m.add_node(2.0, 0.0, 0.0).unwrap();
         let m0 = m.add_member(a, b).unwrap();
         let m1 = m.add_member(b, c).unwrap();
-        let section = m.add_section("Test S", 1.25e-3, 5.0e-6, 2.0e-6, 7.0e-6).unwrap();
+        let section = m
+            .add_section("Test S", 1.25e-3, 5.0e-6, 2.0e-6, 7.0e-6)
+            .unwrap();
         let material = m.add_material("Test M", 69.0e9, 26.0e9, 2700.0).unwrap();
         m.assign_section(m0, section).unwrap();
         m.assign_material(m0, material).unwrap();

@@ -134,9 +134,9 @@
 use crate::edit_model::{
     CombinationKind as AppCombinationKind, ComboTerm, ConnectorId, EditError, EditGroundSpring,
     EditLoadCase, EditLoadCombination, EditMaterial, EditMember, EditModel, EditNode, EditSection,
-    EditShell, EditSolidHex8, EditSolidTet4, EditSpring, EnvelopeSourceRef, LoadCaseId, MemberId,
-    MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, ShellId, SolidId, SupportSpec,
-    GRAVITY,
+    EditShell, EditSolidHex8, EditSolidTet4, EditSpring, EnvelopeSourceRef, GRAVITY, LoadCaseId,
+    MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, ShellId, SolidId,
+    SupportSpec,
 };
 use structural_analysis::{
     EnvelopeSource, FrameEnvelope3D, FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad,
@@ -491,12 +491,9 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
             );
             continue;
         }
-        let properties = SectionProperties::new(
-            table_section.area,
-            table_section.iy,
-            table_section.iz,
-        )
-        .with_torsion_constant(table_section.j);
+        let properties =
+            SectionProperties::new(table_section.area, table_section.iy, table_section.iz)
+                .with_torsion_constant(table_section.j);
         let section = Section::new(
             table_section.id,
             table_section.name.clone(),
@@ -1978,17 +1975,12 @@ pub fn frame_load_cases(
             if *c != case_def.id {
                 continue;
             }
-            let idx = edit.node_index(*node).ok_or(EditError::NodeNotFound(*node))?;
-            for (dof, value) in [
-                load.fx,
-                load.fy,
-                load.fz,
-                load.mx,
-                load.my,
-                load.mz,
-            ]
-            .into_iter()
-            .enumerate()
+            let idx = edit
+                .node_index(*node)
+                .ok_or(EditError::NodeNotFound(*node))?;
+            for (dof, value) in [load.fx, load.fy, load.fz, load.mx, load.my, load.mz]
+                .into_iter()
+                .enumerate()
             {
                 case.add_nodal_load(idx, dof, value).map_err(load_build)?;
             }
@@ -2234,9 +2226,7 @@ pub fn frame_envelopes(
                     .iter()
                     .position(|(id, _)| *id == other)
                     .map(EnvelopeSource::Combination)
-                    .ok_or_else(|| {
-                        EditError::EnvelopeSourceMissing(combo.name.clone(), other)
-                    })?,
+                    .ok_or_else(|| EditError::EnvelopeSourceMissing(combo.name.clone(), other))?,
             };
             built.add_source(resolved).map_err(load_build)?;
         }
@@ -2285,7 +2275,14 @@ mod tests {
         model
             .set_support(
                 a,
-                SupportSpec::custom([Some(0.005), Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(0.0)]),
+                SupportSpec::custom([
+                    Some(0.005),
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                ]),
             )
             .unwrap();
         model
@@ -2528,9 +2525,7 @@ mod tests {
         for (slot, (x, y, z)) in base.into_iter().enumerate() {
             hex_nodes[slot] = original.add_node(x, y, z).unwrap();
         }
-        let hex = original
-            .add_solid_hex8(hex_nodes, Some(material))
-            .unwrap();
+        let hex = original.add_solid_hex8(hex_nodes, Some(material)).unwrap();
         original
             .set_solid_load(tet, [0.0, -2.0, 0.0], 1.0e3)
             .unwrap();
@@ -2668,7 +2663,10 @@ mod tests {
         let original = representative_model();
         let (model, forward) = to_model(&original);
         model.validate().expect("bridged model must validate");
-        assert!(forward.is_empty(), "news fields are representable: {forward:?}");
+        assert!(
+            forward.is_empty(),
+            "news fields are representable: {forward:?}"
+        );
 
         // Node a: prescribed Ux = 0.005 on a restrained DOF.
         let node_a = model.node(V5NodeId::new(0)).unwrap();
@@ -2680,7 +2678,10 @@ mod tests {
         );
         // Node d: prescribed Uy = -0.002; free rotations stay free.
         let node_d = model.node(V5NodeId::new(3)).unwrap();
-        assert_eq!(node_d.support.prescribed[1].to_bits(), (-0.002f64).to_bits());
+        assert_eq!(
+            node_d.support.prescribed[1].to_bits(),
+            (-0.002f64).to_bits()
+        );
         assert!(!node_d.support.restrained[3]);
 
         // Springs keep their ids and can share a DOF.
@@ -2691,10 +2692,7 @@ mod tests {
             .iter()
             .map(|spring| (spring.id.get(), spring.dof, spring.stiffness))
             .collect();
-        assert_eq!(
-            springs,
-            vec![(0, V5Dof::Uy, 1.0e6), (1, V5Dof::Uy, 2.5e5)]
-        );
+        assert_eq!(springs, vec![(0, V5Dof::Uy, 1.0e6), (1, V5Dof::Uy, 2.5e5)]);
         assert_eq!(node_b.support.springs_on(V5Dof::Uy).count(), 2);
         let node_c = model.node(V5NodeId::new(2)).unwrap();
         assert_eq!(

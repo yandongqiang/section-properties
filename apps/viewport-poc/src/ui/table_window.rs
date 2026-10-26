@@ -278,7 +278,9 @@ fn table_body(
 fn nodes_grid(ui: &mut egui::Ui, app: &mut ViewportApp, coords: &[(NodeId, f64, f64, f64)]) {
     let units = app.units;
     let lang = app.lang;
-    ui.label(theme::small(t(lang, "table.edit_hint")).color(TextPalette::for_theme(app.dark_mode).help));
+    ui.label(
+        theme::small(t(lang, "table.edit_hint")).color(TextPalette::for_theme(app.dark_mode).help),
+    );
     // Edits detected this frame, applied after the grid so the model is never
     // mutated while it is being read for drawing.
     let mut pending: Vec<(NodeId, [f64; 3])> = Vec::new();
@@ -298,11 +300,8 @@ fn nodes_grid(ui: &mut egui::Ui, app: &mut ViewportApp, coords: &[(NodeId, f64, 
                 let mut edited = false;
                 for axis in 0..3 {
                     let mut shown = units.len(next[axis]);
-                    let response = ui.add(
-                        egui::DragValue::new(&mut shown)
-                            .speed(0.05)
-                            .max_decimals(6),
-                    );
+                    let response =
+                        ui.add(egui::DragValue::new(&mut shown).speed(0.05).max_decimals(6));
                     let metres = units.metres(shown);
                     // Commit only when the interaction has ended, so a single
                     // drag / typed value produces a single undo step.

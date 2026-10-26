@@ -31,11 +31,11 @@ use egui;
 use structural_model::{MaterialId, SectionId};
 
 use viewport_poc::app_state::AppMessage;
-use viewport_poc::edit_model::{validate_section_properties, MemberId};
+use viewport_poc::edit_model::{MemberId, validate_section_properties};
 use viewport_poc::i18n::Lang;
 use viewport_poc::section_def::{
-    outline, GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial,
-    TorsionProperties,
+    GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial,
+    TorsionProperties, outline,
 };
 use viewport_poc::sectiondb::{self, SectionDb, SectionProfile};
 use viewport_poc::selection::SelectionState;
@@ -2121,11 +2121,7 @@ fn outline_min(loops: &[Vec<[f64; 2]>]) -> [f64; 2] {
             m[1] = m[1].min(p[1]);
         }
     }
-    if m[0].is_finite() {
-        m
-    } else {
-        [0.0, 0.0]
-    }
+    if m[0].is_finite() { m } else { [0.0, 0.0] }
 }
 
 fn outline_max(loops: &[Vec<[f64; 2]>]) -> [f64; 2] {
@@ -2136,11 +2132,7 @@ fn outline_max(loops: &[Vec<[f64; 2]>]) -> [f64; 2] {
             m[1] = m[1].max(p[1]);
         }
     }
-    if m[0].is_finite() {
-        m
-    } else {
-        [0.0, 0.0]
-    }
+    if m[0].is_finite() { m } else { [0.0, 0.0] }
 }
 
 #[cfg(test)]

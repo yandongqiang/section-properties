@@ -11,7 +11,8 @@
 #![allow(clippy::needless_range_loop)]
 
 use structural_analysis::{
-    FemError, ShellElement, ShellMaterial, ShellModel, element_global_stiffness, element_stress_global,
+    FemError, ShellElement, ShellMaterial, ShellModel, element_global_stiffness,
+    element_stress_global,
 };
 
 fn steel() -> ShellMaterial {
@@ -27,11 +28,7 @@ fn tilted_basis() -> ([f64; 3], [f64; 3], [f64; 3]) {
     let ex = unit([1.0, 0.6, 0.35]);
     let raw = [-0.4, 1.0, 0.25];
     let d = raw[0] * ex[0] + raw[1] * ex[1] + raw[2] * ex[2];
-    let ey = unit([
-        raw[0] - d * ex[0],
-        raw[1] - d * ex[1],
-        raw[2] - d * ex[2],
-    ]);
+    let ey = unit([raw[0] - d * ex[0], raw[1] - d * ex[1], raw[2] - d * ex[2]]);
     let ez = cross(ex, ey);
     (ex, ey, ez)
 }
@@ -241,7 +238,8 @@ fn shell_kg_matches_shell_model_reaction() {
     for p in coords {
         m.add_node(p[0], p[1], p[2]).unwrap();
     }
-    m.add_quad4(elem.nodes, elem.material, elem.thickness).unwrap();
+    m.add_quad4(elem.nodes, elem.material, elem.thickness)
+        .unwrap();
     for i in 0..4 {
         for d in 0..6 {
             m.prescribe(i, d, u[6 * i + d]).unwrap();
@@ -253,7 +251,10 @@ fn shell_kg_matches_shell_model_reaction() {
 
     let ku = mat_vec(&kg, &u);
     let scale = max_abs(&ku);
-    assert!(scale > 1e6, "expected a non-trivial force scale, got {scale}");
+    assert!(
+        scale > 1e6,
+        "expected a non-trivial force scale, got {scale}"
+    );
 
     let mut worst = 0.0_f64;
     for i in 0..24 {
@@ -281,7 +282,8 @@ fn shell_stress_global_matches_shell_model() {
     for p in coords {
         m.add_node(p[0], p[1], p[2]).unwrap();
     }
-    m.add_quad4(elem.nodes, elem.material, elem.thickness).unwrap();
+    m.add_quad4(elem.nodes, elem.material, elem.thickness)
+        .unwrap();
     for i in 0..4 {
         for d in 0..6 {
             m.prescribe(i, d, u[6 * i + d]).unwrap();

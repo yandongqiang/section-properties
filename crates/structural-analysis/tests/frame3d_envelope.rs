@@ -8,15 +8,16 @@
 
 #![allow(non_snake_case)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use section_properties::fea::SparseMatrix;
 use section_properties::fea::solver::{
     LinearSolver, SolverCapabilities, SolverError, SolverRegistry,
 };
-use section_properties::fea::SparseMatrix;
 use structural_analysis::{
-    EnvelopeSource, FemError, FrameAnalysisResult3D, FrameEnvelope3D, FrameLoadCase3D, FrameLoadCombination3D, FrameModel3D, FrameSection3D,
+    EnvelopeSource, FemError, FrameAnalysisResult3D, FrameEnvelope3D, FrameLoadCase3D,
+    FrameLoadCombination3D, FrameModel3D, FrameSection3D,
 };
 
 // ---------------------------------------------------------------------------
@@ -94,8 +95,16 @@ fn assert_extreme_pair(
     sources: &[&[f64]],
 ) {
     assert_eq!(max.len(), min.len(), "{label}: max/min length mismatch");
-    assert_eq!(max.len(), governing_max.len(), "{label}: governing_max length");
-    assert_eq!(max.len(), governing_min.len(), "{label}: governing_min length");
+    assert_eq!(
+        max.len(),
+        governing_max.len(),
+        "{label}: governing_max length"
+    );
+    assert_eq!(
+        max.len(),
+        governing_min.len(),
+        "{label}: governing_min length"
+    );
     for i in 0..max.len() {
         assert!(
             max[i] >= min[i],
@@ -192,7 +201,10 @@ fn envelope_picks_per_component_extremes() {
         &env.governing_max.reactions[..6],
         &expected_react_max_gov[..]
     );
-    assert_eq!(&env.governing_min.reactions[..6], &expected_react_min_gov[..]);
+    assert_eq!(
+        &env.governing_min.reactions[..6],
+        &expected_react_min_gov[..]
+    );
 
     assert_close(env.max.reactions[0], 0.0, 1e-12, "max Rx");
     assert_close(env.min.reactions[0], -5000.0, 1e-12, "min Rx");
@@ -280,9 +292,7 @@ fn envelope_over_combination_sources() {
     let mut envelope = FrameEnvelope3D::new("ENV");
     envelope.add_source(EnvelopeSource::Case(0)).unwrap();
     envelope.add_source(EnvelopeSource::Combination(0)).unwrap();
-    let env = prepared
-        .solve_envelope(&envelope, &cases, &combos)
-        .unwrap();
+    let env = prepared.solve_envelope(&envelope, &cases, &combos).unwrap();
 
     // Tip uy: A = −P L³/3EI_y, c1 = +P L³/3EI_y with the same magnitude.
     let value = 1000.0 * L.powi(3) / (3.0 * E * IY);
@@ -361,7 +371,9 @@ fn envelope_rejects_empty_and_out_of_range_and_nested() {
 
     // 4a. No sources at all.
     let empty = FrameEnvelope3D::new("EMPTY");
-    let error = prepared.solve_envelope(&empty, &cases, &combos).unwrap_err();
+    let error = prepared
+        .solve_envelope(&empty, &cases, &combos)
+        .unwrap_err();
     assert!(matches!(error, FemError::InvalidInput(_)), "{error}");
     assert!(error.to_string().contains("no sources"), "{error}");
 
@@ -444,7 +456,11 @@ fn envelope_uses_one_factorization() {
             solve_calls: Arc::clone(&solve_calls),
         }))
         .unwrap();
-    assert_eq!(factor_calls.load(Ordering::SeqCst), 1, "prepare factors once");
+    assert_eq!(
+        factor_calls.load(Ordering::SeqCst),
+        1,
+        "prepare factors once"
+    );
 
     let cases = three_cases();
     let mut c1 = FrameLoadCombination3D::new("A+B");
@@ -460,9 +476,7 @@ fn envelope_uses_one_factorization() {
     envelope.add_source(EnvelopeSource::Combination(0)).unwrap();
 
     let before = solve_calls.load(Ordering::SeqCst);
-    let env = prepared
-        .solve_envelope(&envelope, &cases, &combos)
-        .unwrap();
+    let env = prepared.solve_envelope(&envelope, &cases, &combos).unwrap();
     let solves = solve_calls.load(Ordering::SeqCst) - before;
 
     assert_eq!(
@@ -496,24 +510,15 @@ fn envelope_single_source_equals_that_source() {
     assert_eq!(env.min.displacements, source.result.displacements);
     assert_eq!(env.max.reactions, source.result.reactions);
     assert_eq!(env.min.reactions, source.result.reactions);
-    assert_eq!(
-        flat_end_forces(&env.max),
-        flat_end_forces(&source.result)
-    );
-    assert_eq!(
-        flat_end_forces(&env.min),
-        flat_end_forces(&source.result)
-    );
+    assert_eq!(flat_end_forces(&env.max), flat_end_forces(&source.result));
+    assert_eq!(flat_end_forces(&env.min), flat_end_forces(&source.result));
     assert_eq!(flat_springs(&env.max), flat_springs(&source.result));
     assert_eq!(
         env.max.ground_spring_forces,
         source.result.ground_spring_forces
     );
 
-    for governing in [
-        &env.governing_max,
-        &env.governing_min,
-    ] {
+    for governing in [&env.governing_max, &env.governing_min] {
         assert!(governing.displacements.iter().all(|&g| g == 0));
         assert!(governing.reactions.iter().all(|&g| g == 0));
         assert!(governing.member_end_forces.iter().all(|&g| g == 0));

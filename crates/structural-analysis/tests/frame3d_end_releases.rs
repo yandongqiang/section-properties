@@ -39,11 +39,12 @@ fn x_beam(L: f64, releases: [bool; 6]) -> FrameModel3D {
     let mut m = FrameModel3D::new();
     let i = m.add_node(0.0, 0.0, 0.0).unwrap();
     let j = m.add_node(L, 0.0, 0.0).unwrap();
-    let idx = m
-        .add_member(i, j, section(), [0.0, 0.0, 1.0])
-        .unwrap();
-    m.set_member_releases(idx, structural_analysis::EndReleases3D::from_array(releases))
-        .unwrap();
+    let idx = m.add_member(i, j, section(), [0.0, 0.0, 1.0]).unwrap();
+    m.set_member_releases(
+        idx,
+        structural_analysis::EndReleases3D::from_array(releases),
+    )
+    .unwrap();
     m
 }
 
@@ -106,8 +107,12 @@ fn release_vocabulary_and_mask() {
 
     // A rigid element's released-aware stiffness is the plain stiffness.
     assert_eq!(
-        rigid_elem.stiffness_with_releases((0.0, 0.0, 0.0), (4.0, 0.0, 0.0)).unwrap(),
-        rigid_elem.local_stiffness((0.0, 0.0, 0.0), (4.0, 0.0, 0.0)).unwrap(),
+        rigid_elem
+            .stiffness_with_releases((0.0, 0.0, 0.0), (4.0, 0.0, 0.0))
+            .unwrap(),
+        rigid_elem
+            .local_stiffness((0.0, 0.0, 0.0), (4.0, 0.0, 0.0))
+            .unwrap(),
     );
 }
 
@@ -135,7 +140,10 @@ fn released_rotations_have_zero_rows_and_columns() {
     for &dof in &[3, 4, 5, 9, 10, 11] {
         for j in 0..12 {
             assert_eq!(k[dof][j], 0.0, "row {dof} must be empty after condensation");
-            assert_eq!(k[j][dof], 0.0, "column {dof} must be empty after condensation");
+            assert_eq!(
+                k[j][dof], 0.0,
+                "column {dof} must be empty after condensation"
+            );
         }
     }
     // The retained block stays symmetric and keeps the axial entry.
@@ -162,7 +170,10 @@ fn condensed_stiffness_is_positive_semidefinite() {
     v[0] = -1.0;
     let kv = mat_vec(&k, &v);
     let energy = dot(&v, &kv);
-    assert!(energy > 0.0, "axial strain energy must stay positive: {energy}");
+    assert!(
+        energy > 0.0,
+        "axial strain energy must stay positive: {energy}"
+    );
 }
 
 fn mat_vec(k: &[[f64; 12]; 12], v: &[f64; 12]) -> [f64; 12] {
@@ -220,8 +231,14 @@ fn rigid_simply_supported_beam_matches_closed_form() {
 
     let rz_i = res.displacement(0, Dof3D::Rz).unwrap();
     let rz_j = res.displacement(1, Dof3D::Rz).unwrap();
-    assert!((rz_i.abs() - theta).abs() / theta < 1e-12, "θ_i = {rz_i} vs {theta}");
-    assert!((rz_j.abs() - theta).abs() / theta < 1e-12, "θ_j = {rz_j} vs {theta}");
+    assert!(
+        (rz_i.abs() - theta).abs() / theta < 1e-12,
+        "θ_i = {rz_i} vs {theta}"
+    );
+    assert!(
+        (rz_j.abs() - theta).abs() / theta < 1e-12,
+        "θ_j = {rz_j} vs {theta}"
+    );
     assert!(rz_i * rz_j < 0.0, "the two end rotations must oppose");
 
     // The released counterpart of the same model is a mechanism (nothing
@@ -238,7 +255,10 @@ fn rigid_simply_supported_beam_matches_closed_form() {
         .and_then(|s| s.solve())
         .expect_err("a doubly-released lone member is a mechanism");
     assert!(
-        matches!(err, FemError::SolverError { .. } | FemError::InvalidModel(_)),
+        matches!(
+            err,
+            FemError::SolverError { .. } | FemError::InvalidModel(_)
+        ),
         "expected a solver/mechanism error, got {err:?}"
     );
 }
@@ -263,18 +283,27 @@ fn release_of_the_unloaded_plane_is_inert() {
         if release {
             m.set_member_releases(
                 a,
-                structural_analysis::EndReleases3D::from_array([false, false, false, false, false, true]),
+                structural_analysis::EndReleases3D::from_array([
+                    false, false, false, false, false, true,
+                ]),
             )
             .unwrap();
         }
         m.fix_node(i);
         m.fix_node(j);
-        m.add_nodal_load(k, 0.0, -1000.0, 0.0, 0.0, 0.0, 0.0).unwrap();
+        m.add_nodal_load(k, 0.0, -1000.0, 0.0, 0.0, 0.0, 0.0)
+            .unwrap();
         m
     }
 
-    let rigid = FrameSolver3D::from_model(&chain(false)).unwrap().solve().unwrap();
-    let released = FrameSolver3D::from_model(&chain(true)).unwrap().solve().unwrap();
+    let rigid = FrameSolver3D::from_model(&chain(false))
+        .unwrap()
+        .solve()
+        .unwrap();
+    let released = FrameSolver3D::from_model(&chain(true))
+        .unwrap()
+        .solve()
+        .unwrap();
 
     // The loaded plane agrees to the last bit.
     assert_eq!(
@@ -306,7 +335,9 @@ fn released_joint_moment_hands_off_to_the_sibling() {
         if release_at_b {
             m.set_member_releases(
                 beam,
-                structural_analysis::EndReleases3D::from_array([true, true, true, false, false, false]),
+                structural_analysis::EndReleases3D::from_array([
+                    true, true, true, false, false, false,
+                ]),
             )
             .unwrap();
         }
@@ -322,7 +353,10 @@ fn released_joint_moment_hands_off_to_the_sibling() {
     }
 
     // Rigid connection: the beam end at B carries a moment.
-    let rigid = FrameSolver3D::from_model(&frame(false)).unwrap().solve().unwrap();
+    let rigid = FrameSolver3D::from_model(&frame(false))
+        .unwrap()
+        .solve()
+        .unwrap();
     let beam_rigid = rigid.member_end_forces(1).unwrap();
     assert!(
         beam_rigid[4].abs() > 1.0,
@@ -331,7 +365,10 @@ fn released_joint_moment_hands_off_to_the_sibling() {
     );
 
     // Released connection: the beam end moment at the joint is exactly zero.
-    let pinned = FrameSolver3D::from_model(&frame(true)).unwrap().solve().unwrap();
+    let pinned = FrameSolver3D::from_model(&frame(true))
+        .unwrap()
+        .solve()
+        .unwrap();
     let beam_pinned = pinned.member_end_forces(1).unwrap();
     assert!(
         beam_pinned[4].abs() < 1e-12,
@@ -354,7 +391,10 @@ fn released_joint_moment_hands_off_to_the_sibling() {
     let i_loaded = section().iy(); // local-z load bends about local y
 
     let rz_b = pinned.displacement(1, Dof3D::Rz).unwrap();
-    assert!(rz_b.abs() < 1e-15, "the sibling column holds the joint: {rz_b}");
+    assert!(
+        rz_b.abs() < 1e-15,
+        "the sibling column holds the joint: {rz_b}"
+    );
     // Vertical reactions split evenly: qL/2 each.
     let r_a = pinned.reaction(0, Dof3D::Uy).unwrap();
     let r_c = pinned.reaction(2, Dof3D::Uy).unwrap();
@@ -364,7 +404,10 @@ fn released_joint_moment_hands_off_to_the_sibling() {
     // Global equilibrium: ΣRy over both supports = total load (6 m × 800 N/m).
     let total = 6.0 * 800.0;
     let sum_ry = pinned.reaction(0, Dof3D::Uy).unwrap() + pinned.reaction(2, Dof3D::Uy).unwrap();
-    assert!((sum_ry - total).abs() / total < 1e-12, "ΣRy = {sum_ry} vs {total}");
+    assert!(
+        (sum_ry - total).abs() / total < 1e-12,
+        "ΣRy = {sum_ry} vs {total}"
+    );
 }
 
 /// Control: with rigid connections and both ends fixed, the familiar

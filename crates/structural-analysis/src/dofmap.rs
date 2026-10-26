@@ -219,9 +219,7 @@ impl DofMap {
             acc += c;
             offsets.push(acc);
         }
-        let compacted = counts
-            .iter()
-            .any(|&c| c == TRANSLATIONS_ONLY_NODE_DOFS);
+        let compacted = counts.iter().any(|&c| c == TRANSLATIONS_ONLY_NODE_DOFS);
         Self {
             counts: counts.to_vec(),
             offsets,

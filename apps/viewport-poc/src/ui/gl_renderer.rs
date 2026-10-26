@@ -78,9 +78,7 @@ use viewport_poc::display::{
     normalize,
 };
 use viewport_poc::edit_model::{EditSolidKind, SupportSpec};
-use viewport_poc::scene::{
-    SHELL_NO_DATA_RGB, ViewportScene, equivalent_rectangle, quad_normal,
-};
+use viewport_poc::scene::{SHELL_NO_DATA_RGB, ViewportScene, equivalent_rectangle, quad_normal};
 use viewport_poc::selection::SelectionSet;
 
 use super::theme::ViewportPalette;
@@ -585,11 +583,13 @@ impl GlGeometry {
                         }
                         cs
                     }
-                    None => [if selected {
-                        rgba(pal.selected)
-                    } else {
-                        rgba(pal.member)
-                    }; 4],
+                    None => {
+                        [if selected {
+                            rgba(pal.selected)
+                        } else {
+                            rgba(pal.member)
+                        }; 4]
+                    }
                 };
                 push_shell_quad(&mut solids, &quad.corners, quad.normal, colours);
                 if selected {
@@ -893,8 +893,7 @@ impl GlGeometry {
                 // shell element's internal field) and the face normal is
                 // recomputed so the shading follows the rotation.
                 for (si, quad) in scene.shells.iter().enumerate() {
-                    let Some(corners) =
-                        scene.deformed_shell_corners(si, &res.displacements, scale)
+                    let Some(corners) = scene.deformed_shell_corners(si, &res.displacements, scale)
                     else {
                         continue;
                     };
@@ -917,8 +916,7 @@ impl GlGeometry {
                 // (linear-corner display); face normals are recomputed from the
                 // deformed winding.
                 for (si, cell) in scene.solids.iter().enumerate() {
-                    let Some(corners) =
-                        scene.deformed_solid_corners(si, &res.displacements, scale)
+                    let Some(corners) = scene.deformed_solid_corners(si, &res.displacements, scale)
                     else {
                         continue;
                     };
@@ -1195,24 +1193,10 @@ fn push_shell_quad(
     colours: [[f32; 4]; 4],
 ) {
     push_tri_c(
-        buf,
-        corners[0],
-        corners[1],
-        corners[2],
-        normal,
-        colours[0],
-        colours[1],
-        colours[2],
+        buf, corners[0], corners[1], corners[2], normal, colours[0], colours[1], colours[2],
     );
     push_tri_c(
-        buf,
-        corners[0],
-        corners[2],
-        corners[3],
-        normal,
-        colours[0],
-        colours[2],
-        colours[3],
+        buf, corners[0], corners[2], corners[3], normal, colours[0], colours[2], colours[3],
     );
 }
 
@@ -1239,12 +1223,7 @@ const HEX_FACES: [[usize; 4]; 6] = [
 ];
 
 /// Append a solid's outward boundary faces, flat-shaded per face.
-fn push_solid(
-    buf: &mut Vec<f32>,
-    kind: EditSolidKind,
-    corners: &[[f64; 3]; 8],
-    colour: [f32; 4],
-) {
+fn push_solid(buf: &mut Vec<f32>, kind: EditSolidKind, corners: &[[f64; 3]; 8], colour: [f32; 4]) {
     match kind {
         EditSolidKind::Tet4 => {
             for [a, b, c] in TET_FACES {
@@ -1309,11 +1288,7 @@ fn push_solid_outline(
 /// of treating it as a zero value.  Callers paint
 /// [`SHELL_NO_DATA_RGB`] for `None`, so "no data" can never be confused with
 /// the ramp's zero-stress end.
-fn shell_corner_colour(
-    field: &FrameShellContour,
-    node: usize,
-    max: f64,
-) -> Option<[f32; 4]> {
+fn shell_corner_colour(field: &FrameShellContour, node: usize, max: f64) -> Option<[f32; 4]> {
     let value = field.value(node)?;
     Some(contour_colour(normalize(value, max)))
 }
@@ -3507,10 +3482,7 @@ mod tests {
     }
 
     /// A result carrying only translations (enough for the contour path).
-    fn result_with_displacements(
-        displacements: Vec<f64>,
-        n_nodes: usize,
-    ) -> FrameAnalysisResult3D {
+    fn result_with_displacements(displacements: Vec<f64>, n_nodes: usize) -> FrameAnalysisResult3D {
         FrameAnalysisResult3D {
             displacements,
             reactions: vec![0.0; n_nodes * 6],
@@ -3647,7 +3619,9 @@ mod tests {
             }
         }
         // A NaN corner value is skipped as well (grey, not zero).
-        let nan_field = scene.shell_contour(&[1.0, 2.0, f64::NAN, 4.0, 5.0]).unwrap();
+        let nan_field = scene
+            .shell_contour(&[1.0, 2.0, f64::NAN, 4.0, 5.0])
+            .unwrap();
         assert_eq!(nan_field.value(2), None);
         assert_eq!(shell_corner_colour(&nan_field, 2, 4.0), None);
 
