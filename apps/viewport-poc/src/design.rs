@@ -50,18 +50,20 @@
 //! * `A`, `I_y`, `I_z` and the elastic moduli `W_y`, `W_z` are the crate's
 //!   values for that shape (`SectionProperties`), not a rectangle fitted to
 //!   the two second moments;
+//! * the **static moments** `S_y`, `S_z` — clause 6.1.3's `S`, the first
+//!   moment of the area on one side of the neutral axis — come from the same
+//!   `compute_geometry` pass ([`crate::section_def::static_moments`]).  They
+//!   are a polygon integral, so there is **no per-family `S` formula** here;
+//!   that is what lets the shear check use the code's peak form
+//!   `τ = V·S/(I·t_w)` instead of the average-web form;
+//! * `t_w` (and, for the report, `h_w`) follow GB 50017's per-family web rule
+//!   ([`web_area`]); families with **no** web (circle, tube, triangle) are
+//!   **skipped**, never checked with `A_w = A` or an invented `t_w`;
 //! * the definition is **verified** against the table's baked `A`/`Iy`/`Iz`
 //!   ([`DEFINITION_MATCH_TOLERANCE`]); a name that does not describe the
 //!   entry is not used;
-//! * the shear area `A_w` follows GB 50017's web area per shape family
-//!   ([`web_area`]); families with no web area (circle, tube, triangle) are
-//!   **skipped**, never checked with `A_w = A`;
 //! * a section whose name is not a designation is skipped too — the adapter
 //!   does not guess a shape from two second moments.
-//!
-//! The former equivalent-solid-rectangle derivation survives only for the
-//! **solid rectangle** family, where it is exact (`W = 2I/d = b·h²/6`,
-//! `A_w = A`); its numbers are bit-identical to the pre-definition ones.
 //!
 //! # Materials
 //!
@@ -80,9 +82,9 @@
 //! (non-sway) frame: `μ = 1.0` is the *pinned-end* length factor, and a
 //! sway frame needs a larger value set by the user.
 
-use design_codes::units::{SteelSectionMm, MM2_TO_M2, MM3_TO_M3, MM4_TO_M4, MM_TO_M};
+use design_codes::units::{MM_TO_M, MM2_TO_M2, MM3_TO_M3, MM4_TO_M4, SteelSectionMm};
 use design_codes::{
-    check_member, DesignInput, MemberDesignReport, MemberForces, SteelMaterial, SteelSection,
+    DesignInput, MemberDesignReport, MemberForces, SteelMaterial, SteelSection, check_member,
 };
 use section_properties::SectionProperties;
 use structural_analysis::FrameAnalysisResult3D;
@@ -92,8 +94,8 @@ use structural_model::{MaterialId, SectionId};
 use crate::edit_model::{EditModel, EditSection, MemberId};
 use crate::materials::{LibraryMaterial, MaterialCategory, MaterialLibrary};
 use crate::scene::{
-    envelope_diagram, member_length_of, solved_member_forces, DiagramComponent, EnvelopeDiagramData,
-    MemberLoadSet, SectionForces3D,
+    DiagramComponent, EnvelopeDiagramData, MemberLoadSet, SectionForces3D, envelope_diagram,
+    member_length_of, solved_member_forces,
 };
 use crate::section_def::{SectionDef, SectionKind};
 
@@ -131,9 +133,10 @@ pub const STEEL_MODULUS_BAND: (f64, f64) = (150.0e9, 250.0e9);
 /// The crate documents the list but does not export it as data, so the text is
 /// mirrored here — the panel renders it verbatim, and a passing check never
 /// hides it.  Keep this in step with the crate if that list ever changes.
-pub const NOT_IMPLEMENTED: [&str; 7] = [
+pub const NOT_IMPLEMENTED: [&str; 8] = [
     "Local buckling / class 4 (slender) sections \u{2014} no effective width or effective section is computed",
     "Lateral-torsional buckling of unrestrained beams \u{2014} the bending check is a cross-section strength check only",
+    "Web shear buckling and post-buckling strength of a stiffened web (GB 50017-2017 clauses 6.4 / 7.4) \u{2014} the shear check uses the elastic peak with f_v as tabulated",
     "Overall stability of compression members in biaxial bending with second-order effects (GB 50017-2017 clause 8.2)",
     "Seismic detailing and capacity design (GB 50011)",
     "Connection design (welds, bolts, base plates, splices)",
@@ -218,15 +221,16 @@ pub enum DesignSkip {
     NoSection,
     /// The section table entry carries no shape definition: its name is not a
     /// designation this app can build ([`SectionDef::from_designation`]), so
-    /// neither the section moduli nor the web area are known.
+    /// neither the section moduli nor the web geometry are known.
     NoSectionDefinition,
     /// The name **is** a designation, but the properties it reproduces do not
     /// agree with the table's baked `A`/`Iy`/`Iz` — the name does not describe
     /// this section, so its geometry is not used.
     SectionDefinitionMismatch,
-    /// The definition's shape family has no GB 50017 web area (circle, tube,
-    /// triangle).  Checking it would require inventing an `A_w`, so it is
-    /// skipped instead.
+    /// The definition's shape family has no GB 50017 web (circle, tube,
+    /// triangle).  The clause 6.1.3 check divides by `t_w`, so there is no
+    /// honest value to supply; it is skipped rather than checked with
+    /// `A_w = A` or an invented `t_w`.
     NoWebArea,
     /// The member's material link is dangling, or the material has no usable
     /// `E` / `G`, or no yield strength could be resolved for it.
@@ -256,7 +260,7 @@ impl DesignSkip {
                 "the section name is a designation whose A/Iy/Iz do not match the table"
             }
             Self::NoWebArea => {
-                "the shape family has no GB 50017 web area (checked: I/H, box, solid rectangle)"
+                "no GB 50017 web area \u{2014} the clause 6.1.3 peak check needs t_w, so this family is skipped, never checked with A_w = A (checked: I/H, box, solid rectangle)"
             }
             Self::NoMaterial => "no material (the material link, E/G or fy is missing)",
             Self::NonSteelMaterial => "not structural steel (these are steel-only checks)",
@@ -324,7 +328,7 @@ pub struct MemberDesignInput {
     /// Section table entry's name (`(legacy)` for a baked scalar section).
     pub section_name: String,
     /// Shape family the section definition resolved to — the family whose
-    /// `A_w` rule was applied (see [`web_area`]).
+    /// web rule was applied (see [`web_area`]).
     pub section_kind: SectionKind,
     /// Material table entry's name (`(legacy)` for a baked scalar material).
     pub material_name: String,
@@ -415,7 +419,8 @@ pub fn run_design_checks_with(
             }
         };
 
-        let Some((raw_material, material_name)) = resolve_material(model, member.material_id) else {
+        let Some((raw_material, material_name)) = resolve_material(model, member.material_id)
+        else {
             skipped.push((member.id, DesignSkip::NoMaterial));
             continue;
         };
@@ -439,8 +444,12 @@ pub fn run_design_checks_with(
         let candidates = extremes.axial_candidates();
         let mut best: Option<(DesignInput, MemberDesignReport, f64)> = None;
         for (n, x_n) in candidates {
-            let mut input =
-                DesignInput::new(extremes.forces(n, section.major_is_y), section.section, material, length);
+            let mut input = DesignInput::new(
+                extremes.forces(n, section.major_is_y),
+                section.section,
+                material,
+                length,
+            );
             input.effective_length_factor = settings.effective_length_factor;
             let Ok(report) = check_member(&input) else {
                 continue;
@@ -509,121 +518,58 @@ pub struct MemberSection {
     pub kind: SectionKind,
 }
 
-/// The **solid-rectangle** geometry: the exact-rectangle expressions.
+/// GB 50017's **web geometry** `(h_w, t_w)` for a shape family — the one place
+/// the rule lives.
 ///
-/// ```text
-/// d_y = √(12·I_y / A)        W_y = 2·I_y / d_y
-/// d_z = √(12·I_z / A)        W_z = 2·I_z / d_z
-/// h_w = max(d_y, d_z)        t_w = A / h_w
-/// ```
+/// The shear check is clause 6.1.3's **peak** form `τ = V·S/(I·t_w)`, so what a
+/// family must supply is `t_w` (the thickness of the elements that resist
+/// strong-axis shear) and an answer to "does this shape have a web at all?".
+/// `h_w` is carried with it only so the report can name the web area
+/// `A_w = h_w·t_w` for context — **no check reads `A_w`**, and `S` comes from
+/// the geometry, never from a family formula:
 ///
-/// For a rectangle `d_y` *is* the height, so this is not an approximation:
-/// `2·I/d = b·h²/6` exactly (to rounding), and `h_w·t_w = A`.  It is therefore
-/// **exact for the one family it is still used for**, and only that family:
-/// the checks' other sections take their moduli from the section definition
-/// (see [`definition_section`]).  It is no longer a general fallback — using it
-/// for a thin-walled profile under-estimates `W` (conservative for bending) but
-/// sets `A_w = A`, which over-states the web area and under-reports shear
-/// utilisation.
-///
-/// Units are converted **only** by [`SteelSectionMm::to_si`] (the crate's
-/// single conversion boundary); the metre → millimetre factors used to build
-/// the description are the crate's own constants.
-pub fn member_section(area: f64, iy: f64, iz: f64) -> Option<MemberSection> {
-    if !(area.is_finite() && area > 0.0 && iy.is_finite() && iy > 0.0 && iz.is_finite() && iz > 0.0)
-    {
-        return None;
-    }
-    let d_y = (12.0 * iy / area).sqrt();
-    let d_z = (12.0 * iz / area).sqrt();
-    let hw = d_y.max(d_z);
-    if !(d_y.is_finite() && d_z.is_finite() && hw > 0.0) {
-        return None;
-    }
-    let wy = 2.0 * iy / d_y;
-    let wz = 2.0 * iz / d_z;
-    let tw = area / hw;
-
-    let mm = SteelSectionMm {
-        area: area / MM2_TO_M2,
-        // No holes are modelled, so the net area is the gross area.
-        area_net: area / MM2_TO_M2,
-        wy: wy / MM3_TO_M3,
-        wz: wz / MM3_TO_M3,
-        iy: iy / MM4_TO_M4,
-        iz: iz / MM4_TO_M4,
-        tw: tw / MM_TO_M,
-        hw: hw / MM_TO_M,
-    };
-    let si = mm.to_si();
-
-    // Present the stronger axis as the crate's major axis, keeping each
-    // modulus with its own second moment.
-    let major_is_y = iy >= iz;
-    let section = if major_is_y {
-        si
-    } else {
-        SteelSection {
-            wy: si.wz,
-            wz: si.wy,
-            ..si
-        }
-    };
-    Some(MemberSection {
-        section,
-        major_is_y,
-        kind: SectionKind::Rectangle,
-    })
-}
-
-/// GB 50017's shear area `A_w` for a shape family — **the one place the rule
-/// lives**.
-///
-/// GB 50017-2017 clause 6.1.3 takes `A_w` as the **web area**.  The crate's
-/// shear check is the web-area form `V / (A_w·f_v)` with `A_w = h_w·t_w`
-/// (`design_codes::SteelSection::web_area`), so each family is reduced to the
-/// pair `(h_w, t_w)` whose product is its total web area:
-///
-/// | family | `h_w` | `t_w` | `A_w` |
+/// | family | `h_w` | `t_w` | `A_w = h_w·t_w` |
 /// |---|---|---|---|
 /// | I / H | `h − 2·t_f` (clear web depth) | web thickness | one web |
 /// | box (RHS) | `h − 2·t` (clear depth) | `2·t` (both webs) | two webs |
-/// | solid rectangle | exact-rectangle `h_w` | exact-rectangle `t_w` | `A` |
-/// | circle, tube, triangle | — | — | **none** |
+/// | solid rectangle | `h` | `b` | `A` — the whole section is the web |
+/// | circle, tube, triangle | — | — | **no web** → skipped |
 ///
-/// * **Solid rectangle:** GB has no web/flange split, so the web *is* the
-///   section and `A_w = A = b·h`.  (This is GB's web-area convention, not
-///   EC3's `A_v = 5/6·A`.)  The pair is the one [`member_section`] derives, so
-///   the rectangle's numbers are unchanged by this module's definition path.
-/// * **Circle, tube, triangle:** GB defines no web area for them, and the
-///   crate's form cannot express the parabolic peak (`4V/3A` for a circle,
-///   `3V/2A` for a triangle).  There is no honest value to put in `A_w`, so
+/// * **Solid rectangle:** GB draws no web/flange split, so the whole section
+///   resists shear and `t_w` is the section's **width** `b` — the dimension
+///   that gives `I_y = b·h³/12`. `h_w = h` makes `A_w = b·h = A`, the same
+///   value the family has always reported; but the *peak* form no longer needs
+///   `A_w`, and with the real `S` it now yields the classic `τ = 1.5·V/A`
+///   instead of the old `V/A`.
+/// * **Circle, tube, triangle:** GB defines no web for them, and the peak form
+///   cannot be built without one. There is no honest value to put in `t_w`, so
 ///   the family is reported as [`DesignSkip::NoWebArea`] — never checked with
-///   `A_w = A`.
+///   `A_w = A`, and never checked against an invented `t_w`.
+///
+/// The axis mapping matters here: `t_w` is the extent along the section's `x`
+/// axis, the same lever arm whose square gives `I_y` (see
+/// [`crate::section_def`]).
 fn web_area(definition: &SectionDef) -> WebArea {
     let p = &definition.params;
+    let pair = |hw: f64, tw: f64| -> WebArea {
+        if hw.is_finite() && tw.is_finite() && hw > 0.0 && tw > 0.0 {
+            WebArea::Pair { hw, tw }
+        } else {
+            WebArea::Unavailable
+        }
+    };
     match definition.kind {
-        SectionKind::IBeam => {
-            let hw = (p.height - 2.0 * p.thickness) * MM_TO_M;
-            let tw = p.web_thickness * MM_TO_M;
-            if hw.is_finite() && tw.is_finite() && hw > 0.0 && tw > 0.0 {
-                WebArea::Pair { hw, tw }
-            } else {
-                WebArea::Unavailable
-            }
-        }
-        SectionKind::Box => {
-            let hw = (p.height - 2.0 * p.thickness) * MM_TO_M;
-            let tw = 2.0 * p.thickness * MM_TO_M;
-            if hw.is_finite() && tw.is_finite() && hw > 0.0 && tw > 0.0 {
-                WebArea::Pair { hw, tw }
-            } else {
-                WebArea::Unavailable
-            }
-        }
-        // Same pair as `member_section`, so `A_w = h_w·t_w = A` exactly as
-        // before this module computed anything from a definition.
-        SectionKind::Rectangle => WebArea::SolidRectangle,
+        SectionKind::IBeam => pair(
+            (p.height - 2.0 * p.thickness) * MM_TO_M,
+            p.web_thickness * MM_TO_M,
+        ),
+        SectionKind::Box => pair(
+            (p.height - 2.0 * p.thickness) * MM_TO_M,
+            2.0 * p.thickness * MM_TO_M,
+        ),
+        // The whole solid section is the web: `h_w = h`, `t_w = b`, so
+        // `A_w = A` exactly as every other version of this rule reported it.
+        SectionKind::Rectangle => pair(p.height * MM_TO_M, p.width * MM_TO_M),
         SectionKind::Circle | SectionKind::Tube | SectionKind::Triangle => WebArea::Unavailable,
     }
 }
@@ -631,11 +577,10 @@ fn web_area(definition: &SectionDef) -> WebArea {
 /// Outcome of [`web_area`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum WebArea {
-    /// `h_w` and `t_w` in metres; their product is the family's web area.
+    /// `h_w` and `t_w` in metres; `t_w` drives the clause 6.1.3 check and
+    /// `h_w·t_w` is the reported web area.
     Pair { hw: f64, tw: f64 },
-    /// The solid rectangle: [`member_section`]'s exact pair, `A_w = A`.
-    SolidRectangle,
-    /// No GB 50017 web area for this family.
+    /// No web: this shape cannot be checked by clause 6.1.3.
     Unavailable,
 }
 
@@ -649,7 +594,13 @@ enum WebArea {
 ///   ([`SectionProperties::section_modulus_x`] / `..._y`), i.e. the minimum of
 ///   the two extreme fibres, so an asymmetric shape is not given the larger of
 ///   its two moduli.
-/// * `A_w` follows [`web_area`]'s per-family rule.
+/// * `S_y`, `S_z` are the **static moments of area** from the same
+///   `compute_geometry` pass ([`crate::section_def::static_moments`]) — the
+///   first moment of the area on one side of the neutral axis, about that
+///   axis. They are what makes the clause 6.1.3 peak computable, and they come
+///   from the polygon, so there is **no per-family `S` formula** anywhere.
+/// * `t_w` follows [`web_area`]'s per-family rule; a family with no web is
+///   refused before any of this.
 ///
 /// The definition is checked against the table entry first
 /// ([`DEFINITION_MATCH_TOLERANCE`]): the name must describe *this* section.
@@ -657,18 +608,20 @@ fn definition_section(
     definition: &SectionDef,
     entry: &EditSection,
 ) -> Result<MemberSection, DesignSkip> {
-    let geometry = definition
-        .build_section()
+    let (geometry, geo) = definition
+        .compute_geometry()
         .map_err(|_| DesignSkip::NoSectionDefinition)?;
-    let props = SectionProperties::try_from_section(&geometry)
-        .map_err(|_| DesignSkip::NoSectionDefinition)?;
-    let (area, iy, iz) = (props.area, props.ix, props.iy);
+    let (area, iy, iz) = (geo.area, geo.iy, geo.iz);
     if !(area.is_finite()
         && area > 0.0
         && iy.is_finite()
         && iy > 0.0
         && iz.is_finite()
-        && iz > 0.0)
+        && iz > 0.0
+        && geo.sy.is_finite()
+        && geo.sy > 0.0
+        && geo.sz.is_finite()
+        && geo.sz > 0.0)
     {
         return Err(DesignSkip::NoSectionDefinition);
     }
@@ -680,47 +633,55 @@ fn definition_section(
         }
     }
 
-    match web_area(definition) {
-        WebArea::SolidRectangle => member_section(area, iy, iz).ok_or(DesignSkip::NoSectionDefinition),
-        WebArea::Unavailable => Err(DesignSkip::NoWebArea),
-        WebArea::Pair { hw, tw } => {
-            let wy = props.section_modulus_x();
-            let wz = props.section_modulus_y();
-            if !(wy.is_finite() && wy > 0.0 && wz.is_finite() && wz > 0.0) {
-                return Err(DesignSkip::NoSectionDefinition);
-            }
-            let mm = SteelSectionMm {
-                area: area / MM2_TO_M2,
-                // No holes are modelled, so the net area is the gross area.
-                area_net: area / MM2_TO_M2,
-                wy: wy / MM3_TO_M3,
-                wz: wz / MM3_TO_M3,
-                iy: iy / MM4_TO_M4,
-                iz: iz / MM4_TO_M4,
-                tw: tw / MM_TO_M,
-                hw: hw / MM_TO_M,
-            };
-            let si = mm.to_si();
-
-            // Present the stronger axis as the crate's major axis, keeping
-            // each modulus with its own second moment.
-            let major_is_y = iy >= iz;
-            let section = if major_is_y {
-                si
-            } else {
-                SteelSection {
-                    wy: si.wz,
-                    wz: si.wy,
-                    ..si
-                }
-            };
-            Ok(MemberSection {
-                section,
-                major_is_y,
-                kind: definition.kind,
-            })
-        }
+    let WebArea::Pair { hw, tw } = web_area(definition) else {
+        return Err(DesignSkip::NoWebArea);
+    };
+    // `compute_geometry` reports the areas, second moments and static moments;
+    // the elastic moduli are a different property of the same (already built)
+    // geometry, so they are read from it directly.  Both are plain polygon
+    // integrals — no FEM, and no second unit conversion.
+    let props = SectionProperties::from_section(&geometry);
+    let wy = props.section_modulus_x();
+    let wz = props.section_modulus_y();
+    if !(wy.is_finite() && wy > 0.0 && wz.is_finite() && wz > 0.0) {
+        return Err(DesignSkip::NoSectionDefinition);
     }
+    let mm = SteelSectionMm {
+        area: area / MM2_TO_M2,
+        // No holes are modelled, so the net area is the gross area.
+        area_net: area / MM2_TO_M2,
+        wy: wy / MM3_TO_M3,
+        wz: wz / MM3_TO_M3,
+        iy: iy / MM4_TO_M4,
+        iz: iz / MM4_TO_M4,
+        sy: geo.sy / MM3_TO_M3,
+        sz: geo.sz / MM3_TO_M3,
+        tw: tw / MM_TO_M,
+        hw: hw / MM_TO_M,
+    };
+    let si = mm.to_si();
+
+    // Present the stronger axis as the crate's major axis, keeping each
+    // modulus, second moment and static moment with its own axis.
+    let major_is_y = iy >= iz;
+    let section = if major_is_y {
+        si
+    } else {
+        SteelSection {
+            wy: si.wz,
+            wz: si.wy,
+            iy: si.iz,
+            iz: si.iy,
+            sy: si.sz,
+            sz: si.sy,
+            ..si
+        }
+    };
+    Ok(MemberSection {
+        section,
+        major_is_y,
+        kind: definition.kind,
+    })
 }
 
 /// Section for a member, from the model's section table.
@@ -1025,11 +986,7 @@ fn governing_x(
         return 0.0;
     };
     // The app component that supplies the crate's `my` (major) / `mz` (minor).
-    let (major, minor) = if major_is_y {
-        (MY, MZ)
-    } else {
-        (MZ, MY)
-    };
+    let (major, minor) = if major_is_y { (MY, MZ) } else { (MZ, MY) };
     match report.checks[index].name {
         "axial_tension" | "axial_compression_buckling" => n_x,
         "bending_major" => extremes.xs[major],
@@ -1044,10 +1001,7 @@ fn governing_x(
             let section = &input.section;
             let f = input.material.f;
             let terms = [
-                (
-                    input.forces.n.abs() / (section.area_net * f),
-                    n_x,
-                ),
+                (input.forces.n.abs() / (section.area_net * f), n_x),
                 (
                     input.forces.my.abs() / (input.gamma_x * section.wy * f),
                     extremes.xs[major],

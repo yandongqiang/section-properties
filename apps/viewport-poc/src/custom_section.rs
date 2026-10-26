@@ -32,7 +32,9 @@
 use section_properties::geometry::{Point, Polygon};
 use section_properties::{DxfImportOptions, DxfUnit, Section, SectionProperties};
 
-use crate::section_def::{GeometryProperties, SectionMaterial, TorsionProperties};
+use crate::section_def::{
+    GeometryProperties, SectionMaterial, TorsionProperties, static_moments_about,
+};
 
 /// Millimetre → metre conversion factor.
 pub const MM: f64 = 1.0e-3;
@@ -183,12 +185,15 @@ impl CustomSectionDef {
         let iy = geo.ix;
         let iz = geo.iy;
         let e = material.youngs_modulus;
+        let (sy, sz) = static_moments_about(&section, [centroid.x, centroid.y]);
 
         let props = GeometryProperties {
             area: geo.area,
             iy,
             iz,
             ixy: geo.ixy,
+            sy,
+            sz,
             i11: principal.i11,
             i22: principal.i22,
             phi: principal.phi,

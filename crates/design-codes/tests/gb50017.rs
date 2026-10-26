@@ -4,7 +4,8 @@
 //! (`N = A f`) or an independently evaluated constant documented in the test.
 
 use design_codes::gb50017::{
-    buckling_coefficient, normalized_slenderness, radius_of_gyration, shear_strength, slenderness,
+    SHEAR_STRENGTH_RATIO, TABLE_4_4_1, buckling_coefficient, normalized_slenderness,
+    radius_of_gyration, shear_strength, slenderness,
 };
 use design_codes::units::SteelSectionMm;
 use design_codes::*;
@@ -17,6 +18,10 @@ fn section() -> SteelSection {
         wz: 2.0e-4,
         iy: 1.0e-4,
         iz: 2.0e-5,
+        // Static moments: a plausible pair for this (synthetic) section — the
+        // tests that care about `S` build their own section explicitly.
+        sy: 5.0e-4,
+        sz: 2.0e-4,
         tw: 0.01,
         hw: 0.4,
     }
@@ -72,6 +77,8 @@ fn unit_conversion_is_single_sourced() {
         2.0e5,    // mm³  -> 2.0e-4 m³
         1.0e8,    // mm⁴  -> 1.0e-4 m⁴
         2.0e7,    // mm⁴  -> 2.0e-5 m⁴
+        5.0e5,    // mm³  -> 5.0e-4 m³  (S_y)
+        2.0e5,    // mm³  -> 2.0e-4 m³  (S_z)
         10.0,     // mm   -> 1.0e-2 m
         400.0,    // mm   -> 4.0e-1 m
     )
@@ -84,6 +91,8 @@ fn unit_conversion_is_single_sourced() {
         wz: 2.0e-4,
         iy: 1.0e-4,
         iz: 2.0e-5,
+        sy: 5.0e-4,
+        sz: 2.0e-4,
         tw: 1.0e-2,
         hw: 4.0e-1,
     };
@@ -95,6 +104,8 @@ fn unit_conversion_is_single_sourced() {
         (from_mm.wz, si.wz, "wz"),
         (from_mm.iy, si.iy, "iy"),
         (from_mm.iz, si.iz, "iz"),
+        (from_mm.sy, si.sy, "sy"),
+        (from_mm.sz, si.sz, "sz"),
         (from_mm.tw, si.tw, "tw"),
         (from_mm.hw, si.hw, "hw"),
     ] {
@@ -214,13 +225,15 @@ fn bending_and_shear_at_capacity() {
         "M = γ_x W_y f",
     );
 
-    let shear_force = s.web_area() * shear_strength(f);
+    // Clause 6.1.3 is the peak stress `τ = V·S/(I·t_w)`, so capacity is the
+    // shear force at which `τ` reaches `f_v`: `V = f_v·I·t_w/S`.
+    let shear_force = shear_strength(f) * s.iy * s.tw / s.sy;
     let shear = check_member(&input(MemberForces::new(0.0, 0.0, 0.0, shear_force, 0.0))).unwrap();
     assert_rel(
         check_named(&shear, "shear").utilization,
         1.0,
         1.0e-12,
-        "V = A_w f_v",
+        "V = f_v I t_w / S",
     );
 
     // Half of each capacity.
@@ -251,8 +264,136 @@ fn bending_and_shear_at_capacity() {
         check_named(&half_shear, "shear").utilization,
         0.5,
         1.0e-12,
-        "V = 0.5 A_w f_v",
+        "V = 0.5 f_v I t_w / S",
     );
+}
+
+/// Clause 6.1.3's peak form at capacity: `V = f_v·I·t_w/S` is exactly 1.0, and
+/// half of it is exactly 0.5.
+///
+/// The old form this replaced was `V/(A_w·f_v)`, i.e. the *average* web
+/// stress; it is gone, so this is the only shear number the crate produces.
+#[test]
+fn peak_shear_at_capacity_is_unity() {
+    let f = material().f;
+    let fv = shear_strength(f);
+    let s = section();
+
+    let shear_util = |v: f64| {
+        let report = check_member(&input(MemberForces::new(0.0, 0.0, 0.0, v, 0.0))).unwrap();
+        let c = check_named(&report, "shear");
+        // `demand`/`capacity` are the stress inequality's two sides: τ and f_v.
+        assert_rel(c.demand, v * s.sy / (s.iy * s.tw), 1.0e-12, "demand is τ");
+        assert_rel(c.capacity, fv, 1.0e-12, "capacity is f_v");
+        c.utilization
+    };
+
+    let at_capacity = fv * s.iy * s.tw / s.sy;
+    assert_rel(shear_util(at_capacity), 1.0, 1.0e-12, "V = f_v I t_w / S");
+    assert_rel(shear_util(0.5 * at_capacity), 0.5, 1.0e-12, "half capacity");
+    assert_rel(shear_util(0.0), 0.0, 1.0e-12, "no shear");
+    // Scaling is exactly linear, because the form is homogeneous in V.
+    assert_rel(
+        shear_util(2.0 * at_capacity),
+        2.0,
+        1.0e-12,
+        "twice capacity",
+    );
+}
+
+/// For a **solid rectangle**, clause 6.1.3's peak is the classic `τ = 1.5·V/A`.
+///
+/// This **changes the number this crate used to report for a rectangle** by a
+/// factor of exactly 1.5, and in the direction of safety: the old form
+/// `V/(A_w·f_v)` with `A_w = A` reported the *average* stress `V/A`, which is
+/// the wrong form and understated the peak by a third. The closed form is
+/// shape-independent, so no geometry integration is involved:
+///
+/// ```text
+/// S = b·h²/8      I = b·h³/12      t_w = b
+/// τ = V·S/(I·t_w) = V·(b·h²/8) / (b·h³/12 · b) = 12V/(8·b·h) = 1.5·V/A
+/// ```
+#[test]
+fn rectangle_uses_the_three_halves_factor() {
+    let (b, h) = (0.1_f64, 0.2_f64);
+    let rectangle = SteelSection {
+        area: b * h,
+        area_net: b * h,
+        wy: b * h * h / 6.0,
+        wz: h * b * b / 6.0,
+        iy: b * h * h * h / 12.0,
+        iz: h * b * b * b / 12.0,
+        sy: b * h * h / 8.0,
+        sz: h * b * b / 8.0,
+        // The whole solid section is the web: h_w = h, t_w = b.
+        hw: h,
+        tw: b,
+    };
+    let f = material().f;
+    let fv = shear_strength(f);
+
+    for v in [1.0e3, 5.0e4, 2.5e5] {
+        let report = check_member(&DesignInput::new(
+            MemberForces::new(0.0, 0.0, 0.0, v, 0.0),
+            rectangle,
+            material(),
+            4.0,
+        ))
+        .unwrap();
+        let shear = check_named(&report, "shear");
+        // τ = 1.5·V/A exactly.
+        assert_rel(shear.demand, 1.5 * v / (b * h), 1.0e-12, "τ = 1.5 V/A");
+        assert_rel(
+            shear.utilization,
+            1.5 * v / ((b * h) * fv),
+            1.0e-12,
+            "utilisation",
+        );
+    }
+
+    // The old average form, for the record: it was exactly 1/1.5 of the peak.
+    let v = 5.0e4;
+    let average_form = v / (rectangle.web_area() * fv);
+    let peak_form = 1.5 * v / ((b * h) * fv);
+    assert_rel(peak_form / average_form, 1.5, 1.0e-12, "peak / average");
+    assert_eq!(rectangle.web_area(), b * h, "A_w = A for a solid rectangle");
+}
+
+/// `f_v = 0.58 f` is the crate's **assumption**; GB 50017-2017 Table 4.4.1
+/// tabulates `f_v` in its own column and the two are not equal.
+///
+/// This test is the audit trail for [`SHEAR_STRENGTH_RATIO`]: it fails if the
+/// transcription drifts, if the residual grows past the documented bound, or if
+/// the reasoning in that constant's docs ("above the tabulated value in 18 of
+/// the 21 rows, by at most 1.94 %") stops being true.
+#[test]
+fn tabulated_shear_strengths_bound_the_058_assumption() {
+    assert_eq!(TABLE_4_4_1.len(), 21, "Table 4.4.1 row count");
+
+    let mut above = 0usize;
+    let mut worst_above = 0.0_f64;
+    let mut worst_below = 0.0_f64;
+    for (grade, _, _, f, fv) in TABLE_4_4_1 {
+        let deviation = (SHEAR_STRENGTH_RATIO * f - fv) / fv;
+        if deviation > 0.0 {
+            above += 1;
+            worst_above = worst_above.max(deviation);
+        } else {
+            worst_below = worst_below.min(deviation);
+        }
+        assert!(
+            deviation.abs() <= 0.02,
+            "{grade}: 0.58·{f} = {:.1} vs tabulated f_v {fv} deviates {:.3}%",
+            SHEAR_STRENGTH_RATIO * f,
+            deviation * 100.0
+        );
+    }
+    assert_eq!(
+        above, 18,
+        "0.58f is above the tabulated f_v in 18 of 21 rows"
+    );
+    assert_rel(worst_above, 0.0193939393939393, 1.0e-9, "worst above");
+    assert_rel(worst_below, -0.00916666666666667, 1.0e-9, "worst below");
 }
 
 /// 0.5 axial + 0.5 bending is 1.0 in the clause 8.1.1 interaction: the sum
@@ -291,7 +432,7 @@ fn combined_interaction_exceeds_either_alone() {
 ///   (GB 50017-2017 Table 4.4.1), `E = 206 GPa`.
 /// - Section: `A = 0.01 m²`, `A_n = 0.009 m²`, `W_y = 1.0e-3 m³`,
 ///   `W_z = 2.0e-4 m³`, `I_y = 1.0e-4 m⁴`, `I_z = 2.5e-5 m⁴`,
-///   `h_w = 0.4 m`, `t_w = 0.01 m`.
+///   `S_y = 8.0e-4 m³`, `S_z = 2.0e-4 m³`, `h_w = 0.4 m`, `t_w = 0.01 m`.
 /// - `L = 4 m`, `μ_y = μ_z = 1`, `γ_x = 1.05`.
 /// - Forces: `N = −1.0e6 N` (compression), `M_y = 1.0e4 N·m`, `V = 2.0e5 N`.
 ///
@@ -304,7 +445,8 @@ fn combined_interaction_exceeds_either_alone() {
 /// φ   = (b − √(b² − 4s)) / (2s) = 0.6877551102768032
 /// N_c = φ A f = 1 478 673.487095127 N
 /// M_c = γ_x W_y f = 225 750 N·m
-/// V_c = h_w t_w · 0.58f = 0.004 · 124.7e6 = 498 800 N
+/// τ   = V·S_y/(I_y·t_w) = 2e5·5e-4 / (1e-4·1e-2) = 100e6 Pa
+/// τ_c = f_v = 0.58·215e6 = 124.7e6 Pa
 /// combined = 1e6/(0.009·215e6) + 1e4/225750 = 0.56109265411591
 /// ```
 #[test]
@@ -316,6 +458,8 @@ fn hand_computed_example() {
         wz: 2.0e-4,
         iy: 1.0e-4,
         iz: 2.5e-5,
+        sy: 5.0e-4,
+        sz: 2.0e-4,
         tw: 0.01,
         hw: 0.4,
     };
@@ -360,10 +504,11 @@ fn hand_computed_example() {
     );
 
     let shear = check_named(&report, "shear");
-    assert_rel(shear.capacity, 498_800.0, 1.0e-12, "A_w f_v");
+    assert_rel(shear.capacity, 124_700_000.0, 1.0e-12, "f_v = 0.58 f");
+    assert_rel(shear.demand, 100_000_000.0, 1.0e-12, "τ = V·S_y/(I_y·t_w)");
     assert_rel(
         shear.utilization,
-        0.400962309542903,
+        0.8019246190858059,
         1.0e-12,
         "shear utilisation",
     );
@@ -378,13 +523,16 @@ fn hand_computed_example() {
 
     assert_rel(
         report.max_utilization,
-        0.6762818220028498,
+        0.8019246190858059,
         1.0e-12,
         "max utilisation",
     );
     assert_eq!(
         report.checks[report.governing.unwrap()].name,
-        "axial_compression_buckling"
+        // Moved from `axial_compression_buckling`: with clause 6.1.3's peak
+        // form the shear utilisation (0.802) now exceeds the compression one
+        // (0.676) for these forces.
+        "shear"
     );
 }
 
@@ -415,7 +563,15 @@ fn governing_check_is_the_maximum() {
 
     let index = report.governing.expect("governing check");
     assert_eq!(report.checks[index].utilization, largest);
-    assert_eq!(report.checks[index].name, "axial_compression_buckling");
+    // The governing check is the `shear` one for these forces: the peak form
+    // (`V·S/(I·t_w)`) is a real stress check and, on this fixture, it is the
+    // most demanding one.  This assertion moved from
+    // `axial_compression_buckling` when the shear check moved from the average
+    // web stress to clause 6.1.3's peak — the flag still marks the maximum.
+    assert_eq!(
+        report.checks[index].name, "shear",
+        "the governing check must be the one with the largest utilisation"
+    );
     assert_eq!(
         report.checks.iter().filter(|c| c.governing).count(),
         1,
@@ -427,8 +583,10 @@ fn governing_check_is_the_maximum() {
 /// expose the request flags. They must fail loudly, never return a silent pass.
 #[test]
 fn not_implemented_is_documented() {
-    let mut options = DesignOptions::default();
-    options.check_lateral_torsional_buckling = true;
+    let options = DesignOptions {
+        check_lateral_torsional_buckling: true,
+        ..Default::default()
+    };
     let mut i = input(MemberForces::new(-1.0e6, 0.0, 0.0, 0.0, 0.0));
     i.options = options;
 

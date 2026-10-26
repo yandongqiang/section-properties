@@ -21,11 +21,11 @@
 
 use egui;
 
-use viewport_poc::design::{
-    self, run_design_checks_with, DesignRun, DesignScope, DesignSettings, MemberDesignInput,
-    PASSING_IS_NOT_ADEQUACY, RESISTANCE_FACTOR,
-};
 use viewport_poc::app_state::AnalysisKind;
+use viewport_poc::design::{
+    self, DesignRun, DesignScope, DesignSettings, MemberDesignInput, PASSING_IS_NOT_ADEQUACY,
+    RESISTANCE_FACTOR, run_design_checks_with,
+};
 use viewport_poc::edit_model::{CombinationKind, MemberId};
 use viewport_poc::section_def::SectionKind;
 
@@ -138,9 +138,7 @@ pub fn design_view(app: &ViewportApp, ui: &mut egui::Ui) {
         return;
     };
     let Some(result) = app.analysis_result() else {
-        ui.label(
-            egui::RichText::new("(no current result \u{2014} solve first)").color(text.stale),
-        );
+        ui.label(egui::RichText::new("(no current result \u{2014} solve first)").color(text.stale));
         return;
     };
     // Only a linear static result carries factored design forces.  A mode
@@ -178,10 +176,7 @@ pub fn design_view(app: &ViewportApp, ui: &mut egui::Ui) {
             DesignScope::envelope(combo.name.clone(), &payload.diagrams)
         }
         Some(combo) => DesignScope::combination(combo.name.clone(), &loads),
-        None => DesignScope::case(
-            app.project.active_result_name().unwrap_or_default(),
-            &loads,
-        ),
+        None => DesignScope::case(app.project.active_result_name().unwrap_or_default(), &loads),
     };
 
     let settings = DesignSettings {
@@ -212,13 +207,15 @@ pub fn show(ui: &mut egui::Ui, run: &DesignRun, dark: bool) {
         theme::small(format!(
             "Governing forces are sampled along each member ({} positions plus every \
              point-load position), not read at its ends.  Section properties \u{2014} A, \
-             I_y, I_z and the elastic moduli W_y, W_z \u{2014} are computed from the section \
-             definition by the section-properties crate; the definition is read from the \
-             section table's name (e.g. IPE300 or RECT 100\u{00d7}200) and must reproduce \
-             the table's A/Iy/Iz.  The shear area A_w is GB 50017's web area per family: \
-             I/H h_w\u{00b7}t_w, box h_w\u{00b7}(2t), solid rectangle A.  Shapes with no \
-             web area (circle, tube, triangle) are skipped.  f = fy / \u{03b3}R with \
-             \u{03b3}R = {RESISTANCE_FACTOR}.",
+             I_y, I_z, the elastic moduli W_y, W_z and the static moments S_y, S_z \u{2014} \
+             are computed from the section definition by the section-properties crate; the \
+             definition is read from the section table's name (e.g. IPE300 or RECT \
+             100\u{00d7}200) and must reproduce the table's A/Iy/Iz.  Shear is GB 50017-2017 \
+             6.1.3's \u{03c0} = V\u{00b7}S/(I\u{00b7}t_w) \u{2264} f_v \u{2014} the \u{03c0} \u{2018}peak\u{2019} web stress, not \
+             the average V/(A_w\u{00b7}f_v) \u{2014} with t_w the family's web thickness and \
+             f_v = 0.58f (an approximation of GB Table 4.4.1's tabulated f_v).  Shapes with \
+             no web (circle, tube, triangle) are skipped, never checked with A_w = A.  \
+             f = fy / \u{03b3}R with \u{03b3}R = {RESISTANCE_FACTOR}.",
             design::SAMPLE_COUNT,
         ))
         .color(text.help),
@@ -254,8 +251,10 @@ fn disclaimer(ui: &mut egui::Ui, run: &DesignRun, text: &TextPalette) {
                     .strong(),
             );
             ui.label(
-                theme::small("These limit states are NOT implemented (verbatim from design-codes):")
-                    .color(text.stale),
+                theme::small(
+                    "These limit states are NOT implemented (verbatim from design-codes):",
+                )
+                .color(text.stale),
             );
             for item in &run.not_implemented {
                 ui.label(theme::small(format!("\u{2022} {item}")).color(text.stale));
@@ -291,7 +290,11 @@ fn table(ui: &mut egui::Ui, run: &DesignRun, text: &TextPalette) {
                     .selectable_label(is_selected, theme::mono(format!("M{}", row.member.0)))
                     .clicked()
                 {
-                    let next = if is_selected { None } else { Some(row.member.0) };
+                    let next = if is_selected {
+                        None
+                    } else {
+                        Some(row.member.0)
+                    };
                     ui.data_mut(|data| match next {
                         Some(id) => data.insert_temp(selected_key, id),
                         None => data.remove::<u32>(selected_key),
@@ -348,17 +351,21 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
         ))
         .color(text.help),
     );
-    // Where the section properties came from, and the family's A_w rule.
+    // Where the section properties came from, and the family's web rule.
     let section = &checked.input.section;
     ui.label(
         theme::small(format!(
             "computed from the section definition: W_y = {:.4e} m\u{00b3}, W_z = {:.4e} m\u{00b3}, \
-             A = {:.4e} m\u{00b2}  \u{b7}  A_w = h_w\u{00b7}t_w = {:.4e} m\u{00b2} ({})",
+             A = {:.4e} m\u{00b2}  \u{b7}  S_y = {:.4e} m\u{00b3} (clause 6.1.3's S, first moment \
+             of the area above the neutral axis)  \u{b7}  t_w = {:.4e} m, A_w = h_w\u{00b7}t_w = \
+             {:.4e} m\u{00b2} ({})",
             section.wy,
             section.wz,
             section.area,
+            section.sy,
+            section.tw,
             section.web_area(),
-            web_area_rule(checked.section_kind),
+            web_rule(checked.section_kind),
         ))
         .color(text.help),
     );
@@ -397,20 +404,28 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
 fn unit_of(name: &str) -> &'static str {
     match name {
         "bending_major" => "N\u{b7}m",
+        // Clause 6.1.3 is a *stress* inequality, so the reported demand and
+        // capacity are \u{03c0} and f_v, not V and a shear force.
+        "shear" => "Pa",
         // The interaction is dimensionless: `capacity == 1.0`.
         "combined_axial_bending" => "",
         _ => FORCE_UNIT,
     }
 }
 
-/// The GB 50017 web-area rule that produced this member's `A_w`.
-fn web_area_rule(kind: SectionKind) -> &'static str {
+/// The GB 50017 web rule that produced this member's `t_w` (and, for context,
+/// `h_w`).  The clause 6.1.3 peak check divides by `t_w`; `A_w` is reported
+/// only so the web geometry is visible.
+fn web_rule(kind: SectionKind) -> &'static str {
     match kind {
-        SectionKind::IBeam => "GB 50017 web area, h_w = h \u{2212} 2t_f",
-        SectionKind::Box => "GB 50017 web area, both webs, h_w = h \u{2212} 2t",
-        SectionKind::Rectangle => "GB 50017 web area, the whole solid section",
-        // Unreachable for a checked member: these families are skipped.
-        SectionKind::Circle | SectionKind::Tube | SectionKind::Triangle => "no GB web area",
+        SectionKind::IBeam => "t_w = web thickness, one web, h_w = h \u{2212} 2t_f",
+        SectionKind::Box => "t_w = 2t, both webs, h_w = h \u{2212} 2t",
+        SectionKind::Rectangle => "t_w = b, the whole solid section is the web",
+        // Unreachable for a checked member: these families have no web and are
+        // skipped with a named reason.
+        SectionKind::Circle | SectionKind::Tube | SectionKind::Triangle => {
+            "no GB web \u{2014} skipped"
+        }
     }
 }
 
@@ -418,9 +433,7 @@ fn web_area_rule(kind: SectionKind) -> &'static str {
 fn skipped(ui: &mut egui::Ui, run: &DesignRun, text: &TextPalette) {
     ui.add_space(6.0);
     ui.separator();
-    ui.label(
-        theme::body(format!("Skipped members ({})", run.skipped.len())).strong(),
-    );
+    ui.label(theme::body(format!("Skipped members ({})", run.skipped.len())).strong());
     if run.skipped.is_empty() {
         ui.label(theme::small("(none \u{2014} every member was checked)").color(text.help));
         return;
@@ -441,8 +454,10 @@ fn skipped(ui: &mut egui::Ui, run: &DesignRun, text: &TextPalette) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use design_codes::{check_member, DesignInput, MemberForces, SteelMaterial, SteelSection};
-    use viewport_poc::design::{DesignSkip, DesignSource, NOT_IMPLEMENTED, PASSING_IS_NOT_ADEQUACY};
+    use design_codes::{DesignInput, MemberForces, SteelMaterial, SteelSection, check_member};
+    use viewport_poc::design::{
+        DesignSkip, DesignSource, NOT_IMPLEMENTED, PASSING_IS_NOT_ADEQUACY,
+    };
 
     /// A checked member whose bending utilisation is exactly `utilization`
     /// (the crate computes `demand / capacity` from the numbers below, so the
@@ -455,6 +470,11 @@ mod tests {
             wz: 2.0e-4,
             iy: 1.0e-4,
             iz: 2.0e-5,
+            // Rectangle-consistent static moments (b = 0.1, h = 0.2): the
+            // fixture only needs them positive and finite, but using the
+            // closed form keeps it recognisable as a real section.
+            sy: 5.0e-4,
+            sz: 2.5e-4,
             tw: 0.01,
             hw: 0.4,
         };
@@ -484,7 +504,10 @@ mod tests {
         }
     }
 
-    fn run_with(members: Vec<MemberDesignInput>, skipped: Vec<(MemberId, DesignSkip)>) -> DesignRun {
+    fn run_with(
+        members: Vec<MemberDesignInput>,
+        skipped: Vec<(MemberId, DesignSkip)>,
+    ) -> DesignRun {
         DesignRun {
             checked: members,
             skipped,
@@ -510,6 +533,17 @@ mod tests {
 
     /// Draw the panel once headlessly and return every string it painted.
     fn rendered(run: &DesignRun) -> String {
+        paint(None, run)
+    }
+
+    /// As [`rendered`], but with `member` pre-selected, so the per-member
+    /// detail block (the moduli, `S_y`, `t_w` and every check's clause line) is
+    /// painted too.
+    fn rendered_selecting(run: &DesignRun, member: u32) -> String {
+        paint(Some(member), run)
+    }
+
+    fn paint(selected_member: Option<u32>, run: &DesignRun) -> String {
         let ctx = egui::Context::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -520,7 +554,14 @@ mod tests {
         };
         let output = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| show(ui, run, true));
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if let Some(member) = selected_member {
+                        ui.data_mut(|data| {
+                            data.insert_temp(egui::Id::new(SELECTED_ID), member);
+                        });
+                    }
+                    show(ui, run, true);
+                });
             });
         });
         let mut text = String::new();
@@ -619,7 +660,8 @@ mod tests {
 
     /// The panel must state where the section properties came from.  The old
     /// equivalent-rectangle wording is gone, the computed source is named, and
-    /// the per-family web-area rule is spelled out.
+    /// the **shear form** is spelled out: clause 6.1.3's peak, not the average
+    /// web stress, with `f_v`'s assumption stated.
     #[test]
     fn panel_labels_the_property_source() {
         let run = run_with(vec![fake_member(0, 0.4)], Vec::new());
@@ -639,12 +681,100 @@ mod tests {
             "the crate that computes them must be named; painted: {painted}"
         );
         assert!(
-            painted.contains("A_w is GB 50017's web area per family"),
-            "the shear-area rule must be stated; painted: {painted}"
+            painted.contains("the static moments S_y, S_z"),
+            "the static moments must be named as part of the computed source; painted: {painted}"
+        );
+
+        // Selecting the member paints the per-member line, where S_y's value and
+        // the family's web rule appear.
+        let detail = rendered_selecting(&run, 0);
+        assert!(
+            detail.contains("S_y = ") && detail.contains("6.1.3's S"),
+            "S_y and its meaning must be shown for the member; painted: {detail}"
         );
         assert!(
-            painted.contains("I/H h_w\u{00b7}t_w") && painted.contains("solid rectangle A"),
-            "the family rules must be listed; painted: {painted}"
+            detail.contains("t_w = ") && detail.contains("A_w = h_w\u{b7}t_w ="),
+            "the web geometry must be shown; painted: {detail}"
+        );
+    }
+
+    // ── 7c. The shear form and the skips ────────────────────────────────
+
+    /// The panel must name the shear **form** it reports (clause 6.1.3's peak,
+    /// `τ = V·S/(I·t_w) ≤ f_v`), must not call it an average web stress, must
+    /// state the `f_v` assumption — and must list any member whose shear check
+    /// was skipped, with its reason.
+    #[test]
+    fn panel_reports_the_shear_form_and_skips() {
+        let run = run_with(
+            vec![fake_member(0, 0.4)],
+            vec![
+                (MemberId(7), DesignSkip::NoWebArea),
+                (MemberId(9), DesignSkip::NoSection),
+            ],
+        );
+        let painted = rendered(&run);
+        let lower = painted.to_lowercase();
+
+        // The form, with its clause.
+        assert!(
+            painted.contains("6.1.3"),
+            "the shear clause must be named; painted: {painted}"
+        );
+        assert!(
+            painted.contains("V\u{b7}S/(I\u{b7}t_w)"),
+            "the peak expression must be shown; painted: {painted}"
+        );
+        assert!(
+            painted.contains("peak"),
+            "the form must be identified as the peak web stress; painted: {painted}"
+        );
+        // The average form must not be described as what is checked.
+        assert!(
+            !lower.contains("web-area simplification"),
+            "the removed average-web form must not be described as the check; painted: {painted}"
+        );
+        // The f_v assumption, stated rather than implied.
+        assert!(
+            painted.contains("f_v = 0.58f"),
+            "f_v must be stated; painted: {painted}"
+        );
+        assert!(
+            lower.contains("approximation of gb table 4.4.1"),
+            "the f_v assumption must be labelled as one; painted: {painted}"
+        );
+
+        // Skipped members and their reasons are listed, never omitted.
+        assert!(
+            painted.contains("Skipped members (2)"),
+            "painted: {painted}"
+        );
+        assert!(
+            painted.contains(DesignSkip::NoWebArea.reason()),
+            "the no-web reason must be shown verbatim; painted: {painted}"
+        );
+        assert!(
+            painted.contains(DesignSkip::NoSection.reason()),
+            "every skip reason must be shown; painted: {painted}"
+        );
+        assert!(painted.contains("M7") && painted.contains("M9"));
+        // … and the reason says *why* the shear check is missing, not just
+        // "skipped".
+        assert!(
+            DesignSkip::NoWebArea.reason().contains("t_w"),
+            "the no-web reason must name the quantity the peak form needs"
+        );
+
+        // The per-check detail line must also name the form, so the number can
+        // never be read without its expression.
+        let detail = rendered_selecting(&run, 0);
+        assert!(
+            detail.contains("6.1.3 (peak web stress)"),
+            "each check's detail must name clause 6.1.3 and the peak form; painted: {detail}"
+        );
+        assert!(
+            detail.contains("\u{03c0} = V\u{b7}S/(I\u{b7}t_w)"),
+            "the substituted expression must be shown; painted: {detail}"
         );
     }
 
@@ -768,7 +898,10 @@ mod tests {
             ],
         );
         let painted = rendered(&run);
-        assert!(painted.contains("Skipped members (2)"), "painted: {painted}");
+        assert!(
+            painted.contains("Skipped members (2)"),
+            "painted: {painted}"
+        );
         assert!(painted.contains("M7") && painted.contains("M9"));
         assert!(
             painted.contains(DesignSkip::NoSection.reason()),

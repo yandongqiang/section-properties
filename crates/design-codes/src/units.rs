@@ -46,6 +46,10 @@ pub struct SteelSectionMm {
     pub iy: f64,
     /// Second moment of area about the minor axis `I_z` \[mm⁴\].
     pub iz: f64,
+    /// Static moment of area about the major-axis neutral axis `S_y` \[mm³\].
+    pub sy: f64,
+    /// Static moment of area about the minor-axis neutral axis `S_z` \[mm³\].
+    pub sz: f64,
     /// Web thickness `t_w` \[mm\].
     pub tw: f64,
     /// Web depth between flange roots `h_w` \[mm\].
@@ -62,6 +66,8 @@ impl SteelSectionMm {
         wz: f64,
         iy: f64,
         iz: f64,
+        sy: f64,
+        sz: f64,
         tw: f64,
         hw: f64,
     ) -> Self {
@@ -72,6 +78,8 @@ impl SteelSectionMm {
             wz,
             iy,
             iz,
+            sy,
+            sz,
             tw,
             hw,
         }
@@ -89,6 +97,8 @@ impl SteelSectionMm {
             wz: self.wz * MM3_TO_M3,
             iy: self.iy * MM4_TO_M4,
             iz: self.iz * MM4_TO_M4,
+            sy: self.sy * MM3_TO_M3,
+            sz: self.sz * MM3_TO_M3,
             tw: self.tw * MM_TO_M,
             hw: self.hw * MM_TO_M,
         }
@@ -109,14 +119,20 @@ mod tests {
 
     #[test]
     fn each_dimension_converts_with_its_own_power() {
-        let si =
-            SteelSectionMm::new(1.0e6, 1.0e6, 1.0e9, 1.0e9, 1.0e12, 1.0e12, 1.0e3, 1.0e3).to_si();
+        let si = SteelSectionMm::new(
+            1.0e6, 1.0e6, 1.0e9, 1.0e9, 1.0e12, 1.0e12, 5.0e8, 2.0e8, 1.0e3, 1.0e3,
+        )
+        .to_si();
         assert_eq!(si.area, 1.0);
         assert_eq!(si.area_net, 1.0);
         assert_eq!(si.wy, 1.0);
         assert_eq!(si.wz, 1.0);
         assert_eq!(si.iy, 1.0);
         assert_eq!(si.iz, 1.0);
+        // The static moments are mm³ like the moduli, so they use the *same*
+        // factor — a m³/mm³ slip would scale `V·S/(I·t_w)` by 1000.
+        assert_eq!(si.sy, 0.5);
+        assert_eq!(si.sz, 0.2);
         assert_eq!(si.tw, 1.0);
         assert_eq!(si.hw, 1.0);
     }

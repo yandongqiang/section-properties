@@ -506,12 +506,15 @@ impl SectionDef {
         let iy = geo.ix;
         let iz = geo.iy;
         let e = material.youngs_modulus;
+        let (sy, sz) = static_moments_about(&section, [centroid.x, centroid.y]);
 
         let props = GeometryProperties {
             area: geo.area,
             iy,
             iz,
             ixy: geo.ixy,
+            sy,
+            sz,
             i11: principal.i11,
             i22: principal.i22,
             phi: principal.phi,
@@ -800,6 +803,16 @@ pub struct GeometryProperties {
     pub iz: f64,
     /// Product of inertia `m⁴`.
     pub ixy: f64,
+    /// Static moment of the area **above** the neutral axis, about that axis:
+    /// the `S` of GB 50017-2017 clause 6.1.3, for bending about the member's
+    /// local y axis. `m³`.
+    ///
+    /// See [`static_moments`] for the precise definition and the integration.
+    pub sy: f64,
+    /// Static moment of the area **right of** the neutral axis, about that
+    /// axis: clause 6.1.3's `S` for bending about the member's local z axis.
+    /// `m³`.
+    pub sz: f64,
     /// Major principal second moment `m⁴`.
     pub i11: f64,
     /// Minor principal second moment `m⁴`.
@@ -845,6 +858,150 @@ pub fn outline(section: &Section) -> Vec<Vec<[f64; 2]>> {
         loops.push(hole.vertices.iter().map(|p| [p.x, p.y]).collect());
     }
     loops
+}
+
+// ── Static moment of area (GB 50017-2017 clause 6.1.3) ─────────────────
+
+/// Static moments of area about the centroidal axes, `(S_y, S_z)` in **m³**.
+///
+/// # Definition
+///
+/// `S` is the **first moment of area of the part of the section on one side
+/// of the neutral axis, about that axis** — the quantity GB 50017-2017 clause
+/// 6.1.3 names `S` in the shear expression `τ = V·S / (I·t_w)`:
+///
+/// ```text
+/// S_y = ∫∫ ( y ≥ y_NA )  (y − y_NA) dA     about the horizontal NA
+/// S_z = ∫∫ ( x ≥ x_NA )  (x − x_NA) dA     about the vertical NA
+/// ```
+///
+/// "One side" is the part **above** the axis (`y ≥ y_NA`, `x ≥ x_NA`), so for a
+/// doubly symmetric section `S` is half of `Σ A_i·y_i` over the whole section —
+/// the standard published value (e.g. `S = 232.2 cm³` for an IPE300). Both are
+/// non-negative by construction and measured in **m³** (the crate's SI unit for
+/// section moduli and the first moment).
+///
+/// # Axis naming
+///
+/// The subscripts follow this module's axis mapping (see the module docs), in
+/// which the app's `Iy` is the crate's `ixx` — the second moment taken about
+/// the section's horizontal `x` axis. `S_y` is its companion: the lever arm is
+/// the section-frame **`y`** ordinate, i.e. the same lever arm whose square
+/// gives `I_y`. `S_z` is likewise the companion of `I_z` (= the crate's `iyy`),
+/// with lever arm `x`.
+///
+/// # How it is integrated
+///
+/// The **same polygon machinery** as [`SectionDef::compute_geometry`]: the
+/// section's loops (outer boundary plus holes, holes wound oppositely) are
+/// shifted so the neutral axis is the line `y = 0` / `x = 0`, each loop is
+/// clipped to the half-plane on one side of that axis
+/// (Sutherland–Hodgman), and the first moment of every clipped loop is
+/// evaluated by the shoelace form `∫ y dA = ⅙ Σ (y_i + y_{i+1})·cross_i`. The
+/// signed integrals of the clipped loops are then summed, so a hole
+/// contributes negatively without any special case.
+///
+/// The result is **shape-agnostic**: it is a plain polygon integral, so it is
+/// correct for every section this crate can build (and for a custom outline),
+/// with no per-family formula anywhere. Closed forms for a rectangle and an
+/// I-section are checked against it in the tests below.
+///
+/// Returns `None` when the centroid cannot be located (degenerate area).
+#[must_use]
+pub fn static_moments(section: &Section) -> Option<(f64, f64)> {
+    let centroid = section.try_centroid()?;
+    Some(static_moments_about(section, [centroid.x, centroid.y]))
+}
+
+/// [`static_moments`] for an already-located centroid, avoiding a second
+/// centroid solve when the caller has one.
+pub(crate) fn static_moments_about(section: &Section, centroid: [f64; 2]) -> (f64, f64) {
+    let mut sy = 0.0;
+    let mut sz = 0.0;
+    for points in outline(section) {
+        // Neutral axis → origin, so the axis itself is `y = 0` / `x = 0`.
+        let shifted: Vec<[f64; 2]> = points
+            .iter()
+            .map(|p| [p[0] - centroid[0], p[1] - centroid[1]])
+            .collect();
+        sy += first_moment_y(&clip_positive_y(&shifted));
+        sz += first_moment_x(&clip_positive_x(&shifted));
+    }
+    (sy, sz)
+}
+
+/// Signed first moment `∫∫ y dA` of one closed loop about `y = 0`, in m³.
+///
+/// Shoelace form: `∫ y dA = ⅙ Σ (y_i + y_{i+1})·(x_i·y_{i+1} − x_{i+1}·y_i)`.
+/// The sign follows the loop's winding, which is exactly how a hole is
+/// subtracted without a special case.
+fn first_moment_y(loop_points: &[[f64; 2]]) -> f64 {
+    let n = loop_points.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for i in 0..n {
+        let [x1, y1] = loop_points[i];
+        let [x2, y2] = loop_points[(i + 1) % n];
+        sum += (y1 + y2) * (x1 * y2 - x2 * y1);
+    }
+    sum / 6.0
+}
+
+/// Signed first moment `∫∫ x dA` of one closed loop about `x = 0`, in m³.
+fn first_moment_x(loop_points: &[[f64; 2]]) -> f64 {
+    let n = loop_points.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for i in 0..n {
+        let [x1, y1] = loop_points[i];
+        let [x2, y2] = loop_points[(i + 1) % n];
+        sum += (x1 + x2) * (x1 * y2 - x2 * y1);
+    }
+    sum / 6.0
+}
+
+/// Sutherland–Hodgman clip of a closed loop to the half-plane `y ≥ 0`.
+///
+/// The input must already be shifted so the neutral axis is `y = 0`. The
+/// result is the boundary of `loop ∩ {y ≥ 0}` with the winding preserved, so
+/// its signed integrals are the first moments of that clipped region. A loop
+/// entirely outside yields an empty result.
+fn clip_positive_y(loop_points: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    clip_half_plane(loop_points, |p| p[1])
+}
+
+/// Sutherland–Hodgman clip of a closed loop to the half-plane `x ≥ 0`.
+fn clip_positive_x(loop_points: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    clip_half_plane(loop_points, |p| p[0])
+}
+
+/// Shared half-plane clip against the line `coord = 0`, keeping `coord ≥ 0`.
+fn clip_half_plane(loop_points: &[[f64; 2]], coord: impl Fn(&[f64; 2]) -> f64) -> Vec<[f64; 2]> {
+    let n = loop_points.len();
+    let mut out = Vec::with_capacity(n + 2);
+    if n < 3 {
+        return out;
+    }
+    for i in 0..n {
+        let p1 = loop_points[i];
+        let p2 = loop_points[(i + 1) % n];
+        let (c1, c2) = (coord(&p1), coord(&p2));
+        let (in1, in2) = (c1 >= 0.0, c2 >= 0.0);
+        if in1 {
+            out.push(p1);
+        }
+        if in1 != in2 {
+            // Edge crosses the axis: insert the intersection point. `c1 - c2`
+            // is non-zero here because the endpoints are on opposite sides.
+            let t = c1 / (c1 - c2);
+            out.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]);
+        }
+    }
+    out
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────
@@ -908,6 +1065,111 @@ mod tests {
         // matching the app's default member sections (Iy > Iz).
         let (_, p) = rect(100.0, 200.0).compute_geometry().unwrap();
         assert!(p.iy > p.iz);
+    }
+
+    /// The static moment `S` of GB 50017-2017 clause 6.1.3, against two
+    /// independent closed forms — the polygon integration must reproduce both
+    /// to `1e-9` relative.
+    ///
+    /// **Definition under test** (see [`static_moments`]): the first moment of
+    /// the area on **one** side of the neutral axis, about that axis, in m³.
+    #[test]
+    fn static_moment_matches_closed_form() {
+        // ── Rectangle b × h: S = ∫ y dA over the half above the NA ────────
+        // S_y = b·h²/8 and S_z = h·b²/8 (levers arm: y and x respectively).
+        let (b, h) = (0.1_f64, 0.2_f64);
+        let (_, p) = rect(100.0, 200.0).compute_geometry().unwrap();
+        let want_sy = b * h * h / 8.0;
+        let want_sz = h * b * b / 8.0;
+        assert!(
+            (p.sy - want_sy).abs() / want_sy <= 1e-9,
+            "rectangle S_y {} != b·h²/8 = {want_sy}",
+            p.sy
+        );
+        assert!(
+            (p.sz - want_sz).abs() / want_sz <= 1e-9,
+            "rectangle S_z {} != h·b²/8 = {want_sz}",
+            p.sz
+        );
+        // The classic identity `S = ¾·W` for a rectangle, which is what makes
+        // clause 6.1.3's peak equal to `1.5·V/A`: S/(I/t_w) = (¾W)/(W·2/3) …
+        // in the limit I/(S/t_w) = (b·h³/12)/(b·h²/8) = (2/3)h, so
+        // τ = V·S/(I·t_w) = 1.5·V/A.
+        let w_y = p.iy / (h / 2.0);
+        assert!(
+            (p.sy - 0.75 * w_y).abs() / (0.75 * w_y) <= 1e-9,
+            "S_y = 3W_y/4 for a rectangle: {} vs {}",
+            p.sy,
+            0.75 * w_y
+        );
+
+        // ── I-section: the flange + web sum above the NA ──────────────────
+        // Fillet-free, so the closed form below is exact for the polygon the
+        // crate builds.  h, b in mm; t_f = flange, t_w = web.
+        let def = SectionDef {
+            kind: SectionKind::IBeam,
+            params: SectionParams {
+                height: 300.0,
+                width: 150.0,
+                web_thickness: 7.0,
+                thickness: 10.0,
+                radius: 0.0,
+                ..SectionKind::IBeam.default_params()
+            },
+            material: SectionMaterial::default(),
+        };
+        let (hh, bb, tf, tw) = (0.300_f64, 0.150_f64, 0.010_f64, 0.007_f64);
+        let (_, i) = def.compute_geometry().unwrap();
+
+        // Above the NA: the whole top flange plus the upper half of the web.
+        //   S_y = b·t_f·(h/2 − t_f/2) + t_w·(h/2 − t_f)²/2
+        let flange = bb * tf * (hh / 2.0 - tf / 2.0);
+        let web = tw * (hh / 2.0 - tf).powi(2) / 2.0;
+        let want_iy_s = flange + web;
+        assert!(
+            (i.sy - want_iy_s).abs() / want_iy_s <= 1e-9,
+            "I-section S_y {} != flange {} + web {} = {want_iy_s}",
+            i.sy,
+            flange,
+            web
+        );
+        // S_z: half of each flange plus the right half of the web, lever arm x.
+        //   S_z = t_f·b²/4 + (h − 2·t_f)·t_w²/8
+        let want_iz_s = tf * bb * bb / 4.0 + (hh - 2.0 * tf) * tw * tw / 8.0;
+        assert!(
+            (i.sz - want_iz_s).abs() / want_iz_s <= 1e-9,
+            "I-section S_z {} != t_f·b²/4 + (h − 2t_f)·t_w²/8 = {want_iz_s}",
+            i.sz
+        );
+
+        // ── Box: the hole must be *subtracted*, not added ─────────────────
+        // SHS 100×100×5.  About the vertical axis:
+        //   outer half  = h·(b/2)²/2 ,  hole half = (h−2t)·((b−2t)/2)²/2
+        // with the same figures about the horizontal axis (the box is square).
+        let box_def = def_of(SectionKind::Box);
+        let (bh, bt) = (0.100_f64, 0.005_f64);
+        let (_, x) = box_def.compute_geometry().unwrap();
+        let want_box =
+            bh * (bh / 2.0).powi(2) / 2.0 - (bh - 2.0 * bt) * ((bh - 2.0 * bt) / 2.0).powi(2) / 2.0;
+        assert!(
+            (x.sy - want_box).abs() / want_box <= 1e-9,
+            "box S_y {} != outer half − hole half = {want_box}",
+            x.sy
+        );
+        assert!(
+            (x.sz - want_box).abs() / want_box <= 1e-9,
+            "box S_z {} != outer half − hole half = {want_box}",
+            x.sz
+        );
+
+        // Shape-agnostic: a hollow box and a circle are computed by the same
+        // polygon integral, with no per-family formula anywhere.
+        for kind in SectionKind::ALL {
+            let built = def_of(kind).build_section().unwrap();
+            let (sy, sz) = static_moments(&built).unwrap_or_else(|| panic!("{kind:?}: centroid"));
+            assert!(sy > 0.0 && sz > 0.0, "{kind:?}: S = ({sy}, {sz})");
+            assert!(sy.is_finite() && sz.is_finite(), "{kind:?}");
+        }
     }
 
     #[test]

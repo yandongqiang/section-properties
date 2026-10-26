@@ -16,6 +16,7 @@
 //!         area: 1.0e-2, area_net: 1.0e-2,
 //!         wy: 1.0e-3, wz: 2.0e-4,
 //!         iy: 1.0e-4, iz: 2.0e-5,
+//!         sy: 8.0e-4, sz: 2.0e-4,
 //!         tw: 0.01, hw: 0.4,
 //!     },
 //!     SteelMaterial { fy: 235.0e6, f: 215.0e6, e: 206.0e9, g: 79.0e9 },
@@ -33,7 +34,7 @@
 //! |---|---|
 //! | length, width, thickness | m |
 //! | area | m² |
-//! | section modulus | m³ |
+//! | section modulus, static moment of area | m³ |
 //! | second moment of area | m⁴ |
 //! | force | N |
 //! | moment | N·m |
@@ -57,6 +58,12 @@
 //!   sections and does not decide that for you.
 //! - **Lateral-torsional buckling of unrestrained beams.** The bending check is
 //!   a cross-section strength check only; there is no `φ_b` stability reduction.
+//! - **Web shear buckling, and the post-buckling strength of a stiffened web.**
+//!   The shear check is the elastic peak `τ = V·S/(I·t_w)` with `f_v` as
+//!   tabulated. Neither a shear-buckling reduction nor a tension-field /
+//!   post-buckling capacity (GB 50017-2017 clause 6.4, and the stiffened-web
+//!   rules of 7.4) is implemented, so a slender or stiffened web is checked
+//!   with more strength than the code allows it.
 //! - **Overall stability of compression members in biaxial bending with
 //!   second-order effects** (GB 50017-2017 clause 8.2). The combined check here
 //!   is the cross-section interaction of clause 8.1.1.
@@ -69,6 +76,22 @@
 //! means the implemented subset is satisfied. Requests for an unimplemented
 //! limit state are rejected with [`DesignError::UnimplementedLimitState`] rather
 //! than silently returning a pass — see [`DesignOptions`].
+//!
+//! # Stated assumptions
+//!
+//! Beyond the scope list above, these are the assumptions a report rests on:
+//!
+//! - **`f_v = 0.58 f` is an approximation of a tabulated value.** GB 50017-2017
+//!   Table 4.4.1 publishes `f_v` in its own column; the two differ by
+//!   −0.92 % … +1.94 %, and `0.58 f` is the *higher* one in 18 of the 21 rows.
+//!   The tabulated row cannot be selected because [`SteelMaterial`] carries
+//!   neither the grade nor the plate thickness, so the ratio is kept as an
+//!   explicit assumption. [`gb50017::SHEAR_STRENGTH_RATIO`] and
+//!   [`gb50017::TABLE_4_4_1`] carry the audit trail.
+//! - **The shear check is a strong-axis form applied to the resultant** of both
+//!   shear components, and it **requires a web** — see [`gb50017::shear`].
+//! - **Forces are already factored** and `f` already carries `γ_R`; neither is
+//!   reduced again.
 //!
 //! # Safety factors
 //!
@@ -148,7 +171,22 @@ pub struct SteelSection {
     /// Second moment of area about the minor axis `I_z` \[m⁴\]. The radius of
     /// gyration is derived as `√(I_z/A)`; do not pass a radius here.
     pub iz: f64,
-    /// Web thickness `t_w` \[m\].
+    /// Static moment of area on one side of the neutral axis, about that axis:
+    /// clause 6.1.3's `S` for bending about the major axis \[m³\].
+    ///
+    /// Define it as `∫∫ (y ≥ y_NA) (y − y_NA) dA`, i.e. the first moment of
+    /// the area **above** the neutral axis — half of the whole-section
+    /// first moment for a doubly symmetric section. It is what makes
+    /// `V·S/(I·t_w)` the peak web shear stress, so it must be the same lever
+    /// arm whose square gives [`iy`](Self::iy).
+    pub sy: f64,
+    /// Static moment of area on one side of the neutral axis, about that axis:
+    /// clause 6.1.3's `S` for bending about the minor axis \[m³\], lever arm
+    /// `x`. Carried so a minor-axis check needs no new plumbing; the
+    /// implemented [`shear`](gb50017::shear) uses [`sy`](Self::sy).
+    pub sz: f64,
+    /// Web thickness `t_w` \[m\]. **Required** by the shear check: a section
+    /// without a web cannot be described to this crate.
     pub tw: f64,
     /// Web depth between flange roots `h_w` \[m\].
     pub hw: f64,
@@ -165,6 +203,8 @@ impl SteelSection {
         wz: f64,
         iy: f64,
         iz: f64,
+        sy: f64,
+        sz: f64,
         tw: f64,
         hw: f64,
     ) -> Self {
@@ -175,14 +215,24 @@ impl SteelSection {
             wz,
             iy,
             iz,
+            sy,
+            sz,
             tw,
             hw,
         }
     }
 
-    /// Web area used by the shear check: `A_w = h_w · t_w` \[m²\].
+    /// Web area `A_w = h_w · t_w` \[m²\] — **descriptive only**.
     ///
-    /// The shear contribution of the flanges is conservatively ignored.
+    /// **No implemented check uses it.** [`gb50017::shear`] is clause 6.1.3's
+    /// peak form `τ = V·S/(I·t_w)`, which needs `S` and `t_w`, not the web
+    /// area. It is kept because `h_w`/`t_w` describe the section, the adapter
+    /// uses them to decide whether a web exists at all (and refuses when it
+    /// does not), and the report renders the web area.
+    ///
+    /// The removed average-web form `V/(A_w·f_v)` was *not* conservative for
+    /// every shape — see [`gb50017::shear`] for why `A_w` cannot be used as a
+    /// substitute for `S`.
     pub fn web_area(&self) -> f64 {
         self.hw * self.tw
     }
@@ -448,6 +498,10 @@ fn validate(input: &DesignInput) -> Result<(), DesignError> {
     require_positive("section.wz", input.section.wz)?;
     require_positive("section.iy", input.section.iy)?;
     require_positive("section.iz", input.section.iz)?;
+    require_positive("section.sy", input.section.sy)?;
+    require_positive("section.sz", input.section.sz)?;
+    // `tw` and `hw` are what make the section have a web at all; the shear
+    // check divides by `tw`, and a section with no web must never reach here.
     require_positive("section.tw", input.section.tw)?;
     require_positive("section.hw", input.section.hw)?;
 
