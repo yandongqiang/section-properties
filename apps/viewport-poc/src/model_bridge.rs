@@ -1130,6 +1130,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             e: material.e,
             g: material.shear_modulus(),
             rho: material.rho,
+            alpha: material.thermal_expansion,
         })
         .collect();
 
@@ -2029,6 +2030,22 @@ pub fn frame_load_cases(
                 f_x: load.fx,
                 f_y: load.fy,
                 f_z: load.fz,
+            })
+            .map_err(load_build)?;
+        }
+
+        for (member, load, c) in edit.member_temperature_loads_all() {
+            if *c != case_def.id {
+                continue;
+            }
+            let idx = edit
+                .member_index(*member)
+                .ok_or(EditError::MemberNotFound(*member))?;
+            case.add_member_load(FrameMemberLoad::Temperature {
+                member_idx: idx,
+                delta_t: load.delta_t,
+                grad_y: load.grad_y,
+                grad_z: load.grad_z,
             })
             .map_err(load_build)?;
         }

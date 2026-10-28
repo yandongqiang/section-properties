@@ -475,6 +475,7 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
         } else {
             match app.project.analysis_kind() {
                 AnalysisKind::Static => "Run the linear-static FEM solve",
+                AnalysisKind::StaticWithPDelta => "Run the P-Delta (geometric stiffness) solve",
                 AnalysisKind::Modal => "Run the modal (eigenvalue) solve",
                 AnalysisKind::Buckling => "Run the buckling (eigenvalue) solve",
                 AnalysisKind::ResponseSpectrum => "Run the response-spectrum solve",
@@ -586,7 +587,7 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     AnalysisKind::ResponseSpectrum => {
                         "Mass = member density \u{00d7} area; peak response is combined over modes."
                     }
-                    AnalysisKind::Static => "",
+                    AnalysisKind::Static | AnalysisKind::StaticWithPDelta => "",
                 };
                 ui.label(theme::small(extra).color(text.help));
             }
@@ -844,7 +845,7 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     for (id, name) in &cases {
         let selected = kind == ActiveResult::Case && active == *id;
         let prefix = match app.project.analysis_kind() {
-            AnalysisKind::Static => "Case: ",
+            AnalysisKind::Static | AnalysisKind::StaticWithPDelta => "Case: ",
             AnalysisKind::Modal | AnalysisKind::Buckling | AnalysisKind::ResponseSpectrum => "",
         };
         if ui

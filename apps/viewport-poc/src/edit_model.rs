@@ -160,6 +160,8 @@ pub struct EditMaterial {
     pub g: f64,
     /// Mass density `ρ` (kg/m³).
     pub rho: f64,
+    /// Coefficient of thermal expansion `α` (1/K), used by temperature loads.
+    pub alpha: f64,
 }
 
 /// A two-node **elastic link** between two nodes.
@@ -907,6 +909,56 @@ impl MemberPointLoad3D {
     }
 }
 
+// ── Member temperature load specification ───────────────────────────
+
+/// Uniform temperature change and through-depth gradients on a member.
+///
+/// `delta_t` is the uniform temperature change ΔT [K] (positive = heating).
+/// `grad_y = dT/dy` [K/m] bends the member about its local z axis.
+/// `grad_z = dT/dz` [K/m] bends the member about its local y axis.
+///
+/// The section's coefficient of thermal expansion `α` (from the material)
+/// supplies the thermal strain: axial `ε₀ = α·ΔT`, bending `κ_y = α·grad_y`,
+/// `κ_z = α·grad_z`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MemberTemperatureLoad3D {
+    pub delta_t: f64,
+    pub grad_y: f64,
+    pub grad_z: f64,
+}
+
+impl Default for MemberTemperatureLoad3D {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
+impl MemberTemperatureLoad3D {
+    pub fn new(delta_t: f64, grad_y: f64, grad_z: f64) -> Self {
+        Self {
+            delta_t,
+            grad_y,
+            grad_z,
+        }
+    }
+
+    pub fn zero() -> Self {
+        Self {
+            delta_t: 0.0,
+            grad_y: 0.0,
+            grad_z: 0.0,
+        }
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.delta_t == 0.0 && self.grad_y == 0.0 && self.grad_z == 0.0
+    }
+
+    pub fn is_finite(&self) -> bool {
+        self.delta_t.is_finite() && self.grad_y.is_finite() && self.grad_z.is_finite()
+    }
+}
+
 // ── Edit model ─────────────────────────────────────────────────────────
 
 /// Editable structural model with stable IDs.
@@ -944,6 +996,8 @@ pub struct EditModel {
     member_uniform_loads: Vec<(MemberId, MemberUniformLoad3D, LoadCaseId)>,
     /// Case-tagged member point loads: `(member, load, case)`.
     member_point_loads: Vec<(MemberId, MemberPointLoad3D, LoadCaseId)>,
+    /// Case-tagged member temperature loads: `(member, load, case)`.
+    member_temperature_loads: Vec<(MemberId, MemberTemperatureLoad3D, LoadCaseId)>,
     /// Two-node elastic links.
     springs: Vec<EditSpring>,
     /// Grounded springs.
@@ -998,6 +1052,7 @@ impl EditModel {
             nodal_loads: Vec::new(),
             member_uniform_loads: Vec::new(),
             member_point_loads: Vec::new(),
+            member_temperature_loads: Vec::new(),
             springs: Vec::new(),
             ground_springs: Vec::new(),
             shells: Vec::new(),
@@ -1067,6 +1122,7 @@ impl EditModel {
             nodal_loads,
             member_uniform_loads,
             member_point_loads,
+            member_temperature_loads: Vec::new(),
             springs: Vec::new(),
             ground_springs: Vec::new(),
             shells: Vec::new(),
@@ -2184,6 +2240,7 @@ impl EditModel {
             e,
             g,
             rho,
+            alpha: 0.0,
         });
         self.bump_revision();
         Ok(id)
@@ -2370,6 +2427,43 @@ impl EditModel {
         Ok(())
     }
 
+    /// Set the coefficient of thermal expansion `α` (1/K) on a material.
+    ///
+    /// All members using this material will pick up the new `α` on their next
+    /// property recompute (which this method triggers).
+    pub fn set_material_alpha(
+        &mut self,
+        material: MaterialId,
+        alpha: f64,
+    ) -> Result<(), EditError> {
+        if !alpha.is_finite() || alpha < 0.0 {
+            return Err(EditError::InvalidMaterial(format!(
+                "thermal expansion coefficient must be finite and non-negative, got {alpha}"
+            )));
+        }
+        let entry = self
+            .materials
+            .iter_mut()
+            .find(|m| m.id == material)
+            .ok_or(EditError::MaterialNotFound(material))?;
+        if entry.alpha == alpha {
+            return Ok(());
+        }
+        entry.alpha = alpha;
+        // Recompute all members that use this material.
+        let affected: Vec<MemberId> = self
+            .members
+            .iter()
+            .filter(|m| m.material_id == Some(material))
+            .map(|m| m.id)
+            .collect();
+        for mid in affected {
+            self.recompute_member_properties(mid)?;
+        }
+        self.bump_revision();
+        Ok(())
+    }
+
     /// Delete a section table entry.
     ///
     /// **Refused** while any member still references it: no cascade, no
@@ -2469,6 +2563,7 @@ impl EditModel {
         let mut iz;
         let mut j;
         let mut density;
+        let mut alpha;
         {
             let member = self
                 .members
@@ -2482,6 +2577,7 @@ impl EditModel {
             iz = member.section.iz();
             j = member.section.j();
             density = member.density;
+            alpha = member.section.alpha();
             if let Some(section_id) = member.section_id {
                 let section = self
                     .section(section_id)
@@ -2498,9 +2594,13 @@ impl EditModel {
                 e = material.e;
                 g = material.g;
                 density = material.rho;
+                alpha = material.alpha;
             }
         }
-        let section = FrameSection3D::new(e, g, area, iy, iz, j)
+        let mut section = FrameSection3D::new(e, g, area, iy, iz, j)
+            .map_err(|error| EditError::InvalidSection(error.to_string()))?;
+        section
+            .set_alpha(alpha)
             .map_err(|error| EditError::InvalidSection(error.to_string()))?;
         let member = self
             .members
@@ -2513,6 +2613,7 @@ impl EditModel {
             && member.section.iy() == iy
             && member.section.iz() == iz
             && member.section.j() == j
+            && member.section.alpha() == alpha
             && member.density == density;
         if unchanged {
             return Ok(false);
@@ -2594,6 +2695,7 @@ impl EditModel {
                 e: 200e9,
                 g: 80e9,
                 rho: DEFAULT_DENSITY,
+                alpha: 0.0,
             });
         }
     }
@@ -2650,6 +2752,7 @@ impl EditModel {
                 .into_iter()
                 .map(|(m, l)| (m, l, LoadCaseId(0)))
                 .collect(),
+            member_temperature_loads: Vec::new(),
             springs: Vec::new(),
             ground_springs: Vec::new(),
             shells: Vec::new(),
@@ -4339,6 +4442,13 @@ impl EditModel {
         &self.member_point_loads
     }
 
+    /// All member temperature loads across all cases (member ID + spec + case).
+    pub fn member_temperature_loads_all(
+        &self,
+    ) -> &[(MemberId, MemberTemperatureLoad3D, LoadCaseId)] {
+        &self.member_temperature_loads
+    }
+
     /// Does the member have any point loads in the active case?
     pub fn has_member_point_loads(&self, id: MemberId) -> bool {
         self.member_point_loads
@@ -4351,6 +4461,98 @@ impl EditModel {
         self.member_point_loads
             .iter()
             .filter(|(_, _, c)| *c == self.active_case)
+            .map(|(mid, load, _)| (*mid, *load))
+            .collect()
+    }
+
+    // ── Member temperature loads ─────────────────────────────────────
+
+    /// Set the temperature load on a member in the **active** case.
+    ///
+    /// Replaces any existing temperature load on that member in the active
+    /// case.  A zero load is stored (not removed) so the UI can display it;
+    /// use [`clear_member_temperature`](Self::clear_member_temperature) to
+    /// remove the entry.
+    pub fn set_member_temperature(
+        &mut self,
+        id: MemberId,
+        load: MemberTemperatureLoad3D,
+    ) -> Result<(), EditError> {
+        if self.members.iter().all(|m| m.id != id) {
+            return Err(EditError::MemberNotFound(id));
+        }
+        if !load.is_finite() {
+            return Err(EditError::NonFiniteLoad);
+        }
+        let case = self.active_case;
+        if let Some((_, existing, _)) = self
+            .member_temperature_loads
+            .iter_mut()
+            .find(|(mid, _, c)| *mid == id && *c == case)
+        {
+            if *existing == load {
+                return Ok(());
+            }
+            *existing = load;
+        } else {
+            self.member_temperature_loads.push((id, load, case));
+        }
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Clear the temperature load on a member in the **active** case.
+    pub fn clear_member_temperature(&mut self, id: MemberId) -> Result<(), EditError> {
+        if self.members.iter().all(|m| m.id != id) {
+            return Err(EditError::MemberNotFound(id));
+        }
+        let case = self.active_case;
+        let had_load = self
+            .member_temperature_loads
+            .iter()
+            .any(|(mid, _, c)| *mid == id && *c == case);
+        if !had_load {
+            return Ok(());
+        }
+        self.member_temperature_loads
+            .retain(|(mid, _, c)| !(*mid == id && *c == case));
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Temperature load on a member in the **active** case, if any.
+    pub fn member_temperature(&self, id: MemberId) -> Option<&MemberTemperatureLoad3D> {
+        let case = self.active_case;
+        self.member_temperature_loads
+            .iter()
+            .find(|(mid, _, c)| *mid == id && *c == case)
+            .map(|(_, load, _)| load)
+    }
+
+    /// Does the member have a temperature load in the active case?
+    pub fn has_member_temperature(&self, id: MemberId) -> bool {
+        self.member_temperature_loads
+            .iter()
+            .any(|(mid, _, c)| *mid == id && *c == self.active_case)
+    }
+
+    /// Member temperature loads of the **active** case (member ID + spec).
+    pub fn member_temperature_loads(&self) -> Vec<(MemberId, MemberTemperatureLoad3D)> {
+        self.member_temperature_loads
+            .iter()
+            .filter(|(_, _, c)| *c == self.active_case)
+            .map(|(mid, load, _)| (*mid, *load))
+            .collect()
+    }
+
+    /// Member temperature loads of a **specific** case (member ID + spec).
+    pub fn member_temperature_loads_in(
+        &self,
+        case: LoadCaseId,
+    ) -> Vec<(MemberId, MemberTemperatureLoad3D)> {
+        self.member_temperature_loads
+            .iter()
+            .filter(|(_, _, c)| *c == case)
             .map(|(mid, load, _)| (*mid, *load))
             .collect()
     }
@@ -4672,6 +4874,18 @@ impl EditModel {
                 .ok_or(EditError::MemberNotFound(*mid))?;
             model
                 .add_point_load(idx, load.xi, load.fx, load.fy, load.fz)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        for (mid, load, c) in &self.member_temperature_loads {
+            if *c != case {
+                continue;
+            }
+            let idx = *member_id_to_idx
+                .get(mid)
+                .ok_or(EditError::MemberNotFound(*mid))?;
+            model
+                .add_member_temperature(idx, load.delta_t, load.grad_y, load.grad_z)
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
         }
 

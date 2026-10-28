@@ -10,8 +10,9 @@ use std::sync::Arc;
 use section_properties::SolverSelection;
 use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
-    EnvelopeGoverning, EnvelopeSource, ExcitationDirection, FrameAnalysisResult3D, FrameLoadCase3D,
-    FrameLoadCombination3D, FrameModel3D, LoadSource, ModalCombination, ResponseSpectrum,
+    EnvelopeGoverning, EnvelopeSource, ExcitationDirection, FrameAnalysisResult3D,
+    FrameEnvelopeResult3D, FrameLoadCase3D, FrameLoadCombination3D, FrameModel3D, LoadSource,
+    ModalCombination, ResponseSpectrum,
 };
 
 use crate::display;
@@ -172,6 +173,15 @@ pub enum AnalysisKind {
     /// Linear static analysis (one solve per load case).
     #[default]
     Static,
+    /// Linear static with P-Delta (geometric stiffness) correction.
+    ///
+    /// Each load case is solved twice: first a reference static solve to
+    /// recover axial forces, then `(K + K_g)·u = f` with the geometric
+    /// stiffness built from those axial forces.  Combinations superpose the
+    /// per-case P-Delta results.  Shell and solid elements are not supported
+    /// (their geometric stiffness is not implemented); a model containing them
+    /// will fail with a solver error.
+    StaticWithPDelta,
     /// Natural-frequency (modal) analysis.
     Modal,
     /// Linear eigenvalue (Euler) buckling analysis.
@@ -182,8 +192,9 @@ pub enum AnalysisKind {
 
 impl AnalysisKind {
     /// All analysis types in menu order.
-    pub const ALL: [AnalysisKind; 4] = [
+    pub const ALL: [AnalysisKind; 5] = [
         AnalysisKind::Static,
+        AnalysisKind::StaticWithPDelta,
         AnalysisKind::Modal,
         AnalysisKind::Buckling,
         AnalysisKind::ResponseSpectrum,
@@ -193,6 +204,7 @@ impl AnalysisKind {
     pub const fn label(self) -> &'static str {
         match self {
             AnalysisKind::Static => "Static",
+            AnalysisKind::StaticWithPDelta => "P-Delta",
             AnalysisKind::Modal => "Modal",
             AnalysisKind::Buckling => "Buckling",
             AnalysisKind::ResponseSpectrum => "Response spectrum",
@@ -204,6 +216,10 @@ impl AnalysisKind {
         match self {
             AnalysisKind::Static => {
                 "Linear static: one solve per load case, with reactions and member end forces."
+            }
+            AnalysisKind::StaticWithPDelta => {
+                "Linear static with P-Delta (geometric stiffness). Each case is solved twice; \
+                 combinations superpose per-case results."
             }
             AnalysisKind::Modal => {
                 "Natural frequencies and mode shapes (lumped mass). Pick a mode in the result selector."
@@ -1050,7 +1066,7 @@ impl Project {
             ActiveResult::Case => {
                 let c = a.cases.iter().find(|c| c.case == self.active_result_id)?;
                 let prefix = match self.analysis_kind {
-                    AnalysisKind::Static => "Case ",
+                    AnalysisKind::Static | AnalysisKind::StaticWithPDelta => "Case ",
                     AnalysisKind::Modal
                     | AnalysisKind::Buckling
                     | AnalysisKind::ResponseSpectrum => "",
@@ -1258,6 +1274,7 @@ impl Project {
         }
         match self.analysis_kind {
             AnalysisKind::Static => self.run_static_analysis(None),
+            AnalysisKind::StaticWithPDelta => self.run_p_delta_analysis(),
             AnalysisKind::Modal => self.run_modal_analysis(),
             AnalysisKind::Buckling => self.run_buckling_analysis(),
             AnalysisKind::ResponseSpectrum => self.run_response_spectrum_analysis(),
@@ -1592,6 +1609,291 @@ impl Project {
             revision,
             backend,
             AnalysisKind::Static,
+        ));
+        self.fixup_result_selection();
+        Ok(())
+    }
+
+    /// Run a **P-Delta** (geometric-stiffness) static analysis.
+    ///
+    /// Each load case is solved with [`FrameModel3D::solve_p_delta`]: a
+    /// reference static solve recovers member axial forces, the geometric
+    /// stiffness `K_g` is assembled from them, and `(K + K_g)·u = f` is
+    /// solved.  Linear combinations superpose the per-case P-Delta results
+    /// via [`FrameAnalysisResult3D::superpose`]; envelopes are computed from
+    /// the pre-solved case/combination results via
+    /// [`FrameEnvelopeResult3D::from_results`].
+    ///
+    /// Unlike [`run_static_analysis`](Self::run_static_analysis), each case
+    /// builds and factorises its own `(K + K_g)` — there is no single
+    /// factorisation shared across cases, because `K_g` depends on the
+    /// axial forces from each case's reference solve.
+    fn run_p_delta_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+
+        // Validate the load combinations up-front (same checks as static).
+        for combo in edit.combinations() {
+            match combo.kind {
+                CombinationKind::Linear => {
+                    let missing = edit.dangling_combination_cases(combo.id);
+                    if !missing.is_empty() {
+                        let ids: Vec<String> =
+                            missing.iter().map(|m| format!("#{}", m.0)).collect();
+                        return Err(format!(
+                            "load combination '{}' references missing load case(s): {}",
+                            combo.name,
+                            ids.join(", ")
+                        ));
+                    }
+                    if combo.terms.is_empty() {
+                        return Err(format!(
+                            "load combination '{}' has no terms defined",
+                            combo.name
+                        ));
+                    }
+                }
+                CombinationKind::Envelope => {
+                    edit.validate_combination(combo).map_err(|e| e.message())?;
+                }
+            }
+        }
+
+        // Build the load-case / combination / envelope definitions once,
+        // mirroring the static path.  The stiffness model built here is only
+        // used for its topology (nodes, members, connectivity); each P-Delta
+        // case rebuilds its own model with the correct loads.
+        let base_case = edit
+            .load_cases()
+            .first()
+            .ok_or("The model has no load cases")?
+            .id;
+        let frame = edit
+            .to_frame_model_for_case(base_case)
+            .map_err(|e| e.message())?;
+        let case_models = model_bridge::frame_load_cases(edit, &frame).map_err(|e| e.message())?;
+        let combo_models =
+            model_bridge::frame_load_combinations(edit, &case_models).map_err(|e| e.message())?;
+        let envelope_models = model_bridge::frame_envelopes(edit, &case_models, &combo_models)
+            .map_err(|e| e.message())?;
+        let load_combos: Vec<FrameLoadCombination3D> =
+            combo_models.iter().map(|(_, c)| c.clone()).collect();
+
+        // P-Delta per case: build a fresh model with that case's loads and
+        // solve.  to_frame_model_for_case applies nodal forces, member loads,
+        // shell pressures, solid body loads and self-weight for the case,
+        // matching what frame_load_cases puts into the FrameLoadCase3D.
+        let mut case_results: Vec<FrameAnalysisResult3D> = Vec::with_capacity(case_models.len());
+        for (case_id, _) in &case_models {
+            let model = edit
+                .to_frame_model_for_case(*case_id)
+                .map_err(|e| e.message())?;
+            let result = model.solve_p_delta().map_err(|e| format!("{e}"))?;
+            case_results.push(result);
+        }
+
+        // Linear combinations: superpose the per-case P-Delta results.
+        // Linear P-Delta is not strictly superposable (K_g depends on the
+        // loads), but superposition of per-case P-Delta results is the
+        // standard engineering practice for linear P-Delta with load
+        // combinations, and matches what commercial software does for
+        // "linear P-Delta" analysis.
+        let mut combo_results: Vec<FrameAnalysisResult3D> = Vec::with_capacity(load_combos.len());
+        for combo in &load_combos {
+            let terms: Vec<(&FrameAnalysisResult3D, f64)> = combo
+                .terms
+                .iter()
+                .map(|(case_idx, factor)| (&case_results[*case_idx], *factor))
+                .collect();
+            let result = FrameAnalysisResult3D::superpose(&terms).map_err(|e| format!("{e}"))?;
+            combo_results.push(result);
+        }
+
+        // Envelopes: compute from the pre-solved P-Delta case/combination
+        // results, without any additional factorisation.
+        let mut envelope_results = Vec::with_capacity(envelope_models.len());
+        for (_, envelope) in &envelope_models {
+            let mut source_results = Vec::with_capacity(envelope.sources.len());
+            for source in &envelope.sources {
+                let result = match *source {
+                    EnvelopeSource::Case(index) => case_results
+                        .get(index)
+                        .ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' case source {index} was not solved",
+                                envelope.name
+                            )
+                        })?
+                        .clone(),
+                    EnvelopeSource::Combination(index) => combo_results
+                        .get(index)
+                        .ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' combination source {index} \
+                                 was not solved",
+                                envelope.name
+                            )
+                        })?
+                        .clone(),
+                };
+                source_results.push(result);
+            }
+            envelope_results.push(
+                FrameEnvelopeResult3D::from_results(envelope, &source_results)
+                    .map_err(|e| format!("{e}"))?,
+            );
+        }
+
+        // Retain each source's solved result and resolved loads for the
+        // per-position diagram sampler (same as static).
+        let mut envelope_diagrams = Vec::with_capacity(envelope_models.len());
+        for (_, envelope) in &envelope_models {
+            let mut sources = Vec::with_capacity(envelope.sources.len());
+            for (slot, source) in envelope.sources.iter().enumerate() {
+                let (name, result, loads) = match *source {
+                    EnvelopeSource::Case(index) => {
+                        let def = edit.load_cases().get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' references case {index}, \
+                                 which is not in the model",
+                                envelope.name
+                            )
+                        })?;
+                        let result = case_results.get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' case source {index} \
+                                 was not solved",
+                                envelope.name
+                            )
+                        })?;
+                        (
+                            def.name.clone(),
+                            result.clone(),
+                            MemberLoadSet::from_case(edit, def.id),
+                        )
+                    }
+                    EnvelopeSource::Combination(index) => {
+                        let (id, _) = combo_models.get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' references combination \
+                                 {index}, which is not in the model",
+                                envelope.name
+                            )
+                        })?;
+                        let def = edit.combination(*id).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' combination source {index} \
+                                 has no definition",
+                                envelope.name
+                            )
+                        })?;
+                        let result = combo_results.get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' combination source \
+                                 {index} was not solved",
+                                envelope.name
+                            )
+                        })?;
+                        let terms: Vec<(LoadCaseId, f64)> =
+                            def.terms.iter().map(|t| (t.case, t.factor)).collect();
+                        (
+                            def.name.clone(),
+                            result.clone(),
+                            MemberLoadSet::from_terms(edit, &terms),
+                        )
+                    }
+                };
+                sources.push(EnvelopeDiagramSource {
+                    index: slot,
+                    name,
+                    result,
+                    loads,
+                });
+            }
+            envelope_diagrams.push(Arc::new(EnvelopeDiagramData { sources }));
+        }
+
+        // Zip the solved results back onto the model's own case/combination
+        // definitions (same as static, but tagged StaticWithPDelta).
+        let cases: Vec<CaseResult> = case_results
+            .into_iter()
+            .zip(edit.load_cases())
+            .map(|(result, def)| CaseResult {
+                case: def.id,
+                name: def.name.clone(),
+                result,
+                loads: MemberLoadSet::from_case(edit, def.id),
+            })
+            .collect();
+
+        let mut combo_iter = combo_results.into_iter();
+        let mut envelope_iter = envelope_results.into_iter();
+        let mut diagram_iter = envelope_diagrams.into_iter();
+        let combinations: Vec<ComboResult> = edit
+            .combinations()
+            .iter()
+            .map(|def| -> Result<ComboResult, String> {
+                match def.kind {
+                    CombinationKind::Linear => {
+                        let result = combo_iter.next().ok_or_else(|| {
+                            format!(
+                                "internal error: linear combination '{}' was not solved",
+                                def.name
+                            )
+                        })?;
+                        Ok(ComboResult {
+                            combination: def.id,
+                            name: def.name.clone(),
+                            kind: def.kind,
+                            result,
+                            loads: MemberLoadSet::from_terms(
+                                edit,
+                                &def.terms
+                                    .iter()
+                                    .map(|t| (t.case, t.factor))
+                                    .collect::<Vec<_>>(),
+                            ),
+                            envelope: None,
+                        })
+                    }
+                    CombinationKind::Envelope => {
+                        let solved_envelope = envelope_iter.next().ok_or_else(|| {
+                            format!(
+                                "internal error: envelope combination '{}' was not solved",
+                                def.name
+                            )
+                        })?;
+                        let diagrams = diagram_iter.next().ok_or_else(|| {
+                            format!(
+                                "internal error: envelope combination '{}' has no retained sources",
+                                def.name
+                            )
+                        })?;
+                        Ok(ComboResult {
+                            combination: def.id,
+                            name: def.name.clone(),
+                            kind: def.kind,
+                            result: solved_envelope.max,
+                            loads: MemberLoadSet::default(),
+                            envelope: Some(EnvelopePayload {
+                                min: solved_envelope.min,
+                                governing_max: solved_envelope.governing_max,
+                                governing_min: solved_envelope.governing_min,
+                                diagrams,
+                            }),
+                        })
+                    }
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        self.analysis = Some(AnalysisResult::new(
+            cases,
+            combinations,
+            revision,
+            backend,
+            AnalysisKind::StaticWithPDelta,
         ));
         self.fixup_result_selection();
         Ok(())
@@ -3068,6 +3370,7 @@ mod tests {
             AnalysisKind::ALL,
             [
                 AnalysisKind::Static,
+                AnalysisKind::StaticWithPDelta,
                 AnalysisKind::Modal,
                 AnalysisKind::Buckling,
                 AnalysisKind::ResponseSpectrum

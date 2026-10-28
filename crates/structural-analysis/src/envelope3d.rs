@@ -318,6 +318,146 @@ impl PreparedFrameAnalysis3D<'_> {
     }
 }
 
+impl FrameEnvelopeResult3D {
+    /// Compute an envelope from already-solved source results.
+    ///
+    /// Unlike [`PreparedFrameAnalysis3D::solve_envelope`], this does **not**
+    /// solve any sources — it takes pre-solved
+    /// [`FrameAnalysisResult3D`] values (one per source in `envelope.sources`,
+    /// in the same order) and computes the per-component extrema.  This is
+    /// intended for analysis types such as P-Delta that cannot share a single
+    /// factorisation across sources.
+    ///
+    /// `source_results.len()` must equal `envelope.sources.len()`.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] when the envelope has no sources, when the
+    /// result count does not match the source count, or when the source
+    /// results disagree on the vector layout.
+    pub fn from_results(
+        envelope: &FrameEnvelope3D,
+        source_results: &[FrameAnalysisResult3D],
+    ) -> Result<Self, FemError> {
+        if envelope.sources.is_empty() {
+            return Err(FemError::InvalidInput(format!(
+                "load envelope '{}' has no sources",
+                envelope.name
+            )));
+        }
+        if source_results.len() != envelope.sources.len() {
+            return Err(FemError::InvalidInput(format!(
+                "load envelope '{}' has {} sources but {} results were supplied",
+                envelope.name,
+                envelope.sources.len(),
+                source_results.len()
+            )));
+        }
+
+        let first = &source_results[0];
+        for (slot, result) in source_results.iter().enumerate().skip(1) {
+            check_layout(&envelope.name, slot, first, result)?;
+        }
+
+        let mut displacements = Extremum::new(&first.displacements);
+        let mut reactions = Extremum::new(&first.reactions);
+        let mut end_forces = Extremum::new(&flatten(&first.member_end_forces));
+        let mut spring_forces = Extremum::new(&flatten(&first.spring_forces));
+        let mut ground_springs = Extremum::new(&first.ground_spring_forces);
+
+        for (slot, result) in source_results.iter().enumerate().skip(1) {
+            displacements.update(slot, &result.displacements);
+            reactions.update(slot, &result.reactions);
+            end_forces.update(slot, &flatten(&result.member_end_forces));
+            spring_forces.update(slot, &flatten(&result.spring_forces));
+            ground_springs.update(slot, &result.ground_spring_forces);
+        }
+
+        let Extremum {
+            max: displacement_max,
+            min: displacement_min,
+            governing_max: displacement_governing_max,
+            governing_min: displacement_governing_min,
+        } = displacements;
+        let Extremum {
+            max: reaction_max,
+            min: reaction_min,
+            governing_max: reaction_governing_max,
+            governing_min: reaction_governing_min,
+        } = reactions;
+        let Extremum {
+            max: end_force_max,
+            min: end_force_min,
+            governing_max: end_force_governing_max,
+            governing_min: end_force_governing_min,
+        } = end_forces;
+        let Extremum {
+            max: spring_max,
+            min: spring_min,
+            governing_max: spring_governing_max,
+            governing_min: spring_governing_min,
+        } = spring_forces;
+        let Extremum {
+            max: ground_max,
+            min: ground_min,
+            governing_max: ground_governing_max,
+            governing_min: ground_governing_min,
+        } = ground_springs;
+
+        let node_coords = first.node_coords.clone();
+        let member_nodes = first.member_nodes.clone();
+        let member_ref_vecs = first.member_ref_vecs.clone();
+        let constrained_dofs = first.constrained_dofs.clone();
+
+        let max = FrameAnalysisResult3D {
+            displacements: displacement_max,
+            reactions: reaction_max,
+            member_end_forces: unflatten(&end_force_max),
+            spring_forces: unflatten(&spring_max),
+            ground_spring_forces: ground_max,
+            node_coords: node_coords.clone(),
+            member_nodes: member_nodes.clone(),
+            member_ref_vecs: member_ref_vecs.clone(),
+            constrained_dofs: constrained_dofs.clone(),
+            n_nodes: first.n_nodes,
+            n_members: first.n_members,
+        };
+        let min = FrameAnalysisResult3D {
+            displacements: displacement_min,
+            reactions: reaction_min,
+            member_end_forces: unflatten(&end_force_min),
+            spring_forces: unflatten(&spring_min),
+            ground_spring_forces: ground_min,
+            node_coords,
+            member_nodes,
+            member_ref_vecs,
+            constrained_dofs,
+            n_nodes: first.n_nodes,
+            n_members: first.n_members,
+        };
+
+        Ok(FrameEnvelopeResult3D {
+            envelope: envelope.clone(),
+            max,
+            min,
+            governing_max: EnvelopeGoverning {
+                displacements: displacement_governing_max,
+                reactions: reaction_governing_max,
+                member_end_forces: end_force_governing_max,
+                spring_forces: spring_governing_max,
+                ground_spring_forces: ground_governing_max,
+            },
+            governing_min: EnvelopeGoverning {
+                displacements: displacement_governing_min,
+                reactions: reaction_governing_min,
+                member_end_forces: end_force_governing_min,
+                spring_forces: spring_governing_min,
+                ground_spring_forces: ground_governing_min,
+            },
+        })
+    }
+}
+
 /// Running per-component maximum/minimum of one flat vector.
 struct Extremum {
     max: Vec<f64>,
