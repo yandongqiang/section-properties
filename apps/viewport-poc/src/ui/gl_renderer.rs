@@ -860,141 +860,136 @@ impl GlGeometry {
         // The sampled Hermite curve is swept as a GPU solid (extruded with the
         // member's equivalent rectangular section).  In deformed mode this
         // *replaces* the undeformed members unless "show undeformed" is on.
-        if display.mode == ResultViewMode::Deformed {
-            if let Some(res) = result {
-                let scale = display.deformation_scale;
-                let deformed = scene.deformed_positions(&res.displacements, scale);
-                for mi in 0..scene.n_members() {
-                    if scene
-                        .member_ids
-                        .get(mi)
-                        .is_some_and(|&id| display.is_member_hidden(id))
-                    {
-                        continue;
-                    }
-                    let len = scene.member_length(mi).unwrap_or(0.0);
-                    let sec = scene.member_section(mi).unwrap_or_default();
-                    let (dy, dz) = equivalent_rectangle(sec.area, sec.iy, sec.iz, len);
-                    let section = rect_section(dy * 0.5, dz * 0.5);
-                    let mut pts: Vec<[f64; 3]> = Vec::with_capacity(DEFORM_SAMPLES);
-                    for s in 0..DEFORM_SAMPLES {
-                        let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
-                        match scene.member_deformed_point(mi, xi, &res.displacements, scale) {
-                            Some(p) => pts.push(p),
-                            None => break,
-                        }
-                    }
-                    if pts.len() >= 2 {
-                        push_sweep(&mut solids, &pts, &section, rgba(pal.def_member), true);
+        if display.mode == ResultViewMode::Deformed
+            && let Some(res) = result
+        {
+            let scale = display.deformation_scale;
+            let deformed = scene.deformed_positions(&res.displacements, scale);
+            for mi in 0..scene.n_members() {
+                if scene
+                    .member_ids
+                    .get(mi)
+                    .is_some_and(|&id| display.is_member_hidden(id))
+                {
+                    continue;
+                }
+                let len = scene.member_length(mi).unwrap_or(0.0);
+                let sec = scene.member_section(mi).unwrap_or_default();
+                let (dy, dz) = equivalent_rectangle(sec.area, sec.iy, sec.iz, len);
+                let section = rect_section(dy * 0.5, dz * 0.5);
+                let mut pts: Vec<[f64; 3]> = Vec::with_capacity(DEFORM_SAMPLES);
+                for s in 0..DEFORM_SAMPLES {
+                    let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
+                    match scene.member_deformed_point(mi, xi, &res.displacements, scale) {
+                        Some(p) => pts.push(p),
+                        None => break,
                     }
                 }
-                // Deformed shells: the quad's four corners are moved by their
-                // own nodal translations (linear-corner display, *not* the
-                // shell element's internal field) and the face normal is
-                // recomputed so the shading follows the rotation.
-                for (si, quad) in scene.shells.iter().enumerate() {
-                    let Some(corners) = scene.deformed_shell_corners(si, &res.displacements, scale)
-                    else {
-                        continue;
-                    };
-                    let mut normal = quad_normal(&corners);
-                    if normal == [0.0; 3] {
-                        normal = quad.normal;
-                    }
-                    let selected = scene.is_shell_selected(quad.id);
-                    let colour = if selected {
-                        rgba(pal.selected)
-                    } else {
-                        rgba(pal.def_member)
-                    };
-                    push_shell_quad(&mut solids, &corners, normal, [colour; 4]);
-                    if selected {
-                        push_shell_outline(&mut overlay.verts, &corners, rgba(pal.selected));
-                    }
+                if pts.len() >= 2 {
+                    push_sweep(&mut solids, &pts, &section, rgba(pal.def_member), true);
                 }
-                // Deformed solids: corners move by their nodal translations
-                // (linear-corner display); face normals are recomputed from the
-                // deformed winding.
-                for (si, cell) in scene.solids.iter().enumerate() {
-                    let Some(corners) = scene.deformed_solid_corners(si, &res.displacements, scale)
-                    else {
-                        continue;
-                    };
-                    let selected = scene.is_solid_selected(cell.id);
-                    let colour = if selected {
-                        rgba(pal.selected)
-                    } else {
-                        rgba(pal.def_member)
-                    };
-                    push_solid(&mut solids, cell.kind, &corners, colour);
-                    if selected {
-                        push_solid_outline(
-                            &mut overlay.verts,
-                            cell.kind,
-                            &corners,
-                            rgba(pal.selected),
-                        );
-                    }
+            }
+            // Deformed shells: the quad's four corners are moved by their
+            // own nodal translations (linear-corner display, *not* the
+            // shell element's internal field) and the face normal is
+            // recomputed so the shading follows the rotation.
+            for (si, quad) in scene.shells.iter().enumerate() {
+                let Some(corners) = scene.deformed_shell_corners(si, &res.displacements, scale)
+                else {
+                    continue;
+                };
+                let mut normal = quad_normal(&corners);
+                if normal == [0.0; 3] {
+                    normal = quad.normal;
                 }
-                for (i, &pos) in deformed.iter().enumerate() {
-                    if scene
-                        .node_ids
-                        .get(i)
-                        .is_some_and(|&id| display.is_node_hidden(id))
-                    {
-                        continue;
-                    }
-                    push_sphere(&mut solids, pos, node_r * 0.9, rgba(pal.def_node));
+                let selected = scene.is_shell_selected(quad.id);
+                let colour = if selected {
+                    rgba(pal.selected)
+                } else {
+                    rgba(pal.def_member)
+                };
+                push_shell_quad(&mut solids, &corners, normal, [colour; 4]);
+                if selected {
+                    push_shell_outline(&mut overlay.verts, &corners, rgba(pal.selected));
                 }
+            }
+            // Deformed solids: corners move by their nodal translations
+            // (linear-corner display); face normals are recomputed from the
+            // deformed winding.
+            for (si, cell) in scene.solids.iter().enumerate() {
+                let Some(corners) = scene.deformed_solid_corners(si, &res.displacements, scale)
+                else {
+                    continue;
+                };
+                let selected = scene.is_solid_selected(cell.id);
+                let colour = if selected {
+                    rgba(pal.selected)
+                } else {
+                    rgba(pal.def_member)
+                };
+                push_solid(&mut solids, cell.kind, &corners, colour);
+                if selected {
+                    push_solid_outline(&mut overlay.verts, cell.kind, &corners, rgba(pal.selected));
+                }
+            }
+            for (i, &pos) in deformed.iter().enumerate() {
+                if scene
+                    .node_ids
+                    .get(i)
+                    .is_some_and(|&id| display.is_node_hidden(id))
+                {
+                    continue;
+                }
+                push_sphere(&mut solids, pos, node_r * 0.9, rgba(pal.def_node));
             }
         }
 
         // ── Reactions (item 3) ──
-        if display.mode == ResultViewMode::Reaction {
-            if let Some(res) = result {
-                for (i, &pos) in scene.node_positions.iter().enumerate() {
-                    if scene
-                        .node_ids
-                        .get(i)
-                        .is_some_and(|&id| display.is_node_hidden(id))
-                    {
-                        continue;
-                    }
-                    if scene.node_supports.get(i).copied().flatten().is_none() {
-                        continue;
-                    }
-                    let g = |k: usize| res.reactions.get(i * 6 + k).copied().unwrap_or(0.0);
-                    let (fx, fy, fz) = (g(0), g(1), g(2));
-                    let (mx, my, mz) = (g(3), g(4), g(5));
+        if display.mode == ResultViewMode::Reaction
+            && let Some(res) = result
+        {
+            for (i, &pos) in scene.node_positions.iter().enumerate() {
+                if scene
+                    .node_ids
+                    .get(i)
+                    .is_some_and(|&id| display.is_node_hidden(id))
+                {
+                    continue;
+                }
+                if scene.node_supports.get(i).copied().flatten().is_none() {
+                    continue;
+                }
+                let g = |k: usize| res.reactions.get(i * 6 + k).copied().unwrap_or(0.0);
+                let (fx, fy, fz) = (g(0), g(1), g(2));
+                let (mx, my, mz) = (g(3), g(4), g(5));
 
-                    let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
-                    if fmag > 1e-9 {
-                        let dir = [fx / fmag, fy / fmag, fz / fmag];
-                        let scale = (0.3_f64.min(fmag * 1e-3)).max(glyph);
-                        push_arrow(
-                            &mut solids,
-                            pos,
-                            dir,
-                            scale,
-                            glyph * 0.22,
-                            scale * 0.35,
-                            glyph * 0.55,
-                            rgba(pal.support),
-                        );
-                    }
+                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
+                if fmag > 1e-9 {
+                    let dir = [fx / fmag, fy / fmag, fz / fmag];
+                    let scale = (0.3_f64.min(fmag * 1e-3)).max(glyph);
+                    push_arrow(
+                        &mut solids,
+                        pos,
+                        dir,
+                        scale,
+                        glyph * 0.22,
+                        scale * 0.35,
+                        glyph * 0.55,
+                        rgba(pal.support),
+                    );
+                }
 
-                    let mmag = (mx * mx + my * my + mz * mz).sqrt();
-                    if mmag > 1e-9 {
-                        let axis = [mx / mmag, my / mmag, mz / mmag];
-                        push_moment_arc(
-                            &mut solids,
-                            pos,
-                            axis,
-                            glyph * 3.0,
-                            glyph * 0.18,
-                            rgba(pal.load_m),
-                        );
-                    }
+                let mmag = (mx * mx + my * my + mz * mz).sqrt();
+                if mmag > 1e-9 {
+                    let axis = [mx / mmag, my / mmag, mz / mmag];
+                    push_moment_arc(
+                        &mut solids,
+                        pos,
+                        axis,
+                        glyph * 3.0,
+                        glyph * 0.18,
+                        rgba(pal.load_m),
+                    );
                 }
             }
         }
@@ -1002,52 +997,46 @@ impl GlGeometry {
         // ── Member end-force arrows (item 3) ──
         // Result overlays follow the *primary* (last-clicked) member so a
         // multi-selection still has well-defined end-force arrows.
-        if display.mode == ResultViewMode::MemberEndForces {
-            if let (Some(mid), Some(res)) = (selected.primary().member_id(), result) {
-                if let Some(mi) = scene.member_index(mid) {
-                    if !display.is_member_hidden(mid) {
-                        if let Ok(f_global) = res.member_end_forces_global(mi) {
-                            let (ni, nj) = scene.member_nodes[mi];
-                            let pi = scene.node_positions[ni];
-                            let pj = scene.node_positions[nj];
-                            for (end, f) in [(pi, &f_global[0..3]), (pj, &f_global[6..9])] {
-                                let (fx, fy, fz) = (f[0], f[1], f[2]);
-                                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
-                                if fmag <= 1e-9 {
-                                    continue;
-                                }
-                                let dir = [fx / fmag, fy / fmag, fz / fmag];
-                                let scale = (0.3_f64.min(fmag * 1e-3)).max(glyph);
-                                push_arrow(
-                                    &mut solids,
-                                    end,
-                                    dir,
-                                    scale,
-                                    glyph * 0.22,
-                                    scale * 0.35,
-                                    glyph * 0.55,
-                                    rgba(pal.selected),
-                                );
-                            }
-                        }
-                    }
+        if display.mode == ResultViewMode::MemberEndForces
+            && let (Some(mid), Some(res)) = (selected.primary().member_id(), result)
+            && let Some(mi) = scene.member_index(mid)
+            && !display.is_member_hidden(mid)
+            && let Ok(f_global) = res.member_end_forces_global(mi)
+        {
+            let (ni, nj) = scene.member_nodes[mi];
+            let pi = scene.node_positions[ni];
+            let pj = scene.node_positions[nj];
+            for (end, f) in [(pi, &f_global[0..3]), (pj, &f_global[6..9])] {
+                let (fx, fy, fz) = (f[0], f[1], f[2]);
+                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
+                if fmag <= 1e-9 {
+                    continue;
                 }
+                let dir = [fx / fmag, fy / fmag, fz / fmag];
+                let scale = (0.3_f64.min(fmag * 1e-3)).max(glyph);
+                push_arrow(
+                    &mut solids,
+                    end,
+                    dir,
+                    scale,
+                    glyph * 0.22,
+                    scale * 0.35,
+                    glyph * 0.55,
+                    rgba(pal.selected),
+                );
             }
         }
 
         // ── Local member axes (item 6) ──
-        if display.show_local_axes && result.is_some() {
-            if let Some(mid) = selected.primary().member_id() {
-                if let Some(mi) = scene.member_index(mid) {
-                    if !display.is_member_hidden(mid) {
-                        if let (Some(mpos), Some((xh, yh, zh))) =
-                            (scene.member_midpoint(mi), scene.member_local_axes(mi))
-                        {
-                            push_triad(&mut overlay.verts, mpos, xh, yh, zh, TRIAD_LEN, pal);
-                        }
-                    }
-                }
-            }
+        if display.show_local_axes
+            && result.is_some()
+            && let Some(mid) = selected.primary().member_id()
+            && let Some(mi) = scene.member_index(mid)
+            && !display.is_member_hidden(mid)
+            && let (Some(mpos), Some((xh, yh, zh))) =
+                (scene.member_midpoint(mi), scene.member_local_axes(mi))
+        {
+            push_triad(&mut overlay.verts, mpos, xh, yh, zh, TRIAD_LEN, pal);
         }
 
         // ── Internal-force diagrams as depth-tested 3-D line strips (item 7) ──
@@ -1055,13 +1044,12 @@ impl GlGeometry {
         // emit the same world-space segments the painter path uses, so they
         // occlude / are occluded correctly.  Labels + legend stay on the
         // painter (see `diagrams::show_diagram_labels`).
-        if display.show_diagrams {
-            if let Some(res) = result {
-                if let Some(d) = super::diagrams::compute(scene, display, res, selected.primary()) {
-                    for l in &d.lines {
-                        push_line(&mut overlay.verts, l.a, l.b, rgb(l.color));
-                    }
-                }
+        if display.show_diagrams
+            && let Some(res) = result
+            && let Some(d) = super::diagrams::compute(scene, display, res, selected.primary())
+        {
+            for l in &d.lines {
+                push_line(&mut overlay.verts, l.a, l.b, rgb(l.color));
             }
         }
 
@@ -2346,27 +2334,27 @@ void main() {{\n\
             // by `u_cap_mode`.  Draw order: opaque front geometry first
             // (above), then this fill — same offscreen FBO + depth buffer,
             // so nothing is drawn in front of visible geometry.
-            if let Some(cap) = geom.cap_plane {
-                if !geom.solids.is_empty() {
-                    gl.enable(glow::CULL_FACE);
-                    gl.cull_face(glow::FRONT);
-                    gl.front_face(glow::CCW);
-                    gl.depth_func(glow::LESS);
-                    gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 1.0);
-                    gl.uniform_4_f32(self.u_clip_plane.as_ref(), cap[0], cap[1], cap[2], cap[3]);
-                    gl.uniform_1_f32(self.u_cap_mode.as_ref(), 1.0);
-                    // The VBO still holds the solids buffer from the draw just
-                    // above (no line batch touched it since) — no re-upload.
-                    gl.draw_arrays(
-                        glow::TRIANGLES,
-                        0,
-                        (geom.solids.len() / FLOATS_PER_VERTEX) as i32,
-                    );
-                    gl.uniform_1_f32(self.u_cap_mode.as_ref(), 0.0);
-                    gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 0.0);
-                    gl.depth_func(glow::LESS);
-                    gl.disable(glow::CULL_FACE);
-                }
+            if let Some(cap) = geom.cap_plane
+                && !geom.solids.is_empty()
+            {
+                gl.enable(glow::CULL_FACE);
+                gl.cull_face(glow::FRONT);
+                gl.front_face(glow::CCW);
+                gl.depth_func(glow::LESS);
+                gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 1.0);
+                gl.uniform_4_f32(self.u_clip_plane.as_ref(), cap[0], cap[1], cap[2], cap[3]);
+                gl.uniform_1_f32(self.u_cap_mode.as_ref(), 1.0);
+                // The VBO still holds the solids buffer from the draw just
+                // above (no line batch touched it since) — no re-upload.
+                gl.draw_arrays(
+                    glow::TRIANGLES,
+                    0,
+                    (geom.solids.len() / FLOATS_PER_VERTEX) as i32,
+                );
+                gl.uniform_1_f32(self.u_cap_mode.as_ref(), 0.0);
+                gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 0.0);
+                gl.depth_func(glow::LESS);
+                gl.disable(glow::CULL_FACE);
             }
 
             // ── Resolve the multisample target into the colour texture ──

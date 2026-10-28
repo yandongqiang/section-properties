@@ -612,7 +612,7 @@ impl EnvelopeQuantity {
     }
 
     /// The governing-source vector matching this family.
-    fn governing<'a>(self, governing: &'a EnvelopeGoverning) -> &'a [usize] {
+    fn governing(self, governing: &EnvelopeGoverning) -> &[usize] {
         match self {
             Self::Displacement => &governing.displacements,
             Self::Reaction => &governing.reactions,
@@ -1206,23 +1206,23 @@ impl Project {
     /// returned, matching what the viewport draws (no diagrams are shown
     /// without a current result anyway).
     pub fn diagram_member_loads(&self) -> MemberLoadSet {
-        if self.analysis_status() == AnalysisStatus::Current {
-            if let Some(a) = self.analysis.as_ref() {
-                let loads = match self.active_result_kind {
-                    ActiveResult::Case => a
-                        .cases
-                        .iter()
-                        .find(|c| c.case == self.active_result_id)
-                        .map(|c| c.loads.clone()),
-                    ActiveResult::Combination => a
-                        .combinations
-                        .iter()
-                        .find(|c| c.combination == self.active_result_id)
-                        .map(ComboResult::diagram_loads),
-                };
-                if let Some(loads) = loads {
-                    return loads;
-                }
+        if self.analysis_status() == AnalysisStatus::Current
+            && let Some(a) = self.analysis.as_ref()
+        {
+            let loads = match self.active_result_kind {
+                ActiveResult::Case => a
+                    .cases
+                    .iter()
+                    .find(|c| c.case == self.active_result_id)
+                    .map(|c| c.loads.clone()),
+                ActiveResult::Combination => a
+                    .combinations
+                    .iter()
+                    .find(|c| c.combination == self.active_result_id)
+                    .map(ComboResult::diagram_loads),
+            };
+            if let Some(loads) = loads {
+                return loads;
             }
         }
         self.model

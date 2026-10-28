@@ -129,6 +129,12 @@ struct ViewportApp {
     /// Screen position where a rubber-band box-select drag began
     /// (a plain primary drag), or `None` when no box select is active.
     box_select_start: Option<egui::Pos2>,
+    /// Active node drag-to-move state, or `None` when no drag-move is active.
+    drag_move: Option<DragMoveState>,
+    /// Clipboard holding copied nodes and members for paste operations.
+    clipboard: Option<ClipboardData>,
+    /// Transform dialog (translate / mirror / array), or `None` when closed.
+    transform_dialog: Option<TransformDialog>,
     /// Command Palette state (Phase 159-A, Ctrl+Shift+P); in-memory only.
     palette: ui::palette::PaletteState,
     /// Load-module view state: staging buffer for a new load case's name.
@@ -155,6 +161,77 @@ enum PendingAction {
     Open,
     Clear,
     LoadPreset(model::PresetModel),
+}
+
+/// State for an in-progress drag-to-move node operation.
+#[derive(Clone, Copy)]
+struct DragMoveState {
+    /// The node being dragged.
+    node_id: viewport_poc::edit_model::NodeId,
+    /// The work-plane normal (camera forward at drag start), used to
+    /// convert screen movement back to 3D.
+    plane_normal: [f64; 3],
+    /// The work-plane point (node position at drag start).
+    plane_point: [f64; 3],
+}
+
+/// Clipboard data for copy/paste of nodes and members.
+#[derive(Clone)]
+struct ClipboardData {
+    /// Copied nodes as (position, original-id).
+    nodes: Vec<([f64; 3], viewport_poc::edit_model::NodeId)>,
+    /// Copied members with full property data.
+    members: Vec<CopiedMember>,
+    /// Centroid of the copied selection (subtracted so paste is relative).
+    centroid: [f64; 3],
+}
+
+/// A member's property snapshot for clipboard / transform operations.
+#[derive(Clone)]
+struct CopiedMember {
+    node_i: viewport_poc::edit_model::NodeId,
+    node_j: viewport_poc::edit_model::NodeId,
+    ref_vec: [f64; 3],
+    section: structural_analysis::FrameSection3D,
+    density: f64,
+    releases: [bool; 6],
+    section_id: Option<structural_model::SectionId>,
+    material_id: Option<structural_model::MaterialId>,
+}
+
+/// Mirror operation mode.
+#[derive(Clone, Copy, PartialEq)]
+enum MirrorMode {
+    /// Move selected nodes to their mirrored positions.
+    InPlace,
+    /// Create mirrored copies, keeping the originals.
+    Copy,
+}
+
+/// Transform dialog state (translate / mirror / linear array).
+enum TransformDialog {
+    /// Translate selection by (dx, dy, dz).
+    Translate { dx: f64, dy: f64, dz: f64 },
+    /// Mirror about a plane.
+    Mirror { axis: MirrorAxis, mode: MirrorMode },
+    /// Linear array: `count` copies at (dx, dy, dz) spacing.
+    Array {
+        count: usize,
+        dx: f64,
+        dy: f64,
+        dz: f64,
+    },
+}
+
+/// Mirror plane axis selection.
+#[derive(Clone, Copy, PartialEq)]
+enum MirrorAxis {
+    /// Mirror about the YZ plane (flip X).
+    Yz,
+    /// Mirror about the XZ plane (flip Y).
+    Xz,
+    /// Mirror about the XY plane (flip Z).
+    Xy,
 }
 
 /// Temporary buffer for member property editing.
@@ -397,6 +474,9 @@ impl eframe::App for ViewportApp {
 
         // ── Boundary quick-add popup (floats over the viewport) ─────────
         ui::viewport::show_boundary_popup(self, ctx);
+
+        // ── Transform dialog (translate / mirror / array) ───────────────
+        ui::viewport::show_transform_dialog(self, ctx);
 
         // ── Custom section property calculator window (Tools) ───────────
         // An independent floating window (opened from the Tools module or the

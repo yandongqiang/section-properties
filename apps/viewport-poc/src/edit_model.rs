@@ -1299,10 +1299,10 @@ impl EditModel {
         id: ShellId,
         material_id: Option<MaterialId>,
     ) -> Result<(), EditError> {
-        if let Some(material) = material_id {
-            if self.material(material).is_none() {
-                return Err(EditError::MaterialNotFound(material));
-            }
+        if let Some(material) = material_id
+            && self.material(material).is_none()
+        {
+            return Err(EditError::MaterialNotFound(material));
         }
         let shell = self
             .shells
@@ -1382,10 +1382,10 @@ impl EditModel {
         }
         validate_shell_thickness(thickness)?;
         validate_shear_correction(shear_correction)?;
-        if let Some(material) = material_id {
-            if self.material(material).is_none() {
-                return Err(EditError::MaterialNotFound(material));
-            }
+        if let Some(material) = material_id
+            && self.material(material).is_none()
+        {
+            return Err(EditError::MaterialNotFound(material));
         }
         let coords = self.shell_coords(nodes);
         structural_model::validate_quad_geometry(&coords)
@@ -1671,10 +1671,10 @@ impl EditModel {
 
     /// A solid's material must exist when one is assigned.
     fn validate_solid_material(&self, material_id: Option<MaterialId>) -> Result<(), EditError> {
-        if let Some(material) = material_id {
-            if self.material(material).is_none() {
-                return Err(EditError::MaterialNotFound(material));
-            }
+        if let Some(material) = material_id
+            && self.material(material).is_none()
+        {
+            return Err(EditError::MaterialNotFound(material));
         }
         Ok(())
     }

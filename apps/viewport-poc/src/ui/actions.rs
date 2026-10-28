@@ -99,6 +99,9 @@ impl ViewportApp {
             quick_edit: None,
             boundary_popup: None,
             box_select_start: None,
+            drag_move: None,
+            clipboard: None,
+            transform_dialog: None,
             palette: super::palette::PaletteState::default(),
             new_case_name: String::new(),
             new_combo_name: String::new(),
@@ -249,6 +252,39 @@ impl ViewportApp {
             self.sync_section_cut();
         } else {
             self.scene = None;
+        }
+    }
+
+    /// Rebuild the scene without refitting the camera.
+    ///
+    /// Used after a drag-to-move node commit so the viewport does not jump.
+    pub(crate) fn rebuild_scene_keep_camera(&mut self) {
+        if let Some(ref model) = self.project.model {
+            self.scene = Some(ViewportScene::from_edit_model(model));
+            self.sync_section_cut();
+        } else {
+            self.scene = None;
+        }
+    }
+
+    /// Commit a node move **without** refitting the camera (drag-to-move).
+    pub(crate) fn apply_node_edit_keep_camera(&mut self, id: NodeId, x: f64, y: f64, z: f64) {
+        let Some(model) = self.project.model.as_ref() else {
+            return;
+        };
+        let mut candidate = model.clone();
+        match candidate.update_node(id, x, y, z) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    if let Some(old_model) = self.project.model.take() {
+                        self.history
+                            .record_labeled(old_model, format!("Move node N{}", id.0));
+                    }
+                    self.project.replace_model_after_edit(candidate);
+                    self.rebuild_scene_keep_camera();
+                }
+            }
+            Err(e) => self.messages.push(AppMessage::error(e.message())),
         }
     }
 
@@ -519,10 +555,10 @@ impl ViewportApp {
                 if self.display.is_node_hidden(id) || !self.display.section_cut.keeps(pos) {
                     continue;
                 }
-                if let Some(p) = self.camera.project(pos, w, h) {
-                    if box_.hits_point([p.x, p.y]) {
-                        set.add_node(id);
-                    }
+                if let Some(p) = self.camera.project(pos, w, h)
+                    && box_.hits_point([p.x, p.y])
+                {
+                    set.add_node(id);
                 }
             }
             for mi in 0..scene.n_members() {
@@ -545,10 +581,9 @@ impl ViewportApp {
                 };
                 if let (Some(pa), Some(pb)) =
                     (self.camera.project(ca, w, h), self.camera.project(cb, w, h))
+                    && box_.hits_segment([pa.x, pa.y], [pb.x, pb.y])
                 {
-                    if box_.hits_segment([pa.x, pa.y], [pb.x, pb.y]) {
-                        set.add_member(id);
-                    }
+                    set.add_member(id);
                 }
             }
         }
@@ -763,11 +798,11 @@ impl ViewportApp {
             }
         }
         for nid in node_ids {
-            if candidate.node(nid).is_some() {
-                if let Ok(removed) = candidate.delete_node_cascade(nid) {
-                    n_nodes += 1;
-                    n_members += removed.len();
-                }
+            if candidate.node(nid).is_some()
+                && let Ok(removed) = candidate.delete_node_cascade(nid)
+            {
+                n_nodes += 1;
+                n_members += removed.len();
             }
         }
         if n_nodes == 0 && n_members == 0 {
@@ -792,6 +827,429 @@ impl ViewportApp {
             self.select_only(target);
         }
         self.delete_selection();
+    }
+
+    // ── Batch 1: copy / paste / transform ───────────────────────────────
+
+    /// Copy the current selection (nodes + their members) to the clipboard.
+    ///
+    /// Members whose both endpoints are selected are copied with full
+    /// property data (section, ref_vec, density, releases, table links).
+    pub(crate) fn copy_selection(&mut self) {
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
+        if node_ids.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Select at least one node to copy"));
+            return;
+        }
+        // Gather node positions and compute centroid.
+        let mut nodes: Vec<([f64; 3], NodeId)> = Vec::new();
+        let mut cx = 0.0;
+        let mut cy = 0.0;
+        let mut cz = 0.0;
+        for &nid in &node_ids {
+            if let Some(n) = model.node(nid) {
+                nodes.push(([n.x, n.y, n.z], nid));
+                cx += n.x;
+                cy += n.y;
+                cz += n.z;
+            }
+        }
+        if nodes.is_empty() {
+            return;
+        }
+        let n = nodes.len() as f64;
+        let centroid = [cx / n, cy / n, cz / n];
+        // Gather members whose both endpoints are in the selected set.
+        let node_set: std::collections::HashSet<NodeId> = node_ids.iter().copied().collect();
+        let mut members: Vec<crate::CopiedMember> = Vec::new();
+        for m in model.members() {
+            if node_set.contains(&m.node_i) && node_set.contains(&m.node_j) {
+                members.push(crate::CopiedMember {
+                    node_i: m.node_i,
+                    node_j: m.node_j,
+                    ref_vec: m.ref_vec,
+                    section: m.section,
+                    density: m.density,
+                    releases: m.releases,
+                    section_id: m.section_id,
+                    material_id: m.material_id,
+                });
+            }
+        }
+        self.clipboard = Some(crate::ClipboardData {
+            nodes,
+            members,
+            centroid,
+        });
+        self.messages.push(AppMessage::info(format!(
+            "Copied {} node(s), {} member(s)",
+            node_ids.len(),
+            self.clipboard.as_ref().unwrap().members.len(),
+        )));
+    }
+
+    /// Paste the clipboard contents at `offset` from the original centroid.
+    ///
+    /// New nodes are created at `original_pos - centroid + offset`.  New
+    /// members reconnect the corresponding new node IDs.  The pasted entities
+    /// become the new selection.
+    pub(crate) fn paste_clipboard(&mut self, offset: [f64; 3]) {
+        let Some(clip) = self.clipboard.clone() else {
+            self.messages
+                .push(AppMessage::warning("Clipboard is empty"));
+            return;
+        };
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        // Map old node IDs → new node IDs.
+        let mut id_map: std::collections::HashMap<NodeId, NodeId> =
+            std::collections::HashMap::new();
+        let mut new_node_ids: Vec<NodeId> = Vec::new();
+        for (pos, old_id) in &clip.nodes {
+            let nx = pos[0] - clip.centroid[0] + offset[0];
+            let ny = pos[1] - clip.centroid[1] + offset[1];
+            let nz = pos[2] - clip.centroid[2] + offset[2];
+            match candidate.add_node(nx, ny, nz) {
+                Ok(new_id) => {
+                    id_map.insert(*old_id, new_id);
+                    new_node_ids.push(new_id);
+                }
+                Err(e) => {
+                    self.messages.push(AppMessage::error(e.message()));
+                    return;
+                }
+            }
+        }
+        let mut new_member_ids: Vec<MemberId> = Vec::new();
+        for cm in &clip.members {
+            let (Some(&ni), Some(&nj)) = (id_map.get(&cm.node_i), id_map.get(&cm.node_j)) else {
+                continue;
+            };
+            match candidate.add_member(ni, nj) {
+                Ok(new_mid) => {
+                    new_member_ids.push(new_mid);
+                    let _ = candidate.set_member_ref_vec(new_mid, cm.ref_vec);
+                    let _ = candidate.set_member_density(new_mid, cm.density);
+                    let _ = candidate.set_member_releases(new_mid, cm.releases);
+                    let _ = candidate.set_member_section(
+                        new_mid,
+                        cm.section.E(),
+                        cm.section.G(),
+                        cm.section.area(),
+                        cm.section.iy(),
+                        cm.section.iz(),
+                        cm.section.j(),
+                    );
+                    if let Some(sid) = cm.section_id {
+                        let _ = candidate.assign_section(new_mid, sid);
+                    }
+                    if let Some(mid) = cm.material_id {
+                        let _ = candidate.assign_material(new_mid, mid);
+                    }
+                }
+                Err(_) => { /* skip duplicate / zero-length */ }
+            }
+        }
+        let n_nodes = new_node_ids.len();
+        let n_members = new_member_ids.len();
+        self.commit_edit(
+            candidate,
+            format!("Paste {n_nodes} node(s), {n_members} member(s)"),
+        );
+        // Select the pasted entities.
+        self.selected = SelectionSet::default();
+        for nid in new_node_ids {
+            self.selected.add_node(nid);
+        }
+        for mid in new_member_ids {
+            self.selected.add_member(mid);
+        }
+        self.messages.push(AppMessage::info(format!(
+            "Pasted {n_nodes} node(s) and {n_members} member(s)"
+        )));
+    }
+
+    /// Translate (move) all selected nodes by `(dx, dy, dz)`.  Undoable.
+    pub(crate) fn translate_selection(&mut self, dx: f64, dy: f64, dz: f64) {
+        let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
+        if node_ids.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Select nodes to translate"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        let mut moved = 0usize;
+        for nid in &node_ids {
+            if let Some(n) = candidate.node(*nid) {
+                let nx = n.x + dx;
+                let ny = n.y + dy;
+                let nz = n.z + dz;
+                if candidate.update_node(*nid, nx, ny, nz).is_ok() {
+                    moved += 1;
+                }
+            }
+        }
+        if moved > 0 {
+            self.commit_edit(candidate, format!("Translate {moved} node(s)"));
+            self.messages
+                .push(AppMessage::info(format!("Translated {moved} node(s)")));
+        }
+    }
+
+    /// Mirror selected nodes about a plane through `point` with unit `normal`.
+    ///
+    /// `mode == MirrorMode::Copy` creates mirrored duplicates; `InPlace`
+    /// moves the originals to their mirrored positions.  Undoable.
+    pub(crate) fn mirror_selection(
+        &mut self,
+        point: [f64; 3],
+        normal: [f64; 3],
+        mode: crate::MirrorMode,
+    ) {
+        let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
+        if node_ids.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Select nodes to mirror"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let nlen = normal[0].hypot(normal[1]).hypot(normal[2]);
+        if nlen < 1e-12 {
+            self.messages
+                .push(AppMessage::error("Mirror plane normal is degenerate"));
+            return;
+        }
+        let n = [normal[0] / nlen, normal[1] / nlen, normal[2] / nlen];
+        let mut candidate = model.clone();
+        let mirror = |p: [f64; 3]| -> [f64; 3] {
+            let d = (p[0] - point[0]) * n[0] + (p[1] - point[1]) * n[1] + (p[2] - point[2]) * n[2];
+            [
+                p[0] - 2.0 * d * n[0],
+                p[1] - 2.0 * d * n[1],
+                p[2] - 2.0 * d * n[2],
+            ]
+        };
+        match mode {
+            crate::MirrorMode::InPlace => {
+                let mut moved = 0usize;
+                for nid in &node_ids {
+                    if let Some(node) = candidate.node(*nid) {
+                        let mp = mirror([node.x, node.y, node.z]);
+                        if candidate.update_node(*nid, mp[0], mp[1], mp[2]).is_ok() {
+                            moved += 1;
+                        }
+                    }
+                }
+                if moved > 0 {
+                    self.commit_edit(candidate, format!("Mirror {moved} node(s)"));
+                    self.messages
+                        .push(AppMessage::info(format!("Mirrored {moved} node(s)")));
+                }
+            }
+            crate::MirrorMode::Copy => {
+                // Gather original positions, then create mirrored copies.
+                let mut orig_positions: Vec<(NodeId, [f64; 3])> = Vec::new();
+                for nid in &node_ids {
+                    if let Some(node) = candidate.node(*nid) {
+                        orig_positions.push((*nid, [node.x, node.y, node.z]));
+                    }
+                }
+                let node_set: std::collections::HashSet<NodeId> =
+                    node_ids.iter().copied().collect();
+                // Gather members to copy (both endpoints selected).
+                let members_to_copy: Vec<crate::CopiedMember> = candidate
+                    .members()
+                    .iter()
+                    .filter(|m| node_set.contains(&m.node_i) && node_set.contains(&m.node_j))
+                    .map(|m| crate::CopiedMember {
+                        node_i: m.node_i,
+                        node_j: m.node_j,
+                        ref_vec: m.ref_vec,
+                        section: m.section,
+                        density: m.density,
+                        releases: m.releases,
+                        section_id: m.section_id,
+                        material_id: m.material_id,
+                    })
+                    .collect();
+                let mut id_map: std::collections::HashMap<NodeId, NodeId> =
+                    std::collections::HashMap::new();
+                let mut new_node_ids: Vec<NodeId> = Vec::new();
+                for (old_id, pos) in &orig_positions {
+                    let mp = mirror(*pos);
+                    if let Ok(new_id) = candidate.add_node(mp[0], mp[1], mp[2]) {
+                        id_map.insert(*old_id, new_id);
+                        new_node_ids.push(new_id);
+                    }
+                }
+                let mut new_member_ids: Vec<MemberId> = Vec::new();
+                for cm in &members_to_copy {
+                    let (Some(&ni), Some(&nj)) = (id_map.get(&cm.node_i), id_map.get(&cm.node_j))
+                    else {
+                        continue;
+                    };
+                    if let Ok(new_mid) = candidate.add_member(ni, nj) {
+                        new_member_ids.push(new_mid);
+                        let _ = candidate.set_member_ref_vec(new_mid, cm.ref_vec);
+                        let _ = candidate.set_member_density(new_mid, cm.density);
+                        let _ = candidate.set_member_releases(new_mid, cm.releases);
+                        let _ = candidate.set_member_section(
+                            new_mid,
+                            cm.section.E(),
+                            cm.section.G(),
+                            cm.section.area(),
+                            cm.section.iy(),
+                            cm.section.iz(),
+                            cm.section.j(),
+                        );
+                        if let Some(sid) = cm.section_id {
+                            let _ = candidate.assign_section(new_mid, sid);
+                        }
+                        if let Some(mid) = cm.material_id {
+                            let _ = candidate.assign_material(new_mid, mid);
+                        }
+                    }
+                }
+                let n_nodes = new_node_ids.len();
+                let n_members = new_member_ids.len();
+                self.commit_edit(
+                    candidate,
+                    format!("Mirror-copy {n_nodes} node(s), {n_members} member(s)"),
+                );
+                self.selected = SelectionSet::default();
+                for nid in new_node_ids {
+                    self.selected.add_node(nid);
+                }
+                for mid in new_member_ids {
+                    self.selected.add_member(mid);
+                }
+                self.messages.push(AppMessage::info(format!(
+                    "Mirror-copied {n_nodes} node(s) and {n_members} member(s)"
+                )));
+            }
+        }
+    }
+
+    /// Linear array: create `count` copies of the selection at successive
+    /// offsets `(dx, dy, dz)`.  The originals remain; the last copy becomes
+    /// the new selection.  Undoable as a single edit.
+    pub(crate) fn array_linear(&mut self, count: usize, dx: f64, dy: f64, dz: f64) {
+        if count == 0 {
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
+        if node_ids.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Select nodes to array"));
+            return;
+        }
+        let mut candidate = model.clone();
+        let node_set: std::collections::HashSet<NodeId> = node_ids.iter().copied().collect();
+        // Gather source node positions and members.
+        let src_nodes: Vec<(NodeId, [f64; 3])> = node_ids
+            .iter()
+            .filter_map(|&nid| candidate.node(nid).map(|n| (nid, [n.x, n.y, n.z])))
+            .collect();
+        let src_members: Vec<crate::CopiedMember> = candidate
+            .members()
+            .iter()
+            .filter(|m| node_set.contains(&m.node_i) && node_set.contains(&m.node_j))
+            .map(|m| crate::CopiedMember {
+                node_i: m.node_i,
+                node_j: m.node_j,
+                ref_vec: m.ref_vec,
+                section: m.section,
+                density: m.density,
+                releases: m.releases,
+                section_id: m.section_id,
+                material_id: m.material_id,
+            })
+            .collect();
+        let mut last_node_ids: Vec<NodeId> = Vec::new();
+        let mut last_member_ids: Vec<MemberId> = Vec::new();
+        let mut total_nodes = 0usize;
+        let mut total_members = 0usize;
+        for step in 1..=count {
+            let ox = dx * step as f64;
+            let oy = dy * step as f64;
+            let oz = dz * step as f64;
+            let mut id_map: std::collections::HashMap<NodeId, NodeId> =
+                std::collections::HashMap::new();
+            let mut step_node_ids: Vec<NodeId> = Vec::new();
+            for (old_id, pos) in &src_nodes {
+                if let Ok(new_id) = candidate.add_node(pos[0] + ox, pos[1] + oy, pos[2] + oz) {
+                    id_map.insert(*old_id, new_id);
+                    step_node_ids.push(new_id);
+                    total_nodes += 1;
+                }
+            }
+            let mut step_member_ids: Vec<MemberId> = Vec::new();
+            for cm in &src_members {
+                let (Some(&ni), Some(&nj)) = (id_map.get(&cm.node_i), id_map.get(&cm.node_j))
+                else {
+                    continue;
+                };
+                if let Ok(new_mid) = candidate.add_member(ni, nj) {
+                    step_member_ids.push(new_mid);
+                    total_members += 1;
+                    let _ = candidate.set_member_ref_vec(new_mid, cm.ref_vec);
+                    let _ = candidate.set_member_density(new_mid, cm.density);
+                    let _ = candidate.set_member_releases(new_mid, cm.releases);
+                    let _ = candidate.set_member_section(
+                        new_mid,
+                        cm.section.E(),
+                        cm.section.G(),
+                        cm.section.area(),
+                        cm.section.iy(),
+                        cm.section.iz(),
+                        cm.section.j(),
+                    );
+                    if let Some(sid) = cm.section_id {
+                        let _ = candidate.assign_section(new_mid, sid);
+                    }
+                    if let Some(mid) = cm.material_id {
+                        let _ = candidate.assign_material(new_mid, mid);
+                    }
+                }
+            }
+            if step == count {
+                last_node_ids = step_node_ids;
+                last_member_ids = step_member_ids;
+            }
+        }
+        self.commit_edit(
+            candidate,
+            format!("Linear array ×{count}: +{total_nodes} node(s), +{total_members} member(s)"),
+        );
+        self.selected = SelectionSet::default();
+        for nid in last_node_ids {
+            self.selected.add_node(nid);
+        }
+        for mid in last_member_ids {
+            self.selected.add_member(mid);
+        }
+        self.messages.push(AppMessage::info(format!(
+            "Array: created {total_nodes} node(s) and {total_members} member(s) in {count} copie(s)"
+        )));
     }
 
     // ── Phase P4: double-click quick edit ──────────────────────────────
@@ -1126,12 +1584,12 @@ impl ViewportApp {
             self.messages.push(AppMessage::error(msg.clone()));
             return Err(msg);
         }
-        if let Some(pl) = point {
-            if let Err(e) = candidate.add_member_point_load(id, pl) {
-                let msg = e.message();
-                self.messages.push(AppMessage::error(msg.clone()));
-                return Err(msg);
-            }
+        if let Some(pl) = point
+            && let Err(e) = candidate.add_member_point_load(id, pl)
+        {
+            let msg = e.message();
+            self.messages.push(AppMessage::error(msg.clone()));
+            return Err(msg);
         }
         if candidate.revision() != model.revision() {
             self.commit_edit(candidate, format!("Member load M{}", id.0));
@@ -1222,44 +1680,44 @@ impl ViewportApp {
     /// the **active display units**, so the fields show what the unit system
     /// promises and the write path converts back.
     pub(crate) fn reset_member_edit(&mut self, id: MemberId) {
-        if let Some(model) = &self.project.model {
-            if let Some(member) = model.members().iter().find(|m| m.id == id) {
-                let sec = &member.section;
-                let load = model.member_uniform_load(id).copied().unwrap_or_default();
-                let point_loads = model.member_point_loads_for(id);
-                let units = self.units;
-                let point_loads: Vec<MemberPointLoad3D> = point_loads
-                    .into_iter()
-                    .map(|pl| {
-                        MemberPointLoad3D::new(
-                            pl.xi,
-                            units.force(pl.fx),
-                            units.force(pl.fy),
-                            units.force(pl.fz),
-                        )
-                    })
-                    .collect();
-                let temp = model.member_temperature(id).copied().unwrap_or_default();
-                self.member_edit = MemberEditBuffer {
-                    member_id: Some(id),
-                    e: sec.E(),
-                    g: sec.G(),
-                    area: sec.area(),
-                    iy: sec.iy(),
-                    iz: sec.iz(),
-                    j: sec.j(),
-                    ref_x: member.ref_vec[0],
-                    ref_y: member.ref_vec[1],
-                    ref_z: member.ref_vec[2],
-                    load_qx: units.force_per_length(load.qx),
-                    load_qy: units.force_per_length(load.qy),
-                    load_qz: units.force_per_length(load.qz),
-                    point_loads,
-                    temp_delta_t: temp.delta_t,
-                    temp_grad_y: temp.grad_y,
-                    temp_grad_z: temp.grad_z,
-                };
-            }
+        if let Some(model) = &self.project.model
+            && let Some(member) = model.members().iter().find(|m| m.id == id)
+        {
+            let sec = &member.section;
+            let load = model.member_uniform_load(id).copied().unwrap_or_default();
+            let point_loads = model.member_point_loads_for(id);
+            let units = self.units;
+            let point_loads: Vec<MemberPointLoad3D> = point_loads
+                .into_iter()
+                .map(|pl| {
+                    MemberPointLoad3D::new(
+                        pl.xi,
+                        units.force(pl.fx),
+                        units.force(pl.fy),
+                        units.force(pl.fz),
+                    )
+                })
+                .collect();
+            let temp = model.member_temperature(id).copied().unwrap_or_default();
+            self.member_edit = MemberEditBuffer {
+                member_id: Some(id),
+                e: sec.E(),
+                g: sec.G(),
+                area: sec.area(),
+                iy: sec.iy(),
+                iz: sec.iz(),
+                j: sec.j(),
+                ref_x: member.ref_vec[0],
+                ref_y: member.ref_vec[1],
+                ref_z: member.ref_vec[2],
+                load_qx: units.force_per_length(load.qx),
+                load_qy: units.force_per_length(load.qy),
+                load_qz: units.force_per_length(load.qz),
+                point_loads,
+                temp_delta_t: temp.delta_t,
+                temp_grad_y: temp.grad_y,
+                temp_grad_z: temp.grad_z,
+            };
         }
     }
 
@@ -1707,7 +2165,7 @@ impl ViewportApp {
         self.project
             .model
             .as_ref()
-            .map_or(false, |m| self.saved_fingerprint != Some(m.fingerprint()))
+            .is_some_and(|m| self.saved_fingerprint != Some(m.fingerprint()))
     }
 
     /// Create a new empty model.
@@ -2138,15 +2596,15 @@ impl ViewportApp {
         // exists in the rebuilt scene is dropped, so the highlight and the
         // property panel can never point at a deleted shell.
         if let Some(scene) = self.scene.as_mut() {
-            if let Some(shell) = scene.selected_shell {
-                if scene.shell_index(shell).is_none() {
-                    scene.set_selected_shell(None);
-                }
+            if let Some(shell) = scene.selected_shell
+                && scene.shell_index(shell).is_none()
+            {
+                scene.set_selected_shell(None);
             }
-            if let Some(solid) = scene.selected_solid {
-                if scene.solid_index(solid).is_none() {
-                    scene.set_selected_solid(None);
-                }
+            if let Some(solid) = scene.selected_solid
+                && scene.solid_index(solid).is_none()
+            {
+                scene.set_selected_solid(None);
             }
         }
     }
@@ -2171,7 +2629,7 @@ impl ViewportApp {
             }
             if let Some(p) = self.camera.project(pos, w, h) {
                 let d = (p.x - mouse[0]).hypot(p.y - mouse[1]);
-                if d < THRESH && best_node.map_or(true, |(_, bd)| d < bd) {
+                if d < THRESH && best_node.is_none_or(|(_, bd)| d < bd) {
                     best_node = Some((i, d));
                 }
             }
@@ -2198,7 +2656,7 @@ impl ViewportApp {
                 continue;
             };
             let d = project::point_to_segment_dist_2d(mouse, [ps_i.x, ps_i.y], [ps_j.x, ps_j.y]);
-            if d < THRESH && best_mem.map_or(true, |(_, bd)| d < bd) {
+            if d < THRESH && best_mem.is_none_or(|(_, bd)| d < bd) {
                 best_mem = Some((i, d));
             }
         }
@@ -2374,6 +2832,15 @@ impl ViewportApp {
             // removes the whole selection as one undoable step.
             if ctx.input(|i| i.key_pressed(egui::Key::A) && i.modifiers.ctrl) {
                 self.select_all_visible();
+            }
+            // Batch 1: Ctrl+C / Ctrl+V copy / paste.
+            if ctx.input(|i| i.key_pressed(egui::Key::C) && i.modifiers.ctrl && !i.modifiers.shift)
+            {
+                self.copy_selection();
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::V) && i.modifiers.ctrl && !i.modifiers.shift)
+            {
+                self.paste_clipboard([1.0, 0.0, 0.0]);
             }
             if ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
                 self.delete_selection();
@@ -3326,5 +3793,157 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    // ── Batch 1: geometry editing tools ────────────────────────────────
+
+    #[test]
+    fn copy_then_paste_creates_new_nodes_and_members() {
+        let (mut app, a, _mid) = beam_app();
+        // Select both nodes of the beam.
+        app.selected.add_node(a);
+        app.selected.add_node(NodeId(1));
+        app.copy_selection();
+        assert!(app.clipboard.is_some(), "clipboard populated");
+        // Paste at offset (2, 0, 0).
+        app.paste_clipboard([2.0, 0.0, 0.0]);
+        let model = app.project.model.as_ref().unwrap();
+        // Original 2 nodes + 2 pasted = 4.
+        assert_eq!(model.n_nodes(), 4);
+        // Original 1 member + 1 pasted = 2.
+        assert_eq!(model.n_members(), 2);
+        // Pasted nodes: centroid is at offset (2,0,0), so nodes are at
+        // (0,0,0) and (4,0,0) — same shape, shifted so centroid = offset.
+        let pasted_positions: Vec<[f64; 3]> = model
+            .nodes()
+            .iter()
+            .filter(|n| n.id.0 >= 2)
+            .map(|n| [n.x, n.y, n.z])
+            .collect();
+        assert_eq!(pasted_positions.len(), 2);
+        let pasted_centroid_x = (pasted_positions[0][0] + pasted_positions[1][0]) / 2.0;
+        assert!(
+            (pasted_centroid_x - 2.0).abs() < 1e-12,
+            "centroid at offset"
+        );
+    }
+
+    #[test]
+    fn copy_with_no_selection_warns() {
+        let (mut app, _a, _mid) = beam_app();
+        app.copy_selection();
+        assert!(app.clipboard.is_none(), "no clipboard on empty selection");
+        assert!(last_message(&app).contains("Select"));
+    }
+
+    #[test]
+    fn paste_with_empty_clipboard_warns() {
+        let (mut app, _a, _mid) = beam_app();
+        app.paste_clipboard([1.0, 0.0, 0.0]);
+        assert!(last_message(&app).contains("Clipboard"));
+    }
+
+    #[test]
+    fn translate_selection_moves_nodes() {
+        let (mut app, a, _mid) = beam_app();
+        app.selected.add_node(a);
+        app.selected.add_node(NodeId(1));
+        app.translate_selection(1.0, 2.0, 3.0);
+        let model = app.project.model.as_ref().unwrap();
+        let n0 = model.node(a).unwrap();
+        assert!((n0.x - 1.0).abs() < 1e-12);
+        assert!((n0.y - 2.0).abs() < 1e-12);
+        assert!((n0.z - 3.0).abs() < 1e-12);
+        let n1 = model.node(NodeId(1)).unwrap();
+        assert!((n1.x - 5.0).abs() < 1e-12);
+        assert!((n1.y - 2.0).abs() < 1e-12);
+        assert!((n1.z - 3.0).abs() < 1e-12);
+        assert!(app.history.can_undo(), "translate must be undoable");
+    }
+
+    #[test]
+    fn translate_is_undoable() {
+        let (mut app, a, _mid) = beam_app();
+        let original = app.project.model.as_ref().unwrap().node(a).unwrap().x;
+        app.selected.add_node(a);
+        app.translate_selection(5.0, 0.0, 0.0);
+        app.do_undo();
+        let restored = app.project.model.as_ref().unwrap().node(a).unwrap().x;
+        assert!((restored - original).abs() < 1e-12);
+    }
+
+    #[test]
+    fn mirror_in_place_flips_x() {
+        let (mut app, a, _mid) = beam_app();
+        app.selected.add_node(a);
+        app.selected.add_node(NodeId(1));
+        // Mirror about YZ plane through origin (flip X).
+        app.mirror_selection([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], crate::MirrorMode::InPlace);
+        let model = app.project.model.as_ref().unwrap();
+        let n0 = model.node(a).unwrap();
+        assert!((n0.x - 0.0).abs() < 1e-12, "node at origin stays");
+        let n1 = model.node(NodeId(1)).unwrap();
+        assert!((n1.x - (-4.0)).abs() < 1e-12, "x=4 flips to x=-4");
+    }
+
+    #[test]
+    fn mirror_copy_creates_duplicates() {
+        let (mut app, a, _mid) = beam_app();
+        app.selected.add_node(a);
+        app.selected.add_node(NodeId(1));
+        // Mirror-copy about XY plane (flip Z).
+        app.mirror_selection([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], crate::MirrorMode::Copy);
+        let model = app.project.model.as_ref().unwrap();
+        assert_eq!(model.n_nodes(), 4, "2 original + 2 mirrored");
+        assert_eq!(model.n_members(), 2, "1 original + 1 mirrored");
+    }
+
+    #[test]
+    fn linear_array_creates_n_copies() {
+        let (mut app, a, _mid) = beam_app();
+        app.selected.add_node(a);
+        app.selected.add_node(NodeId(1));
+        // 3 copies at 5m spacing in X.
+        app.array_linear(3, 5.0, 0.0, 0.0);
+        let model = app.project.model.as_ref().unwrap();
+        // 2 original + 3×2 = 8 nodes.
+        assert_eq!(model.n_nodes(), 8);
+        // 1 original + 3×1 = 4 members.
+        assert_eq!(model.n_members(), 4);
+        assert!(app.history.can_undo(), "array must be undoable");
+    }
+
+    #[test]
+    fn apply_node_edit_keep_camera_does_not_refit() {
+        let (mut app, a, _mid) = beam_app();
+        app.rebuild_scene();
+        let cam_before = app.camera.clone();
+        app.apply_node_edit_keep_camera(a, 1.0, 0.0, 0.0);
+        // Camera should be unchanged (no refit).
+        assert_eq!(app.camera.distance, cam_before.distance);
+        // But the node should be moved.
+        let model = app.project.model.as_ref().unwrap();
+        let n = model.node(a).unwrap();
+        assert!((n.x - 1.0).abs() < 1e-12);
+        assert!(app.history.can_undo(), "keep-camera edit must be undoable");
+    }
+
+    #[test]
+    fn screen_to_plane_round_trips_through_project() {
+        use viewport_poc::camera::Camera3D;
+        let cam = Camera3D::fit([0.0, 0.0, 0.0], [4.0, 4.0, 4.0]);
+        let w = 800.0;
+        let h = 600.0;
+        // Project a world point, then unproject back onto the plane
+        // that contains it (perpendicular to camera forward).
+        let world = [2.0, 1.0, 3.0];
+        let p = cam.project(world, w, h).expect("point visible");
+        let (_, _, forward) = cam.basis();
+        let recovered = cam
+            .screen_to_plane(p.x as f64, p.y as f64, w, h, world, forward)
+            .expect("unprojection succeeds");
+        assert!((recovered[0] - world[0]).abs() < 1e-6, "x round-trip");
+        assert!((recovered[1] - world[1]).abs() < 1e-6, "y round-trip");
+        assert!((recovered[2] - world[2]).abs() < 1e-6, "z round-trip");
     }
 }

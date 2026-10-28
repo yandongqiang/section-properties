@@ -1369,13 +1369,13 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
             }
         }
     }
-    if let Some(max_combo_id) = dto.combinations.iter().map(|c| c.id).max() {
-        if dto.next_combination_id <= max_combo_id {
-            return Err(V(format!(
-                "next_combination_id {} must exceed the largest combination ID {}",
-                dto.next_combination_id, max_combo_id
-            )));
-        }
+    if let Some(max_combo_id) = dto.combinations.iter().map(|c| c.id).max()
+        && dto.next_combination_id <= max_combo_id
+    {
+        return Err(V(format!(
+            "next_combination_id {} must exceed the largest combination ID {}",
+            dto.next_combination_id, max_combo_id
+        )));
     }
 
     // ── Nodal / member loads: existing owners, existing cases, finite values ──
@@ -2159,12 +2159,12 @@ fn deserialize_v5(json: &str) -> Result<LoadedProject, PersistenceError> {
     // keep the engineering model.  A *missing* payload is a silent no-op
     // (every v1–v4 file and every older v5 file).
     let (app, app_warnings) = parse_app(file.app);
-    if let Some(case) = app.active_case {
-        if model.set_active_case(LoadCaseId(case)).is_err() {
-            warnings.push(format!(
-                "app.active_case {case} does not exist in the model; the first load case is active"
-            ));
-        }
+    if let Some(case) = app.active_case
+        && model.set_active_case(LoadCaseId(case)).is_err()
+    {
+        warnings.push(format!(
+            "app.active_case {case} does not exist in the model; the first load case is active"
+        ));
     }
     model.set_load_warnings(warnings.clone());
 

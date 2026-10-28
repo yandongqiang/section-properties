@@ -37,7 +37,7 @@ thread_local! {
     /// thread-local (rather than a global) keeps the UI thread's value
     /// isolated and makes the value deterministic in per-thread tests.
     static PUBLISHED_DOCK_HEIGHT: std::cell::Cell<Option<f32>> =
-        std::cell::Cell::new(None);
+        const { std::cell::Cell::new(None) };
 }
 
 /// Store the layout restored from disk so the panels can size themselves

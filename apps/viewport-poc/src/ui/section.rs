@@ -1033,8 +1033,7 @@ fn show_section_table_editor(app: &mut ViewportApp, ctx: &egui::Context) {
                         "Pick a profile in the Section tab's database browser first.",
                     )
                     .clicked()
-                {
-                    if let Some(profile) = db_profile {
+                    && let Some(profile) = db_profile {
                         dlg.area = profile.area;
                         // Database Ix is the major axis (member Iz), Iy minor.
                         dlg.iz = profile.ix;
@@ -1044,7 +1043,6 @@ fn show_section_table_editor(app: &mut ViewportApp, ctx: &egui::Context) {
                                 .to_string(),
                         );
                     }
-                }
             });
 
             if let Some(error) = dlg.error.clone() {

@@ -96,10 +96,10 @@ pub fn show_command_line(app: &mut ViewportApp, ctx: &egui::Context) {
         });
     });
 
-    if let Some(input) = submitted {
-        if !input.is_empty() {
-            state.status = Some(run_input(app, ctx, &input, lang));
-        }
+    if let Some(input) = submitted
+        && !input.is_empty()
+    {
+        state.status = Some(run_input(app, ctx, &input, lang));
     }
 
     ctx.data_mut(|d| d.insert_temp(id, state));

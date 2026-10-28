@@ -208,11 +208,17 @@ pub enum Command {
     /// Open the "add section property" dialog (database picker / custom
     /// calculator).
     AddSectionProperty,
+    // ── Batch 1: geometry editing ──
+    Copy,
+    Paste,
+    Translate,
+    Mirror,
+    LinearArray,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 76] = [
+    pub const ALL: [Command; 81] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -299,6 +305,12 @@ impl Command {
         // Properties
         Command::AddMaterialProperty,
         Command::AddSectionProperty,
+        // Batch 1: geometry editing
+        Command::Copy,
+        Command::Paste,
+        Command::Translate,
+        Command::Mirror,
+        Command::LinearArray,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -357,6 +369,11 @@ impl Command {
             Command::ShowCalculator => "tools.calculator".into(),
             Command::AddMaterialProperty => "properties.material.add".into(),
             Command::AddSectionProperty => "properties.section.add".into(),
+            Command::Copy => "edit.copy".into(),
+            Command::Paste => "edit.paste".into(),
+            Command::Translate => "edit.translate".into(),
+            Command::Mirror => "edit.mirror".into(),
+            Command::LinearArray => "edit.array_linear".into(),
         }
     }
 
@@ -414,6 +431,11 @@ impl Command {
             Command::ShowCalculator => "Custom Section Calculator\u{2026}".into(),
             Command::AddMaterialProperty => "Add Material Property\u{2026}".into(),
             Command::AddSectionProperty => "Add Section Property\u{2026}".into(),
+            Command::Copy => "Copy".into(),
+            Command::Paste => "Paste".into(),
+            Command::Translate => "Translate Selection\u{2026}".into(),
+            Command::Mirror => "Mirror Selection\u{2026}".into(),
+            Command::LinearArray => "Linear Array\u{2026}".into(),
         }
     }
 
@@ -470,6 +492,11 @@ impl Command {
             Command::AddMaterialProperty | Command::AddSectionProperty => {
                 CommandCategory::Properties
             }
+            Command::Copy
+            | Command::Paste
+            | Command::Translate
+            | Command::Mirror
+            | Command::LinearArray => CommandCategory::Edit,
         }
     }
 
@@ -495,6 +522,8 @@ impl Command {
             Command::ToggleRightPanel => Some("Ctrl+I"),
             Command::Screenshot => Some("Ctrl+Shift+S"),
             Command::TogglePalette => Some("Ctrl+Shift+P"),
+            Command::Copy => Some("Ctrl+C"),
+            Command::Paste => Some("Ctrl+V"),
             _ => None,
         }
     }
@@ -599,6 +628,16 @@ impl ViewportApp {
                 .and_then(|m| (m.nodes().len() >= 2).then_some(()))
                 .is_none()
                 .then_some("The model needs at least two nodes"),
+            Command::Copy | Command::Translate | Command::Mirror | Command::LinearArray => {
+                if self.project.model.is_none() {
+                    Some("No model loaded")
+                } else if self.selected.nodes().is_empty() {
+                    Some("Select at least one node")
+                } else {
+                    None
+                }
+            }
+            Command::Paste => self.clipboard.is_none().then_some("Clipboard is empty"),
             _ => None,
         }
     }
@@ -722,6 +761,30 @@ impl ViewportApp {
             // ── Properties ──
             Command::AddMaterialProperty => super::dialogs::open_material_property_dialog(ctx),
             Command::AddSectionProperty => super::dialogs::open_section_property_dialog(ctx),
+            // ── Batch 1: geometry editing ──
+            Command::Copy => self.copy_selection(),
+            Command::Paste => self.paste_clipboard([1.0, 0.0, 0.0]),
+            Command::Translate => {
+                self.transform_dialog = Some(crate::TransformDialog::Translate {
+                    dx: 0.0,
+                    dy: 0.0,
+                    dz: 0.0,
+                });
+            }
+            Command::Mirror => {
+                self.transform_dialog = Some(crate::TransformDialog::Mirror {
+                    axis: crate::MirrorAxis::Yz,
+                    mode: crate::MirrorMode::Copy,
+                });
+            }
+            Command::LinearArray => {
+                self.transform_dialog = Some(crate::TransformDialog::Array {
+                    count: 2,
+                    dx: 1.0,
+                    dy: 0.0,
+                    dz: 0.0,
+                });
+            }
         }
     }
 }

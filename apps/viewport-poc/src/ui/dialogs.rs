@@ -386,11 +386,10 @@ pub fn show_material_property_dialog(app: &mut ViewportApp, ctx: &egui::Context)
             }
             if let Some(i) = assign {
                 let m = dlg.library[i].clone();
-                if let Some(mid) = member {
-                    if let Err(e) = app.apply_material_to_member(mid, m.e, m.g, m.density) {
+                if let Some(mid) = member
+                    && let Err(e) = app.apply_material_to_member(mid, m.e, m.g, m.density) {
                         dlg.error = Some(e);
                     }
-                }
             }
         });
 

@@ -244,15 +244,14 @@ impl ViewportApp {
             Ok(shell_id) => {
                 // A non-default shear correction is a second validated write on
                 // the same candidate — still a single undo step.
-                if dlg.shear_correction != structural_model::DEFAULT_SHEAR_CORRECTION {
-                    if let Err(e) =
+                if dlg.shear_correction != structural_model::DEFAULT_SHEAR_CORRECTION
+                    && let Err(e) =
                         candidate.set_shell_shear_correction(shell_id, dlg.shear_correction)
-                    {
-                        let message = e.message();
-                        self.set_shell_dialog_error(ctx, message.clone());
-                        self.messages.push(AppMessage::error(message));
-                        return;
-                    }
+                {
+                    let message = e.message();
+                    self.set_shell_dialog_error(ctx, message.clone());
+                    self.messages.push(AppMessage::error(message));
+                    return;
                 }
                 self.commit_edit(candidate, format!("Create shell SH{}", shell_id.0));
                 // Remember the thickness for the next shell (session default).

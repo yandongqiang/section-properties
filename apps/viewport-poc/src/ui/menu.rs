@@ -381,6 +381,58 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::SwitchModule(WorkModule::Load), ctx);
             ui.close_menu();
         }
+        ui.separator();
+        // Batch 1: geometry editing tools.
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::Copy),
+                egui::Button::new("Copy  Ctrl+C"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::Copy, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::Paste),
+                egui::Button::new("Paste  Ctrl+V"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::Paste, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::Translate),
+                egui::Button::new("Translate\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::Translate, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::Mirror),
+                egui::Button::new("Mirror\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::Mirror, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::LinearArray),
+                egui::Button::new("Linear array\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::LinearArray, ctx);
+            ui.close_menu();
+        }
     });
 }
 

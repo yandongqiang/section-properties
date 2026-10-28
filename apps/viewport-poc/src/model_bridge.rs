@@ -1382,12 +1382,11 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
         if member.kind == ElementKind::Truss {
             trusses += 1;
         }
-        if let Some(offset) = member.offsets {
-            if offset.i.iter().any(|value| *value != 0.0)
-                || offset.j.iter().any(|value| *value != 0.0)
-            {
-                offsets += 1;
-            }
+        if let Some(offset) = member.offsets
+            && (offset.i.iter().any(|value| *value != 0.0)
+                || offset.j.iter().any(|value| *value != 0.0))
+        {
+            offsets += 1;
         }
 
         members.push(EditMember {
@@ -1425,10 +1424,10 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     let mut load_cases = Vec::with_capacity(model.load_cases().len());
     let mut self_weight_factors = 0usize;
     for case in model.load_cases() {
-        if let Some(factor) = case.self_weight {
-            if factor != 1.0 {
-                self_weight_factors += 1;
-            }
+        if let Some(factor) = case.self_weight
+            && factor != 1.0
+        {
+            self_weight_factors += 1;
         }
         load_cases.push(EditLoadCase {
             id: LoadCaseId(to_u32(case.id.0, "load case")?),

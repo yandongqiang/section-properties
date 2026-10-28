@@ -165,7 +165,7 @@ pub fn show_inspector(app: &mut ViewportApp, ctx: &egui::Context) {
             let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
             layout::publish_inspector_width(
                 ctx,
-                ui.max_rect().width() + (margin.left + margin.right) as f32,
+                ui.max_rect().width() + (margin.left + margin.right),
             );
         });
 }
@@ -1129,78 +1129,76 @@ fn show_node_geometry(
     ui.strong(format!("Node N{}", id.0));
     let mut changed = false;
     let mut new_coords = (0.0, 0.0, 0.0);
-    if let Some(model) = app.project.model.as_ref() {
-        if let Some(node) = model.node(id) {
-            let mut x = node.x;
-            let mut y = node.y;
-            let mut z = node.z;
-            ui.horizontal_wrapped(|ui| {
-                ui.label("x:");
-                ui.add(egui::DragValue::new(&mut x).speed(0.1).range(-1e6..=1e6));
-                ui.label("y:");
-                ui.add(egui::DragValue::new(&mut y).speed(0.1).range(-1e6..=1e6));
-                ui.label("z:");
-                ui.add(egui::DragValue::new(&mut z).speed(0.1).range(-1e6..=1e6));
-            });
-            if (x, y, z) != (node.x, node.y, node.z) {
-                changed = true;
-                new_coords = (x, y, z);
-            }
+    if let Some(model) = app.project.model.as_ref()
+        && let Some(node) = model.node(id)
+    {
+        let mut x = node.x;
+        let mut y = node.y;
+        let mut z = node.z;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("x:");
+            ui.add(egui::DragValue::new(&mut x).speed(0.1).range(-1e6..=1e6));
+            ui.label("y:");
+            ui.add(egui::DragValue::new(&mut y).speed(0.1).range(-1e6..=1e6));
+            ui.label("z:");
+            ui.add(egui::DragValue::new(&mut z).speed(0.1).range(-1e6..=1e6));
+        });
+        if (x, y, z) != (node.x, node.y, node.z) {
+            changed = true;
+            new_coords = (x, y, z);
         }
     }
-    if changed {
-        if let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            match candidate.update_node(id, new_coords.0, new_coords.1, new_coords.2) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Edit node N{}", id.0));
-                    }
+    if changed && let Some(model) = app.project.model.as_ref() {
+        let mut candidate = model.clone();
+        match candidate.update_node(id, new_coords.0, new_coords.1, new_coords.2) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, format!("Edit node N{}", id.0));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
     }
-    if let Some(s) = &app.scene {
-        if let Some(idx) = s.node_index(id) {
-            if let Some(&p) = s.node_positions.get(idx) {
-                ui.label(format!(
-                    "Position: ({:.3}, {:.3}, {:.3}) m",
-                    p[0], p[1], p[2]
-                ));
-            }
-            if let Some(r) = app.analysis_result() {
-                let disp = Dof3D::ALL.map(|d| r.displacement(idx, d).unwrap_or(0.0));
-                ui.label("Displacement:");
-                ui.label(format!(
-                    "  u = ({}, {}, {})",
-                    fmt(disp[0]),
-                    fmt(disp[1]),
-                    fmt(disp[2])
-                ));
-                ui.label(format!(
-                    "  \u{03b8} = ({}, {}, {})",
-                    fmt(disp[3]),
-                    fmt(disp[4]),
-                    fmt(disp[5])
-                ));
-                let reac = Dof3D::ALL.map(|d| r.reaction(idx, d).unwrap_or(0.0));
-                ui.label("Reaction:");
-                ui.label(format!(
-                    "  R = ({}, {}, {})",
-                    fmt(reac[0]),
-                    fmt(reac[1]),
-                    fmt(reac[2])
-                ));
-                ui.label(format!(
-                    "  M = ({}, {}, {})",
-                    fmt(reac[3]),
-                    fmt(reac[4]),
-                    fmt(reac[5])
-                ));
-            }
+    if let Some(s) = &app.scene
+        && let Some(idx) = s.node_index(id)
+    {
+        if let Some(&p) = s.node_positions.get(idx) {
+            ui.label(format!(
+                "Position: ({:.3}, {:.3}, {:.3}) m",
+                p[0], p[1], p[2]
+            ));
+        }
+        if let Some(r) = app.analysis_result() {
+            let disp = Dof3D::ALL.map(|d| r.displacement(idx, d).unwrap_or(0.0));
+            ui.label("Displacement:");
+            ui.label(format!(
+                "  u = ({}, {}, {})",
+                fmt(disp[0]),
+                fmt(disp[1]),
+                fmt(disp[2])
+            ));
+            ui.label(format!(
+                "  \u{03b8} = ({}, {}, {})",
+                fmt(disp[3]),
+                fmt(disp[4]),
+                fmt(disp[5])
+            ));
+            let reac = Dof3D::ALL.map(|d| r.reaction(idx, d).unwrap_or(0.0));
+            ui.label("Reaction:");
+            ui.label(format!(
+                "  R = ({}, {}, {})",
+                fmt(reac[0]),
+                fmt(reac[1]),
+                fmt(reac[2])
+            ));
+            ui.label(format!(
+                "  M = ({}, {}, {})",
+                fmt(reac[3]),
+                fmt(reac[4]),
+                fmt(reac[5])
+            ));
         }
     }
 
@@ -1211,11 +1209,11 @@ fn show_node_geometry(
     let mut new_spec = SupportSpec::free();
     let mut has_support = false;
     let mut clear_clicked = false;
-    if let Some(model) = app.project.model.as_ref() {
-        if let Some(spec) = model.support(id) {
-            new_spec = *spec;
-            has_support = true;
-        }
+    if let Some(model) = app.project.model.as_ref()
+        && let Some(spec) = model.support(id)
+    {
+        new_spec = *spec;
+        has_support = true;
     }
     ui.label(format!(
         "Current: {}",
@@ -1277,40 +1275,38 @@ fn show_node_geometry(
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    } else if support_changed {
-        if let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            match candidate.set_support(id, new_spec) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Support N{}", id.0));
-                    }
+    } else if support_changed && let Some(model) = app.project.model.as_ref() {
+        let mut candidate = model.clone();
+        match candidate.set_support(id, new_spec) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, format!("Support N{}", id.0));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
     }
-    if ui.button("Delete node").clicked() {
-        if let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            match candidate.delete_node(id) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Delete node N{}", id.0));
-                        app.clear_selection();
-                        app.messages
-                            .push(viewport_poc::app_state::AppMessage::info(format!(
-                                "Deleted node N{}",
-                                id.0
-                            )));
-                    }
+    if ui.button("Delete node").clicked()
+        && let Some(model) = app.project.model.as_ref()
+    {
+        let mut candidate = model.clone();
+        match candidate.delete_node(id) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, format!("Delete node N{}", id.0));
+                    app.clear_selection();
+                    app.messages
+                        .push(viewport_poc::app_state::AppMessage::info(format!(
+                            "Deleted node N{}",
+                            id.0
+                        )));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
     }
 }
@@ -1325,21 +1321,21 @@ fn show_member_geometry(
     id: viewport_poc::edit_model::MemberId,
 ) {
     ui.strong(format!("Member M{}", id.0));
-    if let Some(s) = &app.scene {
-        if let Some(idx) = s.member_index(id) {
-            if let Some(&(ni, nj)) = s.member_nodes.get(idx) {
-                ui.label(format!(
-                    "Nodes: N{} \u{2192} N{}",
-                    s.node_ids[ni].0, s.node_ids[nj].0
-                ));
-            }
-            if let Some(len) = s.member_length(idx) {
-                ui.label(format!(
-                    "Length: {:.4} {}",
-                    app.units.len(len),
-                    app.units.length_label()
-                ));
-            }
+    if let Some(s) = &app.scene
+        && let Some(idx) = s.member_index(id)
+    {
+        if let Some(&(ni, nj)) = s.member_nodes.get(idx) {
+            ui.label(format!(
+                "Nodes: N{} \u{2192} N{}",
+                s.node_ids[ni].0, s.node_ids[nj].0
+            ));
+        }
+        if let Some(len) = s.member_length(idx) {
+            ui.label(format!(
+                "Length: {:.4} {}",
+                app.units.len(len),
+                app.units.length_label()
+            ));
         }
     }
     app.sync_member_edit_buffer(id);
@@ -1417,8 +1413,8 @@ fn show_member_geometry(
                     }
                 });
         });
-        if chosen_section != current_section {
-            if let Some(section) = chosen_section {
+        if chosen_section != current_section
+            && let Some(section) = chosen_section {
                 match app.assign_section_to_members(&[id], section) {
                     Ok(()) => app.sync_member_edit_buffer(id),
                     Err(error) => app
@@ -1426,9 +1422,8 @@ fn show_member_geometry(
                         .push(viewport_poc::app_state::AppMessage::error(error)),
                 }
             }
-        }
-        if chosen_material != current_material {
-            if let Some(material) = chosen_material {
+        if chosen_material != current_material
+            && let Some(material) = chosen_material {
                 match app.assign_material_to_members(&[id], material) {
                     Ok(()) => app.sync_member_edit_buffer(id),
                     Err(error) => app
@@ -1436,7 +1431,6 @@ fn show_member_geometry(
                         .push(viewport_poc::app_state::AppMessage::error(error)),
                 }
             }
-        }
         ui.label(theme::small(format!(
             "Derived: A={:.4e}  Iy={:.4e}  Iz={:.4e}  J={:.4e}  |  E={:.4e}  G={:.4e}  \u{03c1}={:.0}",
             derived.2, derived.3, derived.4, derived.5, derived.0, derived.1, derived.6
@@ -1540,19 +1534,17 @@ fn show_member_geometry(
                 .color(TextPalette::for_theme(app.dark_mode).stale),
             );
         }
-        if changed {
-            if let Some(model) = app.project.model.as_ref() {
-                let mut candidate = model.clone();
-                match candidate.set_member_releases(id, releases) {
-                    Ok(()) => {
-                        if candidate.revision() != model.revision() {
-                            app.commit_edit(candidate, format!("Releases M{}", id.0));
-                        }
+        if changed && let Some(model) = app.project.model.as_ref() {
+            let mut candidate = model.clone();
+            match candidate.set_member_releases(id, releases) {
+                Ok(()) => {
+                    if candidate.revision() != model.revision() {
+                        app.commit_edit(candidate, format!("Releases M{}", id.0));
                     }
-                    Err(e) => app
-                        .messages
-                        .push(viewport_poc::app_state::AppMessage::error(e.message())),
                 }
+                Err(e) => app
+                    .messages
+                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
     });
@@ -1594,25 +1586,25 @@ fn show_member_geometry(
             app.reset_member_edit(id);
         }
     });
-    if ui.button("Delete member").clicked() {
-        if let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            match candidate.delete_member(id) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Delete member M{}", id.0));
-                        app.clear_selection();
-                        app.messages
-                            .push(viewport_poc::app_state::AppMessage::info(format!(
-                                "Deleted member M{}",
-                                id.0
-                            )));
-                    }
+    if ui.button("Delete member").clicked()
+        && let Some(model) = app.project.model.as_ref()
+    {
+        let mut candidate = model.clone();
+        match candidate.delete_member(id) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, format!("Delete member M{}", id.0));
+                    app.clear_selection();
+                    app.messages
+                        .push(viewport_poc::app_state::AppMessage::info(format!(
+                            "Deleted member M{}",
+                            id.0
+                        )));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
     }
 }
@@ -1855,19 +1847,20 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     for (id, name, sw) in &cases {
         ui.horizontal(|ui| {
             let selected = active == *id;
-            if ui.selectable_label(selected, name.as_str()).clicked() && !selected {
-                if let Some(m) = app.project.model.as_mut() {
-                    let _ = m.set_active_case(*id);
-                    app.rebuild_scene();
-                }
+            if ui.selectable_label(selected, name.as_str()).clicked()
+                && !selected
+                && let Some(m) = app.project.model.as_mut()
+            {
+                let _ = m.set_active_case(*id);
+                app.rebuild_scene();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut on = *sw;
-                if ui.checkbox(&mut on, "Self weight").changed() {
-                    if let Err(e) = app.set_case_self_weight(*id, on) {
-                        app.messages
-                            .push(viewport_poc::app_state::AppMessage::error(e));
-                    }
+                if ui.checkbox(&mut on, "Self weight").changed()
+                    && let Err(e) = app.set_case_self_weight(*id, on)
+                {
+                    app.messages
+                        .push(viewport_poc::app_state::AppMessage::error(e));
                 }
             });
         });
@@ -2027,11 +2020,11 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
                             factor: *factor,
                         })
                         .collect();
-                    if ui.button("Apply").clicked() {
-                        if let Err(e) = app.apply_combination_terms(combo_id, None, terms) {
-                            app.messages
-                                .push(viewport_poc::app_state::AppMessage::error(e));
-                        }
+                    if ui.button("Apply").clicked()
+                        && let Err(e) = app.apply_combination_terms(combo_id, None, terms)
+                    {
+                        app.messages
+                            .push(viewport_poc::app_state::AppMessage::error(e));
                     }
                     delete_combination_button(app, ui, combo_id);
                 });
@@ -2351,11 +2344,11 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
     let mut new_load = NodalLoadSpec::zero();
     let mut has_load = false;
     let mut clear_load_clicked = false;
-    if let Some(model) = app.project.model.as_ref() {
-        if let Some(spec) = model.nodal_load(id) {
-            new_load = *spec;
-            has_load = true;
-        }
+    if let Some(model) = app.project.model.as_ref()
+        && let Some(spec) = model.nodal_load(id)
+    {
+        new_load = *spec;
+        has_load = true;
     }
     // SI → display units for the fields.
     let mut disp = NodalLoadSpec::new(
@@ -2468,28 +2461,26 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    } else if load_changed {
-        if let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            // Display units → SI before the write.
-            let si_load = NodalLoadSpec::new(
-                units.newtons(disp.fx),
-                units.newtons(disp.fy),
-                units.newtons(disp.fz),
-                units.newton_metres(disp.mx),
-                units.newton_metres(disp.my),
-                units.newton_metres(disp.mz),
-            );
-            match candidate.set_nodal_load(id, si_load) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Load N{}", id.0));
-                    }
+    } else if load_changed && let Some(model) = app.project.model.as_ref() {
+        let mut candidate = model.clone();
+        // Display units → SI before the write.
+        let si_load = NodalLoadSpec::new(
+            units.newtons(disp.fx),
+            units.newtons(disp.fy),
+            units.newtons(disp.fz),
+            units.newton_metres(disp.mx),
+            units.newton_metres(disp.my),
+            units.newton_metres(disp.mz),
+        );
+        match candidate.set_nodal_load(id, si_load) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, format!("Load N{}", id.0));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
     }
 }

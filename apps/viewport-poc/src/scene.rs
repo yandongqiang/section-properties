@@ -501,17 +501,17 @@ impl MemberLoadSet {
     pub fn from_case(model: &EditModel, case: LoadCaseId) -> Self {
         let mut out = Self::empty(model.n_members());
         for (member, load) in model.member_uniform_loads_in(case) {
-            if let Some(idx) = model.member_index(member) {
-                if let Some(slot) = out.uniform.get_mut(idx) {
-                    *slot = Some(load);
-                }
+            if let Some(idx) = model.member_index(member)
+                && let Some(slot) = out.uniform.get_mut(idx)
+            {
+                *slot = Some(load);
             }
         }
         for (member, load) in model.member_point_loads_in(case) {
-            if let Some(idx) = model.member_index(member) {
-                if let Some(slot) = out.point.get_mut(idx) {
-                    slot.push(load);
-                }
+            if let Some(idx) = model.member_index(member)
+                && let Some(slot) = out.point.get_mut(idx)
+            {
+                slot.push(load);
             }
         }
         out

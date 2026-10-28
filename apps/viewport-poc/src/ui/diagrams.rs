@@ -264,7 +264,7 @@ pub(crate) fn compute(
                 scene
                     .member_ids
                     .get(mi)
-                    .map_or(true, |&id| !display.is_member_hidden(id))
+                    .is_none_or(|&id| !display.is_member_hidden(id))
             })
             .collect()
     } else {

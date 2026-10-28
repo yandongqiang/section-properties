@@ -833,12 +833,11 @@ fn apply_controls(
     } else {
         response.clone().on_hover_text(t(lang, "calc.apply_hint"));
     }
-    if response.clicked() {
-        if let (Some(id), Some(props), Some(tp)) =
+    if response.clicked()
+        && let (Some(id), Some(props), Some(tp)) =
             (member, state.geometry.as_ref().map(|(_, p)| *p), torsion)
-        {
-            apply_to_member(app, id, &props, tp.j);
-        }
+    {
+        apply_to_member(app, id, &props, tp.j);
     }
     ui.label(theme::small(t(lang, "calc.apply_hint")).color(text.help));
 }

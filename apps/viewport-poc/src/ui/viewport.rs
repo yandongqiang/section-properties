@@ -180,20 +180,67 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             let over_gizmo = response
                 .interact_pointer_pos()
                 .is_some_and(|p| gizmo_rect.contains(p));
-            // Only a plain (non-Alt) left drag is a box select.  The band
-            // origin is the press origin, so the rubber band starts exactly
-            // where the button went down (not where the drag was detected).
-            app.box_select_start = if primary_action == Some(DragAction::BoxSelect) && !over_gizmo {
-                ctx.input(|i| i.pointer.press_origin())
-                    .or_else(|| response.interact_pointer_pos())
+            // If the press landed on a node and no modifiers are held,
+            // enter drag-to-move mode instead of box select.
+            let mut start_drag_move = None;
+            if primary_action == Some(DragAction::BoxSelect)
+                && !over_gizmo
+                && !mods.shift
+                && !mods.command
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                let local = [
+                    pos.x as f64 - rect.min.x as f64,
+                    pos.y as f64 - rect.min.y as f64,
+                ];
+                let hit = app.pick(local, [w, h]);
+                if let SelectionState::Node(nid) = hit
+                    && let Some(node) = app.project.model.as_ref().and_then(|m| m.node(nid))
+                {
+                    let (_, _, forward) = app.camera.basis();
+                    start_drag_move = Some(crate::DragMoveState {
+                        node_id: nid,
+                        plane_normal: forward,
+                        plane_point: [node.x, node.y, node.z],
+                    });
+                }
+            }
+            if let Some(dm) = start_drag_move {
+                app.drag_move = Some(dm);
+                app.box_select_start = None;
             } else {
-                None
-            };
+                app.box_select_start =
+                    if primary_action == Some(DragAction::BoxSelect) && !over_gizmo {
+                        ctx.input(|i| i.pointer.press_origin())
+                            .or_else(|| response.interact_pointer_pos())
+                    } else {
+                        None
+                    };
+            }
         }
         if response.dragged_by(egui::PointerButton::Primary) {
             let over_gizmo = response
                 .interact_pointer_pos()
                 .is_some_and(|p| gizmo_rect.contains(p));
+            // Drag-to-move node: update scene position for visual feedback.
+            if let Some(dm) = &app.drag_move
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                let sx = pos.x as f64 - rect.min.x as f64;
+                let sy = pos.y as f64 - rect.min.y as f64;
+                if let Some(world) =
+                    app.camera
+                        .screen_to_plane(sx, sy, w, h, dm.plane_point, dm.plane_normal)
+                    && let Some(scene) = &mut app.scene
+                {
+                    for (i, &nid) in scene.node_ids.iter().enumerate() {
+                        if nid == dm.node_id {
+                            scene.node_positions[i] = world;
+                            break;
+                        }
+                    }
+                }
+            }
             match primary_action {
                 // Alt + left drag slides the section-cut plane along its normal
                 // (meaningful only once the cut is enabled — otherwise the drag
@@ -209,6 +256,14 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
         if response.drag_stopped_by(egui::PointerButton::Primary) {
+            // Drag-to-move node commit: write the final position to the model.
+            if let Some(dm) = app.drag_move.take()
+                && let Some(scene) = &app.scene
+                && let Some(idx) = scene.node_ids.iter().position(|&nid| nid == dm.node_id)
+            {
+                let p = scene.node_positions[idx];
+                app.apply_node_edit_keep_camera(dm.node_id, p[0], p[1], p[2]);
+            }
             if let Some(start) = app.box_select_start.take() {
                 let end = response
                     .interact_pointer_pos()
@@ -279,52 +334,50 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // member keeps the previous behaviour and clears the shell selection.
         // The two are therefore always distinguishable, and a click on empty
         // space behaves exactly as before.
-        if response.clicked() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                if !gizmo_rect.contains(pos) {
-                    let mouse = [
-                        pos.x as f64 - rect.min.x as f64,
-                        pos.y as f64 - rect.min.y as f64,
-                    ];
-                    if app.select_solid_at(mouse, [w, h]) {
-                        // Solid selection replaces every other selection.
-                        app.clear_shell_selection();
-                    } else if !app.select_shell_at(mouse, [w, h]) {
-                        app.clear_solid_selection();
-                        app.clear_shell_selection();
-                        let hit = pick_at(app, pos, rect, w, h);
-                        match click_select(mods) {
-                            ClickSelect::Toggle => app.select_toggle(hit),
-                            ClickSelect::Add => app.select_add(hit),
-                            ClickSelect::Replace => app.select_only(hit),
-                        }
-                    } else {
-                        app.clear_solid_selection();
-                    }
-                    app.quick_edit = None;
-                    app.boundary_popup = None;
+        if response.clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+            && !gizmo_rect.contains(pos)
+        {
+            let mouse = [
+                pos.x as f64 - rect.min.x as f64,
+                pos.y as f64 - rect.min.y as f64,
+            ];
+            if app.select_solid_at(mouse, [w, h]) {
+                // Solid selection replaces every other selection.
+                app.clear_shell_selection();
+            } else if !app.select_shell_at(mouse, [w, h]) {
+                app.clear_solid_selection();
+                app.clear_shell_selection();
+                let hit = pick_at(app, pos, rect, w, h);
+                match click_select(mods) {
+                    ClickSelect::Toggle => app.select_toggle(hit),
+                    ClickSelect::Add => app.select_add(hit),
+                    ClickSelect::Replace => app.select_only(hit),
                 }
+            } else {
+                app.clear_solid_selection();
             }
+            app.quick_edit = None;
+            app.boundary_popup = None;
         }
 
         // Double-click opens the quick-edit popup for the entity under the
         // cursor (Ctrl is not needed; a plain double-click).
-        if response.double_clicked() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                if !gizmo_rect.contains(pos) {
-                    let hit = pick_at(app, pos, rect, w, h);
-                    app.open_quick_edit(hit, pos);
-                }
-            }
+        if response.double_clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+            && !gizmo_rect.contains(pos)
+        {
+            let hit = pick_at(app, pos, rect, w, h);
+            app.open_quick_edit(hit, pos);
         }
 
         // Remember what was under the cursor when the context menu opens, so
         // its items stay stable while the menu is up, then draw the menu.
-        if response.secondary_clicked() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let hit = pick_at(app, pos, rect, w, h);
-                app.ctx_menu_target = hit;
-            }
+        if response.secondary_clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let hit = pick_at(app, pos, rect, w, h);
+            app.ctx_menu_target = hit;
         }
         let menu_target = app.ctx_menu_target;
         response.context_menu(|ui| {
@@ -828,66 +881,65 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── Draw deformed shape (cubic Hermite beam curve) ──
         // Software only; in GPU mode the renderer sweeps the sampled curve as
         // depth-tested solids (see `GlGeometry::build`).
-        if !use_gpu && app.display.mode == ResultViewMode::Deformed {
-            if let Some(result) = app.analysis_result() {
-                let scale = app.display.deformation_scale;
-                let deformed = scene.deformed_positions(&result.displacements, scale);
-                let stroke = egui::Stroke::new(1.5_f32, pal.def_member);
-                for &mi in &order {
-                    if app.display.is_member_hidden(scene.member_ids[mi]) {
-                        continue;
-                    }
-                    // Sample the true beam curve (Hermite) member by member.
-                    let mut prev: Option<[f64; 3]> = None;
-                    let mut drawn = false;
-                    for s in 0..DEFORM_SAMPLES {
-                        let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
-                        let Some(pos) =
-                            scene.member_deformed_point(mi, xi, &result.displacements, scale)
-                        else {
-                            break;
-                        };
-                        if let Some(q) = prev {
-                            // Clip each curve segment at the section-cut plane.
-                            if let Some((ca, cb)) = cut.clip_segment(q, pos) {
-                                if let (Some(pa), Some(pb)) =
-                                    (app.camera.project(ca, w, h), app.camera.project(cb, w, h))
-                                {
-                                    painter.line_segment([scr(&pa, rect), scr(&pb, rect)], stroke);
-                                    drawn = true;
-                                }
-                            }
-                        }
-                        prev = Some(pos);
-                    }
-                    if !drawn {
-                        // Degenerate local axes: fall back to the straight chord.
-                        let (ni, nj) = scene.member_nodes[mi];
-                        if let Some((ca, cb)) = cut.clip_segment(deformed[ni], deformed[nj]) {
-                            if let (Some(pa), Some(pb)) =
-                                (app.camera.project(ca, w, h), app.camera.project(cb, w, h))
-                            {
-                                painter.line_segment([scr(&pa, rect), scr(&pb, rect)], stroke);
-                            }
-                        }
-                    }
+        if !use_gpu
+            && app.display.mode == ResultViewMode::Deformed
+            && let Some(result) = app.analysis_result()
+        {
+            let scale = app.display.deformation_scale;
+            let deformed = scene.deformed_positions(&result.displacements, scale);
+            let stroke = egui::Stroke::new(1.5_f32, pal.def_member);
+            for &mi in &order {
+                if app.display.is_member_hidden(scene.member_ids[mi]) {
+                    continue;
                 }
-                for (i, &pos) in deformed.iter().enumerate() {
-                    if scene
-                        .node_ids
-                        .get(i)
-                        .is_some_and(|&id| app.display.is_node_hidden(id))
-                    {
-                        continue;
-                    }
-                    if !cut.keeps(pos) {
-                        continue;
-                    }
-                    let Some(p) = app.camera.project(pos, w, h) else {
-                        continue;
+                // Sample the true beam curve (Hermite) member by member.
+                let mut prev: Option<[f64; 3]> = None;
+                let mut drawn = false;
+                for s in 0..DEFORM_SAMPLES {
+                    let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
+                    let Some(pos) =
+                        scene.member_deformed_point(mi, xi, &result.displacements, scale)
+                    else {
+                        break;
                     };
-                    painter.circle_filled(scr(&p, rect), 3.5, pal.def_node);
+                    if let Some(q) = prev {
+                        // Clip each curve segment at the section-cut plane.
+                        if let Some((ca, cb)) = cut.clip_segment(q, pos)
+                            && let (Some(pa), Some(pb)) =
+                                (app.camera.project(ca, w, h), app.camera.project(cb, w, h))
+                        {
+                            painter.line_segment([scr(&pa, rect), scr(&pb, rect)], stroke);
+                            drawn = true;
+                        }
+                    }
+                    prev = Some(pos);
                 }
+                if !drawn {
+                    // Degenerate local axes: fall back to the straight chord.
+                    let (ni, nj) = scene.member_nodes[mi];
+                    if let Some((ca, cb)) = cut.clip_segment(deformed[ni], deformed[nj])
+                        && let (Some(pa), Some(pb)) =
+                            (app.camera.project(ca, w, h), app.camera.project(cb, w, h))
+                    {
+                        painter.line_segment([scr(&pa, rect), scr(&pb, rect)], stroke);
+                    }
+                }
+            }
+            for (i, &pos) in deformed.iter().enumerate() {
+                if scene
+                    .node_ids
+                    .get(i)
+                    .is_some_and(|&id| app.display.is_node_hidden(id))
+                {
+                    continue;
+                }
+                if !cut.keeps(pos) {
+                    continue;
+                }
+                let Some(p) = app.camera.project(pos, w, h) else {
+                    continue;
+                };
+                painter.circle_filled(scr(&p, rect), 3.5, pal.def_node);
             }
         }
 
@@ -897,214 +949,206 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if matches!(
             app.display.mode,
             ResultViewMode::Displacement | ResultViewMode::Contour
-        ) {
-            if let Some(result) = app.analysis_result() {
-                let is_contour = app.display.mode == ResultViewMode::Contour;
-                let mags = contour_values(
-                    &result.displacements,
-                    scene.n_nodes(),
-                    if is_contour {
-                        app.display.contour_quantity
-                    } else {
-                        ContourQuantity::Total
-                    },
-                );
-                let max_mag = max_abs(&mags);
-                let n_bands = app.display.contour_bands.max(1);
-                // Contour snaps node colours to discrete bands; the plain
-                // displacement mode keeps the continuous ramp.
-                let field = is_contour.then(|| ContourField::from_values(mags.clone()));
-                if !use_gpu {
-                    for (i, &mag) in mags.iter().enumerate() {
-                        if app.display.is_node_hidden(scene.node_ids[i]) {
-                            continue;
-                        }
-                        let &pos = &scene.node_positions[i];
-                        if !cut.keeps(pos) {
-                            continue;
-                        }
-                        let Some(p) = app.camera.project(pos, w, h) else {
-                            continue;
-                        };
-                        let (col, radius) = match &field {
-                            Some(field) => {
-                                let band = field.band_index(i, n_bands).unwrap_or(0);
-                                let [r, g, b] = contour_band_color(band, n_bands);
-                                (egui::Color32::from_rgb(r, g, b), 6.0)
-                            }
-                            None => {
-                                let t = normalize(mag, max_mag);
-                                let [r, g, b] = magnitude_color(t);
-                                (egui::Color32::from_rgb(r, g, b), (5.0 + t * 4.0) as f32)
-                            }
-                        };
-                        painter.circle_filled(scr(&p, rect), radius, col);
+        ) && let Some(result) = app.analysis_result()
+        {
+            let is_contour = app.display.mode == ResultViewMode::Contour;
+            let mags = contour_values(
+                &result.displacements,
+                scene.n_nodes(),
+                if is_contour {
+                    app.display.contour_quantity
+                } else {
+                    ContourQuantity::Total
+                },
+            );
+            let max_mag = max_abs(&mags);
+            let n_bands = app.display.contour_bands.max(1);
+            // Contour snaps node colours to discrete bands; the plain
+            // displacement mode keeps the continuous ramp.
+            let field = is_contour.then(|| ContourField::from_values(mags.clone()));
+            if !use_gpu {
+                for (i, &mag) in mags.iter().enumerate() {
+                    if app.display.is_node_hidden(scene.node_ids[i]) {
+                        continue;
                     }
-                }
-                // Legend
-                match &field {
-                    Some(field) => draw_contour_legend(
-                        &painter,
-                        rect,
-                        field,
-                        app.display.contour_quantity,
-                        n_bands,
-                        scene.n_shells() > 0,
-                        &pal,
-                    ),
-                    None if max_mag > 0.0 => {
-                        let ly = rect.min.y + 20.0;
-                        let lx = rect.max.x - 180.0;
-                        painter.text(
-                            egui::pos2(lx, ly),
-                            egui::Align2::LEFT_TOP,
-                            format!("|u| max = {}", fmt_eng(max_mag)),
-                            egui::FontId::proportional(11.0),
-                            pal.label,
-                        );
-                        for j in 0..40 {
-                            let t = j as f64 / 39.0;
+                    let &pos = &scene.node_positions[i];
+                    if !cut.keeps(pos) {
+                        continue;
+                    }
+                    let Some(p) = app.camera.project(pos, w, h) else {
+                        continue;
+                    };
+                    let (col, radius) = match &field {
+                        Some(field) => {
+                            let band = field.band_index(i, n_bands).unwrap_or(0);
+                            let [r, g, b] = contour_band_color(band, n_bands);
+                            (egui::Color32::from_rgb(r, g, b), 6.0)
+                        }
+                        None => {
+                            let t = normalize(mag, max_mag);
                             let [r, g, b] = magnitude_color(t);
-                            painter.line_segment(
-                                [
-                                    egui::pos2(lx + j as f32 * 3.0, ly + 20.0),
-                                    egui::pos2(lx + j as f32 * 3.0, ly + 30.0),
-                                ],
-                                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(r, g, b)),
-                            );
+                            (egui::Color32::from_rgb(r, g, b), (5.0 + t * 4.0) as f32)
                         }
-                        painter.text(
-                            egui::pos2(lx, ly + 32.0),
-                            egui::Align2::LEFT_TOP,
-                            "0",
-                            egui::FontId::proportional(9.0),
-                            pal.label,
-                        );
-                        painter.text(
-                            egui::pos2(lx + 120.0, ly + 32.0),
-                            egui::Align2::LEFT_TOP,
-                            fmt_eng(max_mag),
-                            egui::FontId::proportional(9.0),
-                            pal.label,
+                    };
+                    painter.circle_filled(scr(&p, rect), radius, col);
+                }
+            }
+            // Legend
+            match &field {
+                Some(field) => draw_contour_legend(
+                    &painter,
+                    rect,
+                    field,
+                    app.display.contour_quantity,
+                    n_bands,
+                    scene.n_shells() > 0,
+                    &pal,
+                ),
+                None if max_mag > 0.0 => {
+                    let ly = rect.min.y + 20.0;
+                    let lx = rect.max.x - 180.0;
+                    painter.text(
+                        egui::pos2(lx, ly),
+                        egui::Align2::LEFT_TOP,
+                        format!("|u| max = {}", fmt_eng(max_mag)),
+                        egui::FontId::proportional(11.0),
+                        pal.label,
+                    );
+                    for j in 0..40 {
+                        let t = j as f64 / 39.0;
+                        let [r, g, b] = magnitude_color(t);
+                        painter.line_segment(
+                            [
+                                egui::pos2(lx + j as f32 * 3.0, ly + 20.0),
+                                egui::pos2(lx + j as f32 * 3.0, ly + 30.0),
+                            ],
+                            egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(r, g, b)),
                         );
                     }
-                    None => {}
+                    painter.text(
+                        egui::pos2(lx, ly + 32.0),
+                        egui::Align2::LEFT_TOP,
+                        "0",
+                        egui::FontId::proportional(9.0),
+                        pal.label,
+                    );
+                    painter.text(
+                        egui::pos2(lx + 120.0, ly + 32.0),
+                        egui::Align2::LEFT_TOP,
+                        fmt_eng(max_mag),
+                        egui::FontId::proportional(9.0),
+                        pal.label,
+                    );
                 }
+                None => {}
             }
         }
 
         // ── Draw reaction indicators (Software only; GPU draws 3-D arrows) ──
-        if !use_gpu && app.display.mode == ResultViewMode::Reaction {
-            if let Some(result) = app.analysis_result() {
-                for (i, &pos) in scene.node_positions.iter().enumerate() {
-                    if app.display.is_node_hidden(scene.node_ids[i]) {
-                        continue;
-                    }
-                    let Some(_) = scene.node_supports.get(i).copied().flatten() else {
-                        continue;
-                    };
-                    // Reaction symbols are anchored on the node.
-                    if !cut.keeps(pos) {
-                        continue;
-                    }
-                    let fx = result.reactions.get(i * 6).copied().unwrap_or(0.0);
-                    let fy = result.reactions.get(i * 6 + 1).copied().unwrap_or(0.0);
-                    let fz = result.reactions.get(i * 6 + 2).copied().unwrap_or(0.0);
-                    let mx = result.reactions.get(i * 6 + 3).copied().unwrap_or(0.0);
-                    let my = result.reactions.get(i * 6 + 4).copied().unwrap_or(0.0);
-                    let mz = result.reactions.get(i * 6 + 5).copied().unwrap_or(0.0);
+        if !use_gpu
+            && app.display.mode == ResultViewMode::Reaction
+            && let Some(result) = app.analysis_result()
+        {
+            for (i, &pos) in scene.node_positions.iter().enumerate() {
+                if app.display.is_node_hidden(scene.node_ids[i]) {
+                    continue;
+                }
+                let Some(_) = scene.node_supports.get(i).copied().flatten() else {
+                    continue;
+                };
+                // Reaction symbols are anchored on the node.
+                if !cut.keeps(pos) {
+                    continue;
+                }
+                let fx = result.reactions.get(i * 6).copied().unwrap_or(0.0);
+                let fy = result.reactions.get(i * 6 + 1).copied().unwrap_or(0.0);
+                let fz = result.reactions.get(i * 6 + 2).copied().unwrap_or(0.0);
+                let mx = result.reactions.get(i * 6 + 3).copied().unwrap_or(0.0);
+                let my = result.reactions.get(i * 6 + 4).copied().unwrap_or(0.0);
+                let mz = result.reactions.get(i * 6 + 5).copied().unwrap_or(0.0);
 
-                    let Some(p) = app.camera.project(pos, w, h) else {
-                        continue;
-                    };
-                    let center = scr(&p, rect);
+                let Some(p) = app.camera.project(pos, w, h) else {
+                    continue;
+                };
+                let center = scr(&p, rect);
 
-                    let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
-                    if fmag > 1e-9 {
-                        let dir = [fx / fmag, fy / fmag, fz / fmag];
-                        let scale = 0.3_f64.min(fmag * 1e-3);
-                        let tip_world = [
-                            pos[0] + dir[0] * scale,
-                            pos[1] + dir[1] * scale,
-                            pos[2] + dir[2] * scale,
-                        ];
-                        if let Some(p_tip) = app.camera.project(tip_world, w, h) {
-                            let tip = scr(&p_tip, rect);
-                            painter.line_segment(
-                                [center, tip],
-                                egui::Stroke::new(3.0_f32, pal.support),
-                            );
-                            painter.circle_filled(tip, 5.0, pal.support);
-                        }
+                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
+                if fmag > 1e-9 {
+                    let dir = [fx / fmag, fy / fmag, fz / fmag];
+                    let scale = 0.3_f64.min(fmag * 1e-3);
+                    let tip_world = [
+                        pos[0] + dir[0] * scale,
+                        pos[1] + dir[1] * scale,
+                        pos[2] + dir[2] * scale,
+                    ];
+                    if let Some(p_tip) = app.camera.project(tip_world, w, h) {
+                        let tip = scr(&p_tip, rect);
+                        painter
+                            .line_segment([center, tip], egui::Stroke::new(3.0_f32, pal.support));
+                        painter.circle_filled(tip, 5.0, pal.support);
                     }
+                }
 
-                    let mmag = (mx * mx + my * my + mz * mz).sqrt();
-                    if mmag > 1e-9 {
-                        painter.circle_stroke(
-                            center + egui::vec2(14.0, -14.0),
-                            7.0,
-                            egui::Stroke::new(2.5_f32, pal.load_m),
-                        );
-                        painter.text(
-                            center + egui::vec2(14.0, -14.0),
-                            egui::Align2::CENTER_CENTER,
-                            "R",
-                            egui::FontId::proportional(8.0),
-                            pal.load_m,
-                        );
-                    }
+                let mmag = (mx * mx + my * my + mz * mz).sqrt();
+                if mmag > 1e-9 {
+                    painter.circle_stroke(
+                        center + egui::vec2(14.0, -14.0),
+                        7.0,
+                        egui::Stroke::new(2.5_f32, pal.load_m),
+                    );
+                    painter.text(
+                        center + egui::vec2(14.0, -14.0),
+                        egui::Align2::CENTER_CENTER,
+                        "R",
+                        egui::FontId::proportional(8.0),
+                        pal.load_m,
+                    );
                 }
             }
         }
 
         // ── Draw member end-force indicators (Software only; GPU 3-D arrows) ──
-        if !use_gpu && app.display.mode == ResultViewMode::MemberEndForces {
-            if let (Some(mid), Some(result)) =
+        if !use_gpu
+            && app.display.mode == ResultViewMode::MemberEndForces
+            && let (Some(mid), Some(result)) =
                 (app.selected.primary().member_id(), app.analysis_result())
-            {
-                if let Some(mi) = scene.member_index(mid) {
-                    if !app.display.is_member_hidden(mid) {
-                        if let Ok(f_global) = result.member_end_forces_global(mi) {
-                            let (ni, nj) = scene.member_nodes[mi];
-                            let pi = scene.node_positions[ni];
-                            let pj = scene.node_positions[nj];
+            && let Some(mi) = scene.member_index(mid)
+            && !app.display.is_member_hidden(mid)
+            && let Ok(f_global) = result.member_end_forces_global(mi)
+        {
+            let (ni, nj) = scene.member_nodes[mi];
+            let pi = scene.node_positions[ni];
+            let pj = scene.node_positions[nj];
 
-                            for (end, f) in [(pi, &f_global[0..3]), (pj, &f_global[6..9])] {
-                                let fx = f[0];
-                                let fy = f[1];
-                                let fz = f[2];
-                                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
-                                if fmag <= 1e-9 {
-                                    continue;
-                                }
-                                // End-force arrow is anchored at the member end.
-                                if !cut.keeps(end) {
-                                    continue;
-                                }
-                                let dir = [fx / fmag, fy / fmag, fz / fmag];
-                                let scale = 0.3_f64.min(fmag * 1e-3);
-                                let tip_world = [
-                                    end[0] + dir[0] * scale,
-                                    end[1] + dir[1] * scale,
-                                    end[2] + dir[2] * scale,
-                                ];
-                                let Some(p0) = app.camera.project(end, w, h) else {
-                                    continue;
-                                };
-                                let Some(p1) = app.camera.project(tip_world, w, h) else {
-                                    continue;
-                                };
-                                let c0 = scr(&p0, rect);
-                                let c1 = scr(&p1, rect);
-                                painter.line_segment(
-                                    [c0, c1],
-                                    egui::Stroke::new(3.0_f32, pal.selected),
-                                );
-                                painter.circle_filled(c1, 5.0, pal.selected);
-                            }
-                        }
-                    }
+            for (end, f) in [(pi, &f_global[0..3]), (pj, &f_global[6..9])] {
+                let fx = f[0];
+                let fy = f[1];
+                let fz = f[2];
+                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
+                if fmag <= 1e-9 {
+                    continue;
                 }
+                // End-force arrow is anchored at the member end.
+                if !cut.keeps(end) {
+                    continue;
+                }
+                let dir = [fx / fmag, fy / fmag, fz / fmag];
+                let scale = 0.3_f64.min(fmag * 1e-3);
+                let tip_world = [
+                    end[0] + dir[0] * scale,
+                    end[1] + dir[1] * scale,
+                    end[2] + dir[2] * scale,
+                ];
+                let Some(p0) = app.camera.project(end, w, h) else {
+                    continue;
+                };
+                let Some(p1) = app.camera.project(tip_world, w, h) else {
+                    continue;
+                };
+                let c0 = scr(&p0, rect);
+                let c1 = scr(&p1, rect);
+                painter.line_segment([c0, c1], egui::Stroke::new(3.0_f32, pal.selected));
+                painter.circle_filled(c1, 5.0, pal.selected);
             }
         }
 
@@ -1119,32 +1163,27 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
 
         // ── Draw local axes for selected member (Software only; GPU triads) ──
-        if !use_gpu {
-            if let (Some(mid), Some(result)) =
+        if !use_gpu
+            && let (Some(mid), Some(result)) =
                 (app.selected.primary().member_id(), app.analysis_result())
-            {
-                if app.display.show_local_axes && !app.display.is_member_hidden(mid) {
-                    if let Some(mi) = scene.member_index(mid) {
-                        if let Ok((xh, yh, zh)) = result.member_local_axes(mi) {
-                            if let Some(mpos) = scene.member_midpoint(mi) {
-                                if cut.keeps(mpos) {
-                                    draw_local_axes(
-                                        &app.camera,
-                                        w,
-                                        h,
-                                        rect,
-                                        &painter,
-                                        mpos,
-                                        [xh, yh, zh],
-                                        0.5,
-                                        pal,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            && app.display.show_local_axes
+            && !app.display.is_member_hidden(mid)
+            && let Some(mi) = scene.member_index(mid)
+            && let Ok((xh, yh, zh)) = result.member_local_axes(mi)
+            && let Some(mpos) = scene.member_midpoint(mi)
+            && cut.keeps(mpos)
+        {
+            draw_local_axes(
+                &app.camera,
+                w,
+                h,
+                rect,
+                &painter,
+                mpos,
+                [xh, yh, zh],
+                0.5,
+                pal,
+            );
         }
 
         // ── Node labels ──
@@ -1184,14 +1223,13 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         );
 
         // ── Box-select rubber band (drawn over the scene) ──
-        if let Some(start) = app.box_select_start {
-            if response.dragged_by(egui::PointerButton::Primary) {
-                if let Some(cur) = response.interact_pointer_pos() {
-                    let band = egui::Rect::from_two_pos(start, cur);
-                    painter.rect_filled(band, 0.0, pal.band_fill);
-                    painter.rect_stroke(band, 0.0, egui::Stroke::new(1.0_f32, pal.band_stroke));
-                }
-            }
+        if let Some(start) = app.box_select_start
+            && response.dragged_by(egui::PointerButton::Primary)
+            && let Some(cur) = response.interact_pointer_pos()
+        {
+            let band = egui::Rect::from_two_pos(start, cur);
+            painter.rect_filled(band, 0.0, pal.band_fill);
+            painter.rect_stroke(band, 0.0, egui::Stroke::new(1.0_f32, pal.band_stroke));
         }
 
         // ── Section-cut plane indicator (both renderers) ──
@@ -1937,21 +1975,19 @@ fn show_view_cube(
     if response.dragged() {
         let d = response.drag_delta();
         app.camera.orbit(d.x as f64 * 0.02, d.y as f64 * 0.02);
-    } else if response.clicked() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            if let Some(view) = cube_pick(pos, &corners, &edge_segments, &face_polys) {
-                app.set_standard_view(view);
-            }
-        }
+    } else if response.clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+        && let Some(view) = cube_pick(pos, &corners, &edge_segments, &face_polys)
+    {
+        app.set_standard_view(view);
     }
     // Hover names the snap target under the cursor.
-    if response.hovered() {
-        if let Some(view) = response
+    if response.hovered()
+        && let Some(view) = response
             .interact_pointer_pos()
             .and_then(|pos| cube_pick(pos, &corners, &edge_segments, &face_polys))
-        {
-            response.on_hover_text(format!("{} view — click to snap", view.label()));
-        }
+    {
+        response.on_hover_text(format!("{} view — click to snap", view.label()));
     }
 }
 
@@ -2393,6 +2429,111 @@ fn boundary_body(
             *close = true;
         }
     });
+}
+
+/// Transform dialog (translate / mirror / linear array).
+pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some(dialog) = app.transform_dialog.take() else {
+        return;
+    };
+    let mut open = true;
+    let mut dialog = dialog;
+    let mut apply = false;
+    egui::Window::new("Transform")
+        .open(&mut open)
+        .resizable(false)
+        .collapsible(false)
+        .show(ctx, |ui| match &mut dialog {
+            crate::TransformDialog::Translate { dx, dy, dz } => {
+                ui.heading("Translate Selection");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("\u{394}x:");
+                    ui.add(egui::DragValue::new(dx).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("\u{394}y:");
+                    ui.add(egui::DragValue::new(dy).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("\u{394}z:");
+                    ui.add(egui::DragValue::new(dz).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Apply").clicked() {
+                        apply = true;
+                    }
+                });
+            }
+            crate::TransformDialog::Mirror { axis, mode } => {
+                ui.heading("Mirror Selection");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Plane:");
+                    ui.radio_value(axis, crate::MirrorAxis::Yz, "YZ (flip X)");
+                    ui.radio_value(axis, crate::MirrorAxis::Xz, "XZ (flip Y)");
+                    ui.radio_value(axis, crate::MirrorAxis::Xy, "XY (flip Z)");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Mode:");
+                    ui.radio_value(mode, crate::MirrorMode::Copy, "Copy (keep originals)");
+                    ui.radio_value(mode, crate::MirrorMode::InPlace, "In-place (move)");
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Apply").clicked() {
+                        apply = true;
+                    }
+                });
+            }
+            crate::TransformDialog::Array { count, dx, dy, dz } => {
+                ui.heading("Linear Array");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Copies:");
+                    ui.add(egui::DragValue::new(count).range(1..=1000));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("\u{394}x:");
+                    ui.add(egui::DragValue::new(dx).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("\u{394}y:");
+                    ui.add(egui::DragValue::new(dy).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("\u{394}z:");
+                    ui.add(egui::DragValue::new(dz).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Apply").clicked() {
+                        apply = true;
+                    }
+                });
+            }
+        });
+    if apply {
+        match &dialog {
+            crate::TransformDialog::Translate { dx, dy, dz } => {
+                app.translate_selection(*dx, *dy, *dz);
+            }
+            crate::TransformDialog::Mirror { axis, mode } => {
+                let (normal, point) = match axis {
+                    crate::MirrorAxis::Yz => ([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                    crate::MirrorAxis::Xz => ([0.0, 1.0, 0.0], [0.0, 0.0, 0.0]),
+                    crate::MirrorAxis::Xy => ([0.0, 0.0, 1.0], [0.0, 0.0, 0.0]),
+                };
+                app.mirror_selection(point, normal, *mode);
+            }
+            crate::TransformDialog::Array { count, dx, dy, dz } => {
+                app.array_linear(*count, *dx, *dy, *dz);
+            }
+        }
+    } else if open {
+        app.transform_dialog = Some(dialog);
+    }
 }
 
 #[cfg(test)]

@@ -17,20 +17,15 @@
 use crate::edit_model::{MemberId, NodeId};
 
 /// Currently selected entity (legacy single-entity view).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionState {
     /// Nothing selected.
+    #[default]
     None,
     /// Node selected by stable ID.
     Node(NodeId),
     /// Member selected by stable ID.
     Member(MemberId),
-}
-
-impl Default for SelectionState {
-    fn default() -> Self {
-        Self::None
-    }
 }
 
 impl SelectionState {

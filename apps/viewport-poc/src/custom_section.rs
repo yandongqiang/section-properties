@@ -390,10 +390,9 @@ pub fn read_insunits(text: &str) -> Option<i32> {
         if lines[i].trim() == "9"
             && lines[i + 1].trim().eq_ignore_ascii_case("$INSUNITS")
             && lines[i + 2].trim() == "70"
+            && let Ok(code) = lines[i + 3].trim().parse::<i32>()
         {
-            if let Ok(code) = lines[i + 3].trim().parse::<i32>() {
-                return Some(code);
-            }
+            return Some(code);
         }
         i += 1;
     }

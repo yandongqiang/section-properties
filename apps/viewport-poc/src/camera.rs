@@ -411,6 +411,44 @@ impl Camera3D {
             depth: z,
         })
     }
+
+    /// Unproject a screen point to a world-space point on a plane.
+    ///
+    /// The plane is defined by `plane_point` (a point on the plane) and
+    /// `plane_normal` (the plane's unit normal).  Returns `None` if the ray
+    /// from the camera through `(sx, sy)` is (nearly) parallel to the plane.
+    pub fn screen_to_plane(
+        &self,
+        sx: f64,
+        sy: f64,
+        width: f64,
+        height: f64,
+        plane_point: Vec3,
+        plane_normal: Vec3,
+    ) -> Option<Vec3> {
+        let eye = self.eye();
+        let (forward, right, up) = self.basis();
+        let aspect = width / height;
+        let f = 1.0 / (self.fov * 0.5).tan();
+        let x_ndc = (sx / width) * 2.0 - 1.0;
+        let y_ndc = 1.0 - (sy / height) * 2.0;
+        let cam_x = x_ndc * aspect / f;
+        let cam_y = y_ndc / f;
+        let dir = project::normalize([
+            cam_x * right[0] + cam_y * up[0] + forward[0],
+            cam_x * right[1] + cam_y * up[1] + forward[1],
+            cam_x * right[2] + cam_y * up[2] + forward[2],
+        ]);
+        let denom = project::dot(dir, plane_normal);
+        if denom.abs() < 1e-12 {
+            return None;
+        }
+        let t = project::dot(project::sub(plane_point, eye), plane_normal) / denom;
+        if t < self.near {
+            return None;
+        }
+        Some(project::add(eye, project::scale(dir, t)))
+    }
 }
 
 /// Multiply two column-major `4×4` matrices: `a * b` (`a` applied after `b`).

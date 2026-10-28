@@ -155,10 +155,10 @@ pub(crate) fn dock_default_height(central_h: f32, restored: Option<f32>) -> f32 
 impl crate::ViewportApp {
     fn sync_diagram_loads(&mut self) {
         let loads = self.project.diagram_member_loads();
-        if let Some(scene) = self.scene.as_mut() {
-            if scene.diagram_loads() != &loads {
-                scene.set_diagram_loads(loads);
-            }
+        if let Some(scene) = self.scene.as_mut()
+            && scene.diagram_loads() != &loads
+        {
+            scene.set_diagram_loads(loads);
         }
     }
 }
@@ -249,7 +249,7 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                             .on_hover_text("Clear informational messages")
                             .clicked()
                         {
-                            app.messages.retain(|m| is_problem(m));
+                            app.messages.retain(is_problem);
                         }
                     }
                     _ => {}
