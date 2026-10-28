@@ -1623,6 +1623,7 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         member_uniform_loads,
         member_point_loads,
         Vec::new(),
+        Vec::new(),
         dto.next_case_id,
         dto.next_combination_id,
         dto.next_node_id,
@@ -2020,10 +2021,10 @@ pub fn serialize_project_with_app(
 /// Everything else still refuses the save, with every problem listed.  In
 /// practice that is data schema v5 has no home for: a model that fails v5
 /// validation (e.g. a zero-length member), a duplicate grounded-spring id in a
-/// legacy model, and bridge-only shapes the app cannot produce (trapezoidal,
-/// global-direction or projected member loads, a point position outside
-/// `[0, 1]`).  Co-located point loads are **not** in this set: each record is
-/// written as its own `MemberLoad` with its own `LoadId`.
+/// legacy model, and bridge-only shapes the app cannot produce (axial
+/// trapezoidal, global-direction or projected member loads, a point position
+/// outside `[0, 1]`).  Co-located point loads are **not** in this set: each
+/// record is written as its own `MemberLoad` with its own `LoadId`.
 fn validated_v5_model(model: &EditModel) -> Result<StructuralModel, PersistenceError> {
     let (v5, report) = model_bridge::to_model(model);
     if let Err(errors) = v5.validate() {

@@ -1243,14 +1243,27 @@ fn show_node_geometry(
         }
     });
     if has_support || support_changed {
-        ui.label("DOFs (checked = constrained to 0):");
+        ui.label("DOFs (checked = constrained, value = prescribed displacement):");
         let mut dof_changed = false;
         for dof in Dof3D::ALL {
             let mut constrained = new_spec.dof(dof).is_some();
-            if ui.checkbox(&mut constrained, dof.name()).changed() {
-                new_spec.set_dof(dof, if constrained { Some(0.0) } else { None });
-                dof_changed = true;
-            }
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut constrained, dof.name()).changed() {
+                    new_spec.set_dof(dof, if constrained { Some(0.0) } else { None });
+                    dof_changed = true;
+                }
+                if constrained {
+                    let mut value = new_spec.dof(dof).unwrap_or(0.0);
+                    let drag = egui::DragValue::new(&mut value)
+                        .speed(0.001)
+                        .range(-1e3..=1e3)
+                        .suffix(" m");
+                    if ui.add(drag).changed() {
+                        new_spec.set_dof(dof, Some(value));
+                        dof_changed = true;
+                    }
+                }
+            });
         }
         if dof_changed {
             support_changed = true;
@@ -2628,6 +2641,50 @@ fn show_member_loads(
             app.member_edit.temp_delta_t = 0.0;
             app.member_edit.temp_grad_y = 0.0;
             app.member_edit.temp_grad_z = 0.0;
+        }
+    });
+
+    // ──── Trapezoidal load editing ————
+    ui.collapsing("Trapezoidal Load", |ui| {
+        ui.label("Linearly varying transverse load (local y/z, N/m):");
+        egui::Grid::new("member_trap_grid")
+            .num_columns(2)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("qy_i (N/m):");
+                ui.add(
+                    egui::DragValue::new(&mut app.member_edit.trap_qy_i)
+                        .speed(100.0)
+                        .range(-1e8..=1e8),
+                );
+                ui.end_row();
+                ui.label("qy_j (N/m):");
+                ui.add(
+                    egui::DragValue::new(&mut app.member_edit.trap_qy_j)
+                        .speed(100.0)
+                        .range(-1e8..=1e8),
+                );
+                ui.end_row();
+                ui.label("qz_i (N/m):");
+                ui.add(
+                    egui::DragValue::new(&mut app.member_edit.trap_qz_i)
+                        .speed(100.0)
+                        .range(-1e8..=1e8),
+                );
+                ui.end_row();
+                ui.label("qz_j (N/m):");
+                ui.add(
+                    egui::DragValue::new(&mut app.member_edit.trap_qz_j)
+                        .speed(100.0)
+                        .range(-1e8..=1e8),
+                );
+                ui.end_row();
+            });
+        if ui.button("Clear").clicked() {
+            app.member_edit.trap_qy_i = 0.0;
+            app.member_edit.trap_qy_j = 0.0;
+            app.member_edit.trap_qz_i = 0.0;
+            app.member_edit.trap_qz_j = 0.0;
         }
     });
 

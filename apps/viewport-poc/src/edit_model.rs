@@ -864,6 +864,61 @@ impl MemberUniformLoad3D {
     }
 }
 
+// ── Member trapezoidal load specification ────────────────────────────
+
+/// Linearly varying (trapezoidal or triangular) transverse distributed
+/// load on a member in local coordinates.
+///
+/// `qy_i` / `qy_j` are the local-y intensities at node i and node j (N/m).
+/// `qz_i` / `qz_j` are the local-z intensities at node i and node j (N/m).
+/// When `qy_i == qy_j` the load is uniform; when one is zero it is triangular.
+///
+/// Positive values act in the positive local axis direction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MemberTrapezoidalLoad3D {
+    pub qy_i: f64,
+    pub qy_j: f64,
+    pub qz_i: f64,
+    pub qz_j: f64,
+}
+
+impl Default for MemberTrapezoidalLoad3D {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
+impl MemberTrapezoidalLoad3D {
+    pub fn new(qy_i: f64, qy_j: f64, qz_i: f64, qz_j: f64) -> Self {
+        Self {
+            qy_i,
+            qy_j,
+            qz_i,
+            qz_j,
+        }
+    }
+
+    pub fn zero() -> Self {
+        Self {
+            qy_i: 0.0,
+            qy_j: 0.0,
+            qz_i: 0.0,
+            qz_j: 0.0,
+        }
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.qy_i == 0.0 && self.qy_j == 0.0 && self.qz_i == 0.0 && self.qz_j == 0.0
+    }
+
+    pub fn is_finite(&self) -> bool {
+        self.qy_i.is_finite()
+            && self.qy_j.is_finite()
+            && self.qz_i.is_finite()
+            && self.qz_j.is_finite()
+    }
+}
+
 // ── Member point load specification ──────────────────────────────────
 
 /// Concentrated force at a position along a member in local coordinates.
@@ -998,6 +1053,8 @@ pub struct EditModel {
     member_point_loads: Vec<(MemberId, MemberPointLoad3D, LoadCaseId)>,
     /// Case-tagged member temperature loads: `(member, load, case)`.
     member_temperature_loads: Vec<(MemberId, MemberTemperatureLoad3D, LoadCaseId)>,
+    /// Case-tagged member trapezoidal loads: `(member, load, case)`.
+    member_trapezoidal_loads: Vec<(MemberId, MemberTrapezoidalLoad3D, LoadCaseId)>,
     /// Two-node elastic links.
     springs: Vec<EditSpring>,
     /// Grounded springs.
@@ -1053,6 +1110,7 @@ impl EditModel {
             member_uniform_loads: Vec::new(),
             member_point_loads: Vec::new(),
             member_temperature_loads: Vec::new(),
+            member_trapezoidal_loads: Vec::new(),
             springs: Vec::new(),
             ground_springs: Vec::new(),
             shells: Vec::new(),
@@ -1106,6 +1164,7 @@ impl EditModel {
         member_uniform_loads: Vec<(MemberId, MemberUniformLoad3D, LoadCaseId)>,
         member_point_loads: Vec<(MemberId, MemberPointLoad3D, LoadCaseId)>,
         member_temperature_loads: Vec<(MemberId, MemberTemperatureLoad3D, LoadCaseId)>,
+        member_trapezoidal_loads: Vec<(MemberId, MemberTrapezoidalLoad3D, LoadCaseId)>,
         next_case_id: u32,
         next_combo_id: u32,
         next_node_id: u32,
@@ -1124,6 +1183,7 @@ impl EditModel {
             member_uniform_loads,
             member_point_loads,
             member_temperature_loads,
+            member_trapezoidal_loads,
             springs: Vec::new(),
             ground_springs: Vec::new(),
             shells: Vec::new(),
@@ -2754,6 +2814,7 @@ impl EditModel {
                 .map(|(m, l)| (m, l, LoadCaseId(0)))
                 .collect(),
             member_temperature_loads: Vec::new(),
+            member_trapezoidal_loads: Vec::new(),
             springs: Vec::new(),
             ground_springs: Vec::new(),
             shells: Vec::new(),
@@ -4558,6 +4619,100 @@ impl EditModel {
             .collect()
     }
 
+    // ── Member trapezoidal loads ──────────────────────────────────────
+
+    /// Set the trapezoidal load on a member in the **active** case.
+    pub fn set_member_trapezoidal(
+        &mut self,
+        id: MemberId,
+        load: MemberTrapezoidalLoad3D,
+    ) -> Result<(), EditError> {
+        if self.members.iter().all(|m| m.id != id) {
+            return Err(EditError::MemberNotFound(id));
+        }
+        if !load.is_finite() {
+            return Err(EditError::NonFiniteLoad);
+        }
+        let case = self.active_case;
+        if let Some((_, existing, _)) = self
+            .member_trapezoidal_loads
+            .iter_mut()
+            .find(|(mid, _, c)| *mid == id && *c == case)
+        {
+            if *existing == load {
+                return Ok(());
+            }
+            *existing = load;
+        } else {
+            self.member_trapezoidal_loads.push((id, load, case));
+        }
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Clear the trapezoidal load on a member in the **active** case.
+    pub fn clear_member_trapezoidal(&mut self, id: MemberId) -> Result<(), EditError> {
+        if self.members.iter().all(|m| m.id != id) {
+            return Err(EditError::MemberNotFound(id));
+        }
+        let case = self.active_case;
+        let had_load = self
+            .member_trapezoidal_loads
+            .iter()
+            .any(|(mid, _, c)| *mid == id && *c == case);
+        if !had_load {
+            return Ok(());
+        }
+        self.member_trapezoidal_loads
+            .retain(|(mid, _, c)| !(*mid == id && *c == case));
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Trapezoidal load on a member in the **active** case, if any.
+    pub fn member_trapezoidal(&self, id: MemberId) -> Option<&MemberTrapezoidalLoad3D> {
+        let case = self.active_case;
+        self.member_trapezoidal_loads
+            .iter()
+            .find(|(mid, _, c)| *mid == id && *c == case)
+            .map(|(_, load, _)| load)
+    }
+
+    /// Does the member have a trapezoidal load in the active case?
+    pub fn has_member_trapezoidal(&self, id: MemberId) -> bool {
+        self.member_trapezoidal_loads
+            .iter()
+            .any(|(mid, _, c)| *mid == id && *c == self.active_case)
+    }
+
+    /// Member trapezoidal loads of the **active** case (member ID + spec).
+    pub fn member_trapezoidal_loads(&self) -> Vec<(MemberId, MemberTrapezoidalLoad3D)> {
+        self.member_trapezoidal_loads
+            .iter()
+            .filter(|(_, _, c)| *c == self.active_case)
+            .map(|(mid, load, _)| (*mid, *load))
+            .collect()
+    }
+
+    /// Member trapezoidal loads of a **specific** case (member ID + spec).
+    pub fn member_trapezoidal_loads_in(
+        &self,
+        case: LoadCaseId,
+    ) -> Vec<(MemberId, MemberTrapezoidalLoad3D)> {
+        self.member_trapezoidal_loads
+            .iter()
+            .filter(|(_, _, c)| *c == case)
+            .map(|(mid, load, _)| (*mid, *load))
+            .collect()
+    }
+
+    /// All member trapezoidal loads (all cases).
+    pub fn member_trapezoidal_loads_all(
+        &self,
+    ) -> &[(MemberId, MemberTrapezoidalLoad3D, LoadCaseId)] {
+        &self.member_trapezoidal_loads
+    }
+
     // ── Queries ───────────────────────────────────────────────────────
 
     /// Number of nodes.
@@ -4888,6 +5043,25 @@ impl EditModel {
             model
                 .add_member_temperature(idx, load.delta_t, load.grad_y, load.grad_z)
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        for (mid, load, c) in &self.member_trapezoidal_loads {
+            if *c != case {
+                continue;
+            }
+            let idx = *member_id_to_idx
+                .get(mid)
+                .ok_or(EditError::MemberNotFound(*mid))?;
+            if load.qy_i != 0.0 || load.qy_j != 0.0 {
+                model
+                    .add_linear_y(idx, load.qy_i, load.qy_j)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
+            if load.qz_i != 0.0 || load.qz_j != 0.0 {
+                model
+                    .add_linear_z(idx, load.qz_i, load.qz_j)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
         }
 
         // Shell pressures act on the element's flat reference surface, along

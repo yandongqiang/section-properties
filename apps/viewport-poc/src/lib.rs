@@ -38,8 +38,8 @@ pub use display::ResultDisplayState;
 pub use edit_history::EditHistory;
 pub use edit_model::{
     EditError, EditMaterial, EditMember, EditModel, EditNode, EditSection, MemberId,
-    MemberPointLoad3D, MemberTemperatureLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId,
-    SupportSpec,
+    MemberPointLoad3D, MemberTemperatureLoad3D, MemberTrapezoidalLoad3D, MemberUniformLoad3D,
+    NodalLoadSpec, NodeId, SupportSpec,
 };
 pub use i18n::{Lang, install_fonts, t};
 pub use materials::{LibraryMaterial, MaterialCategory, MaterialLibrary};

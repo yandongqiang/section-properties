@@ -135,8 +135,8 @@ use crate::edit_model::{
     CombinationKind as AppCombinationKind, ComboTerm, ConnectorId, EditError, EditGroundSpring,
     EditLoadCase, EditLoadCombination, EditMaterial, EditMember, EditModel, EditNode, EditSection,
     EditShell, EditSolidHex8, EditSolidTet4, EditSpring, EnvelopeSourceRef, GRAVITY, LoadCaseId,
-    MemberId, MemberPointLoad3D, MemberTemperatureLoad3D, MemberUniformLoad3D, NodalLoadSpec,
-    NodeId, ShellId, SolidId, SupportSpec,
+    MemberId, MemberPointLoad3D, MemberTemperatureLoad3D, MemberTrapezoidalLoad3D,
+    MemberUniformLoad3D, NodalLoadSpec, NodeId, ShellId, SolidId, SupportSpec,
 };
 use structural_analysis::{
     EnvelopeSource, FrameEnvelope3D, FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad,
@@ -917,6 +917,39 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
         );
     }
 
+    for (member, load, case) in edit.member_trapezoidal_loads_all() {
+        if load.qy_i != 0.0 || load.qy_j != 0.0 {
+            push_member_load(
+                &mut model,
+                &mut report,
+                &mut next_load,
+                member,
+                case,
+                MemberLoadKind::Trapezoid {
+                    start: load.qy_i,
+                    end: load.qy_j,
+                    direction: LoadDirection::LocalY,
+                    projection: None,
+                },
+            );
+        }
+        if load.qz_i != 0.0 || load.qz_j != 0.0 {
+            push_member_load(
+                &mut model,
+                &mut report,
+                &mut next_load,
+                member,
+                case,
+                MemberLoadKind::Trapezoid {
+                    start: load.qz_i,
+                    end: load.qz_j,
+                    direction: LoadDirection::LocalZ,
+                    projection: None,
+                },
+            );
+        }
+    }
+
     // ── Shell pressures ───────────────────────────────────────────────
     // Uniform pressure (N/m²) along the shell's positive normal. Only shells
     // that were actually written get their loads, so a skipped shell cannot
@@ -1527,6 +1560,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     let mut uniform_groups: Vec<UniformGroup> = Vec::new();
     let mut point_groups: Vec<PointGroup> = Vec::new();
     let mut temperature_loads: Vec<(MemberId, MemberTemperatureLoad3D, LoadCaseId)> = Vec::new();
+    let mut trapezoidal_loads: Vec<(MemberId, MemberTrapezoidalLoad3D, LoadCaseId)> = Vec::new();
     let mut trapezoids = 0usize;
     let mut global_loads = 0usize;
     let mut projections = 0usize;
@@ -1569,8 +1603,51 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
                 group.seen[index] = true;
                 group.components[index] += *intensity;
             }
-            MemberLoadKind::Trapezoid { .. } => {
-                trapezoids += 1;
+            MemberLoadKind::Trapezoid {
+                start,
+                end,
+                direction,
+                projection,
+            } => {
+                if projection.is_some() {
+                    projections += 1;
+                    continue;
+                }
+                let Some(index) = local_index(*direction) else {
+                    global_loads += 1;
+                    continue;
+                };
+                // index 0 = LocalX (unsupported as trapezoid), 1 = LocalY, 2 = LocalZ
+                if index == 0 {
+                    trapezoids += 1;
+                    continue;
+                }
+                // Group by (member, case) — a member may have both y and z trapezoids.
+                let entry = trapezoidal_loads
+                    .iter_mut()
+                    .find(|(m, _, c)| *m == member && *c == case);
+                match entry {
+                    Some((_, load, _)) => {
+                        if index == 1 {
+                            load.qy_i = *start;
+                            load.qy_j = *end;
+                        } else {
+                            load.qz_i = *start;
+                            load.qz_j = *end;
+                        }
+                    }
+                    None => {
+                        let mut load = MemberTrapezoidalLoad3D::zero();
+                        if index == 1 {
+                            load.qy_i = *start;
+                            load.qy_j = *end;
+                        } else {
+                            load.qz_i = *start;
+                            load.qz_j = *end;
+                        }
+                        trapezoidal_loads.push((member, load, case));
+                    }
+                }
             }
             MemberLoadKind::Point {
                 intensity,
@@ -1625,7 +1702,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     report.add(
         "member_load.trapezoid",
         trapezoids,
-        "the app has no trapezoidal member load; these loads are not represented",
+        "the app has no axial (LocalX) trapezoidal member load; these loads are not represented",
     );
     report.add(
         "member_load.uniform_direction",
@@ -1772,6 +1849,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
         member_uniform_loads,
         member_point_loads,
         temperature_loads,
+        trapezoidal_loads,
         next_case,
         next_combination,
         next_node,
@@ -2365,6 +2443,13 @@ mod tests {
         model
             .set_member_temperature(beam, MemberTemperatureLoad3D::new(20.0, 0.5, -0.3))
             .unwrap();
+        // Trapezoidal load on the column in case LL.
+        model
+            .set_member_trapezoidal(
+                column,
+                MemberTrapezoidalLoad3D::new(5.0e3, 0.0, -2.0e3, 3.0e3),
+            )
+            .unwrap();
         model.set_active_case(LoadCaseId(0)).unwrap();
 
         model.set_active_case(LoadCaseId(0)).unwrap();
@@ -2546,6 +2631,24 @@ mod tests {
             assert_eq!(a.delta_t.to_bits(), b.delta_t.to_bits(), "delta_t");
             assert_eq!(a.grad_y.to_bits(), b.grad_y.to_bits(), "grad_y");
             assert_eq!(a.grad_z.to_bits(), b.grad_z.to_bits(), "grad_z");
+        }
+
+        assert_eq!(
+            left.member_trapezoidal_loads_all().len(),
+            right.member_trapezoidal_loads_all().len(),
+            "trapezoidal load count"
+        );
+        for ((a_member, a, a_case), (b_member, b, b_case)) in left
+            .member_trapezoidal_loads_all()
+            .iter()
+            .zip(right.member_trapezoidal_loads_all())
+        {
+            assert_eq!(a_member, b_member, "trapezoidal load member");
+            assert_eq!(a_case, b_case, "trapezoidal load case");
+            assert_eq!(a.qy_i.to_bits(), b.qy_i.to_bits(), "qy_i");
+            assert_eq!(a.qy_j.to_bits(), b.qy_j.to_bits(), "qy_j");
+            assert_eq!(a.qz_i.to_bits(), b.qz_i.to_bits(), "qz_i");
+            assert_eq!(a.qz_j.to_bits(), b.qz_j.to_bits(), "qz_j");
         }
     }
 
@@ -2991,7 +3094,7 @@ mod tests {
         model.add_member_load(
             member,
             case,
-            MemberLoadKind::trapezoid(10.0, 20.0, LoadDirection::LocalY),
+            MemberLoadKind::trapezoid(10.0, 20.0, LoadDirection::LocalX),
         );
         model.add_member_load(
             member,

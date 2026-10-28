@@ -1699,6 +1699,7 @@ impl ViewportApp {
                 })
                 .collect();
             let temp = model.member_temperature(id).copied().unwrap_or_default();
+            let trap = model.member_trapezoidal(id).copied().unwrap_or_default();
             self.member_edit = MemberEditBuffer {
                 member_id: Some(id),
                 e: sec.E(),
@@ -1717,6 +1718,10 @@ impl ViewportApp {
                 temp_delta_t: temp.delta_t,
                 temp_grad_y: temp.grad_y,
                 temp_grad_z: temp.grad_z,
+                trap_qy_i: units.force_per_length(trap.qy_i),
+                trap_qy_j: units.force_per_length(trap.qy_j),
+                trap_qz_i: units.force_per_length(trap.qz_i),
+                trap_qz_j: units.force_per_length(trap.qz_j),
             };
         }
     }
@@ -1811,6 +1816,26 @@ impl ViewportApp {
             candidate.set_member_temperature(id, temp_load)
         };
         match temp_result {
+            Ok(()) => {}
+            Err(e) => {
+                self.messages.push(AppMessage::error(e.message()));
+                self.reset_member_edit(id);
+                return;
+            }
+        }
+
+        let trap_load = viewport_poc::edit_model::MemberTrapezoidalLoad3D::new(
+            units.newtons_per_metre(buf.trap_qy_i),
+            units.newtons_per_metre(buf.trap_qy_j),
+            units.newtons_per_metre(buf.trap_qz_i),
+            units.newtons_per_metre(buf.trap_qz_j),
+        );
+        let trap_result = if trap_load.is_zero() {
+            candidate.clear_member_trapezoidal(id)
+        } else {
+            candidate.set_member_trapezoidal(id, trap_load)
+        };
+        match trap_result {
             Ok(()) => {}
             Err(e) => {
                 self.messages.push(AppMessage::error(e.message()));

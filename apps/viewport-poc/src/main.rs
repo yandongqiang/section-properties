@@ -258,6 +258,10 @@ struct MemberEditBuffer {
     temp_delta_t: f64,
     temp_grad_y: f64,
     temp_grad_z: f64,
+    trap_qy_i: f64,
+    trap_qy_j: f64,
+    trap_qz_i: f64,
+    trap_qz_j: f64,
 }
 
 impl Default for MemberEditBuffer {
@@ -280,6 +284,10 @@ impl Default for MemberEditBuffer {
             temp_delta_t: 0.0,
             temp_grad_y: 0.0,
             temp_grad_z: 0.0,
+            trap_qy_i: 0.0,
+            trap_qy_j: 0.0,
+            trap_qz_i: 0.0,
+            trap_qz_j: 0.0,
         }
     }
 }
