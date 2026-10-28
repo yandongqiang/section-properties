@@ -66,7 +66,7 @@
 
 use crate::beam_fem::{
     AppliedMoment, BeamElement, BeamModel, BeamNode, BeamSection, BeamSolver, DistributedLoad, Dof,
-    EndRelease, FemError, PointLoad, ReducedSystem,
+    EndRelease, FemError, PointLoad, ReducedSystem, TemperatureLoad,
 };
 use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 use crate::mechanism::diagnose_reduced;
@@ -869,6 +869,7 @@ impl FrameModel {
             case.distributed_loads(),
             case.point_loads(),
             case.applied_moments(),
+            case.temperature_loads(),
         );
         Self::apply_prescribed_displacements(&mut model, case.prescribed_displacements())?;
         let mut beam = BeamSolver::from_model(&model)?;
@@ -919,6 +920,7 @@ impl FrameModel {
         merged.distributed_loads.clear();
         merged.point_loads.clear();
         merged.applied_moments.clear();
+        merged.temperature_loads.clear();
         for (case, factor) in combo.terms() {
             for &(node, dof, value) in case.nodal_forces() {
                 merged.nodal_forces.push((node, dof, factor * value));
@@ -945,6 +947,13 @@ impl FrameModel {
                 merged
                     .applied_moments
                     .push(AppliedMoment::new(am.node_idx, factor * am.value));
+            }
+            for tl in case.temperature_loads() {
+                merged.temperature_loads.push(TemperatureLoad::new(
+                    tl.element_idx,
+                    factor * tl.delta_t,
+                    factor * tl.grad_y,
+                ));
             }
         }
         let mut beam = BeamSolver::from_model(&merged)?;
@@ -1261,12 +1270,14 @@ impl FrameModel {
         distributed_loads: &[DistributedLoad],
         point_loads: &[PointLoad],
         applied_moments: &[AppliedMoment],
+        temperature_loads: &[TemperatureLoad],
     ) -> BeamModel {
         let mut m = self.inner.clone();
         m.nodal_forces = nodal_forces.to_vec();
         m.distributed_loads = distributed_loads.to_vec();
         m.point_loads = point_loads.to_vec();
         m.applied_moments = applied_moments.to_vec();
+        m.temperature_loads = temperature_loads.to_vec();
         m
     }
 
@@ -1802,6 +1813,7 @@ impl<'a> PreparedFrameAnalysis<'a> {
             case.distributed_loads(),
             case.point_loads(),
             case.applied_moments(),
+            case.temperature_loads(),
         );
         FrameModel::apply_prescribed_displacements(&mut model, case.prescribed_displacements())?;
         let mut beam = BeamSolver::from_model(&model)?;
@@ -1867,6 +1879,7 @@ impl<'a> PreparedFrameAnalysis<'a> {
         merged.distributed_loads.clear();
         merged.point_loads.clear();
         merged.applied_moments.clear();
+        merged.temperature_loads.clear();
         for (case, factor) in combo.terms() {
             for &(node, dof, value) in case.nodal_forces() {
                 merged.nodal_forces.push((node, dof, factor * value));
@@ -1893,6 +1906,13 @@ impl<'a> PreparedFrameAnalysis<'a> {
                 merged
                     .applied_moments
                     .push(AppliedMoment::new(am.node_idx, factor * am.value));
+            }
+            for tl in case.temperature_loads() {
+                merged.temperature_loads.push(TemperatureLoad::new(
+                    tl.element_idx,
+                    factor * tl.delta_t,
+                    factor * tl.grad_y,
+                ));
             }
         }
         let mut beam = BeamSolver::from_model(&merged)?;

@@ -1356,6 +1356,37 @@ impl DistributedLoad {
     }
 }
 
+/// Temperature load on a 2D beam element.
+///
+/// The thermal expansion coefficient `α` is read from the element's
+/// [`Material`](section_properties::Material) at solve time. A uniform
+/// temperature change `ΔT` produces an axial force `N_th = E·A·α·ΔT`; a
+/// temperature gradient `dT/dy` along the section height produces end
+/// moments `M = E·I·α·(dT/dy)`.
+///
+/// Sign convention: `delta_t > 0` is heating (expansion restrained →
+/// compression); `grad_y > 0` means the top is hotter than the bottom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TemperatureLoad {
+    /// Element index (index in elements Vec).
+    pub element_idx: usize,
+    /// Uniform temperature change `ΔT` [K], positive = heating.
+    pub delta_t: f64,
+    /// Temperature gradient along local y `dT/dy` [K/m].
+    pub grad_y: f64,
+}
+
+impl TemperatureLoad {
+    /// Create a temperature load on an element.
+    pub fn new(element_idx: usize, delta_t: f64, grad_y: f64) -> Self {
+        Self {
+            element_idx,
+            delta_t,
+            grad_y,
+        }
+    }
+}
+
 /// Point load applied at a specific position along an element in LOCAL coordinates
 ///
 /// Local coordinate system:
@@ -1582,6 +1613,8 @@ pub struct BeamModel {
     pub point_loads: Vec<PointLoad>,
     /// Applied moments at nodes (in GLOBAL coordinates)
     pub applied_moments: Vec<AppliedMoment>,
+    /// Temperature loads on elements (in LOCAL coordinates)
+    pub temperature_loads: Vec<TemperatureLoad>,
     /// Fixed DOFs: (node_idx, dof, value) - value is the prescribed displacement (usually 0.0)
     /// node_idx is the index in the nodes Vec (0, 1, 2, ...)
     pub fixed_dofs: Vec<(usize, usize, f64)>,
@@ -1610,6 +1643,7 @@ impl BeamModel {
             distributed_loads: Vec::new(),
             point_loads: Vec::new(),
             applied_moments: Vec::new(),
+            temperature_loads: Vec::new(),
             fixed_dofs: Vec::new(),
             spring_supports: Vec::new(),
             inclined_rollers: Vec::new(),
@@ -2223,6 +2257,7 @@ pub(crate) fn assemble_global_load_vector(
     distributed_loads: &[DistributedLoad],
     point_loads: &[PointLoad],
     applied_moments: &[AppliedMoment],
+    temperature_loads: &[TemperatureLoad],
 ) -> Result<Vec<f64>, FemError> {
     let n_dof = model.n_dof();
     let mut f_global = vec![0.0; n_dof];
@@ -2360,6 +2395,52 @@ pub(crate) fn assemble_global_load_vector(
         }
         let idx = model.dof_index(am.node_idx, 2);
         f_global[idx] += am.value;
+    }
+
+    // Temperature loads (local → global via equivalent nodal forces)
+    for tl in temperature_loads {
+        if tl.element_idx >= model.elements.len() {
+            return Err(FemError::InvalidModel(format!(
+                "Temperature load: element index {} out of bounds (max: {})",
+                tl.element_idx,
+                model.elements.len().saturating_sub(1)
+            )));
+        }
+        let element = &model.elements[tl.element_idx];
+        let node_i = model.nodes[element.node_i].point();
+        let node_j = model.nodes[element.node_j].point();
+
+        let e = element.material.youngs_modulus;
+        let alpha = element.material.thermal_expansion;
+        let area = element.section.area;
+        let inertia = element.section.second_moment;
+
+        // Local equivalent nodal forces [u_i, v_i, θ_i, u_j, v_j, θ_j].
+        // Uniform ΔT → axial force N_th = E·A·α·ΔT (restrained expansion → compression).
+        // Gradient dT/dy → end moments M = E·I·α·(dT/dy).
+        let n_th = e * area * alpha * tl.delta_t;
+        let m_th = e * inertia * alpha * tl.grad_y;
+        let f_local = [-n_th, 0.0, -m_th, n_th, 0.0, m_th];
+
+        let T = element.transformation_matrix(node_i, node_j);
+        let mut f_global_elem = [0.0; 6];
+        for i in 0..6 {
+            for j in 0..6 {
+                f_global_elem[i] += T[j][i] * f_local[j];
+            }
+        }
+
+        let dof_map = [
+            model.dof_index(element.node_i, 0),
+            model.dof_index(element.node_i, 1),
+            model.dof_index(element.node_i, 2),
+            model.dof_index(element.node_j, 0),
+            model.dof_index(element.node_j, 1),
+            model.dof_index(element.node_j, 2),
+        ];
+        for a in 0..6 {
+            f_global[dof_map[a]] += f_global_elem[a];
+        }
     }
 
     Ok(f_global)
@@ -2623,6 +2704,7 @@ impl BeamSolver {
             &model.distributed_loads,
             &model.point_loads,
             &model.applied_moments,
+            &model.temperature_loads,
         )?;
 
         // Fixed DOFs and prescribed values
@@ -3697,6 +3779,22 @@ impl BeamSolver {
                     pl.fy,
                     pl.mz,
                 )?;
+                for i in 0..6 {
+                    f_equiv[i] += f_local[i];
+                }
+            }
+        }
+
+        // Temperature loads on this element.
+        for tl in &model.temperature_loads {
+            if tl.element_idx == elem_idx {
+                let e = element.material.youngs_modulus;
+                let alpha = element.material.thermal_expansion;
+                let area = element.section.area;
+                let inertia = element.section.second_moment;
+                let n_th = e * area * alpha * tl.delta_t;
+                let m_th = e * inertia * alpha * tl.grad_y;
+                let f_local = [-n_th, 0.0, -m_th, n_th, 0.0, m_th];
                 for i in 0..6 {
                     f_equiv[i] += f_local[i];
                 }

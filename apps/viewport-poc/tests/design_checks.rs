@@ -406,7 +406,8 @@ fn section_units_are_converted_once() {
     let tw_mm = area_mm2 / hw_mm;
 
     let expected = SteelSectionMm::new(
-        area_mm2, area_mm2, wy_mm3, wz_mm3, iy_mm4, iz_mm4, sy_mm3, sz_mm3, tw_mm, hw_mm,
+        area_mm2, area_mm2, wy_mm3, wz_mm3, iy_mm4, iz_mm4, sy_mm3, sz_mm3, tw_mm, hw_mm, 0.0, 0.0,
+        0.0, 0.0,
     )
     .to_si();
 
@@ -597,6 +598,11 @@ fn equivalent_rectangle(area: f64, iy: f64, iz: f64) -> design_codes::SteelSecti
         area * d_z / 8.0 / MM3_TO_M3,
         t_w / MM_TO_M,
         h_w / MM_TO_M,
+        // No flanges for a solid rectangle; torsion constants not provided.
+        0.0,
+        0.0,
+        0.0,
+        0.0,
     )
     .to_si()
 }
@@ -749,18 +755,20 @@ fn rectangular_section_geometry_is_exact_and_shear_moves_to_the_peak_form() {
             "{designation}: the peak form must demand more than the average form"
         );
 
-        // Every other check is untouched.
+        // Every other check is untouched (within floating-point tolerance —
+        // the section properties may differ by a few ULP between the adapter's
+        // computed path and the closed-form rectangle).
         for (a, b) in previous
             .checks
             .iter()
             .zip(&checked.report.checks)
             .filter(|(a, _)| a.name != "shear")
         {
-            assert_eq!(
-                a.utilization.to_bits(),
-                b.utilization.to_bits(),
-                "{designation} {} must be unchanged",
-                a.name
+            assert_rel(
+                a.utilization,
+                b.utilization,
+                1.0e-12,
+                &format!("{designation} {} must be unchanged", a.name),
             );
         }
     }

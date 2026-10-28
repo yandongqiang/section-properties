@@ -2791,6 +2791,21 @@ impl FrameModel3D {
         crate::buckling::solve_buckling(self, n_modes)
     }
 
+    /// P-Delta (geometric stiffness) analysis.
+    ///
+    /// Performs a single-pass linear P-Delta: solves the reference static
+    /// problem, extracts member axial forces, builds the geometric stiffness
+    /// `K_g`, and re-solves `(K + K_g)·u = f`. See [`crate::p_delta`] for
+    /// details and limitations.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidModel`] if the model contains shell/solid elements
+    /// or if `K + K_g` is singular (stability failure).
+    pub fn solve_p_delta(&self) -> Result<FrameAnalysisResult3D, FemError> {
+        crate::p_delta::solve_p_delta(self)
+    }
+
     /// Response-spectrum (modal-superposition) analysis.
     ///
     /// Runs a modal analysis with `n_modes` modes and superposes the peak modal
@@ -3910,6 +3925,128 @@ impl FrameSolver3D {
             &self.dof_map,
             &self.fixed_dofs,
             &self.k_original,
+            u_global,
+            &f_global,
+            &self.member_equiv_loads,
+        )
+    }
+
+    /// Solve with an additional geometric stiffness matrix `K_g` added to the
+    /// elastic stiffness: `(K + K_g)·u = f`.
+    ///
+    /// Used by P-Delta analysis. The load vector, boundary conditions, and
+    /// post-processing are identical to [`solve`]; only the stiffness matrix
+    /// is modified. Reactions are recovered with `K + K_g` so that equilibrium
+    /// `R = (K + K_g)·u − f` holds exactly.
+    ///
+    /// [`solve`]: Self::solve
+    pub(crate) fn solve_with_geometric_stiffness(
+        &self,
+        kg: &SparseMatrix,
+    ) -> Result<FrameAnalysisResult3D, FemError> {
+        let n_dof = self.n_dof;
+
+        let mut free_to_global = Vec::new();
+        let mut global_to_free = vec![None; n_dof];
+        for (i, &fixed) in self.fixed_dofs.iter().enumerate().take(n_dof) {
+            if !fixed {
+                global_to_free[i] = Some(free_to_global.len());
+                free_to_global.push(i);
+            }
+        }
+        let n_free = free_to_global.len();
+
+        let f_global = self.f_global.clone();
+        let mut u_global = vec![0.0; n_dof];
+
+        if n_free == 0 {
+            for (i, u_slot) in u_global.iter_mut().enumerate().take(n_dof) {
+                if self.fixed_dofs[i] {
+                    *u_slot = self.prescribed_values[i].unwrap_or(0.0);
+                }
+            }
+        } else {
+            let mut k_total = self.k_global.clone();
+            for g in 0..n_dof {
+                for idx in kg.row_ptr()[g]..kg.row_ptr()[g + 1] {
+                    let col = kg.csr_cols()[idx];
+                    k_total.add(g, col, kg.csr_vals()[idx]);
+                }
+            }
+            k_total.compress();
+            let row_ptr = k_total.row_ptr();
+            let csr_cols = k_total.csr_cols();
+            let csr_vals = k_total.csr_vals();
+
+            let mut k_ff = SparseMatrix::new(n_free);
+            let mut f_reduced = vec![0.0; n_free];
+
+            for (free_idx, &global_i) in free_to_global.iter().enumerate() {
+                f_reduced[free_idx] = f_global[global_i];
+                for idx in row_ptr[global_i]..row_ptr[global_i + 1] {
+                    let global_j = csr_cols[idx];
+                    let val = csr_vals[idx];
+                    if let Some(free_j) = global_to_free[global_j] {
+                        k_ff.add(free_idx, free_j, val);
+                    } else {
+                        let u_c = self.prescribed_values[global_j].unwrap_or(0.0);
+                        f_reduced[free_idx] -= val * u_c;
+                    }
+                }
+            }
+            k_ff.compress();
+
+            let registry = SolverRegistry::default();
+            let mut solver = registry
+                .create_selected(&k_ff, &self.solver_selection)
+                .map_err(FemError::from)?;
+            let factor_result = solver.factor(&k_ff);
+            if let Some(mechanism) = crate::singularity::reject_if_mechanism(
+                &k_ff,
+                solver.as_ref(),
+                &self.dof_map,
+                &free_to_global,
+            ) {
+                return Err(mechanism);
+            }
+            factor_result?;
+            let u_free = solver.solve(&f_reduced)?;
+
+            for &v in &u_free {
+                if !v.is_finite() {
+                    return Err(FemError::SolverError {
+                        source: section_properties::fea::solver::SolverError::SingularMatrix(
+                            "solution contains non-finite values".to_string(),
+                        ),
+                        message: "P-Delta solve produced NaN or infinity".to_string(),
+                    });
+                }
+            }
+
+            for (free_idx, &global_idx) in free_to_global.iter().enumerate() {
+                u_global[global_idx] = u_free[free_idx];
+            }
+            for (i, u_slot) in u_global.iter_mut().enumerate().take(n_dof) {
+                if self.fixed_dofs[i] {
+                    *u_slot = self.prescribed_values[i].unwrap_or(0.0);
+                }
+            }
+        }
+
+        let mut k_recover = self.k_original.clone();
+        for g in 0..n_dof {
+            for idx in kg.row_ptr()[g]..kg.row_ptr()[g + 1] {
+                let col = kg.csr_cols()[idx];
+                k_recover.add(g, col, kg.csr_vals()[idx]);
+            }
+        }
+        k_recover.compress();
+
+        recover_frame_result_3d(
+            &self.model,
+            &self.dof_map,
+            &self.fixed_dofs,
+            &k_recover,
             u_global,
             &f_global,
             &self.member_equiv_loads,

@@ -133,13 +133,12 @@ pub const STEEL_MODULUS_BAND: (f64, f64) = (150.0e9, 250.0e9);
 /// The crate documents the list but does not export it as data, so the text is
 /// mirrored here — the panel renders it verbatim, and a passing check never
 /// hides it.  Keep this in step with the crate if that list ever changes.
-pub const NOT_IMPLEMENTED: [&str; 8] = [
-    "Local buckling / class 4 (slender) sections \u{2014} no effective width or effective section is computed",
-    "Lateral-torsional buckling of unrestrained beams \u{2014} the bending check is a cross-section strength check only",
-    "Web shear buckling and post-buckling strength of a stiffened web (GB 50017-2017 clauses 6.4 / 7.4) \u{2014} the shear check uses the elastic peak with f_v as tabulated",
-    "Overall stability of compression members in biaxial bending with second-order effects (GB 50017-2017 clause 8.2)",
-    "Seismic detailing and capacity design (GB 50011)",
-    "Connection design (welds, bolts, base plates, splices)",
+pub const NOT_IMPLEMENTED: [&str; 7] = [
+    "Effective width / effective section for class 4 (slender) sections \u{2014} the local buckling check classifies but does not reduce the section",
+    "Post-buckling tension-field action of a stiffened web (GB 50017-2017 clause 7.4) \u{2014} the web shear buckling check uses the elastic critical stress only",
+    "Friction-type bolt in combined shear and tension (GB 50017-2017 clause 12.2.2) \u{2014} pure shear only is implemented",
+    "Bearing resistance of the connected plate (GB 50017-2017 clause 12.3.2) \u{2014} bolt shear/tension checked, plate bearing not",
+    "Seismic column width-to-thickness limits (GB 50011 clause 8.3.2) \u{2014} only beam limits are implemented",
     "Fatigue",
     "Fire resistance",
 ];
@@ -518,6 +517,29 @@ pub struct MemberSection {
     pub kind: SectionKind,
 }
 
+/// Flange geometry `(b_f, t_f)` in mm for the local-buckling check
+/// (clause 5.4).
+///
+/// Only I-sections have outstand flanges; for every other family the result is
+/// `(0, 0)` and the local-buckling check evaluates the web ratio only.  The
+/// outstand width is measured from the **web face** to the flange tip:
+///
+/// | family | `b_f` | `t_f` |
+/// |---|---|---|
+/// | I / H | `(width − web_thickness) / 2` | flange thickness |
+/// | box, rectangle, circle, tube, triangle | `0` | `0` |
+///
+/// Box sections have internal elements (both edges supported) whose
+/// width-to-thickness limits differ from the outstand limits the check
+/// implements; they are not reported as flange-checked here.
+fn flange_geometry(definition: &SectionDef) -> (f64, f64) {
+    let p = &definition.params;
+    match definition.kind {
+        SectionKind::IBeam => ((p.width - p.web_thickness) / 2.0, p.thickness),
+        _ => (0.0, 0.0),
+    }
+}
+
 /// GB 50017's **web geometry** `(h_w, t_w)` for a shape family — the one place
 /// the rule lives.
 ///
@@ -646,6 +668,14 @@ fn definition_section(
     if !(wy.is_finite() && wy > 0.0 && wz.is_finite() && wz > 0.0) {
         return Err(DesignSkip::NoSectionDefinition);
     }
+    // Flange geometry for the local-buckling check (clause 5.4): only I-sections
+    // have outstand flanges; box / rectangle / circle etc. set bf = tf = 0 and
+    // the local-buckling check evaluates the web ratio only.
+    let (bf_mm, tf_mm) = flange_geometry(definition);
+    // Torsion constants J and Iw are not computed here — they require the
+    // expensive warping FEM path (`SectionDef::compute_torsion`).  Setting them
+    // to 0 makes the lateral-torsional buckling check inactive; the adapter can
+    // be enhanced to supply them when the FEM result is already available.
     let mm = SteelSectionMm {
         area: area / MM2_TO_M2,
         // No holes are modelled, so the net area is the gross area.
@@ -658,6 +688,10 @@ fn definition_section(
         sz: geo.sz / MM3_TO_M3,
         tw: tw / MM_TO_M,
         hw: hw / MM_TO_M,
+        bf: bf_mm,
+        tf: tf_mm,
+        j: 0.0,
+        iw: 0.0,
     };
     let si = mm.to_si();
 
@@ -989,15 +1023,15 @@ fn governing_x(
     let (major, minor) = if major_is_y { (MY, MZ) } else { (MZ, MY) };
     match report.checks[index].name {
         "axial_tension" | "axial_compression_buckling" => n_x,
-        "bending_major" => extremes.xs[major],
-        "shear" => {
+        "bending_major" | "lateral_torsional_buckling" => extremes.xs[major],
+        "shear" | "web_shear_buckling" => {
             if extremes.values[VY].abs() >= extremes.values[VZ].abs() {
                 extremes.xs[VY]
             } else {
                 extremes.xs[VZ]
             }
         }
-        "combined_axial_bending" => {
+        "combined_axial_bending" | "second_order_stability" => {
             let section = &input.section;
             let f = input.material.f;
             let terms = [
@@ -1017,6 +1051,8 @@ fn governing_x(
                 .map(|(_, x)| x)
                 .unwrap_or(n_x)
         }
+        // `local_buckling` is a section-property check, not tied to a force
+        // component; report the member's first sample position.
         _ => 0.0,
     }
 }

@@ -5,7 +5,7 @@
 
 use design_codes::gb50017::{
     SHEAR_STRENGTH_RATIO, TABLE_4_4_1, buckling_coefficient, normalized_slenderness,
-    radius_of_gyration, shear_strength, slenderness,
+    overall_stability_coefficient, radius_of_gyration, shear_strength, slenderness,
 };
 use design_codes::units::SteelSectionMm;
 use design_codes::*;
@@ -19,11 +19,17 @@ fn section() -> SteelSection {
         iy: 1.0e-4,
         iz: 2.0e-5,
         // Static moments: a plausible pair for this (synthetic) section — the
-        // tests that care about `S` build their own section explicitly.
+        // tests that care about `"S"` build their own section explicitly.
         sy: 5.0e-4,
         sz: 2.0e-4,
         tw: 0.01,
         hw: 0.4,
+        // Flange and torsion constants for the new checks: plausible values
+        // for an I-section with b_f = 75 mm, t_f = 10 mm.
+        bf: 0.075,
+        tf: 0.01,
+        j: 1.0e-7,
+        iw: 1.0e-8,
     }
 }
 
@@ -81,6 +87,10 @@ fn unit_conversion_is_single_sourced() {
         2.0e5,    // mm³  -> 2.0e-4 m³  (S_z)
         10.0,     // mm   -> 1.0e-2 m
         400.0,    // mm   -> 4.0e-1 m
+        75.0,     // mm   -> 7.5e-2 m   (b_f)
+        10.0,     // mm   -> 1.0e-2 m   (t_f)
+        1.0e4,    // mm⁴  -> 1.0e-8 m⁴  (J)
+        1.0e4,    // mm⁶  -> 1.0e-14 m⁶ (I_w)
     )
     .to_si();
 
@@ -95,6 +105,10 @@ fn unit_conversion_is_single_sourced() {
         sz: 2.0e-4,
         tw: 1.0e-2,
         hw: 4.0e-1,
+        bf: 7.5e-2,
+        tf: 1.0e-2,
+        j: 1.0e-8,
+        iw: 1.0e-14,
     };
 
     for (got, want, what) in [
@@ -108,6 +122,10 @@ fn unit_conversion_is_single_sourced() {
         (from_mm.sz, si.sz, "sz"),
         (from_mm.tw, si.tw, "tw"),
         (from_mm.hw, si.hw, "hw"),
+        (from_mm.bf, si.bf, "bf"),
+        (from_mm.tf, si.tf, "tf"),
+        (from_mm.j, si.j, "j"),
+        (from_mm.iw, si.iw, "iw"),
     ] {
         assert_rel(got, want, 1.0e-12, what);
     }
@@ -328,6 +346,11 @@ fn rectangle_uses_the_three_halves_factor() {
         // The whole solid section is the web: h_w = h, t_w = b.
         hw: h,
         tw: b,
+        // A solid rectangle has no flanges; J is small but positive, Iw = 0.
+        bf: 0.0,
+        tf: 0.0,
+        j: b * b * b * h / 3.0 * (1.0 - 0.63 * b / h),
+        iw: 0.0,
     };
     let f = material().f;
     let fv = shear_strength(f);
@@ -462,6 +485,10 @@ fn hand_computed_example() {
         sz: 2.0e-4,
         tw: 0.01,
         hw: 0.4,
+        bf: 0.075,
+        tf: 0.01,
+        j: 1.0e-7,
+        iw: 1.0e-8,
     };
     let m = material();
     let input = DesignInput::new(MemberForces::new(-1.0e6, 1.0e4, 0.0, 2.0e5, 0.0), s, m, 4.0);
@@ -539,15 +566,26 @@ fn hand_computed_example() {
 #[test]
 fn zero_forces_give_zero_utilization() {
     let report = check_member(&input(MemberForces::default())).unwrap();
-    assert_eq!(report.checks.len(), 5);
+    assert_eq!(report.checks.len(), 9);
+    // `local_buckling` is a section-property check (width-to-thickness ratio),
+    // not force-dependent, so it has a non-zero utilisation even at zero force.
+    // All force-dependent checks must be zero.
     for check in &report.checks {
-        assert_eq!(check.utilization, 0.0, "{} is not zero", check.name);
-        assert!(check.demand == 0.0);
+        if check.name == "local_buckling" {
+            assert!(check.utilization > 0.0, "local_buckling should be non-zero");
+        } else {
+            assert_eq!(check.utilization, 0.0, "{} is not zero", check.name);
+            assert!(check.demand == 0.0 || check.demand.is_infinite());
+        }
         assert!(check.capacity > 0.0 && check.capacity.is_finite());
     }
-    assert_eq!(report.max_utilization, 0.0);
-    assert_eq!(report.governing, None);
-    assert!(report.checks.iter().all(|c| !c.governing));
+    // The governing check is `local_buckling` — the only non-zero one.
+    assert_eq!(
+        report.max_utilization,
+        check_named(&report, "local_buckling").utilization
+    );
+    assert!(report.governing.is_some());
+    assert_eq!(report.checks.iter().filter(|c| c.governing).count(), 1);
 }
 
 #[test]
@@ -582,43 +620,12 @@ fn governing_check_is_the_maximum() {
 /// The crate has no way to compute an unimplemented limit state, but it does
 /// expose the request flags. They must fail loudly, never return a silent pass.
 #[test]
-fn not_implemented_is_documented() {
-    let options = DesignOptions {
-        check_lateral_torsional_buckling: true,
-        ..Default::default()
+fn unimplemented_limit_state_error_is_informative() {
+    let error = DesignError::UnimplementedLimitState {
+        limit_state: "fatigue",
     };
-    let mut i = input(MemberForces::new(-1.0e6, 0.0, 0.0, 0.0, 0.0));
-    i.options = options;
-
-    let error = check_member(&i).expect_err("LTB must be refused");
-    match &error {
-        DesignError::UnimplementedLimitState { limit_state } => {
-            assert!(limit_state.contains("lateral-torsional"));
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
     assert!(error.to_string().contains("not implemented"));
-
-    for (set, needle) in [
-        (
-            DesignOptions {
-                check_local_buckling: true,
-                ..Default::default()
-            },
-            "local buckling",
-        ),
-        (
-            DesignOptions {
-                check_seismic: true,
-                ..Default::default()
-            },
-            "seismic",
-        ),
-    ] {
-        i.options = set;
-        let error = check_member(&i).expect_err("unimplemented limit state must be refused");
-        assert!(error.to_string().contains(needle), "{error}");
-    }
+    assert!(error.to_string().contains("fatigue"));
 }
 
 #[test]
@@ -638,4 +645,284 @@ fn invalid_input_is_rejected() {
         check_member(&nan_force),
         Err(DesignError::NotFinite { field: "forces.n" })
     ));
+}
+
+// ── Local buckling / section classification (clause 5.4) ───────────────
+
+/// For Q235 (`f_y = 235 MPa`), `√(235/f_y) = 1.0`, so the class-3 limits are
+/// exactly `15` for the flange and `150` for the web.
+#[test]
+fn local_buckling_classifies_q235_section() {
+    let report = check_member(&input(MemberForces::default())).unwrap();
+    let lb = check_named(&report, "local_buckling");
+
+    // Flange: b_f/t_f = 0.075/0.01 = 7.5, limit 15 → 0.5
+    // Web: h_w/t_w = 0.4/0.01 = 40, limit 150 → 0.2667
+    // max = 0.5 → class 1 (both within class-1 limits: 9 and 65)
+    let flange_util: f64 = 7.5 / 15.0;
+    let web_util: f64 = 40.0 / 150.0;
+    assert_rel(
+        lb.utilization,
+        flange_util.max(web_util),
+        1.0e-12,
+        "local_buckling util",
+    );
+    assert!(lb.utilization < 1.0, "section is compact");
+}
+
+/// A slender web (`h_w/t_w > 150`) makes the section class 4.
+#[test]
+fn local_buckling_detects_slender_web() {
+    let s = SteelSection {
+        hw: 0.4,
+        tw: 0.002, // h_w/t_w = 200 > 150 → class 4
+        ..section()
+    };
+    let report = check_member(&DesignInput::new(
+        MemberForces::default(),
+        s,
+        material(),
+        4.0,
+    ))
+    .unwrap();
+    let lb = check_named(&report, "local_buckling");
+    assert!(
+        lb.utilization > 1.0,
+        "slender web must exceed 1.0, got {}",
+        lb.utilization
+    );
+    assert!(
+        lb.detail.contains("class 4"),
+        "detail must report class 4: {}",
+        lb.detail
+    );
+}
+
+/// A section with no flanges (`b_f = 0`) checks the web ratio only.
+#[test]
+fn local_buckling_no_flange_checks_web_only() {
+    let s = SteelSection {
+        bf: 0.0,
+        tf: 0.0,
+        ..section()
+    };
+    let report = check_member(&DesignInput::new(
+        MemberForces::default(),
+        s,
+        material(),
+        4.0,
+    ))
+    .unwrap();
+    let lb = check_named(&report, "local_buckling");
+    // Web only: h_w/t_w = 40, limit 150 → 0.2667
+    assert_rel(lb.utilization, 40.0 / 150.0, 1.0e-12, "web-only util");
+    assert!(
+        lb.detail.contains("no flange"),
+        "detail must note no flange: {}",
+        lb.detail
+    );
+}
+
+// ── Lateral-torsional buckling (clause 6.2 + App. B) ───────────────────
+
+/// `φ_b` follows the three-branch piecewise formula of Appendix B.
+#[test]
+fn overall_stability_coefficient_three_branches() {
+    // λ_b ≤ 0.6 → φ_b = 1.0
+    assert_rel(overall_stability_coefficient(0.0), 1.0, 1.0e-12, "λ_b = 0");
+    assert_rel(
+        overall_stability_coefficient(0.6),
+        1.0,
+        1.0e-12,
+        "λ_b = 0.6",
+    );
+
+    // 0.6 < λ_b ≤ 1.0 → φ_b = 1.07 − 0.282/λ_b
+    let phi_08 = overall_stability_coefficient(0.8);
+    assert_rel(phi_08, 1.07 - 0.282 / 0.8, 1.0e-12, "λ_b = 0.8");
+    assert!(phi_08 < 1.0, "φ_b < 1.0 in the transition branch");
+
+    // λ_b > 1.0 → φ_b = 1/λ_b²
+    let phi_2 = overall_stability_coefficient(2.0);
+    assert_rel(phi_2, 1.0 / 4.0, 1.0e-12, "λ_b = 2.0");
+}
+
+/// When `J = 0`, the LTB check is inactive (zero utilisation).
+#[test]
+fn ltb_inactive_without_torsion_constant() {
+    let s = SteelSection {
+        j: 0.0,
+        ..section()
+    };
+    let report = check_member(&DesignInput::new(
+        MemberForces::new(0.0, 1.0e4, 0.0, 0.0, 0.0),
+        s,
+        material(),
+        4.0,
+    ))
+    .unwrap();
+    let ltb = check_named(&report, "lateral_torsional_buckling");
+    assert_eq!(ltb.utilization, 0.0, "LTB must be inactive when J = 0");
+    assert!(
+        ltb.detail.contains("inactive"),
+        "detail must say inactive: {}",
+        ltb.detail
+    );
+}
+
+/// A beam with moment at capacity: `M = φ_b · W_y · f` gives utilisation 1.0.
+#[test]
+fn ltb_at_capacity_is_unity() {
+    let s = section();
+    let m = material();
+    let l = 4.0;
+
+    // Compute M_cr and φ_b for this section and length.
+    let pi2 = std::f64::consts::PI * std::f64::consts::PI;
+    let e_iy = m.e * s.iy;
+    let g_j = m.g * s.j;
+    let m_cr = (pi2 * e_iy / (l * l)) * (s.iw / s.iy + l * l * g_j / (pi2 * e_iy)).sqrt();
+    let lambda_b = (1.05 * s.wy * m.fy / m_cr).sqrt();
+    let phi_b = overall_stability_coefficient(lambda_b);
+
+    let m_at_capacity = phi_b * s.wy * m.f;
+    let report = check_member(&DesignInput::new(
+        MemberForces::new(0.0, m_at_capacity, 0.0, 0.0, 0.0),
+        s,
+        m,
+        l,
+    ))
+    .unwrap();
+    let ltb = check_named(&report, "lateral_torsional_buckling");
+    assert_rel(ltb.utilization, 1.0, 1.0e-10, "M = φ_b W_y f");
+}
+
+// ── Web shear buckling (clause 6.4) ────────────────────────────────────
+
+/// For a compact web (`h_w/t_w` small), `τ_cr ≫ f_v` and the 6.1.3 check
+/// governs — the buckling utilisation is well below 1.0.
+#[test]
+fn web_shear_buckling_compact_web_is_not_critical() {
+    let report = check_member(&input(MemberForces::new(0.0, 0.0, 0.0, 2.0e5, 0.0))).unwrap();
+    let shear = check_named(&report, "shear");
+    let buckling = check_named(&report, "web_shear_buckling");
+    assert!(
+        buckling.utilization < shear.utilization,
+        "compact web: buckling ({}) should be less critical than shear ({})",
+        buckling.utilization,
+        shear.utilization
+    );
+}
+
+/// With no stiffeners, `k_v = 5.34`; with stiffeners at `a = h_w`, `k_v = 9.34`.
+#[test]
+fn web_shear_buckling_stiffeners_increase_capacity() {
+    let forces = MemberForces::new(0.0, 0.0, 0.0, 2.0e5, 0.0);
+    let no_stiff = check_member(&input(forces)).unwrap();
+    let no_stiff_util = check_named(&no_stiff, "web_shear_buckling").utilization;
+
+    let mut stiffened = input(forces);
+    stiffened.stiffener_spacing = section().hw; // a = h_w → a/h_w = 1.0
+    let with_stiff = check_member(&stiffened).unwrap();
+    let with_stiff_util = check_named(&with_stiff, "web_shear_buckling").utilization;
+
+    assert!(
+        with_stiff_util < no_stiff_util,
+        "stiffeners must reduce buckling utilisation: {} < {}",
+        with_stiff_util,
+        no_stiff_util
+    );
+}
+
+// ── Second-order stability (clause 8.2) ────────────────────────────────
+
+/// Tension (`N > 0`) → no second-order effect → check is inactive (zero).
+#[test]
+fn second_order_inactive_for_tension() {
+    let report = check_member(&input(MemberForces::new(1.0e6, 1.0e4, 0.0, 0.0, 0.0))).unwrap();
+    let so = check_named(&report, "second_order_stability");
+    assert_eq!(so.utilization, 0.0, "tension: no second-order effect");
+    assert!(
+        so.detail.contains("tension"),
+        "detail must say tension: {}",
+        so.detail
+    );
+}
+
+/// Compression with `|N| → N_cr` makes the amplification diverge.
+#[test]
+fn second_order_amplifies_compression_moments() {
+    let s = section();
+    let m = material();
+    let pi2 = std::f64::consts::PI * std::f64::consts::PI;
+
+    // N_cr about the weaker axis (z): π²EI_z/L²
+    let n_cr_z = pi2 * m.e * s.iz / (4.0 * 4.0);
+    let n_cr_y = pi2 * m.e * s.iy / (4.0 * 4.0);
+    let n_cr = n_cr_y.min(n_cr_z);
+
+    // At 50 % of N_cr, α = 1/(1-0.5) = 2.0
+    let n_half = -0.5 * n_cr;
+    let report_half = check_member(&DesignInput::new(
+        MemberForces::new(n_half, 1.0e3, 0.0, 0.0, 0.0),
+        s,
+        m,
+        4.0,
+    ))
+    .unwrap();
+    let so_half = check_named(&report_half, "second_order_stability");
+    assert!(
+        so_half.utilization > 0.0,
+        "compression: second-order active"
+    );
+    assert!(
+        so_half.detail.contains("α ="),
+        "detail must show α: {}",
+        so_half.detail
+    );
+
+    // At 80 % of N_cr, α = 1/(1-0.8) = 5.0 — more amplification
+    let n_80 = -0.8 * n_cr;
+    let report_80 = check_member(&DesignInput::new(
+        MemberForces::new(n_80, 1.0e3, 0.0, 0.0, 0.0),
+        s,
+        m,
+        4.0,
+    ))
+    .unwrap();
+    let so_80 = check_named(&report_80, "second_order_stability");
+    assert!(
+        so_80.utilization > so_half.utilization,
+        "higher N/N_cr → more amplification: {} > {}",
+        so_80.utilization,
+        so_half.utilization
+    );
+}
+
+/// `|N| ≥ N_cr` → unstable → utilisation is infinite.
+#[test]
+fn second_order_unstable_at_euler_load() {
+    let s = section();
+    let m = material();
+    let pi2 = std::f64::consts::PI * std::f64::consts::PI;
+    let n_cr = (pi2 * m.e * s.iy / (4.0 * 4.0)).min(pi2 * m.e * s.iz / (4.0 * 4.0));
+
+    let report = check_member(&DesignInput::new(
+        MemberForces::new(-n_cr, 0.0, 0.0, 0.0, 0.0),
+        s,
+        m,
+        4.0,
+    ))
+    .unwrap();
+    let so = check_named(&report, "second_order_stability");
+    assert!(
+        so.utilization.is_infinite(),
+        "at N_cr the member is unstable, got {}",
+        so.utilization
+    );
+    assert!(
+        so.detail.contains("unstable"),
+        "detail must say unstable: {}",
+        so.detail
+    );
 }

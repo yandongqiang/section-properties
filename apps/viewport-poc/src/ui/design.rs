@@ -403,12 +403,13 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
 /// Unit of a check's demand / capacity, by the crate's stable check name.
 fn unit_of(name: &str) -> &'static str {
     match name {
-        "bending_major" => "N\u{b7}m",
-        // Clause 6.1.3 is a *stress* inequality, so the reported demand and
-        // capacity are \u{03c0} and f_v, not V and a shear force.
-        "shear" => "Pa",
-        // The interaction is dimensionless: `capacity == 1.0`.
-        "combined_axial_bending" => "",
+        "bending_major" | "lateral_torsional_buckling" => "N\u{b7}m",
+        // Clause 6.1.3 and 6.4 are *stress* inequalities, so the reported
+        // demand and capacity are \u{03c0} and f_v / \u{03c0}_cr, not forces.
+        "shear" | "web_shear_buckling" => "Pa",
+        // The interactions and the local-buckling ratio are dimensionless:
+        // `capacity == 1.0`.
+        "combined_axial_bending" | "second_order_stability" | "local_buckling" => "",
         _ => FORCE_UNIT,
     }
 }
@@ -477,6 +478,10 @@ mod tests {
             sz: 2.5e-4,
             tw: 0.01,
             hw: 0.4,
+            bf: 0.075,
+            tf: 0.01,
+            j: 1.0e-7,
+            iw: 1.0e-8,
         };
         let material = SteelMaterial {
             fy: 235.0e6,

@@ -18,6 +18,8 @@
 //!         iy: 1.0e-4, iz: 2.0e-5,
 //!         sy: 8.0e-4, sz: 2.0e-4,
 //!         tw: 0.01, hw: 0.4,
+//!         bf: 0.075, tf: 0.01,
+//!         j: 1.0e-7, iw: 1.0e-8,
 //!     },
 //!     SteelMaterial { fy: 235.0e6, f: 215.0e6, e: 206.0e9, g: 79.0e9 },
 //!     4.0,
@@ -46,36 +48,42 @@
 //! testing it) is deliberate: a mixed-unit slip in a design check is both
 //! silent and catastrophic.
 //!
-//! # Scope: limit states NOT implemented
+//! # Scope
 //!
 //! This is a documented subset of GB 50017-2017, not a complete member design.
-//! The following limit states are deliberately **not** implemented, and no
-//! result from this crate may be read as covering them:
+//! Member checks ([`check_member`] / [`gb50017`]) cover the nine limit states
+//! listed in [`gb50017`]'s module docs. Connection design ([`connection`]) and
+//! seismic detailing ([`seismic`]) are available as **separate modules** with
+//! their own entry points, because their inputs do not fit in [`DesignInput`].
 //!
-//! - **Local buckling / class 4 (slender) sections.** No effective width or
-//!   effective section is computed. [`SteelSection::area`] must already be the
-//!   effective area when the section is slender; this crate does not classify
-//!   sections and does not decide that for you.
-//! - **Lateral-torsional buckling of unrestrained beams.** The bending check is
-//!   a cross-section strength check only; there is no `φ_b` stability reduction.
-//! - **Web shear buckling, and the post-buckling strength of a stiffened web.**
-//!   The shear check is the elastic peak `τ = V·S/(I·t_w)` with `f_v` as
-//!   tabulated. Neither a shear-buckling reduction nor a tension-field /
-//!   post-buckling capacity (GB 50017-2017 clause 6.4, and the stiffened-web
-//!   rules of 7.4) is implemented, so a slender or stiffened web is checked
-//!   with more strength than the code allows it.
-//! - **Overall stability of compression members in biaxial bending with
-//!   second-order effects** (GB 50017-2017 clause 8.2). The combined check here
-//!   is the cross-section interaction of clause 8.1.1.
-//! - **Seismic detailing and capacity design** (GB 50011).
-//! - **Connection design** (welds, bolts, base plates, splices).
+//! ## Limit states NOT implemented
+//!
+//! The following are deliberately **not** implemented, and no result from this
+//! crate may be read as covering them:
+//!
+//! - **Effective width / effective section for class 4 (slender) sections.**
+//!   The local buckling check classifies the section (S1–S4) and reports the
+//!   width-to-thickness utilisation, but does **not** compute an effective
+//!   section. [`SteelSection::area`] must already be the effective area when
+//!   the section is slender; this crate does not reduce it.
+//! - **Post-buckling tension-field action of a stiffened web.** The web shear
+//!   buckling check computes the elastic critical shear stress and compares it
+//!   with the applied stress; the tension-field / post-buckling capacity
+//!   (GB 50017-2017 clause 7.4) is not implemented, so a stiffened web is
+//!   checked without its post-buckling reserve.
+//! - **Friction-type bolt in combined shear and tension** (clause 12.2.2).
+//!   [`connection::check_friction_bolt`] handles pure shear only.
+//! - **Bearing resistance of the connected plate** (clause 12.3.2).
+//!   [`connection::check_bearing_bolt`] checks bolt shear and tension but not
+//!   plate bearing.
+//! - **Seismic column width-to-thickness limits** (GB 50011 clause 8.3.2).
+//!   [`seismic::check_seismic_section`] applies the **beam** limits; column
+//!   limits depend on the axial force ratio and are not implemented.
 //! - **Fatigue.**
 //! - **Fire resistance.**
 //!
 //! A passing report therefore does **not** mean the member is adequate; it
-//! means the implemented subset is satisfied. Requests for an unimplemented
-//! limit state are rejected with [`DesignError::UnimplementedLimitState`] rather
-//! than silently returning a pass — see [`DesignOptions`].
+//! means the implemented subset is satisfied.
 //!
 //! # Stated assumptions
 //!
@@ -105,7 +113,9 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod connection;
 pub mod gb50017;
+pub mod seismic;
 pub mod units;
 
 use core::fmt;
@@ -190,11 +200,29 @@ pub struct SteelSection {
     pub tw: f64,
     /// Web depth between flange roots `h_w` \[m\].
     pub hw: f64,
+    /// Half flange width `b_f` \[m\] — the outstand width from the web face to
+    /// the flange tip, used by the local-buckling check (clause 5.4). Set to
+    /// `0.0` for sections without flanges (circle, tube, triangle); the
+    /// local-buckling check is then inactive.
+    pub bf: f64,
+    /// Flange thickness `t_f` \[m\], used by the local-buckling check
+    /// (clause 5.4). Set to `0.0` for sections without flanges.
+    pub tf: f64,
+    /// St. Venant torsion constant `J` \[m⁴\], used by the lateral-torsional
+    /// buckling check (clause 6.2). Set to `0.0` when not available; the LTB
+    /// check is then inactive.
+    pub j: f64,
+    /// Warping constant `I_w` \[m⁶\], used by the lateral-torsional buckling
+    /// check (clause 6.2). Set to `0.0` when not available; the LTB check is
+    /// then inactive.
+    pub iw: f64,
 }
 
 impl SteelSection {
     /// Construct from SI values. `area_net` is passed explicitly; use `area`
-    /// for it when the member has no holes.
+    /// for it when the member has no holes. The last four fields (`bf`, `tf`,
+    /// `j`, `iw`) may be `0.0` when the section has no flanges or the torsion
+    /// constants are not available; the corresponding checks are then inactive.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         area: f64,
@@ -207,6 +235,10 @@ impl SteelSection {
         sz: f64,
         tw: f64,
         hw: f64,
+        bf: f64,
+        tf: f64,
+        j: f64,
+        iw: f64,
     ) -> Self {
         Self {
             area,
@@ -219,6 +251,10 @@ impl SteelSection {
             sz,
             tw,
             hw,
+            bf,
+            tf,
+            j,
+            iw,
         }
     }
 
@@ -252,8 +288,8 @@ pub struct SteelMaterial {
     pub f: f64,
     /// Modulus of elasticity `E` \[Pa\].
     pub e: f64,
-    /// Shear modulus `G` \[Pa\]. Not used by the implemented checks; reserved
-    /// for torsion / lateral-torsional buckling in a later stage.
+    /// Shear modulus `G` \[Pa\]. Used by the lateral-torsional buckling check
+    /// (clause 6.2) in the elastic critical moment expression.
     pub g: f64,
 }
 
@@ -286,23 +322,13 @@ impl Default for SafetyFactors {
     }
 }
 
-/// Limit states that this version does not implement.
+/// Reserved for future limit-state request flags.
 ///
-/// The flags exist so that a caller cannot silently ask for a limit state that
-/// is missing: setting any of them makes [`check_member`] return
-/// [`DesignError::UnimplementedLimitState`]. See the crate-level scope list.
+/// Currently empty: all implemented checks run unconditionally. Connection
+/// design ([`connection`]) and seismic detailing ([`seismic`]) are separate
+/// modules with their own entry points, not flags here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DesignOptions {
-    /// Request plate local buckling / class 4 effective-section treatment.
-    /// **Not implemented** — returns an error.
-    pub check_local_buckling: bool,
-    /// Request lateral-torsional buckling of an unrestrained beam.
-    /// **Not implemented** — returns an error.
-    pub check_lateral_torsional_buckling: bool,
-    /// Request seismic detailing / capacity design (GB 50011).
-    /// **Not implemented** — returns an error.
-    pub check_seismic: bool,
-}
+pub struct DesignOptions {}
 
 /// One limit-state check.
 #[derive(Debug, Clone, PartialEq)]
@@ -401,13 +427,23 @@ pub struct DesignInput {
     /// Clause 6.1.2 permits `1.20` for weak-axis I-section bending; `1.05` is
     /// the conservative default. Override here if that is appropriate.
     pub gamma_z: f64,
+    /// Unbraced length for lateral-torsional buckling \[m\]. Defaults to
+    /// [`length`](Self::length) (fully unbraced). Set to the distance between
+    /// lateral restraints of the compression flange.
+    pub lateral_brace_length: f64,
+    /// Web stiffener spacing \[m\]. `0.0` (the default) means no stiffeners:
+    /// the web shear buckling check uses `k_v = 5.34`. A positive value enables
+    /// the stiffened-web buckling coefficient.
+    pub stiffener_spacing: f64,
     /// Requests for limit states outside this version's scope.
     pub options: DesignOptions,
 }
 
 impl DesignInput {
     /// Construct with the usual defaults: `GB 50017`, `μ_y = μ_z = 1.0`,
-    /// `γ_x = γ_z = 1.05`, default [`SafetyFactors`], no unimplemented checks.
+    /// `γ_x = γ_z = 1.05`, `lateral_brace_length = length`,
+    /// `stiffener_spacing = 0.0`, default [`SafetyFactors`], no unimplemented
+    /// checks.
     pub fn new(
         forces: MemberForces,
         section: SteelSection,
@@ -424,6 +460,8 @@ impl DesignInput {
             gamma: SafetyFactors::default(),
             gamma_x: 1.05,
             gamma_z: 1.05,
+            lateral_brace_length: length,
+            stiffener_spacing: 0.0,
             options: DesignOptions::default(),
         }
     }
@@ -475,23 +513,6 @@ fn require_positive(field: &'static str, value: f64) -> Result<(), DesignError> 
 }
 
 fn validate(input: &DesignInput) -> Result<(), DesignError> {
-    let o = &input.options;
-    for (requested, name) in [
-        (
-            o.check_local_buckling,
-            "local buckling / class 4 effective section",
-        ),
-        (
-            o.check_lateral_torsional_buckling,
-            "lateral-torsional buckling of an unrestrained beam",
-        ),
-        (o.check_seismic, "seismic detailing / capacity design"),
-    ] {
-        if requested {
-            return Err(DesignError::UnimplementedLimitState { limit_state: name });
-        }
-    }
-
     require_positive("section.area", input.section.area)?;
     require_positive("section.area_net", input.section.area_net)?;
     require_positive("section.wy", input.section.wy)?;
@@ -504,6 +525,19 @@ fn validate(input: &DesignInput) -> Result<(), DesignError> {
     // check divides by `tw`, and a section with no web must never reach here.
     require_positive("section.tw", input.section.tw)?;
     require_positive("section.hw", input.section.hw)?;
+    // `bf`, `tf`, `j`, `iw` are optional: 0.0 means "not available" and the
+    // corresponding check is inactive. They must be finite and non-negative.
+    for (field, value) in [
+        ("section.bf", input.section.bf),
+        ("section.tf", input.section.tf),
+        ("section.j", input.section.j),
+        ("section.iw", input.section.iw),
+    ] {
+        require_finite(field, value)?;
+        if value < 0.0 {
+            return Err(DesignError::NonPositive { field, value });
+        }
+    }
 
     require_positive("material.fy", input.material.fy)?;
     require_positive("material.f", input.material.f)?;
@@ -522,6 +556,24 @@ fn validate(input: &DesignInput) -> Result<(), DesignError> {
     require_positive("gamma_z", input.gamma_z)?;
     require_positive("gamma.gamma_g", input.gamma.gamma_g)?;
     require_positive("gamma.gamma_q", input.gamma.gamma_q)?;
+
+    // `lateral_brace_length` defaults to `length` but may be overridden; it
+    // must be positive when LTB data is present.
+    require_finite("lateral_brace_length", input.lateral_brace_length)?;
+    if input.section.j > 0.0 && input.lateral_brace_length <= 0.0 {
+        return Err(DesignError::NonPositive {
+            field: "lateral_brace_length",
+            value: input.lateral_brace_length,
+        });
+    }
+    // `stiffener_spacing` is 0.0 (no stiffeners) or positive.
+    require_finite("stiffener_spacing", input.stiffener_spacing)?;
+    if input.stiffener_spacing < 0.0 {
+        return Err(DesignError::NonPositive {
+            field: "stiffener_spacing",
+            value: input.stiffener_spacing,
+        });
+    }
 
     require_finite("forces.n", input.forces.n)?;
     require_finite("forces.my", input.forces.my)?;

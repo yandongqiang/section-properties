@@ -9,10 +9,14 @@
 //! | `bending_major` | 6.1.1 / 4.1.1 | `M_y / (γ_x W_y f) ≤ 1` |
 //! | `shear` | 6.1.3 / 4.1.2 | `V·S / (I t_w) ≤ f_v` (**peak** web stress) |
 //! | `combined_axial_bending` | 8.1.1 / 5.2.1 | `N/A_n + M_y/(γ_x W_y) + M_z/(γ_z W_z) ≤ f` |
+//! | `local_buckling` | 5.4 / — | `max(b/t, h_w/t_w) / limit ≤ 1` (section classification) |
+//! | `lateral_torsional_buckling` | 6.2 / 4.2.2 + App. B / C | `M_y / (φ_b W_y f) ≤ 1` |
+//! | `web_shear_buckling` | 6.4 / — | `τ / τ_cr ≤ 1` (elastic shear buckling) |
+//! | `second_order_stability` | 8.2 / 5.2.2 | `N/A_n + α·M_y/(γ_x W_y) + α·M_z/(γ_z W_z) ≤ f` |
 //!
-//! Only buckling **curve b** is implemented (see [`ALPHA_1`]). The clause
-//! numbers are those of GB 50017-2017; the 2003 equivalents are given because
-//! many design offices still quote them.
+//! Only buckling **curve b** is implemented for axial compression (see
+//! [`ALPHA_1`]). The clause numbers are those of GB 50017-2017; the 2003
+//! equivalents are given because many design offices still quote them.
 //!
 //! The shear check is clause 6.1.3's **peak** web stress. It used to be the
 //! average-web simplification `V / (A_w·f_v)`, which is not what 6.1.3 says and
@@ -21,15 +25,19 @@
 //!
 //! # What these checks assume
 //!
-//! The section is compact (no local buckling), the member is doubly symmetric,
-//! there is no lateral-torsional buckling check, and forces are already
-//! factored design values. [`shear`] adds three of its own, all recorded on that
-//! function: `f_v = 0.58 f` is an **approximation** of a tabulated value (see
+//! The section is doubly symmetric, and forces are already factored design
+//! values. [`shear`] adds three of its own, all recorded on that function:
+//! `f_v = 0.58 f` is an **approximation** of a tabulated value (see
 //! [`shear_strength`]), the strong-axis form is applied to the *resultant* of
 //! both shear components, and a web is **required** — a section without one
 //! cannot be described to this crate.
-//! See the crate-level "limit states NOT implemented" list before relying on a
-//! report.
+//!
+//! The local-buckling check classifies the section but does **not** compute an
+//! effective section for class 4; the lateral-torsional buckling check uses a
+//! uniform-moment `C_1 = 1.0` which is the most conservative case; the
+//! second-order check amplifies moments by `α = 1/(1 − N/N_cr)` and is inactive
+//! for tension. See the crate-level "limit states NOT implemented" list before
+//! relying on a report.
 
 use crate::{CheckResult, DesignInput, MemberDesignReport};
 
@@ -182,6 +190,10 @@ pub(crate) fn check(input: &DesignInput) -> MemberDesignReport {
         bending_major(input),
         shear(input),
         combined_axial_bending(input),
+        local_buckling(input),
+        lateral_torsional_buckling(input),
+        web_shear_buckling(input),
+        second_order_stability(input),
     ];
 
     let max_utilization = checks.iter().map(|c| c.utilization).fold(0.0_f64, f64::max);
@@ -419,10 +431,10 @@ fn shear(input: &DesignInput) -> CheckResult {
 /// taken by magnitude (worst fibre).
 ///
 /// The result is dimensionless: `capacity = 1.0`, `demand` is the sum above.
-/// Assumptions: **no second-order effects** and **no lateral-torsional
-/// buckling**. The stability interaction of clause 8.2 (with `φ` and moment
-/// amplification) is *not* implemented; the compression buckling check is a
-/// separate, independent limit state.
+/// Assumptions: this is the cross-section interaction of clause 8.1.1 — no
+/// second-order amplification (see [`second_order_stability`]) and no
+/// lateral-torsional buckling reduction (see [`lateral_torsional_buckling`]).
+/// The compression buckling check is a separate, independent limit state.
 fn combined_axial_bending(input: &DesignInput) -> CheckResult {
     let s = &input.section;
     let f = input.material.f;
@@ -435,8 +447,353 @@ fn combined_axial_bending(input: &DesignInput) -> CheckResult {
     let detail = format!(
         "GB 50017-2017 8.1.1: N/(A_n f) + M_y/(γ_x W_y f) + M_z/(γ_z W_z f) = \
          {axial_term:.6} + {bend_y_term:.6} + {bend_z_term:.6} = {interaction:.6} \
-         (A_n = {:.6e}, no second-order effects, no LTB)",
+         (A_n = {:.6e}, cross-section interaction, no second-order amplification, no LTB reduction)",
         s.area_net
     );
     make("combined_axial_bending", interaction, 1.0, detail)
+}
+
+// ── Local buckling / section classification ─────────────────────────────
+
+/// Steel grade normalisation factor `√(235/f_y)` — the `f_y`-dependent
+/// multiplier in every width-to-thickness limit of GB 50017-2017 clause 5.4.
+///
+/// `f_y` is in Pa; the result is dimensionless. For Q235 (`f_y = 235 MPa`)
+/// the factor is exactly 1.0.
+fn grade_factor(fy: f64) -> f64 {
+    (235.0e6 / fy).sqrt()
+}
+
+/// Flange width-to-thickness limits for an outstand element in uniform
+/// compression (GB 50017-2017 Table 5.4, class 1/2/3), as multiples of
+/// `√(235/f_y)`.
+const FLANGE_LIMIT_C1: f64 = 9.0;
+const FLANGE_LIMIT_C2: f64 = 10.0;
+const FLANGE_LIMIT_C3: f64 = 15.0;
+
+/// Web height-to-thickness limits for an internal element in bending
+/// (GB 50017-2017 Table 5.4, class 1/2/3), as multiples of `√(235/f_y)`.
+const WEB_LIMIT_C1: f64 = 65.0;
+const WEB_LIMIT_C2: f64 = 80.0;
+const WEB_LIMIT_C3: f64 = 150.0;
+
+/// Local buckling / section classification — GB 50017-2017 clause 5.4.
+///
+/// Classifies the section into classes S1–S4 based on the flange outstand
+/// `b_f/t_f` and the web `h_w/t_w`, and reports the largest normalised
+/// width-to-thickness ratio as the utilisation. The class-3 limit is the
+/// reference: a utilisation of 1.0 means the section is exactly at the class
+/// 3 / class 4 boundary (slender).
+///
+/// ```text
+/// utilisation = max( (b_f/t_f) / (15·√(235/f_y)), (h_w/t_w) / (150·√(235/f_y)) )
+/// ```
+///
+/// When `b_f` or `t_f` is zero (no flanges — circle, tube, triangle), only the
+/// web ratio is checked. When both are zero the check is inactive.
+///
+/// **No effective section is computed** for class 4: the caller must supply
+/// the effective area/moduli when the section is slender. See the crate-level
+/// scope list.
+fn local_buckling(input: &DesignInput) -> CheckResult {
+    let s = &input.section;
+    let gf = grade_factor(input.material.fy);
+
+    let flange_ratio = if s.bf > 0.0 && s.tf > 0.0 {
+        Some(s.bf / s.tf)
+    } else {
+        None
+    };
+    let web_ratio = s.hw / s.tw;
+
+    let flange_limit = FLANGE_LIMIT_C3 * gf;
+    let web_limit = WEB_LIMIT_C3 * gf;
+
+    let flange_util = flange_ratio.map(|r| r / flange_limit);
+    let web_util = web_ratio / web_limit;
+
+    let (demand, capacity, detail) = match flange_util {
+        Some(fu) => {
+            let max_util = fu.max(web_util);
+            let detail = format!(
+                "GB 50017-2017 5.4: b_f/t_f = {:.4}/{:.4} = {:.4} (limit 15√(235/f_y) = {:.4}), \
+                 h_w/t_w = {:.4}/{:.4} = {:.4} (limit 150√(235/f_y) = {:.4}); \
+                 class {} — utilisation = {:.6}{}",
+                s.bf,
+                s.tf,
+                s.bf / s.tf,
+                flange_limit,
+                s.hw,
+                s.tw,
+                web_ratio,
+                web_limit,
+                section_class(fu, web_util),
+                max_util,
+                if max_util > 1.0 {
+                    " (class 4 / slender — no effective section computed)"
+                } else {
+                    ""
+                },
+            );
+            (max_util, 1.0, detail)
+        }
+        None => {
+            let detail = format!(
+                "GB 50017-2017 5.4: no flange (b_f = 0); h_w/t_w = {:.4}/{:.4} = {:.4} \
+                 (limit 150√(235/f_y) = {:.4}); class {} — utilisation = {:.6}",
+                s.hw,
+                s.tw,
+                web_ratio,
+                web_limit,
+                section_class(0.0, web_util),
+                web_util,
+            );
+            (web_util, 1.0, detail)
+        }
+    };
+    make("local_buckling", demand, capacity, detail)
+}
+
+/// Determine the section class (1–4) from the flange and web utilisation
+/// ratios (each ratio is `actual / class_3_limit`).
+fn section_class(flange_util: f64, web_util: f64) -> u8 {
+    let gf_flange = |limit: f64| flange_util <= limit / FLANGE_LIMIT_C3;
+    let gf_web = |limit: f64| web_util <= limit / WEB_LIMIT_C3;
+    if gf_flange(FLANGE_LIMIT_C1) && gf_web(WEB_LIMIT_C1) {
+        1
+    } else if gf_flange(FLANGE_LIMIT_C2) && gf_web(WEB_LIMIT_C2) {
+        2
+    } else if gf_flange(FLANGE_LIMIT_C3) && gf_web(WEB_LIMIT_C3) {
+        3
+    } else {
+        4
+    }
+}
+
+// ── Lateral-torsional buckling ──────────────────────────────────────────
+
+/// Lateral-torsional buckling of an unrestrained beam —
+/// GB 50017-2017 clause 6.2 (2003: 4.2.2) + Appendix B (2003: Appendix C).
+///
+/// ```text
+/// M_y / (φ_b · W_y · f) ≤ 1
+/// ```
+///
+/// with the elastic critical moment (uniform-moment case, `C_1 = 1.0`):
+///
+/// ```text
+/// M_cr = (π²EI_y / l²) · √(I_w/I_y + l²GJ / (π²EI_y))
+/// λ_b  = √(γ_x · W_y · f_y / M_cr)
+/// ```
+///
+/// and the overall stability coefficient `φ_b` (Appendix B):
+///
+/// ```text
+/// φ_b = 1.0                        λ_b ≤ 0.6
+/// φ_b = 1.07 − 0.282/λ_b           0.6 < λ_b ≤ 1.0  (clamped to 1.0)
+/// φ_b = 1/λ_b²                     λ_b > 1.0
+/// ```
+///
+/// `C_1 = 1.0` is the **uniform-moment** case — the most conservative
+/// value; actual load patterns have `C_1 > 1.0` and a higher `M_cr`.
+///
+/// When `J = 0` (torsion constant not provided), the check is inactive.
+fn lateral_torsional_buckling(input: &DesignInput) -> CheckResult {
+    let s = &input.section;
+    let m = &input.material;
+    let f = m.f;
+    let l = input.lateral_brace_length;
+
+    if s.j <= 0.0 {
+        return make(
+            "lateral_torsional_buckling",
+            0.0,
+            1.0,
+            "GB 50017-2017 6.2: J = 0 (torsion constant not provided); LTB check inactive"
+                .to_string(),
+        );
+    }
+
+    let pi2 = std::f64::consts::PI * std::f64::consts::PI;
+    let e_iy = m.e * s.iy;
+    let g_j = m.g * s.j;
+    let iw_over_iy = s.iw / s.iy;
+    let l2_gj_over_pi2_eiy = l * l * g_j / (pi2 * e_iy);
+    let m_cr = (pi2 * e_iy / (l * l)) * (iw_over_iy + l2_gj_over_pi2_eiy).sqrt();
+
+    let lambda_b = (input.gamma_x * s.wy * m.fy / m_cr).sqrt();
+    let phi_b = overall_stability_coefficient(lambda_b);
+
+    let demand = input.forces.my.abs();
+    let capacity = phi_b * s.wy * f;
+    let util = demand / capacity;
+
+    let detail = format!(
+        "GB 50017-2017 6.2 + App. B: M_cr = (π²EI_y/l²)·√(I_w/I_y + l²GJ/(π²EI_y)) = \
+         {:.6e} N·m (C_1 = 1.0, l = {:.4} m), λ_b = {:.6}, φ_b = {:.6}; \
+         M_y/(φ_b W_y f) = {:.6e}/({:.6} x {:.6e} x {:.6e}) = {util:.6}",
+        m_cr, l, lambda_b, phi_b, demand, phi_b, s.wy, f,
+    );
+    make("lateral_torsional_buckling", demand, capacity, detail)
+}
+
+/// Overall stability coefficient `φ_b` for lateral-torsional buckling
+/// (GB 50017-2017 Appendix B).
+///
+/// ```text
+/// φ_b = 1.0                  λ_b ≤ 0.6
+/// φ_b = 1.07 − 0.282/λ_b     0.6 < λ_b ≤ 1.0  (clamped to 1.0)
+/// φ_b = 1/λ_b²               λ_b > 1.0
+/// ```
+#[must_use]
+pub fn overall_stability_coefficient(lambda_b: f64) -> f64 {
+    if lambda_b <= 0.6 {
+        1.0
+    } else if lambda_b <= 1.0 {
+        (1.07 - 0.282 / lambda_b).clamp(0.0, 1.0)
+    } else {
+        1.0 / (lambda_b * lambda_b)
+    }
+}
+
+// ── Web shear buckling ──────────────────────────────────────────────────
+
+/// Web shear buckling — GB 50017-2017 clause 6.4.
+///
+/// ```text
+/// τ / τ_cr ≤ 1
+/// ```
+///
+/// with the elastic critical shear stress of the web panel:
+///
+/// ```text
+/// τ_cr = k_v · π²E / (12(1−ν²)) · (t_w/h_w)²
+/// ```
+///
+/// and the buckling coefficient:
+///
+/// ```text
+/// k_v = 5.34                          no stiffeners (a = 0 or a = ∞)
+/// k_v = 5.34 + 4.0/(a/h_w)²           a/h_w ≤ 1.0  (short panel)
+/// k_v = 5.34 + 4.0·(h_w/a)²           a/h_w > 1.0  (long panel)
+/// ```
+///
+/// `ν` is derived from `E` and `G`: `ν = E/(2G) − 1`.
+///
+/// `τ` is the same peak web shear stress as the clause 6.1.3 check
+/// (`V·S/(I·t_w)`). When the web is compact (`h_w/t_w` small), `τ_cr` is much
+/// larger than `f_v` and the 6.1.3 check governs; this check becomes critical
+/// only for slender webs.
+fn web_shear_buckling(input: &DesignInput) -> CheckResult {
+    let s = &input.section;
+    let m = &input.material;
+    let pi2 = std::f64::consts::PI * std::f64::consts::PI;
+
+    let v = input.forces.vy.hypot(input.forces.vz);
+    let tau = v * s.sy / (s.iy * s.tw);
+
+    let nu = m.e / (2.0 * m.g) - 1.0;
+    let a = input.stiffener_spacing;
+    let k_v = if a <= 0.0 {
+        5.34
+    } else {
+        let a_over_hw = a / s.hw;
+        if a_over_hw <= 1.0 {
+            5.34 + 4.0 / (a_over_hw * a_over_hw)
+        } else {
+            5.34 + 4.0 * (s.hw / a) * (s.hw / a)
+        }
+    };
+    let tau_cr = k_v * pi2 * m.e / (12.0 * (1.0 - nu * nu)) * (s.tw / s.hw) * (s.tw / s.hw);
+
+    let util = tau / tau_cr;
+    let detail = format!(
+        "GB 50017-2017 6.4: τ = V·S/(I·t_w) = {:.6e} Pa, \
+         τ_cr = k_v·π²E/(12(1−ν²))·(t_w/h_w)² = {:.6} x π² x {:.6e}/(12(1−{:.4}²)) x ({:.6e}/{:.6e})² = {:.6e} Pa \
+         (k_v = {:.4}, a = {}, ν = {:.4}); utilisation = {:.6}",
+        tau,
+        k_v,
+        m.e,
+        nu,
+        s.tw,
+        s.hw,
+        tau_cr,
+        k_v,
+        if a <= 0.0 {
+            "no stiffeners".to_string()
+        } else {
+            format!("{:.4} m", a)
+        },
+        nu,
+        util,
+    );
+    make("web_shear_buckling", tau, tau_cr, detail)
+}
+
+// ── Second-order stability ──────────────────────────────────────────────
+
+/// Second-order stability — GB 50017-2017 clause 8.2 (2003: 5.2.2).
+///
+/// The cross-section interaction of clause 8.1.1 with the bending moments
+/// amplified by the second-order factor `α`:
+///
+/// ```text
+/// N_cr = π²EI / L_0²           (Euler critical load, min of both axes)
+/// α    = 1 / (1 − N/N_cr)      (amplification, compression only)
+/// N/A_n + α·M_y/(γ_x·W_y) + α·M_z/(γ_z·W_z) ≤ f
+/// ```
+///
+/// When `N ≥ 0` (tension or zero), `α = 1.0` and the check reduces to the
+/// 8.1.1 cross-section interaction — it returns zero utilisation to avoid
+/// duplicating [`combined_axial_bending`]. When `|N| ≥ N_cr` the member is
+/// unstable and the utilisation is set to infinity (reported as a very large
+/// number).
+fn second_order_stability(input: &DesignInput) -> CheckResult {
+    let s = &input.section;
+    let m = &input.material;
+    let f = m.f;
+    let pi2 = std::f64::consts::PI * std::f64::consts::PI;
+
+    let n = input.forces.n;
+    if n >= 0.0 {
+        return make(
+            "second_order_stability",
+            0.0,
+            1.0,
+            "GB 50017-2017 8.2: N ≥ 0 (tension or zero); no second-order effect, \
+             cross-section interaction (8.1.1) governs"
+                .to_string(),
+        );
+    }
+
+    let l0_y = input.effective_length_factor[0] * input.length;
+    let l0_z = input.effective_length_factor[1] * input.length;
+    let n_cr_y = pi2 * m.e * s.iy / (l0_y * l0_y);
+    let n_cr_z = pi2 * m.e * s.iz / (l0_z * l0_z);
+    let n_cr = n_cr_y.min(n_cr_z);
+
+    let n_abs = n.abs();
+    if n_abs >= n_cr {
+        let detail = format!(
+            "GB 50017-2017 8.2: |N| = {:.6e} ≥ N_cr = {:.6e} (N_cr,y = {:.6e}, N_cr,z = {:.6e}); \
+             member is unstable — second-order amplification diverges",
+            n_abs, n_cr, n_cr_y, n_cr_z,
+        );
+        return make("second_order_stability", f64::INFINITY, 1.0, detail);
+    }
+
+    let alpha = 1.0 / (1.0 - n / n_cr);
+    let axial_term = n_abs / (s.area_net * f);
+    let bend_y_term = alpha * input.forces.my.abs() / (input.gamma_x * s.wy * f);
+    let bend_z_term = alpha * input.forces.mz.abs() / (input.gamma_z * s.wz * f);
+    let interaction = axial_term + bend_y_term + bend_z_term;
+
+    let detail = format!(
+        "GB 50017-2017 8.2: N_cr = min(π²EI_y/L_0y², π²EI_z/L_0z²) = \
+         min({:.6e}, {:.6e}) = {:.6e}, α = 1/(1−N/N_cr) = 1/(1−({:.6e})/{:.6e}) = {:.6}; \
+         N/(A_n f) + α·M_y/(γ_x W_y f) + α·M_z/(γ_z W_z f) = \
+         {axial_term:.6} + {bend_y_term:.6} + {bend_z_term:.6} = {interaction:.6}",
+        n_cr_y, n_cr_z, n_cr, n, n_cr, alpha,
+    );
+    make("second_order_stability", interaction, 1.0, detail)
 }

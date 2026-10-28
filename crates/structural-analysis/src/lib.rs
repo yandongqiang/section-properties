@@ -185,6 +185,7 @@ pub mod loadcase3d;
 pub mod mechanism;
 pub mod modal;
 pub mod moving_load;
+pub mod p_delta;
 pub mod plane;
 pub mod plate;
 pub mod postprocessing;

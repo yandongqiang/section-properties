@@ -224,6 +224,8 @@ pub struct PlateModel {
     /// Per node, per DOF: `None` = free, `Some(v)` = prescribed.
     restraints: Vec<[Option<f64>; 3]>,
     loads: Vec<[f64; 3]>,
+    /// `(element_index, pressure)` — uniform normal pressure (positive = +z).
+    element_pressure_loads: Vec<(usize, f64)>,
     solver: SolverSelection,
 }
 
@@ -241,6 +243,7 @@ impl PlateModel {
             elements: Vec::new(),
             restraints: Vec::new(),
             loads: Vec::new(),
+            element_pressure_loads: Vec::new(),
             solver: SolverSelection::Auto,
         }
     }
@@ -414,6 +417,32 @@ impl PlateModel {
         Ok(())
     }
 
+    /// Add a uniform normal pressure (positive = +z) to an element.
+    ///
+    /// The pressure is converted to consistent nodal forces via 2×2 Gauss
+    /// integration of the shape functions at solve time. Multiple calls on
+    /// the same element accumulate.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] if `pressure` is not finite;
+    /// [`FemError::InvalidModel`] if `element` is out of range.
+    pub fn element_pressure(&mut self, element: usize, pressure: f64) -> Result<(), FemError> {
+        if !pressure.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "pressure must be finite, got {pressure}"
+            )));
+        }
+        if element >= self.elements.len() {
+            return Err(FemError::InvalidModel(format!(
+                "element {element} does not exist ({} elements)",
+                self.elements.len()
+            )));
+        }
+        self.element_pressure_loads.push((element, pressure));
+        Ok(())
+    }
+
     fn element_coords(&self, elem: &PlateElement) -> Vec<[f64; 2]> {
         elem.nodes.iter().map(|&n| self.nodes[n]).collect()
     }
@@ -459,10 +488,29 @@ impl PlateModel {
             f_global[3 * n + 1] = load[1];
             f_global[3 * n + 2] = load[2];
         }
-        let total_load = self
-            .loads
-            .iter()
-            .fold([0.0; 3], |a, l| [a[0] + l[0], a[1] + l[1], a[2] + l[2]]);
+
+        // Consistent nodal forces from element pressure loads (2×2 Gauss).
+        let mut total_pressure = 0.0;
+        for &(elem_idx, q) in &self.element_pressure_loads {
+            let elem = &self.elements[elem_idx];
+            let coords = self.element_coords(elem);
+            for &(xi, eta) in &[(-G, -G), (G, -G), (G, G), (-G, G)] {
+                let (n, _, det) = quad4_shape(&coords, xi, eta)?;
+                for i in 0..4 {
+                    let node = elem.nodes[i];
+                    f_global[3 * node] += q * n[i] * det;
+                }
+                total_pressure += q * det;
+            }
+        }
+
+        let total_load = {
+            let nodal = self
+                .loads
+                .iter()
+                .fold([0.0; 3], |a, l| [a[0] + l[0], a[1] + l[1], a[2] + l[2]]);
+            [nodal[0] + total_pressure, nodal[1], nodal[2]]
+        };
 
         let mut free_to_global = Vec::new();
         let mut global_to_free = vec![None; n_dof];

@@ -13,6 +13,8 @@
 //! | area | mm² | m² | `1e-6` |
 //! | section modulus | mm³ | m³ | `1e-9` |
 //! | second moment of area | mm⁴ | m⁴ | `1e-12` |
+//! | torsion constant | mm⁴ | m⁴ | `1e-12` |
+//! | warping constant | mm⁶ | m⁶ | `1e-18` |
 
 use crate::SteelSection;
 
@@ -24,6 +26,8 @@ pub const MM2_TO_M2: f64 = 1.0e-6;
 pub const MM3_TO_M3: f64 = 1.0e-9;
 /// Millimetres to the fourth per metre to the fourth (`1e-12` m⁴ per mm⁴).
 pub const MM4_TO_M4: f64 = 1.0e-12;
+/// Millimetres to the sixth per metre to the sixth (`1e-18` m⁶ per mm⁶).
+pub const MM6_TO_M6: f64 = 1.0e-18;
 /// Millimetres to metres.
 pub const MM_TO_M: f64 = 1.0e-3;
 
@@ -54,6 +58,14 @@ pub struct SteelSectionMm {
     pub tw: f64,
     /// Web depth between flange roots `h_w` \[mm\].
     pub hw: f64,
+    /// Half flange width `b_f` \[mm\]. `0.0` for sections without flanges.
+    pub bf: f64,
+    /// Flange thickness `t_f` \[mm\]. `0.0` for sections without flanges.
+    pub tf: f64,
+    /// St. Venant torsion constant `J` \[mm⁴\]. `0.0` when not available.
+    pub j: f64,
+    /// Warping constant `I_w` \[mm⁶\]. `0.0` when not available.
+    pub iw: f64,
 }
 
 impl SteelSectionMm {
@@ -70,6 +82,10 @@ impl SteelSectionMm {
         sz: f64,
         tw: f64,
         hw: f64,
+        bf: f64,
+        tf: f64,
+        j: f64,
+        iw: f64,
     ) -> Self {
         Self {
             area,
@@ -82,10 +98,14 @@ impl SteelSectionMm {
             sz,
             tw,
             hw,
+            bf,
+            tf,
+            j,
+            iw,
         }
     }
 
-    /// Convert every field to SI (m, m², m³, m⁴).
+    /// Convert every field to SI (m, m², m³, m⁴, m⁶).
     ///
     /// This is the **only** function in the crate that converts section units.
     #[must_use]
@@ -101,6 +121,10 @@ impl SteelSectionMm {
             sz: self.sz * MM3_TO_M3,
             tw: self.tw * MM_TO_M,
             hw: self.hw * MM_TO_M,
+            bf: self.bf * MM_TO_M,
+            tf: self.tf * MM_TO_M,
+            j: self.j * MM4_TO_M4,
+            iw: self.iw * MM6_TO_M6,
         }
     }
 }
@@ -120,7 +144,8 @@ mod tests {
     #[test]
     fn each_dimension_converts_with_its_own_power() {
         let si = SteelSectionMm::new(
-            1.0e6, 1.0e6, 1.0e9, 1.0e9, 1.0e12, 1.0e12, 5.0e8, 2.0e8, 1.0e3, 1.0e3,
+            1.0e6, 1.0e6, 1.0e9, 1.0e9, 1.0e12, 1.0e12, 5.0e8, 2.0e8, 1.0e3, 1.0e3, 75.0, 10.0,
+            1.0e12, 1.0e18,
         )
         .to_si();
         assert_eq!(si.area, 1.0);
@@ -135,5 +160,10 @@ mod tests {
         assert_eq!(si.sz, 0.2);
         assert_eq!(si.tw, 1.0);
         assert_eq!(si.hw, 1.0);
+        // New fields: bf/tf are lengths (mm→m), J is mm⁴→m⁴, Iw is mm⁶→m⁶.
+        assert_eq!(si.bf, 0.075);
+        assert_eq!(si.tf, 0.01);
+        assert_eq!(si.j, 1.0);
+        assert_eq!(si.iw, 1.0);
     }
 }
