@@ -1622,6 +1622,7 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         nodal_loads,
         member_uniform_loads,
         member_point_loads,
+        Vec::new(),
         dto.next_case_id,
         dto.next_combination_id,
         dto.next_node_id,

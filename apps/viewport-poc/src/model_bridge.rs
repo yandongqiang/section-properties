@@ -135,8 +135,8 @@ use crate::edit_model::{
     CombinationKind as AppCombinationKind, ComboTerm, ConnectorId, EditError, EditGroundSpring,
     EditLoadCase, EditLoadCombination, EditMaterial, EditMember, EditModel, EditNode, EditSection,
     EditShell, EditSolidHex8, EditSolidTet4, EditSpring, EnvelopeSourceRef, GRAVITY, LoadCaseId,
-    MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, ShellId, SolidId,
-    SupportSpec,
+    MemberId, MemberPointLoad3D, MemberTemperatureLoad3D, MemberUniformLoad3D, NodalLoadSpec,
+    NodeId, ShellId, SolidId, SupportSpec,
 };
 use structural_analysis::{
     EnvelopeSource, FrameEnvelope3D, FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad,
@@ -463,7 +463,8 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
             poisson_from(table_material.e, table_material.g),
             table_material.rho,
         )
-        .with_shear_modulus(table_material.g);
+        .with_shear_modulus(table_material.g)
+        .with_thermal_expansion(table_material.alpha);
         if let Err(error) = model.insert_material(material) {
             report.add(
                 "material.id",
@@ -901,6 +902,21 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
         }
     }
 
+    for (member, load, case) in edit.member_temperature_loads_all() {
+        push_member_load(
+            &mut model,
+            &mut report,
+            &mut next_load,
+            member,
+            case,
+            MemberLoadKind::Temperature {
+                delta_t: load.delta_t,
+                grad_y: load.grad_y,
+                grad_z: load.grad_z,
+            },
+        );
+    }
+
     // ── Shell pressures ───────────────────────────────────────────────
     // Uniform pressure (N/m²) along the shell's positive normal. Only shells
     // that were actually written get their loads, so a skipped shell cannot
@@ -1133,18 +1149,6 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             alpha: material.thermal_expansion,
         })
         .collect();
-
-    let mut thermal = 0usize;
-    for material in model.materials() {
-        if material.thermal_expansion != 0.0 {
-            thermal += 1;
-        }
-    }
-    report.add(
-        "material.thermal_expansion",
-        thermal,
-        "the app's members carry no thermal-expansion data",
-    );
 
     let used_sections: Vec<SectionId> = model.members().iter().map(|m| m.section).collect();
     let mut baked: Vec<(SectionId, (f64, f64, f64, f64))> = Vec::new();
@@ -1523,6 +1527,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
 
     let mut uniform_groups: Vec<UniformGroup> = Vec::new();
     let mut point_groups: Vec<PointGroup> = Vec::new();
+    let mut temperature_loads: Vec<(MemberId, MemberTemperatureLoad3D, LoadCaseId)> = Vec::new();
     let mut trapezoids = 0usize;
     let mut global_loads = 0usize;
     let mut projections = 0usize;
@@ -1604,6 +1609,17 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
                 };
                 record.seen[index] = true;
                 record.components[index] = *intensity;
+            }
+            MemberLoadKind::Temperature {
+                delta_t,
+                grad_y,
+                grad_z,
+            } => {
+                temperature_loads.push((
+                    member,
+                    MemberTemperatureLoad3D::new(*delta_t, *grad_y, *grad_z),
+                    case,
+                ));
             }
         }
     }
@@ -1756,6 +1772,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
         nodal_loads,
         member_uniform_loads,
         member_point_loads,
+        temperature_loads,
         next_case,
         next_combination,
         next_node,
@@ -2344,6 +2361,13 @@ mod tests {
             .add_member_point_load(beam, MemberPointLoad3D::new(0.25, 1.0e3, 0.0, -3.0e3))
             .unwrap();
 
+        // Temperature load on the beam in case LL.
+        model.set_active_case(ll).unwrap();
+        model
+            .set_member_temperature(beam, MemberTemperatureLoad3D::new(20.0, 0.5, -0.3))
+            .unwrap();
+        model.set_active_case(LoadCaseId(0)).unwrap();
+
         model.set_active_case(LoadCaseId(0)).unwrap();
         model
             .set_member_uniform_load(bottom, MemberUniformLoad3D::new(0.0, -40.0, 0.0))
@@ -2507,6 +2531,23 @@ mod tests {
             assert_eq!(a.fy.to_bits(), b.fy.to_bits());
             assert_eq!(a.fz.to_bits(), b.fz.to_bits());
         }
+
+        assert_eq!(
+            left.member_temperature_loads_all().len(),
+            right.member_temperature_loads_all().len(),
+            "temperature load count"
+        );
+        for ((a_member, a, a_case), (b_member, b, b_case)) in left
+            .member_temperature_loads_all()
+            .iter()
+            .zip(right.member_temperature_loads_all())
+        {
+            assert_eq!(a_member, b_member, "temperature load member");
+            assert_eq!(a_case, b_case, "temperature load case");
+            assert_eq!(a.delta_t.to_bits(), b.delta_t.to_bits(), "delta_t");
+            assert_eq!(a.grad_y.to_bits(), b.grad_y.to_bits(), "grad_y");
+            assert_eq!(a.grad_z.to_bits(), b.grad_z.to_bits(), "grad_z");
+        }
     }
 
     /// Solids and their body loads survive the v5 round trip: geometry, shared
@@ -2604,6 +2645,65 @@ mod tests {
             backward
         );
         assert_same_edit(&original, &rebuilt);
+    }
+
+    /// Material thermal expansion coefficient (alpha) survives the v5 round
+    /// trip: `to_model` writes it, `apply_to_edit` reads it back.
+    #[test]
+    fn material_alpha_round_trips() {
+        let mut original = EditModel::new();
+        let a = original.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = original.add_node(5.0, 0.0, 0.0).unwrap();
+        let member = original.add_member(a, b).unwrap();
+        original
+            .set_support(
+                a,
+                SupportSpec::custom([
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                ]),
+            )
+            .unwrap();
+        original
+            .set_support(
+                b,
+                SupportSpec::custom([
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                    Some(0.0),
+                ]),
+            )
+            .unwrap();
+
+        let material = original
+            .add_material("Steel", 200e9, 80e9, 7850.0)
+            .expect("material");
+        original
+            .set_material_alpha(material, 1.2e-5)
+            .expect("alpha");
+        original.assign_material(member, material).expect("assign");
+
+        let (model, forward) = to_model(&original);
+        model.validate().expect("bridged model must validate");
+        assert!(forward.is_empty(), "lossless: {forward:?}");
+
+        let mut rebuilt = EditModel::new();
+        let backward = apply_to_edit(&mut rebuilt, &model).expect("apply");
+        assert!(backward.is_empty(), "lossless: {backward:?}");
+
+        let rebuilt_material = rebuilt.material(material).expect("material exists");
+        assert_eq!(
+            rebuilt_material.alpha.to_bits(),
+            (1.2e-5f64).to_bits(),
+            "alpha must round-trip exactly"
+        );
     }
 
     /// Two point loads at the same member/case/position are two source

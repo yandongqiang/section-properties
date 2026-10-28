@@ -174,6 +174,17 @@ pub enum MemberLoadKind {
         /// Axis along which the load acts.
         direction: LoadDirection,
     },
+    /// Thermal load on a member in local coordinates.
+    Temperature {
+        /// Uniform temperature change ΔT in K.
+        delta_t: f64,
+        /// Temperature gradient dT/dy in K/m (bending about local z).
+        #[serde(default)]
+        grad_y: f64,
+        /// Temperature gradient dT/dz in K/m (bending about local y).
+        #[serde(default)]
+        grad_z: f64,
+    },
 }
 
 impl MemberLoadKind {

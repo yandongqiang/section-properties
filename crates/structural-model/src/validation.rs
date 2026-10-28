@@ -1349,6 +1349,15 @@ fn validate_member_load(model: &Model, load: &MemberLoad, errors: &mut Vec<Model
                 });
             }
         }
+        MemberLoadKind::Temperature {
+            delta_t,
+            grad_y,
+            grad_z,
+        } => {
+            check_finite_load(load.id, "delta_t", *delta_t, errors);
+            check_finite_load(load.id, "grad_y", *grad_y, errors);
+            check_finite_load(load.id, "grad_z", *grad_z, errors);
+        }
     }
 }
 
