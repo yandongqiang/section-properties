@@ -368,6 +368,10 @@ pub struct CaseResult {
     pub result: FrameAnalysisResult3D,
     /// The member loads of exactly this case, for the diagram sampler.
     pub loads: MemberLoadSet,
+    /// Node-averaged von Mises stress field (shell membrane + solid),
+    /// `NaN` at nodes touched by no shell/solid.  `None` when the model
+    /// has no shells and no solids.
+    pub shell_von_mises: Option<Vec<f64>>,
 }
 
 /// One load combination's solved result.
@@ -399,6 +403,10 @@ pub struct ComboResult {
     pub loads: MemberLoadSet,
     /// Envelope-only payload: the minimum result and both governing vectors.
     pub envelope: Option<EnvelopePayload>,
+    /// Node-averaged von Mises stress field (shell membrane + solid),
+    /// `NaN` at nodes touched by no shell/solid.  `None` when the model
+    /// has no shells and no solids.
+    pub shell_von_mises: Option<Vec<f64>>,
 }
 
 /// The extra data an envelope result needs on top of its maximum.
@@ -416,6 +424,58 @@ pub struct EnvelopePayload {
     /// [`EnvelopeDiagramSource`](crate::scene::EnvelopeDiagramSource):
     /// one result + one load set per source, kept for envelopes only.
     pub diagrams: Arc<EnvelopeDiagramData>,
+}
+
+// ── Von Mises stress field ────────────────────────────────────────────
+
+/// Compute a node-averaged von Mises stress field from a solved frame model.
+///
+/// Shell membrane stresses (`PlaneStress::von_mises`) and solid stresses
+/// (`SolidStress::von_mises`) are recovered per element, evaluated at each
+/// element node, and averaged at shared nodes.  Nodes touched by no shell
+/// or solid carry `NaN`; the result is `None` when the model has neither.
+fn compute_von_mises_field(
+    frame: &FrameModel3D,
+    result: &FrameAnalysisResult3D,
+) -> Option<Vec<f64>> {
+    let n = frame.n_nodes();
+    if n == 0 || (frame.n_shells() == 0 && frame.n_solids() == 0) {
+        return None;
+    }
+
+    let mut sum = vec![0.0_f64; n];
+    let mut count = vec![0u32; n];
+
+    if frame.n_shells() > 0 {
+        if let Ok(stresses) = frame.shell_stresses(result) {
+            for (elem, s) in frame.shells().iter().zip(&stresses) {
+                for i in 0..4 {
+                    let node = elem.nodes[i];
+                    sum[node] += s.membrane[i].von_mises();
+                    count[node] += 1;
+                }
+            }
+        }
+    }
+
+    if frame.n_solids() > 0 {
+        if let Ok(stresses) = frame.solid_stresses(result) {
+            for (elem, s) in frame.solids().iter().zip(&stresses) {
+                for (i, &node) in elem.nodes().iter().enumerate() {
+                    sum[node] += s.nodes[i].von_mises();
+                    count[node] += 1;
+                }
+            }
+        }
+    }
+
+    let mut values = vec![f64::NAN; n];
+    for node in 0..n {
+        if count[node] > 0 {
+            values[node] = sum[node] / f64::from(count[node]);
+        }
+    }
+    Some(values)
 }
 
 impl ComboResult {
@@ -728,6 +788,22 @@ impl AnalysisResult {
         self.combinations
             .iter()
             .find(|c| c.combination == combination)
+    }
+
+    /// A load case's von Mises stress field, if that case was solved.
+    pub fn case_shell_von_mises(&self, case: LoadCaseId) -> Option<&[f64]> {
+        self.cases
+            .iter()
+            .find(|c| c.case == case)
+            .and_then(|c| c.shell_von_mises.as_deref())
+    }
+
+    /// A combination's von Mises stress field, if that combination was solved.
+    pub fn combination_shell_von_mises(&self, combination: LoadCaseId) -> Option<&[f64]> {
+        self.combinations
+            .iter()
+            .find(|c| c.combination == combination)
+            .and_then(|c| c.shell_von_mises.as_deref())
     }
 
     /// `(case id, name)` pairs for the result selector, in case order.
@@ -1151,6 +1227,21 @@ impl Project {
         }
     }
 
+    /// The active result's node-averaged von Mises stress field, or `None`
+    /// when results are stale / the model has no shells or solids.
+    ///
+    /// Same gating as [`analysis_result`](Self::analysis_result).
+    pub fn shell_von_mises(&self) -> Option<&[f64]> {
+        if self.analysis_status() != AnalysisStatus::Current {
+            return None;
+        }
+        let a = self.analysis.as_ref()?;
+        match self.active_result_kind {
+            ActiveResult::Case => a.case_shell_von_mises(self.active_result_id),
+            ActiveResult::Combination => a.combination_shell_von_mises(self.active_result_id),
+        }
+    }
+
     /// The displayed combination's stored result — kind, maximum and envelope
     /// payload — or `None` when a load case is displayed or the results are
     /// stale (the same gate as [`analysis_result`](Self::analysis_result)).
@@ -1526,11 +1617,15 @@ impl Project {
             .cases
             .into_iter()
             .zip(edit.load_cases())
-            .map(|(solved_case, def)| CaseResult {
-                case: def.id,
-                name: def.name.clone(),
-                result: solved_case.result,
-                loads: MemberLoadSet::from_case(edit, def.id),
+            .map(|(solved_case, def)| {
+                let shell_von_mises = compute_von_mises_field(&frame, &solved_case.result);
+                CaseResult {
+                    case: def.id,
+                    name: def.name.clone(),
+                    result: solved_case.result,
+                    loads: MemberLoadSet::from_case(edit, def.id),
+                    shell_von_mises,
+                }
             })
             .collect();
 
@@ -1549,6 +1644,7 @@ impl Project {
                                 def.name
                             )
                         })?;
+                        let shell_von_mises = compute_von_mises_field(&frame, &solved_combo.result);
                         Ok(ComboResult {
                             combination: def.id,
                             name: def.name.clone(),
@@ -1565,6 +1661,7 @@ impl Project {
                                     .collect::<Vec<_>>(),
                             ),
                             envelope: None,
+                            shell_von_mises,
                         })
                     }
                     CombinationKind::Envelope => {
@@ -1580,6 +1677,7 @@ impl Project {
                                 def.name
                             )
                         })?;
+                        let shell_von_mises = compute_von_mises_field(&frame, &solved_envelope.max);
                         Ok(ComboResult {
                             combination: def.id,
                             name: def.name.clone(),
@@ -1597,6 +1695,7 @@ impl Project {
                                 governing_min: solved_envelope.governing_min,
                                 diagrams,
                             }),
+                            shell_von_mises,
                         })
                     }
                 }
@@ -1819,11 +1918,15 @@ impl Project {
         let cases: Vec<CaseResult> = case_results
             .into_iter()
             .zip(edit.load_cases())
-            .map(|(result, def)| CaseResult {
-                case: def.id,
-                name: def.name.clone(),
-                result,
-                loads: MemberLoadSet::from_case(edit, def.id),
+            .map(|(result, def)| {
+                let shell_von_mises = compute_von_mises_field(&frame, &result);
+                CaseResult {
+                    case: def.id,
+                    name: def.name.clone(),
+                    result,
+                    loads: MemberLoadSet::from_case(edit, def.id),
+                    shell_von_mises,
+                }
             })
             .collect();
 
@@ -1842,6 +1945,7 @@ impl Project {
                                 def.name
                             )
                         })?;
+                        let shell_von_mises = compute_von_mises_field(&frame, &result);
                         Ok(ComboResult {
                             combination: def.id,
                             name: def.name.clone(),
@@ -1855,6 +1959,7 @@ impl Project {
                                     .collect::<Vec<_>>(),
                             ),
                             envelope: None,
+                            shell_von_mises,
                         })
                     }
                     CombinationKind::Envelope => {
@@ -1870,6 +1975,7 @@ impl Project {
                                 def.name
                             )
                         })?;
+                        let shell_von_mises = compute_von_mises_field(&frame, &solved_envelope.max);
                         Ok(ComboResult {
                             combination: def.id,
                             name: def.name.clone(),
@@ -1882,6 +1988,7 @@ impl Project {
                                 governing_min: solved_envelope.governing_min,
                                 diagrams,
                             }),
+                            shell_von_mises,
                         })
                     }
                 }
@@ -2149,6 +2256,7 @@ fn mode_cases_from_shapes(
                 n_nodes,
                 n_members,
             };
+            let shell_von_mises = compute_von_mises_field(frame_model, &result);
             CaseResult {
                 case: LoadCaseId(k as u32),
                 name,
@@ -2157,6 +2265,7 @@ fn mode_cases_from_shapes(
                 // diagrams are not load-driven), so the sampler gets an empty
                 // set rather than the active editing case's.
                 loads: MemberLoadSet::empty(n_members),
+                shell_von_mises,
             }
         })
         .collect()
@@ -2335,8 +2444,8 @@ impl ResultsSummary {
 mod tests {
     use super::*;
     use crate::edit_model::{
-        CombinationKind, ComboTerm, EnvelopeSourceRef, MemberPointLoad3D, MemberUniformLoad3D,
-        NodalLoadSpec,
+        CombinationKind, ComboTerm, EditModel, EnvelopeSourceRef, MemberPointLoad3D,
+        MemberUniformLoad3D, NodalLoadSpec, ShellId,
     };
     use crate::model;
 
@@ -4162,5 +4271,47 @@ mod tests {
         assert_eq!(q.last_solve_error(), Some(err.as_str()));
         assert_eq!(q.analysis_status(), AnalysisStatus::Failed);
         assert!(q.analysis_result().is_none());
+    }
+
+    // ── Von Mises stress field ──
+
+    #[test]
+    fn shell_von_mises_is_none_for_model_without_shells() {
+        let mut p = Project::empty();
+        p.load_model("Portal".into(), model::build_portal_edit());
+        p.solve().unwrap();
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        assert!(p.shell_von_mises().is_none(), "no shells → no field");
+    }
+
+    #[test]
+    fn shell_von_mises_field_is_computed_for_shell_model() {
+        let mut m = EditModel::new();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let n2 = m.add_node(2.0, 2.0, 0.0).unwrap();
+        let n3 = m.add_node(0.0, 2.0, 0.0).unwrap();
+
+        let mat = m.add_material("Steel", 200e9, 80e9, 7850.0).unwrap();
+        m.add_shell([n0, n1, n2, n3], Some(mat), 0.01).unwrap();
+
+        m.fix_node(n0).unwrap();
+        m.fix_node(n1).unwrap();
+        m.fix_node(n2).unwrap();
+        m.fix_node(n3).unwrap();
+
+        m.set_shell_pressure(ShellId(0), -1.0e3).unwrap();
+
+        let mut p = Project::empty();
+        p.load_model("Shell".into(), m);
+        p.solve().unwrap();
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+
+        let field = p.shell_von_mises().expect("shell model → field");
+        assert_eq!(field.len(), 4, "one value per node");
+        for &v in field {
+            assert!(v.is_finite(), "von Mises must be finite, got {v}");
+            assert!(v >= 0.0, "von Mises is non-negative, got {v}");
+        }
     }
 }

@@ -433,6 +433,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 &app.display,
                 &app.selected,
                 app.analysis_result(),
+                app.project.shell_von_mises(),
                 show_base,
                 w / h,
                 ctx.pixels_per_point(),
@@ -952,15 +953,18 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         ) && let Some(result) = app.analysis_result()
         {
             let is_contour = app.display.mode == ResultViewMode::Contour;
-            let mags = contour_values(
-                &result.displacements,
-                scene.n_nodes(),
-                if is_contour {
-                    app.display.contour_quantity
-                } else {
-                    ContourQuantity::Total
-                },
-            );
+            let quantity = if is_contour {
+                app.display.contour_quantity
+            } else {
+                ContourQuantity::Total
+            };
+            let mags = if quantity.is_stress() {
+                app.project
+                    .shell_von_mises()
+                    .map_or(vec![0.0; scene.n_nodes()], |f| f.to_vec())
+            } else {
+                contour_values(&result.displacements, scene.n_nodes(), quantity)
+            };
             let max_mag = max_abs(&mags);
             let n_bands = app.display.contour_bands.max(1);
             // Contour snaps node colours to discrete bands; the plain

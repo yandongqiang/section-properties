@@ -3434,6 +3434,7 @@ mod tests {
                     sources: vec![source],
                 }),
             }),
+            shell_von_mises: None,
         }
     }
 
@@ -3498,6 +3499,7 @@ mod tests {
             result: one_member_result([0.0; 12]),
             loads: Default::default(),
             envelope: None,
+            shell_von_mises: None,
         };
         assert!(linear.diagrams_ready());
         assert!(linear.diagram_loads().envelope().is_none());

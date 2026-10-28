@@ -83,11 +83,13 @@ pub enum ContourQuantity {
     Ry,
     /// Rotation about Z `rz`.
     Rz,
+    /// Von Mises stress (shell membrane + solid, node-averaged).
+    VonMises,
 }
 
 impl ContourQuantity {
     /// All quantities in display order.
-    pub const ALL: [ContourQuantity; 7] = [
+    pub const ALL: [ContourQuantity; 8] = [
         ContourQuantity::Total,
         ContourQuantity::Ux,
         ContourQuantity::Uy,
@@ -95,6 +97,7 @@ impl ContourQuantity {
         ContourQuantity::Rx,
         ContourQuantity::Ry,
         ContourQuantity::Rz,
+        ContourQuantity::VonMises,
     ];
 
     /// Short label for GUI controls and the contour legend.
@@ -107,7 +110,14 @@ impl ContourQuantity {
             ContourQuantity::Rx => "|Rx|",
             ContourQuantity::Ry => "|Ry|",
             ContourQuantity::Rz => "|Rz|",
+            ContourQuantity::VonMises => "Von Mises",
         }
+    }
+
+    /// `true` if this quantity is a stress (needs a precomputed field, not
+    /// [`contour_values`]).
+    pub const fn is_stress(self) -> bool {
+        matches!(self, ContourQuantity::VonMises)
     }
 }
 
@@ -532,8 +542,12 @@ pub fn contour_values(
     if quantity == ContourQuantity::Total {
         return displacement_magnitudes(displacements, n_nodes);
     }
+    if quantity.is_stress() {
+        return vec![0.0; n_nodes];
+    }
     let comp = match quantity {
         ContourQuantity::Total => unreachable!(),
+        ContourQuantity::VonMises => unreachable!(),
         ContourQuantity::Ux => 0,
         ContourQuantity::Uy => 1,
         ContourQuantity::Uz => 2,
@@ -979,9 +993,24 @@ mod tests {
     #[test]
     fn contour_quantity_labels_and_all() {
         assert_eq!(ContourQuantity::default(), ContourQuantity::Total);
-        assert_eq!(ContourQuantity::ALL.len(), 7);
+        assert_eq!(ContourQuantity::ALL.len(), 8);
         assert_eq!(ContourQuantity::Uz.label(), "|Uz|");
         assert_eq!(ContourQuantity::Total.label(), "Total |u|");
+        assert_eq!(ContourQuantity::VonMises.label(), "Von Mises");
+    }
+
+    #[test]
+    fn von_mises_is_stress() {
+        assert!(ContourQuantity::VonMises.is_stress());
+        assert!(!ContourQuantity::Total.is_stress());
+        assert!(!ContourQuantity::Ux.is_stress());
+    }
+
+    #[test]
+    fn contour_values_von_mises_returns_zeros() {
+        let disp = [1.0, 2.0, 3.0, 0.0, 0.0, 0.0];
+        let vals = contour_values(&disp, 1, ContourQuantity::VonMises);
+        assert_eq!(vals, vec![0.0]);
     }
 
     // ── fmt_eng ──
