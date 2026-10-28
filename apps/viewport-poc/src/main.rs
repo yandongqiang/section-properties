@@ -178,6 +178,9 @@ struct MemberEditBuffer {
     load_qy: f64,
     load_qz: f64,
     point_loads: Vec<MemberPointLoad3D>,
+    temp_delta_t: f64,
+    temp_grad_y: f64,
+    temp_grad_z: f64,
 }
 
 impl Default for MemberEditBuffer {
@@ -197,6 +200,9 @@ impl Default for MemberEditBuffer {
             load_qy: 0.0,
             load_qz: 0.0,
             point_loads: Vec::new(),
+            temp_delta_t: 0.0,
+            temp_grad_y: 0.0,
+            temp_grad_z: 0.0,
         }
     }
 }

@@ -172,6 +172,8 @@ pub struct MaterialTableDialog {
     /// Whether `G` is entered explicitly (otherwise derived from `E`, `ν`).
     pub g_explicit: bool,
     pub g: f64,
+    /// Thermal expansion coefficient `α` (1/K).
+    pub alpha: f64,
     /// Inline validation / mutation error (never written to the model).
     pub error: Option<String>,
 }
@@ -747,7 +749,7 @@ fn apply_table_action(app: &mut ViewportApp, action: TableAction, members: &[Mem
                 .map(|model| model.materials().iter().map(|m| m.name.clone()).collect())
                 .unwrap_or_default();
             let name = copy_name(&entry.name, &names);
-            match app.create_material_entry(&name, entry.e, entry.g, entry.rho) {
+            match app.create_material_entry(&name, entry.e, entry.g, entry.rho, entry.alpha) {
                 Ok(new_id) => set_table_feedback(
                     app,
                     format!(
@@ -850,7 +852,7 @@ fn open_section_table_dialog(app: &mut ViewportApp, id: Option<SectionId>) {
 
 /// Open the material table editor (create when `id` is `None`).
 fn open_material_table_dialog(app: &mut ViewportApp, id: Option<MaterialId>) {
-    let (name, e, nu, rho, g) = match id {
+    let (name, e, nu, rho, g, alpha) = match id {
         Some(id) => match app
             .project
             .model
@@ -863,6 +865,7 @@ fn open_material_table_dialog(app: &mut ViewportApp, id: Option<MaterialId>) {
                 poisson_from(entry.e, entry.g),
                 entry.rho,
                 entry.g,
+                entry.alpha,
             ),
             None => {
                 set_table_feedback(app, format!("Material Mat{} not found.", id.0), true);
@@ -885,6 +888,7 @@ fn open_material_table_dialog(app: &mut ViewportApp, id: Option<MaterialId>) {
                 nu,
                 rho,
                 super::dialogs::derive_shear(e, nu),
+                0.0,
             )
         }
     };
@@ -899,6 +903,7 @@ fn open_material_table_dialog(app: &mut ViewportApp, id: Option<MaterialId>) {
         // value.
         g_explicit: false,
         g,
+        alpha,
         error: None,
     });
 }
@@ -930,8 +935,9 @@ pub(crate) fn validate_material_entry(
     rho: f64,
     g_explicit: bool,
     g: f64,
+    alpha: f64,
 ) -> Result<super::dialogs::SavedMaterial, String> {
-    super::dialogs::validate_material(lang, name, e, nu, rho, g_explicit, g)
+    super::dialogs::validate_material(lang, name, e, nu, rho, g_explicit, g, alpha)
 }
 
 /// Draw the two table editors (top-level windows) for one frame.
@@ -1186,6 +1192,15 @@ fn show_material_table_editor(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     });
                     ui.end_row();
+
+                    ui.label("\u{03b1} (1/K):");
+                    ui.add(
+                        egui::DragValue::new(&mut dlg.alpha)
+                            .speed(1e-7)
+                            .range(-1e-3..=1e-3)
+                            .fixed_decimals(8),
+                    );
+                    ui.end_row();
                 });
 
             ui.label(
@@ -1210,6 +1225,7 @@ fn show_material_table_editor(app: &mut ViewportApp, ctx: &egui::Context) {
                         dlg.rho,
                         dlg.g_explicit,
                         dlg.g,
+                        dlg.alpha,
                     ) {
                         Ok(material) => match dlg.id {
                             Some(id) => {
@@ -1224,12 +1240,14 @@ fn show_material_table_editor(app: &mut ViewportApp, ctx: &egui::Context) {
                                     material.e,
                                     material.g,
                                     material.density,
+                                    material.alpha,
                                 ) {
                                     Ok(count) => {
                                         let props_changed = old.is_some_and(|entry| {
                                             entry.e != material.e
                                                 || entry.g != material.g
                                                 || entry.rho != material.density
+                                                || entry.alpha != material.alpha
                                         });
                                         set_table_feedback(
                                             app,
@@ -1256,6 +1274,7 @@ fn show_material_table_editor(app: &mut ViewportApp, ctx: &egui::Context) {
                                 material.e,
                                 material.g,
                                 material.density,
+                                material.alpha,
                             ) {
                                 Ok(id) => {
                                     set_table_feedback(
@@ -2290,7 +2309,7 @@ mod tests {
             .create_section_entry("UI Section", 1.1e-3, 4e-6, 2e-6, 6e-6)
             .expect("create section");
         let material = app
-            .create_material_entry("UI Material", 205e9, 79e9, 7850.0)
+            .create_material_entry("UI Material", 205e9, 79e9, 7850.0, 0.0)
             .expect("create material");
         {
             let model = app.project.model.as_ref().unwrap();
@@ -2403,15 +2422,15 @@ mod tests {
 
         // Material: reuse `dialogs::validate_material` verbatim.
         let lang = Lang::En;
-        assert!(validate_material_entry(lang, "", 200e9, 0.3, 7850.0, false, 0.0).is_err());
-        assert!(validate_material_entry(lang, "M", 0.0, 0.3, 7850.0, false, 0.0).is_err());
-        assert!(validate_material_entry(lang, "M", -1.0, 0.3, 7850.0, false, 0.0).is_err());
-        assert!(validate_material_entry(lang, "M", 200e9, -1.0, 7850.0, false, 0.0).is_err());
-        assert!(validate_material_entry(lang, "M", 200e9, 0.5, 7850.0, false, 0.0).is_err());
-        assert!(validate_material_entry(lang, "M", 200e9, 0.3, -1.0, false, 0.0).is_err());
-        assert!(validate_material_entry(lang, "M", 200e9, 0.3, 7850.0, true, 0.0).is_err());
+        assert!(validate_material_entry(lang, "", 200e9, 0.3, 7850.0, false, 0.0, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 0.0, 0.3, 7850.0, false, 0.0, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", -1.0, 0.3, 7850.0, false, 0.0, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 200e9, -1.0, 7850.0, false, 0.0, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 200e9, 0.5, 7850.0, false, 0.0, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 200e9, 0.3, -1.0, false, 0.0, 0.0).is_err());
+        assert!(validate_material_entry(lang, "M", 200e9, 0.3, 7850.0, true, 0.0, 0.0).is_err());
 
-        let valid = validate_material_entry(lang, "M", 200e9, 0.3, 7850.0, false, 0.0)
+        let valid = validate_material_entry(lang, "M", 200e9, 0.3, 7850.0, false, 0.0, 0.0)
             .expect("valid material");
         assert!((valid.g - super::super::dialogs::derive_shear(200e9, 0.3)).abs() < 1e-6);
     }
@@ -2423,7 +2442,7 @@ mod tests {
         let (mut app, _id) = app_with_member();
         app.create_section_entry("Drawn S", 1.1e-3, 4e-6, 2e-6, 6e-6)
             .unwrap();
-        app.create_material_entry("Drawn M", 205e9, 79e9, 7850.0)
+        app.create_material_entry("Drawn M", 205e9, 79e9, 7850.0, 0.0)
             .unwrap();
 
         let ctx = egui::Context::default();
@@ -2468,7 +2487,7 @@ mod tests {
             .create_section_entry("RT Section", 3.1e-3, 1.2e-5, 5e-6, 1.4e-5)
             .unwrap();
         let material = app
-            .create_material_entry("RT Material", 199e9, 76e9, 7800.0)
+            .create_material_entry("RT Material", 199e9, 76e9, 7800.0, 0.0)
             .unwrap();
         app.assign_section_to_members(&[m0, m1], section).unwrap();
         app.assign_material_to_members(&[m0, m1], material).unwrap();

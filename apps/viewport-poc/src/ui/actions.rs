@@ -1239,6 +1239,7 @@ impl ViewportApp {
                         )
                     })
                     .collect();
+                let temp = model.member_temperature(id).copied().unwrap_or_default();
                 self.member_edit = MemberEditBuffer {
                     member_id: Some(id),
                     e: sec.E(),
@@ -1254,6 +1255,9 @@ impl ViewportApp {
                     load_qy: units.force_per_length(load.qy),
                     load_qz: units.force_per_length(load.qz),
                     point_loads,
+                    temp_delta_t: temp.delta_t,
+                    temp_grad_y: temp.grad_y,
+                    temp_grad_z: temp.grad_z,
                 };
             }
         }
@@ -1335,6 +1339,25 @@ impl ViewportApp {
                     self.reset_member_edit(id);
                     return;
                 }
+            }
+        }
+
+        let temp_load = viewport_poc::edit_model::MemberTemperatureLoad3D::new(
+            buf.temp_delta_t,
+            buf.temp_grad_y,
+            buf.temp_grad_z,
+        );
+        let temp_result = if temp_load.is_zero() {
+            candidate.clear_member_temperature(id)
+        } else {
+            candidate.set_member_temperature(id, temp_load)
+        };
+        match temp_result {
+            Ok(()) => {}
+            Err(e) => {
+                self.messages.push(AppMessage::error(e.message()));
+                self.reset_member_edit(id);
+                return;
             }
         }
 
@@ -1514,6 +1537,7 @@ impl ViewportApp {
         e: f64,
         g: f64,
         rho: f64,
+        alpha: f64,
     ) -> Result<MaterialId, String> {
         let name = name.trim();
         if name.is_empty() {
@@ -1526,6 +1550,11 @@ impl ViewportApp {
         let id = candidate
             .add_material(name, e, g, rho)
             .map_err(|e| e.message())?;
+        if alpha != 0.0 {
+            candidate
+                .set_material_alpha(id, alpha)
+                .map_err(|e| e.message())?;
+        }
         self.commit_edit(candidate, format!("Add material Mat{} ({name})", id.0));
         Ok(id)
     }
@@ -1581,6 +1610,7 @@ impl ViewportApp {
         e: f64,
         g: f64,
         rho: f64,
+        alpha: f64,
     ) -> Result<usize, String> {
         let name = name.trim();
         if name.is_empty() {
@@ -1600,6 +1630,9 @@ impl ViewportApp {
             .map_err(|e| e.message())?;
         candidate
             .set_material_properties(material, e, g, rho)
+            .map_err(|e| e.message())?;
+        candidate
+            .set_material_alpha(material, alpha)
             .map_err(|e| e.message())?;
         if candidate.revision() == model.revision() {
             self.messages.push(AppMessage::info("No changes to apply."));
@@ -2921,7 +2954,7 @@ mod tests {
         app.history.clear();
 
         assert_eq!(
-            app.edit_material_properties(material, "Shared M", 71e9, 28e9, 2800.0)
+            app.edit_material_properties(material, "Shared M", 71e9, 28e9, 2800.0, 0.0)
                 .unwrap(),
             2,
             "both linked members are reported"

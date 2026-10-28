@@ -83,6 +83,8 @@ pub(crate) struct SavedMaterial {
     pub density: f64,
     /// Whether `G` was specified explicitly (vs derived from `E`, `ν`).
     pub g_explicit: bool,
+    /// Thermal expansion coefficient `α` (1/K).
+    pub alpha: f64,
 }
 
 /// Session state for the *Add material property* dialog.
@@ -107,6 +109,8 @@ struct MaterialDialog {
     g_explicit: bool,
     /// Staged shear modulus (Pa); used when `g_explicit`.
     g: f64,
+    /// Staged thermal expansion coefficient α (1/K).
+    alpha: f64,
     /// One-line validation error for the staged fields, if any.
     error: Option<String>,
     /// Materials defined so far this session.
@@ -123,6 +127,7 @@ impl Default for MaterialDialog {
             density: 7850.0,
             g_explicit: false,
             g: 76.923e9,
+            alpha: 0.0,
             error: None,
             library: Vec::new(),
         }
@@ -144,6 +149,7 @@ pub(crate) fn validate_material(
     density: f64,
     g_explicit: bool,
     g: f64,
+    alpha: f64,
 ) -> Result<SavedMaterial, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -173,6 +179,7 @@ pub(crate) fn validate_material(
         g,
         density,
         g_explicit,
+        alpha,
     })
 }
 
@@ -293,6 +300,20 @@ pub fn show_material_property_dialog(app: &mut ViewportApp, ctx: &egui::Context)
                     ui.end_row();
                 });
 
+            egui::Grid::new("props_material_grid2")
+                .num_columns(2)
+                .spacing([10.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label("\u{03b1} (1/K):");
+                    ui.add(
+                        egui::DragValue::new(&mut dlg.alpha)
+                            .speed(1e-7)
+                            .range(-1e-3..=1e-3)
+                            .fixed_decimals(8),
+                    );
+                    ui.end_row();
+                });
+
             if let Some(err) = dlg.error.clone() {
                 ui.label(theme::small(format!("\u{2717} {err}")).color(text.error));
             }
@@ -307,6 +328,7 @@ pub fn show_material_property_dialog(app: &mut ViewportApp, ctx: &egui::Context)
                     dlg.density,
                     dlg.g_explicit,
                     dlg.g,
+                    dlg.alpha,
                 ) {
                     Ok(m) => {
                         let (name, e, density) = (m.name.clone(), m.e, m.density);
@@ -498,7 +520,7 @@ mod tests {
     /// A well-formed material validates and keeps the derived G.
     #[test]
     fn validate_accepts_a_sensible_material() {
-        let m = validate_material(Lang::En, "  Alu  ", 70e9, 0.33, 2700.0, false, 0.0)
+        let m = validate_material(Lang::En, "  Alu  ", 70e9, 0.33, 2700.0, false, 0.0, 0.0)
             .expect("valid material");
         assert_eq!(m.name, "Alu", "the name is trimmed");
         assert!((m.g - derive_shear(70e9, 0.33)).abs() < 1e-6);
@@ -506,7 +528,7 @@ mod tests {
         assert_eq!(m.density, 2700.0);
 
         // An explicit G is honoured verbatim.
-        let m = validate_material(Lang::En, "Glulam", 11.6e9, 0.35, 420.0, true, 0.725e9)
+        let m = validate_material(Lang::En, "Glulam", 11.6e9, 0.35, 420.0, true, 0.725e9, 0.0)
             .expect("valid");
         assert_eq!(m.g, 0.725e9);
         assert!(m.g_explicit);
@@ -517,24 +539,24 @@ mod tests {
     #[test]
     fn validate_rejects_nonsense_fields() {
         // Empty name.
-        assert!(validate_material(Lang::En, "   ", 200e9, 0.3, 7850.0, false, 0.0).is_err());
+        assert!(validate_material(Lang::En, "   ", 200e9, 0.3, 7850.0, false, 0.0, 0.0).is_err());
         // Non-positive / non-finite E.
-        assert!(validate_material(Lang::En, "x", 0.0, 0.3, 7850.0, false, 0.0).is_err());
-        assert!(validate_material(Lang::En, "x", f64::NAN, 0.3, 7850.0, false, 0.0).is_err());
+        assert!(validate_material(Lang::En, "x", 0.0, 0.3, 7850.0, false, 0.0, 0.0).is_err());
+        assert!(validate_material(Lang::En, "x", f64::NAN, 0.3, 7850.0, false, 0.0, 0.0).is_err());
         // ν outside (-1, 0.5).
-        assert!(validate_material(Lang::En, "x", 200e9, 0.5, 7850.0, false, 0.0).is_err());
-        assert!(validate_material(Lang::En, "x", 200e9, -1.0, 7850.0, false, 0.0).is_err());
+        assert!(validate_material(Lang::En, "x", 200e9, 0.5, 7850.0, false, 0.0, 0.0).is_err());
+        assert!(validate_material(Lang::En, "x", 200e9, -1.0, 7850.0, false, 0.0, 0.0).is_err());
         // Non-positive ρ.
-        assert!(validate_material(Lang::En, "x", 200e9, 0.3, 0.0, false, 0.0).is_err());
+        assert!(validate_material(Lang::En, "x", 200e9, 0.3, 0.0, false, 0.0, 0.0).is_err());
         // Explicit G that is not positive.
-        assert!(validate_material(Lang::En, "x", 200e9, 0.3, 7850.0, true, -1.0).is_err());
+        assert!(validate_material(Lang::En, "x", 200e9, 0.3, 7850.0, true, -1.0, 0.0).is_err());
     }
 
     /// Errors are localized (ZH differs from EN) and never the `??` marker.
     #[test]
     fn validation_errors_are_localized() {
-        let en = validate_material(Lang::En, "", 200e9, 0.3, 7850.0, false, 0.0).unwrap_err();
-        let zh = validate_material(Lang::Zh, "", 200e9, 0.3, 7850.0, false, 0.0).unwrap_err();
+        let en = validate_material(Lang::En, "", 200e9, 0.3, 7850.0, false, 0.0, 0.0).unwrap_err();
+        let zh = validate_material(Lang::Zh, "", 200e9, 0.3, 7850.0, false, 0.0, 0.0).unwrap_err();
         assert_ne!(en, "??");
         assert_ne!(zh, "??");
         assert_ne!(en, zh);

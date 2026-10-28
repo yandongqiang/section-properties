@@ -2603,6 +2603,43 @@ fn show_member_loads(
             app.member_edit.point_loads.remove(i);
         }
     });
+
+    // ──── Temperature load editing ————
+    ui.collapsing("Temperature Load", |ui| {
+        ui.label("Thermal load in local coordinates (SI units):");
+        egui::Grid::new("member_temp_grid")
+            .num_columns(2)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("ΔT (K):");
+                ui.add(
+                    egui::DragValue::new(&mut app.member_edit.temp_delta_t)
+                        .speed(1.0)
+                        .range(-1e4..=1e4),
+                );
+                ui.end_row();
+                ui.label("dT/dy (K/m):");
+                ui.add(
+                    egui::DragValue::new(&mut app.member_edit.temp_grad_y)
+                        .speed(1.0)
+                        .range(-1e4..=1e4),
+                );
+                ui.end_row();
+                ui.label("dT/dz (K/m):");
+                ui.add(
+                    egui::DragValue::new(&mut app.member_edit.temp_grad_z)
+                        .speed(1.0)
+                        .range(-1e4..=1e4),
+                );
+                ui.end_row();
+            });
+        if ui.button("Clear").clicked() {
+            app.member_edit.temp_delta_t = 0.0;
+            app.member_edit.temp_grad_y = 0.0;
+            app.member_edit.temp_grad_z = 0.0;
+        }
+    });
+
     ui.horizontal(|ui| {
         if ui.button("Apply Changes").clicked() {
             app.apply_member_edit(id);
