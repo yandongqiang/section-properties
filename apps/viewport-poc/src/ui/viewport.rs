@@ -1212,6 +1212,95 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
 
+        // ── Member / element labels ──
+        if app.display.show_member_labels {
+            for (mi, &(ni, nj)) in scene.member_nodes.iter().enumerate() {
+                let Some(&pi) = scene.node_positions.get(ni) else {
+                    continue;
+                };
+                let Some(&pj) = scene.node_positions.get(nj) else {
+                    continue;
+                };
+                let mid = [
+                    (pi[0] + pj[0]) * 0.5,
+                    (pi[1] + pj[1]) * 0.5,
+                    (pi[2] + pj[2]) * 0.5,
+                ];
+                if !cut.keeps(mid) {
+                    continue;
+                }
+                let Some(p) = app.camera.project(mid, w, h) else {
+                    continue;
+                };
+                let id = scene.member_ids.get(mi).map(|m| m.0).unwrap_or(mi as u32);
+                painter.text(
+                    scr(&p, rect),
+                    egui::Align2::CENTER_CENTER,
+                    format!("M{}", id),
+                    egui::FontId::proportional(9.0),
+                    pal.label,
+                );
+            }
+            for shell in &scene.shells {
+                let mut c = [0.0_f64; 3];
+                let mut n = 0usize;
+                for &ni in &shell.nodes {
+                    if let Some(&pos) = scene.node_positions.get(ni) {
+                        c[0] += pos[0];
+                        c[1] += pos[1];
+                        c[2] += pos[2];
+                        n += 1;
+                    }
+                }
+                if n == 0 {
+                    continue;
+                }
+                let c = [c[0] / n as f64, c[1] / n as f64, c[2] / n as f64];
+                if !cut.keeps(c) {
+                    continue;
+                }
+                let Some(p) = app.camera.project(c, w, h) else {
+                    continue;
+                };
+                painter.text(
+                    scr(&p, rect),
+                    egui::Align2::CENTER_CENTER,
+                    format!("S{}", shell.id.0),
+                    egui::FontId::proportional(9.0),
+                    pal.label,
+                );
+            }
+            for solid in &scene.solids {
+                let mut c = [0.0_f64; 3];
+                let mut n = 0usize;
+                for &ni in &solid.nodes {
+                    if let Some(&pos) = scene.node_positions.get(ni) {
+                        c[0] += pos[0];
+                        c[1] += pos[1];
+                        c[2] += pos[2];
+                        n += 1;
+                    }
+                }
+                if n == 0 {
+                    continue;
+                }
+                let c = [c[0] / n as f64, c[1] / n as f64, c[2] / n as f64];
+                if !cut.keeps(c) {
+                    continue;
+                }
+                let Some(p) = app.camera.project(c, w, h) else {
+                    continue;
+                };
+                painter.text(
+                    scr(&p, rect),
+                    egui::Align2::CENTER_CENTER,
+                    format!("V{}", solid.id.0),
+                    egui::FontId::proportional(9.0),
+                    pal.label,
+                );
+            }
+        }
+
         // ── Mesh dialog: nodes the pending mesh will weld onto ──
         // Drawn from the dialog's cached dry run (real welded ids), so the
         // seam is visible before the mesh is committed.
@@ -1602,6 +1691,10 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             let mut labels = app.display.show_node_labels;
             if ui.checkbox(&mut labels, "Node labels").changed() {
                 app.display.show_node_labels = labels;
+            }
+            let mut mlabels = app.display.show_member_labels;
+            if ui.checkbox(&mut mlabels, "Element labels").changed() {
+                app.display.show_member_labels = mlabels;
             }
             let mut axes = app.display.show_local_axes;
             if ui.checkbox(&mut axes, "Local axes").changed() {
