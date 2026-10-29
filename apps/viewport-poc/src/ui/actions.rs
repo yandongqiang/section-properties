@@ -173,6 +173,14 @@ impl ViewportApp {
         self.project.cable_result()
     }
 
+    /// The time-history result, or `None` when not a time-history analysis or
+    /// results are stale.
+    pub(crate) fn time_history_result(
+        &self,
+    ) -> Option<&structural_analysis::TimeHistoryResult> {
+        self.project.time_history_result()
+    }
+
     /// A flat 6-DOF-per-node displacement field suitable for viewport
     /// rendering, from either the frame result or the cable result.
     ///

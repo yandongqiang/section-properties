@@ -68,6 +68,8 @@
 //! - **Response spectrum**: modal-superposition peak responses for a design
 //!   spectrum and excitation direction, with SRSS / CQC / absolute-sum
 //!   combination. See [`response_spectrum`].
+//! - **Time history**: Newmark-β direct integration of a ground-motion
+//!   acceleration record with Rayleigh damping. See [`time_history`].
 //! - **Connectors**: two-node elastic-link (spring) elements, grounded nodal
 //!   springs, and rigid links (master–slave constraints) for 3-D models. See
 //!   [`connector`].
@@ -84,7 +86,7 @@
 //!
 //! **Not supported** (and not claimed): curved or laminated (composite) shell
 //! elements, general nonlinear analysis (beyond the tension-only cable switch),
-//! time-history dynamics, dampers, design code combinations.
+//! dampers, design code combinations.
 //!
 //! ## Architecture
 //!
@@ -197,6 +199,7 @@ pub mod singularity;
 pub mod solid;
 pub mod steel_design;
 pub mod truss;
+pub mod time_history;
 pub mod truss3d;
 
 pub use crate::auto_load::{
@@ -287,4 +290,7 @@ pub use crate::truss::{
 pub use crate::truss3d::{
     TrussAnalysisResult3D, TrussDof3D, TrussElement3D, TrussEquilibriumReport3D, TrussModel3D,
     TrussNode3D, TrussSolver3D,
+};
+pub use crate::time_history::{
+    GroundMotion, RayleighDamping, TimeHistoryResult, solve_time_history,
 };

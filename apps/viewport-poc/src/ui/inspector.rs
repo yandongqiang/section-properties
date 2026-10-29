@@ -483,6 +483,7 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 AnalysisKind::Buckling => "Run the buckling (eigenvalue) solve",
                 AnalysisKind::ResponseSpectrum => "Run the response-spectrum solve",
                 AnalysisKind::Cable => "Run the tension-only (cable) active-set solve",
+                AnalysisKind::TimeHistory => "Run the time-history (Newmark-\u{03b2}) solve",
             }
         };
         response.on_hover_text(hint)
@@ -607,11 +608,17 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     }
                     AnalysisKind::Static | AnalysisKind::StaticWithPDelta => "",
                     AnalysisKind::Cable => "All members treated as tension-only axial elements.",
+                    AnalysisKind::TimeHistory => {
+                        "Mass = member density \u{00d7} area; synthetic ground motion with Rayleigh damping."
+                    }
                 };
                 ui.label(theme::small(extra).color(text.help));
             }
             if current == AnalysisKind::ResponseSpectrum {
                 show_spectrum_options(app, ui);
+            }
+            if current == AnalysisKind::TimeHistory {
+                show_time_history_options(app, ui);
             }
         });
 }
@@ -743,6 +750,12 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
         return;
     }
 
+    // Time-history analysis has its own result panel.
+    if app.project.analysis_kind() == AnalysisKind::TimeHistory {
+        show_time_history_results(app, ui, &text);
+        return;
+    }
+
     egui::CollapsingHeader::new("Results summary")         .default_open(true)         .show(ui, |ui| {
              let Some(result) = app.analysis_result() else {
                  ui.label(                     egui::RichText::new("(no current result \u{2014} run analysis)")                         .color(text.stale),                 );
@@ -767,6 +780,96 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
              ui.label(                 theme::small(                     "Solver returns displacements, reactions and member end forces; it provides no equilibrium/iteration report.",                 )                 .color(text.help),             );
          }
 );
+}
+
+/// Time-history analysis options: ground motion parameters and damping.
+fn show_time_history_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    ui.add_space(2.0);
+
+    ui.horizontal(|ui| {
+        ui.label("Direction:");
+        let dir = app.project.th_direction();
+        egui::ComboBox::from_id_salt("th_dir_combo")
+            .selected_text(dir.label())
+            .show_ui(ui, |ui| {
+                for axis in SpectralAxis::ALL {
+                    if ui.selectable_label(axis == dir, axis.label()).clicked() {
+                        app.project.set_th_direction(axis);
+                    }
+                }
+            });
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("PGA (m/s\u{00b2}):");
+        let mut pga = app.project.th_pga();
+        if ui
+            .add(egui::DragValue::new(&mut pga).range(0.0..=20.0).speed(0.05))
+            .changed()
+        {
+            app.project.set_th_pga(pga);
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Dominant freq (Hz):");
+        let mut freq = app.project.th_dominant_freq();
+        if ui
+            .add(egui::DragValue::new(&mut freq).range(0.1..=20.0).speed(0.05))
+            .changed()
+        {
+            app.project.set_th_dominant_freq(freq);
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Time step (s):");
+        let mut dt = app.project.th_dt();
+        if ui
+            .add(egui::DragValue::new(&mut dt).range(0.0005..=0.1).speed(0.001))
+            .changed()
+        {
+            app.project.set_th_dt(dt);
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Duration (s):");
+        let mut dur = app.project.th_total_time();
+        if ui
+            .add(egui::DragValue::new(&mut dur).range(1.0..=60.0).speed(0.1))
+            .changed()
+        {
+            app.project.set_th_total_time(dur);
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Damping ratio:");
+        let mut zeta = app.project.th_damping_ratio();
+        if ui
+            .add(
+                egui::DragValue::new(&mut zeta)
+                    .range(0.0..=0.3)
+                    .speed(0.005)
+                    .fixed_decimals(3),
+            )
+            .changed()
+        {
+            app.project.set_th_damping_ratio(zeta);
+        }
+        ui.label(theme::small(format!("({:.1}%)", zeta * 100.0)).color(text.help));
+    });
+
+    let n_steps = (app.project.th_total_time() / app.project.th_dt()).round() as usize;
+    ui.label(
+        theme::small(format!(
+            "Synthetic ground motion: {} steps, \u{03b2} = 0.25, \u{03b3} = 0.5 (Newmark)",
+            n_steps
+        ))
+        .color(text.help),
+    );
 }
 
 /// Cable (tension-only) analysis results panel.
@@ -824,6 +927,109 @@ fn show_cable_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) 
                         ui.end_row();
                     }
                 });
+
+            if let Some(backend) = app.project.solved_backend() {
+                ui.add_space(2.0);
+                ui.label(format!("Solver backend: {}", backend.label()));
+            }
+        });
+}
+
+/// Time-history analysis results panel.
+fn show_time_history_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) {
+    egui::CollapsingHeader::new("Time-history results")
+        .default_open(true)
+        .show(ui, |ui| {
+            let Some(result) = app.time_history_result() else {
+                ui.label(
+                    egui::RichText::new("(no current result \u{2014} run analysis)")
+                        .color(text.stale),
+                );
+                return;
+            };
+
+            let dir_label = match result.direction {
+                0 => "X",
+                1 => "Y",
+                2 => "Z",
+                _ => "?",
+            };
+
+            egui::Grid::new("th_results_summary")
+                .num_columns(2)
+                .striped(true)
+                .spacing([12.0, 3.0])
+                .show(ui, |ui| {
+                    count_row(ui, "Time steps", result.n_steps);
+                    value_row(ui, "Time step (s)", format!("{:.4}", result.dt));
+                    value_row(ui, "Duration (s)", format!("{:.2}", result.total_time));
+                    value_row(ui, "PGA (m/s\u{00b2})", format!("{:.3}", result.pga));
+                    value_row(ui, "Direction", dir_label.to_string());
+                    value_row(ui, "Nodes", result.n_nodes.to_string());
+                    value_row(
+                        ui,
+                        "Rayleigh \u{03b1}",
+                        format!("{:.4e}", result.damping.alpha),
+                    );
+                    value_row(
+                        ui,
+                        "Rayleigh \u{03b2}",
+                        format!("{:.4e}", result.damping.beta),
+                    );
+                });
+
+            ui.add_space(4.0);
+            ui.label(
+                theme::small("Peak absolute nodal displacement (mm):").color(text.help),
+            );
+
+            // Show peak displacements per node (top 20 by magnitude).
+            let mut indexed: Vec<(usize, [f64; 3])> = result
+                .peak_displacement
+                .iter()
+                .enumerate()
+                .map(|(i, d)| {
+                    (i, [d[0] * 1000.0, d[1] * 1000.0, d[2] * 1000.0])
+                })
+                .collect();
+            indexed.sort_by(|a, b| {
+                let ma = (a.1[0] * a.1[0] + a.1[1] * a.1[1] + a.1[2] * a.1[2]).sqrt();
+                let mb = (b.1[0] * b.1[0] + b.1[1] * b.1[1] + b.1[2] * b.1[2]).sqrt();
+                mb.partial_cmp(&ma).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let show = indexed.len().min(20);
+
+            egui::Grid::new("th_peak_disp")
+                .num_columns(5)
+                .striped(true)
+                .spacing([10.0, 3.0])
+                .show(ui, |ui| {
+                    ui.label(theme::small("Node").strong());
+                    ui.label(theme::small("ux (mm)").strong());
+                    ui.label(theme::small("uy (mm)").strong());
+                    ui.label(theme::small("uz (mm)").strong());
+                    ui.label(theme::small("|u| (mm)").strong());
+                    ui.end_row();
+                    for &(node, d) in &indexed[..show] {
+                        let mag = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                        ui.label(format!("N{}", node + 1));
+                        ui.label(format!("{:.3}", d[0]));
+                        ui.label(format!("{:.3}", d[1]));
+                        ui.label(format!("{:.3}", d[2]));
+                        ui.label(egui::RichText::new(format!("{:.3}", mag)).strong());
+                        ui.end_row();
+                    }
+                });
+
+            if result.peak_displacement.len() > 20 {
+                ui.label(
+                    theme::small(format!(
+                        "({} nodes total \u{2014} showing top 20 by magnitude)",
+                        result.peak_displacement.len()
+                    ))
+                    .color(text.help),
+                );
+            }
 
             if let Some(backend) = app.project.solved_backend() {
                 ui.add_space(2.0);
@@ -1076,7 +1282,8 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             AnalysisKind::Modal
             | AnalysisKind::Buckling
             | AnalysisKind::ResponseSpectrum
-            | AnalysisKind::Cable => "",
+            | AnalysisKind::Cable
+            | AnalysisKind::TimeHistory => "",
         };
         if ui
             .selectable_label(selected, format!("{prefix}{name}"))

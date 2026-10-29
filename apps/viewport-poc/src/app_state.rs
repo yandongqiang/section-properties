@@ -12,7 +12,8 @@ use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
     CableAnalysisResult, CableModel, EnvelopeGoverning, EnvelopeSource, ExcitationDirection,
     FrameAnalysisResult3D, FrameEnvelopeResult3D, FrameLoadCase3D, FrameLoadCombination3D,
-    FrameModel3D, LoadSource, ModalCombination, ResponseSpectrum,
+    FrameModel3D, GroundMotion, LoadSource, ModalCombination, RayleighDamping, ResponseSpectrum,
+    TimeHistoryResult, solve_time_history,
 };
 
 use crate::display;
@@ -194,17 +195,22 @@ pub enum AnalysisKind {
     /// would go into compression is slackened (removed from the stiffness) and
     /// the system is re-solved until no active cable is in compression.
     Cable,
+    /// Time-history (transient dynamic) analysis via Newmark-β direct
+    /// integration with Rayleigh damping and a ground-motion acceleration
+    /// record.
+    TimeHistory,
 }
 
 impl AnalysisKind {
     /// All analysis types in menu order.
-    pub const ALL: [AnalysisKind; 6] = [
+    pub const ALL: [AnalysisKind; 7] = [
         AnalysisKind::Static,
         AnalysisKind::StaticWithPDelta,
         AnalysisKind::Modal,
         AnalysisKind::Buckling,
         AnalysisKind::ResponseSpectrum,
         AnalysisKind::Cable,
+        AnalysisKind::TimeHistory,
     ];
 
     /// Short label for the GUI combo box.
@@ -216,6 +222,7 @@ impl AnalysisKind {
             AnalysisKind::Buckling => "Buckling",
             AnalysisKind::ResponseSpectrum => "Response spectrum",
             AnalysisKind::Cable => "Cable (tension-only)",
+            AnalysisKind::TimeHistory => "Time history",
         }
     }
 
@@ -240,6 +247,9 @@ impl AnalysisKind {
             }
             AnalysisKind::Cable => {
                 "Tension-only active-set iteration: members in compression are slackened and re-solved."
+            }
+            AnalysisKind::TimeHistory => {
+                "Newmark-\u{03b2} direct integration of a ground-motion record with Rayleigh damping."
             }
         }
     }
@@ -366,6 +376,8 @@ pub struct AnalysisResult {
     pub combinations: Vec<ComboResult>,
     /// Tension-only cable result (populated only when `kind == Cable`).
     pub cable: Option<CableAnalysisResult>,
+    /// Time-history result (populated only when `kind == TimeHistory`).
+    pub time_history: Option<TimeHistoryResult>,
     solved_revision: u64,
     solved_backend: SolverBackend,
     kind: AnalysisKind,
@@ -758,6 +770,7 @@ impl AnalysisResult {
             cases,
             combinations,
             cable: None,
+            time_history: None,
             solved_revision,
             solved_backend,
             kind,
@@ -774,15 +787,38 @@ impl AnalysisResult {
             cases: Vec::new(),
             combinations: Vec::new(),
             cable: Some(cable),
+            time_history: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Cable,
         }
     }
 
+    /// Construct an analysis result holding a time-history solution.
+    pub fn new_time_history(
+        result: TimeHistoryResult,
+        solved_revision: u64,
+        solved_backend: SolverBackend,
+    ) -> Self {
+        Self {
+            cases: Vec::new(),
+            combinations: Vec::new(),
+            cable: None,
+            time_history: Some(result),
+            solved_revision,
+            solved_backend,
+            kind: AnalysisKind::TimeHistory,
+        }
+    }
+
     /// The tension-only cable result, if this is a cable analysis.
     pub fn cable_result(&self) -> Option<&CableAnalysisResult> {
         self.cable.as_ref()
+    }
+
+    /// The time-history result, if this is a time-history analysis.
+    pub fn time_history_result(&self) -> Option<&TimeHistoryResult> {
+        self.time_history.as_ref()
     }
 
     /// Model revision this result was solved from.
@@ -884,6 +920,18 @@ pub struct Project {
     spectral_combination: SpectralCombination,
     /// Design spectrum `(period [s], Sa [m/s²])` points.
     spectrum_points: Vec<(f64, f64)>,
+    /// Time-history: time step (s).
+    th_dt: f64,
+    /// Time-history: total duration (s).
+    th_total_time: f64,
+    /// Time-history: peak ground acceleration (m/s²).
+    th_pga: f64,
+    /// Time-history: dominant frequency of the synthetic ground motion (Hz).
+    th_dominant_freq: f64,
+    /// Time-history: damping ratio (e.g. 0.05 for 5 %).
+    th_damping_ratio: f64,
+    /// Time-history: excitation direction.
+    th_direction: SpectralAxis,
     /// Steel yield strength (Pa).
     steel_fy: f64,
     /// Effective-length factor for buckling about local y.
@@ -919,6 +967,12 @@ impl Project {
             spectral_axis: SpectralAxis::default(),
             spectral_combination: SpectralCombination::default(),
             spectrum_points: DEFAULT_SPECTRUM.to_vec(),
+            th_dt: 0.01,
+            th_total_time: 10.0,
+            th_pga: 3.0,
+            th_dominant_freq: 2.0,
+            th_damping_ratio: 0.05,
+            th_direction: SpectralAxis::X,
             steel_fy: DEFAULT_STEEL_FY,
             steel_k_y: DEFAULT_STEEL_K,
             steel_k_z: DEFAULT_STEEL_K,
@@ -1058,6 +1112,77 @@ impl Project {
         self.spectrum_points = DEFAULT_SPECTRUM.to_vec();
     }
 
+    /// Time-history: time step (s).
+    pub fn th_dt(&self) -> f64 {
+        self.th_dt
+    }
+
+    /// Set the time-history time step (s).  Non-finite or non-positive values
+    /// are ignored.
+    pub fn set_th_dt(&mut self, dt: f64) {
+        if dt.is_finite() && dt > 0.0 {
+            self.th_dt = dt;
+        }
+    }
+
+    /// Time-history: total duration (s).
+    pub fn th_total_time(&self) -> f64 {
+        self.th_total_time
+    }
+
+    /// Set the time-history total duration (s).
+    pub fn set_th_total_time(&mut self, t: f64) {
+        if t.is_finite() && t > 0.0 {
+            self.th_total_time = t;
+        }
+    }
+
+    /// Time-history: peak ground acceleration (m/s²).
+    pub fn th_pga(&self) -> f64 {
+        self.th_pga
+    }
+
+    /// Set the time-history PGA (m/s²).
+    pub fn set_th_pga(&mut self, pga: f64) {
+        if pga.is_finite() && pga >= 0.0 {
+            self.th_pga = pga;
+        }
+    }
+
+    /// Time-history: dominant frequency (Hz).
+    pub fn th_dominant_freq(&self) -> f64 {
+        self.th_dominant_freq
+    }
+
+    /// Set the time-history dominant frequency (Hz).
+    pub fn set_th_dominant_freq(&mut self, f: f64) {
+        if f.is_finite() && f > 0.0 {
+            self.th_dominant_freq = f;
+        }
+    }
+
+    /// Time-history: damping ratio (e.g. 0.05 for 5 %).
+    pub fn th_damping_ratio(&self) -> f64 {
+        self.th_damping_ratio
+    }
+
+    /// Set the time-history damping ratio.  Clamped to [0, 1].
+    pub fn set_th_damping_ratio(&mut self, zeta: f64) {
+        if zeta.is_finite() {
+            self.th_damping_ratio = zeta.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Time-history: excitation direction.
+    pub fn th_direction(&self) -> SpectralAxis {
+        self.th_direction
+    }
+
+    /// Set the time-history excitation direction.
+    pub fn set_th_direction(&mut self, axis: SpectralAxis) {
+        self.th_direction = axis;
+    }
+
     /// Steel yield strength (Pa).
     pub fn steel_fy(&self) -> f64 {
         self.steel_fy
@@ -1181,7 +1306,8 @@ impl Project {
                     AnalysisKind::Modal
                     | AnalysisKind::Buckling
                     | AnalysisKind::ResponseSpectrum
-                    | AnalysisKind::Cable => "",
+                    | AnalysisKind::Cable
+                    | AnalysisKind::TimeHistory => "",
                 };
                 format!("{prefix}{}", c.name)
             }
@@ -1406,6 +1532,7 @@ impl Project {
             AnalysisKind::Buckling => self.run_buckling_analysis(),
             AnalysisKind::ResponseSpectrum => self.run_response_spectrum_analysis(),
             AnalysisKind::Cable => self.run_cable_analysis(),
+            AnalysisKind::TimeHistory => self.run_time_history_analysis(),
         }
     }
 
@@ -2260,6 +2387,128 @@ impl Project {
             return None;
         }
         self.analysis.as_ref()?.cable_result()
+    }
+
+    /// Time-history (transient dynamic) analysis via Newmark-β direct
+    /// integration.
+    ///
+    /// Mass comes from each member's `density × area`; a synthetic ground
+    /// motion is generated from the project's PGA, dominant frequency, and
+    /// duration.  Rayleigh damping is computed from the first two natural
+    /// frequencies and the specified damping ratio.  The peak displacement
+    /// field is stored as a pseudo-case for viewport visualisation; the full
+    /// time history is stored in [`AnalysisResult::time_history`].
+    fn run_time_history_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+
+        let mut frame_model = edit.to_frame_model().map_err(|e| e.message())?;
+        for (mi, member) in edit.members().iter().enumerate() {
+            let mass_per_length = member.density * member.section.area();
+            frame_model
+                .set_member_mass_per_length(mi, mass_per_length)
+                .map_err(|e| format!("{e}"))?;
+        }
+
+        let dir = match self.th_direction {
+            SpectralAxis::X => 0,
+            SpectralAxis::Y => 1,
+            SpectralAxis::Z => 2,
+        };
+
+        let gm = GroundMotion::synthetic(
+            self.th_pga,
+            self.th_dt,
+            self.th_total_time,
+            self.th_dominant_freq,
+            dir,
+        );
+
+        // Compute Rayleigh damping from the first two modal frequencies.
+        let damping = if self.th_damping_ratio > 0.0 {
+            match frame_model.modal(2) {
+                Ok(mr) if mr.len() >= 2 => {
+                    let f1 = mr.frequency(0).unwrap_or(0.0);
+                    let f2 = mr.frequency(1).unwrap_or(0.0);
+                    let w1 = 2.0 * std::f64::consts::PI * f1;
+                    let w2 = 2.0 * std::f64::consts::PI * f2;
+                    if w1 > 0.0 && w2 > 0.0 && (w1 - w2).abs() > 1e-12 {
+                        RayleighDamping::from_two_modes(
+                            w1,
+                            self.th_damping_ratio,
+                            w2,
+                            self.th_damping_ratio,
+                        )
+                        .unwrap_or(RayleighDamping::NONE)
+                    } else {
+                        RayleighDamping::NONE
+                    }
+                }
+                _ => RayleighDamping::NONE,
+            }
+        } else {
+            RayleighDamping::NONE
+        };
+
+        let th_result = solve_time_history(
+            &frame_model,
+            &gm,
+            &damping,
+            0.25,
+            0.5,
+            Some(self.th_dt),
+        )
+        .map_err(|e| format!("{e}"))?;
+
+        // Build a pseudo-case from the peak displacement step for the viewport.
+        let n_nodes = frame_model.n_nodes();
+        let peak_step = (0..th_result.n_steps + 1)
+            .map(|s| {
+                th_result.nodal_displacements[s]
+                    .iter()
+                    .map(|d| d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+                    .sum::<f64>()
+            })
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(s, _)| s)
+            .unwrap_or(0);
+
+        let mut peak_disp = vec![0.0_f64; 6 * n_nodes];
+        for node in 0..n_nodes {
+            let d = th_result.nodal_displacements[peak_step][node];
+            peak_disp[6 * node + 0] = d[0];
+            peak_disp[6 * node + 1] = d[1];
+            peak_disp[6 * node + 2] = d[2];
+        }
+
+        let name = format!(
+            "Time History (PGA = {:.2} m/s\u{00b2}, dir = {}, {:.1} s)",
+            th_result.pga,
+            self.th_direction.label(),
+            th_result.total_time,
+        );
+        let cases = mode_cases_from_shapes(
+            &frame_model,
+            std::iter::once((name, peak_disp)),
+        );
+
+        let mut result =
+            AnalysisResult::new_time_history(th_result, revision, backend);
+        result.cases = cases;
+        self.analysis = Some(result);
+        self.fixup_result_selection();
+        Ok(())
+    }
+
+    /// The time-history result, or `None` when results are stale or the
+    /// current analysis is not a time-history analysis.
+    pub fn time_history_result(&self) -> Option<&TimeHistoryResult> {
+        if self.analysis_status() != AnalysisStatus::Current {
+            return None;
+        }
+        self.analysis.as_ref()?.time_history_result()
     }
 
     /// Point the display selection at a solved result after a solve.
@@ -3613,7 +3862,8 @@ mod tests {
                 AnalysisKind::Modal,
                 AnalysisKind::Buckling,
                 AnalysisKind::ResponseSpectrum,
-                AnalysisKind::Cable
+                AnalysisKind::Cable,
+                AnalysisKind::TimeHistory,
             ]
         );
     }
@@ -3793,6 +4043,66 @@ mod tests {
         // compression, so both go slack.  With all cables slack the system
         // is a mechanism (mid node free), so the solve should fail.
         assert!(p.solve().is_err());
+    }
+
+    // ── Analysis type (time-history) ──
+
+    #[test]
+    fn time_history_analysis_runs() {
+        let mut p = Project::empty();
+        let mut m = EditModel::new();
+        let base = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let top = m.add_node(0.0, 0.0, 3.0).unwrap();
+        m.fix_node(base).unwrap();
+        let member = m.add_member(base, top).unwrap();
+        m.set_member_ref_vec(member, [1.0, 0.0, 0.0]).unwrap();
+        // Steel column 0.2 × 0.2 m.
+        m.set_member_section(member, 2.1e11, 8.0e10, 0.04, 1.333e-3, 1.333e-3, 2.666e-3)
+            .unwrap();
+        // Density is set by default (steel 7850 kg/m³), so mass is available.
+        p.load_model("Column".into(), m);
+        p.set_analysis_kind(AnalysisKind::TimeHistory);
+        p.set_th_pga(2.0);
+        p.set_th_dt(0.005);
+        p.set_th_total_time(2.0);
+        p.set_th_dominant_freq(2.0);
+        p.set_th_damping_ratio(0.05);
+        p.solve().unwrap();
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        let th = p.time_history_result().expect("time-history result");
+        assert_eq!(th.n_nodes, 2);
+        assert!(th.n_steps > 0);
+        // Base node should have ~zero peak displacement (fixed).
+        assert!(th.peak_displacement[0][0] < 1e-8);
+        // Top node should have non-zero X displacement (excitation in X).
+        assert!(
+            th.peak_displacement[1][0] > 0.0,
+            "top X displacement should be non-zero"
+        );
+    }
+
+    #[test]
+    fn time_history_params_have_defaults() {
+        let p = Project::empty();
+        assert!(p.th_dt() > 0.0);
+        assert!(p.th_total_time() > 0.0);
+        assert!(p.th_pga() > 0.0);
+        assert!(p.th_dominant_freq() > 0.0);
+        assert!(p.th_damping_ratio() >= 0.0);
+        assert_eq!(p.th_direction(), SpectralAxis::X);
+    }
+
+    #[test]
+    fn time_history_param_setters_clamp_invalid() {
+        let mut p = Project::empty();
+        p.set_th_dt(-1.0);
+        assert!(p.th_dt() > 0.0);
+        p.set_th_dt(0.0);
+        assert!(p.th_dt() > 0.0);
+        p.set_th_damping_ratio(-0.1);
+        assert_eq!(p.th_damping_ratio(), 0.0);
+        p.set_th_damping_ratio(2.0);
+        assert_eq!(p.th_damping_ratio(), 1.0);
     }
 
     // ── Analysis type (buckling) ──
