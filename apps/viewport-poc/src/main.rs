@@ -152,6 +152,8 @@ struct ViewportApp {
     stress_xi: f64,
     /// Last stability check result (human-readable diagnostic).
     stability_check: Option<String>,
+    /// Auto lateral load (seismic / wind) generator state.
+    lateral_load: LateralLoadState,
     /// Combination currently open in the combination term editor.
     editing_combination: Option<viewport_poc::edit_model::LoadCaseId>,
     /// Staged combination terms `(case, factor)` for the term editor; the
@@ -237,6 +239,50 @@ impl AnimationState {
             2.0 * phase
         } else {
             2.0 * (1.0 - phase)
+        }
+    }
+}
+
+/// Auto lateral load (seismic / wind) generator state.
+#[derive(Clone)]
+struct LateralLoadState {
+    /// `true` = seismic, `false` = wind.
+    seismic: bool,
+    /// Story table: (height [m], weight [N]).
+    stories: Vec<(f64, f64)>,
+    // Seismic parameters.
+    period: f64,
+    importance_factor: f64,
+    response_modification: f64,
+    sds: f64,
+    sd1: f64,
+    alpha1: f64,
+    /// `true` = GB 50011, `false` = ASCE 7.
+    use_gb_code: bool,
+    // Wind parameters.
+    basic_speed: f64,
+    air_density: f64,
+    shape_coefficient: f64,
+    /// Lateral direction: `true` = X, `false` = Y.
+    dir_x: bool,
+}
+
+impl Default for LateralLoadState {
+    fn default() -> Self {
+        Self {
+            seismic: true,
+            stories: vec![(3.0, 1.0e6), (6.0, 1.0e6)],
+            period: 0.4,
+            importance_factor: 1.0,
+            response_modification: 8.0,
+            sds: 1.0,
+            sd1: 0.4,
+            alpha1: 0.08,
+            use_gb_code: false,
+            basic_speed: 30.0,
+            air_density: 1.225,
+            shape_coefficient: 1.3,
+            dir_x: true,
         }
     }
 }

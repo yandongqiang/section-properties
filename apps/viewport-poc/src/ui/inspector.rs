@@ -436,6 +436,8 @@ pub(crate) fn show_analysis_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.separator();
     show_results_summary(app, ui);
     ui.separator();
+    show_lateral_load_generator(app, ui);
+    ui.separator();
     show_analysis_diagnostics(app, ui, summary.as_ref());
 }
 
@@ -827,6 +829,144 @@ fn show_cable_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) 
                 ui.add_space(2.0);
                 ui.label(format!("Solver backend: {}", backend.label()));
             }
+        });
+}
+
+/// Auto lateral load (seismic / wind) generator panel.
+fn show_lateral_load_generator(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    egui::CollapsingHeader::new("Lateral load generator")
+        .default_open(false)
+        .show(ui, |ui| {
+            let can_edit = app.project.model.is_some();
+            if !can_edit {
+                ui.label(
+                    egui::RichText::new("(load a model to generate lateral loads)").color(text.stale),
+                );
+                return;
+            }
+
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut app.lateral_load.seismic, true, "Seismic");
+                ui.radio_value(&mut app.lateral_load.seismic, false, "Wind");
+            });
+
+            ui.add_space(4.0);
+
+            // Story table.
+            ui.label(theme::small("Stories (height [m], weight [N]):").color(text.help));
+            let mut to_remove = None;
+            for (i, (h, w)) in app.lateral_load.stories.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("#{}", i + 1));
+                    ui.add(egui::DragValue::new(h).range(0.0..=1000.0).speed(0.1));
+                    ui.add(egui::DragValue::new(w).range(0.0..=1e12).speed(1e4));
+                    if ui.button("\u{2715}").clicked() {
+                        to_remove = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = to_remove {
+                app.lateral_load.stories.remove(i);
+            }
+            if ui.button("+ Add story").clicked() {
+                let last_h = app.lateral_load.stories.last().map(|(h, _)| *h).unwrap_or(0.0);
+                app.lateral_load.stories.push((last_h + 3.0, 1.0e6));
+            }
+
+            ui.add_space(4.0);
+
+            if app.lateral_load.seismic {
+                ui.checkbox(&mut app.lateral_load.use_gb_code, "GB 50011 (else ASCE 7)");
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.label("T (s):");
+                    ui.add(
+                        egui::DragValue::new(&mut app.lateral_load.period)
+                            .range(0.0..=10.0)
+                            .speed(0.01),
+                    );
+                    ui.label("Ie:");
+                    ui.add(
+                        egui::DragValue::new(&mut app.lateral_load.importance_factor)
+                            .range(0.1..=10.0)
+                            .speed(0.01),
+                    );
+                    ui.label("R:");
+                    ui.add(
+                        egui::DragValue::new(&mut app.lateral_load.response_modification)
+                            .range(0.1..=100.0)
+                            .speed(0.1),
+                    );
+                });
+                if app.lateral_load.use_gb_code {
+                    ui.horizontal(|ui| {
+                        ui.label("\u{03b1}1:");
+                        ui.add(
+                            egui::DragValue::new(&mut app.lateral_load.alpha1)
+                                .range(0.0..=1.0)
+                                .speed(0.01),
+                        );
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label("SDS:");
+                        ui.add(
+                            egui::DragValue::new(&mut app.lateral_load.sds)
+                                .range(0.0..=10.0)
+                                .speed(0.01),
+                        );
+                        ui.label("SD1:");
+                        ui.add(
+                            egui::DragValue::new(&mut app.lateral_load.sd1)
+                                .range(0.0..=10.0)
+                                .speed(0.01),
+                        );
+                    });
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label("v (m/s):");
+                    ui.add(
+                        egui::DragValue::new(&mut app.lateral_load.basic_speed)
+                            .range(0.0..=200.0)
+                            .speed(0.5),
+                    );
+                    ui.label("\u{03c1} (kg/m\u{00b3}):");
+                    ui.add(
+                        egui::DragValue::new(&mut app.lateral_load.air_density)
+                            .range(0.1..=10.0)
+                            .speed(0.01),
+                    );
+                    ui.label("\u{03bc}s:");
+                    ui.add(
+                        egui::DragValue::new(&mut app.lateral_load.shape_coefficient)
+                            .range(0.0..=5.0)
+                            .speed(0.01),
+                    );
+                });
+            }
+
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Direction:");
+                ui.radio_value(&mut app.lateral_load.dir_x, true, "X");
+                ui.radio_value(&mut app.lateral_load.dir_x, false, "Y");
+            });
+
+            ui.add_space(4.0);
+            if ui
+                .button("Generate & apply to active case")
+                .clicked()
+            {
+                app.apply_lateral_loads();
+            }
+            ui.label(
+                theme::small(
+                    "Forces are distributed to nodes whose z matches the story height (\u{00b1}0.01 m).",
+                )
+                .color(text.help),
+            );
         });
 }
 

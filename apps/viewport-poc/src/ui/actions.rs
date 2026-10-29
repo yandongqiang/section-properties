@@ -114,6 +114,7 @@ impl ViewportApp {
             animation: Default::default(),
             stress_xi: 0.5,
             stability_check: None,
+            lateral_load: Default::default(),
         }
     }
 
@@ -2231,6 +2232,150 @@ impl ViewportApp {
                 ));
             }
         }
+    }
+
+    /// Generate auto lateral loads (seismic or wind) and apply them as nodal
+    /// loads to the active load case.
+    ///
+    /// Story forces are computed from the [`LateralLoadState`] parameters and
+    /// distributed equally among all nodes whose z-coordinate matches the story
+    /// height (within 0.01 m tolerance).  The forces are **added** to any
+    /// existing nodal loads on those nodes.
+    pub(crate) fn apply_lateral_loads(&mut self) {
+        let Some(model) = self.project.model.clone() else {
+            self.messages
+                .push(AppMessage::warning("No model loaded.".to_string()));
+            return;
+        };
+        let state = self.lateral_load.clone();
+        let state = &state;
+        if state.stories.is_empty() {
+            self.messages
+                .push(AppMessage::warning("No stories defined.".to_string()));
+            return;
+        }
+
+        // Compute story forces.
+        let forces: Vec<f64> = if state.seismic {
+            let stories: Vec<structural_analysis::Story> = state
+                .stories
+                .iter()
+                .filter_map(|(h, w)| structural_analysis::Story::new(*h, *w).ok())
+                .collect();
+            if stories.is_empty() {
+                self.messages
+                    .push(AppMessage::warning("Invalid story parameters.".to_string()));
+                return;
+            }
+            let code = if state.use_gb_code {
+                structural_analysis::SeismicCode::Gb50011 {
+                    alpha1: state.alpha1,
+                }
+            } else {
+                structural_analysis::SeismicCode::Asce7 {
+                    sds: state.sds,
+                    sd1: if state.sd1 > 0.0 {
+                        Some(state.sd1)
+                    } else {
+                        None
+                    },
+                }
+            };
+            let seismic = structural_analysis::SeismicLoad::new(
+                stories,
+                state.period,
+                state.importance_factor,
+                state.response_modification,
+                code,
+            );
+            if let Err(e) = seismic.validate() {
+                self.messages
+                    .push(AppMessage::warning(format!("Seismic parameter error: {e}")));
+                return;
+            }
+            seismic.story_forces()
+        } else {
+            let wind_stories: Vec<structural_analysis::WindStory> = state
+                .stories
+                .iter()
+                .filter_map(|(h, w)| structural_analysis::WindStory::new(*h, *w).ok())
+                .collect();
+            if wind_stories.is_empty() {
+                self.messages.push(AppMessage::warning(
+                    "Invalid wind story parameters.".to_string(),
+                ));
+                return;
+            }
+            let wind = structural_analysis::WindLoad::new(
+                wind_stories,
+                state.basic_speed,
+                state.air_density,
+                state.shape_coefficient,
+            );
+            if let Err(e) = wind.validate() {
+                self.messages
+                    .push(AppMessage::warning(format!("Wind parameter error: {e}")));
+                return;
+            }
+            wind.story_forces()
+        };
+
+        // Auto-detect story nodes by z-coordinate and apply forces.
+        let axis = if state.dir_x {
+            structural_analysis::GlobalAxis::X
+        } else {
+            structural_analysis::GlobalAxis::Y
+        };
+        let tol = 0.01;
+        let mut total_applied = 0.0_f64;
+        let mut n_loaded = 0_usize;
+
+        let mut new_model = model;
+        for ((story_h, _), force) in state.stories.iter().zip(forces.iter()) {
+            if force.abs() < 1e-12 {
+                continue;
+            }
+            // Find nodes at this story height.
+            let node_ids: Vec<_> = new_model
+                .nodes()
+                .iter()
+                .filter(|n| (n.z - story_h).abs() < tol)
+                .map(|n| n.id)
+                .collect();
+            if node_ids.is_empty() {
+                continue;
+            }
+            let per_node = force / node_ids.len() as f64;
+            let (fx, fy, fz) = axis.components(per_node);
+            for nid in node_ids {
+                let existing = new_model.nodal_load(nid).cloned().unwrap_or_default();
+                let combined = NodalLoadSpec::new(
+                    existing.fx + fx,
+                    existing.fy + fy,
+                    existing.fz + fz,
+                    existing.mx,
+                    existing.my,
+                    existing.mz,
+                );
+                if let Err(e) = new_model.set_nodal_load(nid, combined) {
+                    self.messages.push(AppMessage::warning(format!(
+                        "Failed to set load: {}",
+                        e.message()
+                    )));
+                    return;
+                }
+                n_loaded += 1;
+            }
+            total_applied += force;
+        }
+
+        let label = if state.seismic { "seismic" } else { "wind" };
+        self.commit_edit(new_model, format!("Apply {label} lateral loads"));
+        self.messages.push(AppMessage::info(format!(
+            "Applied {total_applied:.0} N lateral load to {n_loaded} nodes \
+             ({} stories, {label} mode).",
+            state.stories.len()
+        )));
     }
 
     /// Clear the project to the empty state.

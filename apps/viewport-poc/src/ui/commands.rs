@@ -1204,14 +1204,16 @@ mod tests {
     #[test]
     fn export_html_report_disabled_until_a_result_exists() {
         let app = empty_app();
-        assert!(app
-            .command_disabled_reason(Command::ExportHtmlReport)
-            .is_some());
+        assert!(
+            app.command_disabled_reason(Command::ExportHtmlReport)
+                .is_some()
+        );
 
         let app = solved_app();
-        assert!(app
-            .command_disabled_reason(Command::ExportHtmlReport)
-            .is_none());
+        assert!(
+            app.command_disabled_reason(Command::ExportHtmlReport)
+                .is_none()
+        );
     }
 
     #[test]
@@ -1230,6 +1232,44 @@ mod tests {
         let app = empty_app();
         let err = app.build_html_report().unwrap_err();
         assert!(err.contains("No current analysis result"));
+    }
+
+    // ── Lateral load generator ──
+
+    #[test]
+    fn lateral_load_applies_seismic_forces_to_matching_nodes() {
+        let mut app = solved_app();
+        // The portal model has all nodes at z = 0; use a story at z = 0
+        // to verify that forces are applied to matching nodes.
+        app.lateral_load.seismic = true;
+        app.lateral_load.use_gb_code = false;
+        app.lateral_load.stories = vec![(0.0, 1.0e6)];
+        app.lateral_load.sds = 0.4;
+        app.lateral_load.sd1 = 0.0;
+        app.lateral_load.period = 0.4;
+        app.lateral_load.importance_factor = 1.0;
+        app.lateral_load.response_modification = 8.0;
+        app.lateral_load.dir_x = true;
+
+        let n_before = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .nodal_loads_all()
+            .len();
+        app.apply_lateral_loads();
+        let n_after = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .nodal_loads_all()
+            .len();
+        assert!(
+            n_after > n_before,
+            "lateral load should have added nodal loads ({n_before} → {n_after})"
+        );
     }
 
     #[test]
