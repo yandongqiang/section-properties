@@ -1659,6 +1659,32 @@ impl ViewportApp {
         }
     }
 
+    ///Duplicate a load case and all its loads (undoable engineering edit).
+    pub(crate) fn duplicate_load_case(
+        &mut self,
+        source: LoadCaseId,
+        name: &str,
+    ) -> Result<LoadCaseId, String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".into());
+        };
+        let source_name = model
+            .load_case(source)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| format!("#{}", source.0));
+        let mut candidate = model.clone();
+        match candidate.duplicate_load_case(source, name) {
+            Ok(id) => {
+                self.commit_edit(
+                    candidate,
+                    format!("Duplicate load case {source_name} \u{2192} {name}"),
+                );
+                Ok(id)
+            }
+            Err(e) => Err(e.message()),
+        }
+    }
+
     ///Toggle a load case's self-weight option (undoable engineering edit).
     pub(crate) fn set_case_self_weight(&mut self, id: LoadCaseId, on: bool) -> Result<(), String> {
         let Some(model) = self.project.model.as_ref() else {
@@ -1940,6 +1966,25 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
         {
             app.messages
                 .push(viewport_poc::app_state::AppMessage::error(e));
+        }
+        if ui.button("Duplicate").clicked() {
+            let name = if app.new_case_name.trim().is_empty() {
+                let base = app
+                    .project
+                    .model
+                    .as_ref()
+                    .and_then(|m| m.load_case(active).map(|c| c.name.clone()))
+                    .unwrap_or_else(|| "Case".to_string());
+                format!("{base} (copy)")
+            } else {
+                app.new_case_name.clone()
+            };
+            if let Err(e) = app.duplicate_load_case(active, &name) {
+                app.messages
+                    .push(viewport_poc::app_state::AppMessage::error(e));
+            } else {
+                app.new_case_name.clear();
+            }
         }
     });
     ui.separator();

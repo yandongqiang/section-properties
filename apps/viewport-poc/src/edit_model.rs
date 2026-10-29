@@ -3707,6 +3707,93 @@ impl EditModel {
         Ok(())
     }
 
+    /// Duplicate a load case **and all its loads** into a new case.
+    ///
+    /// The new case gets the supplied name and a copy of every load tagged
+    /// with the source case: nodal loads, member uniform/point/temperature/
+    /// trapezoidal loads, shell pressures and solid body loads.  The self-weight
+    /// flag is copied too.  The new case becomes active.
+    pub fn duplicate_load_case(
+        &mut self,
+        source: LoadCaseId,
+        name: &str,
+    ) -> Result<LoadCaseId, EditError> {
+        if self.load_case(source).is_none() {
+            return Err(EditError::LoadCaseNotFound(source));
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(EditError::InvalidSection(
+                "load case name must not be empty".to_string(),
+            ));
+        }
+        let self_weight = self
+            .load_cases
+            .iter()
+            .find(|c| c.id == source)
+            .map(|c| c.self_weight)
+            .unwrap_or(false);
+        let new_id = LoadCaseId(self.next_case_id);
+        self.next_case_id += 1;
+        self.load_cases.push(EditLoadCase {
+            id: new_id,
+            name: name.to_string(),
+            self_weight,
+        });
+        let new_nodal: Vec<_> = self
+            .nodal_loads
+            .iter()
+            .filter(|(_, _, c)| *c == source)
+            .map(|(n, l, _)| (*n, *l, new_id))
+            .collect();
+        self.nodal_loads.extend(new_nodal);
+        let new_uniform: Vec<_> = self
+            .member_uniform_loads
+            .iter()
+            .filter(|(_, _, c)| *c == source)
+            .map(|(m, l, _)| (*m, *l, new_id))
+            .collect();
+        self.member_uniform_loads.extend(new_uniform);
+        let new_point: Vec<_> = self
+            .member_point_loads
+            .iter()
+            .filter(|(_, _, c)| *c == source)
+            .map(|(m, l, _)| (*m, *l, new_id))
+            .collect();
+        self.member_point_loads.extend(new_point);
+        let new_temp: Vec<_> = self
+            .member_temperature_loads
+            .iter()
+            .filter(|(_, _, c)| *c == source)
+            .map(|(m, l, _)| (*m, *l, new_id))
+            .collect();
+        self.member_temperature_loads.extend(new_temp);
+        let new_trap: Vec<_> = self
+            .member_trapezoidal_loads
+            .iter()
+            .filter(|(_, _, c)| *c == source)
+            .map(|(m, l, _)| (*m, *l, new_id))
+            .collect();
+        self.member_trapezoidal_loads.extend(new_trap);
+        let new_shell: Vec<_> = self
+            .shell_pressures
+            .iter()
+            .filter(|(_, _, c)| *c == source)
+            .map(|(s, p, _)| (*s, *p, new_id))
+            .collect();
+        self.shell_pressures.extend(new_shell);
+        let new_solid: Vec<_> = self
+            .solid_loads
+            .iter()
+            .filter(|(_, _, _, c)| *c == source)
+            .map(|(s, d, f, _)| (*s, *d, *f, new_id))
+            .collect();
+        self.solid_loads.extend(new_solid);
+        self.active_case = new_id;
+        self.bump_revision();
+        Ok(new_id)
+    }
+
     /// Toggle the self-weight option on a load case.
     ///
     /// When enabled, solving that case adds `density × g × A` global `-Y`
@@ -6927,6 +7014,51 @@ mod tests {
         m.set_case_self_weight(LoadCaseId(0), true).unwrap();
         assert_eq!(m.revision(), rev);
         assert!(m.set_case_self_weight(LoadCaseId(5), true).is_err());
+    }
+
+    #[test]
+    fn duplicate_load_case_copies_all_loads() {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let mem = m.add_member(a, b).unwrap();
+        m.set_nodal_load(b, NodalLoadSpec::new(2e3, 0.0, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -1e3, 0.0))
+            .unwrap();
+        m.add_member_point_load(mem, MemberPointLoad3D::new(0.5, 0.0, -3e3, 0.0))
+            .unwrap();
+        m.set_case_self_weight(LoadCaseId(0), true).unwrap();
+
+        let new = m.duplicate_load_case(LoadCaseId(0), "LL").unwrap();
+        assert_eq!(m.n_load_cases(), 2);
+        assert_eq!(m.active_case(), new);
+        assert_eq!(m.load_case(new).unwrap().name, "LL");
+        assert!(m.load_case(new).unwrap().self_weight);
+
+        m.set_active_case(new).unwrap();
+        assert_eq!(m.nodal_load(b).unwrap().fx, 2e3);
+        assert_eq!(m.member_uniform_load(mem).unwrap().qy, -1e3);
+        let pts = m.member_point_loads_for(mem);
+        assert_eq!(pts.len(), 1);
+        assert_eq!(pts[0].fy, -3e3);
+
+        m.set_active_case(LoadCaseId(0)).unwrap();
+        assert_eq!(m.nodal_load(b).unwrap().fx, 2e3);
+        assert_eq!(m.member_uniform_load(mem).unwrap().qy, -1e3);
+    }
+
+    #[test]
+    fn duplicate_load_case_rejects_empty_name() {
+        let mut m = EditModel::new();
+        assert!(m.duplicate_load_case(LoadCaseId(0), "").is_err());
+        assert!(m.duplicate_load_case(LoadCaseId(0), "  ").is_err());
+    }
+
+    #[test]
+    fn duplicate_load_case_rejects_unknown_source() {
+        let mut m = EditModel::new();
+        assert!(m.duplicate_load_case(LoadCaseId(9), "LL").is_err());
     }
 
     #[test]
