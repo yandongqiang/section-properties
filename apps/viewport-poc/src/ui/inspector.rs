@@ -965,6 +965,30 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     app.display.deformation_scale = 100.0;
                 }
                 ui.separator();
+                ui.label(egui::RichText::new("Animation").strong());
+                ui.horizontal(|ui| {
+                    let label = if app.animation.playing {
+                        "Pause"
+                    } else {
+                        "Play"
+                    };
+                    if ui.button(label).clicked() {
+                        app.animation.playing = !app.animation.playing;
+                        if !app.animation.playing {
+                            app.animation.time = 0.0;
+                        }
+                    }
+                    if ui.button("Stop").clicked() {
+                        app.animation.playing = false;
+                        app.animation.time = 0.0;
+                    }
+                });
+                ui.add(
+                    egui::Slider::new(&mut app.animation.period, 0.5..=10.0)
+                        .text("Period (s)")
+                        .fixed_decimals(1),
+                );
+                ui.separator();
             }
             if app.display.mode == ResultViewMode::Contour {
                 ui.horizontal(|ui| {

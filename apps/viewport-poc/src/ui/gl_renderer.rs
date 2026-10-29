@@ -868,7 +868,7 @@ impl GlGeometry {
         if display.mode == ResultViewMode::Deformed
             && let Some(res) = result
         {
-            let scale = display.deformation_scale;
+            let scale = display.deformation_scale * display.animation_factor;
             let deformed = scene.deformed_positions(&res.displacements, scale);
             for mi in 0..scene.n_members() {
                 if scene

@@ -886,7 +886,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             && app.display.mode == ResultViewMode::Deformed
             && let Some(result) = app.analysis_result()
         {
-            let scale = app.display.deformation_scale;
+            let scale = app.display.deformation_scale * app.display.animation_factor;
             let deformed = scene.deformed_positions(&result.displacements, scale);
             let stroke = egui::Stroke::new(1.5_f32, pal.def_member);
             for &mi in &order {

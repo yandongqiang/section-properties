@@ -145,6 +145,8 @@ struct ViewportApp {
     auto_combo_standard: viewport_poc::auto_combo::CombinationStandard,
     /// Moving-load analysis state (lane members, vehicle axles, results).
     moving_load: MovingLoadState,
+    /// Deformation animation state (play/pause, time, speed).
+    animation: AnimationState,
     /// Combination currently open in the combination term editor.
     editing_combination: Option<viewport_poc::edit_model::LoadCaseId>,
     /// Staged combination terms `(case, factor)` for the term editor; the
@@ -183,6 +185,53 @@ impl Default for MovingLoadState {
             direction: [0.0, 0.0, -1.0],
             envelope: Vec::new(),
             min_max: None,
+        }
+    }
+}
+
+/// Deformation animation state for the viewport.
+#[derive(Clone)]
+struct AnimationState {
+    /// Whether animation is currently playing.
+    playing: bool,
+    /// Accumulated animation time [s].
+    time: f64,
+    /// Animation cycle period [s] — one full 0→max→0 cycle.
+    period: f64,
+}
+
+impl Default for AnimationState {
+    fn default() -> Self {
+        Self {
+            playing: false,
+            time: 0.0,
+            period: 3.0,
+        }
+    }
+}
+
+impl AnimationState {
+    /// Advance the animation by `dt` seconds.
+    fn advance(&mut self, dt: f64) {
+        if self.playing {
+            self.time += dt;
+            if self.time > self.period {
+                self.time -= self.period;
+            }
+        }
+    }
+
+    /// Current animation factor in [0, 1]: a triangle wave that
+    /// goes 0 → 1 → 0 over one period.
+    fn factor(&self) -> f64 {
+        if !self.playing {
+            return 1.0;
+        }
+        let phase = self.time / self.period;
+        if phase < 0.5 {
+            2.0 * phase
+        } else {
+            2.0 * (1.0 - phase)
         }
     }
 }
@@ -465,6 +514,14 @@ impl eframe::App for ViewportApp {
         }
 
         self.handle_shortcuts(ctx);
+
+        // Advance the deformation animation and request repaint while playing.
+        let dt = ctx.input(|i| i.unstable_dt);
+        self.animation.advance(dt as f64);
+        self.display.animation_factor = self.animation.factor();
+        if self.animation.playing {
+            ctx.request_repaint();
+        }
 
         // ── Top: the single toolbar (title + menus + modules + chrome) ────
         ui::titlebar::show_title_bar(self, ctx);

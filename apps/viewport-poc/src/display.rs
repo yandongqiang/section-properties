@@ -348,6 +348,9 @@ pub struct ResultDisplayState {
     pub mode: ResultViewMode,
     /// Scale factor for deformed-shape display (1.0 = actual scale).
     pub deformation_scale: f64,
+    /// Transient animation factor [0, 1] applied to `deformation_scale`
+    /// during playback.  Set by the update loop, not persisted.
+    pub animation_factor: f64,
     /// Number of colour bands used by [`ResultViewMode::Contour`].
     pub contour_bands: usize,
     /// Which nodal quantity [`ResultViewMode::Contour`] colours.
@@ -392,6 +395,7 @@ impl Default for ResultDisplayState {
         Self {
             mode: ResultViewMode::Model,
             deformation_scale: 100.0,
+            animation_factor: 1.0,
             contour_bands: 8,
             contour_quantity: ContourQuantity::default(),
             show_undeformed: true,
