@@ -112,6 +112,7 @@ impl ViewportApp {
             auto_combo_standard: viewport_poc::auto_combo::CombinationStandard::Gb50068,
             moving_load: Default::default(),
             animation: Default::default(),
+            stress_xi: 0.5,
         }
     }
 

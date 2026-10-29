@@ -2971,6 +2971,150 @@ fn show_selection_results(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ui.label(format!("  y = ({:.4}, {:.4}, {:.4})", y[0], y[1], y[2]));
                 ui.label(format!("  z = ({:.4}, {:.4}, {:.4})", z[0], z[1], z[2]));
             }
+            show_section_stress(app, ui, idx);
+        });
+}
+
+// ──── Section stress distribution (σ = N/A + Mz·y/Iz + My·z/Iy) —————————————————————————————————————
+fn show_section_stress(app: &mut ViewportApp, ui: &mut egui::Ui, member_idx: usize) {
+    egui::CollapsingHeader::new("Section stress \u{3c3} = N/A + Mz\u{00b7}y/Iz + My\u{00b7}z/Iy")
+        .default_open(false)
+        .show(ui, |ui| {
+            let Some(s) = &app.scene else {
+                return;
+            };
+            let Some(r) = app.project.analysis_result() else {
+                ui.label("(no current result \u{2014} solve first)");
+                return;
+            };
+            let Some(section) = s.member_section(member_idx) else {
+                return;
+            };
+            let Some(length) = s.member_length(member_idx) else {
+                return;
+            };
+
+            let area = section.area;
+            let iy = section.iy;
+            let iz = section.iz;
+            if !(area > 0.0 && iy > 0.0 && iz > 0.0) {
+                return;
+            }
+
+            let mut xi = app.stress_xi;
+            ui.horizontal(|ui| {
+                ui.label("Position:");
+                ui.add(
+                    egui::Slider::new(&mut xi, 0.0..=1.0)
+                        .fixed_decimals(2)
+                        .suffix("\u{3c7}"),
+                );
+            });
+            app.stress_xi = xi;
+            let x_pos = xi * length;
+            ui.label(format!("x = {:.3} m ({:.0}%)", x_pos, xi * 100.0));
+
+            let Some(forces) = s.member_section_forces(member_idx, xi, r) else {
+                ui.label("(no section forces at this position)");
+                return;
+            };
+
+            ui.separator();
+            ui.label("Internal forces:");
+            egui::Grid::new("section_stress_forces")
+                .num_columns(2)
+                .spacing([8.0, 3.0])
+                .show(ui, |ui| {
+                    ui.label("N (axial):");
+                    ui.label(fmt(forces.n));
+                    ui.end_row();
+                    ui.label("My (bend y):");
+                    ui.label(fmt(forces.my));
+                    ui.end_row();
+                    ui.label("Mz (bend z):");
+                    ui.label(fmt(forces.mz));
+                    ui.end_row();
+                });
+
+            ui.separator();
+            ui.label("Section properties:");
+            let (dim_y, dim_z) = viewport_poc::scene::equivalent_rectangle(area, iy, iz, length);
+            egui::Grid::new("section_stress_props")
+                .num_columns(2)
+                .spacing([8.0, 3.0])
+                .show(ui, |ui| {
+                    ui.label("A:");
+                    ui.label(format!("{:.4e} m\u{00b2}", area));
+                    ui.end_row();
+                    ui.label("Iy:");
+                    ui.label(format!("{:.4e} m\u{2074}", iy));
+                    ui.end_row();
+                    ui.label("Iz:");
+                    ui.label(format!("{:.4e} m\u{2074}", iz));
+                    ui.end_row();
+                    ui.label("Equiv. rect:");
+                    ui.label(format!(
+                        "{:.1}\u{00d7}{:.1} mm (y\u{00d7}z)",
+                        dim_y * 1000.0,
+                        dim_z * 1000.0
+                    ));
+                    ui.end_row();
+                });
+
+            ui.separator();
+            let n = forces.n;
+            let mz = forces.mz;
+            let my = forces.my;
+            let half_y = dim_y / 2.0;
+            let half_z = dim_z / 2.0;
+            let sigma_axial = n / area;
+            let sigma_mz = mz * half_y / iz;
+            let sigma_my = my * half_z / iy;
+
+            let corners = [
+                ("+y,+z", sigma_axial + sigma_mz + sigma_my),
+                ("+y,\u{2212}z", sigma_axial + sigma_mz - sigma_my),
+                ("\u{2212}y,+z", sigma_axial - sigma_mz + sigma_my),
+                ("\u{2212}y,\u{2212}z", sigma_axial - sigma_mz - sigma_my),
+            ];
+            let sigma_max = sigma_axial + sigma_mz.abs() + sigma_my.abs();
+            let sigma_min = sigma_axial - sigma_mz.abs() - sigma_my.abs();
+
+            ui.label(egui::RichText::new("Stress at extreme fibres:").strong());
+            egui::Grid::new("section_stress_corners")
+                .num_columns(2)
+                .spacing([8.0, 3.0])
+                .show(ui, |ui| {
+                    for (label, sigma) in &corners {
+                        ui.label(format!("  {}:", label));
+                        ui.label(fmt(*sigma));
+                        ui.end_row();
+                    }
+                });
+
+            ui.separator();
+            let text = TextPalette::for_theme(app.dark_mode);
+            ui.horizontal(|ui| {
+                ui.label("\u{3c3}_max:");
+                let cmax = if sigma_max >= 0.0 {
+                    text.ok
+                } else {
+                    text.stale
+                };
+                ui.label(egui::RichText::new(fmt(sigma_max)).color(cmax));
+                ui.label("Pa");
+            });
+            ui.horizontal(|ui| {
+                ui.label("\u{3c3}_min:");
+                let cmin = if sigma_min < 0.0 { text.stale } else { text.ok };
+                ui.label(egui::RichText::new(fmt(sigma_min)).color(cmin));
+                ui.label("Pa");
+            });
+
+            let range = (sigma_max - sigma_min).abs();
+            if range > 0.0 {
+                ui.label(format!("Range: {:.4e} Pa ({:.2} MPa)", range, range / 1e6));
+            }
         });
 }
 
