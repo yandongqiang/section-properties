@@ -166,6 +166,29 @@ impl ViewportApp {
         self.project.analysis_result()
     }
 
+    /// The tension-only cable result, or `None` when not a cable analysis or
+    /// results are stale.
+    pub(crate) fn cable_result(&self) -> Option<&structural_analysis::CableAnalysisResult> {
+        self.project.cable_result()
+    }
+
+    /// A flat 6-DOF-per-node displacement field suitable for viewport
+    /// rendering, from either the frame result or the cable result.
+    ///
+    /// For cable analysis the 3-DOF translational displacements are padded
+    /// with zero rotations to match the 6-DOF layout the viewport expects.
+    pub(crate) fn displacement_field(&self) -> Option<Vec<f64>> {
+        if let Some(result) = self.analysis_result() {
+            return Some(result.displacements.clone());
+        }
+        let cable = self.cable_result()?;
+        let mut flat = Vec::with_capacity(cable.displacements.len() * 6);
+        for d in &cable.displacements {
+            flat.extend_from_slice(&[d[0], d[1], d[2], 0.0, 0.0, 0.0]);
+        }
+        Some(flat)
+    }
+
     /// Whether the analysis may be run.
     ///
     /// Single source of truth for the enabled state of every run control —

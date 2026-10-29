@@ -10,9 +10,9 @@ use std::sync::Arc;
 use section_properties::SolverSelection;
 use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
-    EnvelopeGoverning, EnvelopeSource, ExcitationDirection, FrameAnalysisResult3D,
-    FrameEnvelopeResult3D, FrameLoadCase3D, FrameLoadCombination3D, FrameModel3D, LoadSource,
-    ModalCombination, ResponseSpectrum,
+    CableAnalysisResult, CableModel, EnvelopeGoverning, EnvelopeSource, ExcitationDirection,
+    FrameAnalysisResult3D, FrameEnvelopeResult3D, FrameLoadCase3D, FrameLoadCombination3D,
+    FrameModel3D, LoadSource, ModalCombination, ResponseSpectrum,
 };
 
 use crate::display;
@@ -188,16 +188,23 @@ pub enum AnalysisKind {
     Buckling,
     /// Response-spectrum analysis of a design spectrum.
     ResponseSpectrum,
+    /// Tension-only (cable) analysis via active-set iteration.
+    ///
+    /// All members are treated as axial-only tension elements: a member that
+    /// would go into compression is slackened (removed from the stiffness) and
+    /// the system is re-solved until no active cable is in compression.
+    Cable,
 }
 
 impl AnalysisKind {
     /// All analysis types in menu order.
-    pub const ALL: [AnalysisKind; 5] = [
+    pub const ALL: [AnalysisKind; 6] = [
         AnalysisKind::Static,
         AnalysisKind::StaticWithPDelta,
         AnalysisKind::Modal,
         AnalysisKind::Buckling,
         AnalysisKind::ResponseSpectrum,
+        AnalysisKind::Cable,
     ];
 
     /// Short label for the GUI combo box.
@@ -208,6 +215,7 @@ impl AnalysisKind {
             AnalysisKind::Modal => "Modal",
             AnalysisKind::Buckling => "Buckling",
             AnalysisKind::ResponseSpectrum => "Response spectrum",
+            AnalysisKind::Cable => "Cable (tension-only)",
         }
     }
 
@@ -229,6 +237,9 @@ impl AnalysisKind {
             }
             AnalysisKind::ResponseSpectrum => {
                 "Peak response to a design spectrum in one direction (modal superposition)."
+            }
+            AnalysisKind::Cable => {
+                "Tension-only active-set iteration: members in compression are slackened and re-solved."
             }
         }
     }
@@ -353,6 +364,8 @@ pub struct AnalysisResult {
     pub cases: Vec<CaseResult>,
     /// Per-combination results, in model combination order.
     pub combinations: Vec<ComboResult>,
+    /// Tension-only cable result (populated only when `kind == Cable`).
+    pub cable: Option<CableAnalysisResult>,
     solved_revision: u64,
     solved_backend: SolverBackend,
     kind: AnalysisKind,
@@ -744,10 +757,32 @@ impl AnalysisResult {
         Self {
             cases,
             combinations,
+            cable: None,
             solved_revision,
             solved_backend,
             kind,
         }
+    }
+
+    /// Construct an analysis result holding a tension-only cable solution.
+    pub fn new_cable(
+        cable: CableAnalysisResult,
+        solved_revision: u64,
+        solved_backend: SolverBackend,
+    ) -> Self {
+        Self {
+            cases: Vec::new(),
+            combinations: Vec::new(),
+            cable: Some(cable),
+            solved_revision,
+            solved_backend,
+            kind: AnalysisKind::Cable,
+        }
+    }
+
+    /// The tension-only cable result, if this is a cable analysis.
+    pub fn cable_result(&self) -> Option<&CableAnalysisResult> {
+        self.cable.as_ref()
     }
 
     /// Model revision this result was solved from.
@@ -1145,7 +1180,8 @@ impl Project {
                     AnalysisKind::Static | AnalysisKind::StaticWithPDelta => "Case ",
                     AnalysisKind::Modal
                     | AnalysisKind::Buckling
-                    | AnalysisKind::ResponseSpectrum => "",
+                    | AnalysisKind::ResponseSpectrum
+                    | AnalysisKind::Cable => "",
                 };
                 format!("{prefix}{}", c.name)
             }
@@ -1369,6 +1405,7 @@ impl Project {
             AnalysisKind::Modal => self.run_modal_analysis(),
             AnalysisKind::Buckling => self.run_buckling_analysis(),
             AnalysisKind::ResponseSpectrum => self.run_response_spectrum_analysis(),
+            AnalysisKind::Cable => self.run_cable_analysis(),
         }
     }
 
@@ -2130,6 +2167,99 @@ impl Project {
         ));
         self.fixup_result_selection();
         Ok(())
+    }
+
+    /// Tension-only (cable) analysis via active-set iteration.
+    ///
+    /// All frame members are treated as axial-only tension elements.  The
+    /// active load case's nodal loads are applied; supports contribute
+    /// translational restraints only (rotations are irrelevant for a 3-DOF
+    /// cable model).  The result is stored via [`AnalysisResult::new_cable`].
+    fn run_cable_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+        let case = edit.active_case();
+
+        let mut cable_model = CableModel::new();
+        cable_model.set_solver(backend.to_selection());
+
+        // Nodes — add in edit-model order so indices align.
+        for n in edit.nodes() {
+            cable_model
+                .add_node(n.x, n.y, n.z)
+                .map_err(|e| format!("{e}"))?;
+        }
+
+        // Cables — one per member, using E and area from the baked section.
+        for m in edit.members() {
+            let i = edit
+                .node_index(m.node_i)
+                .ok_or("member references a missing node")?;
+            let j = edit
+                .node_index(m.node_j)
+                .ok_or("member references a missing node")?;
+            let e = m.section.E();
+            let area = m.section.area();
+            if !e.is_finite() || e <= 0.0 {
+                return Err(format!("member has invalid Young's modulus: {e}"));
+            }
+            if !area.is_finite() || area <= 0.0 {
+                return Err(format!("member has invalid cross-sectional area: {area}"));
+            }
+            cable_model
+                .add_cable(i, j, e, area)
+                .map_err(|e| format!("{e}"))?;
+        }
+
+        // Restraints — translational DOFs only (cable model is 3-DOF per node).
+        for (node_id, spec) in edit.supports() {
+            let idx = edit
+                .node_index(*node_id)
+                .ok_or("support references a missing node")?;
+            let ux = spec.dof(structural_analysis::Dof3D::Ux);
+            let uy = spec.dof(structural_analysis::Dof3D::Uy);
+            let uz = spec.dof(structural_analysis::Dof3D::Uz);
+            if ux.is_some() {
+                cable_model
+                    .fix(idx, [true, false, false])
+                    .map_err(|e| format!("{e}"))?;
+            }
+            if uy.is_some() {
+                cable_model
+                    .fix(idx, [false, true, false])
+                    .map_err(|e| format!("{e}"))?;
+            }
+            if uz.is_some() {
+                cable_model
+                    .fix(idx, [false, false, true])
+                    .map_err(|e| format!("{e}"))?;
+            }
+        }
+
+        // Nodal loads from the active load case.
+        for (node_id, load) in edit.nodal_loads_in(case) {
+            let idx = edit
+                .node_index(node_id)
+                .ok_or("nodal load references a missing node")?;
+            cable_model
+                .nodal_load(idx, load.fx, load.fy, load.fz)
+                .map_err(|e| format!("{e}"))?;
+        }
+
+        let result = cable_model.solve().map_err(|e| format!("{e}"))?;
+        self.analysis = Some(AnalysisResult::new_cable(result, revision, backend));
+        self.fixup_result_selection();
+        Ok(())
+    }
+
+    /// The tension-only cable result, or `None` when results are stale or
+    /// the current analysis is not a cable analysis.
+    pub fn cable_result(&self) -> Option<&CableAnalysisResult> {
+        if self.analysis_status() != AnalysisStatus::Current {
+            return None;
+        }
+        self.analysis.as_ref()?.cable_result()
     }
 
     /// Point the display selection at a solved result after a solve.
@@ -3482,7 +3612,8 @@ mod tests {
                 AnalysisKind::StaticWithPDelta,
                 AnalysisKind::Modal,
                 AnalysisKind::Buckling,
-                AnalysisKind::ResponseSpectrum
+                AnalysisKind::ResponseSpectrum,
+                AnalysisKind::Cable
             ]
         );
     }
@@ -3576,6 +3707,92 @@ mod tests {
         p.solve().unwrap();
         assert_eq!(p.analysis_status(), AnalysisStatus::Current);
         assert_eq!(p.analysis.as_ref().unwrap().kind(), AnalysisKind::Static);
+    }
+
+    // ── Analysis type (cable / tension-only) ──
+
+    #[test]
+    fn cable_analysis_produces_tension_result() {
+        let mut p = Project::empty();
+        let mut m = EditModel::new();
+        let top = m.add_node(0.0, 0.0, 3.0).unwrap();
+        let bot = m.add_node(0.0, 0.0, 0.0).unwrap();
+        m.fix_node(top).unwrap();
+        // Constrain the free end in x/y so the cable is not a mechanism;
+        // only z (along the cable) is left free for the axial stretch.
+        m.fix_dof(bot, structural_analysis::Dof3D::Ux).unwrap();
+        m.fix_dof(bot, structural_analysis::Dof3D::Uy).unwrap();
+        let member = m.add_member(top, bot).unwrap();
+        m.set_member_ref_vec(member, [1.0, 0.0, 0.0]).unwrap();
+        // Steel rod, 1 cm² cross-section.
+        m.set_member_section(member, 2.1e11, 8.0e10, 1.0e-4, 8.33e-10, 8.33e-10, 1.67e-9)
+            .unwrap();
+        // 1 kN downward load at the free end → cable in tension.
+        m.set_nodal_load(bot, NodalLoadSpec::new(0.0, 0.0, -1.0e3, 0.0, 0.0, 0.0))
+            .unwrap();
+        p.load_model("Cable".into(), m);
+        p.set_analysis_kind(AnalysisKind::Cable);
+        p.solve().unwrap();
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        let cable = p.cable_result().expect("cable result should be available");
+        assert_eq!(cable.axial_forces.len(), 1);
+        // Tension-positive: a downward load on a vertical cable produces
+        // positive axial force (tension).
+        assert!(
+            cable.axial_forces[0] > 0.0,
+            "cable should be in tension, got {}",
+            cable.axial_forces[0]
+        );
+        assert!(cable.active[0], "cable should be active (taut)");
+        assert_eq!(
+            cable.iterations, 1,
+            "single cable in tension converges in one iteration"
+        );
+    }
+
+    #[test]
+    fn cable_analysis_slack_cable_goes_inactive() {
+        let mut p = Project::empty();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(3.0, 0.0, 0.0).unwrap();
+        // Fix both ends.
+        m.fix_node(a).unwrap();
+        m.fix_node(b).unwrap();
+        let member = m.add_member(a, b).unwrap();
+        m.set_member_ref_vec(member, [0.0, 0.0, 1.0]).unwrap();
+        m.set_member_section(member, 2.1e11, 8.0e10, 1.0e-4, 8.33e-10, 8.33e-10, 1.67e-9)
+            .unwrap();
+        // Upward load at mid-span would put the cable in compression if it
+        // were active; the active-set iteration should deactivate it.
+        // Add a mid-span node with the load.
+        let mid = m.add_node(1.5, 0.0, 0.0).unwrap();
+        m.set_nodal_load(mid, NodalLoadSpec::new(0.0, 0.0, 1.0e3, 0.0, 0.0, 0.0))
+            .unwrap();
+        // Replace the single member with two cables: a-mid and mid-b.
+        // (Remove the first member by building a fresh model.)
+        let mut m2 = EditModel::new();
+        let a2 = m2.add_node(0.0, 0.0, 0.0).unwrap();
+        let mid2 = m2.add_node(1.5, 0.0, 0.0).unwrap();
+        let b2 = m2.add_node(3.0, 0.0, 0.0).unwrap();
+        m2.fix_node(a2).unwrap();
+        m2.fix_node(b2).unwrap();
+        let m1 = m2.add_member(a2, mid2).unwrap();
+        let m2_id = m2.add_member(mid2, b2).unwrap();
+        m2.set_member_ref_vec(m1, [0.0, 0.0, 1.0]).unwrap();
+        m2.set_member_ref_vec(m2_id, [0.0, 0.0, 1.0]).unwrap();
+        m2.set_member_section(m1, 2.1e11, 8.0e10, 1.0e-4, 8.33e-10, 8.33e-10, 1.67e-9)
+            .unwrap();
+        m2.set_member_section(m2_id, 2.1e11, 8.0e10, 1.0e-4, 8.33e-10, 8.33e-10, 1.67e-9)
+            .unwrap();
+        m2.set_nodal_load(mid2, NodalLoadSpec::new(0.0, 0.0, 1.0e3, 0.0, 0.0, 0.0))
+            .unwrap();
+        p.load_model("Slack".into(), m2);
+        p.set_analysis_kind(AnalysisKind::Cable);
+        // Both ends fixed, upward load at mid-span: cables would be in
+        // compression, so both go slack.  With all cables slack the system
+        // is a mechanism (mid node free), so the solve should fail.
+        assert!(p.solve().is_err());
     }
 
     // ── Analysis type (buckling) ──

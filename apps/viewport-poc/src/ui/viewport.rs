@@ -884,10 +884,10 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // depth-tested solids (see `GlGeometry::build`).
         if !use_gpu
             && app.display.mode == ResultViewMode::Deformed
-            && let Some(result) = app.analysis_result()
+            && let Some(disp) = app.displacement_field()
         {
             let scale = app.display.deformation_scale * app.display.animation_factor;
-            let deformed = scene.deformed_positions(&result.displacements, scale);
+            let deformed = scene.deformed_positions(&disp, scale);
             let stroke = egui::Stroke::new(1.5_f32, pal.def_member);
             for &mi in &order {
                 if app.display.is_member_hidden(scene.member_ids[mi]) {
@@ -898,9 +898,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 let mut drawn = false;
                 for s in 0..DEFORM_SAMPLES {
                     let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
-                    let Some(pos) =
-                        scene.member_deformed_point(mi, xi, &result.displacements, scale)
-                    else {
+                    let Some(pos) = scene.member_deformed_point(mi, xi, &disp, scale) else {
                         break;
                     };
                     if let Some(q) = prev {

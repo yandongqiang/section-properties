@@ -480,6 +480,7 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 AnalysisKind::Modal => "Run the modal (eigenvalue) solve",
                 AnalysisKind::Buckling => "Run the buckling (eigenvalue) solve",
                 AnalysisKind::ResponseSpectrum => "Run the response-spectrum solve",
+                AnalysisKind::Cable => "Run the tension-only (cable) active-set solve",
             }
         };
         response.on_hover_text(hint)
@@ -603,6 +604,7 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         "Mass = member density \u{00d7} area; peak response is combined over modes."
                     }
                     AnalysisKind::Static | AnalysisKind::StaticWithPDelta => "",
+                    AnalysisKind::Cable => "All members treated as tension-only axial elements.",
                 };
                 ui.label(theme::small(extra).color(text.help));
             }
@@ -732,6 +734,13 @@ fn show_solver_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
 /// Post-solve headline figures. The 3D solver exposes no equilibrium report, ///so none is shown.
 fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
+
+    // Cable analysis has its own result panel.
+    if app.project.analysis_kind() == AnalysisKind::Cable {
+        show_cable_results(app, ui, &text);
+        return;
+    }
+
     egui::CollapsingHeader::new("Results summary")         .default_open(true)         .show(ui, |ui| {
              let Some(result) = app.analysis_result() else {
                  ui.label(                     egui::RichText::new("(no current result \u{2014} run analysis)")                         .color(text.stale),                 );
@@ -756,6 +765,69 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
              ui.label(                 theme::small(                     "Solver returns displacements, reactions and member end forces; it provides no equilibrium/iteration report.",                 )                 .color(text.help),             );
          }
 );
+}
+
+/// Cable (tension-only) analysis results panel.
+fn show_cable_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) {
+    egui::CollapsingHeader::new("Cable results")
+        .default_open(true)
+        .show(ui, |ui| {
+            let Some(result) = app.cable_result() else {
+                ui.label(
+                    egui::RichText::new("(no current result \u{2014} run analysis)")
+                        .color(text.stale),
+                );
+                return;
+            };
+
+            let n_cables = result.axial_forces.len();
+            let n_active = result.n_active();
+            let n_slack = n_cables.saturating_sub(n_active);
+            let max_tension = result.max_tension();
+
+            egui::Grid::new("cable_results_summary")
+                .num_columns(2)
+                .striped(true)
+                .spacing([12.0, 3.0])
+                .show(ui, |ui| {
+                    count_row(ui, "Cables", n_cables);
+                    count_row(ui, "Active (taut)", n_active);
+                    count_row(ui, "Slack", n_slack);
+                    count_row(ui, "Iterations", result.iterations);
+                    value_row(ui, "Max tension (N)", fmt(max_tension));
+                });
+
+            ui.add_space(4.0);
+            ui.label(theme::small("Per-cable axial force (tension positive):").color(text.help));
+
+            egui::Grid::new("cable_forces")
+                .num_columns(3)
+                .striped(true)
+                .spacing([12.0, 3.0])
+                .show(ui, |ui| {
+                    ui.label(theme::small("Cable").strong());
+                    ui.label(theme::small("Force (N)").strong());
+                    ui.label(theme::small("Status").strong());
+                    ui.end_row();
+                    for (i, &force) in result.axial_forces.iter().enumerate() {
+                        let active = result.active[i];
+                        ui.label(format!("#{}", i + 1));
+                        ui.label(fmt(force));
+                        let (status, color) = if active {
+                            ("Taut", text.ok)
+                        } else {
+                            ("Slack", text.stale)
+                        };
+                        ui.label(egui::RichText::new(status).color(color));
+                        ui.end_row();
+                    }
+                });
+
+            if let Some(backend) = app.project.solved_backend() {
+                ui.add_space(2.0);
+                ui.label(format!("Solver backend: {}", backend.label()));
+            }
+        });
 }
 
 /// Aggregated warnings and errors: solver failures plus model-validity ///warnings.  A failed computation is always surfaced, never a silent zero.
@@ -861,7 +933,10 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
         let selected = kind == ActiveResult::Case && active == *id;
         let prefix = match app.project.analysis_kind() {
             AnalysisKind::Static | AnalysisKind::StaticWithPDelta => "Case: ",
-            AnalysisKind::Modal | AnalysisKind::Buckling | AnalysisKind::ResponseSpectrum => "",
+            AnalysisKind::Modal
+            | AnalysisKind::Buckling
+            | AnalysisKind::ResponseSpectrum
+            | AnalysisKind::Cable => "",
         };
         if ui
             .selectable_label(selected, format!("{prefix}{name}"))
