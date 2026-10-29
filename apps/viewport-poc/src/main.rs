@@ -143,6 +143,8 @@ struct ViewportApp {
     new_combo_name: String,
     /// Selected standard for auto-combination generation.
     auto_combo_standard: viewport_poc::auto_combo::CombinationStandard,
+    /// Moving-load analysis state (lane members, vehicle axles, results).
+    moving_load: MovingLoadState,
     /// Combination currently open in the combination term editor.
     editing_combination: Option<viewport_poc::edit_model::LoadCaseId>,
     /// Staged combination terms `(case, factor)` for the term editor; the
@@ -153,6 +155,36 @@ struct ViewportApp {
     materials: viewport_poc::materials::MaterialLibrary,
     /// Library snapshot last written to disk (change detection for saving).
     last_saved_materials: Option<viewport_poc::materials::MaterialLibrary>,
+}
+
+/// State for the moving-load (vehicle envelope) analysis panel.
+#[derive(Clone)]
+struct MovingLoadState {
+    /// Lane member indices selected by the user (model order).
+    lane_members: Vec<usize>,
+    /// Vehicle axles as `(offset_m, magnitude_N)` pairs.
+    axles: Vec<(f64, f64)>,
+    /// Sampling step along the lane [m].
+    step: f64,
+    /// Gravity direction `[dx, dy, dz]`, default `[0, 0, -1]` (downward).
+    direction: [f64; 3],
+    /// Last envelope result: `(position_m, value)` samples.
+    envelope: Vec<(f64, f64)>,
+    /// Envelope min and max.
+    min_max: Option<(f64, f64, f64, f64)>,
+}
+
+impl Default for MovingLoadState {
+    fn default() -> Self {
+        Self {
+            lane_members: Vec::new(),
+            axles: vec![(0.0, 100e3), (4.5, 100e3)],
+            step: 0.5,
+            direction: [0.0, 0.0, -1.0],
+            envelope: Vec::new(),
+            min_max: None,
+        }
+    }
 }
 
 /// Action waiting for unsaved-changes confirmation.

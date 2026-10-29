@@ -2170,9 +2170,105 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
             );
         }
     }
-}
 
-/// Staged term buffer for the currently-edited combination, read from the ///model (an empty vec when the combination has no terms yet).
+    // ──── Moving load (vehicle envelope) ————————————————————————————————————————————————————————————————————————
+    ui.separator();
+    ui.label(theme::header("Moving load (vehicle envelope)"));
+    ui.label(
+        egui::RichText::new("Lane = selected members (must be collinear & head-to-tail)")
+            .color(text.help)
+            .small(),
+    );
+    ui.horizontal(|ui| {
+        ui.label(format!(
+            "Lane members: {}",
+            app.moving_load.lane_members.len()
+        ));
+        let selected_members: Vec<usize> = app
+            .selected
+            .members()
+            .iter()
+            .map(|id| id.0 as usize)
+            .collect();
+        if ui
+            .add_enabled(
+                !selected_members.is_empty(),
+                egui::Button::new("Use selection"),
+            )
+            .on_disabled_hover_text("Select members in the viewport first")
+            .clicked()
+        {
+            app.moving_load.lane_members = selected_members;
+        }
+        if ui.button("Clear lane").clicked() {
+            app.moving_load.lane_members.clear();
+        }
+    });
+    if !app.moving_load.lane_members.is_empty() {
+        let ids: Vec<String> = app
+            .moving_load
+            .lane_members
+            .iter()
+            .map(|i| format!("M{i}"))
+            .collect();
+        ui.label(theme::mono(ids.join(", ")).color(text.help));
+    }
+
+    ui.add_space(2.0);
+    ui.label("Vehicle axles (offset m, load N):");
+    let mut axle_remove = None;
+    for (i, (off, mag)) in app.moving_load.axles.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(format!("#{}", i + 1));
+            ui.add(egui::DragValue::new(off).range(0.0..=100.0).suffix(" m"));
+            ui.add(egui::DragValue::new(mag).range(-1e7..=1e7).suffix(" N"));
+            if ui.button("\u{2715}").clicked() {
+                axle_remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = axle_remove {
+        app.moving_load.axles.remove(i);
+    }
+    if ui.button("Add axle").clicked() {
+        app.moving_load.axles.push((0.0, 50e3));
+    }
+
+    ui.horizontal(|ui| {
+        ui.label("Step");
+        ui.add(
+            egui::DragValue::new(&mut app.moving_load.step)
+                .range(0.01..=10.0)
+                .suffix(" m"),
+        );
+    });
+
+    let can_run = !app.moving_load.lane_members.is_empty()
+        && !app.moving_load.axles.is_empty()
+        && app.project.model.is_some();
+    if ui
+        .add_enabled(can_run, egui::Button::new("Run envelope"))
+        .on_disabled_hover_text("Define a lane (select members) and at least one axle")
+        .clicked()
+    {
+        app.run_moving_load();
+    }
+
+    if let Some((min_pos, min_val, max_pos, max_val)) = app.moving_load.min_max {
+        ui.add_space(2.0);
+        ui.label(
+            theme::mono(format!(
+                "Max disp: {:.4e} m at s = {:.2} m\nMin disp: {:.4e} m at s = {:.2} m",
+                max_val, max_pos, min_val, min_pos
+            ))
+            .color(text.label),
+        );
+        let n = app.moving_load.envelope.len();
+        if n > 0 {
+            ui.label(theme::small(format!("{n} samples")).color(text.help));
+        }
+    }
+}
 fn terms_buffer_from_model(app: &ViewportApp, id: LoadCaseId) -> Vec<(LoadCaseId, f64)> {
     app.project
         .model

@@ -110,6 +110,7 @@ impl ViewportApp {
             last_saved_materials: Some(materials.clone()),
             materials,
             auto_combo_standard: viewport_poc::auto_combo::CombinationStandard::Gb50068,
+            moving_load: Default::default(),
         }
     }
 
@@ -2698,6 +2699,117 @@ impl ViewportApp {
                 .unwrap_or_else(|| "results.csv".to_string());
             p.with_file_name(name)
         })
+    }
+
+    /// Run the moving-load envelope analysis and store the result.
+    ///
+    /// The response is the max nodal displacement magnitude over all nodes.
+    pub(crate) fn run_moving_load(&mut self) {
+        use structural_analysis::{Axle, Lane, MovingLoad, Vehicle};
+
+        let Some(edit) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::warning("No model loaded"));
+            return;
+        };
+        let frame_model = match edit.to_frame_model() {
+            Ok(m) => m,
+            Err(e) => {
+                self.messages.push(AppMessage::error(format!(
+                    "Model build failed: {}",
+                    e.message()
+                )));
+                return;
+            }
+        };
+        let lane_members: Vec<usize> = self.moving_load.lane_members.clone();
+        if lane_members.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Select members for the lane first"));
+            return;
+        }
+        let lane = match Lane::from_members(&frame_model, &lane_members) {
+            Ok(l) => l,
+            Err(e) => {
+                self.messages
+                    .push(AppMessage::error(format!("Lane build failed: {e}")));
+                return;
+            }
+        };
+        let axles: Vec<Axle> = match self
+            .moving_load
+            .axles
+            .iter()
+            .map(|(off, mag)| Axle::new(*off, *mag))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(a) => a,
+            Err(e) => {
+                self.messages
+                    .push(AppMessage::error(format!("Axle build failed: {e}")));
+                return;
+            }
+        };
+        let vehicle = match Vehicle::new(axles) {
+            Ok(v) => v,
+            Err(e) => {
+                self.messages
+                    .push(AppMessage::error(format!("Vehicle build failed: {e}")));
+                return;
+            }
+        };
+        let moving = match MovingLoad::new(lane, vehicle, self.moving_load.direction) {
+            Ok(m) => m,
+            Err(e) => {
+                self.messages
+                    .push(AppMessage::error(format!("Moving load build failed: {e}")));
+                return;
+            }
+        };
+        let step = self.moving_load.step;
+        let envelope = match moving.envelope(&frame_model, step, |result| {
+            let mut max_disp = 0.0_f64;
+            for idx in 0..result.n_nodes {
+                let ux = result
+                    .displacement(idx, structural_analysis::Dof3D::Ux)
+                    .unwrap_or(0.0);
+                let uy = result
+                    .displacement(idx, structural_analysis::Dof3D::Uy)
+                    .unwrap_or(0.0);
+                let uz = result
+                    .displacement(idx, structural_analysis::Dof3D::Uz)
+                    .unwrap_or(0.0);
+                let mag = (ux * ux + uy * uy + uz * uz).sqrt();
+                if mag > max_disp {
+                    max_disp = mag;
+                }
+            }
+            max_disp
+        }) {
+            Ok(e) => e,
+            Err(e) => {
+                self.messages
+                    .push(AppMessage::error(format!("Moving-load solve failed: {e}")));
+                return;
+            }
+        };
+        let samples: Vec<(f64, f64)> = envelope
+            .samples()
+            .iter()
+            .map(|s| (s.position, s.value))
+            .collect();
+        let min_max = envelope.min().and_then(|mn| {
+            envelope
+                .max()
+                .map(|mx| (mn.position, mn.value, mx.position, mx.value))
+        });
+        self.moving_load.envelope = samples;
+        self.moving_load.min_max = min_max;
+        if let Some((min_pos, min_val, max_pos, max_val)) = min_max {
+            self.messages.push(AppMessage::info(format!(
+                "Moving load: max displacement {:.4e} m at s = {:.2} m, min {:.4e} m at s = {:.2} m",
+                max_val, max_pos, min_val, min_pos
+            )));
+        }
     }
 
     /// Default file name for the results report: `<project>.report.txt`.
