@@ -150,6 +150,8 @@ struct ViewportApp {
     /// Normalised position [0, 1] along the selected member for section
     /// stress inspection (0 = end i, 1 = end j).
     stress_xi: f64,
+    /// Last stability check result (human-readable diagnostic).
+    stability_check: Option<String>,
     /// Combination currently open in the combination term editor.
     editing_combination: Option<viewport_poc::edit_model::LoadCaseId>,
     /// Staged combination terms `(case, factor)` for the term editor; the

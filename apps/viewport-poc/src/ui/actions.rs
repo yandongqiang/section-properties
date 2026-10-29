@@ -113,6 +113,7 @@ impl ViewportApp {
             moving_load: Default::default(),
             animation: Default::default(),
             stress_xi: 0.5,
+            stability_check: None,
         }
     }
 
@@ -2169,6 +2170,42 @@ impl ViewportApp {
             Err(e) => {
                 self.messages
                     .push(AppMessage::error(format!("Analysis failed: {e}")));
+            }
+        }
+    }
+
+    /// Run a dry-run stability check without storing results.
+    pub(crate) fn check_stability(&mut self) {
+        let Some(model) = self.project.model.as_ref() else {
+            self.stability_check = Some("No model loaded.".to_string());
+            return;
+        };
+        let fm = match model.to_frame_model() {
+            Ok(m) => m,
+            Err(e) => {
+                self.stability_check = Some(format!("Model build failed: {}", e.message()));
+                return;
+            }
+        };
+        let n_nodes = fm.n_nodes();
+        let n_members = fm.n_members();
+        match structural_analysis::FrameSolver3D::from_model(&fm) {
+            Ok(solver) => match solver.solve() {
+                Ok(_) => {
+                    self.stability_check = Some(format!(
+                        "Stable \u{2014} {n_nodes} nodes, {n_members} members, full rank."
+                    ));
+                }
+                Err(e) => {
+                    self.stability_check = Some(format!(
+                        "Unstable \u{2014} {n_nodes} nodes, {n_members} members.\n{e}"
+                    ));
+                }
+            },
+            Err(e) => {
+                self.stability_check = Some(format!(
+                    "Solver setup failed \u{2014} {n_nodes} nodes, {n_members} members.\n{e}"
+                ));
             }
         }
     }

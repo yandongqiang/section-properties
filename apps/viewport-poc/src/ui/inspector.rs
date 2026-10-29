@@ -497,6 +497,20 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
     if response.clicked() {
         app.run_solve();
     }
+
+    // ── Stability check ──
+    let can_check = app.project.model.is_some();
+    if ui
+        .add_enabled(can_check, egui::Button::new("Check stability"))
+        .clicked()
+    {
+        app.check_stability();
+    }
+    if let Some(diag) = &app.stability_check {
+        let is_stable = diag.starts_with("Stable");
+        let color = if is_stable { colors.ok } else { colors.error };
+        ui.label(egui::RichText::new(diag).color(color).small());
+    }
 }
 ///Current analysis-status badge.
 fn show_job_status(app: &ViewportApp, ui: &mut egui::Ui) {
