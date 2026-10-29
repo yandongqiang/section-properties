@@ -113,6 +113,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod concrete;
 pub mod connection;
 pub mod gb50017;
 pub mod seismic;

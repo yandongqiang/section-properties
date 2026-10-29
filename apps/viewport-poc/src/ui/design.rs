@@ -21,6 +21,7 @@
 
 use egui;
 
+use design_codes::concrete::ConcreteDesignInput;
 use design_codes::timber::TimberDesignInput;
 use design_codes::{DesignInput, MemberDesignReport};
 use viewport_poc::app_state::AnalysisKind;
@@ -346,6 +347,7 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
     match &checked.input {
         DesignInputKind::Steel(input) => detail_steel(ui, checked, input, text),
         DesignInputKind::Timber(input) => detail_timber(ui, checked, input, text),
+        DesignInputKind::Concrete(input) => detail_concrete(ui, checked, input, text),
     }
 }
 
@@ -429,7 +431,44 @@ fn detail_timber(
     draw_checks(ui, &checked.report, text);
 }
 
-/// Render the check list (shared by steel and timber).
+/// Concrete-specific detail header (GB 50010-2010).
+fn detail_concrete(
+    ui: &mut egui::Ui,
+    checked: &MemberDesignInput,
+    input: &ConcreteDesignInput,
+    text: &TextPalette,
+) {
+    let m = &input.material;
+    let s = &input.section;
+    ui.label(
+        theme::small(format!(
+            "L = {:.3} m  \u{b7}  \u{03c1}_t = {:.3}%, \u{03c1}_v = {:.4}%  \u{b7}  \u{03b3}_c = {:.2}, \u{03b3}_s = {:.2}",
+            input.length,
+            input.rho_tension * 100.0,
+            input.rho_shear * 100.0,
+            input.gamma_c,
+            input.gamma_s,
+        ))
+        .color(text.help),
+    );
+    ui.label(
+        theme::small(format!(
+            "concrete: f_cu = {:.1} MPa, f_t = {:.2} MPa, f_y,rebar = {:.0} MPa  \u{b7}  \
+             b = {:.3} m, h = {:.3} m, A = {:.4e} m\u{00b2}",
+            m.fc / 1.0e6,
+            m.ft / 1.0e6,
+            m.fy_rebar / 1.0e6,
+            s.b,
+            s.h,
+            s.area,
+        ))
+        .color(text.help),
+    );
+    ui.add_space(2.0);
+    draw_checks(ui, &checked.report, text);
+}
+
+/// Render the check list (shared by steel, timber and concrete).
 fn draw_checks(ui: &mut egui::Ui, report: &MemberDesignReport, text: &TextPalette) {
     for check in &report.checks {
         let band = Band::of(check.utilization);
@@ -463,7 +502,11 @@ fn draw_checks(ui: &mut egui::Ui, report: &MemberDesignReport, text: &TextPalett
 /// Unit of a check's demand / capacity, by the crate's stable check name.
 fn unit_of(name: &str) -> &'static str {
     match name {
-        "bending_major" | "bending_minor" | "lateral_torsional_buckling" => "N\u{b7}m",
+        "bending_major"
+        | "bending_minor"
+        | "lateral_torsional_buckling"
+        | "flexure_major"
+        | "flexure_minor" => "N\u{b7}m",
         // Clause 6.1.3 and 6.4 are *stress* inequalities, so the reported
         // demand and capacity are \u{03c0} and f_v / \u{03c0}_cr, not forces.
         "shear" | "web_shear_buckling" => "Pa",
@@ -473,7 +516,8 @@ fn unit_of(name: &str) -> &'static str {
         | "second_order_stability"
         | "local_buckling"
         | "combined_major"
-        | "combined_minor" => "",
+        | "combined_minor"
+        | "combined_axial_flexure" => "",
         _ => FORCE_UNIT,
     }
 }

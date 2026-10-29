@@ -339,8 +339,8 @@ fn skipped_members_are_reported_with_reasons() {
         .unwrap();
     model.assign_section(MemberId(1), section_id).unwrap(); // no material → NoMaterial
     model.assign_section(MemberId(2), section_id).unwrap();
-    let concrete = model.add_material("C30", 30e9, 12.5e9, 2400.0).unwrap();
-    model.assign_material(MemberId(2), concrete).unwrap(); // non-steel
+    let aluminium = model.add_material("Aluminium", 70e9, 26e9, 2700.0).unwrap();
+    model.assign_material(MemberId(2), aluminium).unwrap(); // non-steel
     // A name that is not a designation → NoSectionDefinition, even though the
     // table's A/Iy/Iz are perfectly usable scalars.
     let opaque = model
@@ -1254,5 +1254,101 @@ fn timber_column_includes_buckling_checks() {
     assert!(
         check_names.iter().any(|&n| n == "axial_compression"),
         "timber column must include axial_compression, got {check_names:?}"
+    );
+}
+
+// ── Concrete design checks ──────────────────────────────────────────────
+
+/// A concrete beam with C30 material is checked with GB 50010, not skipped
+/// as NonSteelMaterial.
+#[test]
+fn concrete_member_is_checked_with_gb50010() {
+    use viewport_poc::design::DesignInputKind;
+
+    let l = 4.0;
+    let (mut model, member) = simply_supported(l);
+
+    let concrete = model.add_material("C30", 30e9, 12.5e9, 2400.0).unwrap();
+    model.assign_material(member, concrete).unwrap();
+
+    let q = 10.0e3;
+    model
+        .set_member_uniform_load(member, MemberUniformLoad3D::new(0.0, 0.0, -q))
+        .unwrap();
+
+    let case = LoadCaseId(0);
+    let result = solve_case(&model, case);
+    let loads = MemberLoadSet::from_case(&model, case);
+    let run = run_design_checks(&model, &result, &DesignScope::case("DL", &loads));
+
+    assert!(
+        run.skipped.is_empty(),
+        "concrete member must not be skipped, but got: {:?}",
+        run.skipped
+    );
+    let checked = checked_one(&run);
+    assert!(
+        matches!(checked.input, DesignInputKind::Concrete(_)),
+        "concrete member must have a concrete design input"
+    );
+    assert!(
+        checked.report.max_utilization > 0.0,
+        "a loaded concrete beam must have a non-zero utilisation"
+    );
+    let check_names: Vec<&str> = checked.report.checks.iter().map(|c| c.name).collect();
+    assert!(
+        check_names.iter().any(|&n| n == "flexure_major"),
+        "concrete checks must include flexure_major, got {check_names:?}"
+    );
+    assert!(
+        check_names.iter().any(|&n| n == "shear"),
+        "concrete checks must include shear, got {check_names:?}"
+    );
+}
+
+/// A concrete column under compression includes axial checks.
+#[test]
+fn concrete_column_includes_axial_checks() {
+    use viewport_poc::design::DesignInputKind;
+
+    let l = 3.0;
+    let mut model = EditModel::new();
+    let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+    let b = model.add_node(0.0, 0.0, l).unwrap();
+    let member = model.add_member(a, b).unwrap();
+    model.set_member_ref_vec(member, [1.0, 0.0, 0.0]).unwrap();
+    model
+        .set_support(a, SupportSpec::custom([Some(0.0); 6]))
+        .unwrap();
+    model
+        .set_support(
+            b,
+            SupportSpec::custom([Some(0.0), Some(0.0), None, None, None, None]),
+        )
+        .unwrap();
+    assign_definition(&mut model, member, "RECT 200×400");
+    let concrete = model.add_material("C30", 30e9, 12.5e9, 2400.0).unwrap();
+    model.assign_material(member, concrete).unwrap();
+
+    model
+        .set_nodal_load(b, NodalLoadSpec::new(0.0, 0.0, -200e3, 0.0, 0.0, 0.0))
+        .unwrap();
+
+    let case = LoadCaseId(0);
+    let result = solve_case(&model, case);
+    let loads = MemberLoadSet::from_case(&model, case);
+    let run = run_design_checks(&model, &result, &DesignScope::case("DL", &loads));
+
+    assert!(
+        run.skipped.is_empty(),
+        "concrete column must not be skipped, but got: {:?}",
+        run.skipped
+    );
+    let checked = checked_one(&run);
+    assert!(matches!(checked.input, DesignInputKind::Concrete(_)));
+    let check_names: Vec<&str> = checked.report.checks.iter().map(|c| c.name).collect();
+    assert!(
+        check_names.iter().any(|&n| n == "axial_compression"),
+        "concrete column must include axial_compression, got {check_names:?}"
     );
 }

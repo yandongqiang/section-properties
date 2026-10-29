@@ -82,6 +82,9 @@
 //! (non-sway) frame: `μ = 1.0` is the *pinned-end* length factor, and a
 //! sway frame needs a larger value set by the user.
 
+use design_codes::concrete::{
+    ConcreteDesignInput, ConcreteMaterial, ConcreteSection, check_concrete_member,
+};
 use design_codes::timber::{TimberDesignInput, TimberMaterial, TimberSection, check_timber_member};
 use design_codes::units::{MM_TO_M, MM2_TO_M2, MM3_TO_M3, MM4_TO_M4, SteelSectionMm};
 use design_codes::{
@@ -133,6 +136,10 @@ pub const STEEL_MODULUS_BAND: (f64, f64) = (150.0e9, 250.0e9);
 /// glulam: 11–14, LVL: 10–16).
 pub const TIMBER_MODULUS_BAND: (f64, f64) = (6.0e9, 20.0e9);
 
+/// Young's-modulus band (Pa) that identifies a concrete material when its name
+/// is not in the catalogue.  Concrete is 25–40 GPa (normal-weight).
+pub const CONCRETE_MODULUS_BAND: (f64, f64) = (20.0e9, 50.0e9);
+
 /// Limit states this crate does **not** implement, quoted from the
 /// `design-codes` scope list (`crates/design-codes/src/lib.rs`).
 ///
@@ -176,6 +183,10 @@ pub struct DesignSettings {
     /// Timber partial factor `γ_M` (EN 1995 Table 2.1).
     /// Default 1.25 = glulam.
     pub gamma_m_timber: f64,
+    /// Concrete tension reinforcement ratio `ρ = A_s/(b·d)`, default 1 %.
+    pub rho_tension: f64,
+    /// Concrete shear reinforcement ratio `A_sv/(b·s)`, default 0.25 %.
+    pub rho_shear: f64,
 }
 
 impl Default for DesignSettings {
@@ -186,6 +197,8 @@ impl Default for DesignSettings {
             effective_length_factor: [1.0, 1.0],
             k_mod: 0.6,
             gamma_m_timber: 1.25,
+            rho_tension: 0.01,
+            rho_shear: 0.0025,
         }
     }
 }
@@ -341,15 +354,19 @@ pub enum MaterialKind {
     Steel,
     /// Structural timber → EN 1995 / GB 50005 checks.
     Timber,
+    /// Reinforced concrete → GB 50010 checks.
+    Concrete,
 }
 
-/// The assembled crate input for one member, steel or timber.
+/// The assembled crate input for one member, steel, timber or concrete.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DesignInputKind {
     /// Steel design input (GB 50017).
     Steel(DesignInput),
     /// Timber design input (EN 1995-1-1 / GB 50005).
     Timber(TimberDesignInput),
+    /// Concrete design input (GB 50010-2010).
+    Concrete(ConcreteDesignInput),
 }
 
 impl DesignInputKind {
@@ -358,6 +375,7 @@ impl DesignInputKind {
         match self {
             Self::Steel(i) => i.length,
             Self::Timber(i) => i.length,
+            Self::Concrete(i) => i.length,
         }
     }
 
@@ -366,6 +384,7 @@ impl DesignInputKind {
         match self {
             Self::Steel(i) => i.effective_length_factor,
             Self::Timber(i) => i.effective_length_factor,
+            Self::Concrete(_) => [1.0, 1.0],
         }
     }
 
@@ -374,14 +393,15 @@ impl DesignInputKind {
         match self {
             Self::Steel(_) => MaterialKind::Steel,
             Self::Timber(_) => MaterialKind::Timber,
+            Self::Concrete(_) => MaterialKind::Concrete,
         }
     }
 
-    /// Return the steel design input, panicking if this is a timber input.
+    /// Return the steel design input, panicking if this is not steel.
     pub fn as_steel(&self) -> &DesignInput {
         match self {
             Self::Steel(i) => i,
-            Self::Timber(_) => panic!("expected steel design input, got timber"),
+            _ => panic!("expected steel design input"),
         }
     }
 }
@@ -573,6 +593,40 @@ pub fn run_design_checks_with(
                     });
                     if better {
                         best = Some((DesignInputKind::Timber(input), report, x));
+                    }
+                }
+            }
+            MaterialKind::Concrete => {
+                let concrete_mat =
+                    match crate_concrete_material(&material_name, &raw_material, &catalogue) {
+                        Ok(m) => m,
+                        Err(skip) => {
+                            skipped.push((member.id, skip));
+                            continue;
+                        }
+                    };
+                let concrete_sect = ConcreteSection::rectangle(
+                    section.section.area.sqrt(),
+                    section.section.area.sqrt(),
+                );
+                for (n, x_n) in candidates {
+                    let mut input = ConcreteDesignInput::new(
+                        extremes.forces(n, section.major_is_y),
+                        concrete_sect,
+                        concrete_mat,
+                        length,
+                    );
+                    input.rho_tension = settings.rho_tension;
+                    input.rho_shear = settings.rho_shear;
+                    let Ok(report) = check_concrete_member(&input) else {
+                        continue;
+                    };
+                    let x = governing_x_concrete(&report, &extremes, x_n, section.major_is_y);
+                    let better = best.as_ref().is_none_or(|(_, current, _)| {
+                        report.max_utilization > current.max_utilization
+                    });
+                    if better {
+                        best = Some((DesignInputKind::Concrete(input), report, x));
                     }
                 }
             }
@@ -968,6 +1022,7 @@ fn classify_material(
     if let Some(entry) = entry {
         return match entry.category {
             MaterialCategory::Steel => Ok(MaterialKind::Steel),
+            MaterialCategory::Concrete => Ok(MaterialKind::Concrete),
             _ if is_timber_name(&entry.name) => Ok(MaterialKind::Timber),
             _ => Err(DesignSkip::NonSteelMaterial),
         };
@@ -977,6 +1032,9 @@ fn classify_material(
     }
     if (TIMBER_MODULUS_BAND.0..=TIMBER_MODULUS_BAND.1).contains(&material.e) {
         return Ok(MaterialKind::Timber);
+    }
+    if (CONCRETE_MODULUS_BAND.0..=CONCRETE_MODULUS_BAND.1).contains(&material.e) {
+        return Ok(MaterialKind::Concrete);
     }
     Err(DesignSkip::NonSteelMaterial)
 }
@@ -1039,6 +1097,38 @@ fn derive_timber_material(fm_k: f64, e0_mean: f64, g_mean: f64, rho_m: f64) -> T
         g_mean,
         rho_m,
     }
+}
+
+/// Resolve a concrete material into the crate's [`ConcreteMaterial`].
+///
+/// For catalogue concrete (C15–C80), `fc` comes from the name.  The tensile
+/// strength is derived as `ft = 0.1·fc` (typical for normal-weight concrete).
+/// Rebar yield defaults to 335 MPa (HRB335).
+fn crate_concrete_material(
+    name: &str,
+    material: &ResolvedMaterial,
+    catalogue: &[LibraryMaterial],
+) -> Result<ConcreteMaterial, DesignSkip> {
+    if !(material.e.is_finite() && material.e > 0.0) {
+        return Err(DesignSkip::NoMaterial);
+    }
+    let entry = catalogue
+        .iter()
+        .find(|candidate| candidate.name.eq_ignore_ascii_case(name));
+    let fc = if let Some(entry) = entry {
+        if entry.category != MaterialCategory::Concrete {
+            return Err(DesignSkip::NonSteelMaterial);
+        }
+        if entry.fy.is_finite() && entry.fy > 0.0 {
+            entry.fy
+        } else {
+            30.0e6
+        }
+    } else {
+        30.0e6
+    };
+    let ft = 0.1 * fc;
+    Ok(ConcreteMaterial::new(fc, ft, 335.0e6))
 }
 
 // ── Sampling ────────────────────────────────────────────────────────────
@@ -1303,6 +1393,39 @@ fn governing_x_timber(
                 n_x
             } else {
                 extremes.xs[minor]
+            }
+        }
+        _ => 0.0,
+    }
+}
+
+/// `x` of the force component that dominates the governing concrete check.
+fn governing_x_concrete(
+    report: &MemberDesignReport,
+    extremes: &Extremes,
+    n_x: f64,
+    major_is_y: bool,
+) -> f64 {
+    let Some(index) = report.governing else {
+        return 0.0;
+    };
+    let (major, _minor) = if major_is_y { (MY, MZ) } else { (MZ, MY) };
+    match report.checks[index].name {
+        "axial_tension" | "axial_compression" => n_x,
+        "flexure_major" => extremes.xs[major],
+        "flexure_minor" => extremes.xs[MZ],
+        "shear" => {
+            if extremes.values[VY].abs() >= extremes.values[VZ].abs() {
+                extremes.xs[VY]
+            } else {
+                extremes.xs[VZ]
+            }
+        }
+        "combined_axial_flexure" => {
+            if extremes.values[N].abs() > extremes.values[major].abs() {
+                n_x
+            } else {
+                extremes.xs[major]
             }
         }
         _ => 0.0,
