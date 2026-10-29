@@ -23,8 +23,8 @@ use viewport_poc::design::{
     RESISTANCE_FACTOR, run_design_checks, run_design_checks_with,
 };
 use viewport_poc::edit_model::{
-    EditMember, EditModel, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodeId,
-    SupportSpec,
+    EditMember, EditModel, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
+    NodalLoadSpec, NodeId, SupportSpec,
 };
 use viewport_poc::scene::{
     EnvelopeDiagramData, EnvelopeDiagramSource, MemberLoadSet, ViewportScene,
@@ -135,9 +135,9 @@ fn simply_supported_beam_uses_midspan_moment() {
 
     // … yet the reported moment is the mid-span value qL²/8.
     assert!(
-        (checked.input.forces.my.abs() - expected).abs() <= 1e-9 * expected,
+        (checked.input.as_steel().forces.my.abs() - expected).abs() <= 1e-9 * expected,
         "reported my = {} must be qL²/8 = {expected}",
-        checked.input.forces.my.abs()
+        checked.input.as_steel().forces.my.abs()
     );
     assert!(
         (checked.governing_x - l / 2.0).abs() <= 1e-9 * l,
@@ -147,7 +147,7 @@ fn simply_supported_beam_uses_midspan_moment() {
 
     // The bending utilisation is the hand-computed qL²/8 case:
     //   M / (γ_x · W_y · f)
-    let capacity = 1.05 * checked.input.section.wy * checked.input.material.f;
+    let capacity = 1.05 * checked.input.as_steel().section.wy * checked.input.as_steel().material.f;
     let want = expected / capacity;
     let bending = check(checked, "bending_major");
     assert!(
@@ -181,9 +181,9 @@ fn governing_forces_are_the_max_along_the_member() {
     let checked = checked_one(&run);
     let expected = p * a * (l - a) / l;
     assert!(
-        (checked.input.forces.my.abs() - expected).abs() <= 1e-9 * expected,
+        (checked.input.as_steel().forces.my.abs() - expected).abs() <= 1e-9 * expected,
         "moment at the load = {} must be R·a = {expected}",
-        checked.input.forces.my.abs()
+        checked.input.as_steel().forces.my.abs()
     );
     assert!(
         (checked.governing_x - a).abs() <= 1e-12 * l,
@@ -265,9 +265,9 @@ fn envelope_source_is_used_when_present() {
     // The envelope's worst at any position: B's PL/4 at mid-span.
     let expected = (p * l / 4.0).max(q * l * l / 8.0);
     assert!(
-        (checked.input.forces.my.abs() - expected).abs() <= 1e-9 * expected,
+        (checked.input.as_steel().forces.my.abs() - expected).abs() <= 1e-9 * expected,
         "envelope my = {} must be the per-position worst {expected}",
-        checked.input.forces.my.abs()
+        checked.input.as_steel().forces.my.abs()
     );
     assert!(
         (checked.governing_x - l / 2.0).abs() <= 1e-9 * l,
@@ -435,7 +435,7 @@ fn section_units_are_converted_once() {
     let run = run_design_checks(&model, &result, &DesignScope::case("DL", &loads));
     let checked = checked_one(&run);
 
-    let got = checked.input.section;
+    let got = checked.input.as_steel().section;
     for (value, want, what) in [
         (got.area, expected.area, "area"),
         (got.wy, expected.wy, "wy"),
@@ -458,7 +458,7 @@ fn section_units_are_converted_once() {
     // utilisation.
     let expected_input = DesignInput {
         section: expected,
-        ..checked.input
+        ..*checked.input.as_steel()
     };
     let expected_report = check_member(&expected_input).unwrap();
     let got_util = checked.report.max_utilization;
@@ -493,14 +493,15 @@ fn design_strength_is_derived_with_the_documented_factor() {
 
     assert_eq!(checked.material_name, "Q345");
     assert_eq!(
-        checked.input.material.fy, 345e6,
+        checked.input.as_steel().material.fy,
+        345e6,
         "fy comes from the catalogue"
     );
     assert!(
-        (checked.input.material.f - 345e6 / RESISTANCE_FACTOR).abs() <= 1e-9,
+        (checked.input.as_steel().material.f - 345e6 / RESISTANCE_FACTOR).abs() <= 1e-9,
         "f = fy / γ_R"
     );
-    assert!(checked.input.material.f < checked.input.material.fy);
+    assert!(checked.input.as_steel().material.f < checked.input.as_steel().material.fy);
 
     // An unrecognised name falls back to the project's yield setting, still
     // with the derived `f` — never a silent zero.
@@ -522,9 +523,9 @@ fn design_strength_is_derived_with_the_documented_factor() {
     );
     let checked = checked_one(&run);
     assert_eq!(checked.material_name, "Steel");
-    assert_eq!(checked.input.material.fy, 250e6);
+    assert_eq!(checked.input.as_steel().material.fy, 250e6);
     assert!(
-        (checked.input.material.f - 250e6 / RESISTANCE_FACTOR).abs() <= 1e-9,
+        (checked.input.as_steel().material.f - 250e6 / RESISTANCE_FACTOR).abs() <= 1e-9,
         "f = fy / γ_R for the fallback yield too"
     );
 }
@@ -559,8 +560,8 @@ fn resolved(designation: &str) -> (f64, f64, DesignRun) {
     let (run, _) = run_for(designation, 1.0e4);
     let checked = checked_one(&run);
     (
-        checked.input.section.wy,
-        checked.input.section.web_area(),
+        checked.input.as_steel().section.wy,
+        checked.input.as_steel().section.web_area(),
         run,
     )
 }
@@ -666,14 +667,14 @@ fn i_section_uses_computed_modulus_not_an_equivalent_rectangle() {
     // γ_x·W_y·f, so it must be built from the computed W_y and must *not*
     // match the rectangle's.
     let checked = checked_one(&run);
-    let gamma_x = checked.input.gamma_x;
-    let rect_capacity = gamma_x * rectangle.wy * checked.input.material.f;
+    let gamma_x = checked.input.as_steel().gamma_x;
+    let rect_capacity = gamma_x * rectangle.wy * checked.input.as_steel().material.f;
     let got_capacity = check(checked, "bending_major").capacity;
     assert!(
         (got_capacity - rect_capacity).abs() > 1e-6 * rect_capacity,
         "bending capacity {got_capacity:.6e} still matches the rectangle's {rect_capacity:.6e}"
     );
-    let computed_capacity = gamma_x * computed_wy * checked.input.material.f;
+    let computed_capacity = gamma_x * computed_wy * checked.input.as_steel().material.f;
     assert!(
         (got_capacity - computed_capacity).abs() <= 1e-9 * computed_capacity,
         "bending capacity must be γ_x·W_y·f with the computed W_y"
@@ -708,7 +709,7 @@ fn rectangular_section_geometry_is_exact_and_shear_moves_to_the_peak_form() {
         let (area, iy, iz, _) = definition_properties(&definition);
         let rectangle = equivalent_rectangle(area, iy, iz);
 
-        let got = checked.input.section;
+        let got = checked.input.as_steel().section;
         for (value, want, what) in [
             (got.area, rectangle.area, "area"),
             (got.wy, rectangle.wy, "wy"),
@@ -731,15 +732,20 @@ fn rectangular_section_geometry_is_exact_and_shear_moves_to_the_peak_form() {
         // expression, so everything else must match bit-for-bit.
         let previous = check_member(&DesignInput {
             section: rectangle,
-            ..checked.input
+            ..*checked.input.as_steel()
         })
         .unwrap();
         let previous_shear = check_named_in(&previous, "shear");
         let now_shear = check_named_in(&checked.report, "shear");
 
         // τ = 1.5·V/A now; the old form reported the average V/A.
-        let v = checked.input.forces.vy.hypot(checked.input.forces.vz);
-        let fv = SHEAR_STRENGTH_RATIO * checked.input.material.f;
+        let v = checked
+            .input
+            .as_steel()
+            .forces
+            .vy
+            .hypot(checked.input.as_steel().forces.vz);
+        let fv = SHEAR_STRENGTH_RATIO * checked.input.as_steel().material.f;
         let average_util = v / (got.web_area() * fv);
         assert_rel(
             now_shear.utilization,
@@ -871,7 +877,7 @@ fn web_geometry_depends_on_the_shape_family() {
             }
             Some(expected) => {
                 let checked = checked_one(&run);
-                let section = &checked.input.section;
+                let section = &checked.input.as_steel().section;
                 assert!(
                     (section.hw - expected.hw).abs() <= 1.0e-12 * expected.hw.abs().max(1.0),
                     "{designation} ({}): h_w {:.17e} != {:.17e}",
@@ -890,12 +896,17 @@ fn web_geometry_depends_on_the_shape_family() {
                 // The shear demand is the *peak stress* built from t_w, so the
                 // capacity is `f_v` and the demand follows `t_w` (and `S`, `I`).
                 let shear = check(checked, "shear");
-                let fv = SHEAR_STRENGTH_RATIO * checked.input.material.f;
+                let fv = SHEAR_STRENGTH_RATIO * checked.input.as_steel().material.f;
                 assert!(
                     (shear.capacity - fv).abs() <= 1.0e-9 * fv.abs(),
                     "{designation}: the peak check's capacity is f_v, not A_w·f_v"
                 );
-                let v = checked.input.forces.vy.hypot(checked.input.forces.vz);
+                let v = checked
+                    .input
+                    .as_steel()
+                    .forces
+                    .vy
+                    .hypot(checked.input.as_steel().forces.vz);
                 let tau = v * section.sy / (section.iy * section.tw);
                 assert!(
                     (shear.demand - tau).abs() <= 1.0e-9 * tau.abs().max(1.0),
@@ -943,10 +954,15 @@ fn peak_shear_is_more_demanding_than_the_average_form() {
     let ratio_of = |designation: &str| -> (f64, f64) {
         let (run, _) = run_for(designation, 1.0e4);
         let checked = checked_one(&run);
-        let section = &checked.input.section;
+        let section = &checked.input.as_steel().section;
         let shear = check(checked, "shear");
-        let fv = SHEAR_STRENGTH_RATIO * checked.input.material.f;
-        let v = checked.input.forces.vy.hypot(checked.input.forces.vz);
+        let fv = SHEAR_STRENGTH_RATIO * checked.input.as_steel().material.f;
+        let v = checked
+            .input
+            .as_steel()
+            .forces
+            .vy
+            .hypot(checked.input.as_steel().forces.vz);
         let average = v / (section.web_area() * fv);
         assert_rel(
             shear.utilization / average,
@@ -969,7 +985,7 @@ fn peak_shear_is_more_demanding_than_the_average_form() {
     let s_mm = 286_100.0_f64;
     let i_mm = 227_716_000.0 / 3.0;
     let (run, _) = run_for("I 300×150×7.0×10.0", 1.0e4);
-    let section = &checked_one(&run).input.section;
+    let section = &checked_one(&run).input.as_steel().section;
     assert_rel(section.sy, s_mm * 1e-9, 1.0e-9, "S_y, closed form");
     assert_rel(section.iy, i_mm * 1e-12, 1.0e-9, "I_y, closed form");
     ratio_of("I 300×150×7.0×10.0");
@@ -982,7 +998,7 @@ fn peak_shear_is_more_demanding_than_the_average_form() {
 
     // ── A real rolled profile: same band, value from the integrated fillets ─
     let (run, _) = run_for("IPE300", 1.0e4);
-    let section = &checked_one(&run).input.section;
+    let section = &checked_one(&run).input.as_steel().section;
     let ipe_ratio = section.sy * section.hw / section.iy;
     assert!(
         (1.0..=1.1).contains(&ipe_ratio),
@@ -992,7 +1008,7 @@ fn peak_shear_is_more_demanding_than_the_average_form() {
 
     // ── A box, from its closed form ───────────────────────────────────────
     let (run, _) = run_for("SHS 100×100×5.0", 1.0e4);
-    let section = &checked_one(&run).input.section;
+    let section = &checked_one(&run).input.as_steel().section;
     let sz = 0.100_f64;
     let st = 0.005_f64;
     // S_y = h·(b/2)²/2 − (h − 2t)·((b − 2t)/2)²/2  (the hole is subtracted);
@@ -1014,7 +1030,7 @@ fn peak_shear_is_more_demanding_than_the_average_form() {
     let (peak, average) = ratio_of("RECT 100×200");
     let (run, _) = run_for("RECT 100×200", 1.0e4);
     let checked = checked_one(&run);
-    let section = &checked.input.section;
+    let section = &checked.input.as_steel().section;
     assert_rel(
         section.sy * section.hw / section.iy,
         1.5,
@@ -1023,7 +1039,12 @@ fn peak_shear_is_more_demanding_than_the_average_form() {
     );
     assert_rel(peak / average, 1.5, 1.0e-12, "rectangle ratio");
     // τ = 1.5·V/A exactly.
-    let v = checked.input.forces.vy.hypot(checked.input.forces.vz);
+    let v = checked
+        .input
+        .as_steel()
+        .forces
+        .vy
+        .hypot(checked.input.as_steel().forces.vz);
     assert_rel(
         check(checked, "shear").demand,
         1.5 * v / section.area,
@@ -1065,7 +1086,7 @@ fn section_without_a_web_skips_the_shear_check() {
         // And a family that *does* have a web is checked, with a real t_w — the
         // substitution `t_w = A` (⇒ `A_w = A`) is exactly what is being refused.
         let (run, _) = run_for("IPE300", 1.0e4);
-        let section = &checked_one(&run).input.section;
+        let section = &checked_one(&run).input.as_steel().section;
         assert!(
             section.web_area() < section.area,
             "an I-section's web area must be below its gross area"
@@ -1120,8 +1141,8 @@ fn unavailable_geometry_skips_instead_of_assuming_a_full_area() {
     // smaller than A — which is precisely what the old derivation got wrong.
     let (run, _) = run_for("IPE300", 1.0e4);
     let checked = checked_one(&run);
-    let area = checked.input.section.area;
-    let aw = checked.input.section.web_area();
+    let area = checked.input.as_steel().section.area;
+    let aw = checked.input.as_steel().section.web_area();
     assert!(
         aw < area,
         "an I-section's web area {aw:.6e} must be below its gross area {area:.6e}"
@@ -1129,5 +1150,109 @@ fn unavailable_geometry_skips_instead_of_assuming_a_full_area() {
     assert!(
         aw < area * 0.5,
         "the web is a small fraction of an I-section: {aw:.6e} vs {area:.6e}"
+    );
+}
+
+// ── Timber design checks ────────────────────────────────────────────────
+
+/// A timber beam with GL24h material is checked with EN 1995-1-1, not skipped
+/// as NonSteelMaterial.
+#[test]
+fn timber_member_is_checked_with_en1995() {
+    use viewport_poc::design::DesignInputKind;
+
+    let l = 4.0;
+    let (mut model, member) = simply_supported(l);
+
+    let timber = model
+        .add_material("GL24h Timber", 11.6e9, 0.725e9, 420.0)
+        .unwrap();
+    model.assign_material(member, timber).unwrap();
+
+    let q = 5.0e3;
+    model
+        .set_member_uniform_load(member, MemberUniformLoad3D::new(0.0, 0.0, -q))
+        .unwrap();
+
+    let case = LoadCaseId(0);
+    let result = solve_case(&model, case);
+    let loads = MemberLoadSet::from_case(&model, case);
+    let run = run_design_checks(&model, &result, &DesignScope::case("DL", &loads));
+
+    assert!(
+        run.skipped.is_empty(),
+        "timber member must not be skipped, but got: {:?}",
+        run.skipped
+    );
+    let checked = checked_one(&run);
+    assert!(
+        matches!(checked.input, DesignInputKind::Timber(_)),
+        "timber member must have a timber design input"
+    );
+    assert!(
+        checked.report.max_utilization > 0.0,
+        "a loaded timber beam must have a non-zero utilisation"
+    );
+    let check_names: Vec<&str> = checked.report.checks.iter().map(|c| c.name).collect();
+    assert!(
+        check_names.iter().any(|&n| n == "bending_major"),
+        "timber checks must include bending_major, got {check_names:?}"
+    );
+    assert!(
+        check_names.iter().any(|&n| n == "shear"),
+        "timber checks must include shear, got {check_names:?}"
+    );
+}
+
+/// A timber column under compression includes buckling checks.
+#[test]
+fn timber_column_includes_buckling_checks() {
+    use viewport_poc::design::DesignInputKind;
+
+    let l = 3.0;
+    let mut model = EditModel::new();
+    let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+    let b = model.add_node(0.0, 0.0, l).unwrap();
+    let member = model.add_member(a, b).unwrap();
+    model.set_member_ref_vec(member, [1.0, 0.0, 0.0]).unwrap();
+    model
+        .set_support(a, SupportSpec::custom([Some(0.0); 6]))
+        .unwrap();
+    model
+        .set_support(
+            b,
+            SupportSpec::custom([Some(0.0), Some(0.0), None, None, None, None]),
+        )
+        .unwrap();
+    assign_definition(&mut model, member, "RECT 100×200");
+    let timber = model
+        .add_material("GL24h Timber", 11.6e9, 0.725e9, 420.0)
+        .unwrap();
+    model.assign_material(member, timber).unwrap();
+
+    model
+        .set_nodal_load(b, NodalLoadSpec::new(0.0, 0.0, -50e3, 0.0, 0.0, 0.0))
+        .unwrap();
+
+    let case = LoadCaseId(0);
+    let result = solve_case(&model, case);
+    let loads = MemberLoadSet::from_case(&model, case);
+    let run = run_design_checks(&model, &result, &DesignScope::case("DL", &loads));
+
+    assert!(
+        run.skipped.is_empty(),
+        "timber column must not be skipped, but got: {:?}",
+        run.skipped
+    );
+    let checked = checked_one(&run);
+    assert!(matches!(checked.input, DesignInputKind::Timber(_)));
+    let check_names: Vec<&str> = checked.report.checks.iter().map(|c| c.name).collect();
+    assert!(
+        check_names.iter().any(|&n| n == "buckling_major"),
+        "timber column must include buckling_major, got {check_names:?}"
+    );
+    assert!(
+        check_names.iter().any(|&n| n == "axial_compression"),
+        "timber column must include axial_compression, got {check_names:?}"
     );
 }

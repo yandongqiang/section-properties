@@ -21,10 +21,12 @@
 
 use egui;
 
+use design_codes::timber::TimberDesignInput;
+use design_codes::{DesignInput, MemberDesignReport};
 use viewport_poc::app_state::AnalysisKind;
 use viewport_poc::design::{
-    self, DesignRun, DesignScope, DesignSettings, MemberDesignInput, PASSING_IS_NOT_ADEQUACY,
-    RESISTANCE_FACTOR, run_design_checks_with,
+    self, DesignInputKind, DesignRun, DesignScope, DesignSettings, MemberDesignInput,
+    PASSING_IS_NOT_ADEQUACY, RESISTANCE_FACTOR, run_design_checks_with,
 };
 use viewport_poc::edit_model::{CombinationKind, MemberId};
 use viewport_poc::section_def::SectionKind;
@@ -183,6 +185,7 @@ pub fn design_view(app: &ViewportApp, ui: &mut egui::Ui) {
         fy: app.project.steel_fy(),
         gamma_r: RESISTANCE_FACTOR,
         effective_length_factor: [app.project.steel_k_y(), app.project.steel_k_z()],
+        ..Default::default()
     };
     let run = run_design_checks_with(model, result, &scope, &settings);
     show(ui, &run, app.dark_mode);
@@ -340,19 +343,31 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
         ))
         .strong(),
     );
+    match &checked.input {
+        DesignInputKind::Steel(input) => detail_steel(ui, checked, input, text),
+        DesignInputKind::Timber(input) => detail_timber(ui, checked, input, text),
+    }
+}
+
+/// Steel-specific detail header (GB 50017).
+fn detail_steel(
+    ui: &mut egui::Ui,
+    checked: &MemberDesignInput,
+    input: &DesignInput,
+    text: &TextPalette,
+) {
     ui.label(
         theme::small(format!(
             "L = {:.3} m  \u{b7}  \u{03bc} = [{:.2}, {:.2}]  \u{b7}  fy = {:.1} MPa, f = {:.1} MPa (derived)",
-            checked.input.length,
-            checked.input.effective_length_factor[0],
-            checked.input.effective_length_factor[1],
-            checked.input.material.fy / 1.0e6,
-            checked.input.material.f / 1.0e6,
+            input.length,
+            input.effective_length_factor[0],
+            input.effective_length_factor[1],
+            input.material.fy / 1.0e6,
+            input.material.f / 1.0e6,
         ))
         .color(text.help),
     );
-    // Where the section properties came from, and the family's web rule.
-    let section = &checked.input.section;
+    let section = &input.section;
     ui.label(
         theme::small(format!(
             "computed from the section definition: W_y = {:.4e} m\u{00b3}, W_z = {:.4e} m\u{00b3}, \
@@ -370,8 +385,53 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
         .color(text.help),
     );
     ui.add_space(2.0);
+    draw_checks(ui, &checked.report, text);
+}
 
-    for check in &checked.report.checks {
+/// Timber-specific detail header (EN 1995-1-1 / GB 50005).
+fn detail_timber(
+    ui: &mut egui::Ui,
+    checked: &MemberDesignInput,
+    input: &TimberDesignInput,
+    text: &TextPalette,
+) {
+    let m = &input.material;
+    ui.label(
+        theme::small(format!(
+            "L = {:.3} m  \u{b7}  \u{03bc} = [{:.2}, {:.2}]  \u{b7}  k_mod = {:.2}, \u{03b3}_M = {:.2}",
+            input.length,
+            input.effective_length_factor[0],
+            input.effective_length_factor[1],
+            input.k_mod,
+            input.gamma_m,
+        ))
+        .color(text.help),
+    );
+    let s = &input.section;
+    ui.label(
+        theme::small(format!(
+            "timber: f_m,k = {:.1} MPa, f_t,k = {:.1} MPa, f_c,k = {:.1} MPa, f_v,k = {:.1} MPa \
+             \u{b7}  E_mean = {:.1} GPa, E_05 = {:.1} GPa  \u{b7}  \
+             W_y = {:.4e} m\u{00b3}, W_z = {:.4e} m\u{00b3}, A = {:.4e} m\u{00b2}",
+            m.fm_k / 1.0e6,
+            m.ft0_k / 1.0e6,
+            m.fc0_k / 1.0e6,
+            m.fv_k / 1.0e6,
+            m.e0_mean / 1.0e9,
+            m.e0_05 / 1.0e9,
+            s.wy,
+            s.wz,
+            s.area,
+        ))
+        .color(text.help),
+    );
+    ui.add_space(2.0);
+    draw_checks(ui, &checked.report, text);
+}
+
+/// Render the check list (shared by steel and timber).
+fn draw_checks(ui: &mut egui::Ui, report: &MemberDesignReport, text: &TextPalette) {
+    for check in &report.checks {
         let band = Band::of(check.utilization);
         let colour = band.color(text);
         ui.horizontal(|ui| {
@@ -403,13 +463,17 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
 /// Unit of a check's demand / capacity, by the crate's stable check name.
 fn unit_of(name: &str) -> &'static str {
     match name {
-        "bending_major" | "lateral_torsional_buckling" => "N\u{b7}m",
+        "bending_major" | "bending_minor" | "lateral_torsional_buckling" => "N\u{b7}m",
         // Clause 6.1.3 and 6.4 are *stress* inequalities, so the reported
         // demand and capacity are \u{03c0} and f_v / \u{03c0}_cr, not forces.
         "shear" | "web_shear_buckling" => "Pa",
         // The interactions and the local-buckling ratio are dimensionless:
         // `capacity == 1.0`.
-        "combined_axial_bending" | "second_order_stability" | "local_buckling" => "",
+        "combined_axial_bending"
+        | "second_order_stability"
+        | "local_buckling"
+        | "combined_major"
+        | "combined_minor" => "",
         _ => FORCE_UNIT,
     }
 }
@@ -502,7 +566,7 @@ mod tests {
             section_name: "S1".to_string(),
             section_kind: SectionKind::Rectangle,
             material_name: "Q235".to_string(),
-            input,
+            input: DesignInputKind::Steel(input),
             report,
             governing_x: 2.0,
             source: DesignSource::Case("DL".to_string()),

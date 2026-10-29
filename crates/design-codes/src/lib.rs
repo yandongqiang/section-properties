@@ -116,6 +116,7 @@
 pub mod connection;
 pub mod gb50017;
 pub mod seismic;
+pub mod timber;
 pub mod units;
 
 use core::fmt;
@@ -495,7 +496,7 @@ pub fn check_member(input: &DesignInput) -> Result<MemberDesignReport, DesignErr
     }
 }
 
-fn require_finite(field: &'static str, value: f64) -> Result<(), DesignError> {
+pub(crate) fn require_finite(field: &'static str, value: f64) -> Result<(), DesignError> {
     if value.is_finite() {
         Ok(())
     } else {
@@ -503,7 +504,7 @@ fn require_finite(field: &'static str, value: f64) -> Result<(), DesignError> {
     }
 }
 
-fn require_positive(field: &'static str, value: f64) -> Result<(), DesignError> {
+pub(crate) fn require_positive(field: &'static str, value: f64) -> Result<(), DesignError> {
     require_finite(field, value)?;
     if value > 0.0 {
         Ok(())
