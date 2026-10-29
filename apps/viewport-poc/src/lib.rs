@@ -12,6 +12,7 @@
 //! these into an `eframe` app; the `ui` modules are the thin GUI layer.
 
 pub mod app_state;
+pub mod auto_combo;
 pub mod camera;
 pub mod commands;
 pub mod custom_section;

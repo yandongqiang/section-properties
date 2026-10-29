@@ -109,6 +109,7 @@ impl ViewportApp {
             combo_terms_buffer: Vec::new(),
             last_saved_materials: Some(materials.clone()),
             materials,
+            auto_combo_standard: viewport_poc::auto_combo::CombinationStandard::Gb50068,
         }
     }
 

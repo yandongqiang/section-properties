@@ -12,6 +12,7 @@ use viewport_poc::app_state::{
     ActiveResult, AnalysisKind, AnalysisStatus, DEFAULT_N_MODES, EnvelopeQuantity, ModelSummary,
     ResultsSummary, SolverBackend, SpectralAxis, SpectralCombination,
 };
+use viewport_poc::auto_combo;
 use viewport_poc::display::{ContourQuantity, ResultViewMode};
 use viewport_poc::edit_model::{
     CombinationKind, ComboTerm, EditModel, EnvelopeSourceRef, LoadCaseId, MemberPointLoad3D,
@@ -1691,6 +1692,42 @@ impl ViewportApp {
         }
     }
 
+    ///Auto-generate load combinations from the current load cases using
+    /// the selected design standard (GB 50068 / ASCE 7).
+    ///
+    /// Classifies each load case by name, generates standard ULS/SLS
+    /// combinations, and inserts them in a single undoable edit.
+    /// Returns the number of combinations generated.
+    pub(crate) fn auto_generate_combinations(&mut self) -> Result<usize, String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".into());
+        };
+        let cases: Vec<(LoadCaseId, &str)> = model
+            .load_cases()
+            .iter()
+            .map(|c| (c.id, c.name.as_str()))
+            .collect();
+        let generated = auto_combo::generate_combinations(&cases, self.auto_combo_standard);
+        if generated.is_empty() {
+            return Err(
+                "No recognisable load-case types found (name cases Dead/Live/Wind/Seismic/Snow/Temperature)"
+                    .into(),
+            );
+        }
+        let mut candidate = model.clone();
+        let count = generated.len();
+        for combo in generated {
+            let id = candidate
+                .add_load_combination(&combo.name)
+                .map_err(|e| e.message())?;
+            candidate
+                .set_combination_terms(id, combo.terms)
+                .map_err(|e| e.message())?;
+        }
+        self.commit_edit(candidate, "Auto-generate load combinations");
+        Ok(count)
+    }
+
     ///Delete a load combination (undoable engineering edit).
     pub(crate) fn delete_load_combination(&mut self, id: LoadCaseId) -> Result<(), String> {
         let Some(model) = self.project.model.as_ref() else {
@@ -1948,6 +1985,30 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     .as_ref()
                     .and_then(|m| m.combinations().last().map(|c| c.id));
                 app.combo_terms_buffer.clear();
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Auto-gen:");
+        egui::ComboBox::from_id_salt("auto_combo_standard")
+            .selected_text(app.auto_combo_standard.label())
+            .show_ui(ui, |ui| {
+                for &std in &auto_combo::CombinationStandard::ALL {
+                    ui.selectable_value(&mut app.auto_combo_standard, std, std.label());
+                }
+            });
+        if ui.button("Generate").clicked() {
+            match app.auto_generate_combinations() {
+                Ok(n) => {
+                    app.messages
+                        .push(viewport_poc::app_state::AppMessage::info(format!(
+                            "Generated {n} load combinations"
+                        )));
+                }
+                Err(e) => {
+                    app.messages
+                        .push(viewport_poc::app_state::AppMessage::error(e));
+                }
             }
         }
     });
@@ -3539,5 +3600,43 @@ mod tests {
             app.display.show_diagrams,
             "an envelope must leave the diagram toggle enabled"
         );
+    }
+
+    #[test]
+    fn auto_generate_combinations_adds_combos_for_dead_and_live() {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+
+        let dead = app.add_load_case("Dead").unwrap();
+        let _live = app.add_load_case("Live").unwrap();
+        let _ = app.set_case_self_weight(dead, true);
+
+        let n = app.auto_generate_combinations().unwrap();
+        assert!(n > 0, "should generate at least one combination");
+
+        let model = app.project.model.as_ref().unwrap();
+        assert!(
+            model.combinations().len() >= n,
+            "combinations must be present in the model"
+        );
+    }
+
+    #[test]
+    fn auto_generate_combinations_returns_err_for_unrecognised_names() {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.rename_load_case(LoadCaseId(0), "Stuff").unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+
+        assert!(app.auto_generate_combinations().is_err());
     }
 }

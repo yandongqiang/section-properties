@@ -1133,7 +1133,7 @@ fn push_member_load(
 ///
 /// `EditModel` has no case-kind field, so this is descriptive metadata only;
 /// the return trip does not read it.
-fn load_case_kind(name: &str) -> LoadCaseKind {
+pub fn load_case_kind(name: &str) -> LoadCaseKind {
     match name.trim().to_ascii_uppercase().as_str() {
         "DL" | "D" | "DEAD" => LoadCaseKind::Dead,
         "LL" | "L" | "LIVE" => LoadCaseKind::Live,

@@ -141,6 +141,8 @@ struct ViewportApp {
     new_case_name: String,
     /// Load-module view state: staging buffer for a new combination's name.
     new_combo_name: String,
+    /// Selected standard for auto-combination generation.
+    auto_combo_standard: viewport_poc::auto_combo::CombinationStandard,
     /// Combination currently open in the combination term editor.
     editing_combination: Option<viewport_poc::edit_model::LoadCaseId>,
     /// Staged combination terms `(case, factor)` for the term editor; the
