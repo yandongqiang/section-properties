@@ -279,8 +279,14 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     if !sr.is_click() {
                         // Shift or Ctrl/Cmd held ⇒ add to the existing
                         // selection; a plain box select replaces it.
+                        // Alt held ⇒ crossing window (intersect vs. contain).
                         let add = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
-                        app.box_select(sr, [w, h], add);
+                        let crossing = ctx.input(|i| i.modifiers.alt);
+                        if crossing {
+                            app.box_select_crossing(sr, [w, h], add);
+                        } else {
+                            app.box_select(sr, [w, h], add);
+                        }
                         app.quick_edit = None;
                         app.boundary_popup = None;
                     }
@@ -1607,6 +1613,39 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
                 ui.close_menu();
             }
             ui.separator();
+            // Geometry editing.
+            if ui.button("Copy").clicked() {
+                app.copy_selection();
+                ui.close_menu();
+            }
+            if ui.button("Duplicate").clicked() {
+                app.duplicate_selection();
+                ui.close_menu();
+            }
+            if ui.button("Translate\u{2026}").clicked() {
+                app.transform_dialog = Some(crate::TransformDialog::Translate {
+                    dx: 0.0,
+                    dy: 0.0,
+                    dz: 0.0,
+                });
+                ui.close_menu();
+            }
+            if ui.button("Mirror\u{2026}").clicked() {
+                app.transform_dialog = Some(crate::TransformDialog::Mirror {
+                    axis: crate::MirrorAxis::Yz,
+                    mode: crate::MirrorMode::Copy,
+                });
+                ui.close_menu();
+            }
+            if ui.button("Rotate\u{2026}").clicked() {
+                app.transform_dialog = Some(crate::TransformDialog::Rotate {
+                    axis: crate::RotateAxis::Z,
+                    angle_deg: 90.0,
+                    mode: crate::MirrorMode::Copy,
+                });
+                ui.close_menu();
+            }
+            ui.separator();
             if ui.button("Add support\u{2026}").clicked() {
                 app.select_and_open(SelectionState::Node(id), WorkModule::Model);
                 ui.close_menu();
@@ -1651,6 +1690,20 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             }
             if ui.button("Show all").clicked() {
                 app.show_all_hidden();
+                ui.close_menu();
+            }
+            ui.separator();
+            // Geometry editing.
+            if ui.button("Copy").clicked() {
+                app.copy_selection();
+                ui.close_menu();
+            }
+            if ui.button("Duplicate").clicked() {
+                app.duplicate_selection();
+                ui.close_menu();
+            }
+            if ui.button("Divide\u{2026}").clicked() {
+                app.transform_dialog = Some(crate::TransformDialog::Divide { n: 2 });
                 ui.close_menu();
             }
             ui.separator();
@@ -2608,6 +2661,95 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                 });
             }
+            crate::TransformDialog::Rotate { axis, angle_deg, mode } => {
+                ui.heading("Rotate Selection");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Axis:");
+                    ui.radio_value(axis, crate::RotateAxis::X, "X");
+                    ui.radio_value(axis, crate::RotateAxis::Y, "Y");
+                    ui.radio_value(axis, crate::RotateAxis::Z, "Z");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Angle (deg):");
+                    ui.add(egui::DragValue::new(angle_deg).speed(1.0).range(-360.0..=360.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Mode:");
+                    ui.radio_value(mode, crate::MirrorMode::Copy, "Copy (keep originals)");
+                    ui.radio_value(mode, crate::MirrorMode::InPlace, "In-place (move)");
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
+            crate::TransformDialog::Scale { sx, sy, sz } => {
+                ui.heading("Scale Selection");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Sx:");
+                    ui.add(egui::DragValue::new(sx).speed(0.1).range(0.01..=100.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Sy:");
+                    ui.add(egui::DragValue::new(sy).speed(0.1).range(0.01..=100.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Sz:");
+                    ui.add(egui::DragValue::new(sz).speed(0.1).range(0.01..=100.0));
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
+            crate::TransformDialog::PolarArray { count, axis, total_deg } => {
+                ui.heading("Polar Array");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Copies:");
+                    ui.add(egui::DragValue::new(count).range(1..=1000));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Axis:");
+                    ui.radio_value(axis, crate::RotateAxis::X, "X");
+                    ui.radio_value(axis, crate::RotateAxis::Y, "Y");
+                    ui.radio_value(axis, crate::RotateAxis::Z, "Z");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Total angle (deg):");
+                    ui.add(egui::DragValue::new(total_deg).speed(1.0).range(-360.0..=360.0));
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
+            crate::TransformDialog::Divide { n } => {
+                ui.heading("Divide Member");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Segments:");
+                    ui.add(egui::DragValue::new(n).range(2..=1000));
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
+            crate::TransformDialog::Merge { tolerance } => {
+                ui.heading("Merge Coincident Nodes");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Tolerance (m):");
+                    ui.add(egui::DragValue::new(tolerance).speed(0.001).range(0.0..=1.0));
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
         });
     if apply {
         match &dialog {
@@ -2624,6 +2766,32 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             crate::TransformDialog::Array { count, dx, dy, dz } => {
                 app.array_linear(*count, *dx, *dy, *dz);
+            }
+            crate::TransformDialog::Rotate { axis, angle_deg, mode } => {
+                let ax = match axis {
+                    crate::RotateAxis::X => 0,
+                    crate::RotateAxis::Y => 1,
+                    crate::RotateAxis::Z => 2,
+                };
+                let copy = *mode == crate::MirrorMode::Copy;
+                app.rotate_selection(ax, *angle_deg, copy);
+            }
+            crate::TransformDialog::Scale { sx, sy, sz } => {
+                app.scale_selection(*sx, *sy, *sz);
+            }
+            crate::TransformDialog::PolarArray { count, axis, total_deg } => {
+                let ax = match axis {
+                    crate::RotateAxis::X => 0,
+                    crate::RotateAxis::Y => 1,
+                    crate::RotateAxis::Z => 2,
+                };
+                app.polar_array(*count, ax, *total_deg);
+            }
+            crate::TransformDialog::Divide { n } => {
+                app.divide_member(*n);
+            }
+            crate::TransformDialog::Merge { tolerance } => {
+                app.merge_coincident_nodes(*tolerance);
             }
         }
     } else if open {

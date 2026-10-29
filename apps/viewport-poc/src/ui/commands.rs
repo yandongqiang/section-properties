@@ -186,6 +186,12 @@ pub enum Command {
     // ── Selection ──
     /// Select every visible node and member.
     SelectAll,
+    /// Invert the selection (visible unselected → selected).
+    InvertSelection,
+    /// Keep only the selected nodes, drop members.
+    SelectNodesOnly,
+    /// Keep only the selected members, drop nodes.
+    SelectMembersOnly,
 
     // ── Boundary ──
     /// Quick-add a support at the primary selected node.
@@ -218,11 +224,26 @@ pub enum Command {
     Translate,
     Mirror,
     LinearArray,
+    // ── Batch P15: extended geometry editing ──
+    /// Cut selection to clipboard and delete.
+    Cut,
+    /// Duplicate selection (copy + paste in place).
+    Duplicate,
+    /// Rotate selection about an axis.
+    Rotate,
+    /// Scale selection about a point.
+    Scale,
+    /// Polar / circular array.
+    PolarArray,
+    /// Divide selected members into N segments.
+    DivideMember,
+    /// Merge coincident nodes within a tolerance.
+    MergeNodes,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 83] = [
+    pub const ALL: [Command; 93] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -299,6 +320,9 @@ impl Command {
         Command::ShowDesignChecks,
         // Selection
         Command::SelectAll,
+        Command::InvertSelection,
+        Command::SelectNodesOnly,
+        Command::SelectMembersOnly,
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
@@ -317,6 +341,14 @@ impl Command {
         Command::Translate,
         Command::Mirror,
         Command::LinearArray,
+        // Batch P15: extended geometry editing
+        Command::Cut,
+        Command::Duplicate,
+        Command::Rotate,
+        Command::Scale,
+        Command::PolarArray,
+        Command::DivideMember,
+        Command::MergeNodes,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -368,6 +400,9 @@ impl Command {
             }
             Command::ShowDesignChecks => "design.gb50017".into(),
             Command::SelectAll => "selection.all".into(),
+            Command::InvertSelection => "selection.invert".into(),
+            Command::SelectNodesOnly => "selection.nodes_only".into(),
+            Command::SelectMembersOnly => "selection.members_only".into(),
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
@@ -382,6 +417,13 @@ impl Command {
             Command::Translate => "edit.translate".into(),
             Command::Mirror => "edit.mirror".into(),
             Command::LinearArray => "edit.array_linear".into(),
+            Command::Cut => "edit.cut".into(),
+            Command::Duplicate => "edit.duplicate".into(),
+            Command::Rotate => "edit.rotate".into(),
+            Command::Scale => "edit.scale".into(),
+            Command::PolarArray => "edit.array_polar".into(),
+            Command::DivideMember => "edit.divide_member".into(),
+            Command::MergeNodes => "edit.merge_nodes".into(),
         }
     }
 
@@ -432,6 +474,9 @@ impl Command {
             Command::SolverBackend(b) => format!("Solver Backend: {}", b.label()),
             Command::ShowDesignChecks => "Design: GB 50017 checks".into(),
             Command::SelectAll => "Select All Visible".into(),
+            Command::InvertSelection => "Invert Selection".into(),
+            Command::SelectNodesOnly => "Select Nodes Only".into(),
+            Command::SelectMembersOnly => "Select Members Only".into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
@@ -446,6 +491,13 @@ impl Command {
             Command::Translate => "Translate Selection\u{2026}".into(),
             Command::Mirror => "Mirror Selection\u{2026}".into(),
             Command::LinearArray => "Linear Array\u{2026}".into(),
+            Command::Cut => "Cut".into(),
+            Command::Duplicate => "Duplicate".into(),
+            Command::Rotate => "Rotate Selection\u{2026}".into(),
+            Command::Scale => "Scale Selection\u{2026}".into(),
+            Command::PolarArray => "Polar Array\u{2026}".into(),
+            Command::DivideMember => "Divide Member\u{2026}".into(),
+            Command::MergeNodes => "Merge Coincident Nodes\u{2026}".into(),
         }
     }
 
@@ -493,7 +545,10 @@ impl Command {
             Command::RunAnalysis | Command::SolverBackend(_) | Command::ShowDesignChecks => {
                 CommandCategory::Analysis
             }
-            Command::SelectAll => CommandCategory::Selection,
+            Command::SelectAll
+            | Command::InvertSelection
+            | Command::SelectNodesOnly
+            | Command::SelectMembersOnly => CommandCategory::Selection,
             Command::AddSupport
             | Command::AddNodeLoad
             | Command::AddMemberLoad
@@ -508,7 +563,14 @@ impl Command {
             | Command::Paste
             | Command::Translate
             | Command::Mirror
-            | Command::LinearArray => CommandCategory::Edit,
+            | Command::LinearArray
+            | Command::Cut
+            | Command::Duplicate
+            | Command::Rotate
+            | Command::Scale
+            | Command::PolarArray
+            | Command::DivideMember
+            | Command::MergeNodes => CommandCategory::Edit,
         }
     }
 
@@ -536,6 +598,8 @@ impl Command {
             Command::TogglePalette => Some("Ctrl+Shift+P"),
             Command::Copy => Some("Ctrl+C"),
             Command::Paste => Some("Ctrl+V"),
+            Command::Cut => Some("Ctrl+X"),
+            Command::Duplicate => Some("Ctrl+D"),
             _ => None,
         }
     }
@@ -598,6 +662,25 @@ impl ViewportApp {
                 self.project.model.is_none().then_some("No model loaded")
             }
             Command::SelectAll => self.project.model.is_none().then_some("No model loaded"),
+            Command::InvertSelection => self.project.model.is_none().then_some("No model loaded"),
+            Command::SelectNodesOnly => {
+                if self.selected.is_empty() {
+                    Some("Nothing selected")
+                } else if self.selected.member_count() == 0 {
+                    Some("No members in selection to filter")
+                } else {
+                    None
+                }
+            }
+            Command::SelectMembersOnly => {
+                if self.selected.is_empty() {
+                    Some("Nothing selected")
+                } else if self.selected.node_count() == 0 {
+                    Some("No nodes in selection to filter")
+                } else {
+                    None
+                }
+            }
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
@@ -650,11 +733,31 @@ impl ViewportApp {
                 .and_then(|m| (m.nodes().len() >= 2).then_some(()))
                 .is_none()
                 .then_some("The model needs at least two nodes"),
-            Command::Copy | Command::Translate | Command::Mirror | Command::LinearArray => {
+            Command::Copy | Command::Translate | Command::Mirror | Command::LinearArray
+            | Command::Cut | Command::Duplicate | Command::Rotate | Command::Scale
+            | Command::PolarArray => {
                 if self.project.model.is_none() {
                     Some("No model loaded")
                 } else if self.selected.nodes().is_empty() {
                     Some("Select at least one node")
+                } else {
+                    None
+                }
+            }
+            Command::DivideMember => {
+                if self.project.model.is_none() {
+                    Some("No model loaded")
+                } else if self.selected.members().is_empty() {
+                    Some("Select at least one member")
+                } else {
+                    None
+                }
+            }
+            Command::MergeNodes => {
+                if self.project.model.is_none() {
+                    Some("No model loaded")
+                } else if self.project.model.as_ref().map(|m| m.nodes().len()).unwrap_or(0) < 2 {
+                    Some("Need at least two nodes")
                 } else {
                     None
                 }
@@ -777,6 +880,9 @@ impl ViewportApp {
             }
             // ── Selection ──
             Command::SelectAll => self.select_all_visible(),
+            Command::InvertSelection => self.invert_selection(),
+            Command::SelectNodesOnly => self.select_nodes_only(),
+            Command::SelectMembersOnly => self.select_members_only(),
             // ── Boundary ──
             Command::AddSupport => self.open_support_popup(ctx),
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),
@@ -812,6 +918,35 @@ impl ViewportApp {
                     dy: 0.0,
                     dz: 0.0,
                 });
+            }
+            Command::Cut => self.cut_selection(),
+            Command::Duplicate => self.duplicate_selection(),
+            Command::Rotate => {
+                self.transform_dialog = Some(crate::TransformDialog::Rotate {
+                    axis: crate::RotateAxis::Z,
+                    angle_deg: 90.0,
+                    mode: crate::MirrorMode::Copy,
+                });
+            }
+            Command::Scale => {
+                self.transform_dialog = Some(crate::TransformDialog::Scale {
+                    sx: 1.0,
+                    sy: 1.0,
+                    sz: 1.0,
+                });
+            }
+            Command::PolarArray => {
+                self.transform_dialog = Some(crate::TransformDialog::PolarArray {
+                    count: 4,
+                    axis: crate::RotateAxis::Z,
+                    total_deg: 360.0,
+                });
+            }
+            Command::DivideMember => {
+                self.transform_dialog = Some(crate::TransformDialog::Divide { n: 2 });
+            }
+            Command::MergeNodes => {
+                self.transform_dialog = Some(crate::TransformDialog::Merge { tolerance: 0.001 });
             }
         }
     }

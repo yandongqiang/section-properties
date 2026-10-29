@@ -342,7 +342,7 @@ enum MirrorMode {
     Copy,
 }
 
-/// Transform dialog state (translate / mirror / linear array).
+/// Transform dialog state (translate / mirror / linear array / rotate / scale / polar array).
 enum TransformDialog {
     /// Translate selection by (dx, dy, dz).
     Translate { dx: f64, dy: f64, dz: f64 },
@@ -355,6 +355,47 @@ enum TransformDialog {
         dy: f64,
         dz: f64,
     },
+    /// Rotate selection by `angle_deg` about `axis`.
+    Rotate {
+        axis: RotateAxis,
+        angle_deg: f64,
+        mode: MirrorMode,
+    },
+    /// Scale selection by (sx, sy, sz) about the origin.
+    Scale { sx: f64, sy: f64, sz: f64 },
+    /// Polar array: `count` copies rotated about `axis` through `total_deg`.
+    PolarArray {
+        count: usize,
+        axis: RotateAxis,
+        total_deg: f64,
+    },
+    /// Divide selected members into `n` segments.
+    Divide { n: usize },
+    /// Merge coincident nodes within `tolerance`.
+    Merge { tolerance: f64 },
+}
+
+/// Rotation axis selection.
+#[derive(Clone, Copy, PartialEq)]
+enum RotateAxis {
+    /// About the X axis.
+    X,
+    /// About the Y axis.
+    Y,
+    /// About the Z axis.
+    Z,
+}
+
+impl RotateAxis {
+    fn label(self) -> &'static str {
+        match self {
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::Z => "Z",
+        }
+    }
+
+    const ALL: [RotateAxis; 3] = [RotateAxis::X, RotateAxis::Y, RotateAxis::Z];
 }
 
 /// Mirror plane axis selection.

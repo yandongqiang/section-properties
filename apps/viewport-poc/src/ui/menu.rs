@@ -453,6 +453,110 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::LinearArray, ctx);
             ui.close_menu();
         }
+        ui.separator();
+        // P15: extended geometry editing.
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::Cut),
+                egui::Button::new("Cut  Ctrl+X"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::Cut, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::Duplicate),
+                egui::Button::new("Duplicate  Ctrl+D"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::Duplicate, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::Rotate),
+                egui::Button::new("Rotate\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::Rotate, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::Scale),
+                egui::Button::new("Scale\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::Scale, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::PolarArray),
+                egui::Button::new("Polar array\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::PolarArray, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::DivideMember),
+                egui::Button::new("Divide member\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::DivideMember, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::MergeNodes),
+                egui::Button::new("Merge coincident nodes\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::MergeNodes, ctx);
+            ui.close_menu();
+        }
+        ui.separator();
+        // Selection tools.
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::InvertSelection),
+                egui::Button::new("Invert selection"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::InvertSelection, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::SelectNodesOnly),
+                egui::Button::new("Select nodes only"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::SelectNodesOnly, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::SelectMembersOnly),
+                egui::Button::new("Select members only"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::SelectMembersOnly, ctx);
+            ui.close_menu();
+        }
     });
 }
 

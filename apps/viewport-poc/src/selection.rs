@@ -157,6 +157,22 @@ impl SelectionSet {
         self.primary = None;
     }
 
+    /// Remove all selected members, keep nodes.
+    pub fn clear_members(&mut self) {
+        self.members.clear();
+        if matches!(self.primary, Some(SelectionState::Member(_))) {
+            self.primary = self.last();
+        }
+    }
+
+    /// Remove all selected nodes, keep members.
+    pub fn clear_nodes(&mut self) {
+        self.nodes.clear();
+        if matches!(self.primary, Some(SelectionState::Node(_))) {
+            self.primary = self.last();
+        }
+    }
+
     /// Replace the whole selection with a single entity (`None` clears).
     pub fn set_single(&mut self, state: SelectionState) {
         self.clear();
@@ -310,6 +326,43 @@ impl ScreenRect {
     pub fn hits_segment(&self, a: [f64; 2], b: [f64; 2]) -> bool {
         self.contains(a) && self.contains(b)
     }
+
+    /// Crossing-window hit test: a member is selected when its segment
+    /// **intersects** the rectangle (any part inside or crossing the boundary).
+    pub fn hits_segment_crossing(&self, a: [f64; 2], b: [f64; 2]) -> bool {
+        if self.contains(a) || self.contains(b) {
+            return true;
+        }
+        let corners = [
+            [self.min[0], self.min[1]],
+            [self.max[0], self.min[1]],
+            [self.max[0], self.max[1]],
+            [self.min[0], self.max[1]],
+        ];
+        for i in 0..4 {
+            let c0 = corners[i];
+            let c1 = corners[(i + 1) % 4];
+            if segments_intersect(a, b, c0, c1) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Cohen-Sutherland-style segment intersection test.
+fn segments_intersect(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let d1 = cross(c, d, a);
+    let d2 = cross(c, d, b);
+    let d3 = cross(a, b, c);
+    let d4 = cross(a, b, d);
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+}
+
+/// 2-D cross product of vectors (b-a) and (c-a).
+fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
 #[cfg(test)]
@@ -557,5 +610,42 @@ mod tests {
         assert!(r.is_click());
         let r = ScreenRect::from_corners([5.0, 5.0], [50.0, 6.0]);
         assert!(!r.is_click());
+    }
+
+    #[test]
+    fn screen_rect_crossing_hits_intersecting_segment() {
+        let r = ScreenRect::from_corners([0.0, 0.0], [10.0, 10.0]);
+        // Segment fully inside → crossing hit (same as window).
+        assert!(r.hits_segment_crossing([1.0, 1.0], [9.0, 9.0]));
+        // Segment crossing the boundary (one endpoint outside).
+        assert!(r.hits_segment_crossing([1.0, 1.0], [15.0, 5.0]));
+        // Segment crossing through (both endpoints outside, but intersects).
+        assert!(r.hits_segment_crossing([-5.0, 5.0], [15.0, 5.0]));
+        // Segment entirely outside → no hit.
+        assert!(!r.hits_segment_crossing([20.0, 20.0], [30.0, 30.0]));
+        // Segment entirely outside and parallel → no hit.
+        assert!(!r.hits_segment_crossing([-5.0, -5.0], [-1.0, -1.0]));
+    }
+
+    #[test]
+    fn set_clear_members_keeps_nodes() {
+        let mut set = SelectionSet::default();
+        set.add_node(NodeId(1));
+        set.add_node(NodeId(2));
+        set.add_member(MemberId(3));
+        set.clear_members();
+        assert_eq!(set.node_count(), 2);
+        assert_eq!(set.member_count(), 0);
+    }
+
+    #[test]
+    fn set_clear_nodes_keeps_members() {
+        let mut set = SelectionSet::default();
+        set.add_node(NodeId(1));
+        set.add_member(MemberId(3));
+        set.add_member(MemberId(4));
+        set.clear_nodes();
+        assert_eq!(set.node_count(), 0);
+        assert_eq!(set.member_count(), 2);
     }
 }
