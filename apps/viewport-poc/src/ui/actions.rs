@@ -2624,6 +2624,208 @@ impl ViewportApp {
         }
     }
 
+    /// Export a self-contained HTML results report for the currently displayed
+    /// result.  The report includes model summary, displacement/reaction
+    /// extrema and a per-node displacement table, styled with inline CSS.
+    pub(crate) fn export_html_report(&mut self) {
+        let html = match self.build_html_report() {
+            Ok(html) => html,
+            Err(msg) => {
+                self.messages.push(AppMessage::warning(msg));
+                return;
+            }
+        };
+
+        let start_dir = self.dialog_start_dir();
+        let default_name = self.default_html_report_name();
+        let path = match pick_html_report_file(start_dir.as_deref(), default_name.as_deref()) {
+            DialogOutcome::Picked(path) => Some(path),
+            DialogOutcome::Cancelled => return,
+            DialogOutcome::Unavailable => self.default_html_report_path(),
+        };
+        let Some(path) = path else {
+            self.reveal_project_path();
+            self.messages
+                .push(AppMessage::warning(Self::no_path_message(
+                    "Export HTML Report",
+                )));
+            return;
+        };
+        self.write_report_to_path(&path, &html);
+    }
+
+    /// Build the HTML results report for the displayed result.
+    pub(crate) fn build_html_report(&self) -> Result<String, String> {
+        let result = self
+            .project
+            .analysis_result()
+            .ok_or("No current analysis result to export \u{2014} run the analysis first.")?;
+        let edit = self
+            .project
+            .model
+            .as_ref()
+            .ok_or("No model loaded to report on.")?;
+        let source = self
+            .project
+            .active_result_source()
+            .unwrap_or(structural_analysis::LoadSource::ModelLoads);
+        let project_name = &self.project.name;
+
+        let n_nodes = edit.nodes().len();
+        let n_members = edit.members().len();
+        let n_cases = edit.load_cases().len();
+        let n_combos = edit.combinations().len();
+
+        // Displacement / reaction extrema.
+        let mut max_u = 0.0_f64;
+        let mut max_r = 0.0_f64;
+        for node in 0..n_nodes {
+            for dof in structural_analysis::Dof3D::ALL {
+                let u = result.displacement(node, dof).unwrap_or(0.0);
+                let r = result.reaction(node, dof).unwrap_or(0.0);
+                if u.abs() > max_u {
+                    max_u = u.abs();
+                }
+                if r.abs() > max_r {
+                    max_r = r.abs();
+                }
+            }
+        }
+
+        // Per-node displacement rows.
+        let mut node_rows = String::new();
+        for (i, n) in edit.nodes().iter().enumerate() {
+            let ux = result
+                .displacement(i, structural_analysis::Dof3D::Ux)
+                .unwrap_or(0.0);
+            let uy = result
+                .displacement(i, structural_analysis::Dof3D::Uy)
+                .unwrap_or(0.0);
+            let uz = result
+                .displacement(i, structural_analysis::Dof3D::Uz)
+                .unwrap_or(0.0);
+            let rx = result
+                .displacement(i, structural_analysis::Dof3D::Rx)
+                .unwrap_or(0.0);
+            let ry = result
+                .displacement(i, structural_analysis::Dof3D::Ry)
+                .unwrap_or(0.0);
+            let rz = result
+                .displacement(i, structural_analysis::Dof3D::Rz)
+                .unwrap_or(0.0);
+            node_rows.push_str(&format!(
+                "<tr><td>{}</td><td>{:.3}</td><td>{:.3}</td><td>{:.3}</td>\
+                 <td>{:.4e}</td><td>{:.4e}</td><td>{:.4e}</td></tr>\n",
+                i + 1,
+                n.x,
+                n.y,
+                n.z,
+                ux,
+                uy,
+                uz
+            ));
+            let _ = (rx, ry, rz);
+        }
+
+        // Per-member end-force rows (local: [N, Vy, Vz, T, My, Mz] at each end).
+        let mut member_rows = String::new();
+        for mi in 0..n_members {
+            let ef = result.member_end_forces(mi).unwrap_or(&[0.0; 12]);
+            member_rows.push_str(&format!(
+                "<tr><td>{}</td>\
+                 <td>{:.3e}</td><td>{:.3e}</td><td>{:.3e}</td>\
+                 <td>{:.3e}</td><td>{:.3e}</td><td>{:.3e}</td></tr>\n",
+                mi + 1,
+                ef[0],
+                ef[1],
+                ef[2],
+                ef[3],
+                ef[4],
+                ef[5]
+            ));
+        }
+
+        let html = format!(
+            "<!DOCTYPE html>\n\
+             <html lang=\"en\">\n\
+             <head>\n\
+             <meta charset=\"utf-8\">\n\
+             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+             <title>{project_name} — Analysis Report</title>\n\
+             <style>\n\
+             body {{ font-family: system-ui, sans-serif; margin: 2rem; color: #222; }}\n\
+             h1 {{ border-bottom: 2px solid #333; padding-bottom: .3rem; }}\n\
+             h2 {{ color: #444; margin-top: 1.5rem; }}\n\
+             table {{ border-collapse: collapse; width: 100%; margin: .5rem 0; }}\n\
+             th, td {{ border: 1px solid #ddd; padding: .3rem .5rem; text-align: right; }}\n\
+             th {{ background: #f5f5f5; }}\n\
+             tr:nth-child(even) {{ background: #fafafa; }}\n\
+             .summary {{ display: grid; grid-template-columns: auto auto; gap: .3rem 1rem; }}\n\
+             .summary dt {{ font-weight: bold; }}\n\
+             </style>\n\
+             </head>\n\
+             <body>\n\
+             <h1>Structural Analysis Report</h1>\n\
+             <dl class=\"summary\">\n\
+             <dt>Project</dt><dd>{project_name}</dd>\n\
+             <dt>Load source</dt><dd>{source}</dd>\n\
+             <dt>Nodes</dt><dd>{n_nodes}</dd>\n\
+             <dt>Members</dt><dd>{n_members}</dd>\n\
+             <dt>Load cases</dt><dd>{n_cases}</dd>\n\
+             <dt>Combinations</dt><dd>{n_combos}</dd>\n\
+             <dt>Max |displacement|</dt><dd>{max_u:.4e} m</dd>\n\
+             <dt>Max |reaction|</dt><dd>{max_r:.4e} N</dd>\n\
+             </dl>\n\
+             <h2>Nodal Displacements</h2>\n\
+             <table>\n\
+             <thead><tr><th>#</th><th>x (m)</th><th>y (m)</th><th>z (m)</th>\
+             <th>ux (m)</th><th>uy (m)</th><th>uz (m)</th></tr></thead>\n\
+             <tbody>\n\
+             {node_rows}\n\
+             </tbody>\n\
+             </table>\n\
+             <h2>Member End Forces (start node)</h2>\n\
+             <table>\n\
+             <thead><tr><th>#</th><th>N (N)</th><th>Vy (N)</th><th>Vz (N)</th>\
+             <th>T (N·m)</th><th>My (N·m)</th><th>Mz (N·m)</th></tr></thead>\n\
+             <tbody>\n\
+             {member_rows}\n\
+             </tbody>\n\
+             </table>\n\
+             </body>\n\
+             </html>\n"
+        );
+        Ok(html)
+    }
+
+    /// Default file name for the HTML report: `<project>.report.html`.
+    fn default_html_report_name(&self) -> Option<String> {
+        let stem = self
+            .project_path
+            .as_ref()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| {
+                let name = self.project.name.trim();
+                if name.is_empty() {
+                    "project".to_string()
+                } else {
+                    name.to_string()
+                }
+            });
+        Some(format!("{stem}.report.html"))
+    }
+
+    /// Headless fallback destination for the HTML report.
+    fn default_html_report_path(&self) -> Option<std::path::PathBuf> {
+        self.known_project_path().map(|p| {
+            let name = p
+                .file_stem()
+                .map(|s| format!("{}.report.html", s.to_string_lossy()))
+                .unwrap_or_else(|| "report.html".to_string());
+            p.with_file_name(name)
+        })
+    }
+
     /// Export the displayed analysis result as a CSV file.
     pub(crate) fn export_results_csv(&mut self) {
         let csv = match self.build_results_csv() {
@@ -3304,6 +3506,34 @@ fn pick_report_file(
         Some(mut path) => {
             if path.extension().is_none() {
                 path.set_extension("txt");
+            }
+            DialogOutcome::Picked(path)
+        }
+        None => DialogOutcome::Cancelled,
+    }
+}
+
+/// Show the native **Save** dialog for an HTML report (a `.html` file).
+fn pick_html_report_file(
+    start_dir: Option<&std::path::Path>,
+    default_name: Option<&str>,
+) -> DialogOutcome {
+    if !native_dialogs_available() {
+        return DialogOutcome::Unavailable;
+    }
+    let mut dialog = rfd::FileDialog::new()
+        .add_filter("HTML report", &["html"])
+        .add_filter("All files", &["*"]);
+    if let Some(dir) = start_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = default_name {
+        dialog = dialog.set_file_name(name);
+    }
+    match dialog.save_file() {
+        Some(mut path) => {
+            if path.extension().is_none() {
+                path.set_extension("html");
             }
             DialogOutcome::Picked(path)
         }

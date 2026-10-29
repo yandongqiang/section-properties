@@ -280,6 +280,16 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 ui.close_menu();
             }
             if ui
+                .add_enabled(report_enabled, egui::Button::new("HTML report\u{2026}"))
+                .on_hover_text(
+                    "Export a self-contained HTML report with model summary, displacements and member forces",
+                )
+                .clicked()
+            {
+                app.execute_command(Command::ExportHtmlReport, ctx);
+                ui.close_menu();
+            }
+            if ui
                 .add_enabled(report_enabled, egui::Button::new("Results CSV\u{2026}"))
                 .on_hover_text(
                     "Export node displacements, reactions and member end forces to a .csv file",

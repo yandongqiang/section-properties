@@ -100,6 +100,8 @@ pub enum Command {
     SaveAs,
     /// Export a plain-text results report for the active result.
     ExportReport,
+    /// Export a self-contained HTML results report for the active result.
+    ExportHtmlReport,
     /// Export results as CSV (node displacements, reactions, member forces).
     ExportCsv,
     /// Clear the project back to the empty state (dirty-guarded).
@@ -220,7 +222,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 82] = [
+    pub const ALL: [Command; 83] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -232,6 +234,7 @@ impl Command {
         Command::Save,
         Command::SaveAs,
         Command::ExportReport,
+        Command::ExportHtmlReport,
         Command::ExportCsv,
         Command::ClearProject,
         Command::Exit,
@@ -325,6 +328,7 @@ impl Command {
             Command::Save => "file.save".into(),
             Command::SaveAs => "file.save_as".into(),
             Command::ExportReport => "file.export_report".into(),
+            Command::ExportHtmlReport => "file.export_html_report".into(),
             Command::ExportCsv => "file.export_csv".into(),
             Command::ClearProject => "file.clear".into(),
             Command::Exit => "file.exit".into(),
@@ -390,6 +394,7 @@ impl Command {
             Command::Save => "Save".into(),
             Command::SaveAs => "Save Project As\u{2026}".into(),
             Command::ExportReport => "Export Results Report\u{2026}".into(),
+            Command::ExportHtmlReport => "Export HTML Report\u{2026}".into(),
             Command::ExportCsv => "Export Results CSV\u{2026}".into(),
             Command::ClearProject => "Clear Project".into(),
             Command::Exit => "Exit".into(),
@@ -453,6 +458,7 @@ impl Command {
             | Command::Save
             | Command::SaveAs
             | Command::ExportReport
+            | Command::ExportHtmlReport
             | Command::ExportCsv
             | Command::ClearProject
             | Command::Exit => CommandCategory::File,
@@ -601,6 +607,11 @@ impl ViewportApp {
                 .analysis_result()
                 .is_none()
                 .then_some("No current analysis result to export"),
+            Command::ExportHtmlReport => self
+                .project
+                .analysis_result()
+                .is_none()
+                .then_some("No current analysis result to export"),
             Command::ExportCsv => self
                 .project
                 .analysis_result()
@@ -680,6 +691,9 @@ impl ViewportApp {
             }
             Command::ExportReport => {
                 self.export_results_report();
+            }
+            Command::ExportHtmlReport => {
+                self.export_html_report();
             }
             Command::ExportCsv => {
                 self.export_results_csv();
@@ -1184,6 +1198,37 @@ mod tests {
     fn export_report_without_a_result_explains_why() {
         let app = empty_app();
         let err = app.build_results_report().unwrap_err();
+        assert!(err.contains("No current analysis result"));
+    }
+
+    #[test]
+    fn export_html_report_disabled_until_a_result_exists() {
+        let app = empty_app();
+        assert!(app
+            .command_disabled_reason(Command::ExportHtmlReport)
+            .is_some());
+
+        let app = solved_app();
+        assert!(app
+            .command_disabled_reason(Command::ExportHtmlReport)
+            .is_none());
+    }
+
+    #[test]
+    fn export_html_report_builds_valid_html_for_a_solved_model() {
+        let app = solved_app();
+        let html = app.build_html_report().expect("html report");
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("<title>"));
+        assert!(html.contains("Nodal Displacements"));
+        assert!(html.contains("Member End Forces"));
+        assert!(html.contains("</html>"));
+    }
+
+    #[test]
+    fn export_html_report_without_a_result_explains_why() {
+        let app = empty_app();
+        let err = app.build_html_report().unwrap_err();
         assert!(err.contains("No current analysis result"));
     }
 
