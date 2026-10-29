@@ -313,7 +313,7 @@ fn skipped_members_are_reported_with_reasons() {
                 ref_vec: [0.0, 1.0, 0.0],
                 section,
                 density: 7850.0,
-                releases: [false; 6],
+                releases: [false; 12],
                 section_id: None,
                 material_id: None,
             });

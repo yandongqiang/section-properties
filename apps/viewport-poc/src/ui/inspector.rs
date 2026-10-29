@@ -1350,7 +1350,7 @@ fn show_node_geometry(
 }
 
 /// 	rue when every rotational DOF of a member is released (a pin at both ///ends: no moment, no bending stiffness anywhere).
-fn all_released(releases: &[bool; 6]) -> bool {
+fn all_released(releases: &[bool; 12]) -> bool {
     releases.iter().all(|&r| r)
 }
 fn show_member_geometry(
@@ -1534,21 +1534,24 @@ fn show_member_geometry(
             .model
             .as_ref()
             .and_then(|m| m.member_releases(id))
-            .unwrap_or([false; 6]);
+            .unwrap_or([false; 12]);
         let mut releases = current;
         let mut changed = false;
         egui::Grid::new("member_release_grid")
-            .num_columns(3)
+            .num_columns(7)
             .spacing([10.0, 3.0])
             .show(ui, |ui| {
                 ui.strong("");
+                ui.strong("Ux");
+                ui.strong("Uy");
+                ui.strong("Uz");
                 ui.strong("Rx");
                 ui.strong("Ry");
                 ui.strong("Rz");
                 ui.end_row();
-                for (label, base) in [("End i", 0usize), ("End j", 3usize)] {
+                for (label, base) in [("End i", 0usize), ("End j", 6usize)] {
                     ui.strong(label);
-                    for k in 0..3 {
+                    for k in 0..6 {
                         if ui.checkbox(&mut releases[base + k], "").changed() {
                             changed = true;
                         }
@@ -1561,13 +1564,13 @@ fn show_member_geometry(
             None => theme::small("Rigid connection at both ends.")
                 .color(TextPalette::for_theme(app.dark_mode).help),
             Some(l) => theme::small(format!(
-                "{l} \u{2014} no moment transferred at the released end(s)."
+                "{l} \u{2014} no force/moment transferred at the released end(s)."
             )),
         });
         if all_released(&releases) {
             ui.label(
                 theme::small(
-                    "\u{26a0} Both ends released: the member gives no bending stiffness at all.",
+                    "\u{26a0} All DOFs released: the member is disconnected from the nodes.",
                 )
                 .color(TextPalette::for_theme(app.dark_mode).stale),
             );
@@ -3521,7 +3524,9 @@ mod tests {
         let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
 
         //Apply a release the way the panel does (clone + commit + undo).
-        let releases = [false, false, false, true, true, true];
+        let releases = [
+            false, false, false, false, false, false, false, false, false, true, true, true,
+        ];
         {
             let model = app.project.model.as_ref().unwrap();
             let mut candidate = model.clone();
@@ -3539,7 +3544,7 @@ mod tests {
         app.do_undo();
         assert_eq!(
             app.project.model.as_ref().unwrap().member_releases(mid),
-            Some([false; 6])
+            Some([false; 12])
         );
     }
 

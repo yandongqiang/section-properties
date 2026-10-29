@@ -106,7 +106,9 @@ fn doubly_released_lone_member() -> FrameModel3D {
     let idx = m.add_member(i, j, section(), [0.0, 0.0, 1.0]).unwrap();
     m.set_member_releases(
         idx,
-        structural_analysis::EndReleases3D::from_array([true; 6]),
+        structural_analysis::EndReleases3D::from_array([
+            false, false, false, true, true, true, false, false, false, true, true, true,
+        ]),
     )
     .unwrap();
     for n in [i, j] {

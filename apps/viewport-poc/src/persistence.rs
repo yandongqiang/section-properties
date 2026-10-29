@@ -104,8 +104,37 @@ pub struct MemberFileV1 {
 
 // ── V4 DTO types ─────────────────────────────────────────────────────
 
-/// Member DTO (version 4): the version-1 fields plus additive end releases
-/// (`[false; 6]` when absent, so old-style payloads keep loading).
+/// Deserialize end releases from either the legacy 6-element array
+/// `[rx_i, ry_i, rz_i, rx_j, ry_j, rz_j]` or the current 12-element
+/// `[ux_i, uy_i, uz_i, rx_i, ry_i, rz_i, ux_j, uy_j, uz_j, rx_j, ry_j, rz_j]`.
+fn deserialize_releases<'de, D>(deserializer: D) -> Result<[bool; 12], D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error;
+    let v = Vec::<bool>::deserialize(deserializer)?;
+    let mut arr = [false; 12];
+    match v.len() {
+        6 => {
+            arr[3] = v[0];
+            arr[4] = v[1];
+            arr[5] = v[2];
+            arr[9] = v[3];
+            arr[10] = v[4];
+            arr[11] = v[5];
+        }
+        12 => arr.copy_from_slice(&v),
+        n => {
+            return Err(D::Error::custom(format!(
+                "expected 6 or 12 releases, got {n}"
+            )));
+        }
+    }
+    Ok(arr)
+}
+
+/// Member DTO (version 4): the version-1 fields plus end releases
+/// (12-DOF; legacy 6-element arrays are auto-migrated on load).
 #[derive(Serialize, Deserialize, Clone)]
 pub struct MemberFileV4 {
     pub id: u32,
@@ -118,9 +147,10 @@ pub struct MemberFileV4 {
     pub iy: f64,
     pub iz: f64,
     pub j: f64,
-    /// Rotational end releases `(rx_i, ry_i, rz_i, rx_j, ry_j, rz_j)`.
-    #[serde(default)]
-    pub releases: [bool; 6],
+    /// End releases `(ux_i, uy_i, uz_i, rx_i, ry_i, rz_i,
+    /// ux_j, uy_j, uz_j, rx_j, ry_j, rz_j)`.
+    #[serde(default, deserialize_with = "deserialize_releases")]
+    pub releases: [bool; 12],
 }
 
 /// Model data within a project file (version 4).
@@ -905,7 +935,7 @@ fn dto_to_model(dto: &ModelFileV1) -> Result<EditModel, PersistenceError> {
             section: FrameSection3D::new(m.e, m.g, m.area, m.iy, m.iz, m.j)
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
-            releases: [false; 6],
+            releases: [false; 12],
             section_id: None,
             material_id: None,
         })
@@ -1007,7 +1037,7 @@ fn dto_v2_to_model(dto: &ModelFileV2) -> Result<EditModel, PersistenceError> {
             section: FrameSection3D::new(m.e, m.g, m.area, m.iy, m.iz, m.j)
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
-            releases: [false; 6],
+            releases: [false; 12],
             section_id: None,
             material_id: None,
         })
@@ -1146,7 +1176,7 @@ fn dto_v3_to_model(dto: &ModelFileV3) -> Result<EditModel, PersistenceError> {
             section: FrameSection3D::new(m.e, m.g, m.area, m.iy, m.iz, m.j)
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
-            releases: [false; 6],
+            releases: [false; 12],
             section_id: None,
             material_id: None,
         })
@@ -3622,8 +3652,13 @@ mod tests {
         let b = m.add_node(4.0, 0.0, 0.0).unwrap();
         let mem = m.add_member(a, b).unwrap();
         m.set_member_density(mem, 2700.0).unwrap();
-        m.set_member_releases(mem, [false, false, false, true, true, true])
-            .unwrap();
+        m.set_member_releases(
+            mem,
+            [
+                false, false, false, false, false, false, false, false, false, true, true, true,
+            ],
+        )
+        .unwrap();
         m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -1e3, 0.0))
             .unwrap();
         let ll = m.add_load_case("LL").unwrap();
@@ -3668,7 +3703,9 @@ mod tests {
         // Releases survive exactly.
         assert_eq!(
             back.member_releases(mem),
-            Some([false, false, false, true, true, true])
+            Some([
+                false, false, false, false, false, false, false, false, false, true, true, true
+            ])
         );
         assert_eq!(
             back.combination(combo).unwrap().terms.len(),
@@ -4030,7 +4067,7 @@ mod tests {
         let json = r#"{"format_version":3,"model":{"next_node_id":2,"next_member_id":1,"nodes":[{"id":0,"x":0.0,"y":0.0,"z":0.0},{"id":1,"x":3.0,"y":0.0,"z":0.0}],"members":[{"id":0,"node_i":0,"node_j":1,"ref_vec":[0.0,0.0,1.0],"e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}],"supports":[{"node_id":0,"dofs":[0.0,0.0,0.0,null,null,null]}],"nodal_loads":[{"node_id":1,"fx":0.0,"fy":-1000.0,"fz":0.0,"mx":0.0,"my":0.0,"mz":0.0}],"member_uniform_loads":[],"member_point_loads":[]}}"#;
         let m = deserialize_project(json).unwrap();
         let mem = MemberId(0);
-        assert_eq!(m.member_releases(mem), Some([false; 6]));
+        assert_eq!(m.member_releases(mem), Some([false; 12]));
         assert_eq!(m.member_density(mem), Some(DEFAULT_DENSITY));
         assert_eq!(m.n_load_cases(), 1);
         assert_eq!(m.nodal_loads_in(LoadCaseId(0)).len(), 1);
@@ -4043,7 +4080,7 @@ mod tests {
     fn v4_member_without_release_field_defaults_to_rigid() {
         let json = r#"{"format_version":4,"model":{"next_node_id":2,"next_member_id":1,"next_case_id":1,"next_combination_id":0,"nodes":[{"id":0,"x":0.0,"y":0.0,"z":0.0},{"id":1,"x":3.0,"y":0.0,"z":0.0}],"members":[{"id":0,"node_i":0,"node_j":1,"ref_vec":[0.0,0.0,1.0],"e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}],"supports":[{"node_id":0,"dofs":[0.0,0.0,0.0,null,null,null]}],"load_cases":[{"id":0,"name":"DL"}],"combinations":[],"nodal_loads":[{"node_id":1,"fx":0.0,"fy":-1000.0,"fz":0.0,"mx":0.0,"my":0.0,"mz":0.0,"case":0}],"member_uniform_loads":[],"member_point_loads":[]}}"#;
         let m = deserialize_project(json).unwrap();
-        assert_eq!(m.member_releases(MemberId(0)), Some([false; 6]));
+        assert_eq!(m.member_releases(MemberId(0)), Some([false; 12]));
         assert_eq!(m.member_density(MemberId(0)), Some(DEFAULT_DENSITY));
     }
 
@@ -4117,8 +4154,13 @@ mod tests {
         // compensation pass is needed.
         m.set_member_ref_vec(column, [1.0, 0.0, 0.0]).unwrap();
         m.set_member_ref_vec(beam, [0.0, 2.0, 0.0]).unwrap();
-        m.set_member_releases(column, [false, false, true, true, false, false])
-            .unwrap();
+        m.set_member_releases(
+            column,
+            [
+                false, false, false, false, false, true, false, false, false, true, false, false,
+            ],
+        )
+        .unwrap();
 
         m.set_support(a, SupportSpec::fixed()).unwrap();
         m.set_support(

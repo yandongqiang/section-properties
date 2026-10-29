@@ -394,27 +394,38 @@ pub struct FrameElement3D {
     releases: EndReleases3D,
 }
 
-/// Rotational end releases for a 3-D frame element.
+/// End releases for a 3-D frame element.
 ///
-/// A released rotation transmits **no moment** at that end — a pin — exactly
-/// like the 2-D beam's [`EndRelease`](crate::beam_fem::EndRelease).  Only the
-/// six *rotational* element DOFs can be released (`rx, ry, rz` at each end);
-/// the translations always transfer force.
+/// A released DOF transmits **no force/moment** at that end — a pin or sliding
+/// hinge.  Both rotational (`rx, ry, rz`) and translational (`ux, uy, uz`)
+/// DOFs can be released at each end.
 ///
 /// Releases are applied by **static condensation** of the element local
 /// stiffness matrix (see [`FrameElement3D::stiffness_with_releases`]): the
 /// released local DOFs are condensed out *before* the transformation to
 /// global coordinates, so the global system keeps every node DOF (a hinge
-/// end's rotation stays elastic and is shared with the other members at
-/// that node).
+/// end's rotation/translation stays elastic and is shared with the other
+/// members at that node).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EndReleases3D {
+    /// Release translation along local x (axial) at `node_i`.
+    pub start_ux: bool,
+    /// Release translation along local y at `node_i`.
+    pub start_uy: bool,
+    /// Release translation along local z at `node_i`.
+    pub start_uz: bool,
     /// Release rotation about local x (torsion) at `node_i`.
     pub start_rx: bool,
     /// Release rotation about local y at `node_i`.
     pub start_ry: bool,
     /// Release rotation about local z at `node_i`.
     pub start_rz: bool,
+    /// Release translation along local x (axial) at `node_j`.
+    pub end_ux: bool,
+    /// Release translation along local y at `node_j`.
+    pub end_uy: bool,
+    /// Release translation along local z at `node_j`.
+    pub end_uz: bool,
     /// Release rotation about local x (torsion) at `node_j`.
     pub end_rx: bool,
     /// Release rotation about local y at `node_j`.
@@ -427,9 +438,15 @@ impl EndReleases3D {
     /// No release — fully rigid member-end connections (default).
     pub const fn none() -> Self {
         Self {
+            start_ux: false,
+            start_uy: false,
+            start_uz: false,
             start_rx: false,
             start_ry: false,
             start_rz: false,
+            end_ux: false,
+            end_uy: false,
+            end_uz: false,
             end_rx: false,
             end_ry: false,
             end_rz: false,
@@ -465,51 +482,72 @@ impl EndReleases3D {
             end_rx: true,
             end_ry: true,
             end_rz: true,
+            ..Self::none()
         }
     }
 
     /// Whether no DOF is released (the default, rigid connection).
     pub const fn is_empty(self) -> bool {
-        !(self.start_rx
+        !(self.start_ux
+            || self.start_uy
+            || self.start_uz
+            || self.start_rx
             || self.start_ry
             || self.start_rz
+            || self.end_ux
+            || self.end_uy
+            || self.end_uz
             || self.end_rx
             || self.end_ry
             || self.end_rz)
     }
 
-    /// The six rotations as `[rx_i, ry_i, rz_i, rx_j, ry_j, rz_j]`.
-    pub const fn array(self) -> [bool; 6] {
+    /// The 12 releases as `[ux_i, uy_i, uz_i, rx_i, ry_i, rz_i,
+    /// ux_j, uy_j, uz_j, rx_j, ry_j, rz_j]` — matching the 12-DOF
+    /// element local ordering.
+    pub const fn array(self) -> [bool; 12] {
         [
+            self.start_ux,
+            self.start_uy,
+            self.start_uz,
             self.start_rx,
             self.start_ry,
             self.start_rz,
+            self.end_ux,
+            self.end_uy,
+            self.end_uz,
             self.end_rx,
             self.end_ry,
             self.end_rz,
         ]
     }
 
-    /// Rebuild from the `[rx_i, ry_i, rz_i, rx_j, ry_j, rz_j]` array form.
-    pub const fn from_array(a: [bool; 6]) -> Self {
+    /// Rebuild from the 12-element array form
+    /// `[ux_i, uy_i, uz_i, rx_i, ry_i, rz_i, ux_j, uy_j, uz_j, rx_j, ry_j, rz_j]`.
+    pub const fn from_array(a: [bool; 12]) -> Self {
         Self {
-            start_rx: a[0],
-            start_ry: a[1],
-            start_rz: a[2],
-            end_rx: a[3],
-            end_ry: a[4],
-            end_rz: a[5],
+            start_ux: a[0],
+            start_uy: a[1],
+            start_uz: a[2],
+            start_rx: a[3],
+            start_ry: a[4],
+            start_rz: a[5],
+            end_ux: a[6],
+            end_uy: a[7],
+            end_uz: a[8],
+            end_rx: a[9],
+            end_ry: a[10],
+            end_rz: a[11],
         }
     }
 
-    /// Local DOF indices (of the 12-DOF element ordering) that are released:
-    /// the six rotations `3, 4, 5, 9, 10, 11`.
+    /// Local DOF indices (of the 12-DOF element ordering) that are released.
     fn released_dofs(self) -> Vec<usize> {
         let mut r = Vec::new();
         let a = self.array();
         for (k, &on) in a.iter().enumerate() {
             if on {
-                r.push(if k < 3 { 3 + k } else { 9 + (k - 3) });
+                r.push(k);
             }
         }
         r

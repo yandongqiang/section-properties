@@ -91,7 +91,7 @@
 //! | `EditMember.node_i/node_j` | `Member.start/end` | exact |
 //! | `EditMember.section` (E, G, A, Iy, Iz, J) | `Material.{e,g}` + `Section` database properties | exact (explicit `g`) |
 //! | `EditMember.density` | `Material.rho` (part of material identity) | exact |
-//! | `EditMember.releases` | `Member.releases.i[3..]` / `.j[3..]` | exact (rotations only) |
+//! | `EditMember.releases` | `Member.releases.i` / `.j` | exact (12-DOF: translational + rotational) |
 //! | `EditMember.ref_vec` | `Member.ref_vec` (wins) + `Member.beta` | bit-exact |
 //! | `supports` (`SupportSpec`) | `Node.support.restrained` + `.prescribed` | bit-exact; free entries/order normalised |
 //! | `ground_springs` | `Node.support.springs` (`NodeSpring`) | bit-exact (id, DOF, stiffness); names v5-only |
@@ -631,14 +631,22 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
         v5.beta = beta;
         v5.ref_vec = Some(member.ref_vec);
         if member.releases.iter().any(|flag| *flag) {
-            let mut i = [false; 6];
-            let mut j = [false; 6];
-            i[3] = member.releases[0];
-            i[4] = member.releases[1];
-            i[5] = member.releases[2];
-            j[3] = member.releases[3];
-            j[4] = member.releases[4];
-            j[5] = member.releases[5];
+            let i = [
+                member.releases[0],
+                member.releases[1],
+                member.releases[2],
+                member.releases[3],
+                member.releases[4],
+                member.releases[5],
+            ];
+            let j = [
+                member.releases[6],
+                member.releases[7],
+                member.releases[8],
+                member.releases[9],
+                member.releases[10],
+                member.releases[11],
+            ];
             v5.releases = Some(EndReleases { i, j });
         }
         if let Err(error) = model.insert_member(v5) {
@@ -1355,7 +1363,6 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     // ── Members ───────────────────────────────────────────────────────
     let mut members = Vec::with_capacity(model.members().len());
     let mut trusses = 0usize;
-    let mut translations = 0usize;
     let mut offsets = 0usize;
     for member in model.members() {
         let start = model.node(member.start).ok_or(BridgeError::MissingNode {
@@ -1399,18 +1406,20 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             })?,
         };
 
-        let mut releases = [false; 6];
+        let mut releases = [false; 12];
         if let Some(released) = member.releases {
-            releases[0] = released.i[3];
-            releases[1] = released.i[4];
-            releases[2] = released.i[5];
-            releases[3] = released.j[3];
-            releases[4] = released.j[4];
-            releases[5] = released.j[5];
-            if released.i[..3].iter().any(|flag| *flag) || released.j[..3].iter().any(|flag| *flag)
-            {
-                translations += 1;
-            }
+            releases[0] = released.i[0];
+            releases[1] = released.i[1];
+            releases[2] = released.i[2];
+            releases[3] = released.i[3];
+            releases[4] = released.i[4];
+            releases[5] = released.i[5];
+            releases[6] = released.j[0];
+            releases[7] = released.j[1];
+            releases[8] = released.j[2];
+            releases[9] = released.j[3];
+            releases[10] = released.j[4];
+            releases[11] = released.j[5];
         }
         if member.kind == ElementKind::Truss {
             trusses += 1;
@@ -1438,11 +1447,6 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
         "member.kind",
         trusses,
         "the app has frame members only; truss members become frames",
-    );
-    report.add(
-        "member.releases.translation",
-        translations,
-        "the app models rotational end releases only; translational releases are dropped",
     );
     report.add(
         "member.offsets",
@@ -2379,7 +2383,13 @@ mod tests {
         model.set_member_ref_vec(beam, [0.0, 2.0, 0.0]).unwrap();
 
         model
-            .set_member_releases(column, [false, false, true, true, false, false])
+            .set_member_releases(
+                column,
+                [
+                    false, false, false, false, false, true, false, false, false, true, false,
+                    false,
+                ],
+            )
             .unwrap();
 
         // Prescribed non-zero support displacement on a restrained DOF.
@@ -3114,7 +3124,6 @@ mod tests {
         for field in [
             "stories",
             "member.offsets",
-            "member.releases.translation",
             "member_load.trapezoid",
             "member_load.direction",
             "ground_spring.name",

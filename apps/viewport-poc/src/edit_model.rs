@@ -103,11 +103,12 @@ pub struct EditMember {
     pub section: FrameSection3D,
     /// Mass density (kg/m³) used by the self-weight load case option.
     pub density: f64,
-    /// Rotational end releases: `(rx_i, ry_i, rz_i, rx_j, ry_j, rz_j)`.
+    /// End releases: `(ux_i, uy_i, uz_i, rx_i, ry_i, rz_i,
+    /// ux_j, uy_j, uz_j, rx_j, ry_j, rz_j)`.
     ///
     /// A released rotation transmits no moment at that end (a pin) — see
     /// [`EndReleases3D`].  Default: fully rigid.
-    pub releases: [bool; 6],
+    pub releases: [bool; 12],
     /// Model-owned section table entry, when linked.
     ///
     /// `None` for legacy documents (v1–v4 carry only scalars) and after a
@@ -3320,7 +3321,7 @@ impl EditModel {
             ref_vec: [0.0, 0.0, 1.0],
             section: default_section(),
             density: DEFAULT_DENSITY,
-            releases: [false; 6],
+            releases: [false; 12],
             section_id: Some(section_id),
             material_id: Some(material_id),
         });
@@ -3851,20 +3852,19 @@ impl EditModel {
 
     // ── Member end releases (pins) ────────────────────────────────────
 
-    /// Set a member's rotational end releases.
+    /// Set a member's end releases.
     ///
-    /// `releases` is `(rx_i, ry_i, rz_i, rx_j, ry_j, rz_j)`: a released
-    /// rotation transmits no moment at that end, i.e. the member is pinned
-    /// there (applied by static condensation in the solver).  Default for a
-    /// new member is fully rigid.
+    /// `releases` is `(ux_i, uy_i, uz_i, rx_i, ry_i, rz_i,
+    /// ux_j, uy_j, uz_j, rx_j, ry_j, rz_j)`: a released
+    /// entry transmits no force/moment at that end along that DOF.
     ///
     /// # Errors
     ///
-    /// [`EditError::MemberNotFound`] if the member does not exist.
+    /// [`EditError::MemberNotFound`] if `id` is not in the model.
     pub fn set_member_releases(
         &mut self,
         id: MemberId,
-        releases: [bool; 6],
+        releases: [bool; 12],
     ) -> Result<(), EditError> {
         let m = self
             .members
@@ -3879,13 +3879,14 @@ impl EditModel {
         Ok(())
     }
 
-    /// A member's rotational end releases, or `None` if it does not exist.
-    pub fn member_releases(&self, id: MemberId) -> Option<[bool; 6]> {
+    /// A member's end releases, or `None` if it does not exist.
+    pub fn member_releases(&self, id: MemberId) -> Option<[bool; 12]> {
         self.member(id).map(|m| m.releases)
     }
 
-    /// Toggle one rotational release at one end (`end`: `false` = i,
-    /// `true` = j; `axis`: `0` = rx, `1` = ry, `2` = rz).
+    /// Toggle one release at one end (`end`: `false` = i,
+    /// `true` = j; `axis`: `0` = ux, `1` = uy, `2` = uz,
+    /// `3` = rx, `4` = ry, `5` = rz).
     ///
     /// # Errors
     ///
@@ -3898,15 +3899,15 @@ impl EditModel {
         axis: usize,
         on: bool,
     ) -> Result<(), EditError> {
-        if axis > 2 {
+        if axis > 5 {
             return Err(EditError::InvalidSection(
-                "release axis must be 0 (rx), 1 (ry) or 2 (rz)".to_string(),
+                "release axis must be 0\u{2013}5 (ux, uy, uz, rx, ry, rz)".to_string(),
             ));
         }
         let mut r = self
             .member_releases(id)
             .ok_or(EditError::MemberNotFound(id))?;
-        let idx = if end { 3 + axis } else { axis };
+        let idx = if end { 6 + axis } else { axis };
         if r[idx] == on {
             return Ok(());
         }
@@ -3916,14 +3917,20 @@ impl EditModel {
 
     /// Short description of a member's releases, e.g. `"Rigid"` /
     /// `"Pin i"` / `"Pin i+j"` — for the tree and inspector labels.
-    pub fn release_label(releases: [bool; 6]) -> Option<&'static str> {
-        let pi = releases[0] || releases[1] || releases[2];
-        let pj = releases[3] || releases[4] || releases[5];
+    pub fn release_label(releases: [bool; 12]) -> Option<&'static str> {
+        let pi =
+            releases[0] || releases[1] || releases[2] || releases[3] || releases[4] || releases[5];
+        let pj = releases[6]
+            || releases[7]
+            || releases[8]
+            || releases[9]
+            || releases[10]
+            || releases[11];
         match (pi, pj) {
             (false, false) => None,
-            (true, false) => Some("Pin i"),
-            (false, true) => Some("Pin j"),
-            (true, true) => Some("Pin i+j"),
+            (true, false) => Some("Released i"),
+            (false, true) => Some("Released j"),
+            (true, true) => Some("Released i+j"),
         }
     }
 
@@ -7540,8 +7547,8 @@ mod tests {
         let a = m.add_node(0.0, 0.0, 0.0).unwrap();
         let b = m.add_node(3.0, 0.0, 0.0).unwrap();
         let mem = m.add_member(a, b).unwrap();
-        assert_eq!(m.member_releases(mem), Some([false; 6]));
-        assert_eq!(EditModel::release_label([false; 6]), None);
+        assert_eq!(m.member_releases(mem), Some([false; 12]));
+        assert_eq!(EditModel::release_label([false; 12]), None);
     }
 
     #[test]
@@ -7551,32 +7558,30 @@ mod tests {
         let b = m.add_node(3.0, 0.0, 0.0).unwrap();
         let mem = m.add_member(a, b).unwrap();
 
-        m.set_member_releases(mem, [false, false, true, false, false, false])
-            .unwrap();
-        assert_eq!(
-            m.member_releases(mem),
-            Some([false, false, true, false, false, false])
-        );
-        assert_eq!(
-            EditModel::release_label([false, false, true, false, false, false]),
-            Some("Pin i")
-        );
+        let rz_i = [
+            false, false, false, false, false, true, false, false, false, false, false, false,
+        ];
+        m.set_member_releases(mem, rz_i).unwrap();
+        assert_eq!(m.member_releases(mem), Some(rz_i));
+        assert_eq!(EditModel::release_label(rz_i), Some("Released i"));
 
-        m.set_member_releases(mem, [true, true, true, true, true, true])
-            .unwrap();
+        let all_rot = [
+            false, false, false, true, true, true, false, false, false, true, true, true,
+        ];
+        m.set_member_releases(mem, all_rot).unwrap();
         assert_eq!(
             EditModel::release_label(m.member_releases(mem).unwrap()),
-            Some("Pin i+j")
+            Some("Released i+j")
         );
 
         // Unknown member.
         assert!(matches!(
-            m.set_member_releases(MemberId(42), [true; 6]),
+            m.set_member_releases(MemberId(42), [true; 12]),
             Err(EditError::MemberNotFound(_))
         ));
         // No-op writes leave the revision alone.
         let rev = m.revision();
-        m.set_member_releases(mem, [true; 6]).unwrap();
+        m.set_member_releases(mem, all_rot).unwrap();
         assert_eq!(m.revision(), rev);
     }
 
@@ -7587,22 +7592,28 @@ mod tests {
         let b = m.add_node(3.0, 0.0, 0.0).unwrap();
         let mem = m.add_member(a, b).unwrap();
 
-        m.set_member_release(mem, false, 2, true).unwrap();
+        m.set_member_release(mem, false, 5, true).unwrap();
         assert_eq!(
             m.member_releases(mem),
-            Some([false, false, true, false, false, false])
+            Some([
+                false, false, false, false, false, true, false, false, false, false, false, false
+            ])
         );
-        m.set_member_release(mem, true, 0, true).unwrap();
+        m.set_member_release(mem, true, 3, true).unwrap();
         assert_eq!(
             m.member_releases(mem),
-            Some([false, false, true, true, false, false])
+            Some([
+                false, false, false, false, false, true, false, false, false, true, false, false
+            ])
         );
 
         // Out-of-range axis.
-        assert!(m.set_member_release(mem, false, 3, true).is_err());
+        assert!(m.set_member_release(mem, false, 6, true).is_err());
         assert_eq!(
             m.member_releases(mem),
-            Some([false, false, true, true, false, false])
+            Some([
+                false, false, false, false, false, true, false, false, false, true, false, false
+            ])
         );
     }
 
@@ -7612,8 +7623,13 @@ mod tests {
         let a = m.add_node(0.0, 0.0, 0.0).unwrap();
         let b = m.add_node(4.0, 0.0, 0.0).unwrap();
         m.add_member(a, b).unwrap();
-        m.set_member_releases(MemberId(0), [false, false, false, false, false, true])
-            .unwrap();
+        m.set_member_releases(
+            MemberId(0),
+            [
+                false, false, false, false, false, false, false, false, false, false, false, true,
+            ],
+        )
+        .unwrap();
 
         let fm = m.to_frame_model().unwrap();
         let releases = fm.member_releases(0).unwrap();
@@ -7648,8 +7664,13 @@ mod tests {
         // Pin the beam at the joint B (all three rotations released); the
         // sibling column restrains the joint's rotation, and C stays a
         // roller (translations only, rotations free through the rigid end).
-        m.set_member_releases(beam, [true, true, true, false, false, false])
-            .unwrap();
+        m.set_member_releases(
+            beam,
+            [
+                false, false, false, true, true, true, false, false, false, false, false, false,
+            ],
+        )
+        .unwrap();
         m.set_support(a, SupportSpec::fixed()).unwrap();
         // Roller + twist restraint at C: releasing the beam's torsion at B
         // decouples the member from the joint twist, so C must carry it.

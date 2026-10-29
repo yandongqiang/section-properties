@@ -280,7 +280,7 @@ struct CopiedMember {
     ref_vec: [f64; 3],
     section: structural_analysis::FrameSection3D,
     density: f64,
-    releases: [bool; 6],
+    releases: [bool; 12],
     section_id: Option<structural_model::SectionId>,
     material_id: Option<structural_model::MaterialId>,
 }
