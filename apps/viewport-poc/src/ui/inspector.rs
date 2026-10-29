@@ -12,6 +12,7 @@ use viewport_poc::app_state::{
     ActiveResult, AnalysisKind, AnalysisStatus, DEFAULT_N_MODES, EnvelopeQuantity, ModelSummary,
     ResultsSummary, SolverBackend, SpectralAxis, SpectralCombination,
 };
+use structural_analysis::PushoverLoadPattern;
 use viewport_poc::auto_combo;
 use viewport_poc::display::{ContourQuantity, ResultViewMode};
 use viewport_poc::edit_model::{
@@ -484,6 +485,7 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 AnalysisKind::ResponseSpectrum => "Run the response-spectrum solve",
                 AnalysisKind::Cable => "Run the tension-only (cable) active-set solve",
                 AnalysisKind::TimeHistory => "Run the time-history (Newmark-\u{03b2}) solve",
+                AnalysisKind::Pushover => "Run the nonlinear static pushover solve",
             }
         };
         response.on_hover_text(hint)
@@ -611,6 +613,9 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     AnalysisKind::TimeHistory => {
                         "Mass = member density \u{00d7} area; synthetic ground motion with Rayleigh damping."
                     }
+                    AnalysisKind::Pushover => {
+                        "Plastic hinges form at Mp = fy \u{00d7} Wp; event-to-event incremental solve."
+                    }
                 };
                 ui.label(theme::small(extra).color(text.help));
             }
@@ -619,6 +624,9 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
             if current == AnalysisKind::TimeHistory {
                 show_time_history_options(app, ui);
+            }
+            if current == AnalysisKind::Pushover {
+                show_pushover_options(app, ui);
             }
         });
 }
@@ -753,6 +761,12 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
     // Time-history analysis has its own result panel.
     if app.project.analysis_kind() == AnalysisKind::TimeHistory {
         show_time_history_results(app, ui, &text);
+        return;
+    }
+
+    // Pushover analysis has its own result panel.
+    if app.project.analysis_kind() == AnalysisKind::Pushover {
+        show_pushover_results(app, ui, &text);
         return;
     }
 
@@ -1038,6 +1052,184 @@ fn show_time_history_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPa
         });
 }
 
+/// Pushover analysis options: load pattern, direction, target displacement.
+fn show_pushover_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    ui.add_space(2.0);
+
+    ui.horizontal(|ui| {
+        ui.label("Load pattern:");
+        let pattern = app.project.pushover_pattern();
+        egui::ComboBox::from_id_salt("pushover_pattern_combo")
+            .selected_text(pattern.label())
+            .show_ui(ui, |ui| {
+                for p in PushoverLoadPattern::ALL {
+                    if ui.selectable_label(p == pattern, p.label()).clicked() {
+                        app.project.set_pushover_pattern(p);
+                    }
+                }
+            });
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Direction:");
+        let dir = app.project.pushover_direction();
+        egui::ComboBox::from_id_salt("pushover_dir_combo")
+            .selected_text(dir.label())
+            .show_ui(ui, |ui| {
+                for axis in SpectralAxis::ALL {
+                    if ui.selectable_label(axis == dir, axis.label()).clicked() {
+                        app.project.set_pushover_direction(axis);
+                    }
+                }
+            });
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Target roof disp (m):");
+        let mut d = app.project.pushover_target_disp();
+        if ui
+            .add(egui::DragValue::new(&mut d).range(0.0..=5.0).speed(0.005))
+            .changed()
+        {
+            app.project.set_pushover_target_disp(d);
+        }
+        ui.label(theme::small("(0 = ignore)").color(text.help));
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Max hinges:");
+        let mut n = app.project.pushover_max_steps();
+        if ui
+            .add(egui::DragValue::new(&mut n).range(1..=200))
+            .changed()
+        {
+            app.project.set_pushover_max_steps(n);
+        }
+    });
+
+    ui.label(
+        theme::small(format!(
+            "Yield strength fy = {:.0} MPa (from steel design settings)",
+            app.project.steel_fy() / 1e6
+        ))
+        .color(text.help),
+    );
+}
+
+/// Pushover analysis results panel: capacity curve and hinge sequence.
+fn show_pushover_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) {
+    egui::CollapsingHeader::new("Pushover results")
+        .default_open(true)
+        .show(ui, |ui| {
+            let Some(result) = app.pushover_result() else {
+                ui.label(
+                    egui::RichText::new("(no current result \u{2014} run analysis)")
+                        .color(text.stale),
+                );
+                return;
+            };
+
+            let dir_label = match result.direction {
+                0 => "X",
+                1 => "Y",
+                2 => "Z",
+                _ => "?",
+            };
+
+            let status = if result.collapsed {
+                "Collapsed (mechanism)"
+            } else if result.target_reached {
+                "Target displacement reached"
+            } else {
+                "Elastic / partial"
+            };
+            let status_color = if result.collapsed {
+                text.stale
+            } else {
+                text.ok
+            };
+
+            egui::Grid::new("pushover_results_summary")
+                .num_columns(2)
+                .striped(true)
+                .spacing([12.0, 3.0])
+                .show(ui, |ui| {
+                    count_row(ui, "Steps", result.steps.len());
+                    count_row(ui, "Hinges formed", result.n_hinges);
+                    count_row(ui, "Nodes", result.n_nodes);
+                    count_row(ui, "Members", result.n_members);
+                    value_row(ui, "Direction", dir_label.to_string());
+                    value_row(ui, "Max base shear (N)", fmt(result.max_base_shear));
+                    value_row(
+                        ui,
+                        "Max roof disp (m)",
+                        format!("{:.4}", result.max_displacement),
+                    );
+                    value_row(ui, "Status", status.to_string());
+                });
+            ui.label(egui::RichText::new(status).color(status_color));
+
+            // ── Capacity curve (base shear vs. roof displacement) ──
+            ui.add_space(4.0);
+            ui.label(theme::small("Capacity curve (base shear vs. roof displacement):").color(text.help));
+
+            egui::Grid::new("pushover_curve")
+                .num_columns(4)
+                .striped(true)
+                .spacing([10.0, 3.0])
+                .show(ui, |ui| {
+                    ui.label(theme::small("Step").strong());
+                    ui.label(theme::small("\u{03bb}").strong());
+                    ui.label(theme::small("V (N)").strong());
+                    ui.label(theme::small("\u{0394} (mm)").strong());
+                    ui.end_row();
+                    for (i, step) in result.steps.iter().enumerate() {
+                        ui.label(format!("{}", i + 1));
+                        ui.label(format!("{:.4}", step.load_factor));
+                        ui.label(fmt(step.base_shear));
+                        ui.label(format!("{:.3}", step.roof_displacement * 1000.0));
+                        ui.end_row();
+                    }
+                });
+
+            // ── Hinge formation sequence ──
+            if !result.hinge_sequence.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    theme::small("Plastic hinge formation sequence:")
+                        .color(text.help),
+                );
+
+                egui::Grid::new("pushover_hinges")
+                    .num_columns(5)
+                    .striped(true)
+                    .spacing([10.0, 3.0])
+                    .show(ui, |ui| {
+                        ui.label(theme::small("#").strong());
+                        ui.label(theme::small("Member").strong());
+                        ui.label(theme::small("End").strong());
+                        ui.label(theme::small("M (N\u{00b7}m)").strong());
+                        ui.label(theme::small("Mp (N\u{00b7}m)").strong());
+                        ui.end_row();
+                        for (i, h) in result.hinge_sequence.iter().enumerate() {
+                            ui.label(format!("{}", i + 1));
+                            ui.label(format!("M{}", h.member + 1));
+                            ui.label(if h.end == 0 { "i" } else { "j" });
+                            ui.label(fmt(h.moment));
+                            ui.label(fmt(h.yield_moment));
+                            ui.end_row();
+                        }
+                    });
+            }
+
+            if let Some(backend) = app.project.solved_backend() {
+                ui.add_space(2.0);
+                ui.label(format!("Solver backend: {}", backend.label()));
+            }
+        });
+}
+
 /// Auto lateral load (seismic / wind) generator panel.
 fn show_lateral_load_generator(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
@@ -1283,7 +1475,8 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             | AnalysisKind::Buckling
             | AnalysisKind::ResponseSpectrum
             | AnalysisKind::Cable
-            | AnalysisKind::TimeHistory => "",
+            | AnalysisKind::TimeHistory
+            | AnalysisKind::Pushover => "",
         };
         if ui
             .selectable_label(selected, format!("{prefix}{name}"))

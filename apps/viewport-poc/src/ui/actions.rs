@@ -181,6 +181,12 @@ impl ViewportApp {
         self.project.time_history_result()
     }
 
+    /// The pushover result, or `None` when not a pushover analysis or
+    /// results are stale.
+    pub(crate) fn pushover_result(&self) -> Option<&structural_analysis::PushoverResult> {
+        self.project.pushover_result()
+    }
+
     /// A flat 6-DOF-per-node displacement field suitable for viewport
     /// rendering, from either the frame result or the cable result.
     ///

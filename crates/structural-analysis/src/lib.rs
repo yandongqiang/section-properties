@@ -200,6 +200,7 @@ pub mod solid;
 pub mod steel_design;
 pub mod truss;
 pub mod time_history;
+pub mod pushover;
 pub mod truss3d;
 
 pub use crate::auto_load::{
@@ -293,4 +294,8 @@ pub use crate::truss3d::{
 };
 pub use crate::time_history::{
     GroundMotion, RayleighDamping, TimeHistoryResult, solve_time_history,
+};
+pub use crate::pushover::{
+    HingeFormation, PushoverLoadPattern, PushoverParams, PushoverResult, PushoverStep,
+    solve_pushover,
 };

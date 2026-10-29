@@ -12,8 +12,9 @@ use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
     CableAnalysisResult, CableModel, EnvelopeGoverning, EnvelopeSource, ExcitationDirection,
     FrameAnalysisResult3D, FrameEnvelopeResult3D, FrameLoadCase3D, FrameLoadCombination3D,
-    FrameModel3D, GroundMotion, LoadSource, ModalCombination, RayleighDamping, ResponseSpectrum,
-    TimeHistoryResult, solve_time_history,
+    FrameModel3D, GroundMotion, LoadSource, ModalCombination, PushoverLoadPattern, PushoverParams,
+    PushoverResult, RayleighDamping, ResponseSpectrum, TimeHistoryResult, solve_pushover,
+    solve_time_history,
 };
 
 use crate::display;
@@ -199,11 +200,13 @@ pub enum AnalysisKind {
     /// integration with Rayleigh damping and a ground-motion acceleration
     /// record.
     TimeHistory,
+    /// Nonlinear static (pushover) analysis with plastic-hinge tracking.
+    Pushover,
 }
 
 impl AnalysisKind {
     /// All analysis types in menu order.
-    pub const ALL: [AnalysisKind; 7] = [
+    pub const ALL: [AnalysisKind; 8] = [
         AnalysisKind::Static,
         AnalysisKind::StaticWithPDelta,
         AnalysisKind::Modal,
@@ -211,6 +214,7 @@ impl AnalysisKind {
         AnalysisKind::ResponseSpectrum,
         AnalysisKind::Cable,
         AnalysisKind::TimeHistory,
+        AnalysisKind::Pushover,
     ];
 
     /// Short label for the GUI combo box.
@@ -223,6 +227,7 @@ impl AnalysisKind {
             AnalysisKind::ResponseSpectrum => "Response spectrum",
             AnalysisKind::Cable => "Cable (tension-only)",
             AnalysisKind::TimeHistory => "Time history",
+            AnalysisKind::Pushover => "Pushover",
         }
     }
 
@@ -250,6 +255,9 @@ impl AnalysisKind {
             }
             AnalysisKind::TimeHistory => {
                 "Newmark-\u{03b2} direct integration of a ground-motion record with Rayleigh damping."
+            }
+            AnalysisKind::Pushover => {
+                "Nonlinear static pushover with plastic-hinge formation (event-to-event strategy)."
             }
         }
     }
@@ -378,6 +386,8 @@ pub struct AnalysisResult {
     pub cable: Option<CableAnalysisResult>,
     /// Time-history result (populated only when `kind == TimeHistory`).
     pub time_history: Option<TimeHistoryResult>,
+    /// Pushover result (populated only when `kind == Pushover`).
+    pub pushover: Option<PushoverResult>,
     solved_revision: u64,
     solved_backend: SolverBackend,
     kind: AnalysisKind,
@@ -771,6 +781,7 @@ impl AnalysisResult {
             combinations,
             cable: None,
             time_history: None,
+            pushover: None,
             solved_revision,
             solved_backend,
             kind,
@@ -788,6 +799,7 @@ impl AnalysisResult {
             combinations: Vec::new(),
             cable: Some(cable),
             time_history: None,
+            pushover: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Cable,
@@ -805,9 +817,28 @@ impl AnalysisResult {
             combinations: Vec::new(),
             cable: None,
             time_history: Some(result),
+            pushover: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::TimeHistory,
+        }
+    }
+
+    /// Construct an analysis result holding a pushover solution.
+    pub fn new_pushover(
+        result: PushoverResult,
+        solved_revision: u64,
+        solved_backend: SolverBackend,
+    ) -> Self {
+        Self {
+            cases: Vec::new(),
+            combinations: Vec::new(),
+            cable: None,
+            time_history: None,
+            pushover: Some(result),
+            solved_revision,
+            solved_backend,
+            kind: AnalysisKind::Pushover,
         }
     }
 
@@ -819,6 +850,11 @@ impl AnalysisResult {
     /// The time-history result, if this is a time-history analysis.
     pub fn time_history_result(&self) -> Option<&TimeHistoryResult> {
         self.time_history.as_ref()
+    }
+
+    /// The pushover result, if this is a pushover analysis.
+    pub fn pushover_result(&self) -> Option<&PushoverResult> {
+        self.pushover.as_ref()
     }
 
     /// Model revision this result was solved from.
@@ -932,6 +968,14 @@ pub struct Project {
     th_damping_ratio: f64,
     /// Time-history: excitation direction.
     th_direction: SpectralAxis,
+    /// Pushover: lateral load distribution pattern.
+    pushover_pattern: PushoverLoadPattern,
+    /// Pushover: lateral excitation direction.
+    pushover_direction: SpectralAxis,
+    /// Pushover: target roof displacement (m).  0 = ignore.
+    pushover_target_disp: f64,
+    /// Pushover: maximum hinge formations before stopping.
+    pushover_max_steps: usize,
     /// Steel yield strength (Pa).
     steel_fy: f64,
     /// Effective-length factor for buckling about local y.
@@ -973,6 +1017,10 @@ impl Project {
             th_dominant_freq: 2.0,
             th_damping_ratio: 0.05,
             th_direction: SpectralAxis::X,
+            pushover_pattern: PushoverLoadPattern::default(),
+            pushover_direction: SpectralAxis::X,
+            pushover_target_disp: 0.0,
+            pushover_max_steps: 50,
             steel_fy: DEFAULT_STEEL_FY,
             steel_k_y: DEFAULT_STEEL_K,
             steel_k_z: DEFAULT_STEEL_K,
@@ -1183,6 +1231,53 @@ impl Project {
         self.th_direction = axis;
     }
 
+    // ── Pushover parameters ──────────────────────────────────────────────
+
+    /// Pushover lateral load distribution pattern.
+    pub fn pushover_pattern(&self) -> PushoverLoadPattern {
+        self.pushover_pattern
+    }
+
+    /// Set the pushover load pattern.
+    pub fn set_pushover_pattern(&mut self, pattern: PushoverLoadPattern) {
+        self.pushover_pattern = pattern;
+    }
+
+    /// Pushover lateral excitation direction.
+    pub fn pushover_direction(&self) -> SpectralAxis {
+        self.pushover_direction
+    }
+
+    /// Set the pushover excitation direction.
+    pub fn set_pushover_direction(&mut self, axis: SpectralAxis) {
+        self.pushover_direction = axis;
+    }
+
+    /// Pushover target roof displacement (m).  0 = ignore.
+    pub fn pushover_target_disp(&self) -> f64 {
+        self.pushover_target_disp
+    }
+
+    /// Set the pushover target roof displacement (m).  Non-finite or negative
+    /// values are ignored.
+    pub fn set_pushover_target_disp(&mut self, d: f64) {
+        if d.is_finite() && d >= 0.0 {
+            self.pushover_target_disp = d;
+        }
+    }
+
+    /// Pushover maximum hinge formations before stopping.
+    pub fn pushover_max_steps(&self) -> usize {
+        self.pushover_max_steps
+    }
+
+    /// Set the pushover max steps (clamped to `>= 1`).
+    pub fn set_pushover_max_steps(&mut self, n: usize) {
+        if n >= 1 {
+            self.pushover_max_steps = n;
+        }
+    }
+
     /// Steel yield strength (Pa).
     pub fn steel_fy(&self) -> f64 {
         self.steel_fy
@@ -1307,7 +1402,8 @@ impl Project {
                     | AnalysisKind::Buckling
                     | AnalysisKind::ResponseSpectrum
                     | AnalysisKind::Cable
-                    | AnalysisKind::TimeHistory => "",
+                    | AnalysisKind::TimeHistory
+                    | AnalysisKind::Pushover => "",
                 };
                 format!("{prefix}{}", c.name)
             }
@@ -1533,6 +1629,7 @@ impl Project {
             AnalysisKind::ResponseSpectrum => self.run_response_spectrum_analysis(),
             AnalysisKind::Cable => self.run_cable_analysis(),
             AnalysisKind::TimeHistory => self.run_time_history_analysis(),
+            AnalysisKind::Pushover => self.run_pushover_analysis(),
         }
     }
 
@@ -2509,6 +2606,83 @@ impl Project {
             return None;
         }
         self.analysis.as_ref()?.time_history_result()
+    }
+
+    /// Nonlinear static pushover analysis with plastic-hinge tracking.
+    ///
+    /// A lateral load pattern (uniform, triangular, or modal-proportional)
+    /// is applied and scaled incrementally.  At each step the member with
+    /// the highest `|M|/Mp` ratio forms a plastic hinge (rotational DOF
+    /// released), and the structure is re-solved.  The pushover curve
+    /// (base shear vs. roof displacement) and hinge sequence are stored in
+    /// [`AnalysisResult::pushover`]; the final deformed shape is stored as a
+    /// pseudo-case for viewport visualisation.
+    fn run_pushover_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+
+        let mut frame_model = edit.to_frame_model().map_err(|e| e.message())?;
+        for (mi, member) in edit.members().iter().enumerate() {
+            let mass_per_length = member.density * member.section.area();
+            frame_model
+                .set_member_mass_per_length(mi, mass_per_length)
+                .map_err(|e| format!("{e}"))?;
+        }
+
+        let dir = match self.pushover_direction {
+            SpectralAxis::X => 0,
+            SpectralAxis::Y => 1,
+            SpectralAxis::Z => 2,
+        };
+
+        let params = PushoverParams {
+            pattern: self.pushover_pattern,
+            direction: dir,
+            target_displacement: self.pushover_target_disp,
+            max_steps: self.pushover_max_steps,
+            yield_strength: self.steel_fy,
+        };
+
+        let po_result =
+            solve_pushover(&frame_model, &params).map_err(|e| format!("{e}"))?;
+
+        // Build a pseudo-case from the final displacement field for the viewport.
+        let n_nodes = frame_model.n_nodes();
+        let mut final_disp = vec![0.0_f64; 6 * n_nodes];
+        for node in 0..n_nodes {
+            let d = po_result.final_displacements[node];
+            final_disp[6 * node + 0] = d[0];
+            final_disp[6 * node + 1] = d[1];
+            final_disp[6 * node + 2] = d[2];
+        }
+
+        let name = format!(
+            "Pushover ({}, dir = {}, {} hinges{})",
+            self.pushover_pattern.label(),
+            self.pushover_direction.label(),
+            po_result.n_hinges,
+            if po_result.collapsed { ", collapsed" } else { "" },
+        );
+        let cases = mode_cases_from_shapes(
+            &frame_model,
+            std::iter::once((name, final_disp)),
+        );
+
+        let mut result = AnalysisResult::new_pushover(po_result, revision, backend);
+        result.cases = cases;
+        self.analysis = Some(result);
+        self.fixup_result_selection();
+        Ok(())
+    }
+
+    /// The pushover result, or `None` when results are stale or the current
+    /// analysis is not a pushover analysis.
+    pub fn pushover_result(&self) -> Option<&PushoverResult> {
+        if self.analysis_status() != AnalysisStatus::Current {
+            return None;
+        }
+        self.analysis.as_ref()?.pushover_result()
     }
 
     /// Point the display selection at a solved result after a solve.
@@ -3864,6 +4038,7 @@ mod tests {
                 AnalysisKind::ResponseSpectrum,
                 AnalysisKind::Cable,
                 AnalysisKind::TimeHistory,
+                AnalysisKind::Pushover,
             ]
         );
     }
@@ -4103,6 +4278,58 @@ mod tests {
         assert_eq!(p.th_damping_ratio(), 0.0);
         p.set_th_damping_ratio(2.0);
         assert_eq!(p.th_damping_ratio(), 1.0);
+    }
+
+    // ── Analysis type (pushover) ──
+
+    #[test]
+    fn pushover_analysis_runs() {
+        let mut p = Project::empty();
+        let mut m = EditModel::new();
+        let base = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let mid = m.add_node(0.0, 0.0, 1.5).unwrap();
+        let top = m.add_node(0.0, 0.0, 3.0).unwrap();
+        m.fix_node(base).unwrap();
+        for &(i, j) in &[(base, mid), (mid, top)] {
+            let mem = m.add_member(i, j).unwrap();
+            m.set_member_ref_vec(mem, [1.0, 0.0, 0.0]).unwrap();
+            m.set_member_section(mem, 2.1e11, 8.0e10, 0.04, 1.333e-3, 1.333e-3, 2.666e-3)
+                .unwrap();
+        }
+        p.load_model("Two-story column".into(), m);
+        p.set_analysis_kind(AnalysisKind::Pushover);
+        p.set_pushover_pattern(PushoverLoadPattern::Uniform);
+        p.set_pushover_direction(SpectralAxis::X);
+        p.set_pushover_max_steps(20);
+        p.solve().unwrap();
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        let po = p.pushover_result().expect("pushover result");
+        assert_eq!(po.n_nodes, 3);
+        assert_eq!(po.n_members, 2);
+        assert!(!po.steps.is_empty(), "should have at least one step");
+        assert!(po.max_base_shear > 0.0, "base shear should be positive");
+    }
+
+    #[test]
+    fn pushover_params_have_defaults() {
+        let p = Project::empty();
+        assert_eq!(p.pushover_pattern(), PushoverLoadPattern::Uniform);
+        assert_eq!(p.pushover_direction(), SpectralAxis::X);
+        assert_eq!(p.pushover_target_disp(), 0.0);
+        assert!(p.pushover_max_steps() >= 1);
+    }
+
+    #[test]
+    fn pushover_param_setters_clamp_invalid() {
+        let mut p = Project::empty();
+        p.set_pushover_target_disp(-1.0);
+        assert_eq!(p.pushover_target_disp(), 0.0);
+        p.set_pushover_target_disp(f64::NAN);
+        assert_eq!(p.pushover_target_disp(), 0.0);
+        p.set_pushover_max_steps(0);
+        assert_eq!(p.pushover_max_steps(), 50);
+        p.set_pushover_max_steps(10);
+        assert_eq!(p.pushover_max_steps(), 10);
     }
 
     // ── Analysis type (buckling) ──
