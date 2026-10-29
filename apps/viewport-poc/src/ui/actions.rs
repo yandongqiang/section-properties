@@ -2561,6 +2561,145 @@ impl ViewportApp {
         }
     }
 
+    /// Export the displayed analysis result as a CSV file.
+    pub(crate) fn export_results_csv(&mut self) {
+        let csv = match self.build_results_csv() {
+            Ok(text) => text,
+            Err(msg) => {
+                self.messages.push(AppMessage::warning(msg));
+                return;
+            }
+        };
+        let start_dir = self.dialog_start_dir();
+        let default_name = self.default_csv_name();
+        let path = match pick_csv_file(start_dir.as_deref(), default_name.as_deref()) {
+            DialogOutcome::Picked(path) => Some(path),
+            DialogOutcome::Cancelled => return,
+            DialogOutcome::Unavailable => self.default_csv_path(),
+        };
+        let Some(path) = path else {
+            self.reveal_project_path();
+            self.messages
+                .push(AppMessage::warning(Self::no_path_message("Export CSV")));
+            return;
+        };
+        match write_text_report(&path, &csv) {
+            Ok(()) => self
+                .messages
+                .push(AppMessage::info(format!("Saved CSV to {}", path.display()))),
+            Err(e) => self
+                .messages
+                .push(AppMessage::error(format!("CSV export failed: {e}"))),
+        }
+    }
+
+    /// Build the CSV content for the displayed analysis result.
+    pub(crate) fn build_results_csv(&self) -> Result<String, String> {
+        use structural_analysis::Dof3D;
+
+        let result = self
+            .project
+            .analysis_result()
+            .ok_or("No current analysis result to export \u{2014} run the analysis first.")?;
+        let edit = self
+            .project
+            .model
+            .as_ref()
+            .ok_or("No model loaded to export.")?;
+
+        let mut csv = String::new();
+
+        csv.push_str("# Node displacements\n");
+        csv.push_str("Node,X,Y,Z,UX,Uy,UZ,RX,RY,RZ\n");
+        for (idx, node) in edit.nodes().iter().enumerate() {
+            if idx >= result.n_nodes {
+                break;
+            }
+            let disp = |dof: Dof3D| result.displacement(idx, dof).unwrap_or(0.0);
+            csv.push_str(&format!(
+                "N{},{:.6},{:.6},{:.6},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e}\n",
+                node.id.0,
+                node.x,
+                node.y,
+                node.z,
+                disp(Dof3D::Ux),
+                disp(Dof3D::Uy),
+                disp(Dof3D::Uz),
+                disp(Dof3D::Rx),
+                disp(Dof3D::Ry),
+                disp(Dof3D::Rz),
+            ));
+        }
+
+        csv.push('\n');
+        csv.push_str("# Support reactions\n");
+        csv.push_str("Node,RX,RY,RZ,MX,MY,MZ\n");
+        for (node_id, _support) in edit.supports() {
+            let idx = edit.node_index(*node_id);
+            let Some(idx) = idx else { continue };
+            let react = |dof: Dof3D| result.reaction(idx, dof).unwrap_or(0.0);
+            csv.push_str(&format!(
+                "N{},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e}\n",
+                node_id.0,
+                react(Dof3D::Ux),
+                react(Dof3D::Uy),
+                react(Dof3D::Uz),
+                react(Dof3D::Rx),
+                react(Dof3D::Ry),
+                react(Dof3D::Rz),
+            ));
+        }
+
+        csv.push('\n');
+        csv.push_str("# Member end forces (local: Fx,Fy,Fz,Mx,My,Mz at i-end then j-end)\n");
+        csv.push_str("Member,Fxi,Fyi,Fzi,Mxi,Myi,Mzi,Fxj,Fyj,Fzj,Mxj,Myj,Mzj\n");
+        for (idx, member) in edit.members().iter().enumerate() {
+            if idx >= result.n_members {
+                break;
+            }
+            let forces = match result.member_end_forces(idx) {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            csv.push_str(&format!(
+                "M{},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e},{:.6e}\n",
+                member.id.0,
+                forces[0], forces[1], forces[2], forces[3], forces[4], forces[5],
+                forces[6], forces[7], forces[8], forces[9], forces[10], forces[11],
+            ));
+        }
+
+        Ok(csv)
+    }
+
+    /// Default file name for the CSV export: `<project>.csv`.
+    fn default_csv_name(&self) -> Option<String> {
+        let stem = self
+            .project_path
+            .as_ref()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| {
+                let name = self.project.name.trim();
+                if name.is_empty() {
+                    "project".to_string()
+                } else {
+                    name.to_string()
+                }
+            });
+        Some(format!("{stem}.csv"))
+    }
+
+    /// Headless fallback destination for the CSV: next to the known project path.
+    fn default_csv_path(&self) -> Option<std::path::PathBuf> {
+        self.known_project_path().map(|p| {
+            let name = p
+                .file_stem()
+                .map(|s| format!("{}.csv", s.to_string_lossy()))
+                .unwrap_or_else(|| "results.csv".to_string());
+            p.with_file_name(name)
+        })
+    }
+
     /// Default file name for the results report: `<project>.report.txt`.
     fn default_report_name(&self) -> Option<String> {
         let stem = self
@@ -2991,6 +3130,30 @@ fn pick_report_file(
         Some(mut path) => {
             if path.extension().is_none() {
                 path.set_extension("txt");
+            }
+            DialogOutcome::Picked(path)
+        }
+        None => DialogOutcome::Cancelled,
+    }
+}
+
+fn pick_csv_file(start_dir: Option<&std::path::Path>, default_name: Option<&str>) -> DialogOutcome {
+    if !native_dialogs_available() {
+        return DialogOutcome::Unavailable;
+    }
+    let mut dialog = rfd::FileDialog::new()
+        .add_filter("CSV", &["csv"])
+        .add_filter("All files", &["*"]);
+    if let Some(dir) = start_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = default_name {
+        dialog = dialog.set_file_name(name);
+    }
+    match dialog.save_file() {
+        Some(mut path) => {
+            if path.extension().is_none() {
+                path.set_extension("csv");
             }
             DialogOutcome::Picked(path)
         }

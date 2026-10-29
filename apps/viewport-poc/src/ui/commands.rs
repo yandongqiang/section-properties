@@ -100,6 +100,8 @@ pub enum Command {
     SaveAs,
     /// Export a plain-text results report for the active result.
     ExportReport,
+    /// Export results as CSV (node displacements, reactions, member forces).
+    ExportCsv,
     /// Clear the project back to the empty state (dirty-guarded).
     ClearProject,
     /// Close the application.
@@ -218,7 +220,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 81] = [
+    pub const ALL: [Command; 82] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -230,6 +232,7 @@ impl Command {
         Command::Save,
         Command::SaveAs,
         Command::ExportReport,
+        Command::ExportCsv,
         Command::ClearProject,
         Command::Exit,
         // Edit
@@ -322,6 +325,7 @@ impl Command {
             Command::Save => "file.save".into(),
             Command::SaveAs => "file.save_as".into(),
             Command::ExportReport => "file.export_report".into(),
+            Command::ExportCsv => "file.export_csv".into(),
             Command::ClearProject => "file.clear".into(),
             Command::Exit => "file.exit".into(),
             Command::Undo => "edit.undo".into(),
@@ -386,6 +390,7 @@ impl Command {
             Command::Save => "Save".into(),
             Command::SaveAs => "Save Project As\u{2026}".into(),
             Command::ExportReport => "Export Results Report\u{2026}".into(),
+            Command::ExportCsv => "Export Results CSV\u{2026}".into(),
             Command::ClearProject => "Clear Project".into(),
             Command::Exit => "Exit".into(),
             Command::Undo => "Undo".into(),
@@ -448,6 +453,7 @@ impl Command {
             | Command::Save
             | Command::SaveAs
             | Command::ExportReport
+            | Command::ExportCsv
             | Command::ClearProject
             | Command::Exit => CommandCategory::File,
             Command::Undo | Command::Redo | Command::DeleteSelection | Command::ClearSelection => {
@@ -595,6 +601,11 @@ impl ViewportApp {
                 .analysis_result()
                 .is_none()
                 .then_some("No current analysis result to export"),
+            Command::ExportCsv => self
+                .project
+                .analysis_result()
+                .is_none()
+                .then_some("No current analysis result to export"),
             Command::ShowDesignChecks => self
                 .project
                 .analysis_result()
@@ -669,6 +680,9 @@ impl ViewportApp {
             }
             Command::ExportReport => {
                 self.export_results_report();
+            }
+            Command::ExportCsv => {
+                self.export_results_csv();
             }
             Command::ClearProject => self.request_clear(),
             Command::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),

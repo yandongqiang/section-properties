@@ -279,6 +279,16 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.execute_command(Command::ExportReport, ctx);
                 ui.close_menu();
             }
+            if ui
+                .add_enabled(report_enabled, egui::Button::new("Results CSV\u{2026}"))
+                .on_hover_text(
+                    "Export node displacements, reactions and member end forces to a .csv file",
+                )
+                .clicked()
+            {
+                app.execute_command(Command::ExportCsv, ctx);
+                ui.close_menu();
+            }
         });
         ui.separator();
         if ui.button("Clear project").clicked() {
