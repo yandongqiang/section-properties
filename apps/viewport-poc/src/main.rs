@@ -254,6 +254,18 @@ impl Default for MovingLoadState {
     }
 }
 
+/// Animation playback mode — determines how the animation factor evolves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum AnimationMode {
+    /// Triangular wave [0, 1] for static deformation animation.
+    #[default]
+    Deformation,
+    /// Sinusoidal wave [-1, 1] for modal mode-shape oscillation.
+    Modal,
+    /// Step-through for time-history response playback.
+    TimeHistory,
+}
+
 /// Deformation animation state for the viewport.
 #[derive(Clone)]
 struct AnimationState {
@@ -261,8 +273,10 @@ struct AnimationState {
     playing: bool,
     /// Accumulated animation time [s].
     time: f64,
-    /// Animation cycle period [s] — one full 0→max→0 cycle.
+    /// Animation cycle period [s] — one full cycle.
     period: f64,
+    /// Animation playback mode.
+    mode: AnimationMode,
 }
 
 impl Default for AnimationState {
@@ -271,6 +285,7 @@ impl Default for AnimationState {
             playing: false,
             time: 0.0,
             period: 3.0,
+            mode: AnimationMode::Deformation,
         }
     }
 }
@@ -286,18 +301,43 @@ impl AnimationState {
         }
     }
 
-    /// Current animation factor in [0, 1]: a triangle wave that
-    /// goes 0 → 1 → 0 over one period.
+    /// Current animation factor.
+    ///
+    /// * `Deformation` — triangular wave [0, 1] (0 → 1 → 0).
+    /// * `Modal` — sinusoidal wave [-1, 1] (full oscillation).
+    /// * `TimeHistory` — always 1.0 (the displacement field itself changes
+    ///   per step; see [`th_step`](Self::th_step)).
     fn factor(&self) -> f64 {
         if !self.playing {
             return 1.0;
         }
         let phase = self.time / self.period;
-        if phase < 0.5 {
-            2.0 * phase
-        } else {
-            2.0 * (1.0 - phase)
+        match self.mode {
+            AnimationMode::Deformation => {
+                if phase < 0.5 {
+                    2.0 * phase
+                } else {
+                    2.0 * (1.0 - phase)
+                }
+            }
+            AnimationMode::Modal => (2.0 * std::f64::consts::PI * phase).sin(),
+            AnimationMode::TimeHistory => 1.0,
         }
+    }
+
+    /// Current time-history step index for `TimeHistory` mode.
+    ///
+    /// Returns `None` for non-TH modes or when `n_steps == 0`.
+    fn th_step(&self, n_steps: usize) -> Option<usize> {
+        if n_steps == 0 || self.mode != AnimationMode::TimeHistory {
+            return None;
+        }
+        if !self.playing {
+            return Some(0);
+        }
+        let phase = self.time / self.period;
+        let idx = (phase * n_steps as f64).floor() as usize;
+        Some(idx.min(n_steps - 1))
     }
 }
 
@@ -767,6 +807,21 @@ impl eframe::App for ViewportApp {
         }
 
         self.handle_shortcuts(ctx);
+
+        // Auto-detect animation mode from the current analysis kind.
+        let detected_mode = match self.project.analysis_kind() {
+            viewport_poc::app_state::AnalysisKind::Modal => AnimationMode::Modal,
+            viewport_poc::app_state::AnalysisKind::TimeHistory => AnimationMode::TimeHistory,
+            _ => AnimationMode::Deformation,
+        };
+        if detected_mode != self.animation.mode {
+            self.animation.mode = detected_mode;
+            if detected_mode == AnimationMode::TimeHistory {
+                if let Some(th) = self.project.time_history_result() {
+                    self.animation.period = th.total_time.max(0.1);
+                }
+            }
+        }
 
         // Advance the deformation animation and request repaint while playing.
         let dt = ctx.input(|i| i.unstable_dt);

@@ -5,7 +5,7 @@ use super::layout;
 use super::module::WorkModule;
 use super::theme::{self, TextPalette};
 use super::{fmt, forces_grid};
-use crate::ViewportApp;
+use crate::{AnimationMode, ViewportApp};
 use egui;
 use structural_analysis::Dof3D;
 use viewport_poc::app_state::{
@@ -1685,6 +1685,24 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
                 ui.label(egui::RichText::new("Animation").strong());
+                let mode_label = match app.animation.mode {
+                    AnimationMode::Deformation => "Mode: Deformation (triangular)",
+                    AnimationMode::Modal => "Mode: Modal oscillation (sinusoidal)",
+                    AnimationMode::TimeHistory => "Mode: Time-history playback",
+                };
+                ui.label(mode_label);
+                if app.animation.mode == AnimationMode::TimeHistory {
+                    if let Some(th) = app.time_history_result() {
+                        if let Some(step) = app.animation.th_step(th.n_steps) {
+                            ui.label(format!(
+                                "Step {}/{}  (t = {:.3} s)",
+                                step + 1,
+                                th.n_steps,
+                                th.times.get(step).copied().unwrap_or(0.0)
+                            ));
+                        }
+                    }
+                }
                 ui.horizontal(|ui| {
                     let label = if app.animation.playing {
                         "Pause"
@@ -1702,11 +1720,15 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         app.animation.time = 0.0;
                     }
                 });
-                ui.add(
-                    egui::Slider::new(&mut app.animation.period, 0.5..=10.0)
-                        .text("Period (s)")
-                        .fixed_decimals(1),
-                );
+                if app.animation.mode == AnimationMode::TimeHistory {
+                    ui.label(format!("Duration: {:.2} s", app.animation.period));
+                } else {
+                    ui.add(
+                        egui::Slider::new(&mut app.animation.period, 0.5..=10.0)
+                            .text("Period (s)")
+                            .fixed_decimals(1),
+                    );
+                }
                 ui.separator();
             }
             if app.display.mode == ResultViewMode::Contour {

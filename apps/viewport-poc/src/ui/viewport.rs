@@ -22,7 +22,7 @@ use viewport_poc::selection::{ScreenRect, SelectionState};
 use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
 use super::theme::{TextPalette, ViewportPalette};
-use crate::{BoundaryPopup, ViewportApp};
+use crate::{AnimationMode, BoundaryPopup, ViewportApp};
 
 /// Samples per member for the deformed-shape curve.
 const DEFORM_SAMPLES: usize = 12;
@@ -473,12 +473,22 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         };
 
         if use_gpu {
+            // Time-history animation: override the displacement field with
+            // the current step's nodal displacements so the GPU deformed
+            // shape tracks the TH playback instead of the static peak.
+            let th_override: Option<Vec<f64>> =
+                if app.animation.mode == AnimationMode::TimeHistory {
+                    app.displacement_field()
+                } else {
+                    None
+                };
             let geom = gl_renderer::GlGeometry::build(
                 &app.camera,
                 scene,
                 &app.display,
                 &app.selected,
                 app.analysis_result(),
+                th_override.as_deref(),
                 active_stress_field,
                 show_base,
                 w / h,

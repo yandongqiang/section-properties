@@ -375,6 +375,7 @@ impl GlGeometry {
         display: &ResultDisplayState,
         selected: &SelectionSet,
         result: Option<&FrameAnalysisResult3D>,
+        displacement_override: Option<&[f64]>,
         shell_von_mises: Option<&[f64]>,
         show_base: bool,
         aspect: f64,
@@ -868,8 +869,9 @@ impl GlGeometry {
         if display.mode == ResultViewMode::Deformed
             && let Some(res) = result
         {
+            let disp: &[f64] = displacement_override.unwrap_or(&res.displacements);
             let scale = display.deformation_scale * display.animation_factor;
-            let deformed = scene.deformed_positions(&res.displacements, scale);
+            let deformed = scene.deformed_positions(disp, scale);
             for mi in 0..scene.n_members() {
                 if scene
                     .member_ids
@@ -885,7 +887,7 @@ impl GlGeometry {
                 let mut pts: Vec<[f64; 3]> = Vec::with_capacity(DEFORM_SAMPLES);
                 for s in 0..DEFORM_SAMPLES {
                     let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
-                    match scene.member_deformed_point(mi, xi, &res.displacements, scale) {
+                    match scene.member_deformed_point(mi, xi, disp, scale) {
                         Some(p) => pts.push(p),
                         None => break,
                     }
@@ -899,7 +901,7 @@ impl GlGeometry {
             // shell element's internal field) and the face normal is
             // recomputed so the shading follows the rotation.
             for (si, quad) in scene.shells.iter().enumerate() {
-                let Some(corners) = scene.deformed_shell_corners(si, &res.displacements, scale)
+                let Some(corners) = scene.deformed_shell_corners(si, disp, scale)
                 else {
                     continue;
                 };
@@ -922,7 +924,7 @@ impl GlGeometry {
             // (linear-corner display); face normals are recomputed from the
             // deformed winding.
             for (si, cell) in scene.solids.iter().enumerate() {
-                let Some(corners) = scene.deformed_solid_corners(si, &res.displacements, scale)
+                let Some(corners) = scene.deformed_solid_corners(si, disp, scale)
                 else {
                     continue;
                 };
@@ -2521,6 +2523,7 @@ mod tests {
             &SelectionSet::default(),
             None,
             None,
+            None,
             true,
             4.0 / 3.0,
             1.0,
@@ -2555,6 +2558,7 @@ mod tests {
             &SelectionSet::default(),
             None,
             None,
+            None,
             false,
             1.0,
             1.0,
@@ -2577,6 +2581,7 @@ mod tests {
             &s,
             &d,
             &sel,
+            None,
             None,
             None,
             true,
@@ -2602,6 +2607,7 @@ mod tests {
             &s,
             &d,
             &SelectionSet::default(),
+            None,
             None,
             None,
             true,
@@ -2671,6 +2677,7 @@ mod tests {
             &s,
             &d,
             &SelectionSet::default(),
+            None,
             None,
             None,
             false,
@@ -2872,6 +2879,7 @@ mod tests {
             &SelectionSet::default(),
             None,
             None,
+            None,
             true,
             4.0 / 3.0,
             1.0,
@@ -2916,6 +2924,7 @@ mod tests {
             &SelectionSet::default(),
             Some(&res),
             None,
+            None,
             false,
             1.0,
             1.0,
@@ -2942,6 +2951,7 @@ mod tests {
             &SelectionSet::default(),
             Some(&res),
             None,
+            None,
             true,
             1.0,
             1.0,
@@ -2967,6 +2977,7 @@ mod tests {
             &d,
             &sel,
             Some(&res),
+            None,
             None,
             true,
             1.0,
@@ -2997,6 +3008,7 @@ mod tests {
             &SelectionSet::default(),
             None,
             None,
+            None,
             true,
             1.0,
             1.0,
@@ -3025,6 +3037,7 @@ mod tests {
             &d,
             &sel,
             Some(&res),
+            None,
             None,
             true,
             1.0,
@@ -3059,6 +3072,7 @@ mod tests {
             &s,
             &d,
             &SelectionSet::default(),
+            None,
             None,
             None,
             true,
@@ -3097,6 +3111,7 @@ mod tests {
                     &SelectionSet::default(),
                     None,
                     None,
+                    None,
                     true,
                     1.0,
                     1.0,
@@ -3124,6 +3139,7 @@ mod tests {
             &SelectionSet::default(),
             None,
             None,
+            None,
             true,
             1.0,
             1.0,
@@ -3141,6 +3157,7 @@ mod tests {
             &s,
             &d,
             &SelectionSet::default(),
+            None,
             None,
             None,
             true,
@@ -3168,6 +3185,7 @@ mod tests {
             &SelectionSet::default(),
             None,
             None,
+            None,
             true,
             1.0,
             1.0,
@@ -3179,6 +3197,7 @@ mod tests {
             &s,
             &d,
             &SelectionSet::default(),
+            None,
             None,
             None,
             true,
@@ -3524,6 +3543,7 @@ mod tests {
             &SelectionSet::default(),
             None,
             None,
+            None,
             true,
             1.0,
             1.0,
@@ -3562,6 +3582,7 @@ mod tests {
             &scene,
             &d,
             &SelectionSet::default(),
+            None,
             None,
             None,
             true,
@@ -3605,6 +3626,7 @@ mod tests {
             &d,
             &SelectionSet::default(),
             Some(&res),
+            None,
             None,
             true,
             1.0,

@@ -26,7 +26,7 @@ use viewport_poc::{model, persistence, project};
 use super::inspector::RightPanelMode;
 use super::module::WorkModule;
 use super::status::BottomTab;
-use crate::{BoundaryPopup, MemberEditBuffer, PendingAction, QuickEdit, ViewportApp};
+use crate::{AnimationMode, BoundaryPopup, MemberEditBuffer, PendingAction, QuickEdit, ViewportApp};
 
 impl ViewportApp {
     /// Build the application, threading in settings loaded from disk (and an
@@ -195,6 +195,23 @@ impl ViewportApp {
     /// For cable analysis the 3-DOF translational displacements are padded
     /// with zero rotations to match the 6-DOF layout the viewport expects.
     pub(crate) fn displacement_field(&self) -> Option<Vec<f64>> {
+        // Time-history animation: return the current step's nodal
+        // displacements (3-DOF translational, padded with zero rotations
+        // to match the 6-DOF layout the viewport expects).
+        if self.animation.mode == AnimationMode::TimeHistory {
+            let th = self.time_history_result()?;
+            let step = self.animation.th_step(th.n_steps)?;
+            let n_nodes = self.project.model.as_ref()?.n_nodes();
+            let step_disp = th.nodal_displacements.get(step)?;
+            let mut flat = vec![0.0; n_nodes * 6];
+            for node in 0..n_nodes.min(step_disp.len()) {
+                let d = &step_disp[node];
+                flat[node * 6] = d[0];
+                flat[node * 6 + 1] = d[1];
+                flat[node * 6 + 2] = d[2];
+            }
+            return Some(flat);
+        }
         if let Some(result) = self.analysis_result() {
             return Some(result.displacements.clone());
         }
