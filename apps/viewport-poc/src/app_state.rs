@@ -13,8 +13,8 @@ use structural_analysis::{
     CableAnalysisResult, CableModel, EnvelopeGoverning, EnvelopeSource, ExcitationDirection,
     FrameAnalysisResult3D, FrameEnvelopeResult3D, FrameLoadCase3D, FrameLoadCombination3D,
     FrameModel3D, GroundMotion, LoadSource, ModalCombination, PushoverLoadPattern, PushoverParams,
-    PushoverResult, RayleighDamping, ResponseSpectrum, TimeHistoryResult, solve_pushover,
-    solve_time_history,
+    PushoverResult, RayleighDamping, ResponseSpectrum, ResponseSpectrumResult3D,
+    TimeHistoryResult, solve_pushover, solve_time_history,
 };
 
 use crate::display;
@@ -321,15 +321,15 @@ impl SpectralCombination {
     pub const fn label(self) -> &'static str {
         match self {
             SpectralCombination::Srss => "SRSS",
-            SpectralCombination::Cqc => "CQC (5%)",
+            SpectralCombination::Cqc => "CQC",
             SpectralCombination::AbsoluteSum => "Absolute sum",
         }
     }
 
-    fn to_combination(self) -> ModalCombination {
+    fn to_combination(self, cqc_damping: f64) -> ModalCombination {
         match self {
             SpectralCombination::Srss => ModalCombination::Srss,
-            SpectralCombination::Cqc => ModalCombination::Cqc(0.05),
+            SpectralCombination::Cqc => ModalCombination::Cqc(cqc_damping),
             SpectralCombination::AbsoluteSum => ModalCombination::AbsoluteSum,
         }
     }
@@ -340,6 +340,118 @@ pub const DEFAULT_SPECTRUM: [(f64, f64); 4] = [(0.0, 2.5), (0.5, 2.5), (2.0, 0.6
 
 /// Default number of modes requested by a modal analysis.
 pub const DEFAULT_N_MODES: usize = 6;
+
+/// Standard design-spectrum presets for quick selection in the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpectrumPreset {
+    /// Flat placeholder spectrum (the original default).
+    Default,
+    /// GB 50011 — 8-degree (0.2 g), group II, site class II.
+    GB50011_8deg_0_2g,
+    /// ASCE 7-22 — Ss = 2.5, S1 = 1.0, site class D.
+    ASCE7_Ss2_5_S1_1_0,
+    /// Eurocode 8 — Type B, ag = 0.25 g, q = 3.5.
+    EC8_TypeB_0_25g,
+}
+
+impl SpectrumPreset {
+    /// All presets in menu order.
+    pub const ALL: [SpectrumPreset; 4] = [
+        SpectrumPreset::Default,
+        SpectrumPreset::GB50011_8deg_0_2g,
+        SpectrumPreset::ASCE7_Ss2_5_S1_1_0,
+        SpectrumPreset::EC8_TypeB_0_25g,
+    ];
+
+    /// Short label for the GUI combo box.
+    pub const fn label(self) -> &'static str {
+        match self {
+            SpectrumPreset::Default => "Default (flat)",
+            SpectrumPreset::GB50011_8deg_0_2g => "GB 50011 (8-deg, 0.2g)",
+            SpectrumPreset::ASCE7_Ss2_5_S1_1_0 => "ASCE 7 (Ss=2.5, S1=1.0)",
+            SpectrumPreset::EC8_TypeB_0_25g => "EC8 (Type B, 0.25g)",
+        }
+    }
+
+    /// Generate `(period [s], Sa [m/s²])` points for this preset.
+    pub fn points(self) -> Vec<(f64, f64)> {
+        match self {
+            SpectrumPreset::Default => DEFAULT_SPECTRUM.to_vec(),
+            // GB 50011: 8-degree (αmax=0.16), group II (Tg=0.35s), site class II.
+            // Sa = αmax * g * η * β,  β=2.25 plateau, 1/T decay.
+            // Simplified: plateau Sa = 0.16*9.81*2.25 ≈ 3.53 m/s² from T=0 to Tg,
+            // then 3.53*(Tg/T)^0.9 decay.
+            SpectrumPreset::GB50011_8deg_0_2g => {
+                let amax = 0.16;
+                let g = 9.81;
+                let tg = 0.35;
+                let beta = 2.25;
+                let plateau = amax * g * beta;
+                let decay = |t: f64| plateau * (tg / t).powf(0.9);
+                vec![
+                    (0.0, plateau),
+                    (tg, plateau),
+                    (0.5, decay(0.5)),
+                    (1.0, decay(1.0)),
+                    (2.0, decay(2.0)),
+                    (3.0, decay(3.0)),
+                    (5.0, decay(5.0)),
+                    (6.0, amax * g * 0.2),
+                ]
+            }
+            // ASCE 7-22: Ss=2.5, S1=1.0, site class D.
+            // SDS ≈ 2.5*0.667 ≈ 1.67, SD1 ≈ 1.0*0.667 ≈ 0.67.
+            // Sa = SDS for T ≤ T0,  SD1/T for T > Ts.
+            SpectrumPreset::ASCE7_Ss2_5_S1_1_0 => {
+                let sds = 1.67;
+                let sd1 = 0.67;
+                let g = 9.81;
+                let ts = sd1 / sds;
+                let t0 = 0.2 * ts;
+                let decay = |t: f64| sd1 / t;
+                vec![
+                    (0.0, 0.0),
+                    (t0, sds),
+                    (ts, sds),
+                    (0.5, decay(0.5)),
+                    (1.0, decay(1.0)),
+                    (2.0, decay(2.0)),
+                    (4.0, decay(4.0)),
+                ]
+                .into_iter()
+                .map(|(t, sa)| (t, sa * g))
+                .collect()
+            }
+            // Eurocode 8: Type B (Sb=1.20, Tb=0.15, Tc=0.50, Td=2.0),
+            // ag=0.25g=2.45 m/s², q=3.5, η=1.0.
+            // Se(T) = ag*S*η/q:
+            //   plateau = ag*Sb/q for Tb ≤ T ≤ Tc
+            //   decay = plateau*(Tc/T) for Tc < T ≤ Td
+            //   tail  = plateau*(Tc*Td/T²) for T > Td
+            SpectrumPreset::EC8_TypeB_0_25g => {
+                let ag = 0.25 * 9.81;
+                let sb = 1.20;
+                let tb = 0.15;
+                let tc = 0.50;
+                let td = 2.0;
+                let q = 3.5;
+                let plateau = ag * sb / q;
+                let decay = |t: f64| plateau * (tc / t);
+                let tail = |t: f64| plateau * (tc * td / (t * t));
+                vec![
+                    (0.0, plateau * 0.1),
+                    (tb, plateau),
+                    (tc, plateau),
+                    (0.75, decay(0.75)),
+                    (1.0, decay(1.0)),
+                    (td, decay(td)),
+                    (3.0, tail(3.0)),
+                    (5.0, tail(5.0)),
+                ]
+            }
+        }
+    }
+}
 
 // ── Steel design settings ───────────────────────────────────────────────
 
@@ -388,6 +500,8 @@ pub struct AnalysisResult {
     pub time_history: Option<TimeHistoryResult>,
     /// Pushover result (populated only when `kind == Pushover`).
     pub pushover: Option<PushoverResult>,
+    /// Response-spectrum result (populated only when `kind == ResponseSpectrum`).
+    pub response_spectrum: Option<ResponseSpectrumResult3D>,
     solved_revision: u64,
     solved_backend: SolverBackend,
     kind: AnalysisKind,
@@ -864,6 +978,7 @@ impl AnalysisResult {
             cable: None,
             time_history: None,
             pushover: None,
+            response_spectrum: None,
             solved_revision,
             solved_backend,
             kind,
@@ -882,6 +997,7 @@ impl AnalysisResult {
             cable: Some(cable),
             time_history: None,
             pushover: None,
+            response_spectrum: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Cable,
@@ -900,6 +1016,7 @@ impl AnalysisResult {
             cable: None,
             time_history: Some(result),
             pushover: None,
+            response_spectrum: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::TimeHistory,
@@ -918,6 +1035,7 @@ impl AnalysisResult {
             cable: None,
             time_history: None,
             pushover: Some(result),
+            response_spectrum: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Pushover,
@@ -937,6 +1055,11 @@ impl AnalysisResult {
     /// The pushover result, if this is a pushover analysis.
     pub fn pushover_result(&self) -> Option<&PushoverResult> {
         self.pushover.as_ref()
+    }
+
+    /// The response-spectrum result, if this is a response-spectrum analysis.
+    pub fn response_spectrum_result(&self) -> Option<&ResponseSpectrumResult3D> {
+        self.response_spectrum.as_ref()
     }
 
     /// Model revision this result was solved from.
@@ -1036,6 +1159,8 @@ pub struct Project {
     spectral_axis: SpectralAxis,
     /// Modal-combination rule for the next response-spectrum solve.
     spectral_combination: SpectralCombination,
+    /// Damping ratio for CQC combination (e.g. 0.05 for 5 %).
+    cqc_damping: f64,
     /// Design spectrum `(period [s], Sa [m/s²])` points.
     spectrum_points: Vec<(f64, f64)>,
     /// Time-history: time step (s).
@@ -1092,6 +1217,7 @@ impl Project {
             n_modes: DEFAULT_N_MODES,
             spectral_axis: SpectralAxis::default(),
             spectral_combination: SpectralCombination::default(),
+            cqc_damping: 0.05,
             spectrum_points: DEFAULT_SPECTRUM.to_vec(),
             th_dt: 0.01,
             th_total_time: 10.0,
@@ -1203,6 +1329,18 @@ impl Project {
         self.spectral_combination = combination;
     }
 
+    /// Damping ratio for CQC combination (e.g. 0.05 for 5 %).
+    pub fn cqc_damping(&self) -> f64 {
+        self.cqc_damping
+    }
+
+    /// Set the CQC damping ratio (clamped to [0.001, 1.0]).
+    pub fn set_cqc_damping(&mut self, damping: f64) {
+        if damping.is_finite() {
+            self.cqc_damping = damping.clamp(0.001, 1.0);
+        }
+    }
+
     /// The design spectrum `(period [s], Sa [m/s²])` points.
     pub fn spectrum_points(&self) -> &[(f64, f64)] {
         &self.spectrum_points
@@ -1240,6 +1378,11 @@ impl Project {
     /// Restore the built-in default design spectrum.
     pub fn reset_spectrum(&mut self) {
         self.spectrum_points = DEFAULT_SPECTRUM.to_vec();
+    }
+
+    /// Replace the design spectrum with a standard preset.
+    pub fn apply_spectrum_preset(&mut self, preset: SpectrumPreset) {
+        self.spectrum_points = preset.points();
     }
 
     /// Time-history: time step (s).
@@ -2434,6 +2577,7 @@ impl Project {
         let n_modes = self.n_modes.max(1);
         let axis = self.spectral_axis;
         let combination = self.spectral_combination;
+        let cqc_damping = self.cqc_damping;
 
         let spectrum =
             ResponseSpectrum::new(self.spectrum_points.clone()).map_err(|e| format!("{e}"))?;
@@ -2450,7 +2594,7 @@ impl Project {
             .response_spectrum(
                 &axis.to_direction(),
                 &spectrum,
-                combination.to_combination(),
+                combination.to_combination(cqc_damping),
                 n_modes,
             )
             .map_err(|e| format!("{e}"))?;
@@ -2464,13 +2608,15 @@ impl Project {
             &frame_model,
             std::iter::once((name, result.displacements.clone())),
         );
-        self.analysis = Some(AnalysisResult::new(
+        let mut analysis = AnalysisResult::new(
             cases,
             Vec::new(),
             revision,
             backend,
             AnalysisKind::ResponseSpectrum,
-        ));
+        );
+        analysis.response_spectrum = Some(result);
+        self.analysis = Some(analysis);
         self.fixup_result_selection();
         Ok(())
     }
@@ -2688,6 +2834,15 @@ impl Project {
             return None;
         }
         self.analysis.as_ref()?.time_history_result()
+    }
+
+    /// The response-spectrum result, or `None` when results are stale or the
+    /// current analysis is not a response-spectrum analysis.
+    pub fn response_spectrum_result(&self) -> Option<&ResponseSpectrumResult3D> {
+        if self.analysis_status() != AnalysisStatus::Current {
+            return None;
+        }
+        self.analysis.as_ref()?.response_spectrum_result()
     }
 
     /// Nonlinear static pushover analysis with plastic-hinge tracking.
@@ -4524,6 +4679,99 @@ mod tests {
         assert_eq!(r.displacements.len(), 6 * r.n_nodes);
         assert!(r.displacements.iter().any(|v| v.abs() > 1e-12));
         assert!(r.reactions.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn cqc_damping_defaults_and_clamps() {
+        let mut p = Project::empty();
+        assert!((p.cqc_damping() - 0.05).abs() < 1e-15);
+        p.set_cqc_damping(0.10);
+        assert!((p.cqc_damping() - 0.10).abs() < 1e-15);
+        // Clamped to [0.001, 1.0].
+        p.set_cqc_damping(0.0);
+        assert!((p.cqc_damping() - 0.001).abs() < 1e-15);
+        p.set_cqc_damping(2.0);
+        assert!((p.cqc_damping() - 1.0).abs() < 1e-15);
+        // Non-finite ignored.
+        p.set_cqc_damping(0.07);
+        p.set_cqc_damping(f64::NAN);
+        assert!((p.cqc_damping() - 0.07).abs() < 1e-15);
+    }
+
+    #[test]
+    fn response_spectrum_result_stores_modal_data() {
+        let mut p = Project::empty();
+        p.load_model("Column".into(), compression_column_edit());
+        p.set_analysis_kind(AnalysisKind::ResponseSpectrum);
+        p.set_n_modes(2);
+        p.solve().unwrap();
+
+        let rs = p.response_spectrum_result().expect("RSA result stored");
+        assert_eq!(rs.len(), 2);
+        assert_eq!(rs.frequencies.len(), 2);
+        assert_eq!(rs.periods.len(), 2);
+        assert_eq!(rs.participation_factors.len(), 2);
+        assert_eq!(rs.effective_masses.len(), 2);
+        assert_eq!(rs.spectral_accelerations.len(), 2);
+        assert!(rs.total_mass > 0.0);
+        assert!(rs.mass_participation_ratio > 0.0);
+        // Frequencies are ascending.
+        assert!(rs.frequencies[0] <= rs.frequencies[1]);
+        // Periods are the reciprocal of frequencies.
+        for i in 0..2 {
+            if rs.frequencies[i] > 0.0 {
+                assert!((rs.periods[i] - 1.0 / rs.frequencies[i]).abs() < 1e-10);
+            }
+        }
+    }
+
+    #[test]
+    fn response_spectrum_with_cqc_damping() {
+        let mut p = Project::empty();
+        p.load_model("Column".into(), compression_column_edit());
+        p.set_analysis_kind(AnalysisKind::ResponseSpectrum);
+        p.set_spectral_combination(SpectralCombination::Cqc);
+        p.set_cqc_damping(0.07);
+        p.set_n_modes(2);
+        p.solve().unwrap();
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        let a = p.analysis.as_ref().unwrap();
+        assert!(a.cases[0].name.starts_with("Response Spectrum X (CQC)"));
+    }
+
+    #[test]
+    fn spectrum_presets_generate_valid_points() {
+        for preset in SpectrumPreset::ALL {
+            let points = preset.points();
+            assert!(!points.is_empty(), "{:?} produced no points", preset);
+            for &(t, sa) in &points {
+                assert!(t.is_finite() && t >= 0.0, "{:?} bad period {t}", preset);
+                assert!(sa.is_finite(), "{:?} bad Sa {sa}", preset);
+            }
+        }
+        // Default matches DEFAULT_SPECTRUM.
+        let default_pts = SpectrumPreset::Default.points();
+        assert_eq!(default_pts, DEFAULT_SPECTRUM.to_vec());
+        // GB 50011 has more points than the default.
+        let gb_pts = SpectrumPreset::GB50011_8deg_0_2g.points();
+        assert!(gb_pts.len() > DEFAULT_SPECTRUM.len());
+        // ASCE 7 starts from zero Sa at T=0.
+        let asce_pts = SpectrumPreset::ASCE7_Ss2_5_S1_1_0.points();
+        assert!((asce_pts[0].1).abs() < 1e-10);
+        // EC8 has a plateau region.
+        let ec8_pts = SpectrumPreset::EC8_TypeB_0_25g.points();
+        assert!(ec8_pts.len() >= 6);
+    }
+
+    #[test]
+    fn apply_spectrum_preset_replaces_points() {
+        let mut p = Project::empty();
+        let original_len = p.spectrum_points().len();
+        p.apply_spectrum_preset(SpectrumPreset::GB50011_8deg_0_2g);
+        assert_ne!(p.spectrum_points().len(), original_len);
+        // Reset restores the default.
+        p.reset_spectrum();
+        assert_eq!(p.spectrum_points().len(), original_len);
     }
 
     // ── Steel design settings ──

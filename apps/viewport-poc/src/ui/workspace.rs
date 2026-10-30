@@ -95,6 +95,7 @@ enum ResultsTab {
     Members,
     Reactions,
     Modal,
+    Spectrum,
     TimeHistory,
 }
 
@@ -166,6 +167,7 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         None => (ActiveResult::Case, LoadCaseId(0), Vec::new(), Vec::new()),
     };
     let is_modal = app.project.analysis_kind() == AnalysisKind::Modal;
+    let has_spectrum = app.project.response_spectrum_result().is_some();
     let has_th = app.time_history_result().is_some();
 
     ui.horizontal(|ui| {
@@ -219,6 +221,9 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if is_modal {
             ui.selectable_value(&mut active_tab, ResultsTab::Modal, "Modal");
         }
+        if has_spectrum {
+            ui.selectable_value(&mut active_tab, ResultsTab::Spectrum, "Spectrum");
+        }
         if has_th {
             ui.selectable_value(&mut active_tab, ResultsTab::TimeHistory, "Time History");
         }
@@ -258,6 +263,7 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         ResultsTab::Members => show_members_table(model, result, ui, search, show_local, &mut sort_col, &mut sort_asc),
         ResultsTab::Reactions => show_reactions_table(model, result, ui, search, units, &mut sort_col, &mut sort_asc),
         ResultsTab::Modal => show_modal_table(&cases, ui),
+        ResultsTab::Spectrum => show_spectrum_table(app, ui),
         ResultsTab::TimeHistory => show_th_table(app, model, ui, search, units),
     }
 }
@@ -509,6 +515,68 @@ fn show_modal_table(cases: &[(LoadCaseId, String)], ui: &mut egui::Ui) {
                 ui.label(theme::mono(format!("{freq:.4}")));
                 let period = if *freq > 0.0 { 1.0 / *freq } else { f64::INFINITY };
                 ui.label(theme::mono(format!("{period:.4}")));
+                ui.end_row();
+            }
+        });
+}
+
+/// Response-spectrum modal participation table: per-mode frequency, period,
+/// participation factor, effective mass, cumulative mass participation, and
+/// sampled spectral acceleration.
+fn show_spectrum_table(app: &ViewportApp, ui: &mut egui::Ui) {
+    let Some(rs) = app.project.response_spectrum_result() else {
+        ui.label("No response-spectrum results available");
+        return;
+    };
+
+    let nm = rs.len();
+    ui.label(format!(
+        "{nm} mode(s) \u{b7} mass participation {:.1}%",
+        rs.mass_participation_ratio * 100.0
+    ));
+
+    let cumulative: Vec<f64> = {
+        let mut acc = 0.0;
+        rs.effective_masses
+            .iter()
+            .map(|&m| {
+                acc += m;
+                acc
+            })
+            .collect()
+    };
+
+    egui::Grid::new("spectrum_modal_table")
+        .striped(true)
+        .num_columns(7)
+        .spacing([10.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Mode");
+            ui.strong("Freq (Hz)");
+            ui.strong("Period (s)");
+            ui.strong("\u{0393}");
+            ui.strong("M_eff");
+            ui.strong("\u{03a3} M %");
+            ui.strong("Sa (m/s\u{00b2})");
+            ui.end_row();
+            for i in 0..nm {
+                let f = rs.frequencies[i];
+                let t = rs.periods[i];
+                let gamma = rs.participation_factors[i];
+                let m_eff = rs.effective_masses[i];
+                let sa = rs.spectral_accelerations[i];
+                let cum_pct = if rs.total_mass > 0.0 {
+                    cumulative[i] / rs.total_mass * 100.0
+                } else {
+                    0.0
+                };
+                ui.label(theme::mono(format!("{}", i + 1)));
+                ui.label(theme::mono(format!("{f:.4}")));
+                ui.label(theme::mono(format!("{t:.4}")));
+                ui.label(theme::mono(format!("{gamma:.4}")));
+                ui.label(theme::mono(format!("{m_eff:.4}")));
+                ui.label(theme::mono(format!("{cum_pct:.1}")));
+                ui.label(theme::mono(format!("{sa:.4}")));
                 ui.end_row();
             }
         });

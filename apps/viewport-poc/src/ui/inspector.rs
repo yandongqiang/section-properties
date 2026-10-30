@@ -10,7 +10,7 @@ use egui;
 use structural_analysis::Dof3D;
 use viewport_poc::app_state::{
     ActiveResult, AnalysisKind, AnalysisStatus, DEFAULT_N_MODES, EnvelopeQuantity, ModelSummary,
-    ResultsSummary, SolverBackend, SpectralAxis, SpectralCombination,
+    ResultsSummary, SolverBackend, SpectralAxis, SpectralCombination, SpectrumPreset,
 };
 use structural_analysis::PushoverLoadPattern;
 use viewport_poc::auto_combo;
@@ -706,6 +706,37 @@ fn show_spectrum_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 }
             });
     });
+    if combination == SpectralCombination::Cqc {
+        let mut damping = app.project.cqc_damping();
+        ui.horizontal(|ui| {
+            ui.label("Damping ratio:");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut damping)
+                        .speed(0.005)
+                        .range(0.001..=1.0)
+                        .fixed_decimals(3),
+                )
+                .changed()
+            {
+                app.project.set_cqc_damping(damping);
+            }
+            ui.label(theme::small(format!("({:.0}%)", damping * 100.0)));
+        });
+    }
+
+    ui.horizontal(|ui| {
+        ui.label("Preset:");
+        egui::ComboBox::from_id_salt("spectrum_preset_combo")
+            .selected_text("Select\u{2026}")
+            .show_ui(ui, |ui| {
+                for preset in SpectrumPreset::ALL {
+                    if ui.selectable_label(false, preset.label()).clicked() {
+                        app.project.apply_spectrum_preset(preset);
+                    }
+                }
+            });
+    });
 
     ui.label(theme::small("Design spectrum (period s, Sa m/s\u{00b2}):").color(text.help));
     let mut remove: Option<usize> = None;
@@ -747,6 +778,21 @@ fn show_spectrum_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
             app.project.reset_spectrum();
         }
     });
+
+    let spectrum_color = if app.dark_mode {
+        egui::Color32::from_rgb(100, 180, 255)
+    } else {
+        egui::Color32::from_rgb(40, 100, 200)
+    };
+    super::xy_plot::single_curve(
+        ui,
+        "spectrum_curve_plot",
+        "Period (s)",
+        "Sa (m/s\u{00b2})",
+        app.project.spectrum_points(),
+        spectrum_color,
+        100.0,
+    );
 }
 
 ///The one real solver option: the linear backend. Plus reset-to-defaults.
