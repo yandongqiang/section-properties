@@ -47,9 +47,10 @@ use egui;
 
 use structural_analysis::Dof3D;
 use viewport_poc::app_state::{AnalysisStatus, ModelSummary};
+use viewport_poc::units::UnitSystem;
 
 use super::theme::{self, TextPalette};
-use super::{fmt, forces_grid};
+use super::fmt;
 use crate::ViewportApp;
 
 /// Draw the centre workspace: the 3-D viewport plus the centre-scoped,
@@ -85,11 +86,26 @@ pub fn show_center_workspace(app: &mut ViewportApp, ctx: &egui::Context) {
     super::mesh::show_hex_mesh_dialog(app, ctx);
 }
 
+/// Sub-tab within the Results table panel.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum ResultsTab {
+    #[default]
+    Nodes,
+    Members,
+    Reactions,
+}
+
+/// Returns `true` if `label` (e.g. `"N5"`, `"M3"`) matches the search string.
+fn matches_search(search: &str, label: &str) -> bool {
+    search.is_empty() || label.contains(search)
+}
+
 /// Results tables: the tabular analysis results (nodal displacements /
 /// reactions and member end forces), drawn in the bottom dock's Results tab.
 ///
-/// Kept as a standalone `pub(crate)` body so the dock renders exactly the
-/// same tables the Results module used to own — no duplication, one source.
+/// Enhanced with a search filter, sub-tabs (Nodes / Members / Reactions),
+/// a local/global force toggle for the member table, and a dedicated
+/// support-reactions table.
 pub(crate) fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     let Some(model) = app.project.model.as_ref() else {
@@ -119,53 +135,344 @@ pub(crate) fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     );
     ui.separator();
 
-    egui::CollapsingHeader::new(format!(
-        "Nodal displacements / reactions ({})",
-        model.n_nodes()
-    ))
-    .default_open(true)
-    .show(ui, |ui| {
-        egui::Grid::new("node_results_grid")
+    // ── Toolbar: search filter + sub-tabs ──
+    let search_id = ui.id().with("search");
+    let tab_id = ui.id().with("results_tab");
+    let local_id = ui.id().with("local_forces");
+    let sort_col_id = ui.id().with("sort_col");
+    let sort_asc_id = ui.id().with("sort_asc");
+
+    let mut search: String = ui.memory(|m| m.data.get_temp(search_id).unwrap_or_default());
+    let mut active_tab: ResultsTab = ui.memory(|m| m.data.get_temp(tab_id).unwrap_or_default());
+    let mut show_local: bool = ui.memory(|m| m.data.get_temp(local_id).unwrap_or(true));
+    let mut sort_col: usize = ui.memory(|m| m.data.get_temp(sort_col_id).unwrap_or(0));
+    let mut sort_asc: bool = ui.memory(|m| m.data.get_temp(sort_asc_id).unwrap_or(true));
+
+    ui.horizontal(|ui| {
+        ui.label("Filter:");
+        ui.add(
+            egui::TextEdit::singleline(&mut search)
+                .desired_width(100.0)
+                .hint_text("N5, M3, \u{2026}"),
+        );
+        ui.separator();
+        ui.selectable_value(&mut active_tab, ResultsTab::Nodes, "Nodes");
+        ui.selectable_value(&mut active_tab, ResultsTab::Members, "Members");
+        ui.selectable_value(&mut active_tab, ResultsTab::Reactions, "Reactions");
+    });
+
+    if active_tab == ResultsTab::Members {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut show_local, "Local forces");
+            ui.label(theme::small(if show_local {
+                "(member local coords)"
+            } else {
+                "(global coords)"
+            }));
+        });
+    }
+
+    ui.memory_mut(|m| {
+        m.data.insert_temp(search_id, search.clone());
+        m.data.insert_temp(tab_id, active_tab);
+        m.data.insert_temp(local_id, show_local);
+        m.data.insert_temp(sort_col_id, sort_col);
+        m.data.insert_temp(sort_asc_id, sort_asc);
+    });
+
+    let search = search.trim();
+    let units = app.units;
+
+    match active_tab {
+        ResultsTab::Nodes => show_nodes_table(model, result, ui, search, units, &mut sort_col, &mut sort_asc),
+        ResultsTab::Members => show_members_table(model, result, ui, search, show_local, &mut sort_col, &mut sort_asc),
+        ResultsTab::Reactions => show_reactions_table(model, result, ui, search, units, &mut sort_col, &mut sort_asc),
+    }
+}
+
+/// Clickable sortable column header.
+fn sortable_header(ui: &mut egui::Ui, col: usize, label: &str, sort_col: usize, sort_asc: bool, out_col: &mut usize, out_asc: &mut bool) {
+    let marker = if sort_col == col {
+        if sort_asc { " \u{25b2}" } else { " \u{25bc}" }
+    } else {
+        ""
+    };
+    if ui.selectable_label(sort_col == col, format!("{label}{marker}")).clicked() {
+        if *out_col == col {
+            *out_asc = !*out_asc;
+        } else {
+            *out_col = col;
+            *out_asc = true;
+        }
+    }
+}
+
+/// Nodes table: Node | ux | uy | uz | rx | ry | rz | |u|
+fn show_nodes_table(
+    model: &viewport_poc::edit_model::EditModel,
+    result: &structural_analysis::FrameAnalysisResult3D,
+    ui: &mut egui::Ui,
+    search: &str,
+    units: UnitSystem,
+    sort_col: &mut usize,
+    sort_asc: &mut bool,
+) {
+    let mut rows: Vec<(u32, [f64; 6], f64)> = Vec::new();
+    for (i, node) in model.nodes().iter().enumerate() {
+        let label = format!("N{}", node.id.0);
+        if !matches_search(search, &label) {
+            continue;
+        }
+        let disp = [
+            units.len(result.displacement(i, Dof3D::Ux).unwrap_or(0.0)),
+            units.len(result.displacement(i, Dof3D::Uy).unwrap_or(0.0)),
+            units.len(result.displacement(i, Dof3D::Uz).unwrap_or(0.0)),
+            units.len(result.displacement(i, Dof3D::Rx).unwrap_or(0.0)),
+            units.len(result.displacement(i, Dof3D::Ry).unwrap_or(0.0)),
+            units.len(result.displacement(i, Dof3D::Rz).unwrap_or(0.0)),
+        ];
+        let umag = (disp[0] * disp[0] + disp[1] * disp[1] + disp[2] * disp[2]).sqrt();
+        rows.push((node.id.0, disp, umag));
+    }
+
+    if rows.is_empty() {
+        ui.label("No nodes match filter");
+        return;
+    }
+
+    // Sort by selected column.
+    sort_nodes(&mut rows, *sort_col, *sort_asc);
+
+    ui.label(format!("{} node(s)", rows.len()));
+    egui::ScrollArea::horizontal().show(ui, |ui| {
+        egui::Grid::new("nodes_table")
             .striped(true)
-            .num_columns(5)
-            .spacing([12.0, 3.0])
+            .num_columns(8)
+            .spacing([10.0, 3.0])
             .show(ui, |ui| {
-                // Values in the active display units.
-                let units = app.units;
-                ui.strong("Node");
-                ui.strong(format!("ux ({})", units.length_label()));
-                ui.strong(format!("uy ({})", units.length_label()));
-                ui.strong(format!("uz ({})", units.length_label()));
-                ui.strong(format!("|R|max ({})", units.force_label()));
+                sortable_header(ui, 0, "Node", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 1, &format!("ux ({})", units.length_label()), *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 2, &format!("uy ({})", units.length_label()), *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 3, &format!("uz ({})", units.length_label()), *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 4, "rx (rad)", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 5, "ry (rad)", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 6, "rz (rad)", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 7, "|u|", *sort_col, *sort_asc, sort_col, sort_asc);
                 ui.end_row();
-                for (i, node) in model.nodes().iter().enumerate() {
-                    let ux = units.len(result.displacement(i, Dof3D::Ux).unwrap_or(0.0));
-                    let uy = units.len(result.displacement(i, Dof3D::Uy).unwrap_or(0.0));
-                    let uz = units.len(result.displacement(i, Dof3D::Uz).unwrap_or(0.0));
-                    let rmax = Dof3D::ALL
-                        .iter()
-                        .map(|d| units.force(result.reaction(i, *d).unwrap_or(0.0).abs()))
-                        .fold(0.0_f64, f64::max);
-                    ui.label(theme::mono(format!("N{}", node.id.0)));
-                    ui.label(theme::mono(fmt(ux)));
-                    ui.label(theme::mono(fmt(uy)));
-                    ui.label(theme::mono(fmt(uz)));
-                    ui.label(theme::mono(fmt(rmax)));
+                for (id, d, umag) in &rows {
+                    ui.label(theme::mono(format!("N{}", id)));
+                    ui.label(theme::mono(fmt(d[0])));
+                    ui.label(theme::mono(fmt(d[1])));
+                    ui.label(theme::mono(fmt(d[2])));
+                    ui.label(theme::mono(fmt(d[3])));
+                    ui.label(theme::mono(fmt(d[4])));
+                    ui.label(theme::mono(fmt(d[5])));
+                    ui.label(theme::mono(fmt(*umag)));
                     ui.end_row();
                 }
             });
     });
+}
 
-    egui::CollapsingHeader::new(format!("Member end forces ({})", model.n_members()))
-        .default_open(false)
-        .show(ui, |ui| {
-            for (i, member) in model.members().iter().enumerate() {
-                if let Ok(f) = result.member_end_forces_global(i) {
-                    ui.label(format!("M{} (global):", member.id.0));
-                    forces_grid(ui, &format!("workspace_{}", member.id.0), &f);
+/// Member end-forces table: Member | End | Fx | Fy | Fz | Mx | My | Mz
+fn show_members_table(
+    model: &viewport_poc::edit_model::EditModel,
+    result: &structural_analysis::FrameAnalysisResult3D,
+    ui: &mut egui::Ui,
+    search: &str,
+    show_local: bool,
+    sort_col: &mut usize,
+    sort_asc: &mut bool,
+) {
+    // Row: (member_id, end_index, Fx, Fy, Fz, Mx, My, Mz)
+    let mut rows: Vec<(u32, u8, [f64; 6])> = Vec::new();
+    for (i, member) in model.members().iter().enumerate() {
+        let label = format!("M{}", member.id.0);
+        if !matches_search(search, &label) {
+            continue;
+        }
+        let f = if show_local {
+            result.member_end_forces(i).map(|f| *f).unwrap_or([0.0; 12])
+        } else {
+            result.member_end_forces_global(i).unwrap_or([0.0; 12])
+        };
+        rows.push((member.id.0, 0, [f[0], f[1], f[2], f[3], f[4], f[5]]));
+        rows.push((member.id.0, 1, [f[6], f[7], f[8], f[9], f[10], f[11]]));
+    }
+
+    if rows.is_empty() {
+        ui.label("No members match filter");
+        return;
+    }
+
+    sort_members(&mut rows, *sort_col, *sort_asc);
+
+    ui.label(format!("{} member(s)", rows.len() / 2));
+    egui::ScrollArea::horizontal().show(ui, |ui| {
+        egui::Grid::new("members_table")
+            .striped(true)
+            .num_columns(8)
+            .spacing([10.0, 3.0])
+            .show(ui, |ui| {
+                sortable_header(ui, 0, "Member", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 1, "End", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 2, "Fx", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 3, "Fy", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 4, "Fz", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 5, "Mx", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 6, "My", *sort_col, *sort_asc, sort_col, sort_asc);
+                sortable_header(ui, 7, "Mz", *sort_col, *sort_asc, sort_col, sort_asc);
+                ui.end_row();
+                for (id, end, f) in &rows {
+                    ui.label(theme::mono(format!("M{}", id)));
+                    ui.label(theme::mono(if *end == 0 { "i" } else { "j" }));
+                    ui.label(theme::mono(fmt(f[0])));
+                    ui.label(theme::mono(fmt(f[1])));
+                    ui.label(theme::mono(fmt(f[2])));
+                    ui.label(theme::mono(fmt(f[3])));
+                    ui.label(theme::mono(fmt(f[4])));
+                    ui.label(theme::mono(fmt(f[5])));
+                    ui.end_row();
                 }
+            });
+    });
+}
+
+/// Support reactions table: Node | Rx | Ry | Rz | Mx | My | Mz
+fn show_reactions_table(
+    model: &viewport_poc::edit_model::EditModel,
+    result: &structural_analysis::FrameAnalysisResult3D,
+    ui: &mut egui::Ui,
+    search: &str,
+    units: UnitSystem,
+    sort_col: &mut usize,
+    sort_asc: &mut bool,
+) {
+    // Row: (node_id, Rx, Ry, Rz, Mx, My, Mz)
+    let mut rows: Vec<(u32, [f64; 6])> = Vec::new();
+    for &(node_id, _) in model.supports() {
+        let Some(i) = model.nodes().iter().position(|n| n.id == node_id) else {
+            continue;
+        };
+        let label = format!("N{}", node_id.0);
+        if !matches_search(search, &label) {
+            continue;
+        }
+        let r = [
+            units.force(result.reaction(i, Dof3D::Ux).unwrap_or(0.0)),
+            units.force(result.reaction(i, Dof3D::Uy).unwrap_or(0.0)),
+            units.force(result.reaction(i, Dof3D::Uz).unwrap_or(0.0)),
+            units.moment(result.reaction(i, Dof3D::Rx).unwrap_or(0.0)),
+            units.moment(result.reaction(i, Dof3D::Ry).unwrap_or(0.0)),
+            units.moment(result.reaction(i, Dof3D::Rz).unwrap_or(0.0)),
+        ];
+        rows.push((node_id.0, r));
+    }
+
+    if rows.is_empty() {
+        ui.label("No supported nodes match filter");
+        return;
+    }
+
+    sort_reactions(&mut rows, *sort_col, *sort_asc);
+
+    ui.label(format!("{} support node(s)", rows.len()));
+    egui::Grid::new("reactions_table")
+        .striped(true)
+        .num_columns(7)
+        .spacing([10.0, 3.0])
+        .show(ui, |ui| {
+            sortable_header(ui, 0, "Node", *sort_col, *sort_asc, sort_col, sort_asc);
+            sortable_header(ui, 1, &format!("Rx ({})", units.force_label()), *sort_col, *sort_asc, sort_col, sort_asc);
+            sortable_header(ui, 2, &format!("Ry ({})", units.force_label()), *sort_col, *sort_asc, sort_col, sort_asc);
+            sortable_header(ui, 3, &format!("Rz ({})", units.force_label()), *sort_col, *sort_asc, sort_col, sort_asc);
+            sortable_header(ui, 4, &format!("Mx ({})", units.moment_label()), *sort_col, *sort_asc, sort_col, sort_asc);
+            sortable_header(ui, 5, &format!("My ({})", units.moment_label()), *sort_col, *sort_asc, sort_col, sort_asc);
+            sortable_header(ui, 6, &format!("Mz ({})", units.moment_label()), *sort_col, *sort_asc, sort_col, sort_asc);
+            ui.end_row();
+            for (id, r) in &rows {
+                ui.label(theme::mono(format!("N{}", id)));
+                ui.label(theme::mono(fmt(r[0])));
+                ui.label(theme::mono(fmt(r[1])));
+                ui.label(theme::mono(fmt(r[2])));
+                ui.label(theme::mono(fmt(r[3])));
+                ui.label(theme::mono(fmt(r[4])));
+                ui.label(theme::mono(fmt(r[5])));
+                ui.end_row();
             }
         });
+}
+
+/// Sort nodes table rows by column.
+fn sort_nodes(rows: &mut Vec<(u32, [f64; 6], f64)>, col: usize, asc: bool) {
+    rows.sort_by(|a, b| {
+        let key_a = match col {
+            0 => a.0 as f64,
+            1 => a.1[0],
+            2 => a.1[1],
+            3 => a.1[2],
+            4 => a.1[3],
+            5 => a.1[4],
+            6 => a.1[5],
+            _ => a.2,
+        };
+        let key_b = match col {
+            0 => b.0 as f64,
+            1 => b.1[0],
+            2 => b.1[1],
+            3 => b.1[2],
+            4 => b.1[3],
+            5 => b.1[4],
+            6 => b.1[5],
+            _ => b.2,
+        };
+        key_a.partial_cmp(&key_b).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    if !asc {
+        rows.reverse();
+    }
+}
+
+/// Sort member table rows by column.
+fn sort_members(rows: &mut Vec<(u32, u8, [f64; 6])>, col: usize, asc: bool) {
+    rows.sort_by(|a, b| {
+        let key_a = match col {
+            0 => a.0 as f64,
+            1 => a.1 as f64,
+            2 => a.2[0],
+            3 => a.2[1],
+            4 => a.2[2],
+            5 => a.2[3],
+            6 => a.2[4],
+            _ => a.2[5],
+        };
+        let key_b = match col {
+            0 => b.0 as f64,
+            1 => b.1 as f64,
+            2 => b.2[0],
+            3 => b.2[1],
+            4 => b.2[2],
+            5 => b.2[3],
+            6 => b.2[4],
+            _ => b.2[5],
+        };
+        key_a.partial_cmp(&key_b).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    if !asc {
+        rows.reverse();
+    }
+}
+
+/// Sort reactions table rows by column.
+fn sort_reactions(rows: &mut Vec<(u32, [f64; 6])>, col: usize, asc: bool) {
+    rows.sort_by(|a, b| {
+        let key_a = if col == 0 { a.0 as f64 } else { a.1[col - 1] };
+        let key_b = if col == 0 { b.0 as f64 } else { b.1[col - 1] };
+        key_a.partial_cmp(&key_b).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    if !asc {
+        rows.reverse();
+    }
 }
 
 #[cfg(test)]
@@ -373,5 +680,90 @@ mod tests {
             fingerprint,
             "viewing results must not touch the model"
         );
+    }
+
+    /// `matches_search` filters by substring on the item label.
+    #[test]
+    fn matches_search_filters_by_substring() {
+        assert!(matches_search("", "N5"));
+        assert!(matches_search("N", "N5"));
+        assert!(matches_search("N5", "N5"));
+        assert!(matches_search("5", "N5"));
+        assert!(!matches_search("N6", "N5"));
+        assert!(!matches_search("M", "N5"));
+        assert!(matches_search("M", "M3"));
+        assert!(matches_search("3", "M3"));
+    }
+
+    /// The enhanced results_view (search filter, sub-tabs, sortable columns)
+    /// must not panic for a solved model with multiple nodes and members.
+    #[test]
+    fn enhanced_results_view_renders_without_panic() {
+        use viewport_poc::edit_model::{NodalLoadSpec, SupportSpec};
+
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(8.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.add_member(b, c).unwrap();
+        m.set_nodal_load(b, NodalLoadSpec::new(0.0, -1e3, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.apply_support_quick(a, SupportSpec::fixed()).unwrap();
+        app.apply_support_quick(c, SupportSpec::fixed()).unwrap();
+        app.run_solve();
+        assert!(app.analysis_result().is_some());
+
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                results_view(&app, ui);
+            });
+        });
+    }
+
+    /// Sorting nodes by displacement magnitude produces a deterministic order.
+    #[test]
+    fn sort_nodes_by_magnitude() {
+        let mut rows = vec![
+            (1u32, [0.0; 6], 0.0),
+            (2u32, [0.0; 6], 5.0),
+            (3u32, [0.0; 6], 2.0),
+        ];
+        sort_nodes(&mut rows, 7, true);
+        assert_eq!(rows[0].0, 1);
+        assert_eq!(rows[1].0, 3);
+        assert_eq!(rows[2].0, 2);
+        sort_nodes(&mut rows, 7, false);
+        assert_eq!(rows[0].0, 2);
+        assert_eq!(rows[1].0, 3);
+        assert_eq!(rows[2].0, 1);
+    }
+
+    /// Sorting members by ID keeps i-end before j-end within each member
+    /// (stable sort preserves insertion order for equal keys).
+    #[test]
+    fn sort_members_by_id_preserves_end_order() {
+        // Insertion order matches the real code: i-end then j-end per member.
+        let mut rows = vec![
+            (2u32, 0u8, [0.0; 6]),
+            (2u32, 1u8, [0.0; 6]),
+            (1u32, 0u8, [0.0; 6]),
+            (1u32, 1u8, [0.0; 6]),
+        ];
+        sort_members(&mut rows, 0, true);
+        assert_eq!(rows[0], (1, 0, [0.0; 6]));
+        assert_eq!(rows[1], (1, 1, [0.0; 6]));
+        assert_eq!(rows[2], (2, 0, [0.0; 6]));
+        assert_eq!(rows[3], (2, 1, [0.0; 6]));
     }
 }
