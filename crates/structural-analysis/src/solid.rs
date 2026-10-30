@@ -184,6 +184,46 @@ impl SolidStress {
     pub fn mean(&self) -> f64 {
         (self.xx + self.yy + self.zz) / 3.0
     }
+
+    /// Principal stresses `(σ1, σ2, σ3)` sorted descending.
+    ///
+    /// Computed via the analytical eigenvalue solution of the 3×3 symmetric
+    /// stress tensor using the trigonometric method (guaranteed three real
+    /// roots for symmetric matrices).
+    pub fn principal_stresses(&self) -> [f64; 3] {
+        let p1 = self.xy * self.xy + self.yz * self.yz + self.zx * self.zx;
+        let q = (self.xx + self.yy + self.zz) / 3.0;
+        let p2 = (self.xx - q).powi(2)
+            + (self.yy - q).powi(2)
+            + (self.zz - q).powi(2)
+            + 2.0 * p1;
+        let p = (p2 / 6.0).sqrt();
+
+        if p < 1e-30 {
+            let mut eigs = [self.xx, self.yy, self.zz];
+            eigs.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+            return eigs;
+        }
+
+        let b_xx = (self.xx - q) / p;
+        let b_yy = (self.yy - q) / p;
+        let b_zz = (self.zz - q) / p;
+        let b_xy = self.xy / p;
+        let b_yz = self.yz / p;
+        let b_zx = self.zx / p;
+        let r = (b_xx * (b_yy * b_zz - b_yz * b_yz)
+            - b_xy * (b_xy * b_zz - b_yz * b_zx)
+            + b_zx * (b_xy * b_yz - b_yy * b_zx))
+            / 2.0;
+
+        let r_clamped = r.clamp(-1.0, 1.0);
+        let phi = r_clamped.acos() / 3.0;
+
+        let eig1 = q + 2.0 * p * phi.cos();
+        let eig3 = q + 2.0 * p * (phi + 2.0 * std::f64::consts::FRAC_PI_3).cos();
+        let eig2 = 3.0 * q - eig1 - eig3;
+        [eig1, eig2, eig3]
+    }
 }
 
 /// Stress field for one element, one sample per element node.
@@ -1607,5 +1647,32 @@ mod tests {
         bad.swap(4, 7);
         bad.swap(5, 6);
         assert!(validate_element_geometry(hex_elem, &bad).is_err());
+    }
+
+    #[test]
+    fn solid_principal_stresses_diagonal() {
+        let s = SolidStress { xx: 3.0, yy: 1.0, zz: -2.0, xy: 0.0, yz: 0.0, zx: 0.0 };
+        let [s1, s2, s3] = s.principal_stresses();
+        assert!((s1 - 3.0).abs() < 1e-12);
+        assert!((s2 - 1.0).abs() < 1e-12);
+        assert!((s3 - (-2.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn solid_principal_stresses_with_shear() {
+        let s = SolidStress { xx: 1.0, yy: 1.0, zz: 1.0, xy: 2.0, yz: 0.0, zx: 0.0 };
+        let [s1, s2, s3] = s.principal_stresses();
+        assert!(s1 >= s2 && s2 >= s3, "principal stresses must be sorted descending");
+        let trace = s1 + s2 + s3;
+        assert!((trace - 3.0).abs() < 1e-10, "trace must be preserved");
+    }
+
+    #[test]
+    fn solid_principal_stresses_hydrostatic() {
+        let s = SolidStress { xx: 5.0, yy: 5.0, zz: 5.0, xy: 0.0, yz: 0.0, zx: 0.0 };
+        let [s1, s2, s3] = s.principal_stresses();
+        assert!((s1 - 5.0).abs() < 1e-12);
+        assert!((s2 - 5.0).abs() < 1e-12);
+        assert!((s3 - 5.0).abs() < 1e-12);
     }
 }

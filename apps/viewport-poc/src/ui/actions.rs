@@ -53,6 +53,7 @@ impl ViewportApp {
             selected: SelectionSet::default(),
             selection: SelectionState::None,
             display: ResultDisplayState::default(),
+            cached_stress_field: None,
             messages,
             new_node_x: String::new(),
             new_node_y: String::new(),

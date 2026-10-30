@@ -8,7 +8,7 @@ use eframe::egui_glow;
 use egui;
 use structural_analysis::{ContourField, Dof3D};
 
-use viewport_poc::app_state::AppMessage;
+use viewport_poc::app_state::{self, AppMessage};
 use viewport_poc::camera::{Camera3D, ScreenPos, StandardView};
 use viewport_poc::display::{
     ContourQuantity, ResultViewMode, contour_band_color, contour_values, fmt_eng, magnitude_color,
@@ -432,6 +432,46 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // here; the software path keeps drawing them with the painter.
         let use_gpu = gl_renderer::mode() == RenderMode::Gpu;
 
+        // Update cached stress field for non-VonMises stress quantities.
+        {
+            let quantity = app.display.contour_quantity;
+            let needs_recompute = quantity.is_stress()
+                && quantity != ContourQuantity::VonMises
+                && app
+                    .cached_stress_field
+                    .as_ref()
+                    .map_or(true, |(q, _)| *q != quantity);
+            if needs_recompute {
+                let field = {
+                    let model = app.project.model.as_ref();
+                    let result = app.analysis_result();
+                    if let (Some(model), Some(result)) = (model, result) {
+                        model
+                            .to_frame_model()
+                            .ok()
+                            .and_then(|frame| app_state::compute_stress_field(&frame, result, quantity))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(field) = field {
+                    app.cached_stress_field = Some((quantity, field));
+                } else {
+                    app.cached_stress_field = None;
+                }
+            }
+        }
+
+        // Resolve the active stress field for the selected contour quantity.
+        let active_stress_field: Option<&[f64]> = if app.display.contour_quantity == ContourQuantity::VonMises {
+            app.project.shell_von_mises()
+        } else {
+            app.cached_stress_field
+                .as_ref()
+                .filter(|(q, _)| *q == app.display.contour_quantity)
+                .map(|(_, f)| f.as_slice())
+        };
+
         if use_gpu {
             let geom = gl_renderer::GlGeometry::build(
                 &app.camera,
@@ -439,7 +479,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 &app.display,
                 &app.selected,
                 app.analysis_result(),
-                app.project.shell_von_mises(),
+                active_stress_field,
                 show_base,
                 w / h,
                 ctx.pixels_per_point(),
@@ -951,6 +991,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── Draw displacement / contour color-coding ──
         // In GPU mode the member prisms are contoured by the renderer; only the
         // node markers (software) and the legend stay on the painter.
+
         if matches!(
             app.display.mode,
             ResultViewMode::Displacement | ResultViewMode::Contour
@@ -963,8 +1004,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ContourQuantity::Total
             };
             let mags = if quantity.is_stress() {
-                app.project
-                    .shell_von_mises()
+                active_stress_field
                     .map_or(vec![0.0; scene.n_nodes()], |f| f.to_vec())
             } else {
                 contour_values(&result.displacements, scene.n_nodes(), quantity)

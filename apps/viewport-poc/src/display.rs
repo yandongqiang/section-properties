@@ -85,11 +85,29 @@ pub enum ContourQuantity {
     Rz,
     /// Von Mises stress (shell membrane + solid, node-averaged).
     VonMises,
+    /// Normal stress `σxx` (solid + shell membrane, node-averaged).
+    SigmaXx,
+    /// Normal stress `σyy` (solid + shell membrane, node-averaged).
+    SigmaYy,
+    /// Normal stress `σzz` (solid only, node-averaged).
+    SigmaZz,
+    /// Shear stress `τxy` (solid + shell membrane, node-averaged).
+    TauXy,
+    /// Shear stress `τyz` (solid only, node-averaged).
+    TauYz,
+    /// Shear stress `τzx` (solid only, node-averaged).
+    TauZx,
+    /// Maximum principal stress `σ1` (node-averaged).
+    Principal1,
+    /// Intermediate principal stress `σ2` (node-averaged).
+    Principal2,
+    /// Minimum principal stress `σ3` (node-averaged).
+    Principal3,
 }
 
 impl ContourQuantity {
     /// All quantities in display order.
-    pub const ALL: [ContourQuantity; 8] = [
+    pub const ALL: [ContourQuantity; 17] = [
         ContourQuantity::Total,
         ContourQuantity::Ux,
         ContourQuantity::Uy,
@@ -98,6 +116,15 @@ impl ContourQuantity {
         ContourQuantity::Ry,
         ContourQuantity::Rz,
         ContourQuantity::VonMises,
+        ContourQuantity::SigmaXx,
+        ContourQuantity::SigmaYy,
+        ContourQuantity::SigmaZz,
+        ContourQuantity::TauXy,
+        ContourQuantity::TauYz,
+        ContourQuantity::TauZx,
+        ContourQuantity::Principal1,
+        ContourQuantity::Principal2,
+        ContourQuantity::Principal3,
     ];
 
     /// Short label for GUI controls and the contour legend.
@@ -111,13 +138,34 @@ impl ContourQuantity {
             ContourQuantity::Ry => "|Ry|",
             ContourQuantity::Rz => "|Rz|",
             ContourQuantity::VonMises => "Von Mises",
+            ContourQuantity::SigmaXx => "\u{03c3}xx",
+            ContourQuantity::SigmaYy => "\u{03c3}yy",
+            ContourQuantity::SigmaZz => "\u{03c3}zz",
+            ContourQuantity::TauXy => "\u{03c4}xy",
+            ContourQuantity::TauYz => "\u{03c4}yz",
+            ContourQuantity::TauZx => "\u{03c4}zx",
+            ContourQuantity::Principal1 => "\u{03c3}1 (max)",
+            ContourQuantity::Principal2 => "\u{03c3}2",
+            ContourQuantity::Principal3 => "\u{03c3}3 (min)",
         }
     }
 
     /// `true` if this quantity is a stress (needs a precomputed field, not
     /// [`contour_values`]).
     pub const fn is_stress(self) -> bool {
-        matches!(self, ContourQuantity::VonMises)
+        matches!(
+            self,
+            ContourQuantity::VonMises
+                | ContourQuantity::SigmaXx
+                | ContourQuantity::SigmaYy
+                | ContourQuantity::SigmaZz
+                | ContourQuantity::TauXy
+                | ContourQuantity::TauYz
+                | ContourQuantity::TauZx
+                | ContourQuantity::Principal1
+                | ContourQuantity::Principal2
+                | ContourQuantity::Principal3
+        )
     }
 }
 
@@ -554,7 +602,16 @@ pub fn contour_values(
     }
     let comp = match quantity {
         ContourQuantity::Total => unreachable!(),
-        ContourQuantity::VonMises => unreachable!(),
+        ContourQuantity::VonMises
+        | ContourQuantity::SigmaXx
+        | ContourQuantity::SigmaYy
+        | ContourQuantity::SigmaZz
+        | ContourQuantity::TauXy
+        | ContourQuantity::TauYz
+        | ContourQuantity::TauZx
+        | ContourQuantity::Principal1
+        | ContourQuantity::Principal2
+        | ContourQuantity::Principal3 => unreachable!(),
         ContourQuantity::Ux => 0,
         ContourQuantity::Uy => 1,
         ContourQuantity::Uz => 2,
@@ -1000,10 +1057,15 @@ mod tests {
     #[test]
     fn contour_quantity_labels_and_all() {
         assert_eq!(ContourQuantity::default(), ContourQuantity::Total);
-        assert_eq!(ContourQuantity::ALL.len(), 8);
+        assert_eq!(ContourQuantity::ALL.len(), 17);
         assert_eq!(ContourQuantity::Uz.label(), "|Uz|");
         assert_eq!(ContourQuantity::Total.label(), "Total |u|");
         assert_eq!(ContourQuantity::VonMises.label(), "Von Mises");
+        assert_eq!(ContourQuantity::SigmaXx.label(), "\u{03c3}xx");
+        assert_eq!(ContourQuantity::Principal1.label(), "\u{03c3}1 (max)");
+        assert!(ContourQuantity::SigmaZz.is_stress());
+        assert!(ContourQuantity::Principal3.is_stress());
+        assert!(!ContourQuantity::Total.is_stress());
     }
 
     #[test]

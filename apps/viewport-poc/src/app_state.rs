@@ -513,8 +513,90 @@ fn compute_von_mises_field(
     Some(values)
 }
 
+/// Compute a per-node stress field for the given [`ContourQuantity`].
+///
+/// Shell membrane stresses contribute `σxx`, `σyy`, `τxy` and in-plane
+/// principals; solid stresses contribute all 6 components and 3 principals.
+/// Values are node-averaged; untouched nodes carry `NaN`.
+pub fn compute_stress_field(
+    frame: &FrameModel3D,
+    result: &FrameAnalysisResult3D,
+    quantity: crate::display::ContourQuantity,
+) -> Option<Vec<f64>> {
+    use crate::display::ContourQuantity as Cq;
+    use structural_analysis::{PlaneStress, SolidStress};
+
+    let n = frame.n_nodes();
+    if n == 0 || (frame.n_shells() == 0 && frame.n_solids() == 0) {
+        return None;
+    }
+
+    let shell_value = |s: &PlaneStress| -> Option<f64> {
+        match quantity {
+            Cq::VonMises => Some(s.von_mises()),
+            Cq::SigmaXx => Some(s.xx),
+            Cq::SigmaYy => Some(s.yy),
+            Cq::TauXy => Some(s.xy),
+            Cq::Principal1 => Some(s.principal_stresses()[0]),
+            Cq::Principal2 => Some(s.principal_stresses()[1]),
+            _ => None,
+        }
+    };
+
+    let solid_value = |s: &SolidStress| -> f64 {
+        match quantity {
+            Cq::VonMises => s.von_mises(),
+            Cq::SigmaXx => s.xx,
+            Cq::SigmaYy => s.yy,
+            Cq::SigmaZz => s.zz,
+            Cq::TauXy => s.xy,
+            Cq::TauYz => s.yz,
+            Cq::TauZx => s.zx,
+            Cq::Principal1 => s.principal_stresses()[0],
+            Cq::Principal2 => s.principal_stresses()[1],
+            Cq::Principal3 => s.principal_stresses()[2],
+            _ => 0.0,
+        }
+    };
+
+    let mut sum = vec![0.0_f64; n];
+    let mut count = vec![0u32; n];
+
+    if frame.n_shells() > 0 {
+        if let Ok(stresses) = frame.shell_stresses(result) {
+            for (elem, s) in frame.shells().iter().zip(&stresses) {
+                for i in 0..4 {
+                    if let Some(v) = shell_value(&s.membrane[i]) {
+                        let node = elem.nodes[i];
+                        sum[node] += v;
+                        count[node] += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if frame.n_solids() > 0 {
+        if let Ok(stresses) = frame.solid_stresses(result) {
+            for (elem, s) in frame.solids().iter().zip(&stresses) {
+                for (i, &node) in elem.nodes().iter().enumerate() {
+                    sum[node] += solid_value(&s.nodes[i]);
+                    count[node] += 1;
+                }
+            }
+        }
+    }
+
+    let mut values = vec![f64::NAN; n];
+    for node in 0..n {
+        if count[node] > 0 {
+            values[node] = sum[node] / f64::from(count[node]);
+        }
+    }
+    Some(values)
+}
+
 impl ComboResult {
-    /// The per-component minimum, or `None` for a linear combination.
     pub fn envelope_min(&self) -> Option<&FrameAnalysisResult3D> {
         self.envelope.as_ref().map(|e| &e.min)
     }

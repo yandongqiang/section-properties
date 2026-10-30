@@ -204,6 +204,14 @@ impl PlaneStress {
     pub fn von_mises(&self) -> f64 {
         (self.xx * self.xx - self.xx * self.yy + self.yy * self.yy + 3.0 * self.xy * self.xy).sqrt()
     }
+
+    /// Principal stresses `(σ1, σ2)` sorted descending.
+    pub fn principal_stresses(&self) -> [f64; 2] {
+        let avg = (self.xx + self.yy) / 2.0;
+        let r = ((self.xx - self.yy) / 2.0).powi(2) + self.xy * self.xy;
+        let r = r.sqrt();
+        [avg + r, avg - r]
+    }
 }
 
 /// Stress field for one element, one sample per element node.

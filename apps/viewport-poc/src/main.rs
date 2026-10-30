@@ -57,6 +57,10 @@ struct ViewportApp {
     /// `ui/section.rs`) keep reading a plain [`SelectionState`].
     selection: SelectionState,
     display: ResultDisplayState,
+    /// Cached stress field for the currently selected contour quantity (when
+    /// it is a non-VonMises stress).  Recomputed when the quantity or the
+    /// analysis result changes.
+    cached_stress_field: Option<(viewport_poc::display::ContourQuantity, Vec<f64>)>,
     messages: Vec<AppMessage>,
     new_node_x: String,
     new_node_y: String,
