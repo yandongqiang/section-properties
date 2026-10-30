@@ -14,7 +14,7 @@ use structural_analysis::{
     FrameAnalysisResult3D, FrameEnvelopeResult3D, FrameLoadCase3D, FrameLoadCombination3D,
     FrameModel3D, GroundMotion, LoadSource, ModalCombination, PushoverLoadPattern, PushoverParams,
     PushoverResult, RayleighDamping, ResponseSpectrum, ResponseSpectrumResult3D,
-    TimeHistoryResult, solve_pushover, solve_time_history,
+    BucklingResult3D, TimeHistoryResult, solve_pushover, solve_time_history,
 };
 
 use crate::display;
@@ -502,6 +502,8 @@ pub struct AnalysisResult {
     pub pushover: Option<PushoverResult>,
     /// Response-spectrum result (populated only when `kind == ResponseSpectrum`).
     pub response_spectrum: Option<ResponseSpectrumResult3D>,
+    /// Buckling result (populated only when `kind == Buckling`).
+    pub buckling: Option<BucklingResult3D>,
     solved_revision: u64,
     solved_backend: SolverBackend,
     kind: AnalysisKind,
@@ -979,6 +981,7 @@ impl AnalysisResult {
             time_history: None,
             pushover: None,
             response_spectrum: None,
+            buckling: None,
             solved_revision,
             solved_backend,
             kind,
@@ -998,6 +1001,7 @@ impl AnalysisResult {
             time_history: None,
             pushover: None,
             response_spectrum: None,
+            buckling: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Cable,
@@ -1017,6 +1021,7 @@ impl AnalysisResult {
             time_history: Some(result),
             pushover: None,
             response_spectrum: None,
+            buckling: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::TimeHistory,
@@ -1036,6 +1041,7 @@ impl AnalysisResult {
             time_history: None,
             pushover: Some(result),
             response_spectrum: None,
+            buckling: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Pushover,
@@ -1060,6 +1066,11 @@ impl AnalysisResult {
     /// The response-spectrum result, if this is a response-spectrum analysis.
     pub fn response_spectrum_result(&self) -> Option<&ResponseSpectrumResult3D> {
         self.response_spectrum.as_ref()
+    }
+
+    /// The buckling result, if this is a buckling analysis.
+    pub fn buckling_result(&self) -> Option<&BucklingResult3D> {
+        self.buckling.as_ref()
     }
 
     /// Model revision this result was solved from.
@@ -2553,13 +2564,15 @@ impl Project {
             Some((format!("Mode {} (\u{03bb} = {factor:.4})", k + 1), shape))
         });
         let cases = mode_cases_from_shapes(&frame_model, shapes);
-        self.analysis = Some(AnalysisResult::new(
+        let mut analysis = AnalysisResult::new(
             cases,
             Vec::new(),
             revision,
             backend,
             AnalysisKind::Buckling,
-        ));
+        );
+        analysis.buckling = Some(buckling);
+        self.analysis = Some(analysis);
         self.fixup_result_selection();
         Ok(())
     }
@@ -2843,6 +2856,15 @@ impl Project {
             return None;
         }
         self.analysis.as_ref()?.response_spectrum_result()
+    }
+
+    /// The buckling result, or `None` when results are stale or the
+    /// current analysis is not a buckling analysis.
+    pub fn buckling_result(&self) -> Option<&BucklingResult3D> {
+        if self.analysis_status() != AnalysisStatus::Current {
+            return None;
+        }
+        self.analysis.as_ref()?.buckling_result()
     }
 
     /// Nonlinear static pushover analysis with plastic-hinge tracking.
@@ -4621,6 +4643,27 @@ mod tests {
         assert_eq!(r.displacements.len(), 6 * r.n_nodes);
         assert!(r.displacements.iter().any(|v| v.abs() > 1e-9));
         assert!(r.reactions.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn buckling_result_stores_factors_and_axial_forces() {
+        let mut p = Project::empty();
+        p.load_model("Column".into(), compression_column_edit());
+        p.set_analysis_kind(AnalysisKind::Buckling);
+        p.set_n_modes(2);
+        p.solve().unwrap();
+
+        let bk = p.buckling_result().expect("buckling result stored");
+        assert_eq!(bk.len(), 2);
+        assert_eq!(bk.load_factors.len(), 2);
+        assert_eq!(bk.mode_shapes.len(), 2);
+        assert!(!bk.axial_forces.is_empty());
+        // Load factors are ascending.
+        assert!(bk.load_factors[0] <= bk.load_factors[1]);
+        // The compression column has a negative reference axial force.
+        assert!(bk.axial_forces.iter().any(|&n| n < 0.0));
+        // Critical load factor exceeds 1.0 (applied load < Euler load).
+        assert!(bk.critical_load_factor().unwrap_or(0.0) > 1.0);
     }
 
     // ── Analysis type (response spectrum) ──

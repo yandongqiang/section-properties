@@ -96,6 +96,7 @@ enum ResultsTab {
     Reactions,
     Modal,
     Spectrum,
+    Buckling,
     TimeHistory,
 }
 
@@ -168,6 +169,7 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     };
     let is_modal = app.project.analysis_kind() == AnalysisKind::Modal;
     let has_spectrum = app.project.response_spectrum_result().is_some();
+    let has_buckling = app.project.buckling_result().is_some();
     let has_th = app.time_history_result().is_some();
 
     ui.horizontal(|ui| {
@@ -224,6 +226,9 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if has_spectrum {
             ui.selectable_value(&mut active_tab, ResultsTab::Spectrum, "Spectrum");
         }
+        if has_buckling {
+            ui.selectable_value(&mut active_tab, ResultsTab::Buckling, "Buckling");
+        }
         if has_th {
             ui.selectable_value(&mut active_tab, ResultsTab::TimeHistory, "Time History");
         }
@@ -264,6 +269,7 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         ResultsTab::Reactions => show_reactions_table(model, result, ui, search, units, &mut sort_col, &mut sort_asc),
         ResultsTab::Modal => show_modal_table(&cases, ui),
         ResultsTab::Spectrum => show_spectrum_table(app, ui),
+        ResultsTab::Buckling => show_buckling_table(app, ui),
         ResultsTab::TimeHistory => show_th_table(app, model, ui, search, units),
     }
 }
@@ -577,6 +583,52 @@ fn show_spectrum_table(app: &ViewportApp, ui: &mut egui::Ui) {
                 ui.label(theme::mono(format!("{m_eff:.4}")));
                 ui.label(theme::mono(format!("{cum_pct:.1}")));
                 ui.label(theme::mono(format!("{sa:.4}")));
+                ui.end_row();
+            }
+        });
+}
+
+/// Buckling analysis table: per-mode critical load factors and reference
+/// axial forces in the members.
+fn show_buckling_table(app: &ViewportApp, ui: &mut egui::Ui) {
+    let Some(bk) = app.project.buckling_result() else {
+        ui.label("No buckling results available");
+        return;
+    };
+
+    let nm = bk.len();
+    ui.label(format!("{nm} buckling mode(s)"));
+
+    egui::Grid::new("buckling_factor_table")
+        .striped(true)
+        .num_columns(2)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Mode");
+            ui.strong("\u{03bb}_cr");
+            ui.end_row();
+            for i in 0..nm {
+                let factor = bk.load_factor(i).unwrap_or(0.0);
+                ui.label(theme::mono(format!("{}", i + 1)));
+                ui.label(theme::mono(format!("{factor:.4}")));
+                ui.end_row();
+            }
+        });
+
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new("Reference axial forces").strong());
+    let units = app.units;
+    egui::Grid::new("buckling_axial_table")
+        .striped(true)
+        .num_columns(2)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Member");
+            ui.strong(format!("N_ref ({})", units.force_label()));
+            ui.end_row();
+            for (mi, &n) in bk.axial_forces.iter().enumerate() {
+                ui.label(theme::mono(format!("M{}", mi + 1)));
+                ui.label(theme::mono(fmt(units.force(n))));
                 ui.end_row();
             }
         });
