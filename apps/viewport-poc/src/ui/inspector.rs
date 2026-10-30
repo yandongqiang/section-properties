@@ -1082,6 +1082,44 @@ fn show_time_history_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPa
                 );
             }
 
+            // ── Time-history response curve (top node, excitation direction) ──
+            if !indexed.is_empty() && !result.times.is_empty() {
+                let top_node = indexed[0].0;
+                let dir = result.direction.min(2);
+                let curve_data: Vec<(f64, f64)> = result
+                    .times
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &t)| {
+                        result
+                            .nodal_displacements
+                            .get(i)
+                            .and_then(|step| step.get(top_node))
+                            .map(|d| (t, d[dir] * 1000.0))
+                    })
+                    .collect();
+                if curve_data.len() > 1 {
+                    ui.add_space(4.0);
+                    ui.label(
+                        theme::small(format!(
+                            "Response: N{} \u{2014} {} displacement vs. time",
+                            top_node + 1,
+                            dir_label
+                        ))
+                        .color(text.help),
+                    );
+                    super::xy_plot::single_curve(
+                        ui,
+                        "th_response_plot",
+                        "t (s)",
+                        "u (mm)",
+                        &curve_data,
+                        egui::Color32::from_rgb(80, 200, 120),
+                        160.0,
+                    );
+                }
+            }
+
             if let Some(backend) = app.project.solved_backend() {
                 ui.add_space(2.0);
                 ui.label(format!("Solver backend: {}", backend.label()));
@@ -1210,6 +1248,21 @@ fn show_pushover_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalett
             // ── Capacity curve (base shear vs. roof displacement) ──
             ui.add_space(4.0);
             ui.label(theme::small("Capacity curve (base shear vs. roof displacement):").color(text.help));
+
+            let capacity_data: Vec<(f64, f64)> = result
+                .steps
+                .iter()
+                .map(|s| (s.roof_displacement * 1000.0, s.base_shear))
+                .collect();
+            super::xy_plot::single_curve(
+                ui,
+                "pushover_capacity_plot",
+                "\u{0394} (mm)",
+                "V (N)",
+                &capacity_data,
+                egui::Color32::from_rgb(220, 100, 60),
+                160.0,
+            );
 
             egui::Grid::new("pushover_curve")
                 .num_columns(4)
@@ -2985,6 +3038,17 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if n > 0 {
             ui.label(theme::small(format!("{n} samples")).color(text.help));
         }
+        if app.moving_load.envelope.len() > 1 {
+            super::xy_plot::single_curve(
+                ui,
+                "moving_envelope_plot",
+                "s (m)",
+                rf_label,
+                &app.moving_load.envelope,
+                egui::Color32::from_rgb(100, 180, 255),
+                140.0,
+            );
+        }
     }
 
     if let Some((min_pos, min_val, max_pos, max_val)) = app.moving_load.influence_min_max {
@@ -3000,6 +3064,17 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
         let n = app.moving_load.influence_line.len();
         if n > 0 {
             ui.label(theme::small(format!("{n} samples")).color(text.help));
+        }
+        if app.moving_load.influence_line.len() > 1 {
+            super::xy_plot::single_curve(
+                ui,
+                "influence_line_plot",
+                "s (m)",
+                rf_label,
+                &app.moving_load.influence_line,
+                egui::Color32::from_rgb(200, 120, 220),
+                140.0,
+            );
         }
     }
 }

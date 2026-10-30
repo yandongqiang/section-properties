@@ -34,6 +34,7 @@ pub mod tree_menu;
 pub mod units;
 pub mod viewport;
 pub mod workspace;
+pub mod xy_plot;
 
 pub use module::WorkModule;
 
