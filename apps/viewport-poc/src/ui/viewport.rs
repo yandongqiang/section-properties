@@ -1221,13 +1221,13 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
 
         // ── Draw local axes for selected member (Software only; GPU triads) ──
+        // Uses scene.member_local_axes (geometry-only, no analysis result needed).
         if !use_gpu
-            && let (Some(mid), Some(result)) =
-                (app.selected.primary().member_id(), app.analysis_result())
+            && let Some(mid) = app.selected.primary().member_id()
             && app.display.show_local_axes
             && !app.display.is_member_hidden(mid)
             && let Some(mi) = scene.member_index(mid)
-            && let Ok((xh, yh, zh)) = result.member_local_axes(mi)
+            && let Some((xh, yh, zh)) = scene.member_local_axes(mi)
             && let Some(mpos) = scene.member_midpoint(mi)
             && cut.keeps(mpos)
         {

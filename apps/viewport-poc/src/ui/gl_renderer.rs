@@ -1035,15 +1035,16 @@ impl GlGeometry {
         }
 
         // ── Local member axes (item 6) ──
+        // Does not require an analysis result — the local axes are derived
+        // from the member geometry and reference vector stored in the scene.
         if display.show_local_axes
-            && result.is_some()
             && let Some(mid) = selected.primary().member_id()
             && let Some(mi) = scene.member_index(mid)
             && !display.is_member_hidden(mid)
             && let (Some(mpos), Some((xh, yh, zh))) =
                 (scene.member_midpoint(mi), scene.member_local_axes(mi))
         {
-            push_triad(&mut overlay.verts, mpos, xh, yh, zh, TRIAD_LEN, pal);
+            push_triad(&mut solids, mpos, xh, yh, zh, TRIAD_LEN, pal);
         }
 
         // ── Internal-force diagrams as depth-tested 3-D line strips (item 7) ──
@@ -1749,9 +1750,10 @@ fn push_support(
     }
 }
 
-/// A 3-D line triad `origin → origin + len·axis` for each local axis.
+/// A 3-D arrow triad at `origin`: one solid arrow per local axis (x/y/z),
+/// coloured by the palette.  Writes triangle vertices into `solids`.
 fn push_triad(
-    lines: &mut Vec<f32>,
+    solids: &mut Vec<f32>,
     origin: [f64; 3],
     xh: [f64; 3],
     yh: [f64; 3],
@@ -1759,9 +1761,11 @@ fn push_triad(
     len: f64,
     pal: ViewportPalette,
 ) {
+    let shaft_r = len * 0.02;
+    let head_len = len * 0.25;
+    let head_r = len * 0.06;
     for (axis, col) in [(xh, pal.axis_x), (yh, pal.axis_y), (zh, pal.axis_z)] {
-        let end = add3(origin, scale3(axis, len));
-        push_line(lines, origin, end, rgba(col));
+        push_arrow(solids, origin, axis, len, shaft_r, head_len, head_r, rgba(col));
     }
 }
 
@@ -2984,12 +2988,48 @@ mod tests {
             1.0,
             ViewportPalette::dark(),
         );
-        // axes + overlay (local triad + diagram strips) + grid.
+        // axes + overlay (diagram strips) + grid.
         assert_eq!(geom.line_batches.len(), 3);
         let overlay = &geom.line_batches[1];
         assert!(!overlay.blend);
         assert!(overlay.verts.len() > 6 * FLOATS_PER_VERTEX);
         assert!(overlay.verts.iter().all(|v| v.is_finite()));
+    }
+
+    /// Local axes triad is rendered as solid arrows even without an analysis
+    /// result — the axes are derived from member geometry, not the solution.
+    #[test]
+    fn local_axes_render_without_analysis_result() {
+        let cam = Camera3D::default();
+        let (s, _res) = solved_scene();
+        let d = ResultDisplayState::default();
+        let sel = SelectionSet::from_single(SelectionState::Member(s.member_ids[0]));
+        let geom = GlGeometry::build(
+            &cam,
+            &s,
+            &d,
+            &sel,
+            None, // no analysis result
+            None,
+            None,
+            true,
+            1.0,
+            1.0,
+            ViewportPalette::dark(),
+        );
+        // The triad arrows are solid geometry, so solids must be non-empty.
+        assert!(!geom.solids.is_empty());
+        assert!(geom.solids.iter().all(|v| v.is_finite()));
+        // The triad uses axis_x/axis_y/axis_z colours — verify at least one
+        // of the palette axis colours appears in the solid vertices.
+        let pal = ViewportPalette::dark();
+        let axis_colours = [rgba(pal.axis_x), rgba(pal.axis_y), rgba(pal.axis_z)];
+        let has_axis_colour = axis_colours.iter().any(|ac| {
+            geom.solids.chunks_exact(FLOATS_PER_VERTEX).any(|v| {
+                v[6] == ac[0] && v[7] == ac[1] && v[8] == ac[2] && v[9] == ac[3]
+            })
+        });
+        assert!(has_axis_colour, "triad must use an axis colour");
     }
 
     // ── Phase P5: section cut ───────────────────────────────────────────
