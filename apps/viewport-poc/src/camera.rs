@@ -2,6 +2,15 @@
 
 use crate::project::{self, Vec3};
 
+/// A saved camera state with a user-assigned name.
+#[derive(Debug, Clone)]
+pub struct NamedView {
+    /// User-assigned label.
+    pub name: String,
+    /// Camera state at save time.
+    pub camera: Camera3D,
+}
+
 /// Projection mode for [`Camera3D`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Projection {

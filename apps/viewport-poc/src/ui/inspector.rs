@@ -3954,6 +3954,38 @@ fn show_camera_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
             if ui.button("Reset view").clicked() {
                 app.camera.reset();
             }
+            ui.separator();
+            ui.label("Saved views:");
+            if ui.button("Save current view").clicked() {
+                let name = format!("View {}", app.saved_views.len() + 1);
+                app.saved_views.push(viewport_poc::camera::NamedView {
+                    name,
+                    camera: app.camera.clone(),
+                });
+            }
+            let mut apply_idx: Option<usize> = None;
+            let mut delete_idx: Option<usize> = None;
+            for (i, v) in app.saved_views.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(&v.name);
+                    if ui.button("Apply").clicked() {
+                        apply_idx = Some(i);
+                    }
+                    if ui.button("Delete").clicked() {
+                        delete_idx = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = apply_idx {
+                if let Some(v) = app.saved_views.get(i) {
+                    app.camera = v.camera.clone();
+                }
+            }
+            if let Some(i) = delete_idx {
+                if i < app.saved_views.len() {
+                    app.saved_views.remove(i);
+                }
+            }
         });
 }
 #[cfg(test)]

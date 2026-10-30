@@ -177,6 +177,10 @@ struct ViewportApp {
     /// Cameras for all 4 quadrants in four-view mode (index 0 = TL, etc.).
     /// `cameras[active_viewport]` is kept in sync with `camera` each frame.
     viewport_cameras: [Camera3D; 4],
+    /// User-saved named views (camera snapshots).
+    saved_views: Vec<viewport_poc::camera::NamedView>,
+    /// Last model-check report (`None` = dialog not shown).
+    model_check_report: Option<viewport_poc::model_check::ModelCheckReport>,
 }
 
 /// State for the moving-load (vehicle envelope) analysis panel.
@@ -775,6 +779,63 @@ impl BoundaryPopup {
     }
 }
 
+/// Model-check report dialog (P25b).
+fn show_model_check_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some(report) = &app.model_check_report else {
+        return;
+    };
+    let mut open = true;
+    egui::Window::new("Model Check")
+        .open(&mut open)
+        .resizable(false)
+        .collapsible(false)
+        .default_width(420.0)
+        .show(ctx, |ui| {
+            use viewport_poc::model_check::CheckStatus;
+            let fails = report.fail_count();
+            let warns = report.warning_count();
+            if fails == 0 && warns == 0 {
+                ui.label(
+                    egui::RichText::new("\u{2713} All checks passed")
+                        .color(egui::Color32::from_rgb(80, 200, 80)),
+                );
+            } else {
+                if fails > 0 {
+                    ui.label(
+                        egui::RichText::new(format!("\u{2717} {fails} check(s) failed"))
+                            .color(egui::Color32::from_rgb(220, 80, 80)),
+                    );
+                }
+                if warns > 0 {
+                    ui.label(
+                        egui::RichText::new(format!("\u{26a0} {warns} warning(s)"))
+                            .color(egui::Color32::from_rgb(220, 180, 40)),
+                    );
+                }
+            }
+            ui.separator();
+            egui::Grid::new("model_check_grid")
+                .num_columns(3)
+                .striped(true)
+                .show(ui, |ui| {
+                    for r in &report.results {
+                        let (icon, color) = match r.status {
+                            CheckStatus::Pass => ("\u{2713}", egui::Color32::from_rgb(80, 200, 80)),
+                            CheckStatus::Warning => ("\u{26a0}", egui::Color32::from_rgb(220, 180, 40)),
+                            CheckStatus::Fail => ("\u{2717}", egui::Color32::from_rgb(220, 80, 80)),
+                        };
+                        ui.label(egui::RichText::new(icon).color(color));
+                        ui.label(&r.name);
+                        ui.label(&r.detail);
+                        ui.end_row();
+                    }
+                });
+        });
+    if !open {
+        app.model_check_report = None;
+    }
+}
+
 impl eframe::App for ViewportApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ui::theme::apply_theme(ctx, self.dark_mode);
@@ -861,6 +922,7 @@ impl eframe::App for ViewportApp {
         // ── Modal dialogs ───────────────────────────────────────────────
         ui::dialogs::show_unsaved_dialog(self, ctx);
         ui::units::show_units_dialog(self, ctx);
+        show_model_check_dialog(self, ctx);
 
         // ── Properties (特性) property dialogs ───────────────────────────
         // Opened from the Properties dropdown (or the command palette); their

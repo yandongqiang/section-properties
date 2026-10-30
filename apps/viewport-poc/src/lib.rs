@@ -24,6 +24,7 @@ pub mod i18n;
 pub mod materials;
 pub mod model;
 pub mod model_bridge;
+pub mod model_check;
 pub mod persistence;
 pub mod project;
 pub mod scene;

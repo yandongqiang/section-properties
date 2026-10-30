@@ -130,6 +130,8 @@ impl ViewportApp {
                 cam3.set_view(StandardView::Right);
                 [cam0, cam1, cam2, cam3]
             },
+            saved_views: Vec::new(),
+            model_check_report: None,
         }
     }
 
@@ -418,6 +420,144 @@ impl ViewportApp {
     /// Apply a standard preset camera orientation (keeps target / distance).
     pub(crate) fn set_standard_view(&mut self, view: StandardView) {
         self.camera.set_view(view);
+    }
+
+    /// Run all model checks and store the report for the dialog.
+    pub(crate) fn run_model_check(&mut self) {
+        use viewport_poc::model_check::{CheckResult, CheckStatus, ModelCheckReport};
+
+        let mut report = ModelCheckReport::default();
+        let Some(model) = self.project.model.as_ref() else {
+            report.results.push(CheckResult::fail(
+                "Model loaded",
+                "No model is loaded",
+            ));
+            self.model_check_report = Some(report);
+            return;
+        };
+        report.results.push(CheckResult::pass("Model loaded"));
+
+        let nodes = model.nodes();
+        let members = model.members();
+
+        // 1. Duplicate nodes (within tolerance).
+        let tol = 1e-6;
+        let mut dup_count = 0;
+        for i in 0..nodes.len() {
+            for j in (i + 1)..nodes.len() {
+                let dx = (nodes[i].x - nodes[j].x).abs();
+                let dy = (nodes[i].y - nodes[j].y).abs();
+                let dz = (nodes[i].z - nodes[j].z).abs();
+                if dx < tol && dy < tol && dz < tol {
+                    dup_count += 1;
+                }
+            }
+        }
+        if dup_count > 0 {
+            report.results.push(CheckResult::fail(
+                "Duplicate nodes",
+                format!("{dup_count} pair(s) of coincident nodes found (tolerance {tol} m)"),
+            ));
+        } else {
+            report.results.push(CheckResult::pass("Duplicate nodes"));
+        }
+
+        // 2. Zero-length members.
+        let zero_len: Vec<_> = members
+            .iter()
+            .filter(|m| m.node_i == m.node_j)
+            .map(|m| m.id)
+            .collect();
+        if !zero_len.is_empty() {
+            report.results.push(CheckResult::fail(
+                "Zero-length members",
+                format!("{} member(s) have identical end nodes: {:?}", zero_len.len(), zero_len),
+            ));
+        } else {
+            report.results.push(CheckResult::pass("Zero-length members"));
+        }
+
+        // 3. Free nodes (not connected to any member).
+        let connected: std::collections::HashSet<_> = members
+            .iter()
+            .flat_map(|m| [m.node_i, m.node_j])
+            .collect();
+        let free: Vec<_> = nodes
+            .iter()
+            .filter(|n| !connected.contains(&n.id))
+            .map(|n| n.id)
+            .collect();
+        if !free.is_empty() {
+            report.results.push(CheckResult::warning(
+                "Free nodes",
+                format!("{} node(s) not connected to any member: {:?}", free.len(), free),
+            ));
+        } else {
+            report.results.push(CheckResult::pass("Free nodes"));
+        }
+
+        // 4. Members without section or material.
+        let no_section: Vec<_> = members
+            .iter()
+            .filter(|m| m.section_id.is_none())
+            .map(|m| m.id)
+            .collect();
+        if !no_section.is_empty() {
+            report.results.push(CheckResult::warning(
+                "Members without section link",
+                format!("{} member(s) have no section table entry: {:?}", no_section.len(), no_section),
+            ));
+        } else {
+            report.results.push(CheckResult::pass("Members without section link"));
+        }
+
+        let no_material: Vec<_> = members
+            .iter()
+            .filter(|m| m.material_id.is_none())
+            .map(|m| m.id)
+            .collect();
+        if !no_material.is_empty() {
+            report.results.push(CheckResult::warning(
+                "Members without material link",
+                format!("{} member(s) have no material table entry: {:?}", no_material.len(), no_material),
+            ));
+        } else {
+            report.results.push(CheckResult::pass("Members without material link"));
+        }
+
+        // 5. Unsupported nodes (warning).
+        let supported: std::collections::HashSet<_> =
+            model.supports().iter().map(|(id, _)| *id).collect();
+        let unsupported: Vec<_> = nodes
+            .iter()
+            .filter(|n| !supported.contains(&n.id))
+            .map(|n| n.id)
+            .collect();
+        if !unsupported.is_empty() {
+            report.results.push(CheckResult::warning(
+                "Unsupported nodes",
+                format!("{} node(s) have no support constraint", unsupported.len()),
+            ));
+        } else if nodes.is_empty() {
+            report.results.push(CheckResult::pass("Unsupported nodes"));
+        } else {
+            report.results.push(CheckResult::pass("Unsupported nodes"));
+        }
+
+        // 6. Loads defined (warning if none).
+        let has_loads = !model.nodal_loads_all().is_empty()
+            || !model.member_uniform_loads_all().is_empty()
+            || !model.member_point_loads_all().is_empty();
+        if has_loads {
+            report.results.push(CheckResult::pass("Loads defined"));
+        } else {
+            report.results.push(CheckResult::warning(
+                "Loads defined",
+                "No loads have been applied to any load case",
+            ));
+        }
+
+        self.model_check_report = Some(report);
     }
 
     // ── Phase P4: viewport interaction commands ────────────────────────
@@ -3614,6 +3754,14 @@ impl ViewportApp {
             self.bottom_dock_collapsed = collapsed;
         }
 
+        if !app.saved_views.is_empty() {
+            self.saved_views = app
+                .saved_views
+                .iter()
+                .map(persistence::NamedViewFileV1::to_view)
+                .collect();
+        }
+
         warnings
     }
 
@@ -3724,7 +3872,8 @@ impl ViewportApp {
                 height: super::layout::published_dock_height(),
                 collapsed: Some(self.bottom_dock_collapsed),
             })
-            .with_active_case(model.active_case());
+            .with_active_case(model.active_case())
+            .with_saved_views(&self.saved_views);
         let result = persistence::save_project_with_app(path, model, &app);
         match result {
             Ok(()) => {

@@ -844,6 +844,30 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ToggleFourView, ctx);
             ui.close_menu();
         }
+        if ui.button("Save current view\u{2026}").clicked() {
+            app.execute_command(Command::SaveView, ctx);
+            ui.close_menu();
+        }
+        if ui.button("Model Check\u{2026}").clicked() {
+            app.execute_command(Command::ModelCheck, ctx);
+            ui.close_menu();
+        }
+        if !app.saved_views.is_empty() {
+            ui.separator();
+            ui.label(theme::header("Saved views"));
+            let mut apply_idx: Option<usize> = None;
+            for (i, v) in app.saved_views.iter().enumerate() {
+                if ui.button(&v.name).clicked() {
+                    apply_idx = Some(i);
+                    ui.close_menu();
+                }
+            }
+            if let Some(i) = apply_idx {
+                if let Some(v) = app.saved_views.get(i) {
+                    app.camera = v.camera.clone();
+                }
+            }
+        }
         ui.separator();
         ui.label(theme::header("Result view"));
         for mode in ResultViewMode::ALL {

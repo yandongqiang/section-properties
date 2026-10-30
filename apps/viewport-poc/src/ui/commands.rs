@@ -162,6 +162,10 @@ pub enum Command {
     ToggleProjection,
     /// Toggle single / four-view viewport layout.
     ToggleFourView,
+    /// Save the current camera as a named view.
+    SaveView,
+    /// Run model check and show the report dialog.
+    ModelCheck,
     /// Primary result visualization mode.
     ResultMode(ResultViewMode),
     /// Toggle the light / dark theme.
@@ -264,7 +268,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 106] = [
+    pub const ALL: [Command; 108] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -314,6 +318,8 @@ impl Command {
         Command::ToggleMsaa,
         Command::ToggleProjection,
         Command::ToggleFourView,
+        Command::SaveView,
+        Command::ModelCheck,
         Command::ResultMode(ResultViewMode::Model),
         Command::ResultMode(ResultViewMode::Deformed),
         Command::ResultMode(ResultViewMode::Displacement),
@@ -425,6 +431,8 @@ impl Command {
             Command::ToggleMsaa => "view.msaa".into(),
             Command::ToggleProjection => "view.projection".into(),
             Command::ToggleFourView => "view.fourview".into(),
+            Command::SaveView => "view.save".into(),
+            Command::ModelCheck => "model.check".into(),
             Command::ResultMode(m) => format!("results.mode.{}", slug(m.label())),
             Command::ToggleTheme => "view.theme".into(),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
@@ -511,6 +519,8 @@ impl Command {
             Command::ToggleMsaa => "Toggle MSAA (4\u{d7})".into(),
             Command::ToggleProjection => "Toggle Projection (Persp/Ortho)".into(),
             Command::ToggleFourView => "Toggle Four-View Layout".into(),
+            Command::SaveView => "Save Current View".into(),
+            Command::ModelCheck => "Model Check\u{2026}".into(),
             Command::ResultMode(m) => format!("Result View: {}", m.label()),
             Command::ToggleTheme => "Toggle Light / Dark Theme".into(),
             Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
@@ -593,6 +603,7 @@ impl Command {
             | Command::ToggleMsaa
             | Command::ToggleProjection
             | Command::ToggleFourView
+            | Command::SaveView
             | Command::ResultMode(_)
             | Command::ToggleTheme => CommandCategory::View,
             Command::SwitchModule(_) => CommandCategory::Workspace,
@@ -600,7 +611,7 @@ impl Command {
                 CommandCategory::Panel
             }
             Command::RunAnalysis | Command::SolverBackend(_) | Command::ShowDesignChecks
-            | Command::RunInfluenceLine => {
+            | Command::RunInfluenceLine | Command::ModelCheck => {
                 CommandCategory::Analysis
             }
             Command::SelectAll
@@ -997,6 +1008,14 @@ impl ViewportApp {
             }
             Command::ToggleProjection => self.camera.toggle_projection(),
             Command::ToggleFourView => self.four_view = !self.four_view,
+            Command::SaveView => {
+                let name = format!("View {}", self.saved_views.len() + 1);
+                self.saved_views.push(viewport_poc::camera::NamedView {
+                    name,
+                    camera: self.camera.clone(),
+                });
+            }
+            Command::ModelCheck => self.run_model_check(),
             Command::ResultMode(mode) => self.display.mode = mode,
             Command::ToggleTheme => self.dark_mode = !self.dark_mode,
             // ── Workspace ──
@@ -1810,5 +1829,39 @@ mod tests {
     fn projection_and_four_view_are_view_category() {
         assert_eq!(Command::ToggleProjection.category(), CommandCategory::View);
         assert_eq!(Command::ToggleFourView.category(), CommandCategory::View);
+    }
+
+    #[test]
+    fn save_view_command_stores_camera() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        assert!(app.saved_views.is_empty());
+        app.camera.azimuth = 1.234;
+        app.execute_command(Command::SaveView, &ctx);
+        assert_eq!(app.saved_views.len(), 1);
+        assert_eq!(app.saved_views[0].name, "View 1");
+        assert!((app.saved_views[0].camera.azimuth - 1.234).abs() < 1e-15);
+        app.execute_command(Command::SaveView, &ctx);
+        assert_eq!(app.saved_views.len(), 2);
+        assert_eq!(app.saved_views[1].name, "View 2");
+    }
+
+    #[test]
+    fn model_check_command_runs_checks() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        assert!(app.model_check_report.is_none());
+        app.execute_command(Command::ModelCheck, &ctx);
+        let report = app.model_check_report.as_ref().expect("report generated");
+        assert!(!report.results.is_empty(), "should have at least one check");
+        assert!(
+            report.results.iter().any(|r| r.name == "Model loaded"),
+            "should include model-loaded check"
+        );
+    }
+
+    #[test]
+    fn model_check_is_analysis_category() {
+        assert_eq!(Command::ModelCheck.category(), CommandCategory::Analysis);
     }
 }

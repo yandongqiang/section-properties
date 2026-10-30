@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::camera::{Camera3D, Projection};
+use crate::camera::{Camera3D, NamedView, Projection};
 use crate::display::{ContourQuantity, ResultDisplayState, ResultViewMode};
 use crate::edit_model::{
     CombinationKind, ComboTerm, ConnectorId, DEFAULT_DENSITY, EditGroundSpring, EditLoadCase,
@@ -703,6 +703,32 @@ pub struct ProjectAppFileV1 {
     /// exists in the loaded model).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_case: Option<u32>,
+    /// User-saved named views.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_views: Vec<NamedViewFileV1>,
+}
+
+/// Serialised [`NamedView`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NamedViewFileV1 {
+    pub name: String,
+    pub camera: CameraFileV1,
+}
+
+impl NamedViewFileV1 {
+    pub fn from_view(view: &NamedView) -> Self {
+        Self {
+            name: view.name.clone(),
+            camera: CameraFileV1::from_camera(&view.camera),
+        }
+    }
+
+    pub fn to_view(&self) -> NamedView {
+        NamedView {
+            name: self.name.clone(),
+            camera: self.camera.to_camera(),
+        }
+    }
 }
 
 impl ProjectAppFileV1 {
@@ -741,6 +767,12 @@ impl ProjectAppFileV1 {
     /// Attach the active load case.
     pub fn with_active_case(mut self, case: LoadCaseId) -> Self {
         self.active_case = Some(case.0);
+        self
+    }
+
+    /// Attach saved named views.
+    pub fn with_saved_views(mut self, views: &[NamedView]) -> Self {
+        self.saved_views = views.iter().map(NamedViewFileV1::from_view).collect();
         self
     }
 
@@ -4520,6 +4552,7 @@ mod tests {
                 collapsed: Some(false),
             }),
             active_case: Some(active_case.0),
+            saved_views: Vec::new(),
         }
     }
 
