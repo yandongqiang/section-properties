@@ -46,7 +46,8 @@
 use egui;
 
 use structural_analysis::Dof3D;
-use viewport_poc::app_state::{AnalysisStatus, ModelSummary};
+use viewport_poc::app_state::{ActiveResult, AnalysisKind, AnalysisStatus, ModelSummary};
+use viewport_poc::edit_model::LoadCaseId;
 use viewport_poc::units::UnitSystem;
 
 use super::theme::{self, TextPalette};
@@ -93,6 +94,8 @@ enum ResultsTab {
     Nodes,
     Members,
     Reactions,
+    Modal,
+    TimeHistory,
 }
 
 /// Returns `true` if `label` (e.g. `"N5"`, `"M3"`) matches the search string.
@@ -103,39 +106,42 @@ fn matches_search(search: &str, label: &str) -> bool {
 /// Results tables: the tabular analysis results (nodal displacements /
 /// reactions and member end forces), drawn in the bottom dock's Results tab.
 ///
-/// Enhanced with a search filter, sub-tabs (Nodes / Members / Reactions),
-/// a local/global force toggle for the member table, and a dedicated
-/// support-reactions table.
-pub(crate) fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
+/// Enhanced with a load-case/combination switcher, search filter, sub-tabs
+/// (Nodes / Members / Reactions / Modal / TimeHistory), a local/global force
+/// toggle for the member table, and a dedicated support-reactions table.
+pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
-    let Some(model) = app.project.model.as_ref() else {
+    if app.project.model.as_ref().is_none() {
         ui.label("No model loaded");
         return;
-    };
-    let Some(result) = app.analysis_result() else {
+    }
+    if app.analysis_result().is_none() {
         ui.label(egui::RichText::new("(no current result \u{2014} solve first)").color(text.stale));
         return;
-    };
+    }
 
     // A short header repeats the headline status so the panel is self-describing.
-    let summary = ModelSummary::from_model(model);
-    ui.label(
-        theme::small(format!(
-            "{} node(s) \u{b7} {} member(s) \u{b7} {}",
-            summary.n_nodes,
-            summary.n_members,
-            match app.project.analysis_status() {
-                AnalysisStatus::Current => "analysis current",
-                AnalysisStatus::Stale => "analysis STALE \u{2014} re-run",
-                AnalysisStatus::Failed => "analysis FAILED",
-                AnalysisStatus::NeverSolved => "analysis not run",
-            }
-        ))
-        .color(text.help),
-    );
+    {
+        let model = app.project.model.as_ref().unwrap();
+        let summary = ModelSummary::from_model(model);
+        ui.label(
+            theme::small(format!(
+                "{} node(s) \u{b7} {} member(s) \u{b7} {}",
+                summary.n_nodes,
+                summary.n_members,
+                match app.project.analysis_status() {
+                    AnalysisStatus::Current => "analysis current",
+                    AnalysisStatus::Stale => "analysis STALE \u{2014} re-run",
+                    AnalysisStatus::Failed => "analysis FAILED",
+                    AnalysisStatus::NeverSolved => "analysis not run",
+                }
+            ))
+            .color(text.help),
+        );
+    }
     ui.separator();
 
-    // ── Toolbar: search filter + sub-tabs ──
+    // ── Toolbar: case switcher + search filter + sub-tabs ──
     let search_id = ui.id().with("search");
     let tab_id = ui.id().with("results_tab");
     let local_id = ui.id().with("local_forces");
@@ -148,17 +154,74 @@ pub(crate) fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let mut sort_col: usize = ui.memory(|m| m.data.get_temp(sort_col_id).unwrap_or(0));
     let mut sort_asc: bool = ui.memory(|m| m.data.get_temp(sort_asc_id).unwrap_or(true));
 
+    // Snapshot case/combination labels for the switcher (avoid holding a
+    // borrow of app.project across the mutable set_active_* calls).
+    let (cur_kind, cur_id, cases, combos) = match app.project.analysis.as_ref() {
+        Some(a) => (
+            app.project.active_result_kind(),
+            app.project.active_result_id(),
+            a.case_labels(),
+            a.combination_labels(),
+        ),
+        None => (ActiveResult::Case, LoadCaseId(0), Vec::new(), Vec::new()),
+    };
+    let is_modal = app.project.analysis_kind() == AnalysisKind::Modal;
+    let has_th = app.time_history_result().is_some();
+
     ui.horizontal(|ui| {
+        // Load case / combination switcher.
+        if !cases.is_empty() || !combos.is_empty() {
+            let selected_text = match cur_kind {
+                ActiveResult::Case => cases
+                    .iter()
+                    .find(|(id, _)| *id == cur_id)
+                    .map(|(_, n)| format!("Case: {n}"))
+                    .unwrap_or_else(|| "Case: ?".to_string()),
+                ActiveResult::Combination => combos
+                    .iter()
+                    .find(|(id, _)| *id == cur_id)
+                    .map(|(_, n)| format!("Combo: {n}"))
+                    .unwrap_or_else(|| "Combo: ?".to_string()),
+            };
+            egui::ComboBox::from_id_salt("case_selector")
+                .selected_text(selected_text)
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    for (id, name) in &cases {
+                        let sel = cur_kind == ActiveResult::Case && cur_id == *id;
+                        if ui.selectable_label(sel, format!("Case: {name}")).clicked() && !sel {
+                            app.project.set_active_case(*id);
+                        }
+                    }
+                    if !combos.is_empty() {
+                        ui.separator();
+                    }
+                    for (id, name) in &combos {
+                        let sel = cur_kind == ActiveResult::Combination && cur_id == *id;
+                        if ui.selectable_label(sel, format!("Combo: {name}")).clicked() && !sel {
+                            app.project.set_active_combination(*id);
+                        }
+                    }
+                });
+            ui.separator();
+        }
+
         ui.label("Filter:");
         ui.add(
             egui::TextEdit::singleline(&mut search)
-                .desired_width(100.0)
+                .desired_width(80.0)
                 .hint_text("N5, M3, \u{2026}"),
         );
         ui.separator();
         ui.selectable_value(&mut active_tab, ResultsTab::Nodes, "Nodes");
         ui.selectable_value(&mut active_tab, ResultsTab::Members, "Members");
         ui.selectable_value(&mut active_tab, ResultsTab::Reactions, "Reactions");
+        if is_modal {
+            ui.selectable_value(&mut active_tab, ResultsTab::Modal, "Modal");
+        }
+        if has_th {
+            ui.selectable_value(&mut active_tab, ResultsTab::TimeHistory, "Time History");
+        }
     });
 
     if active_tab == ResultsTab::Members {
@@ -183,10 +246,19 @@ pub(crate) fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let search = search.trim();
     let units = app.units;
 
+    // Re-borrow model and result after potential case switch.
+    let model = app.project.model.as_ref().unwrap();
+    let result = match app.analysis_result() {
+        Some(r) => r,
+        None => return,
+    };
+
     match active_tab {
         ResultsTab::Nodes => show_nodes_table(model, result, ui, search, units, &mut sort_col, &mut sort_asc),
         ResultsTab::Members => show_members_table(model, result, ui, search, show_local, &mut sort_col, &mut sort_asc),
         ResultsTab::Reactions => show_reactions_table(model, result, ui, search, units, &mut sort_col, &mut sort_asc),
+        ResultsTab::Modal => show_modal_table(&cases, ui),
+        ResultsTab::TimeHistory => show_th_table(app, model, ui, search, units),
     }
 }
 
@@ -398,6 +470,143 @@ fn show_reactions_table(
                 ui.label(theme::mono(fmt(r[3])));
                 ui.label(theme::mono(fmt(r[4])));
                 ui.label(theme::mono(fmt(r[5])));
+                ui.end_row();
+            }
+        });
+}
+
+/// Modal summary table: Mode | Frequency (Hz) | Period (s).
+///
+/// Frequencies are parsed from the case names produced by
+/// `run_modal_analysis` (format: `"Mode {k} (f = {freq:.4} Hz)"`).
+fn show_modal_table(cases: &[(LoadCaseId, String)], ui: &mut egui::Ui) {
+    // Parse (mode_number, frequency) from case names.
+    let mut modes: Vec<(usize, f64)> = Vec::new();
+    for (_, name) in cases {
+        if let Some(freq) = parse_modal_frequency(name) {
+            let mode_num = parse_modal_number(name).unwrap_or(modes.len() + 1);
+            modes.push((mode_num, freq));
+        }
+    }
+
+    if modes.is_empty() {
+        ui.label("No modal results available");
+        return;
+    }
+
+    ui.label(format!("{} mode(s)", modes.len()));
+    egui::Grid::new("modal_table")
+        .striped(true)
+        .num_columns(3)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Mode");
+            ui.strong("Frequency (Hz)");
+            ui.strong("Period (s)");
+            ui.end_row();
+            for (mode, freq) in &modes {
+                ui.label(theme::mono(format!("Mode {mode}")));
+                ui.label(theme::mono(format!("{freq:.4}")));
+                let period = if *freq > 0.0 { 1.0 / *freq } else { f64::INFINITY };
+                ui.label(theme::mono(format!("{period:.4}")));
+                ui.end_row();
+            }
+        });
+}
+
+/// Extract the mode number from a case name like `"Mode 3 (f = 2.34 Hz)"`.
+fn parse_modal_number(name: &str) -> Option<usize> {
+    let after = name.strip_prefix("Mode ")?;
+    let end = after.find(' ')?;
+    after[..end].parse().ok()
+}
+
+/// Extract the frequency from a case name like `"Mode 3 (f = 2.3400 Hz)"`.
+fn parse_modal_frequency(name: &str) -> Option<f64> {
+    let start = name.find("f = ")?;
+    let rest = &name[start + 4..];
+    let end = rest.find(" Hz")?;
+    rest[..end].parse().ok()
+}
+
+/// Time-history peak summary table: Node | Peak |u| | Peak ux | Peak uy | Peak uz | t_peak.
+fn show_th_table(
+    app: &ViewportApp,
+    model: &viewport_poc::edit_model::EditModel,
+    ui: &mut egui::Ui,
+    search: &str,
+    units: UnitSystem,
+) {
+    let Some(th) = app.time_history_result() else {
+        ui.label("No time-history results available");
+        return;
+    };
+    if th.n_steps == 0 || th.nodal_displacements.is_empty() {
+        ui.label("Time-history result is empty");
+        return;
+    }
+
+    // Compute per-node peak displacements.
+    let mut rows: Vec<(u32, f64, f64, f64, f64, f64)> = Vec::new();
+    for (i, node) in model.nodes().iter().enumerate() {
+        let label = format!("N{}", node.id.0);
+        if !matches_search(search, &label) {
+            continue;
+        }
+        let mut peak_mag = 0.0_f64;
+        let mut peak_ux = 0.0_f64;
+        let mut peak_uy = 0.0_f64;
+        let mut peak_uz = 0.0_f64;
+        let mut t_peak = 0.0_f64;
+        for step in 0..th.n_steps {
+            let Some(disp) = th.nodal_displacements.get(step).and_then(|s| s.get(i)) else {
+                continue;
+            };
+            let ux = units.len(disp[0]);
+            let uy = units.len(disp[1]);
+            let uz = units.len(disp[2]);
+            let mag = (ux * ux + uy * uy + uz * uz).sqrt();
+            if mag > peak_mag {
+                peak_mag = mag;
+                peak_ux = ux;
+                peak_uy = uy;
+                peak_uz = uz;
+                t_peak = th.times.get(step).copied().unwrap_or(0.0);
+            }
+        }
+        rows.push((node.id.0, peak_mag, peak_ux, peak_uy, peak_uz, t_peak));
+    }
+
+    if rows.is_empty() {
+        ui.label("No nodes match filter");
+        return;
+    }
+
+    ui.label(format!(
+        "{} node(s) \u{b7} {} step(s) \u{b7} duration {:.3} s",
+        rows.len(),
+        th.n_steps,
+        th.total_time
+    ));
+    egui::Grid::new("th_peak_table")
+        .striped(true)
+        .num_columns(6)
+        .spacing([10.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Node");
+            ui.strong(format!("Peak |u| ({})", units.length_label()));
+            ui.strong(format!("ux ({})", units.length_label()));
+            ui.strong(format!("uy ({})", units.length_label()));
+            ui.strong(format!("uz ({})", units.length_label()));
+            ui.strong("t_peak (s)");
+            ui.end_row();
+            for (id, mag, ux, uy, uz, t) in &rows {
+                ui.label(theme::mono(format!("N{}", id)));
+                ui.label(theme::mono(fmt(*mag)));
+                ui.label(theme::mono(fmt(*ux)));
+                ui.label(theme::mono(fmt(*uy)));
+                ui.label(theme::mono(fmt(*uz)));
+                ui.label(theme::mono(format!("{t:.4}")));
                 ui.end_row();
             }
         });
@@ -726,7 +935,7 @@ mod tests {
         };
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                results_view(&app, ui);
+                results_view(&mut app, ui);
             });
         });
     }
@@ -765,5 +974,51 @@ mod tests {
         assert_eq!(rows[1], (1, 1, [0.0; 6]));
         assert_eq!(rows[2], (2, 0, [0.0; 6]));
         assert_eq!(rows[3], (2, 1, [0.0; 6]));
+    }
+
+    /// `parse_modal_frequency` extracts the frequency from modal case names.
+    #[test]
+    fn parse_modal_frequency_from_case_name() {
+        assert_eq!(
+            parse_modal_frequency("Mode 1 (f = 2.3456 Hz)"),
+            Some(2.3456)
+        );
+        assert_eq!(
+            parse_modal_frequency("Mode 10 (f = 0.5000 Hz)"),
+            Some(0.5)
+        );
+        assert_eq!(parse_modal_frequency("Dead Load"), None);
+        assert_eq!(parse_modal_frequency("Mode 1 (no freq)"), None);
+    }
+
+    /// `parse_modal_number` extracts the mode index from case names.
+    #[test]
+    fn parse_modal_number_from_case_name() {
+        assert_eq!(parse_modal_number("Mode 1 (f = 2.3456 Hz)"), Some(1));
+        assert_eq!(parse_modal_number("Mode 10 (f = 0.5 Hz)"), Some(10));
+        assert_eq!(parse_modal_number("Dead Load"), None);
+    }
+
+    /// The modal summary table renders without panic for modal case labels.
+    #[test]
+    fn modal_table_renders_without_panic() {
+        let cases = vec![
+            (LoadCaseId(0), "Mode 1 (f = 2.3456 Hz)".to_string()),
+            (LoadCaseId(1), "Mode 2 (f = 5.6789 Hz)".to_string()),
+            (LoadCaseId(2), "Mode 3 (f = 9.0123 Hz)".to_string()),
+        ];
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(800.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                show_modal_table(&cases, ui);
+            });
+        });
     }
 }

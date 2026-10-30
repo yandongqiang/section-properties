@@ -344,11 +344,11 @@ fn show_table_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     let lang = app.lang;
     ui.label(theme::header(t(lang, "tab.results")));
-    let Some(model) = app.project.model.as_ref() else {
+    if app.project.model.as_ref().is_none() {
         ui.label(egui::RichText::new(t(lang, "status.no_model")).color(text.help));
         return;
-    };
-    let Some(result) = app.analysis_result() else {
+    }
+    if app.analysis_result().is_none() {
         ui.label(
             egui::RichText::new(match lang {
                 viewport_poc::i18n::Lang::Zh => "无当前结果 — 请先运行分析",
@@ -357,10 +357,9 @@ fn show_table_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
             .color(text.stale),
         );
         return;
-    };
+    }
     // Reuse the dock's table body via the workspace module.
     super::workspace::results_view(app, ui);
-    let _ = (model, result);
 }
 
 // ──── Agent (reserved, honestly disconnected) ——————————————————————————————————————————————————————————  /// Agent mode: a clearly-labelled, non-functional placeholder. /// /// There is deliberately **no** LLM / HTTP / fake behaviour here: the status /// is "Not connected", the input and command-preview region are disabled, and ///the note forwards the user to the (already real) command layer.
