@@ -42,7 +42,8 @@ use crate::display::{ContourQuantity, ResultDisplayState, ResultViewMode};
 use crate::edit_model::{
     CombinationKind, ComboTerm, ConnectorId, DEFAULT_DENSITY, EditGroundSpring, EditLoadCase,
     EditLoadCombination, EditMember, EditModel, EditNode, EditSpring, LoadCaseId, MemberId,
-    MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
+    MemberPointLoad3D, MemberTemperatureLoad3D, MemberTrapezoidalLoad3D, MemberUniformLoad3D,
+    NodalLoadSpec, NodeId, SupportSpec,
 };
 use crate::model_bridge;
 use crate::section_def::SectionDef;
@@ -185,6 +186,12 @@ pub struct ModelFileV4 {
     /// Case-tagged member point loads.
     #[serde(default)]
     pub member_point_loads: Vec<MemberPointLoadFileV4>,
+    /// Case-tagged member temperature loads.
+    #[serde(default)]
+    pub member_temperature_loads: Vec<MemberTemperatureLoadFileV4>,
+    /// Case-tagged member trapezoidal loads.
+    #[serde(default)]
+    pub member_trapezoidal_loads: Vec<MemberTrapezoidalLoadFileV4>,
     /// Two-node elastic links (connectors); additive with a default.
     #[serde(default)]
     pub springs: Vec<SpringFileV4>,
@@ -262,6 +269,31 @@ pub struct MemberPointLoadFileV4 {
     pub fx: f64,
     pub fy: f64,
     pub fz: f64,
+}
+
+/// Member temperature load DTO (version 4).
+#[derive(Serialize, Deserialize)]
+pub struct MemberTemperatureLoadFileV4 {
+    pub member_id: u32,
+    #[serde(default)]
+    pub case: u32,
+    pub delta_t: f64,
+    #[serde(default)]
+    pub grad_y: f64,
+    #[serde(default)]
+    pub grad_z: f64,
+}
+
+/// Member trapezoidal load DTO (version 4).
+#[derive(Serialize, Deserialize)]
+pub struct MemberTrapezoidalLoadFileV4 {
+    pub member_id: u32,
+    #[serde(default)]
+    pub case: u32,
+    pub qy_i: f64,
+    pub qy_j: f64,
+    pub qz_i: f64,
+    pub qz_j: f64,
 }
 
 /// Member mass density (kg/m³) entry, keyed by member ID.
@@ -889,6 +921,31 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         })
         .collect();
 
+    let member_temperature_loads: Vec<MemberTemperatureLoadFileV4> = model
+        .member_temperature_loads_all()
+        .iter()
+        .map(|(mid, load, case)| MemberTemperatureLoadFileV4 {
+            member_id: mid.0,
+            case: case.0,
+            delta_t: load.delta_t,
+            grad_y: load.grad_y,
+            grad_z: load.grad_z,
+        })
+        .collect();
+
+    let member_trapezoidal_loads: Vec<MemberTrapezoidalLoadFileV4> = model
+        .member_trapezoidal_loads_all()
+        .iter()
+        .map(|(mid, load, case)| MemberTrapezoidalLoadFileV4 {
+            member_id: mid.0,
+            case: case.0,
+            qy_i: load.qy_i,
+            qy_j: load.qy_j,
+            qz_i: load.qz_i,
+            qz_j: load.qz_j,
+        })
+        .collect();
+
     ModelFileV4 {
         next_node_id: model.next_node_id(),
         next_member_id: model.next_member_id(),
@@ -906,6 +963,8 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         springs,
         ground_springs,
         next_connector_id: model.next_connector_id(),
+        member_temperature_loads,
+        member_trapezoidal_loads,
     }
 }
 // ── DTO conversion: DTO → EditModel (with validation) ────────────────
@@ -1496,6 +1555,48 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         }
     }
 
+    for tl in &dto.member_temperature_loads {
+        if !member_exists(tl.member_id) {
+            return Err(V(format!(
+                "temperature load references nonexistent member {}",
+                tl.member_id
+            )));
+        }
+        if !case_exists(tl.case) {
+            return Err(V(format!(
+                "temperature load on member {} references unknown load case {}",
+                tl.member_id, tl.case
+            )));
+        }
+        if ![tl.delta_t, tl.grad_y, tl.grad_z].iter().all(|v| v.is_finite()) {
+            return Err(V(format!(
+                "temperature load on member {} has non-finite values",
+                tl.member_id
+            )));
+        }
+    }
+
+    for tl in &dto.member_trapezoidal_loads {
+        if !member_exists(tl.member_id) {
+            return Err(V(format!(
+                "trapezoidal load references nonexistent member {}",
+                tl.member_id
+            )));
+        }
+        if !case_exists(tl.case) {
+            return Err(V(format!(
+                "trapezoidal load on member {} references unknown load case {}",
+                tl.member_id, tl.case
+            )));
+        }
+        if ![tl.qy_i, tl.qy_j, tl.qz_i, tl.qz_j].iter().all(|v| v.is_finite()) {
+            return Err(V(format!(
+                "trapezoidal load on member {} has non-finite values",
+                tl.member_id
+            )));
+        }
+    }
+
     // ── Member densities: existing members, positive and finite ──
     let mut seen_densities = std::collections::HashSet::new();
     for d in &dto.member_densities {
@@ -1640,6 +1741,39 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         })
         .collect();
 
+    let member_temperature_loads: Vec<(MemberId, MemberTemperatureLoad3D, LoadCaseId)> = dto
+        .member_temperature_loads
+        .iter()
+        .map(|tl| {
+            (
+                MemberId(tl.member_id),
+                MemberTemperatureLoad3D {
+                    delta_t: tl.delta_t,
+                    grad_y: tl.grad_y,
+                    grad_z: tl.grad_z,
+                },
+                LoadCaseId(tl.case),
+            )
+        })
+        .collect();
+
+    let member_trapezoidal_loads: Vec<(MemberId, MemberTrapezoidalLoad3D, LoadCaseId)> = dto
+        .member_trapezoidal_loads
+        .iter()
+        .map(|tl| {
+            (
+                MemberId(tl.member_id),
+                MemberTrapezoidalLoad3D {
+                    qy_i: tl.qy_i,
+                    qy_j: tl.qy_j,
+                    qz_i: tl.qz_i,
+                    qz_j: tl.qz_j,
+                },
+                LoadCaseId(tl.case),
+            )
+        })
+        .collect();
+
     // The active case is view state: restore the first case rather than
     // trusting a file-field that could have gone stale.
     let mut model = EditModel::from_parts(
@@ -1652,8 +1786,8 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         nodal_loads,
         member_uniform_loads,
         member_point_loads,
-        Vec::new(),
-        Vec::new(),
+        member_temperature_loads,
+        member_trapezoidal_loads,
         dto.next_case_id,
         dto.next_combination_id,
         dto.next_node_id,

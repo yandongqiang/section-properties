@@ -183,6 +183,55 @@ struct MovingLoadState {
     envelope: Vec<(f64, f64)>,
     /// Envelope min and max.
     min_max: Option<(f64, f64, f64, f64)>,
+    /// Response function for the envelope / influence line.
+    response_function: ResponseFunction,
+    /// Last influence-line result: `(position_m, value)` samples.
+    influence_line: Vec<(f64, f64)>,
+    /// Influence-line min and max.
+    influence_min_max: Option<(f64, f64, f64, f64)>,
+}
+
+/// Response quantity for the moving-load envelope / influence line.
+#[derive(Clone, Copy, PartialEq)]
+enum ResponseFunction {
+    /// Maximum nodal displacement magnitude across all nodes.
+    MaxDisplacement,
+    /// Maximum X-direction displacement.
+    MaxDispX,
+    /// Maximum Y-direction displacement.
+    MaxDispY,
+    /// Maximum Z-direction displacement.
+    MaxDispZ,
+    /// Maximum bending moment My at midspan of the first lane member.
+    MaxMomentY,
+    /// Maximum bending moment Mz at midspan of the first lane member.
+    MaxMomentZ,
+    /// Maximum axial force in the first lane member.
+    MaxAxialForce,
+}
+
+impl ResponseFunction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::MaxDisplacement => "Max displacement magnitude",
+            Self::MaxDispX => "Max displacement X",
+            Self::MaxDispY => "Max displacement Y",
+            Self::MaxDispZ => "Max displacement Z",
+            Self::MaxMomentY => "Max moment My (lane member 1)",
+            Self::MaxMomentZ => "Max moment Mz (lane member 1)",
+            Self::MaxAxialForce => "Max axial force (lane member 1)",
+        }
+    }
+
+    const ALL: [ResponseFunction; 7] = [
+        ResponseFunction::MaxDisplacement,
+        ResponseFunction::MaxDispX,
+        ResponseFunction::MaxDispY,
+        ResponseFunction::MaxDispZ,
+        ResponseFunction::MaxMomentY,
+        ResponseFunction::MaxMomentZ,
+        ResponseFunction::MaxAxialForce,
+    ];
 }
 
 impl Default for MovingLoadState {
@@ -194,6 +243,9 @@ impl Default for MovingLoadState {
             direction: [0.0, 0.0, -1.0],
             envelope: Vec::new(),
             min_max: None,
+            response_function: ResponseFunction::MaxDisplacement,
+            influence_line: Vec::new(),
+            influence_min_max: None,
         }
     }
 }

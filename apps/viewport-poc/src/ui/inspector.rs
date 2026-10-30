@@ -2936,27 +2936,68 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
         );
     });
 
+    ui.horizontal(|ui| {
+        ui.label("Response:");
+        let current = app.moving_load.response_function;
+        egui::ComboBox::from_id_salt("moving_load_response_fn")
+            .selected_text(current.label())
+            .show_ui(ui, |ui| {
+                for rf in crate::ResponseFunction::ALL {
+                    if ui.selectable_label(rf == current, rf.label()).clicked() && rf != current {
+                        app.moving_load.response_function = rf;
+                    }
+                }
+            });
+    });
+
     let can_run = !app.moving_load.lane_members.is_empty()
         && !app.moving_load.axles.is_empty()
         && app.project.model.is_some();
-    if ui
-        .add_enabled(can_run, egui::Button::new("Run envelope"))
-        .on_disabled_hover_text("Define a lane (select members) and at least one axle")
-        .clicked()
-    {
-        app.run_moving_load();
-    }
+    let can_run_il = !app.moving_load.lane_members.is_empty() && app.project.model.is_some();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(can_run, egui::Button::new("Run envelope"))
+            .on_disabled_hover_text("Define a lane (select members) and at least one axle")
+            .clicked()
+        {
+            app.run_moving_load();
+        }
+        if ui
+            .add_enabled(can_run_il, egui::Button::new("Run influence line"))
+            .on_disabled_hover_text("Select lane members first")
+            .clicked()
+        {
+            app.run_influence_line();
+        }
+    });
 
     if let Some((min_pos, min_val, max_pos, max_val)) = app.moving_load.min_max {
         ui.add_space(2.0);
+        let rf_label = app.moving_load.response_function.label();
         ui.label(
             theme::mono(format!(
-                "Max disp: {:.4e} m at s = {:.2} m\nMin disp: {:.4e} m at s = {:.2} m",
-                max_val, max_pos, min_val, min_pos
+                "Envelope max: {:.4e} at s = {:.2} m\nEnvelope min: {:.4e} at s = {:.2} m\n({})",
+                max_val, max_pos, min_val, min_pos, rf_label
             ))
             .color(text.label),
         );
         let n = app.moving_load.envelope.len();
+        if n > 0 {
+            ui.label(theme::small(format!("{n} samples")).color(text.help));
+        }
+    }
+
+    if let Some((min_pos, min_val, max_pos, max_val)) = app.moving_load.influence_min_max {
+        ui.add_space(2.0);
+        let rf_label = app.moving_load.response_function.label();
+        ui.label(
+            theme::mono(format!(
+                "IL max: {:.4e} at s = {:.2} m\nIL min: {:.4e} at s = {:.2} m\n({})",
+                max_val, max_pos, min_val, min_pos, rf_label
+            ))
+            .color(text.label),
+        );
+        let n = app.moving_load.influence_line.len();
         if n > 0 {
             ui.label(theme::small(format!("{n} samples")).color(text.help));
         }

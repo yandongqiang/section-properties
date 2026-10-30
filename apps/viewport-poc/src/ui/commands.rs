@@ -182,6 +182,8 @@ pub enum Command {
     SolverBackend(SolverBackend),
     /// Show the GB 50017 member checks of the displayed result in the dock.
     ShowDesignChecks,
+    /// Run the influence-line analysis for the current lane + response function.
+    RunInfluenceLine,
 
     // ── Selection ──
     /// Select every visible node and member.
@@ -258,7 +260,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 103] = [
+    pub const ALL: [Command; 104] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -336,6 +338,7 @@ impl Command {
         Command::SolverBackend(SolverBackend::Cg),
         Command::SolverBackend(SolverBackend::Iccg),
         Command::ShowDesignChecks,
+        Command::RunInfluenceLine,
         // Selection
         Command::SelectAll,
         Command::InvertSelection,
@@ -425,6 +428,7 @@ impl Command {
                 format!("analysis.backend.{}", b.name().unwrap_or("auto"))
             }
             Command::ShowDesignChecks => "design.gb50017".into(),
+            Command::RunInfluenceLine => "analysis.run_influence_line".into(),
             Command::SelectAll => "selection.all".into(),
             Command::InvertSelection => "selection.invert".into(),
             Command::SelectNodesOnly => "selection.nodes_only".into(),
@@ -506,6 +510,7 @@ impl Command {
             Command::RunAnalysis => "Run Analysis".into(),
             Command::SolverBackend(b) => format!("Solver Backend: {}", b.label()),
             Command::ShowDesignChecks => "Design: GB 50017 checks".into(),
+            Command::RunInfluenceLine => "Run Influence Line".into(),
             Command::SelectAll => "Select All Visible".into(),
             Command::InvertSelection => "Invert Selection".into(),
             Command::SelectNodesOnly => "Select Nodes Only".into(),
@@ -582,7 +587,8 @@ impl Command {
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
             }
-            Command::RunAnalysis | Command::SolverBackend(_) | Command::ShowDesignChecks => {
+            Command::RunAnalysis | Command::SolverBackend(_) | Command::ShowDesignChecks
+            | Command::RunInfluenceLine => {
                 CommandCategory::Analysis
             }
             Command::SelectAll
@@ -755,6 +761,15 @@ impl ViewportApp {
                 .analysis_result()
                 .is_none()
                 .then_some("No current analysis result to check"),
+            Command::RunInfluenceLine => {
+                if self.project.model.is_none() {
+                    Some("No model loaded")
+                } else if self.moving_load.lane_members.is_empty() {
+                    Some("Select lane members first")
+                } else {
+                    None
+                }
+            }
             Command::RendererGpu | Command::ToggleShading | Command::ToggleMsaa => {
                 (!gl_renderer::available()).then_some("GPU renderer unavailable")
             }
@@ -986,6 +1001,7 @@ impl ViewportApp {
                 self.bottom_tab = super::status::BottomTab::Design;
                 self.bottom_dock_collapsed = false;
             }
+            Command::RunInfluenceLine => self.run_influence_line(),
             // ── Selection ──
             Command::SelectAll => self.select_all_visible(),
             Command::InvertSelection => self.invert_selection(),

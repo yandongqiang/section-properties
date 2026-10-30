@@ -4191,25 +4191,9 @@ impl ViewportApp {
             }
         };
         let step = self.moving_load.step;
-        let envelope = match moving.envelope(&frame_model, step, |result| {
-            let mut max_disp = 0.0_f64;
-            for idx in 0..result.n_nodes {
-                let ux = result
-                    .displacement(idx, structural_analysis::Dof3D::Ux)
-                    .unwrap_or(0.0);
-                let uy = result
-                    .displacement(idx, structural_analysis::Dof3D::Uy)
-                    .unwrap_or(0.0);
-                let uz = result
-                    .displacement(idx, structural_analysis::Dof3D::Uz)
-                    .unwrap_or(0.0);
-                let mag = (ux * ux + uy * uy + uz * uz).sqrt();
-                if mag > max_disp {
-                    max_disp = mag;
-                }
-            }
-            max_disp
-        }) {
+        let rf = self.moving_load.response_function;
+        let response = build_response_closure(rf, lane_members.first().copied());
+        let envelope = match moving.envelope(&frame_model, step, response) {
             Ok(e) => e,
             Err(e) => {
                 self.messages
@@ -4231,10 +4215,75 @@ impl ViewportApp {
         self.moving_load.min_max = min_max;
         if let Some((min_pos, min_val, max_pos, max_val)) = min_max {
             self.messages.push(AppMessage::info(format!(
-                "Moving load: max displacement {:.4e} m at s = {:.2} m, min {:.4e} m at s = {:.2} m",
-                max_val, max_pos, min_val, min_pos
+                "Moving load: max {:.4e} at s = {:.2} m, min {:.4e} at s = {:.2} m ({})",
+                max_val, max_pos, min_val, min_pos, rf.label()
             )));
         }
+    }
+
+    /// Run an influence line analysis: unit load moving along the lane.
+    pub(crate) fn run_influence_line(&mut self) {
+        use structural_analysis::{influence_line, Lane};
+
+        let Some(edit) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::warning("No model loaded"));
+            return;
+        };
+        let frame_model = match edit.to_frame_model() {
+            Ok(m) => m,
+            Err(e) => {
+                self.messages.push(AppMessage::error(format!(
+                    "Model build failed: {}",
+                    e.message()
+                )));
+                return;
+            }
+        };
+        let lane_members: Vec<usize> = self.moving_load.lane_members.clone();
+        if lane_members.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Select members for the lane first"));
+            return;
+        }
+        let lane = match Lane::from_members(&frame_model, &lane_members) {
+            Ok(l) => l,
+            Err(e) => {
+                self.messages
+                    .push(AppMessage::error(format!("Lane build failed: {e}")));
+                return;
+            }
+        };
+        let step = self.moving_load.step;
+        let direction = self.moving_load.direction;
+        let rf = self.moving_load.response_function;
+        let response = build_response_closure(rf, lane_members.first().copied());
+        let samples = match influence_line(&frame_model, lane, direction, step, response) {
+            Ok(s) => s,
+            Err(e) => {
+                self.messages
+                    .push(AppMessage::error(format!("Influence line failed: {e}")));
+                return;
+            }
+        };
+        let pts: Vec<(f64, f64)> = samples.iter().map(|s| (s.position, s.value)).collect();
+        let min_val = pts.iter().map(|&(_, v)| v).fold(f64::INFINITY, f64::min);
+        let max_val = pts.iter().map(|&(_, v)| v).fold(f64::NEG_INFINITY, f64::max);
+        let min_pos = pts
+            .iter()
+            .find(|&&(_, v)| v == min_val)
+            .map(|&(p, _)| p)
+            .unwrap_or(0.0);
+        let max_pos = pts
+            .iter()
+            .find(|&&(_, v)| v == max_val)
+            .map(|&(p, _)| p)
+            .unwrap_or(0.0);
+        self.moving_load.influence_line = pts;
+        self.moving_load.influence_min_max = Some((min_pos, min_val, max_pos, max_val));
+        self.messages.push(AppMessage::info(format!(
+            "Influence line: max {:.4e} at s = {:.2} m, min {:.4e} at s = {:.2} m ({})",
+            max_val, max_pos, min_val, min_pos, rf.label()
+        )));
     }
 
     /// Default file name for the results report: `<project>.report.txt`.
@@ -4758,6 +4807,94 @@ fn open_csv_dialog() -> Option<std::path::PathBuf> {
         .add_filter("CSV files", &["csv"])
         .add_filter("All files", &["*"])
         .pick_file()
+}
+
+/// Build a response-measuring closure for the moving-load envelope / influence line.
+///
+/// `lane_member_idx` is the 0-based member index used for member-level responses
+/// (moment, axial force); it is ignored for nodal responses.
+fn build_response_closure(
+    rf: crate::ResponseFunction,
+    lane_member_idx: Option<usize>,
+) -> impl Fn(&structural_analysis::FrameAnalysisResult3D) -> f64 {
+    move |result| match rf {
+        crate::ResponseFunction::MaxDisplacement => {
+            let mut max_disp = 0.0_f64;
+            for idx in 0..result.n_nodes {
+                let ux = result
+                    .displacement(idx, structural_analysis::Dof3D::Ux)
+                    .unwrap_or(0.0);
+                let uy = result
+                    .displacement(idx, structural_analysis::Dof3D::Uy)
+                    .unwrap_or(0.0);
+                let uz = result
+                    .displacement(idx, structural_analysis::Dof3D::Uz)
+                    .unwrap_or(0.0);
+                let mag = (ux * ux + uy * uy + uz * uz).sqrt();
+                if mag > max_disp {
+                    max_disp = mag;
+                }
+            }
+            max_disp
+        }
+        crate::ResponseFunction::MaxDispX => {
+            let mut max_val = 0.0_f64;
+            for idx in 0..result.n_nodes {
+                let v = result
+                    .displacement(idx, structural_analysis::Dof3D::Ux)
+                    .unwrap_or(0.0)
+                    .abs();
+                if v > max_val {
+                    max_val = v;
+                }
+            }
+            max_val
+        }
+        crate::ResponseFunction::MaxDispY => {
+            let mut max_val = 0.0_f64;
+            for idx in 0..result.n_nodes {
+                let v = result
+                    .displacement(idx, structural_analysis::Dof3D::Uy)
+                    .unwrap_or(0.0)
+                    .abs();
+                if v > max_val {
+                    max_val = v;
+                }
+            }
+            max_val
+        }
+        crate::ResponseFunction::MaxDispZ => {
+            let mut max_val = 0.0_f64;
+            for idx in 0..result.n_nodes {
+                let v = result
+                    .displacement(idx, structural_analysis::Dof3D::Uz)
+                    .unwrap_or(0.0)
+                    .abs();
+                if v > max_val {
+                    max_val = v;
+                }
+            }
+            max_val
+        }
+        crate::ResponseFunction::MaxMomentY => {
+            lane_member_idx
+                .and_then(|mi| result.member_end_forces(mi).ok())
+                .map(|f| (f[4] + f[10]) / 2.0)
+                .unwrap_or(0.0)
+        }
+        crate::ResponseFunction::MaxMomentZ => {
+            lane_member_idx
+                .and_then(|mi| result.member_end_forces(mi).ok())
+                .map(|f| (f[5] + f[11]) / 2.0)
+                .unwrap_or(0.0)
+        }
+        crate::ResponseFunction::MaxAxialForce => {
+            lane_member_idx
+                .and_then(|mi| result.member_end_forces(mi).ok())
+                .map(|f| (f[0] + f[6]) / 2.0)
+                .unwrap_or(0.0)
+        }
+    }
 }
 
 /// Compute the intersection point of two 3-D segments, if it lies in the
