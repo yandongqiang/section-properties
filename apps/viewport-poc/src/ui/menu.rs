@@ -827,6 +827,24 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             ui.close_menu();
         }
         ui.separator();
+        let proj_label = match app.camera.projection {
+            viewport_poc::camera::Projection::Perspective => "Projection: Perspective",
+            viewport_poc::camera::Projection::Orthographic => "Projection: Orthographic",
+        };
+        if ui.button(proj_label).clicked() {
+            app.execute_command(Command::ToggleProjection, ctx);
+            ui.close_menu();
+        }
+        let layout_label = if app.four_view {
+            "Layout: Four-view"
+        } else {
+            "Layout: Single"
+        };
+        if ui.button(layout_label).clicked() {
+            app.execute_command(Command::ToggleFourView, ctx);
+            ui.close_menu();
+        }
+        ui.separator();
         ui.label(theme::header("Result view"));
         for mode in ResultViewMode::ALL {
             let selected = app.display.mode == mode;

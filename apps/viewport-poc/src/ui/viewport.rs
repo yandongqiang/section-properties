@@ -124,6 +124,156 @@ fn click_select(mods: egui::Modifiers) -> ClickSelect {
 /// region.  This is the only change to this file; the drawing order and colours
 /// are otherwise unchanged.
 pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    if app.four_view && gl_renderer::mode() == RenderMode::Gpu {
+        show_four_view(app, ui);
+        return;
+    }
+    show_single_viewport(app, ui);
+}
+
+/// Standard-view label and preset for quadrant `i` (0=TL, 1=TR, 2=BL, 3=BR).
+fn quadrant_preset(i: usize) -> (&'static str, StandardView) {
+    match i {
+        0 => ("Iso", StandardView::Iso),
+        1 => ("Front", StandardView::Front),
+        2 => ("Top", StandardView::Top),
+        _ => ("Right", StandardView::Right),
+    }
+}
+
+/// Render an inactive quadrant: GPU-only 3-D model + border + label.
+fn render_inactive_quadrant(
+    app: &ViewportApp,
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    cam: &Camera3D,
+    label: &str,
+    pal: ViewportPalette,
+) {
+    let painter = ui.painter_at(rect);
+    let w = rect.width() as f64;
+    let h = rect.height() as f64;
+    if w < 10.0 || h < 10.0 {
+        return;
+    }
+    painter.rect_filled(rect, 0.0, pal.bg);
+
+    let ctx = ui.ctx().clone();
+    let scene = match &app.scene {
+        Some(s) => s,
+        None => return,
+    };
+
+    let th_override: Option<Vec<f64>> =
+        if app.animation.mode == AnimationMode::TimeHistory {
+            app.displacement_field()
+        } else {
+            None
+        };
+
+    let active_stress_field: Option<&[f64]> = if app.display.contour_quantity
+        == ContourQuantity::VonMises
+    {
+        app.project.shell_von_mises()
+    } else {
+        app.cached_stress_field
+            .as_ref()
+            .filter(|(q, _)| *q == app.display.contour_quantity)
+            .map(|(_, f)| f.as_slice())
+    };
+
+    let show_base = app.display.show_undeformed
+        && matches!(
+            app.display.mode,
+            ResultViewMode::Deformed | ResultViewMode::Contour | ResultViewMode::Displacement
+        );
+
+    let geom = gl_renderer::GlGeometry::build(
+        cam,
+        scene,
+        &app.display,
+        &app.selected,
+        app.analysis_result(),
+        th_override.as_deref(),
+        active_stress_field,
+        show_base,
+        w / h,
+        ctx.pixels_per_point(),
+        pal,
+    );
+    let callback = egui_glow::CallbackFn::new(move |info, painter| {
+        gl_renderer::paint(painter, &info, &geom);
+    });
+    painter.add(egui::PaintCallback {
+        rect,
+        callback: std::sync::Arc::new(callback),
+    });
+
+    let border = egui::Stroke::new(2.0, pal.selected);
+    painter.rect_stroke(rect, 0.0, border);
+    painter.text(
+        rect.min + egui::vec2(6.0, 4.0),
+        egui::Align2::LEFT_TOP,
+        label,
+        egui::FontId::proportional(13.0),
+        pal.label,
+    );
+}
+
+/// Four-view layout: 2×2 grid of viewports.  The active quadrant gets full
+/// interactions; the other three are GPU-only snapshots.
+fn show_four_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let pal = ViewportPalette::for_theme(app.dark_mode);
+    let avail = ui.available_size();
+    let half = egui::vec2(avail.x * 0.5, avail.y * 0.5);
+
+    let active = app.active_viewport;
+
+    // Sync active camera into the 4-camera array.
+    app.viewport_cameras[active] = app.camera.clone();
+    let viewport_cams = app.viewport_cameras.clone();
+
+    let origin = ui.cursor().min;
+    let rects = [
+        egui::Rect::from_min_size(origin, half),
+        egui::Rect::from_min_size(origin + egui::vec2(half.x, 0.0), half),
+        egui::Rect::from_min_size(origin + egui::vec2(0.0, half.y), half),
+        egui::Rect::from_min_size(origin + half, half),
+    ];
+
+    for i in 0..4u8 {
+        if i as usize == active {
+            continue;
+        }
+        let (label, _) = quadrant_preset(i as usize);
+        render_inactive_quadrant(app, ui, rects[i as usize], &viewport_cams[i as usize], label, pal);
+    }
+
+    let ctx = ui.ctx().clone();
+    let pointer = ctx.input(|i| i.pointer.interact_pos());
+    if let Some(pos) = pointer {
+        for i in 0..4u8 {
+            if i as usize == active {
+                continue;
+            }
+            if rects[i as usize].contains(pos)
+                && ctx.input(|i| i.pointer.primary_clicked())
+            {
+                app.active_viewport = i as usize;
+                app.camera = app.viewport_cameras[i as usize].clone();
+                return;
+            }
+        }
+    }
+
+    let active_rect = rects[active];
+    #[allow(deprecated)]
+    ui.allocate_ui_at_rect(active_rect, |sub_ui| {
+        show_single_viewport(app, sub_ui);
+    });
+}
+
+fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
     // Surface any one-shot GPU-renderer message (e.g. a runtime fallback).
     if let Some(msg) = gl_renderer::take_message() {
         app.messages.push(AppMessage::warning(msg));
@@ -3104,5 +3254,28 @@ mod tests {
         assert_eq!(click_select(mods(false, false, true)), ClickSelect::Add);
         // Shift wins when both are held (matches the click handler's order).
         assert_eq!(click_select(mods(false, true, true)), ClickSelect::Toggle);
+    }
+
+    // ── Four-view layout (P24) ──────────────────────────────────────────
+
+    #[test]
+    fn quadrant_presets_are_correct() {
+        assert_eq!(quadrant_preset(0).0, "Iso");
+        assert_eq!(quadrant_preset(0).1, StandardView::Iso);
+        assert_eq!(quadrant_preset(1).0, "Front");
+        assert_eq!(quadrant_preset(1).1, StandardView::Front);
+        assert_eq!(quadrant_preset(2).0, "Top");
+        assert_eq!(quadrant_preset(2).1, StandardView::Top);
+        assert_eq!(quadrant_preset(3).0, "Right");
+        assert_eq!(quadrant_preset(3).1, StandardView::Right);
+    }
+
+    #[test]
+    fn quadrant_preset_view_angles_match() {
+        for i in 0..4u8 {
+            let (_, view) = quadrant_preset(i as usize);
+            let (az, el) = view.angles();
+            assert!(az.is_finite() && el.is_finite());
+        }
     }
 }

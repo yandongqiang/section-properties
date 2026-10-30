@@ -170,6 +170,13 @@ struct ViewportApp {
     materials: viewport_poc::materials::MaterialLibrary,
     /// Library snapshot last written to disk (change detection for saving).
     last_saved_materials: Option<viewport_poc::materials::MaterialLibrary>,
+    /// Four-view layout toggle (false = single viewport).
+    four_view: bool,
+    /// Active viewport index in four-view mode (0 = TL, 1 = TR, 2 = BL, 3 = BR).
+    active_viewport: usize,
+    /// Cameras for all 4 quadrants in four-view mode (index 0 = TL, etc.).
+    /// `cameras[active_viewport]` is kept in sync with `camera` each frame.
+    viewport_cameras: [Camera3D; 4],
 }
 
 /// State for the moving-load (vehicle envelope) analysis panel.

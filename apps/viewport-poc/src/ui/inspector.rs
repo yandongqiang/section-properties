@@ -3943,6 +3943,14 @@ fn show_camera_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 app.camera.elevation.to_degrees()
             ));
             ui.label(format!("FOV: {:.1}\u{00b0}", app.camera.fov.to_degrees()));
+            let proj_label = match app.camera.projection {
+                viewport_poc::camera::Projection::Perspective => "Perspective",
+                viewport_poc::camera::Projection::Orthographic => "Orthographic",
+            };
+            ui.label(format!("Projection: {proj_label}"));
+            if ui.button("Toggle projection").clicked() {
+                app.camera.toggle_projection();
+            }
             if ui.button("Reset view").clicked() {
                 app.camera.reset();
             }

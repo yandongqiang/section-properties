@@ -117,6 +117,19 @@ impl ViewportApp {
             stress_xi: 0.5,
             stability_check: None,
             lateral_load: Default::default(),
+            four_view: false,
+            active_viewport: 0,
+            viewport_cameras: {
+                let mut cam0 = Camera3D::default();
+                cam0.set_view(StandardView::Iso);
+                let mut cam1 = Camera3D::default();
+                cam1.set_view(StandardView::Front);
+                let mut cam2 = Camera3D::default();
+                cam2.set_view(StandardView::Top);
+                let mut cam3 = Camera3D::default();
+                cam3.set_view(StandardView::Right);
+                [cam0, cam1, cam2, cam3]
+            },
         }
     }
 

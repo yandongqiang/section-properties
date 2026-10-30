@@ -158,6 +158,10 @@ pub enum Command {
     ToggleShading,
     /// Toggle 4× MSAA on the offscreen GPU target.
     ToggleMsaa,
+    /// Toggle perspective / orthographic projection.
+    ToggleProjection,
+    /// Toggle single / four-view viewport layout.
+    ToggleFourView,
     /// Primary result visualization mode.
     ResultMode(ResultViewMode),
     /// Toggle the light / dark theme.
@@ -260,7 +264,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 104] = [
+    pub const ALL: [Command; 106] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -308,6 +312,8 @@ impl Command {
         Command::RendererGpu,
         Command::ToggleShading,
         Command::ToggleMsaa,
+        Command::ToggleProjection,
+        Command::ToggleFourView,
         Command::ResultMode(ResultViewMode::Model),
         Command::ResultMode(ResultViewMode::Deformed),
         Command::ResultMode(ResultViewMode::Displacement),
@@ -417,6 +423,8 @@ impl Command {
             Command::RendererGpu => "view.renderer.gpu".into(),
             Command::ToggleShading => "view.shading".into(),
             Command::ToggleMsaa => "view.msaa".into(),
+            Command::ToggleProjection => "view.projection".into(),
+            Command::ToggleFourView => "view.fourview".into(),
             Command::ResultMode(m) => format!("results.mode.{}", slug(m.label())),
             Command::ToggleTheme => "view.theme".into(),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
@@ -501,6 +509,8 @@ impl Command {
             Command::RendererGpu => "Renderer: GPU".into(),
             Command::ToggleShading => "Toggle Shading / Lighting".into(),
             Command::ToggleMsaa => "Toggle MSAA (4\u{d7})".into(),
+            Command::ToggleProjection => "Toggle Projection (Persp/Ortho)".into(),
+            Command::ToggleFourView => "Toggle Four-View Layout".into(),
             Command::ResultMode(m) => format!("Result View: {}", m.label()),
             Command::ToggleTheme => "Toggle Light / Dark Theme".into(),
             Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
@@ -581,6 +591,8 @@ impl Command {
             | Command::RendererGpu
             | Command::ToggleShading
             | Command::ToggleMsaa
+            | Command::ToggleProjection
+            | Command::ToggleFourView
             | Command::ResultMode(_)
             | Command::ToggleTheme => CommandCategory::View,
             Command::SwitchModule(_) => CommandCategory::Workspace,
@@ -983,6 +995,8 @@ impl ViewportApp {
                 let on = gl_renderer::msaa_enabled();
                 gl_renderer::set_msaa(!on);
             }
+            Command::ToggleProjection => self.camera.toggle_projection(),
+            Command::ToggleFourView => self.four_view = !self.four_view,
             Command::ResultMode(mode) => self.display.mode = mode,
             Command::ToggleTheme => self.dark_mode = !self.dark_mode,
             // ── Workspace ──
@@ -1765,5 +1779,36 @@ mod tests {
         assert_eq!(app.messages.len(), before + 1);
         assert!(last_message(&app).contains("Nothing is selected"));
         let _ = mid;
+    }
+
+    // ── P24: projection + four-view commands ────────────────────────────
+
+    #[test]
+    fn toggle_projection_switches_camera_mode() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        use viewport_poc::camera::Projection;
+        assert_eq!(app.camera.projection, Projection::Perspective);
+        app.execute_command(Command::ToggleProjection, &ctx);
+        assert_eq!(app.camera.projection, Projection::Orthographic);
+        app.execute_command(Command::ToggleProjection, &ctx);
+        assert_eq!(app.camera.projection, Projection::Perspective);
+    }
+
+    #[test]
+    fn toggle_four_view_switches_layout() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        assert!(!app.four_view);
+        app.execute_command(Command::ToggleFourView, &ctx);
+        assert!(app.four_view);
+        app.execute_command(Command::ToggleFourView, &ctx);
+        assert!(!app.four_view);
+    }
+
+    #[test]
+    fn projection_and_four_view_are_view_category() {
+        assert_eq!(Command::ToggleProjection.category(), CommandCategory::View);
+        assert_eq!(Command::ToggleFourView.category(), CommandCategory::View);
     }
 }

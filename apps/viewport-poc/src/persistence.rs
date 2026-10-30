@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::camera::Camera3D;
+use crate::camera::{Camera3D, Projection};
 use crate::display::{ContourQuantity, ResultDisplayState, ResultViewMode};
 use crate::edit_model::{
     CombinationKind, ComboTerm, ConnectorId, DEFAULT_DENSITY, EditGroundSpring, EditLoadCase,
@@ -501,6 +501,14 @@ pub struct CameraFileV1 {
     pub fov: f64,
     pub near: f64,
     pub far: f64,
+    #[serde(default)]
+    pub ortho_size: f64,
+    #[serde(default = "default_projection_perspective")]
+    pub orthographic: bool,
+}
+
+fn default_projection_perspective() -> bool {
+    false
 }
 
 impl CameraFileV1 {
@@ -514,6 +522,8 @@ impl CameraFileV1 {
             fov: camera.fov,
             near: camera.near,
             far: camera.far,
+            ortho_size: camera.ortho_size,
+            orthographic: camera.projection == Projection::Orthographic,
         }
     }
 
@@ -527,6 +537,12 @@ impl CameraFileV1 {
             fov: self.fov,
             near: self.near,
             far: self.far,
+            ortho_size: if self.ortho_size > 0.0 { self.ortho_size } else { 5.0 },
+            projection: if self.orthographic {
+                Projection::Orthographic
+            } else {
+                Projection::Perspective
+            },
         }
     }
 

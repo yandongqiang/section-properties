@@ -1,6 +1,21 @@
-//! Orbit / pan / zoom camera with perspective projection.
+//! Orbit / pan / zoom camera with perspective or orthographic projection.
 
 use crate::project::{self, Vec3};
+
+/// Projection mode for [`Camera3D`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Projection {
+    /// Perspective (foreshortening; default).
+    Perspective,
+    /// Orthographic / parallel — no perspective divide.
+    Orthographic,
+}
+
+impl Default for Projection {
+    fn default() -> Self {
+        Self::Perspective
+    }
+}
 
 /// Result of projecting a 3-D point to screen space.
 #[derive(Debug, Clone, Copy)]
@@ -203,6 +218,10 @@ pub struct Camera3D {
     pub near: f64,
     /// Far clipping plane.
     pub far: f64,
+    /// Projection mode (perspective or orthographic).
+    pub projection: Projection,
+    /// Half-height of the view volume in world units (orthographic only).
+    pub ortho_size: f64,
 }
 
 impl Default for Camera3D {
@@ -215,6 +234,8 @@ impl Default for Camera3D {
             fov: std::f64::consts::FRAC_PI_3,
             near: 0.01,
             far: 1e4,
+            projection: Projection::Perspective,
+            ortho_size: 5.0,
         }
     }
 }
@@ -244,6 +265,7 @@ impl Camera3D {
         let diag = size[0].hypot(size[1]).hypot(size[2]).max(1.0);
         self.target = center;
         self.distance = diag * 2.5;
+        self.ortho_size = diag * 1.5;
     }
 
     /// Apply a standard preset orientation, keeping the current target and
@@ -299,9 +321,28 @@ impl Camera3D {
         self.target = project::add(self.target, project::scale(up, dy));
     }
 
-    /// Zoom: scale distance.
+    /// Zoom: scale distance (perspective) or ortho_size (orthographic).
     pub fn zoom(&mut self, factor: f64) {
-        self.distance = (self.distance * factor).clamp(0.1, 1e5);
+        if self.projection == Projection::Orthographic {
+            self.ortho_size = (self.ortho_size * factor).clamp(1e-3, 1e6);
+        } else {
+            self.distance = (self.distance * factor).clamp(0.1, 1e5);
+        }
+    }
+
+    /// Toggle between perspective and orthographic, preserving the visible
+    /// half-height at the target so the switch is visually seamless.
+    pub fn toggle_projection(&mut self) {
+        match self.projection {
+            Projection::Perspective => {
+                self.ortho_size = self.distance * (self.fov * 0.5).tan();
+                self.projection = Projection::Orthographic;
+            }
+            Projection::Orthographic => {
+                self.distance = self.ortho_size / (self.fov * 0.5).tan();
+                self.projection = Projection::Perspective;
+            }
+        }
     }
 
     /// Eye position, look-at target and camera up vector, as a single triple.
@@ -355,24 +396,47 @@ impl Camera3D {
         let f = 1.0 / (self.fov * 0.5).tan();
         let n = self.near;
         let far = self.far;
-        let proj: [f64; 16] = [
-            f / aspect,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            f,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            (far + n) / (n - far),
-            -1.0,
-            0.0,
-            0.0,
-            (2.0 * far * n) / (n - far),
-            0.0,
-        ];
+        let proj: [f64; 16] = match self.projection {
+            Projection::Perspective => [
+                f / aspect,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                f,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                (far + n) / (n - far),
+                -1.0,
+                0.0,
+                0.0,
+                (2.0 * far * n) / (n - far),
+                0.0,
+            ],
+            Projection::Orthographic => {
+                let s = self.ortho_size.max(1e-6);
+                [
+                    1.0 / (s * aspect),
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0 / s,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    -2.0 / (far - n),
+                    0.0,
+                    0.0,
+                    0.0,
+                    -(far + n) / (far - n),
+                    1.0,
+                ]
+            }
+        };
 
         let mvp = mul4_col_major(&proj, &view);
         let mut out = [0.0_f32; 16];
@@ -400,16 +464,24 @@ impl Camera3D {
         let x = project::dot(rel, right);
         let y = project::dot(rel, up);
         let aspect = width / height;
-        let f = 1.0 / (self.fov * 0.5).tan();
-        let x_ndc = f * x / (z * aspect);
-        let y_ndc = f * y / z;
-        let sx = (x_ndc + 1.0) * 0.5 * width;
-        let sy = (1.0 - y_ndc) * 0.5 * height;
-        Some(ScreenPos {
-            x: sx,
-            y: sy,
-            depth: z,
-        })
+        match self.projection {
+            Projection::Perspective => {
+                let f = 1.0 / (self.fov * 0.5).tan();
+                let x_ndc = f * x / (z * aspect);
+                let y_ndc = f * y / z;
+                let sx = (x_ndc + 1.0) * 0.5 * width;
+                let sy = (1.0 - y_ndc) * 0.5 * height;
+                Some(ScreenPos { x: sx, y: sy, depth: z })
+            }
+            Projection::Orthographic => {
+                let s = self.ortho_size.max(1e-6);
+                let x_ndc = x / (s * aspect);
+                let y_ndc = y / s;
+                let sx = (x_ndc + 1.0) * 0.5 * width;
+                let sy = (1.0 - y_ndc) * 0.5 * height;
+                Some(ScreenPos { x: sx, y: sy, depth: z })
+            }
+        }
     }
 
     /// Unproject a screen point to a world-space point on a plane.
@@ -429,25 +501,41 @@ impl Camera3D {
         let eye = self.eye();
         let (forward, right, up) = self.basis();
         let aspect = width / height;
-        let f = 1.0 / (self.fov * 0.5).tan();
         let x_ndc = (sx / width) * 2.0 - 1.0;
         let y_ndc = 1.0 - (sy / height) * 2.0;
-        let cam_x = x_ndc * aspect / f;
-        let cam_y = y_ndc / f;
-        let dir = project::normalize([
-            cam_x * right[0] + cam_y * up[0] + forward[0],
-            cam_x * right[1] + cam_y * up[1] + forward[1],
-            cam_x * right[2] + cam_y * up[2] + forward[2],
-        ]);
+        let (ray_origin, dir) = match self.projection {
+            Projection::Perspective => {
+                let f = 1.0 / (self.fov * 0.5).tan();
+                let cam_x = x_ndc * aspect / f;
+                let cam_y = y_ndc / f;
+                let dir = project::normalize([
+                    cam_x * right[0] + cam_y * up[0] + forward[0],
+                    cam_x * right[1] + cam_y * up[1] + forward[1],
+                    cam_x * right[2] + cam_y * up[2] + forward[2],
+                ]);
+                (eye, dir)
+            }
+            Projection::Orthographic => {
+                let s = self.ortho_size.max(1e-6);
+                let cam_x = x_ndc * s * aspect;
+                let cam_y = y_ndc * s;
+                let origin = [
+                    eye[0] + cam_x * right[0] + cam_y * up[0],
+                    eye[1] + cam_x * right[1] + cam_y * up[1],
+                    eye[2] + cam_x * right[2] + cam_y * up[2],
+                ];
+                (origin, forward)
+            }
+        };
         let denom = project::dot(dir, plane_normal);
         if denom.abs() < 1e-12 {
             return None;
         }
-        let t = project::dot(project::sub(plane_point, eye), plane_normal) / denom;
+        let t = project::dot(project::sub(plane_point, ray_origin), plane_normal) / denom;
         if t < self.near {
             return None;
         }
-        Some(project::add(eye, project::scale(dir, t)))
+        Some(project::add(ray_origin, project::scale(dir, t)))
     }
 }
 
@@ -843,6 +931,115 @@ mod tests {
     fn view_projection_finite_for_all_presets() {
         for view in StandardView::ALL {
             let mut cam = Camera3D::default();
+            cam.set_view(view);
+            let m = cam.view_projection(4.0 / 3.0);
+            assert!(
+                m.iter().all(|v| v.is_finite()),
+                "{view:?} produced non-finite"
+            );
+        }
+    }
+
+    // ── Orthographic projection ─────────────────────────────────────────
+
+    /// Orthographic projection must not foreshorten: two points at different
+    /// depths but the same camera-space x/y map to the same screen x/y.
+    #[test]
+    fn orthographic_no_perspective_divide() {
+        let mut cam = Camera3D::default();
+        cam.projection = Projection::Orthographic;
+        let (forward, _, _) = cam.basis();
+        let p1 = cam.target;
+        let p2 = project::add(p1, project::scale(forward, 5.0));
+        let s1 = cam.project(p1, 800.0, 600.0).unwrap();
+        let s2 = cam.project(p2, 800.0, 600.0).unwrap();
+        assert!((s1.x - s2.x).abs() < 1e-9, "x changed with depth: {} vs {}", s1.x, s2.x);
+        assert!((s1.y - s2.y).abs() < 1e-9, "y changed with depth: {} vs {}", s1.y, s2.y);
+    }
+
+    /// The GL matrix must reproduce `project()` for orthographic mode.
+    #[test]
+    fn orthographic_view_projection_matches_project() {
+        let w = 800.0;
+        let h = 600.0;
+        let aspect = w / h;
+        let mut cam = Camera3D::default();
+        cam.projection = Projection::Orthographic;
+        let mvp = cam.view_projection(aspect);
+
+        for p in [
+            [0.0, 0.0, 0.0],
+            [1.0, 2.0, 3.0],
+            [-2.5, 0.5, 4.0],
+            [0.3, -1.2, -0.7],
+        ] {
+            let clip = apply4(&mvp, p);
+            assert!(clip[3] > 0.0, "point {p:?} behind camera");
+            let ndc_x = clip[0] / clip[3];
+            let ndc_y = clip[1] / clip[3];
+            let sx = (ndc_x + 1.0) * 0.5 * w;
+            let sy = (1.0 - ndc_y) * 0.5 * h;
+            let expected = cam.project(p, w, h).unwrap();
+            assert!((sx - expected.x).abs() < 1e-3, "x {sx} vs {}", expected.x);
+            assert!((sy - expected.y).abs() < 1e-3, "y {sy} vs {}", expected.y);
+        }
+    }
+
+    /// `toggle_projection` must preserve the visible half-height at the target.
+    #[test]
+    fn toggle_projection_preserves_half_height() {
+        let mut cam = Camera3D::default();
+        let (_, right, up) = cam.basis();
+        let p = project::add(
+            project::add(cam.target, project::scale(right, 1.0)),
+            project::scale(up, 0.5),
+        );
+        let before = cam.project(p, 800.0, 600.0).unwrap();
+        cam.toggle_projection();
+        let after = cam.project(p, 800.0, 600.0).unwrap();
+        assert!((before.x - after.x).abs() < 1e-6, "x changed: {} vs {}", before.x, after.x);
+        assert!((before.y - after.y).abs() < 1e-6, "y changed: {} vs {}", before.y, after.y);
+        cam.toggle_projection();
+        let back = cam.project(p, 800.0, 600.0).unwrap();
+        assert!((before.x - back.x).abs() < 1e-6);
+        assert!((before.y - back.y).abs() < 1e-6);
+    }
+
+    /// Orthographic zoom must scale `ortho_size`, not `distance`.
+    #[test]
+    fn orthographic_zoom_scales_ortho_size() {
+        let mut cam = Camera3D::default();
+        cam.projection = Projection::Orthographic;
+        let s0 = cam.ortho_size;
+        let d0 = cam.distance;
+        cam.zoom(0.5);
+        assert!((cam.ortho_size - s0 * 0.5).abs() < 1e-15);
+        assert!((cam.distance - d0).abs() < 1e-15, "distance changed in ortho mode");
+    }
+
+    /// `screen_to_plane` must round-trip through `project` in orthographic mode.
+    #[test]
+    fn orthographic_screen_to_plane_round_trips() {
+        let mut cam = Camera3D::default();
+        cam.projection = Projection::Orthographic;
+        let (w, h) = (800.0, 600.0);
+        let world = [1.5, 0.8, -0.3];
+        let p = cam.project(world, w, h).expect("point visible");
+        let (forward, _, _) = cam.basis();
+        let recovered = cam
+            .screen_to_plane(p.x as f64, p.y as f64, w, h, world, forward)
+            .expect("round-trip");
+        for i in 0..3 {
+            assert!((recovered[i] - world[i]).abs() < 1e-6, "axis {i}: {} vs {}", recovered[i], world[i]);
+        }
+    }
+
+    /// Orthographic view_projection must be finite for every preset.
+    #[test]
+    fn orthographic_view_projection_finite_for_all_presets() {
+        for view in StandardView::ALL {
+            let mut cam = Camera3D::default();
+            cam.projection = Projection::Orthographic;
             cam.set_view(view);
             let m = cam.view_projection(4.0 / 3.0);
             assert!(
