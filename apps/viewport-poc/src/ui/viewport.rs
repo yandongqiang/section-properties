@@ -1834,6 +1834,13 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
                 app.transform_dialog = Some(crate::TransformDialog::Mirror {
                     axis: crate::MirrorAxis::Yz,
                     mode: crate::MirrorMode::Copy,
+                    custom: false,
+                    px: 0.0,
+                    py: 0.0,
+                    pz: 0.0,
+                    nx: 1.0,
+                    ny: 0.0,
+                    nz: 0.0,
                 });
                 ui.close_menu();
             }
@@ -1842,6 +1849,13 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
                     axis: crate::RotateAxis::Z,
                     angle_deg: 90.0,
                     mode: crate::MirrorMode::Copy,
+                    custom: false,
+                    px: 0.0,
+                    py: 0.0,
+                    pz: 0.0,
+                    ax: 0.0,
+                    ay: 0.0,
+                    az: 1.0,
                 });
                 ui.close_menu();
             }
@@ -2827,15 +2841,47 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                 });
             }
-            crate::TransformDialog::Mirror { axis, mode } => {
+            crate::TransformDialog::Mirror {
+                axis,
+                mode,
+                custom,
+                px,
+                py,
+                pz,
+                nx,
+                ny,
+                nz,
+            } => {
                 ui.heading("Mirror Selection");
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label("Plane:");
-                    ui.radio_value(axis, crate::MirrorAxis::Yz, "YZ (flip X)");
-                    ui.radio_value(axis, crate::MirrorAxis::Xz, "XZ (flip Y)");
-                    ui.radio_value(axis, crate::MirrorAxis::Xy, "XY (flip Z)");
-                });
+                ui.checkbox(custom, "Custom plane");
+                if *custom {
+                    ui.label("Point on plane:");
+                    ui.horizontal(|ui| {
+                        ui.label("px:");
+                        ui.add(egui::DragValue::new(px).speed(0.1).range(-1e6..=1e6));
+                        ui.label("py:");
+                        ui.add(egui::DragValue::new(py).speed(0.1).range(-1e6..=1e6));
+                        ui.label("pz:");
+                        ui.add(egui::DragValue::new(pz).speed(0.1).range(-1e6..=1e6));
+                    });
+                    ui.label("Plane normal:");
+                    ui.horizontal(|ui| {
+                        ui.label("nx:");
+                        ui.add(egui::DragValue::new(nx).speed(0.1).range(-1e6..=1e6));
+                        ui.label("ny:");
+                        ui.add(egui::DragValue::new(ny).speed(0.1).range(-1e6..=1e6));
+                        ui.label("nz:");
+                        ui.add(egui::DragValue::new(nz).speed(0.1).range(-1e6..=1e6));
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label("Plane:");
+                        ui.radio_value(axis, crate::MirrorAxis::Yz, "YZ (flip X)");
+                        ui.radio_value(axis, crate::MirrorAxis::Xz, "XZ (flip Y)");
+                        ui.radio_value(axis, crate::MirrorAxis::Xy, "XY (flip Z)");
+                    });
+                }
                 ui.horizontal(|ui| {
                     ui.label("Mode:");
                     ui.radio_value(mode, crate::MirrorMode::Copy, "Copy (keep originals)");
@@ -2874,15 +2920,48 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                 });
             }
-            crate::TransformDialog::Rotate { axis, angle_deg, mode } => {
+            crate::TransformDialog::Rotate {
+                axis,
+                angle_deg,
+                mode,
+                custom,
+                px,
+                py,
+                pz,
+                ax,
+                ay,
+                az,
+            } => {
                 ui.heading("Rotate Selection");
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label("Axis:");
-                    ui.radio_value(axis, crate::RotateAxis::X, "X");
-                    ui.radio_value(axis, crate::RotateAxis::Y, "Y");
-                    ui.radio_value(axis, crate::RotateAxis::Z, "Z");
-                });
+                ui.checkbox(custom, "Custom axis");
+                if *custom {
+                    ui.label("Pivot point:");
+                    ui.horizontal(|ui| {
+                        ui.label("px:");
+                        ui.add(egui::DragValue::new(px).speed(0.1).range(-1e6..=1e6));
+                        ui.label("py:");
+                        ui.add(egui::DragValue::new(py).speed(0.1).range(-1e6..=1e6));
+                        ui.label("pz:");
+                        ui.add(egui::DragValue::new(pz).speed(0.1).range(-1e6..=1e6));
+                    });
+                    ui.label("Axis direction:");
+                    ui.horizontal(|ui| {
+                        ui.label("ax:");
+                        ui.add(egui::DragValue::new(ax).speed(0.1).range(-1e6..=1e6));
+                        ui.label("ay:");
+                        ui.add(egui::DragValue::new(ay).speed(0.1).range(-1e6..=1e6));
+                        ui.label("az:");
+                        ui.add(egui::DragValue::new(az).speed(0.1).range(-1e6..=1e6));
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label("Axis:");
+                        ui.radio_value(axis, crate::RotateAxis::X, "X");
+                        ui.radio_value(axis, crate::RotateAxis::Y, "Y");
+                        ui.radio_value(axis, crate::RotateAxis::Z, "Z");
+                    });
+                }
                 ui.horizontal(|ui| {
                     ui.label("Angle (deg):");
                     ui.add(egui::DragValue::new(angle_deg).speed(1.0).range(-360.0..=360.0));
@@ -2897,9 +2976,29 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     apply = true;
                 }
             }
-            crate::TransformDialog::Scale { sx, sy, sz } => {
+            crate::TransformDialog::Scale {
+                sx,
+                sy,
+                sz,
+                custom_center,
+                cx,
+                cy,
+                cz,
+            } => {
                 ui.heading("Scale Selection");
                 ui.add_space(4.0);
+                ui.checkbox(custom_center, "Custom center");
+                if *custom_center {
+                    ui.label("Center point:");
+                    ui.horizontal(|ui| {
+                        ui.label("cx:");
+                        ui.add(egui::DragValue::new(cx).speed(0.1).range(-1e6..=1e6));
+                        ui.label("cy:");
+                        ui.add(egui::DragValue::new(cy).speed(0.1).range(-1e6..=1e6));
+                        ui.label("cz:");
+                        ui.add(egui::DragValue::new(cz).speed(0.1).range(-1e6..=1e6));
+                    });
+                }
                 ui.horizontal(|ui| {
                     ui.label("Sx:");
                     ui.add(egui::DragValue::new(sx).speed(0.1).range(0.01..=100.0));
@@ -3024,28 +3123,70 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             crate::TransformDialog::Translate { dx, dy, dz } => {
                 app.translate_selection(*dx, *dy, *dz);
             }
-            crate::TransformDialog::Mirror { axis, mode } => {
-                let (normal, point) = match axis {
-                    crate::MirrorAxis::Yz => ([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
-                    crate::MirrorAxis::Xz => ([0.0, 1.0, 0.0], [0.0, 0.0, 0.0]),
-                    crate::MirrorAxis::Xy => ([0.0, 0.0, 1.0], [0.0, 0.0, 0.0]),
+            crate::TransformDialog::Mirror {
+                axis,
+                mode,
+                custom,
+                px,
+                py,
+                pz,
+                nx,
+                ny,
+                nz,
+            } => {
+                let (normal, point) = if *custom {
+                    ([*nx, *ny, *nz], [*px, *py, *pz])
+                } else {
+                    let n = match axis {
+                        crate::MirrorAxis::Yz => [1.0, 0.0, 0.0],
+                        crate::MirrorAxis::Xz => [0.0, 1.0, 0.0],
+                        crate::MirrorAxis::Xy => [0.0, 0.0, 1.0],
+                    };
+                    (n, [0.0, 0.0, 0.0])
                 };
                 app.mirror_selection(point, normal, *mode);
             }
             crate::TransformDialog::Array { count, dx, dy, dz } => {
                 app.array_linear(*count, *dx, *dy, *dz);
             }
-            crate::TransformDialog::Rotate { axis, angle_deg, mode } => {
-                let ax = match axis {
-                    crate::RotateAxis::X => 0,
-                    crate::RotateAxis::Y => 1,
-                    crate::RotateAxis::Z => 2,
-                };
+            crate::TransformDialog::Rotate {
+                axis,
+                angle_deg,
+                mode,
+                custom,
+                px,
+                py,
+                pz,
+                ax,
+                ay,
+                az,
+            } => {
                 let copy = *mode == crate::MirrorMode::Copy;
-                app.rotate_selection(ax, *angle_deg, copy);
+                if *custom {
+                    app.rotate_selection_about([*ax, *ay, *az], [*px, *py, *pz], *angle_deg, copy);
+                } else {
+                    let ax_idx = match axis {
+                        crate::RotateAxis::X => 0,
+                        crate::RotateAxis::Y => 1,
+                        crate::RotateAxis::Z => 2,
+                    };
+                    app.rotate_selection(ax_idx, *angle_deg, copy);
+                }
             }
-            crate::TransformDialog::Scale { sx, sy, sz } => {
-                app.scale_selection(*sx, *sy, *sz);
+            crate::TransformDialog::Scale {
+                sx,
+                sy,
+                sz,
+                custom_center,
+                cx,
+                cy,
+                cz,
+            } => {
+                if *custom_center {
+                    app.scale_selection_about([*cx, *cy, *cz], *sx, *sy, *sz);
+                } else {
+                    app.scale_selection(*sx, *sy, *sz);
+                }
             }
             crate::TransformDialog::PolarArray { count, axis, total_deg } => {
                 let ax = match axis {

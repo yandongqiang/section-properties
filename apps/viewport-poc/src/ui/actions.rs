@@ -1697,6 +1697,11 @@ impl ViewportApp {
 
     /// Scale selected nodes by (sx, sy, sz) about the origin.  Undoable.
     pub(crate) fn scale_selection(&mut self, sx: f64, sy: f64, sz: f64) {
+        self.scale_selection_about([0.0, 0.0, 0.0], sx, sy, sz);
+    }
+
+    /// Scale selected nodes by (sx, sy, sz) about `center`.  Undoable.
+    pub(crate) fn scale_selection_about(&mut self, center: [f64; 3], sx: f64, sy: f64, sz: f64) {
         let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
         if node_ids.is_empty() {
             self.messages
@@ -1711,9 +1716,9 @@ impl ViewportApp {
         let mut moved = 0usize;
         for nid in &node_ids {
             if let Some(node) = candidate.node(*nid) {
-                let nx = node.x * sx;
-                let ny = node.y * sy;
-                let nz = node.z * sz;
+                let nx = center[0] + (node.x - center[0]) * sx;
+                let ny = center[1] + (node.y - center[1]) * sy;
+                let nz = center[2] + (node.z - center[2]) * sz;
                 if candidate.update_node(*nid, nx, ny, nz).is_ok() {
                     moved += 1;
                 }
@@ -1723,6 +1728,148 @@ impl ViewportApp {
             self.commit_edit(candidate, format!("Scale {moved} node(s)"));
             self.messages
                 .push(AppMessage::info(format!("Scaled {moved} node(s)")));
+        }
+    }
+
+    /// Rotate selected nodes by `angle_deg` about an arbitrary axis through
+    /// `pivot`.  `axis` is a direction vector (need not be unit).  When `copy`
+    /// is true, rotated copies are created and selected.  Undoable.
+    pub(crate) fn rotate_selection_about(
+        &mut self,
+        axis: [f64; 3],
+        pivot: [f64; 3],
+        angle_deg: f64,
+        copy: bool,
+    ) {
+        let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
+        if node_ids.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Select nodes to rotate"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let alen = axis[0].hypot(axis[1]).hypot(axis[2]);
+        if alen < 1e-12 {
+            self.messages
+                .push(AppMessage::error("Rotation axis is degenerate"));
+            return;
+        }
+        let u = [axis[0] / alen, axis[1] / alen, axis[2] / alen];
+        let theta = angle_deg.to_radians();
+        let (c, s) = (theta.cos(), theta.sin());
+        let omc = 1.0 - c;
+        // Rodrigues' rotation formula: p' = pivot + R*(p - pivot)
+        let rot = |p: [f64; 3]| -> [f64; 3] {
+            let d = [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]];
+            [
+                pivot[0]
+                    + (c + u[0] * u[0] * omc) * d[0]
+                    + (u[0] * u[1] * omc - u[2] * s) * d[1]
+                    + (u[0] * u[2] * omc + u[1] * s) * d[2],
+                pivot[1]
+                    + (u[1] * u[0] * omc + u[2] * s) * d[0]
+                    + (c + u[1] * u[1] * omc) * d[1]
+                    + (u[1] * u[2] * omc - u[0] * s) * d[2],
+                pivot[2]
+                    + (u[2] * u[0] * omc - u[1] * s) * d[0]
+                    + (u[2] * u[1] * omc + u[0] * s) * d[1]
+                    + (c + u[2] * u[2] * omc) * d[2],
+            ]
+        };
+        let mut candidate = model.clone();
+        if !copy {
+            let mut moved = 0usize;
+            for nid in &node_ids {
+                if let Some(node) = candidate.node(*nid) {
+                    let rp = rot([node.x, node.y, node.z]);
+                    if candidate.update_node(*nid, rp[0], rp[1], rp[2]).is_ok() {
+                        moved += 1;
+                    }
+                }
+            }
+            if moved > 0 {
+                self.commit_edit(candidate, format!("Rotate {moved} node(s)"));
+                self.messages
+                    .push(AppMessage::info(format!("Rotated {moved} node(s)")));
+            }
+        } else {
+            let node_set: std::collections::HashSet<NodeId> = node_ids.iter().copied().collect();
+            let src_nodes: Vec<(NodeId, [f64; 3])> = node_ids
+                .iter()
+                .filter_map(|&nid| candidate.node(nid).map(|n| (nid, [n.x, n.y, n.z])))
+                .collect();
+            let src_members: Vec<crate::CopiedMember> = candidate
+                .members()
+                .iter()
+                .filter(|m| node_set.contains(&m.node_i) && node_set.contains(&m.node_j))
+                .map(|m| crate::CopiedMember {
+                    node_i: m.node_i,
+                    node_j: m.node_j,
+                    ref_vec: m.ref_vec,
+                    section: m.section,
+                    density: m.density,
+                    releases: m.releases,
+                    section_id: m.section_id,
+                    material_id: m.material_id,
+                })
+                .collect();
+            let mut id_map: std::collections::HashMap<NodeId, NodeId> =
+                std::collections::HashMap::new();
+            let mut new_node_ids: Vec<NodeId> = Vec::new();
+            let mut new_member_ids: Vec<MemberId> = Vec::new();
+            for (old_id, pos) in &src_nodes {
+                let rp = rot(*pos);
+                if let Ok(new_id) = candidate.add_node(rp[0], rp[1], rp[2]) {
+                    id_map.insert(*old_id, new_id);
+                    new_node_ids.push(new_id);
+                }
+            }
+            for cm in &src_members {
+                let (Some(&ni), Some(&nj)) = (id_map.get(&cm.node_i), id_map.get(&cm.node_j))
+                else {
+                    continue;
+                };
+                if let Ok(new_mid) = candidate.add_member(ni, nj) {
+                    new_member_ids.push(new_mid);
+                    let _ = candidate.set_member_ref_vec(new_mid, cm.ref_vec);
+                    let _ = candidate.set_member_density(new_mid, cm.density);
+                    let _ = candidate.set_member_releases(new_mid, cm.releases);
+                    let _ = candidate.set_member_section(
+                        new_mid,
+                        cm.section.E(),
+                        cm.section.G(),
+                        cm.section.area(),
+                        cm.section.iy(),
+                        cm.section.iz(),
+                        cm.section.j(),
+                    );
+                    if let Some(sid) = cm.section_id {
+                        let _ = candidate.assign_section(new_mid, sid);
+                    }
+                    if let Some(mid_mat) = cm.material_id {
+                        let _ = candidate.assign_material(new_mid, mid_mat);
+                    }
+                }
+            }
+            let nn = new_node_ids.len();
+            let nm = new_member_ids.len();
+            self.commit_edit(
+                candidate,
+                format!("Rotate-copy {nn} node(s), {nm} member(s)"),
+            );
+            self.selected = SelectionSet::default();
+            for nid in new_node_ids {
+                self.selected.add_node(nid);
+            }
+            for mid in new_member_ids {
+                self.selected.add_member(mid);
+            }
+            self.messages.push(AppMessage::info(format!(
+                "Rotated-copy {nn} node(s), {nm} member(s)"
+            )));
         }
     }
 
@@ -6295,5 +6442,68 @@ mod tests {
         // 2 original members each split into 2 = 4 members.
         assert_eq!(model.n_members(), 4, "both members divided at intersection");
         assert!(app.history.can_undo(), "break must be undoable");
+    }
+
+    #[test]
+    fn scale_about_center_moves_relative_to_center() {
+        let (mut app, a, _mid) = beam_app();
+        app.selected.add_node(a);
+        app.selected.add_node(NodeId(1));
+        // Scale by 2 about center (2, 0, 0).
+        // Node 0 at (0,0,0) → (2 + (0-2)*2, 0, 0) = (-2, 0, 0)
+        // Node 1 at (4,0,0) → (2 + (4-2)*2, 0, 0) = (6, 0, 0)
+        app.scale_selection_about([2.0, 0.0, 0.0], 2.0, 2.0, 2.0);
+        let model = app.project.model.as_ref().unwrap();
+        let n0 = model.node(a).unwrap();
+        assert!((n0.x - (-2.0)).abs() < 1e-12, "x=0 scaled about x=2 by 2 → x=-2");
+        let n1 = model.node(NodeId(1)).unwrap();
+        assert!((n1.x - 6.0).abs() < 1e-12, "x=4 scaled about x=2 by 2 → x=6");
+        assert!(app.history.can_undo(), "scale-about must be undoable");
+    }
+
+    #[test]
+    fn rotate_about_arbitrary_axis_90_deg() {
+        let (mut app, a, _mid) = beam_app();
+        app.selected.add_node(a);
+        app.selected.add_node(NodeId(1));
+        // Rotate 90° about the Y axis through the origin.
+        // Node 0 at (0,0,0) → (0,0,0)
+        // Node 1 at (4,0,0) → (0,0,-4)  [X axis rotates into -Z]
+        app.rotate_selection_about([0.0, 1.0, 0.0], [0.0, 0.0, 0.0], 90.0, false);
+        let model = app.project.model.as_ref().unwrap();
+        let n0 = model.node(a).unwrap();
+        assert!(n0.x.abs() < 1e-12 && n0.z.abs() < 1e-12, "origin stays");
+        let n1 = model.node(NodeId(1)).unwrap();
+        assert!(n1.x.abs() < 1e-12, "x→0 after 90° Y rotation");
+        assert!((n1.z - (-4.0)).abs() < 1e-12, "x=4 → z=-4 after 90° Y rotation");
+        assert!(app.history.can_undo(), "rotate-about must be undoable");
+    }
+
+    #[test]
+    fn rotate_about_pivot_point() {
+        let (mut app, a, _mid) = beam_app();
+        app.selected.add_node(a);
+        app.selected.add_node(NodeId(1));
+        // Rotate 180° about Z axis through pivot (2, 0, 0).
+        // Node 0 at (0,0,0) → (2 + (0-2)*cos180, 0 + (0-0)*cos180, 0) = (4, 0, 0)
+        // Node 1 at (4,0,0) → (2 + (4-2)*cos180, 0, 0) = (0, 0, 0)
+        app.rotate_selection_about([0.0, 0.0, 1.0], [2.0, 0.0, 0.0], 180.0, false);
+        let model = app.project.model.as_ref().unwrap();
+        let n0 = model.node(a).unwrap();
+        assert!((n0.x - 4.0).abs() < 1e-10, "x=0 rotated 180° about z through x=2 → x=4");
+        let n1 = model.node(NodeId(1)).unwrap();
+        assert!((n1.x - 0.0).abs() < 1e-10, "x=4 rotated 180° about z through x=2 → x=0");
+    }
+
+    #[test]
+    fn rotate_about_arbitrary_axis_copy_mode() {
+        let (mut app, a, _mid) = beam_app();
+        app.selected.add_node(a);
+        app.selected.add_node(NodeId(1));
+        // Rotate-copy 90° about Z through origin.
+        app.rotate_selection_about([0.0, 0.0, 1.0], [0.0, 0.0, 0.0], 90.0, true);
+        let model = app.project.model.as_ref().unwrap();
+        assert_eq!(model.n_nodes(), 4, "2 original + 2 rotated");
+        assert_eq!(model.n_members(), 2, "1 original + 1 rotated");
     }
 }

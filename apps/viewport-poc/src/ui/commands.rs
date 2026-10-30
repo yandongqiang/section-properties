@@ -1066,6 +1066,13 @@ impl ViewportApp {
                 self.transform_dialog = Some(crate::TransformDialog::Mirror {
                     axis: crate::MirrorAxis::Yz,
                     mode: crate::MirrorMode::Copy,
+                    custom: false,
+                    px: 0.0,
+                    py: 0.0,
+                    pz: 0.0,
+                    nx: 1.0,
+                    ny: 0.0,
+                    nz: 0.0,
                 });
             }
             Command::LinearArray => {
@@ -1083,6 +1090,13 @@ impl ViewportApp {
                     axis: crate::RotateAxis::Z,
                     angle_deg: 90.0,
                     mode: crate::MirrorMode::Copy,
+                    custom: false,
+                    px: 0.0,
+                    py: 0.0,
+                    pz: 0.0,
+                    ax: 0.0,
+                    ay: 0.0,
+                    az: 1.0,
                 });
             }
             Command::Scale => {
@@ -1090,6 +1104,10 @@ impl ViewportApp {
                     sx: 1.0,
                     sy: 1.0,
                     sz: 1.0,
+                    custom_center: false,
+                    cx: 0.0,
+                    cy: 0.0,
+                    cz: 0.0,
                 });
             }
             Command::PolarArray => {

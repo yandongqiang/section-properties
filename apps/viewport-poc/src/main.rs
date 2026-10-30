@@ -456,7 +456,17 @@ enum TransformDialog {
     /// Translate selection by (dx, dy, dz).
     Translate { dx: f64, dy: f64, dz: f64 },
     /// Mirror about a plane.
-    Mirror { axis: MirrorAxis, mode: MirrorMode },
+    Mirror {
+        axis: MirrorAxis,
+        mode: MirrorMode,
+        custom: bool,
+        px: f64,
+        py: f64,
+        pz: f64,
+        nx: f64,
+        ny: f64,
+        nz: f64,
+    },
     /// Linear array: `count` copies at (dx, dy, dz) spacing.
     Array {
         count: usize,
@@ -469,9 +479,24 @@ enum TransformDialog {
         axis: RotateAxis,
         angle_deg: f64,
         mode: MirrorMode,
+        custom: bool,
+        px: f64,
+        py: f64,
+        pz: f64,
+        ax: f64,
+        ay: f64,
+        az: f64,
     },
-    /// Scale selection by (sx, sy, sz) about the origin.
-    Scale { sx: f64, sy: f64, sz: f64 },
+    /// Scale selection by (sx, sy, sz) about a center point.
+    Scale {
+        sx: f64,
+        sy: f64,
+        sz: f64,
+        custom_center: bool,
+        cx: f64,
+        cy: f64,
+        cz: f64,
+    },
     /// Polar array: `count` copies rotated about `axis` through `total_deg`.
     PolarArray {
         count: usize,
