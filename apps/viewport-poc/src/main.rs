@@ -133,6 +133,8 @@ struct ViewportApp {
     drag_move: Option<DragMoveState>,
     /// Clipboard holding copied nodes and members for paste operations.
     clipboard: Option<ClipboardData>,
+    /// User-defined named selections (groups).  In-memory only.
+    named_selections: Vec<(String, SelectionSet)>,
     /// Transform dialog (translate / mirror / array), or `None` when closed.
     transform_dialog: Option<TransformDialog>,
     /// Command Palette state (Phase 159-A, Ctrl+Shift+P); in-memory only.
@@ -373,6 +375,109 @@ enum TransformDialog {
     Divide { n: usize },
     /// Merge coincident nodes within `tolerance`.
     Merge { tolerance: f64 },
+    /// Save the current selection as a named set.
+    SaveSelection { name: String },
+    /// Renumber nodes sorted by a coordinate axis.
+    Renumber { axis: RenumberAxis },
+    /// Align selected nodes to a plane perpendicular to `axis` at `value`.
+    Align { axis: AlignAxis, value: f64 },
+    /// Convert selected members to a structural type via end releases.
+    ConvertElement { kind: ElementKind },
+}
+
+/// Axis for node renumbering (sort by this coordinate).
+#[derive(Clone, Copy, PartialEq)]
+enum RenumberAxis {
+    X,
+    Y,
+    Z,
+}
+
+impl RenumberAxis {
+    fn label(self) -> &'static str {
+        match self {
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::Z => "Z",
+        }
+    }
+
+    const ALL: [RenumberAxis; 3] = [RenumberAxis::X, RenumberAxis::Y, RenumberAxis::Z];
+}
+
+/// Axis for node alignment (project onto the plane perpendicular to this axis).
+#[derive(Clone, Copy, PartialEq)]
+enum AlignAxis {
+    X,
+    Y,
+    Z,
+}
+
+impl AlignAxis {
+    fn label(self) -> &'static str {
+        match self {
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::Z => "Z",
+        }
+    }
+
+    const ALL: [AlignAxis; 3] = [AlignAxis::X, AlignAxis::Y, AlignAxis::Z];
+}
+
+/// Structural element type for end-release conversion.
+#[derive(Clone, Copy, PartialEq)]
+enum ElementKind {
+    /// Fully rigid frame (no releases).
+    Frame,
+    /// Truss: release all rotations at both ends.
+    Truss,
+    /// Pin-pin: release bending rotations at both ends, keep torsion.
+    PinPin,
+    /// Pin at end i, fixed at end j.
+    PinFixed,
+    /// Fixed at end i, pin at end j.
+    FixedPin,
+}
+
+impl ElementKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Frame => "Frame (rigid)",
+            Self::Truss => "Truss",
+            Self::PinPin => "Pin-Pin",
+            Self::PinFixed => "Pin-Fixed",
+            Self::FixedPin => "Fixed-Pin",
+        }
+    }
+
+    const ALL: [ElementKind; 5] = [
+        ElementKind::Frame,
+        ElementKind::Truss,
+        ElementKind::PinPin,
+        ElementKind::PinFixed,
+        ElementKind::FixedPin,
+    ];
+
+    /// The 12-component end-release pattern `(ux_i, uy_i, uz_i, rx_i, ry_i, rz_i,
+    /// ux_j, uy_j, uz_j, rx_j, ry_j, rz_j)`.
+    fn releases(self) -> [bool; 12] {
+        match self {
+            Self::Frame => [false; 12],
+            Self::Truss => [
+                false, false, false, true, true, true, false, false, false, true, true, true,
+            ],
+            Self::PinPin => [
+                false, false, false, false, true, true, false, false, false, false, true, true,
+            ],
+            Self::PinFixed => [
+                false, false, false, false, true, true, false, false, false, false, false, false,
+            ],
+            Self::FixedPin => [
+                false, false, false, false, false, false, false, false, false, false, true, true,
+            ],
+        }
+    }
 }
 
 /// Rotation axis selection.

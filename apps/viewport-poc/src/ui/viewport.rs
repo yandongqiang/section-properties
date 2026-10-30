@@ -1645,6 +1645,13 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
                 });
                 ui.close_menu();
             }
+            if ui.button("Align\u{2026}").clicked() {
+                app.transform_dialog = Some(crate::TransformDialog::Align {
+                    axis: crate::AlignAxis::Z,
+                    value: 0.0,
+                });
+                ui.close_menu();
+            }
             ui.separator();
             if ui.button("Add support\u{2026}").clicked() {
                 app.select_and_open(SelectionState::Node(id), WorkModule::Model);
@@ -1704,6 +1711,12 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             }
             if ui.button("Divide\u{2026}").clicked() {
                 app.transform_dialog = Some(crate::TransformDialog::Divide { n: 2 });
+                ui.close_menu();
+            }
+            if ui.button("Convert type\u{2026}").clicked() {
+                app.transform_dialog = Some(crate::TransformDialog::ConvertElement {
+                    kind: crate::ElementKind::Truss,
+                });
                 ui.close_menu();
             }
             ui.separator();
@@ -2750,6 +2763,61 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     apply = true;
                 }
             }
+            crate::TransformDialog::SaveSelection { name } => {
+                ui.heading("Save Selection as Group");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Name:");
+                    ui.text_edit_singleline(name);
+                });
+                ui.add_space(4.0);
+                if ui.button("Save").clicked() {
+                    apply = true;
+                }
+            }
+            crate::TransformDialog::Renumber { axis } => {
+                ui.heading("Renumber Nodes");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Sort by:");
+                    ui.radio_value(axis, crate::RenumberAxis::X, "X");
+                    ui.radio_value(axis, crate::RenumberAxis::Y, "Y");
+                    ui.radio_value(axis, crate::RenumberAxis::Z, "Z");
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
+            crate::TransformDialog::Align { axis, value } => {
+                ui.heading("Align Nodes to Plane");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Plane normal:");
+                    ui.radio_value(axis, crate::AlignAxis::X, "X");
+                    ui.radio_value(axis, crate::AlignAxis::Y, "Y");
+                    ui.radio_value(axis, crate::AlignAxis::Z, "Z");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Coordinate value:");
+                    ui.add(egui::DragValue::new(value).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
+            crate::TransformDialog::ConvertElement { kind } => {
+                ui.heading("Convert Element Type");
+                ui.add_space(4.0);
+                for &k in crate::ElementKind::ALL.iter() {
+                    ui.radio_value(kind, k, k.label());
+                }
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
         });
     if apply {
         match &dialog {
@@ -2792,6 +2860,30 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             crate::TransformDialog::Merge { tolerance } => {
                 app.merge_coincident_nodes(*tolerance);
+            }
+            crate::TransformDialog::SaveSelection { name } => {
+                app.save_named_selection(name.clone());
+            }
+            crate::TransformDialog::Renumber { axis } => {
+                let ax = match axis {
+                    crate::RenumberAxis::X => 0,
+                    crate::RenumberAxis::Y => 1,
+                    crate::RenumberAxis::Z => 2,
+                };
+                app.renumber_nodes(ax);
+            }
+            crate::TransformDialog::Align { axis, value } => {
+                let ax = match axis {
+                    crate::AlignAxis::X => 0,
+                    crate::AlignAxis::Y => 1,
+                    crate::AlignAxis::Z => 2,
+                };
+                app.align_nodes(ax, *value);
+            }
+            crate::TransformDialog::ConvertElement { kind } => {
+                let releases = kind.releases();
+                let label = kind.label();
+                app.convert_element_type(releases, label);
             }
         }
     } else if open {

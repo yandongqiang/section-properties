@@ -217,6 +217,43 @@ fn show_module_inspector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     }
     ui.separator();
     show_camera_section(app, ui);
+    show_named_selections(app, ui);
+}
+
+/// Named selection groups panel (P16a).
+///
+/// Lists the user-saved selection groups with Apply / Delete buttons.
+fn show_named_selections(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    if app.named_selections.is_empty() {
+        return;
+    }
+    ui.separator();
+    ui.label(theme::header(match app.lang {
+        viewport_poc::i18n::Lang::Zh => "命名选择集",
+        viewport_poc::i18n::Lang::En => "Named Selection Groups",
+    }));
+    let mut delete_idx: Option<usize> = None;
+    let mut restore_idx: Option<usize> = None;
+    for (i, (name, set)) in app.named_selections.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let count = set.len();
+            ui.label(format!("\u{25b8} {name} ({count})"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("\u{2715}").on_hover_text("Delete group").clicked() {
+                    delete_idx = Some(i);
+                }
+                if ui.button("Apply").on_hover_text("Restore this selection").clicked() {
+                    restore_idx = Some(i);
+                }
+            });
+        });
+    }
+    if let Some(idx) = restore_idx {
+        app.restore_named_selection(idx);
+    }
+    if let Some(idx) = delete_idx {
+        app.delete_named_selection(idx);
+    }
 }
 
 /// Boundary module quick-adds: Support / Nodal Load / Member Load.

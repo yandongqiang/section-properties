@@ -526,6 +526,68 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             ui.close_menu();
         }
         ui.separator();
+        // P16: advanced operations.
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::RenumberNodes),
+                egui::Button::new("Renumber nodes\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::RenumberNodes, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::AlignNodes),
+                egui::Button::new("Align nodes\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::AlignNodes, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::ConvertElementType),
+                egui::Button::new("Convert element type\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::ConvertElementType, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::BreakAtIntersection),
+                egui::Button::new("Break at intersection"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::BreakAtIntersection, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::MergeMembers),
+                egui::Button::new("Merge collinear members"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::MergeMembers, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::ImportNodesCsv),
+                egui::Button::new("Import nodes from CSV\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::ImportNodesCsv, ctx);
+            ui.close_menu();
+        }
+        ui.separator();
         // Selection tools.
         if ui
             .add_enabled(
@@ -555,6 +617,16 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::SelectMembersOnly, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::SaveSelection),
+                egui::Button::new("Save selection as group\u{2026}"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::SaveSelection, ctx);
             ui.close_menu();
         }
     });
@@ -727,6 +799,17 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.separator();
         ui.label(theme::header("Standard views"));
         for view in StandardView::ALL {
+            if ui.button(view.label()).clicked() {
+                app.execute_command(Command::StandardView(view), ctx);
+                ui.close_menu();
+            }
+        }
+        // P16: additional standard views (Back / Left / Bottom).
+        for view in [
+            StandardView::Back,
+            StandardView::Left,
+            StandardView::Bottom,
+        ] {
             if ui.button(view.label()).clicked() {
                 app.execute_command(Command::StandardView(view), ctx);
                 ui.close_menu();

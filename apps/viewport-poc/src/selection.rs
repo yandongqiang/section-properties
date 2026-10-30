@@ -204,6 +204,13 @@ impl SelectionSet {
         }
     }
 
+    /// Set the primary (last-clicked) entity, if it is in the set.
+    pub fn set_primary(&mut self, state: SelectionState) {
+        if self.contains_state(state) {
+            self.primary = Some(state);
+        }
+    }
+
     /// Remove an entity if present.  If it was the primary, the primary falls
     /// back to the last remaining entity.
     pub fn remove_state(&mut self, state: SelectionState) {

@@ -239,11 +239,26 @@ pub enum Command {
     DivideMember,
     /// Merge coincident nodes within a tolerance.
     MergeNodes,
+    // ── Batch P16: advanced GUI operations ──
+    /// Save the current selection as a named set.
+    SaveSelection,
+    /// Renumber nodes sorted by a coordinate axis.
+    RenumberNodes,
+    /// Align selected nodes to a plane.
+    AlignNodes,
+    /// Convert selected members to a structural type (Truss/Frame/Pin-Pin…).
+    ConvertElementType,
+    /// Import nodes from a CSV file.
+    ImportNodesCsv,
+    /// Break selected members at their mutual intersections.
+    BreakAtIntersection,
+    /// Merge collinear members sharing a common node.
+    MergeMembers,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 93] = [
+    pub const ALL: [Command; 103] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -275,6 +290,9 @@ impl Command {
         Command::StandardView(StandardView::Front),
         Command::StandardView(StandardView::Top),
         Command::StandardView(StandardView::Right),
+        Command::StandardView(StandardView::Back),
+        Command::StandardView(StandardView::Left),
+        Command::StandardView(StandardView::Bottom),
         Command::ToggleGrid,
         Command::ToggleGlobalAxes,
         Command::ToggleNodeLabels,
@@ -349,6 +367,14 @@ impl Command {
         Command::PolarArray,
         Command::DivideMember,
         Command::MergeNodes,
+        // Batch P16: advanced GUI operations
+        Command::SaveSelection,
+        Command::RenumberNodes,
+        Command::AlignNodes,
+        Command::ConvertElementType,
+        Command::ImportNodesCsv,
+        Command::BreakAtIntersection,
+        Command::MergeMembers,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -424,6 +450,13 @@ impl Command {
             Command::PolarArray => "edit.array_polar".into(),
             Command::DivideMember => "edit.divide_member".into(),
             Command::MergeNodes => "edit.merge_nodes".into(),
+            Command::SaveSelection => "selection.save_named".into(),
+            Command::RenumberNodes => "edit.renumber_nodes".into(),
+            Command::AlignNodes => "edit.align_nodes".into(),
+            Command::ConvertElementType => "edit.convert_element_type".into(),
+            Command::ImportNodesCsv => "file.import_nodes_csv".into(),
+            Command::BreakAtIntersection => "edit.break_at_intersection".into(),
+            Command::MergeMembers => "edit.merge_members".into(),
         }
     }
 
@@ -498,6 +531,13 @@ impl Command {
             Command::PolarArray => "Polar Array\u{2026}".into(),
             Command::DivideMember => "Divide Member\u{2026}".into(),
             Command::MergeNodes => "Merge Coincident Nodes\u{2026}".into(),
+            Command::SaveSelection => "Save Selection as Group\u{2026}".into(),
+            Command::RenumberNodes => "Renumber Nodes\u{2026}".into(),
+            Command::AlignNodes => "Align Nodes\u{2026}".into(),
+            Command::ConvertElementType => "Convert Element Type\u{2026}".into(),
+            Command::ImportNodesCsv => "Import Nodes from CSV\u{2026}".into(),
+            Command::BreakAtIntersection => "Break at Intersection".into(),
+            Command::MergeMembers => "Merge Collinear Members".into(),
         }
     }
 
@@ -548,7 +588,8 @@ impl Command {
             Command::SelectAll
             | Command::InvertSelection
             | Command::SelectNodesOnly
-            | Command::SelectMembersOnly => CommandCategory::Selection,
+            | Command::SelectMembersOnly
+            | Command::SaveSelection => CommandCategory::Selection,
             Command::AddSupport
             | Command::AddNodeLoad
             | Command::AddMemberLoad
@@ -569,8 +610,14 @@ impl Command {
             | Command::Rotate
             | Command::Scale
             | Command::PolarArray
-            | Command::DivideMember
-            | Command::MergeNodes => CommandCategory::Edit,
+            |             Command::DivideMember
+            | Command::MergeNodes
+            | Command::RenumberNodes
+            | Command::AlignNodes
+            | Command::ConvertElementType
+            | Command::BreakAtIntersection
+            | Command::MergeMembers => CommandCategory::Edit,
+            Command::ImportNodesCsv => CommandCategory::File,
         }
     }
 
@@ -591,6 +638,9 @@ impl Command {
             Command::StandardView(StandardView::Front) => Some("2"),
             Command::StandardView(StandardView::Top) => Some("3"),
             Command::StandardView(StandardView::Right) => Some("4"),
+            Command::StandardView(StandardView::Back) => Some("5"),
+            Command::StandardView(StandardView::Left) => Some("6"),
+            Command::StandardView(StandardView::Bottom) => Some("7"),
             Command::SelectAll => Some("Ctrl+A"),
             Command::ToggleBottomDock => Some("Ctrl+M"),
             Command::ToggleRightPanel => Some("Ctrl+I"),
@@ -763,6 +813,64 @@ impl ViewportApp {
                 }
             }
             Command::Paste => self.clipboard.is_none().then_some("Clipboard is empty"),
+            Command::SaveSelection => {
+                if self.selected.is_empty() {
+                    Some("Nothing is selected")
+                } else {
+                    None
+                }
+            }
+            Command::RenumberNodes => {
+                if self
+                    .project
+                    .model
+                    .as_ref()
+                    .map(|m| m.nodes().len())
+                    .unwrap_or(0)
+                    < 2
+                {
+                    Some("Need at least two nodes")
+                } else {
+                    None
+                }
+            }
+            Command::AlignNodes => {
+                if self.project.model.is_none() {
+                    Some("No model loaded")
+                } else if self.selected.node_count() < 2 {
+                    Some("Select at least two nodes")
+                } else {
+                    None
+                }
+            }
+            Command::ConvertElementType => {
+                if self.project.model.is_none() {
+                    Some("No model loaded")
+                } else if self.selected.members().is_empty() {
+                    Some("Select at least one member")
+                } else {
+                    None
+                }
+            }
+            Command::ImportNodesCsv => None,
+            Command::BreakAtIntersection => {
+                if self.project.model.is_none() {
+                    Some("No model loaded")
+                } else if self.selected.members().len() < 2 {
+                    Some("Select at least two members")
+                } else {
+                    None
+                }
+            }
+            Command::MergeMembers => {
+                if self.project.model.is_none() {
+                    Some("No model loaded")
+                } else if self.selected.members().is_empty() {
+                    Some("Select at least one member")
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
@@ -948,6 +1056,31 @@ impl ViewportApp {
             Command::MergeNodes => {
                 self.transform_dialog = Some(crate::TransformDialog::Merge { tolerance: 0.001 });
             }
+            // ── Batch P16: advanced GUI operations ──
+            Command::SaveSelection => {
+                self.transform_dialog = Some(crate::TransformDialog::SaveSelection {
+                    name: format!("Group {}", self.named_selections.len() + 1),
+                });
+            }
+            Command::RenumberNodes => {
+                self.transform_dialog = Some(crate::TransformDialog::Renumber {
+                    axis: crate::RenumberAxis::X,
+                });
+            }
+            Command::AlignNodes => {
+                self.transform_dialog = Some(crate::TransformDialog::Align {
+                    axis: crate::AlignAxis::Z,
+                    value: 0.0,
+                });
+            }
+            Command::ConvertElementType => {
+                self.transform_dialog = Some(crate::TransformDialog::ConvertElement {
+                    kind: crate::ElementKind::Truss,
+                });
+            }
+            Command::ImportNodesCsv => self.import_nodes_csv(ctx),
+            Command::BreakAtIntersection => self.break_at_intersection(),
+            Command::MergeMembers => self.merge_collinear_members(),
         }
     }
 }

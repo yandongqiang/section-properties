@@ -101,6 +101,7 @@ impl ViewportApp {
             box_select_start: None,
             drag_move: None,
             clipboard: None,
+            named_selections: Vec::new(),
             transform_dialog: None,
             palette: super::palette::PaletteState::default(),
             new_case_name: String::new(),
@@ -617,6 +618,37 @@ impl ViewportApp {
     pub(crate) fn select_members_only(&mut self) {
         let mut set = self.selected.clone();
         set.clear_nodes();
+        self.set_selection(set);
+    }
+
+    /// Cycle the primary (last-clicked) entity through the selection.
+    ///
+    /// Tab rotates the primary so the inspector / diagrams jump to the next
+    /// entity in the set — matching Midas Gen NX's Tab behaviour.
+    pub(crate) fn cycle_primary_selection(&mut self) {
+        if self.selected.len() < 2 {
+            return;
+        }
+        let current = self.selected.primary();
+        let nodes = self.selected.nodes();
+        let members = self.selected.members();
+        // Build the ordered list of selected entities.
+        let mut all: Vec<SelectionState> = Vec::with_capacity(nodes.len() + members.len());
+        for &n in nodes {
+            all.push(SelectionState::Node(n));
+        }
+        for &m in members {
+            all.push(SelectionState::Member(m));
+        }
+        // Find the current primary and advance to the next.
+        let next = if let Some(idx) = all.iter().position(|&s| s == current) {
+            all[(idx + 1) % all.len()]
+        } else {
+            all[0]
+        };
+        // Rebuild the selection set with the new primary.
+        let mut set = self.selected.clone();
+        set.set_primary(next);
         self.set_selection(set);
     }
 
@@ -1787,6 +1819,481 @@ impl ViewportApp {
         } else {
             self.messages
                 .push(AppMessage::info("No coincident nodes found"));
+        }
+    }
+
+    // ── Batch P16: advanced GUI operations ──────────────────────────────
+
+    /// Save the current selection as a named group.
+    pub(crate) fn save_named_selection(&mut self, name: String) {
+        if self.selected.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Nothing is selected"));
+            return;
+        }
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Group name is empty"));
+            return;
+        }
+        self.named_selections
+            .push((name.clone(), self.selected.clone()));
+        self.messages
+            .push(AppMessage::info(format!("Saved selection as \"{name}\"")));
+    }
+
+    /// Restore (apply) a named selection by index.
+    pub(crate) fn restore_named_selection(&mut self, index: usize) {
+        if let Some((name, set)) = self.named_selections.get(index) {
+            let set = set.clone();
+            let name = name.clone();
+            self.set_selection(set);
+            self.messages
+                .push(AppMessage::info(format!("Restored selection \"{name}\"")));
+        }
+    }
+
+    /// Delete a named selection by index.
+    pub(crate) fn delete_named_selection(&mut self, index: usize) {
+        if index < self.named_selections.len() {
+            let (name, _) = self.named_selections.remove(index);
+            self.messages
+                .push(AppMessage::info(format!("Deleted group \"{name}\"")));
+        }
+    }
+
+    /// Renumber nodes by sorting along a coordinate axis (0=X, 1=Y, 2=Z).
+    ///
+    /// Rebuilds the model so node IDs follow the sorted order.  Undoable.
+    pub(crate) fn renumber_nodes(&mut self, axis: usize) {
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let nodes: Vec<(NodeId, [f64; 3])> = model
+            .nodes()
+            .iter()
+            .map(|n| (n.id, [n.x, n.y, n.z]))
+            .collect();
+        if nodes.len() < 2 {
+            self.messages
+                .push(AppMessage::warning("Need at least two nodes"));
+            return;
+        }
+        let mut sorted = nodes.clone();
+        sorted.sort_by(|a, b| {
+            a.1[axis]
+                .partial_cmp(&b.1[axis])
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    a.1[(axis + 1) % 3]
+                        .partial_cmp(&b.1[(axis + 1) % 3])
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| {
+                    a.1[(axis + 2) % 3]
+                        .partial_cmp(&b.1[(axis + 2) % 3])
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+        // Build old→new ID mapping.
+        let mut id_map = std::collections::HashMap::new();
+        for (new_idx, (old_id, _)) in sorted.iter().enumerate() {
+            id_map.insert(*old_id, NodeId(new_idx as u32));
+        }
+        // Rebuild the model with renumbered nodes.
+        let mut candidate = EditModel::new();
+        for (_, pos) in &sorted {
+            let _ = candidate.add_node(pos[0], pos[1], pos[2]);
+        }
+        // Copy members with remapped node IDs.
+        for m in model.members() {
+            let new_ni = id_map[&m.node_i];
+            let new_nj = id_map[&m.node_j];
+            if new_ni == new_nj {
+                continue;
+            }
+            if let Ok(new_mid) = candidate.add_member(new_ni, new_nj) {
+                let _ = candidate.set_member_ref_vec(new_mid, m.ref_vec);
+                let _ = candidate.set_member_density(new_mid, m.density);
+                let _ = candidate.set_member_releases(new_mid, m.releases);
+                let _ = candidate.set_member_section(
+                    new_mid,
+                    m.section.E(),
+                    m.section.G(),
+                    m.section.area(),
+                    m.section.iy(),
+                    m.section.iz(),
+                    m.section.j(),
+                );
+                if let Some(sid) = m.section_id {
+                    let _ = candidate.assign_section(new_mid, sid);
+                }
+                if let Some(mid) = m.material_id {
+                    let _ = candidate.assign_material(new_mid, mid);
+                }
+            }
+        }
+        // Copy supports.
+        for (node_id, support) in model.supports() {
+            if let Some(&new_id) = id_map.get(node_id) {
+                let _ = candidate.set_support(new_id, support.clone());
+            }
+        }
+        let axis_name = ["X", "Y", "Z"][axis.min(2)];
+        self.commit_edit(candidate, format!("Renumber nodes by {axis_name}"));
+        self.messages
+            .push(AppMessage::info(format!("Renumbered {} nodes by {axis_name}", sorted.len())));
+    }
+
+    /// Align selected nodes to a plane perpendicular to `axis` at `value`.
+    ///
+    /// Sets the selected nodes' coordinate along `axis` to `value`.  Undoable.
+    pub(crate) fn align_nodes(&mut self, axis: usize, value: f64) {
+        let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
+        if node_ids.len() < 2 {
+            self.messages
+                .push(AppMessage::warning("Select at least two nodes"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        for nid in &node_ids {
+            let Some(node) = candidate.node(*nid) else {
+                continue;
+            };
+            let (x, y, z) = match axis {
+                0 => (value, node.y, node.z),
+                1 => (node.x, value, node.z),
+                _ => (node.x, node.y, value),
+            };
+            let _ = candidate.update_node(*nid, x, y, z);
+        }
+        let axis_name = ["X", "Y", "Z"][axis.min(2)];
+        self.commit_edit(candidate, format!("Align {axis_name}={value}"));
+        self.messages
+            .push(AppMessage::info(format!("Aligned {} nodes to {axis_name}={value}", node_ids.len())));
+    }
+
+    /// Convert selected members to a structural type by setting end releases.
+    pub(crate) fn convert_element_type(&mut self, releases: [bool; 12], kind_label: &str) {
+        let member_ids: Vec<MemberId> = self.selected.members().to_vec();
+        if member_ids.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Select members to convert"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        for mid in &member_ids {
+            let _ = candidate.set_member_releases(*mid, releases);
+        }
+        self.commit_edit(
+            candidate,
+            format!("Convert {} member(s) to {kind_label}", member_ids.len()),
+        );
+        self.messages.push(AppMessage::info(format!(
+            "Converted {} member(s) to {kind_label}",
+            member_ids.len()
+        )));
+    }
+
+    /// Import nodes from a CSV file (x,y,z per line).  Opens a file dialog.
+    pub(crate) fn import_nodes_csv(&mut self, _ctx: &egui::Context) {
+        let Some(path) = open_csv_dialog() else {
+            self.messages.push(AppMessage::warning(
+                "No file selected or dialog unavailable",
+            ));
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            self.messages
+                .push(AppMessage::error("Could not read the CSV file"));
+            return;
+        };
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        let mut imported = 0usize;
+        let mut skipped = 0usize;
+        for (line_no, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = line.split(',').collect();
+            if parts.len() < 3 {
+                skipped += 1;
+                continue;
+            }
+            let parse = || -> Option<(f64, f64, f64)> {
+                let x = parts[0].trim().parse().ok()?;
+                let y = parts[1].trim().parse().ok()?;
+                let z = parts[2].trim().parse().ok()?;
+                Some((x, y, z))
+            };
+            match parse() {
+                Some((x, y, z)) => {
+                    if candidate.add_node(x, y, z).is_ok() {
+                        imported += 1;
+                    } else {
+                        skipped += 1;
+                    }
+                }
+                None => {
+                    skipped += 1;
+                }
+            }
+            let _ = line_no;
+        }
+        if imported > 0 {
+            self.commit_edit(candidate, format!("Import {imported} nodes from CSV"));
+            self.messages.push(AppMessage::info(format!(
+                "Imported {imported} nodes from CSV ({skipped} skipped)"
+            )));
+        } else {
+            self.messages
+                .push(AppMessage::warning("No valid nodes found in CSV"));
+        }
+    }
+
+    /// Break selected members at their mutual intersection points.
+    ///
+    /// For each pair of coplanar members that intersect at an interior point,
+    /// a node is inserted at the intersection and both members are divided.
+    /// Undoable.
+    pub(crate) fn break_at_intersection(&mut self) {
+        let member_ids: Vec<MemberId> = self.selected.members().to_vec();
+        if member_ids.len() < 2 {
+            self.messages
+                .push(AppMessage::warning("Select at least two members"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        let mut breaks = 0usize;
+        // Collect member endpoint positions.
+        let segments: Vec<(MemberId, [f64; 3], [f64; 3])> = member_ids
+            .iter()
+            .filter_map(|&mid| {
+                let m = candidate.member(mid)?;
+                let pi = candidate.node(m.node_i)?;
+                let pj = candidate.node(m.node_j)?;
+                Some((mid, [pi.x, pi.y, pi.z], [pj.x, pj.y, pj.z]))
+            })
+            .collect();
+        // Test each pair for intersection.
+        let mut intersections: Vec<([f64; 3], MemberId, MemberId)> = Vec::new();
+        for i in 0..segments.len() {
+            for j in (i + 1)..segments.len() {
+                let (mid_a, pa0, pa1) = segments[i];
+                let (mid_b, pb0, pb1) = segments[j];
+                if let Some(pt) = segment_intersection_3d(pa0, pa1, pb0, pb1) {
+                    intersections.push((pt, mid_a, mid_b));
+                }
+            }
+        }
+        for (pt, mid_a, mid_b) in &intersections {
+            let new_node = match candidate.add_node(pt[0], pt[1], pt[2]) {
+                Ok(id) => id,
+                Err(_) => continue,
+            };
+            for &mid in &[*mid_a, *mid_b] {
+                let Some(m) = candidate.member(mid) else {
+                    continue;
+                };
+                let (ni, nj) = (m.node_i, m.node_j);
+                let ref_vec = m.ref_vec;
+                let section = m.section;
+                let density = m.density;
+                let releases = m.releases;
+                let section_id = m.section_id;
+                let material_id = m.material_id;
+                let _ = candidate.delete_member(mid);
+                for (a, b) in [(ni, new_node), (new_node, nj)] {
+                    if a == b {
+                        continue;
+                    }
+                    if let Ok(new_mid) = candidate.add_member(a, b) {
+                        breaks += 1;
+                        let _ = candidate.set_member_ref_vec(new_mid, ref_vec);
+                        let _ = candidate.set_member_density(new_mid, density);
+                        let _ = candidate.set_member_releases(new_mid, releases);
+                        let _ = candidate.set_member_section(
+                            new_mid,
+                            section.E(),
+                            section.G(),
+                            section.area(),
+                            section.iy(),
+                            section.iz(),
+                            section.j(),
+                        );
+                        if let Some(sid) = section_id {
+                            let _ = candidate.assign_section(new_mid, sid);
+                        }
+                        if let Some(mid) = material_id {
+                            let _ = candidate.assign_material(new_mid, mid);
+                        }
+                    }
+                }
+            }
+        }
+        if breaks > 0 {
+            self.commit_edit(candidate, format!("Break at {breaks} intersection(s)"));
+            self.messages
+                .push(AppMessage::info(format!("Broke {breaks} member(s) at intersections")));
+        } else {
+            self.messages
+                .push(AppMessage::info("No intersections found among selected members"));
+        }
+    }
+
+    /// Merge collinear members that share a common intermediate node.
+    ///
+    /// Two members are merged when they share an end node, are collinear
+    /// (within a small angle tolerance), and have matching section properties.
+    /// The shared node is removed and a single member spans the combined length.
+    /// Undoable.
+    pub(crate) fn merge_collinear_members(&mut self) {
+        let member_ids: Vec<MemberId> = self.selected.members().to_vec();
+        if member_ids.is_empty() {
+            self.messages
+                .push(AppMessage::warning("Select members to merge"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        let mut merged = 0usize;
+        // Build a list of (mid, ni, nj) to process.
+        let mut work_list: Vec<(MemberId, NodeId, NodeId)> = member_ids
+            .iter()
+            .filter_map(|&mid| {
+                let m = candidate.member(mid)?;
+                Some((mid, m.node_i, m.node_j))
+            })
+            .collect();
+        // Sort by member ID descending so deletion doesn't shift lower IDs.
+        work_list.sort_by(|a, b| b.0 .0.cmp(&a.0 .0));
+        for i in 0..work_list.len() {
+            for j in (i + 1)..work_list.len() {
+                let (mid_a, ai, aj) = work_list[i];
+                let (mid_b, bi, bj) = work_list[j];
+                // Find the shared node and the two outer nodes.
+                let (shared, outer_a, outer_b) = if ai == bi {
+                    (ai, aj, bj)
+                } else if ai == bj {
+                    (ai, aj, bi)
+                } else if aj == bi {
+                    (aj, ai, bj)
+                } else if aj == bj {
+                    (aj, ai, bi)
+                } else {
+                    continue;
+                };
+                // Check collinearity: the shared node should lie between
+                // the two outer nodes on a straight line.
+                let Some(p_shared) = candidate.node(shared) else {
+                    continue;
+                };
+                let Some(p_a) = candidate.node(outer_a) else {
+                    continue;
+                };
+                let Some(p_b) = candidate.node(outer_b) else {
+                    continue;
+                };
+                let d1 = [
+                    p_shared.x - p_a.x,
+                    p_shared.y - p_a.y,
+                    p_shared.z - p_a.z,
+                ];
+                let d2 = [
+                    p_b.x - p_shared.x,
+                    p_b.y - p_shared.y,
+                    p_b.z - p_shared.z,
+                ];
+                let len1 = d1[0].hypot(d1[1]).hypot(d1[2]);
+                let len2 = d2[0].hypot(d2[1]).hypot(d2[2]);
+                if len1 < 1e-12 || len2 < 1e-12 {
+                    continue;
+                }
+                let dot = d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2];
+                let cos_angle = dot / (len1 * len2);
+                if (cos_angle - 1.0).abs() > 1e-6 {
+                    continue;
+                }
+                // Check matching section properties.
+                let (Some(ma), Some(mb)) = (candidate.member(mid_a), candidate.member(mid_b))
+                else {
+                    continue;
+                };
+                if (ma.section.E() - mb.section.E()).abs() > 1e-6
+                    || (ma.section.G() - mb.section.G()).abs() > 1e-6
+                    || (ma.section.area() - mb.section.area()).abs() > 1e-12
+                    || (ma.section.iy() - mb.section.iy()).abs() > 1e-12
+                    || (ma.section.iz() - mb.section.iz()).abs() > 1e-12
+                    || (ma.section.j() - mb.section.j()).abs() > 1e-12
+                    || (ma.density - mb.density).abs() > 1e-12
+                    || ma.releases != mb.releases
+                {
+                    continue;
+                }
+                let ref_vec = ma.ref_vec;
+                let section = ma.section;
+                let density = ma.density;
+                let releases = ma.releases;
+                let section_id = ma.section_id;
+                let material_id = ma.material_id;
+                // Delete both original members and the shared node.
+                let _ = candidate.delete_member(mid_a);
+                let _ = candidate.delete_member(mid_b);
+                let _ = candidate.delete_node(shared);
+                // Create the merged member.
+                if let Ok(new_mid) = candidate.add_member(outer_a, outer_b) {
+                    merged += 1;
+                    let _ = candidate.set_member_ref_vec(new_mid, ref_vec);
+                    let _ = candidate.set_member_density(new_mid, density);
+                    let _ = candidate.set_member_releases(new_mid, releases);
+                    let _ = candidate.set_member_section(
+                        new_mid,
+                        section.E(),
+                        section.G(),
+                        section.area(),
+                        section.iy(),
+                        section.iz(),
+                        section.j(),
+                    );
+                    if let Some(sid) = section_id {
+                        let _ = candidate.assign_section(new_mid, sid);
+                    }
+                    if let Some(mid) = material_id {
+                        let _ = candidate.assign_material(new_mid, mid);
+                    }
+                }
+                break;
+            }
+        }
+        if merged > 0 {
+            self.commit_edit(candidate, format!("Merge {merged} member(s)"));
+            self.messages
+                .push(AppMessage::info(format!("Merged {merged} collinear member(s)")));
+        } else {
+            self.messages
+                .push(AppMessage::info("No collinear members found to merge"));
         }
     }
 
@@ -4065,6 +4572,20 @@ impl ViewportApp {
             if ctx.input(|i| i.key_pressed(egui::Key::Num4)) {
                 self.set_standard_view(StandardView::Right);
             }
+            // P16: Num5/6/7 for Back/Left/Bottom standard views.
+            if ctx.input(|i| i.key_pressed(egui::Key::Num5)) {
+                self.set_standard_view(StandardView::Back);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Num6)) {
+                self.set_standard_view(StandardView::Left);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Num7)) {
+                self.set_standard_view(StandardView::Bottom);
+            }
+            // P16: Tab cycles the primary selection through the selected set.
+            if ctx.input(|i| i.key_pressed(egui::Key::Tab) && !i.modifiers.ctrl) {
+                self.cycle_primary_selection();
+            }
         }
     }
 }
@@ -4226,6 +4747,71 @@ fn pick_csv_file(start_dir: Option<&std::path::Path>, default_name: Option<&str>
         }
         None => DialogOutcome::Cancelled,
     }
+}
+
+/// Show a native file dialog to pick a CSV file for node import.
+fn open_csv_dialog() -> Option<std::path::PathBuf> {
+    if !native_dialogs_available() {
+        return None;
+    }
+    rfd::FileDialog::new()
+        .add_filter("CSV files", &["csv"])
+        .add_filter("All files", &["*"])
+        .pick_file()
+}
+
+/// Compute the intersection point of two 3-D segments, if it lies in the
+/// interior of both (not at an endpoint).  The segments must be coplanar.
+fn segment_intersection_3d(
+    a0: [f64; 3],
+    a1: [f64; 3],
+    b0: [f64; 3],
+    b1: [f64; 3],
+) -> Option<[f64; 3]> {
+    let da = [a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]];
+    let db = [b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]];
+    let dc = [b0[0] - a0[0], b0[1] - a0[1], b0[2] - a0[2]];
+    // Cross product da × db.
+    let cross = [
+        da[1] * db[2] - da[2] * db[1],
+        da[2] * db[0] - da[0] * db[2],
+        da[0] * db[1] - da[1] * db[0],
+    ];
+    let cross_len = cross[0].hypot(cross[1]).hypot(cross[2]);
+    if cross_len < 1e-12 {
+        return None;
+    }
+    // Coplanarity check: dc · (da × db) ≈ 0.
+    if (dc[0] * cross[0] + dc[1] * cross[1] + dc[2] * cross[2]).abs() > 1e-9 * cross_len {
+        return None;
+    }
+    // Solve a0 + s*da = b0 + t*db  →  s*da - t*db = dc.
+    // Use the normal of the plane containing both segments.
+    let s = if cross[0].abs() >= cross[1].abs() && cross[0].abs() >= cross[2].abs() {
+        (dc[1] * db[2] - dc[2] * db[1]) / cross[0]
+    } else if cross[1].abs() >= cross[2].abs() {
+        (dc[2] * db[0] - dc[0] * db[2]) / cross[1]
+    } else {
+        (dc[0] * db[1] - dc[1] * db[0]) / cross[2]
+    };
+    let t = if da[0].abs() >= da[1].abs() && da[0].abs() >= da[2].abs() {
+        (da[0] * s - dc[0]) / db[0]
+    } else if da[1].abs() >= da[2].abs() {
+        (da[1] * s - dc[1]) / db[1]
+    } else if db[2].abs() > 1e-12 {
+        (da[2] * s - dc[2]) / db[2]
+    } else {
+        return None;
+    };
+    // Must be in the interior of both segments (not at endpoints).
+    if s <= 1e-9 || s >= 1.0 - 1e-9 || t <= 1e-9 || t >= 1.0 - 1e-9 {
+        return None;
+    }
+    Some([
+        a0[0] + s * da[0],
+        a0[1] + s * da[1],
+        a0[2] + s * da[2],
+    ])
 }
 
 #[cfg(test)]
@@ -5201,5 +5787,196 @@ mod tests {
         assert!((recovered[0] - world[0]).abs() < 1e-6, "x round-trip");
         assert!((recovered[1] - world[1]).abs() < 1e-6, "y round-trip");
         assert!((recovered[2] - world[2]).abs() < 1e-6, "z round-trip");
+    }
+
+    // ── P16 tests ─────────────────────────────────────────────────────
+
+    #[test]
+    fn segment_intersection_3d_finds_crossing() {
+        // Two segments crossing at (1, 1, 0) in the XY plane.
+        let a0 = [0.0, 0.0, 0.0];
+        let a1 = [2.0, 2.0, 0.0];
+        let b0 = [0.0, 2.0, 0.0];
+        let b1 = [2.0, 0.0, 0.0];
+        let pt = segment_intersection_3d(a0, a1, b0, b1).expect("segments cross");
+        assert!((pt[0] - 1.0).abs() < 1e-9);
+        assert!((pt[1] - 1.0).abs() < 1e-9);
+        assert!((pt[2] - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn segment_intersection_3d_rejects_parallel() {
+        let a0 = [0.0, 0.0, 0.0];
+        let a1 = [2.0, 0.0, 0.0];
+        let b0 = [0.0, 1.0, 0.0];
+        let b1 = [2.0, 1.0, 0.0];
+        assert!(segment_intersection_3d(a0, a1, b0, b1).is_none());
+    }
+
+    #[test]
+    fn segment_intersection_3d_rejects_endpoint() {
+        // Segments sharing an endpoint — not an interior intersection.
+        let a0 = [0.0, 0.0, 0.0];
+        let a1 = [1.0, 0.0, 0.0];
+        let b0 = [1.0, 0.0, 0.0];
+        let b1 = [2.0, 0.0, 0.0];
+        assert!(segment_intersection_3d(a0, a1, b0, b1).is_none());
+    }
+
+    #[test]
+    fn segment_intersection_3d_rejects_skew() {
+        // Skew lines in 3-D (not coplanar).
+        let a0 = [0.0, 0.0, 0.0];
+        let a1 = [1.0, 0.0, 0.0];
+        let b0 = [0.5, 1.0, 1.0];
+        let b1 = [0.5, 1.0, -1.0];
+        assert!(segment_intersection_3d(a0, a1, b0, b1).is_none());
+    }
+
+    #[test]
+    fn save_and_restore_named_selection() {
+        let (mut app, a, mid) = beam_app();
+        app.selected.add_node(a);
+        app.selected.add_member(mid);
+        app.save_named_selection("test-group".into());
+        assert_eq!(app.named_selections.len(), 1);
+        assert_eq!(app.named_selections[0].0, "test-group");
+        // Clear and restore.
+        app.clear_selection();
+        assert!(app.selected.is_empty());
+        app.restore_named_selection(0);
+        assert!(app.selected.contains_node(a));
+        assert!(app.selected.contains_member(mid));
+    }
+
+    #[test]
+    fn delete_named_selection() {
+        let (mut app, a, _mid) = beam_app();
+        app.selected.add_node(a);
+        app.save_named_selection("to-delete".into());
+        assert_eq!(app.named_selections.len(), 1);
+        app.delete_named_selection(0);
+        assert!(app.named_selections.is_empty());
+    }
+
+    #[test]
+    fn renumber_nodes_sorts_by_x() {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let _ = m.add_node(3.0, 0.0, 0.0); // N0 at x=3
+        let _ = m.add_node(1.0, 0.0, 0.0); // N1 at x=1
+        let _ = m.add_node(2.0, 0.0, 0.0); // N2 at x=2
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+        app.renumber_nodes(0); // sort by X
+        let model = app.project.model.as_ref().unwrap();
+        // After renumbering, N0 should be at x=1, N1 at x=2, N2 at x=3.
+        assert!((model.node(NodeId(0)).unwrap().x - 1.0).abs() < 1e-12);
+        assert!((model.node(NodeId(1)).unwrap().x - 2.0).abs() < 1e-12);
+        assert!((model.node(NodeId(2)).unwrap().x - 3.0).abs() < 1e-12);
+        assert!(app.history.can_undo(), "renumber must be undoable");
+    }
+
+    #[test]
+    fn align_nodes_sets_coordinate() {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 1.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 3.0).unwrap();
+        let _ = m.add_member(a, b).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+        app.selected.add_node(a);
+        app.selected.add_node(b);
+        app.align_nodes(2, 0.0); // align Z=0
+        let model = app.project.model.as_ref().unwrap();
+        assert!((model.node(a).unwrap().z - 0.0).abs() < 1e-12);
+        assert!((model.node(b).unwrap().z - 0.0).abs() < 1e-12);
+        assert!(app.history.can_undo(), "align must be undoable");
+    }
+
+    #[test]
+    fn convert_element_type_sets_releases() {
+        let (mut app, _a, mid) = beam_app();
+        app.selected.add_member(mid);
+        // Convert to truss: release all rotations at both ends.
+        let truss_releases = [
+            false, false, false, true, true, true, false, false, false, true, true, true,
+        ];
+        app.convert_element_type(truss_releases, "Truss");
+        let model = app.project.model.as_ref().unwrap();
+        let releases = model.member_releases(mid).unwrap();
+        assert_eq!(releases, truss_releases);
+        assert!(app.history.can_undo(), "convert must be undoable");
+    }
+
+    #[test]
+    fn cycle_primary_selection_advances() {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(1.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let _ = m.add_member(a, b).unwrap();
+        let _ = m.add_member(b, c).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+        app.selected.add_node(a);
+        app.selected.add_node(b);
+        app.selected.add_node(c);
+        // Primary should be c (last added).
+        assert_eq!(app.selected.primary(), SelectionState::Node(c));
+        // Cycle: c → a.
+        app.cycle_primary_selection();
+        assert_eq!(app.selected.primary(), SelectionState::Node(a));
+        // Cycle: a → b.
+        app.cycle_primary_selection();
+        assert_eq!(app.selected.primary(), SelectionState::Node(b));
+    }
+
+    #[test]
+    fn merge_collinear_members_combines_two() {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(2.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let m1 = m.add_member(a, b).unwrap();
+        let m2 = m.add_member(b, c).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+        app.selected.add_member(m1);
+        app.selected.add_member(m2);
+        app.merge_collinear_members();
+        let model = app.project.model.as_ref().unwrap();
+        // The shared node b should be gone, and there should be one member
+        // spanning a→c.
+        assert_eq!(model.n_nodes(), 2, "shared node removed");
+        assert_eq!(model.n_members(), 1, "two members merged into one");
+        assert!(app.history.can_undo(), "merge must be undoable");
+    }
+
+    #[test]
+    fn break_at_intersection_divides_both() {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        // Two members crossing at (1, 1, 0).
+        let a = m.add_node(0.0, 1.0, 0.0).unwrap();
+        let b = m.add_node(2.0, 1.0, 0.0).unwrap();
+        let c = m.add_node(1.0, 0.0, 0.0).unwrap();
+        let d = m.add_node(1.0, 2.0, 0.0).unwrap();
+        let m1 = m.add_member(a, b).unwrap();
+        let m2 = m.add_member(c, d).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.rebuild_scene();
+        app.selected.add_member(m1);
+        app.selected.add_member(m2);
+        app.break_at_intersection();
+        let model = app.project.model.as_ref().unwrap();
+        // 4 original + 1 intersection node = 5 nodes.
+        assert_eq!(model.n_nodes(), 5, "intersection node added");
+        // 2 original members each split into 2 = 4 members.
+        assert_eq!(model.n_members(), 4, "both members divided at intersection");
+        assert!(app.history.can_undo(), "break must be undoable");
     }
 }
