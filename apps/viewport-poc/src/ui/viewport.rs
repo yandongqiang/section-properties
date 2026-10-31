@@ -14,7 +14,7 @@ use viewport_poc::display::{
     ContourQuantity, ResultViewMode, contour_band_color, contour_values, fmt_eng, magnitude_color,
     max_abs, normalize,
 };
-use viewport_poc::edit_model::{MemberPointLoad3D, SupportSpec};
+use viewport_poc::edit_model::{EditModel, MemberPointLoad3D, SupportSpec};
 use viewport_poc::project;
 use viewport_poc::scene::ViewportScene;
 use viewport_poc::selection::{ScreenRect, SelectionState};
@@ -467,6 +467,30 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 app.camera.zoom(2.0_f64.powf(-scroll as f64 * 0.01));
             }
         }
+
+        // ── Hover detection (P30) ──
+        // Detect which entity is under the cursor for hover highlighting and
+        // tooltip display.  Only active when the pointer is over the viewport
+        // and no drag / box-select is in progress.
+        if response.hovered()
+            && app.drag_move.is_none()
+            && app.box_select_start.is_none()
+        {
+            if let Some(pos) = response.interact_pointer_pos()
+                && !gizmo_rect.contains(pos)
+            {
+                let local = [
+                    pos.x as f64 - rect.min.x as f64,
+                    pos.y as f64 - rect.min.y as f64,
+                ];
+                let hit = app.pick(local, [w, h]);
+                app.hovered_entity = hit;
+            } else {
+                app.hovered_entity = SelectionState::None;
+            }
+        } else if !response.hovered() {
+            app.hovered_entity = SelectionState::None;
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::R)) {
             app.camera.reset();
         }
@@ -652,6 +676,43 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 rect,
                 callback: std::sync::Arc::new(callback),
             });
+
+            // ── Hover overlay (P30): software highlight on top of GPU scene ──
+            match app.hovered_entity {
+                SelectionState::Node(nid) => {
+                    if let Some(idx) = scene.node_ids.iter().position(|&id| id == nid)
+                        && let Some(&pos) = scene.node_positions.get(idx)
+                        && !app.display.is_node_hidden(nid)
+                        && cut.keeps(pos)
+                        && let Some(p) = app.camera.project(pos, w, h)
+                    {
+                        painter.circle_stroke(
+                            scr(&p, rect),
+                            8.0,
+                            egui::Stroke::new(2.0_f32, pal.hover),
+                        );
+                    }
+                }
+                SelectionState::Member(mid) => {
+                    if let Some(idx) = scene.member_ids.iter().position(|&id| id == mid)
+                        && !app.display.is_member_hidden(mid)
+                    {
+                        let (ni, nj) = scene.member_nodes[idx];
+                        let pi = scene.node_positions[ni];
+                        let pj = scene.node_positions[nj];
+                        if let Some((ca, cb)) = cut.clip_segment(pi, pj)
+                            && let Some(pa) = app.camera.project(ca, w, h)
+                            && let Some(pb) = app.camera.project(cb, w, h)
+                        {
+                            painter.line_segment(
+                                [scr(&pa, rect), scr(&pb, rect)],
+                                egui::Stroke::new(4.0_f32, pal.hover),
+                            );
+                        }
+                    }
+                }
+                SelectionState::None => {}
+            }
         } else if app.display.show_grid {
             // ── Draw grid (software) ──
             let gmin = -2.0;
@@ -756,8 +817,11 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     continue;
                 };
                 let is_sel = app.selected.contains_member(scene.member_ids[mi]);
+                let is_hover = matches!(app.hovered_entity, SelectionState::Member(id) if id == scene.member_ids[mi]);
                 let (wd, col) = if is_sel {
                     (4.0, pal.selected)
+                } else if is_hover {
+                    (3.5, pal.hover)
                 } else {
                     (2.5, pal.member)
                 };
@@ -781,8 +845,9 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     continue;
                 };
                 let is_sel = app.selected.contains_node(scene.node_ids[i]);
-                let r = if is_sel { 7.0 } else { 5.0 };
-                let col = if is_sel { pal.selected } else { pal.node };
+                let is_hover = matches!(app.hovered_entity, SelectionState::Node(id) if id == scene.node_ids[i]);
+                let r = if is_sel { 7.0 } else if is_hover { 6.0 } else { 5.0 };
+                let col = if is_sel { pal.selected } else if is_hover { pal.hover } else { pal.node };
                 painter.circle_filled(scr(&p, rect), r, col);
             }
         }
@@ -1534,10 +1599,55 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // ── View cube (bottom-right) ──
         show_view_cube(app, ui, rect, &painter, pal);
+
+        // ── Hover tooltip (P30) ──
+        if let Some(model) = app.project.model.as_ref() {
+            if let Some(text) = hover_tooltip_text(model, app.hovered_entity) {
+                response.on_hover_text(text);
+            }
+        }
     }
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+/// Build the hover tooltip text for the given entity (P30).
+///
+/// Returns `None` when the entity does not exist in the model (stale hover
+/// state after a model edit) or when no entity is hovered.
+fn hover_tooltip_text(model: &EditModel, entity: SelectionState) -> Option<String> {
+    match entity {
+        SelectionState::Node(nid) => model.node(nid).map(|n| {
+            let mut s = format!("N{}  ({:.3}, {:.3}, {:.3})", nid.0, n.x, n.y, n.z);
+            if let Some(spec) = model.support(nid) {
+                s.push_str(&format!("\nSupport: {}", spec.label()));
+            }
+            s
+        }),
+        SelectionState::Member(mid) => model.member(mid).map(|m| {
+            let length = model.member_length(mid).unwrap_or(0.0);
+            let mut s = format!("M{}  L = {:.3} m", mid.0, length);
+            if let Some(sid) = m.section_id
+                && let Some(sec) = model.section(sid)
+            {
+                s.push_str(&format!("\nSection: {}", sec.name));
+            }
+            if let Some(maid) = m.material_id
+                && let Some(mat) = model.material(maid)
+            {
+                s.push_str(&format!("\nMaterial: {}", mat.name));
+            }
+            s.push_str(&format!(
+                "\nA = {:.3e} m\u{00b2}  Iy = {:.3e} m\u{2074}  Iz = {:.3e} m\u{2074}",
+                m.section.area(),
+                m.section.iy(),
+                m.section.iz(),
+            ));
+            s
+        }),
+        SelectionState::None => None,
+    }
+}
 
 fn scr(p: &ScreenPos, rect: egui::Rect) -> egui::Pos2 {
     egui::pos2(rect.min.x + p.x as f32, rect.min.y + p.y as f32)
@@ -3418,5 +3528,77 @@ mod tests {
             let (az, el) = view.angles();
             assert!(az.is_finite() && el.is_finite());
         }
+    }
+
+    // ── Hover tooltip (P30) ─────────────────────────────────────────────
+
+    use viewport_poc::edit_model::{MemberId, NodeId};
+
+    fn tip_model() -> EditModel {
+        let mut m = EditModel::new();
+        let _ = m.add_node(1.0, 2.0, 3.0).unwrap();
+        let _ = m.add_node(5.0, 2.0, 3.0).unwrap();
+        let _ = m.add_member(NodeId(0), NodeId(1)).unwrap();
+        m
+    }
+
+    #[test]
+    fn hover_tooltip_none_returns_none() {
+        let model = tip_model();
+        assert_eq!(hover_tooltip_text(&model, SelectionState::None), None);
+    }
+
+    #[test]
+    fn hover_tooltip_node_shows_id_and_coords() {
+        let model = tip_model();
+        let tip = hover_tooltip_text(&model, SelectionState::Node(NodeId(0))).unwrap();
+        assert!(tip.contains("N0"), "tooltip should contain node id: {tip}");
+        assert!(tip.contains("1.000"), "tooltip should contain x coord: {tip}");
+        assert!(tip.contains("2.000"), "tooltip should contain y coord: {tip}");
+        assert!(tip.contains("3.000"), "tooltip should contain z coord: {tip}");
+    }
+
+    #[test]
+    fn hover_tooltip_node_with_support() {
+        let mut model = tip_model();
+        model.set_support(NodeId(0), SupportSpec::fixed()).unwrap();
+        let tip = hover_tooltip_text(&model, SelectionState::Node(NodeId(0))).unwrap();
+        assert!(tip.contains("Support"), "tooltip should mention support: {tip}");
+    }
+
+    #[test]
+    fn hover_tooltip_member_shows_length_and_section() {
+        let model = tip_model();
+        let tip = hover_tooltip_text(&model, SelectionState::Member(MemberId(0))).unwrap();
+        assert!(tip.contains("M0"), "tooltip should contain member id: {tip}");
+        assert!(tip.contains("4.000"), "tooltip should contain length: {tip}");
+        assert!(tip.contains("A ="), "tooltip should contain area: {tip}");
+        assert!(tip.contains("Iy ="), "tooltip should contain Iy: {tip}");
+    }
+
+    #[test]
+    fn hover_tooltip_stale_node_returns_none() {
+        let model = tip_model();
+        assert_eq!(
+            hover_tooltip_text(&model, SelectionState::Node(NodeId(99))),
+            None,
+        );
+    }
+
+    #[test]
+    fn hover_tooltip_stale_member_returns_none() {
+        let model = tip_model();
+        assert_eq!(
+            hover_tooltip_text(&model, SelectionState::Member(MemberId(99))),
+            None,
+        );
+    }
+
+    #[test]
+    fn palette_hover_color_differs_from_selected() {
+        let dark = ViewportPalette::dark();
+        assert_ne!(dark.hover, dark.selected, "hover and selected must differ (dark)");
+        let light = ViewportPalette::light();
+        assert_ne!(light.hover, light.selected, "hover and selected must differ (light)");
     }
 }

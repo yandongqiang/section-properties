@@ -181,6 +181,9 @@ struct ViewportApp {
     saved_views: Vec<viewport_poc::camera::NamedView>,
     /// Last model-check report (`None` = dialog not shown).
     model_check_report: Option<viewport_poc::model_check::ModelCheckReport>,
+    /// Entity currently under the cursor (hover highlight), reset to `None`
+    /// when the pointer leaves the viewport or no entity is hit.
+    hovered_entity: SelectionState,
 }
 
 /// State for the moving-load (vehicle envelope) analysis panel.

@@ -72,6 +72,8 @@ pub struct ViewportPalette {
     pub node: egui::Color32,
     /// Selection highlight (members, nodes, end-force arrows, band border).
     pub selected: egui::Color32,
+    /// Hover highlight (entity under cursor, distinct from selection).
+    pub hover: egui::Color32,
     /// Deformed-shape members / nodes.
     pub def_member: egui::Color32,
     pub def_node: egui::Color32,
@@ -116,6 +118,7 @@ impl ViewportPalette {
             member: MEMBER_C,
             node: NODE_C,
             selected: SELECTED_C,
+            hover: egui::Color32::from_rgb(100, 210, 255),
             def_member: DEF_MEMBER,
             def_node: DEF_NODE,
             support: SUPPORT_C,
@@ -149,6 +152,7 @@ impl ViewportPalette {
             member: egui::Color32::from_rgb(60, 90, 140),
             node: egui::Color32::from_rgb(185, 145, 0),
             selected: egui::Color32::from_rgb(235, 125, 0),
+            hover: egui::Color32::from_rgb(0, 140, 200),
             def_member: egui::Color32::from_rgb(130, 60, 200),
             def_node: egui::Color32::from_rgb(200, 50, 200),
             support: egui::Color32::from_rgb(0, 135, 105),

@@ -132,6 +132,7 @@ impl ViewportApp {
             },
             saved_views: Vec::new(),
             model_check_report: None,
+            hovered_entity: SelectionState::None,
         }
     }
 
