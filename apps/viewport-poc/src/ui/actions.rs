@@ -1575,6 +1575,219 @@ impl ViewportApp {
         )));
     }
 
+    /// Generate a line of nodes and members between two points.
+    ///
+    /// Creates `n` segments (`n + 1` nodes and `n` members) evenly spaced
+    /// along the line from `(x0, y0, z0)` to `(x1, y1, z1)`.  The new nodes
+    /// become the selection.  Undoable as a single edit.
+    pub(crate) fn apply_line_mesh(
+        &mut self,
+        x0: f64,
+        y0: f64,
+        z0: f64,
+        x1: f64,
+        y1: f64,
+        z1: f64,
+        n: usize,
+    ) {
+        if n == 0 {
+            self.messages
+                .push(AppMessage::warning("Need at least 1 segment"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        let mut node_ids: Vec<NodeId> = Vec::with_capacity(n + 1);
+        let mut member_ids: Vec<MemberId> = Vec::new();
+        for i in 0..=n {
+            let t = i as f64 / n as f64;
+            let x = x0 + t * (x1 - x0);
+            let y = y0 + t * (y1 - y0);
+            let z = z0 + t * (z1 - z0);
+            match candidate.add_node(x, y, z) {
+                Ok(id) => node_ids.push(id),
+                Err(e) => {
+                    self.messages
+                        .push(AppMessage::error(format!("Failed to add node: {e:?}")));
+                    return;
+                }
+            }
+        }
+        for window in node_ids.windows(2) {
+            if let Ok(mid) = candidate.add_member(window[0], window[1]) {
+                member_ids.push(mid);
+            }
+        }
+        let nn = node_ids.len();
+        let nm = member_ids.len();
+        self.commit_edit(
+            candidate,
+            format!("Line mesh: +{nn} node(s), +{nm} member(s)"),
+        );
+        self.selected = SelectionSet::default();
+        for nid in node_ids {
+            self.selected.add_node(nid);
+        }
+        for mid in member_ids {
+            self.selected.add_member(mid);
+        }
+        self.messages.push(AppMessage::info(format!(
+            "Line mesh: created {nn} node(s) and {nm} member(s)"
+        )));
+    }
+
+    /// Generate a rectangular grid of nodes and members in the XY plane.
+    ///
+    /// Creates `(nx + 1) * (ny + 1)` nodes and `nx * (ny + 1) + ny * (nx + 1)`
+    /// members spanning from `(x0, y0, z0)` to `(x0 + dx, y0 + dy, z0)`.
+    /// Undoable as a single edit.
+    pub(crate) fn apply_grid_mesh(
+        &mut self,
+        x0: f64,
+        y0: f64,
+        z0: f64,
+        dx: f64,
+        dy: f64,
+        nx: usize,
+        ny: usize,
+    ) {
+        if nx == 0 || ny == 0 {
+            self.messages
+                .push(AppMessage::warning("Need at least 1 division in each direction"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        let mut grid: Vec<Vec<NodeId>> = Vec::with_capacity(nx + 1);
+        for i in 0..=nx {
+            let mut row: Vec<NodeId> = Vec::with_capacity(ny + 1);
+            let x = x0 + (i as f64 / nx as f64) * dx;
+            for j in 0..=ny {
+                let y = y0 + (j as f64 / ny as f64) * dy;
+                match candidate.add_node(x, y, z0) {
+                    Ok(id) => row.push(id),
+                    Err(e) => {
+                        self.messages
+                            .push(AppMessage::error(format!("Failed to add node: {e:?}")));
+                        return;
+                    }
+                }
+            }
+            grid.push(row);
+        }
+        let mut member_ids: Vec<MemberId> = Vec::new();
+        for i in 0..=nx {
+            for j in 0..ny {
+                if let Ok(mid) = candidate.add_member(grid[i][j], grid[i][j + 1]) {
+                    member_ids.push(mid);
+                }
+            }
+        }
+        for j in 0..=ny {
+            for i in 0..nx {
+                if let Ok(mid) = candidate.add_member(grid[i][j], grid[i + 1][j]) {
+                    member_ids.push(mid);
+                }
+            }
+        }
+        let nn = (nx + 1) * (ny + 1);
+        let nm = member_ids.len();
+        self.commit_edit(
+            candidate,
+            format!("Grid mesh: +{nn} node(s), +{nm} member(s)"),
+        );
+        self.selected = SelectionSet::default();
+        for row in &grid {
+            for &nid in row {
+                self.selected.add_node(nid);
+            }
+        }
+        for mid in member_ids {
+            self.selected.add_member(mid);
+        }
+        self.messages.push(AppMessage::info(format!(
+            "Grid mesh: created {nn} node(s) and {nm} member(s)"
+        )));
+    }
+
+    /// Generate nodes and members along a circular arc in the XY plane.
+    ///
+    /// Creates `n` segments (`n + 1` nodes and `n` members) evenly spaced
+    /// along the arc centred at `(cx, cy, cz)` with the given `radius`,
+    /// sweeping from `start_deg` to `end_deg` (counter-clockwise in XY).
+    /// Undoable as a single edit.
+    pub(crate) fn apply_arc_mesh(
+        &mut self,
+        cx: f64,
+        cy: f64,
+        cz: f64,
+        radius: f64,
+        start_deg: f64,
+        end_deg: f64,
+        n: usize,
+    ) {
+        if n == 0 {
+            self.messages
+                .push(AppMessage::warning("Need at least 1 segment"));
+            return;
+        }
+        if radius <= 0.0 {
+            self.messages
+                .push(AppMessage::warning("Radius must be positive"));
+            return;
+        }
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        let mut candidate = model.clone();
+        let start_rad = start_deg.to_radians();
+        let end_rad = end_deg.to_radians();
+        let mut node_ids: Vec<NodeId> = Vec::with_capacity(n + 1);
+        let mut member_ids: Vec<MemberId> = Vec::new();
+        for i in 0..=n {
+            let t = i as f64 / n as f64;
+            let ang = start_rad + t * (end_rad - start_rad);
+            let x = cx + radius * ang.cos();
+            let y = cy + radius * ang.sin();
+            match candidate.add_node(x, y, cz) {
+                Ok(id) => node_ids.push(id),
+                Err(e) => {
+                    self.messages
+                        .push(AppMessage::error(format!("Failed to add node: {e:?}")));
+                    return;
+                }
+            }
+        }
+        for window in node_ids.windows(2) {
+            if let Ok(mid) = candidate.add_member(window[0], window[1]) {
+                member_ids.push(mid);
+            }
+        }
+        let nn = node_ids.len();
+        let nm = member_ids.len();
+        self.commit_edit(
+            candidate,
+            format!("Arc mesh: +{nn} node(s), +{nm} member(s)"),
+        );
+        self.selected = SelectionSet::default();
+        for nid in node_ids {
+            self.selected.add_node(nid);
+        }
+        for mid in member_ids {
+            self.selected.add_member(mid);
+        }
+        self.messages.push(AppMessage::info(format!(
+            "Arc mesh: created {nn} node(s) and {nm} member(s)"
+        )));
+    }
+
     /// Cut: copy selection to clipboard, then delete it.
     pub(crate) fn cut_selection(&mut self) {
         self.copy_selection();
@@ -6949,5 +7162,150 @@ mod tests {
         let model = app.project.model.as_ref().unwrap();
         assert_eq!(model.n_nodes(), 4, "2 original + 2 rotated");
         assert_eq!(model.n_members(), 2, "1 original + 1 rotated");
+    }
+
+    // ── P39: batch node/member generation ──────────────────────────────
+
+    #[test]
+    fn line_mesh_creates_correct_nodes_and_members() {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        m.add_node(0.0, 0.0, 0.0).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.apply_line_mesh(0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 5);
+        let model = app.project.model.as_ref().unwrap();
+        // 1 pre-existing + 6 new nodes, 5 new members.
+        assert_eq!(model.n_nodes(), 7);
+        assert_eq!(model.n_members(), 5);
+        assert!(app.history.can_undo(), "line mesh must be undoable");
+        assert!(last_message(&app).contains("Line mesh"));
+    }
+
+    #[test]
+    fn line_mesh_zero_segments_is_rejected() {
+        let mut app = empty_app();
+        let mut m = EditModel::new();
+        m.add_node(0.0, 0.0, 0.0).unwrap();
+        app.project.load_model("test".to_string(), m);
+        app.apply_line_mesh(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0);
+        assert!(last_message(&app).contains("at least 1 segment"));
+    }
+
+    #[test]
+    fn line_mesh_endpoints_are_exact() {
+        let mut app = empty_app();
+        app.project.load_model("test".to_string(), EditModel::new());
+        app.apply_line_mesh(1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 3);
+        let model = app.project.model.as_ref().unwrap();
+        let first = model.node(NodeId(0)).unwrap();
+        let last = model.node(NodeId(3)).unwrap();
+        assert!((first.x - 1.0).abs() < 1e-12);
+        assert!((first.y - 2.0).abs() < 1e-12);
+        assert!((first.z - 3.0).abs() < 1e-12);
+        assert!((last.x - 4.0).abs() < 1e-12);
+        assert!((last.y - 6.0).abs() < 1e-12);
+        assert!((last.z - 8.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn grid_mesh_creates_correct_counts() {
+        let mut app = empty_app();
+        app.project.load_model("test".to_string(), EditModel::new());
+        // 4×3 grid → (4+1)*(3+1) = 20 nodes.
+        // X-dir members: 4*(3+1) = 16, Y-dir members: 3*(4+1) = 15, total 31.
+        app.apply_grid_mesh(0.0, 0.0, 0.0, 4.0, 3.0, 4, 3);
+        let model = app.project.model.as_ref().unwrap();
+        assert_eq!(model.n_nodes(), 20);
+        assert_eq!(model.n_members(), 31);
+        assert!(app.history.can_undo(), "grid mesh must be undoable");
+        assert!(last_message(&app).contains("Grid mesh"));
+    }
+
+    #[test]
+    fn grid_mesh_zero_division_is_rejected() {
+        let mut app = empty_app();
+        app.project.load_model("test".to_string(), EditModel::new());
+        app.apply_grid_mesh(0.0, 0.0, 0.0, 4.0, 3.0, 0, 3);
+        assert!(last_message(&app).contains("at least 1 division"));
+    }
+
+    #[test]
+    fn grid_mesh_corner_positions_are_exact() {
+        let mut app = empty_app();
+        app.project.load_model("test".to_string(), EditModel::new());
+        app.apply_grid_mesh(1.0, 1.0, 0.0, 4.0, 3.0, 2, 2);
+        let model = app.project.model.as_ref().unwrap();
+        // Grid iterates i (x) outer, j (y) inner, so:
+        // NodeId(0) = (1,1,0), NodeId(8) = (5,4,0) (last node = far corner).
+        let n0 = model.node(NodeId(0)).unwrap();
+        let n8 = model.node(NodeId(8)).unwrap();
+        assert!((n0.x - 1.0).abs() < 1e-12 && (n0.y - 1.0).abs() < 1e-12);
+        assert!((n8.x - 5.0).abs() < 1e-12 && (n8.y - 4.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn arc_mesh_creates_correct_counts() {
+        let mut app = empty_app();
+        app.project.load_model("test".to_string(), EditModel::new());
+        // 10 segments → 11 nodes, 10 members.
+        app.apply_arc_mesh(0.0, 0.0, 0.0, 5.0, 0.0, 180.0, 10);
+        let model = app.project.model.as_ref().unwrap();
+        assert_eq!(model.n_nodes(), 11);
+        assert_eq!(model.n_members(), 10);
+        assert!(app.history.can_undo(), "arc mesh must be undoable");
+        assert!(last_message(&app).contains("Arc mesh"));
+    }
+
+    #[test]
+    fn arc_mesh_endpoints_are_exact() {
+        let mut app = empty_app();
+        app.project.load_model("test".to_string(), EditModel::new());
+        // Arc from 0° to 90°, radius 5, centre origin.
+        // Start: (5, 0, 0), End: (0, 5, 0).
+        app.apply_arc_mesh(0.0, 0.0, 0.0, 5.0, 0.0, 90.0, 4);
+        let model = app.project.model.as_ref().unwrap();
+        let first = model.node(NodeId(0)).unwrap();
+        let last = model.node(NodeId(4)).unwrap();
+        assert!((first.x - 5.0).abs() < 1e-12);
+        assert!((first.y - 0.0).abs() < 1e-12);
+        assert!((last.x - 0.0).abs() < 1e-12);
+        assert!((last.y - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn arc_mesh_zero_segments_is_rejected() {
+        let mut app = empty_app();
+        app.project.load_model("test".to_string(), EditModel::new());
+        app.apply_arc_mesh(0.0, 0.0, 0.0, 5.0, 0.0, 180.0, 0);
+        assert!(last_message(&app).contains("at least 1 segment"));
+    }
+
+    #[test]
+    fn arc_mesh_negative_radius_is_rejected() {
+        let mut app = empty_app();
+        app.project.load_model("test".to_string(), EditModel::new());
+        app.apply_arc_mesh(0.0, 0.0, 0.0, -5.0, 0.0, 180.0, 10);
+        assert!(last_message(&app).contains("Radius must be positive"));
+    }
+
+    #[test]
+    fn line_mesh_no_model_is_error() {
+        let mut app = empty_app();
+        app.apply_line_mesh(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 5);
+        assert!(last_message(&app).contains("No model loaded"));
+    }
+
+    #[test]
+    fn grid_mesh_no_model_is_error() {
+        let mut app = empty_app();
+        app.apply_grid_mesh(0.0, 0.0, 0.0, 1.0, 1.0, 2, 2);
+        assert!(last_message(&app).contains("No model loaded"));
+    }
+
+    #[test]
+    fn arc_mesh_no_model_is_error() {
+        let mut app = empty_app();
+        app.apply_arc_mesh(0.0, 0.0, 0.0, 5.0, 0.0, 180.0, 10);
+        assert!(last_message(&app).contains("No model loaded"));
     }
 }

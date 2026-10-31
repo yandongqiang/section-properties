@@ -287,11 +287,18 @@ pub enum Command {
     ImportIfc,
     /// Export the current model to an IFC STEP file (P35).
     ExportIfc,
+    // ── Batch P39: batch node/member generation ──
+    /// Generate a line of nodes and members between two points.
+    CreateLineMesh,
+    /// Generate a rectangular grid of nodes and members.
+    CreateGridMesh,
+    /// Generate nodes and members along a circular arc.
+    CreateArcMesh,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 119] = [
+    pub const ALL: [Command; 122] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -425,6 +432,10 @@ impl Command {
         Command::ExportPdf,
         Command::ImportIfc,
         Command::ExportIfc,
+        // Batch P39: batch node/member generation
+        Command::CreateLineMesh,
+        Command::CreateGridMesh,
+        Command::CreateArcMesh,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -523,6 +534,9 @@ impl Command {
             Command::ExportPdf => "file.export_pdf".into(),
             Command::ImportIfc => "file.import_ifc".into(),
             Command::ExportIfc => "file.export_ifc".into(),
+            Command::CreateLineMesh => "edit.generate_line".into(),
+            Command::CreateGridMesh => "edit.generate_grid".into(),
+            Command::CreateArcMesh => "edit.generate_arc".into(),
         }
     }
 
@@ -620,6 +634,9 @@ impl Command {
             Command::ExportPdf => "Export PDF Report\u{2026}".into(),
             Command::ImportIfc => "Import IFC\u{2026}".into(),
             Command::ExportIfc => "Export IFC\u{2026}".into(),
+            Command::CreateLineMesh => "Generate Line Mesh\u{2026}".into(),
+            Command::CreateGridMesh => "Generate Grid Mesh\u{2026}".into(),
+            Command::CreateArcMesh => "Generate Arc Mesh\u{2026}".into(),
         }
     }
 
@@ -711,7 +728,10 @@ impl Command {
             | Command::AlignNodes
             | Command::ConvertElementType
             | Command::BreakAtIntersection
-            | Command::MergeMembers => CommandCategory::Edit,
+            | Command::MergeMembers
+            | Command::CreateLineMesh
+            | Command::CreateGridMesh
+            | Command::CreateArcMesh => CommandCategory::Edit,
             Command::ImportNodesCsv => CommandCategory::File,
         }
     }
@@ -856,6 +876,11 @@ impl ViewportApp {
                 .model
                 .is_none()
                 .then_some("No model loaded to export"),
+            Command::CreateLineMesh | Command::CreateGridMesh | Command::CreateArcMesh => self
+                .project
+                .model
+                .is_none()
+                .then_some("No model loaded"),
             Command::ShowDesignChecks => self
                 .project
                 .analysis_result()
@@ -1054,6 +1079,40 @@ impl ViewportApp {
             }
             Command::ExportIfc => {
                 self.export_ifc_file();
+            }
+            // ── Batch P39: batch node/member generation ──
+            Command::CreateLineMesh => {
+                self.transform_dialog = Some(crate::TransformDialog::LineMesh {
+                    x0: 0.0,
+                    y0: 0.0,
+                    z0: 0.0,
+                    x1: 5.0,
+                    y1: 0.0,
+                    z1: 0.0,
+                    n: 5,
+                });
+            }
+            Command::CreateGridMesh => {
+                self.transform_dialog = Some(crate::TransformDialog::GridMesh {
+                    x0: 0.0,
+                    y0: 0.0,
+                    z0: 0.0,
+                    dx: 5.0,
+                    dy: 5.0,
+                    nx: 4,
+                    ny: 4,
+                });
+            }
+            Command::CreateArcMesh => {
+                self.transform_dialog = Some(crate::TransformDialog::ArcMesh {
+                    cx: 0.0,
+                    cy: 0.0,
+                    cz: 0.0,
+                    radius: 5.0,
+                    start_deg: 0.0,
+                    end_deg: 180.0,
+                    n: 10,
+                });
             }
             Command::ClearProject => self.request_clear(),
             Command::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -2029,8 +2088,8 @@ mod tests {
     // ── P31: measurement tools ─────────────────────────────────────────
 
     #[test]
-    fn all_array_has_119_commands() {
-        assert_eq!(Command::ALL.len(), 119);
+    fn all_array_has_122_commands() {
+        assert_eq!(Command::ALL.len(), 122);
     }
 
     #[test]

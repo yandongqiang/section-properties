@@ -659,6 +659,36 @@ enum TransformDialog {
     Align { axis: AlignAxis, value: f64 },
     /// Convert selected members to a structural type via end releases.
     ConvertElement { kind: ElementKind },
+    /// Generate a line of nodes and members between two points.
+    LineMesh {
+        x0: f64,
+        y0: f64,
+        z0: f64,
+        x1: f64,
+        y1: f64,
+        z1: f64,
+        n: usize,
+    },
+    /// Generate a rectangular grid of nodes and members in the XY plane.
+    GridMesh {
+        x0: f64,
+        y0: f64,
+        z0: f64,
+        dx: f64,
+        dy: f64,
+        nx: usize,
+        ny: usize,
+    },
+    /// Generate nodes and members along a circular arc in the XY plane.
+    ArcMesh {
+        cx: f64,
+        cy: f64,
+        cz: f64,
+        radius: f64,
+        start_deg: f64,
+        end_deg: f64,
+        n: usize,
+    },
 }
 
 /// Axis for node renumbering (sort by this coordinate).

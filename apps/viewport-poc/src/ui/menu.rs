@@ -426,6 +426,39 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::CreateHexMesh, ctx);
             ui.close_menu();
         }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::CreateLineMesh),
+                egui::Button::new("Generate line mesh\u{2026}"),
+            )
+            .on_hover_text("Create nodes and members along a line between two points")
+            .clicked()
+        {
+            app.execute_command(Command::CreateLineMesh, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::CreateGridMesh),
+                egui::Button::new("Generate grid mesh\u{2026}"),
+            )
+            .on_hover_text("Create a rectangular grid of nodes and members")
+            .clicked()
+        {
+            app.execute_command(Command::CreateGridMesh, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::CreateArcMesh),
+                egui::Button::new("Generate arc mesh\u{2026}"),
+            )
+            .on_hover_text("Create nodes and members along a circular arc")
+            .clicked()
+        {
+            app.execute_command(Command::CreateArcMesh, ctx);
+            ui.close_menu();
+        }
         if ui.button("Add support / load").clicked() {
             app.execute_command(Command::SwitchModule(WorkModule::Load), ctx);
             ui.close_menu();

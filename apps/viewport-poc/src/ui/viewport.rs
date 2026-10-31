@@ -3766,6 +3766,123 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     apply = true;
                 }
             }
+            crate::TransformDialog::LineMesh {
+                x0,
+                y0,
+                z0,
+                x1,
+                y1,
+                z1,
+                n,
+            } => {
+                ui.heading("Generate Line Mesh");
+                ui.add_space(4.0);
+                ui.label("Start point:");
+                ui.horizontal(|ui| {
+                    ui.label("x0:");
+                    ui.add(egui::DragValue::new(x0).speed(0.1).range(-1e6..=1e6));
+                    ui.label("y0:");
+                    ui.add(egui::DragValue::new(y0).speed(0.1).range(-1e6..=1e6));
+                    ui.label("z0:");
+                    ui.add(egui::DragValue::new(z0).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.label("End point:");
+                ui.horizontal(|ui| {
+                    ui.label("x1:");
+                    ui.add(egui::DragValue::new(x1).speed(0.1).range(-1e6..=1e6));
+                    ui.label("y1:");
+                    ui.add(egui::DragValue::new(y1).speed(0.1).range(-1e6..=1e6));
+                    ui.label("z1:");
+                    ui.add(egui::DragValue::new(z1).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Segments:");
+                    ui.add(egui::DragValue::new(n).range(1..=10000));
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
+            crate::TransformDialog::GridMesh {
+                x0,
+                y0,
+                z0,
+                dx,
+                dy,
+                nx,
+                ny,
+            } => {
+                ui.heading("Generate Grid Mesh");
+                ui.add_space(4.0);
+                ui.label("Origin corner:");
+                ui.horizontal(|ui| {
+                    ui.label("x0:");
+                    ui.add(egui::DragValue::new(x0).speed(0.1).range(-1e6..=1e6));
+                    ui.label("y0:");
+                    ui.add(egui::DragValue::new(y0).speed(0.1).range(-1e6..=1e6));
+                    ui.label("z0:");
+                    ui.add(egui::DragValue::new(z0).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.label("Extent:");
+                ui.horizontal(|ui| {
+                    ui.label("dx:");
+                    ui.add(egui::DragValue::new(dx).speed(0.1).range(-1e6..=1e6));
+                    ui.label("dy:");
+                    ui.add(egui::DragValue::new(dy).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.label("Divisions:");
+                ui.horizontal(|ui| {
+                    ui.label("nx:");
+                    ui.add(egui::DragValue::new(nx).range(1..=1000));
+                    ui.label("ny:");
+                    ui.add(egui::DragValue::new(ny).range(1..=1000));
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
+            crate::TransformDialog::ArcMesh {
+                cx,
+                cy,
+                cz,
+                radius,
+                start_deg,
+                end_deg,
+                n,
+            } => {
+                ui.heading("Generate Arc Mesh");
+                ui.add_space(4.0);
+                ui.label("Centre:");
+                ui.horizontal(|ui| {
+                    ui.label("cx:");
+                    ui.add(egui::DragValue::new(cx).speed(0.1).range(-1e6..=1e6));
+                    ui.label("cy:");
+                    ui.add(egui::DragValue::new(cy).speed(0.1).range(-1e6..=1e6));
+                    ui.label("cz:");
+                    ui.add(egui::DragValue::new(cz).speed(0.1).range(-1e6..=1e6));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Radius:");
+                    ui.add(egui::DragValue::new(radius).speed(0.1).range(0.001..=1e6));
+                });
+                ui.label("Sweep (degrees):");
+                ui.horizontal(|ui| {
+                    ui.label("start:");
+                    ui.add(egui::DragValue::new(start_deg).speed(1.0).range(-360.0..=360.0));
+                    ui.label("end:");
+                    ui.add(egui::DragValue::new(end_deg).speed(1.0).range(-360.0..=360.0));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Segments:");
+                    ui.add(egui::DragValue::new(n).range(1..=10000));
+                });
+                ui.add_space(4.0);
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+            }
         });
     if apply {
         match &dialog {
@@ -3874,6 +3991,39 @@ pub fn show_transform_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                 let releases = kind.releases();
                 let label = kind.label();
                 app.convert_element_type(releases, label);
+            }
+            crate::TransformDialog::LineMesh {
+                x0,
+                y0,
+                z0,
+                x1,
+                y1,
+                z1,
+                n,
+            } => {
+                app.apply_line_mesh(*x0, *y0, *z0, *x1, *y1, *z1, *n);
+            }
+            crate::TransformDialog::GridMesh {
+                x0,
+                y0,
+                z0,
+                dx,
+                dy,
+                nx,
+                ny,
+            } => {
+                app.apply_grid_mesh(*x0, *y0, *z0, *dx, *dy, *nx, *ny);
+            }
+            crate::TransformDialog::ArcMesh {
+                cx,
+                cy,
+                cz,
+                radius,
+                start_deg,
+                end_deg,
+                n,
+            } => {
+                app.apply_arc_mesh(*cx, *cy, *cz, *radius, *start_deg, *end_deg, *n);
             }
         }
     } else if open {
