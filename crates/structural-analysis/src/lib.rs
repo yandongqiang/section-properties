@@ -197,6 +197,7 @@ pub mod response_spectrum;
 pub mod shell;
 pub mod singularity;
 pub mod solid;
+pub mod vehicle_presets;
 pub mod steel_design;
 pub mod truss;
 pub mod time_history;
@@ -244,6 +245,7 @@ pub use crate::modal::{ModalResult3D, solve_modal};
 pub use crate::moving_load::{
     Axle, InfluenceSample, Lane, MovingLoad, MovingLoadEnvelope, Vehicle, influence_line,
 };
+pub use crate::vehicle_presets::{StandardLoad, VehiclePreset};
 pub use crate::plane::{
     PlaneAnalysisResult, PlaneElement, PlaneElementStress, PlaneKind, PlaneMaterial, PlaneModel,
     PlaneStress,

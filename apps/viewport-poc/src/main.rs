@@ -342,6 +342,10 @@ struct MovingLoadState {
     influence_line: Vec<(f64, f64)>,
     /// Influence-line min and max.
     influence_min_max: Option<(f64, f64, f64, f64)>,
+    /// Companion uniform lane load [N/m] from the selected preset, or `None`.
+    uniform_load: Option<f64>,
+    /// Currently selected vehicle preset, or `None` for a custom vehicle.
+    vehicle_preset: Option<structural_analysis::VehiclePreset>,
 }
 
 /// Response quantity for the moving-load envelope / influence line.
@@ -399,6 +403,8 @@ impl Default for MovingLoadState {
             response_function: ResponseFunction::MaxDisplacement,
             influence_line: Vec::new(),
             influence_min_max: None,
+            uniform_load: None,
+            vehicle_preset: None,
         }
     }
 }

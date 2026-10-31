@@ -3028,13 +3028,65 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     }
 
     ui.add_space(2.0);
+
+    ui.horizontal(|ui| {
+        ui.label("Preset:");
+        let selected_text = app
+            .moving_load
+            .vehicle_preset
+            .map(|p| p.label())
+            .unwrap_or("Custom");
+        egui::ComboBox::from_id_salt("vehicle_preset_combo")
+            .selected_text(selected_text)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(app.moving_load.vehicle_preset.is_none(), "Custom")
+                    .clicked()
+                {
+                    app.moving_load.vehicle_preset = None;
+                    app.moving_load.uniform_load = None;
+                }
+                for &preset in &structural_analysis::VehiclePreset::ALL {
+                    let is_selected = app.moving_load.vehicle_preset == Some(preset);
+                    if ui.selectable_label(is_selected, preset.label()).clicked() {
+                        app.moving_load.axles = preset.axle_list();
+                        app.moving_load.uniform_load = preset.uniform_load_n_per_m();
+                        app.moving_load.vehicle_preset = Some(preset);
+                    }
+                }
+            });
+    });
+    if let Some(preset) = app.moving_load.vehicle_preset {
+        ui.label(
+            egui::RichText::new(preset.description())
+                .color(text.help)
+                .small(),
+        );
+        if let Some(udl) = app.moving_load.uniform_load {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Lane load: {:.1} kN/m (apply separately to lane members)",
+                    udl / 1e3
+                ))
+                .color(text.help)
+                .small(),
+            );
+        }
+    }
+
+    ui.add_space(2.0);
     ui.label("Vehicle axles (offset m, load N):");
     let mut axle_remove = None;
+    let mut axle_changed = false;
     for (i, (off, mag)) in app.moving_load.axles.iter_mut().enumerate() {
         ui.horizontal(|ui| {
             ui.label(format!("#{}", i + 1));
-            ui.add(egui::DragValue::new(off).range(0.0..=100.0).suffix(" m"));
-            ui.add(egui::DragValue::new(mag).range(-1e7..=1e7).suffix(" N"));
+            if ui.add(egui::DragValue::new(off).range(0.0..=100.0).suffix(" m")).changed() {
+                axle_changed = true;
+            }
+            if ui.add(egui::DragValue::new(mag).range(-1e7..=1e7).suffix(" N")).changed() {
+                axle_changed = true;
+            }
             if ui.button("\u{2715}").clicked() {
                 axle_remove = Some(i);
             }
@@ -3042,9 +3094,14 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     }
     if let Some(i) = axle_remove {
         app.moving_load.axles.remove(i);
+        axle_changed = true;
     }
     if ui.button("Add axle").clicked() {
         app.moving_load.axles.push((0.0, 50e3));
+        axle_changed = true;
+    }
+    if axle_changed {
+        app.moving_load.vehicle_preset = None;
     }
 
     ui.horizontal(|ui| {
