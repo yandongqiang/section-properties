@@ -279,11 +279,13 @@ pub enum Command {
     ToggleSnapNode,
     /// Toggle snapping to member midpoints (P33).
     ToggleSnapMidpoint,
+    /// Export the current analysis result as a PDF report (P34).
+    ExportPdf,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 115] = [
+    pub const ALL: [Command; 116] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -413,6 +415,7 @@ impl Command {
         Command::ToggleSnapGrid,
         Command::ToggleSnapNode,
         Command::ToggleSnapMidpoint,
+        Command::ExportPdf,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -507,6 +510,7 @@ impl Command {
             Command::ToggleSnapGrid => "view.snap_grid".into(),
             Command::ToggleSnapNode => "view.snap_node".into(),
             Command::ToggleSnapMidpoint => "view.snap_midpoint".into(),
+            Command::ExportPdf => "file.export_pdf".into(),
         }
     }
 
@@ -600,6 +604,7 @@ impl Command {
             Command::ToggleSnapGrid => "Toggle Snap to Grid".into(),
             Command::ToggleSnapNode => "Toggle Snap to Node".into(),
             Command::ToggleSnapMidpoint => "Toggle Snap to Midpoint".into(),
+            Command::ExportPdf => "Export PDF Report\u{2026}".into(),
         }
     }
 
@@ -614,6 +619,7 @@ impl Command {
             | Command::ExportReport
             | Command::ExportHtmlReport
             | Command::ExportCsv
+            | Command::ExportPdf
             | Command::ClearProject
             | Command::Exit => CommandCategory::File,
             Command::Undo | Command::Redo | Command::DeleteSelection | Command::ClearSelection => {
@@ -821,6 +827,11 @@ impl ViewportApp {
                 .analysis_result()
                 .is_none()
                 .then_some("No current analysis result to export"),
+            Command::ExportPdf => self
+                .project
+                .analysis_result()
+                .is_none()
+                .then_some("No current analysis result to export"),
             Command::ShowDesignChecks => self
                 .project
                 .analysis_result()
@@ -1003,6 +1014,9 @@ impl ViewportApp {
             }
             Command::ExportCsv => {
                 self.export_results_csv();
+            }
+            Command::ExportPdf => {
+                self.export_pdf_report();
             }
             Command::ClearProject => self.request_clear(),
             Command::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -1977,8 +1991,8 @@ mod tests {
     // ── P31: measurement tools ─────────────────────────────────────────
 
     #[test]
-    fn all_array_has_115_commands() {
-        assert_eq!(Command::ALL.len(), 115);
+    fn all_array_has_116_commands() {
+        assert_eq!(Command::ALL.len(), 116);
     }
 
     #[test]
@@ -2141,5 +2155,44 @@ mod tests {
         assert!(app.snap_settings.node);
         assert!(app.snap_settings.midpoint);
         assert!(app.snap_settings.is_any());
+    }
+
+    // ── ExportPdf (P34) ────────────────────────────────────────────────
+
+    #[test]
+    fn export_pdf_in_all() {
+        assert!(Command::ALL.contains(&Command::ExportPdf));
+    }
+
+    #[test]
+    fn export_pdf_is_file_category() {
+        assert_eq!(Command::ExportPdf.category(), CommandCategory::File);
+    }
+
+    #[test]
+    fn export_pdf_disabled_without_result() {
+        let (app, _a, _mid) = beam_app();
+        assert!(!app.command_is_enabled(Command::ExportPdf));
+        assert_eq!(
+            app.command_disabled_reason(Command::ExportPdf),
+            Some("No current analysis result to export")
+        );
+    }
+
+    #[test]
+    fn export_pdf_enabled_with_result() {
+        let app = solved_app();
+        assert!(app.command_is_enabled(Command::ExportPdf));
+    }
+
+    #[test]
+    fn build_pdf_report_produces_valid_pdf() {
+        let app = solved_app();
+        let pdf = app.build_pdf_report().expect("PDF bytes");
+        assert!(pdf.starts_with(b"%PDF-1.4"), "must start with PDF header");
+        assert!(pdf.ends_with(b"%%EOF\n"), "must end with EOF marker");
+        let s = std::str::from_utf8(&pdf).unwrap();
+        assert!(s.contains("/BaseFont /Helvetica"));
+        assert!(s.contains("Structural Analysis Report"));
     }
 }

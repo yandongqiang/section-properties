@@ -20,6 +20,7 @@ pub mod menu;
 pub mod mesh;
 pub mod module;
 pub mod palette;
+pub mod pdf;
 pub mod screenshot;
 pub mod section;
 pub mod shells;

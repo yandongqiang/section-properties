@@ -4327,6 +4327,158 @@ impl ViewportApp {
         })
     }
 
+    /// Export the displayed analysis result as a PDF file (P34).
+    pub(crate) fn export_pdf_report(&mut self) {
+        let pdf_bytes = match self.build_pdf_report() {
+            Ok(bytes) => bytes,
+            Err(msg) => {
+                self.messages.push(AppMessage::warning(msg));
+                return;
+            }
+        };
+        let start_dir = self.dialog_start_dir();
+        let default_name = self.default_pdf_report_name();
+        let path = match pick_pdf_file(start_dir.as_deref(), default_name.as_deref()) {
+            DialogOutcome::Picked(path) => Some(path),
+            DialogOutcome::Cancelled => return,
+            DialogOutcome::Unavailable => self.default_pdf_report_path(),
+        };
+        let Some(path) = path else {
+            self.reveal_project_path();
+            self.messages
+                .push(AppMessage::warning(Self::no_path_message(
+                    "Export PDF Report",
+                )));
+            return;
+        };
+        match std::fs::write(&path, &pdf_bytes) {
+            Ok(()) => self.messages.push(AppMessage::info(format!(
+                "Saved PDF report to {}",
+                path.display()
+            ))),
+            Err(e) => self
+                .messages
+                .push(AppMessage::error(format!("PDF export failed: {e}"))),
+        }
+    }
+
+    /// Build the PDF results report for the displayed result (P34).
+    pub(crate) fn build_pdf_report(&self) -> Result<Vec<u8>, String> {
+        let result = self
+            .project
+            .analysis_result()
+            .ok_or("No current analysis result to export \u{2014} run the analysis first.")?;
+        let edit = self
+            .project
+            .model
+            .as_ref()
+            .ok_or("No model loaded to report on.")?;
+        let source = self
+            .project
+            .active_result_source()
+            .unwrap_or(structural_analysis::LoadSource::ModelLoads);
+        let project_name = &self.project.name;
+
+        let n_nodes = edit.nodes().len();
+        let n_members = edit.members().len();
+        let n_cases = edit.load_cases().len();
+        let n_combos = edit.combinations().len();
+
+        let mut max_u = 0.0_f64;
+        let mut max_r = 0.0_f64;
+        for node in 0..n_nodes {
+            for dof in structural_analysis::Dof3D::ALL {
+                let u = result.displacement(node, dof).unwrap_or(0.0);
+                let r = result.reaction(node, dof).unwrap_or(0.0);
+                if u.abs() > max_u {
+                    max_u = u.abs();
+                }
+                if r.abs() > max_r {
+                    max_r = r.abs();
+                }
+            }
+        }
+
+        let mut b = super::pdf::PdfBuilder::new();
+        b.title("Structural Analysis Report");
+        b.rule();
+        b.gap();
+        b.text(&format!("Project:       {}", project_name));
+        b.text(&format!("Load source:   {}", source));
+        b.text(&format!("Nodes:         {}", n_nodes));
+        b.text(&format!("Members:       {}", n_members));
+        b.text(&format!("Load cases:    {}", n_cases));
+        b.text(&format!("Combinations:  {}", n_combos));
+        b.text(&format!("Max |disp|:    {:.4e} m", max_u));
+        b.text(&format!("Max |react|:   {:.4e} N", max_r));
+        b.gap();
+
+        b.heading("Nodal Displacements");
+        b.text("  #    x(m)      y(m)      z(m)      ux(m)       uy(m)       uz(m)");
+        for (i, n) in edit.nodes().iter().enumerate() {
+            let ux = result
+                .displacement(i, structural_analysis::Dof3D::Ux)
+                .unwrap_or(0.0);
+            let uy = result
+                .displacement(i, structural_analysis::Dof3D::Uy)
+                .unwrap_or(0.0);
+            let uz = result
+                .displacement(i, structural_analysis::Dof3D::Uz)
+                .unwrap_or(0.0);
+            b.text(&format!(
+                "  {:<4} {:>8.3}  {:>8.3}  {:>8.3}  {:>10.4e}  {:>10.4e}  {:>10.4e}",
+                i + 1,
+                n.x,
+                n.y,
+                n.z,
+                ux,
+                uy,
+                uz,
+            ));
+        }
+        b.gap();
+
+        b.heading("Member End Forces (start node)");
+        b.text("  #    N(N)       Vy(N)      Vz(N)      T(N.m)     My(N.m)    Mz(N.m)");
+        for mi in 0..n_members {
+            let ef = result.member_end_forces(mi).unwrap_or(&[0.0; 12]);
+            b.text(&format!(
+                "  {:<4} {:>10.3e}  {:>10.3e}  {:>10.3e}  {:>10.3e}  {:>10.3e}  {:>10.3e}",
+                mi + 1, ef[0], ef[1], ef[2], ef[3], ef[4], ef[5],
+            ));
+        }
+
+        Ok(b.build())
+    }
+
+    /// Default file name for the PDF report: `<project>.report.pdf`.
+    fn default_pdf_report_name(&self) -> Option<String> {
+        let stem = self
+            .project_path
+            .as_ref()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| {
+                let name = self.project.name.trim();
+                if name.is_empty() {
+                    "project".to_string()
+                } else {
+                    name.to_string()
+                }
+            });
+        Some(format!("{stem}.report.pdf"))
+    }
+
+    /// Headless fallback destination for the PDF report.
+    fn default_pdf_report_path(&self) -> Option<std::path::PathBuf> {
+        self.known_project_path().map(|p| {
+            let name = p
+                .file_stem()
+                .map(|s| format!("{}.report.pdf", s.to_string_lossy()))
+                .unwrap_or_else(|| "report.pdf".to_string());
+            p.with_file_name(name)
+        })
+    }
+
     /// Export the displayed analysis result as a CSV file.
     pub(crate) fn export_results_csv(&mut self) {
         let csv = match self.build_results_csv() {
@@ -5131,6 +5283,30 @@ fn pick_csv_file(start_dir: Option<&std::path::Path>, default_name: Option<&str>
         Some(mut path) => {
             if path.extension().is_none() {
                 path.set_extension("csv");
+            }
+            DialogOutcome::Picked(path)
+        }
+        None => DialogOutcome::Cancelled,
+    }
+}
+
+fn pick_pdf_file(start_dir: Option<&std::path::Path>, default_name: Option<&str>) -> DialogOutcome {
+    if !native_dialogs_available() {
+        return DialogOutcome::Unavailable;
+    }
+    let mut dialog = rfd::FileDialog::new()
+        .add_filter("PDF report", &["pdf"])
+        .add_filter("All files", &["*"]);
+    if let Some(dir) = start_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = default_name {
+        dialog = dialog.set_file_name(name);
+    }
+    match dialog.save_file() {
+        Some(mut path) => {
+            if path.extension().is_none() {
+                path.set_extension("pdf");
             }
             DialogOutcome::Picked(path)
         }
