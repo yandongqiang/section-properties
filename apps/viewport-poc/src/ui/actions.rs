@@ -28,7 +28,7 @@ use super::module::WorkModule;
 use super::status::BottomTab;
 use crate::{
     AnimationMode, BoundaryPopup, MemberEditBuffer, MeasureMode, PendingAction, QuickEdit,
-    ViewportApp,
+    SnapSettings, ViewportApp,
 };
 
 impl ViewportApp {
@@ -139,6 +139,12 @@ impl ViewportApp {
             measure_mode: MeasureMode::None,
             measure_staging: Vec::new(),
             measure_annotations: Vec::new(),
+            snap_settings: SnapSettings {
+                grid: true,
+                node: true,
+                midpoint: true,
+            },
+            active_snap: None,
         }
     }
 

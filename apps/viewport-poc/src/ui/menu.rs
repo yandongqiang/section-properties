@@ -666,6 +666,20 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         {
             app.execute_command(Command::ToggleResultValues, ctx);
         }
+        ui.separator();
+        ui.label(theme::header("Snapping"));
+        let mut snap_grid = app.snap_settings.grid;
+        if ui.checkbox(&mut snap_grid, "Snap to grid").changed() {
+            app.execute_command(Command::ToggleSnapGrid, ctx);
+        }
+        let mut snap_node = app.snap_settings.node;
+        if ui.checkbox(&mut snap_node, "Snap to node").changed() {
+            app.execute_command(Command::ToggleSnapNode, ctx);
+        }
+        let mut snap_mid = app.snap_settings.midpoint;
+        if ui.checkbox(&mut snap_mid, "Snap to midpoint").changed() {
+            app.execute_command(Command::ToggleSnapMidpoint, ctx);
+        }
         if ui
             .add_enabled(
                 app.command_is_enabled(Command::ShowAll),

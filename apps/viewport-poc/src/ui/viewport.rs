@@ -23,7 +23,8 @@ use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
 use super::theme::{TextPalette, ViewportPalette};
 use crate::{
-    AnimationMode, BoundaryPopup, MeasureAnnotation, MeasureKind, MeasureMode, ViewportApp,
+    AnimationMode, BoundaryPopup, MeasureAnnotation, MeasureKind, MeasureMode, SnapKind,
+    SnapSettings, SnapTarget, ViewportApp,
 };
 
 /// Samples per member for the deformed-shape curve.
@@ -33,6 +34,10 @@ const DEFORM_SAMPLES: usize = 12;
 const VIEW_CUBE_SIZE: f32 = 90.0;
 /// Margin between the view cube and the viewport corner (points).
 const VIEW_CUBE_MARGIN: f32 = 12.0;
+/// Screen-space threshold for snap detection (P33).
+const SNAP_THRESHOLD_PX: f64 = 15.0;
+/// Grid spacing for snap-to-grid (P33), matching the ground grid.
+const SNAP_GRID_STEP: f64 = 1.0;
 /// Click radius (points) around a projected cube corner that snaps to `Iso`.
 const CUBE_CORNER_SNAP_PX: f32 = 7.0;
 /// Click band (points) around a visible cube edge that snaps to the edge's
@@ -487,11 +492,24 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ];
                 let hit = app.pick(local, [w, h]);
                 app.hovered_entity = hit;
+                // ── Snap detection (P33) ──
+                app.active_snap = app.scene.as_ref().and_then(|scene| {
+                    find_snap(
+                        scene,
+                        &app.camera,
+                        local,
+                        [w, h],
+                        app.snap_settings,
+                        SNAP_THRESHOLD_PX,
+                    )
+                });
             } else {
                 app.hovered_entity = SelectionState::None;
+                app.active_snap = None;
             }
         } else if !response.hovered() {
             app.hovered_entity = SelectionState::None;
+            app.active_snap = None;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::R)) {
             app.camera.reset();
@@ -510,9 +528,10 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
 
-        // ── Measure mode click handling (P31) ──
-        // When a measure tool is active, clicks on nodes add the node's
-        // position to the staging buffer instead of selecting.
+        // ── Measure mode click handling (P31, P33 snap) ──
+        // When a measure tool is active, clicks add a point to the staging
+        // buffer.  With snapping (P33) the snap position is used; otherwise
+        // the click must hit a node directly (P31 behaviour).
         if app.measure_mode != MeasureMode::None
             && response.clicked()
             && let Some(pos) = response.interact_pointer_pos()
@@ -522,12 +541,21 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 pos.x as f64 - rect.min.x as f64,
                 pos.y as f64 - rect.min.y as f64,
             ];
-            let hit = app.pick(mouse, [w, h]);
-            if let SelectionState::Node(nid) = hit
-                && let Some(model) = app.project.model.as_ref()
-                && let Some(node) = model.node(nid)
-            {
-                let p = [node.x, node.y, node.z];
+            // Determine the point to stage: snap target first, then node pick.
+            let stage_point = if let Some(snap) = app.active_snap {
+                Some(snap.position)
+            } else {
+                let hit = app.pick(mouse, [w, h]);
+                if let SelectionState::Node(nid) = hit
+                    && let Some(model) = app.project.model.as_ref()
+                    && let Some(node) = model.node(nid)
+                {
+                    Some([node.x, node.y, node.z])
+                } else {
+                    None
+                }
+            };
+            if let Some(p) = stage_point {
                 app.measure_staging.push(p);
                 let needed = match app.measure_mode {
                     MeasureMode::Distance => 2,
@@ -1657,6 +1685,9 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── Measurement annotations (P31) ──
         draw_measurements(app, rect, &painter, w, h, pal);
 
+        // ── Snap indicator (P33) ──
+        draw_snap_indicator(app, rect, &painter, w, h, pal);
+
         // ── Hover tooltip (P30) ──
         if let Some(model) = app.project.model.as_ref() {
             if let Some(text) = hover_tooltip_text(model, app.hovered_entity) {
@@ -1667,6 +1698,87 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+/// Find the nearest snap target under the cursor (P33).
+///
+/// Candidates are projected to screen space and compared by pixel distance
+/// to `mouse_screen`, so the threshold is zoom-independent.  Returns the
+/// closest candidate within `threshold_px`, or `None`.
+fn find_snap(
+    scene: &ViewportScene,
+    camera: &Camera3D,
+    mouse_screen: [f64; 2],
+    wh: [f64; 2],
+    settings: SnapSettings,
+    threshold_px: f64,
+) -> Option<SnapTarget> {
+    if !settings.is_any() {
+        return None;
+    }
+    let (w, h) = (wh[0], wh[1]);
+    let mut best: Option<(f64, SnapTarget)> = None;
+
+    let mut consider = |pos: [f64; 3], kind: SnapKind, node_id: Option<_>| {
+        let Some(sp) = camera.project(pos, w, h) else {
+            return;
+        };
+        let dx = sp.x - mouse_screen[0];
+        let dy = sp.y - mouse_screen[1];
+        let dist = dx.hypot(dy);
+        if dist <= threshold_px {
+            if best.is_none_or(|(d, _)| dist < d) {
+                best = Some((
+                    dist,
+                    SnapTarget {
+                        position: pos,
+                        kind,
+                        node_id,
+                    },
+                ));
+            }
+        }
+    };
+
+    if settings.node {
+        for (i, &pos) in scene.node_positions.iter().enumerate() {
+            consider(pos, SnapKind::Node, Some(scene.node_ids[i]));
+        }
+    }
+    if settings.midpoint {
+        for &(ni, nj) in &scene.member_nodes {
+            let Some(&pi) = scene.node_positions.get(ni) else {
+                continue;
+            };
+            let Some(&pj) = scene.node_positions.get(nj) else {
+                continue;
+            };
+            let mid = [
+                (pi[0] + pj[0]) * 0.5,
+                (pi[1] + pj[1]) * 0.5,
+                (pi[2] + pj[2]) * 0.5,
+            ];
+            consider(mid, SnapKind::Midpoint, None);
+        }
+    }
+    if settings.grid {
+        // Unproject the cursor onto the Y = 0 plane, then round X and Z to
+        // the nearest grid intersection.
+        if let Some(world) = camera.screen_to_plane(
+            mouse_screen[0],
+            mouse_screen[1],
+            w,
+            h,
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ) {
+            let gx = (world[0] / SNAP_GRID_STEP).round() * SNAP_GRID_STEP;
+            let gz = (world[2] / SNAP_GRID_STEP).round() * SNAP_GRID_STEP;
+            consider([gx, 0.0, gz], SnapKind::Grid, None);
+        }
+    }
+
+    best.map(|(_, t)| t)
+}
 
 /// Build the hover tooltip text for the given entity (P30).
 ///
@@ -2059,6 +2171,76 @@ fn draw_contour_legend(
             pal.label,
         );
     }
+}
+
+/// Draw a visual marker at the active snap point (P33).
+///
+/// Different shapes per snap kind: green diamond for grid, cyan circle for
+/// node, magenta square for midpoint.  A small label shows the coordinates.
+fn draw_snap_indicator(
+    app: &ViewportApp,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    w: f64,
+    h: f64,
+    pal: ViewportPalette,
+) {
+    let Some(snap) = app.active_snap else {
+        return;
+    };
+    let Some(sp) = app.camera.project(snap.position, w, h) else {
+        return;
+    };
+    let centre = scr(&sp, rect);
+    let radius = 6.0_f32;
+    let (color, label) = match snap.kind {
+        SnapKind::Grid => (egui::Color32::from_rgb(80, 220, 100), "G"),
+        SnapKind::Node => (egui::Color32::from_rgb(100, 210, 255), "N"),
+        SnapKind::Midpoint => (egui::Color32::from_rgb(220, 100, 220), "M"),
+    };
+    match snap.kind {
+        SnapKind::Grid => {
+            let d = radius;
+            let points = [
+                centre + egui::vec2(0.0, -d),
+                centre + egui::vec2(d, 0.0),
+                centre + egui::vec2(0.0, d),
+                centre + egui::vec2(-d, 0.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                points.to_vec(),
+                color.linear_multiply(0.3),
+                egui::Stroke::new(1.5, color),
+            ));
+        }
+        SnapKind::Node => {
+            painter.circle_stroke(centre, radius, egui::Stroke::new(2.0, color));
+            painter.circle_filled(centre, 2.0, color);
+        }
+        SnapKind::Midpoint => {
+            let r = radius * 0.8;
+            painter.rect_filled(
+                egui::Rect::from_center_size(centre, egui::vec2(r * 2.0, r * 2.0)),
+                0.0,
+                color.linear_multiply(0.3),
+            );
+            painter.rect_stroke(
+                egui::Rect::from_center_size(centre, egui::vec2(r * 2.0, r * 2.0)),
+                0.0,
+                egui::Stroke::new(1.5, color),
+            );
+        }
+    }
+    painter.text(
+        centre + egui::vec2(radius + 2.0, -radius),
+        egui::Align2::LEFT_TOP,
+        format!(
+            "{} ({:.2}, {:.2}, {:.2})",
+            label, snap.position[0], snap.position[1], snap.position[2]
+        ),
+        egui::FontId::proportional(10.0),
+        pal.label,
+    );
 }
 
 /// Draw a translucent indicator for the active section-cut plane.
@@ -3949,5 +4131,176 @@ mod tests {
         let ann = MeasureAnnotation::angle([1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         let ann = ann.expect("non-degenerate angle");
         assert!((ann.value - 90.0).abs() < 1e-9, "3D right angle: got {}", ann.value);
+    }
+
+    // ── Snap detection (P33) ─────────────────────────────────────────────
+
+    use viewport_poc::camera::StandardView;
+    use viewport_poc::scene::ViewportScene;
+
+    /// Build a scene with two nodes at (0,0,0) and (4,0,0) and one member.
+    fn snap_scene() -> ViewportScene {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let _ = m.add_member(a, b).unwrap();
+        ViewportScene::from_edit_model(&m)
+    }
+
+    /// Top-down camera centred on the origin.
+    fn top_camera() -> Camera3D {
+        let mut cam = Camera3D::default();
+        cam.set_view(StandardView::Top);
+        cam
+    }
+
+    #[test]
+    fn find_snap_returns_none_when_all_disabled() {
+        let scene = snap_scene();
+        let cam = top_camera();
+        let settings = SnapSettings {
+            grid: false,
+            node: false,
+            midpoint: false,
+        };
+        assert_eq!(
+            find_snap(&scene, &cam, [100.0, 100.0], [800.0, 600.0], settings, 15.0),
+            None
+        );
+    }
+
+    #[test]
+    fn find_snap_finds_nearest_node() {
+        let scene = snap_scene();
+        let cam = top_camera();
+        let (w, h) = (800.0, 600.0);
+        // Project node 0 to screen, then search near it.
+        let sp = cam.project([0.0, 0.0, 0.0], w, h).expect("node 0 projects");
+        let mouse = [sp.x + 3.0, sp.y - 2.0]; // within 15 px
+        let snap = find_snap(
+            &scene,
+            &cam,
+            mouse,
+            [w, h],
+            SnapSettings {
+                grid: false,
+                node: true,
+                midpoint: false,
+            },
+            15.0,
+        )
+        .expect("should snap to node 0");
+        assert_eq!(snap.kind, SnapKind::Node);
+        assert_eq!(snap.node_id, Some(NodeId(0)));
+        assert!((snap.position[0]).abs() < 1e-12);
+        assert!((snap.position[2]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn find_snap_finds_midpoint() {
+        let scene = snap_scene();
+        let cam = top_camera();
+        let (w, h) = (800.0, 600.0);
+        // Member midpoint is at (2, 0, 0).
+        let sp = cam.project([2.0, 0.0, 0.0], w, h).expect("midpoint projects");
+        let mouse = [sp.x + 4.0, sp.y + 1.0];
+        let snap = find_snap(
+            &scene,
+            &cam,
+            mouse,
+            [w, h],
+            SnapSettings {
+                grid: false,
+                node: false,
+                midpoint: true,
+            },
+            15.0,
+        )
+        .expect("should snap to midpoint");
+        assert_eq!(snap.kind, SnapKind::Midpoint);
+        assert!((snap.position[0] - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn find_snap_finds_grid_intersection() {
+        let scene = snap_scene();
+        let cam = top_camera();
+        let (w, h) = (800.0, 600.0);
+        // Grid point (1, 0, 1) — not a node or midpoint.
+        let sp = cam.project([1.0, 0.0, 1.0], w, h).expect("grid point projects");
+        let mouse = [sp.x + 2.0, sp.y - 1.0];
+        let snap = find_snap(
+            &scene,
+            &cam,
+            mouse,
+            [w, h],
+            SnapSettings {
+                grid: true,
+                node: false,
+                midpoint: false,
+            },
+            15.0,
+        )
+        .expect("should snap to grid");
+        assert_eq!(snap.kind, SnapKind::Grid);
+        assert!((snap.position[0] - 1.0).abs() < 1e-12);
+        assert!((snap.position[2] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn find_snap_returns_closest_candidate() {
+        let scene = snap_scene();
+        let cam = top_camera();
+        let (w, h) = (800.0, 600.0);
+        // Node 0 is at (0,0,0), grid (0,0,0) coincides.  Search exactly at
+        // the projected position — both are at distance 0, node wins by
+        // insertion order (checked first).
+        let sp = cam.project([0.0, 0.0, 0.0], w, h).expect("projects");
+        let snap = find_snap(
+            &scene,
+            &cam,
+            [sp.x, sp.y],
+            [w, h],
+            SnapSettings::all(),
+            15.0,
+        )
+        .expect("should snap");
+        // Node is checked before grid, so at equal distance node wins.
+        assert_eq!(snap.kind, SnapKind::Node);
+    }
+
+    #[test]
+    fn find_snap_returns_none_when_too_far() {
+        let scene = snap_scene();
+        let cam = top_camera();
+        let (w, h) = (800.0, 600.0);
+        // Search at a position far from any snap target.
+        let sp = cam.project([50.0, 0.0, 50.0], w, h).expect("projects");
+        let snap = find_snap(
+            &scene,
+            &cam,
+            [sp.x, sp.y],
+            [w, h],
+            SnapSettings::all(),
+            15.0,
+        );
+        // Grid snap at (50,0,50) is exactly at the cursor, so it should be
+        // found.  Instead search at a non-grid position.
+        let sp2 = cam.project([50.5, 0.0, 50.3], w, h).expect("projects");
+        let snap2 = find_snap(
+            &scene,
+            &cam,
+            [sp2.x, sp2.y],
+            [w, h],
+            SnapSettings {
+                grid: false,
+                node: true,
+                midpoint: true,
+            },
+            15.0,
+        );
+        assert!(snap2.is_none(), "no node/midpoint within 15 px of (50.5, 50.3)");
+        // `snap` should be Some (grid at 50,50 is within threshold).
+        assert!(snap.is_some());
     }
 }

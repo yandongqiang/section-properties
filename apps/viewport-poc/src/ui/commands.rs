@@ -273,11 +273,17 @@ pub enum Command {
     ClearMeasurements,
     /// Toggle result value labels in the viewport (P32).
     ToggleResultValues,
+    /// Toggle snapping to grid intersections (P33).
+    ToggleSnapGrid,
+    /// Toggle snapping to existing nodes (P33).
+    ToggleSnapNode,
+    /// Toggle snapping to member midpoints (P33).
+    ToggleSnapMidpoint,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 112] = [
+    pub const ALL: [Command; 115] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -404,6 +410,9 @@ impl Command {
         Command::MeasureAngle,
         Command::ClearMeasurements,
         Command::ToggleResultValues,
+        Command::ToggleSnapGrid,
+        Command::ToggleSnapNode,
+        Command::ToggleSnapMidpoint,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -495,6 +504,9 @@ impl Command {
             Command::MeasureAngle => "tools.measure_angle".into(),
             Command::ClearMeasurements => "tools.clear_measurements".into(),
             Command::ToggleResultValues => "view.result_values".into(),
+            Command::ToggleSnapGrid => "view.snap_grid".into(),
+            Command::ToggleSnapNode => "view.snap_node".into(),
+            Command::ToggleSnapMidpoint => "view.snap_midpoint".into(),
         }
     }
 
@@ -585,6 +597,9 @@ impl Command {
             Command::MeasureAngle => "Measure Angle".into(),
             Command::ClearMeasurements => "Clear Measurements".into(),
             Command::ToggleResultValues => "Toggle Result Values".into(),
+            Command::ToggleSnapGrid => "Toggle Snap to Grid".into(),
+            Command::ToggleSnapNode => "Toggle Snap to Node".into(),
+            Command::ToggleSnapMidpoint => "Toggle Snap to Midpoint".into(),
         }
     }
 
@@ -628,7 +643,10 @@ impl Command {
             | Command::SaveView
             | Command::ResultMode(_)
             | Command::ToggleTheme
-            | Command::ToggleResultValues => CommandCategory::View,
+            | Command::ToggleResultValues
+            | Command::ToggleSnapGrid
+            | Command::ToggleSnapNode
+            | Command::ToggleSnapMidpoint => CommandCategory::View,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -1211,6 +1229,15 @@ impl ViewportApp {
             }
             Command::ToggleResultValues => {
                 self.display.show_result_values = !self.display.show_result_values;
+            }
+            Command::ToggleSnapGrid => {
+                self.snap_settings.grid = !self.snap_settings.grid;
+            }
+            Command::ToggleSnapNode => {
+                self.snap_settings.node = !self.snap_settings.node;
+            }
+            Command::ToggleSnapMidpoint => {
+                self.snap_settings.midpoint = !self.snap_settings.midpoint;
             }
         }
     }
@@ -1950,8 +1977,8 @@ mod tests {
     // ── P31: measurement tools ─────────────────────────────────────────
 
     #[test]
-    fn all_array_has_112_commands() {
-        assert_eq!(Command::ALL.len(), 112);
+    fn all_array_has_115_commands() {
+        assert_eq!(Command::ALL.len(), 115);
     }
 
     #[test]
@@ -2045,5 +2072,74 @@ mod tests {
         assert!(app.display.show_result_values);
         app.execute_command(Command::ToggleResultValues, &ctx);
         assert!(!app.display.show_result_values);
+    }
+
+    // ── Snap toggles (P33) ─────────────────────────────────────────────
+
+    #[test]
+    fn snap_commands_in_all() {
+        assert!(Command::ALL.contains(&Command::ToggleSnapGrid));
+        assert!(Command::ALL.contains(&Command::ToggleSnapNode));
+        assert!(Command::ALL.contains(&Command::ToggleSnapMidpoint));
+    }
+
+    #[test]
+    fn snap_commands_are_view_category() {
+        assert_eq!(Command::ToggleSnapGrid.category(), CommandCategory::View);
+        assert_eq!(Command::ToggleSnapNode.category(), CommandCategory::View);
+        assert_eq!(
+            Command::ToggleSnapMidpoint.category(),
+            CommandCategory::View
+        );
+    }
+
+    #[test]
+    fn snap_commands_always_enabled() {
+        let app = empty_app();
+        assert!(app.command_is_enabled(Command::ToggleSnapGrid));
+        assert!(app.command_is_enabled(Command::ToggleSnapNode));
+        assert!(app.command_is_enabled(Command::ToggleSnapMidpoint));
+    }
+
+    #[test]
+    fn snap_grid_toggles_flag() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        let before = app.snap_settings.grid;
+        app.execute_command(Command::ToggleSnapGrid, &ctx);
+        assert_eq!(app.snap_settings.grid, !before);
+        app.execute_command(Command::ToggleSnapGrid, &ctx);
+        assert_eq!(app.snap_settings.grid, before);
+    }
+
+    #[test]
+    fn snap_node_toggles_flag() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        let before = app.snap_settings.node;
+        app.execute_command(Command::ToggleSnapNode, &ctx);
+        assert_eq!(app.snap_settings.node, !before);
+        app.execute_command(Command::ToggleSnapNode, &ctx);
+        assert_eq!(app.snap_settings.node, before);
+    }
+
+    #[test]
+    fn snap_midpoint_toggles_flag() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        let before = app.snap_settings.midpoint;
+        app.execute_command(Command::ToggleSnapMidpoint, &ctx);
+        assert_eq!(app.snap_settings.midpoint, !before);
+        app.execute_command(Command::ToggleSnapMidpoint, &ctx);
+        assert_eq!(app.snap_settings.midpoint, before);
+    }
+
+    #[test]
+    fn snap_settings_default_all_on() {
+        let (app, _a, _mid) = beam_app();
+        assert!(app.snap_settings.grid);
+        assert!(app.snap_settings.node);
+        assert!(app.snap_settings.midpoint);
+        assert!(app.snap_settings.is_any());
     }
 }

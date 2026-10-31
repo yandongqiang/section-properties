@@ -110,6 +110,57 @@ impl MeasureAnnotation {
     }
 }
 
+// ── Snap system (P33) ───────────────────────────────────────────────────
+
+/// Kind of snap target detected under the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SnapKind {
+    /// Grid intersection on the Y = 0 plane.
+    Grid,
+    /// Existing model node.
+    Node,
+    /// Member midpoint.
+    Midpoint,
+}
+
+/// A detected snap point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SnapTarget {
+    /// World-space position of the snap.
+    pub(crate) position: [f64; 3],
+    /// What was snapped to.
+    pub(crate) kind: SnapKind,
+    /// Node ID when `kind == Node`, otherwise `None`.
+    pub(crate) node_id: Option<viewport_poc::edit_model::NodeId>,
+}
+
+/// Per-kind snap toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct SnapSettings {
+    /// Snap to grid intersections.
+    pub(crate) grid: bool,
+    /// Snap to existing nodes.
+    pub(crate) node: bool,
+    /// Snap to member midpoints.
+    pub(crate) midpoint: bool,
+}
+
+impl SnapSettings {
+    /// All snap kinds enabled.
+    pub(crate) fn all() -> Self {
+        Self {
+            grid: true,
+            node: true,
+            midpoint: true,
+        }
+    }
+
+    /// True when at least one kind is enabled.
+    pub(crate) fn is_any(&self) -> bool {
+        self.grid || self.node || self.midpoint
+    }
+}
+
 // ── App state ───────────────────────────────────────────────────────────
 struct ViewportApp {
     project: Project,
@@ -257,6 +308,11 @@ struct ViewportApp {
     measure_staging: Vec<[f64; 3]>,
     /// Persistent measurement annotations displayed in the viewport.
     measure_annotations: Vec<MeasureAnnotation>,
+    /// Snap settings — which kinds are active (P33).
+    snap_settings: SnapSettings,
+    /// Snap point currently under the cursor, updated each frame during hover
+    /// (P33).  `None` when snapping is disabled or no target is within range.
+    active_snap: Option<SnapTarget>,
 }
 
 /// State for the moving-load (vehicle envelope) analysis panel.
