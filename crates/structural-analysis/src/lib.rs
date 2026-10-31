@@ -301,6 +301,9 @@ pub use crate::time_history::{
 pub use crate::harmonic::{
     HarmonicResponseInput, HarmonicResponseResult3D, solve_harmonic_response,
 };
+pub use crate::p_delta::{
+    PDeltaIterativeInput, PDeltaIterativeResult, solve_p_delta_iterative,
+};
 pub use crate::pushover::{
     HingeFormation, PushoverLoadPattern, PushoverParams, PushoverResult, PushoverStep,
     solve_pushover,

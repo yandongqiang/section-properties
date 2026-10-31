@@ -2930,9 +2930,21 @@ impl FrameModel3D {
     ///
     /// [`FemError::InvalidModel`] if the model contains shell/solid elements
     /// or if `K + K_g` is singular (stability failure).
-    pub fn solve_p_delta(&self) -> Result<FrameAnalysisResult3D, FemError> {
-        crate::p_delta::solve_p_delta(self)
-    }
+pub fn solve_p_delta(&self) -> Result<FrameAnalysisResult3D, FemError> {
+    crate::p_delta::solve_p_delta(self)
+}
+
+/// Iterative P-Delta (geometrically nonlinear static) analysis.
+///
+/// Performs a fixed-point iteration that updates the geometric stiffness
+/// `K_g` from the latest displacements until convergence. See
+/// [`crate::p_delta::solve_p_delta_iterative`] for details.
+pub fn solve_p_delta_iterative(
+    &self,
+    input: &crate::p_delta::PDeltaIterativeInput,
+) -> Result<crate::p_delta::PDeltaIterativeResult, FemError> {
+    crate::p_delta::solve_p_delta_iterative(self, input)
+}
 
     /// Response-spectrum (modal-superposition) analysis.
     ///

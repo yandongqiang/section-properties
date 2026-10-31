@@ -99,6 +99,7 @@ enum ResultsTab {
     Buckling,
     TimeHistory,
     Harmonic,
+    Nonlinear,
 }
 
 /// Returns `true` if `label` (e.g. `"N5"`, `"M3"`) matches the search string.
@@ -173,6 +174,7 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let has_buckling = app.project.buckling_result().is_some();
     let has_th = app.time_history_result().is_some();
     let has_harmonic = app.harmonic_result().is_some();
+    let has_nonlinear = !app.nonlinear_summary().is_empty();
 
     ui.horizontal(|ui| {
         // Load case / combination switcher.
@@ -237,6 +239,9 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if has_harmonic {
             ui.selectable_value(&mut active_tab, ResultsTab::Harmonic, "Harmonic");
         }
+        if has_nonlinear {
+            ui.selectable_value(&mut active_tab, ResultsTab::Nonlinear, "Nonlinear");
+        }
     });
 
     if active_tab == ResultsTab::Members {
@@ -277,6 +282,7 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         ResultsTab::Buckling => show_buckling_table(app, ui),
         ResultsTab::TimeHistory => show_th_table(app, model, ui, search, units),
         ResultsTab::Harmonic => show_harmonic_table(app, model, ui, search, units),
+        ResultsTab::Nonlinear => show_nonlinear_table(app, ui),
     }
 }
 
@@ -819,6 +825,37 @@ fn show_harmonic_table(
                 ui.label(theme::mono(fmt(*uy)));
                 ui.label(theme::mono(fmt(*uz)));
                 ui.label(theme::mono(format!("{f:.4}")));
+                ui.end_row();
+            }
+        });
+}
+
+/// Nonlinear static (iterative P-Delta) convergence summary table:
+/// Case | Iterations | Converged | Final residual.
+fn show_nonlinear_table(app: &ViewportApp, ui: &mut egui::Ui) {
+    let summaries = app.nonlinear_summary();
+    if summaries.is_empty() {
+        ui.label("No nonlinear static results available");
+        return;
+    }
+
+    ui.label(format!("{} case(s)", summaries.len()));
+    egui::Grid::new("nonlinear_convergence_table")
+        .striped(true)
+        .num_columns(4)
+        .spacing([12.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Case");
+            ui.strong("Iterations");
+            ui.strong("Converged");
+            ui.strong("Final residual");
+            ui.end_row();
+            for s in summaries {
+                ui.label(theme::mono(s.case_name.clone()));
+                ui.label(theme::mono(format!("{}", s.iterations)));
+                ui.label(if s.converged { "yes" } else { "NO" });
+                let residual = s.convergence_history.last().copied().unwrap_or(0.0);
+                ui.label(theme::mono(format!("{residual:.2e}")));
                 ui.end_row();
             }
         });

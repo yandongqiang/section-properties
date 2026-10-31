@@ -13,9 +13,9 @@ use structural_analysis::{
     CableAnalysisResult, CableModel, EnvelopeGoverning, EnvelopeSource, ExcitationDirection,
     FrameAnalysisResult3D, FrameEnvelopeResult3D, FrameLoadCase3D, FrameLoadCombination3D,
     FrameModel3D, GroundMotion, HarmonicResponseInput, HarmonicResponseResult3D, LoadSource,
-    ModalCombination, PushoverLoadPattern, PushoverParams, PushoverResult, RayleighDamping,
-    ResponseSpectrum, ResponseSpectrumResult3D, BucklingResult3D, TimeHistoryResult,
-    solve_harmonic_response, solve_pushover, solve_time_history,
+    ModalCombination, PDeltaIterativeInput, PushoverLoadPattern, PushoverParams, PushoverResult,
+    RayleighDamping, ResponseSpectrum, ResponseSpectrumResult3D, BucklingResult3D,
+    TimeHistoryResult, solve_harmonic_response, solve_pushover, solve_time_history,
 };
 
 use crate::display;
@@ -205,11 +205,17 @@ pub enum AnalysisKind {
     Pushover,
     /// Steady-state harmonic (frequency-domain) response with Rayleigh damping.
     Harmonic,
+    /// Iterative P-Delta (geometrically nonlinear static) analysis.
+    ///
+    /// Updates the geometric stiffness `K_g` from the latest displacements
+    /// each iteration until convergence, giving a tighter approximation to
+    /// the true geometrically nonlinear response than single-pass P-Delta.
+    NonlinearStatic,
 }
 
 impl AnalysisKind {
     /// All analysis types in menu order.
-    pub const ALL: [AnalysisKind; 9] = [
+    pub const ALL: [AnalysisKind; 10] = [
         AnalysisKind::Static,
         AnalysisKind::StaticWithPDelta,
         AnalysisKind::Modal,
@@ -219,6 +225,7 @@ impl AnalysisKind {
         AnalysisKind::TimeHistory,
         AnalysisKind::Pushover,
         AnalysisKind::Harmonic,
+        AnalysisKind::NonlinearStatic,
     ];
 
     /// Short label for the GUI combo box.
@@ -233,6 +240,7 @@ impl AnalysisKind {
             AnalysisKind::TimeHistory => "Time history",
             AnalysisKind::Pushover => "Pushover",
             AnalysisKind::Harmonic => "Harmonic response",
+            AnalysisKind::NonlinearStatic => "Nonlinear static",
         }
     }
 
@@ -266,6 +274,10 @@ impl AnalysisKind {
             }
             AnalysisKind::Harmonic => {
                 "Steady-state frequency-domain response (K + iωC − ω²M)u = f with Rayleigh damping."
+            }
+            AnalysisKind::NonlinearStatic => {
+                "Iterative P-Delta: updates K_g from the latest displacements until convergence. \
+                 Tighter than single-pass P-Delta for moment frames."
             }
         }
     }
@@ -492,6 +504,21 @@ pub enum ActiveResult {
 /// result stale.
 ///
 /// Every **load case** and every **combination** is produced by one prepared
+/// Per-case summary of an iterative P-Delta (nonlinear static) analysis.
+#[derive(Debug, Clone)]
+pub struct NonlinearCaseSummary {
+    /// Load case ID.
+    pub case_id: LoadCaseId,
+    /// Case name at solve time.
+    pub case_name: String,
+    /// Number of iterations performed.
+    pub iterations: usize,
+    /// Whether the iteration converged.
+    pub converged: bool,
+    /// Convergence history: relative displacement residual per iteration.
+    pub convergence_history: Vec<f64>,
+}
+
 /// 3-D frame analysis: the stiffness is assembled, condensed and factorised
 /// **once**, each case costs one back-substitution and each combination one
 /// merged back-substitution.  The combination results come from the core
@@ -514,6 +541,9 @@ pub struct AnalysisResult {
     pub buckling: Option<BucklingResult3D>,
     /// Harmonic response result (populated only when `kind == Harmonic`).
     pub harmonic: Option<HarmonicResponseResult3D>,
+    /// Nonlinear static (iterative P-Delta) per-case summaries
+    /// (populated only when `kind == NonlinearStatic`).
+    pub nonlinear: Vec<NonlinearCaseSummary>,
     solved_revision: u64,
     solved_backend: SolverBackend,
     kind: AnalysisKind,
@@ -993,6 +1023,7 @@ impl AnalysisResult {
             response_spectrum: None,
             buckling: None,
             harmonic: None,
+            nonlinear: Vec::new(),
             solved_revision,
             solved_backend,
             kind,
@@ -1014,6 +1045,7 @@ impl AnalysisResult {
             response_spectrum: None,
             buckling: None,
             harmonic: None,
+            nonlinear: Vec::new(),
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Cable,
@@ -1035,6 +1067,7 @@ impl AnalysisResult {
             response_spectrum: None,
             buckling: None,
             harmonic: None,
+            nonlinear: Vec::new(),
             solved_revision,
             solved_backend,
             kind: AnalysisKind::TimeHistory,
@@ -1056,6 +1089,7 @@ impl AnalysisResult {
             response_spectrum: None,
             buckling: None,
             harmonic: None,
+            nonlinear: Vec::new(),
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Pushover,
@@ -1077,6 +1111,7 @@ impl AnalysisResult {
             response_spectrum: None,
             buckling: None,
             harmonic: Some(result),
+            nonlinear: Vec::new(),
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Harmonic,
@@ -1111,6 +1146,12 @@ impl AnalysisResult {
     /// The harmonic-response result, if this is a harmonic analysis.
     pub fn harmonic_result(&self) -> Option<&HarmonicResponseResult3D> {
         self.harmonic.as_ref()
+    }
+
+    /// Per-case nonlinear (iterative P-Delta) summaries, if this is a
+    /// nonlinear static analysis.
+    pub fn nonlinear_summary(&self) -> &[NonlinearCaseSummary] {
+        &self.nonlinear
     }
 
     /// Model revision this result was solved from.
@@ -1242,6 +1283,10 @@ pub struct Project {
     harmonic_n_steps: usize,
     /// Harmonic response: damping ratio (e.g. 0.05 for 5 %).
     harmonic_damping_ratio: f64,
+    /// Nonlinear static: maximum iterations.
+    nonlinear_max_iterations: usize,
+    /// Nonlinear static: convergence tolerance (relative displacement norm).
+    nonlinear_tolerance: f64,
     /// Steel yield strength (Pa).
     steel_fy: f64,
     /// Effective-length factor for buckling about local y.
@@ -1292,6 +1337,8 @@ impl Project {
             harmonic_f_end: 50.0,
             harmonic_n_steps: 100,
             harmonic_damping_ratio: 0.05,
+            nonlinear_max_iterations: 20,
+            nonlinear_tolerance: 1e-6,
             steel_fy: DEFAULT_STEEL_FY,
             steel_k_y: DEFAULT_STEEL_K,
             steel_k_z: DEFAULT_STEEL_K,
@@ -1567,6 +1614,30 @@ impl Project {
         }
     }
 
+    // ── Nonlinear static (iterative P-Delta) parameters ───────────────
+
+    /// Nonlinear static: maximum iterations.
+    pub fn nonlinear_max_iterations(&self) -> usize {
+        self.nonlinear_max_iterations
+    }
+
+    /// Set the maximum iterations.  Clamped to ≥ 1.
+    pub fn set_nonlinear_max_iterations(&mut self, n: usize) {
+        self.nonlinear_max_iterations = n.max(1);
+    }
+
+    /// Nonlinear static: convergence tolerance.
+    pub fn nonlinear_tolerance(&self) -> f64 {
+        self.nonlinear_tolerance
+    }
+
+    /// Set the convergence tolerance.  Clamped to > 0.
+    pub fn set_nonlinear_tolerance(&mut self, tol: f64) {
+        if tol.is_finite() && tol > 0.0 {
+            self.nonlinear_tolerance = tol;
+        }
+    }
+
     // ── Pushover parameters ──────────────────────────────────────────────
 
     /// Pushover lateral load distribution pattern.
@@ -1733,7 +1804,9 @@ impl Project {
             ActiveResult::Case => {
                 let c = a.cases.iter().find(|c| c.case == self.active_result_id)?;
                 let prefix = match self.analysis_kind {
-                    AnalysisKind::Static | AnalysisKind::StaticWithPDelta => "Case ",
+                    AnalysisKind::Static
+                    | AnalysisKind::StaticWithPDelta
+                    | AnalysisKind::NonlinearStatic => "Case ",
                     AnalysisKind::Modal
                     | AnalysisKind::Buckling
                     | AnalysisKind::ResponseSpectrum
@@ -1968,6 +2041,7 @@ impl Project {
             AnalysisKind::TimeHistory => self.run_time_history_analysis(),
             AnalysisKind::Pushover => self.run_pushover_analysis(),
             AnalysisKind::Harmonic => self.run_harmonic_analysis(),
+            AnalysisKind::NonlinearStatic => self.run_nonlinear_static_analysis(),
         }
     }
 
@@ -2605,7 +2679,294 @@ impl Project {
         Ok(())
     }
 
-    /// Natural-frequency (modal) analysis.
+    /// Iterative P-Delta (geometrically nonlinear static) analysis.
+    ///
+    /// Like [`run_p_delta_analysis`](Self::run_p_delta_analysis) but updates
+    /// `K_g` each iteration until the displacements converge, giving a tighter
+    /// approximation to the true geometrically nonlinear response.
+    fn run_nonlinear_static_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+
+        for combo in edit.combinations() {
+            match combo.kind {
+                CombinationKind::Linear => {
+                    let missing = edit.dangling_combination_cases(combo.id);
+                    if !missing.is_empty() {
+                        let ids: Vec<String> =
+                            missing.iter().map(|m| format!("#{}", m.0)).collect();
+                        return Err(format!(
+                            "load combination '{}' references missing load case(s): {}",
+                            combo.name,
+                            ids.join(", ")
+                        ));
+                    }
+                    if combo.terms.is_empty() {
+                        return Err(format!(
+                            "load combination '{}' has no terms defined",
+                            combo.name
+                        ));
+                    }
+                }
+                CombinationKind::Envelope => {
+                    edit.validate_combination(combo).map_err(|e| e.message())?;
+                }
+            }
+        }
+
+        let base_case = edit
+            .load_cases()
+            .first()
+            .ok_or("The model has no load cases")?
+            .id;
+        let frame = edit
+            .to_frame_model_for_case(base_case)
+            .map_err(|e| e.message())?;
+        let case_models = model_bridge::frame_load_cases(edit, &frame).map_err(|e| e.message())?;
+        let combo_models =
+            model_bridge::frame_load_combinations(edit, &case_models).map_err(|e| e.message())?;
+        let envelope_models = model_bridge::frame_envelopes(edit, &case_models, &combo_models)
+            .map_err(|e| e.message())?;
+        let load_combos: Vec<FrameLoadCombination3D> =
+            combo_models.iter().map(|(_, c)| c.clone()).collect();
+
+        let input = PDeltaIterativeInput::new(
+            self.nonlinear_max_iterations,
+            self.nonlinear_tolerance,
+        );
+
+        // Iterative P-Delta per case.
+        let mut case_results: Vec<FrameAnalysisResult3D> = Vec::with_capacity(case_models.len());
+        let mut nonlinear_summaries: Vec<NonlinearCaseSummary> = Vec::with_capacity(case_models.len());
+        for (case_id, _) in &case_models {
+            let model = edit
+                .to_frame_model_for_case(*case_id)
+                .map_err(|e| e.message())?;
+            let iter_result = model
+                .solve_p_delta_iterative(&input)
+                .map_err(|e| format!("{e}"))?;
+            let case_name = edit
+                .load_cases()
+                .iter()
+                .find(|c| c.id == *case_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_default();
+            nonlinear_summaries.push(NonlinearCaseSummary {
+                case_id: *case_id,
+                case_name,
+                iterations: iter_result.iterations,
+                converged: iter_result.converged,
+                convergence_history: iter_result.convergence_history,
+            });
+            case_results.push(iter_result.result);
+        }
+
+        // Combinations: superpose per-case results (same caveat as P-Delta).
+        let mut combo_results: Vec<FrameAnalysisResult3D> = Vec::with_capacity(load_combos.len());
+        for combo in &load_combos {
+            let terms: Vec<(&FrameAnalysisResult3D, f64)> = combo
+                .terms
+                .iter()
+                .map(|(case_idx, factor)| (&case_results[*case_idx], *factor))
+                .collect();
+            let result = FrameAnalysisResult3D::superpose(&terms).map_err(|e| format!("{e}"))?;
+            combo_results.push(result);
+        }
+
+        // Envelopes.
+        let mut envelope_results = Vec::with_capacity(envelope_models.len());
+        for (_, envelope) in &envelope_models {
+            let mut source_results = Vec::with_capacity(envelope.sources.len());
+            for source in &envelope.sources {
+                let result = match *source {
+                    EnvelopeSource::Case(index) => case_results
+                        .get(index)
+                        .ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' case source {index} was not solved",
+                                envelope.name
+                            )
+                        })?
+                        .clone(),
+                    EnvelopeSource::Combination(index) => combo_results
+                        .get(index)
+                        .ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' combination source {index} \
+                                 was not solved",
+                                envelope.name
+                            )
+                        })?
+                        .clone(),
+                };
+                source_results.push(result);
+            }
+            envelope_results.push(
+                FrameEnvelopeResult3D::from_results(envelope, &source_results)
+                    .map_err(|e| format!("{e}"))?,
+            );
+        }
+
+        let mut envelope_diagrams = Vec::with_capacity(envelope_models.len());
+        for (_, envelope) in &envelope_models {
+            let mut sources = Vec::with_capacity(envelope.sources.len());
+            for (slot, source) in envelope.sources.iter().enumerate() {
+                let (name, result, loads) = match *source {
+                    EnvelopeSource::Case(index) => {
+                        let def = edit.load_cases().get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' references case {index}, \
+                                 which is not in the model",
+                                envelope.name
+                            )
+                        })?;
+                        let result = case_results.get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' case source {index} \
+                                 was not solved",
+                                envelope.name
+                            )
+                        })?;
+                        (
+                            def.name.clone(),
+                            result.clone(),
+                            MemberLoadSet::from_case(edit, def.id),
+                        )
+                    }
+                    EnvelopeSource::Combination(index) => {
+                        let (id, _) = combo_models.get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' references combination \
+                                 {index}, which is not in the model",
+                                envelope.name
+                            )
+                        })?;
+                        let def = edit.combination(*id).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' combination source {index} \
+                                 has no definition",
+                                envelope.name
+                            )
+                        })?;
+                        let result = combo_results.get(index).ok_or_else(|| {
+                            format!(
+                                "internal error: envelope '{}' combination source \
+                                 {index} was not solved",
+                                envelope.name
+                            )
+                        })?;
+                        let terms: Vec<(LoadCaseId, f64)> =
+                            def.terms.iter().map(|t| (t.case, t.factor)).collect();
+                        (
+                            def.name.clone(),
+                            result.clone(),
+                            MemberLoadSet::from_terms(edit, &terms),
+                        )
+                    }
+                };
+                sources.push(EnvelopeDiagramSource {
+                    index: slot,
+                    name,
+                    result,
+                    loads,
+                });
+            }
+            envelope_diagrams.push(Arc::new(EnvelopeDiagramData { sources }));
+        }
+
+        let cases: Vec<CaseResult> = case_results
+            .into_iter()
+            .zip(edit.load_cases())
+            .map(|(result, def)| {
+                let shell_von_mises = compute_von_mises_field(&frame, &result);
+                CaseResult {
+                    case: def.id,
+                    name: def.name.clone(),
+                    result,
+                    loads: MemberLoadSet::from_case(edit, def.id),
+                    shell_von_mises,
+                }
+            })
+            .collect();
+
+        let mut combo_iter = combo_results.into_iter();
+        let mut envelope_iter = envelope_results.into_iter();
+        let mut diagram_iter = envelope_diagrams.into_iter();
+        let combinations: Vec<ComboResult> = edit
+            .combinations()
+            .iter()
+            .map(|def| -> Result<ComboResult, String> {
+                match def.kind {
+                    CombinationKind::Linear => {
+                        let result = combo_iter.next().ok_or_else(|| {
+                            format!(
+                                "internal error: linear combination '{}' was not solved",
+                                def.name
+                            )
+                        })?;
+                        let shell_von_mises = compute_von_mises_field(&frame, &result);
+                        Ok(ComboResult {
+                            combination: def.id,
+                            name: def.name.clone(),
+                            kind: def.kind,
+                            result,
+                            loads: MemberLoadSet::from_terms(
+                                edit,
+                                &def.terms
+                                    .iter()
+                                    .map(|t| (t.case, t.factor))
+                                    .collect::<Vec<_>>(),
+                            ),
+                            envelope: None,
+                            shell_von_mises,
+                        })
+                    }
+                    CombinationKind::Envelope => {
+                        let solved_envelope = envelope_iter.next().ok_or_else(|| {
+                            format!(
+                                "internal error: envelope combination '{}' was not solved",
+                                def.name
+                            )
+                        })?;
+                        let diagrams = diagram_iter.next().ok_or_else(|| {
+                            format!(
+                                "internal error: envelope combination '{}' has no retained sources",
+                                def.name
+                            )
+                        })?;
+                        let shell_von_mises = compute_von_mises_field(&frame, &solved_envelope.max);
+                        Ok(ComboResult {
+                            combination: def.id,
+                            name: def.name.clone(),
+                            kind: def.kind,
+                            result: solved_envelope.max,
+                            loads: MemberLoadSet::default(),
+                            envelope: Some(EnvelopePayload {
+                                min: solved_envelope.min,
+                                governing_max: solved_envelope.governing_max,
+                                governing_min: solved_envelope.governing_min,
+                                diagrams,
+                            }),
+                            shell_von_mises,
+                        })
+                    }
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut result = AnalysisResult::new(
+            cases,
+            combinations,
+            revision,
+            backend,
+            AnalysisKind::NonlinearStatic,
+        );
+        result.nonlinear = nonlinear_summaries;
+        self.analysis = Some(result);
+        self.fixup_result_selection();
+        Ok(())
+    }
     ///
     /// Mass comes from each member's `density × area` (the same mass used by
     /// self weight); `n_modes` shapes are computed and stored as one result
@@ -3066,6 +3427,16 @@ impl Project {
             return None;
         }
         self.analysis.as_ref()?.harmonic_result()
+    }
+
+    /// Per-case nonlinear (iterative P-Delta) summaries, or empty when
+    /// results are stale or the current analysis is not a nonlinear static
+    /// analysis.
+    pub fn nonlinear_summary(&self) -> &[NonlinearCaseSummary] {
+        if self.analysis_status() != AnalysisStatus::Current {
+            return &[];
+        }
+        self.analysis.as_ref().map(|a| a.nonlinear_summary()).unwrap_or(&[])
     }
 
     /// The response-spectrum result, or `None` when results are stale or the
@@ -4518,6 +4889,7 @@ mod tests {
                 AnalysisKind::TimeHistory,
                 AnalysisKind::Pushover,
                 AnalysisKind::Harmonic,
+                AnalysisKind::NonlinearStatic,
             ]
         );
     }

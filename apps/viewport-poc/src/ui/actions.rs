@@ -225,6 +225,14 @@ impl ViewportApp {
         self.project.harmonic_result()
     }
 
+    /// Per-case nonlinear (iterative P-Delta) summaries, or empty when not a
+    /// nonlinear static analysis or results are stale.
+    pub(crate) fn nonlinear_summary(
+        &self,
+    ) -> &[viewport_poc::app_state::NonlinearCaseSummary] {
+        self.project.nonlinear_summary()
+    }
+
     /// A flat 6-DOF-per-node displacement field suitable for viewport
     /// rendering, from either the frame result or the cable result.
     ///

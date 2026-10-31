@@ -523,6 +523,7 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 AnalysisKind::TimeHistory => "Run the time-history (Newmark-\u{03b2}) solve",
                 AnalysisKind::Pushover => "Run the nonlinear static pushover solve",
                 AnalysisKind::Harmonic => "Run the steady-state harmonic response sweep",
+                AnalysisKind::NonlinearStatic => "Run the iterative P-Delta (nonlinear static) solve",
             }
         };
         response.on_hover_text(hint)
@@ -656,6 +657,9 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     AnalysisKind::Harmonic => {
                         "Frequency sweep of (K + iωC − ω²M)u = f with Rayleigh damping."
                     }
+                    AnalysisKind::NonlinearStatic => {
+                        "Iterative P-Delta: K_g updated from latest displacements until convergence."
+                    }
                 };
                 ui.label(theme::small(extra).color(text.help));
             }
@@ -670,6 +674,9 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
             if current == AnalysisKind::Harmonic {
                 show_harmonic_options(app, ui);
+            }
+            if current == AnalysisKind::NonlinearStatic {
+                show_nonlinear_options(app, ui);
             }
         });
 }
@@ -862,6 +869,12 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
     // Harmonic response has its own result panel.
     if app.project.analysis_kind() == AnalysisKind::Harmonic {
         show_harmonic_results(app, ui, &text);
+        return;
+    }
+
+    // Nonlinear static (iterative P-Delta) has its own result panel.
+    if app.project.analysis_kind() == AnalysisKind::NonlinearStatic {
+        show_nonlinear_results(app, ui, &text);
         return;
     }
 
@@ -1433,6 +1446,122 @@ fn show_harmonic_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalett
         });
 }
 
+/// Nonlinear static (iterative P-Delta) analysis options: max iterations and
+/// convergence tolerance.
+fn show_nonlinear_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    ui.add_space(2.0);
+
+    ui.horizontal(|ui| {
+        ui.label("Max iterations:");
+        let mut n = app.project.nonlinear_max_iterations() as i32;
+        if ui
+            .add(egui::DragValue::new(&mut n).range(1..=200).speed(0.2))
+            .changed()
+        {
+            app.project.set_nonlinear_max_iterations(n.max(1) as usize);
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Tolerance:");
+        let mut tol = app.project.nonlinear_tolerance();
+        if ui
+            .add(
+                egui::DragValue::new(&mut tol)
+                    .range(1e-12..=1e-2)
+                    .speed(0.01)
+                    .fixed_decimals(2),
+            )
+            .changed()
+        {
+            app.project.set_nonlinear_tolerance(tol);
+        }
+    });
+
+    ui.label(
+        theme::small("K_g updated from latest displacements until ‖Δu‖/‖u‖ < tol")
+            .color(text.help),
+    );
+}
+
+/// Nonlinear static (iterative P-Delta) results panel: per-case convergence
+/// summary and convergence history plot.
+fn show_nonlinear_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) {
+    egui::CollapsingHeader::new("Nonlinear static results")
+        .default_open(true)
+        .show(ui, |ui| {
+            let summaries = app.nonlinear_summary();
+            if summaries.is_empty() {
+                ui.label(
+                    egui::RichText::new("(no current result \u{2014} run analysis)")
+                        .color(text.stale),
+                );
+                return;
+            }
+
+            // Per-case summary table.
+            egui::Grid::new("nonlinear_summary")
+                .num_columns(4)
+                .striped(true)
+                .spacing([12.0, 3.0])
+                .show(ui, |ui| {
+                    ui.label(theme::small("Case").strong());
+                    ui.label(theme::small("Iterations").strong());
+                    ui.label(theme::small("Converged").strong());
+                    ui.label(theme::small("Final residual").strong());
+                    ui.end_row();
+                    for s in summaries {
+                        ui.label(theme::mono(s.case_name.clone()));
+                        ui.label(theme::mono(format!("{}", s.iterations)));
+                        ui.label(if s.converged { "yes" } else { "NO" });
+                        let residual = s.convergence_history.last().copied().unwrap_or(0.0);
+                        ui.label(theme::mono(format!("{residual:.2e}")));
+                        ui.end_row();
+                    }
+                });
+
+            ui.add_space(4.0);
+
+            // Convergence history plot for the first non-trivial case.
+            let plot_case = summaries
+                .iter()
+                .find(|s| s.convergence_history.len() >= 2)
+                .or_else(|| summaries.iter().next());
+            if let Some(s) = plot_case {
+                if s.convergence_history.len() >= 2 {
+                    ui.label(
+                        theme::small(format!(
+                            "Convergence history \u{2014} case {}",
+                            s.case_name
+                        ))
+                        .color(text.help),
+                    );
+                    let curve_data: Vec<(f64, f64)> = s
+                        .convergence_history
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &r)| (i as f64 + 1.0, r))
+                        .collect();
+                    crate::ui::xy_plot::single_curve(
+                        ui,
+                        "nonlinear_convergence_plot",
+                        "Iteration",
+                        "Residual",
+                        &curve_data,
+                        egui::Color32::from_rgb(180, 100, 255),
+                        180.0,
+                    );
+                } else {
+                    ui.label(
+                        theme::small("Converged in 1 iteration (no axial load or K_g unchanged)")
+                            .color(text.help),
+                    );
+                }
+            }
+        });
+}
+
 /// Pushover analysis results panel: capacity curve and hinge sequence.
 fn show_pushover_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) {
     egui::CollapsingHeader::new("Pushover results")
@@ -1801,7 +1930,9 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     for (id, name) in &cases {
         let selected = kind == ActiveResult::Case && active == *id;
         let prefix = match app.project.analysis_kind() {
-            AnalysisKind::Static | AnalysisKind::StaticWithPDelta => "Case: ",
+            AnalysisKind::Static
+            | AnalysisKind::StaticWithPDelta
+            | AnalysisKind::NonlinearStatic => "Case: ",
             AnalysisKind::Modal
             | AnalysisKind::Buckling
             | AnalysisKind::ResponseSpectrum
