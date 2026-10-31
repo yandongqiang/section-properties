@@ -1648,6 +1648,9 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── Section-cut plane indicator (both renderers) ──
         draw_section_cut_plane(app, scene, rect, &painter, w, h, pal);
 
+        // ── In-place result value labels (P32) ──
+        draw_result_values(app, scene, rect, &painter, w, h, pal);
+
         // ── View cube (bottom-right) ──
         show_view_cube(app, ui, rect, &painter, pal);
 
@@ -1812,6 +1815,139 @@ fn draw_measurements(
             egui::FontId::proportional(12.0),
             pal.hover,
         );
+    }
+}
+
+/// Draw result value labels in the viewport (P32).
+///
+/// When `show_result_values` is on and a result is available, numeric
+/// values are drawn next to nodes (displacement / reaction / contour) or
+/// members (end forces) depending on the active result view mode.
+fn draw_result_values(
+    app: &ViewportApp,
+    scene: &ViewportScene,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    w: f64,
+    h: f64,
+    pal: ViewportPalette,
+) {
+    if !app.display.show_result_values {
+        return;
+    }
+    let Some(result) = app.analysis_result() else {
+        return;
+    };
+    let cut = &app.display.section_cut;
+    let font = egui::FontId::proportional(10.0);
+    let col = pal.label;
+    let offset = egui::vec2(8.0, -4.0);
+
+    match app.display.mode {
+        ResultViewMode::Deformed | ResultViewMode::Displacement => {
+            for (i, &pos) in scene.node_positions.iter().enumerate() {
+                if app.display.is_node_hidden(scene.node_ids[i]) || !cut.keeps(pos) {
+                    continue;
+                }
+                let Some(p) = app.camera.project(pos, w, h) else {
+                    continue;
+                };
+                let ux = result.displacements.get(i * 6).copied().unwrap_or(0.0);
+                let uy = result.displacements.get(i * 6 + 1).copied().unwrap_or(0.0);
+                let uz = result.displacements.get(i * 6 + 2).copied().unwrap_or(0.0);
+                let mag = ux.hypot(uy).hypot(uz) * 1000.0;
+                painter.text(
+                    scr(&p, rect) + offset,
+                    egui::Align2::LEFT_TOP,
+                    format!("{:.3} mm", mag),
+                    font.clone(),
+                    col,
+                );
+            }
+        }
+        ResultViewMode::Reaction => {
+            for (i, &pos) in scene.node_positions.iter().enumerate() {
+                if app.display.is_node_hidden(scene.node_ids[i]) || !cut.keeps(pos) {
+                    continue;
+                }
+                if scene.node_supports.get(i).copied().flatten().is_none() {
+                    continue;
+                }
+                let Some(p) = app.camera.project(pos, w, h) else {
+                    continue;
+                };
+                let fx = result.reactions.get(i * 6).copied().unwrap_or(0.0);
+                let fy = result.reactions.get(i * 6 + 1).copied().unwrap_or(0.0);
+                let fz = result.reactions.get(i * 6 + 2).copied().unwrap_or(0.0);
+                let mag = fx.hypot(fy).hypot(fz) / 1000.0;
+                painter.text(
+                    scr(&p, rect) + offset,
+                    egui::Align2::LEFT_TOP,
+                    format!("{:.2} kN", mag),
+                    font.clone(),
+                    col,
+                );
+            }
+        }
+        ResultViewMode::Contour => {
+            let values = contour_values(
+                &result.displacements,
+                scene.n_nodes(),
+                app.display.contour_quantity,
+            );
+            for (i, &pos) in scene.node_positions.iter().enumerate() {
+                if app.display.is_node_hidden(scene.node_ids[i]) || !cut.keeps(pos) {
+                    continue;
+                }
+                let Some(p) = app.camera.project(pos, w, h) else {
+                    continue;
+                };
+                let v = values.get(i).copied().unwrap_or(0.0);
+                painter.text(
+                    scr(&p, rect) + offset,
+                    egui::Align2::LEFT_TOP,
+                    format!("{:.4}", v),
+                    font.clone(),
+                    col,
+                );
+            }
+        }
+        ResultViewMode::MemberEndForces => {
+            for (mi, &(ni, nj)) in scene.member_nodes.iter().enumerate() {
+                if app.display.is_member_hidden(scene.member_ids[mi]) {
+                    continue;
+                }
+                let Ok(forces) = result.member_end_forces_global(mi) else {
+                    continue;
+                };
+                if forces.len() < 12 {
+                    continue;
+                }
+                let fi = [
+                    forces[0].hypot(forces[1]).hypot(forces[2]) / 1000.0,
+                    forces[6].hypot(forces[7]).hypot(forces[8]) / 1000.0,
+                ];
+                for (end, &nidx) in [ni, nj].iter().enumerate() {
+                    let Some(&pos) = scene.node_positions.get(nidx) else {
+                        continue;
+                    };
+                    if !cut.keeps(pos) {
+                        continue;
+                    }
+                    let Some(p) = app.camera.project(pos, w, h) else {
+                        continue;
+                    };
+                    painter.text(
+                        scr(&p, rect) + offset,
+                        egui::Align2::LEFT_TOP,
+                        format!("{:.2} kN", fi[end]),
+                        font.clone(),
+                        col,
+                    );
+                }
+            }
+        }
+        ResultViewMode::Model => {}
     }
 }
 

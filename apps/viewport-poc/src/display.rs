@@ -417,6 +417,8 @@ pub struct ResultDisplayState {
     pub show_member_labels: bool,
     /// Show member internal-force diagrams (N / V / M) as an overlay.
     pub show_diagrams: bool,
+    /// Show result values as text labels in the viewport (P32).
+    pub show_result_values: bool,
     /// Include the axial-force diagram (N).
     pub diagram_axial: bool,
     /// Include the shear-force diagrams (Vy / Vz).
@@ -455,6 +457,7 @@ impl Default for ResultDisplayState {
             show_node_labels: true,
             show_member_labels: false,
             show_diagrams: false,
+            show_result_values: false,
             diagram_axial: true,
             diagram_shear: true,
             diagram_moment: true,

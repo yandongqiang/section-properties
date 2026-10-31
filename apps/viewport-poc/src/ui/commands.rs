@@ -271,11 +271,13 @@ pub enum Command {
     MeasureAngle,
     /// Clear all measurement annotations.
     ClearMeasurements,
+    /// Toggle result value labels in the viewport (P32).
+    ToggleResultValues,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 111] = [
+    pub const ALL: [Command; 112] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -401,6 +403,7 @@ impl Command {
         Command::MeasureDistance,
         Command::MeasureAngle,
         Command::ClearMeasurements,
+        Command::ToggleResultValues,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -491,6 +494,7 @@ impl Command {
             Command::MeasureDistance => "tools.measure_distance".into(),
             Command::MeasureAngle => "tools.measure_angle".into(),
             Command::ClearMeasurements => "tools.clear_measurements".into(),
+            Command::ToggleResultValues => "view.result_values".into(),
         }
     }
 
@@ -580,6 +584,7 @@ impl Command {
             Command::MeasureDistance => "Measure Distance".into(),
             Command::MeasureAngle => "Measure Angle".into(),
             Command::ClearMeasurements => "Clear Measurements".into(),
+            Command::ToggleResultValues => "Toggle Result Values".into(),
         }
     }
 
@@ -622,7 +627,8 @@ impl Command {
             | Command::ToggleFourView
             | Command::SaveView
             | Command::ResultMode(_)
-            | Command::ToggleTheme => CommandCategory::View,
+            | Command::ToggleTheme
+            | Command::ToggleResultValues => CommandCategory::View,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -937,6 +943,11 @@ impl ViewportApp {
                     None
                 }
             }
+            Command::ToggleResultValues => self
+                .project
+                .analysis_result()
+                .is_none()
+                .then_some("No current analysis result"),
             _ => None,
         }
     }
@@ -1197,6 +1208,9 @@ impl ViewportApp {
                 self.measure_annotations.clear();
                 self.measure_staging.clear();
                 self.measure_mode = MeasureMode::None;
+            }
+            Command::ToggleResultValues => {
+                self.display.show_result_values = !self.display.show_result_values;
             }
         }
     }
@@ -1936,8 +1950,8 @@ mod tests {
     // ── P31: measurement tools ─────────────────────────────────────────
 
     #[test]
-    fn all_array_has_111_commands() {
-        assert_eq!(Command::ALL.len(), 111);
+    fn all_array_has_112_commands() {
+        assert_eq!(Command::ALL.len(), 112);
     }
 
     #[test]
@@ -1981,5 +1995,55 @@ mod tests {
     fn clear_measurements_disabled_when_empty() {
         let app = empty_app();
         assert!(!app.command_is_enabled(Command::ClearMeasurements));
+    }
+
+    // ── ToggleResultValues (P32) ───────────────────────────────────────
+
+    #[test]
+    fn toggle_result_values_in_all() {
+        assert!(Command::ALL.contains(&Command::ToggleResultValues));
+    }
+
+    #[test]
+    fn toggle_result_values_is_view_category() {
+        assert_eq!(
+            Command::ToggleResultValues.category(),
+            CommandCategory::View
+        );
+    }
+
+    #[test]
+    fn toggle_result_values_disabled_without_result() {
+        let (app, _a, _mid) = beam_app();
+        assert!(!app.command_is_enabled(Command::ToggleResultValues));
+        assert_eq!(
+            app.command_disabled_reason(Command::ToggleResultValues),
+            Some("No current analysis result")
+        );
+    }
+
+    #[test]
+    fn toggle_result_values_enabled_with_result() {
+        let app = solved_app();
+        assert!(app.analysis_result().is_some());
+        assert!(app.command_is_enabled(Command::ToggleResultValues));
+    }
+
+    #[test]
+    fn toggle_result_values_flips_flag() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        assert!(!app.display.show_result_values);
+        // Without a result the command is refused — flag must not change.
+        app.execute_command(Command::ToggleResultValues, &ctx);
+        assert!(!app.display.show_result_values);
+
+        // With a result the toggle works.
+        let mut app = solved_app();
+        assert!(!app.display.show_result_values);
+        app.execute_command(Command::ToggleResultValues, &ctx);
+        assert!(app.display.show_result_values);
+        app.execute_command(Command::ToggleResultValues, &ctx);
+        assert!(!app.display.show_result_values);
     }
 }

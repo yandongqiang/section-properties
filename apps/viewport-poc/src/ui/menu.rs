@@ -655,6 +655,17 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         {
             app.execute_command(Command::ToggleLocalAxes, ctx);
         }
+        let mut show_result_values = app.display.show_result_values;
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::ToggleResultValues),
+                egui::Checkbox::new(&mut show_result_values, "Result values"),
+            )
+            .on_hover_text("Show in-place numeric labels for the current result view")
+            .changed()
+        {
+            app.execute_command(Command::ToggleResultValues, ctx);
+        }
         if ui
             .add_enabled(
                 app.command_is_enabled(Command::ShowAll),
