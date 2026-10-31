@@ -910,6 +910,28 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ToggleTheme, ctx);
             ui.close_menu();
         }
+        ui.separator();
+        ui.label(theme::header("Measure"));
+        let dist_active = app.measure_mode == crate::MeasureMode::Distance;
+        if ui.selectable_label(dist_active, "Distance (2 nodes)").clicked() {
+            app.execute_command(Command::MeasureDistance, ctx);
+            ui.close_menu();
+        }
+        let angle_active = app.measure_mode == crate::MeasureMode::Angle;
+        if ui.selectable_label(angle_active, "Angle (3 nodes)").clicked() {
+            app.execute_command(Command::MeasureAngle, ctx);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                app.command_is_enabled(Command::ClearMeasurements),
+                egui::Button::new("Clear measurements"),
+            )
+            .clicked()
+        {
+            app.execute_command(Command::ClearMeasurements, ctx);
+            ui.close_menu();
+        }
     });
 }
 

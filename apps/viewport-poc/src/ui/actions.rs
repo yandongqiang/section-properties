@@ -26,7 +26,10 @@ use viewport_poc::{model, persistence, project};
 use super::inspector::RightPanelMode;
 use super::module::WorkModule;
 use super::status::BottomTab;
-use crate::{AnimationMode, BoundaryPopup, MemberEditBuffer, PendingAction, QuickEdit, ViewportApp};
+use crate::{
+    AnimationMode, BoundaryPopup, MemberEditBuffer, MeasureMode, PendingAction, QuickEdit,
+    ViewportApp,
+};
 
 impl ViewportApp {
     /// Build the application, threading in settings loaded from disk (and an
@@ -133,6 +136,9 @@ impl ViewportApp {
             saved_views: Vec::new(),
             model_check_report: None,
             hovered_entity: SelectionState::None,
+            measure_mode: MeasureMode::None,
+            measure_staging: Vec::new(),
+            measure_annotations: Vec::new(),
         }
     }
 

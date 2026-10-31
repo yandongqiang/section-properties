@@ -43,6 +43,73 @@ const WINDOW_TITLE: &str = "Section Properties & Frame Analysis";
 /// monitor it opened on, leaving room for the taskbar and the drawn title bar.
 const WINDOW_FIT_MARGIN: f32 = 40.0;
 
+// ── Measurement tools (P31) ─────────────────────────────────────────────
+
+/// Active measurement tool mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum MeasureMode {
+    /// No measurement tool active.
+    #[default]
+    None,
+    /// Distance between two clicked nodes.
+    Distance,
+    /// Angle at the middle of three clicked nodes.
+    Angle,
+}
+
+/// Measurement annotation kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MeasureKind {
+    /// Distance between two points.
+    Distance,
+    /// Angle at the middle point (three points: A, vertex, B).
+    Angle,
+}
+
+/// A persistent viewport measurement annotation.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MeasureAnnotation {
+    /// The kind of measurement.
+    pub(crate) kind: MeasureKind,
+    /// The 3-D points that define the measurement.
+    pub(crate) points: Vec<[f64; 3]>,
+    /// The computed value (distance in m, angle in degrees).
+    pub(crate) value: f64,
+}
+
+impl MeasureAnnotation {
+    /// Create a distance annotation between two points.
+    pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> Self {
+        let d = (b[0] - a[0]).hypot(b[1] - a[1]).hypot(b[2] - a[2]);
+        Self {
+            kind: MeasureKind::Distance,
+            points: vec![a, b],
+            value: d,
+        }
+    }
+
+    /// Create an angle annotation at the vertex of three points.
+    ///
+    /// Returns `None` when the two arms are degenerate (zero length).
+    pub(crate) fn angle(a: [f64; 3], vertex: [f64; 3], b: [f64; 3]) -> Option<Self> {
+        let v1 = [a[0] - vertex[0], a[1] - vertex[1], a[2] - vertex[2]];
+        let v2 = [b[0] - vertex[0], b[1] - vertex[1], b[2] - vertex[2]];
+        let n1 = v1[0].hypot(v1[1]).hypot(v1[2]);
+        let n2 = v2[0].hypot(v2[1]).hypot(v2[2]);
+        if n1 < 1e-12 || n2 < 1e-12 {
+            return None;
+        }
+        let cos = (v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]) / (n1 * n2);
+        let cos = cos.clamp(-1.0, 1.0);
+        let deg = cos.acos().to_degrees();
+        Some(Self {
+            kind: MeasureKind::Angle,
+            points: vec![a, vertex, b],
+            value: deg,
+        })
+    }
+}
+
 // ── App state ───────────────────────────────────────────────────────────
 struct ViewportApp {
     project: Project,
@@ -184,6 +251,12 @@ struct ViewportApp {
     /// Entity currently under the cursor (hover highlight), reset to `None`
     /// when the pointer leaves the viewport or no entity is hit.
     hovered_entity: SelectionState,
+    /// Active measurement tool mode (P31).
+    measure_mode: MeasureMode,
+    /// Staging points for the in-progress measurement.
+    measure_staging: Vec<[f64; 3]>,
+    /// Persistent measurement annotations displayed in the viewport.
+    measure_annotations: Vec<MeasureAnnotation>,
 }
 
 /// State for the moving-load (vehicle envelope) analysis panel.

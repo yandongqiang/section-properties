@@ -27,7 +27,7 @@ use viewport_poc::model::PresetModel;
 
 use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
-use crate::ViewportApp;
+use crate::{MeasureMode, ViewportApp};
 
 /// Lower-case, underscore-separated slug used to build stable command ids.
 fn slug(s: &str) -> String {
@@ -264,11 +264,18 @@ pub enum Command {
     BreakAtIntersection,
     /// Merge collinear members sharing a common node.
     MergeMembers,
+    // ── Batch P31: measurement tools ──
+    /// Measure distance between two clicked nodes.
+    MeasureDistance,
+    /// Measure angle at the vertex of three clicked nodes.
+    MeasureAngle,
+    /// Clear all measurement annotations.
+    ClearMeasurements,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 108] = [
+    pub const ALL: [Command; 111] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -390,6 +397,10 @@ impl Command {
         Command::ImportNodesCsv,
         Command::BreakAtIntersection,
         Command::MergeMembers,
+        // Batch P31: measurement tools
+        Command::MeasureDistance,
+        Command::MeasureAngle,
+        Command::ClearMeasurements,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -477,6 +488,9 @@ impl Command {
             Command::ImportNodesCsv => "file.import_nodes_csv".into(),
             Command::BreakAtIntersection => "edit.break_at_intersection".into(),
             Command::MergeMembers => "edit.merge_members".into(),
+            Command::MeasureDistance => "tools.measure_distance".into(),
+            Command::MeasureAngle => "tools.measure_angle".into(),
+            Command::ClearMeasurements => "tools.clear_measurements".into(),
         }
     }
 
@@ -563,6 +577,9 @@ impl Command {
             Command::ImportNodesCsv => "Import Nodes from CSV\u{2026}".into(),
             Command::BreakAtIntersection => "Break at Intersection".into(),
             Command::MergeMembers => "Merge Collinear Members".into(),
+            Command::MeasureDistance => "Measure Distance".into(),
+            Command::MeasureAngle => "Measure Angle".into(),
+            Command::ClearMeasurements => "Clear Measurements".into(),
         }
     }
 
@@ -623,7 +640,8 @@ impl Command {
             | Command::AddNodeLoad
             | Command::AddMemberLoad
             | Command::AddElasticLink => CommandCategory::Boundary,
-            Command::Screenshot | Command::TogglePalette | Command::ShowCalculator => {
+            Command::Screenshot | Command::TogglePalette | Command::ShowCalculator
+            | Command::MeasureDistance | Command::MeasureAngle | Command::ClearMeasurements => {
                 CommandCategory::Tools
             }
             Command::AddMaterialProperty | Command::AddSectionProperty => {
@@ -909,6 +927,16 @@ impl ViewportApp {
                     None
                 }
             }
+            Command::MeasureDistance | Command::MeasureAngle => {
+                self.project.model.is_none().then_some("No model loaded")
+            }
+            Command::ClearMeasurements => {
+                if self.measure_annotations.is_empty() && self.measure_mode == MeasureMode::None {
+                    Some("No measurements to clear")
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
@@ -1148,6 +1176,28 @@ impl ViewportApp {
             Command::ImportNodesCsv => self.import_nodes_csv(ctx),
             Command::BreakAtIntersection => self.break_at_intersection(),
             Command::MergeMembers => self.merge_collinear_members(),
+            // ── Batch P31: measurement tools ──
+            Command::MeasureDistance => {
+                self.measure_mode = if self.measure_mode == MeasureMode::Distance {
+                    MeasureMode::None
+                } else {
+                    MeasureMode::Distance
+                };
+                self.measure_staging.clear();
+            }
+            Command::MeasureAngle => {
+                self.measure_mode = if self.measure_mode == MeasureMode::Angle {
+                    MeasureMode::None
+                } else {
+                    MeasureMode::Angle
+                };
+                self.measure_staging.clear();
+            }
+            Command::ClearMeasurements => {
+                self.measure_annotations.clear();
+                self.measure_staging.clear();
+                self.measure_mode = MeasureMode::None;
+            }
         }
     }
 }
@@ -1881,5 +1931,55 @@ mod tests {
     #[test]
     fn model_check_is_analysis_category() {
         assert_eq!(Command::ModelCheck.category(), CommandCategory::Analysis);
+    }
+
+    // ── P31: measurement tools ─────────────────────────────────────────
+
+    #[test]
+    fn all_array_has_111_commands() {
+        assert_eq!(Command::ALL.len(), 111);
+    }
+
+    #[test]
+    fn measure_commands_are_in_all() {
+        assert!(Command::ALL.contains(&Command::MeasureDistance));
+        assert!(Command::ALL.contains(&Command::MeasureAngle));
+        assert!(Command::ALL.contains(&Command::ClearMeasurements));
+    }
+
+    #[test]
+    fn measure_commands_are_tools_category() {
+        assert_eq!(Command::MeasureDistance.category(), CommandCategory::Tools);
+        assert_eq!(Command::MeasureAngle.category(), CommandCategory::Tools);
+        assert_eq!(Command::ClearMeasurements.category(), CommandCategory::Tools);
+    }
+
+    #[test]
+    fn measure_distance_toggles_mode() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        assert_eq!(app.measure_mode, MeasureMode::None);
+        app.execute_command(Command::MeasureDistance, &ctx);
+        assert_eq!(app.measure_mode, MeasureMode::Distance);
+        app.execute_command(Command::MeasureDistance, &ctx);
+        assert_eq!(app.measure_mode, MeasureMode::None);
+    }
+
+    #[test]
+    fn clear_measurements_clears_annotations() {
+        let (mut app, _a, _mid) = beam_app();
+        let ctx = egui::Context::default();
+        app.measure_annotations
+            .push(crate::MeasureAnnotation::distance([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+        app.measure_mode = MeasureMode::Distance;
+        app.execute_command(Command::ClearMeasurements, &ctx);
+        assert!(app.measure_annotations.is_empty());
+        assert_eq!(app.measure_mode, MeasureMode::None);
+    }
+
+    #[test]
+    fn clear_measurements_disabled_when_empty() {
+        let app = empty_app();
+        assert!(!app.command_is_enabled(Command::ClearMeasurements));
     }
 }

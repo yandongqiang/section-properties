@@ -22,7 +22,9 @@ use viewport_poc::selection::{ScreenRect, SelectionState};
 use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
 use super::theme::{TextPalette, ViewportPalette};
-use crate::{AnimationMode, BoundaryPopup, ViewportApp};
+use crate::{
+    AnimationMode, BoundaryPopup, MeasureAnnotation, MeasureKind, MeasureMode, ViewportApp,
+};
 
 /// Samples per member for the deformed-shape curve.
 const DEFORM_SAMPLES: usize = 12;
@@ -494,13 +496,61 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if ctx.input(|i| i.key_pressed(egui::Key::R)) {
             app.camera.reset();
         }
-        // Escape closes the quick-edit / boundary popups first; only clears the
-        // selection when nothing else is open.
+        // Escape closes the quick-edit / boundary popups first; then exits
+        // measure mode; only clears the selection when nothing else is open.
         if ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && app.quick_edit.is_none()
             && app.boundary_popup.is_none()
         {
-            app.clear_selection();
+            if app.measure_mode != MeasureMode::None {
+                app.measure_mode = MeasureMode::None;
+                app.measure_staging.clear();
+            } else {
+                app.clear_selection();
+            }
+        }
+
+        // ── Measure mode click handling (P31) ──
+        // When a measure tool is active, clicks on nodes add the node's
+        // position to the staging buffer instead of selecting.
+        if app.measure_mode != MeasureMode::None
+            && response.clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+            && !gizmo_rect.contains(pos)
+        {
+            let mouse = [
+                pos.x as f64 - rect.min.x as f64,
+                pos.y as f64 - rect.min.y as f64,
+            ];
+            let hit = app.pick(mouse, [w, h]);
+            if let SelectionState::Node(nid) = hit
+                && let Some(model) = app.project.model.as_ref()
+                && let Some(node) = model.node(nid)
+            {
+                let p = [node.x, node.y, node.z];
+                app.measure_staging.push(p);
+                let needed = match app.measure_mode {
+                    MeasureMode::Distance => 2,
+                    MeasureMode::Angle => 3,
+                    MeasureMode::None => 0,
+                };
+                if app.measure_staging.len() >= needed {
+                    let pts = app.measure_staging.clone();
+                    match app.measure_mode {
+                        MeasureMode::Distance if pts.len() >= 2 => {
+                            app.measure_annotations
+                                .push(MeasureAnnotation::distance(pts[0], pts[1]));
+                        }
+                        MeasureMode::Angle if pts.len() >= 3 => {
+                            if let Some(ann) = MeasureAnnotation::angle(pts[0], pts[1], pts[2]) {
+                                app.measure_annotations.push(ann);
+                            }
+                        }
+                        _ => {}
+                    }
+                    app.measure_staging.clear();
+                }
+            }
         }
 
         // Selection on click — does NOT trigger solve.  Clicks on the view cube
@@ -517,6 +567,7 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if response.clicked()
             && let Some(pos) = response.interact_pointer_pos()
             && !gizmo_rect.contains(pos)
+            && app.measure_mode == MeasureMode::None
         {
             let mouse = [
                 pos.x as f64 - rect.min.x as f64,
@@ -1600,6 +1651,9 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── View cube (bottom-right) ──
         show_view_cube(app, ui, rect, &painter, pal);
 
+        // ── Measurement annotations (P31) ──
+        draw_measurements(app, rect, &painter, w, h, pal);
+
         // ── Hover tooltip (P30) ──
         if let Some(model) = app.project.model.as_ref() {
             if let Some(text) = hover_tooltip_text(model, app.hovered_entity) {
@@ -1646,6 +1700,118 @@ fn hover_tooltip_text(model: &EditModel, entity: SelectionState) -> Option<Strin
             s
         }),
         SelectionState::None => None,
+    }
+}
+
+/// Draw measurement annotations and staging indicators in the viewport (P31).
+fn draw_measurements(
+    app: &ViewportApp,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    w: f64,
+    h: f64,
+    pal: ViewportPalette,
+) {
+    let stroke = egui::Stroke::new(2.0_f32, pal.hover);
+    let font = egui::FontId::proportional(12.0);
+
+    // Persistent annotations.
+    for ann in &app.measure_annotations {
+        match ann.kind {
+            MeasureKind::Distance => {
+                if ann.points.len() < 2 {
+                    continue;
+                }
+                let pts: Vec<egui::Pos2> = ann
+                    .points
+                    .iter()
+                    .filter_map(|p| app.camera.project(*p, w, h).map(|sp| scr(&sp, rect)))
+                    .collect();
+                if pts.len() < 2 {
+                    continue;
+                }
+                painter.line_segment([pts[0], pts[1]], stroke);
+                let mid = pts[0] + (pts[1] - pts[0]) * 0.5;
+                let label = format!("d = {:.3} m", ann.value);
+                painter.text(
+                    mid + egui::vec2(6.0, -6.0),
+                    egui::Align2::LEFT_TOP,
+                    label,
+                    font.clone(),
+                    pal.label,
+                );
+            }
+            MeasureKind::Angle => {
+                if ann.points.len() < 3 {
+                    continue;
+                }
+                let pts: Vec<egui::Pos2> = ann
+                    .points
+                    .iter()
+                    .filter_map(|p| app.camera.project(*p, w, h).map(|sp| scr(&sp, rect)))
+                    .collect();
+                if pts.len() < 3 {
+                    continue;
+                }
+                painter.line_segment([pts[0], pts[1]], stroke);
+                painter.line_segment([pts[1], pts[2]], stroke);
+                let label = format!("{:.1}\u{00b0}", ann.value);
+                painter.text(
+                    pts[1] + egui::vec2(8.0, -8.0),
+                    egui::Align2::LEFT_TOP,
+                    label,
+                    font.clone(),
+                    pal.label,
+                );
+            }
+        }
+    }
+
+    // Staging points (in-progress measurement).
+    if app.measure_mode != MeasureMode::None && !app.measure_staging.is_empty() {
+        for &p in &app.measure_staging {
+            if let Some(sp) = app.camera.project(p, w, h) {
+                let center = scr(&sp, rect);
+                painter.circle_stroke(center, 6.0, egui::Stroke::new(2.0_f32, pal.hover));
+            }
+        }
+        // Connect staged points with a preview line.
+        if app.measure_staging.len() >= 2 {
+            let pts: Vec<egui::Pos2> = app
+                .measure_staging
+                .iter()
+                .filter_map(|p| app.camera.project(*p, w, h).map(|sp| scr(&sp, rect)))
+                .collect();
+            for w2 in pts.windows(2) {
+                painter.line_segment(
+                    [w2[0], w2[1]],
+                    egui::Stroke::new(1.5_f32, pal.hover),
+                );
+            }
+        }
+    }
+
+    // Status text (top-left).
+    if app.measure_mode != MeasureMode::None {
+        let needed = match app.measure_mode {
+            MeasureMode::Distance => 2,
+            MeasureMode::Angle => 3,
+            MeasureMode::None => 0,
+        };
+        let have = app.measure_staging.len();
+        let (name, unit) = match app.measure_mode {
+            MeasureMode::Distance => ("Distance", "click 2 nodes"),
+            MeasureMode::Angle => ("Angle", "click 3 nodes (A, vertex, B)"),
+            MeasureMode::None => return,
+        };
+        let text = format!("Measure {name}: {unit}  ({have}/{needed})  \u{2014}  Esc to cancel");
+        painter.text(
+            rect.min + egui::vec2(10.0, 6.0),
+            egui::Align2::LEFT_TOP,
+            text,
+            egui::FontId::proportional(12.0),
+            pal.hover,
+        );
     }
 }
 
@@ -3600,5 +3766,52 @@ mod tests {
         assert_ne!(dark.hover, dark.selected, "hover and selected must differ (dark)");
         let light = ViewportPalette::light();
         assert_ne!(light.hover, light.selected, "hover and selected must differ (light)");
+    }
+
+    // ── Measurement annotations (P31) ──────────────────────────────────
+
+    #[test]
+    fn measure_distance_computes_euclidean_distance() {
+        let ann = MeasureAnnotation::distance([0.0, 0.0, 0.0], [3.0, 4.0, 0.0]);
+        assert_eq!(ann.kind, MeasureKind::Distance);
+        assert!((ann.value - 5.0).abs() < 1e-12, "3-4-5 triangle: got {}", ann.value);
+        assert_eq!(ann.points.len(), 2);
+    }
+
+    #[test]
+    fn measure_distance_3d() {
+        let ann = MeasureAnnotation::distance([1.0, 2.0, 3.0], [4.0, 6.0, 3.0]);
+        assert!((ann.value - 5.0).abs() < 1e-12, "got {}", ann.value);
+    }
+
+    #[test]
+    fn measure_angle_right_angle() {
+        let ann = MeasureAnnotation::angle([1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let ann = ann.expect("non-degenerate angle");
+        assert_eq!(ann.kind, MeasureKind::Angle);
+        assert!((ann.value - 90.0).abs() < 1e-9, "right angle: got {}", ann.value);
+    }
+
+    #[test]
+    fn measure_angle_180_degrees() {
+        let ann = MeasureAnnotation::angle([1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);
+        let ann = ann.expect("non-degenerate angle");
+        assert!((ann.value - 180.0).abs() < 1e-9, "straight angle: got {}", ann.value);
+    }
+
+    #[test]
+    fn measure_angle_degenerate_returns_none() {
+        assert_eq!(
+            MeasureAnnotation::angle([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            None,
+            "zero-length arm should return None",
+        );
+    }
+
+    #[test]
+    fn measure_angle_3d() {
+        let ann = MeasureAnnotation::angle([1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let ann = ann.expect("non-degenerate angle");
+        assert!((ann.value - 90.0).abs() < 1e-9, "3D right angle: got {}", ann.value);
     }
 }
