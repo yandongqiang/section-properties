@@ -135,7 +135,7 @@ pub(crate) struct SnapTarget {
 }
 
 /// Per-kind snap toggles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SnapSettings {
     /// Snap to grid intersections.
     pub(crate) grid: bool,
@@ -143,6 +143,12 @@ pub(crate) struct SnapSettings {
     pub(crate) node: bool,
     /// Snap to member midpoints.
     pub(crate) midpoint: bool,
+}
+
+impl Default for SnapSettings {
+    fn default() -> Self {
+        Self::all()
+    }
 }
 
 impl SnapSettings {

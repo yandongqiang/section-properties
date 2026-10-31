@@ -78,8 +78,10 @@ impl PdfBuilder {
 
     /// Finalise the current page and start a new one.
     fn new_page(&mut self) {
-        let page = std::mem::take(&mut self.current);
-        self.pages.push(page);
+        if !self.current.is_empty() {
+            let page = std::mem::take(&mut self.current);
+            self.pages.push(page);
+        }
         self.y = MARGIN;
     }
 
@@ -110,9 +112,7 @@ impl PdfBuilder {
 
         // Object 1: Catalog
         offsets.push(buf.len());
-        buf.push_str(&format!(
-            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-        ));
+        buf.push_str("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
 
         // Object 2: Pages
         offsets.push(buf.len());
@@ -168,6 +168,9 @@ impl PdfBuilder {
 }
 
 /// Escape a text string for use inside a PDF literal string `(…)`.
+///
+/// Characters in the WinAnsiEncoding range 0x80–0xFF are emitted as PDF
+/// octal escapes so they survive the literal-string encoding intact.
 fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -179,11 +182,16 @@ fn escape(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 32 || (c as u32) > 126 => {
-                // Non-ASCII: skip (Helvetica with WinAnsiEncoding only covers
-                // the basic Latin range; advanced chars would need embedding).
+            c if (c as u32) < 32 => {}
+            c if (c as u32) <= 0xFF => {
+                let b = c as u32;
+                if b <= 126 {
+                    out.push(c);
+                } else {
+                    out.push_str(&format!("\\{:03o}", b));
+                }
             }
-            _ => out.push(ch),
+            _ => {}
         }
     }
     out
@@ -250,8 +258,16 @@ mod tests {
 
     #[test]
     fn escape_skips_non_ascii() {
-        assert_eq!(escape("caf\u{e9}"), "caf");
+        // Characters > 0xFF are skipped (not in WinAnsiEncoding).
         assert_eq!(escape("\u{03b8}"), "");
+    }
+
+    #[test]
+    fn escape_winansi_octal() {
+        // Characters 0x80-0xFF are emitted as octal escapes.
+        let s = escape("caf\u{e9}");
+        assert!(s.starts_with("caf"));
+        assert!(s.contains("\\351"), "e9 should be \\351: got {s}");
     }
 
     #[test]

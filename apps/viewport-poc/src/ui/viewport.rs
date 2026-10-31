@@ -507,7 +507,7 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 app.hovered_entity = SelectionState::None;
                 app.active_snap = None;
             }
-        } else if !response.hovered() {
+        } else {
             app.hovered_entity = SelectionState::None;
             app.active_snap = None;
         }
@@ -1689,10 +1689,10 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         draw_snap_indicator(app, rect, &painter, w, h, pal);
 
         // ── Hover tooltip (P30) ──
-        if let Some(model) = app.project.model.as_ref() {
-            if let Some(text) = hover_tooltip_text(model, app.hovered_entity) {
-                response.on_hover_text(text);
-            }
+        if let Some(model) = app.project.model.as_ref()
+            && let Some(text) = hover_tooltip_text(model, app.hovered_entity)
+        {
+            response.on_hover_text(text);
         }
     }
 }
@@ -1725,17 +1725,17 @@ fn find_snap(
         let dx = sp.x - mouse_screen[0];
         let dy = sp.y - mouse_screen[1];
         let dist = dx.hypot(dy);
-        if dist <= threshold_px {
-            if best.is_none_or(|(d, _)| dist < d) {
-                best = Some((
-                    dist,
-                    SnapTarget {
-                        position: pos,
-                        kind,
-                        node_id,
-                    },
-                ));
-            }
+        if dist <= threshold_px
+            && best.is_none_or(|(d, _)| dist < d)
+        {
+            best = Some((
+                dist,
+                SnapTarget {
+                    position: pos,
+                    kind,
+                    node_id,
+                },
+            ));
         }
     };
 
@@ -2007,6 +2007,11 @@ fn draw_result_values(
                 scene.n_nodes(),
                 app.display.contour_quantity,
             );
+            let unit = if app.display.contour_quantity.is_stress() {
+                "Pa"
+            } else {
+                "m"
+            };
             for (i, &pos) in scene.node_positions.iter().enumerate() {
                 if app.display.is_node_hidden(scene.node_ids[i]) || !cut.keeps(pos) {
                     continue;
@@ -2018,7 +2023,7 @@ fn draw_result_values(
                 painter.text(
                     scr(&p, rect) + offset,
                     egui::Align2::LEFT_TOP,
-                    format!("{:.4}", v),
+                    format!("{:.4} {}", v, unit),
                     font.clone(),
                     col,
                 );
@@ -2210,11 +2215,11 @@ fn draw_snap_indicator(
             painter.add(egui::Shape::convex_polygon(
                 points.to_vec(),
                 color.linear_multiply(0.3),
-                egui::Stroke::new(1.5, color),
+                egui::Stroke::new(1.5_f32, color),
             ));
         }
         SnapKind::Node => {
-            painter.circle_stroke(centre, radius, egui::Stroke::new(2.0, color));
+            painter.circle_stroke(centre, radius, egui::Stroke::new(2.0_f32, color));
             painter.circle_filled(centre, 2.0, color);
         }
         SnapKind::Midpoint => {
@@ -2227,7 +2232,7 @@ fn draw_snap_indicator(
             painter.rect_stroke(
                 egui::Rect::from_center_size(centre, egui::vec2(r * 2.0, r * 2.0)),
                 0.0,
-                egui::Stroke::new(1.5, color),
+                egui::Stroke::new(1.5_f32, color),
             );
         }
     }

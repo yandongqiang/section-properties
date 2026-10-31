@@ -27,7 +27,7 @@ use viewport_poc::model::PresetModel;
 
 use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
-use crate::{MeasureMode, ViewportApp};
+use crate::{MeasureMode, SnapSettings, ViewportApp};
 
 /// Lower-case, underscore-separated slug used to build stable command ids.
 fn slug(s: &str) -> String {
@@ -2155,6 +2155,9 @@ mod tests {
         assert!(app.snap_settings.node);
         assert!(app.snap_settings.midpoint);
         assert!(app.snap_settings.is_any());
+        // Default impl must also be all-on (issue 2 from review).
+        let d = SnapSettings::default();
+        assert!(d.grid && d.node && d.midpoint);
     }
 
     // ── ExportPdf (P34) ────────────────────────────────────────────────
