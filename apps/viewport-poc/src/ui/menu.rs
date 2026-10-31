@@ -238,6 +238,14 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             ui.close_menu();
         }
         if ui
+            .button("Import IFC\u{2026}")
+            .on_hover_text("Import an IFC STEP file (.ifc) — beams and columns with extruded solid geometry")
+            .clicked()
+        {
+            app.execute_command(Command::ImportIfc, ctx);
+            ui.close_menu();
+        }
+        if ui
             .button("Save")
             .on_hover_text("Save to the current file path (asks for a location when none)")
             .clicked()
@@ -307,6 +315,17 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 .clicked()
             {
                 app.execute_command(Command::ExportPdf, ctx);
+                ui.close_menu();
+            }
+            if ui
+                .add_enabled(
+                    app.command_is_enabled(Command::ExportIfc),
+                    egui::Button::new("IFC\u{2026}"),
+                )
+                .on_hover_text("Export the model as an IFC STEP file (.ifc)")
+                .clicked()
+            {
+                app.execute_command(Command::ExportIfc, ctx);
                 ui.close_menu();
             }
         });

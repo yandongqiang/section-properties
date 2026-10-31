@@ -4362,6 +4362,92 @@ impl ViewportApp {
         }
     }
 
+    /// Import an IFC STEP file into the model (P35).
+    pub(crate) fn import_ifc_file(&mut self) {
+        let start_dir = self.dialog_start_dir();
+        let path = match pick_ifc_open(start_dir.as_deref()) {
+            DialogOutcome::Picked(path) => path,
+            DialogOutcome::Cancelled => return,
+            DialogOutcome::Unavailable => return,
+        };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.messages
+                    .push(AppMessage::error(format!("Failed to read IFC file: {e}")));
+                return;
+            }
+        };
+        match super::ifc::import_ifc(&text) {
+            Ok(model) => {
+                let name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("IFC import")
+                    .to_string();
+                self.project.load_model(name, model);
+                self.messages
+                    .push(AppMessage::info(format!("Imported IFC from {}", path.display())));
+                self.project_path = None;
+                self.saved_fingerprint = None;
+                self.history.clear();
+                self.rebuild_scene();
+                self.run_solve();
+            }
+            Err(e) => self
+                .messages
+                .push(AppMessage::error(format!("IFC import failed: {e}"))),
+        }
+    }
+
+    /// Export the current model to an IFC STEP file (P35).
+    pub(crate) fn export_ifc_file(&mut self) {
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages
+                .push(AppMessage::warning("No model loaded to export"));
+            return;
+        };
+        let ifc_text = super::ifc::export_ifc(model);
+        let start_dir = self.dialog_start_dir();
+        let default_name = self.default_ifc_name();
+        let path = match pick_ifc_save(start_dir.as_deref(), default_name.as_deref()) {
+            DialogOutcome::Picked(path) => Some(path),
+            DialogOutcome::Cancelled => return,
+            DialogOutcome::Unavailable => self.default_ifc_path(),
+        };
+        let Some(path) = path else {
+            self.reveal_project_path();
+            self.messages
+                .push(AppMessage::warning(Self::no_path_message("Export IFC")));
+            return;
+        };
+        match std::fs::write(&path, ifc_text.as_bytes()) {
+            Ok(()) => self.messages.push(AppMessage::info(format!(
+                "Saved IFC file to {}",
+                path.display()
+            ))),
+            Err(e) => self
+                .messages
+                .push(AppMessage::error(format!("IFC export failed: {e}"))),
+        }
+    }
+
+    /// Default IFC export file name.
+    fn default_ifc_name(&self) -> Option<String> {
+        Some(format!("{}.ifc", self.project.name))
+    }
+
+    /// Fallback IFC export path when native dialogs are unavailable.
+    fn default_ifc_path(&self) -> Option<std::path::PathBuf> {
+        self.known_project_path().map(|p| {
+            let name = p
+                .file_stem()
+                .map(|s| format!("{}.ifc", s.to_string_lossy()))
+                .unwrap_or_else(|| "export.ifc".to_string());
+            p.with_file_name(name)
+        })
+    }
+
     /// Build the PDF results report for the displayed result (P34).
     pub(crate) fn build_pdf_report(&self) -> Result<Vec<u8>, String> {
         let result = self
@@ -5307,6 +5393,48 @@ fn pick_pdf_file(start_dir: Option<&std::path::Path>, default_name: Option<&str>
         Some(mut path) => {
             if path.extension().is_none() {
                 path.set_extension("pdf");
+            }
+            DialogOutcome::Picked(path)
+        }
+        None => DialogOutcome::Cancelled,
+    }
+}
+
+/// Show a native file dialog to pick an IFC file for import (P35).
+fn pick_ifc_open(start_dir: Option<&std::path::Path>) -> DialogOutcome {
+    if !native_dialogs_available() {
+        return DialogOutcome::Unavailable;
+    }
+    let mut dialog = rfd::FileDialog::new()
+        .add_filter("IFC files", &["ifc"])
+        .add_filter("All files", &["*"]);
+    if let Some(dir) = start_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    match dialog.pick_file() {
+        Some(path) => DialogOutcome::Picked(path),
+        None => DialogOutcome::Cancelled,
+    }
+}
+
+/// Show a native file dialog to pick a save location for an IFC file (P35).
+fn pick_ifc_save(start_dir: Option<&std::path::Path>, default_name: Option<&str>) -> DialogOutcome {
+    if !native_dialogs_available() {
+        return DialogOutcome::Unavailable;
+    }
+    let mut dialog = rfd::FileDialog::new()
+        .add_filter("IFC files", &["ifc"])
+        .add_filter("All files", &["*"]);
+    if let Some(dir) = start_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = default_name {
+        dialog = dialog.set_file_name(name);
+    }
+    match dialog.save_file() {
+        Some(mut path) => {
+            if path.extension().is_none() {
+                path.set_extension("ifc");
             }
             DialogOutcome::Picked(path)
         }

@@ -281,11 +281,15 @@ pub enum Command {
     ToggleSnapMidpoint,
     /// Export the current analysis result as a PDF report (P34).
     ExportPdf,
+    /// Import an IFC STEP file into the model (P35).
+    ImportIfc,
+    /// Export the current model to an IFC STEP file (P35).
+    ExportIfc,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 116] = [
+    pub const ALL: [Command; 118] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -416,6 +420,8 @@ impl Command {
         Command::ToggleSnapNode,
         Command::ToggleSnapMidpoint,
         Command::ExportPdf,
+        Command::ImportIfc,
+        Command::ExportIfc,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -511,6 +517,8 @@ impl Command {
             Command::ToggleSnapNode => "view.snap_node".into(),
             Command::ToggleSnapMidpoint => "view.snap_midpoint".into(),
             Command::ExportPdf => "file.export_pdf".into(),
+            Command::ImportIfc => "file.import_ifc".into(),
+            Command::ExportIfc => "file.export_ifc".into(),
         }
     }
 
@@ -605,6 +613,8 @@ impl Command {
             Command::ToggleSnapNode => "Toggle Snap to Node".into(),
             Command::ToggleSnapMidpoint => "Toggle Snap to Midpoint".into(),
             Command::ExportPdf => "Export PDF Report\u{2026}".into(),
+            Command::ImportIfc => "Import IFC\u{2026}".into(),
+            Command::ExportIfc => "Export IFC\u{2026}".into(),
         }
     }
 
@@ -620,6 +630,8 @@ impl Command {
             | Command::ExportHtmlReport
             | Command::ExportCsv
             | Command::ExportPdf
+            | Command::ImportIfc
+            | Command::ExportIfc
             | Command::ClearProject
             | Command::Exit => CommandCategory::File,
             Command::Undo | Command::Redo | Command::DeleteSelection | Command::ClearSelection => {
@@ -832,6 +844,12 @@ impl ViewportApp {
                 .analysis_result()
                 .is_none()
                 .then_some("No current analysis result to export"),
+            Command::ImportIfc => None,
+            Command::ExportIfc => self
+                .project
+                .model
+                .is_none()
+                .then_some("No model loaded to export"),
             Command::ShowDesignChecks => self
                 .project
                 .analysis_result()
@@ -1017,6 +1035,12 @@ impl ViewportApp {
             }
             Command::ExportPdf => {
                 self.export_pdf_report();
+            }
+            Command::ImportIfc => {
+                self.import_ifc_file();
+            }
+            Command::ExportIfc => {
+                self.export_ifc_file();
             }
             Command::ClearProject => self.request_clear(),
             Command::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -1991,8 +2015,8 @@ mod tests {
     // ── P31: measurement tools ─────────────────────────────────────────
 
     #[test]
-    fn all_array_has_116_commands() {
-        assert_eq!(Command::ALL.len(), 116);
+    fn all_array_has_118_commands() {
+        assert_eq!(Command::ALL.len(), 118);
     }
 
     #[test]
@@ -2197,5 +2221,50 @@ mod tests {
         let s = std::str::from_utf8(&pdf).unwrap();
         assert!(s.contains("/BaseFont /Helvetica"));
         assert!(s.contains("Structural Analysis Report"));
+    }
+
+    // ── ImportIfc / ExportIfc (P35) ───────────────────────────────────
+
+    #[test]
+    fn import_ifc_in_all() {
+        assert!(Command::ALL.contains(&Command::ImportIfc));
+    }
+
+    #[test]
+    fn import_ifc_is_file_category() {
+        assert_eq!(Command::ImportIfc.category(), CommandCategory::File);
+    }
+
+    #[test]
+    fn import_ifc_always_enabled() {
+        let (app, _a, _mid) = beam_app();
+        assert!(app.command_is_enabled(Command::ImportIfc));
+        assert!(app.command_disabled_reason(Command::ImportIfc).is_none());
+    }
+
+    #[test]
+    fn export_ifc_in_all() {
+        assert!(Command::ALL.contains(&Command::ExportIfc));
+    }
+
+    #[test]
+    fn export_ifc_is_file_category() {
+        assert_eq!(Command::ExportIfc.category(), CommandCategory::File);
+    }
+
+    #[test]
+    fn export_ifc_disabled_without_model() {
+        let app = empty_app();
+        assert!(!app.command_is_enabled(Command::ExportIfc));
+        assert_eq!(
+            app.command_disabled_reason(Command::ExportIfc),
+            Some("No model loaded to export")
+        );
+    }
+
+    #[test]
+    fn export_ifc_enabled_with_model() {
+        let (app, _a, _mid) = beam_app();
+        assert!(app.command_is_enabled(Command::ExportIfc));
     }
 }
