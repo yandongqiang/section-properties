@@ -12,9 +12,10 @@ use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
     CableAnalysisResult, CableModel, EnvelopeGoverning, EnvelopeSource, ExcitationDirection,
     FrameAnalysisResult3D, FrameEnvelopeResult3D, FrameLoadCase3D, FrameLoadCombination3D,
-    FrameModel3D, GroundMotion, LoadSource, ModalCombination, PushoverLoadPattern, PushoverParams,
-    PushoverResult, RayleighDamping, ResponseSpectrum, ResponseSpectrumResult3D,
-    BucklingResult3D, TimeHistoryResult, solve_pushover, solve_time_history,
+    FrameModel3D, GroundMotion, HarmonicResponseInput, HarmonicResponseResult3D, LoadSource,
+    ModalCombination, PushoverLoadPattern, PushoverParams, PushoverResult, RayleighDamping,
+    ResponseSpectrum, ResponseSpectrumResult3D, BucklingResult3D, TimeHistoryResult,
+    solve_harmonic_response, solve_pushover, solve_time_history,
 };
 
 use crate::display;
@@ -202,11 +203,13 @@ pub enum AnalysisKind {
     TimeHistory,
     /// Nonlinear static (pushover) analysis with plastic-hinge tracking.
     Pushover,
+    /// Steady-state harmonic (frequency-domain) response with Rayleigh damping.
+    Harmonic,
 }
 
 impl AnalysisKind {
     /// All analysis types in menu order.
-    pub const ALL: [AnalysisKind; 8] = [
+    pub const ALL: [AnalysisKind; 9] = [
         AnalysisKind::Static,
         AnalysisKind::StaticWithPDelta,
         AnalysisKind::Modal,
@@ -215,6 +218,7 @@ impl AnalysisKind {
         AnalysisKind::Cable,
         AnalysisKind::TimeHistory,
         AnalysisKind::Pushover,
+        AnalysisKind::Harmonic,
     ];
 
     /// Short label for the GUI combo box.
@@ -228,6 +232,7 @@ impl AnalysisKind {
             AnalysisKind::Cable => "Cable (tension-only)",
             AnalysisKind::TimeHistory => "Time history",
             AnalysisKind::Pushover => "Pushover",
+            AnalysisKind::Harmonic => "Harmonic response",
         }
     }
 
@@ -258,6 +263,9 @@ impl AnalysisKind {
             }
             AnalysisKind::Pushover => {
                 "Nonlinear static pushover with plastic-hinge formation (event-to-event strategy)."
+            }
+            AnalysisKind::Harmonic => {
+                "Steady-state frequency-domain response (K + iωC − ω²M)u = f with Rayleigh damping."
             }
         }
     }
@@ -504,6 +512,8 @@ pub struct AnalysisResult {
     pub response_spectrum: Option<ResponseSpectrumResult3D>,
     /// Buckling result (populated only when `kind == Buckling`).
     pub buckling: Option<BucklingResult3D>,
+    /// Harmonic response result (populated only when `kind == Harmonic`).
+    pub harmonic: Option<HarmonicResponseResult3D>,
     solved_revision: u64,
     solved_backend: SolverBackend,
     kind: AnalysisKind,
@@ -982,6 +992,7 @@ impl AnalysisResult {
             pushover: None,
             response_spectrum: None,
             buckling: None,
+            harmonic: None,
             solved_revision,
             solved_backend,
             kind,
@@ -1002,6 +1013,7 @@ impl AnalysisResult {
             pushover: None,
             response_spectrum: None,
             buckling: None,
+            harmonic: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Cable,
@@ -1022,6 +1034,7 @@ impl AnalysisResult {
             pushover: None,
             response_spectrum: None,
             buckling: None,
+            harmonic: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::TimeHistory,
@@ -1042,9 +1055,31 @@ impl AnalysisResult {
             pushover: Some(result),
             response_spectrum: None,
             buckling: None,
+            harmonic: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Pushover,
+        }
+    }
+
+    /// Construct an analysis result holding a harmonic-response solution.
+    pub fn new_harmonic(
+        result: HarmonicResponseResult3D,
+        solved_revision: u64,
+        solved_backend: SolverBackend,
+    ) -> Self {
+        Self {
+            cases: Vec::new(),
+            combinations: Vec::new(),
+            cable: None,
+            time_history: None,
+            pushover: None,
+            response_spectrum: None,
+            buckling: None,
+            harmonic: Some(result),
+            solved_revision,
+            solved_backend,
+            kind: AnalysisKind::Harmonic,
         }
     }
 
@@ -1071,6 +1106,11 @@ impl AnalysisResult {
     /// The buckling result, if this is a buckling analysis.
     pub fn buckling_result(&self) -> Option<&BucklingResult3D> {
         self.buckling.as_ref()
+    }
+
+    /// The harmonic-response result, if this is a harmonic analysis.
+    pub fn harmonic_result(&self) -> Option<&HarmonicResponseResult3D> {
+        self.harmonic.as_ref()
     }
 
     /// Model revision this result was solved from.
@@ -1194,6 +1234,14 @@ pub struct Project {
     pushover_target_disp: f64,
     /// Pushover: maximum hinge formations before stopping.
     pushover_max_steps: usize,
+    /// Harmonic response: start frequency (Hz).
+    harmonic_f_start: f64,
+    /// Harmonic response: end frequency (Hz).
+    harmonic_f_end: f64,
+    /// Harmonic response: number of frequency intervals.
+    harmonic_n_steps: usize,
+    /// Harmonic response: damping ratio (e.g. 0.05 for 5 %).
+    harmonic_damping_ratio: f64,
     /// Steel yield strength (Pa).
     steel_fy: f64,
     /// Effective-length factor for buckling about local y.
@@ -1240,6 +1288,10 @@ impl Project {
             pushover_direction: SpectralAxis::X,
             pushover_target_disp: 0.0,
             pushover_max_steps: 50,
+            harmonic_f_start: 0.0,
+            harmonic_f_end: 50.0,
+            harmonic_n_steps: 100,
+            harmonic_damping_ratio: 0.05,
             steel_fy: DEFAULT_STEEL_FY,
             steel_k_y: DEFAULT_STEEL_K,
             steel_k_z: DEFAULT_STEEL_K,
@@ -1467,6 +1519,54 @@ impl Project {
         self.th_direction = axis;
     }
 
+    // ── Harmonic-response parameters ───────────────────────────────────
+
+    /// Harmonic response: start frequency (Hz).
+    pub fn harmonic_f_start(&self) -> f64 {
+        self.harmonic_f_start
+    }
+
+    /// Set the harmonic start frequency.  Clamped to ≥ 0.
+    pub fn set_harmonic_f_start(&mut self, f: f64) {
+        if f.is_finite() {
+            self.harmonic_f_start = f.max(0.0);
+        }
+    }
+
+    /// Harmonic response: end frequency (Hz).
+    pub fn harmonic_f_end(&self) -> f64 {
+        self.harmonic_f_end
+    }
+
+    /// Set the harmonic end frequency.  Clamped to ≥ 0.
+    pub fn set_harmonic_f_end(&mut self, f: f64) {
+        if f.is_finite() {
+            self.harmonic_f_end = f.max(0.0);
+        }
+    }
+
+    /// Harmonic response: number of frequency intervals.
+    pub fn harmonic_n_steps(&self) -> usize {
+        self.harmonic_n_steps
+    }
+
+    /// Set the harmonic step count.  Clamped to ≥ 1.
+    pub fn set_harmonic_n_steps(&mut self, n: usize) {
+        self.harmonic_n_steps = n.max(1);
+    }
+
+    /// Harmonic response: damping ratio (e.g. 0.05 for 5 %).
+    pub fn harmonic_damping_ratio(&self) -> f64 {
+        self.harmonic_damping_ratio
+    }
+
+    /// Set the harmonic damping ratio.  Clamped to [0, 1].
+    pub fn set_harmonic_damping_ratio(&mut self, zeta: f64) {
+        if zeta.is_finite() {
+            self.harmonic_damping_ratio = zeta.clamp(0.0, 1.0);
+        }
+    }
+
     // ── Pushover parameters ──────────────────────────────────────────────
 
     /// Pushover lateral load distribution pattern.
@@ -1639,7 +1739,8 @@ impl Project {
                     | AnalysisKind::ResponseSpectrum
                     | AnalysisKind::Cable
                     | AnalysisKind::TimeHistory
-                    | AnalysisKind::Pushover => "",
+                    | AnalysisKind::Pushover
+                    | AnalysisKind::Harmonic => "",
                 };
                 format!("{prefix}{}", c.name)
             }
@@ -1866,6 +1967,7 @@ impl Project {
             AnalysisKind::Cable => self.run_cable_analysis(),
             AnalysisKind::TimeHistory => self.run_time_history_analysis(),
             AnalysisKind::Pushover => self.run_pushover_analysis(),
+            AnalysisKind::Harmonic => self.run_harmonic_analysis(),
         }
     }
 
@@ -2840,6 +2942,114 @@ impl Project {
         Ok(())
     }
 
+    /// Run a steady-state harmonic response sweep.
+    ///
+    /// The frequency range, step count, and damping ratio come from the
+    /// project's harmonic-* fields.  Rayleigh damping is computed from the
+    /// first two natural frequencies and the specified damping ratio.  The
+    /// active load case provides the force vector.  The peak-amplitude
+    /// frequency step is stored as a pseudo-case for viewport visualisation;
+    /// the full frequency sweep is stored in [`AnalysisResult::harmonic`].
+    fn run_harmonic_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+
+        let mut frame_model = edit.to_frame_model().map_err(|e| e.message())?;
+        for (mi, member) in edit.members().iter().enumerate() {
+            let mass_per_length = member.density * member.section.area();
+            frame_model
+                .set_member_mass_per_length(mi, mass_per_length)
+                .map_err(|e| format!("{e}"))?;
+        }
+
+        // Get the active load case as a FrameLoadCase3D.
+        let all_cases = model_bridge::frame_load_cases(edit, &frame_model)
+            .map_err(|e| e.message())?;
+        let active_id = self.active_result_id;
+        let lc = all_cases
+            .iter()
+            .find(|(id, _)| *id == active_id)
+            .map(|(_, c)| c.clone())
+            .or_else(|| all_cases.first().map(|(_, c)| c.clone()))
+            .ok_or("No load cases defined — add a load case first")?;
+
+        // Compute Rayleigh damping from the first two modal frequencies.
+        let damping = if self.harmonic_damping_ratio > 0.0 {
+            match frame_model.modal(3) {
+                Ok(mr) if mr.len() >= 3 => {
+                    let f1 = mr.frequency(0).unwrap_or(0.0);
+                    let f3 = mr.frequency(2).unwrap_or(0.0);
+                    let w1 = 2.0 * std::f64::consts::PI * f1;
+                    let w3 = 2.0 * std::f64::consts::PI * f3;
+                    if w1 > 0.0 && w3 > 0.0 && (w1 - w3).abs() > 1e-12 {
+                        RayleighDamping::from_two_modes(
+                            w1,
+                            self.harmonic_damping_ratio,
+                            w3,
+                            self.harmonic_damping_ratio,
+                        )
+                        .unwrap_or(RayleighDamping::NONE)
+                    } else {
+                        RayleighDamping::NONE
+                    }
+                }
+                _ => RayleighDamping::NONE,
+            }
+        } else {
+            RayleighDamping::NONE
+        };
+
+        let input = HarmonicResponseInput::new(
+            self.harmonic_f_start,
+            self.harmonic_f_end,
+            self.harmonic_n_steps,
+            lc,
+        )
+        .with_damping(damping);
+
+        let harmonic_result =
+            solve_harmonic_response(&frame_model, &input).map_err(|e| format!("{e}"))?;
+
+        // Build a pseudo-case from the peak-amplitude step for the viewport.
+        let n_nodes = frame_model.n_nodes();
+        let peak_step = (0..harmonic_result.frequencies.len())
+            .map(|s| {
+                harmonic_result.displacement_amplitudes[s]
+                    .iter()
+                    .map(|a| a * a)
+                    .sum::<f64>()
+            })
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(s, _)| s)
+            .unwrap_or(0);
+
+        let mut peak_disp = vec![0.0_f64; 6 * n_nodes];
+        for node in 0..n_nodes {
+            for dof in 0..6 {
+                let idx = 6 * node + dof;
+                peak_disp[idx] = harmonic_result.displacements_real[peak_step][idx];
+            }
+        }
+
+        let name = format!(
+            "Harmonic (f = {:.2} Hz, peak amp = {:.3e} m)",
+            harmonic_result.frequencies[peak_step],
+            harmonic_result.peak_amplitude(),
+        );
+        let cases = mode_cases_from_shapes(
+            &frame_model,
+            std::iter::once((name, peak_disp)),
+        );
+
+        let mut result = AnalysisResult::new_harmonic(harmonic_result, revision, backend);
+        result.cases = cases;
+        self.analysis = Some(result);
+        self.fixup_result_selection();
+        Ok(())
+    }
+
     /// The time-history result, or `None` when results are stale or the
     /// current analysis is not a time-history analysis.
     pub fn time_history_result(&self) -> Option<&TimeHistoryResult> {
@@ -2847,6 +3057,15 @@ impl Project {
             return None;
         }
         self.analysis.as_ref()?.time_history_result()
+    }
+
+    /// The harmonic-response result, or `None` when results are stale or the
+    /// current analysis is not a harmonic analysis.
+    pub fn harmonic_result(&self) -> Option<&HarmonicResponseResult3D> {
+        if self.analysis_status() != AnalysisStatus::Current {
+            return None;
+        }
+        self.analysis.as_ref()?.harmonic_result()
     }
 
     /// The response-spectrum result, or `None` when results are stale or the
@@ -4298,6 +4517,7 @@ mod tests {
                 AnalysisKind::Cable,
                 AnalysisKind::TimeHistory,
                 AnalysisKind::Pushover,
+                AnalysisKind::Harmonic,
             ]
         );
     }

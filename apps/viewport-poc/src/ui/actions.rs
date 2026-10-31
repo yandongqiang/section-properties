@@ -217,6 +217,14 @@ impl ViewportApp {
         self.project.pushover_result()
     }
 
+    /// The harmonic-response result, or `None` when not a harmonic analysis
+    /// or results are stale.
+    pub(crate) fn harmonic_result(
+        &self,
+    ) -> Option<&structural_analysis::HarmonicResponseResult3D> {
+        self.project.harmonic_result()
+    }
+
     /// A flat 6-DOF-per-node displacement field suitable for viewport
     /// rendering, from either the frame result or the cable result.
     ///

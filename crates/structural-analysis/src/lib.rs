@@ -182,6 +182,7 @@ pub mod dofmap;
 pub mod envelope3d;
 pub mod frame;
 pub mod frame3d;
+pub mod harmonic;
 pub mod load;
 pub mod loadcase3d;
 pub mod mechanism;
@@ -296,6 +297,9 @@ pub use crate::truss3d::{
 };
 pub use crate::time_history::{
     GroundMotion, RayleighDamping, TimeHistoryResult, solve_time_history,
+};
+pub use crate::harmonic::{
+    HarmonicResponseInput, HarmonicResponseResult3D, solve_harmonic_response,
 };
 pub use crate::pushover::{
     HingeFormation, PushoverLoadPattern, PushoverParams, PushoverResult, PushoverStep,

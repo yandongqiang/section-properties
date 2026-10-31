@@ -98,6 +98,7 @@ enum ResultsTab {
     Spectrum,
     Buckling,
     TimeHistory,
+    Harmonic,
 }
 
 /// Returns `true` if `label` (e.g. `"N5"`, `"M3"`) matches the search string.
@@ -171,6 +172,7 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let has_spectrum = app.project.response_spectrum_result().is_some();
     let has_buckling = app.project.buckling_result().is_some();
     let has_th = app.time_history_result().is_some();
+    let has_harmonic = app.harmonic_result().is_some();
 
     ui.horizontal(|ui| {
         // Load case / combination switcher.
@@ -232,6 +234,9 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if has_th {
             ui.selectable_value(&mut active_tab, ResultsTab::TimeHistory, "Time History");
         }
+        if has_harmonic {
+            ui.selectable_value(&mut active_tab, ResultsTab::Harmonic, "Harmonic");
+        }
     });
 
     if active_tab == ResultsTab::Members {
@@ -271,6 +276,7 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         ResultsTab::Spectrum => show_spectrum_table(app, ui),
         ResultsTab::Buckling => show_buckling_table(app, ui),
         ResultsTab::TimeHistory => show_th_table(app, model, ui, search, units),
+        ResultsTab::Harmonic => show_harmonic_table(app, model, ui, search, units),
     }
 }
 
@@ -727,6 +733,92 @@ fn show_th_table(
                 ui.label(theme::mono(fmt(*uy)));
                 ui.label(theme::mono(fmt(*uz)));
                 ui.label(theme::mono(format!("{t:.4}")));
+                ui.end_row();
+            }
+        });
+}
+
+/// Harmonic-response peak summary table: Node | Peak |u| | Peak ux | Peak uy |
+/// Peak uz | f_peak (Hz).
+///
+/// For each node the maximum displacement amplitude across all frequency steps
+/// is reported, along with the translational components at that step and the
+/// frequency at which the peak occurs.
+fn show_harmonic_table(
+    app: &ViewportApp,
+    model: &viewport_poc::edit_model::EditModel,
+    ui: &mut egui::Ui,
+    search: &str,
+    units: UnitSystem,
+) {
+    let Some(hr) = app.harmonic_result() else {
+        ui.label("No harmonic-response results available");
+        return;
+    };
+    if hr.frequencies.is_empty() || hr.displacement_amplitudes.is_empty() {
+        ui.label("Harmonic-response result is empty");
+        return;
+    }
+
+    let n_steps = hr.frequencies.len();
+    let mut rows: Vec<(u32, f64, f64, f64, f64, f64)> = Vec::new();
+    for (i, node) in model.nodes().iter().enumerate() {
+        let label = format!("N{}", node.id.0);
+        if !matches_search(search, &label) {
+            continue;
+        }
+        let mut peak_mag = 0.0_f64;
+        let mut peak_ux = 0.0_f64;
+        let mut peak_uy = 0.0_f64;
+        let mut peak_uz = 0.0_f64;
+        let mut f_peak = 0.0_f64;
+        for step in 0..n_steps {
+            let ux = units.len(hr.amplitude(step, i, 0).unwrap_or(0.0));
+            let uy = units.len(hr.amplitude(step, i, 1).unwrap_or(0.0));
+            let uz = units.len(hr.amplitude(step, i, 2).unwrap_or(0.0));
+            let mag = (ux * ux + uy * uy + uz * uz).sqrt();
+            if mag > peak_mag {
+                peak_mag = mag;
+                peak_ux = ux;
+                peak_uy = uy;
+                peak_uz = uz;
+                f_peak = hr.frequencies.get(step).copied().unwrap_or(0.0);
+            }
+        }
+        rows.push((node.id.0, peak_mag, peak_ux, peak_uy, peak_uz, f_peak));
+    }
+
+    if rows.is_empty() {
+        ui.label("No nodes match filter");
+        return;
+    }
+
+    let f_lo = hr.frequencies.first().copied().unwrap_or(0.0);
+    let f_hi = hr.frequencies.last().copied().unwrap_or(0.0);
+    ui.label(format!(
+        "{} node(s) \u{b7} {} frequency step(s) \u{b7} {f_lo:.2}\u{2013}{f_hi:.2} Hz",
+        rows.len(),
+        n_steps,
+    ));
+    egui::Grid::new("harmonic_peak_table")
+        .striped(true)
+        .num_columns(6)
+        .spacing([10.0, 3.0])
+        .show(ui, |ui| {
+            ui.strong("Node");
+            ui.strong(format!("Peak |u| ({})", units.length_label()));
+            ui.strong(format!("ux ({})", units.length_label()));
+            ui.strong(format!("uy ({})", units.length_label()));
+            ui.strong(format!("uz ({})", units.length_label()));
+            ui.strong("f_peak (Hz)");
+            ui.end_row();
+            for (id, mag, ux, uy, uz, f) in &rows {
+                ui.label(theme::mono(format!("N{}", id)));
+                ui.label(theme::mono(fmt(*mag)));
+                ui.label(theme::mono(fmt(*ux)));
+                ui.label(theme::mono(fmt(*uy)));
+                ui.label(theme::mono(fmt(*uz)));
+                ui.label(theme::mono(format!("{f:.4}")));
                 ui.end_row();
             }
         });

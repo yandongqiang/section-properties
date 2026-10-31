@@ -522,6 +522,7 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 AnalysisKind::Cable => "Run the tension-only (cable) active-set solve",
                 AnalysisKind::TimeHistory => "Run the time-history (Newmark-\u{03b2}) solve",
                 AnalysisKind::Pushover => "Run the nonlinear static pushover solve",
+                AnalysisKind::Harmonic => "Run the steady-state harmonic response sweep",
             }
         };
         response.on_hover_text(hint)
@@ -652,6 +653,9 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     AnalysisKind::Pushover => {
                         "Plastic hinges form at Mp = fy \u{00d7} Wp; event-to-event incremental solve."
                     }
+                    AnalysisKind::Harmonic => {
+                        "Frequency sweep of (K + iωC − ω²M)u = f with Rayleigh damping."
+                    }
                 };
                 ui.label(theme::small(extra).color(text.help));
             }
@@ -663,6 +667,9 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
             if current == AnalysisKind::Pushover {
                 show_pushover_options(app, ui);
+            }
+            if current == AnalysisKind::Harmonic {
+                show_harmonic_options(app, ui);
             }
         });
 }
@@ -849,6 +856,12 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
     // Pushover analysis has its own result panel.
     if app.project.analysis_kind() == AnalysisKind::Pushover {
         show_pushover_results(app, ui, &text);
+        return;
+    }
+
+    // Harmonic response has its own result panel.
+    if app.project.analysis_kind() == AnalysisKind::Harmonic {
+        show_harmonic_results(app, ui, &text);
         return;
     }
 
@@ -1237,6 +1250,189 @@ fn show_pushover_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
     );
 }
 
+/// Harmonic-response analysis options: frequency range, steps, damping.
+fn show_harmonic_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    ui.add_space(2.0);
+
+    ui.horizontal(|ui| {
+        ui.label("Start freq (Hz):");
+        let mut f = app.project.harmonic_f_start();
+        if ui
+            .add(egui::DragValue::new(&mut f).range(0.0..=1000.0).speed(0.5))
+            .changed()
+        {
+            app.project.set_harmonic_f_start(f);
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("End freq (Hz):");
+        let mut f = app.project.harmonic_f_end();
+        if ui
+            .add(egui::DragValue::new(&mut f).range(0.0..=1000.0).speed(0.5))
+            .changed()
+        {
+            app.project.set_harmonic_f_end(f);
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Frequency steps:");
+        let mut n = app.project.harmonic_n_steps() as i32;
+        if ui
+            .add(egui::DragValue::new(&mut n).range(1..=10000).speed(1.0))
+            .changed()
+        {
+            app.project.set_harmonic_n_steps(n.max(1) as usize);
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.label("Damping ratio:");
+        let mut zeta = app.project.harmonic_damping_ratio();
+        if ui
+            .add(
+                egui::DragValue::new(&mut zeta)
+                    .range(0.0..=0.3)
+                    .speed(0.005)
+                    .fixed_decimals(3),
+            )
+            .changed()
+        {
+            app.project.set_harmonic_damping_ratio(zeta);
+        }
+        ui.label(theme::small(format!("({:.1}%)", zeta * 100.0)).color(text.help));
+    });
+
+    let n_pts = app.project.harmonic_n_steps() + 1;
+    ui.label(
+        theme::small(format!(
+            "Frequency sweep: {n_pts} points, Rayleigh damping from first two distinct modes",
+        ))
+        .color(text.help),
+    );
+}
+
+/// Harmonic-response analysis results panel.
+fn show_harmonic_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) {
+    egui::CollapsingHeader::new("Harmonic response results")
+        .default_open(true)
+        .show(ui, |ui| {
+            let Some(result) = app.harmonic_result() else {
+                ui.label(
+                    egui::RichText::new("(no current result \u{2014} run analysis)")
+                        .color(text.stale),
+                );
+                return;
+            };
+
+            egui::Grid::new("harmonic_summary")
+                .num_columns(2)
+                .striped(true)
+                .spacing([12.0, 3.0])
+                .show(ui, |ui| {
+                    value_row(ui, "Frequency range", format!(
+                        "{:.2} \u{2013} {:.2} Hz",
+                        result.frequencies.first().copied().unwrap_or(0.0),
+                        result.frequencies.last().copied().unwrap_or(0.0),
+                    ));
+                    value_row(ui, "Frequency steps", result.frequencies.len().to_string());
+                    value_row(ui, "Nodes", result.n_nodes.to_string());
+                    value_row(ui, "DOFs", result.n_dof.to_string());
+                    value_row(ui, "Peak amplitude", format!("{:.4e} m", result.peak_amplitude()));
+                });
+
+            ui.add_space(4.0);
+
+            // Find the DOF with the largest peak amplitude across all frequencies.
+            let mut best_dof = 0usize;
+            let mut best_amp = 0.0_f64;
+            for step in &result.displacement_amplitudes {
+                for (dof, &a) in step.iter().enumerate() {
+                    if a > best_amp {
+                        best_amp = a;
+                        best_dof = dof;
+                    }
+                }
+            }
+            let best_node = best_dof / 6;
+            let best_axis = best_dof % 6;
+            let axis_label = match best_axis {
+                0 => "ux", 1 => "uy", 2 => "uz",
+                3 => "rx", 4 => "ry", 5 => "rz",
+                _ => "?",
+            };
+
+            ui.label(
+                theme::small(format!(
+                    "Frequency response \u{2014} node N{}, DOF {} (peak amplitude DOF)",
+                    best_node + 1, axis_label,
+                ))
+                .color(text.help),
+            );
+
+            // Plot amplitude vs frequency for the peak DOF.
+            let curve_data: Vec<(f64, f64)> = result
+                .frequencies
+                .iter()
+                .enumerate()
+                .map(|(i, &f)| {
+                    let amp = result
+                        .displacement_amplitudes
+                        .get(i)
+                        .and_then(|v| v.get(best_dof))
+                        .copied()
+                        .unwrap_or(0.0);
+                    (f, amp * 1000.0) // m → mm
+                })
+                .collect();
+            if curve_data.len() > 1 {
+                crate::ui::xy_plot::single_curve(
+                    ui,
+                    "harmonic_frf_plot",
+                    "Frequency (Hz)",
+                    "Amplitude (mm)",
+                    &curve_data,
+                    egui::Color32::from_rgb(100, 180, 255),
+                    180.0,
+                );
+            }
+
+            ui.add_space(4.0);
+            ui.label(theme::small("Peak amplitude per frequency (top 10):").color(text.help));
+
+            // Show top 10 frequency steps by amplitude.
+            let mut indexed: Vec<(usize, f64)> = result
+                .displacement_amplitudes
+                .iter()
+                .map(|step| step.iter().copied().fold(0.0_f64, f64::max))
+                .enumerate()
+                .collect();
+            indexed.sort_by(|a, b| {
+                b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let show = indexed.len().min(10);
+            egui::Grid::new("harmonic_peak_freq")
+                .num_columns(3)
+                .striped(true)
+                .spacing([10.0, 3.0])
+                .show(ui, |ui| {
+                    ui.label(theme::small("Step").strong());
+                    ui.label(theme::small("Freq (Hz)").strong());
+                    ui.label(theme::small("Max |u| (mm)").strong());
+                    ui.end_row();
+                    for &(step, amp) in &indexed[..show] {
+                        let f = result.frequencies.get(step).copied().unwrap_or(0.0);
+                        ui.label(format!("{}", step));
+                        ui.label(format!("{:.3}", f));
+                        ui.label(egui::RichText::new(format!("{:.4e}", amp * 1000.0)).strong());
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
 /// Pushover analysis results panel: capacity curve and hinge sequence.
 fn show_pushover_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) {
     egui::CollapsingHeader::new("Pushover results")
@@ -1611,7 +1807,8 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             | AnalysisKind::ResponseSpectrum
             | AnalysisKind::Cable
             | AnalysisKind::TimeHistory
-            | AnalysisKind::Pushover => "",
+            | AnalysisKind::Pushover
+            | AnalysisKind::Harmonic => "",
         };
         if ui
             .selectable_label(selected, format!("{prefix}{name}"))
