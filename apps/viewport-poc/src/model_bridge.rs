@@ -133,9 +133,9 @@
 
 use crate::edit_model::{
     CombinationKind as AppCombinationKind, ComboTerm, ConnectorId, EditError, EditGroundSpring,
-    EditLoadCase, EditLoadCombination, EditMaterial, EditMember, EditModel, EditNode, EditSection,
-    EditShell, EditSolidHex8, EditSolidTet4, EditSpring, EnvelopeSourceRef, GRAVITY, LoadCaseId,
-    MemberId, MemberPointLoad3D, MemberTemperatureLoad3D, MemberTrapezoidalLoad3D,
+    EditLoadCase, EditLoadCombination, EditMaterial, EditMember, EditModel, EditNode, EditRigidLink,
+    EditSection, EditShell, EditSolidHex8, EditSolidTet4, EditSpring, EnvelopeSourceRef, GRAVITY,
+    LoadCaseId, MemberId, MemberPointLoad3D, MemberTemperatureLoad3D, MemberTrapezoidalLoad3D,
     MemberUniformLoad3D, NodalLoadSpec, NodeId, ShellId, SolidId, SupportSpec,
 };
 use structural_analysis::{
@@ -434,6 +434,22 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
                 "springs.id",
                 1,
                 format!("connector {}: {error}", spring.id.0),
+            );
+        }
+    }
+
+    // ── Rigid links ───────────────────────────────────────────────────
+    for rl in edit.rigid_links() {
+        let v5 = structural_model::RigidLink::new(
+            structural_model::ConnectorId::new(rl.id.0 as u64),
+            V5NodeId::new(rl.master.0 as u64),
+            V5NodeId::new(rl.slave.0 as u64),
+        );
+        if let Err(error) = model.insert_rigid_link(v5) {
+            report.add(
+                "rigid_links.id",
+                1,
+                format!("rigid link {}: {error}", rl.id.0),
             );
         }
     }
@@ -1005,6 +1021,7 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     counters.next_node = u64::from(edit.next_node_id());
     counters.next_member = u64::from(edit.next_member_id());
     counters.next_connector = u64::from(edit.next_connector_id());
+    counters.next_rigid_link = u64::from(edit.next_rigid_link_id());
     counters.next_shell = u64::from(edit.next_shell_id());
     counters.next_solid = u64::from(edit.next_solid_id());
     // Section/material ids are `u64` in both representations.  The app's
@@ -1322,6 +1339,30 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
                 bending_z: connector.stiffness[5],
             },
             ref_vec: connector.ref_vec,
+        });
+    }
+
+    let mut rigid_links = Vec::with_capacity(model.rigid_links().len());
+    for rl in model.rigid_links() {
+        let id = to_u32(rl.id.0, "rigid_link")?;
+        if model.node(rl.master).is_none() {
+            return Err(BridgeError::MissingConnectorNode {
+                connector: rl.id.0,
+                field: "master",
+                node: rl.master.0,
+            });
+        }
+        if model.node(rl.slave).is_none() {
+            return Err(BridgeError::MissingConnectorNode {
+                connector: rl.id.0,
+                field: "slave",
+                node: rl.slave.0,
+            });
+        }
+        rigid_links.push(EditRigidLink {
+            id: ConnectorId(id),
+            master: NodeId(to_u32(rl.master.0, "node")?),
+            slave: NodeId(to_u32(rl.slave.0, "node")?),
         });
     }
 
@@ -1769,6 +1810,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     let next_case = saturating_counter(counters.next_load_case);
     let next_combination = saturating_counter(counters.next_load_combination);
     let next_connector = saturating_counter(counters.next_connector);
+    let next_rigid_link = saturating_counter(counters.next_rigid_link);
     let next_shell = saturating_counter(counters.next_shell);
     let next_solid = saturating_counter(counters.next_solid);
 
@@ -1861,6 +1903,8 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     );
     edit.restore_connectors(springs, ground_springs);
     edit.restore_connector_counter(next_connector);
+    edit.restore_rigid_links(rigid_links);
+    edit.restore_rigid_link_counter(next_rigid_link);
     edit.restore_shells(shells, shell_pressures, next_shell);
     edit.restore_solids(solid_tet4s, solid_hex8s, solid_loads, next_solid);
     edit.restore_section_material_tables(
@@ -2433,6 +2477,9 @@ mod tests {
             )
             .unwrap();
 
+        // A rigid master–slave link tying node d to node a.
+        model.add_rigid_link(a, d).unwrap();
+
         // Load cases: self weight on DL, a second case with loads.
         model.set_case_self_weight(LoadCaseId(0), true).unwrap();
         let ll = model.add_load_case("LL").unwrap();
@@ -2572,6 +2619,8 @@ mod tests {
             assert_eq!(a.stiffness.to_bits(), b.stiffness.to_bits());
         }
         assert_eq!(left.next_connector_id(), right.next_connector_id());
+        assert_eq!(left.next_rigid_link_id(), right.next_rigid_link_id());
+        assert_eq!(left.rigid_links(), right.rigid_links(), "rigid links");
 
         assert_eq!(left.load_cases(), right.load_cases(), "load cases");
         assert_eq!(left.combinations(), right.combinations(), "combinations");

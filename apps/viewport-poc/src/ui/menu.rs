@@ -1014,7 +1014,7 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 /// no second top-bar "Boundary" menu.  This helper remains the one place that
 /// describes their labels, tooltips and dispatch order so the inspector body
 /// and any future surface cannot drift apart.
-pub(crate) fn boundary_quick_adds() -> [(Command, &'static str, &'static str); 4] {
+pub(crate) fn boundary_quick_adds() -> [(Command, &'static str, &'static str); 5] {
     [
         (
             Command::AddSupport,
@@ -1035,6 +1035,11 @@ pub(crate) fn boundary_quick_adds() -> [(Command, &'static str, &'static str); 4
             Command::AddElasticLink,
             "Add Elastic Link\u{2026}",
             "Add an elastic link (spring) between two selected nodes",
+        ),
+        (
+            Command::AddRigidLink,
+            "Add Rigid Link\u{2026}",
+            "Add a rigid master\u{2013}slave link between two selected nodes",
         ),
     ]
 }
@@ -1243,7 +1248,7 @@ mod tests {
         assert!(MENU_LAYOUT.contains(&MenuEntry::Module(WorkModule::Boundary)));
     }
 
-    /// The Boundary quick-adds survive the menu merge: the three commands and
+    /// The Boundary quick-adds survive the menu merge: the commands and
     /// their tooltips are still described by one shared helper (used by the
     /// Boundary module inspector).
     #[test]
@@ -1257,6 +1262,7 @@ mod tests {
                 Command::AddNodeLoad,
                 Command::AddMemberLoad,
                 Command::AddElasticLink,
+                Command::AddRigidLink,
             ]
         );
         for (_, label, hint) in items {

@@ -14,7 +14,7 @@ use viewport_poc::display::{
     ContourQuantity, ResultViewMode, contour_band_color, contour_values, fmt_eng, magnitude_color,
     max_abs, normalize,
 };
-use viewport_poc::edit_model::{EditModel, MemberPointLoad3D, SupportSpec};
+use viewport_poc::edit_model::{EditModel, MemberPointLoad3D, NodeId, SupportSpec};
 use viewport_poc::project;
 use viewport_poc::scene::ViewportScene;
 use viewport_poc::selection::{ScreenRect, SelectionState};
@@ -3226,6 +3226,9 @@ pub fn show_boundary_popup(app: &mut ViewportApp, ctx: &egui::Context) {
                 ref_vec,
                 ..
             } => app.apply_elastic_link_quick(*node_i, *node_j, *stiffness, *ref_vec),
+            BoundaryPopup::RigidLink { master, slave, .. } => {
+                app.apply_rigid_link_quick(*master, *slave)
+            }
         };
         match result {
             Ok(()) => close = true,
@@ -3251,6 +3254,12 @@ fn boundary_title(pop: &BoundaryPopup) -> String {
             format!(
                 "Add elastic link \u{2014} N{} \u{2013} N{}",
                 node_i.0, node_j.0
+            )
+        }
+        BoundaryPopup::RigidLink { master, slave, .. } => {
+            format!(
+                "Add rigid link \u{2014} N{} \u{2192} N{}",
+                master.0, slave.0
             )
         }
     }
@@ -3393,6 +3402,25 @@ fn boundary_body(
                 }
             });
         }
+        BoundaryPopup::RigidLink { master, slave, .. } => {
+            ui.label("Rigid master\u{2013}slave link:");
+            ui.label(
+                "The slave node's 6 DOFs are fully tied to the master's \
+                 through the rigid-body transformation \
+                 (t_s = t_m + \u{03b8}_m \u{00d7} r, \u{03b8}_s = \u{03b8}_m).",
+            );
+            ui.separator();
+            ui.label("Master node (independent):");
+            node_combo(app, ui, master);
+            ui.label("Slave node (dependent):");
+            node_combo(app, ui, slave);
+            if master == slave {
+                ui.label(
+                    egui::RichText::new("Master and slave must be different nodes")
+                        .color(text.error),
+                );
+            }
+        }
     }
     ui.separator();
     ui.horizontal(|ui| {
@@ -3403,6 +3431,28 @@ fn boundary_body(
             *close = true;
         }
     });
+}
+
+/// A combo box for picking a node from the loaded model.
+fn node_combo(app: &ViewportApp, ui: &mut egui::Ui, current: &mut NodeId) {
+    let Some(model) = app.project.model.as_ref() else {
+        ui.label(format!("N{}", current.0));
+        return;
+    };
+    let nodes: Vec<NodeId> = model.nodes().iter().map(|n| n.id).collect();
+    let selected = format!("N{}", current.0);
+    egui::ComboBox::from_id_salt(format!("node_combo_{}", current.0))
+        .selected_text(&selected)
+        .show_ui(ui, |ui| {
+            for &id in &nodes {
+                if ui
+                    .selectable_label(id == *current, format!("N{}", id.0))
+                    .clicked()
+                {
+                    *current = id;
+                }
+            }
+        });
 }
 
 /// Transform dialog (translate / mirror / linear array).

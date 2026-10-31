@@ -908,6 +908,14 @@ enum BoundaryPopup {
         ref_vec: [f64; 3],
         error: Option<String>,
     },
+    /// Rigid master–slave link: the slave node's 6 DOFs are fully tied to the
+    /// master's through the rigid-body transformation.
+    RigidLink {
+        master: NodeId,
+        slave: NodeId,
+        anchor: egui::Pos2,
+        error: Option<String>,
+    },
 }
 
 impl BoundaryPopup {
@@ -917,7 +925,8 @@ impl BoundaryPopup {
             BoundaryPopup::Support { anchor, .. }
             | BoundaryPopup::NodeLoad { anchor, .. }
             | BoundaryPopup::MemLoad { anchor, .. }
-            | BoundaryPopup::ElasticLink { anchor, .. } => *anchor,
+            | BoundaryPopup::ElasticLink { anchor, .. }
+            | BoundaryPopup::RigidLink { anchor, .. } => *anchor,
         }
     }
 
@@ -927,7 +936,8 @@ impl BoundaryPopup {
             BoundaryPopup::Support { error, .. }
             | BoundaryPopup::NodeLoad { error, .. }
             | BoundaryPopup::MemLoad { error, .. }
-            | BoundaryPopup::ElasticLink { error, .. } => error.as_deref(),
+            | BoundaryPopup::ElasticLink { error, .. }
+            | BoundaryPopup::RigidLink { error, .. } => error.as_deref(),
         }
     }
 
@@ -937,7 +947,8 @@ impl BoundaryPopup {
             BoundaryPopup::Support { error, .. }
             | BoundaryPopup::NodeLoad { error, .. }
             | BoundaryPopup::MemLoad { error, .. }
-            | BoundaryPopup::ElasticLink { error, .. } => *error = Some(msg),
+            | BoundaryPopup::ElasticLink { error, .. }
+            | BoundaryPopup::RigidLink { error, .. } => *error = Some(msg),
         }
     }
 }

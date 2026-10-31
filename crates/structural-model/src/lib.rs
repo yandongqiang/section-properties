@@ -191,6 +191,7 @@ pub mod migrate;
 pub mod model;
 pub mod node;
 pub mod persistence;
+pub mod rigid_link;
 pub mod section;
 pub mod shell;
 pub mod solid;
@@ -211,6 +212,7 @@ pub use material::Material;
 pub use model::{IdCounters, Model};
 pub use node::{Dof, Node, NodeSpring, NodeSupport, Story};
 pub use persistence::{ModelFile, ModelFileError};
+pub use rigid_link::RigidLink;
 pub use section::{
     DatabaseSection, ParametricShape, Point2, PolygonSection, Section, SectionProperties,
     SectionShape,

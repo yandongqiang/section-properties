@@ -2809,7 +2809,35 @@ impl ViewportApp {
         });
     }
 
-    /// The primary selection's node, else the model's first node (which gets
+    /// Open the rigid-link (master–slave) popup between two selected nodes.
+    ///
+    /// The first two selected nodes become the link's endpoints (first =
+    /// master, second = slave); when fewer than two nodes are selected the
+    /// model's first two are used.  Needs at least two nodes.
+    pub(crate) fn open_rigid_link_popup(&mut self, ctx: &egui::Context) {
+        let selected: Vec<NodeId> = self.selected.nodes().to_vec();
+        let endpoints = if selected.len() >= 2 {
+            Some((selected[0], selected[1]))
+        } else {
+            self.project.model.as_ref().and_then(|m| {
+                let ids: Vec<NodeId> = m.nodes().iter().map(|n| n.id).take(2).collect();
+                (ids.len() == 2).then_some((ids[0], ids[1]))
+            })
+        };
+        let Some((master, slave)) = endpoints else {
+            self.messages.push(AppMessage::error(
+                "Need at least two nodes to add a rigid link",
+            ));
+            return;
+        };
+        self.boundary_popup = Some(BoundaryPopup::RigidLink {
+            master,
+            slave,
+            anchor: Self::popup_anchor(ctx),
+            error: None,
+        });
+    }
+
     /// selected on the way, so the popup, the inspector and the viewport all
     /// agree on the target).  `None` when the model has no nodes at all.
     fn primary_or_first_node(&mut self) -> Option<NodeId> {
@@ -3004,6 +3032,40 @@ impl ViewportApp {
                 self.messages.push(AppMessage::info(format!(
                     "Added elastic link L{} between N{} and N{}",
                     id.0, node_i.0, node_j.0
+                )));
+                Ok(())
+            }
+            Err(e) => {
+                let msg = e.message();
+                self.messages.push(AppMessage::error(msg.clone()));
+                Err(msg)
+            }
+        }
+    }
+
+    /// Apply the Rigid Link popup: write a rigid master–slave link through the
+    /// model's `add_rigid_link` setter and the shared edit/undo path.
+    ///
+    /// Returns `Err(message)` when the edit is rejected (missing node,
+    /// master == slave, …) so the popup can surface it.
+    pub(crate) fn apply_rigid_link_quick(
+        &mut self,
+        master: NodeId,
+        slave: NodeId,
+    ) -> Result<(), String> {
+        let Some(model) = self.project.model.as_ref() else {
+            return Err("No model loaded".to_string());
+        };
+        let mut candidate = model.clone();
+        match candidate.add_rigid_link(master, slave) {
+            Ok(id) => {
+                self.commit_edit(
+                    candidate,
+                    format!("Rigid link N{}\u{2192}N{}", master.0, slave.0),
+                );
+                self.messages.push(AppMessage::info(format!(
+                    "Added rigid link R{}: N{}\u{2192}N{}",
+                    id.0, master.0, slave.0
                 )));
                 Ok(())
             }
@@ -5906,6 +5968,71 @@ mod tests {
             }
             _ => panic!("expected a MemLoad popup"),
         }
+    }
+
+    // ── P36: Rigid link popup + apply ──────────────────────────────────
+
+    #[test]
+    fn open_rigid_link_popup_uses_two_selected_nodes() {
+        let ctx = egui::Context::default();
+        let (mut app, a, _) = beam_app();
+        let b = app.project.model.as_ref().unwrap().nodes()[1].id;
+        app.select_only(SelectionState::Node(a));
+        app.select_add(SelectionState::Node(b));
+        app.open_rigid_link_popup(&ctx);
+        match &app.boundary_popup {
+            Some(BoundaryPopup::RigidLink { master, slave, .. }) => {
+                assert_eq!(*master, a);
+                assert_eq!(*slave, b);
+            }
+            _ => panic!("expected a RigidLink popup"),
+        }
+    }
+
+    #[test]
+    fn open_rigid_link_popup_falls_back_to_first_two_nodes() {
+        let ctx = egui::Context::default();
+        let (mut app, a, _) = beam_app();
+        let b = app.project.model.as_ref().unwrap().nodes()[1].id;
+        app.clear_selection();
+        app.open_rigid_link_popup(&ctx);
+        match &app.boundary_popup {
+            Some(BoundaryPopup::RigidLink { master, slave, .. }) => {
+                assert_eq!(*master, a);
+                assert_eq!(*slave, b);
+            }
+            _ => panic!("expected a RigidLink popup"),
+        }
+    }
+
+    #[test]
+    fn open_rigid_link_popup_on_empty_model_is_a_noop() {
+        let ctx = egui::Context::default();
+        let mut app = empty_app();
+        app.open_rigid_link_popup(&ctx);
+        assert!(app.boundary_popup.is_none());
+    }
+
+    #[test]
+    fn rigid_link_quick_commits_and_is_undoable() {
+        let (mut app, a, _) = beam_app();
+        let b = app.project.model.as_ref().unwrap().nodes()[1].id;
+        app.apply_rigid_link_quick(a, b).unwrap();
+        let model = app.project.model.as_ref().unwrap();
+        assert_eq!(model.rigid_links().len(), 1);
+        assert_eq!(model.rigid_links()[0].master, a);
+        assert_eq!(model.rigid_links()[0].slave, b);
+        assert!(app.history.can_undo(), "edit must be undoable");
+        app.do_undo();
+        assert!(app.project.model.as_ref().unwrap().rigid_links().is_empty());
+    }
+
+    #[test]
+    fn rigid_link_quick_rejects_master_equals_slave() {
+        let (mut app, a, _) = beam_app();
+        let result = app.apply_rigid_link_quick(a, a);
+        assert!(result.is_err());
+        assert!(app.project.model.as_ref().unwrap().rigid_links().is_empty());
     }
 
     // ── Native-dialog wiring: fallback + direct-save rules ──────────────

@@ -46,6 +46,7 @@ use crate::load::{CombinationKind, EnvelopeSource, LoadCase, LoadCombination};
 use crate::loads::{Loads, MemberLoad, MemberLoadKind, NodalLoad, ShellLoad, SolidLoad};
 use crate::material::Material;
 use crate::node::{Dof, Node, NodeSpring, Story};
+use crate::rigid_link::RigidLink;
 use crate::section::{Section, SectionShape};
 use crate::shell::Shell;
 use crate::solid::{SolidHex8, SolidTet4};
@@ -81,6 +82,8 @@ pub struct IdCounters {
     #[serde(default)]
     pub next_connector: u64,
     #[serde(default)]
+    pub next_rigid_link: u64,
+    #[serde(default)]
     pub next_load_case: u64,
     #[serde(default)]
     pub next_load_combination: u64,
@@ -101,6 +104,7 @@ impl Default for IdCounters {
             next_shell: 1,
             next_solid: 1,
             next_connector: 1,
+            next_rigid_link: 1,
             next_load_case: 1,
             next_load_combination: 1,
             next_load: 1,
@@ -156,6 +160,8 @@ pub struct Model {
     #[serde(default)]
     connectors: Vec<Connector>,
     #[serde(default)]
+    rigid_links: Vec<RigidLink>,
+    #[serde(default)]
     load_cases: Vec<LoadCase>,
     #[serde(default)]
     load_combinations: Vec<LoadCombination>,
@@ -186,6 +192,7 @@ impl Model {
             solid_tet4: Vec::new(),
             solid_hex8: Vec::new(),
             connectors: Vec::new(),
+            rigid_links: Vec::new(),
             load_cases: Vec::new(),
             load_combinations: Vec::new(),
             loads: Loads::new(),
@@ -387,6 +394,16 @@ impl Model {
     /// Finds a connector by id.
     pub fn connector(&self, id: ConnectorId) -> Option<&Connector> {
         self.connectors.iter().find(|connector| connector.id == id)
+    }
+
+    /// All rigid master–slave links, in insertion order.
+    pub fn rigid_links(&self) -> &[RigidLink] {
+        &self.rigid_links
+    }
+
+    /// Finds a rigid link by id.
+    pub fn rigid_link(&self, id: ConnectorId) -> Option<&RigidLink> {
+        self.rigid_links.iter().find(|rl| rl.id == id)
     }
 
     /// All load cases, in insertion order.
@@ -1017,6 +1034,20 @@ impl Model {
         }
         observe_id(&mut self.next_ids.next_connector, connector.id.0);
         self.connectors.push(connector);
+        self.touch();
+        Ok(())
+    }
+
+    /// Inserts a rigid master–slave link with an explicit id.
+    pub fn insert_rigid_link(&mut self, link: RigidLink) -> Result<(), ModelError> {
+        if self.rigid_link(link.id).is_some() {
+            return Err(ModelError::DuplicateId {
+                entity: EntityKind::Connector,
+                id: link.id.0,
+            });
+        }
+        observe_id(&mut self.next_ids.next_rigid_link, link.id.0);
+        self.rigid_links.push(link);
         self.touch();
         Ok(())
     }

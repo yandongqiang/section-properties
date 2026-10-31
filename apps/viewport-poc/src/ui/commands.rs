@@ -212,6 +212,8 @@ pub enum Command {
     AddMemberLoad,
     /// Open the elastic-link (spring) dialog for the selected nodes.
     AddElasticLink,
+    /// Open the rigid-link (master–slave) dialog for the selected nodes.
+    AddRigidLink,
 
     // ── Tools ──
     /// Capture the viewport as a BMP image.
@@ -289,7 +291,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 118] = [
+    pub const ALL: [Command; 119] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -382,6 +384,7 @@ impl Command {
         Command::AddNodeLoad,
         Command::AddMemberLoad,
         Command::AddElasticLink,
+        Command::AddRigidLink,
         // Tools
         Command::Screenshot,
         Command::TogglePalette,
@@ -485,6 +488,7 @@ impl Command {
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
             Command::AddElasticLink => "boundary.elastic_link".into(),
+            Command::AddRigidLink => "boundary.rigid_link".into(),
             Command::Screenshot => "tools.screenshot".into(),
             Command::TogglePalette => "tools.palette".into(),
             Command::ShowCalculator => "tools.calculator".into(),
@@ -581,6 +585,7 @@ impl Command {
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
             Command::AddElasticLink => "Boundary: Add Elastic Link".into(),
+            Command::AddRigidLink => "Boundary: Add Rigid Link".into(),
             Command::Screenshot => "Viewport Screenshot".into(),
             Command::TogglePalette => "Command Palette".into(),
             Command::ShowCalculator => "Custom Section Calculator\u{2026}".into(),
@@ -681,7 +686,8 @@ impl Command {
             Command::AddSupport
             | Command::AddNodeLoad
             | Command::AddMemberLoad
-            | Command::AddElasticLink => CommandCategory::Boundary,
+            | Command::AddElasticLink
+            | Command::AddRigidLink => CommandCategory::Boundary,
             Command::Screenshot | Command::TogglePalette | Command::ShowCalculator
             | Command::MeasureDistance | Command::MeasureAngle | Command::ClearMeasurements => {
                 CommandCategory::Tools
@@ -886,6 +892,13 @@ impl ViewportApp {
                 .is_none()
                 .then_some("The model has no members"),
             Command::AddElasticLink => self
+                .project
+                .model
+                .as_ref()
+                .and_then(|m| (m.nodes().len() >= 2).then_some(()))
+                .is_none()
+                .then_some("The model needs at least two nodes"),
+            Command::AddRigidLink => self
                 .project
                 .model
                 .as_ref()
@@ -1140,6 +1153,7 @@ impl ViewportApp {
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),
             Command::AddMemberLoad => self.open_member_load_popup(ctx),
             Command::AddElasticLink => self.open_elastic_link_popup(ctx),
+            Command::AddRigidLink => self.open_rigid_link_popup(ctx),
             // ── Tools ──
             Command::Screenshot => super::screenshot::request(ctx),
             Command::TogglePalette => super::palette::toggle(self),
@@ -2015,8 +2029,8 @@ mod tests {
     // ── P31: measurement tools ─────────────────────────────────────────
 
     #[test]
-    fn all_array_has_118_commands() {
-        assert_eq!(Command::ALL.len(), 118);
+    fn all_array_has_119_commands() {
+        assert_eq!(Command::ALL.len(), 119);
     }
 
     #[test]

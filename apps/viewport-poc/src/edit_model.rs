@@ -193,6 +193,17 @@ pub struct EditGroundSpring {
     pub stiffness: f64,
 }
 
+/// A rigid master–slave link: the slave node's 6 DOFs are fully determined
+/// by the master's through `t_s = t_m + θ_m × r`, `θ_s = θ_m`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EditRigidLink {
+    pub id: ConnectorId,
+    /// Master node (independent).
+    pub master: NodeId,
+    /// Slave node (dependent).
+    pub slave: NodeId,
+}
+
 /// A flat four-node shell (plate) element.
 ///
 /// `nodes` is counter-clockwise **seen from the element's positive normal**,
@@ -1060,6 +1071,8 @@ pub struct EditModel {
     springs: Vec<EditSpring>,
     /// Grounded springs.
     ground_springs: Vec<EditGroundSpring>,
+    /// Rigid master–slave links.
+    rigid_links: Vec<EditRigidLink>,
     /// Flat four-node shell elements.
     shells: Vec<EditShell>,
     /// Case-tagged shell pressures: `(shell, pressure [N/m²], case)`.
@@ -1075,6 +1088,7 @@ pub struct EditModel {
     next_node_id: u32,
     next_member_id: u32,
     next_connector_id: u32,
+    next_rigid_link_id: u32,
     next_shell_id: u32,
     next_solid_id: u32,
     next_section_id: u64,
@@ -1114,6 +1128,7 @@ impl EditModel {
             member_trapezoidal_loads: Vec::new(),
             springs: Vec::new(),
             ground_springs: Vec::new(),
+            rigid_links: Vec::new(),
             shells: Vec::new(),
             shell_pressures: Vec::new(),
             solid_tet4s: Vec::new(),
@@ -1124,6 +1139,7 @@ impl EditModel {
             next_node_id: 0,
             next_member_id: 0,
             next_connector_id: 0,
+            next_rigid_link_id: 0,
             next_shell_id: 0,
             next_solid_id: 0,
             next_section_id: 1,
@@ -1187,6 +1203,7 @@ impl EditModel {
             member_trapezoidal_loads,
             springs: Vec::new(),
             ground_springs: Vec::new(),
+            rigid_links: Vec::new(),
             shells: Vec::new(),
             shell_pressures: Vec::new(),
             solid_tet4s: Vec::new(),
@@ -1197,6 +1214,7 @@ impl EditModel {
             next_node_id,
             next_member_id,
             next_connector_id: 0,
+            next_rigid_link_id: 0,
             next_shell_id: 0,
             next_solid_id: 0,
             next_section_id: 1,
@@ -1236,6 +1254,22 @@ impl EditModel {
     /// stores no entity for it.
     pub(crate) fn restore_connector_counter(&mut self, next: u32) {
         self.next_connector_id = self.next_connector_id.max(next);
+    }
+
+    /// Restore the rigid-link list.
+    ///
+    /// Intended for deserialization after [`from_parts`](Self::from_parts).
+    pub fn restore_rigid_links(&mut self, rigid_links: Vec<EditRigidLink>) {
+        let max_id = rigid_links.iter().map(|r| r.id.0).max();
+        if let Some(max) = max_id {
+            self.next_rigid_link_id = self.next_rigid_link_id.max(max + 1);
+        }
+        self.rigid_links = rigid_links;
+    }
+
+    /// Restore the rigid-link-id allocator without ever lowering it.
+    pub(crate) fn restore_rigid_link_counter(&mut self, next: u32) {
+        self.next_rigid_link_id = self.next_rigid_link_id.max(next);
     }
 
     /// Restore the shell list and shell pressures.
@@ -2818,6 +2852,7 @@ impl EditModel {
             member_trapezoidal_loads: Vec::new(),
             springs: Vec::new(),
             ground_springs: Vec::new(),
+            rigid_links: Vec::new(),
             shells: Vec::new(),
             shell_pressures: Vec::new(),
             solid_tet4s: Vec::new(),
@@ -2828,6 +2863,7 @@ impl EditModel {
             next_node_id,
             next_member_id,
             next_connector_id: 0,
+            next_rigid_link_id: 0,
             next_shell_id: 0,
             next_solid_id: 0,
             next_section_id: 1,
@@ -3077,6 +3113,8 @@ impl EditModel {
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
         self.springs.retain(|s| s.node_i != id && s.node_j != id);
         self.ground_springs.retain(|g| g.node != id);
+        self.rigid_links
+            .retain(|r| r.master != id && r.slave != id);
         self.bump_revision();
         Ok(())
     }
@@ -3150,6 +3188,8 @@ impl EditModel {
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
         self.springs.retain(|s| s.node_i != id && s.node_j != id);
         self.ground_springs.retain(|g| g.node != id);
+        self.rigid_links
+            .retain(|r| r.master != id && r.slave != id);
         self.bump_revision();
         Ok((removed, removed_shells, removed_solids))
     }
@@ -3272,6 +3312,53 @@ impl EditModel {
         let before = self.ground_springs.len();
         self.ground_springs.retain(|g| g.id != id);
         let removed = self.ground_springs.len() != before;
+        if removed {
+            self.bump_revision();
+        }
+        removed
+    }
+
+    /// All rigid master–slave links, in insertion order.
+    pub fn rigid_links(&self) -> &[EditRigidLink] {
+        &self.rigid_links
+    }
+
+    /// Add a rigid link tying `slave` to `master`.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::NodeNotFound`] if either node does not exist;
+    /// [`EditError::SelfConnection`] if `master == slave`.
+    pub fn add_rigid_link(
+        &mut self,
+        master: NodeId,
+        slave: NodeId,
+    ) -> Result<ConnectorId, EditError> {
+        if master == slave {
+            return Err(EditError::SelfConnection);
+        }
+        if self.nodes.iter().all(|n| n.id != master) {
+            return Err(EditError::NodeNotFound(master));
+        }
+        if self.nodes.iter().all(|n| n.id != slave) {
+            return Err(EditError::NodeNotFound(slave));
+        }
+        let id = ConnectorId(self.next_rigid_link_id);
+        self.next_rigid_link_id += 1;
+        self.rigid_links.push(EditRigidLink {
+            id,
+            master,
+            slave,
+        });
+        self.bump_revision();
+        Ok(id)
+    }
+
+    /// Remove a rigid link by ID (`false` if not found).
+    pub fn remove_rigid_link(&mut self, id: ConnectorId) -> bool {
+        let before = self.rigid_links.len();
+        self.rigid_links.retain(|r| r.id != id);
+        let removed = self.rigid_links.len() != before;
         if removed {
             self.bump_revision();
         }
@@ -4854,6 +4941,11 @@ impl EditModel {
         self.next_connector_id
     }
 
+    /// Next rigid-link ID that will be assigned.
+    pub fn next_rigid_link_id(&self) -> u32 {
+        self.next_rigid_link_id
+    }
+
     /// Next load case ID that will be assigned.
     pub fn next_load_case_id(&self) -> u32 {
         self.next_case_id
@@ -5081,6 +5173,18 @@ impl EditModel {
                 .ok_or(EditError::NodeNotFound(gs.node))?;
             model
                 .add_ground_spring(ni, gs.dof, gs.stiffness)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        for rl in &self.rigid_links {
+            let mi = *id_to_idx
+                .get(&rl.master)
+                .ok_or(EditError::NodeNotFound(rl.master))?;
+            let si = *id_to_idx
+                .get(&rl.slave)
+                .ok_or(EditError::NodeNotFound(rl.slave))?;
+            model
+                .add_rigid_link(mi, si)
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
         }
 

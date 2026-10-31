@@ -1762,6 +1762,31 @@ pub struct FrameSolidLoad {
 ///
 /// Fields are private; use accessor methods (`n_nodes()`, `n_members()`,
 /// `node()`, `member()`, …) to read.
+/// A rigid link tying a slave node's 6 DOFs to a master node's 6 DOFs.
+///
+/// The slave displacements are fully determined by the master's through the
+/// rigid-body constraint:
+///
+/// - `t_s = t_m + θ_m × r`  (translations)
+/// - `θ_s = θ_m`            (rotations)
+///
+/// where `r = offset = slave_position − master_position`.
+///
+/// Topological restrictions (enforced by [`FrameModel3D::add_rigid_link`]):
+/// - `master ≠ slave`
+/// - A node may be slave of at most one rigid link.
+/// - A master cannot itself be a slave (no chained links).
+/// - A slave node must not be independently restrained.
+#[derive(Debug, Clone)]
+pub struct FrameRigidLink {
+    /// Master node index.
+    pub master: usize,
+    /// Slave node index.
+    pub slave: usize,
+    /// Lever arm `slave_position − master_position` (global).
+    pub offset: [f64; 3],
+}
+
 ///
 /// # Snapshot semantics
 ///
@@ -1802,6 +1827,10 @@ pub struct FrameModel3D {
     /// [`NodeDofClaim::Solid`] (3 DOFs) unless a 6-DOF element already claimed
     /// it [`NodeDofClaim::Full`].
     node_dof_claims: Vec<NodeDofClaim>,
+    /// Rigid master–slave links.  Slave DOFs are condensed out of the global
+    /// system via the affine transformation `u = T·u_i + c` (see
+    /// [`MasterSlaveTransform`]).
+    rigid_links: Vec<FrameRigidLink>,
 }
 
 /// How a node's DOF set was established while elements were added.
@@ -1840,6 +1869,7 @@ impl FrameModel3D {
             member_mass_per_length: Vec::new(),
             nodal_masses: Vec::new(),
             node_dof_claims: Vec::new(),
+            rigid_links: Vec::new(),
         }
     }
 
@@ -1875,6 +1905,66 @@ impl FrameModel3D {
     /// The grounded springs as `(node, dof, stiffness)`.
     pub fn ground_springs(&self) -> &[(usize, usize, f64)] {
         &self.ground_springs
+    }
+
+    /// The rigid master–slave links, in insertion order.
+    pub fn rigid_links(&self) -> &[FrameRigidLink] {
+        &self.rigid_links
+    }
+
+    /// Number of rigid links.
+    pub fn n_rigid_links(&self) -> usize {
+        self.rigid_links.len()
+    }
+
+    /// Add a rigid link tying `slave` rigidly to `master`.
+    ///
+    /// The slave node's 6 DOFs become fully determined by the master's
+    /// through `t_s = t_m + θ_m × r`, `θ_s = θ_m`, where `r` is the lever arm
+    /// computed from the node coordinates.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidNode`] if a node is out of range;
+    /// [`FemError::InvalidModel`] if `master == slave`, if `slave` is already
+    /// a slave of another link, or if `master` is itself a slave (chained
+    /// links are not supported).
+    pub fn add_rigid_link(&mut self, master: usize, slave: usize) -> Result<usize, FemError> {
+        if master >= self.nodes.len() {
+            return Err(FemError::InvalidNode(format!(
+                "rigid link master {master} out of bounds (max {})",
+                self.nodes.len().saturating_sub(1)
+            )));
+        }
+        if slave >= self.nodes.len() {
+            return Err(FemError::InvalidNode(format!(
+                "rigid link slave {slave} out of bounds (max {})",
+                self.nodes.len().saturating_sub(1)
+            )));
+        }
+        if master == slave {
+            return Err(FemError::InvalidModel(
+                "rigid link needs two distinct nodes".to_string(),
+            ));
+        }
+        if self.rigid_links.iter().any(|l| l.slave == slave) {
+            return Err(FemError::InvalidModel(format!(
+                "node {slave} is already a slave of a rigid link"
+            )));
+        }
+        if self.rigid_links.iter().any(|l| l.slave == master) {
+            return Err(FemError::InvalidModel(format!(
+                "node {master} is a slave of another rigid link (chained links are not supported)"
+            )));
+        }
+        let (mx, my, mz) = self.nodes[master].coords();
+        let (sx, sy, sz) = self.nodes[slave].coords();
+        self.rigid_links.push(FrameRigidLink {
+            master,
+            slave,
+            offset: [sx - mx, sy - my, sz - mz],
+        });
+        Ok(self.rigid_links.len() - 1)
     }
 
     /// Number of flat shell elements.
@@ -3500,7 +3590,224 @@ fn usable_density(density: Option<f64>, kind: &str, index: usize) -> Result<Opti
 ///
 /// The solver is immutable after construction. [`solve`](Self::solve) returns
 /// an owned [`FrameAnalysisResult3D`] snapshot.
+/// Master–slave affine transformation `u = T·u_i + c` for rigid links.
 ///
+/// Built once from the model's rigid links and the fixed-DOF mask.  `T` is
+/// stored as sparse rows: `trow[g]` = list of `(independent_index, coefficient)`
+/// so that `u[g] = Σ coef·u_i[ia] + c[g]`.
+///
+/// The matrix `T` depends only on *which* DOFs are slave / fixed, not on the
+/// prescribed *values*, so it is valid for every load case that does not
+/// newly constrain a previously free DOF.  The known vector `c` is rebuilt
+/// per solve from the current prescribed values.
+#[derive(Clone)]
+struct MasterSlaveTransform {
+    /// Sparse transformation rows: for each global DOF `g`, the list of
+    /// `(independent_dof_index, coefficient)` entries.
+    trow: Vec<Vec<(usize, f64)>>,
+    /// Number of independent DOFs (columns of `T`).
+    n_indep: usize,
+    /// `is_slave[g]` = true if global DOF `g` is a rigid-link slave.
+    is_slave: Vec<bool>,
+    /// Rigid-link constraints for rebuilding `c`: `(slave_global_base,
+    /// master_global_base, constraint_6x6)`.  `slave_global_base` =
+    /// `dof_map.index(slave_node, 0)`, similarly for master.
+    links: Vec<(usize, usize, [[f64; 6]; 6])>,
+}
+
+impl MasterSlaveTransform {
+    /// Build the transformation from rigid links, the DOF map, the fixed-DOF
+    /// mask, and the prescribed values.
+    ///
+    /// Returns `None` if there are no rigid links (caller should use the
+    /// existing fast path).
+    fn build(
+        rigid_links: &[FrameRigidLink],
+        dof_map: &DofMap,
+        fixed_dofs: &[bool],
+        n_dof: usize,
+    ) -> Option<Self> {
+        if rigid_links.is_empty() {
+            return None;
+        }
+
+        let mut is_slave = vec![false; n_dof];
+        for link in rigid_links {
+            for d in 0..6 {
+                if dof_map.has_dof(link.slave, d) {
+                    is_slave[dof_map.index(link.slave, d)] = true;
+                }
+            }
+        }
+
+        // Independent DOFs: non-slave, non-fixed.
+        let mut trow: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n_dof];
+        let mut indep_index = vec![usize::MAX; n_dof];
+        let mut indep: Vec<usize> = Vec::new();
+        for g in 0..n_dof {
+            if is_slave[g] || fixed_dofs[g] {
+                continue;
+            }
+            indep_index[g] = indep.len();
+            indep.push(g);
+            trow[g].push((indep_index[g], 1.0));
+        }
+
+        // Slave DOFs: express via the rigid constraint.
+        let mut links = Vec::with_capacity(rigid_links.len());
+        for link in rigid_links {
+            let cons = rigid_constraint(link.offset);
+            let master_base = dof_map.index(link.master, 0);
+            let slave_base = dof_map.index(link.slave, 0);
+            links.push((slave_base, master_base, cons));
+            for kk in 0..6 {
+                if !dof_map.has_dof(link.slave, kk) {
+                    continue;
+                }
+                let gs = slave_base + kk;
+                for j in 0..6 {
+                    if !dof_map.has_dof(link.master, j) {
+                        continue;
+                    }
+                    let coef = cons[kk][j];
+                    if coef == 0.0 {
+                        continue;
+                    }
+                    let gm = master_base + j;
+                    if !fixed_dofs[gm] {
+                        let ia = indep_index[gm];
+                        debug_assert!(
+                            ia != usize::MAX,
+                            "master DOF {gm} is neither slave nor fixed but has no independent index"
+                        );
+                        trow[gs].push((ia, coef));
+                    }
+                }
+            }
+        }
+
+        Some(Self {
+            trow,
+            n_indep: indep.len(),
+            is_slave,
+            links,
+        })
+    }
+
+    /// Rebuild the known-displacement vector `c` from the current prescribed
+    /// values.
+    ///
+    /// - Non-slave fixed DOF: `c[g] = prescribed_value`.
+    /// - Slave DOF: `c[gs] = Σ constraint[k][j] · prescribed_value[master_j]`
+    ///   for each master DOF that is fixed.
+    /// - All other DOFs: `c[g] = 0`.
+    fn known_vector(&self, fixed_dofs: &[bool], prescribed: &[Option<f64>], n_dof: usize) -> Vec<f64> {
+        let mut c = vec![0.0_f64; n_dof];
+        for g in 0..n_dof {
+            if fixed_dofs[g] && !self.is_slave[g] {
+                c[g] = prescribed[g].unwrap_or(0.0);
+            }
+        }
+        for &(slave_base, master_base, cons) in &self.links {
+            for kk in 0..6 {
+                let gs = slave_base + kk;
+                if gs >= n_dof || !self.is_slave[gs] {
+                    continue;
+                }
+                for j in 0..6 {
+                    let gm = master_base + j;
+                    if gm >= n_dof || !fixed_dofs[gm] {
+                        continue;
+                    }
+                    let coef = cons[kk][j];
+                    if coef == 0.0 {
+                        continue;
+                    }
+                    c[gs] += coef * prescribed[gm].unwrap_or(0.0);
+                }
+            }
+        }
+        c
+    }
+
+    /// Build the reduced stiffness `K_red = Tᵀ·K·T` from the CSR data of `K`.
+    fn reduced_stiffness(
+        &self,
+        k_row_ptr: &[usize],
+        k_csr_cols: &[usize],
+        k_csr_vals: &[f64],
+    ) -> SparseMatrix {
+        let n_indep = self.n_indep;
+        let mut k_red = SparseMatrix::new(n_indep);
+        let n_dof = self.trow.len();
+        for a in 0..n_dof {
+            if self.trow[a].is_empty() {
+                continue;
+            }
+            for idx in k_row_ptr[a]..k_row_ptr[a + 1] {
+                let b = k_csr_cols[idx];
+                if self.trow[b].is_empty() {
+                    continue;
+                }
+                let val = k_csr_vals[idx];
+                for &(ia, ca) in &self.trow[a] {
+                    for &(ib, cb) in &self.trow[b] {
+                        k_red.add(ia, ib, ca * cb * val);
+                    }
+                }
+            }
+        }
+        k_red.compress();
+        k_red
+    }
+
+    /// Build the reduced load `f_red = Tᵀ·(f − K·c)`.
+    fn reduced_load(
+        &self,
+        f_global: &[f64],
+        kc: &[f64],
+    ) -> Vec<f64> {
+        let mut f_red = vec![0.0_f64; self.n_indep];
+        let n_dof = self.trow.len();
+        for a in 0..n_dof {
+            if self.trow[a].is_empty() {
+                continue;
+            }
+            let fe = f_global[a] - kc[a];
+            for &(ia, ca) in &self.trow[a] {
+                f_red[ia] += ca * fe;
+            }
+        }
+        f_red
+    }
+
+    /// Reconstruct `u = T·u_i + c`.
+    fn reconstruct(&self, u_indep: &[f64], c: &[f64]) -> Vec<f64> {
+        let n_dof = self.trow.len();
+        let mut u = c.to_vec();
+        for a in 0..n_dof {
+            for &(ia, ca) in &self.trow[a] {
+                u[a] += ca * u_indep[ia];
+            }
+        }
+        u
+    }
+}
+
+/// 6×6 master→slave constraint for a lever arm `r` (slave − master): the slave
+/// DOF are `u_s = C·u_m`, with `t_s = t_m + θ_m × r` and `θ_s = θ_m`.
+fn rigid_constraint(r: [f64; 3]) -> [[f64; 6]; 6] {
+    let [rx, ry, rz] = r;
+    [
+        [1.0, 0.0, 0.0, 0.0, rz, -ry],
+        [0.0, 1.0, 0.0, -rz, 0.0, rx],
+        [0.0, 0.0, 1.0, ry, -rx, 0.0],
+        [0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
 /// The internal system uses the model's [`DofMap`] numbering (the identity
 /// `6·node + dof` unless the model has translations-only nodes); the returned
 /// result is always expanded to the full `6·node + dof` layout.
@@ -3516,6 +3823,9 @@ pub struct FrameSolver3D {
     model: FrameModel3D,
     solver_selection: SolverSelection,
     member_equiv_loads: Vec<[f64; 12]>,
+    /// Master–slave transformation for rigid links, or `None` if the model
+    /// has no rigid links (fast path: existing free/constrained partition).
+    master_slave: Option<MasterSlaveTransform>,
 }
 
 impl FrameSolver3D {
@@ -3787,9 +4097,19 @@ impl FrameSolver3D {
             fixed
         };
         {
+            // Build slave-DOF mask: slave DOFs are condensed out by the
+            // master–slave transformation and do not need their own stiffness.
+            let mut is_slave = vec![false; n_dof];
+            for link in &model.rigid_links {
+                for d in 0..6 {
+                    if dof_map.has_dof(link.slave, d) {
+                        is_slave[dof_map.index(link.slave, d)] = true;
+                    }
+                }
+            }
             let row_ptr = k_global.row_ptr();
             for i in 0..n_dof {
-                if fixed_dofs[i] || row_ptr[i] != row_ptr[i + 1] {
+                if fixed_dofs[i] || is_slave[i] || row_ptr[i] != row_ptr[i + 1] {
                     continue;
                 }
                 let (node, dof) = dof_map.owner(i);
@@ -3824,6 +4144,14 @@ impl FrameSolver3D {
 
         let k_original = k_global.clone();
 
+        // Build master–slave transformation for rigid links (if any).
+        let master_slave = MasterSlaveTransform::build(
+            &model.rigid_links,
+            &dof_map,
+            &fixed_dofs,
+            n_dof,
+        );
+
         Ok(Self {
             k_global,
             f_global,
@@ -3835,6 +4163,7 @@ impl FrameSolver3D {
             model: model.clone(),
             solver_selection: SolverSelection::Auto,
             member_equiv_loads,
+            master_slave,
         })
     }
 
@@ -3857,6 +4186,81 @@ impl FrameSolver3D {
     pub fn solve(&self) -> Result<FrameAnalysisResult3D, FemError> {
         let n_dof = self.n_dof;
 
+        // Assemble global load vector (already stored)
+        let f_global = self.f_global.clone();
+
+        // ── Master–slave path (rigid links) ──────────────────────────────
+        if let Some(ms) = &self.master_slave {
+            let mut k_csr = self.k_global.clone();
+            k_csr.compress();
+            let row_ptr = k_csr.row_ptr().to_vec();
+            let csr_cols = k_csr.csr_cols().to_vec();
+            let csr_vals = k_csr.csr_vals().to_vec();
+
+            let c = ms.known_vector(&self.fixed_dofs, &self.prescribed_values, n_dof);
+
+            let k_red = ms.reduced_stiffness(&row_ptr, &csr_cols, &csr_vals);
+            let kc = k_csr.matvec(&c);
+            let f_red = ms.reduced_load(&f_global, &kc);
+
+            let n_indep = ms.n_indep;
+            let u_global = if n_indep == 0 {
+                c
+            } else {
+                // Build indep→global mapping for singularity detection.
+                let mut indep_to_global = vec![usize::MAX; n_indep];
+                for g in 0..n_dof {
+                    if ms.is_slave[g] || self.fixed_dofs[g] {
+                        continue;
+                    }
+                    if let Some(&(ia, _)) = ms.trow[g].first() {
+                        indep_to_global[ia] = g;
+                    }
+                }
+
+                let registry = SolverRegistry::default();
+                let mut solver = registry
+                    .create_selected(&k_red, &self.solver_selection)
+                    .map_err(FemError::from)?;
+
+                let factor_result = solver.factor(&k_red);
+                if let Some(mechanism) = crate::singularity::reject_if_mechanism(
+                    &k_red,
+                    solver.as_ref(),
+                    &self.dof_map,
+                    &indep_to_global,
+                ) {
+                    return Err(mechanism);
+                }
+                factor_result?;
+                let u_indep = solver.solve(&f_red)?;
+
+                for &v in &u_indep {
+                    if !v.is_finite() {
+                        return Err(FemError::SolverError {
+                            source: section_properties::fea::solver::SolverError::SingularMatrix(
+                                "solution contains non-finite values".to_string(),
+                            ),
+                            message: "linear solve produced NaN or infinity".to_string(),
+                        });
+                    }
+                }
+
+                ms.reconstruct(&u_indep, &c)
+            };
+
+            return recover_frame_result_3d(
+                &self.model,
+                &self.dof_map,
+                &self.fixed_dofs,
+                &self.k_original,
+                u_global,
+                &f_global,
+                &self.member_equiv_loads,
+            );
+        }
+
+        // ── Standard free/constrained partition (no rigid links) ─────────
         // Partition free / constrained DOFs
         let mut free_to_global = Vec::new();
         let mut global_to_free = vec![None; n_dof];
@@ -3867,9 +4271,6 @@ impl FrameSolver3D {
             }
         }
         let n_free = free_to_global.len();
-
-        // Assemble global load vector (already stored)
-        let f_global = self.f_global.clone();
 
         // Build full displacement vector
         let mut u_global = vec![0.0; n_dof];
@@ -3984,6 +4385,86 @@ impl FrameSolver3D {
     ) -> Result<FrameAnalysisResult3D, FemError> {
         let n_dof = self.n_dof;
 
+        let f_global = self.f_global.clone();
+
+        // Build K + K_g (used for both solving and reaction recovery).
+        let mut k_total = self.k_global.clone();
+        for g in 0..n_dof {
+            for idx in kg.row_ptr()[g]..kg.row_ptr()[g + 1] {
+                let col = kg.csr_cols()[idx];
+                k_total.add(g, col, kg.csr_vals()[idx]);
+            }
+        }
+        k_total.compress();
+
+        // ── Master–slave path (rigid links) ──────────────────────────────
+        if let Some(ms) = &self.master_slave {
+            let row_ptr = k_total.row_ptr().to_vec();
+            let csr_cols = k_total.csr_cols().to_vec();
+            let csr_vals = k_total.csr_vals().to_vec();
+
+            let c = ms.known_vector(&self.fixed_dofs, &self.prescribed_values, n_dof);
+
+            let k_red = ms.reduced_stiffness(&row_ptr, &csr_cols, &csr_vals);
+            let kc = k_total.matvec(&c);
+            let f_red = ms.reduced_load(&f_global, &kc);
+
+            let n_indep = ms.n_indep;
+            let u_global = if n_indep == 0 {
+                c
+            } else {
+                let mut indep_to_global = vec![usize::MAX; n_indep];
+                for g in 0..n_dof {
+                    if ms.is_slave[g] || self.fixed_dofs[g] {
+                        continue;
+                    }
+                    if let Some(&(ia, _)) = ms.trow[g].first() {
+                        indep_to_global[ia] = g;
+                    }
+                }
+
+                let registry = SolverRegistry::default();
+                let mut solver = registry
+                    .create_selected(&k_red, &self.solver_selection)
+                    .map_err(FemError::from)?;
+                let factor_result = solver.factor(&k_red);
+                if let Some(mechanism) = crate::singularity::reject_if_mechanism(
+                    &k_red,
+                    solver.as_ref(),
+                    &self.dof_map,
+                    &indep_to_global,
+                ) {
+                    return Err(mechanism);
+                }
+                factor_result?;
+                let u_indep = solver.solve(&f_red)?;
+
+                for &v in &u_indep {
+                    if !v.is_finite() {
+                        return Err(FemError::SolverError {
+                            source: section_properties::fea::solver::SolverError::SingularMatrix(
+                                "solution contains non-finite values".to_string(),
+                            ),
+                            message: "P-Delta solve produced NaN or infinity".to_string(),
+                        });
+                    }
+                }
+
+                ms.reconstruct(&u_indep, &c)
+            };
+
+            return recover_frame_result_3d(
+                &self.model,
+                &self.dof_map,
+                &self.fixed_dofs,
+                &k_total,
+                u_global,
+                &f_global,
+                &self.member_equiv_loads,
+            );
+        }
+
+        // ── Standard free/constrained partition (no rigid links) ─────────
         let mut free_to_global = Vec::new();
         let mut global_to_free = vec![None; n_dof];
         for (i, &fixed) in self.fixed_dofs.iter().enumerate().take(n_dof) {
@@ -3994,7 +4475,6 @@ impl FrameSolver3D {
         }
         let n_free = free_to_global.len();
 
-        let f_global = self.f_global.clone();
         let mut u_global = vec![0.0; n_dof];
 
         if n_free == 0 {
@@ -4004,14 +4484,6 @@ impl FrameSolver3D {
                 }
             }
         } else {
-            let mut k_total = self.k_global.clone();
-            for g in 0..n_dof {
-                for idx in kg.row_ptr()[g]..kg.row_ptr()[g + 1] {
-                    let col = kg.csr_cols()[idx];
-                    k_total.add(g, col, kg.csr_vals()[idx]);
-                }
-            }
-            k_total.compress();
             let row_ptr = k_total.row_ptr();
             let csr_cols = k_total.csr_cols();
             let csr_vals = k_total.csr_vals();
@@ -4071,20 +4543,11 @@ impl FrameSolver3D {
             }
         }
 
-        let mut k_recover = self.k_original.clone();
-        for g in 0..n_dof {
-            for idx in kg.row_ptr()[g]..kg.row_ptr()[g + 1] {
-                let col = kg.csr_cols()[idx];
-                k_recover.add(g, col, kg.csr_vals()[idx]);
-            }
-        }
-        k_recover.compress();
-
         recover_frame_result_3d(
             &self.model,
             &self.dof_map,
             &self.fixed_dofs,
-            &k_recover,
+            &k_total,
             u_global,
             &f_global,
             &self.member_equiv_loads,
@@ -4338,6 +4801,72 @@ impl FrameModel3D {
         let frame = FrameSolver3D::from_model(self)?;
         let n_dof = frame.n_dof;
 
+        // ── Master–slave path (rigid links) ──────────────────────────────
+        if let Some(ms) = &frame.master_slave {
+            let mut k_csr = frame.k_global.clone();
+            k_csr.compress();
+            let (row_ptr, csr_cols, csr_vals) = k_csr.csr_data();
+
+            let k_red = ms.reduced_stiffness(row_ptr, csr_cols, csr_vals);
+            let n_indep = ms.n_indep;
+
+            // Build indep→global mapping for singularity detection.
+            let mut indep_to_global = vec![usize::MAX; n_indep];
+            for g in 0..n_dof {
+                if ms.is_slave[g] || frame.fixed_dofs[g] {
+                    continue;
+                }
+                if let Some(&(ia, _)) = ms.trow[g].first() {
+                    indep_to_global[ia] = g;
+                }
+            }
+
+            let (factored, solver_name) = if n_indep == 0 {
+                (None, None)
+            } else {
+                let (mut solver, name) = match injected {
+                    Some(solver) => {
+                        let name = solver.name().to_string();
+                        (solver, name)
+                    }
+                    None => {
+                        let registry = SolverRegistry::default();
+                        let solver = registry
+                            .create_selected(&k_red, &selection)
+                            .map_err(FemError::from)?;
+                        let name = solver.name().to_string();
+                        (solver, name)
+                    }
+                };
+                let factor_result = solver.factor(&k_red);
+                if let Some(mechanism) = crate::singularity::reject_if_mechanism(
+                    &k_red,
+                    solver.as_ref(),
+                    &frame.dof_map,
+                    &indep_to_global,
+                ) {
+                    return Err(mechanism);
+                }
+                factor_result?;
+                (Some(solver), Some(name))
+            };
+
+            return Ok(PreparedFrameAnalysis3D {
+                model: self,
+                n_dof,
+                dof_map: frame.dof_map.clone(),
+                fixed_dofs: frame.fixed_dofs.clone(),
+                prescribed_values: frame.prescribed_values.clone(),
+                free_to_global: indep_to_global,
+                condensation: Vec::new(),
+                k_original: frame.k_original.clone(),
+                factored,
+                solver_name,
+                master_slave: frame.master_slave.clone(),
+            });
+        }
+
+        // ── Standard free/constrained partition (no rigid links) ─────────
         let mut free_to_global = Vec::new();
         let mut global_to_free = vec![None; n_dof];
         for (i, &fixed) in frame.fixed_dofs.iter().enumerate() {
@@ -4423,6 +4952,7 @@ impl FrameModel3D {
             k_original: frame.k_original.clone(),
             factored,
             solver_name,
+            master_slave: None,
         })
     }
 }
@@ -4464,6 +4994,9 @@ pub struct PreparedFrameAnalysis3D<'a> {
     /// The factorised `K_ff`, or `None` for an all-DOF-constrained model.
     factored: Option<Box<dyn LinearSolver>>,
     solver_name: Option<String>,
+    /// Master–slave transformation for rigid links, or `None` if the model
+    /// has no rigid links.
+    master_slave: Option<MasterSlaveTransform>,
 }
 
 impl std::fmt::Debug for PreparedFrameAnalysis3D<'_> {
@@ -4735,6 +5268,50 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
             &self.dof_map,
         )?;
 
+        // ── Master–slave path (rigid links) ──────────────────────────────
+        if let Some(ms) = &self.master_slave {
+            let c = ms.known_vector(&self.fixed_dofs, &prescribed_values, self.n_dof);
+            let kc = self.k_original.matvec(&c);
+            let f_red = ms.reduced_load(&f_global, &kc);
+
+            let n_indep = ms.n_indep;
+            let u_global = if n_indep == 0 {
+                c
+            } else {
+                let solver = self.factored.as_ref().ok_or_else(|| {
+                    FemError::InvalidModel(
+                        "prepared 3-D analysis has independent DOFs but no factorisation"
+                            .to_string(),
+                    )
+                })?;
+                let u_indep = solver.solve(&f_red)?;
+
+                for &v in &u_indep {
+                    if !v.is_finite() {
+                        return Err(FemError::SolverError {
+                            source: section_properties::fea::solver::SolverError::SingularMatrix(
+                                "solution contains non-finite values".to_string(),
+                            ),
+                            message: "linear solve produced NaN or infinity".to_string(),
+                        });
+                    }
+                }
+
+                ms.reconstruct(&u_indep, &c)
+            };
+
+            return recover_frame_result_3d(
+                self.model,
+                &self.dof_map,
+                &self.fixed_dofs,
+                &self.k_original,
+                u_global,
+                &f_global,
+                &member_equiv_loads,
+            );
+        }
+
+        // ── Standard free/constrained partition (no rigid links) ─────────
         let mut u_global = vec![0.0; self.n_dof];
         let n_free = self.free_to_global.len();
 
