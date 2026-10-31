@@ -115,6 +115,7 @@
 
 pub mod concrete;
 pub mod connection;
+pub mod en1993;
 pub mod gb50017;
 pub mod seismic;
 pub mod timber;
@@ -128,12 +129,15 @@ pub enum DesignCode {
     /// GB 50017-2017, *Standard for design of steel structures* (subset).
     #[default]
     Gb50017,
+    /// EN 1993-1-1:2005, *Eurocode 3: Design of steel structures* (subset).
+    En1993,
 }
 
 impl fmt::Display for DesignCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Gb50017 => f.write_str("GB 50017-2017"),
+            Self::En1993 => f.write_str("EN 1993-1-1:2005"),
         }
     }
 }
@@ -494,6 +498,7 @@ pub fn check_member(input: &DesignInput) -> Result<MemberDesignReport, DesignErr
     validate(input)?;
     match input.code {
         DesignCode::Gb50017 => Ok(gb50017::check(input)),
+        DesignCode::En1993 => Ok(en1993::check(input)),
     }
 }
 

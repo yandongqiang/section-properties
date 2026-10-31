@@ -250,7 +250,7 @@ fn disclaimer(ui: &mut egui::Ui, run: &DesignRun, text: &TextPalette) {
         .stroke(egui::Stroke::new(1.5_f32, text.stale))
         .show(ui, |ui| {
             ui.label(
-                egui::RichText::new("NOT CHECKED BY THIS REPORT \u{2014} GB 50017-2017 subset")
+                egui::RichText::new("NOT CHECKED BY THIS REPORT \u{2014} GB 50017 / EN 1993 subset")
                     .color(text.stale)
                     .strong(),
             );
@@ -351,7 +351,7 @@ fn detail(ui: &mut egui::Ui, checked: &MemberDesignInput, text: &TextPalette) {
     }
 }
 
-/// Steel-specific detail header (GB 50017).
+/// Steel-specific detail header (GB 50017 or EN 1993).
 fn detail_steel(
     ui: &mut egui::Ui,
     checked: &MemberDesignInput,
@@ -360,7 +360,8 @@ fn detail_steel(
 ) {
     ui.label(
         theme::small(format!(
-            "L = {:.3} m  \u{b7}  \u{03bc} = [{:.2}, {:.2}]  \u{b7}  fy = {:.1} MPa, f = {:.1} MPa (derived)",
+            "{}  \u{b7}  L = {:.3} m  \u{b7}  \u{03bc} = [{:.2}, {:.2}]  \u{b7}  fy = {:.1} MPa, f = {:.1} MPa (derived)",
+            input.code,
             input.length,
             input.effective_length_factor[0],
             input.effective_length_factor[1],

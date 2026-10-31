@@ -546,6 +546,9 @@ pub fn run_design_checks_with(
                         length,
                     );
                     input.effective_length_factor = settings.effective_length_factor;
+                    if material_name.contains("(EN)") {
+                        input.code = design_codes::DesignCode::En1993;
+                    }
                     let Ok(report) = check_member(&input) else {
                         continue;
                     };
