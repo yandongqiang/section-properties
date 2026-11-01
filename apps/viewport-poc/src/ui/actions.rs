@@ -310,7 +310,7 @@ impl ViewportApp {
         };
         let current_rev = current.revision();
         restored.ensure_revision_at_least(current_rev + 1);
-        self.project.replace_model(restored);
+        self.project.replace_model_after_edit(restored);
         self.rebuild_scene();
         self.validate_selection();
         self.messages.push(AppMessage::info("Undo"));
@@ -326,7 +326,7 @@ impl ViewportApp {
         };
         let current_rev = current.revision();
         restored.ensure_revision_at_least(current_rev + 1);
-        self.project.replace_model(restored);
+        self.project.replace_model_after_edit(restored);
         self.rebuild_scene();
         self.validate_selection();
         self.messages.push(AppMessage::info("Redo"));
@@ -3338,6 +3338,14 @@ impl ViewportApp {
         if self.member_edit.member_id == Some(id) {
             return;
         }
+        // Auto-commit pending edits before switching to a different member,
+        // so unsaved changes are not silently discarded.  If the buffer
+        // matches the model this is a no-op (revision unchanged).
+        if let Some(prev_id) = self.member_edit.member_id
+            && prev_id != id
+        {
+            self.apply_member_edit(prev_id);
+        }
         self.reset_member_edit(id);
     }
 
@@ -4199,10 +4207,13 @@ impl ViewportApp {
             }
         }
 
-        if let Some(dock) = &app.dock
-            && let Some(collapsed) = dock.collapsed
-        {
-            self.bottom_dock_collapsed = collapsed;
+        if let Some(dock) = &app.dock {
+            if let Some(collapsed) = dock.collapsed {
+                self.bottom_dock_collapsed = collapsed;
+            }
+            if let Some(tab_idx) = dock.active_tab {
+                self.bottom_tab = BottomTab::from_index(tab_idx);
+            }
         }
 
         if !app.saved_views.is_empty() {
@@ -4211,6 +4222,18 @@ impl ViewportApp {
                 .iter()
                 .map(persistence::NamedViewFileV1::to_view)
                 .collect();
+        }
+
+        if let Some(kind) = app.analysis_kind {
+            self.project.set_analysis_kind(kind);
+        }
+
+        if let Some(backend) = app.solver_backend {
+            self.project.set_solver_backend(backend);
+        }
+
+        if let Some(four_view) = app.four_view {
+            self.four_view = four_view;
         }
 
         warnings
@@ -4319,12 +4342,15 @@ impl ViewportApp {
             .with_display(&self.display)
             .with_module(self.module.as_name())
             .with_dock(persistence::DockFileV1 {
-                active_tab: None,
+                active_tab: Some(self.bottom_tab.as_index()),
                 height: super::layout::published_dock_height(),
                 collapsed: Some(self.bottom_dock_collapsed),
             })
             .with_active_case(model.active_case())
-            .with_saved_views(&self.saved_views);
+            .with_saved_views(&self.saved_views)
+            .with_analysis_kind(self.project.analysis_kind())
+            .with_solver_backend(self.project.solver_backend())
+            .with_four_view(self.four_view);
         let result = persistence::save_project_with_app(path, model, &app);
         match result {
             Ok(()) => {
@@ -6639,11 +6665,11 @@ mod tests {
         assert_eq!(
             loaded.app.dock,
             Some(persistence::DockFileV1 {
-                active_tab: None,
+                active_tab: Some(0),
                 height: Some(137.0),
                 collapsed: Some(true),
             }),
-            "dock collapsed flag and published height must be written"
+            "dock collapsed flag, active tab and published height must be written"
         );
         assert!(loaded.app_warnings.is_empty(), "{:?}", loaded.app_warnings);
 

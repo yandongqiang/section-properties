@@ -2084,9 +2084,6 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     };
                     if ui.button(label).clicked() {
                         app.animation.playing = !app.animation.playing;
-                        if !app.animation.playing {
-                            app.animation.time = 0.0;
-                        }
                     }
                     if ui.button("Stop").clicked() {
                         app.animation.playing = false;
@@ -2274,15 +2271,19 @@ fn show_node_geometry(
         let mut x = node.x;
         let mut y = node.y;
         let mut z = node.z;
+        let mut drag_stopped = false;
         ui.horizontal_wrapped(|ui| {
             ui.label("x:");
-            ui.add(egui::DragValue::new(&mut x).speed(0.1).range(-1e6..=1e6));
+            let r = ui.add(egui::DragValue::new(&mut x).speed(0.1).range(-1e6..=1e6));
+            drag_stopped |= r.drag_stopped();
             ui.label("y:");
-            ui.add(egui::DragValue::new(&mut y).speed(0.1).range(-1e6..=1e6));
+            let r = ui.add(egui::DragValue::new(&mut y).speed(0.1).range(-1e6..=1e6));
+            drag_stopped |= r.drag_stopped();
             ui.label("z:");
-            ui.add(egui::DragValue::new(&mut z).speed(0.1).range(-1e6..=1e6));
+            let r = ui.add(egui::DragValue::new(&mut z).speed(0.1).range(-1e6..=1e6));
+            drag_stopped |= r.drag_stopped();
         });
-        if (x, y, z) != (node.x, node.y, node.z) {
+        if drag_stopped && (x, y, z) != (node.x, node.y, node.z) {
             changed = true;
             new_coords = (x, y, z);
         }
@@ -3069,8 +3070,9 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 && let Some(m) = app.project.model.as_mut()
             {
                 let _ = m.set_active_case(*id);
-                app.rebuild_scene();
+                app.rebuild_scene_keep_camera();
             }
+            ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut on = *sw;
                 if ui.checkbox(&mut on, "Self weight").changed()
@@ -3861,7 +3863,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
-            if r.changed() {
+            if r.drag_stopped() {
                 load_changed = true;
             }
             ui.label("x:");
@@ -3870,7 +3872,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
-            if r.changed() {
+            if r.drag_stopped() {
                 load_changed = true;
             }
             ui.end_row();
@@ -3880,7 +3882,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
-            if r.changed() {
+            if r.drag_stopped() {
                 load_changed = true;
             }
             ui.label("y:");
@@ -3889,7 +3891,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
-            if r.changed() {
+            if r.drag_stopped() {
                 load_changed = true;
             }
             ui.end_row();
@@ -3899,7 +3901,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
-            if r.changed() {
+            if r.drag_stopped() {
                 load_changed = true;
             }
             ui.label("z:");
@@ -3908,7 +3910,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
-            if r.changed() {
+            if r.drag_stopped() {
                 load_changed = true;
             }
             ui.end_row();
@@ -4003,6 +4005,7 @@ fn show_member_loads(
             app.member_edit.load_qx = 0.0;
             app.member_edit.load_qy = 0.0;
             app.member_edit.load_qz = 0.0;
+            app.apply_member_edit(id);
         }
     });
 
@@ -4060,6 +4063,7 @@ fn show_member_loads(
         }
         if ui.button("Clear All").clicked() {
             app.member_edit.point_loads.clear();
+            app.apply_member_edit(id);
         }
         if add_new {
             app.member_edit

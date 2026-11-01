@@ -63,6 +63,28 @@ impl BottomTab {
         BottomTab::Design,
     ];
 
+    /// Stable index for persistence (matches `ALL` order).
+    pub const fn as_index(self) -> u8 {
+        match self {
+            BottomTab::Problems => 0,
+            BottomTab::SolverLog => 1,
+            BottomTab::History => 2,
+            BottomTab::Results => 3,
+            BottomTab::Design => 4,
+        }
+    }
+
+    /// Restore from a persistence index, clamping to a valid tab.
+    pub const fn from_index(i: u8) -> Self {
+        match i {
+            1 => BottomTab::SolverLog,
+            2 => BottomTab::History,
+            3 => BottomTab::Results,
+            4 => BottomTab::Design,
+            _ => BottomTab::Problems,
+        }
+    }
+
     fn label(self, lang: viewport_poc::i18n::Lang) -> &'static str {
         match self {
             BottomTab::Problems => t(lang, "tab.problems"),

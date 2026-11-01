@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::camera::{Camera3D, NamedView, Projection};
+use crate::app_state::{AnalysisKind, SolverBackend};
 use crate::display::{ContourQuantity, ResultDisplayState, ResultViewMode};
 use crate::edit_model::{
     CombinationKind, ComboTerm, ConnectorId, DEFAULT_DENSITY, EditGroundSpring, EditLoadCase,
@@ -706,6 +707,15 @@ pub struct ProjectAppFileV1 {
     /// User-saved named views.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_views: Vec<NamedViewFileV1>,
+    /// Active analysis type at save time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis_kind: Option<AnalysisKind>,
+    /// Active solver backend at save time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solver_backend: Option<SolverBackend>,
+    /// Whether four-view layout was active at save time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four_view: Option<bool>,
 }
 
 /// Serialised [`NamedView`].
@@ -773,6 +783,24 @@ impl ProjectAppFileV1 {
     /// Attach saved named views.
     pub fn with_saved_views(mut self, views: &[NamedView]) -> Self {
         self.saved_views = views.iter().map(NamedViewFileV1::from_view).collect();
+        self
+    }
+
+    /// Attach the active analysis type.
+    pub fn with_analysis_kind(mut self, kind: AnalysisKind) -> Self {
+        self.analysis_kind = Some(kind);
+        self
+    }
+
+    /// Attach the active solver backend.
+    pub fn with_solver_backend(mut self, backend: SolverBackend) -> Self {
+        self.solver_backend = Some(backend);
+        self
+    }
+
+    /// Attach the four-view layout flag.
+    pub fn with_four_view(mut self, four_view: bool) -> Self {
+        self.four_view = Some(four_view);
         self
     }
 
@@ -4553,6 +4581,9 @@ mod tests {
             }),
             active_case: Some(active_case.0),
             saved_views: Vec::new(),
+            analysis_kind: None,
+            solver_backend: None,
+            four_view: None,
         }
     }
 

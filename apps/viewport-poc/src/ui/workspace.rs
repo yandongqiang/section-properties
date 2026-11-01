@@ -244,6 +244,21 @@ pub(crate) fn results_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
     });
 
+    // Reset stale sub-tab: if the active tab's data is no longer available
+    // (e.g. switched from Modal to Static), fall back to Nodes.
+    let tab_visible = match active_tab {
+        ResultsTab::Nodes | ResultsTab::Members | ResultsTab::Reactions => true,
+        ResultsTab::Modal => is_modal,
+        ResultsTab::Spectrum => has_spectrum,
+        ResultsTab::Buckling => has_buckling,
+        ResultsTab::TimeHistory => has_th,
+        ResultsTab::Harmonic => has_harmonic,
+        ResultsTab::Nonlinear => has_nonlinear,
+    };
+    if !tab_visible {
+        active_tab = ResultsTab::Nodes;
+    }
+
     if active_tab == ResultsTab::Members {
         ui.horizontal(|ui| {
             ui.checkbox(&mut show_local, "Local forces");

@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use section_properties::SolverSelection;
 use section_properties::fea::solver::LinearSolver;
 use structural_analysis::{
@@ -97,7 +98,7 @@ pub enum AnalysisStatus {
 /// [`structural_analysis::FrameSolver3D::set_solver`].  The default is
 /// [`SolverBackend::Auto`], which reproduces the historical behaviour
 /// (`FrameModel3D::solve` uses `SolverSelection::Auto`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SolverBackend {
     /// Registry-based automatic selection.
     #[default]
@@ -171,7 +172,7 @@ impl SolverBackend {
 /// A modal run is stored as one "case" per mode (the mode shape becomes the
 /// displacement field), so it flows through the existing result selector,
 /// viewport and report unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum AnalysisKind {
     /// Linear static analysis (one solve per load case).
     #[default]
