@@ -1857,11 +1857,16 @@ fn show_lateral_load_generator(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ui.radio_value(&mut app.lateral_load.dir_x, false, "Y");
             });
 
+            ui.add_space(2.0);
+            ui.checkbox(&mut app.lateral_load.create_new_case, "Create new load case");
+
             ui.add_space(4.0);
-            if ui
-                .button("Generate & apply to active case")
-                .clicked()
-            {
+            let btn_label = if app.lateral_load.create_new_case {
+                "Generate & apply to new case"
+            } else {
+                "Generate & apply to active case"
+            };
+            if ui.button(btn_label).clicked() {
                 app.apply_lateral_loads();
             }
             ui.label(

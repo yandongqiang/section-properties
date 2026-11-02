@@ -522,6 +522,8 @@ struct LateralLoadState {
     shape_coefficient: f64,
     /// Lateral direction: `true` = X, `false` = Y.
     dir_x: bool,
+    /// `true` = create a new load case for the generated forces.
+    create_new_case: bool,
 }
 
 impl Default for LateralLoadState {
@@ -540,6 +542,7 @@ impl Default for LateralLoadState {
             air_density: 1.225,
             shape_coefficient: 1.3,
             dir_x: true,
+            create_new_case: true,
         }
     }
 }

@@ -720,6 +720,43 @@ pub struct ProjectAppFileV1 {
     /// Whether four-view layout was active at save time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub four_view: Option<bool>,
+    /// Auto lateral load generator state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lateral_load: Option<LateralLoadFileV1>,
+}
+
+/// Serialised [`LateralLoadState`](crate::LateralLoadState) for the auto
+/// lateral load generator.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LateralLoadFileV1 {
+    #[serde(default)]
+    pub seismic: bool,
+    #[serde(default)]
+    pub stories: Vec<(f64, f64)>,
+    #[serde(default)]
+    pub period: f64,
+    #[serde(default)]
+    pub importance_factor: f64,
+    #[serde(default)]
+    pub response_modification: f64,
+    #[serde(default)]
+    pub sds: f64,
+    #[serde(default)]
+    pub sd1: f64,
+    #[serde(default)]
+    pub alpha1: f64,
+    #[serde(default)]
+    pub use_gb_code: bool,
+    #[serde(default)]
+    pub basic_speed: f64,
+    #[serde(default)]
+    pub air_density: f64,
+    #[serde(default)]
+    pub shape_coefficient: f64,
+    #[serde(default)]
+    pub dir_x: bool,
+    #[serde(default)]
+    pub create_new_case: bool,
 }
 
 /// Serialised [`NamedView`].
@@ -805,6 +842,12 @@ impl ProjectAppFileV1 {
     /// Attach the four-view layout flag.
     pub fn with_four_view(mut self, four_view: bool) -> Self {
         self.four_view = Some(four_view);
+        self
+    }
+
+    /// Attach the auto lateral load generator state.
+    pub fn with_lateral_load(mut self, lateral: LateralLoadFileV1) -> Self {
+        self.lateral_load = Some(lateral);
         self
     }
 
@@ -2538,6 +2581,51 @@ fn parse_app(value: Option<serde_json::Value>) -> (ProjectAppFileV1, Vec<String>
             Ok(case) => app.active_case = Some(case),
             Err(error) => warnings.push(format!(
                 "app.active_case is invalid ({error}); the first load case stays active"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("saved_views") {
+        match serde_json::from_value::<Vec<NamedViewFileV1>>(raw) {
+            Ok(views) => app.saved_views = views,
+            Err(error) => warnings.push(format!(
+                "app.saved_views is invalid ({error}); named views were not restored"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("analysis_kind") {
+        match serde_json::from_value::<AnalysisKind>(raw) {
+            Ok(kind) => app.analysis_kind = Some(kind),
+            Err(error) => warnings.push(format!(
+                "app.analysis_kind is invalid ({error}); the analysis type was not restored"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("solver_backend") {
+        match serde_json::from_value::<SolverBackend>(raw) {
+            Ok(backend) => app.solver_backend = Some(backend),
+            Err(error) => warnings.push(format!(
+                "app.solver_backend is invalid ({error}); the solver backend was not restored"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("four_view") {
+        match serde_json::from_value::<bool>(raw) {
+            Ok(four_view) => app.four_view = Some(four_view),
+            Err(error) => warnings.push(format!(
+                "app.four_view is invalid ({error}); the four-view flag was not restored"
+            )),
+        }
+    }
+
+    if let Some(raw) = field("lateral_load") {
+        match serde_json::from_value::<LateralLoadFileV1>(raw) {
+            Ok(lateral) => app.lateral_load = Some(lateral),
+            Err(error) => warnings.push(format!(
+                "app.lateral_load is invalid ({error}); lateral load settings were not restored"
             )),
         }
     }
@@ -4588,6 +4676,7 @@ mod tests {
             analysis_kind: None,
             solver_backend: None,
             four_view: None,
+            lateral_load: None,
         }
     }
 

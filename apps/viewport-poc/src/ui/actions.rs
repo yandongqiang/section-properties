@@ -3998,6 +3998,16 @@ impl ViewportApp {
         let mut n_loaded = 0_usize;
 
         let mut new_model = model;
+        if state.create_new_case {
+            let kind_label = if state.seismic { "Seismic" } else { "Wind" };
+            let dir_label = if state.dir_x { "X" } else { "Y" };
+            let case_name = format!("{kind_label} {dir_label}");
+            if let Err(e) = new_model.add_load_case(&case_name) {
+                self.messages
+                    .push(AppMessage::warning(format!("Failed to create load case: {}", e.message())));
+                return;
+            }
+        }
         for ((story_h, _), force) in state.stories.iter().zip(forces.iter()) {
             if force.abs() < 1e-12 {
                 continue;
@@ -4037,7 +4047,12 @@ impl ViewportApp {
         }
 
         let label = if state.seismic { "seismic" } else { "wind" };
-        self.commit_edit(new_model, format!("Apply {label} lateral loads"));
+        let action = if state.create_new_case {
+            format!("Apply {label} lateral loads (new case)")
+        } else {
+            format!("Apply {label} lateral loads")
+        };
+        self.commit_edit(new_model, action);
         self.messages.push(AppMessage::info(format!(
             "Applied {total_applied:.0} N lateral load to {n_loaded} nodes \
              ({} stories, {label} mode).",
@@ -4257,6 +4272,23 @@ impl ViewportApp {
             self.four_view = four_view;
         }
 
+        if let Some(lateral) = &app.lateral_load {
+            self.lateral_load.seismic = lateral.seismic;
+            self.lateral_load.stories = lateral.stories.clone();
+            self.lateral_load.period = lateral.period;
+            self.lateral_load.importance_factor = lateral.importance_factor;
+            self.lateral_load.response_modification = lateral.response_modification;
+            self.lateral_load.sds = lateral.sds;
+            self.lateral_load.sd1 = lateral.sd1;
+            self.lateral_load.alpha1 = lateral.alpha1;
+            self.lateral_load.use_gb_code = lateral.use_gb_code;
+            self.lateral_load.basic_speed = lateral.basic_speed;
+            self.lateral_load.air_density = lateral.air_density;
+            self.lateral_load.shape_coefficient = lateral.shape_coefficient;
+            self.lateral_load.dir_x = lateral.dir_x;
+            self.lateral_load.create_new_case = lateral.create_new_case;
+        }
+
         warnings
     }
 
@@ -4371,7 +4403,23 @@ impl ViewportApp {
             .with_saved_views(&self.saved_views)
             .with_analysis_kind(self.project.analysis_kind())
             .with_solver_backend(self.project.solver_backend())
-            .with_four_view(self.four_view);
+            .with_four_view(self.four_view)
+            .with_lateral_load(persistence::LateralLoadFileV1 {
+                seismic: self.lateral_load.seismic,
+                stories: self.lateral_load.stories.clone(),
+                period: self.lateral_load.period,
+                importance_factor: self.lateral_load.importance_factor,
+                response_modification: self.lateral_load.response_modification,
+                sds: self.lateral_load.sds,
+                sd1: self.lateral_load.sd1,
+                alpha1: self.lateral_load.alpha1,
+                use_gb_code: self.lateral_load.use_gb_code,
+                basic_speed: self.lateral_load.basic_speed,
+                air_density: self.lateral_load.air_density,
+                shape_coefficient: self.lateral_load.shape_coefficient,
+                dir_x: self.lateral_load.dir_x,
+                create_new_case: self.lateral_load.create_new_case,
+            });
         let result = persistence::save_project_with_app(path, model, &app);
         match result {
             Ok(()) => {
@@ -6777,6 +6825,59 @@ mod tests {
         assert_eq!(app.display.deformation_scale, 33.0);
         assert_eq!(app.module, WorkModule::Results);
         assert!(app.bottom_dock_collapsed);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The auto lateral load generator state must round-trip through save/open.
+    #[test]
+    fn save_load_round_trips_lateral_load_state() {
+        let path = std::env::temp_dir().join("viewport_poc_lateral_load_round_trip.saproject");
+        let _ = std::fs::remove_file(&path);
+
+        let mut model = EditModel::new();
+        let a = model.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = model.add_node(2.0, 0.0, 0.0).unwrap();
+        model.add_member(a, b).unwrap();
+
+        let saved = persistence::ProjectAppFileV1::default().with_lateral_load(
+            persistence::LateralLoadFileV1 {
+                seismic: false,
+                stories: vec![(5.0, 2.0e6), (10.0, 1.5e6)],
+                period: 0.6,
+                importance_factor: 1.2,
+                response_modification: 6.0,
+                sds: 0.8,
+                sd1: 0.3,
+                alpha1: 0.12,
+                use_gb_code: true,
+                basic_speed: 35.0,
+                air_density: 1.3,
+                shape_coefficient: 0.9,
+                dir_x: false,
+                create_new_case: false,
+            },
+        );
+        persistence::save_project_with_app(&path, &model, &saved).unwrap();
+
+        let mut app = empty_app();
+        app.open_from_path(&path);
+        assert!(app.project.model.is_some(), "{}", last_message(&app));
+
+        assert!(!app.lateral_load.seismic, "seismic must round-trip");
+        assert_eq!(app.lateral_load.stories, vec![(5.0, 2.0e6), (10.0, 1.5e6)]);
+        assert_eq!(app.lateral_load.period, 0.6);
+        assert_eq!(app.lateral_load.importance_factor, 1.2);
+        assert_eq!(app.lateral_load.response_modification, 6.0);
+        assert_eq!(app.lateral_load.sds, 0.8);
+        assert_eq!(app.lateral_load.sd1, 0.3);
+        assert_eq!(app.lateral_load.alpha1, 0.12);
+        assert!(app.lateral_load.use_gb_code, "use_gb_code must round-trip");
+        assert_eq!(app.lateral_load.basic_speed, 35.0);
+        assert_eq!(app.lateral_load.air_density, 1.3);
+        assert_eq!(app.lateral_load.shape_coefficient, 0.9);
+        assert!(!app.lateral_load.dir_x, "dir_x must round-trip");
+        assert!(!app.lateral_load.create_new_case, "create_new_case must round-trip");
 
         let _ = std::fs::remove_file(&path);
     }
