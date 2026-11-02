@@ -1037,6 +1037,12 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ClearMeasurements, ctx);
             ui.close_menu();
         }
+        ui.separator();
+        let add_node_active = app.insert_node_mode;
+        if ui.selectable_label(add_node_active, "Add Node (Interactive)").clicked() {
+            app.execute_command(Command::EnterAddNodeMode, ctx);
+            ui.close_menu();
+        }
     });
 }
 

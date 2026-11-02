@@ -515,12 +515,15 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             app.camera.reset();
         }
         // Escape closes the quick-edit / boundary popups first; then exits
-        // measure mode; only clears the selection when nothing else is open.
+        // insert-node / measure mode; only clears the selection when nothing
+        // else is open.
         if ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && app.quick_edit.is_none()
             && app.boundary_popup.is_none()
         {
-            if app.measure_mode != MeasureMode::None {
+            if app.insert_node_mode {
+                app.insert_node_mode = false;
+            } else if app.measure_mode != MeasureMode::None {
                 app.measure_mode = MeasureMode::None;
                 app.measure_staging.clear();
             } else {
@@ -581,6 +584,42 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
 
+        // ── Insert-node mode click handling (P3-16) ──
+        // When interactive node insertion is active, a viewport click creates a
+        // node at the snap position (if any) or at the grid-plane (y = 0)
+        // intersection of the view ray.  Escape exits the mode.
+        if app.insert_node_mode
+            && response.clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+            && !gizmo_rect.contains(pos)
+        {
+            let mouse = [
+                pos.x as f64 - rect.min.x as f64,
+                pos.y as f64 - rect.min.y as f64,
+            ];
+            let world = if let Some(snap) = app.active_snap {
+                Some(snap.position)
+            } else {
+                app.camera
+                    .screen_to_plane(mouse[0], mouse[1], w, h, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+            };
+            if let Some([x, y, z]) = world
+                && let Some(model) = app.project.model.as_ref()
+            {
+                let mut candidate = model.clone();
+                match candidate.add_node(x, y, z) {
+                    Ok(id) => {
+                        app.commit_edit(candidate, format!("Add node N{}", id.0));
+                        app.messages.push(AppMessage::info(format!(
+                            "Added node N{} at ({:.3}, {:.3}, {:.3})",
+                            id.0, x, y, z
+                        )));
+                    }
+                    Err(e) => app.messages.push(AppMessage::error(e.message())),
+                }
+            }
+        }
+
         // Selection on click — does NOT trigger solve.  Clicks on the view cube
         // are handled by the gizmo, not by picking.  A click in the viewport
         // also dismisses the quick-edit popup ("click away to close").
@@ -596,6 +635,7 @@ fn show_single_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             && let Some(pos) = response.interact_pointer_pos()
             && !gizmo_rect.contains(pos)
             && app.measure_mode == MeasureMode::None
+            && !app.insert_node_mode
         {
             let mouse = [
                 pos.x as f64 - rect.min.x as f64,
@@ -1920,6 +1960,18 @@ fn draw_measurements(
             MeasureMode::None => return,
         };
         let text = format!("Measure {name}: {unit}  ({have}/{needed})  \u{2014}  Esc to cancel");
+        painter.text(
+            rect.min + egui::vec2(10.0, 6.0),
+            egui::Align2::LEFT_TOP,
+            text,
+            egui::FontId::proportional(12.0),
+            pal.hover,
+        );
+    }
+
+    // Insert-node mode status text (P3-16).
+    if app.insert_node_mode {
+        let text = "Add Node: click in viewport to place  \u{2014}  Esc to exit";
         painter.text(
             rect.min + egui::vec2(10.0, 6.0),
             egui::Align2::LEFT_TOP,

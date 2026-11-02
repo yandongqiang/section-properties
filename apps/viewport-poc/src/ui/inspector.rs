@@ -2242,6 +2242,22 @@ fn show_add_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     app.add_node_from_input();
                 }
             });
+            ui.horizontal(|ui| {
+                let label = if app.insert_node_mode {
+                    "Stop interactive"
+                } else {
+                    "Interactive\u{2026}"
+                };
+                if ui.button(label).clicked() {
+                    app.insert_node_mode = !app.insert_node_mode;
+                }
+                if app.insert_node_mode {
+                    ui.label(
+                        egui::RichText::new("Click in viewport to place nodes; Esc to exit")
+                            .small(),
+                    );
+                }
+            });
             ui.separator();
             ui.label("Add member:");
             let member_field = entry_width(ui);

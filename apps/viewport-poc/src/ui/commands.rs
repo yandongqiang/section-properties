@@ -296,11 +296,14 @@ pub enum Command {
     CreateGridMesh,
     /// Generate nodes and members along a circular arc.
     CreateArcMesh,
+    /// Enter interactive node-insertion mode (P3-16).  Viewport clicks create
+    /// a node at the snapped or grid-plane position; Escape exits the mode.
+    EnterAddNodeMode,
 }
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 123] = [
+    pub const ALL: [Command; 124] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -439,6 +442,8 @@ impl Command {
         Command::CreateLineMesh,
         Command::CreateGridMesh,
         Command::CreateArcMesh,
+        // P3-16: interactive node insertion
+        Command::EnterAddNodeMode,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -541,6 +546,7 @@ impl Command {
             Command::CreateLineMesh => "edit.generate_line".into(),
             Command::CreateGridMesh => "edit.generate_grid".into(),
             Command::CreateArcMesh => "edit.generate_arc".into(),
+            Command::EnterAddNodeMode => "edit.add_node_mode".into(),
         }
     }
 
@@ -642,6 +648,7 @@ impl Command {
             Command::CreateLineMesh => "Generate Line Mesh\u{2026}".into(),
             Command::CreateGridMesh => "Generate Grid Mesh\u{2026}".into(),
             Command::CreateArcMesh => "Generate Arc Mesh\u{2026}".into(),
+            Command::EnterAddNodeMode => "Add Node (Interactive)".into(),
         }
     }
 
@@ -737,7 +744,8 @@ impl Command {
             | Command::MergeMembers
             | Command::CreateLineMesh
             | Command::CreateGridMesh
-            | Command::CreateArcMesh => CommandCategory::Edit,
+            | Command::CreateArcMesh
+            | Command::EnterAddNodeMode => CommandCategory::Edit,
             Command::ImportNodesCsv => CommandCategory::File,
         }
     }
@@ -883,6 +891,11 @@ impl ViewportApp {
                 .is_none()
                 .then_some("No model loaded to export"),
             Command::CreateLineMesh | Command::CreateGridMesh | Command::CreateArcMesh => self
+                .project
+                .model
+                .is_none()
+                .then_some("No model loaded"),
+            Command::EnterAddNodeMode => self
                 .project
                 .model
                 .is_none()
@@ -1119,6 +1132,9 @@ impl ViewportApp {
                     end_deg: 180.0,
                     n: 10,
                 });
+            }
+            Command::EnterAddNodeMode => {
+                self.insert_node_mode = !self.insert_node_mode;
             }
             Command::ClearProject => self.request_clear(),
             Command::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -2097,8 +2113,8 @@ mod tests {
     // ── P31: measurement tools ─────────────────────────────────────────
 
     #[test]
-    fn all_array_has_123_commands() {
-        assert_eq!(Command::ALL.len(), 123);
+    fn all_array_has_124_commands() {
+        assert_eq!(Command::ALL.len(), 124);
     }
 
     #[test]

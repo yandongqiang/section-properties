@@ -137,6 +137,7 @@ impl ViewportApp {
             model_check_report: None,
             hovered_entity: SelectionState::None,
             measure_mode: MeasureMode::None,
+            insert_node_mode: false,
             measure_staging: Vec::new(),
             measure_annotations: Vec::new(),
             snap_settings: SnapSettings {

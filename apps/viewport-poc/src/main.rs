@@ -310,6 +310,9 @@ struct ViewportApp {
     hovered_entity: SelectionState,
     /// Active measurement tool mode (P31).
     measure_mode: MeasureMode,
+    /// Interactive node-insertion mode (P3-16).  When active, viewport clicks
+    /// create a node at the snapped or grid-plane position.
+    insert_node_mode: bool,
     /// Staging points for the in-progress measurement.
     measure_staging: Vec<[f64; 3]>,
     /// Persistent measurement annotations displayed in the viewport.
