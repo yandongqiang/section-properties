@@ -267,8 +267,12 @@ fn show_named_selections(app: &mut ViewportApp, ui: &mut egui::Ui) {
 /// there is no second execution route.
 fn show_boundary_quick_adds(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.label(theme::header(t(app.lang, "module.boundary")));
+    let mut any_disabled = false;
     for (cmd, label, hint) in super::menu::boundary_quick_adds() {
         let enabled = app.command_is_enabled(cmd);
+        if !enabled {
+            any_disabled = true;
+        }
         if ui
             .add_enabled(enabled, egui::Button::new(label))
             .on_hover_text(hint)
@@ -276,6 +280,12 @@ fn show_boundary_quick_adds(app: &mut ViewportApp, ui: &mut egui::Ui) {
         {
             app.execute_command(cmd, ui.ctx());
         }
+    }
+    if any_disabled && app.selection == viewport_poc::selection::SelectionState::None {
+        ui.label(
+            theme::small(t(app.lang, "hint.select_node_first"))
+                .color(TextPalette::for_theme(app.dark_mode).help),
+        );
     }
 }
 
@@ -2077,6 +2087,34 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     }
                 }
                 ui.horizontal(|ui| {
+                    ui.label("Mode:");
+                    egui::ComboBox::from_id_salt("animation_mode")
+                        .selected_text(match app.animation.mode {
+                            AnimationMode::Deformation => "Deformation",
+                            AnimationMode::Modal => "Modal",
+                            AnimationMode::TimeHistory => "Time history",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut app.animation.mode,
+                                AnimationMode::Deformation,
+                                "Deformation",
+                            );
+                            ui.selectable_value(
+                                &mut app.animation.mode,
+                                AnimationMode::Modal,
+                                "Modal",
+                            );
+                            if app.time_history_result().is_some() {
+                                ui.selectable_value(
+                                    &mut app.animation.mode,
+                                    AnimationMode::TimeHistory,
+                                    "Time history",
+                                );
+                            }
+                        });
+                });
+                ui.horizontal(|ui| {
                     let label = if app.animation.playing {
                         "Pause"
                     } else {
@@ -2589,9 +2627,18 @@ fn show_member_geometry(
             derived.2, derived.3, derived.4, derived.5, derived.0, derived.1, derived.6
         )));
         ui.separator();
-        ui.label(theme::small(
-            "Editing a scalar below detaches the member from the table.",
-        ));
+        if current_section.is_none() {
+            ui.label(
+                theme::small(
+                    "\u{26a0} This member uses manual values and is detached from the section table.",
+                )
+                .color(TextPalette::for_theme(app.dark_mode).stale),
+            );
+        } else {
+            ui.label(theme::small(
+                "Editing a scalar below detaches the member from the table.",
+            ));
+        }
         egui::Grid::new("member_section_grid")
             .num_columns(2)
             .spacing([10.0, 4.0])

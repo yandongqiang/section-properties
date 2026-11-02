@@ -432,6 +432,9 @@ struct AnimationState {
     period: f64,
     /// Animation playback mode.
     mode: AnimationMode,
+    /// Last mode auto-detected from the analysis kind.  Used to avoid
+    /// overriding a user's manual mode choice every frame.
+    last_detected: AnimationMode,
 }
 
 impl Default for AnimationState {
@@ -441,6 +444,7 @@ impl Default for AnimationState {
             time: 0.0,
             period: 3.0,
             mode: AnimationMode::Deformation,
+            last_detected: AnimationMode::Deformation,
         }
     }
 }
@@ -1086,13 +1090,16 @@ impl eframe::App for ViewportApp {
 
         self.handle_shortcuts(ctx);
 
-        // Auto-detect animation mode from the current analysis kind.
+        // Auto-detect animation mode from the current analysis kind, but
+        // only override the user's manual choice when the detected mode
+        // actually changes (e.g. switching from Modal to Static).
         let detected_mode = match self.project.analysis_kind() {
             viewport_poc::app_state::AnalysisKind::Modal => AnimationMode::Modal,
             viewport_poc::app_state::AnalysisKind::TimeHistory => AnimationMode::TimeHistory,
             _ => AnimationMode::Deformation,
         };
-        if detected_mode != self.animation.mode {
+        if detected_mode != self.animation.last_detected {
+            self.animation.last_detected = detected_mode;
             self.animation.mode = detected_mode;
             if detected_mode == AnimationMode::TimeHistory {
                 if let Some(th) = self.project.time_history_result() {
