@@ -72,11 +72,93 @@ impl ModelCheckReport {
     }
 
     /// Number of failures.
-    pub fn fail_count(&self) -> usize {
+    pub fn fail_count(&self   ) -> usize {
         self.results
             .iter()
             .filter(|r| r.status == CheckStatus::Fail)
             .count()
+    }
+}
+
+// ── Stability report ────────────────────────────────────────────────
+
+/// Outcome of a dry-run stability check (P12).
+///
+/// Produced by [`ViewportApp::check_stability`] without storing analysis
+/// results.  The classification lets the UI use colour coding and distinct
+/// icons instead of parsing a free-form string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StabilityStatus {
+    /// The stiffness matrix has full rank — the structure is stable.
+    Stable,
+    /// The stiffness matrix is singular: the structure has a mechanism
+    /// (insufficient constraints or an internal hinge chain).
+    Mechanism,
+    /// The matrix is near-singular: not a mechanism, but ill-conditioned
+    /// enough that results may be unreliable.
+    IllConditioned,
+    /// Solver setup failed before factorisation (e.g. unsupported element,
+    /// mismatched DOF).
+    SetupFailed,
+    /// No model loaded.
+    NoModel,
+}
+
+/// A structured stability-check report.
+#[derive(Debug, Clone)]
+pub struct StabilityReport {
+    /// Classified outcome.
+    pub status: StabilityStatus,
+    /// Node count at check time.
+    pub n_nodes: usize,
+    /// Member count at check time.
+    pub n_members: usize,
+    /// Human-readable detail (error message from the solver, or empty when
+    /// stable).
+    pub detail: String,
+}
+
+impl StabilityReport {
+    pub fn stable(n_nodes: usize, n_members: usize) -> Self {
+        Self {
+            status: StabilityStatus::Stable,
+            n_nodes,
+            n_members,
+            detail: String::new(),
+        }
+    }
+
+    pub fn failed(
+        status: StabilityStatus,
+        n_nodes: usize,
+        n_members: usize,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            status,
+            n_nodes,
+            n_members,
+            detail: detail.into(),
+        }
+    }
+
+    /// One-line summary suitable for a status label.
+    pub fn summary(&self) -> String {
+        let kind = match self.status {
+            StabilityStatus::Stable => "Stable",
+            StabilityStatus::Mechanism => "Mechanism (unstable)",
+            StabilityStatus::IllConditioned => "Ill-conditioned",
+            StabilityStatus::SetupFailed => "Setup failed",
+            StabilityStatus::NoModel => "No model",
+        };
+        if self.n_nodes == 0 {
+            kind.to_string()
+        } else {
+            format!(
+                "{kind} \u{2014} {} nodes, {} members",
+                self.n_nodes, self.n_members
+            )
+        }
     }
 }
 
@@ -120,5 +202,38 @@ mod tests {
         let f = CheckResult::fail("test", "err");
         assert_eq!(f.status, CheckStatus::Fail);
         assert_eq!(f.detail, "err");
+    }
+
+    #[test]
+    fn stability_report_stable_summary() {
+        let r = StabilityReport::stable(10, 15);
+        assert_eq!(r.status, StabilityStatus::Stable);
+        assert!(r.detail.is_empty());
+        assert_eq!(r.summary(), "Stable \u{2014} 10 nodes, 15 members");
+    }
+
+    #[test]
+    fn stability_report_mechanism_summary() {
+        let r = StabilityReport::failed(
+            StabilityStatus::Mechanism,
+            5,
+            4,
+            "Singular matrix: DOF 3 (rotation about Z) at node 2",
+        );
+        assert_eq!(r.status, StabilityStatus::Mechanism);
+        assert!(r.summary().starts_with("Mechanism (unstable)"));
+    }
+
+    #[test]
+    fn stability_report_no_model_summary() {
+        let r = StabilityReport::failed(StabilityStatus::NoModel, 0, 0, "");
+        assert_eq!(r.summary(), "No model");
+    }
+
+    #[test]
+    fn stability_status_distinct() {
+        assert_ne!(StabilityStatus::Stable, StabilityStatus::Mechanism);
+        assert_ne!(StabilityStatus::IllConditioned, StabilityStatus::SetupFailed);
+        assert_ne!(StabilityStatus::NoModel, StabilityStatus::Stable);
     }
 }

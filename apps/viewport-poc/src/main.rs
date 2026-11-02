@@ -280,8 +280,8 @@ struct ViewportApp {
     /// Normalised position [0, 1] along the selected member for section
     /// stress inspection (0 = end i, 1 = end j).
     stress_xi: f64,
-    /// Last stability check result (human-readable diagnostic).
-    stability_check: Option<String>,
+    /// Last stability check result (structured diagnostic, P12).
+    stability_check: Option<viewport_poc::model_check::StabilityReport>,
     /// Auto lateral load (seismic / wind) generator state.
     lateral_load: LateralLoadState,
     /// Combination currently open in the combination term editor.

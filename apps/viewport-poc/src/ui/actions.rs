@@ -3845,15 +3845,31 @@ impl ViewportApp {
     }
 
     /// Run a dry-run stability check without storing results.
+    ///
+    /// Produces a structured [`StabilityReport`] (P12) that classifies the
+    /// outcome as Stable / Mechanism / IllConditioned / SetupFailed, so the
+    /// UI can use colour coding instead of parsing a free-form string.
     pub(crate) fn check_stability(&mut self) {
+        use viewport_poc::model_check::{StabilityReport, StabilityStatus};
+
         let Some(model) = self.project.model.as_ref() else {
-            self.stability_check = Some("No model loaded.".to_string());
+            self.stability_check = Some(StabilityReport::failed(
+                StabilityStatus::NoModel,
+                0,
+                0,
+                "",
+            ));
             return;
         };
         let fm = match model.to_frame_model() {
             Ok(m) => m,
             Err(e) => {
-                self.stability_check = Some(format!("Model build failed: {}", e.message()));
+                self.stability_check = Some(StabilityReport::failed(
+                    StabilityStatus::SetupFailed,
+                    model.nodes().len(),
+                    model.members().len(),
+                    e.message(),
+                ));
                 return;
             }
         };
@@ -3862,19 +3878,24 @@ impl ViewportApp {
         match structural_analysis::FrameSolver3D::from_model(&fm) {
             Ok(solver) => match solver.solve() {
                 Ok(_) => {
-                    self.stability_check = Some(format!(
-                        "Stable \u{2014} {n_nodes} nodes, {n_members} members, full rank."
-                    ));
+                    self.stability_check = Some(StabilityReport::stable(n_nodes, n_members));
                 }
                 Err(e) => {
-                    self.stability_check = Some(format!(
-                        "Unstable \u{2014} {n_nodes} nodes, {n_members} members.\n{e}"
+                    let (status, detail) = classify_fem_error(&e);
+                    self.stability_check = Some(StabilityReport::failed(
+                        status,
+                        n_nodes,
+                        n_members,
+                        detail,
                     ));
                 }
             },
             Err(e) => {
-                self.stability_check = Some(format!(
-                    "Solver setup failed \u{2014} {n_nodes} nodes, {n_members} members.\n{e}"
+                self.stability_check = Some(StabilityReport::failed(
+                    StabilityStatus::SetupFailed,
+                    n_nodes,
+                    n_members,
+                    format!("{e}"),
                 ));
             }
         }
@@ -5555,6 +5576,37 @@ enum DialogOutcome {
 
 /// Whether a native dialog may be shown.
 ///
+/// Classify a [`FemError`] from a dry-run solve into a stability status
+/// and a human-readable detail string (P12).
+///
+/// - `SolverError(SingularMatrix)` or `InvalidModel` containing "mechanism"
+///   → `Mechanism`
+/// - `SolverError(NearSingularMatrix)` → `IllConditioned`
+/// - everything else → `SetupFailed`
+fn classify_fem_error(
+    e: &structural_analysis::FemError,
+) -> (viewport_poc::model_check::StabilityStatus, String) {
+    use viewport_poc::model_check::StabilityStatus;
+    let detail = format!("{e}");
+    let lower = detail.to_lowercase();
+    if let Some(se) = e.solver_error() {
+        match se {
+            section_properties::fea::solver::SolverError::SingularMatrix(_) => {
+                return (StabilityStatus::Mechanism, detail);
+            }
+            section_properties::fea::solver::SolverError::NearSingularMatrix(_) => {
+                return (StabilityStatus::IllConditioned, detail);
+            }
+            _ => {}
+        }
+    }
+    if lower.contains("mechanism") || lower.contains("singular") {
+        (StabilityStatus::Mechanism, detail)
+    } else {
+        (StabilityStatus::SetupFailed, detail)
+    }
+}
+
 /// Test builds never pop a modal (it would block the harness and hang CI), so
 /// they deterministically take the fallback path.  The check is a compile-time
 /// constant, so the rfd calls below still compile — and are therefore

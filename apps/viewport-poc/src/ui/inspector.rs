@@ -560,10 +560,19 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
     {
         app.check_stability();
     }
-    if let Some(diag) = &app.stability_check {
-        let is_stable = diag.starts_with("Stable");
-        let color = if is_stable { colors.ok } else { colors.error };
-        ui.label(egui::RichText::new(diag).color(color).small());
+    if let Some(report) = &app.stability_check {
+        use viewport_poc::model_check::StabilityStatus;
+        let (color, icon) = match report.status {
+            StabilityStatus::Stable => (colors.ok, "\u{2713}"),
+            StabilityStatus::Mechanism => (colors.error, "\u{2717}"),
+            StabilityStatus::IllConditioned => (colors.stale, "\u{26a0}"),
+            StabilityStatus::SetupFailed => (colors.error, "\u{2717}"),
+            StabilityStatus::NoModel => (colors.help, "?"),
+        };
+        ui.label(egui::RichText::new(format!("{} {}", icon, report.summary())).color(color).small());
+        if !report.detail.is_empty() {
+            ui.label(egui::RichText::new(&report.detail).color(color).small().weak());
+        }
     }
 }
 ///Current analysis-status badge.
