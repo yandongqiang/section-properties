@@ -2115,15 +2115,37 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 };
                 ui.label(mode_label);
                 if app.animation.mode == AnimationMode::TimeHistory {
-                    if let Some(th) = app.time_history_result() {
-                        if let Some(step) = app.animation.th_step(th.n_steps) {
-                            ui.label(format!(
-                                "Step {}/{}  (t = {:.3} s)",
-                                step + 1,
-                                th.n_steps,
-                                th.times.get(step).copied().unwrap_or(0.0)
-                            ));
+                    let th_info = app.time_history_result().map(|th| {
+                        let n_steps = th.n_steps;
+                        let step = app.animation.th_step(n_steps).unwrap_or(0);
+                        let t = th.times.get(step).copied().unwrap_or(0.0);
+                        (n_steps, step, t)
+                    });
+                    if let Some((n_steps, current_step, t)) = th_info {
+                        ui.label(format!(
+                            "Step {}/{}  (t = {:.3} s)",
+                            current_step + 1,
+                            n_steps,
+                            t
+                        ));
+                        let mut step_val = current_step as i32;
+                        let slider =
+                            egui::Slider::new(&mut step_val, 0..=(n_steps as i32 - 1))
+                                .text("Step");
+                        if ui.add(slider).changed() {
+                            app.animation.playing = false;
+                            app.animation.manual_th_step = Some(step_val as usize);
                         }
+                        ui.horizontal(|ui| {
+                            if ui.button("◀ Step").clicked() && current_step > 0 {
+                                app.animation.playing = false;
+                                app.animation.manual_th_step = Some(current_step - 1);
+                            }
+                            if ui.button("Step ▶").clicked() && current_step + 1 < n_steps {
+                                app.animation.playing = false;
+                                app.animation.manual_th_step = Some(current_step + 1);
+                            }
+                        });
                     }
                 }
                 ui.horizontal(|ui| {

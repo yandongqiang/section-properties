@@ -438,6 +438,9 @@ struct AnimationState {
     /// Last mode auto-detected from the analysis kind.  Used to avoid
     /// overriding a user's manual mode choice every frame.
     last_detected: AnimationMode,
+    /// Manually selected time-history step (scrub/seek).  `None` = use
+    /// automatic playback position.  Cleared on Play.
+    manual_th_step: Option<usize>,
 }
 
 impl Default for AnimationState {
@@ -448,6 +451,7 @@ impl Default for AnimationState {
             period: 3.0,
             mode: AnimationMode::Deformation,
             last_detected: AnimationMode::Deformation,
+            manual_th_step: None,
         }
     }
 }
@@ -459,6 +463,9 @@ impl AnimationState {
             self.time += dt;
             if self.time > self.period {
                 self.time -= self.period;
+            }
+            if self.mode == AnimationMode::TimeHistory {
+                self.manual_th_step = None;
             }
         }
     }
@@ -493,6 +500,9 @@ impl AnimationState {
     fn th_step(&self, n_steps: usize) -> Option<usize> {
         if n_steps == 0 || self.mode != AnimationMode::TimeHistory {
             return None;
+        }
+        if let Some(manual) = self.manual_th_step {
+            return Some(manual.min(n_steps - 1));
         }
         if !self.playing {
             return Some(0);
