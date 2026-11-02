@@ -5100,7 +5100,7 @@ impl ViewportApp {
             self.messages.push(AppMessage::warning("No model loaded"));
             return;
         };
-        let frame_model = match edit.to_frame_model() {
+        let mut frame_model = match edit.to_frame_model() {
             Ok(m) => m,
             Err(e) => {
                 self.messages.push(AppMessage::error(format!(
@@ -5124,6 +5124,43 @@ impl ViewportApp {
                 return;
             }
         };
+
+        // Apply the preset's accompanying uniform load to lane members so it
+        // is present in every envelope sample (the model is cloned per sample).
+        if let Some(q) = self.moving_load.uniform_load
+            && q.abs() > 1e-12
+        {
+            let dir = self.moving_load.direction;
+            for &mi in lane.members() {
+                let Some(el) = frame_model.member(mi) else {
+                    continue;
+                };
+                let ni = el.node_i();
+                let nj = el.node_j();
+                let pi = frame_model.node(ni).map(|n| (n.x(), n.y(), n.z()));
+                let pj = frame_model.node(nj).map(|n| (n.x(), n.y(), n.z()));
+                let (Some(pi), Some(pj)) = (pi, pj) else {
+                    continue;
+                };
+                let Ok((xh, yh, zh)) = el.local_axes(pi, pj) else {
+                    continue;
+                };
+                let g = [dir[0] * q, dir[1] * q, dir[2] * q];
+                let qx = xh[0] * g[0] + xh[1] * g[1] + xh[2] * g[2];
+                let qy = yh[0] * g[0] + yh[1] * g[1] + yh[2] * g[2];
+                let qz = zh[0] * g[0] + zh[1] * g[1] + zh[2] * g[2];
+                if qx.abs() > 1e-15 {
+                    let _ = frame_model.add_uniform_axial(mi, qx);
+                }
+                if qy.abs() > 1e-15 {
+                    let _ = frame_model.add_uniform_y(mi, qy);
+                }
+                if qz.abs() > 1e-15 {
+                    let _ = frame_model.add_uniform_z(mi, qz);
+                }
+            }
+        }
+
         let axles: Vec<Axle> = match self
             .moving_load
             .axles

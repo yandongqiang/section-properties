@@ -3483,7 +3483,7 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if let Some(udl) = app.moving_load.uniform_load {
             ui.label(
                 egui::RichText::new(format!(
-                    "Lane load: {:.1} kN/m (apply separately to lane members)",
+                    "Lane load: {:.1} kN/m (auto-applied to lane members in envelope)",
                     udl / 1e3
                 ))
                 .color(text.help)
