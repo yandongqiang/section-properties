@@ -1288,6 +1288,8 @@ pub struct Project {
     nonlinear_max_iterations: usize,
     /// Nonlinear static: convergence tolerance (relative displacement norm).
     nonlinear_tolerance: f64,
+    /// Cable (tension-only): active-set iteration cap.  0 = automatic (`n_cables + 1`).
+    cable_max_iterations: usize,
     /// Steel yield strength (Pa).
     steel_fy: f64,
     /// Effective-length factor for buckling about local y.
@@ -1340,6 +1342,7 @@ impl Project {
             harmonic_damping_ratio: 0.05,
             nonlinear_max_iterations: 20,
             nonlinear_tolerance: 1e-6,
+            cable_max_iterations: 0,
             steel_fy: DEFAULT_STEEL_FY,
             steel_k_y: DEFAULT_STEEL_K,
             steel_k_z: DEFAULT_STEEL_K,
@@ -1637,6 +1640,18 @@ impl Project {
         if tol.is_finite() && tol > 0.0 {
             self.nonlinear_tolerance = tol;
         }
+    }
+
+    // ── Cable (tension-only) parameters ───────────────────────────────────
+
+    /// Cable: active-set iteration cap.  0 = automatic (`n_cables + 1`).
+    pub fn cable_max_iterations(&self) -> usize {
+        self.cable_max_iterations
+    }
+
+    /// Set the cable active-set iteration cap.  Clamped to ≥ 0 (0 = automatic).
+    pub fn set_cable_max_iterations(&mut self, n: usize) {
+        self.cable_max_iterations = n;
     }
 
     // ── Pushover parameters ──────────────────────────────────────────────
@@ -3112,6 +3127,7 @@ impl Project {
 
         let mut cable_model = CableModel::new();
         cable_model.set_solver(backend.to_selection());
+        cable_model.set_max_iterations(self.cable_max_iterations);
 
         // Nodes — add in edit-model order so indices align.
         for n in edit.nodes() {

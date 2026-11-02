@@ -685,6 +685,9 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
             if current == AnalysisKind::ResponseSpectrum {
                 show_spectrum_options(app, ui);
             }
+            if current == AnalysisKind::Cable {
+                show_cable_options(app, ui);
+            }
             if current == AnalysisKind::TimeHistory {
                 show_time_history_options(app, ui);
             }
@@ -1010,6 +1013,29 @@ fn show_time_history_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
             n_steps
         ))
         .color(text.help),
+    );
+}
+
+/// Cable (tension-only) analysis options: active-set iteration cap.
+fn show_cable_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    ui.add_space(2.0);
+
+    ui.horizontal(|ui| {
+        ui.label("Max iterations:");
+        let mut n = app.project.cable_max_iterations() as i32;
+        if ui
+            .add(egui::DragValue::new(&mut n).range(0..=500).speed(0.2))
+            .changed()
+        {
+            app.project.set_cable_max_iterations(n.max(0) as usize);
+        }
+        ui.label(theme::small("(0 = auto)").color(text.help));
+    });
+
+    ui.label(
+        theme::small("Active-set: compression members are slackened and re-solved")
+            .color(text.help),
     );
 }
 
