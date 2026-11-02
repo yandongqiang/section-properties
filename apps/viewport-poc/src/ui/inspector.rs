@@ -4368,6 +4368,9 @@ fn show_section_stress(app: &mut ViewportApp, ui: &mut egui::Ui, member_idx: usi
             ui.separator();
             ui.label("Section properties:");
             let (dim_y, dim_z) = viewport_poc::scene::equivalent_rectangle(area, iy, iz, length);
+            let wy = section.wy;
+            let wz = section.wz;
+            let using_actual = wy > 0.0 && wz > 0.0;
             egui::Grid::new("section_stress_props")
                 .num_columns(2)
                 .spacing([8.0, 3.0])
@@ -4381,24 +4384,31 @@ fn show_section_stress(app: &mut ViewportApp, ui: &mut egui::Ui, member_idx: usi
                     ui.label("Iz:");
                     ui.label(format!("{:.4e} m\u{2074}", iz));
                     ui.end_row();
-                    ui.label("Equiv. rect:");
-                    ui.label(format!(
-                        "{:.1}\u{00d7}{:.1} mm (y\u{00d7}z)",
-                        dim_y * 1000.0,
-                        dim_z * 1000.0
-                    ));
-                    ui.end_row();
+                    if using_actual {
+                        ui.label("Wy:");
+                        ui.label(format!("{:.4e} m\u{00b3}", wy));
+                        ui.end_row();
+                        ui.label("Wz:");
+                        ui.label(format!("{:.4e} m\u{00b3}", wz));
+                        ui.end_row();
+                    } else {
+                        ui.label("Equiv. rect:");
+                        ui.label(format!(
+                            "{:.1}\u{00d7}{:.1} mm (y\u{00d7}z)",
+                            dim_y * 1000.0,
+                            dim_z * 1000.0
+                        ));
+                        ui.end_row();
+                    }
                 });
 
             ui.separator();
             let n = forces.n;
             let mz = forces.mz;
             let my = forces.my;
-            let half_y = dim_y / 2.0;
-            let half_z = dim_z / 2.0;
             let sigma_axial = n / area;
-            let sigma_mz = mz * half_y / iz;
-            let sigma_my = my * half_z / iy;
+            let sigma_mz = if wz > 0.0 { mz / wz } else { mz * (dim_y / 2.0) / iz };
+            let sigma_my = if wy > 0.0 { my / wy } else { my * (dim_z / 2.0) / iy };
 
             let corners = [
                 ("+y,+z", sigma_axial + sigma_mz + sigma_my),

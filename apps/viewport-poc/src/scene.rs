@@ -584,6 +584,11 @@ pub struct MemberSection {
     /// Torsion constant `J` (m⁴).  Not used by the rectangle derivation today
     /// but carried through for later phases.
     pub j: f64,
+    /// Elastic section modulus about the **strong** axis (m³).
+    /// `Wy = Iz / c_y` where `c_y` is the extreme fibre distance.
+    pub wy: f64,
+    /// Elastic section modulus about the **weak** axis (m³).
+    pub wz: f64,
 }
 
 impl Default for MemberSection {
@@ -595,6 +600,8 @@ impl Default for MemberSection {
             iy: 0.0,
             iz: 0.0,
             j: 0.0,
+            wy: 0.0,
+            wz: 0.0,
         }
     }
 }
@@ -668,6 +675,58 @@ pub fn equivalent_rectangle(area: f64, iy: f64, iz: f64, length: f64) -> (f64, f
     let h = h.clamp(MIN_MEMBER_DIM, max_dim);
     let b = b.clamp(MIN_MEMBER_DIM, max_dim);
     if iz_is_strong { (h, b) } else { (b, h) }
+}
+
+/// Compute elastic section moduli `(Wy, Wz)` for a member.
+///
+/// Tries to look up the actual section definition (e.g. "IPE300") and compute
+/// real moduli via `SectionProperties`.  Falls back to the equivalent-rectangle
+/// approximation when the definition is unavailable or mismatched.
+fn compute_section_moduli(
+    model: &EditModel,
+    member: &crate::edit_model::EditMember,
+    area: f64,
+    iy: f64,
+    iz: f64,
+) -> (f64, f64) {
+    if let Some(sid) = member.section_id
+        && let Some(entry) = model.section(sid)
+    {
+        if let Some(def) = crate::section_def::SectionDef::from_designation(&entry.name)
+            && let Ok((section, geo)) = def.compute_geometry()
+        {
+            let props = section_properties::SectionProperties::from_section(&section);
+            let w_sp_x = props.section_modulus_x();
+            let w_sp_y = props.section_modulus_y();
+            if w_sp_x.is_finite() && w_sp_x > 0.0 && w_sp_y.is_finite() && w_sp_y > 0.0 {
+                // Map section-properties axes to frame local axes by matching I.
+                // frame Iz ≈ section Ix  →  Wz = W_sp_x, Wy = W_sp_y
+                // frame Iz ≈ section Iy  →  Wz = W_sp_y, Wy = W_sp_x
+                let i_sp_x = geo.iy.max(geo.iz);
+                let i_sp_y = geo.iy.min(geo.iz);
+                let frame_strong = iz.max(iy);
+                if (frame_strong - i_sp_x).abs() <= 0.05 * frame_strong {
+                    return (w_sp_y, w_sp_x);
+                }
+                if (frame_strong - i_sp_y).abs() <= 0.05 * frame_strong {
+                    return (w_sp_x, w_sp_y);
+                }
+            }
+        }
+    }
+
+    // Fallback: equivalent rectangle (no clamping — pure I/c).
+    let i_max = iz.max(iy);
+    let h = (12.0 * i_max / area).sqrt();
+    let b = area / h;
+    if !h.is_finite() || !b.is_finite() || h <= 0.0 || b <= 0.0 {
+        return (0.0, 0.0);
+    }
+    if iz >= iy {
+        (iy / (b / 2.0), iz / (h / 2.0))
+    } else {
+        (iy / (h / 2.0), iz / (b / 2.0))
+    }
 }
 
 /// Grey used for a shell face whose contour has **no data** at a corner.
@@ -1007,11 +1066,13 @@ impl ViewportScene {
         let member_sections: Vec<MemberSection> = model
             .members()
             .iter()
-            .map(|m| MemberSection {
-                area: m.section.area(),
-                iy: m.section.iy(),
-                iz: m.section.iz(),
-                j: m.section.j(),
+            .map(|m| {
+                let area = m.section.area();
+                let iy = m.section.iy();
+                let iz = m.section.iz();
+                let j = m.section.j();
+                let (wy, wz) = compute_section_moduli(model, m, area, iy, iz);
+                MemberSection { area, iy, iz, j, wy, wz }
             })
             .collect();
 
