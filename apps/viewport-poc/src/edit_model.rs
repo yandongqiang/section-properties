@@ -408,6 +408,11 @@ impl Default for EditLoadCase {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SupportSpec {
     dofs: [Option<f64>; 6],
+    /// Skew (inclination) angle of the support's local coordinate system
+    /// about the global Z axis [degrees].  `None` = global coordinate system.
+    /// Only meaningful for partial constraints (custom supports); a fully
+    /// fixed or pinned support is rotation-invariant.
+    skew_angle: Option<f64>,
 }
 
 impl Default for SupportSpec {
@@ -421,6 +426,7 @@ impl SupportSpec {
     pub fn fixed() -> Self {
         Self {
             dofs: [Some(0.0); 6],
+            skew_angle: None,
         }
     }
 
@@ -428,17 +434,33 @@ impl SupportSpec {
     pub fn pinned() -> Self {
         Self {
             dofs: [Some(0.0), Some(0.0), Some(0.0), None, None, None],
+            skew_angle: None,
         }
     }
 
     /// Free: no constraints.
     pub fn free() -> Self {
-        Self { dofs: [None; 6] }
+        Self {
+            dofs: [None; 6],
+            skew_angle: None,
+        }
     }
 
-    /// Custom from an explicit DOF array.
+    /// Custom from an explicit DOF array (global coordinate system).
     pub fn custom(dofs: [Option<f64>; 6]) -> Self {
-        Self { dofs }
+        Self {
+            dofs,
+            skew_angle: None,
+        }
+    }
+
+    /// Custom with a skew angle: DOFs are interpreted in a local coordinate
+    /// system rotated `skew_angle` degrees about the global Z axis.
+    pub fn custom_skewed(dofs: [Option<f64>; 6], skew_angle: f64) -> Self {
+        Self {
+            dofs,
+            skew_angle: Some(skew_angle),
+        }
     }
 
     /// Query a specific DOF.
@@ -468,7 +490,7 @@ impl SupportSpec {
 
     /// Is this a free support (no constraints)?
     pub fn is_free(&self) -> bool {
-        self.dofs.iter().all(|d| d.is_none())
+        self.dofs.iter().all(|d| d.is_none()) && self.skew_angle.is_none()
     }
 
     /// Number of constrained DOFs.
@@ -492,6 +514,18 @@ impl SupportSpec {
     /// Raw DOF array (read-only copy).
     pub fn dofs(&self) -> [Option<f64>; 6] {
         self.dofs
+    }
+
+    /// Skew angle of the support's local coordinate system [degrees], or
+    /// `None` if the support uses the global coordinate system.
+    pub fn skew_angle(&self) -> Option<f64> {
+        self.skew_angle
+    }
+
+    /// Set the skew angle: `None` = global system, `Some(deg)` = local system
+    /// rotated `deg` about the global Z axis.
+    pub fn set_skew_angle(&mut self, angle: Option<f64>) {
+        self.skew_angle = angle;
     }
 }
 
@@ -5134,6 +5168,18 @@ impl EditModel {
             } else if spec.is_pinned() {
                 model
                     .pin_node(idx)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            } else if let Some(angle) = spec.skew_angle() {
+                let mut constrained = [false; 6];
+                let mut prescribed = [None; 6];
+                for dof in Dof3D::ALL {
+                    if let Some(value) = spec.dof(dof) {
+                        constrained[dof.index()] = true;
+                        prescribed[dof.index()] = Some(value);
+                    }
+                }
+                model
+                    .add_inclined_support(idx, angle, constrained, prescribed)
                     .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
             } else {
                 for dof in Dof3D::ALL {

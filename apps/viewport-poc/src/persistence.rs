@@ -347,6 +347,11 @@ pub struct SupportFileV1 {
     /// 6 DOF values: `None` = free, `Some(v)` = constrained to v.
     /// Order: Ux, Uy, Uz, Rx, Ry, Rz.
     pub dofs: [Option<f64>; 6],
+    /// Skew angle of the support's local coordinate system about the global Z
+    /// axis [degrees].  `None` = global coordinate system.  When present, the
+    /// `dofs` are interpreted in the rotated local system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skew_angle: Option<f64>,
 }
 
 /// Nodal load DTO.
@@ -945,6 +950,7 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         .map(|(nid, spec)| SupportFileV1 {
             node_id: nid.0,
             dofs: spec.dofs(),
+            skew_angle: spec.skew_angle(),
         })
         .collect();
 
@@ -1126,7 +1132,11 @@ fn dto_to_model(dto: &ModelFileV1) -> Result<EditModel, PersistenceError> {
     let supports: Vec<(NodeId, SupportSpec)> = dto
         .supports
         .iter()
-        .map(|s| (NodeId(s.node_id), SupportSpec::custom(s.dofs)))
+        .map(|s| {
+            let mut spec = SupportSpec::custom(s.dofs);
+            spec.set_skew_angle(s.skew_angle);
+            (NodeId(s.node_id), spec)
+        })
         .collect();
 
     let nodal_loads: Vec<(NodeId, NodalLoadSpec)> = dto
@@ -1228,7 +1238,11 @@ fn dto_v2_to_model(dto: &ModelFileV2) -> Result<EditModel, PersistenceError> {
     let supports: Vec<(NodeId, SupportSpec)> = dto
         .supports
         .iter()
-        .map(|s| (NodeId(s.node_id), SupportSpec::custom(s.dofs)))
+        .map(|s| {
+            let mut spec = SupportSpec::custom(s.dofs);
+            spec.set_skew_angle(s.skew_angle);
+            (NodeId(s.node_id), spec)
+        })
         .collect();
 
     let nodal_loads: Vec<(NodeId, NodalLoadSpec)> = dto
@@ -1367,7 +1381,11 @@ fn dto_v3_to_model(dto: &ModelFileV3) -> Result<EditModel, PersistenceError> {
     let supports: Vec<(NodeId, SupportSpec)> = dto
         .supports
         .iter()
-        .map(|s| (NodeId(s.node_id), SupportSpec::custom(s.dofs)))
+        .map(|s| {
+            let mut spec = SupportSpec::custom(s.dofs);
+            spec.set_skew_angle(s.skew_angle);
+            (NodeId(s.node_id), spec)
+        })
         .collect();
 
     let nodal_loads: Vec<(NodeId, NodalLoadSpec)> = dto
@@ -1779,7 +1797,11 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
     let supports: Vec<(NodeId, SupportSpec)> = dto
         .supports
         .iter()
-        .map(|s| (NodeId(s.node_id), SupportSpec::custom(s.dofs)))
+        .map(|s| {
+            let mut spec = SupportSpec::custom(s.dofs);
+            spec.set_skew_angle(s.skew_angle);
+            (NodeId(s.node_id), spec)
+        })
         .collect();
 
     let load_cases: Vec<EditLoadCase> = dto

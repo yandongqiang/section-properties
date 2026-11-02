@@ -2503,6 +2503,25 @@ fn show_node_geometry(
         if dof_changed {
             support_changed = true;
         }
+
+        let mut use_skew = new_spec.skew_angle().is_some();
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut use_skew, "Skew (rotate about Z)").changed() {
+                new_spec.set_skew_angle(if use_skew { Some(0.0) } else { None });
+                support_changed = true;
+            }
+            if use_skew {
+                let mut angle = new_spec.skew_angle().unwrap_or(0.0);
+                let drag = egui::DragValue::new(&mut angle)
+                    .speed(1.0)
+                    .range(-180.0..=180.0)
+                    .suffix("°");
+                if ui.add(drag).changed() {
+                    new_spec.set_skew_angle(Some(angle));
+                    support_changed = true;
+                }
+            }
+        });
     }
     if clear_clicked {
         if let Some(model) = app.project.model.as_ref() {

@@ -1787,6 +1787,28 @@ pub struct FrameRigidLink {
     pub offset: [f64; 3],
 }
 
+/// An inclined (skew) support that constrains DOFs in a local coordinate
+/// system rotated about the global Z axis by `angle_deg`.
+///
+/// The local axes are `(x', y', z')` where `z' = z` and `(x', y')` is
+/// `(x, y)` rotated by `angle_deg`.  Each of the 6 local DOFs may be
+/// constrained to a prescribed value or left free.
+///
+/// Implemented by rotating the node's 6 DOFs in the global system before
+/// constraint elimination, then rotating the solution back — the same
+/// direct-transformation approach used by the 2-D `inclined_roller`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InclinedSupport3D {
+    /// Node index.
+    pub node_idx: usize,
+    /// Rotation angle about the global Z axis [degrees].
+    pub angle_deg: f64,
+    /// Which local DOFs are constrained: `[Ux', Uy', Uz', Rx', Ry', Rz']`.
+    pub constrained: [bool; 6],
+    /// Prescribed values for constrained DOFs (None → 0.0).
+    pub prescribed: [Option<f64>; 6],
+}
+
 ///
 /// # Snapshot semantics
 ///
@@ -1831,6 +1853,8 @@ pub struct FrameModel3D {
     /// system via the affine transformation `u = T·u_i + c` (see
     /// [`MasterSlaveTransform`]).
     rigid_links: Vec<FrameRigidLink>,
+    /// Inclined (skew) supports — DOFs constrained in a rotated local frame.
+    inclined_supports: Vec<InclinedSupport3D>,
 }
 
 /// How a node's DOF set was established while elements were added.
@@ -1870,6 +1894,7 @@ impl FrameModel3D {
             nodal_masses: Vec::new(),
             node_dof_claims: Vec::new(),
             rigid_links: Vec::new(),
+            inclined_supports: Vec::new(),
         }
     }
 
@@ -1965,6 +1990,57 @@ impl FrameModel3D {
             offset: [sx - mx, sy - my, sz - mz],
         });
         Ok(self.rigid_links.len() - 1)
+    }
+
+    /// Add an inclined (skew) support at a node.
+    ///
+    /// The support constrains DOFs in a local frame rotated about the global Z
+    /// axis by `angle_deg`.  `constrained[d]` selects which of the 6 local
+    /// DOFs `[Ux', Uy', Uz', Rx', Ry', Rz']` are restrained; `prescribed[d]`
+    /// gives the prescribed value (`None` → 0.0).
+    ///
+    /// Returns the index of the support in `self.inclined_supports`.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidNode`] if `node_idx` is out of bounds.
+    /// [`FemError::InvalidModel`] if the node already has an inclined support or
+    /// is a rigid-link slave.
+    pub fn add_inclined_support(
+        &mut self,
+        node_idx: usize,
+        angle_deg: f64,
+        constrained: [bool; 6],
+        prescribed: [Option<f64>; 6],
+    ) -> Result<usize, FemError> {
+        if node_idx >= self.nodes.len() {
+            return Err(FemError::InvalidNode(format!(
+                "inclined support node {node_idx} out of bounds (max {})",
+                self.nodes.len().saturating_sub(1)
+            )));
+        }
+        if self.inclined_supports.iter().any(|s| s.node_idx == node_idx) {
+            return Err(FemError::InvalidModel(format!(
+                "node {node_idx} already has an inclined support"
+            )));
+        }
+        if self.rigid_links.iter().any(|l| l.slave == node_idx) {
+            return Err(FemError::InvalidModel(format!(
+                "node {node_idx} is a rigid-link slave; cannot add inclined support"
+            )));
+        }
+        if !constrained.iter().any(|&c| c) {
+            return Err(FemError::InvalidModel(format!(
+                "inclined support at node {node_idx} constrains no DOFs"
+            )));
+        }
+        self.inclined_supports.push(InclinedSupport3D {
+            node_idx,
+            angle_deg,
+            constrained,
+            prescribed,
+        });
+        Ok(self.inclined_supports.len() - 1)
     }
 
     /// Number of flat shell elements.
@@ -3838,6 +3914,9 @@ pub struct FrameSolver3D {
     /// Master–slave transformation for rigid links, or `None` if the model
     /// has no rigid links (fast path: existing free/constrained partition).
     master_slave: Option<MasterSlaveTransform>,
+    /// Per-node 3×3 rotation matrices for inclined supports, or `None` for
+    /// nodes without rotation.  Applied as block-diag(R, R) on the 6 DOFs.
+    node_rotations: Vec<Option<[[f64; 3]; 3]>>,
 }
 
 impl FrameSolver3D {
@@ -4096,6 +4175,91 @@ impl FrameSolver3D {
         }
         k_global.compress();
 
+        // ── Inclined supports: rotate K_global so local-DOF constraints become
+        // global-axis constraints (P44).  The 3×3 rotation R is about the Z
+        // axis; the 6-DOF transform is Q = block-diag(R, R).  K_rot = Q·K·Qᵀ.
+        let mut node_rotations: Vec<Option<[[f64; 3]; 3]>> = vec![None; model.nodes.len()];
+        let mut inclined_fixed: Vec<(usize, usize, Option<f64>)> = Vec::new();
+
+        if !model.inclined_supports.is_empty() {
+            k_global.compress();
+            let mut k_dense = vec![vec![0.0_f64; n_dof]; n_dof];
+            {
+                let row_ptr = k_global.row_ptr();
+                let csr_cols = k_global.csr_cols();
+                let csr_vals = k_global.csr_vals();
+                for r in 0..n_dof {
+                    for idx in row_ptr[r]..row_ptr[r + 1] {
+                        k_dense[r][csr_cols[idx]] = csr_vals[idx];
+                    }
+                }
+            }
+
+            for sup in &model.inclined_supports {
+                let ni = sup.node_idx;
+                if ni >= model.nodes.len() {
+                    return Err(FemError::InvalidModel(format!(
+                        "inclined support node {ni} out of bounds"
+                    )));
+                }
+                let theta = sup.angle_deg.to_radians();
+                let (c, s) = (theta.cos(), theta.sin());
+                let r_mat = [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]];
+                node_rotations[ni] = Some(r_mat);
+
+                let d0 = dof_map.index(ni, 0);
+                let d1 = dof_map.index(ni, 1);
+                let d2 = dof_map.index(ni, 2);
+                let d3 = dof_map.index(ni, 3);
+                let d4 = dof_map.index(ni, 4);
+                let d5 = dof_map.index(ni, 5);
+                let idxs = [d0, d1, d2, d3, d4, d5];
+
+                // K_rot = Q · K · Qᵀ  where Q = block-diag(R, R).
+                // Apply in two passes: first K' = Q · K (rows), then K_rot = K' · Qᵀ (cols).
+                // Row pass: for each 3-block (trans, rot) of the node's rows.
+                for block_start in [0usize, 3] {
+                    let p = [idxs[block_start], idxs[block_start + 1], idxs[block_start + 2]];
+                    for col in 0..n_dof {
+                        let k0 = k_dense[p[0]][col];
+                        let k1 = k_dense[p[1]][col];
+                        let k2 = k_dense[p[2]][col];
+                        k_dense[p[0]][col] = r_mat[0][0] * k0 + r_mat[0][1] * k1 + r_mat[0][2] * k2;
+                        k_dense[p[1]][col] = r_mat[1][0] * k0 + r_mat[1][1] * k1 + r_mat[1][2] * k2;
+                        k_dense[p[2]][col] = r_mat[2][0] * k0 + r_mat[2][1] * k1 + r_mat[2][2] * k2;
+                    }
+                }
+                // Column pass: for each 3-block of the node's columns.
+                for block_start in [0usize, 3] {
+                    let p = [idxs[block_start], idxs[block_start + 1], idxs[block_start + 2]];
+                    for row in 0..n_dof {
+                        let k0 = k_dense[row][p[0]];
+                        let k1 = k_dense[row][p[1]];
+                        let k2 = k_dense[row][p[2]];
+                        k_dense[row][p[0]] = k0 * r_mat[0][0] + k1 * r_mat[1][0] + k2 * r_mat[2][0];
+                        k_dense[row][p[1]] = k0 * r_mat[0][1] + k1 * r_mat[1][1] + k2 * r_mat[2][1];
+                        k_dense[row][p[2]] = k0 * r_mat[0][2] + k1 * r_mat[1][2] + k2 * r_mat[2][2];
+                    }
+                }
+
+                for (dof, &constrained) in sup.constrained.iter().enumerate() {
+                    if constrained {
+                        inclined_fixed.push((ni, dof, sup.prescribed[dof]));
+                    }
+                }
+            }
+
+            k_global = SparseMatrix::new(n_dof);
+            for r in 0..n_dof {
+                for col in 0..n_dof {
+                    if k_dense[r][col].abs() > 0.0 {
+                        k_global.add(r, col, k_dense[r][col]);
+                    }
+                }
+            }
+            k_global.compress();
+        }
+
         // Singularity guard (algebraic): a free DOF whose row of the
         // unconstrained matrix is empty has no stiffness at all — nothing
         // couples to it — so the system would be singular.  Report it by name
@@ -4103,6 +4267,10 @@ impl FrameSolver3D {
         let fixed_dofs = {
             let mut fixed = vec![false; n_dof];
             for &(node_idx, dof, _value) in &model.fixed_dofs {
+                let idx = dof_map.index(node_idx, dof);
+                fixed[idx] = true;
+            }
+            for &(node_idx, dof, _value) in &inclined_fixed {
                 let idx = dof_map.index(node_idx, dof);
                 fixed[idx] = true;
             }
@@ -4138,7 +4306,7 @@ impl FrameSolver3D {
         // Assemble global load vector from the model's own loads.  The single
         // implementation lives in `assemble_load_vector`, shared with the
         // prepared (pre-factored) path.
-        let (f_global, member_equiv_loads) = model.assemble_load_vector(
+        let (mut f_global, member_equiv_loads) = model.assemble_load_vector(
             &model.nodal_forces,
             &model.member_loads,
             &model.shell_loads,
@@ -4147,11 +4315,39 @@ impl FrameSolver3D {
             &dof_map,
         )?;
 
+        // Rotate f_global for inclined supports: f_rot = Q · f.
+        for (ni, rot) in node_rotations.iter().enumerate() {
+            if let Some(r_mat) = rot {
+                let d0 = dof_map.index(ni, 0);
+                let d1 = dof_map.index(ni, 1);
+                let d2 = dof_map.index(ni, 2);
+                let d3 = dof_map.index(ni, 3);
+                let d4 = dof_map.index(ni, 4);
+                let d5 = dof_map.index(ni, 5);
+                for block_start in [0usize, 3] {
+                    let p = [d0, d1, d2, d3, d4, d5];
+                    let f0 = f_global[p[block_start]];
+                    let f1 = f_global[p[block_start + 1]];
+                    let f2 = f_global[p[block_start + 2]];
+                    f_global[p[block_start]] =
+                        r_mat[0][0] * f0 + r_mat[0][1] * f1 + r_mat[0][2] * f2;
+                    f_global[p[block_start + 1]] =
+                        r_mat[1][0] * f0 + r_mat[1][1] * f1 + r_mat[1][2] * f2;
+                    f_global[p[block_start + 2]] =
+                        r_mat[2][0] * f0 + r_mat[2][1] * f1 + r_mat[2][2] * f2;
+                }
+            }
+        }
+
         // Apply boundary conditions
         let mut prescribed_values = vec![None; n_dof];
         for &(node_idx, dof, value) in &model.fixed_dofs {
             let idx = dof_map.index(node_idx, dof);
             prescribed_values[idx] = Some(value);
+        }
+        for &(node_idx, dof, value) in &inclined_fixed {
+            let idx = dof_map.index(node_idx, dof);
+            prescribed_values[idx] = Some(value.unwrap_or(0.0));
         }
 
         let k_original = k_global.clone();
@@ -4176,12 +4372,36 @@ impl FrameSolver3D {
             solver_selection: SolverSelection::Auto,
             member_equiv_loads,
             master_slave,
+            node_rotations,
         })
     }
 
     /// Configure the solver backend.
     pub fn set_solver(&mut self, selection: SolverSelection) {
         self.solver_selection = selection;
+    }
+
+    /// Back-transform `u_global`, `f_global`, and `k_original` from the rotated
+    /// inclined-support frame to global coordinates (P44).
+    ///
+    /// After solving in the rotated system, the displacement, load, and
+    /// stiffness must be rotated back so that `R = K·u − f` yields reactions
+    /// in global coordinates.  `u = Qᵀ·u_rot`, `f = Qᵀ·f_rot`,
+    /// `K = Qᵀ·K_rot·Q` where `Q = block-diag(R, R)`.
+    fn transform_back_to_global(
+        &self,
+        u_global: &mut [f64],
+        f_global: &mut [f64],
+        k_original: &mut SparseMatrix,
+    ) {
+        transform_back_to_global_impl(
+            &self.node_rotations,
+            &self.dof_map,
+            self.n_dof,
+            u_global,
+            f_global,
+            k_original,
+        );
     }
 
     /// Solve the 3D frame and return an owned analysis result.
@@ -4216,7 +4436,7 @@ impl FrameSolver3D {
             let f_red = ms.reduced_load(&f_global, &kc);
 
             let n_indep = ms.n_indep;
-            let u_global = if n_indep == 0 {
+            let mut u_global = if n_indep == 0 {
                 c
             } else {
                 // Build indep→global mapping for singularity detection.
@@ -4261,13 +4481,16 @@ impl FrameSolver3D {
                 ms.reconstruct(&u_indep, &c)
             };
 
+            let mut k_orig = self.k_original.clone();
+            let mut f_glob = f_global.clone();
+            self.transform_back_to_global(&mut u_global, &mut f_glob, &mut k_orig);
             return recover_frame_result_3d(
                 &self.model,
                 &self.dof_map,
                 &self.fixed_dofs,
-                &self.k_original,
+                &k_orig,
                 u_global,
-                &f_global,
+                &f_glob,
                 &self.member_equiv_loads,
             );
         }
@@ -4371,13 +4594,16 @@ impl FrameSolver3D {
         }
 
         // Recover reactions and internal forces from the displacement field.
+        let mut k_orig = self.k_original.clone();
+        let mut f_glob = f_global.clone();
+        self.transform_back_to_global(&mut u_global, &mut f_glob, &mut k_orig);
         recover_frame_result_3d(
             &self.model,
             &self.dof_map,
             &self.fixed_dofs,
-            &self.k_original,
+            &k_orig,
             u_global,
-            &f_global,
+            &f_glob,
             &self.member_equiv_loads,
         )
     }
@@ -4422,7 +4648,7 @@ impl FrameSolver3D {
             let f_red = ms.reduced_load(&f_global, &kc);
 
             let n_indep = ms.n_indep;
-            let u_global = if n_indep == 0 {
+            let mut u_global = if n_indep == 0 {
                 c
             } else {
                 let mut indep_to_global = vec![usize::MAX; n_indep];
@@ -4465,13 +4691,16 @@ impl FrameSolver3D {
                 ms.reconstruct(&u_indep, &c)
             };
 
+            let mut f_glob = f_global.clone();
+            let mut k_tot = k_total.clone();
+            self.transform_back_to_global(&mut u_global, &mut f_glob, &mut k_tot);
             return recover_frame_result_3d(
                 &self.model,
                 &self.dof_map,
                 &self.fixed_dofs,
-                &k_total,
+                &k_tot,
                 u_global,
-                &f_global,
+                &f_glob,
                 &self.member_equiv_loads,
             );
         }
@@ -4555,13 +4784,16 @@ impl FrameSolver3D {
             }
         }
 
+        let mut f_glob = f_global.clone();
+        let mut k_tot = k_total.clone();
+        self.transform_back_to_global(&mut u_global, &mut f_glob, &mut k_tot);
         recover_frame_result_3d(
             &self.model,
             &self.dof_map,
             &self.fixed_dofs,
-            &k_total,
+            &k_tot,
             u_global,
-            &f_global,
+            &f_glob,
             &self.member_equiv_loads,
         )
     }
@@ -4589,6 +4821,111 @@ impl FrameSolver3D {
 /// - Grounded-spring forces: `−k·u`.
 ///
 /// `u_global` is in the **system layout** of `dof_map`; the returned result is
+/// Back-transform solution vectors and stiffness from inclined-support local
+/// coordinates to the global system: `u = Qᵀ·u_rot`, `f = Qᵀ·f_rot`,
+/// `K = Qᵀ·K_rot·Q`.  Shared by `FrameSolver3D` and `PreparedFrameAnalysis3D`.
+fn transform_back_to_global_impl(
+    node_rotations: &[Option<[[f64; 3]; 3]>],
+    dof_map: &DofMap,
+    n_dof: usize,
+    u_global: &mut [f64],
+    f_global: &mut [f64],
+    k_original: &mut SparseMatrix,
+) {
+    if node_rotations.iter().all(|r| r.is_none()) {
+        return;
+    }
+    let n = n_dof;
+
+    for (ni, rot) in node_rotations.iter().enumerate() {
+        if let Some(r_mat) = rot {
+            let d0 = dof_map.index(ni, 0);
+            let d1 = dof_map.index(ni, 1);
+            let d2 = dof_map.index(ni, 2);
+            let d3 = dof_map.index(ni, 3);
+            let d4 = dof_map.index(ni, 4);
+            let d5 = dof_map.index(ni, 5);
+            let idxs = [d0, d1, d2, d3, d4, d5];
+            for block_start in [0usize, 3] {
+                let p = [idxs[block_start], idxs[block_start + 1], idxs[block_start + 2]];
+                let u0 = u_global[p[0]];
+                let u1 = u_global[p[1]];
+                let u2 = u_global[p[2]];
+                u_global[p[0]] = r_mat[0][0] * u0 + r_mat[1][0] * u1 + r_mat[2][0] * u2;
+                u_global[p[1]] = r_mat[0][1] * u0 + r_mat[1][1] * u1 + r_mat[2][1] * u2;
+                u_global[p[2]] = r_mat[0][2] * u0 + r_mat[1][2] * u1 + r_mat[2][2] * u2;
+                let f0 = f_global[p[0]];
+                let f1 = f_global[p[1]];
+                let f2 = f_global[p[2]];
+                f_global[p[0]] = r_mat[0][0] * f0 + r_mat[1][0] * f1 + r_mat[2][0] * f2;
+                f_global[p[1]] = r_mat[0][1] * f0 + r_mat[1][1] * f1 + r_mat[2][1] * f2;
+                f_global[p[2]] = r_mat[0][2] * f0 + r_mat[1][2] * f1 + r_mat[2][2] * f2;
+            }
+        }
+    }
+
+    k_original.compress();
+    let mut k_dense = vec![vec![0.0_f64; n]; n];
+    {
+        let row_ptr = k_original.row_ptr();
+        let csr_cols = k_original.csr_cols();
+        let csr_vals = k_original.csr_vals();
+        for r in 0..n {
+            for idx in row_ptr[r]..row_ptr[r + 1] {
+                k_dense[r][csr_cols[idx]] = csr_vals[idx];
+            }
+        }
+    }
+    for (ni, rot) in node_rotations.iter().enumerate() {
+        if let Some(r_mat) = rot {
+            let d0 = dof_map.index(ni, 0);
+            let d1 = dof_map.index(ni, 1);
+            let d2 = dof_map.index(ni, 2);
+            let d3 = dof_map.index(ni, 3);
+            let d4 = dof_map.index(ni, 4);
+            let d5 = dof_map.index(ni, 5);
+            let idxs = [d0, d1, d2, d3, d4, d5];
+            for block_start in [0usize, 3] {
+                let p = [idxs[block_start], idxs[block_start + 1], idxs[block_start + 2]];
+                for col in 0..n {
+                    let k0 = k_dense[p[0]][col];
+                    let k1 = k_dense[p[1]][col];
+                    let k2 = k_dense[p[2]][col];
+                    k_dense[p[0]][col] =
+                        r_mat[0][0] * k0 + r_mat[1][0] * k1 + r_mat[2][0] * k2;
+                    k_dense[p[1]][col] =
+                        r_mat[0][1] * k0 + r_mat[1][1] * k1 + r_mat[2][1] * k2;
+                    k_dense[p[2]][col] =
+                        r_mat[0][2] * k0 + r_mat[1][2] * k1 + r_mat[2][2] * k2;
+                }
+            }
+            for block_start in [0usize, 3] {
+                let p = [idxs[block_start], idxs[block_start + 1], idxs[block_start + 2]];
+                for row in 0..n {
+                    let k0 = k_dense[row][p[0]];
+                    let k1 = k_dense[row][p[1]];
+                    let k2 = k_dense[row][p[2]];
+                    k_dense[row][p[0]] =
+                        k0 * r_mat[0][0] + k1 * r_mat[0][1] + k2 * r_mat[0][2];
+                    k_dense[row][p[1]] =
+                        k0 * r_mat[1][0] + k1 * r_mat[1][1] + k2 * r_mat[1][2];
+                    k_dense[row][p[2]] =
+                        k0 * r_mat[2][0] + k1 * r_mat[2][1] + k2 * r_mat[2][2];
+                }
+            }
+        }
+    }
+    *k_original = SparseMatrix::new(n);
+    for r in 0..n {
+        for col in 0..n {
+            if k_dense[r][col].abs() > 0.0 {
+                k_original.add(r, col, k_dense[r][col]);
+            }
+        }
+    }
+    k_original.compress();
+}
+
 /// expanded to the full `6·node + dof` layout (rotational slots of
 /// translations-only nodes are exactly zero).  For the identity map the
 /// expansion is a straight copy, so pre-solid results are bit-identical.
@@ -4875,6 +5212,7 @@ impl FrameModel3D {
                 factored,
                 solver_name,
                 master_slave: frame.master_slave.clone(),
+                node_rotations: frame.node_rotations.clone(),
             });
         }
 
@@ -4965,6 +5303,7 @@ impl FrameModel3D {
             factored,
             solver_name,
             master_slave: None,
+            node_rotations: frame.node_rotations.clone(),
         })
     }
 }
@@ -5009,6 +5348,8 @@ pub struct PreparedFrameAnalysis3D<'a> {
     /// Master–slave transformation for rigid links, or `None` if the model
     /// has no rigid links.
     master_slave: Option<MasterSlaveTransform>,
+    /// Per-node 3×3 rotation matrices for inclined supports (`None` = global).
+    node_rotations: Vec<Option<[[f64; 3]; 3]>>,
 }
 
 impl std::fmt::Debug for PreparedFrameAnalysis3D<'_> {
@@ -5199,6 +5540,22 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
         })
     }
 
+    fn transform_back_to_global(
+        &self,
+        u_global: &mut [f64],
+        f_global: &mut [f64],
+        k_original: &mut SparseMatrix,
+    ) {
+        transform_back_to_global_impl(
+            &self.node_rotations,
+            &self.dof_map,
+            self.n_dof,
+            u_global,
+            f_global,
+            k_original,
+        );
+    }
+
     /// Shared solve path: assemble RHS → reduce → back-substitute → recover.
     fn solve_loads(
         &self,
@@ -5287,7 +5644,7 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
             let f_red = ms.reduced_load(&f_global, &kc);
 
             let n_indep = ms.n_indep;
-            let u_global = if n_indep == 0 {
+            let mut u_global = if n_indep == 0 {
                 c
             } else {
                 let solver = self.factored.as_ref().ok_or_else(|| {
@@ -5312,13 +5669,16 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
                 ms.reconstruct(&u_indep, &c)
             };
 
+            let mut k_orig = self.k_original.clone();
+            let mut f_glob = f_global.clone();
+            self.transform_back_to_global(&mut u_global, &mut f_glob, &mut k_orig);
             return recover_frame_result_3d(
                 self.model,
                 &self.dof_map,
                 &self.fixed_dofs,
-                &self.k_original,
+                &k_orig,
                 u_global,
-                &f_global,
+                &f_glob,
                 &member_equiv_loads,
             );
         }
@@ -5374,13 +5734,16 @@ impl<'a> PreparedFrameAnalysis3D<'a> {
             }
         }
 
+        let mut k_orig = self.k_original.clone();
+        let mut f_glob = f_global.clone();
+        self.transform_back_to_global(&mut u_global, &mut f_glob, &mut k_orig);
         recover_frame_result_3d(
             self.model,
             &self.dof_map,
             &self.fixed_dofs,
-            &self.k_original,
+            &k_orig,
             u_global,
-            &f_global,
+            &f_glob,
             &member_equiv_loads,
         )
     }
