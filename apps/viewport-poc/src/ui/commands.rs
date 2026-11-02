@@ -138,6 +138,8 @@ pub enum Command {
     ToggleGlobalAxes,
     /// Toggle node labels.
     ToggleNodeLabels,
+    /// Toggle element (member/shell/solid) labels.
+    ToggleMemberLabels,
     /// Toggle local axes for the selected member.
     ToggleLocalAxes,
     /// Toggle between the deformed shape and the plain model.
@@ -298,7 +300,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 122] = [
+    pub const ALL: [Command; 123] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -336,6 +338,7 @@ impl Command {
         Command::ToggleGrid,
         Command::ToggleGlobalAxes,
         Command::ToggleNodeLabels,
+        Command::ToggleMemberLabels,
         Command::ToggleLocalAxes,
         Command::ToggleDeformed,
         Command::ToggleDiagrams,
@@ -465,6 +468,7 @@ impl Command {
             Command::ToggleGrid => "view.grid".into(),
             Command::ToggleGlobalAxes => "view.global_axes".into(),
             Command::ToggleNodeLabels => "view.node_labels".into(),
+            Command::ToggleMemberLabels => "view.member_labels".into(),
             Command::ToggleLocalAxes => "view.local_axes".into(),
             Command::ToggleDeformed => "view.deformed".into(),
             Command::ToggleDiagrams => "view.diagrams".into(),
@@ -567,6 +571,7 @@ impl Command {
             Command::ToggleGrid => "Toggle Ground Grid".into(),
             Command::ToggleGlobalAxes => "Toggle Global Axes".into(),
             Command::ToggleNodeLabels => "Toggle Node Labels".into(),
+            Command::ToggleMemberLabels => "Toggle Element Labels".into(),
             Command::ToggleLocalAxes => "Toggle Local Axes".into(),
             Command::ToggleDeformed => "Toggle Deformed Shape".into(),
             Command::ToggleDiagrams => "Toggle Internal-Force Diagrams".into(),
@@ -668,6 +673,7 @@ impl Command {
             | Command::ToggleGrid
             | Command::ToggleGlobalAxes
             | Command::ToggleNodeLabels
+            | Command::ToggleMemberLabels
             | Command::ToggleLocalAxes
             | Command::ToggleDeformed
             | Command::ToggleDiagrams
@@ -1137,6 +1143,9 @@ impl ViewportApp {
             }
             Command::ToggleNodeLabels => {
                 self.display.show_node_labels = !self.display.show_node_labels
+            }
+            Command::ToggleMemberLabels => {
+                self.display.show_member_labels = !self.display.show_member_labels
             }
             Command::ToggleLocalAxes => {
                 self.display.show_local_axes = !self.display.show_local_axes
@@ -2088,8 +2097,8 @@ mod tests {
     // ── P31: measurement tools ─────────────────────────────────────────
 
     #[test]
-    fn all_array_has_122_commands() {
-        assert_eq!(Command::ALL.len(), 122);
+    fn all_array_has_123_commands() {
+        assert_eq!(Command::ALL.len(), 123);
     }
 
     #[test]

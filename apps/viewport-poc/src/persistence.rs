@@ -577,6 +577,8 @@ pub struct DisplayFileV1 {
     pub show_grid: bool,
     pub show_global_axes: bool,
     pub show_node_labels: bool,
+    #[serde(default)]
+    pub show_member_labels: bool,
     pub show_diagrams: bool,
     pub diagram_axial: bool,
     pub diagram_shear: bool,
@@ -606,6 +608,7 @@ impl DisplayFileV1 {
             show_grid: display.show_grid,
             show_global_axes: display.show_global_axes,
             show_node_labels: display.show_node_labels,
+            show_member_labels: display.show_member_labels,
             show_diagrams: display.show_diagrams,
             diagram_axial: display.diagram_axial,
             diagram_shear: display.diagram_shear,
@@ -647,6 +650,7 @@ impl DisplayFileV1 {
         display.show_grid = self.show_grid;
         display.show_global_axes = self.show_global_axes;
         display.show_node_labels = self.show_node_labels;
+        display.show_member_labels = self.show_member_labels;
         display.show_diagrams = self.show_diagrams;
         display.diagram_axial = self.diagram_axial;
         display.diagram_shear = self.diagram_shear;

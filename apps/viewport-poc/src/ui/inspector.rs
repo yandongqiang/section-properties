@@ -2167,6 +2167,7 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
             ui.checkbox(&mut app.display.show_grid, "Ground grid");
             ui.checkbox(&mut app.display.show_global_axes, "Global axes");
             ui.checkbox(&mut app.display.show_node_labels, "Node labels");
+            ui.checkbox(&mut app.display.show_member_labels, "Element labels");
             ui.separator();
             ui.label(theme::body("Internal-force diagrams").strong());
             //  Envelopes draw both per-position bounds (`max` / `min`), so the
