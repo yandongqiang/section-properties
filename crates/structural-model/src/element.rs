@@ -77,6 +77,12 @@ pub struct Member {
     /// Optional rigid end offsets. `None` means no offsets.
     #[serde(default)]
     pub offsets: Option<RigidEndOffsets>,
+    /// Optional end-j section for tapered (non-prismatic) members.
+    ///
+    /// References a second entry in the section table.  `None` means the
+    /// member is uniform (constant `section` along its length).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_j: Option<SectionId>,
 }
 
 impl Member {
@@ -100,6 +106,7 @@ impl Member {
             ref_vec: None,
             releases: None,
             offsets: None,
+            section_j: None,
         }
     }
 

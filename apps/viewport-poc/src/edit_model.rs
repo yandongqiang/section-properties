@@ -11,8 +11,8 @@
 use std::collections::HashMap;
 
 use structural_analysis::{
-    Dof3D, EndReleases3D, FrameModel3D, FrameSection3D, NodeDofSet, SelfWeightStatus,
-    SolidMaterial, SpringStiffness,
+    Dof3D, EndReleases3D, FrameModel3D, FrameSection3D, NodeDofSet, RigidEndOffsets3D,
+    SelfWeightStatus, SolidMaterial, SpringStiffness,
 };
 use structural_model::{MaterialId, SectionId};
 
@@ -135,6 +135,13 @@ pub struct EditMember {
     /// The offset vector is from the node to the flexible end.  Default:
     /// all zero (flexible ends at the nodes).
     pub offsets: [f64; 6],
+    /// Optional end-j section for tapered (non-prismatic) members.
+    ///
+    /// `None` for uniform members (constant `section` along the length).
+    /// `Some` → section properties linearly interpolated between `section`
+    /// (node i) and `section_j` (node j); stiffness computed by Gauss
+    /// quadrature.
+    pub section_j: Option<FrameSection3D>,
     /// Model-owned section table entry, when linked.
     ///
     /// `None` for legacy documents (v1–v4 carry only scalars) and after a
@@ -2893,6 +2900,7 @@ impl EditModel {
                 density: DEFAULT_DENSITY,
                 releases: m.releases,
                 offsets: [0.0; 6],
+                section_j: None,
                 section_id: None,
                 material_id: None,
             })
@@ -3006,6 +3014,18 @@ impl EditModel {
             }
             for &o in &m.offsets {
                 o.to_bits().hash(&mut hasher);
+            }
+            match &m.section_j {
+                None => 0u8.hash(&mut hasher),
+                Some(s) => {
+                    1u8.hash(&mut hasher);
+                    s.E().to_bits().hash(&mut hasher);
+                    s.G().to_bits().hash(&mut hasher);
+                    s.area().to_bits().hash(&mut hasher);
+                    s.iy().to_bits().hash(&mut hasher);
+                    s.iz().to_bits().hash(&mut hasher);
+                    s.j().to_bits().hash(&mut hasher);
+                }
             }
         }
         // Load cases (IDs, names, self-weight flags).
@@ -3501,6 +3521,7 @@ impl EditModel {
             density: DEFAULT_DENSITY,
             releases: [false; 12],
             offsets: [0.0; 6],
+            section_j: None,
             section_id: Some(section_id),
             material_id: Some(material_id),
         });
@@ -4089,6 +4110,36 @@ impl EditModel {
     /// A member's rigid end offsets, or `None` if it does not exist.
     pub fn member_offsets(&self, id: MemberId) -> Option<[f64; 6]> {
         self.member(id).map(|m| m.offsets)
+    }
+
+    /// Set the end-j section for a tapered (non-prismatic) member.
+    ///
+    /// Pass `None` to revert to a uniform member.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::MemberNotFound`].
+    pub fn set_member_section_j(
+        &mut self,
+        id: MemberId,
+        section_j: Option<FrameSection3D>,
+    ) -> Result<(), EditError> {
+        let m = self
+            .members
+            .iter_mut()
+            .find(|m| m.id == id)
+            .ok_or(EditError::MemberNotFound(id))?;
+        if m.section_j == section_j {
+            return Ok(());
+        }
+        m.section_j = section_j;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// A member's end-j section, or `None` if uniform / not found.
+    pub fn member_section_j(&self, id: MemberId) -> Option<FrameSection3D> {
+        self.member(id).and_then(|m| m.section_j)
     }
 
     // ── Construction stages ─────────────────────────────────────────────
@@ -5257,12 +5308,31 @@ impl EditModel {
             let nj = *id_to_idx
                 .get(&member.node_j)
                 .ok_or(EditError::NodeNotFound(member.node_j))?;
-            let idx = model
-                .add_member(ni, nj, member.section, member.ref_vec)
-                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            let idx = if let Some(sec_j) = member.section_j {
+                model
+                    .add_member_with_tapered_section(
+                        ni, nj, member.section, sec_j, member.ref_vec,
+                    )
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?
+            } else {
+                model
+                    .add_member(ni, nj, member.section, member.ref_vec)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?
+            };
             model
                 .set_member_releases(idx, EndReleases3D::from_array(member.releases))
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            if member.offsets.iter().any(|&v| v != 0.0) {
+                model
+                    .set_member_offsets(
+                        idx,
+                        RigidEndOffsets3D {
+                            start: [member.offsets[0], member.offsets[1], member.offsets[2]],
+                            end: [member.offsets[3], member.offsets[4], member.offsets[5]],
+                        },
+                    )
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
         }
 
         // Shells share the frame's global DOF, so a shell node and a member
@@ -5611,12 +5681,31 @@ impl EditModel {
             let nj = *id_to_idx
                 .get(&member.node_j)
                 .ok_or(EditError::NodeNotFound(member.node_j))?;
-            let idx = model
-                .add_member(ni, nj, member.section, member.ref_vec)
-                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            let idx = if let Some(sec_j) = member.section_j {
+                model
+                    .add_member_with_tapered_section(
+                        ni, nj, member.section, sec_j, member.ref_vec,
+                    )
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?
+            } else {
+                model
+                    .add_member(ni, nj, member.section, member.ref_vec)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?
+            };
             model
                 .set_member_releases(idx, EndReleases3D::from_array(member.releases))
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            if member.offsets.iter().any(|&v| v != 0.0) {
+                model
+                    .set_member_offsets(
+                        idx,
+                        RigidEndOffsets3D {
+                            start: [member.offsets[0], member.offsets[1], member.offsets[2]],
+                            end: [member.offsets[3], member.offsets[4], member.offsets[5]],
+                        },
+                    )
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
             member_id_to_idx.insert(member.id, idx);
         }
 

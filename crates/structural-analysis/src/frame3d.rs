@@ -182,7 +182,7 @@ use section_properties::fea::{
 /// `j` is the Saint-Venant torsional constant, *not* the polar second moment
 /// of area. For non-circular sections, use the value from a torsion analysis
 /// (e.g. `WarpingProperties.j`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameSection3D {
     E: f64,
     G: f64,
@@ -390,6 +390,14 @@ pub struct FrameElement3D {
     node_i: usize,
     node_j: usize,
     section: FrameSection3D,
+    /// Optional end-j section for tapered (non-prismatic) members.
+    ///
+    /// When `None` the member is uniform (constant `section` along its
+    /// length) and the analytical stiffness formula is used.  When `Some`,
+    /// section properties are linearly interpolated between `section` (at
+    /// node i) and `section_j` (at node j), and the stiffness is computed
+    /// by 3-point Gauss–Legendre quadrature.
+    section_j: Option<FrameSection3D>,
     ref_vec: [f64; 3],
     releases: EndReleases3D,
     offsets: RigidEndOffsets3D,
@@ -641,6 +649,7 @@ impl FrameElement3D {
             node_i,
             node_j,
             section,
+            section_j: None,
             ref_vec,
             releases,
             offsets: RigidEndOffsets3D::zero(),
@@ -651,6 +660,29 @@ impl FrameElement3D {
     pub fn with_offsets(mut self, offsets: RigidEndOffsets3D) -> Self {
         self.offsets = offsets;
         self
+    }
+
+    /// Set the end-j section for a tapered (non-prismatic) member (builder
+    /// pattern).  `section` remains the start (i-end) section; properties are
+    /// linearly interpolated along the length.
+    pub fn with_tapered_section(mut self, section_j: FrameSection3D) -> Self {
+        self.section_j = Some(section_j);
+        self
+    }
+
+    /// The end-j section, or `None` for a uniform member.
+    pub fn section_j(&self) -> Option<&FrameSection3D> {
+        self.section_j.as_ref()
+    }
+
+    /// Whether this element has a tapered (non-uniform) section.
+    pub fn is_tapered(&self) -> bool {
+        self.section_j.is_some()
+    }
+
+    /// Set or clear the end-j section.
+    pub fn set_tapered_section(&mut self, section_j: Option<FrameSection3D>) {
+        self.section_j = section_j;
     }
 
     /// Start node index.
@@ -810,6 +842,11 @@ impl FrameElement3D {
             )));
         }
 
+        // Tapered (non-prismatic) member: use Gauss–Legendre quadrature.
+        if let Some(sec_j) = self.section_j {
+            return self.tapered_local_stiffness(L, sec_j);
+        }
+
         let E = self.section.E;
         let G = self.section.G;
         let A = self.section.area;
@@ -892,6 +929,131 @@ impl FrameElement3D {
                     return Err(FemError::InvalidInput(format!(
                         "stiffness matrix entry [{i}][{j}] is non-finite: {} \
                          (E={E}, G={G}, A={A}, Iy={Iy}, Iz={Iz}, J={J}, L={L})",
+                        k[i][j]
+                    )));
+                }
+            }
+        }
+
+        Ok(k)
+    }
+
+    /// Tapered (non-prismatic) 12×12 local stiffness via Gauss–Legendre
+    /// quadrature.
+    ///
+    /// Section stiffness products (EA, GJ, EIy, EIz) are linearly
+    /// interpolated between `self.section` (node i, ξ=0) and `sec_j`
+    /// (node j, ξ=1).  Axial and torsional terms use the exact
+    /// trapezoidal value (linear integrand → arithmetic mean).  Bending
+    /// terms use 3-point Gauss–Legendre on [0,1], which is exact for the
+    /// cubic polynomial arising from (linear EI) × (linear N'') ×
+    /// (linear N'').
+    ///
+    /// When `sec_j` equals `self.section` the result is bit-identical to
+    /// the analytical formula (up to floating-point rounding).
+    fn tapered_local_stiffness(
+        &self,
+        L: f64,
+        sec_j: FrameSection3D,
+    ) -> Result<[[f64; 12]; 12], FemError> {
+        let sec_i = self.section;
+
+        let ea_i = sec_i.E * sec_i.area;
+        let ea_j = sec_j.E * sec_j.area;
+        let gj_i = sec_i.G * sec_i.j;
+        let gj_j = sec_j.G * sec_j.j;
+        let eiy_i = sec_i.E * sec_i.iy;
+        let eiy_j = sec_j.E * sec_j.iy;
+        let eiz_i = sec_i.E * sec_i.iz;
+        let eiz_j = sec_j.E * sec_j.iz;
+
+        let mut k = [[0.0f64; 12]; 12];
+
+        // --- Axial (DOFs 0, 6): exact trapezoidal ---
+        let ea_avg = 0.5 * (ea_i + ea_j);
+        k[0][0] = ea_avg / L;
+        k[0][6] = -ea_avg / L;
+        k[6][0] = -ea_avg / L;
+        k[6][6] = ea_avg / L;
+
+        // --- Torsion (DOFs 3, 9): exact trapezoidal ---
+        let gj_avg = 0.5 * (gj_i + gj_j);
+        k[3][3] = gj_avg / L;
+        k[3][9] = -gj_avg / L;
+        k[9][3] = -gj_avg / L;
+        k[9][9] = gj_avg / L;
+
+        // --- Bending: 3-point Gauss–Legendre on [0,1] ---
+        let sqrt_3_5 = (3.0_f64 / 5.0_f64).sqrt();
+        let gps = [
+            0.5 * (1.0 - sqrt_3_5),
+            0.5,
+            0.5 * (1.0 + sqrt_3_5),
+        ];
+        let wts = [5.0 / 18.0, 4.0 / 9.0, 5.0 / 18.0];
+
+        let l2 = L * L;
+
+        // Hermite shape-function second derivatives w.r.t. x (ξ = x/L).
+        let n2dd = |xi: f64| -> [f64; 4] {
+            [
+                (-6.0 + 12.0 * xi) / l2,
+                (-4.0 + 6.0 * xi) / L,
+                (6.0 - 12.0 * xi) / l2,
+                (-2.0 + 6.0 * xi) / L,
+            ]
+        };
+
+        // 4×4 bending base matrix: M[a][b] = L·∫₀¹ EI(ξ)·Na''·Nb'' dξ
+        let bending = |ei_i: f64, ei_j: f64| -> [[f64; 4]; 4] {
+            let mut m = [[0.0f64; 4]; 4];
+            for g in 0..3usize {
+                let xi = gps[g];
+                let w = wts[g];
+                let ei = ei_i + (ei_j - ei_i) * xi;
+                let dd = n2dd(xi);
+                for a in 0..4usize {
+                    for b in 0..4usize {
+                        m[a][b] += w * ei * dd[a] * dd[b];
+                    }
+                }
+            }
+            for a in 0..4usize {
+                for b in 0..4usize {
+                    m[a][b] *= L;
+                }
+            }
+            m
+        };
+
+        // Bending about local z (Iz, x-y plane): DOFs 1, 5, 7, 11
+        // θz = +dv/dx → signs [+, +, +, +]
+        let mz = bending(eiz_i, eiz_j);
+        let dofs_z = [1usize, 5, 7, 11];
+        let signs_z = [1.0, 1.0, 1.0, 1.0];
+        for a in 0..4usize {
+            for b in 0..4usize {
+                k[dofs_z[a]][dofs_z[b]] = signs_z[a] * signs_z[b] * mz[a][b];
+            }
+        }
+
+        // Bending about local y (Iy, x-z plane): DOFs 2, 4, 8, 10
+        // θy = -dw/dx → signs [+, -, +, -]
+        let my = bending(eiy_i, eiy_j);
+        let dofs_y = [2usize, 4, 8, 10];
+        let signs_y = [1.0, -1.0, 1.0, -1.0];
+        for a in 0..4usize {
+            for b in 0..4usize {
+                k[dofs_y[a]][dofs_y[b]] = signs_y[a] * signs_y[b] * my[a][b];
+            }
+        }
+
+        for i in 0..12usize {
+            for j in 0..12usize {
+                if !k[i][j].is_finite() {
+                    return Err(FemError::InvalidInput(format!(
+                        "tapered stiffness matrix entry [{i}][{j}] is non-finite: \
+                         {} (L={L})",
                         k[i][j]
                     )));
                 }
@@ -2918,6 +3080,46 @@ impl FrameModel3D {
         self.claim_node_full(node_j, &format!("member {}", self.members.len()))?;
         let element = FrameElement3D::with_releases(node_i, node_j, section, ref_vec, EndReleases3D::none())?
             .with_offsets(offsets);
+        let idx = self.members.len();
+        self.members.push(element);
+        self.member_mass_per_length.push(0.0);
+        Ok(idx)
+    }
+
+    /// Add a 3D frame member with a tapered (non-prismatic) section.
+    ///
+    /// `section` is the section at node i (ξ=0) and `section_j` is the
+    /// section at node j (ξ=1).  Section stiffness products are linearly
+    /// interpolated along the member length.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`add_member`](Self::add_member).
+    pub fn add_member_with_tapered_section(
+        &mut self,
+        node_i: usize,
+        node_j: usize,
+        section: FrameSection3D,
+        section_j: FrameSection3D,
+        ref_vec: [f64; 3],
+    ) -> Result<usize, FemError> {
+        let n = self.nodes.len();
+        if node_i >= n {
+            return Err(FemError::InvalidNode(format!(
+                "node_i {node_i} out of bounds (max {})",
+                n.saturating_sub(1)
+            )));
+        }
+        if node_j >= n {
+            return Err(FemError::InvalidNode(format!(
+                "node_j {node_j} out of bounds (max {})",
+                n.saturating_sub(1)
+            )));
+        }
+        self.claim_node_full(node_i, &format!("member {}", self.members.len()))?;
+        self.claim_node_full(node_j, &format!("member {}", self.members.len()))?;
+        let element = FrameElement3D::new(node_i, node_j, section, ref_vec)?
+            .with_tapered_section(section_j);
         let idx = self.members.len();
         self.members.push(element);
         self.member_mass_per_length.push(0.0);

@@ -671,6 +671,16 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
                 j: [member.offsets[3], member.offsets[4], member.offsets[5]],
             });
         }
+        if let Some(sec_j) = member.section_j {
+            v5.section_j = Some(intern_section(
+                &mut model,
+                &mut sections,
+                sec_j.area(),
+                sec_j.iy(),
+                sec_j.iz(),
+                sec_j.j(),
+            ));
+        }
         if let Err(error) = model.insert_member(v5) {
             report.add("member.id", 1, format!("member {}: {error}", member.id.0));
         }
@@ -1503,6 +1513,24 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             trusses += 1;
         }
 
+        let section_j = if let Some(sj_id) = member.section_j {
+            let (area, iy, iz, j) =
+                lookup_baked(sj_id).ok_or(BridgeError::MissingSection {
+                    member: member.id.0,
+                    section: sj_id.0,
+                })?;
+            Some(
+                structural_analysis::FrameSection3D::new(e, g, area, iy, iz, j).map_err(|error| {
+                    BridgeError::InvalidSection {
+                        member: member.id.0,
+                        detail: format!("{error:?}"),
+                    }
+                })?,
+            )
+        } else {
+            None
+        };
+
         members.push(EditMember {
             id: MemberId(to_u32(member.id.0, "member")?),
             node_i: NodeId(to_u32(member.start.0, "node")?),
@@ -1512,6 +1540,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             density: rho,
             releases,
             offsets,
+            section_j,
             section_id: Some(member.section),
             material_id: Some(member.material),
         });

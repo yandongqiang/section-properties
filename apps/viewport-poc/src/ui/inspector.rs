@@ -2950,6 +2950,107 @@ fn show_member_geometry(
         }
     });
 
+    //  ──── Tapered section (end j) ————————————————————————————————————————————————————————————————————————————————————————
+    ui.collapsing("Tapered Section", |ui| {
+        let current = app
+            .project
+            .model
+            .as_ref()
+            .and_then(|m| m.member_section_j(id));
+        let mut enabled = current.is_some();
+        let mut sec_vals = current.map(|s| {
+            [
+                s.E(),
+                s.G(),
+                s.area(),
+                s.iy(),
+                s.iz(),
+                s.j(),
+            ]
+        })
+        .unwrap_or_else(|| {
+            let s = app
+                .project
+                .model
+                .as_ref()
+                .and_then(|m| m.member(id))
+                .map(|m| m.section)
+                .unwrap_or_else(|| {
+                    structural_analysis::FrameSection3D::new(
+                        200e9, 80e9, 1e-3, 2e-6, 1e-6, 3e-6,
+                    ).unwrap()
+                });
+            [s.E(), s.G(), s.area(), s.iy(), s.iz(), s.j()]
+        });
+
+        if ui.checkbox(&mut enabled, "Tapered (non-prismatic)").changed() && !enabled {
+            if let Some(model) = app.project.model.as_ref() {
+                let mut candidate = model.clone();
+                if candidate.set_member_section_j(id, None).is_ok() {
+                    app.commit_edit(candidate, format!("Clear tapered M{}", id.0));
+                }
+            }
+            return;
+        }
+
+        if !enabled {
+            ui.label(
+                theme::small("Uniform section — constant along the member.")
+                    .color(TextPalette::for_theme(app.dark_mode).help),
+            );
+            return;
+        }
+
+        let mut changed = false;
+        egui::Grid::new("member_tapered_grid")
+            .num_columns(2)
+            .spacing([10.0, 3.0])
+            .show(ui, |ui| {
+                for (label, idx) in [
+                    ("E", 0usize),
+                    ("G", 1),
+                    ("Area", 2),
+                    ("Iy", 3),
+                    ("Iz", 4),
+                    ("J", 5),
+                ] {
+                    ui.label(format!("{label}:"));
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut sec_vals[idx])
+                                .speed(0.01)
+                                .range(1e-12..=1e12),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    ui.end_row();
+                }
+            });
+
+        if changed && let Some(model) = app.project.model.as_ref() {
+            let mut candidate = model.clone();
+            match structural_analysis::FrameSection3D::new(
+                sec_vals[0],
+                sec_vals[1],
+                sec_vals[2],
+                sec_vals[3],
+                sec_vals[4],
+                sec_vals[5],
+            ) {
+                Ok(sec) => {
+                    if candidate.set_member_section_j(id, Some(sec)).is_ok() {
+                        app.commit_edit(candidate, format!("Tapered M{}", id.0));
+                    }
+                }
+                Err(e) => app
+                    .messages
+                    .push(viewport_poc::app_state::AppMessage::error(format!("{e:?}"))),
+            }
+        }
+    });
+
     // ──── Reference vector editing ————
     ui.collapsing("Reference Vector", |ui| {
         egui::Grid::new("member_refvec_grid")
@@ -5128,6 +5229,67 @@ mod tests {
         assert_eq!(
             app.project.model.as_ref().unwrap().member_offsets(mid),
             Some([0.0; 6])
+        );
+    }
+
+    // ── Member tapered section (inspector surface) ──
+
+    #[test]
+    fn tapered_panel_draws_and_edits_the_model() {
+        use viewport_poc::edit_model::SupportSpec;
+        let (mut app, _) = beam_app();
+        let a = app.project.model.as_ref().unwrap().nodes()[0].id;
+        {
+            let m = app.project.model.as_mut().unwrap();
+            m.set_support(a, SupportSpec::fixed()).unwrap();
+        }
+        let mid = app.project.model.as_ref().unwrap().members()[0].id;
+        app.select_only(SelectionState::Member(mid));
+        app.module = WorkModule::Model;
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            show_inspector(&mut app, ctx);
+        });
+
+        let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
+
+        let sec_j = structural_analysis::FrameSection3D::new(
+            200e9, 80e9, 2e-3, 4e-6, 2e-6, 6e-6,
+        )
+        .unwrap();
+        {
+            let model = app.project.model.as_ref().unwrap();
+            let mut candidate = model.clone();
+            candidate.set_member_section_j(mid, Some(sec_j)).unwrap();
+            app.commit_edit(candidate, "Tapered M0");
+        }
+        let restored = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .member_section_j(mid)
+            .expect("section_j should be set");
+        assert!((restored.area() - 2e-3).abs() < 1e-15);
+        assert_ne!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            fingerprint
+        );
+        app.do_undo();
+        assert!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .member_section_j(mid)
+                .is_none()
         );
     }
 

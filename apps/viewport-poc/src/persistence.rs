@@ -157,6 +157,10 @@ pub struct MemberFileV4 {
     /// coordinates (metres).  Default: all zero.
     #[serde(default)]
     pub offsets: [f64; 6],
+    /// End-j section for tapered members: `[E, G, area, iy, iz, j]`.
+    /// `None` (or omitted) for uniform members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_j: Option<[f64; 6]>,
 }
 
 /// Model data within a project file (version 4).
@@ -934,6 +938,9 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
             j: m.section.j(),
             releases: m.releases,
             offsets: m.offsets,
+            section_j: m.section_j.map(|s| {
+                [s.E(), s.G(), s.area(), s.iy(), s.iz(), s.j()]
+            }),
         })
         .collect();
 
@@ -1130,6 +1137,7 @@ fn dto_to_model(dto: &ModelFileV1) -> Result<EditModel, PersistenceError> {
             density: DEFAULT_DENSITY,
             releases: [false; 12],
             offsets: [0.0; 6],
+            section_j: None,
             section_id: None,
             material_id: None,
         })
@@ -1237,6 +1245,7 @@ fn dto_v2_to_model(dto: &ModelFileV2) -> Result<EditModel, PersistenceError> {
             density: DEFAULT_DENSITY,
             releases: [false; 12],
             offsets: [0.0; 6],
+            section_j: None,
             section_id: None,
             material_id: None,
         })
@@ -1381,6 +1390,7 @@ fn dto_v3_to_model(dto: &ModelFileV3) -> Result<EditModel, PersistenceError> {
             density: DEFAULT_DENSITY,
             releases: [false; 12],
             offsets: [0.0; 6],
+            section_j: None,
             section_id: None,
             material_id: None,
         })
@@ -1491,6 +1501,33 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         supports: dto.supports.clone(),
         nodal_loads: Vec::new(),
     })?;
+
+    // ── Validate tapered section_j fields (V4-only) ──
+    for m in &dto.members {
+        if let Some(sj) = &m.section_j {
+            for (label, val) in [
+                ("E_j", sj[0]),
+                ("G_j", sj[1]),
+                ("area_j", sj[2]),
+                ("Iy_j", sj[3]),
+                ("Iz_j", sj[4]),
+                ("J_j", sj[5]),
+            ] {
+                if !val.is_finite() {
+                    return Err(V(format!(
+                        "member {} has non-finite tapered section {}",
+                        m.id, label
+                    )));
+                }
+                if val <= 0.0 {
+                    return Err(V(format!(
+                        "member {} has non-positive tapered section {} = {}",
+                        m.id, label, val
+                    )));
+                }
+            }
+        }
+    }
 
     let node_exists = |id: u32| dto.nodes.iter().any(|n| n.id == id);
     let member_exists = |id: u32| dto.members.iter().any(|m| m.id == id);
@@ -1798,6 +1835,10 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
             density: density_of(MemberId(m.id)),
             releases: m.releases,
             offsets: m.offsets,
+            section_j: m.section_j.as_ref().map(|s| {
+                FrameSection3D::new(s[0], s[1], s[2], s[3], s[4], s[5])
+                    .expect("validated above")
+            }),
             section_id: None,
             material_id: None,
         })
@@ -4078,6 +4119,37 @@ mod tests {
         assert_eq!(back.fingerprint(), m.fingerprint());
 
         // A model with zero offsets has a different fingerprint.
+        let mut m0 = EditModel::new();
+        let a0 = m0.add_node(0.0, 0.0, 0.0).unwrap();
+        let b0 = m0.add_node(6.0, 0.0, 0.0).unwrap();
+        m0.add_member(a0, b0).unwrap();
+        assert_ne!(back.fingerprint(), m0.fingerprint());
+    }
+
+    /// Tapered section_j survives a v5 save/load round-trip.
+    #[test]
+    fn v4_round_trips_tapered_section() {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(6.0, 0.0, 0.0).unwrap();
+        let mem = m.add_member(a, b).unwrap();
+        let sec_j = FrameSection3D::new(200e9, 80e9, 2e-2, 3e-4, 4e-4, 5e-4).unwrap();
+        m.set_member_section_j(mem, Some(sec_j)).unwrap();
+
+        let json = serialize_project(&m).unwrap();
+        assert!(json.contains("\"version\": 5"), "{json}");
+        let back = deserialize_project(&json).unwrap();
+
+        let restored = back.member_section_j(mem).expect("section_j should survive");
+        assert!((restored.E() - 200e9).abs() < 1e-3);
+        assert!((restored.G() - 80e9).abs() < 1e-3);
+        assert!((restored.area() - 2e-2).abs() < 1e-15);
+        assert!((restored.iy() - 3e-4).abs() < 1e-15);
+        assert!((restored.iz() - 4e-4).abs() < 1e-15);
+        assert!((restored.j() - 5e-4).abs() < 1e-15);
+
+        assert_eq!(back.fingerprint(), m.fingerprint());
+
         let mut m0 = EditModel::new();
         let a0 = m0.add_node(0.0, 0.0, 0.0).unwrap();
         let b0 = m0.add_node(6.0, 0.0, 0.0).unwrap();

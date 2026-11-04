@@ -872,6 +872,17 @@ fn validate_member(model: &Model, member: &Member, errors: &mut Vec<ModelError>)
             field: "section",
         });
     }
+    if let Some(sj_id) = member.section_j {
+        if model.section(sj_id).is_none() {
+            errors.push(ModelError::DanglingReference {
+                source: EntityKind::Member,
+                source_id: member.id.0,
+                target: EntityKind::Section,
+                target_id: sj_id.0,
+                field: "section_j",
+            });
+        }
+    }
     if model.material(member.material).is_none() {
         errors.push(ModelError::DanglingReference {
             source: EntityKind::Member,
