@@ -113,6 +113,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod aisc360;
 pub mod concrete;
 pub mod connection;
 pub mod en1993;
@@ -131,6 +132,10 @@ pub enum DesignCode {
     Gb50017,
     /// EN 1993-1-1:2005, *Eurocode 3: Design of steel structures* (subset).
     En1993,
+    /// AISC 360-22, *Specification for Structural Steel Buildings* — LRFD.
+    Aisc360Lrfd,
+    /// AISC 360-22, *Specification for Structural Steel Buildings* — ASD.
+    Aisc360Asd,
 }
 
 impl fmt::Display for DesignCode {
@@ -138,6 +143,8 @@ impl fmt::Display for DesignCode {
         match self {
             Self::Gb50017 => f.write_str("GB 50017-2017"),
             Self::En1993 => f.write_str("EN 1993-1-1:2005"),
+            Self::Aisc360Lrfd => f.write_str("AISC 360-22 LRFD"),
+            Self::Aisc360Asd => f.write_str("AISC 360-22 ASD"),
         }
     }
 }
@@ -499,6 +506,8 @@ pub fn check_member(input: &DesignInput) -> Result<MemberDesignReport, DesignErr
     match input.code {
         DesignCode::Gb50017 => Ok(gb50017::check(input)),
         DesignCode::En1993 => Ok(en1993::check(input)),
+        DesignCode::Aisc360Lrfd => Ok(aisc360::check_lrfd(input)),
+        DesignCode::Aisc360Asd => Ok(aisc360::check_asd(input)),
     }
 }
 

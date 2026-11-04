@@ -284,6 +284,8 @@ struct ViewportApp {
     stability_check: Option<viewport_poc::model_check::StabilityReport>,
     /// Auto lateral load (seismic / wind) generator state.
     lateral_load: LateralLoadState,
+    /// User-selected steel design code override (`None` = auto-detect).
+    steel_design_code: Option<design_codes::DesignCode>,
     /// Combination currently open in the combination term editor.
     editing_combination: Option<viewport_poc::edit_model::LoadCaseId>,
     /// Staged combination terms `(case, factor)` for the term editor; the

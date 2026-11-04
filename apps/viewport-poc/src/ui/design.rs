@@ -134,8 +134,51 @@ pub fn rows(run: &DesignRun) -> Vec<Row> {
 ///
 /// Shows why it cannot run instead of an empty table when there is no model or
 /// no current result — the same policy as the Results tables.
-pub fn design_view(app: &ViewportApp, ui: &mut egui::Ui) {
+pub fn design_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
+    if app.project.model.is_none() {
+        ui.label("No model loaded");
+        return;
+    };
+
+    // ── Steel design code selector ───────────────────────────────────
+    ui.horizontal(|ui| {
+        ui.label("Steel code:");
+        let label = match app.steel_design_code {
+            None => "Auto (material name)",
+            Some(design_codes::DesignCode::Gb50017) => "GB 50017",
+            Some(design_codes::DesignCode::En1993) => "EN 1993",
+            Some(design_codes::DesignCode::Aisc360Lrfd) => "AISC 360 LRFD",
+            Some(design_codes::DesignCode::Aisc360Asd) => "AISC 360 ASD",
+        };
+        egui::ComboBox::from_id_salt("steel_design_code")
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut app.steel_design_code, None, "Auto (material name)");
+                ui.selectable_value(
+                    &mut app.steel_design_code,
+                    Some(design_codes::DesignCode::Gb50017),
+                    "GB 50017",
+                );
+                ui.selectable_value(
+                    &mut app.steel_design_code,
+                    Some(design_codes::DesignCode::En1993),
+                    "EN 1993",
+                );
+                ui.selectable_value(
+                    &mut app.steel_design_code,
+                    Some(design_codes::DesignCode::Aisc360Lrfd),
+                    "AISC 360 LRFD",
+                );
+                ui.selectable_value(
+                    &mut app.steel_design_code,
+                    Some(design_codes::DesignCode::Aisc360Asd),
+                    "AISC 360 ASD",
+                );
+            });
+    });
+    ui.separator();
+
     let Some(model) = app.project.model.as_ref() else {
         ui.label("No model loaded");
         return;
@@ -186,6 +229,7 @@ pub fn design_view(app: &ViewportApp, ui: &mut egui::Ui) {
         fy: app.project.steel_fy(),
         gamma_r: RESISTANCE_FACTOR,
         effective_length_factor: [app.project.steel_k_y(), app.project.steel_k_z()],
+        steel_code: app.steel_design_code,
         ..Default::default()
     };
     let run = run_design_checks_with(model, result, &scope, &settings);
@@ -926,7 +970,7 @@ mod tests {
         let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
         let output = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| design_view(&app, ui));
+                egui::ScrollArea::vertical().show(ui, |ui| design_view(&mut app, ui));
             });
         });
         let mut painted = String::new();
@@ -951,7 +995,7 @@ mod tests {
     }
 
     /// Draw `design_view` once headlessly and return every string it painted.
-    fn rendered_view(app: &ViewportApp) -> String {
+    fn rendered_view(app: &mut ViewportApp) -> String {
         let ctx = egui::Context::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -985,7 +1029,7 @@ mod tests {
             std::path::PathBuf::from("unused-settings.json"),
             None,
         );
-        let painted = rendered_view(&app);
+        let painted = rendered_view(&mut app);
         assert!(
             painted.contains("No model loaded"),
             "the panel must say there is no model; painted: {painted}"
@@ -993,7 +1037,7 @@ mod tests {
 
         app.project
             .load_model("portal".to_string(), PresetModel::Portal.build_edit());
-        let painted = rendered_view(&app);
+        let painted = rendered_view(&mut app);
         assert!(
             painted.contains("no current result"),
             "the panel must ask for a solve; painted: {painted}"

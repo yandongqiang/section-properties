@@ -120,6 +120,7 @@ impl ViewportApp {
             stress_xi: 0.5,
             stability_check: None,
             lateral_load: Default::default(),
+            steel_design_code: None,
             four_view: false,
             active_viewport: 0,
             viewport_cameras: {

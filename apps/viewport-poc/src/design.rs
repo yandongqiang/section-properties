@@ -187,6 +187,10 @@ pub struct DesignSettings {
     pub rho_tension: f64,
     /// Concrete shear reinforcement ratio `A_sv/(b·s)`, default 0.25 %.
     pub rho_shear: f64,
+    /// Override the steel design code.  `None` = auto-detect from material
+    /// name (`"(EN)"` → EN 1993, `"(AISC-LRFD)"` → AISC LRFD,
+    /// `"(AISC-ASD)"` → AISC ASD, else GB 50017).
+    pub steel_code: Option<design_codes::DesignCode>,
 }
 
 impl Default for DesignSettings {
@@ -199,6 +203,7 @@ impl Default for DesignSettings {
             gamma_m_timber: 1.25,
             rho_tension: 0.01,
             rho_shear: 0.0025,
+            steel_code: None,
         }
     }
 }
@@ -546,8 +551,14 @@ pub fn run_design_checks_with(
                         length,
                     );
                     input.effective_length_factor = settings.effective_length_factor;
-                    if material_name.contains("(EN)") {
+                    if let Some(code) = settings.steel_code {
+                        input.code = code;
+                    } else if material_name.contains("(EN)") {
                         input.code = design_codes::DesignCode::En1993;
+                    } else if material_name.contains("(AISC-LRFD)") {
+                        input.code = design_codes::DesignCode::Aisc360Lrfd;
+                    } else if material_name.contains("(AISC-ASD)") {
+                        input.code = design_codes::DesignCode::Aisc360Asd;
                     }
                     let Ok(report) = check_member(&input) else {
                         continue;
