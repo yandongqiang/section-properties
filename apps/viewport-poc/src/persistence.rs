@@ -153,6 +153,10 @@ pub struct MemberFileV4 {
     /// ux_j, uy_j, uz_j, rx_j, ry_j, rz_j)`.
     #[serde(default, deserialize_with = "deserialize_releases")]
     pub releases: [bool; 12],
+    /// Rigid end offsets `(ix, iy, iz, jx, jy, jz)` in local member
+    /// coordinates (metres).  Default: all zero.
+    #[serde(default)]
+    pub offsets: [f64; 6],
 }
 
 /// Model data within a project file (version 4).
@@ -929,6 +933,7 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
             iz: m.section.iz(),
             j: m.section.j(),
             releases: m.releases,
+            offsets: m.offsets,
         })
         .collect();
 
@@ -1124,6 +1129,7 @@ fn dto_to_model(dto: &ModelFileV1) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
             releases: [false; 12],
+            offsets: [0.0; 6],
             section_id: None,
             material_id: None,
         })
@@ -1230,6 +1236,7 @@ fn dto_v2_to_model(dto: &ModelFileV2) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
             releases: [false; 12],
+            offsets: [0.0; 6],
             section_id: None,
             material_id: None,
         })
@@ -1373,6 +1380,7 @@ fn dto_v3_to_model(dto: &ModelFileV3) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
             releases: [false; 12],
+            offsets: [0.0; 6],
             section_id: None,
             material_id: None,
         })
@@ -1789,6 +1797,7 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: density_of(MemberId(m.id)),
             releases: m.releases,
+            offsets: m.offsets,
             section_id: None,
             material_id: None,
         })
@@ -4040,6 +4049,40 @@ mod tests {
 
         // The restored model solves identically (same fingerprint).
         assert_eq!(back.fingerprint(), m.fingerprint());
+    }
+
+    /// Rigid end offsets survive a v5 save/load round-trip and contribute to
+    /// the fingerprint so that two models differing only in offsets are
+    /// distinguished.
+    #[test]
+    fn v4_round_trips_rigid_end_offsets() {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(6.0, 0.0, 0.0).unwrap();
+        let mem = m.add_member(a, b).unwrap();
+        // Non-trivial offsets at both ends: end i = (0.5, 0.0, 0.0),
+        // end j = (-0.5, 0.1, -0.1).
+        m.set_member_offsets(mem, [0.5, 0.0, 0.0, -0.5, 0.1, -0.1])
+            .unwrap();
+
+        let json = serialize_project(&m).unwrap();
+        assert!(json.contains("\"version\": 5"), "{json}");
+        let back = deserialize_project(&json).unwrap();
+
+        // Offsets survive exactly.
+        assert_eq!(
+            back.member_offsets(mem),
+            Some([0.5, 0.0, 0.0, -0.5, 0.1, -0.1])
+        );
+        // The restored model solves identically (same fingerprint).
+        assert_eq!(back.fingerprint(), m.fingerprint());
+
+        // A model with zero offsets has a different fingerprint.
+        let mut m0 = EditModel::new();
+        let a0 = m0.add_node(0.0, 0.0, 0.0).unwrap();
+        let b0 = m0.add_node(6.0, 0.0, 0.0).unwrap();
+        m0.add_member(a0, b0).unwrap();
+        assert_ne!(back.fingerprint(), m0.fingerprint());
     }
 
     /// A model with one linear and one envelope combination keeps both kinds,

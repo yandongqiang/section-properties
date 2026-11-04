@@ -2850,6 +2850,63 @@ fn show_member_geometry(
         }
     });
 
+    //  ──── Rigid end offsets ————————————————————————————————————————————————————————————————————————————————————————
+    ui.collapsing("Rigid End Offsets", |ui| {
+        let current = app
+            .project
+            .model
+            .as_ref()
+            .and_then(|m| m.member_offsets(id))
+            .unwrap_or([0.0; 6]);
+        let mut offsets = current;
+        let mut changed = false;
+        egui::Grid::new("member_offset_grid")
+            .num_columns(4)
+            .spacing([10.0, 3.0])
+            .show(ui, |ui| {
+                ui.strong("");
+                ui.strong("x");
+                ui.strong("y");
+                ui.strong("z");
+                ui.end_row();
+                for (label, base) in [("End i", 0usize), ("End j", 3usize)] {
+                    ui.strong(label);
+                    for k in 0..3 {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut offsets[base + k])
+                                    .speed(0.01)
+                                    .suffix(" m"),
+                            )
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        if offsets.iter().all(|&v| v == 0.0) {
+            ui.label(
+                theme::small("No rigid zones — flexible ends at the nodes.")
+                    .color(TextPalette::for_theme(app.dark_mode).help),
+            );
+        }
+        if changed && let Some(model) = app.project.model.as_ref() {
+            let mut candidate = model.clone();
+            match candidate.set_member_offsets(id, offsets) {
+                Ok(()) => {
+                    if candidate.revision() != model.revision() {
+                        app.commit_edit(candidate, format!("Offsets M{}", id.0));
+                    }
+                }
+                Err(e) => app
+                    .messages
+                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
+            }
+        }
+    });
+
     // ──── Reference vector editing ————
     ui.collapsing("Reference Vector", |ui| {
         egui::Grid::new("member_refvec_grid")
@@ -4978,6 +5035,56 @@ mod tests {
         assert_eq!(
             app.project.model.as_ref().unwrap().member_releases(mid),
             Some([false; 12])
+        );
+    }
+
+    // ── Member rigid end offsets (inspector surface) ──
+
+    #[test]
+    fn offset_panel_draws_and_edits_the_model() {
+        use viewport_poc::edit_model::SupportSpec;
+        let (mut app, _) = beam_app();
+        let a = app.project.model.as_ref().unwrap().nodes()[0].id;
+        {
+            let m = app.project.model.as_mut().unwrap();
+            m.set_support(a, SupportSpec::fixed()).unwrap();
+        }
+        let mid = app.project.model.as_ref().unwrap().members()[0].id;
+        app.select_only(SelectionState::Member(mid));
+        app.module = WorkModule::Model;
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            show_inspector(&mut app, ctx);
+        });
+
+        let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
+
+        let offsets = [0.1, 0.0, 0.0, -0.2, 0.0, 0.0];
+        {
+            let model = app.project.model.as_ref().unwrap();
+            let mut candidate = model.clone();
+            candidate.set_member_offsets(mid, offsets).unwrap();
+            app.commit_edit(candidate, "Offsets M0");
+        }
+        assert_eq!(
+            app.project.model.as_ref().unwrap().member_offsets(mid),
+            Some(offsets)
+        );
+        assert_ne!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            fingerprint
+        );
+        app.do_undo();
+        assert_eq!(
+            app.project.model.as_ref().unwrap().member_offsets(mid),
+            Some([0.0; 6])
         );
     }
 

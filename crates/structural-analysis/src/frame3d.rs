@@ -392,6 +392,40 @@ pub struct FrameElement3D {
     section: FrameSection3D,
     ref_vec: [f64; 3],
     releases: EndReleases3D,
+    offsets: RigidEndOffsets3D,
+}
+
+/// Rigid end offsets for a 3-D frame element, in local member coordinates.
+///
+/// `start` is the offset vector from node `i` to the flexible-end `i'`;
+/// `end` is the offset vector from node `j` to the flexible-end `j'`.
+/// The region between the node and the flexible end is perfectly rigid
+/// (a "rigid zone").  Components are `[local x, local y, local z]` in
+/// metres.
+///
+/// When both offsets are zero the element behaves identically to one
+/// without offsets.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RigidEndOffsets3D {
+    /// Offset at the start (i) end, `[local x, local y, local z]` in metres.
+    pub start: [f64; 3],
+    /// Offset at the end (j) end, `[local x, local y, local z]` in metres.
+    pub end: [f64; 3],
+}
+
+impl RigidEndOffsets3D {
+    /// No offset — flexible ends coincide with the nodes (default).
+    pub const fn zero() -> Self {
+        Self {
+            start: [0.0, 0.0, 0.0],
+            end: [0.0, 0.0, 0.0],
+        }
+    }
+
+    /// Whether both ends have zero offset.
+    pub fn is_zero(&self) -> bool {
+        self.start.iter().all(|v| *v == 0.0) && self.end.iter().all(|v| *v == 0.0)
+    }
 }
 
 /// End releases for a 3-D frame element.
@@ -609,7 +643,14 @@ impl FrameElement3D {
             section,
             ref_vec,
             releases,
+            offsets: RigidEndOffsets3D::zero(),
         })
+    }
+
+    /// Set the rigid end offsets for this element (builder pattern).
+    pub fn with_offsets(mut self, offsets: RigidEndOffsets3D) -> Self {
+        self.offsets = offsets;
+        self
     }
 
     /// Start node index.
@@ -635,6 +676,14 @@ impl FrameElement3D {
     /// Replace the rotational end releases.
     pub fn set_releases(&mut self, releases: EndReleases3D) {
         self.releases = releases;
+    }
+    /// Rigid end offsets (default: zero — flexible ends at the nodes).
+    pub fn offsets(&self) -> RigidEndOffsets3D {
+        self.offsets
+    }
+    /// Replace the rigid end offsets.
+    pub fn set_offsets(&mut self, offsets: RigidEndOffsets3D) {
+        self.offsets = offsets;
     }
 
     /// Element length from node coordinates.
@@ -1025,13 +1074,54 @@ impl FrameElement3D {
         Ok(T)
     }
 
-    /// Compute the 12×12 element stiffness matrix in **global** coordinates,
-    /// with the element's end releases applied.
+    /// Compute the 12×12 rigid-end-offset transformation matrix `C` in
+    /// **local** coordinates.
     ///
-    /// `K_global = Tᵀ · K_condensed · T`, with the DOF order
-    /// `[ux_i, uy_i, uz_i, rx_i, ry_i, rz_i, ux_j, uy_j, uz_j, rx_j, ry_j, rz_j]`
-    /// (global axes).  Identical to the un-released `Tᵀ·K_local·T` when the
-    /// element has no releases.
+    /// Maps local **node** DOFs to local **flexible-end** DOFs:
+    /// `u_flex = C · u_node`.  When the offsets are zero `C` is the identity.
+    ///
+    /// The matrix is block-diagonal with two 6×6 blocks:
+    ///
+    /// ```text
+    /// C_i = [ I   skew(r_i) ]    (u_flex_i = u_node_i + θ_i × r_i)
+    ///       [ 0   I          ]    (θ_flex_i = θ_node_i)
+    /// ```
+    ///
+    /// where `skew(r)·θ = θ × r`.
+    pub fn offset_transformation_matrix(&self) -> [[f64; 12]; 12] {
+        let mut C = [[0.0f64; 12]; 12];
+        // Identity on the diagonal
+        for i in 0..12 {
+            C[i][i] = 1.0;
+        }
+        // skew(r) blocks: rows 0..3 (translation) × cols 3..6 (rotation) for each end
+        for end in 0..2 {
+            let r = if end == 0 { self.offsets.start } else { self.offsets.end };
+            let t_off = end * 6; // translation row offset
+            let r_off = end * 6 + 3; // rotation col offset
+            // skew(r) = [ 0    r_z  -r_y ]
+            //           [ -r_z  0    r_x ]
+            //           [ r_y  -r_x  0   ]
+            C[t_off + 0][r_off + 0] = 0.0;
+            C[t_off + 0][r_off + 1] = r[2];
+            C[t_off + 0][r_off + 2] = -r[1];
+            C[t_off + 1][r_off + 0] = -r[2];
+            C[t_off + 1][r_off + 1] = 0.0;
+            C[t_off + 1][r_off + 2] = r[0];
+            C[t_off + 2][r_off + 0] = r[1];
+            C[t_off + 2][r_off + 1] = -r[0];
+            C[t_off + 2][r_off + 2] = 0.0;
+        }
+        C
+    }
+
+    /// Compute the 12×12 element stiffness matrix in **global** coordinates,
+    /// with the element's end releases and rigid end offsets applied.
+    ///
+    /// `K_global = (C·T)ᵀ · K_condensed · (C·T)`, where `T` is the
+    /// direction-cosine transformation and `C` is the rigid-end-offset
+    /// transformation.  Identical to the un-released, un-offset
+    /// `Tᵀ·K_local·T` when the element has no releases and zero offsets.
     ///
     /// # Errors
     ///
@@ -1041,17 +1131,48 @@ impl FrameElement3D {
         pi: (f64, f64, f64),
         pj: (f64, f64, f64),
     ) -> Result<[[f64; 12]; 12], FemError> {
-        let k_local = self.stiffness_with_releases(pi, pj)?;
         let T = self.transformation_matrix(pi, pj)?;
+        let C = self.offset_transformation_matrix();
 
-        // K_global = T^T * K_local * T
+        // When offsets are present, compute K_local using the flexible
+        // length (node-to-node distance minus the axial offset components).
+        // The local axes are still defined by the node positions; only the
+        // element length passed to the stiffness routine changes.
+        let (x_hat, y_hat, z_hat) = self.local_axes(pi, pj)?;
+        let off_i = self.offsets.start;
+        let off_j = self.offsets.end;
+        let pi_flex = (
+            pi.0 + x_hat[0] * off_i[0] + y_hat[0] * off_i[1] + z_hat[0] * off_i[2],
+            pi.1 + x_hat[1] * off_i[0] + y_hat[1] * off_i[1] + z_hat[1] * off_i[2],
+            pi.2 + x_hat[2] * off_i[0] + y_hat[2] * off_i[1] + z_hat[2] * off_i[2],
+        );
+        let pj_flex = (
+            pj.0 + x_hat[0] * off_j[0] + y_hat[0] * off_j[1] + z_hat[0] * off_j[2],
+            pj.1 + x_hat[1] * off_j[0] + y_hat[1] * off_j[1] + z_hat[1] * off_j[2],
+            pj.2 + x_hat[2] * off_j[0] + y_hat[2] * off_j[1] + z_hat[2] * off_j[2],
+        );
+        let k_local = self.stiffness_with_releases(pi_flex, pj_flex)?;
+
+        // Combined transform: TC = C · T  (12×12)
+        let mut TC = [[0.0f64; 12]; 12];
+        for i in 0..12 {
+            for j in 0..12 {
+                let mut sum = 0.0;
+                for k in 0..12 {
+                    sum += C[i][k] * T[k][j];
+                }
+                TC[i][j] = sum;
+            }
+        }
+
+        // K_global = TC^T * K_local * TC
         let mut k_global = [[0.0f64; 12]; 12];
         for i in 0..12 {
             for j in 0..12 {
                 let mut sum = 0.0;
                 for k in 0..12 {
                     for l in 0..12 {
-                        sum += T[k][i] * k_local[k][l] * T[l][j];
+                        sum += TC[k][i] * k_local[k][l] * TC[l][j];
                     }
                 }
                 k_global[i][j] = sum;
@@ -2764,6 +2885,45 @@ impl FrameModel3D {
         Ok(idx)
     }
 
+    /// Add a 3D frame member with rigid end offsets.
+    ///
+    /// Like [`add_member`](Self::add_member) but assigns [`RigidEndOffsets3D`]
+    /// to the element.  Use [`RigidEndOffsets3D::zero`] for no offset.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`add_member`](Self::add_member).
+    pub fn add_member_with_offsets(
+        &mut self,
+        node_i: usize,
+        node_j: usize,
+        section: FrameSection3D,
+        ref_vec: [f64; 3],
+        offsets: RigidEndOffsets3D,
+    ) -> Result<usize, FemError> {
+        let n = self.nodes.len();
+        if node_i >= n {
+            return Err(FemError::InvalidNode(format!(
+                "node_i {node_i} out of bounds (max {})",
+                n.saturating_sub(1)
+            )));
+        }
+        if node_j >= n {
+            return Err(FemError::InvalidNode(format!(
+                "node_j {node_j} out of bounds (max {})",
+                n.saturating_sub(1)
+            )));
+        }
+        self.claim_node_full(node_i, &format!("member {}", self.members.len()))?;
+        self.claim_node_full(node_j, &format!("member {}", self.members.len()))?;
+        let element = FrameElement3D::with_releases(node_i, node_j, section, ref_vec, EndReleases3D::none())?
+            .with_offsets(offsets);
+        let idx = self.members.len();
+        self.members.push(element);
+        self.member_mass_per_length.push(0.0);
+        Ok(idx)
+    }
+
     /// Set the rotational end releases of member `member_idx`.
     ///
     /// See [`EndReleases3D`]: a released rotation transmits no moment at that
@@ -2791,6 +2951,31 @@ impl FrameModel3D {
     /// bounds.
     pub fn member_releases(&self, member_idx: usize) -> Option<EndReleases3D> {
         self.members.get(member_idx).map(|m| m.releases())
+    }
+
+    /// Set the rigid end offsets of member `member_idx`.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidMember`] if `member_idx` is out of bounds.
+    pub fn set_member_offsets(
+        &mut self,
+        member_idx: usize,
+        offsets: RigidEndOffsets3D,
+    ) -> Result<(), FemError> {
+        let max = self.members.len().saturating_sub(1);
+        if member_idx > max {
+            return Err(FemError::InvalidMember(format!(
+                "member {member_idx} out of bounds (max {max})"
+            )));
+        }
+        self.members[member_idx].set_offsets(offsets);
+        Ok(())
+    }
+
+    /// Rigid end offsets of member `member_idx`, or `None` if out of bounds.
+    pub fn member_offsets(&self, member_idx: usize) -> Option<RigidEndOffsets3D> {
+        self.members.get(member_idx).map(|m| m.offsets())
     }
 
     // --- Per-node DOF sets -------------------------------------------------
@@ -3474,8 +3659,25 @@ pub fn solve_p_delta_iterative(
             let m = &self.members[mid];
             let pi = self.nodes[m.node_i].coords();
             let pj = self.nodes[m.node_j].coords();
-            let L = m.length(pi, pj);
-            let mut f_eq_local = load.equivalent_nodal_loads_with_section(L, m.section());
+            let T = m.transformation_matrix(pi, pj)?;
+            let C = m.offset_transformation_matrix();
+
+            // Use flexible-end positions for length-dependent calculations.
+            let (x_hat, y_hat, z_hat) = m.local_axes(pi, pj)?;
+            let off_i = m.offsets.start;
+            let off_j = m.offsets.end;
+            let pi_flex = (
+                pi.0 + x_hat[0] * off_i[0] + y_hat[0] * off_i[1] + z_hat[0] * off_i[2],
+                pi.1 + x_hat[1] * off_i[0] + y_hat[1] * off_i[1] + z_hat[1] * off_i[2],
+                pi.2 + x_hat[2] * off_i[0] + y_hat[2] * off_i[1] + z_hat[2] * off_i[2],
+            );
+            let pj_flex = (
+                pj.0 + x_hat[0] * off_j[0] + y_hat[0] * off_j[1] + z_hat[0] * off_j[2],
+                pj.1 + x_hat[1] * off_j[0] + y_hat[1] * off_j[1] + z_hat[1] * off_j[2],
+                pj.2 + x_hat[2] * off_j[0] + y_hat[2] * off_j[1] + z_hat[2] * off_j[2],
+            );
+            let L_flex = m.length(pi_flex, pj_flex);
+            let mut f_eq_local = load.equivalent_nodal_loads_with_section(L_flex, m.section());
             for i in 0..12 {
                 if !f_eq_local[i].is_finite() {
                     return Err(FemError::InvalidInput(format!(
@@ -3489,7 +3691,7 @@ pub fn solve_p_delta_iterative(
             // End releases condense the consistent load vector too: the
             // released rotations pick up their share of fixed-end moments.
             if !m.releases().is_empty() {
-                let k_local = m.local_stiffness(pi, pj)?;
+                let k_local = m.local_stiffness(pi_flex, pj_flex)?;
                 f_eq_local = m.condense_equivalent_loads(f_eq_local, &k_local);
             }
 
@@ -3498,8 +3700,16 @@ pub fn solve_p_delta_iterative(
                 member_equiv_loads[mid][i] += f_eq_local[i];
             }
 
-            // Transform to global: f_eq_global = Tᵀ · f_eq_local, then scatter
-            let T = m.transformation_matrix(pi, pj)?;
+            // Transform to global: f_eq_global = (C·T)ᵀ · f_eq_local
+            //                          = Tᵀ · Cᵀ · f_eq_local, then scatter
+            // f_eq_node_local = C^T · f_eq_local (transfer flexible-end forces
+            // to node-level forces through the rigid zones)
+            let mut f_eq_node_local = [0.0f64; 12];
+            for i in 0..12 {
+                for j in 0..12 {
+                    f_eq_node_local[i] += C[j][i] * f_eq_local[j];
+                }
+            }
             let dof_map = [
                 map.index(m.node_i, 0),
                 map.index(m.node_i, 1),
@@ -3517,7 +3727,7 @@ pub fn solve_p_delta_iterative(
             for a in 0..12 {
                 let mut f_global_a = 0.0;
                 for b in 0..12 {
-                    f_global_a += T[b][a] * f_eq_local[b];
+                    f_global_a += T[b][a] * f_eq_node_local[b];
                 }
                 f_global[dof_map[a]] += f_global_a;
             }
@@ -4953,8 +5163,24 @@ fn recover_frame_result_3d(
         // matrix has zero rows/columns at the released DOFs, so a hinge
         // end reports exactly zero moment (and the sibling-side forces
         // already carry the hinge's effect).
-        let k_local = m.stiffness_with_releases(pi, pj)?;
         let T = m.transformation_matrix(pi, pj)?;
+        let C = m.offset_transformation_matrix();
+
+        // Use flexible-end positions for K_local (same as global_stiffness).
+        let (x_hat, y_hat, z_hat) = m.local_axes(pi, pj)?;
+        let off_i = m.offsets.start;
+        let off_j = m.offsets.end;
+        let pi_flex = (
+            pi.0 + x_hat[0] * off_i[0] + y_hat[0] * off_i[1] + z_hat[0] * off_i[2],
+            pi.1 + x_hat[1] * off_i[0] + y_hat[1] * off_i[1] + z_hat[1] * off_i[2],
+            pi.2 + x_hat[2] * off_i[0] + y_hat[2] * off_i[1] + z_hat[2] * off_i[2],
+        );
+        let pj_flex = (
+            pj.0 + x_hat[0] * off_j[0] + y_hat[0] * off_j[1] + z_hat[0] * off_j[2],
+            pj.1 + x_hat[1] * off_j[0] + y_hat[1] * off_j[1] + z_hat[1] * off_j[2],
+            pj.2 + x_hat[2] * off_j[0] + y_hat[2] * off_j[1] + z_hat[2] * off_j[2],
+        );
+        let k_local = m.stiffness_with_releases(pi_flex, pj_flex)?;
 
         // Extract 12 global DOFs for this member (through the DofMap)
         let u_global_e: [f64; 12] = [
@@ -4972,15 +5198,24 @@ fn recover_frame_result_3d(
             u_global[dof_map.index(m.node_j, 5)],
         ];
 
-        // Transform to local: u_local = T · u_global
-        let mut u_local = [0.0f64; 12];
+        // Transform to local node: u_local_node = T · u_global
+        let mut u_local_node = [0.0f64; 12];
         for i in 0..12 {
             for j in 0..12 {
-                u_local[i] += T[i][j] * u_global_e[j];
+                u_local_node[i] += T[i][j] * u_global_e[j];
             }
         }
 
-        // Local end forces: f_local = K_local · u_local − f_eq_local
+        // Apply rigid end offsets: u_local_flex = C · u_local_node
+        let mut u_local_flex = [0.0f64; 12];
+        for i in 0..12 {
+            for j in 0..12 {
+                u_local_flex[i] += C[i][j] * u_local_node[j];
+            }
+        }
+
+        // Local end forces at flexible ends:
+        // f_local = K_local · u_local_flex − f_eq_local
         // The equivalent load correction accounts for distributed member
         // loads. Without member loads f_eq_local = 0 and this reduces to
         // the Phase 134 formula.  A released rotation transmits no
@@ -4988,7 +5223,7 @@ fn recover_frame_result_3d(
         let mut f_local = [0.0f64; 12];
         for i in 0..12 {
             for j in 0..12 {
-                f_local[i] += k_local[i][j] * u_local[j];
+                f_local[i] += k_local[i][j] * u_local_flex[j];
             }
             f_local[i] -= member_equiv_loads[member_idx][i];
         }

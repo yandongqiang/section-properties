@@ -142,7 +142,7 @@ use structural_analysis::{
     EnvelopeSource, FrameEnvelope3D, FrameLoadCase3D, FrameLoadCombination3D, FrameMemberLoad,
     FrameModel3D, FrameShellBodyLoad, FrameShellLoad, FrameSolidLoad, SpringStiffness,
 };
-use structural_model::EndReleases;
+use structural_model::{EndReleases, RigidEndOffsets};
 use structural_model::{
     CombinationKind, Connector, DatabaseSection, Dof as V5Dof, ElementKind, IdCounters, LoadCase,
     LoadCaseKind, LoadCombination, LoadDirection, LoadId, Material, MaterialId, Member, MemberLoad,
@@ -664,6 +664,12 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
                 member.releases[11],
             ];
             v5.releases = Some(EndReleases { i, j });
+        }
+        if member.offsets.iter().any(|&v| v != 0.0) {
+            v5.offsets = Some(RigidEndOffsets {
+                i: [member.offsets[0], member.offsets[1], member.offsets[2]],
+                j: [member.offsets[3], member.offsets[4], member.offsets[5]],
+            });
         }
         if let Err(error) = model.insert_member(v5) {
             report.add("member.id", 1, format!("member {}: {error}", member.id.0));
@@ -1404,7 +1410,6 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     // ── Members ───────────────────────────────────────────────────────
     let mut members = Vec::with_capacity(model.members().len());
     let mut trusses = 0usize;
-    let mut offsets = 0usize;
     for member in model.members() {
         let start = model.node(member.start).ok_or(BridgeError::MissingNode {
             member: member.id.0,
@@ -1462,14 +1467,17 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             releases[10] = released.j[4];
             releases[11] = released.j[5];
         }
+        let mut offsets = [0.0; 6];
+        if let Some(off) = member.offsets {
+            offsets[0] = off.i[0];
+            offsets[1] = off.i[1];
+            offsets[2] = off.i[2];
+            offsets[3] = off.j[0];
+            offsets[4] = off.j[1];
+            offsets[5] = off.j[2];
+        }
         if member.kind == ElementKind::Truss {
             trusses += 1;
-        }
-        if let Some(offset) = member.offsets
-            && (offset.i.iter().any(|value| *value != 0.0)
-                || offset.j.iter().any(|value| *value != 0.0))
-        {
-            offsets += 1;
         }
 
         members.push(EditMember {
@@ -1480,6 +1488,7 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
             section,
             density: rho,
             releases,
+            offsets,
             section_id: Some(member.section),
             material_id: Some(member.material),
         });
@@ -1488,11 +1497,6 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
         "member.kind",
         trusses,
         "the app has frame members only; truss members become frames",
-    );
-    report.add(
-        "member.offsets",
-        offsets,
-        "the app has no rigid end offsets; non-zero offsets are dropped",
     );
 
     // ── Load cases and combinations ───────────────────────────────────
@@ -3172,7 +3176,6 @@ mod tests {
         let report = apply_to_edit(&mut edit, &model).expect("apply");
         for field in [
             "stories",
-            "member.offsets",
             "member_load.trapezoid",
             "member_load.direction",
             "ground_spring.name",
@@ -3208,6 +3211,10 @@ mod tests {
         // The one remaining uniform load (local components) still arrives.
         assert_eq!(edit.member_uniform_loads_all().len(), 0);
         assert_eq!(edit.members().len(), 1);
+        // Offsets are now represented — verify round-trip.
+        let m = edit.members().first().expect("member");
+        assert!((m.offsets[0] - 0.1).abs() < 1e-15);
+        assert!((m.offsets[4] - 0.1).abs() < 1e-15);
     }
 
     #[test]

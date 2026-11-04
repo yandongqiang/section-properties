@@ -235,7 +235,7 @@ pub use crate::frame::{
 pub use crate::frame3d::{
     Dof3D, EndReleases3D, FrameAnalysisResult3D, FrameElement3D, FrameMemberLoad, FrameModel3D,
     FrameNode3D, FrameSection3D, FrameShellBodyLoad, FrameShellLoad, FrameSolidLoad, FrameSolver3D,
-    FrameSpring, PreparedFrameAnalysis3D, SelfWeightStatus,
+    FrameSpring, PreparedFrameAnalysis3D, RigidEndOffsets3D, SelfWeightStatus,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 pub use crate::loadcase3d::{

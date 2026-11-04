@@ -109,6 +109,13 @@ pub struct EditMember {
     /// A released rotation transmits no moment at that end (a pin) — see
     /// [`EndReleases3D`].  Default: fully rigid.
     pub releases: [bool; 12],
+    /// Rigid end offsets in local member coordinates (metres).
+    ///
+    /// Flat array: `[ix, iy, iz, jx, jy, jz]` where the first three are the
+    /// offset at the start (i) end and the last three at the end (j) end.
+    /// The offset vector is from the node to the flexible end.  Default:
+    /// all zero (flexible ends at the nodes).
+    pub offsets: [f64; 6],
     /// Model-owned section table entry, when linked.
     ///
     /// `None` for legacy documents (v1–v4 carry only scalars) and after a
@@ -2857,6 +2864,7 @@ impl EditModel {
                 section: m.section,
                 density: DEFAULT_DENSITY,
                 releases: m.releases,
+                offsets: [0.0; 6],
                 section_id: None,
                 material_id: None,
             })
@@ -2964,6 +2972,12 @@ impl EditModel {
             m.section.iz().to_bits().hash(&mut hasher);
             m.section.j().to_bits().hash(&mut hasher);
             m.density.to_bits().hash(&mut hasher);
+            for &r in &m.releases {
+                r.hash(&mut hasher);
+            }
+            for &o in &m.offsets {
+                o.to_bits().hash(&mut hasher);
+            }
         }
         // Load cases (IDs, names, self-weight flags).
         self.load_cases.len().hash(&mut hasher);
@@ -3443,6 +3457,7 @@ impl EditModel {
             section: default_section(),
             density: DEFAULT_DENSITY,
             releases: [false; 12],
+            offsets: [0.0; 6],
             section_id: Some(section_id),
             material_id: Some(material_id),
         });
@@ -4003,6 +4018,34 @@ impl EditModel {
     /// A member's end releases, or `None` if it does not exist.
     pub fn member_releases(&self, id: MemberId) -> Option<[bool; 12]> {
         self.member(id).map(|m| m.releases)
+    }
+
+    /// Set rigid end offsets for a member.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::MemberNotFound`].
+    pub fn set_member_offsets(
+        &mut self,
+        id: MemberId,
+        offsets: [f64; 6],
+    ) -> Result<(), EditError> {
+        let m = self
+            .members
+            .iter_mut()
+            .find(|m| m.id == id)
+            .ok_or(EditError::MemberNotFound(id))?;
+        if m.offsets == offsets {
+            return Ok(());
+        }
+        m.offsets = offsets;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// A member's rigid end offsets, or `None` if it does not exist.
+    pub fn member_offsets(&self, id: MemberId) -> Option<[f64; 6]> {
+        self.member(id).map(|m| m.offsets)
     }
 
     /// Toggle one release at one end (`end`: `false` = i,
