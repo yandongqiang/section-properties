@@ -1055,6 +1055,29 @@ pub fn to_model(edit: &EditModel) -> (Model, BridgeReport) {
     counters.next_spring = u64::from(edit.next_connector_id());
     counters.next_load_case = u64::from(edit.next_load_case_id());
     counters.next_load_combination = u64::from(edit.next_combination_id());
+    counters.next_construction_stage = edit.construction_stages().len() as u64;
+
+    // Construction stages.
+    let stages: Vec<structural_model::ConstructionStage> = edit
+        .construction_stages()
+        .iter()
+        .map(|s| structural_model::ConstructionStage {
+            id: structural_model::ConstructionStageId::new(s.id.0 as u64),
+            name: s.name.clone(),
+            active_members: s
+                .active_members
+                .iter()
+                .map(|m| structural_model::MemberId::new(m.0 as u64))
+                .collect(),
+            load_cases: s
+                .load_cases
+                .iter()
+                .map(|c| structural_model::LoadCaseId::new(c.0 as u64))
+                .collect(),
+        })
+        .collect();
+    model.set_construction_stages(stages);
+
     model.set_next_ids(counters);
 
     (model, report)
@@ -1911,6 +1934,27 @@ pub fn apply_to_edit(edit: &mut EditModel, model: &Model) -> Result<BridgeReport
     edit.restore_rigid_link_counter(next_rigid_link);
     edit.restore_shells(shells, shell_pressures, next_shell);
     edit.restore_solids(solid_tet4s, solid_hex8s, solid_loads, next_solid);
+
+    // Construction stages.
+    let stages: Vec<crate::edit_model::ConstructionStageDef> = model
+        .construction_stages()
+        .iter()
+        .map(|s| crate::edit_model::ConstructionStageDef {
+            id: crate::edit_model::ConstructionStageId(s.id.get() as u32),
+            name: s.name.clone(),
+            active_members: s
+                .active_members
+                .iter()
+                .map(|m| crate::edit_model::MemberId(m.get() as u32))
+                .collect(),
+            load_cases: s
+                .load_cases
+                .iter()
+                .map(|c| crate::edit_model::LoadCaseId(c.get() as u32))
+                .collect(),
+        })
+        .collect();
+    edit.restore_construction_stages(stages);
     edit.restore_section_material_tables(
         section_table,
         material_table,

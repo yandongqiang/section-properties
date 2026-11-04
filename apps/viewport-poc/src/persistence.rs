@@ -4085,6 +4085,52 @@ mod tests {
         assert_ne!(back.fingerprint(), m0.fingerprint());
     }
 
+    /// Construction stages survive a v5 save/load round-trip.
+    #[test]
+    fn v4_round_trips_construction_stages() {
+        use crate::edit_model::{ConstructionStageId, MemberId};
+
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(0.0, 3.0, 0.0).unwrap();
+        let d = m.add_node(4.0, 3.0, 0.0).unwrap();
+        let col_l = m.add_member(a, c).unwrap();
+        let col_r = m.add_member(b, d).unwrap();
+        let beam = m.add_member(c, d).unwrap();
+        m.fix_node(a).unwrap();
+        m.fix_node(b).unwrap();
+        let dl = m.load_cases()[0].id;
+        m.add_construction_stage("Columns", vec![col_l, col_r], vec![dl]);
+        m.add_construction_stage("Add beam", vec![col_l, col_r, beam], vec![dl]);
+
+        let json = serialize_project(&m).unwrap();
+        assert!(json.contains("\"version\": 5"), "{json}");
+        let back = deserialize_project(&json).unwrap();
+
+        let stages = back.construction_stages();
+        assert_eq!(stages.len(), 2);
+        assert_eq!(stages[0].name, "Columns");
+        assert_eq!(stages[0].active_members, vec![col_l, col_r]);
+        assert_eq!(stages[0].load_cases, vec![dl]);
+        assert_eq!(stages[1].name, "Add beam");
+        assert_eq!(stages[1].active_members, vec![col_l, col_r, beam]);
+        assert_eq!(back.fingerprint(), m.fingerprint());
+
+        // A model without stages has a different fingerprint.
+        let mut m0 = EditModel::new();
+        let a0 = m0.add_node(0.0, 0.0, 0.0).unwrap();
+        let b0 = m0.add_node(4.0, 0.0, 0.0).unwrap();
+        let c0 = m0.add_node(0.0, 3.0, 0.0).unwrap();
+        let d0 = m0.add_node(4.0, 3.0, 0.0).unwrap();
+        m0.add_member(a0, c0).unwrap();
+        m0.add_member(b0, d0).unwrap();
+        m0.add_member(c0, d0).unwrap();
+        m0.fix_node(a0).unwrap();
+        m0.fix_node(b0).unwrap();
+        assert_ne!(back.fingerprint(), m0.fingerprint());
+    }
+
     /// A model with one linear and one envelope combination keeps both kinds,
     /// both term lists and both source lists across a v5 write/read, and the
     /// bridge reports nothing unrepresentable about them.

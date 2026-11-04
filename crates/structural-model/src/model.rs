@@ -39,8 +39,8 @@
 use crate::connector::Connector;
 use crate::element::Member;
 use crate::ids::{
-    ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
-    ShellId, SolidId, SpringId, StoryId,
+    ConnectorId, ConstructionStageId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId,
+    NodeId, SectionId, ShellId, SolidId, SpringId, StoryId,
 };
 use crate::load::{CombinationKind, EnvelopeSource, LoadCase, LoadCombination};
 use crate::loads::{Loads, MemberLoad, MemberLoadKind, NodalLoad, ShellLoad, SolidLoad};
@@ -91,6 +91,8 @@ pub struct IdCounters {
     pub next_load: u64,
     #[serde(default)]
     pub next_spring: u64,
+    #[serde(default)]
+    pub next_construction_stage: u64,
 }
 
 impl Default for IdCounters {
@@ -109,6 +111,7 @@ impl Default for IdCounters {
             next_load_combination: 1,
             next_load: 1,
             next_spring: 1,
+            next_construction_stage: 1,
         }
     }
 }
@@ -132,6 +135,23 @@ fn observe_id(counter: &mut u64, id: u64) {
     if *counter <= id {
         *counter = id.saturating_add(1);
     }
+}
+
+/// One construction stage in a staged-construction analysis.
+///
+/// `active_members` is **cumulative**: it lists every member that exists at
+/// this stage (including members built in earlier stages).  `load_cases` are
+/// the load cases solved with this stage's stiffness; their incremental
+/// displacements are accumulated into the total.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConstructionStage {
+    pub id: ConstructionStageId,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub active_members: Vec<MemberId>,
+    #[serde(default)]
+    pub load_cases: Vec<LoadCaseId>,
 }
 
 /// The complete UI-agnostic structural engineering model.
@@ -168,6 +188,8 @@ pub struct Model {
     #[serde(default)]
     loads: Loads,
     #[serde(default)]
+    construction_stages: Vec<ConstructionStage>,
+    #[serde(default)]
     revision: u64,
     #[serde(default)]
     next_ids: IdCounters,
@@ -196,6 +218,7 @@ impl Model {
             load_cases: Vec::new(),
             load_combinations: Vec::new(),
             loads: Loads::new(),
+            construction_stages: Vec::new(),
             revision: 0,
             next_ids: IdCounters::default(),
         }
@@ -426,6 +449,18 @@ impl Model {
         self.load_combinations
             .iter()
             .find(|combination| combination.id == id)
+    }
+
+    /// All construction-stage definitions, in stage order.
+    pub fn construction_stages(&self) -> &[ConstructionStage] {
+        &self.construction_stages
+    }
+
+    /// Replace all construction stages (used by the model bridge during
+    /// deserialisation).  Does not bump the revision — the caller controls
+    /// when the revision changes.
+    pub fn set_construction_stages(&mut self, stages: Vec<ConstructionStage>) {
+        self.construction_stages = stages;
     }
 
     /// Upgrades the pre-`envelope_sources` envelope shape in place.

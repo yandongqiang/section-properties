@@ -20,7 +20,9 @@ use structural_analysis::{
 };
 
 use crate::display;
-use crate::edit_model::{CombinationKind, EditModel, EnvelopeSourceRef, LoadCaseId};
+use crate::edit_model::{
+    CombinationKind, ConstructionStageId, EditModel, EnvelopeSourceRef, LoadCaseId,
+};
 use crate::model_bridge;
 use crate::scene::{EnvelopeDiagramData, EnvelopeDiagramSource, MemberLoadSet};
 
@@ -212,11 +214,20 @@ pub enum AnalysisKind {
     /// each iteration until convergence, giving a tighter approximation to
     /// the true geometrically nonlinear response than single-pass P-Delta.
     NonlinearStatic,
+    /// Staged-construction (phased erection) analysis.
+    ///
+    /// Each construction stage defines a set of active members and a set of
+    /// load cases.  The stiffness matrix is re-assembled and re-factorised
+    /// per stage (different active members → different K), the stage's loads
+    /// are solved, and incremental displacements are accumulated.  For a
+    /// linear-elastic model the final accumulated result equals a single
+    /// static solve with all members active.
+    ConstructionStage,
 }
 
 impl AnalysisKind {
     /// All analysis types in menu order.
-    pub const ALL: [AnalysisKind; 10] = [
+    pub const ALL: [AnalysisKind; 11] = [
         AnalysisKind::Static,
         AnalysisKind::StaticWithPDelta,
         AnalysisKind::Modal,
@@ -227,6 +238,7 @@ impl AnalysisKind {
         AnalysisKind::Pushover,
         AnalysisKind::Harmonic,
         AnalysisKind::NonlinearStatic,
+        AnalysisKind::ConstructionStage,
     ];
 
     /// Short label for the GUI combo box.
@@ -242,6 +254,7 @@ impl AnalysisKind {
             AnalysisKind::Pushover => "Pushover",
             AnalysisKind::Harmonic => "Harmonic response",
             AnalysisKind::NonlinearStatic => "Nonlinear static",
+            AnalysisKind::ConstructionStage => "Construction stage",
         }
     }
 
@@ -279,6 +292,10 @@ impl AnalysisKind {
             AnalysisKind::NonlinearStatic => {
                 "Iterative P-Delta: updates K_g from the latest displacements until convergence. \
                  Tighter than single-pass P-Delta for moment frames."
+            }
+            AnalysisKind::ConstructionStage => {
+                "Phased erection: each stage re-assembles and re-factorises the stiffness with \
+                 only its active members, then accumulates incremental displacements."
             }
         }
     }
@@ -545,9 +562,21 @@ pub struct AnalysisResult {
     /// Nonlinear static (iterative P-Delta) per-case summaries
     /// (populated only when `kind == NonlinearStatic`).
     pub nonlinear: Vec<NonlinearCaseSummary>,
+    /// Construction-stage results (populated only when `kind == ConstructionStage`).
+    pub construction_stages: Option<Vec<StageResult>>,
     solved_revision: u64,
     solved_backend: SolverBackend,
     kind: AnalysisKind,
+}
+
+/// One construction stage's solved result.
+pub struct StageResult {
+    /// The stage definition ID.
+    pub stage: ConstructionStageId,
+    /// Stage name at solve time.
+    pub name: String,
+    /// Per-case incremental results for this stage's load cases.
+    pub cases: Vec<CaseResult>,
 }
 
 /// One load case's solved result.
@@ -1025,6 +1054,7 @@ impl AnalysisResult {
             buckling: None,
             harmonic: None,
             nonlinear: Vec::new(),
+            construction_stages: None,
             solved_revision,
             solved_backend,
             kind,
@@ -1047,6 +1077,7 @@ impl AnalysisResult {
             buckling: None,
             harmonic: None,
             nonlinear: Vec::new(),
+            construction_stages: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Cable,
@@ -1069,6 +1100,7 @@ impl AnalysisResult {
             buckling: None,
             harmonic: None,
             nonlinear: Vec::new(),
+            construction_stages: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::TimeHistory,
@@ -1091,6 +1123,7 @@ impl AnalysisResult {
             buckling: None,
             harmonic: None,
             nonlinear: Vec::new(),
+            construction_stages: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Pushover,
@@ -1113,9 +1146,33 @@ impl AnalysisResult {
             buckling: None,
             harmonic: Some(result),
             nonlinear: Vec::new(),
+            construction_stages: None,
             solved_revision,
             solved_backend,
             kind: AnalysisKind::Harmonic,
+        }
+    }
+
+    /// Construct an analysis result holding a staged-construction solution.
+    pub fn new_construction_stage(
+        stages: Vec<StageResult>,
+        solved_revision: u64,
+        solved_backend: SolverBackend,
+    ) -> Self {
+        Self {
+            cases: Vec::new(),
+            combinations: Vec::new(),
+            cable: None,
+            time_history: None,
+            pushover: None,
+            response_spectrum: None,
+            buckling: None,
+            harmonic: None,
+            nonlinear: Vec::new(),
+            construction_stages: Some(stages),
+            solved_revision,
+            solved_backend,
+            kind: AnalysisKind::ConstructionStage,
         }
     }
 
@@ -1829,7 +1886,8 @@ impl Project {
                     | AnalysisKind::Cable
                     | AnalysisKind::TimeHistory
                     | AnalysisKind::Pushover
-                    | AnalysisKind::Harmonic => "",
+                    | AnalysisKind::Harmonic
+                    | AnalysisKind::ConstructionStage => "",
                 };
                 format!("{prefix}{}", c.name)
             }
@@ -2058,6 +2116,7 @@ impl Project {
             AnalysisKind::Pushover => self.run_pushover_analysis(),
             AnalysisKind::Harmonic => self.run_harmonic_analysis(),
             AnalysisKind::NonlinearStatic => self.run_nonlinear_static_analysis(),
+            AnalysisKind::ConstructionStage => self.run_construction_stage_analysis(),
         }
     }
 
@@ -2397,6 +2456,80 @@ impl Project {
             revision,
             backend,
             AnalysisKind::Static,
+        ));
+        self.fixup_result_selection();
+        Ok(())
+    }
+
+    /// Run a **staged-construction** analysis.
+    ///
+    /// For each construction stage the stiffness matrix is re-assembled with
+    /// only that stage's active members, re-factorised, and the stage's load
+    /// cases are solved.  Each `(stage, case)` pair produces an incremental
+    /// `CaseResult`; the caller can sum them to get accumulated displacements.
+    /// For a linear-elastic model the sum of all stages' incremental results
+    /// equals a single static solve with all members active.
+    fn run_construction_stage_analysis(&mut self) -> Result<(), String> {
+        let edit = self.model.as_ref().ok_or("No model loaded")?;
+        let revision = edit.revision();
+        let backend = self.solver_backend;
+
+        let stages = edit.construction_stages();
+        if stages.is_empty() {
+            return Err("No construction stages defined — add stages with active \
+                        members and load cases first"
+                .into());
+        }
+
+        let mut stage_results = Vec::with_capacity(stages.len());
+        for stage in stages {
+            if stage.active_members.is_empty() {
+                return Err(format!(
+                    "construction stage '{}' has no active members",
+                    stage.name
+                ));
+            }
+            if stage.load_cases.is_empty() {
+                return Err(format!(
+                    "construction stage '{}' has no load cases",
+                    stage.name
+                ));
+            }
+
+            let mut case_results = Vec::with_capacity(stage.load_cases.len());
+            for &case_id in &stage.load_cases {
+                let case_def = edit.load_case(case_id).ok_or_else(|| {
+                    format!(
+                        "construction stage '{}' references missing load case #{}",
+                        stage.name, case_id.0
+                    )
+                })?;
+
+                let frame = edit
+                    .to_frame_model_for_stage(stage.id, case_id)
+                    .map_err(|e| e.message())?;
+                let solved = frame.solve().map_err(|e| format!("{e}"))?;
+
+                case_results.push(CaseResult {
+                    case: case_id,
+                    name: case_def.name.clone(),
+                    result: solved,
+                    loads: MemberLoadSet::from_case(edit, case_id),
+                    shell_von_mises: None,
+                });
+            }
+
+            stage_results.push(StageResult {
+                stage: stage.id,
+                name: stage.name.clone(),
+                cases: case_results,
+            });
+        }
+
+        self.analysis = Some(AnalysisResult::new_construction_stage(
+            stage_results,
+            revision,
+            backend,
         ));
         self.fixup_result_selection();
         Ok(())
@@ -4907,6 +5040,7 @@ mod tests {
                 AnalysisKind::Pushover,
                 AnalysisKind::Harmonic,
                 AnalysisKind::NonlinearStatic,
+                AnalysisKind::ConstructionStage,
             ]
         );
     }
@@ -6049,5 +6183,155 @@ mod tests {
             assert!(v.is_finite(), "von Mises must be finite, got {v}");
             assert!(v >= 0.0, "von Mises is non-negative, got {v}");
         }
+    }
+
+    // ── Construction-stage analysis ──
+
+    /// Build a portal frame with two columns and a beam, a nodal load on
+    /// the top-left node, and two construction stages:
+    ///   - Stage 0: both columns (no beam, no load)
+    ///   - Stage 1: all three members (load applied here)
+    ///
+    /// When all load is applied in the final stage (where the stiffness
+    /// equals the full model), the staged result must equal the static
+    /// solve — this is the fundamental linear-elastic correctness property.
+    fn build_staged_portal() -> EditModel {
+        let mut m = EditModel::new();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let n2 = m.add_node(0.0, 3.0, 0.0).unwrap();
+        let n3 = m.add_node(4.0, 3.0, 0.0).unwrap();
+
+        let col_l = m.add_member(n0, n2).unwrap();
+        let beam = m.add_member(n2, n3).unwrap();
+        let col_r = m.add_member(n1, n3).unwrap();
+
+        m.fix_node(n0).unwrap();
+        m.fix_node(n1).unwrap();
+
+        m.set_nodal_load(n2, NodalLoadSpec::new(5e3, 0.0, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+
+        let dl = m.load_cases()[0].id;
+        // Stage 1: columns only, no load (empty load_cases not allowed, so
+        // create a separate empty load case).
+        let empty_case = m.add_load_case("Stage 1 (no load)").unwrap();
+        m.add_construction_stage("Columns", vec![col_l, col_r], vec![empty_case]);
+        // Stage 2: all members, apply the real load.
+        m.add_construction_stage(
+            "Add beam",
+            vec![col_l, col_r, beam],
+            vec![dl],
+        );
+
+        m
+    }
+
+    #[test]
+    fn construction_stage_analysis_runs() {
+        let mut p = Project::empty();
+        p.load_model("Staged portal".into(), build_staged_portal());
+        p.set_analysis_kind(AnalysisKind::ConstructionStage);
+        p.solve().expect("staged analysis should succeed");
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+
+        let stages = p
+            .analysis
+            .as_ref()
+            .and_then(|a| a.construction_stages.as_ref())
+            .expect("construction stage results should be populated");
+        assert_eq!(stages.len(), 2, "two stages");
+        assert_eq!(stages[0].name, "Columns");
+        assert_eq!(stages[1].name, "Add beam");
+        assert_eq!(stages[0].cases.len(), 1, "one load case per stage");
+        assert_eq!(stages[1].cases.len(), 1);
+    }
+
+    /// For a linear-elastic model, the **sum** of all stages' incremental
+    /// displacements must equal a single static solve with all members
+    /// active.  This is the fundamental correctness property of staged
+    /// construction analysis in the linear regime.
+    #[test]
+    fn staged_displacements_sum_equals_static_solve() {
+        let model = build_staged_portal();
+
+        // --- Static solve (all members active) ---
+        let mut p_static = Project::empty();
+        p_static.load_model("Static".into(), model.clone());
+        p_static.set_analysis_kind(AnalysisKind::Static);
+        p_static.solve().expect("static solve");
+        let static_result = p_static
+            .analysis
+            .as_ref()
+            .and_then(|a| a.cases.first())
+            .expect("static case result")
+            .result
+            .displacements
+            .clone();
+
+        // --- Staged solve ---
+        let mut p_staged = Project::empty();
+        p_staged.load_model("Staged".into(), model);
+        p_staged.set_analysis_kind(AnalysisKind::ConstructionStage);
+        p_staged.solve().expect("staged solve");
+        let stages = p_staged
+            .analysis
+            .as_ref()
+            .and_then(|a| a.construction_stages.as_ref())
+            .expect("staged results");
+
+        // Sum incremental displacements across all stages and cases.
+        let n_dof = static_result.len();
+        let mut accumulated = vec![0.0_f64; n_dof];
+        for stage in stages {
+            for case in &stage.cases {
+                let disps = &case.result.displacements;
+                assert_eq!(disps.len(), n_dof, "DOF count must match");
+                for (i, &d) in disps.iter().enumerate() {
+                    accumulated[i] += d;
+                }
+            }
+        }
+
+        // The accumulated displacement must match the static solve.
+        let tol = 1e-6;
+        for (i, (&a, &s)) in accumulated.iter().zip(static_result.iter()).enumerate() {
+            assert!(
+                (a - s).abs() < tol,
+                "DOF {i}: accumulated {a} != static {s} (diff {})",
+                (a - s).abs()
+            );
+        }
+    }
+
+    #[test]
+    fn construction_stage_with_no_stages_errors() {
+        let mut p = Project::empty();
+        let mut m = EditModel::new();
+        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m.add_node(1.0, 0.0, 0.0).unwrap();
+        m.add_member(n0, n1).unwrap();
+        m.fix_node(n0).unwrap();
+        m.fix_node(n1).unwrap();
+        p.load_model("Empty stages".into(), m);
+        p.set_analysis_kind(AnalysisKind::ConstructionStage);
+        assert!(p.solve().is_err(), "should fail with no stages");
+    }
+
+    #[test]
+    fn fingerprint_includes_construction_stages() {
+        let mut m1 = EditModel::new();
+        let n0 = m1.add_node(0.0, 0.0, 0.0).unwrap();
+        let n1 = m1.add_node(1.0, 0.0, 0.0).unwrap();
+        let mem = m1.add_member(n0, n1).unwrap();
+        m1.fix_node(n0).unwrap();
+        m1.fix_node(n1).unwrap();
+        let fp1 = m1.fingerprint();
+
+        let dl = m1.load_cases()[0].id;
+        m1.add_construction_stage("S1", vec![mem], vec![dl]);
+        let fp2 = m1.fingerprint();
+
+        assert_ne!(fp1, fp2, "adding a stage must change the fingerprint");
     }
 }

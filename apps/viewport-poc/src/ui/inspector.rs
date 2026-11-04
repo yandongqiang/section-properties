@@ -534,6 +534,7 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 AnalysisKind::Pushover => "Run the nonlinear static pushover solve",
                 AnalysisKind::Harmonic => "Run the steady-state harmonic response sweep",
                 AnalysisKind::NonlinearStatic => "Run the iterative P-Delta (nonlinear static) solve",
+                AnalysisKind::ConstructionStage => "Run the staged-construction (phased erection) solve",
             }
         };
         response.on_hover_text(hint)
@@ -679,6 +680,9 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     AnalysisKind::NonlinearStatic => {
                         "Iterative P-Delta: K_g updated from latest displacements until convergence."
                     }
+                    AnalysisKind::ConstructionStage => {
+                        "Each stage re-factorises with its active members; incremental results accumulate."
+                    }
                 };
                 ui.label(theme::small(extra).color(text.help));
             }
@@ -699,6 +703,9 @@ fn show_analysis_type(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
             if current == AnalysisKind::NonlinearStatic {
                 show_nonlinear_options(app, ui);
+            }
+            if current == AnalysisKind::ConstructionStage {
+                show_construction_stage_options(app, ui);
             }
         });
 }
@@ -1530,6 +1537,41 @@ fn show_nonlinear_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
     );
 }
 
+/// Construction-stage options panel: list the defined stages with their
+/// active member counts and load cases, and provide a button to add a
+/// simple two-stage example.
+fn show_construction_stage_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let text = TextPalette::for_theme(app.dark_mode);
+    ui.add_space(2.0);
+
+    let stages: Vec<viewport_poc::edit_model::ConstructionStageDef> = app
+        .project
+        .model
+        .as_ref()
+        .map(|m| m.construction_stages().to_vec())
+        .unwrap_or_default();
+
+    if stages.is_empty() {
+        ui.label(
+            theme::small("No construction stages defined. Use add_construction_stage on the model.")
+                .color(text.help),
+        );
+        return;
+    }
+
+    for stage in &stages {
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "Stage #{}: {} ({} members, {} cases)",
+                stage.id.0,
+                stage.name,
+                stage.active_members.len(),
+                stage.load_cases.len(),
+            ));
+        });
+    }
+}
+
 /// Nonlinear static (iterative P-Delta) results panel: per-case convergence
 /// summary and convergence history plot.
 fn show_nonlinear_results(app: &ViewportApp, ui: &mut egui::Ui, text: &TextPalette) {
@@ -1989,7 +2031,8 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             | AnalysisKind::Cable
             | AnalysisKind::TimeHistory
             | AnalysisKind::Pushover
-            | AnalysisKind::Harmonic => "",
+            | AnalysisKind::Harmonic
+            | AnalysisKind::ConstructionStage => "",
         };
         if ui
             .selectable_label(selected, format!("{prefix}{name}"))

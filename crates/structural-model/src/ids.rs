@@ -86,3 +86,8 @@ define_id!(
      Ids come from their own `next_spring` counter and are unique across the \
      whole model, not just within one node."
 );
+define_id!(
+    ConstructionStageId,
+    "Identifier of a [`crate::ConstructionStage`] in a staged-construction \
+     analysis."
+);

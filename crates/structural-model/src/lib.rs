@@ -200,8 +200,8 @@ pub mod validation;
 pub use connector::{Connector, STIFFNESS_COMPONENTS};
 pub use element::{ElementKind, EndReleases, Member, RigidEndOffsets};
 pub use ids::{
-    ConnectorId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId, NodeId, SectionId,
-    ShellId, SolidId, SpringId, StoryId,
+    ConnectorId, ConstructionStageId, LoadCaseId, LoadCombinationId, LoadId, MaterialId, MemberId,
+    NodeId, SectionId, ShellId, SolidId, SpringId, StoryId,
 };
 pub use load::{CombinationKind, EnvelopeSource, LoadCase, LoadCaseKind, LoadCombination};
 pub use loads::{
@@ -209,7 +209,7 @@ pub use loads::{
     SolidLoad,
 };
 pub use material::Material;
-pub use model::{IdCounters, Model};
+pub use model::{ConstructionStage, IdCounters, Model};
 pub use node::{Dof, Node, NodeSpring, NodeSupport, Story};
 pub use persistence::{ModelFile, ModelFileError};
 pub use rigid_link::RigidLink;

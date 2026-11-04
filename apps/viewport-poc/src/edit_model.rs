@@ -69,6 +69,25 @@ pub enum EditSolidKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LoadCaseId(pub u32);
 
+/// Stable construction-stage identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ConstructionStageId(pub u32);
+
+/// One construction stage in a staged-construction analysis.
+///
+/// `active_members` is **cumulative**: it lists every member that exists at
+/// this stage (including members built in earlier stages).  Members not in
+/// this set are excluded from the stiffness matrix for this stage.  The
+/// load cases in `load_cases` are solved with this stage's stiffness and
+/// their incremental displacements are accumulated into the total.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstructionStageDef {
+    pub id: ConstructionStageId,
+    pub name: String,
+    pub active_members: Vec<MemberId>,
+    pub load_cases: Vec<LoadCaseId>,
+}
+
 /// Standard gravity (m/s²) used by the self-weight option.
 pub const GRAVITY: f64 = 9.806_65;
 
@@ -654,6 +673,8 @@ pub enum EditError {
         /// Allowed element count.
         max_elements: usize,
     },
+    /// Construction-stage ID not found.
+    ConstructionStageNotFound(ConstructionStageId),
 }
 
 impl EditError {
@@ -782,6 +803,9 @@ impl EditError {
                  {max_nodes}-node / {max_elements}-element limit; use fewer divisions \
                  or split the region"
             ),
+            EditError::ConstructionStageNotFound(id) => {
+                format!("Construction stage #{} not found", id.0)
+            }
         }
     }
 }
@@ -1124,6 +1148,8 @@ pub struct EditModel {
     solid_hex8s: Vec<EditSolidHex8>,
     /// Case-tagged solid body loads: `(solid, unit direction, total force N, case)`.
     solid_loads: Vec<(SolidId, [f64; 3], f64, LoadCaseId)>,
+    /// Ordered construction-stage definitions (empty = no staged analysis).
+    construction_stages: Vec<ConstructionStageDef>,
     next_case_id: u32,
     next_combo_id: u32,
     next_node_id: u32,
@@ -1175,6 +1201,7 @@ impl EditModel {
             solid_tet4s: Vec::new(),
             solid_hex8s: Vec::new(),
             solid_loads: Vec::new(),
+            construction_stages: Vec::new(),
             next_case_id: 1,
             next_combo_id: 0,
             next_node_id: 0,
@@ -1250,6 +1277,7 @@ impl EditModel {
             solid_tet4s: Vec::new(),
             solid_hex8s: Vec::new(),
             solid_loads: Vec::new(),
+            construction_stages: Vec::new(),
             next_case_id,
             next_combo_id,
             next_node_id,
@@ -2900,6 +2928,7 @@ impl EditModel {
             solid_tet4s: Vec::new(),
             solid_hex8s: Vec::new(),
             solid_loads: Vec::new(),
+            construction_stages: Vec::new(),
             next_case_id: 1,
             next_combo_id: 0,
             next_node_id,
@@ -3086,6 +3115,20 @@ impl EditModel {
         for m in &self.members {
             for r in &m.releases {
                 r.hash(&mut hasher);
+            }
+        }
+        // Construction stages.
+        self.construction_stages.len().hash(&mut hasher);
+        for stage in &self.construction_stages {
+            stage.id.0.hash(&mut hasher);
+            stage.name.hash(&mut hasher);
+            stage.active_members.len().hash(&mut hasher);
+            for m in &stage.active_members {
+                m.0.hash(&mut hasher);
+            }
+            stage.load_cases.len().hash(&mut hasher);
+            for c in &stage.load_cases {
+                c.0.hash(&mut hasher);
             }
         }
         std::hash::Hasher::finish(&hasher)
@@ -4046,6 +4089,91 @@ impl EditModel {
     /// A member's rigid end offsets, or `None` if it does not exist.
     pub fn member_offsets(&self, id: MemberId) -> Option<[f64; 6]> {
         self.member(id).map(|m| m.offsets)
+    }
+
+    // ── Construction stages ─────────────────────────────────────────────
+
+    /// All construction-stage definitions, in stage order.
+    pub fn construction_stages(&self) -> &[ConstructionStageDef] {
+        &self.construction_stages
+    }
+
+    /// Add a new construction stage and return its id.
+    pub fn add_construction_stage(
+        &mut self,
+        name: impl Into<String>,
+        active_members: Vec<MemberId>,
+        load_cases: Vec<LoadCaseId>,
+    ) -> ConstructionStageId {
+        let id = ConstructionStageId(self.construction_stages.len() as u32);
+        self.construction_stages.push(ConstructionStageDef {
+            id,
+            name: name.into(),
+            active_members,
+            load_cases,
+        });
+        self.bump_revision();
+        id
+    }
+
+    /// Remove all construction stages.
+    pub fn clear_construction_stages(&mut self) {
+        if !self.construction_stages.is_empty() {
+            self.construction_stages.clear();
+            self.bump_revision();
+        }
+    }
+
+    /// Replace all construction stages without bumping the revision (used by
+    /// the model bridge during deserialisation).
+    pub fn restore_construction_stages(&mut self, stages: Vec<ConstructionStageDef>) {
+        self.construction_stages = stages;
+    }
+
+    /// Replace the active-members set of a stage.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::ConstructionStageNotFound`].
+    pub fn set_stage_active_members(
+        &mut self,
+        id: ConstructionStageId,
+        members: Vec<MemberId>,
+    ) -> Result<(), EditError> {
+        let stage = self
+            .construction_stages
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or(EditError::ConstructionStageNotFound(id))?;
+        if stage.active_members == members {
+            return Ok(());
+        }
+        stage.active_members = members;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Replace the load-cases set of a stage.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::ConstructionStageNotFound`].
+    pub fn set_stage_load_cases(
+        &mut self,
+        id: ConstructionStageId,
+        cases: Vec<LoadCaseId>,
+    ) -> Result<(), EditError> {
+        let stage = self
+            .construction_stages
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or(EditError::ConstructionStageNotFound(id))?;
+        if stage.load_cases == cases {
+            return Ok(());
+        }
+        stage.load_cases = cases;
+        self.bump_revision();
+        Ok(())
     }
 
     /// Toggle one release at one end (`end`: `false` = i,
@@ -5432,6 +5560,226 @@ impl EditModel {
                         1.0,
                     )
                     .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
+        }
+
+        Ok(model)
+    }
+
+    /// Build a `FrameModel3D` containing only the `active_members` of a
+    /// construction stage, with loads for the given case.
+    ///
+    /// Nodes, supports, springs and rigid links are always included (they
+    /// exist independent of which members are active).  Member loads and
+    /// self-weight are added only for active members.  Shells and solids are
+    /// excluded — staged construction is a frame-member feature.
+    pub fn to_frame_model_for_stage(
+        &self,
+        stage: ConstructionStageId,
+        case: LoadCaseId,
+    ) -> Result<FrameModel3D, EditError> {
+        let stage_def = self
+            .construction_stages
+            .iter()
+            .find(|s| s.id == stage)
+            .ok_or(EditError::ConstructionStageNotFound(stage))?;
+        let case_def = self
+            .load_case(case)
+            .ok_or(EditError::LoadCaseNotFound(case))?;
+        let active: std::collections::HashSet<MemberId> =
+            stage_def.active_members.iter().copied().collect();
+
+        let mut model = FrameModel3D::new();
+        let mut id_to_idx: HashMap<NodeId, usize> = HashMap::new();
+
+        for node in &self.nodes {
+            let idx = model
+                .add_node(node.x, node.y, node.z)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            id_to_idx.insert(node.id, idx);
+        }
+
+        // Only active members contribute to the stiffness.
+        let mut member_id_to_idx: HashMap<MemberId, usize> = HashMap::new();
+        for member in &self.members {
+            if !active.contains(&member.id) {
+                continue;
+            }
+            let ni = *id_to_idx
+                .get(&member.node_i)
+                .ok_or(EditError::NodeNotFound(member.node_i))?;
+            let nj = *id_to_idx
+                .get(&member.node_j)
+                .ok_or(EditError::NodeNotFound(member.node_j))?;
+            let idx = model
+                .add_member(ni, nj, member.section, member.ref_vec)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            model
+                .set_member_releases(idx, EndReleases3D::from_array(member.releases))
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            member_id_to_idx.insert(member.id, idx);
+        }
+
+        for (nid, spec) in &self.supports {
+            let idx = *id_to_idx.get(nid).ok_or(EditError::NodeNotFound(*nid))?;
+            if spec.is_fixed() {
+                if model.node_dof_set(idx) == Some(NodeDofSet::TranslationsOnly) {
+                    model.pin_node(idx)
+                } else {
+                    model.fix_node(idx)
+                }
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            } else if spec.is_pinned() {
+                model
+                    .pin_node(idx)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            } else if let Some(angle) = spec.skew_angle() {
+                let mut constrained = [false; 6];
+                let mut prescribed = [None; 6];
+                for dof in Dof3D::ALL {
+                    if let Some(value) = spec.dof(dof) {
+                        constrained[dof.index()] = true;
+                        prescribed[dof.index()] = Some(value);
+                    }
+                }
+                model
+                    .add_inclined_support(idx, angle, constrained, prescribed)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            } else {
+                for dof in Dof3D::ALL {
+                    if let Some(value) = spec.dof(dof) {
+                        model
+                            .fix_dof(idx, dof, value)
+                            .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+                    }
+                }
+            }
+        }
+
+        for (nid, spec, c) in &self.nodal_loads {
+            if *c != case {
+                continue;
+            }
+            let idx = *id_to_idx.get(nid).ok_or(EditError::NodeNotFound(*nid))?;
+            model
+                .add_nodal_load(idx, spec.fx, spec.fy, spec.fz, spec.mx, spec.my, spec.mz)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        for spring in &self.springs {
+            let ni = *id_to_idx
+                .get(&spring.node_i)
+                .ok_or(EditError::NodeNotFound(spring.node_i))?;
+            let nj = *id_to_idx
+                .get(&spring.node_j)
+                .ok_or(EditError::NodeNotFound(spring.node_j))?;
+            model
+                .add_spring(ni, nj, spring.stiffness, spring.ref_vec)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+        for gs in &self.ground_springs {
+            let ni = *id_to_idx
+                .get(&gs.node)
+                .ok_or(EditError::NodeNotFound(gs.node))?;
+            model
+                .add_ground_spring(ni, gs.dof, gs.stiffness)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        for rl in &self.rigid_links {
+            let mi = *id_to_idx
+                .get(&rl.master)
+                .ok_or(EditError::NodeNotFound(rl.master))?;
+            let si = *id_to_idx
+                .get(&rl.slave)
+                .ok_or(EditError::NodeNotFound(rl.slave))?;
+            model
+                .add_rigid_link(mi, si)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        // Member loads only for active members.
+        for (mid, load, c) in &self.member_uniform_loads {
+            if *c != case {
+                continue;
+            }
+            let idx = *member_id_to_idx
+                .get(mid)
+                .ok_or(EditError::MemberNotFound(*mid))?;
+            if load.qx != 0.0 {
+                model
+                    .add_uniform_axial(idx, load.qx)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
+            if load.qy != 0.0 {
+                model
+                    .add_uniform_y(idx, load.qy)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
+            if load.qz != 0.0 {
+                model
+                    .add_uniform_z(idx, load.qz)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
+        }
+
+        for (mid, load, c) in &self.member_point_loads {
+            if *c != case {
+                continue;
+            }
+            let idx = *member_id_to_idx
+                .get(mid)
+                .ok_or(EditError::MemberNotFound(*mid))?;
+            model
+                .add_point_load(idx, load.xi, load.fx, load.fy, load.fz)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        for (mid, load, c) in &self.member_temperature_loads {
+            if *c != case {
+                continue;
+            }
+            let idx = *member_id_to_idx
+                .get(mid)
+                .ok_or(EditError::MemberNotFound(*mid))?;
+            model
+                .add_member_temperature(idx, load.delta_t, load.grad_y, load.grad_z)
+                .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+        }
+
+        for (mid, load, c) in &self.member_trapezoidal_loads {
+            if *c != case {
+                continue;
+            }
+            let idx = *member_id_to_idx
+                .get(mid)
+                .ok_or(EditError::MemberNotFound(*mid))?;
+            if load.qy_i != 0.0 || load.qy_j != 0.0 {
+                model
+                    .add_linear_y(idx, load.qy_i, load.qy_j)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
+            if load.qz_i != 0.0 || load.qz_j != 0.0 {
+                model
+                    .add_linear_z(idx, load.qz_i, load.qz_j)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
+        }
+
+        // Self-weight only for active members.
+        if case_def.self_weight {
+            for member in &self.members {
+                if !active.contains(&member.id) {
+                    continue;
+                }
+                let node_i = self
+                    .node(member.node_i)
+                    .ok_or(EditError::NodeNotFound(member.node_i))?;
+                let idx = *member_id_to_idx
+                    .get(&member.id)
+                    .ok_or(EditError::MemberNotFound(member.id))?;
+                let gravity = [0.0, -1.0, 0.0];
+                self.add_self_weight(&mut model, idx, member, node_i, gravity)?;
             }
         }
 
