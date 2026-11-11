@@ -1664,6 +1664,26 @@ fn shape_controls(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextP
                     dim(ui, "Flange tf", &mut p.thickness);
                     dim(ui, "Root r", &mut p.radius);
                 }
+                SectionKind::Channel => {
+                    dim(ui, "Depth h", &mut p.height);
+                    dim(ui, "Flange b", &mut p.width);
+                    dim(ui, "Web tw", &mut p.web_thickness);
+                    dim(ui, "Flange tf", &mut p.thickness);
+                    dim(ui, "Root r", &mut p.radius);
+                }
+                SectionKind::Angle => {
+                    dim(ui, "Leg A", &mut p.height);
+                    dim(ui, "Leg B", &mut p.width);
+                    dim(ui, "Thickness", &mut p.thickness);
+                    dim(ui, "Root r", &mut p.radius);
+                }
+                SectionKind::Tee => {
+                    dim(ui, "Depth h", &mut p.height);
+                    dim(ui, "Flange b", &mut p.width);
+                    dim(ui, "Web tw", &mut p.web_thickness);
+                    dim(ui, "Flange tf", &mut p.thickness);
+                    dim(ui, "Root r", &mut p.radius);
+                }
             });
             ui.label(
                 egui::RichText::new("Dimensions in mm; properties in SI (m², m⁴).")

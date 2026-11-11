@@ -575,6 +575,9 @@ fn web_rule(kind: SectionKind) -> &'static str {
         SectionKind::IBeam => "t_w = web thickness, one web, h_w = h \u{2212} 2t_f",
         SectionKind::Box => "t_w = 2t, both webs, h_w = h \u{2212} 2t",
         SectionKind::Rectangle => "t_w = b, the whole solid section is the web",
+        SectionKind::Channel => "t_w = web thickness, one web, h_w = h \u{2212} 2t_f",
+        SectionKind::Tee => "t_w = web thickness, one web, h_w = h \u{2212} t_f",
+        SectionKind::Angle => "t_w = leg thickness, h_w = leg A \u{2212} t",
         // Unreachable for a checked member: these families have no web and are
         // skipped with a named reason.
         SectionKind::Circle | SectionKind::Tube | SectionKind::Triangle => {

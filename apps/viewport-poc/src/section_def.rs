@@ -57,7 +57,9 @@ use section_properties::section_library::ParametricSection;
 use section_properties::section_library::primitive::{
     CircularHollowSection, CircularSection, RectangularSection, TriangularSection,
 };
-use section_properties::section_library::steel::{ISection, RectangularHollowSection};
+use section_properties::section_library::steel::{
+    AngleSection, ChannelSection, ISection, RectangularHollowSection, TeeSection,
+};
 use section_properties::{Section, SectionProperties, WarpingProperties};
 
 /// Millimetre → metre conversion factor.
@@ -81,17 +83,29 @@ pub enum SectionKind {
     Box,
     /// Solid triangle; `width` base and `height`.
     Triangle,
+    /// Channel (C/U) section; `height`, `width` flange, `web_thickness`,
+    /// `thickness` flange, `radius` root. No lip (`lip_length = 0`).
+    Channel,
+    /// Angle (L) section; `height` leg A, `width` leg B, `thickness`,
+    /// `radius` root. Toe radius defaults to 0.
+    Angle,
+    /// Tee (T) section cut from an I; `height`, `width` flange,
+    /// `web_thickness`, `thickness` flange, `radius` root.
+    Tee,
 }
 
 impl SectionKind {
     /// All shapes, in picker order.
-    pub const ALL: [SectionKind; 6] = [
+    pub const ALL: [SectionKind; 9] = [
         SectionKind::Rectangle,
         SectionKind::Circle,
         SectionKind::Tube,
         SectionKind::IBeam,
         SectionKind::Box,
         SectionKind::Triangle,
+        SectionKind::Channel,
+        SectionKind::Angle,
+        SectionKind::Tee,
     ];
 
     /// Short human label for the picker.
@@ -103,6 +117,9 @@ impl SectionKind {
             SectionKind::IBeam => "I-beam",
             SectionKind::Box => "Box (RHS)",
             SectionKind::Triangle => "Triangle",
+            SectionKind::Channel => "Channel (C/U)",
+            SectionKind::Angle => "Angle (L)",
+            SectionKind::Tee => "Tee (T)",
         }
     }
 
@@ -155,6 +172,30 @@ impl SectionKind {
                 diameter: 100.0,
                 thickness: 5.0,
                 web_thickness: 5.0,
+                radius: 0.0,
+            },
+            SectionKind::Channel => SectionParams {
+                width: 75.0,
+                height: 200.0,
+                diameter: 100.0,
+                thickness: 11.5,
+                web_thickness: 8.0,
+                radius: 0.0,
+            },
+            SectionKind::Angle => SectionParams {
+                width: 50.0,
+                height: 50.0,
+                diameter: 100.0,
+                thickness: 5.0,
+                web_thickness: 5.0,
+                radius: 0.0,
+            },
+            SectionKind::Tee => SectionParams {
+                width: 150.0,
+                height: 150.0,
+                diameter: 100.0,
+                thickness: 10.0,
+                web_thickness: 7.0,
                 radius: 0.0,
             },
         }
@@ -374,6 +415,31 @@ impl SectionDef {
             )
             .build(),
             SectionKind::Triangle => TriangularSection::new(p.width * MM, p.height * MM).build(),
+            SectionKind::Channel => ChannelSection::new(
+                p.height * MM,
+                p.width * MM,
+                p.web_thickness * MM,
+                p.thickness * MM,
+                p.radius * MM,
+                0.0,
+            )
+            .build(),
+            SectionKind::Angle => AngleSection::new(
+                p.height * MM,
+                p.width * MM,
+                p.thickness * MM,
+                p.radius * MM,
+                0.0,
+            )
+            .build(),
+            SectionKind::Tee => TeeSection::new(
+                p.height * MM,
+                p.width * MM,
+                p.web_thickness * MM,
+                p.thickness * MM,
+                p.radius * MM,
+            )
+            .build(),
         };
 
         // Guard against a section whose net area collapses (e.g. a box whose
@@ -471,6 +537,63 @@ impl SectionDef {
             SectionKind::Triangle => {
                 require_positive("width", p.width)?;
                 require_positive("height", p.height)?;
+            }
+            SectionKind::Channel => {
+                require_positive("height", p.height)?;
+                require_positive("width", p.width)?;
+                require_positive("flange thickness", p.thickness)?;
+                require_positive("web thickness", p.web_thickness)?;
+                if 2.0 * p.thickness >= p.height {
+                    return Err(format!(
+                        "flange thickness ({:.3} mm) too large: 2·tf must be < height ({:.3} mm)",
+                        p.thickness, p.height
+                    ));
+                }
+                if p.web_thickness >= p.width {
+                    return Err(format!(
+                        "web thickness ({:.3} mm) must be less than flange width ({:.3} mm)",
+                        p.web_thickness, p.width
+                    ));
+                }
+                let r_max_width = (p.width - p.web_thickness) / 2.0;
+                let r_max_height = (p.height - 2.0 * p.thickness) / 2.0;
+                if p.radius > r_max_width.min(r_max_height) {
+                    return Err(format!(
+                        "root radius ({:.3} mm) too large (max {:.3} mm)",
+                        p.radius,
+                        r_max_width.min(r_max_height)
+                    ));
+                }
+            }
+            SectionKind::Angle => {
+                require_positive("height (leg A)", p.height)?;
+                require_positive("width (leg B)", p.width)?;
+                require_positive("thickness", p.thickness)?;
+                if p.thickness >= p.height.min(p.width) {
+                    return Err(format!(
+                        "thickness ({:.3} mm) must be less than min(leg A, leg B) ({:.3} mm)",
+                        p.thickness,
+                        p.height.min(p.width)
+                    ));
+                }
+            }
+            SectionKind::Tee => {
+                require_positive("height", p.height)?;
+                require_positive("width", p.width)?;
+                require_positive("flange thickness", p.thickness)?;
+                require_positive("web thickness", p.web_thickness)?;
+                if p.thickness >= p.height {
+                    return Err(format!(
+                        "flange thickness ({:.3} mm) must be less than height ({:.3} mm)",
+                        p.thickness, p.height
+                    ));
+                }
+                if p.web_thickness >= p.width {
+                    return Err(format!(
+                        "web thickness ({:.3} mm) must be less than flange width ({:.3} mm)",
+                        p.web_thickness, p.width
+                    ));
+                }
             }
         }
         Ok(())
@@ -615,6 +738,27 @@ impl SectionDef {
             }
             SectionKind::Box => format!("SHS {:.0}×{:.0}×{:.1}", p.width, p.height, p.thickness),
             SectionKind::Triangle => format!("TRI {:.0}×{:.0}", p.width, p.height),
+            SectionKind::Channel => {
+                let mut text = format!(
+                    "C {:.0}×{:.0}×{:.1}×{:.1}",
+                    p.height, p.width, p.web_thickness, p.thickness
+                );
+                if p.radius > 0.0 {
+                    text.push_str(&format!(" r{:.1}", p.radius));
+                }
+                text
+            }
+            SectionKind::Angle => format!("L {:.0}×{:.0}×{:.1}", p.height, p.width, p.thickness),
+            SectionKind::Tee => {
+                let mut text = format!(
+                    "T {:.0}×{:.0}×{:.1}×{:.1}",
+                    p.height, p.width, p.web_thickness, p.thickness
+                );
+                if p.radius > 0.0 {
+                    text.push_str(&format!(" r{:.1}", p.radius));
+                }
+                text
+            }
         }
     }
 
@@ -657,6 +801,37 @@ impl SectionDef {
             params.radius = profile.root_radius / MM;
             let definition = SectionDef {
                 kind: SectionKind::IBeam,
+                params,
+                material: SectionMaterial::default(),
+            };
+            return definition.validate().ok().map(|()| definition);
+        }
+
+        // Standard hot-rolled channel profiles (UPN series).
+        if let Some(profile) = ChannelSection::from_designation(text) {
+            let mut params = SectionKind::Channel.default_params();
+            params.width = profile.flange_width / MM;
+            params.height = profile.height / MM;
+            params.thickness = profile.flange_thickness / MM;
+            params.web_thickness = profile.web_thickness / MM;
+            params.radius = profile.root_radius / MM;
+            let definition = SectionDef {
+                kind: SectionKind::Channel,
+                params,
+                material: SectionMaterial::default(),
+            };
+            return definition.validate().ok().map(|()| definition);
+        }
+
+        // Standard hot-rolled angle profiles (L series).
+        if let Some(profile) = AngleSection::from_designation(text) {
+            let mut params = SectionKind::Angle.default_params();
+            params.height = profile.leg_a / MM;
+            params.width = profile.leg_b / MM;
+            params.thickness = profile.thickness / MM;
+            params.radius = profile.root_radius / MM;
+            let definition = SectionDef {
+                kind: SectionKind::Angle,
                 params,
                 material: SectionMaterial::default(),
             };
@@ -722,6 +897,31 @@ impl SectionDef {
                 p.width = *width;
                 p.height = *height;
                 (SectionKind::Triangle, p)
+            }
+            ("C", [height, width, web, flange]) => {
+                let mut p = SectionKind::Channel.default_params();
+                p.height = *height;
+                p.width = *width;
+                p.web_thickness = *web;
+                p.thickness = *flange;
+                p.radius = radius;
+                (SectionKind::Channel, p)
+            }
+            ("L", [leg_a, leg_b, thickness]) => {
+                let mut p = SectionKind::Angle.default_params();
+                p.height = *leg_a;
+                p.width = *leg_b;
+                p.thickness = *thickness;
+                (SectionKind::Angle, p)
+            }
+            ("T", [height, width, web, flange]) => {
+                let mut p = SectionKind::Tee.default_params();
+                p.height = *height;
+                p.width = *width;
+                p.web_thickness = *web;
+                p.thickness = *flange;
+                p.radius = radius;
+                (SectionKind::Tee, p)
             }
             _ => return None,
         };
@@ -1561,6 +1761,9 @@ mod tests {
             SectionKind::IBeam,
             SectionKind::Box,
             SectionKind::Triangle,
+            SectionKind::Channel,
+            SectionKind::Angle,
+            SectionKind::Tee,
         ] {
             assert!(
                 analytical_torsion_j(kind, &kind.default_params()).is_none(),
@@ -1604,5 +1807,201 @@ mod tests {
             (j - polar).abs() / polar < 5e-3,
             "J = {j} vs polar moment {polar}"
         );
+    }
+
+    // ── P53: Channel / Angle / Tee parametric sections ───────────────────
+
+    #[test]
+    fn channel_default_geometry_is_physical() {
+        let def = def_of(SectionKind::Channel);
+        let (_, p) = def.compute_geometry().expect("channel default must compute");
+        assert!(p.area > 0.0 && p.iy > 0.0 && p.iz > 0.0, "channel props = {p:?}");
+        // A UPN200-like section: area ≈ 28.4 cm² = 2.84e-3 m² (root r=0 default).
+        // Default is 200×75×8.0×11.5 mm; expected area in the 2.5–3.5e-3 band.
+        assert!(
+            (2.0e-3..=3.5e-3).contains(&p.area),
+            "channel area {} outside expected band",
+            p.area
+        );
+        // Strong axis (Iy, about local y = section x) exceeds minor (Iz).
+        assert!(p.iy > p.iz, "channel Iy {} should exceed Iz {}", p.iy, p.iz);
+    }
+
+    #[test]
+    fn angle_equal_leg_geometry_is_physical() {
+        let def = def_of(SectionKind::Angle);
+        let (_, p) = def.compute_geometry().expect("angle default must compute");
+        assert!(p.area > 0.0 && p.iy > 0.0 && p.iz > 0.0, "angle props = {p:?}");
+        // L50×50×5: area = (50+50-5)·5 mm² = 475 mm² = 4.75e-4 m².
+        let want_area = 475.0 * 1.0e-6;
+        assert!(
+            (p.area - want_area).abs() / want_area < 1e-9,
+            "angle area {} vs {}",
+            p.area,
+            want_area
+        );
+        // Equal-leg angle: Iy ≈ Iz (centroid on the diagonal).
+        assert!(
+            (p.iy - p.iz).abs() / p.iy < 1e-9,
+            "equal-leg angle Iy {} should equal Iz {}",
+            p.iy,
+            p.iz
+        );
+    }
+
+    #[test]
+    fn tee_default_geometry_is_physical() {
+        let def = def_of(SectionKind::Tee);
+        let (_, p) = def.compute_geometry().expect("tee default must compute");
+        assert!(p.area > 0.0 && p.iy > 0.0 && p.iz > 0.0, "tee props = {p:?}");
+        // T 150×150×7.0×10.0 mm: flange 150×10 + web 140×7 = 1500+980 = 2480 mm².
+        let want_area = 2480.0 * 1.0e-6;
+        assert!(
+            (p.area - want_area).abs() / want_area < 1e-9,
+            "tee area {} vs {}",
+            p.area,
+            want_area
+        );
+    }
+
+    #[test]
+    fn standard_upn_channel_designation_resolves() {
+        let upn = SectionDef::from_designation("UPN200").expect("UPN200 is a standard channel");
+        assert_eq!(upn.kind, SectionKind::Channel);
+        assert_eq!(upn.params.height, 200.0);
+        assert_eq!(upn.params.width, 75.0);
+        // Geometry must compute without error.
+        let (_, p) = upn.compute_geometry().unwrap();
+        assert!(p.area > 0.0 && p.iy > 0.0);
+    }
+
+    #[test]
+    fn standard_angle_designation_resolves() {
+        let angle = SectionDef::from_designation("L50X50X5").expect("L50X50X5 is standard");
+        assert_eq!(angle.kind, SectionKind::Angle);
+        assert_eq!(angle.params.height, 50.0);
+        assert_eq!(angle.params.width, 50.0);
+        assert_eq!(angle.params.thickness, 5.0);
+    }
+
+    #[test]
+    fn channel_designation_round_trips_with_root_radius() {
+        let def = SectionDef {
+            kind: SectionKind::Channel,
+            params: SectionParams {
+                height: 200.0,
+                width: 75.0,
+                web_thickness: 8.0,
+                thickness: 11.5,
+                radius: 12.0,
+                ..SectionKind::Channel.default_params()
+            },
+            material: SectionMaterial::default(),
+        };
+        let text = def.designation();
+        assert_eq!(text, "C 200×75×8.0×11.5 r12.0");
+        let back = SectionDef::from_designation(&text).unwrap();
+        assert_eq!(back.params, def.params);
+    }
+
+    #[test]
+    fn tee_designation_round_trips_with_root_radius() {
+        let def = SectionDef {
+            kind: SectionKind::Tee,
+            params: SectionParams {
+                height: 150.0,
+                width: 150.0,
+                web_thickness: 7.0,
+                thickness: 10.0,
+                radius: 15.0,
+                ..SectionKind::Tee.default_params()
+            },
+            material: SectionMaterial::default(),
+        };
+        let text = def.designation();
+        assert_eq!(text, "T 150×150×7.0×10.0 r15.0");
+        let back = SectionDef::from_designation(&text).unwrap();
+        assert_eq!(back.params, def.params);
+    }
+
+    #[test]
+    fn angle_designation_round_trips() {
+        let def = SectionDef {
+            kind: SectionKind::Angle,
+            params: SectionParams {
+                height: 75.0,
+                width: 50.0,
+                thickness: 6.0,
+                ..SectionKind::Angle.default_params()
+            },
+            material: SectionMaterial::default(),
+        };
+        let text = def.designation();
+        assert_eq!(text, "L 75×50×6.0");
+        let back = SectionDef::from_designation(&text).unwrap();
+        assert_eq!(back.params, def.params);
+    }
+
+    #[test]
+    fn channel_validate_rejects_degenerate_dimensions() {
+        // Flange thickness too large: 2·tf >= height.
+        let bad = SectionDef {
+            kind: SectionKind::Channel,
+            params: SectionParams {
+                height: 100.0,
+                width: 50.0,
+                thickness: 60.0,
+                web_thickness: 5.0,
+                ..SectionKind::Channel.default_params()
+            },
+            material: SectionMaterial::default(),
+        };
+        assert!(bad.validate().is_err());
+        assert!(bad.build_section().is_err());
+
+        // Web thicker than flange width.
+        let bad2 = SectionDef {
+            kind: SectionKind::Channel,
+            params: SectionParams {
+                height: 200.0,
+                width: 50.0,
+                thickness: 10.0,
+                web_thickness: 60.0,
+                ..SectionKind::Channel.default_params()
+            },
+            material: SectionMaterial::default(),
+        };
+        assert!(bad2.validate().is_err());
+    }
+
+    #[test]
+    fn angle_validate_rejects_thickness_geq_leg() {
+        let bad = SectionDef {
+            kind: SectionKind::Angle,
+            params: SectionParams {
+                height: 50.0,
+                width: 50.0,
+                thickness: 50.0,
+                ..SectionKind::Angle.default_params()
+            },
+            material: SectionMaterial::default(),
+        };
+        assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn tee_validate_rejects_flange_geq_height() {
+        let bad = SectionDef {
+            kind: SectionKind::Tee,
+            params: SectionParams {
+                height: 100.0,
+                width: 100.0,
+                thickness: 100.0,
+                web_thickness: 5.0,
+                ..SectionKind::Tee.default_params()
+            },
+            material: SectionMaterial::default(),
+        };
+        assert!(bad.validate().is_err());
     }
 }

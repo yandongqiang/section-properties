@@ -721,6 +721,10 @@ fn flange_geometry(definition: &SectionDef) -> (f64, f64) {
     let p = &definition.params;
     match definition.kind {
         SectionKind::IBeam => ((p.width - p.web_thickness) / 2.0, p.thickness),
+        // Channel has outstand flanges like an I-section (one side, same width).
+        SectionKind::Channel => ((p.width - p.web_thickness) / 2.0, p.thickness),
+        // Tee flange is a full plate (not outstand); angle legs are not
+        // outstand flanges in the GB 50017 local-buckling sense.
         _ => (0.0, 0.0),
     }
 }
@@ -777,6 +781,21 @@ fn web_area(definition: &SectionDef) -> WebArea {
         // The whole solid section is the web: `h_w = h`, `t_w = b`, so
         // `A_w = A` exactly as every other version of this rule reported it.
         SectionKind::Rectangle => pair(p.height * MM_TO_M, p.width * MM_TO_M),
+        // Channel: one web between the two flanges, like an I-section.
+        SectionKind::Channel => pair(
+            (p.height - 2.0 * p.thickness) * MM_TO_M,
+            p.web_thickness * MM_TO_M,
+        ),
+        // Tee: single web below the flange.
+        SectionKind::Tee => pair(
+            (p.height - p.thickness) * MM_TO_M,
+            p.web_thickness * MM_TO_M,
+        ),
+        // Angle: the longer leg acts as the web; thickness is the leg thickness.
+        SectionKind::Angle => pair(
+            (p.height - p.thickness) * MM_TO_M,
+            p.thickness * MM_TO_M,
+        ),
         SectionKind::Circle | SectionKind::Tube | SectionKind::Triangle => WebArea::Unavailable,
     }
 }
