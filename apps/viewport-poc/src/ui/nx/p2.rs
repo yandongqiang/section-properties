@@ -1444,7 +1444,7 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
                         ui.label(theme::mono(text).color(ui.visuals().weak_text_color()));
                     }
                 }
-                if ui.small_button("✕").on_hover_text("Delete row").clicked() {
+                if ui.small_button("Del").on_hover_text("Delete row").clicked() {
                     delete = Some(*id);
                 }
                 ui.end_row();
