@@ -6,6 +6,8 @@
 pub mod cold_formed;
 pub mod composite;
 pub mod concrete;
+pub mod gb_steel;
+mod gb_tables;
 pub mod primitive;
 pub mod steel;
 pub mod timber;

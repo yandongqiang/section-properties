@@ -21,6 +21,17 @@ pub struct ISection {
     pub flange_thickness: f64, // t - flange thickness
     pub root_radius: f64,      // r - fillet radius (optional)
     label: Option<String>,     // original standard designation if created from one
+    gb_taper: Option<GbTaper>, // sloped inner flange faces (GB/T 706), if any
+}
+
+/// Sloped inner flange faces of a GB/T 706 hot-rolled I-beam or channel.
+/// `flange_thickness` is then the mid-leg thickness `t` of the standard.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GbTaper {
+    /// Toe (flange tip) radius r1 [m].
+    pub toe_radius: f64,
+    /// Inner face slope [degrees] (1:6 → 9.46°, 1:10 → 5.71°).
+    pub slope_deg: f64,
 }
 
 impl ISection {
@@ -54,12 +65,33 @@ impl ISection {
             flange_thickness,
             root_radius,
             label: None,
+            gb_taper: None,
         }
+    }
+
+    /// Sloped-flange data when this is a GB/T 706 I-beam.
+    pub fn gb_taper(&self) -> Option<GbTaper> {
+        self.gb_taper
     }
 
     /// Create from standard designation (approximate dimensions).
     /// Supports: IPE, HE, W, UB, UC series.
     pub fn from_designation(designation: &str) -> Option<Self> {
+        // Verified Chinese tables first (GB/T 706 Table A.1, GB/T 11263 Table 1).
+        if let Some(r) = super::gb_steel::gb706_i_row(designation) {
+            let mut s = Self::new(r.h / 1e3, r.b / 1e3, r.d / 1e3, r.t / 1e3, r.r / 1e3);
+            s.gb_taper = Some(GbTaper {
+                toe_radius: r.r1 / 1e3,
+                slope_deg: super::gb_steel::gb_i_slope_deg(),
+            });
+            s.label = Some(format!("I{}", r.name));
+            return Some(s);
+        }
+        if let Some(r) = super::gb_steel::gb11263_h_row(designation) {
+            let mut s = Self::new(r.h / 1e3, r.b / 1e3, r.t1 / 1e3, r.t2 / 1e3, r.r / 1e3);
+            s.label = Some(designation.trim().to_uppercase());
+            return Some(s);
+        }
         // Common European IPE sections (height in mm)
         let dims = match designation.to_uppercase().as_str() {
             "IPE80" => (80.0, 46.0, 3.8, 5.2, 5.0),
@@ -166,84 +198,19 @@ impl ISection {
             "UB1016X305X584" => (1055.6, 311.4, 36.1, 58.2, 17.8),
 
             // ===== Chinese GB/T Standards =====
-            // GB/T 706-2016 Hot-rolled I-beams (工字钢)
-            "I100" => (100.0, 68.0, 4.5, 7.0, 7.0),
-            "I120" => (120.0, 74.0, 5.0, 8.0, 7.0),
-            "I140" => (140.0, 80.0, 5.5, 8.5, 8.0),
-            "I160" => (160.0, 88.0, 6.0, 9.0, 8.0),
-            "I180" => (180.0, 94.0, 6.5, 10.0, 9.0),
-            "I200A" => (200.0, 100.0, 7.0, 10.0, 9.0),
-            "I200B" => (200.0, 102.0, 9.0, 12.0, 9.0),
-            "I220A" => (220.0, 110.0, 7.5, 11.0, 10.0),
-            "I220B" => (220.0, 112.0, 9.5, 13.0, 10.0),
-            "I250A" => (250.0, 116.0, 8.0, 11.0, 10.0),
-            "I250B" => (250.0, 118.0, 10.0, 13.0, 10.0),
-            "I280A" => (280.0, 122.0, 8.5, 12.0, 11.0),
-            "I280B" => (280.0, 124.0, 10.5, 14.0, 11.0),
-            "I300A" => (300.0, 126.0, 9.0, 12.0, 11.0),
-            "I300B" => (300.0, 128.0, 11.0, 15.0, 11.0),
-            "I320A" => (320.0, 130.0, 9.5, 13.0, 12.0),
-            "I320B" => (320.0, 132.0, 11.5, 15.5, 12.0),
-            "I320C" => (320.0, 134.0, 13.5, 17.5, 12.0),
-            "I360A" => (360.0, 136.0, 10.0, 13.0, 12.0),
-            "I360B" => (360.0, 138.0, 12.0, 16.0, 12.0),
-            "I360C" => (360.0, 140.0, 14.0, 18.0, 12.0),
-            "I400A" => (400.0, 142.0, 10.5, 14.0, 13.0),
-            "I400B" => (400.0, 144.0, 12.5, 17.0, 13.0),
-            "I400C" => (400.0, 146.0, 14.5, 19.0, 13.0),
-            "I450A" => (450.0, 150.0, 11.5, 15.0, 13.0),
-            "I450B" => (450.0, 152.0, 13.5, 18.0, 13.0),
-            "I450C" => (450.0, 154.0, 15.5, 20.0, 13.0),
-            "I500A" => (500.0, 158.0, 12.0, 16.0, 14.0),
-            "I500B" => (500.0, 160.0, 14.0, 19.0, 14.0),
-            "I500C" => (500.0, 162.0, 16.0, 21.0, 14.0),
-            "I550A" => (550.0, 166.0, 13.0, 17.0, 14.0),
-            "I550B" => (550.0, 168.0, 15.0, 20.0, 14.0),
-            "I550C" => (550.0, 170.0, 17.0, 22.0, 14.0),
+            // GB/T 706-2016 Hot-rolled I-beams (工字钢): standard sizes are
+            // resolved from Table A.1 (gb_steel.rs) before this match; I600x
+            // does not exist in GB/T 706-2016 and is kept for old files only.
             "I600A" => (600.0, 174.0, 13.5, 17.0, 15.0),
             "I600B" => (600.0, 176.0, 15.5, 20.0, 15.0),
             "I600C" => (600.0, 178.0, 17.5, 22.0, 15.0),
-            "I630A" => (630.0, 180.0, 14.0, 18.0, 15.0),
-            "I630B" => (630.0, 182.0, 16.0, 21.0, 15.0),
-            "I630C" => (630.0, 184.0, 18.0, 23.0, 15.0),
 
-            // GB/T 11263-2017 Hot-rolled H-beams (H型钢) - HW/HM/HN series
+            // GB/T 11263-2017 Hot-rolled H-beams (H型钢): standard rows come
+            // from Table 1 (gb_steel.rs); HM100X100 is not a GB size (legacy).
             // HW - Wide flange (column)
-            "HW100X100" => (100.0, 100.0, 6.0, 8.0, 10.0),
-            "HW125X125" => (125.0, 125.0, 6.5, 9.0, 10.0),
-            "HW150X150" => (150.0, 150.0, 7.0, 10.0, 10.0),
-            "HW175X175" => (175.0, 175.0, 7.5, 10.5, 10.0),
-            "HW200X200" => (200.0, 200.0, 8.0, 12.0, 12.0),
-            "HW250X250" => (250.0, 250.0, 9.0, 14.0, 12.0),
-            "HW300X300" => (300.0, 300.0, 10.0, 15.0, 12.0),
-            "HW350X350" => (350.0, 350.0, 11.0, 16.0, 12.0),
-            "HW400X400" => (400.0, 400.0, 12.0, 18.0, 12.0),
             // HM - Medium flange (beam/column)
             "HM100X100" => (100.0, 100.0, 6.0, 8.0, 10.0),
-            "HM150X100" => (150.0, 100.0, 6.0, 10.0, 10.0),
-            "HM200X150" => (200.0, 150.0, 7.0, 11.0, 10.0),
-            "HM250X175" => (250.0, 175.0, 7.5, 12.0, 12.0),
-            "HM300X200" => (300.0, 200.0, 8.0, 13.0, 12.0),
-            "HM350X250" => (350.0, 250.0, 9.0, 14.0, 12.0),
-            "HM400X300" => (400.0, 300.0, 10.0, 16.0, 12.0),
-            "HM450X300" => (450.0, 300.0, 11.0, 17.0, 12.0),
-            "HM500X300" => (500.0, 300.0, 11.0, 17.0, 12.0),
-            "HM550X300" => (550.0, 300.0, 12.0, 18.0, 12.0),
-            "HM600X300" => (600.0, 300.0, 12.0, 18.0, 12.0),
             // HN - Narrow flange (beam)
-            "HN200X100" => (200.0, 100.0, 5.5, 8.0, 10.0),
-            "HN250X125" => (250.0, 125.0, 6.0, 9.0, 10.0),
-            "HN300X150" => (300.0, 150.0, 6.5, 9.0, 10.0),
-            "HN350X175" => (350.0, 175.0, 7.0, 10.0, 12.0),
-            "HN400X200" => (400.0, 200.0, 7.5, 11.0, 12.0),
-            "HN450X200" => (450.0, 200.0, 8.0, 12.0, 12.0),
-            "HN500X200" => (500.0, 200.0, 8.5, 12.0, 12.0),
-            "HN550X200" => (550.0, 200.0, 9.0, 13.0, 12.0),
-            "HN600X200" => (600.0, 200.0, 9.0, 13.0, 12.0),
-            "HN700X300" => (700.0, 300.0, 12.0, 17.0, 15.0),
-            "HN800X300" => (800.0, 300.0, 13.0, 18.0, 15.0),
-            "HN900X300" => (900.0, 300.0, 14.0, 19.0, 15.0),
-            "HN1000X300" => (1000.0, 300.0, 15.0, 21.0, 15.0),
 
             // UK Universal Columns (UC)
             "UC152X152X23" => (152.4, 152.2, 5.8, 6.8, 7.6),
@@ -291,6 +258,17 @@ impl ISection {
 
 impl ParametricSection for ISection {
     fn build(&self) -> Section {
+        if let Some(tp) = self.gb_taper {
+            return super::gb_steel::gb_tapered_i_outline(
+                self.height,
+                self.flange_width,
+                self.web_thickness,
+                self.flange_thickness,
+                self.root_radius,
+                tp.toe_radius,
+                tp.slope_deg,
+            );
+        }
         let h = self.height;
         let b = self.flange_width;
         let s = self.web_thickness;
@@ -397,6 +375,7 @@ pub struct ChannelSection {
     pub flange_thickness: f64,
     pub root_radius: f64,
     pub lip_length: f64, // for lipped channels
+    gb_taper: Option<GbTaper>,
 }
 
 impl ChannelSection {
@@ -424,7 +403,14 @@ impl ChannelSection {
             flange_thickness,
             root_radius,
             lip_length,
+            gb_taper: None,
         }
+    }
+
+    /// Sloped-flange data when this is a GB/T 706 channel.  For these the
+    /// `flange_width` is the overall width `b` of the standard (web included).
+    pub fn gb_taper(&self) -> Option<GbTaper> {
+        self.gb_taper
     }
 
     pub fn standard(
@@ -444,6 +430,14 @@ impl ChannelSection {
     }
 
     pub fn from_designation(designation: &str) -> Option<Self> {
+        if let Some(r) = super::gb_steel::gb706_channel_row(designation) {
+            let mut s = Self::new(r.h / 1e3, r.b / 1e3, r.d / 1e3, r.t / 1e3, r.r / 1e3, 0.0);
+            s.gb_taper = Some(GbTaper {
+                toe_radius: r.r1 / 1e3,
+                slope_deg: super::gb_steel::gb_channel_slope_deg(),
+            });
+            return Some(s);
+        }
         let dims = match designation.to_uppercase().as_str() {
             // UPN (European standard channels)
             "UPN50" => (50.0, 38.0, 4.5, 7.0, 7.0, 0.0),
@@ -481,35 +475,9 @@ impl ChannelSection {
             "LC300X90X30" => (300.0, 90.0, 3.0, 3.0, 6.0, 25.0),
 
             // ===== Chinese GB/T Standards - Channel (槽钢) =====
-            // GB/T 706-2016 Hot-rolled channel
-            "C50" => (50.0, 37.0, 4.5, 7.0, 7.0, 0.0),
-            "C63" => (63.0, 40.0, 4.8, 7.5, 7.0, 0.0),
+            // GB/T 706-2016 Hot-rolled channel: standard sizes come from
+            // Table A.2 (gb_steel.rs); C75 is not a GB size (legacy only).
             "C75" => (75.0, 43.0, 5.0, 8.0, 8.0, 0.0),
-            "C80" => (80.0, 43.0, 5.0, 8.0, 8.0, 0.0),
-            "C100" => (100.0, 48.0, 5.3, 8.5, 8.0, 0.0),
-            "C120" => (120.0, 53.0, 5.5, 9.0, 9.0, 0.0),
-            "C140A" => (140.0, 58.0, 6.0, 9.5, 10.0, 0.0),
-            "C140B" => (140.0, 60.0, 8.0, 11.5, 10.0, 0.0),
-            "C160A" => (160.0, 63.0, 6.5, 10.0, 10.0, 0.0),
-            "C160B" => (160.0, 65.0, 8.5, 12.0, 10.0, 0.0),
-            "C180A" => (180.0, 68.0, 7.0, 10.5, 11.0, 0.0),
-            "C180B" => (180.0, 70.0, 9.0, 12.5, 11.0, 0.0),
-            "C200A" => (200.0, 73.0, 7.5, 11.0, 12.0, 0.0),
-            "C200B" => (200.0, 75.0, 9.5, 13.0, 12.0, 0.0),
-            "C220A" => (220.0, 77.0, 8.0, 11.5, 12.0, 0.0),
-            "C220B" => (220.0, 79.0, 10.0, 13.5, 12.0, 0.0),
-            "C250A" => (250.0, 82.0, 9.0, 12.0, 13.0, 0.0),
-            "C250B" => (250.0, 84.0, 11.0, 14.0, 13.0, 0.0),
-            "C280A" => (280.0, 86.0, 9.5, 12.5, 13.0, 0.0),
-            "C280B" => (280.0, 88.0, 11.5, 14.5, 13.0, 0.0),
-            "C300A" => (300.0, 90.0, 10.0, 13.0, 13.0, 0.0),
-            "C300B" => (300.0, 92.0, 12.0, 15.0, 13.0, 0.0),
-            "C320A" => (320.0, 94.0, 10.5, 13.5, 14.0, 0.0),
-            "C320B" => (320.0, 96.0, 12.5, 15.5, 14.0, 0.0),
-            "C360A" => (360.0, 98.0, 11.0, 14.0, 14.0, 0.0),
-            "C360B" => (360.0, 100.0, 13.0, 16.0, 14.0, 0.0),
-            "C400A" => (400.0, 102.0, 11.5, 14.5, 14.0, 0.0),
-            "C400B" => (400.0, 104.0, 13.5, 16.5, 14.0, 0.0),
 
             // GB/T 6723-2017 Cold-formed equal-leg channel (冷弯等边槽钢)
             "CF40X20X3" => (40.0, 20.0, 3.0, 3.0, 4.0, 0.0),
@@ -557,6 +525,17 @@ impl ChannelSection {
 
 impl ParametricSection for ChannelSection {
     fn build(&self) -> Section {
+        if let Some(tp) = self.gb_taper {
+            return super::gb_steel::gb_tapered_channel_outline(
+                self.height,
+                self.flange_width,
+                self.web_thickness,
+                self.flange_thickness,
+                self.root_radius,
+                tp.toe_radius,
+                tp.slope_deg,
+            );
+        }
         let h = self.height;
         let b = self.flange_width;
         let s = self.web_thickness;
@@ -684,6 +663,9 @@ impl AngleSection {
     }
 
     pub fn from_designation(designation: &str) -> Option<Self> {
+        if let Some(r) = super::gb_steel::gb706_equal_angle_row(designation) {
+            return Some(Self::new(r.b / 1e3, r.b / 1e3, r.d / 1e3, r.r / 1e3, r.r1() / 1e3));
+        }
         let dims = match designation.to_uppercase().as_str() {
             // Equal angles (L)
             "L20X20X3" => (20.0, 20.0, 3.0, 3.5, 2.0),
@@ -765,93 +747,28 @@ impl AngleSection {
             "L200X100X12" => (200.0, 100.0, 12.0, 18.0, 10.0),
 
             // ===== Chinese GB/T Standards - Angle (角钢) =====
-            // GB/T 706-2016 Hot-rolled equal-leg angle
-            "LA20X3" => (20.0, 20.0, 3.0, 3.5, 2.0),
-            "LA25X3" => (25.0, 25.0, 3.0, 3.5, 2.0),
-            "LA30X3" => (30.0, 30.0, 3.0, 3.5, 2.0),
-            "LA30X4" => (30.0, 30.0, 4.0, 3.5, 2.0),
+            // GB/T 706-2016 Hot-rolled equal-leg angle: standard sizes are
+            // resolved from Table A.3 (see gb_steel.rs) before this match.
+            // The keys below are NOT in GB/T 706-2016 and are kept only so
+            // old models still open (legacy, unverified geometry).
             "LA35X3" => (35.0, 35.0, 3.0, 4.0, 2.5),
             "LA35X4" => (35.0, 35.0, 4.0, 4.0, 2.5),
-            "LA40X3" => (40.0, 40.0, 3.0, 4.5, 2.5),
-            "LA40X4" => (40.0, 40.0, 4.0, 4.5, 2.5),
-            "LA40X5" => (40.0, 40.0, 5.0, 4.5, 2.5),
-            "LA45X3" => (45.0, 45.0, 3.0, 4.5, 2.5),
-            "LA45X4" => (45.0, 45.0, 4.0, 4.5, 2.5),
-            "LA45X5" => (45.0, 45.0, 5.0, 4.5, 2.5),
-            "LA50X3" => (50.0, 50.0, 3.0, 5.5, 3.0),
-            "LA50X4" => (50.0, 50.0, 4.0, 5.5, 3.0),
-            "LA50X5" => (50.0, 50.0, 5.0, 5.5, 3.0),
-            "LA50X6" => (50.0, 50.0, 6.0, 5.5, 3.0),
-            "LA56X3" => (56.0, 56.0, 3.0, 6.0, 3.0),
-            "LA56X4" => (56.0, 56.0, 4.0, 6.0, 3.0),
-            "LA56X5" => (56.0, 56.0, 5.0, 6.0, 3.0),
-            "LA63X4" => (63.0, 63.0, 4.0, 6.5, 3.5),
-            "LA63X5" => (63.0, 63.0, 5.0, 6.5, 3.5),
-            "LA63X6" => (63.0, 63.0, 6.0, 6.5, 3.5),
-            "LA63X7" => (63.0, 63.0, 7.0, 6.5, 3.5),
-            "LA63X8" => (63.0, 63.0, 8.0, 6.5, 3.5),
-            "LA70X5" => (70.0, 70.0, 5.0, 7.0, 4.0),
-            "LA70X6" => (70.0, 70.0, 6.0, 7.0, 4.0),
-            "LA70X7" => (70.0, 70.0, 7.0, 7.0, 4.0),
-            "LA70X8" => (70.0, 70.0, 8.0, 7.0, 4.0),
-            "LA75X5" => (75.0, 75.0, 5.0, 7.5, 4.0),
-            "LA75X6" => (75.0, 75.0, 6.0, 7.5, 4.0),
-            "LA75X7" => (75.0, 75.0, 7.0, 7.5, 4.0),
-            "LA75X8" => (75.0, 75.0, 8.0, 7.5, 4.0),
-            "LA80X5" => (80.0, 80.0, 5.0, 8.0, 4.5),
-            "LA80X6" => (80.0, 80.0, 6.0, 8.0, 4.5),
-            "LA80X7" => (80.0, 80.0, 7.0, 8.0, 4.5),
-            "LA80X8" => (80.0, 80.0, 8.0, 8.0, 4.5),
-            "LA80X9" => (80.0, 80.0, 9.0, 8.0, 4.5),
-            "LA80X10" => (80.0, 80.0, 10.0, 8.0, 4.5),
-            "LA90X6" => (90.0, 90.0, 6.0, 9.0, 5.0),
-            "LA90X7" => (90.0, 90.0, 7.0, 9.0, 5.0),
-            "LA90X8" => (90.0, 90.0, 8.0, 9.0, 5.0),
-            "LA90X9" => (90.0, 90.0, 9.0, 9.0, 5.0),
-            "LA90X10" => (90.0, 90.0, 10.0, 9.0, 5.0),
             "LA90X11" => (90.0, 90.0, 11.0, 9.0, 5.0),
-            "LA100X6" => (100.0, 100.0, 6.0, 10.0, 5.5),
-            "LA100X7" => (100.0, 100.0, 7.0, 10.0, 5.5),
-            "LA100X8" => (100.0, 100.0, 8.0, 10.0, 5.5),
-            "LA100X9" => (100.0, 100.0, 9.0, 10.0, 5.5),
-            "LA100X10" => (100.0, 100.0, 10.0, 10.0, 5.5),
             "LA100X11" => (100.0, 100.0, 11.0, 10.0, 5.5),
-            "LA100X12" => (100.0, 100.0, 12.0, 10.0, 5.5),
-            "LA110X7" => (110.0, 110.0, 7.0, 11.0, 6.0),
-            "LA110X8" => (110.0, 110.0, 8.0, 11.0, 6.0),
             "LA110X9" => (110.0, 110.0, 9.0, 11.0, 6.0),
-            "LA110X10" => (110.0, 110.0, 10.0, 11.0, 6.0),
             "LA110X11" => (110.0, 110.0, 11.0, 11.0, 6.0),
-            "LA110X12" => (110.0, 110.0, 12.0, 11.0, 6.0),
-            "LA125X8" => (125.0, 125.0, 8.0, 12.0, 6.5),
             "LA125X9" => (125.0, 125.0, 9.0, 12.0, 6.5),
-            "LA125X10" => (125.0, 125.0, 10.0, 12.0, 6.5),
             "LA125X11" => (125.0, 125.0, 11.0, 12.0, 6.5),
-            "LA125X12" => (125.0, 125.0, 12.0, 12.0, 6.5),
             "LA125X13" => (125.0, 125.0, 13.0, 12.0, 6.5),
-            "LA125X14" => (125.0, 125.0, 14.0, 12.0, 6.5),
-            "LA140X10" => (140.0, 140.0, 10.0, 13.0, 7.0),
             "LA140X11" => (140.0, 140.0, 11.0, 13.0, 7.0),
-            "LA140X12" => (140.0, 140.0, 12.0, 13.0, 7.0),
             "LA140X13" => (140.0, 140.0, 13.0, 13.0, 7.0),
-            "LA140X14" => (140.0, 140.0, 14.0, 13.0, 7.0),
             "LA140X15" => (140.0, 140.0, 15.0, 13.0, 7.0),
-            "LA160X10" => (160.0, 160.0, 10.0, 14.0, 8.0),
             "LA160X11" => (160.0, 160.0, 11.0, 14.0, 8.0),
-            "LA160X12" => (160.0, 160.0, 12.0, 14.0, 8.0),
             "LA160X13" => (160.0, 160.0, 13.0, 14.0, 8.0),
-            "LA160X14" => (160.0, 160.0, 14.0, 14.0, 8.0),
             "LA160X15" => (160.0, 160.0, 15.0, 14.0, 8.0),
-            "LA180X12" => (180.0, 180.0, 12.0, 15.0, 9.0),
             "LA180X13" => (180.0, 180.0, 13.0, 15.0, 9.0),
-            "LA180X14" => (180.0, 180.0, 14.0, 15.0, 9.0),
             "LA180X15" => (180.0, 180.0, 15.0, 15.0, 9.0),
-            "LA180X16" => (180.0, 180.0, 16.0, 15.0, 9.0),
-            "LA200X14" => (200.0, 200.0, 14.0, 16.0, 10.0),
             "LA200X15" => (200.0, 200.0, 15.0, 16.0, 10.0),
-            "LA200X16" => (200.0, 200.0, 16.0, 16.0, 10.0),
-            "LA200X18" => (200.0, 200.0, 18.0, 16.0, 10.0),
-            "LA200X20" => (200.0, 200.0, 20.0, 16.0, 10.0),
 
             // GB/T 706-2016 Hot-rolled unequal-leg angle
             "LUA32X20X3" => (32.0, 20.0, 3.0, 4.0, 2.5),
@@ -918,6 +835,14 @@ impl ParametricSection for AngleSection {
 
         let cx = a / 2.0;
         let cy = b / 2.0;
+
+        if self.root_radius > 0.0 || self.toe_radius > 0.0 {
+            let pts = super::gb_steel::rounded_angle_outline(a, b, t, self.root_radius, self.toe_radius)
+                .into_iter()
+                .map(|p| Point::new(p.x - cx, p.y - cy))
+                .collect();
+            return Section::new(Polygon::new(pts), Vec::new());
+        }
 
         let vertices = vec![
             Point::new(-cx, -cy),
