@@ -92,6 +92,7 @@ impl ViewportApp {
             classic_chrome: false,
             p2: Default::default(),
             p3: Default::default(),
+            p4: Default::default(),
         }
     }
 

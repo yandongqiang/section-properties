@@ -218,10 +218,18 @@ pub enum TableKind {
     PointLoad,
     LoadCase,
     Combination,
+    /// P4 boundary tables.
+    PointSpring,
+    GeneralSpring,
+    ElasticLink,
+    RigidLink,
+    EndOffset,
+    NodeAxes,
+    BeamRelease,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 11] = [
+    pub const ALL: [TableKind; 18] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -233,6 +241,13 @@ impl TableKind {
         TableKind::PointLoad,
         TableKind::LoadCase,
         TableKind::Combination,
+        TableKind::PointSpring,
+        TableKind::GeneralSpring,
+        TableKind::ElasticLink,
+        TableKind::RigidLink,
+        TableKind::BeamRelease,
+        TableKind::EndOffset,
+        TableKind::NodeAxes,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -248,6 +263,13 @@ impl TableKind {
             TableKind::PointLoad => "Beam Load (Concentrated) Table",
             TableKind::LoadCase => "Static Load Case Table",
             TableKind::Combination => "Load Combination Table",
+            TableKind::PointSpring => "Point Spring Supports Table",
+            TableKind::GeneralSpring => "General Spring Supports Table",
+            TableKind::ElasticLink => "Elastic Link Table",
+            TableKind::RigidLink => "Rigid Link Table",
+            TableKind::BeamRelease => "Beam End Release Table",
+            TableKind::EndOffset => "Beam End Offsets Table",
+            TableKind::NodeAxes => "Node Local Axis Table",
         }
     }
 }
@@ -355,6 +377,13 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
     let h = |name: &str, q: Quantity| u.header(name, q);
     let s = |t: &str| t.to_string();
     match kind {
+        TableKind::PointSpring
+        | TableKind::GeneralSpring
+        | TableKind::ElasticLink
+        | TableKind::RigidLink
+        | TableKind::BeamRelease
+        | TableKind::EndOffset
+        | TableKind::NodeAxes => super::p4::boundary_rows(model, kind),
         TableKind::MaterialLib | TableKind::SectionLib => {
             let (header, rows) = super::p3::property_rows(model, kind == TableKind::MaterialLib);
             (

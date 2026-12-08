@@ -313,8 +313,8 @@ pub const TABS: &[NxTab] = &[
                         "Node Detail",
                         &[
                             part("Edit Nodes", C::ModelTool(Op::ScaleNodes), 9, "Scale Nodes + quick edit / Node Table; Project Nodes planned").sub(&["Project Nodes", "Scale Nodes"]),
-                            done("Node Table", C::OpenTable(TableKind::Node)).note("editable: cells, add / delete rows, undoable").sub(&["Node Local Axis Table"]),
-                            todo("Node Local Axis", 4),
+                            done("Node Table", C::OpenTable(TableKind::Node)).note("editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window").sub(&["Node Local Axis Table"]),
+                            done("Node Local Axis", C::Boundary(Bt::NodeAxes)).note("angles about X / Y / Z; supports, springs and nodal loads act in node axes"),
                         ],
                     ),
                     panel(
@@ -372,7 +372,7 @@ pub const TABS: &[NxTab] = &[
                             part("Section Data", C::Properties(Pt::Section), 3, "DB (crate tables) / User (8 shapes) / Value / PSC 1Cell-2Cell-nCell-T-I / Tapered, preview + crate properties, J estimate + FEM refine; no SRC / Combined / Composite / Steel Girder").sub(&["Section Properties - Common", "Section Properties - DB/User", "Section Properties - Value", "Section Properties - SRC", "Section Properties - Combined", "Section Properties - PSC", "Section Properties - Tapered", "Section Properties - Composite", "Section Properties - Steel Girder"]),
                             todo("Section Manager", 8).note("library listing is in the Section Table; stiffness factors / reinforcement / stress points later").sub(&["Element Stiffness Scale Factor", "Section Manager - Stiffness", "Section Manager - Reinforcements", "Section Manager - Stress Points", "Plate Stiffness Scale Factor", "Virtual Section Definition"]),
                             todo("Thickness", 9).note("needs plate elements"),
-                            part("Tapered Section Group", C::Properties(Pt::TaperedGroup), 3, "element chain, d(t) = di + (dj - di) t^n, symmetric option; solver uses a prismatic equivalent per element"),
+                            part("Tapered Section Group", C::Properties(Pt::TaperedGroup), 3, "element chain, d(t) = di + (dj - di) t^n, symmetric option; each element is a true non-prismatic solver element (P4)"),
                             todo("Effective Width Scale Factor", 8),
                         ],
                     ),
@@ -418,8 +418,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Springs",
                         &[
-                            todo("General Spring", 4).sub(&["General Spring Supports", "Define General Spring Type"]),
-                            todo("Point Spring Supports", 4),
+                            part("General Spring", C::Boundary(Bt::GeneralSpring), 4, "full symmetric 6×6 per node; no named spring types").sub(&["General Spring Supports", "Define General Spring Type"]),
+                            part("Point Spring Supports", C::Boundary(Bt::PointSpring), 4, "6 linear springs (node axes); comp./tension-only stored but analysed linear"),
                             todo("Surface Spring Supports", 4),
                         ],
                     ),
@@ -427,15 +427,15 @@ pub const TABS: &[NxTab] = &[
                         "Links",
                         &[
                             todo("General Link", 4).sub(&["General Link Properties", "Change General Link Property"]),
-                            todo("Elastic Link", 4),
-                            todo("Rigid Link", 4),
+                            part("Elastic Link", C::Boundary(Bt::ElasticLink), 4, "General type, 6 springs at mid-length; comp./tension-only analysed linear; no rigid / hook / cable types"),
+                            done("Rigid Link", C::Boundary(Bt::RigidLink)).note("master–slave, DOF mask (penalty enforcement)"),
                         ],
                     ),
                     panel(
                         "Release / Offset",
                         &[
                             part("Beam End Release", C::SwitchModule(M::Model), 4, "rotational releases (pins) only, no partial fixity"),
-                            todo("Beam End Offsets", 4),
+                            done("Beam End Offsets", C::Boundary(Bt::EndOffset)).note("element-axis lengths or global vectors (rigid end zones)"),
                             todo("Plate End Release", 9),
                         ],
                     ),
@@ -452,7 +452,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Tables",
                         &[
-                            part("Boundary Tables", C::OpenTable(TableKind::Support), 4, "supports table only").sub(&["Supports Table", "Point Spring Supports Table", "General Spring Supports Table", "Surface Spring Table", "Change General Link Property Table", "Elastic Link Table", "General Link Table", "Beam End Release Table", "Beam End Offsets Table", "Plate End Release Table", "Rigid Link Table"]),
+                            part("Boundary Tables", C::OpenTable(TableKind::Support), 4, "supports, point / general spring, elastic / rigid link, end release, end offset tables (read-only); no surface spring / general link").sub(&["Supports Table", "Point Spring Supports Table", "General Spring Supports Table", "Surface Spring Table", "Change General Link Property Table", "Elastic Link Table", "General Link Table", "Beam End Release Table", "Beam End Offsets Table", "Plate End Release Table", "Rigid Link Table"]),
                         ],
                     ),
                 ],
@@ -481,7 +481,7 @@ pub const TABS: &[NxTab] = &[
                             part("Element Beam Loads", C::AddMemberLoad, 5, "uniform + concentrated in local axes; no trapezoidal / projected"),
                             todo("Line Beam Loads", 5),
                             todo("Typical Beam Loads", 5),
-                            todo("Specified Displacements of Supports", 5),
+                            part("Specified Displacements of Supports", C::Boundary(Bt::Settlement), 5, "prescribed support values on the selected nodes; applies to every load case")
                         ],
                     ),
                     panel(

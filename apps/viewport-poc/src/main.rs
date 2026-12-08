@@ -140,6 +140,8 @@ struct ViewportApp {
     p2: ui::nx::p2::P2State,
     /// Civil NX P3 windows (material, section, tapered group, assign).
     p3: ui::nx::p3::P3State,
+    /// Civil NX P4 Boundary windows.
+    p4: ui::nx::p4::P4State,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -343,6 +345,7 @@ impl eframe::App for ViewportApp {
         ui::nx::ribbon::show_placeholder_dialog(self, ctx);
         ui::nx::p2::show_windows(self, ctx);
         ui::nx::p3::show_windows(self, ctx);
+        ui::nx::p4::show_windows(self, ctx);
 
         // ── Centre: active module content + centre-scoped dock ───────────
         // Must be last: the root `CentralPanel` claims the remaining region
@@ -492,6 +495,8 @@ fn main() -> eframe::Result {
             ui::nx::p2::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::p3::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p4::apply_demo(&mut app);
             // Phase 159-D: the right panel reopens on the mode the user left
             // it on (an additive layout field; absent → default).  The centre
             // is driven by the work module, which is not persisted.

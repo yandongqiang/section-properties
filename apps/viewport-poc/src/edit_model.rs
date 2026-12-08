@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use crate::ucs::ProjectSettings;
 
+mod boundary;
 mod ops;
 mod props;
 
@@ -528,6 +529,8 @@ pub struct EditModel {
     sections: Vec<crate::properties::SectionProp>,
     /// Tapered section groups.
     tapered_groups: Vec<crate::properties::TaperedGroup>,
+    /// Boundary-tab data (P4): springs, links, end offsets, node axes.
+    boundary: crate::boundary::BoundaryData,
     revision: u64,
 }
 
@@ -558,6 +561,7 @@ impl EditModel {
             materials: Vec::new(),
             sections: Vec::new(),
             tapered_groups: Vec::new(),
+            boundary: Default::default(),
             revision: 0,
         }
     }
@@ -601,6 +605,7 @@ impl EditModel {
             materials: Vec::new(),
             sections: Vec::new(),
             tapered_groups: Vec::new(),
+            boundary: Default::default(),
             revision: 0,
         }
     }
@@ -663,6 +668,7 @@ impl EditModel {
             materials: Vec::new(),
             sections: Vec::new(),
             tapered_groups: Vec::new(),
+            boundary: Default::default(),
             revision: 0,
         }
     }
@@ -742,6 +748,8 @@ impl EditModel {
         serde_json::to_string(&(&self.materials, &self.sections, &self.tapered_groups))
             .unwrap_or_default()
             .hash(&mut hasher);
+        // Boundary data (P4).
+        serde_json::to_string(&self.boundary).unwrap_or_default().hash(&mut hasher);
         // Load cases (IDs, names, self-weight flags).
         self.load_cases.len().hash(&mut hasher);
         for c in &self.load_cases {
@@ -882,6 +890,7 @@ impl EditModel {
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
+        self.boundary.remove_node(id.0);
         self.bump_revision();
         Ok(())
     }
@@ -915,6 +924,10 @@ impl EditModel {
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
+        self.boundary.remove_node(id.0);
+        for m in &removed {
+            self.boundary.remove_member(m.0);
+        }
         self.bump_revision();
         Ok(removed)
     }
@@ -975,6 +988,7 @@ impl EditModel {
         self.members.retain(|m| m.id != id);
         self.member_uniform_loads.retain(|(mid, _, _)| *mid != id);
         self.member_point_loads.retain(|(mid, _, _)| *mid != id);
+        self.boundary.remove_member(id.0);
         self.bump_revision();
         Ok(())
     }
@@ -2077,7 +2091,13 @@ impl EditModel {
             model
                 .set_member_releases(idx, EndReleases3D::from_array(member.releases))
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            if let Some(taper) = self.member_taper(member)? {
+                model
+                    .set_member_taper(idx, Some(taper))
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+            }
         }
+        self.apply_boundary(&mut model, &id_to_idx)?;
 
         for (nid, spec) in &self.supports {
             let idx = *id_to_idx.get(nid).ok_or(EditError::NodeNotFound(*nid))?;
@@ -2228,7 +2248,13 @@ impl EditModel {
             z_hat[2] * x_hat[0] - z_hat[0] * x_hat[2],
             z_hat[0] * x_hat[1] - z_hat[1] * x_hat[0],
         ];
-        let w = member.density * GRAVITY * member.section.area();
+        // Tapered members: the mean of the linearly varying area gives the
+        // exact total weight (applied as a uniform line load).
+        let area = match self.member_taper(member)? {
+            Some(t) => 0.5 * (member.section.area() + t.section_j.area()),
+            None => member.section.area(),
+        };
+        let w = member.density * GRAVITY * area;
         let q = [gravity_dir[0] * w, gravity_dir[1] * w, gravity_dir[2] * w];
         let qx = q[0] * x_hat[0] + q[1] * x_hat[1] + q[2] * x_hat[2];
         let qy = q[0] * y_hat[0] + q[1] * y_hat[1] + q[2] * y_hat[2];

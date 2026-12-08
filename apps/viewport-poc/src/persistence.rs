@@ -151,6 +151,9 @@ pub struct ModelFileV4 {
     /// Tapered section groups (P3, additive).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tapered_groups: Vec<crate::properties::TaperedGroup>,
+    /// Boundary-tab data (P4, additive: older files load with none).
+    #[serde(default, skip_serializing_if = "crate::boundary::BoundaryData::is_empty")]
+    pub boundary: crate::boundary::BoundaryData,
 }
 
 /// Nodal load DTO (version 4): the version-1 fields plus its case tag.
@@ -504,6 +507,7 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         materials: model.materials().to_vec(),
         sections: model.sections().to_vec(),
         tapered_groups: model.tapered_groups().to_vec(),
+        boundary: model.boundary().clone(),
     }
 }
 // ── DTO conversion: DTO → EditModel (with validation) ────────────────
@@ -1206,6 +1210,10 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         dto.sections.clone(),
         dto.tapered_groups.clone(),
     );
+    model
+        .validate_boundary(&dto.boundary)
+        .map_err(|e| PersistenceError::Validation(format!("boundary: {}", e.message())))?;
+    model.set_boundary_parts(dto.boundary.clone());
     Ok(model)
 }
 

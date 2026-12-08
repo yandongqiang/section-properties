@@ -5,6 +5,7 @@
 //! display.  The binary (`main.rs`) wires these into an `eframe` app.
 
 pub mod app_state;
+pub mod boundary;
 pub mod camera;
 pub mod commands;
 pub mod display;
