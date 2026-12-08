@@ -178,6 +178,8 @@ pub enum Command {
     Loads(super::nx::p5::LoadTool),
     /// Open a dynamic / stability analysis dialog (P6).
     Dynamics(super::nx::p6::DynTool),
+    /// Open a moving-load dialog (P7).
+    Moving(super::nx::p7::MovingTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -218,7 +220,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 119] = [
+    pub const ALL: [Command; 126] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -319,6 +321,13 @@ impl Command {
         Command::Dynamics(super::nx::p6::DynTool::EigenControl),
         Command::Dynamics(super::nx::p6::DynTool::BucklingControl),
         Command::Dynamics(super::nx::p6::DynTool::PDeltaControl),
+        Command::Moving(super::nx::p7::MovingTool::Code),
+        Command::Moving(super::nx::p7::MovingTool::Lanes),
+        Command::Moving(super::nx::p7::MovingTool::Vehicles),
+        Command::Moving(super::nx::p7::MovingTool::Cases),
+        Command::Moving(super::nx::p7::MovingTool::Control),
+        Command::Moving(super::nx::p7::MovingTool::InfluenceLines),
+        Command::Moving(super::nx::p7::MovingTool::Tracer),
         Command::Dynamics(super::nx::p6::DynTool::VibrationModes),
         Command::Dynamics(super::nx::p6::DynTool::BucklingModes),
         Command::OpenTable(super::nx::panes::TableKind::MaterialLib),
@@ -397,6 +406,7 @@ impl Command {
             Command::Boundary(t) => format!("boundary.{}", slug(t.label())),
             Command::Loads(t) => format!("load.{}", slug(t.label())),
             Command::Dynamics(t) => format!("dynamics.{}", slug(t.label())),
+            Command::Moving(t) => format!("moving.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -459,6 +469,7 @@ impl Command {
             Command::Boundary(t) => t.label().into(),
             Command::Loads(t) => t.label().into(),
             Command::Dynamics(t) => t.label().into(),
+            Command::Moving(t) => t.label().into(),
             Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
@@ -517,7 +528,8 @@ impl Command {
             | Command::Properties(_)
             | Command::Boundary(_)
             | Command::Loads(_)
-            | Command::Dynamics(_) => CommandCategory::Edit,
+            | Command::Dynamics(_)
+            | Command::Moving(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -607,7 +619,8 @@ impl ViewportApp {
             | Command::Properties(_)
             | Command::Boundary(_)
             | Command::Loads(_)
-            | Command::Dynamics(_) => self.project.model.is_none().then_some("No model loaded"),
+            | Command::Dynamics(_)
+            | Command::Moving(_) => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
@@ -732,6 +745,7 @@ impl ViewportApp {
             Command::Boundary(t) => self.open_boundary_tool(t),
             Command::Loads(t) => self.open_load_tool(t),
             Command::Dynamics(t) => self.open_dyn_tool(t),
+            Command::Moving(t) => self.open_moving_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

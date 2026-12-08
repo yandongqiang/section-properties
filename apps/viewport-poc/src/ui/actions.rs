@@ -95,6 +95,7 @@ impl ViewportApp {
             p4: Default::default(),
             p5: Default::default(),
             p6: Default::default(),
+            p7: Default::default(),
         }
     }
 
@@ -1098,6 +1099,44 @@ impl ViewportApp {
         match self.project.solve() {
             Ok(()) => {
                 self.messages.push(AppMessage::info("Analysis complete."));
+                // P7: solver log of the eigen Sturm check and moving loads.
+                if let Some(a) = self.project.analysis.as_ref() {
+                    if let Some(st) = a.dynamics.modal.as_ref().and_then(|m| m.sturm) {
+                        let msg = format!(
+                            "Sturm sequence check: {} eigenvalue(s) below {:.4e} rad\u{b2}/s\u{b2}, {} mode(s) found \u{2014} {}",
+                            st.count,
+                            st.shift,
+                            st.found,
+                            if st.passed() {
+                                if st.retries > 0 {
+                                    format!("no mode missed after {} tighter re-run(s)", st.retries)
+                                } else {
+                                    "no mode missed".to_string()
+                                }
+                            } else {
+                                format!("{} mode(s) MISSED", st.missing())
+                            }
+                        );
+                        self.messages.push(if st.passed() {
+                            AppMessage::info(msg)
+                        } else {
+                            AppMessage::error(msg)
+                        });
+                    }
+                    if let Some(mv) = &a.moving {
+                        for c in &mv.cases {
+                            self.messages.push(AppMessage::info(format!(
+                                "Moving load '{}': L0 = {:.2} m, \u{3bc} = {:.4}{}",
+                                c.name,
+                                c.l0,
+                                c.mu,
+                                c.frequency
+                                    .map(|f| format!(" (f = {f:.4} Hz)"))
+                                    .unwrap_or_default()
+                            )));
+                        }
+                    }
+                }
             }
             Err(e) => {
                 self.messages

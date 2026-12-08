@@ -14,6 +14,7 @@ pub mod edit_history;
 pub mod edit_model;
 pub mod loads;
 pub mod model;
+pub mod moving;
 pub mod persistence;
 pub mod project;
 pub mod properties;

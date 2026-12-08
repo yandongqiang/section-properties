@@ -222,6 +222,9 @@ pub struct ComboExt {
     /// `(combination id, factor)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sub: Vec<(u32, f64)>,
+    /// P7: response-spectrum (±) and moving-load ([min, max]) terms.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dyn_terms: Vec<crate::moving::DynTerm>,
 }
 
 /// All P5 load data of a model.
@@ -244,8 +247,17 @@ pub struct LoadsData {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub combos: Vec<ComboExt>,
     /// P6 analysis control (masses, eigen / buckling / P-Δ, spectra).
-    #[serde(default, skip_serializing_if = "crate::dynamics::AnalysisControl::is_default")]
+    #[serde(
+        default,
+        skip_serializing_if = "crate::dynamics::AnalysisControl::is_default"
+    )]
     pub analysis: crate::dynamics::AnalysisControl,
+    /// P7 moving load (code, lanes, vehicles, moving cases, control).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::moving::MovingLoadData::is_default"
+    )]
+    pub moving: crate::moving::MovingLoadData,
 }
 
 impl LoadsData {
@@ -308,7 +320,20 @@ impl LoadsData {
         self.masses.retain(|s| s.node != n);
     }
 
+    /// Drop combination terms whose RS / moving case no longer exists.
+    pub fn prune_dyn_terms(&mut self) {
+        let rs: Vec<u32> = self.analysis.rs_cases.iter().map(|r| r.id).collect();
+        let mv: Vec<u32> = self.moving.cases.iter().map(|c| c.id).collect();
+        for c in &mut self.combos {
+            c.dyn_terms.retain(|t| match t.source {
+                crate::moving::DynSource::Rs => rs.contains(&t.id),
+                crate::moving::DynSource::Moving => mv.contains(&t.id),
+            });
+        }
+    }
+
     pub fn remove_member(&mut self, m: u32) {
+        self.moving.remove_member(m);
         self.trapezoids.retain(|l| l.member != m);
         self.element_temps.retain(|l| l.member != m);
         self.gradients.retain(|l| l.member != m);
@@ -449,6 +474,28 @@ impl LoadsData {
             }
         }
         self.analysis.validate(cases)?;
+        self.moving.validate(members)?;
+        for c in &self.combos {
+            for t in &c.dyn_terms {
+                if !t.factor.is_finite() {
+                    return Err("combination factor must be finite".into());
+                }
+                let ok = match t.source {
+                    crate::moving::DynSource::Rs => {
+                        self.analysis.rs_cases.iter().any(|r| r.id == t.id)
+                    }
+                    crate::moving::DynSource::Moving => self.moving.case(t.id).is_some(),
+                };
+                if !ok {
+                    return Err(format!(
+                        "load combination #{}: {} case #{} does not exist",
+                        c.combo,
+                        t.source.label(),
+                        t.id
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -495,6 +542,7 @@ mod tests {
             disp: [None, Some(-0.01), None, None, None, None],
         });
         d.combos.push(ComboExt {
+            dyn_terms: Vec::new(),
             combo: 5,
             kind: ComboKind::EnvelopeMax,
             sub: vec![(4, 1.0)],

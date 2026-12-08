@@ -203,7 +203,7 @@ fn group_tree(ui: &mut egui::Ui) {
         .id_salt(("nx_group", name))
         .show(ui, |ui| {
             ui.label(theme::small(
-                "Not implemented (planned P7: construction stages)",
+                "Not implemented (planned P8: construction stages)",
             ));
         });
     }
@@ -253,10 +253,16 @@ pub enum TableKind {
     Participation,
     BucklingFactor,
     SpectrumFunction,
+    /// P7 moving-load tables.
+    TrafficLane,
+    Vehicle,
+    MovingCase,
+    InfluenceLine,
+    MovingTracer,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 32] = [
+    pub const ALL: [TableKind; 37] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -289,6 +295,11 @@ impl TableKind {
         TableKind::Participation,
         TableKind::BucklingFactor,
         TableKind::SpectrumFunction,
+        TableKind::TrafficLane,
+        TableKind::Vehicle,
+        TableKind::MovingCase,
+        TableKind::InfluenceLine,
+        TableKind::MovingTracer,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -301,6 +312,8 @@ impl TableKind {
                 | TableKind::Eigenvalue
                 | TableKind::Participation
                 | TableKind::BucklingFactor
+                | TableKind::InfluenceLine
+                | TableKind::MovingTracer
         )
     }
 
@@ -338,6 +351,11 @@ impl TableKind {
             TableKind::Participation => "Modal Participation Masses Table",
             TableKind::BucklingFactor => "Buckling Analysis Result Table",
             TableKind::SpectrumFunction => "Response Spectrum Function Table",
+            TableKind::TrafficLane => "Traffic Line Lanes Table",
+            TableKind::Vehicle => "Vehicles Table",
+            TableKind::MovingCase => "Moving Load Cases Table",
+            TableKind::InfluenceLine => "Influence Line Result Table",
+            TableKind::MovingTracer => "Moving Tracer Result Table",
         }
     }
 }
@@ -378,8 +396,10 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 table_row_count(model, app.table_kind)
             };
             ui.label(
-                theme::small(format!("{n} row(s) \u{00b7} scroll or drag the dock edge for more"))
-                    .color(ui.visuals().weak_text_color()),
+                theme::small(format!(
+                    "{n} row(s) \u{00b7} scroll or drag the dock edge for more"
+                ))
+                .color(ui.visuals().weak_text_color()),
             );
         }
     });
@@ -473,8 +493,13 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::ResultDisplacement
         | TableKind::Eigenvalue
         | TableKind::Participation
-        | TableKind::BucklingFactor => (Vec::new(), Vec::new()),
+        | TableKind::BucklingFactor
+        | TableKind::InfluenceLine
+        | TableKind::MovingTracer => (Vec::new(), Vec::new()),
         TableKind::SpectrumFunction => super::p6::model_rows(model),
+        TableKind::TrafficLane | TableKind::Vehicle | TableKind::MovingCase => {
+            super::p7::model_rows(model, kind)
+        }
         TableKind::MaterialLib | TableKind::SectionLib => {
             let (header, rows) = super::p3::property_rows(model, kind == TableKind::MaterialLib);
             (

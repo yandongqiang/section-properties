@@ -28,7 +28,8 @@ impl EditModel {
     }
 
     /// Replace the P5 load data (validated; one revision bump).
-    pub fn set_loads(&mut self, data: LoadsData) -> Result<(), EditError> {
+    pub fn set_loads(&mut self, mut data: LoadsData) -> Result<(), EditError> {
+        data.prune_dyn_terms();
         self.validate_loads(&data)?;
         if data != self.loads {
             self.loads = data;

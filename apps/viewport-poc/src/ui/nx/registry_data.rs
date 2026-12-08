@@ -568,18 +568,18 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Moving Load Code",
                         &[
-                            todo("Moving Load Code", 8),
+                            part("Moving Load Code", C::Moving(Mv::Code), 9, "China JTG D60-2015 only: qk / Pk(L0) / 1.2·Pk / 550 kN vehicle / impact μ verified via secondary sources; multi-lane, longitudinal and 公路-II级 factors partial"),
                         ],
                     ),
                     panel(
                         "Moving Load Analysis Data",
                         &[
-                            todo("Traffic Line Lanes", 8),
+                            part("Traffic Line Lanes", C::Moving(Mv::Lanes), 9, "ordered element chain, eccentricity (adds e·P torque), width, direction, stations per element; no span start / skew / lane supports; lateral distribution placeholder"),
                             todo("Moving Load Optimization (Line Lanes)", 8),
                             todo("Traffic Surface Lanes", 8),
                             todo("Moving Load Optimization (Surface Lanes)", 8),
-                            todo("Vehicles", 8),
-                            todo("Moving Load Cases", 8),
+                            part("Vehicles", C::Moving(Mv::Vehicles), 9, "JTG lane load 公路-I/II级 + 550 kN vehicle, user lane load (q, P, P-shear) and user axle train; no other codes / variable spacing / fatigue vehicles"),
+                            part("Moving Load Cases", C::Moving(Mv::Cases), 9, "one vehicle on a set of lanes, scale factor, min / max loaded lanes with JTG multi-lane factors, span L0 (auto = longest supported span); no vehicle-class combinations"),
                         ],
                     ),
                     panel(
@@ -606,7 +606,7 @@ pub const TABS: &[NxTab] = &[
                         "Response Spectrum Data",
                         &[
                             part("Response Spectrum Functions", C::Dynamics(Dt::SpectrumFunctions), 9, "user T–Sa points + GB 50011-2010 generator (verified) + JTG/T 2231-01-2020 shape (Ci/Cs/Cd user input = partial); no file import / other codes"),
-                            part("Response Spectrum Load Cases", C::Dynamics(Dt::RsCases), 9, "SRSS / CQC, X/Y/Z factors with SRSS or 100/30/30 direction combination; absolute results; not yet in load combinations; no accidental eccentricity / sign restore"),
+                            part("Response Spectrum Load Cases", C::Dynamics(Dt::RsCases), 9, "SRSS / CQC, X/Y/Z factors with SRSS or 100/30/30 direction combination; absolute results; in load combinations as ±|R| (max / min results); no accidental eccentricity / sign restore"),
                         ],
                     ),
                     panel(
@@ -733,9 +733,9 @@ pub const TABS: &[NxTab] = &[
                             todo("Main Control Data", 5),
                             done("P-Delta Analysis Control", C::Dynamics(Dt::PDeltaControl)).note("iterative K + K_G(N) of a P-Δ combination; every static case solved with it"),
                             done("Buckling Analysis Control", C::Dynamics(Dt::BucklingControl)).note("variable / constant load cases, positive or both signs; subspace iteration (no Sturm check)"),
-                            part("Eigenvalue Analysis Control", C::Dynamics(Dt::EigenControl), 9, "subspace iteration (eigen vectors); no Lanczos / Ritz vectors, frequency range or Sturm check"),
+                            part("Eigenvalue Analysis Control", C::Dynamics(Dt::EigenControl), 9, "subspace iteration (eigen vectors) + Sturm sequence check (LDLᵀ of K − σM, reported in the eigen table / message log); no Lanczos / Ritz vectors or frequency range"),
                             todo("Heat of Hydration Analysis Control", 9),
-                            todo("Moving Load Analysis Control", 8),
+                            part("Moving Load Analysis Control", C::Moving(Mv::Control), 9, "impact factor μ (JTG §4.3.2 from an eigen mode / user f, or fixed), 1.2·Pk for reactions, longitudinal reduction; exact lane-load / vehicle extremes over stations"),
                             todo("Nonlinear Analysis Control", 9),
                             todo("Construction Stage Analysis Control", 7),
                             todo("Boundary Change Assignment to Load Cases/Analyses", 7),
@@ -803,9 +803,9 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Moving Load",
                         &[
-                            todo("Influ. Lines", 5).sub(&["Reactions", "Displacements", "Truss Forces", "Beam Forces/Moments", "Plate Forces/Moments", "Beam Stresses", "Solid Stresses"]),
+                            part("Influ. Lines", C::Moving(Mv::InfluenceLines), 9, "unit-load influence lines of reactions, displacements and beam end forces per lane (viewport + table); no truss / plate / stress lines").sub(&["Reactions", "Displacements", "Truss Forces", "Beam Forces/Moments", "Plate Forces/Moments", "Beam Stresses", "Solid Stresses"]),
                             todo("Influ. Surfaces", 5).sub(&["Reactions", "Displacements", "Truss Forces", "Beam Forces/Moments", "Plate Forces/Moments", "Beam Stresses", "Solid Stresses"]),
-                            todo("Moving Tracer", 5).sub(&["Reactions", "Displacements", "Truss Forces", "Beam Forces/Moments", "Elastic Link Forces/Moments", "General Link Forces/Moments", "Plate Forces/Moments", "Beam Stresses", "Batch Conversion from MVLTRC to Static Load"]),
+                            part("Moving Tracer", C::Moving(Mv::Tracer), 9, "critical lane-load / vehicle arrangement of a reaction, displacement or beam end force drawn in the viewport, concurrent result selectable; no links / plates / stresses / MVLTRC conversion").sub(&["Reactions", "Displacements", "Truss Forces", "Beam Forces/Moments", "Elastic Link Forces/Moments", "General Link Forces/Moments", "Plate Forces/Moments", "Beam Stresses", "Batch Conversion from MVLTRC to Static Load"]),
                         ],
                     ),
                     panel(
@@ -830,7 +830,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Analysis Result Tables",
                         &[
-                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination and RS case + eigenvalue, participation mass and buckling tables (Table pane); no stress / concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
+                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; no stress / concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
                         ],
                     ),
                 ],

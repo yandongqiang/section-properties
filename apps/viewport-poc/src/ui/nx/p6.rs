@@ -9,7 +9,7 @@
 
 use egui;
 
-use viewport_poc::app_state::{ActiveResult, AppMessage, AnalysisStatus};
+use viewport_poc::app_state::{ActiveResult, AnalysisStatus, AppMessage};
 use viewport_poc::dynamics::{
     AnalysisControl, BucklingControl, BucklingTerm, DirCombination, EigenControl,
     GB_INTENSITY_LABELS, Gb50011Params, GbLevel, Jtg2231Params, LoadsToMass, MassDirs, ModalRule,
@@ -101,7 +101,10 @@ pub(crate) fn parse_points(t: &str) -> Result<Vec<[f64; 2]>, String> {
         let v: Vec<f64> = line
             .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
             .filter(|s| !s.is_empty())
-            .map(|s| s.parse::<f64>().map_err(|_| format!("line {}: '{s}' is not a number", i + 1)))
+            .map(|s| {
+                s.parse::<f64>()
+                    .map_err(|_| format!("line {}: '{s}' is not a number", i + 1))
+            })
             .collect::<Result<_, _>>()?;
         if v.len() != 2 {
             return Err(format!("line {}: expected 'T, Sa'", i + 1));
@@ -120,7 +123,9 @@ impl ViewportApp {
         let mut ctl = model.analysis_control().clone();
         let first_case = model.load_cases().first().map_or(0, |c| c.id.0);
         match tool {
-            DynTool::EigenControl if ctl.eigen.is_none() => ctl.eigen = Some(EigenControl::default()),
+            DynTool::EigenControl if ctl.eigen.is_none() => {
+                ctl.eigen = Some(EigenControl::default())
+            }
             DynTool::BucklingControl if ctl.buckling.is_none() => {
                 ctl.buckling = Some(BucklingControl {
                     n_modes: 4,
@@ -153,7 +158,11 @@ impl ViewportApp {
             }
             _ => {}
         }
-        let points_text = ctl.spectra.first().map(|s| points_to_text(&s.points)).unwrap_or_default();
+        let points_text = ctl
+            .spectra
+            .first()
+            .map(|s| points_to_text(&s.points))
+            .unwrap_or_default();
         self.p6.draft = Some(DynDraft {
             tool,
             ctl,
@@ -192,7 +201,10 @@ fn dirs_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut MassDirs) {
 
 /// Small Sa–T plot of a spectrum function.
 fn spectrum_plot(ui: &mut egui::Ui, pts: &[[f64; 2]]) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(380.0), 150.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().min(380.0), 150.0),
+        egui::Sense::hover(),
+    );
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
     p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()));
@@ -209,7 +221,10 @@ fn spectrum_plot(ui: &mut egui::Ui, pts: &[[f64; 2]]) {
         )
     };
     let line: Vec<egui::Pos2> = pts.iter().map(to).collect();
-    p.add(egui::Shape::line(line, egui::Stroke::new(2.0_f32, vis.hyperlink_color)));
+    p.add(egui::Shape::line(
+        line,
+        egui::Stroke::new(2.0_f32, vis.hyperlink_color),
+    ));
     let font = egui::FontId::proportional(10.0);
     p.text(
         egui::pos2(rect.left() + 3.0, rect.top() + 3.0),
@@ -245,12 +260,23 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let (mut apply, mut close) = (false, false);
     let mut select: Option<(ActiveResult, u32)> = None;
     let (mode_list, buck_list) = {
-        let a = app.project.analysis.as_ref().filter(|_| app.project.has_results());
+        let a = app
+            .project
+            .analysis
+            .as_ref()
+            .filter(|_| app.project.has_results());
         let modes: Vec<String> = a
             .and_then(|a| a.dynamics.modal.as_ref())
             .map(|m| {
                 (0..m.omega.len())
-                    .map(|i| format!("Mode {:>2}   T = {:.4} s   f = {:.4} Hz", i + 1, m.period[i], m.frequency[i]))
+                    .map(|i| {
+                        format!(
+                            "Mode {:>2}   T = {:.4} s   f = {:.4} Hz",
+                            i + 1,
+                            m.period[i],
+                            m.frequency[i]
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -266,7 +292,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             .unwrap_or_default();
         (modes, bucks)
     };
-    let (kind, active) = (app.project.active_result_kind(), app.project.active_result_id().0);
+    let (kind, active) = (
+        app.project.active_result_kind(),
+        app.project.active_result_id().0,
+    );
     let mut animate = app.display.animate_modes;
     egui::Window::new(d.tool.label())
         .id(egui::Id::new("nx_p6_dyn"))
@@ -707,10 +736,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     if apply {
         if let Some(e) = &d.points_error {
-            app.messages.push(AppMessage::error(format!("Spectrum points: {e}")));
+            app.messages
+                .push(AppMessage::error(format!("Spectrum points: {e}")));
         } else {
             let ctl = d.ctl.clone();
-            app.commit_prop(d.tool.label().to_string(), move |m| m.edit_loads(|l| l.analysis = ctl));
+            app.commit_prop(d.tool.label().to_string(), move |m| {
+                m.edit_loads(|l| l.analysis = ctl)
+            });
         }
     }
     if open && !close {
@@ -724,7 +756,16 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
 pub(crate) fn model_rows(model: &EditModel) -> (Vec<String>, Vec<Vec<String>>) {
     let s = |t: &str| t.to_string();
     let c = model.analysis_control();
-    let h = vec![s("ID"), s("Name"), s("Source"), s("Damping"), s("Points"), s("Sa max (g)"), s("T at Sa max (s)"), s("T last (s)")];
+    let h = vec![
+        s("ID"),
+        s("Name"),
+        s("Source"),
+        s("Damping"),
+        s("Points"),
+        s("Sa max (g)"),
+        s("T at Sa max (s)"),
+        s("T last (s)"),
+    ];
     let rows = c
         .spectra
         .iter()
@@ -752,11 +793,18 @@ pub(crate) fn model_rows(model: &EditModel) -> (Vec<String>, Vec<Vec<String>>) {
 }
 
 /// P6 result tables.
-pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (Vec<String>, Vec<Vec<String>>) {
+pub(crate) fn result_rows(
+    app: &ViewportApp,
+    kind: super::panes::TableKind,
+) -> (Vec<String>, Vec<Vec<String>>) {
     use super::panes::TableKind as T;
     let s = |t: &str| t.to_string();
-    let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref()) else {
-        return (vec![s("(no analysis result — run the analysis)")], Vec::new());
+    let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref())
+    else {
+        return (
+            vec![s("(no analysis result — run the analysis)")],
+            Vec::new(),
+        );
     };
     let dy = &an.dynamics;
     let e = |v: f64| format!("{v:.4e}");
@@ -764,9 +812,21 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
     match kind {
         T::Eigenvalue => {
             let Some(m) = &dy.modal else {
-                return (vec![s("(no eigenvalue analysis — Analysis \u{2192} Eigenvalue Analysis Control)")], Vec::new());
+                return (
+                    vec![s(
+                        "(no eigenvalue analysis — Analysis \u{2192} Eigenvalue Analysis Control)",
+                    )],
+                    Vec::new(),
+                );
             };
-            let h = vec![s("Mode"), s("Frequency (rad/s)"), s("Frequency (cycle/s)"), s("Period (s)"), s("Eigenvalue \u{3c9}\u{b2}"), s("Tolerance")];
+            let h = vec![
+                s("Mode"),
+                s("Frequency (rad/s)"),
+                s("Frequency (cycle/s)"),
+                s("Period (s)"),
+                s("Eigenvalue \u{3c9}\u{b2}"),
+                s("Tolerance"),
+            ];
             let rows = (0..m.omega.len())
                 .map(|i| {
                     vec![
@@ -775,10 +835,33 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                         format!("{:.4}", m.frequency[i]),
                         format!("{:.4}", m.period[i]),
                         e(m.omega[i] * m.omega[i]),
-                        if m.converged { s("converged") } else { s("NOT converged") },
+                        if m.converged {
+                            s("converged")
+                        } else {
+                            s("NOT converged")
+                        },
                     ]
                 })
-                .collect();
+                .collect::<Vec<_>>();
+            let mut rows = rows;
+            if let Some(st) = m.sturm {
+                rows.push(vec![
+                    s("Sturm check"),
+                    format!("{} below \u{3c3}", st.count),
+                    format!("{} found", st.found),
+                    String::new(),
+                    e(st.shift),
+                    if st.passed() {
+                        if st.retries > 0 {
+                            format!("passed ({} re-run(s))", st.retries)
+                        } else {
+                            s("passed")
+                        }
+                    } else {
+                        format!("{} MISSED", st.missing())
+                    },
+                ]);
+            }
             (h, rows)
         }
         T::Participation => {
@@ -818,30 +901,64 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
         }
         T::BucklingFactor => {
             let Some(b) = &dy.buckling else {
-                return (vec![s("(no buckling analysis — Analysis \u{2192} Buckling Analysis Control)")], Vec::new());
+                return (
+                    vec![s(
+                        "(no buckling analysis — Analysis \u{2192} Buckling Analysis Control)",
+                    )],
+                    Vec::new(),
+                );
             };
             let h = vec![s("Mode"), s("Critical load factor \u{3bb}"), s("Converged")];
             let rows = b
                 .factors
                 .iter()
                 .enumerate()
-                .map(|(i, f)| vec![(i + 1).to_string(), format!("{f:.5}"), s(if b.converged { "yes" } else { "no" })])
+                .map(|(i, f)| {
+                    vec![
+                        (i + 1).to_string(),
+                        format!("{f:.5}"),
+                        s(if b.converged { "yes" } else { "no" }),
+                    ]
+                })
                 .collect();
             (h, rows)
         }
         T::ResultDisplacement => {
             let u = model.settings().units;
             let mut h = vec![s("Node"), s("Load"), s("Type")];
-            for (n, q) in [("DX", Quantity::Length), ("DY", Quantity::Length), ("DZ", Quantity::Length), ("RX", Quantity::Rotation), ("RY", Quantity::Rotation), ("RZ", Quantity::Rotation)] {
+            for (n, q) in [
+                ("DX", Quantity::Length),
+                ("DY", Quantity::Length),
+                ("DZ", Quantity::Length),
+                ("RX", Quantity::Rotation),
+                ("RY", Quantity::Rotation),
+                ("RZ", Quantity::Rotation),
+            ] {
                 h.push(u.header(n, q));
             }
-            let mut sets: Vec<(String, String, &structural_analysis::FrameAnalysisResult3D)> =
-                an.cases.iter().map(|c| (c.name.clone(), s("ST"), &c.result)).collect();
+            let mut sets: Vec<(String, String, &structural_analysis::FrameAnalysisResult3D)> = an
+                .cases
+                .iter()
+                .map(|c| (c.name.clone(), s("ST"), &c.result))
+                .collect();
             for c in &an.combinations {
-                sets.push((c.name.clone(), s(model.loads().combo_kind(c.combination.0).label()), &c.result));
+                let k = model.loads().combo_kind(c.combination.0).label();
+                match &c.min {
+                    Some(mn) => {
+                        sets.push((c.name.clone(), format!("{k} max"), &c.result));
+                        sets.push((c.name.clone(), format!("{k} min"), mn));
+                    }
+                    None => sets.push((c.name.clone(), s(k), &c.result)),
+                }
             }
             for r in &dy.spectrum {
                 sets.push((r.name.clone(), s("RS"), &r.result));
+            }
+            if let Some(mv) = &an.moving {
+                for c in &mv.cases {
+                    sets.push((c.name.clone(), s("MV max"), &c.max));
+                    sets.push((c.name.clone(), s("MV min"), &c.min));
+                }
             }
             let mut rows = Vec::new();
             for (ni, node) in model.nodes().iter().enumerate() {
@@ -849,7 +966,11 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                     let mut row = vec![node.id.0.to_string(), name.clone(), ty.clone()];
                     for a in 0..6 {
                         let v = r.displacements.get(6 * ni + a).copied().unwrap_or(0.0);
-                        let q = if a < 3 { Quantity::Length } else { Quantity::Rotation };
+                        let q = if a < 3 {
+                            Quantity::Length
+                        } else {
+                            Quantity::Rotation
+                        };
                         row.push(fmt_num(u.to_display(q, v)));
                     }
                     rows.push(row);
@@ -857,6 +978,7 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
             }
             (h, rows)
         }
+        T::InfluenceLine | T::MovingTracer => super::p7::result_rows(app, kind),
         _ => (Vec::new(), Vec::new()),
     }
 }
@@ -878,7 +1000,9 @@ fn demo_frame(app: &mut ViewportApp) -> Vec<u32> {
 pub(crate) fn apply_demo(app: &mut ViewportApp) {
     use crate::ui::nx::panes::TableKind;
     use crate::ui::status::BottomTab;
-    use viewport_poc::dynamics::{BucklingControl, BucklingTerm, EigenControl, Gb50011Params, RsCase};
+    use viewport_poc::dynamics::{
+        BucklingControl, BucklingTerm, EigenControl, Gb50011Params, RsCase,
+    };
     use viewport_poc::edit_model::{LoadCaseId, NodalLoadSpec, NodeId};
     use viewport_poc::loads::NodalMass;
     let Ok(scenario) = std::env::var("NX_P6_DEMO") else {
@@ -892,18 +1016,31 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
         m.set_active_case(LoadCaseId(0))?;
         m.set_case_self_weight(LoadCaseId(0), true)?;
         for &n in &tops {
-            m.set_nodal_load(NodeId(n), NodalLoadSpec::new(0.0, -400.0e3, 0.0, 0.0, 0.0, 0.0))?;
+            m.set_nodal_load(
+                NodeId(n),
+                NodalLoadSpec::new(0.0, -400.0e3, 0.0, 0.0, 0.0, 0.0),
+            )?;
         }
         m.edit_loads(|l| {
             for &n in &tops {
-                l.masses.push(NodalMass { node: n, m: [8000.0, 0.0, 8000.0, 0.0, 0.0, 0.0] });
+                l.masses.push(NodalMass {
+                    node: n,
+                    m: [8000.0, 0.0, 8000.0, 0.0, 0.0, 0.0],
+                });
             }
             let a = &mut l.analysis;
-            a.eigen = Some(EigenControl { n_modes: 12, ..Default::default() });
+            a.eigen = Some(EigenControl {
+                n_modes: 12,
+                ..Default::default()
+            });
             a.buckling = Some(BucklingControl {
                 n_modes: 4,
                 positive_only: true,
-                terms: vec![BucklingTerm { case: 0, factor: 1.0, constant: false }],
+                terms: vec![BucklingTerm {
+                    case: 0,
+                    factor: 1.0,
+                    constant: false,
+                }],
             });
             a.spectra.push(SpectrumFunction {
                 id: 1,
@@ -934,7 +1071,8 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     });
     app.run_solve();
     app.module = crate::ui::module::WorkModule::Results;
-    if let Some(t) = crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Results) {
+    if let Some(t) = crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Results)
+    {
         app.nx_tab = t;
     }
     app.display.show_undeformed = true;

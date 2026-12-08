@@ -582,16 +582,52 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             let mut v = Vec::new();
             if let Some(m) = &d.modal {
                 for (i, t) in m.period.iter().enumerate() {
-                    v.push((ActiveResult::Mode, i as u32, format!("Mode {}: T = {:.4} s", i + 1, t)));
+                    v.push((
+                        ActiveResult::Mode,
+                        i as u32,
+                        format!("Mode {}: T = {:.4} s", i + 1, t),
+                    ));
                 }
             }
             if let Some(b) = &d.buckling {
                 for (i, f) in b.factors.iter().enumerate() {
-                    v.push((ActiveResult::Buckling, i as u32, format!("Buckling {}: \u{3bb} = {f:.4}", i + 1)));
+                    v.push((
+                        ActiveResult::Buckling,
+                        i as u32,
+                        format!("Buckling {}: \u{3bb} = {f:.4}", i + 1),
+                    ));
                 }
             }
             for r in &d.spectrum {
                 v.push((ActiveResult::Spectrum, r.id, format!("RS: {}", r.name)));
+            }
+            // P7: moving-load envelopes, tracer, combination min sides.
+            if let Some(mv) = &a.moving {
+                for c in &mv.cases {
+                    v.push((
+                        ActiveResult::MovingMax,
+                        c.id,
+                        format!("MV: {} (max)", c.name),
+                    ));
+                    v.push((
+                        ActiveResult::MovingMin,
+                        c.id,
+                        format!("MV: {} (min)", c.name),
+                    ));
+                }
+                if let Some(t) = &mv.tracer {
+                    let n = mv.case(t.case).map(|c| c.name.clone()).unwrap_or_default();
+                    v.push((ActiveResult::Tracer, t.case, format!("Tracer: {n}")));
+                }
+            }
+            for c in &a.combinations {
+                if c.min.is_some() {
+                    v.push((
+                        ActiveResult::CombinationMin,
+                        c.combination.0,
+                        format!("Combo min: {}", c.name),
+                    ));
+                }
             }
             v
         })
@@ -605,7 +641,7 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     let selected = kind == *k && active.0 == *id;
                     if ui.selectable_label(selected, label.as_str()).clicked() && !selected {
                         app.project.set_active_dynamic(*k, *id);
-                        if *k != ActiveResult::Spectrum {
+                        if matches!(*k, ActiveResult::Mode | ActiveResult::Buckling) {
                             app.display.mode = viewport_poc::display::ResultViewMode::Deformed;
                         }
                     }
@@ -1900,16 +1936,16 @@ fn show_selection_results(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 egui::ScrollArea::horizontal()
                     .id_salt("member_end_forces_local")
                     .show(ui, |ui| {
-                    forces_grid(ui, "local", f, app.display_units());
-                });
+                        forces_grid(ui, "local", f, app.display_units());
+                    });
             }
             if let Ok(f) = r.member_end_forces_global(idx) {
                 ui.label("Global end forces:");
                 egui::ScrollArea::horizontal()
                     .id_salt("member_end_forces_global")
                     .show(ui, |ui| {
-                    forces_grid(ui, "global", &f, app.display_units());
-                });
+                        forces_grid(ui, "global", &f, app.display_units());
+                    });
             }
             if let Ok((x, y, z)) = r.member_local_axes(idx) {
                 ui.label("Local axes (in global coords):");

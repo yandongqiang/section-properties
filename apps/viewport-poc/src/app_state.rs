@@ -167,6 +167,14 @@ pub enum ActiveResult {
     Buckling,
     /// A response-spectrum load case (id = RS case id) — P6.
     Spectrum,
+    /// Moving-load envelope maximum (id = moving case id) — P7.
+    MovingMax,
+    /// Moving-load envelope minimum (id = moving case id) — P7.
+    MovingMin,
+    /// Concurrent result of the moving tracer (id = moving case id) — P7.
+    Tracer,
+    /// Minimum side of a combination with RS / moving terms — P7.
+    CombinationMin,
 }
 
 /// Analysis result paired with the model revision and solver backend it was
@@ -189,6 +197,8 @@ pub struct AnalysisResult {
     pub combinations: Vec<ComboResult>,
     /// Modal / buckling / P-Δ / response-spectrum results (P6).
     pub dynamics: crate::dynamics::DynamicResults,
+    /// Moving-load results (P7; `None` without moving load cases).
+    pub moving: Option<crate::moving::MovingResults>,
     solved_revision: u64,
     solved_backend: SolverBackend,
 }
@@ -209,8 +219,12 @@ pub struct ComboResult {
     pub combination: LoadCaseId,
     /// Combination name at solve time (for the result selector).
     pub name: String,
-    /// The superposed result (`Σ factor · case result`).
+    /// The superposed result (`Σ factor · case result`); the **maximum**
+    /// side when the combination has RS / moving-load terms.
     pub result: FrameAnalysisResult3D,
+    /// Minimum side of a combination with RS / moving-load (interval)
+    /// terms (P7); `None` for ordinary combinations.
+    pub min: Option<FrameAnalysisResult3D>,
 }
 
 impl AnalysisResult {
@@ -224,6 +238,7 @@ impl AnalysisResult {
             cases,
             combinations,
             dynamics: crate::dynamics::DynamicResults::default(),
+            moving: None,
             solved_revision,
             solved_backend,
         }
@@ -265,7 +280,66 @@ impl AnalysisResult {
             ActiveResult::Mode => d.mode_display.get(id.0 as usize),
             ActiveResult::Buckling => d.buckling_display.get(id.0 as usize),
             ActiveResult::Spectrum => d.spectrum.iter().find(|s| s.id == id.0).map(|s| &s.result),
+            ActiveResult::MovingMax => self.moving.as_ref()?.case(id.0).map(|c| &c.max),
+            ActiveResult::MovingMin => self.moving.as_ref()?.case(id.0).map(|c| &c.min),
+            ActiveResult::Tracer => self
+                .moving
+                .as_ref()?
+                .tracer
+                .as_ref()
+                .filter(|t| t.case == id.0)
+                .map(|t| &t.result),
+            ActiveResult::CombinationMin => self
+                .combinations
+                .iter()
+                .find(|c| c.combination == id)
+                .and_then(|c| c.min.as_ref()),
         }
+    }
+
+    /// P7: combine a combination with interval terms (RS ±, moving
+    /// [min, max], sub-combinations with a min side).  Returns
+    /// `(max side, min side)`; `None` when a referenced result is missing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn combine_interval(
+        cases: &[CaseResult],
+        combos: &[ComboResult],
+        dynamics: &crate::dynamics::DynamicResults,
+        moving: Option<&crate::moving::MovingResults>,
+        terms: &[ComboTerm],
+        sub: &[(u32, f64)],
+        dyn_terms: &[crate::moving::DynTerm],
+        kind: crate::loads::ComboKind,
+    ) -> Option<(FrameAnalysisResult3D, FrameAnalysisResult3D)> {
+        use crate::moving::{DynSource, Interval};
+        let mut items: Vec<Interval> = Vec::new();
+        for t in terms {
+            items.push(Interval::value(
+                &cases.iter().find(|c| c.case == t.case)?.result,
+                t.factor,
+            ));
+        }
+        for &(id, f) in sub {
+            let c = combos.iter().find(|c| c.combination.0 == id)?;
+            items.push(match &c.min {
+                Some(mn) => Interval::range(mn, &c.result, f),
+                None => Interval::value(&c.result, f),
+            });
+        }
+        for t in dyn_terms {
+            items.push(match t.source {
+                DynSource::Rs => Interval::plus_minus(
+                    &dynamics.spectrum.iter().find(|s| s.id == t.id)?.result,
+                    t.factor,
+                ),
+                DynSource::Moving => {
+                    let c = moving?.case(t.id)?;
+                    Interval::range(&c.min, &c.max, t.factor)
+                }
+            });
+        }
+        let iv = Interval::fold(&items, kind)?;
+        Some((iv.hi, iv.lo))
     }
 
     /// `(case id, name)` pairs for the result selector, in case order.
@@ -581,7 +655,12 @@ impl Project {
             ActiveResult::Mode => {
                 let m = a.dynamics.modal.as_ref()?;
                 let i = self.active_result_id.0 as usize;
-                format!("Mode {} (T = {:.4} s, f = {:.4} Hz)", i + 1, m.period.get(i)?, m.frequency.get(i)?)
+                format!(
+                    "Mode {} (T = {:.4} s, f = {:.4} Hz)",
+                    i + 1,
+                    m.period.get(i)?,
+                    m.frequency.get(i)?
+                )
             }
             ActiveResult::Buckling => {
                 let b = a.dynamics.buckling.as_ref()?;
@@ -589,8 +668,39 @@ impl Project {
                 format!("Buckling mode {} (λ = {:.4})", i + 1, b.factors.get(i)?)
             }
             ActiveResult::Spectrum => {
-                let r = a.dynamics.spectrum.iter().find(|s| s.id == self.active_result_id.0)?;
+                let r = a
+                    .dynamics
+                    .spectrum
+                    .iter()
+                    .find(|s| s.id == self.active_result_id.0)?;
                 format!("RS {}", r.name)
+            }
+            ActiveResult::MovingMax | ActiveResult::MovingMin => {
+                let c = a.moving.as_ref()?.case(self.active_result_id.0)?;
+                let side = if self.active_result_kind == ActiveResult::MovingMax {
+                    "max"
+                } else {
+                    "min"
+                };
+                format!("MV {} ({side}, \u{3bc} = {:.4})", c.name, c.mu)
+            }
+            ActiveResult::Tracer => {
+                let mv = a.moving.as_ref()?;
+                let t = mv.tracer.as_ref()?;
+                let c = mv.case(t.case)?;
+                format!(
+                    "Tracer {} ({}, value {:.4e})",
+                    c.name,
+                    if t.maximize { "max" } else { "min" },
+                    t.value
+                )
+            }
+            ActiveResult::CombinationMin => {
+                let c = a
+                    .combinations
+                    .iter()
+                    .find(|c| c.combination == self.active_result_id)?;
+                format!("Combo {} (min)", c.name)
             }
         })
     }
@@ -665,7 +775,7 @@ impl Project {
             let has_sub = edit
                 .loads()
                 .combo(combo.id.0)
-                .is_some_and(|e| !e.sub.is_empty());
+                .is_some_and(|e| !e.sub.is_empty() || !e.dyn_terms.is_empty());
             if combo.terms.is_empty() && !has_sub {
                 return Err(format!(
                     "load combination '{}' has no terms defined",
@@ -698,35 +808,61 @@ impl Project {
             });
         }
 
+        // P6 dynamics and P7 moving loads first: response-spectrum and
+        // moving-load cases may enter combinations (as ± / [min, max]).
+        let dynamics = edit.run_dynamics(backend.to_selection(), p_delta)?;
+        let moving = edit.run_moving(backend.to_selection(), dynamics.modal.as_ref())?;
+
         // Combinations by linear superposition (exact for linear analysis).
         let mut combinations: Vec<ComboResult> = Vec::with_capacity(edit.n_combinations());
         for combo in edit.combinations() {
             let ext = edit.loads().combo(combo.id.0);
             let kind = ext.map(|e| e.kind).unwrap_or_default();
             let sub: &[(u32, f64)] = ext.map(|e| e.sub.as_slice()).unwrap_or(&[]);
-            let result = AnalysisResult::combine_kind(
-                &cases,
-                &combinations,
-                &combo.terms,
-                sub,
-                kind,
-            )
-            .ok_or_else(|| {
+            let dyn_terms: &[crate::moving::DynTerm] =
+                ext.map(|e| e.dyn_terms.as_slice()).unwrap_or(&[]);
+            let interval = !dyn_terms.is_empty()
+                || sub.iter().any(|(id, _)| {
+                    combinations
+                        .iter()
+                        .any(|c: &ComboResult| c.combination.0 == *id && c.min.is_some())
+                });
+            let err = || {
                 format!(
                     "load combination '{}' references an unsolved load case or a later combination",
                     combo.name
                 )
-            })?;
+            };
+            let (result, min) = if interval {
+                let (hi, lo) = AnalysisResult::combine_interval(
+                    &cases,
+                    &combinations,
+                    &dynamics,
+                    moving.as_ref(),
+                    &combo.terms,
+                    sub,
+                    dyn_terms,
+                    kind,
+                )
+                .ok_or_else(err)?;
+                (hi, Some(lo))
+            } else {
+                let r =
+                    AnalysisResult::combine_kind(&cases, &combinations, &combo.terms, sub, kind)
+                        .ok_or_else(err)?;
+                (r, None)
+            };
             combinations.push(ComboResult {
                 combination: combo.id,
                 name: combo.name.clone(),
                 result,
+                min,
             });
         }
 
-        let dynamics = edit.run_dynamics(backend.to_selection(), p_delta)?;
         let mut result = AnalysisResult::new(cases, combinations, revision, backend);
         result.dynamics = dynamics;
+        result.moving = moving;
         self.analysis = Some(result);
 
         // Keep the display selection valid: if the previously selected case

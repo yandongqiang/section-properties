@@ -85,6 +85,8 @@ pub struct LoadDraft {
     pub combo: Option<LoadCaseId>,
     pub kind: ComboKind,
     pub sub: Vec<(u32, f64)>,
+    /// P7: RS / moving-load combination terms.
+    pub dyn_terms: Vec<viewport_poc::moving::DynTerm>,
 }
 
 impl LoadDraft {
@@ -110,6 +112,7 @@ impl LoadDraft {
             combo: None,
             kind: ComboKind::EnvelopeMax,
             sub: Vec::new(),
+            dyn_terms: Vec::new(),
         }
     }
 }
@@ -142,6 +145,7 @@ fn load_combo_into(model: &EditModel, c: LoadCaseId, d: &mut LoadDraft) {
     let ext = model.loads().combo(c.0);
     d.kind = ext.map(|e| e.kind).unwrap_or_default();
     d.sub = ext.map(|e| e.sub.clone()).unwrap_or_default();
+    d.dyn_terms = ext.map(|e| e.dyn_terms.clone()).unwrap_or_default();
 }
 
 const DOF: [&str; 6] = ["Dx", "Dy", "Dz", "Rx", "Ry", "Rz"];
@@ -188,6 +192,26 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let (mut apply, mut remove, mut close) = (false, false, false);
     let mut reload_combo = None;
+    // P7: RS and moving-load cases usable as combination terms.
+    let dyn_cases: Vec<(viewport_poc::moving::DynSource, u32, String)> = model
+        .analysis_control()
+        .rs_cases
+        .iter()
+        .map(|r| {
+            (
+                viewport_poc::moving::DynSource::Rs,
+                r.id,
+                format!("RS: {}", r.name),
+            )
+        })
+        .chain(model.moving().cases.iter().map(|c| {
+            (
+                viewport_poc::moving::DynSource::Moving,
+                c.id,
+                format!("MV: {}", c.name),
+            )
+        }))
+        .collect();
     egui::Window::new(d.tool.label())
         .id(egui::Id::new("nx_p5_load"))
         .collapsible(true)
@@ -354,6 +378,39 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     if ui.add_enabled(!earlier.is_empty(), egui::Button::new("Add combination term")).clicked() {
                         d.sub.push((earlier[0].0 .0, 1.0));
                     }
+                    ui.strong("RS / moving-load terms");
+                    let mut rm = None;
+                    for (i, t) in d.dyn_terms.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            let name = dyn_cases
+                                .iter()
+                                .find(|x| x.0 == t.source && x.1 == t.id)
+                                .map(|x| x.2.clone())
+                                .unwrap_or(format!("{} #{}", t.source.label(), t.id));
+                            egui::ComboBox::from_id_salt(("p5_dyn", i)).selected_text(name).show_ui(ui, |ui| {
+                                for (src, id, n) in &dyn_cases {
+                                    if ui.selectable_label(t.source == *src && t.id == *id, n).clicked() {
+                                        t.source = *src;
+                                        t.id = *id;
+                                    }
+                                }
+                            });
+                            ui.add(egui::DragValue::new(&mut t.factor).speed(0.05));
+                            if ui.button("\u{2716}").clicked() {
+                                rm = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = rm {
+                        d.dyn_terms.remove(i);
+                    }
+                    if ui.add_enabled(!dyn_cases.is_empty(), egui::Button::new("Add RS / moving term")).clicked() {
+                        let (source, id, _) = dyn_cases[0].clone();
+                        d.dyn_terms.push(viewport_poc::moving::DynTerm { source, id, factor: 1.0 });
+                    }
+                    ui.label(theme::small(
+                        "RS terms enter as \u{b1}|R| and moving-load terms as [min, max]: the combination then has a max and a min result.",
+                    ));
                     ui.label(theme::small(
                         "Load-case terms are edited in the Load panel. Envelopes are component-wise (not concurrent).",
                     ));
@@ -496,11 +553,12 @@ pub(crate) fn apply_draft(
                 return;
             };
             l.combos.retain(|e| e.combo != c.0);
-            if add && (d.kind != ComboKind::Add || !d.sub.is_empty()) {
+            if add && (d.kind != ComboKind::Add || !d.sub.is_empty() || !d.dyn_terms.is_empty()) {
                 l.combos.push(ComboExt {
                     combo: c.0,
                     kind: d.kind,
                     sub: d.sub.clone(),
+                    dyn_terms: d.dyn_terms.clone(),
                 });
             }
         }
@@ -713,11 +771,24 @@ pub(crate) fn result_rows(
         .collect();
     for c in &an.combinations {
         let kind = model.loads().combo_kind(c.combination.0);
-        sets.push((c.name.clone(), s(kind.label()), &c.result));
+        match &c.min {
+            Some(mn) => {
+                sets.push((c.name.clone(), format!("{} max", kind.label()), &c.result));
+                sets.push((c.name.clone(), format!("{} min", kind.label()), mn));
+            }
+            None => sets.push((c.name.clone(), s(kind.label()), &c.result)),
+        }
     }
     // P6: response-spectrum load cases (absolute values).
     for r in &an.dynamics.spectrum {
         sets.push((r.name.clone(), s("RS"), &r.result));
+    }
+    // P7: moving-load envelopes (component-wise max / min).
+    if let Some(mv) = &an.moving {
+        for c in &mv.cases {
+            sets.push((c.name.clone(), s("MV max"), &c.max));
+            sets.push((c.name.clone(), s("MV min"), &c.min));
+        }
     }
     match kind {
         T::ResultReaction => {
@@ -924,6 +995,7 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                 let env = m.add_load_combination("ENV")?;
                 m.edit_loads(|l| {
                     l.combos.push(ComboExt {
+                        dyn_terms: Vec::new(),
                         combo: env.0,
                         kind: ComboKind::EnvelopeAbsMax,
                         sub: vec![(c1.0, 1.0), (c2.0, 1.0)],
