@@ -181,7 +181,8 @@ fn euler_buckling_loads() {
     let pe = PI * PI * E * IZ / (L * L);
     let n = 16;
     let unit = vec![-1.0; n]; // 1 N compression in every member
-    let cases: [(&str, f64, fn(&mut FrameModel3D, usize)); 4] = [
+    type Bc = fn(&mut FrameModel3D, usize);
+    let cases: [(&str, f64, Bc); 4] = [
         ("pinned-pinned", 1.0, |m, n| {
             m.fix_dof(0, Dof3D::Ux, 0.0).unwrap();
             m.fix_dof(0, Dof3D::Uy, 0.0).unwrap();

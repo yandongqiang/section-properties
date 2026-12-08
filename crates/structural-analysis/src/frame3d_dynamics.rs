@@ -398,6 +398,8 @@ impl FrameSolver3D {
 
 /// Cyclic Jacobi eigen-decomposition of a symmetric matrix.  Returns
 /// `(eigenvalues, eigenvectors as columns v[row][col])`.
+// Dense symmetric Jacobi rotations: index loops mirror the textbook form.
+#[allow(clippy::needless_range_loop)]
 fn jacobi_eig(mut a: Vec<Vec<f64>>) -> (Vec<f64>, Vec<Vec<f64>>) {
     let n = a.len();
     let mut v = vec![vec![0.0; n]; n];
