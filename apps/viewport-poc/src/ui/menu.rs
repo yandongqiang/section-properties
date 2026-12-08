@@ -150,6 +150,15 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 
 fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     ui.menu_button("View", |ui| {
+        if ui
+            .button("MIDAS Civil NX ribbon")
+            .on_hover_text("Switch back to the Civil NX ribbon shell")
+            .clicked()
+        {
+            app.execute_command(Command::ToggleClassicChrome, ctx);
+            ui.close_menu();
+        }
+        ui.separator();
         // Overlay checkboxes: the click flips a local mirror, the command
         // flips the real state (net effect unchanged, single dispatch path).
         let mut show_grid = app.display.show_grid;

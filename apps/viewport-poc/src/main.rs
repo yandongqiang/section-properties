@@ -123,6 +123,19 @@ struct ViewportApp {
     /// Staged combination terms `(case, factor)` for the term editor; the
     /// model is updated only when the user applies.
     combo_terms_buffer: Vec<(viewport_poc::edit_model::LoadCaseId, f64)>,
+    /// Active MIDAS Civil NX ribbon tab (index into `ui::nx::registry::TABS`).
+    nx_tab: usize,
+    /// Active mode (Load Type / Result Type) of the current ribbon tab.
+    nx_mode: usize,
+    /// Placeholder shown in the "Not implemented" dialog; `None` = closed.
+    nx_placeholder: Option<ui::nx::ribbon::PlaceholderInfo>,
+    /// Active Tree Menu tab of the left panel.
+    tree_tab: ui::nx::panes::TreeTab,
+    /// Table shown in the bottom dock's Table window.
+    table_kind: ui::nx::panes::TableKind,
+    /// Show the pre-Civil-NX chrome (menu bar + module strip) instead of the
+    /// Civil NX ribbon.  In-memory only.
+    classic_chrome: bool,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -302,8 +315,13 @@ impl eframe::App for ViewportApp {
 
         // ── Top: title bar + menu bar + module strip ────────────────────
         ui::titlebar::show_title_bar(self, ctx);
-        ui::menu::show_menu_bar(self, ctx);
-        ui::module::show_module_tabs(self, ctx);
+        if self.classic_chrome {
+            ui::menu::show_menu_bar(self, ctx);
+            ui::module::show_module_tabs(self, ctx);
+        } else {
+            // MIDAS Civil NX shell: File button + ribbon tabs / panels.
+            ui::nx::ribbon::show_ribbon(self, ctx);
+        }
 
         // ── Bottom: full-width status line (outside the main workspace) ──
         // Added *before* the side panels so it spans the whole window width;
@@ -318,6 +336,7 @@ impl eframe::App for ViewportApp {
 
         // ── Modal dialogs ───────────────────────────────────────────────
         ui::dialogs::show_unsaved_dialog(self, ctx);
+        ui::nx::ribbon::show_placeholder_dialog(self, ctx);
 
         // ── Centre: active module content + centre-scoped dock ───────────
         // Must be last: the root `CentralPanel` claims the remaining region

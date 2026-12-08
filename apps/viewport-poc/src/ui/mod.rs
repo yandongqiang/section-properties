@@ -15,6 +15,7 @@ pub mod inspector;
 pub mod layout;
 pub mod menu;
 pub mod module;
+pub mod nx;
 pub mod palette;
 pub mod screenshot;
 pub mod section;

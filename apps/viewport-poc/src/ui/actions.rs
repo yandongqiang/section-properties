@@ -84,6 +84,12 @@ impl ViewportApp {
             new_combo_name: String::new(),
             editing_combination: None,
             combo_terms_buffer: Vec::new(),
+            nx_tab: super::nx::registry::tab_for_module(WorkModule::Model).unwrap_or(0),
+            nx_mode: 0,
+            nx_placeholder: None,
+            tree_tab: super::nx::panes::TreeTab::default(),
+            table_kind: super::nx::panes::TableKind::default(),
+            classic_chrome: false,
         }
     }
 

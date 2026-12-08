@@ -45,13 +45,16 @@ pub enum BottomTab {
     SolverLog,
     /// Edit history, newest first.
     History,
+    /// MIDAS Civil NX Table window (model tables).
+    Table,
 }
 
 impl BottomTab {
-    const ALL: [BottomTab; 3] = [
+    const ALL: [BottomTab; 4] = [
         BottomTab::Problems,
         BottomTab::SolverLog,
         BottomTab::History,
+        BottomTab::Table,
     ];
 
     const fn label(self) -> &'static str {
@@ -59,6 +62,7 @@ impl BottomTab {
             BottomTab::Problems => "Problems",
             BottomTab::SolverLog => "Solver Log",
             BottomTab::History => "History",
+            BottomTab::Table => "Table",
         }
     }
 
@@ -68,6 +72,7 @@ impl BottomTab {
             BottomTab::Problems => icons::problems,
             BottomTab::SolverLog => icons::sliders,
             BottomTab::History => icons::history,
+            BottomTab::Table => icons::table,
         }
     }
 }
@@ -231,6 +236,7 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     BottomTab::Problems => problems_view(app, ui),
                     BottomTab::SolverLog => solver_log_view(app, ui),
                     BottomTab::History => history_view(app, ui),
+                    BottomTab::Table => super::nx::panes::table_view(app, ui),
                 });
 
             // Publish the live dock height for layout-preset persistence
@@ -250,6 +256,7 @@ fn tab_hint(tab: BottomTab) -> &'static str {
         BottomTab::Problems => "Warnings and errors",
         BottomTab::SolverLog => "Informational messages (analysis / solve output)",
         BottomTab::History => "Edit history (newest first)",
+        BottomTab::Table => "Civil NX Table window: model tables (Tree Menu \u{203a} Tables)",
     }
 }
 
@@ -421,6 +428,9 @@ fn status_line(app: &ViewportApp, ui: &mut egui::Ui) {
         )));
         ui.separator();
         ui.label(theme::body(selection_summary(&app.selected)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            super::nx::panes::status_units(ui);
+        });
     });
 }
 
@@ -496,9 +506,9 @@ mod tests {
     /// Every tab has a distinct, non-empty label and a glyph.
     #[test]
     fn tab_labels_are_distinct_and_complete() {
-        assert_eq!(BottomTab::ALL.len(), 3);
+        assert_eq!(BottomTab::ALL.len(), 4);
         let labels: Vec<&str> = BottomTab::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(labels, vec!["Problems", "Solver Log", "History"]);
+        assert_eq!(labels, vec!["Problems", "Solver Log", "History", "Table"]);
         for tab in BottomTab::ALL {
             let _ = tab.icon();
             assert!(!tab_hint(tab).is_empty());

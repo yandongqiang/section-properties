@@ -145,6 +145,11 @@ pub enum Command {
     ResultMode(ResultViewMode),
     /// Toggle the light / dark theme.
     ToggleTheme,
+    /// Switch between the MIDAS Civil NX ribbon and the classic menu bar +
+    /// module strip.
+    ToggleClassicChrome,
+    /// Open a model table in the Civil NX Table window.
+    OpenTable(super::nx::panes::TableKind),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -185,7 +190,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 61] = [
+    pub const ALL: [Command; 63] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -229,6 +234,8 @@ impl Command {
         Command::ResultMode(ResultViewMode::Reaction),
         Command::ResultMode(ResultViewMode::MemberEndForces),
         Command::ToggleTheme,
+        Command::ToggleClassicChrome,
+        Command::OpenTable(super::nx::panes::TableKind::Node),
         // Workspace
         Command::SwitchModule(WorkModule::Model),
         Command::SwitchModule(WorkModule::Section),
@@ -290,6 +297,8 @@ impl Command {
             Command::ToggleMsaa => "view.msaa".into(),
             Command::ResultMode(m) => format!("results.mode.{}", slug(m.label())),
             Command::ToggleTheme => "view.theme".into(),
+            Command::ToggleClassicChrome => "view.classic_chrome".into(),
+            Command::OpenTable(kind) => format!("view.table.{}", slug(kind.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -339,6 +348,8 @@ impl Command {
             Command::ToggleMsaa => "Toggle MSAA (4\u{d7})".into(),
             Command::ResultMode(m) => format!("Result View: {}", m.label()),
             Command::ToggleTheme => "Toggle Light / Dark Theme".into(),
+            Command::ToggleClassicChrome => "Civil NX Ribbon / Classic Menu".into(),
+            Command::OpenTable(kind) => format!("Open {}", kind.label()),
             Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
@@ -384,7 +395,9 @@ impl Command {
             | Command::ToggleShading
             | Command::ToggleMsaa
             | Command::ResultMode(_)
-            | Command::ToggleTheme => CommandCategory::View,
+            | Command::ToggleTheme
+            | Command::ToggleClassicChrome
+            | Command::OpenTable(_) => CommandCategory::View,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -572,6 +585,8 @@ impl ViewportApp {
             }
             Command::ResultMode(mode) => self.display.mode = mode,
             Command::ToggleTheme => self.dark_mode = !self.dark_mode,
+            Command::ToggleClassicChrome => self.classic_chrome = !self.classic_chrome,
+            Command::OpenTable(kind) => self.open_table(kind),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

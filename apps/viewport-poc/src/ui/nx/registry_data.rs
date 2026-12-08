@@ -1,0 +1,1207 @@
+// @generated once by docs/civil-nx/gen_registry.py from the Civil NX research
+// snapshot (docs/civil-nx/civil_nx_ribbon.json); hand-edited since.
+// Wire a placeholder by turning its `todo(..)` into `done(..)` / `part(..)`.
+
+use super::*;
+
+/// The application (File) menu.
+pub const FILE_MENU: NxTab = tab(
+    "File",
+    None,
+    &[mode(
+        "",
+        &[
+            panel(
+                "Project",
+                &[
+                    done("New Project", C::New),
+                    done("Open Project", C::Open).note(".saproject files"),
+                    part(
+                        "Close Project",
+                        C::ClearProject,
+                        2,
+                        "clears the model; no multi-document",
+                    ),
+                    done("Save", C::Save),
+                    done("Save As", C::SaveAs),
+                    todo("Save Current Stage As", 7),
+                    todo("Import", 9),
+                    todo("Export", 9).sub(&[
+                        "Gen MGT File",
+                        "MXT File (for FEA/GTS)",
+                        "AutoCAD DXF File",
+                        "Frame Section for Solid",
+                        "Frame Section for Plate",
+                        "IFC File",
+                    ]),
+                    todo("Merge data file", 9),
+                    todo("Print", 9),
+                    todo("Print Preview", 9),
+                    todo("Print Setup", 9),
+                    part(
+                        "Graphic Files",
+                        C::Screenshot,
+                        9,
+                        "viewport BMP screenshot only",
+                    ),
+                    todo("Print Meta Files", 9),
+                ],
+            ),
+            panel(
+                "Sample models",
+                &[
+                    done("Sample: Portal Frame", C::LoadPreset(PresetModel::Portal))
+                        .note("extra (not a Civil NX command)"),
+                    done(
+                        "Sample: Inclined Frame",
+                        C::LoadPreset(PresetModel::Inclined),
+                    )
+                    .note("extra (not a Civil NX command)"),
+                    done("Sample: Grid 1x1", C::LoadPreset(PresetModel::Grid1x1))
+                        .note("extra (not a Civil NX command)"),
+                    done("Sample: Grid 3x3", C::LoadPreset(PresetModel::Grid3x3))
+                        .note("extra (not a Civil NX command)"),
+                    done("Sample: Grid 10x10", C::LoadPreset(PresetModel::Grid10x10))
+                        .note("extra (not a Civil NX command)"),
+                    done("Exit", C::Exit).note("extra (not a Civil NX command)"),
+                ],
+            ),
+        ],
+    )],
+);
+
+/// The main ribbon tabs, in Civil NX order.
+pub const TABS: &[NxTab] = &[
+    tab(
+        "Project",
+        None,
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "Management",
+                        &[
+                            todo("Project Information", 2),
+                            todo("Preferences", 2),
+                            todo("Project Status", 2),
+                        ],
+                    ),
+                    panel(
+                        "Settings",
+                        &[
+                            todo("Unit System", 2).note("model is fixed SI (N, m)"),
+                            todo("Structure Type", 2).note("always 3-D frame"),
+                        ],
+                    ),
+                    panel(
+                        "Group",
+                        &[
+                            todo("Structure Group", 7),
+                            todo("Boundary Group", 7),
+                            todo("Define Load Group", 7),
+                            todo("Tendon Group", 8),
+                            todo("Change Boundary Group", 7),
+                            todo("Change Load Group", 7),
+                        ],
+                    ),
+                    panel(
+                        "Bill",
+                        &[
+                            todo("Bill of Material", 5),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "View",
+        None,
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "View",
+                        &[
+                            done("Initial View", C::ResetView),
+                            todo("Previous View", 2),
+                            todo("Redraw", 2),
+                            part("View Point", C::StandardView(StandardView::Iso), 2, "Iso here; Front/Top/Right/Back/Left/Bottom via the view cube and palette"),
+                            builtin("Pan", 2, "middle-drag / Shift-drag in the viewport"),
+                            part("Zoom", C::Fit, 2, "Zoom Fit + mouse wheel; no zoom window"),
+                            builtin("Rotate", 2, "right-drag orbit in the viewport"),
+                            todo("Named View", 2),
+                            todo("Named Plane", 2),
+                            part("Capture", C::Screenshot, 2, "BMP to Pictures\\section-properties"),
+                            todo("Capture Option", 2),
+                            todo("View Options for C.S.", 2),
+                            done("Fit", C::Fit).note("extra (not a Civil NX command)"),
+                            done("Front", C::StandardView(StandardView::Front)).note("extra (not a Civil NX command)"),
+                            done("Top", C::StandardView(StandardView::Top)).note("extra (not a Civil NX command)"),
+                            done("Right", C::StandardView(StandardView::Right)).note("extra (not a Civil NX command)"),
+                        ],
+                    ),
+                    panel(
+                        "Display",
+                        &[
+                            todo("Display", 2),
+                            todo("Display Option", 2),
+                            todo("Hidden", 2),
+                            todo("Shrink", 2),
+                            todo("Perspective", 2),
+                            todo("Transparency", 2),
+                            part("Rendering Option", C::ToggleShading, 2, "shading on/off only (GPU renderer)"),
+                            done("Global Axes", C::ToggleGlobalAxes).note("extra (not a Civil NX command)"),
+                            done("Local Axes", C::ToggleLocalAxes).note("extra (not a Civil NX command)"),
+                            done("Section Cut", C::ToggleSectionCut).note("extra (not a Civil NX command)"),
+                            done("Section Cap", C::ToggleCap).note("extra (not a Civil NX command)"),
+                            done("GPU Renderer", C::RendererGpu).note("extra (not a Civil NX command)"),
+                            done("Software Renderer", C::RendererSoftware).note("extra (not a Civil NX command)"),
+                            done("MSAA", C::ToggleMsaa).note("extra (not a Civil NX command)"),
+                            done("Light / Dark", C::ToggleTheme).note("extra (not a Civil NX command)"),
+                        ],
+                    ),
+                    panel(
+                        "Activations",
+                        &[
+                            part("Active", C::ShowAll, 2, "Show All (unhide) only; activate/deactivate planned"),
+                        ],
+                    ),
+                    panel(
+                        "Select",
+                        &[
+                            part("Select", C::SelectAll, 2, "Select All + click/box select in the viewport; no polygon / by-ID"),
+                            done("Unselect", C::ClearSelection),
+                        ],
+                    ),
+                    panel(
+                        "Grid / Snap",
+                        &[
+                            done("Grids", C::ToggleGrid).note("ground grid"),
+                            todo("Define Grid", 2),
+                            todo("Snap", 2),
+                        ],
+                    ),
+                    panel(
+                        "Window",
+                        &[
+                            todo("New Window", 2),
+                            todo("Close", 2),
+                            todo("Close All", 2),
+                            todo("Next", 2),
+                            todo("Previous", 2),
+                            todo("Cascade", 2),
+                            todo("Tile Horizontally", 2),
+                            todo("Tile Vertically", 2),
+                            done("Tree Menu", C::ToggleLeftPanel).note("extra (not a Civil NX command)"),
+                            done("Properties", C::ToggleRightPanel).note("extra (not a Civil NX command)"),
+                            done("Message / Table", C::ToggleBottomDock).note("extra (not a Civil NX command)"),
+                            done("Classic Menu", C::ToggleClassicChrome).note("extra (not a Civil NX command)"),
+                        ],
+                    ),
+                    panel(
+                        "Coordinate System",
+                        &[
+                            todo("GCS / UCS", 2),
+                            todo("Define UCS", 2),
+                        ],
+                    ),
+                    panel(
+                        "Screen",
+                        &[
+                            todo("Full Screen", 2),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Structure",
+        Some(M::Model),
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "Base Model",
+                        &[
+                            part("Base Structures", C::LoadPreset(PresetModel::Grid3x3), 2, "sample models only (File › Sample models)").sub(&["Beam", "Column", "Arch", "Frame", "Truss", "Plate", "Shell"]),
+                        ],
+                    ),
+                    panel(
+                        "RC Structure",
+                        &[
+                            todo("R.C. Slab Bridge Wizard", 8),
+                            todo("R.C. Frame/Box Wizard", 8),
+                        ],
+                    ),
+                    panel(
+                        "PSC Bridge",
+                        &[
+                            todo("PSC Box Bridge", 8),
+                            todo("PSC Bridge Option", 8),
+                            todo("Prestressed Composite Bridge Wizard", 8),
+                        ],
+                    ),
+                    panel(
+                        "Steel Bridge",
+                        &[
+                            todo("Composite Option", 8),
+                            todo("Steel Composite Girder Bridge Wizard", 8),
+                        ],
+                    ),
+                    panel(
+                        "Cable Bridge",
+                        &[
+                            todo("Suspension Bridge", 8),
+                            todo("Suspension Bridge Form-Finding", 8),
+                            todo("Cable Stayed Bridge", 8),
+                        ],
+                    ),
+                    panel(
+                        "RSI",
+                        &[
+                            todo("Rail Track Analysis Model", 9),
+                            todo("Rail Track Analysis Report", 9),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Node / Element",
+        Some(M::Model),
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "General",
+                        &[
+                            part("Create Nodes", C::SwitchModule(M::Model), 2, "by coordinates in the Properties panel (Model)"),
+                            part("Create Element", C::SwitchModule(M::Model), 2, "BEAM (3-D frame) only, by node i / j"),
+                            todo("Translate Nodes", 2),
+                            todo("Translate Elements", 2),
+                            todo("Divide Nodes", 2),
+                            todo("Divide Element", 2),
+                            todo("Merge Nodes", 2),
+                            todo("Merge Elements", 2),
+                            done("Delete Nodes", C::DeleteSelection).note("deletes the selection; attached elements cascade"),
+                            done("Delete Elements", C::DeleteSelection).note("deletes the selection"),
+                            todo("Rotate Nodes", 2),
+                            todo("Rotate Elements", 2),
+                            todo("Mirror Nodes", 2),
+                            todo("Mirror Elements", 2),
+                        ],
+                    ),
+                    panel(
+                        "Numbers",
+                        &[
+                            done("Node Numbering", C::ToggleNodeLabels),
+                            todo("Element Numbering", 2),
+                            todo("Renumbering Node", 2),
+                            todo("Renumbering Element", 2),
+                            todo("Compact Node Numbers", 2),
+                            todo("Compact Element Numbers", 2),
+                        ],
+                    ),
+                    panel(
+                        "Node Detail",
+                        &[
+                            part("Edit Nodes", C::SwitchModule(M::Model), 2, "coordinates via double-click quick edit / Properties panel").sub(&["Project Nodes", "Scale Nodes"]),
+                            done("Node Table", C::OpenTable(TableKind::Node)).note("read-only").sub(&["Node Local Axis Table"]),
+                            todo("Node Local Axis", 4),
+                        ],
+                    ),
+                    panel(
+                        "Element Detail",
+                        &[
+                            part("Edit Elements", C::SwitchModule(M::Model), 2, "connectivity via quick edit / Properties panel").sub(&["Extrude Elements", "Intersect Elements"]),
+                            todo("Advanced Create", 2).sub(&["Create Line Elements on Curve", "Create Eccentric Elements"]),
+                            todo("Display Free Edge / Face", 9).note("needs plate / solid elements").sub(&["Display Free Edge", "Display Free Face"]),
+                            done("Element Table", C::OpenTable(TableKind::Element)).note("read-only").sub(&["Elements Table", "Element Detail Table", "Element Weight Table"]),
+                            done("Check Element Local Axis", C::ToggleLocalAxes).note("for the selected element"),
+                            part("Change Element Parameters", C::SwitchModule(M::Model), 2, "section / reference vector / releases in the Properties panel"),
+                            todo("Check and Remove Duplicate Elements", 2),
+                        ],
+                    ),
+                    panel(
+                        "Mesh",
+                        &[
+                            todo("Auto-Mesh Planar Area", 9).note("needs plate elements"),
+                            todo("Map-Mesh 4-Node Area", 9).note("needs plate elements"),
+                            todo("Define Domain", 9),
+                            todo("Define Sub-Domain", 9),
+                        ],
+                    ),
+                    panel(
+                        "Query",
+                        &[
+                            part("Query Nodes", C::SwitchModule(M::Model), 2, "select a node; the Properties panel shows it"),
+                            part("Query Elements", C::SwitchModule(M::Model), 2, "select an element; the Properties panel shows it"),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Properties",
+        Some(M::Section),
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "Material Properties",
+                        &[
+                            todo("Time Dependent Material", 7).sub(&["User Define", "Creep/Shrinkage", "Comp. Strength"]),
+                            part("Material Properties", C::SwitchModule(M::Model), 3, "E / G / density per element; no material database"),
+                            todo("Change Property", 3),
+                            todo("Material Link", 7),
+                            todo("Plastic Material", 9),
+                        ],
+                    ),
+                    panel(
+                        "Section Properties",
+                        &[
+                            part("Section Data", C::SwitchModule(M::Section), 3, "section builder (section-properties crate) + A / Iy / Iz / J per element; no section DB / PSC / tapered").sub(&["Section Properties - Common", "Section Properties - DB/User", "Section Properties - Value", "Section Properties - SRC", "Section Properties - Combined", "Section Properties - PSC", "Section Properties - Tapered", "Section Properties - Composite", "Section Properties - Steel Girder"]),
+                            todo("Section Manager", 3).sub(&["Element Stiffness Scale Factor", "Section Manager - Stiffness", "Section Manager - Reinforcements", "Section Manager - Stress Points", "Plate Stiffness Scale Factor", "Virtual Section Definition"]),
+                            todo("Thickness", 9).note("needs plate elements"),
+                            todo("Tapered Section Group", 3),
+                            todo("Effective Width Scale Factor", 8),
+                        ],
+                    ),
+                    panel(
+                        "Inelastic Properties",
+                        &[
+                            todo("Inel. Control Data", 9).sub(&["Select Inelastic Hinge Result Output", "Inelastic Properties Control Data"]),
+                            todo("Inelastic Hinge", 9).sub(&["Inelastic Hinge Properties", "Assign Inelastic Hinge Properties"]),
+                            todo("Inelastic Material", 9).sub(&["Fiber Division of Section", "Inelastic Material Properties"]),
+                            todo("Moment Curvature Curve", 9),
+                        ],
+                    ),
+                    panel(
+                        "Damping",
+                        &[
+                            todo("Group Damping : Element Mass & Stiffness Proportional", 6),
+                            todo("Group Damping : Strain Energy Proportional", 6),
+                        ],
+                    ),
+                    panel(
+                        "Property Tables",
+                        &[
+                            part("Property Tables", C::OpenTable(TableKind::Section), 3, "per-element section table only").sub(&["Material Table", "Section Table", "Thickness Table", "Change Element Dependent Material Property Table", "Inelastic Hinge Property Table", "Plate Stiffness Scale Factor Table", "Effective Width Scale Factor Table"]),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Boundary",
+        Some(M::Model),
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "Supports",
+                        &[
+                            done("Define Supports", C::AddSupport).note("6-DOF fixed / pinned / custom at the selected node; no boundary group"),
+                        ],
+                    ),
+                    panel(
+                        "Springs",
+                        &[
+                            todo("General Spring", 4).sub(&["General Spring Supports", "Define General Spring Type"]),
+                            todo("Point Spring Supports", 4),
+                            todo("Surface Spring Supports", 4),
+                        ],
+                    ),
+                    panel(
+                        "Links",
+                        &[
+                            todo("General Link", 4).sub(&["General Link Properties", "Change General Link Property"]),
+                            todo("Elastic Link", 4),
+                            todo("Rigid Link", 4),
+                        ],
+                    ),
+                    panel(
+                        "Release / Offset",
+                        &[
+                            part("Beam End Release", C::SwitchModule(M::Model), 4, "rotational releases (pins) only, no partial fixity"),
+                            todo("Beam End Offsets", 4),
+                            todo("Plate End Release", 9),
+                        ],
+                    ),
+                    panel(
+                        "Advanced",
+                        &[
+                            todo("Seismic Device", 6).sub(&["Seismic Device Properties"]),
+                            todo("Soil Spring", 4),
+                            todo("Linear Constraints", 4),
+                            todo("Define Constraint Label Direction", 4),
+                            todo("Panel Zone Effects", 9),
+                        ],
+                    ),
+                    panel(
+                        "Tables",
+                        &[
+                            part("Boundary Tables", C::OpenTable(TableKind::Support), 4, "supports table only").sub(&["Supports Table", "Point Spring Supports Table", "General Spring Supports Table", "Surface Spring Table", "Change General Link Property Table", "Elastic Link Table", "General Link Table", "Beam End Release Table", "Beam End Offsets Table", "Plate End Release Table", "Rigid Link Table"]),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Load",
+        Some(M::Load),
+        &[
+            mode(
+                "Static Loads",
+                &[
+                    panel(
+                        "Create Load Cases",
+                        &[
+                            part("Static Load Cases", C::SwitchModule(M::Load), 5, "add / rename / delete cases in the Properties panel (Load); no load-case type"),
+                            todo("Create Load Cases Using Load Combinations", 5),
+                        ],
+                    ),
+                    panel(
+                        "Static Loads",
+                        &[
+                            part("Self Weight", C::SwitchModule(M::Load), 5, "per-case toggle, global -Y; no factor / direction"),
+                            done("Nodal Loads", C::AddNodeLoad).note("at the selected node, active load case"),
+                            part("Element Beam Loads", C::AddMemberLoad, 5, "uniform + concentrated in local axes; no trapezoidal / projected"),
+                            todo("Line Beam Loads", 5),
+                            todo("Typical Beam Loads", 5),
+                            todo("Specified Displacements of Supports", 5),
+                        ],
+                    ),
+                    panel(
+                        "Masses",
+                        &[
+                            todo("Nodal Masses", 5),
+                            todo("Loads to Masses", 5),
+                            todo("Nodal Body Force", 5),
+                        ],
+                    ),
+                    panel(
+                        "Pressure Load",
+                        &[
+                            todo("Define Pressure Load Type", 5),
+                            todo("Assign Pressure Loads", 5),
+                            todo("Hydrostatic Pressure", 5),
+                            todo("Define Plane Load Type", 5),
+                            todo("Assign Plane Loads", 5),
+                            todo("Define Floor Load Type", 5),
+                            todo("Assign Floor Loads", 5),
+                            todo("Finishing Material Loads", 5),
+                        ],
+                    ),
+                    panel(
+                        "Static Load Tables",
+                        &[
+                            part("Static Load Tables", C::OpenTable(TableKind::NodalLoad), 5, "nodal / beam load tables only").sub(&["Nodal Body Force Table", "Nodal Masses Table", "Nodal Loads Table", "Specified Displacements Table", "Beam Loads Table", "Floor Load Type Table", "Floor Loads Table", "Finishing Material Loads Table", "Pressure Loads Table", "Plane Loads Table", "Mass Summary Table", "Load Summary Table"]),
+                            done("Beam Load Table", C::OpenTable(TableKind::BeamLoad)).note("extra (not a Civil NX command)"),
+                            done("Load Case Table", C::OpenTable(TableKind::LoadCase)).note("extra (not a Civil NX command)"),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Temperature",
+                &[
+                    panel(
+                        "Temperature Loads",
+                        &[
+                            todo("Element Temperatures", 5),
+                            todo("Temperature Gradient", 5),
+                            todo("Beam Section Temperatures", 5),
+                            todo("Plate Thickness Temperatures", 5),
+                            todo("System Temperature", 5),
+                            todo("Nodal Temperatures", 5),
+                        ],
+                    ),
+                    panel(
+                        "Temperature Load Tables",
+                        &[
+                            todo("Temperature Load Tables", 5).sub(&["Nodal Temperatures Table", "Element Temperatures Table", "Temperature Gradient Table", "Beam Section Temperatures Table"]),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Prestress",
+                &[
+                    panel(
+                        "Prestress Loads",
+                        &[
+                            todo("Tendon Property", 8),
+                            todo("Tendon Profile", 8),
+                            todo("Change Tendon Profile", 8),
+                            todo("Tendon Location for Composite Section", 8),
+                            todo("Tendon Prestress Loads", 8),
+                            todo("Prestress Beam Loads", 8),
+                            todo("Pretension Loads", 8),
+                            todo("External Type Loadcase for Pretension", 8),
+                            todo("Approximate Estimate of Time Dependent Tendon Losses", 8),
+                        ],
+                    ),
+                    panel(
+                        "Prestress Load Tables",
+                        &[
+                            todo("Prestress Load Tables", 8).sub(&["Prestress Loads Table", "Pretension Loads Table", "Tendon Prestress Loads Table"]),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Moving Load",
+                &[
+                    panel(
+                        "Moving Load Code",
+                        &[
+                            todo("Moving Load Code", 8),
+                        ],
+                    ),
+                    panel(
+                        "Moving Load Analysis Data",
+                        &[
+                            todo("Traffic Line Lanes", 8),
+                            todo("Moving Load Optimization (Line Lanes)", 8),
+                            todo("Traffic Surface Lanes", 8),
+                            todo("Moving Load Optimization (Surface Lanes)", 8),
+                            todo("Vehicles", 8),
+                            todo("Moving Load Cases", 8),
+                        ],
+                    ),
+                    panel(
+                        "Advanced",
+                        &[
+                            todo("Lane Supports All Forces/Moments", 8),
+                            todo("Lane Supports (Negative Moments at Interior Piers)", 8),
+                            todo("Lane Supports (Reactions at Interior Piers)", 8),
+                            todo("Plate Elements for Influence Surface", 8),
+                            todo("Concurrent Reaction Group", 8),
+                            todo("Concurrent Joint Force Group", 8),
+                            todo("Vehicle Classes", 8),
+                            todo("Railway Dynamic Factor", 8),
+                            todo("Railway Dynamic Factor by Element", 8),
+                            todo("Railway Dynamic Factor by Element Table", 8),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Dynamic Loads",
+                &[
+                    panel(
+                        "Response Spectrum Data",
+                        &[
+                            todo("Response Spectrum Functions", 6),
+                            todo("Response Spectrum Load Cases", 6),
+                        ],
+                    ),
+                    panel(
+                        "Time History Analysis Data",
+                        &[
+                            todo("Time History Load Cases", 6),
+                            todo("Time History Functions", 6),
+                            todo("Ground Acceleration", 6),
+                            todo("Dynamic Nodal Loads", 6),
+                            todo("Time Varying Static Loads", 6),
+                            todo("Multiple Support Excitation", 6),
+                            todo("Define Result Functions", 6),
+                            todo("Define Concurrent Result Groups", 6),
+                            todo("Train Load Generator", 6),
+                        ],
+                    ),
+                    panel(
+                        "Time History Analysis Load Table",
+                        &[
+                            todo("Dynamic Nodal Loads Table", 6),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Construction Stage",
+                &[
+                    panel(
+                        "Construction Stage Data",
+                        &[
+                            todo("Define Construction Stage", 7),
+                            todo("Composite Section for Construction Stage", 7),
+                            todo("Time Loads for Construction Stage", 7),
+                            todo("Set-Back Loads for Nonlinear Construction Stage", 7),
+                            todo("Creep Coefficient for Construction Stage", 7),
+                            todo("Group Activation of Construction Stage", 7),
+                        ],
+                    ),
+                    panel(
+                        "C.S Load Tables",
+                        &[
+                            todo("C.S Load Tables", 7).sub(&["Time Loads for Construction Stage Table", "Creep Coefficient for Construction Stage Table"]),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Heat of Hydration",
+                &[
+                    panel(
+                        "Heat of Hydration Analysis Data",
+                        &[
+                            todo("Ambient Temperature Functions", 9),
+                            todo("Convection Coefficient Functions", 9),
+                            todo("Element Convection Boundary", 9),
+                            todo("Prescribed Temperature", 9),
+                            todo("Heat Source Functions", 9),
+                            todo("Assign Heat Source", 9),
+                            todo("Pipe Cooling", 9),
+                            todo("Define Construction Stage for Hydration", 9),
+                        ],
+                    ),
+                    panel(
+                        "Heat of Hydration Load Tables",
+                        &[
+                            todo("Heat of Hydration Load Tables", 9).sub(&["Element Convection Boundary Table", "Prescribed Temperature Table", "Assign Heat Source Table"]),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Settlement",
+                &[
+                    panel(
+                        "Settlement Analysis Data",
+                        &[
+                            todo("Settlement Group", 5),
+                            todo("Settlement Load Cases", 5),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Misc.",
+                &[
+                    panel(
+                        "Etc.",
+                        &[
+                            todo("Pre-Composite Section", 9),
+                            todo("Load Sequence for Nonlinear", 9),
+                            todo("Wave Loads", 9),
+                        ],
+                    ),
+                    panel(
+                        "Initial Forces",
+                        &[
+                            todo("Initial Forces for Geometric Stiffness", 9),
+                            todo("Equilibrium Element Nodal Forces", 9),
+                            todo("Initial Forces Control Data", 9),
+                            todo("Initial Element Forces", 9),
+                            todo("Initial Element Forces (CS)", 9),
+                        ],
+                    ),
+                    panel(
+                        "Misc. Load Tables",
+                        &[
+                            todo("Misc. Load Tables", 9).sub(&["Initial Forces Geometric Stiffness Table"]),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Analysis",
+        Some(M::Analysis),
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "Analysis Control",
+                        &[
+                            todo("Main Control Data", 5),
+                            todo("P-Delta Analysis Control", 6),
+                            todo("Buckling Analysis Control", 6),
+                            todo("Eigenvalue Analysis Control", 6),
+                            todo("Heat of Hydration Analysis Control", 9),
+                            todo("Moving Load Analysis Control", 8),
+                            todo("Nonlinear Analysis Control", 9),
+                            todo("Construction Stage Analysis Control", 7),
+                            todo("Boundary Change Assignment to Load Cases/Analyses", 7),
+                        ],
+                    ),
+                    panel(
+                        "Perform",
+                        &[
+                            part("Analysis Options", C::SolverBackend(SolverBackend::Auto), 5, "linear solver backend selection only").sub(&["Perform Batch Analysis", "Restart Construction Stage Analysis"]),
+                            done("Perform Analysis", C::RunAnalysis).note("linear static, all cases + combinations"),
+                            todo("Import Analysis Result", 9),
+                            done("Solver: Dense", C::SolverBackend(SolverBackend::Dense)).note("extra (not a Civil NX command)"),
+                            done("Solver: Skyline LDLT", C::SolverBackend(SolverBackend::SkylineLdlt)).note("extra (not a Civil NX command)"),
+                            done("Solver: Sparse LU", C::SolverBackend(SolverBackend::SparseLu)).note("extra (not a Civil NX command)"),
+                            done("Solver: CG", C::SolverBackend(SolverBackend::Cg)).note("extra (not a Civil NX command)"),
+                            done("Solver: ICCG", C::SolverBackend(SolverBackend::Iccg)).note("extra (not a Civil NX command)"),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Results",
+        Some(M::Results),
+        &[
+            mode(
+                "Analysis Result",
+                &[
+                    panel(
+                        "Combination",
+                        &[
+                            part("Load Combination", C::SwitchModule(M::Load), 5, "Add-type combinations in the Properties panel (Load); no envelope / generator"),
+                            done("Combination Table", C::OpenTable(TableKind::Combination)).note("extra (not a Civil NX command)"),
+                        ],
+                    ),
+                    panel(
+                        "Result Display",
+                        &[
+                            part("Reactions", C::ResultMode(ResultViewMode::Reaction), 5, "reaction indicators; no search / soil pressure").sub(&["Reaction Forces/Moments", "Search Reaction Forces/Moments", "Soil Pressure"]),
+                            part("Deformations", C::ResultMode(ResultViewMode::Deformed), 5, "deformed shape; contour via Displacement Contour").sub(&["Deformed Shape", "Displacement Contour", "Search Displacements"]),
+                            part("Forces", C::ToggleDiagrams, 5, "beam M / V / N diagrams; no truss / plate").sub(&["Truss Forces", "Beam Forces/Moments", "Beam Diagrams", "Plate Forces/Moments", "Plate Cutting Line Diagram", "Resultant Force Diagram"]),
+                            todo("Stresses", 5).sub(&["Truss Stresses", "Beam Stresses", "Beam Stress Diagrams", "Beam Stresses (Equivalent)", "Beam Stresses (PSC)", "Plane-Stress/Plate Stresses", "Plane-Strain Stresses", "Axisymmetric Stresses", "Solid Stresses"]),
+                            todo("Diagram", 5).sub(&["Define Diagrams", "Plot Diagrams"]),
+                            done("Displacement Contour", C::ResultMode(ResultViewMode::Displacement)).note("extra (not a Civil NX command)"),
+                            done("Member End Forces", C::ResultMode(ResultViewMode::MemberEndForces)).note("extra (not a Civil NX command)"),
+                            done("Model Only", C::ResultMode(ResultViewMode::Model)).note("extra (not a Civil NX command)"),
+                        ],
+                    ),
+                    panel(
+                        "Detail Result",
+                        &[
+                            todo("Local Direction Force Sum", 5),
+                            todo("Reduction Moment at the Inner Pier", 5),
+                            todo("Beam Detail Analysis", 5),
+                            todo("Element Detail Results", 5),
+                        ],
+                    ),
+                    panel(
+                        "C.S/Nonlinear",
+                        &[
+                            todo("Stage/Step History Graph", 5),
+                        ],
+                    ),
+                    panel(
+                        "Moving Load",
+                        &[
+                            todo("Influ. Lines", 5).sub(&["Reactions", "Displacements", "Truss Forces", "Beam Forces/Moments", "Plate Forces/Moments", "Beam Stresses", "Solid Stresses"]),
+                            todo("Influ. Surfaces", 5).sub(&["Reactions", "Displacements", "Truss Forces", "Beam Forces/Moments", "Plate Forces/Moments", "Beam Stresses", "Solid Stresses"]),
+                            todo("Moving Tracer", 5).sub(&["Reactions", "Displacements", "Truss Forces", "Beam Forces/Moments", "Elastic Link Forces/Moments", "General Link Forces/Moments", "Plate Forces/Moments", "Beam Stresses", "Batch Conversion from MVLTRC to Static Load"]),
+                        ],
+                    ),
+                    panel(
+                        "Mode Shape",
+                        &[
+                            todo("Vibration Mode Shapes", 6),
+                            todo("Buckling Mode Shapes", 6),
+                        ],
+                    ),
+                    panel(
+                        "Damping",
+                        &[
+                            todo("Modal Damping Ratio based on Group Damping", 5),
+                        ],
+                    ),
+                    panel(
+                        "Response Spectrum",
+                        &[
+                            todo("Nodal Results of RS", 5),
+                        ],
+                    ),
+                    panel(
+                        "Analysis Result Tables",
+                        &[
+                            part("Result Tables", C::SwitchModule(M::Results), 5, "displacement / member end-force tables in the Results work area").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Bridge Specialization",
+                &[
+                    panel(
+                        "General Camber",
+                        &[
+                            todo("General Camber Control", 8),
+                            todo("General Camber Graph View", 8),
+                            todo("General Camber Table", 8),
+                        ],
+                    ),
+                    panel(
+                        "FCM Camber",
+                        &[
+                            todo("FCM Camber Control", 8),
+                            todo("FCM Camber Graph View", 8),
+                            todo("FCM Camber Table", 8),
+                        ],
+                    ),
+                    panel(
+                        "ILM Reaction",
+                        &[
+                            todo("Reaction by Position Data", 8),
+                            todo("Reaction by Position Table (Local)", 8),
+                            todo("Reaction by Position Table (Global)", 8),
+                        ],
+                    ),
+                    panel(
+                        "Cable Control",
+                        &[
+                            todo("Unknown Load Factor", 8),
+                            todo("Cable Force Tuning", 8),
+                        ],
+                    ),
+                    panel(
+                        "Bridge Girder / Tendon",
+                        &[
+                            todo("Bridge Girder Diagrams", 8),
+                            todo("Tendon Time-dependent Loss Graph", 8),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Time History Analysis",
+                &[
+                    panel(
+                        "Inelastic Hinge Result Tables",
+                        &[
+                            todo("Inelastic Hinge Result Tables", 6).sub(&["Event Time Result Table", "Beam Summary Result Table", "Truss Summary Result Table", "GL-Link Summary Result Table", "Deformation Result Table", "Ductility Factor (D/D1) Result Table", "Ductility Factor (D/D2) Result Table", "Force Result Table"]),
+                        ],
+                    ),
+                    panel(
+                        "Time History Analysis Result Tables",
+                        &[
+                            todo("Time History Result Tables", 6).sub(&["Displ/Vel/Accel Result Table", "Displ./Vel./Accel.(Concurrent) Result Table", "Beam Force Result Table", "Truss Force Result Table", "General Link Result Table"]),
+                        ],
+                    ),
+                    panel(
+                        "Time History Results",
+                        &[
+                            todo("Displ./Velo./Accel.", 6),
+                            todo("Force (Beam/Truss/General Link)", 6),
+                            todo("Force Diagram (Beam/Truss/General Link)", 6),
+                            todo("Time History Text", 6),
+                        ],
+                    ),
+                    panel(
+                        "Time History Graph",
+                        &[
+                            todo("Time History Graph", 6),
+                        ],
+                    ),
+                    panel(
+                        "Fiber Section",
+                        &[
+                            todo("Analysis Results of Fiber Section", 6),
+                        ],
+                    ),
+                ],
+            ),
+            mode(
+                "Heat of Hydration",
+                &[
+                    panel(
+                        "Heat of Hydration Result Tables",
+                        &[
+                            todo("HY Result Tables", 9).sub(&["Stress", "Temperature", "Displacement", "Allowable Tensile Stress", "Pipe Cooling Nodal Temperature"]),
+                        ],
+                    ),
+                    panel(
+                        "HY Result Diagram",
+                        &[
+                            todo("HY Result Diagram", 9).sub(&["Stress", "Temperature", "Displacement", "Allowable Tensile Stress", "Crack Ratio"]),
+                        ],
+                    ),
+                    panel(
+                        "Graph",
+                        &[
+                            todo("Heat of Hydration Analysis Result Graph", 9),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Pushover",
+        None,
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "Control",
+                        &[
+                            todo("Pushover Global Control", 9),
+                        ],
+                    ),
+                    panel(
+                        "Load Case",
+                        &[
+                            todo("Pushover Load Case", 9),
+                            todo("Pushover Increment Functions", 9),
+                        ],
+                    ),
+                    panel(
+                        "Properties",
+                        &[
+                            todo("Define Pushover Hinge Properties", 9),
+                            todo("Assign Pushover Hinge Properties", 9),
+                        ],
+                    ),
+                    panel(
+                        "Perform",
+                        &[
+                            todo("Perform Pushover Analysis(All)", 9),
+                            todo("Perform Pushover Analysis(Select)", 9),
+                        ],
+                    ),
+                    panel(
+                        "Pushover Results",
+                        &[
+                            todo("Pushover Curve", 9),
+                            todo("Pushover Hinge Status Results", 9),
+                            todo("Pushover Graph", 9),
+                        ],
+                    ),
+                    panel(
+                        "Pushover Diagram",
+                        &[
+                            todo("Reactions", 9),
+                            todo("Deformations", 9),
+                            todo("Forces", 9),
+                            todo("Stresses", 9),
+                        ],
+                    ),
+                    panel(
+                        "Pushover Tables",
+                        &[
+                            todo("Pushover Hinge Result Tables", 9),
+                            todo("Pushover Hinge Properties Table", 9),
+                            todo("Pushover Hinge Table", 9),
+                        ],
+                    ),
+                    panel(
+                        "Text",
+                        &[
+                            todo("Pushover Text", 9),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Design",
+        None,
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "PSC Design",
+                        &[
+                            todo("Design Position", 9),
+                            todo("PSC Design Material", 9),
+                            todo("PSC Result Diagram", 9),
+                            todo("Perform Design", 9),
+                        ],
+                    ),
+                    panel(
+                        "Common Parameter",
+                        &[
+                            todo("General Design Table", 9),
+                            todo("Definition of Frame", 9),
+                            todo("Load Contribution for Non Linear Load Case", 9),
+                            todo("Short/Long Term Load Case", 9),
+                            todo("Unbraced Length (L,Lb)", 9),
+                            todo("Effective Length Factor (K)", 9),
+                            todo("Limiting Slenderness Ratio", 9),
+                            todo("Equivalent Moment correction Factor (Cm)", 9),
+                            todo("Moment Magnifier(B1|Delta_b,B2|Delta_s)", 9),
+                            todo("Modify Member Type", 9),
+                        ],
+                    ),
+                    panel(
+                        "Steel Design",
+                        &[
+                            todo("Steel Design Table", 9),
+                            todo("Design Code", 9),
+                            todo("Strength Reduction/Design Resistance/Partial Safety Factors", 9),
+                            todo("Modify Steel Material", 9),
+                            todo("Serviceability Parameters", 9),
+                            todo("Bending Coefficient /Equivalent Moment Factor", 9),
+                            todo("Shear Coefficient (Cv)", 9),
+                            todo("Specify Allowable Stress", 9),
+                            todo("Residual Stress Type", 9),
+                            todo("Transverse Stiffener of Section", 9),
+                            todo("Steel Code Check", 9),
+                            todo("Steel Design Result", 9),
+                            todo("Steel/SRC Optimal Design", 9),
+                        ],
+                    ),
+                    panel(
+                        "RC Design",
+                        &[
+                            todo("Concrete Code Design", 9),
+                            todo("Concrete Code Check", 9),
+                            todo("Meshed Design", 9),
+                            todo("Response Modification Factor (R)", 9),
+                            todo("Design Code", 9),
+                            todo("Strength Reduction Factor/ Resistance / Partial Safety Factors", 9),
+                            todo("Modify Concrete Materials", 9),
+                            todo("Limiting Maximum Rebar Ratio", 9),
+                            todo("Scale Up Factor for Column", 9),
+                            todo("Special Provision 2.35.2(e)", 9),
+                            todo("Beam Section Data for Design", 9),
+                            todo("Column Section Data for Design", 9),
+                            todo("Beam Section Data for Checking", 9),
+                            todo("Column Section Data for Checking", 9),
+                            todo("Column General Section Data for Checking", 9),
+                            todo("Plate Beam Data for Design", 9),
+                            todo("Rebar Input for Plate Beam", 9),
+                            todo("Plate Beam Data for Checking", 9),
+                            todo("Plate Column Data for Design", 9),
+                            todo("Rebar Input for Plate Column", 9),
+                            todo("Plate Column Data for Checking", 9),
+                        ],
+                    ),
+                    panel(
+                        "SRC Design",
+                        &[
+                            todo("SRC Design Tables", 9),
+                            todo("Design Code", 9),
+                            todo("Modify SRC Material", 9),
+                            todo("Modify SRC Section Data", 9),
+                            todo("SRC Code Check", 9),
+                            todo("SRC Optimal Design", 9),
+                            todo("SRC Design Result", 9),
+                        ],
+                    ),
+                    panel(
+                        "Composite Design",
+                        &[
+                            todo("Design Parameters", 9),
+                            todo("Design Material", 9),
+                            todo("Load Combination Type", 9),
+                            todo("Longitudinal Reinforcement", 9),
+                            todo("Define Flange & Web", 9),
+                            todo("Longitudinal Stiffener", 9),
+                            todo("Unbraced Length", 9),
+                            todo("Design Position", 9),
+                            todo("Position for Design Output", 9),
+                            todo("Shear Connector", 9),
+                            todo("Transverse Stiffener", 9),
+                            todo("Transverse Stiffener of End Support", 9),
+                            todo("Types of Load Application", 9),
+                            todo("Lateral Torsional Buckling Data", 9),
+                            todo("Damage Equivalence Factor", 9),
+                            todo("Fatigue Parameter", 9),
+                            todo("Curved Bridge Info.", 9),
+                            todo("Deck Overhang Loads", 9),
+                            todo("Print Result/Excel Report", 9),
+                            todo("Design Result Tables", 9),
+                        ],
+                    ),
+                    panel(
+                        "Batch / Section",
+                        &[
+                            todo("Perform Batch Design", 9),
+                            todo("Section for Design", 9),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Rating",
+        None,
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "Common Parameters",
+                        &[
+                            todo("General Design Tables", 9),
+                            todo("Definition of Frame", 9),
+                            todo("Member Assignment", 9),
+                            todo("Unbraced Length(L,Lb)", 9),
+                            todo("Effective Length Factor (K)", 9),
+                            todo("Limiting Slenderness Ratio", 9),
+                        ],
+                    ),
+                    panel(
+                        "Steel Bridge",
+                        &[
+                            todo("AASHTO", 9),
+                            todo("CS454/20", 9),
+                        ],
+                    ),
+                    panel(
+                        "PSC Bridge",
+                        &[
+                            todo("AASHTO", 9),
+                            todo("CS454/20", 9),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Apps",
+        None,
+        &[
+            mode(
+                "",
+                &[
+                    panel(
+                        "Apps",
+                        &[
+                            todo("MCT Command Shell", 9),
+                            part("General Section Designer", C::SwitchModule(M::Section), 3, "basic parametric shapes only"),
+                            part("Sectional Property Calculator", C::SwitchModule(M::Section), 3, "section builder with FEM warping / torsion (section-properties crate)"),
+                            todo("Tendon Profile Generator", 9),
+                            todo("Dynamic Report", 9),
+                            todo("Seismic Data Generator", 9),
+                            todo("Convert Meta Files to DXF Files", 9),
+                            todo("Text Editor", 9),
+                            todo("Graphic Editor", 9),
+                            todo("Customize", 9),
+                            todo("API Settings", 9),
+                            todo("Connect", 9),
+                            todo("Plug-in", 9),
+                        ],
+                    ),
+                    panel(
+                        "This App",
+                        &[
+                            done("Command Palette", C::TogglePalette).note("extra (not a Civil NX command)"),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+];

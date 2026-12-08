@@ -53,7 +53,7 @@ pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_width(default_w)
         .show(ctx, |ui| {
             // Compact panel header: leading glyph + label + trailing Hide.
-            theme::panel_header(ui, icons::panel_left, "Project", |ui| {
+            theme::panel_header(ui, icons::panel_left, "Tree Menu", |ui| {
                 if ui
                     .button("\u{25c0} Hide")
                     .on_hover_text("Hide the Project panel")
@@ -63,6 +63,13 @@ pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
             });
             ui.separator();
+            // MIDAS Civil NX Tree Menu tabs (Menu / Tables / Group / Works).
+            super::nx::panes::tree_tabs(app, ui);
+            ui.separator();
+            if app.tree_tab != super::nx::panes::TreeTab::Works {
+                super::nx::panes::tree_tab_body(app, ui);
+                return;
+            }
 
             // File controls are drawn *above* the scrolling tree so they are
             // always visible: the tree's ScrollArea fills the remaining panel
