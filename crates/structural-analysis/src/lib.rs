@@ -149,6 +149,7 @@ pub use crate::frame3d::{
     response_spectrum, sturm_count, SturmCheck,
 };
 pub use crate::frame3d::moving;
+pub use crate::frame3d::stage;
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 pub use crate::postprocessing::{
     Envelope, EnvelopeSample, Extremum, NodeDisplacementSample, NodeReactionSample,

@@ -3928,3 +3928,7 @@ pub use dynamics::*;
 // Civil NX P7: moving load (influence lines, lane / vehicle envelopes).
 #[path = "frame3d_moving.rs"]
 pub mod moving;
+
+// Civil NX P8: construction-stage analysis (time-dependent, tendons).
+#[path = "frame3d_stage.rs"]
+pub mod stage;
