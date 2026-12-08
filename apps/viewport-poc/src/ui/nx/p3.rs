@@ -700,6 +700,19 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
                         };
                         ui.label(theme::small(format!("Data: {} — {}", r.quality.label(), r.source)).color(col))
                             .on_hover_text(r.source);
+                        if !r.design.is_empty() {
+                            let txt: Vec<String> = r.design.iter().map(|(k, v)| format!("{k} = {v} MPa")).collect();
+                            ui.label(theme::small(txt.join("   ")));
+                        }
+                        if !r.bands.is_empty() {
+                            let mut lo = 0.0;
+                            let mut txt = Vec::new();
+                            for b in r.bands {
+                                txt.push(format!("t {lo}–{} mm: fd {} / fvd {}", b.t_max_mm, b.fd, b.fvd));
+                                lo = b.t_max_mm;
+                            }
+                            ui.label(theme::small(txt.join("   ")));
+                        }
                     }
                 }
             }
@@ -860,15 +873,18 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                                         }
                                     }
                                 });
-                            let q = d.family.quality();
-                            ui.label(theme::small(match q {
-                                props::DbQuality::Unverified => "Crate table not verified against the standard (GB/T 706 I rows are known to differ) — check before design use",
+                            let q = d.family.designation_quality(&d.designation);
+                            ui.label(theme::small(match (q, d.family) {
+                                (props::DbQuality::Unverified, props::DbFamily::GbI | props::DbFamily::GbH | props::DbFamily::GbChannel | props::DbFamily::GbAngle) =>
+                                    "Legacy key — not a size of the standard (kept so old models open); check before design use",
+                                (props::DbQuality::Unverified, _) => "Table not verified against the standard (GB/T 706 Table A.4 unequal angles unavailable) — check before design use",
+                                (props::DbQuality::Verified, _) => "Verified: GB/T 706-2016 Annex A / GB/T 11263-2017 Table 1 (tapered flanges, r, r1 modelled; A, I, W, i within 1–2 %)",
                                 _ => "Crate table (dimensions only; properties integrated from the outline)",
                             }).color(if q == props::DbQuality::Unverified { ui.visuals().warn_fg_color } else { ui.visuals().weak_text_color() }));
                             ui.add(egui::TextEdit::singleline(&mut d.filter).hint_text("filter").desired_width(220.0));
                             let filter = d.filter.to_uppercase();
                             egui::ScrollArea::vertical().id_salt("p3_db_list").max_height(160.0).show(ui, |ui| {
-                                for des in d.family.designations().iter().filter(|x| x.contains(filter.as_str())) {
+                                for des in d.family.designations().iter().filter(|x| x.to_uppercase().contains(filter.as_str())) {
                                     let r = ui.selectable_label(d.designation == *des, *des);
                                     if d.scroll_db && d.designation == *des {
                                         r.scroll_to_me(Some(egui::Align::Center));

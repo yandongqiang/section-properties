@@ -208,9 +208,31 @@ pub struct MaterialDbRow {
     pub strength: f64,
     pub quality: DbQuality,
     pub source: &'static str,
+    /// Further code values shown in the dialog, `(symbol, MPa)` — e.g.
+    /// `fck`, `ftk`, `fc`, `ft` for GB 50010 concrete, `fyk`, `fy`, `fy'`
+    /// for rebar.
+    pub design: &'static [(&'static str, f64)],
+    /// Thickness-dependent steel design strengths (JTG D64).
+    pub bands: &'static [SteelBand],
+}
+
+/// One thickness band of a steel design-strength table.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SteelBand {
+    /// Upper thickness bound of the band (mm, inclusive).
+    pub t_max_mm: f64,
+    /// Tension / compression / bending design strength fd (MPa).
+    pub fd: f64,
+    /// Shear design strength fvd (MPa).
+    pub fvd: f64,
 }
 
 impl MaterialDbRow {
+    /// Design strength fd for a plate of thickness `t_mm` (JTG D64 bands).
+    pub fn fd_for_thickness(&self, t_mm: f64) -> Option<f64> {
+        self.bands.iter().find(|b| t_mm <= b.t_max_mm).map(|b| b.fd)
+    }
+
     pub fn g(&self) -> f64 {
         match self.g_ratio {
             Some(r) => r * self.e,
@@ -236,9 +258,89 @@ macro_rules! steel {
             strength: $fy * MPA,
             quality: $q,
             source: $src,
+            design: &[],
+            bands: &[],
         }
     };
 }
+
+macro_rules! gb50010 {
+    ($g:expr, $ec:expr, $fck:expr, $ftk:expr, $fc:expr, $ft:expr) => {
+        MaterialDbRow {
+            standard: "GB 50010-2010",
+            grade: $g,
+            kind: MaterialType::Concrete,
+            e: $ec * 1.0e4 * MPA,
+            nu: 0.2,
+            g_ratio: Some(0.4),
+            density: 2500.0,
+            alpha: 1.0e-5,
+            strength: $fck * MPA,
+            quality: DbQuality::Verified,
+            source: GB50010_C,
+            design: &[("fck", $fck), ("ftk", $ftk), ("fc", $fc), ("ft", $ft)],
+            bands: &[],
+        }
+    };
+}
+
+macro_rules! gb50010_bar {
+    ($g:expr, $es:expr, $fyk:expr, $fstk:expr, $fy:expr, $fyc:expr) => {
+        MaterialDbRow {
+            standard: "GB 50010-2010 rebar",
+            grade: $g,
+            kind: MaterialType::Steel,
+            e: $es * 1.0e5 * MPA,
+            nu: 0.3,
+            g_ratio: None,
+            density: 7850.0,
+            alpha: 1.2e-5,
+            strength: $fyk * MPA,
+            quality: DbQuality::Verified,
+            source: GB50010_S,
+            design: &[("fyk", $fyk), ("fstk", $fstk), ("fy", $fy), ("fy'", $fyc)],
+            bands: &[],
+        }
+    };
+}
+
+macro_rules! jtg_d64 {
+    ($g:expr, $fy:expr, $q:expr, $bands:expr, $fcd:expr) => {
+        MaterialDbRow {
+            standard: "JTG D64-2015",
+            grade: $g,
+            kind: MaterialType::Steel,
+            e: 2.06e5 * MPA,
+            nu: 0.3,
+            g_ratio: Some(0.79 / 2.06),
+            density: 7850.0,
+            alpha: 1.2e-5,
+            strength: $fy * MPA,
+            quality: $q,
+            source: JTG_D64,
+            design: $fcd,
+            bands: $bands,
+        }
+    };
+}
+
+const GB50010_C: &str = "GB 50010-2010 (2015 ed.) Tables 4.1.3-1/-2 (fck, ftk), 4.1.4-1/-2 (fc, ft), 4.1.5 (Ec); Gc = 0.4 Ec and νc = 0.2 (4.1.5), αc = 1e-5 (4.1.8); density 2500 kg/m³ assumed. Checked against the published Chinese text and the 2015 English edition";
+const GB50010_S: &str = "GB 50010-2010 (2015 ed.) Tables 4.2.2-1 (fyk, fstk), 4.2.3-1 (fy, fy'), 4.2.5 (Es). Checked against the published Chinese text";
+const JTG_D64: &str = "JTG D64-2015 Table 3.2.1 thickness bands (fd, fvd, fcd) and 3.2.4 (E 2.06e5 MPa, G 0.79e5 MPa, α 12e-6, 7850 kg/m³), taken from DB13/T 2372-2016 Tables 10–11 which reproduce JTG D64 — the JTG text itself was not available, so partial; ν = 0.3 assumed (E/2G−1 = 0.30)";
+const JTG_D64_NOMINAL: &str = "JTG D64-2015 grade: E 2.06e5 MPa, G 0.79e5 MPa; strength = nominal yield only — the Table 3.2.1 design values for this grade could not be verified from a public copy (enter fd manually)";
+
+const Q235_D64: &[SteelBand] = &[
+    SteelBand { t_max_mm: 16.0, fd: 190.0, fvd: 110.0 },
+    SteelBand { t_max_mm: 40.0, fd: 180.0, fvd: 105.0 },
+    SteelBand { t_max_mm: 100.0, fd: 170.0, fvd: 100.0 },
+];
+const Q345_D64: &[SteelBand] = &[
+    SteelBand { t_max_mm: 16.0, fd: 275.0, fvd: 160.0 },
+    SteelBand { t_max_mm: 40.0, fd: 270.0, fvd: 155.0 },
+    SteelBand { t_max_mm: 63.0, fd: 260.0, fvd: 150.0 },
+    SteelBand { t_max_mm: 80.0, fd: 250.0, fvd: 145.0 },
+    SteelBand { t_max_mm: 100.0, fd: 245.0, fvd: 140.0 },
+];
 
 macro_rules! jtg {
     ($g:expr, $ec:expr, $fck:expr) => {
@@ -254,6 +356,8 @@ macro_rules! jtg {
             strength: $fck * MPA,
             quality: DbQuality::Verified,
             source: "JTG 3362-2018 Tables 3.1.3 (fck) and 3.1.5 (Ec); Gc = 0.4 Ec, ν = 0.2 (3.1.6); density 2500 kg/m³ assumed",
+            design: &[],
+            bands: &[],
         }
     };
 }
@@ -272,6 +376,8 @@ macro_rules! en_c {
             strength: $fck * MPA,
             quality: DbQuality::Partial,
             source: "EN 1992-1-1 Table 3.1 (fck, Ecm); ν = 0.2, α = 10e-6 (3.1.3); not re-checked against the standard text",
+            design: &[],
+            bands: &[],
         }
     };
 }
@@ -302,6 +408,34 @@ pub const MATERIAL_DB: &[MaterialDbRow] = &[
     jtg!("C70", 3.70, 44.5),
     jtg!("C75", 3.75, 47.4),
     jtg!("C80", 3.80, 50.2),
+    // GB 50010-2010 (2015 ed.) concrete C15–C80: Ec ×1e4 MPa, fck, ftk, fc, ft.
+    gb50010!("C15", 2.20, 10.0, 1.27, 7.2, 0.91),
+    gb50010!("C20", 2.55, 13.4, 1.54, 9.6, 1.10),
+    gb50010!("C25", 2.80, 16.7, 1.78, 11.9, 1.27),
+    gb50010!("C30", 3.00, 20.1, 2.01, 14.3, 1.43),
+    gb50010!("C35", 3.15, 23.4, 2.20, 16.7, 1.57),
+    gb50010!("C40", 3.25, 26.8, 2.39, 19.1, 1.71),
+    gb50010!("C45", 3.35, 29.6, 2.51, 21.1, 1.80),
+    gb50010!("C50", 3.45, 32.4, 2.64, 23.1, 1.89),
+    gb50010!("C55", 3.55, 35.5, 2.74, 25.3, 1.96),
+    gb50010!("C60", 3.60, 38.5, 2.85, 27.5, 2.04),
+    gb50010!("C65", 3.65, 41.5, 2.93, 29.7, 2.09),
+    gb50010!("C70", 3.70, 44.5, 2.99, 31.8, 2.14),
+    gb50010!("C75", 3.75, 47.4, 3.05, 33.8, 2.18),
+    gb50010!("C80", 3.80, 50.2, 3.11, 35.9, 2.22),
+    // GB 50010-2010 (2015 ed.) ordinary rebar: Es ×1e5, fyk, fstk, fy, fy'.
+    gb50010_bar!("HPB300", 2.10, 300.0, 420.0, 270.0, 270.0),
+    gb50010_bar!("HRB335", 2.00, 335.0, 455.0, 300.0, 300.0),
+    gb50010_bar!("HRB400", 2.00, 400.0, 540.0, 360.0, 360.0),
+    gb50010_bar!("HRBF400", 2.00, 400.0, 540.0, 360.0, 360.0),
+    gb50010_bar!("RRB400", 2.00, 400.0, 540.0, 360.0, 360.0),
+    gb50010_bar!("HRB500", 2.00, 500.0, 630.0, 435.0, 435.0),
+    gb50010_bar!("HRBF500", 2.00, 500.0, 630.0, 435.0, 435.0),
+    // JTG D64-2015 bridge steel (fd by thickness).
+    jtg_d64!("Q235", 235.0, DbQuality::Partial, Q235_D64, &[("fcd", 280.0)]),
+    jtg_d64!("Q345", 345.0, DbQuality::Partial, Q345_D64, &[("fcd", 355.0)]),
+    MaterialDbRow { source: JTG_D64_NOMINAL, ..jtg_d64!("Q370", 370.0, DbQuality::Partial, &[], &[]) },
+    MaterialDbRow { source: JTG_D64_NOMINAL, ..jtg_d64!("Q420", 420.0, DbQuality::Partial, &[], &[]) },
     // EN 1993-1-1
     steel!("EN 1993-1-1", "S235", 210.0 * GPA, 235.0, DbQuality::Partial, EN_STEEL),
     steel!("EN 1993-1-1", "S275", 210.0 * GPA, 275.0, DbQuality::Partial, EN_STEEL),
@@ -360,18 +494,22 @@ pub enum DbFamily {
     EnChannel,
     /// GB/T 706-2016 channels.
     GbChannel,
-    /// Angles (EN 10056 and GB/T 706).
+    /// Angles: EN 10056 L and GB/T 706 unequal-leg LUA (Table A.4 not
+    /// verified).
     Angle,
+    /// GB/T 706-2016 equal-leg angles (Table A.3, verified).
+    GbAngle,
 }
 
 impl DbFamily {
-    pub const ALL: [DbFamily; 7] = [
+    pub const ALL: [DbFamily; 8] = [
         DbFamily::EnI,
         DbFamily::UkI,
         DbFamily::GbI,
         DbFamily::GbH,
         DbFamily::EnChannel,
         DbFamily::GbChannel,
+        DbFamily::GbAngle,
         DbFamily::Angle,
     ];
 
@@ -383,20 +521,40 @@ impl DbFamily {
             DbFamily::GbH => "GB/T 11263  HW / HM / HN",
             DbFamily::EnChannel => "EN  UPN",
             DbFamily::GbChannel => "GB/T 706  C (槽钢)",
-            DbFamily::Angle => "L / LA / LUA angles",
+            DbFamily::GbAngle => "GB/T 706  ∠ equal (等边角钢)",
+            DbFamily::Angle => "EN L / GB LUA angles",
         }
     }
 
-    /// How far the crate table for this family was checked.  The GB/T 706
-    /// I-beam rows are **known wrong** (e.g. I20a mean flange thickness is
-    /// 10.0 mm in the crate but 11.4 mm in GB/T 706-2016 Table A.1; I30a
-    /// 12.0 vs 14.4), and the crate models the sloped (1:6) GB flanges as
-    /// parallel, so those rows are flagged unverified.
+    /// How far the crate table for this family was checked.  Since P4 the
+    /// GB/T 706 I / channel / equal-angle rows and the GB/T 11263 HW/HM/HN
+    /// rows are rebuilt from the standards' tables, with the 1:6 / 1:10
+    /// tapered flanges and r / r1 modelled, and tested against the tabulated
+    /// A, Ix, Iy, Wx, ix (see `section_library::gb_steel`).  The unequal
+    /// angles (Table A.4) could not be verified.
     pub const fn quality(self) -> DbQuality {
         match self {
             DbFamily::EnI | DbFamily::UkI | DbFamily::EnChannel => DbQuality::Partial,
-            DbFamily::GbI => DbQuality::Unverified,
-            DbFamily::GbH | DbFamily::GbChannel | DbFamily::Angle => DbQuality::Unverified,
+            DbFamily::GbI | DbFamily::GbH | DbFamily::GbChannel | DbFamily::GbAngle => DbQuality::Verified,
+            DbFamily::Angle => DbQuality::Unverified,
+        }
+    }
+
+    /// Quality of one designation: legacy keys of the GB families that are
+    /// not sizes of the standard (`I600A`, `C75`, `HM100X100`, `LA35X3` …)
+    /// still resolve for old files but are reported unverified.
+    pub fn designation_quality(self, designation: &str) -> DbQuality {
+        use section_properties::section_library::gb_steel::is_gb_standard_designation;
+        match self {
+            DbFamily::GbI | DbFamily::GbH | DbFamily::GbChannel | DbFamily::GbAngle => {
+                if is_gb_standard_designation(designation) {
+                    DbQuality::Verified
+                } else {
+                    DbQuality::Unverified
+                }
+            }
+            DbFamily::Angle if is_gb_standard_designation(designation) => DbQuality::Verified,
+            f => f.quality(),
         }
     }
 
@@ -442,20 +600,40 @@ pub const DB_SHAPES: &[(DbFamily, &[&str])] = &[
     (
         DbFamily::GbI,
         &[
-            "I100", "I120", "I140", "I160", "I180", "I200A", "I200B", "I220A", "I220B", "I250A",
-            "I250B", "I280A", "I280B", "I300A", "I300B", "I320A", "I320B", "I320C", "I360A", "I360B",
-            "I360C", "I400A", "I400B", "I400C", "I450A", "I450B", "I450C", "I500A", "I500B", "I500C",
-            "I550A", "I550B", "I550C", "I600A", "I600B", "I600C", "I630A", "I630B", "I630C",
+            "I10", "I12", "I12.6", "I14", "I16", "I18", "I20a", "I20b", "I22a", "I22b", "I24a",
+            "I24b", "I25a", "I25b", "I27a", "I27b", "I28a", "I28b", "I30a", "I30b", "I30c", "I32a",
+            "I32b", "I32c", "I36a", "I36b", "I36c", "I40a", "I40b", "I40c", "I45a", "I45b", "I45c",
+            "I50a", "I50b", "I50c", "I55a", "I55b", "I55c", "I56a", "I56b", "I56c", "I63a", "I63b",
+            "I63c",
         ],
     ),
     (
         DbFamily::GbH,
         &[
-            "HW100X100", "HW125X125", "HW150X150", "HW175X175", "HW200X200", "HW250X250", "HW300X300",
-            "HW350X350", "HW400X400", "HM100X100", "HM150X100", "HM200X150", "HM250X175", "HM300X200",
-            "HM350X250", "HM400X300", "HM450X300", "HM500X300", "HM550X300", "HM600X300", "HN200X100",
-            "HN250X125", "HN300X150", "HN350X175", "HN400X200", "HN450X200", "HN500X200", "HN550X200",
-            "HN600X200", "HN700X300", "HN800X300", "HN900X300", "HN1000X300",
+            "HW100X100X6X8", "HW125X125X6.5X9", "HW150X150X7X10", "HW175X175X7.5X11",
+            "HW200X200X8X12", "HW200X204X12X12", "HW244X252X11X11", "HW250X250X9X14",
+            "HW250X255X14X14", "HW294X302X12X12", "HW300X300X10X15", "HW300X305X15X15",
+            "HW338X351X13X13", "HW344X348X10X16", "HW344X354X16X16", "HW350X350X12X19",
+            "HW350X357X19X19", "HW388X402X15X15", "HW394X398X11X18", "HW394X405X18X18",
+            "HW400X400X13X21", "HW400X408X21X21", "HW414X405X18X28", "HW428X407X20X35",
+            "HW458X417X30X50", "HW498X432X45X70", "HW492X465X15X20", "HW502X465X15X25",
+            "HW502X470X20X25", "HM148X100X6X9", "HM194X150X6X9", "HM244X175X7X11",
+            "HM294X200X8X12", "HM298X201X9X14", "HM340X250X9X14", "HM390X300X10X16",
+            "HM440X300X11X18", "HM482X300X11X15", "HM488X300X11X18", "HM544X300X11X15",
+            "HM550X300X11X18", "HM582X300X12X17", "HM588X300X12X20", "HM594X302X14X23",
+            "HN100X50X5X7", "HN125X60X6X8", "HN150X75X5X7", "HN175X90X5X8", "HN198X99X4.5X7",
+            "HN200X100X5.5X8", "HN248X124X5X8", "HN250X125X6X9", "HN298X149X5.5X8",
+            "HN300X150X6.5X9", "HN346X174X6X9", "HN350X175X7X11", "HN400X150X8X13",
+            "HN396X199X7X11", "HN400X200X8X13", "HN446X150X7X12", "HN450X151X8X14",
+            "HN446X199X8X12", "HN450X200X9X14", "HN496X199X9X14", "HN500X200X10X16",
+            "HN506X201X11X19", "HN546X199X9X14", "HN550X200X10X16", "HN596X199X10X15",
+            "HN600X200X11X17", "HN606X201X12X20", "HN646X299X10X15", "HN650X300X11X17",
+            "HN656X301X12X20", "HN692X300X13X20", "HN700X300X13X24", "HN734X299X12X16",
+            "HN742X300X13X20", "HN750X300X13X24", "HN758X303X16X28", "HN792X300X14X22",
+            "HN800X300X14X26", "HN834X298X14X19", "HN842X299X15X23", "HN850X300X16X27",
+            "HN858X301X17X31", "HN890X299X15X23", "HN900X300X16X28", "HN912X302X18X34",
+            "HN970X297X16X21", "HN980X298X17X26", "HN990X298X17X31", "HN1000X300X19X36",
+            "HN1008X302X21X40",
         ],
     ),
     (
@@ -468,18 +646,37 @@ pub const DB_SHAPES: &[(DbFamily, &[&str])] = &[
     (
         DbFamily::GbChannel,
         &[
-            "C50", "C63", "C75", "C80", "C100", "C120", "C140A", "C140B", "C160A", "C160B", "C180A",
-            "C180B", "C200A", "C200B", "C220A", "C220B", "C250A", "C250B", "C280A", "C280B", "C300A",
-            "C300B", "C320A", "C320B", "C360A", "C360B", "C400A", "C400B",
+            "[5", "[6.3", "[6.5", "[8", "[10", "[12", "[12.6", "[14a", "[14b", "[16a", "[16b",
+            "[18a", "[18b", "[20a", "[20b", "[22a", "[22b", "[24a", "[24b", "[24c", "[25a", "[25b",
+            "[25c", "[27a", "[27b", "[27c", "[28a", "[28b", "[28c", "[30a", "[30b", "[30c", "[32a",
+            "[32b", "[32c", "[36a", "[36b", "[36c", "[40a", "[40b", "[40c",
         ],
     ),
     (
         DbFamily::Angle,
         &[
-            "L50X50X5", "L60X60X6", "L70X70X7", "L80X80X8", "L90X90X9", "L100X100X10", "L120X120X12",
-            "L150X150X15", "L200X200X20", "L100X65X8", "L150X90X10", "L200X100X12", "LA50X5",
-            "LA63X6", "LA75X8", "LA90X10", "LA100X10", "LA125X12", "LA160X14", "LA200X20",
+            "L50X50X5", "L60X60X6", "L70X70X7", "L80X80X8", "L90X90X9", "L100X100X10",
+            "L120X120X12", "L150X150X15", "L200X200X20", "L100X65X8", "L150X90X10", "L200X100X12",
             "LUA63X40X6", "LUA100X63X8", "LUA125X80X10", "LUA160X100X12", "LUA200X125X16",
+        ],
+    ),
+    (
+        DbFamily::GbAngle,
+        &[
+            "∠20×3", "∠20×4", "∠25×3", "∠25×4", "∠30×3", "∠30×4", "∠36×3", "∠36×4", "∠36×5",
+            "∠40×3", "∠40×4", "∠40×5", "∠45×3", "∠45×4", "∠45×5", "∠45×6", "∠50×3", "∠50×4",
+            "∠50×5", "∠50×6", "∠56×3", "∠56×4", "∠56×5", "∠56×6", "∠56×7", "∠56×8", "∠60×5",
+            "∠60×6", "∠60×7", "∠60×8", "∠63×4", "∠63×5", "∠63×6", "∠63×7", "∠63×8", "∠63×10",
+            "∠70×4", "∠70×5", "∠70×6", "∠70×7", "∠70×8", "∠75×5", "∠75×6", "∠75×7", "∠75×8",
+            "∠75×9", "∠75×10", "∠80×5", "∠80×6", "∠80×7", "∠80×8", "∠80×9", "∠80×10", "∠90×6",
+            "∠90×7", "∠90×8", "∠90×9", "∠90×10", "∠90×12", "∠100×6", "∠100×7", "∠100×8", "∠100×9",
+            "∠100×10", "∠100×12", "∠100×14", "∠100×16", "∠110×7", "∠110×8", "∠110×10", "∠110×12",
+            "∠110×14", "∠125×8", "∠125×10", "∠125×12", "∠125×14", "∠125×16", "∠140×10", "∠140×12",
+            "∠140×14", "∠140×16", "∠150×8", "∠150×10", "∠150×12", "∠150×14", "∠150×15", "∠150×16",
+            "∠160×10", "∠160×12", "∠160×14", "∠160×16", "∠180×12", "∠180×14", "∠180×16", "∠180×18",
+            "∠200×14", "∠200×16", "∠200×18", "∠200×20", "∠200×24", "∠220×16", "∠220×18", "∠220×20",
+            "∠220×22", "∠220×24", "∠220×26", "∠250×18", "∠250×20", "∠250×22", "∠250×24", "∠250×26",
+            "∠250×28", "∠250×30", "∠250×32", "∠250×35",
         ],
     ),
 ];
@@ -930,7 +1127,7 @@ impl JMethod {
             JMethod::Estimate => "estimate",
             JMethod::Fem => "FEM",
             JMethod::User => "user",
-            JMethod::Tapered => "tapered eq.",
+            JMethod::Tapered => "i-end (tapered)",
         }
     }
 }
@@ -1006,7 +1203,7 @@ pub fn db_section(family: DbFamily, designation: &str) -> Result<Section, String
         DbFamily::EnChannel | DbFamily::GbChannel => {
             ChannelSection::from_designation(d).ok_or_else(missing)?.build()
         }
-        DbFamily::Angle => AngleSection::from_designation(d).ok_or_else(missing)?.build(),
+        DbFamily::Angle | DbFamily::GbAngle => AngleSection::from_designation(d).ok_or_else(missing)?.build(),
     })
 }
 
@@ -1203,7 +1400,7 @@ fn j_estimate(shape: &SectionShape) -> Option<(f64, JMethod)> {
                     let s = ChannelSection::from_designation(d)?;
                     Some((open_i(s.height, s.flange_width, s.web_thickness, s.flange_thickness), JMethod::Estimate))
                 }
-                DbFamily::Angle => {
+                DbFamily::Angle | DbFamily::GbAngle => {
                     let s = AngleSection::from_designation(d)?;
                     Some((j_rect(s.leg_a, s.thickness) + j_rect(s.leg_b - s.thickness, s.thickness), JMethod::Estimate))
                 }
@@ -1279,9 +1476,13 @@ pub fn compute(shape: &SectionShape) -> Result<SectionValues, String> {
             {
                 return Err("i and j sections of a tapered section must be the same (non-tapered) type".into());
             }
+            // The solver has a real non-prismatic element (P4): the section
+            // row carries the i-end values; `EditModel::member_taper` adds the
+            // j end and the Iy / Iz variation for the analysis.
             let vi = compute(i)?;
-            let vj = compute(j)?;
-            Ok(tapered_equivalent(&vi, &vj, *y_var, *z_var))
+            compute(j)?;
+            let _ = (y_var, z_var);
+            Ok(SectionValues { j_method: JMethod::Tapered, ..vi })
         }
         _ => {
             let section = shape_section(shape)?.ok_or("no geometry")?;
@@ -1294,50 +1495,6 @@ pub fn compute(shape: &SectionShape) -> Result<SectionValues, String> {
             v.j_method = m;
             Ok(v)
         }
-    }
-}
-
-/// Number of Simpson panels for the tapered equivalence integral.
-const TAPER_PANELS: usize = 32;
-
-/// Equivalent **prismatic** values of a tapered member: the solver only has
-/// prismatic frame elements, so each stiffness uses the harmonic mean over
-/// the length, `1 / ∫₀¹ dx / P(x)` (exact for the end rotations under a
-/// uniform moment and for axial / torsional flexibility).  `A` and `J`
-/// vary linearly; `Iy`, `Iz` follow [`Variation::interpolate`].
-pub fn tapered_equivalent(
-    vi: &SectionValues,
-    vj: &SectionValues,
-    y_var: Variation,
-    z_var: Variation,
-) -> SectionValues {
-    let harmonic = |f: &dyn Fn(f64) -> f64| {
-        let n = TAPER_PANELS;
-        let h = 1.0 / n as f64;
-        let mut s = 0.0;
-        for k in 0..=n {
-            let w = if k == 0 || k == n {
-                1.0
-            } else if k % 2 == 1 {
-                4.0
-            } else {
-                2.0
-            };
-            s += w / f(k as f64 * h);
-        }
-        1.0 / (s * h / 3.0)
-    };
-    let lin = |a: f64, b: f64| move |x: f64| a + (b - a) * x;
-    SectionValues {
-        area: harmonic(&lin(vi.area, vj.area)),
-        iy: harmonic(&|x| y_var.interpolate(vi.iy, vj.iy, x)),
-        iz: harmonic(&|x| z_var.interpolate(vi.iz, vj.iz, x)),
-        j: harmonic(&lin(vi.j, vj.j)),
-        j_method: JMethod::Tapered,
-        cy: (vi.cy + vj.cy) / 2.0,
-        cz: (vi.cz + vj.cz) / 2.0,
-        depth: (vi.depth + vj.depth) / 2.0,
-        width: (vi.width + vj.width) / 2.0,
     }
 }
 
@@ -1445,7 +1602,7 @@ mod tests {
         assert!(material_db_lookup("EN 1993-1-1", "S999").is_none());
         assert_eq!(
             material_standards(MaterialType::Concrete),
-            vec!["JTG 3362-2018", "EN 1992-1-1"]
+            vec!["JTG 3362-2018", "GB 50010-2010", "EN 1992-1-1"]
         );
         assert_eq!(material_grades("JTG 3362-2018").len(), 12);
         for r in MATERIAL_DB {
@@ -1476,11 +1633,37 @@ mod tests {
     }
 
     #[test]
-    fn gb_i20a_flange_discrepancy_is_flagged() {
-        // GB/T 706-2016 Table A.1: I20a A = 35.55 cm²; crate t = 10.0 mm.
-        let v = compute(&SectionShape::Db { family: DbFamily::GbI, designation: "I200A".into() }).unwrap();
-        assert!(v.area < 35.55e-4 * 0.97, "crate table was fixed? A = {}", v.area);
-        assert_eq!(DbFamily::GbI.quality(), DbQuality::Unverified);
+    fn gb_i20a_matches_gb706_table_a1() {
+        // GB/T 706-2016 Table A.1: I20a A = 35.55 cm², Ix = 2370 cm⁴,
+        // Iy = 158 cm⁴ (1:6 tapered flanges, r = 9, r1 = 4.5 mm).
+        for key in ["I20a", "I200A"] {
+            let v = compute(&SectionShape::Db { family: DbFamily::GbI, designation: key.into() }).unwrap();
+            assert!(close(v.area, 35.55e-4, 0.01), "{key} A = {}", v.area);
+            assert!(close(v.iy, 2370e-8, 0.015), "{key} Iy = {}", v.iy);
+            assert!(close(v.iz, 158e-8, 0.02), "{key} Iz = {}", v.iz);
+        }
+        assert_eq!(DbFamily::GbI.quality(), DbQuality::Verified);
+        assert_eq!(DbFamily::GbChannel.quality(), DbQuality::Verified);
+        assert_eq!(DbFamily::GbH.quality(), DbQuality::Verified);
+        // Non-standard legacy keys stay resolvable but are reported.
+        assert!(!section_properties::section_library::gb_steel::is_gb_standard_designation("I600A"));
+    }
+
+    #[test]
+    fn gb50010_and_jtg_d64_rows() {
+        let c30 = material_db_lookup("GB 50010-2010", "C30").unwrap();
+        assert!(close(c30.e, 3.0e10, 1e-12));
+        assert!(close(c30.g(), 1.2e10, 1e-12));
+        assert_eq!(c30.design, &[("fck", 20.1), ("ftk", 2.01), ("fc", 14.3), ("ft", 1.43)]);
+        assert_eq!(material_grades("GB 50010-2010").len(), 14);
+        let bar = material_db_lookup("GB 50010-2010 rebar", "HRB400").unwrap();
+        assert!(close(bar.e, 2.0e11, 1e-12));
+        let q345 = material_db_lookup("JTG D64-2015", "Q345").unwrap();
+        assert_eq!(q345.fd_for_thickness(16.0), Some(275.0));
+        assert_eq!(q345.fd_for_thickness(50.0), Some(260.0));
+        assert_eq!(q345.fd_for_thickness(120.0), None);
+        assert!(close(q345.g(), 0.79e11, 1e-9));
+        assert!(material_db_lookup("JTG D64-2015", "Q420").unwrap().bands.is_empty());
     }
 
     #[test]
@@ -1577,17 +1760,6 @@ mod tests {
         // Parabolic: sqrt varies linearly.
         assert!(close(Variation::Parabolic.interpolate(1.0, 9.0, 0.5), 4.0, 1e-12));
         assert!(close(Variation::Cubic.interpolate(1.0, 27.0, 0.5), 8.0, 1e-12));
-        let a = SectionValues { area: 1.0, iy: 1.0, iz: 2.0, j: 1.0, ..Default::default() };
-        let eq = tapered_equivalent(&a, &a, Variation::Cubic, Variation::Linear);
-        assert!(close(eq.iy, 1.0, 1e-9) && close(eq.area, 1.0, 1e-9));
-        // Linear A from 1 to 2: harmonic mean = 1 / ln 2.
-        let b = SectionValues { area: 2.0, iy: 8.0, iz: 2.0, j: 1.0, ..Default::default() };
-        let eq = tapered_equivalent(&a, &b, Variation::Cubic, Variation::Linear);
-        assert!(close(eq.area, 1.0 / 2f64.ln(), 1e-6));
-        // Cubic Iy 1 → 8: I = (1 + x)³, ∫ dx / (1+x)³ = 3/8 → 8/3.
-        assert!(close(eq.iy, 8.0 / 3.0, 1e-5));
-        assert!(eq.iy < (1.0 + 8.0) / 2.0);
-
         let sh = SectionShape::Tapered {
             i: Box::new(SectionShape::User(UserShape::I { h: 0.6, b: 0.2, tw: 0.01, tf: 0.015 })),
             j: Box::new(SectionShape::User(UserShape::I { h: 0.3, b: 0.2, tw: 0.01, tf: 0.015 })),
@@ -1596,6 +1768,10 @@ mod tests {
         };
         let v = compute(&sh).unwrap();
         assert_eq!(v.j_method, JMethod::Tapered);
+        // Since P4 the row carries the i-end values (the solver element is
+        // genuinely non-prismatic).
+        let vi = compute(&SectionShape::User(UserShape::I { h: 0.6, b: 0.2, tw: 0.01, tf: 0.015 })).unwrap();
+        assert!(close(v.iy, vi.iy, 1e-12) && close(v.area, vi.area, 1e-12));
         let mixed = SectionShape::Tapered {
             i: Box::new(SectionShape::User(UserShape::SolidRect { b: 0.3, h: 0.5 })),
             j: Box::new(SectionShape::Value(ValueSection::default())),
