@@ -393,6 +393,8 @@ fn sturm_retry_recovers_missed_modes_on_three_span_girder() {
         EigenOptions {
             tolerance: 1e-13,
             max_iterations: 3000,
+            method: structural_analysis::EigenMethod::Subspace,
+            shift: None,
         },
     )
     .unwrap();

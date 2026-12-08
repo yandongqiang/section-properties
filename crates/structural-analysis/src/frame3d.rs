@@ -3935,6 +3935,10 @@ impl FrameModel3D {
 mod dynamics;
 pub use dynamics::*;
 
+// P8: shift-invert block Lanczos eigen solver used by `dynamics`.
+#[path = "frame3d_lanczos.rs"]
+mod lanczos;
+
 // Civil NX P7: moving load (influence lines, lane / vehicle envelopes).
 #[path = "frame3d_moving.rs"]
 pub mod moving;

@@ -1359,8 +1359,9 @@ mod tests {
         assert_eq!(mv.cases.len(), 2);
         let st = a.dynamics.modal.as_ref().unwrap().sturm.unwrap();
         assert!(st.passed() && st.found == 6, "{st:?}");
-        // This girder triggers the retry (tol 1e-8 missed 7 modes).
-        assert!(st.retries >= 1, "{st:?}");
+        // P7: the subspace iteration needed tighter re-runs on this girder
+        // (tol 1e-8 missed 7 modes); P8 default = Lanczos, complete at once.
+        assert_eq!(st.method, structural_analysis::EigenMethod::Lanczos, "{st:?}");
         eprintln!("demo sturm {st:?}");
         let lane = &mv.cases[0];
         // Auto span = 40 m → Pk = 2(40+130) = 340 kN; qk 10.5 kN/m.

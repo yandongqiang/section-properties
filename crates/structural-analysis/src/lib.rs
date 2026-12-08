@@ -145,7 +145,7 @@ pub use crate::frame3d::{
     TaperVariation,
 };
 pub use crate::frame3d::{
-    BucklingResult, EigenOptions, MassInput, ModalCombination, ModalResult, PDeltaOutcome,
+    BucklingResult, EigenMethod, EigenOptions, MassInput, ModalCombination, ModalResult, PDeltaOutcome,
     buckling_analysis, combine_modal_values, cqc_coefficient, member_axial_forces,
     modal_analysis, modal_analysis_with, negative_pivot_count, p_delta_iterate,
     response_spectrum, sturm_count, SturmCheck,

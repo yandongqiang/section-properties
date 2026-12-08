@@ -767,6 +767,7 @@ impl EditModel {
                 EigenOptions {
                     tolerance: e.tolerance,
                     max_iterations: e.max_iterations as usize,
+                    ..EigenOptions::default()
                 },
             )
             .map_err(|e| format!("eigenvalue analysis: {e}"))?;

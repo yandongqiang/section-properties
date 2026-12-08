@@ -11,29 +11,36 @@
 //! * **Geometric stiffness** — the classical 3-D frame `K_G(N)` (cubic
 //!   bending shape functions, torsion `N·Ip/(A·L)`), tension positive.  End
 //!   releases condense `K + K_G` jointly.
-//! * **Eigen solver** — subspace iteration (Bathe) on `B·x = μ·K·x` with the
-//!   sparse factorisation of the reduced `K` (rigid links eliminated exactly,
-//!   restrained DOFs removed).  The projected problem is solved robustly by
-//!   whitening `K_r` (Jacobi), so a rank-deficient `B` (few masses, or an
-//!   indefinite `−K_G`) is handled.  Modal: `μ = 1/ω²`; buckling:
-//!   `μ = 1/λ` with `B = −K_G`.
+//! * **Eigen solver** — default: shift-invert block Lanczos
+//!   ([`EigenMethod::Lanczos`], see `frame3d_lanczos.rs`) on
+//!   `Op = (K − σM)⁻¹M` (buckling: `K⁻¹(−K_G)`) with full
+//!   re-orthogonalisation, thick restarts and purification, followed by a
+//!   Sturm sequence check; missed modes trigger a deflated restart until the
+//!   count agrees.  Alternative / automatic fallback: subspace iteration
+//!   (Bathe) on `B·x = μ·K·x` ([`EigenMethod::Subspace`]).  Both use the
+//!   sparse factorisation of the reduced system (rigid links eliminated
+//!   exactly, restrained DOFs removed); the subspace projected problem is
+//!   solved by whitening `K_r` (Jacobi), so a rank-deficient `B` (few
+//!   masses, or an indefinite `−K_G`) is handled.  Modal: `μ = 1/ω²`;
+//!   buckling: `μ = 1/λ` with `B = −K_G`.
 //! * **P-Δ** — fixed-point iteration on the member axial forces of a load
 //!   combination; every load case is then solved with `K + K_G(N)`.
 //! * **Response spectrum** — per-mode static responses
 //!   `u_i = Γ_i·S_a(T_i)/ω_i²·φ_i`, combined component-wise by SRSS or CQC
 //!   (Der Kiureghian correlation coefficients).
 //!
-//! No Sturm-sequence check is performed: the subspace size
-//! `q = max(2p, p + 8)` (capped at the free DOF count) makes skipping a
-//! mode unlikely but not impossible for clustered spectra.
+//! Modal and buckling results carry a Sturm sequence check ([`SturmCheck`]):
+//! the inertia of `K − σM` (`K − λ·B`) at a shift just above the highest
+//! returned eigenvalue proves that no lower mode was skipped.
 
+use super::lanczos::{LanczosParams, Wanted, block_lanczos};
 use super::{
     DependentDofs, FemError, FrameAnalysisResult3D, FrameElement3D, FrameModel3D, FrameSolver3D,
     reduce_by_constraints,
 };
 use section_properties::fea::{
     SparseMatrix,
-    solver::{SolverRegistry, SolverSelection},
+    solver::{LinearSolver, SolverRegistry, SolverSelection},
 };
 
 // ---------------------------------------------------------------------------
@@ -468,13 +475,35 @@ fn pseudo_random(n: usize, seed: u64) -> Vec<f64> {
         .collect()
 }
 
-/// Options of the subspace iteration.
+/// Eigen solver of the modal / buckling analysis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EigenMethod {
+    /// Shift-invert block Lanczos with full re-orthogonalisation, thick
+    /// restarts and a Sturm-verified completeness loop (default).  Falls
+    /// back to [`EigenMethod::Subspace`] automatically if it does not
+    /// converge.
+    #[default]
+    Lanczos,
+    /// Subspace iteration (Bathe) with Sturm-triggered tighter re-runs.
+    Subspace,
+}
+
+/// Options of the eigen solver.
 #[derive(Debug, Clone, Copy)]
 pub struct EigenOptions {
-    /// Relative eigenvalue convergence tolerance.
+    /// Convergence tolerance: subspace — relative eigenvalue change per
+    /// iteration; Lanczos — relative residual `‖Op·y − μ·y‖ / |μ|` of the
+    /// shift-inverted operator (eigenvalue error ≈ tolerance²).
     pub tolerance: f64,
-    /// Maximum number of iterations.
+    /// Maximum number of iterations (subspace) / thick restarts (Lanczos).
     pub max_iterations: usize,
+    /// Eigen solver.
+    pub method: EigenMethod,
+    /// Lanczos shift σ (rad²/s²) of `K − σM`; must lie below the lowest
+    /// eigenvalue.  `None` = automatic: σ = 0, or a small negative shift
+    /// when `K` is singular (free / rigid-body modes).  Ignored by
+    /// buckling and by the subspace iteration.
+    pub shift: Option<f64>,
 }
 
 impl Default for EigenOptions {
@@ -482,8 +511,50 @@ impl Default for EigenOptions {
         Self {
             tolerance: 1e-8,
             max_iterations: 300,
+            method: EigenMethod::Lanczos,
+            shift: None,
         }
     }
+}
+
+/// Lanczos block size (≥ 2 so that pairs of equal frequencies of
+/// doubly-symmetric structures are found within one block; higher
+/// multiplicities are recovered by the random fill / Sturm restarts).
+const LANCZOS_BLOCK: usize = 3;
+/// Maximum Sturm-triggered deflated Lanczos restarts.
+const MAX_STURM_ROUNDS: usize = 8;
+
+/// `a + f·b` (both symmetric, same size).
+fn add_scaled(a: &SparseMatrix, b: &SparseMatrix, f: f64) -> SparseMatrix {
+    let mut out = SparseMatrix::new(a.n);
+    for (src, g) in [(a, 1.0), (b, f)] {
+        if g == 0.0 {
+            continue;
+        }
+        let (rp, cols, vals) = src.csr_data();
+        for i in 0..src.n {
+            for idx in rp[i]..rp[i + 1] {
+                out.add(i, cols[idx], g * vals[idx]);
+            }
+        }
+    }
+    out.compress();
+    out
+}
+
+/// Eigenpairs of a modal / buckling run in the reduced space, ascending
+/// eigenvalue (modal) or ascending |λ| (buckling).
+struct EigenRun {
+    lambda: Vec<f64>,
+    /// Modal: `φᵀMφ = 1`; buckling: arbitrary scaling.
+    vectors: Vec<Vec<f64>>,
+    iterations: usize,
+    restarts: usize,
+    retries: usize,
+    converged: bool,
+    method: EigenMethod,
+    /// Last Sturm check of the returned set (Lanczos loop), if any.
+    sturm: Option<SturmCheck>,
 }
 
 struct SubspaceOut {
@@ -690,10 +761,16 @@ pub struct ModalResult {
     pub effective_mass: Vec<[f64; 6]>,
     /// Mobilised (free-DOF) total mass `rᵀMr` per direction.
     pub total_mass: [f64; 6],
-    /// Subspace iterations used.
+    /// Iterations used: subspace iterations, or Lanczos block steps
+    /// (applications of the shift-inverted operator to one block).
     pub iterations: usize,
     /// Whether all requested modes converged.
     pub converged: bool,
+    /// Eigen solver that produced the result ([`EigenMethod::Subspace`]
+    /// also when Lanczos was requested but fell back).
+    pub method: EigenMethod,
+    /// Lanczos thick restarts (0 for the subspace iteration).
+    pub restarts: usize,
     /// Per-mode stiffness recovery of the shape (end forces of φ).
     pub mode_results: Vec<FrameAnalysisResult3D>,
     /// Node-frame shapes (internal, for the spectrum recovery).
@@ -715,9 +792,14 @@ pub struct SturmCheck {
     pub count: usize,
     /// Number of modes the eigen solver returned.
     pub found: usize,
-    /// Subspace re-runs with a tighter tolerance triggered by a failed
-    /// check before this (final) result.
+    /// Re-runs triggered by a failed check before this (final) result:
+    /// subspace — re-runs with a tighter tolerance; Lanczos — deflated
+    /// restarts with a fresh start block.
     pub retries: usize,
+    /// Eigen solver that produced the checked spectrum.
+    pub method: EigenMethod,
+    /// Lanczos thick restarts (all runs; 0 for the subspace iteration).
+    pub restarts: usize,
 }
 
 impl SturmCheck {
@@ -896,6 +978,8 @@ pub(crate) fn sturm_check(
         count: negative_pivot_count(&a),
         found,
         retries: 0,
+        method: EigenMethod::Subspace,
+        restarts: 0,
     }
 }
 
@@ -947,35 +1031,18 @@ pub fn modal_analysis_with(
     let k = red.matrix(&solver.k_global_full());
     let m_full = model.mass_matrix(mass)?;
     let m = red.matrix(&m_full);
-    // Subspace iteration can stop on stagnated Ritz values before a mode
-    // that lies between them has emerged (seen on a 3-span girder: 7
-    // modes below the 6th computed one were missed at tol 1e-8).  The
-    // Sturm sequence count detects this; retry with a tighter tolerance.
-    let mut out = subspace_iteration(&k, &m, n_modes, opts, &solver.solver_selection)?;
-    let mut retries = 0usize;
-    loop {
-        let found: Vec<f64> = out.mu.iter().copied().filter(|v| *v > 0.0).collect();
-        let n_found = found.len().min(n_modes);
-        if n_found == 0 || retries >= 3 {
-            break;
-        }
-        let mu_min = found[..n_found]
-            .iter()
-            .cloned()
-            .fold(f64::INFINITY, f64::min);
-        let w2 = 1.0 / mu_min;
-        let st = sturm_check(&k, &m, w2.sqrt(), n_found);
-        if st.passed() {
-            break;
-        }
-        retries += 1;
-        let o = EigenOptions {
-            tolerance: (opts.tolerance * 1e-3f64.powi(retries as i32)).max(1e-15),
-            max_iterations: opts.max_iterations * (1 + retries),
-        };
-        out = subspace_iteration(&k, &m, n_modes, o, &solver.solver_selection)?;
-    }
-    let mu_max = out.mu.iter().cloned().fold(0.0f64, f64::max);
+    let sel = &solver.solver_selection;
+    let run = match opts.method {
+        EigenMethod::Lanczos => match modal_lanczos(&k, &m, n_modes, opts, sel) {
+            Ok(r) if r.converged => r,
+            // No convergence / factorisation trouble: subspace fallback.
+            lanczos => match modal_subspace(&k, &m, n_modes, opts, sel) {
+                Ok(r) => r,
+                Err(e) => return Err(lanczos.err().unwrap_or(e)),
+            },
+        },
+        EigenMethod::Subspace => modal_subspace(&k, &m, n_modes, opts, sel)?,
+    };
     let infl = model.influence_vectors();
     // r is a displacement pattern: restrict (not Cᵀ-sum) to free DOFs.  A
     // rigid-body field satisfies the rigid-link constraints exactly.
@@ -995,22 +1062,21 @@ pub fn modal_analysis_with(
         participation: Vec::new(),
         effective_mass: Vec::new(),
         total_mass: total,
-        iterations: out.iterations,
-        converged: out.converged,
+        iterations: run.iterations,
+        converged: run.converged,
+        method: run.method,
+        restarts: run.restarts,
         mode_results: Vec::new(),
         shapes_node: Vec::new(),
         sturm: None,
     };
-    for (mu, x) in out.mu.iter().zip(&out.x) {
+    for (lambda, phi) in run.lambda.iter().zip(&run.vectors) {
         if res.omega.len() >= n_modes {
             break;
         }
-        if *mu <= 1e-14 * mu_max.max(1e-300) {
-            break; // massless directions (infinite frequency)
-        }
-        let omega = (1.0 / mu).sqrt();
-        let scale = 1.0 / mu.sqrt(); // xᵀMx = μ → φ = x/√μ
-        let phi: Vec<f64> = x.iter().map(|v| v * scale).collect();
+        // Rigid-body modes (σ < 0) may come out at −ε.
+        let omega = lambda.max(0.0).sqrt();
+        let phi = phi.clone();
         let mphi = m.matvec(&phi);
         let mut gam = [0.0; 6];
         let mut eff = [0.0; 6];
@@ -1047,10 +1113,202 @@ pub fn modal_analysis_with(
         ));
     }
     let omega_max = res.omega.iter().cloned().fold(0.0f64, f64::max);
-    let mut st = sturm_check(&k, &m, omega_max, res.omega.len());
-    st.retries = retries;
+    let mut st = match run.sturm {
+        Some(s) if s.found == res.omega.len() => s,
+        _ => sturm_check(&k, &m, omega_max, res.omega.len()),
+    };
+    st.retries = run.retries;
+    st.method = run.method;
+    st.restarts = run.restarts;
     res.sturm = Some(st);
     Ok(res)
+}
+
+/// Subspace iteration with Sturm-triggered tighter re-runs.
+fn modal_subspace(
+    k: &SparseMatrix,
+    m: &SparseMatrix,
+    n_modes: usize,
+    opts: EigenOptions,
+    sel: &SolverSelection,
+) -> Result<EigenRun, FemError> {
+    // Subspace iteration can stop on stagnated Ritz values before a mode
+    // that lies between them has emerged (seen on a 3-span girder: 7
+    // modes below the 6th computed one were missed at tol 1e-8).  The
+    // Sturm sequence count detects this; retry with a tighter tolerance.
+    let mut out = subspace_iteration(k, m, n_modes, opts, sel)?;
+    let mut retries = 0usize;
+    loop {
+        let found: Vec<f64> = out.mu.iter().copied().filter(|v| *v > 0.0).collect();
+        let n_found = found.len().min(n_modes);
+        if n_found == 0 || retries >= 3 {
+            break;
+        }
+        let mu_min = found[..n_found]
+            .iter()
+            .cloned()
+            .fold(f64::INFINITY, f64::min);
+        let w2 = 1.0 / mu_min;
+        let st = sturm_check(k, m, w2.sqrt(), n_found);
+        if st.passed() {
+            break;
+        }
+        retries += 1;
+        let o = EigenOptions {
+            tolerance: (opts.tolerance * 1e-3f64.powi(retries as i32)).max(1e-15),
+            max_iterations: opts.max_iterations * (1 + retries),
+            ..opts
+        };
+        out = subspace_iteration(k, m, n_modes, o, sel)?;
+    }
+    let mu_max = out.mu.iter().cloned().fold(0.0f64, f64::max);
+    let mut run = EigenRun {
+        lambda: Vec::new(),
+        vectors: Vec::new(),
+        iterations: out.iterations,
+        restarts: 0,
+        retries,
+        converged: out.converged,
+        method: EigenMethod::Subspace,
+        sturm: None,
+    };
+    for (mu, x) in out.mu.iter().zip(&out.x) {
+        if *mu <= 1e-14 * mu_max.max(1e-300) {
+            break; // massless directions (infinite frequency)
+        }
+        let scale = 1.0 / mu.sqrt(); // xᵀMx = μ → φ = x/√μ
+        run.lambda.push(1.0 / mu);
+        run.vectors.push(x.iter().map(|v| v * scale).collect());
+    }
+    Ok(run)
+}
+
+/// Factorise `K − σM`.  Automatic shift: σ = 0, else (singular `K`)
+/// σ = −10⁻⁶·s, −10⁻⁴·s, −10⁻²·s with `s = ΣK_ii / ΣM_ii`.
+fn factor_shifted(
+    k: &SparseMatrix,
+    m: &SparseMatrix,
+    shift: Option<f64>,
+    sel: &SolverSelection,
+) -> Result<(f64, SparseMatrix, Box<dyn LinearSolver>), FemError> {
+    let registry = SolverRegistry::default();
+    let factor = |sigma: f64| -> Result<(SparseMatrix, Box<dyn LinearSolver>), FemError> {
+        let a = add_scaled(k, m, -sigma);
+        let mut s = registry.create_selected(&a, sel).map_err(FemError::from)?;
+        s.factor(&a)?;
+        Ok((a, s))
+    };
+    if let Some(sigma) = shift {
+        if !sigma.is_finite() {
+            return Err(FemError::InvalidInput(format!(
+                "eigen shift must be finite, got {sigma}"
+            )));
+        }
+        let (a, s) = factor(sigma)?;
+        if sigma > 0.0 && negative_pivot_count(&a) > 0 {
+            return Err(FemError::InvalidInput(format!(
+                "eigen shift {sigma} lies above the lowest eigenvalue (K − σM is indefinite)"
+            )));
+        }
+        return Ok((sigma, a, s));
+    }
+    let first = match factor(0.0) {
+        Ok((a, s)) => return Ok((0.0, a, s)),
+        Err(e) => e,
+    };
+    let kd: f64 = (0..k.n).map(|i| k.get(i, i).abs()).sum();
+    let md: f64 = (0..m.n).map(|i| m.get(i, i).abs()).sum();
+    if md.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return Err(first);
+    }
+    let scale = kd / md;
+    for f in [1e-6, 1e-4, 1e-2] {
+        if let Ok((a, s)) = factor(-f * scale) {
+            return Ok((-f * scale, a, s));
+        }
+    }
+    Err(first)
+}
+
+/// Shift-invert block Lanczos with the Sturm completeness loop.
+fn modal_lanczos(
+    k: &SparseMatrix,
+    m: &SparseMatrix,
+    n_modes: usize,
+    opts: EigenOptions,
+    sel: &SolverSelection,
+) -> Result<EigenRun, FemError> {
+    if k.n == 0 {
+        return Err(FemError::InvalidModel(
+            "no free degrees of freedom for the eigenvalue analysis".into(),
+        ));
+    }
+    let (_sigma, a, solver) = factor_shifted(k, m, opts.shift, sel)?;
+    let mut params = LanczosParams {
+        nev: n_modes.max(1),
+        block: LANCZOS_BLOCK,
+        tol: opts.tolerance,
+        max_restarts: opts.max_iterations.max(1),
+        seed: 1,
+        wanted: Wanted::Largest,
+    };
+    let mut run = EigenRun {
+        lambda: Vec::new(),
+        vectors: Vec::new(),
+        iterations: 0,
+        restarts: 0,
+        retries: 0,
+        converged: true,
+        method: EigenMethod::Lanczos,
+        sturm: None,
+    };
+    let mut pairs: Vec<(f64, Vec<f64>)> = Vec::new();
+    let mut start: Vec<Vec<f64>> = Vec::new();
+    loop {
+        let out = block_lanczos(&a, m, solver.as_ref(), &start, &params)?;
+        run.iterations += out.steps;
+        run.restarts += out.restarts;
+        if !out.converged {
+            run.converged = false;
+            return Ok(run);
+        }
+        let mu_ref = out.mu.iter().cloned().fold(0.0f64, f64::max);
+        pairs.clear();
+        start = out.x.clone();
+        for (mu, x) in out.mu.iter().zip(out.x) {
+            if *mu <= 1e-14 * mu_ref.max(1e-300) {
+                continue; // massless directions (infinite frequency)
+            }
+            let kx = dot(&x, &k.matvec(&x));
+            let mx = dot(&x, &m.matvec(&x));
+            if mx.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+                continue;
+            }
+            let s = 1.0 / mx.sqrt();
+            pairs.push((kx / mx, x.iter().map(|v| v * s).collect()));
+        }
+        pairs.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(std::cmp::Ordering::Equal));
+        pairs.truncate(n_modes);
+        if pairs.is_empty() || run.retries >= MAX_STURM_ROUNDS {
+            break;
+        }
+        let lmax = pairs.last().map(|p| p.0).unwrap_or(0.0);
+        let st = sturm_check(k, m, lmax.max(0.0).sqrt(), pairs.len());
+        run.sturm = Some(st);
+        if st.count <= pairs.len() || out.mu.is_empty() || params.nev >= k.n {
+            break;
+        }
+        // Missed modes below the highest one: re-run for `count` modes,
+        // starting from the vectors found plus a fresh random block.
+        run.retries += 1;
+        params.nev = st.count.max(params.nev + 1);
+        params.seed = 1 + 7919 * run.retries as u64;
+    }
+    for (l, v) in pairs {
+        run.lambda.push(l);
+        run.vectors.push(v);
+    }
+    Ok(run)
 }
 
 impl FrameSolver3D {
@@ -1073,10 +1331,17 @@ pub struct BucklingResult {
     pub shapes: Vec<Vec<f64>>,
     /// Per-mode result snapshots (displacements = shape).
     pub mode_results: Vec<FrameAnalysisResult3D>,
-    /// Subspace iterations used.
+    /// Iterations used (subspace iterations / Lanczos block steps).
     pub iterations: usize,
     /// Whether the iteration converged.
     pub converged: bool,
+    /// Eigen solver that produced the result.
+    pub method: EigenMethod,
+    /// Sturm check of the returned factors: negative pivots of `K − Λ·B`
+    /// (plus `K + Λ·B` when both signs are requested), `B = −K_G`,
+    /// `Λ = max|λ|·(1 + 10⁻⁶)` = factors with `|λ| < Λ`.  `shift` is `Λ`
+    /// (a load factor, not ω²).  `None` for the subspace iteration.
+    pub sturm: Option<SturmCheck>,
 }
 
 /// Member axial force (tension +) of every member of a static result: the
@@ -1122,25 +1387,48 @@ pub fn buckling_analysis(
         }
     }
     neg.compress();
+    let sel = solver.solver_selection.clone();
+    let mut method = opts.method;
+    let mut sturm = None;
+    let mut lanczos_run = None;
+    if method == EigenMethod::Lanczos {
+        match buckling_lanczos(&k, &neg, n_modes, positive_only, opts, &sel) {
+            Ok(r) if r.0.converged => lanczos_run = Some(r),
+            Ok(_) => method = EigenMethod::Subspace,
+            Err(e) => {
+                // K not positive definite etc.: the subspace iteration
+                // would fail on the same factorisation.
+                if matches!(e, FemError::SolverError { .. }) {
+                    return Err(e);
+                }
+                method = EigenMethod::Subspace;
+            }
+        }
+    }
     let mut pairs: Vec<(f64, Vec<f64>)> = Vec::new();
     let mut iterations = 0;
     let mut converged = true;
-    let sel = solver.solver_selection.clone();
-    let mut run = |b: &SparseMatrix, sign: f64| -> Result<(), FemError> {
-        let out = subspace_iteration(&k, b, n_modes, opts, &sel)?;
-        iterations = iterations.max(out.iterations);
-        converged &= out.converged;
-        let mu_max = out.mu.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
-        for (mu, x) in out.mu.into_iter().zip(out.x) {
-            if mu > 1e-12 * mu_max.max(1e-300) {
-                pairs.push((sign / mu, x));
+    if let Some((run, st)) = lanczos_run {
+        iterations = run.iterations;
+        sturm = Some(st);
+        pairs = run.lambda.into_iter().zip(run.vectors).collect();
+    } else {
+        let mut run = |b: &SparseMatrix, sign: f64| -> Result<(), FemError> {
+            let out = subspace_iteration(&k, b, n_modes, opts, &sel)?;
+            iterations = iterations.max(out.iterations);
+            converged &= out.converged;
+            let mu_max = out.mu.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
+            for (mu, x) in out.mu.into_iter().zip(out.x) {
+                if mu > 1e-12 * mu_max.max(1e-300) {
+                    pairs.push((sign / mu, x));
+                }
             }
+            Ok(())
+        };
+        run(&neg, 1.0)?;
+        if !positive_only {
+            run(&kg, -1.0)?;
         }
-        Ok(())
-    };
-    run(&neg, 1.0)?;
-    if !positive_only {
-        run(&kg, -1.0)?;
     }
     pairs.sort_by(|a, b| {
         a.0.abs()
@@ -1159,6 +1447,8 @@ pub fn buckling_analysis(
         mode_results: Vec::new(),
         iterations,
         converged,
+        method,
+        sturm,
     };
     for (lambda, x) in pairs {
         let node = red.expand(&x);
@@ -1182,6 +1472,121 @@ pub fn buckling_analysis(
         res.mode_results.push(rec);
     }
     Ok(res)
+}
+
+/// Sturm count of buckling factors: eigenvalues of `K·φ = λ·B·φ` with
+/// `0 < λ < Λ` (plus `−Λ < λ < 0` when `both`).
+fn buckling_sturm(k: &SparseMatrix, b: &SparseMatrix, big: f64, both: bool) -> usize {
+    let mut c = negative_pivot_count(&add_scaled(k, b, -big));
+    if both {
+        c += negative_pivot_count(&add_scaled(k, b, big));
+    }
+    c
+}
+
+/// Shift-invert (σ = 0) block Lanczos for `K·φ = λ·B·φ`, `B = −K_G`, in
+/// the `K`-inner product (`B` indefinite), with the Sturm completeness loop.
+fn buckling_lanczos(
+    k: &SparseMatrix,
+    b: &SparseMatrix,
+    n_modes: usize,
+    positive_only: bool,
+    opts: EigenOptions,
+    sel: &SolverSelection,
+) -> Result<(EigenRun, SturmCheck), FemError> {
+    if k.n == 0 {
+        return Err(FemError::InvalidModel(
+            "no free degrees of freedom for the buckling analysis".into(),
+        ));
+    }
+    let registry = SolverRegistry::default();
+    let mut solver = registry.create_selected(k, sel).map_err(FemError::from)?;
+    solver.factor(k)?;
+    let mut params = LanczosParams {
+        nev: n_modes.max(1),
+        block: LANCZOS_BLOCK,
+        tol: opts.tolerance,
+        max_restarts: opts.max_iterations.max(1),
+        seed: 1,
+        wanted: if positive_only {
+            Wanted::Largest
+        } else {
+            Wanted::LargestAbs
+        },
+    };
+    let mut run = EigenRun {
+        lambda: Vec::new(),
+        vectors: Vec::new(),
+        iterations: 0,
+        restarts: 0,
+        retries: 0,
+        converged: true,
+        method: EigenMethod::Lanczos,
+        sturm: None,
+    };
+    let mut pairs: Vec<(f64, Vec<f64>)> = Vec::new();
+    let mut start: Vec<Vec<f64>> = Vec::new();
+    let mut st = SturmCheck {
+        shift: 0.0,
+        count: 0,
+        found: 0,
+        retries: 0,
+        method: EigenMethod::Lanczos,
+        restarts: 0,
+    };
+    loop {
+        let out = block_lanczos(k, b, solver.as_ref(), &start, &params)?;
+        run.iterations += out.steps;
+        run.restarts += out.restarts;
+        if !out.converged {
+            run.converged = false;
+            return Ok((run, st));
+        }
+        let mu_ref = out.mu.iter().map(|v| v.abs()).fold(0.0f64, f64::max);
+        pairs.clear();
+        start = out.x.clone();
+        for (mu, x) in out.mu.iter().zip(out.x) {
+            let keep = if positive_only {
+                *mu > 1e-12 * mu_ref.max(1e-300)
+            } else {
+                mu.abs() > 1e-12 * mu_ref.max(1e-300)
+            };
+            if keep {
+                let lam = dot(&x, &k.matvec(&x)) / dot(&x, &b.matvec(&x));
+                pairs.push((lam, x));
+            }
+        }
+        pairs.sort_by(|p, q| {
+            p.0.abs()
+                .partial_cmp(&q.0.abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        pairs.truncate(n_modes);
+        if pairs.is_empty() {
+            break;
+        }
+        let big = pairs.iter().map(|p| p.0.abs()).fold(0.0f64, f64::max) * (1.0 + 1e-6);
+        st.shift = big;
+        st.count = buckling_sturm(k, b, big, !positive_only);
+        st.found = pairs.len();
+        if st.count <= pairs.len()
+            || out.mu.is_empty()
+            || run.retries >= MAX_STURM_ROUNDS
+            || params.nev >= k.n
+        {
+            break;
+        }
+        run.retries += 1;
+        params.nev = (params.nev + st.count - pairs.len()).max(params.nev + 1);
+        params.seed = 1 + 7919 * run.retries as u64;
+    }
+    st.retries = run.retries;
+    st.restarts = run.restarts;
+    for (l, v) in pairs {
+        run.lambda.push(l);
+        run.vectors.push(v);
+    }
+    Ok((run, st))
 }
 
 // ---------------------------------------------------------------------------

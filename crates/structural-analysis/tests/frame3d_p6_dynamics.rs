@@ -444,7 +444,7 @@ fn modal_performance_space_frame() {
         }
     }
     let t = std::time::Instant::now();
-    let r = modal_analysis(&m, &line_mass(&m, true), 12, EigenOptions { tolerance: 1e-8, max_iterations: 100 }).unwrap();
+    let r = modal_analysis(&m, &line_mass(&m, true), 12, EigenOptions { tolerance: 1e-8, max_iterations: 100, ..Default::default() }).unwrap();
     eprintln!(
         "space frame {} nodes / {} members / {} DOF: 12 modes in {:.2?}, {} iterations, T1 = {:.4} s",
         m.n_nodes(),
