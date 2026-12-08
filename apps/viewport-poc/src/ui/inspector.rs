@@ -572,6 +572,49 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             app.project.set_active_combination(*id);
         }
     }
+    // P6: vibration modes, buckling modes, response-spectrum cases.
+    let dynamic: Vec<(ActiveResult, u32, String)> = app
+        .project
+        .analysis
+        .as_ref()
+        .map(|a| {
+            let d = &a.dynamics;
+            let mut v = Vec::new();
+            if let Some(m) = &d.modal {
+                for (i, t) in m.period.iter().enumerate() {
+                    v.push((ActiveResult::Mode, i as u32, format!("Mode {}: T = {:.4} s", i + 1, t)));
+                }
+            }
+            if let Some(b) = &d.buckling {
+                for (i, f) in b.factors.iter().enumerate() {
+                    v.push((ActiveResult::Buckling, i as u32, format!("Buckling {}: \u{3bb} = {f:.4}", i + 1)));
+                }
+            }
+            for r in &d.spectrum {
+                v.push((ActiveResult::Spectrum, r.id, format!("RS: {}", r.name)));
+            }
+            v
+        })
+        .unwrap_or_default();
+    if !dynamic.is_empty() {
+        egui::ScrollArea::vertical()
+            .id_salt("nx_p6_result_list")
+            .max_height(160.0)
+            .show(ui, |ui| {
+                for (k, id, label) in &dynamic {
+                    let selected = kind == *k && active.0 == *id;
+                    if ui.selectable_label(selected, label.as_str()).clicked() && !selected {
+                        app.project.set_active_dynamic(*k, *id);
+                        if *k != ActiveResult::Spectrum {
+                            app.display.mode = viewport_poc::display::ResultViewMode::Deformed;
+                        }
+                    }
+                }
+            });
+        if matches!(kind, ActiveResult::Mode | ActiveResult::Buckling) {
+            ui.checkbox(&mut app.display.animate_modes, "Animate mode shape");
+        }
+    }
     if let Some(label) = app.project.active_result_label() {
         ui.label(
             egui::RichText::new(format!("Showing {label}"))

@@ -144,6 +144,8 @@ struct ViewportApp {
     p4: ui::nx::p4::P4State,
     /// Civil NX P5 Load windows.
     p5: ui::nx::p5::P5State,
+    /// Civil NX P6 dynamic / stability windows.
+    p6: ui::nx::p6::P6State,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -349,6 +351,7 @@ impl eframe::App for ViewportApp {
         ui::nx::p3::show_windows(self, ctx);
         ui::nx::p4::show_windows(self, ctx);
         ui::nx::p5::show_windows(self, ctx);
+        ui::nx::p6::show_windows(self, ctx);
 
         // ── Centre: active module content + centre-scoped dock ───────────
         // Must be last: the root `CentralPanel` claims the remaining region
@@ -502,6 +505,8 @@ fn main() -> eframe::Result {
             ui::nx::p4::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::p5::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p6::apply_demo(&mut app);
             // Phase 159-D: the right panel reopens on the mode the user left
             // it on (an additive layout field; absent → default).  The centre
             // is driven by the work module, which is not persisted.

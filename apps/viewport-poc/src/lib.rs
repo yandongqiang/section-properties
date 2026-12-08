@@ -9,6 +9,7 @@ pub mod boundary;
 pub mod camera;
 pub mod commands;
 pub mod display;
+pub mod dynamics;
 pub mod edit_history;
 pub mod edit_model;
 pub mod loads;

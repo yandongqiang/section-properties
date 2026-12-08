@@ -161,6 +161,12 @@ pub enum ActiveResult {
     Case,
     /// A load combination's superposed results.
     Combination,
+    /// A vibration mode shape (id = mode index, 0-based) — P6.
+    Mode,
+    /// A buckling mode shape (id = mode index, 0-based) — P6.
+    Buckling,
+    /// A response-spectrum load case (id = RS case id) — P6.
+    Spectrum,
 }
 
 /// Analysis result paired with the model revision and solver backend it was
@@ -181,6 +187,8 @@ pub struct AnalysisResult {
     pub cases: Vec<CaseResult>,
     /// Per-combination results, in model combination order.
     pub combinations: Vec<ComboResult>,
+    /// Modal / buckling / P-Δ / response-spectrum results (P6).
+    pub dynamics: crate::dynamics::DynamicResults,
     solved_revision: u64,
     solved_backend: SolverBackend,
 }
@@ -215,6 +223,7 @@ impl AnalysisResult {
         Self {
             cases,
             combinations,
+            dynamics: crate::dynamics::DynamicResults::default(),
             solved_revision,
             solved_backend,
         }
@@ -244,6 +253,19 @@ impl AnalysisResult {
             .iter()
             .find(|c| c.combination == combination)
             .map(|c| &c.result)
+    }
+
+    /// Result of any selectable kind (case, combination, mode, buckling
+    /// mode, RS case).
+    pub fn result_of(&self, kind: ActiveResult, id: LoadCaseId) -> Option<&FrameAnalysisResult3D> {
+        let d = &self.dynamics;
+        match kind {
+            ActiveResult::Case => self.case_result(id),
+            ActiveResult::Combination => self.combination_result(id),
+            ActiveResult::Mode => d.mode_display.get(id.0 as usize),
+            ActiveResult::Buckling => d.buckling_display.get(id.0 as usize),
+            ActiveResult::Spectrum => d.spectrum.iter().find(|s| s.id == id.0).map(|s| &s.result),
+        }
     }
 
     /// `(case id, name)` pairs for the result selector, in case order.
@@ -526,6 +548,21 @@ impl Project {
         self.active_result_id = combination;
     }
 
+    /// Select a P6 result (mode / buckling mode index, or RS case id).
+    /// Ignored when it does not exist.
+    pub fn set_active_dynamic(&mut self, kind: ActiveResult, id: u32) {
+        if self
+            .analysis
+            .as_ref()
+            .and_then(|a| a.result_of(kind, LoadCaseId(id)))
+            .is_none()
+        {
+            return;
+        }
+        self.active_result_kind = kind;
+        self.active_result_id = LoadCaseId(id);
+    }
+
     /// Short label of the displayed result (e.g. `Case DL`, `Combo 1.35DL+1.4LL`).
     pub fn active_result_label(&self) -> Option<String> {
         let a = self.analysis.as_ref()?;
@@ -540,6 +577,20 @@ impl Project {
                     .iter()
                     .find(|c| c.combination == self.active_result_id)?;
                 format!("Combo {}", c.name)
+            }
+            ActiveResult::Mode => {
+                let m = a.dynamics.modal.as_ref()?;
+                let i = self.active_result_id.0 as usize;
+                format!("Mode {} (T = {:.4} s, f = {:.4} Hz)", i + 1, m.period.get(i)?, m.frequency.get(i)?)
+            }
+            ActiveResult::Buckling => {
+                let b = a.dynamics.buckling.as_ref()?;
+                let i = self.active_result_id.0 as usize;
+                format!("Buckling mode {} (λ = {:.4})", i + 1, b.factors.get(i)?)
+            }
+            ActiveResult::Spectrum => {
+                let r = a.dynamics.spectrum.iter().find(|s| s.id == self.active_result_id.0)?;
+                format!("RS {}", r.name)
             }
         })
     }
@@ -558,10 +609,7 @@ impl Project {
             return None;
         }
         let a = self.analysis.as_ref()?;
-        match self.active_result_kind {
-            ActiveResult::Case => a.case_result(self.active_result_id),
-            ActiveResult::Combination => a.combination_result(self.active_result_id),
-        }
+        a.result_of(self.active_result_kind, self.active_result_id)
     }
 
     /// Load a new model, replacing any current model.
@@ -629,12 +677,18 @@ impl Project {
         // Solve every load case.  The stiffness matrix is identical across
         // cases; only the load vector (and self weight) differs, so this is
         // a per-case re-solve rather than a full re-assembly each time.
+        // P6: a P-Δ combination makes every static case use K + K_G(N),
+        // N from the converged P-Δ iteration (identical K for all cases, so
+        // combinations stay exact superpositions).
+        let p_delta = edit.run_p_delta()?;
+        let axial = p_delta.as_ref().map(|p| p.axial.clone());
         let mut cases: Vec<CaseResult> = Vec::with_capacity(edit.n_load_cases());
         for case in edit.load_cases() {
             let frame_model = edit
                 .to_frame_model_for_case(case.id)
                 .map_err(|e| e.message())?;
-            let mut solver = FrameSolver3D::from_model(&frame_model).map_err(|e| format!("{e}"))?;
+            let mut solver = FrameSolver3D::from_model_with_axial(&frame_model, axial.as_deref())
+                .map_err(|e| format!("{e}"))?;
             solver.set_solver(backend.to_selection());
             let result = solver.solve().map_err(|e| format!("{e}"))?;
             cases.push(CaseResult {
@@ -670,21 +724,18 @@ impl Project {
             });
         }
 
-        self.analysis = Some(AnalysisResult::new(cases, combinations, revision, backend));
+        let dynamics = edit.run_dynamics(backend.to_selection(), p_delta)?;
+        let mut result = AnalysisResult::new(cases, combinations, revision, backend);
+        result.dynamics = dynamics;
+        self.analysis = Some(result);
 
         // Keep the display selection valid: if the previously selected case
         // or combination no longer exists in the fresh result, fall back to
         // the first solved load case.
-        let still_present = match self.active_result_kind {
-            ActiveResult::Case => matches!(
-                self.analysis.as_ref(),
-                Some(a) if a.case_result(self.active_result_id).is_some()
-            ),
-            ActiveResult::Combination => matches!(
-                self.analysis.as_ref(),
-                Some(a) if a.combination_result(self.active_result_id).is_some()
-            ),
-        };
+        let still_present = matches!(
+            self.analysis.as_ref(),
+            Some(a) if a.result_of(self.active_result_kind, self.active_result_id).is_some()
+        );
         if !still_present {
             self.active_result_kind = ActiveResult::Case;
             self.active_result_id = self
@@ -1194,6 +1245,7 @@ mod tests {
                     .unwrap()
                     .displacements
                     .clone(),
+                _ => unreachable!("static cases only"),
             }
         };
 

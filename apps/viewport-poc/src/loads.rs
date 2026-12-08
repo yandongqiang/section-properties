@@ -243,6 +243,9 @@ pub struct LoadsData {
     pub masses: Vec<NodalMass>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub combos: Vec<ComboExt>,
+    /// P6 analysis control (masses, eigen / buckling / P-Δ, spectra).
+    #[serde(default, skip_serializing_if = "crate::dynamics::AnalysisControl::is_default")]
+    pub analysis: crate::dynamics::AnalysisControl,
 }
 
 impl LoadsData {
@@ -277,6 +280,20 @@ impl LoadsData {
         self.gradients.retain(|l| l.case != case);
         self.section_temps.retain(|l| l.case != case);
         self.settlements.retain(|l| l.case != case);
+        let a = &mut self.analysis;
+        a.loads_to_masses.retain(|l| l.case != case);
+        if let Some(b) = &mut a.buckling {
+            b.terms.retain(|t| t.case != case);
+            if !b.terms.iter().any(|t| !t.constant && t.factor != 0.0) {
+                a.buckling = None;
+            }
+        }
+        if let Some(p) = &mut a.p_delta {
+            p.terms.retain(|t| t.0 != case);
+            if p.terms.is_empty() {
+                a.p_delta = None;
+            }
+        }
     }
 
     pub fn remove_combo(&mut self, combo: u32) {
@@ -431,6 +448,7 @@ impl LoadsData {
                 }
             }
         }
+        self.analysis.validate(cases)?;
         Ok(())
     }
 }

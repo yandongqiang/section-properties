@@ -91,7 +91,7 @@ pub const TABS: &[NxTab] = &[
                         "Settings",
                         &[
                             done("Unit System", C::UnitSystem).note("force / length / heat / temperature; display + input only, model stays SI; live in the status bar"),
-                            todo("Structure Type", 2).note("always 3-D frame"),
+                            part("Structure Type", C::Dynamics(Dt::StructureType), 9, "mass options only: self weight → masses (directions), consistent / lumped mass; always 3-D, gravity −Y"),
                         ],
                     ),
                     panel(
@@ -487,8 +487,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Masses",
                         &[
-                            part("Nodal Masses", C::Loads(Lt::NodalMass), 6, "stored + table; used by the modal analysis (P6)"),
-                            todo("Loads to Masses", 5),
+                            done("Nodal Masses", C::Loads(Lt::NodalMass)).note("translational + rotational, global axes; used by the eigenvalue / RS analysis"),
+                            done("Loads to Masses", C::Dynamics(Dt::LoadsToMasses)).note("−Y (gravity) part of nodal + member equivalent loads → nodal mass F/g × factor, mass directions"),
                             todo("Nodal Body Force", 5),
                         ],
                     ),
@@ -605,8 +605,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Response Spectrum Data",
                         &[
-                            todo("Response Spectrum Functions", 6),
-                            todo("Response Spectrum Load Cases", 6),
+                            part("Response Spectrum Functions", C::Dynamics(Dt::SpectrumFunctions), 9, "user T–Sa points + GB 50011-2010 generator (verified) + JTG/T 2231-01-2020 shape (Ci/Cs/Cd user input = partial); no file import / other codes"),
+                            part("Response Spectrum Load Cases", C::Dynamics(Dt::RsCases), 9, "SRSS / CQC, X/Y/Z factors with SRSS or 100/30/30 direction combination; absolute results; not yet in load combinations; no accidental eccentricity / sign restore"),
                         ],
                     ),
                     panel(
@@ -731,9 +731,9 @@ pub const TABS: &[NxTab] = &[
                         "Analysis Control",
                         &[
                             todo("Main Control Data", 5),
-                            todo("P-Delta Analysis Control", 6),
-                            todo("Buckling Analysis Control", 6),
-                            todo("Eigenvalue Analysis Control", 6),
+                            done("P-Delta Analysis Control", C::Dynamics(Dt::PDeltaControl)).note("iterative K + K_G(N) of a P-Δ combination; every static case solved with it"),
+                            done("Buckling Analysis Control", C::Dynamics(Dt::BucklingControl)).note("variable / constant load cases, positive or both signs; subspace iteration (no Sturm check)"),
+                            part("Eigenvalue Analysis Control", C::Dynamics(Dt::EigenControl), 9, "subspace iteration (eigen vectors); no Lanczos / Ritz vectors, frequency range or Sturm check"),
                             todo("Heat of Hydration Analysis Control", 9),
                             todo("Moving Load Analysis Control", 8),
                             todo("Nonlinear Analysis Control", 9),
@@ -745,7 +745,7 @@ pub const TABS: &[NxTab] = &[
                         "Perform",
                         &[
                             part("Analysis Options", C::SolverBackend(SolverBackend::Auto), 5, "linear solver backend selection only").sub(&["Perform Batch Analysis", "Restart Construction Stage Analysis"]),
-                            done("Perform Analysis", C::RunAnalysis).note("linear static, all cases + combinations"),
+                            done("Perform Analysis", C::RunAnalysis).note("linear static (optional P-Δ), eigenvalue, buckling, response spectrum; all cases + combinations"),
                             todo("Import Analysis Result", 9),
                             done("Solver: Dense", C::SolverBackend(SolverBackend::Dense)).note("extra (not a Civil NX command)"),
                             done("Solver: Skyline LDLT", C::SolverBackend(SolverBackend::SkylineLdlt)).note("extra (not a Civil NX command)"),
@@ -811,8 +811,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Mode Shape",
                         &[
-                            todo("Vibration Mode Shapes", 6),
-                            todo("Buckling Mode Shapes", 6),
+                            done("Vibration Mode Shapes", C::Dynamics(Dt::VibrationModes)).note("viewport deformed shape, static or animated (normalised)"),
+                            done("Buckling Mode Shapes", C::Dynamics(Dt::BucklingModes)).note("viewport deformed shape, static or animated (normalised)"),
                         ],
                     ),
                     panel(
@@ -830,7 +830,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Analysis Result Tables",
                         &[
-                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction + beam force tables for every case / combination (Table pane); displacement table in the Results work area; no stress / concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
+                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination and RS case + eigenvalue, participation mass and buckling tables (Table pane); no stress / concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
                         ],
                     ),
                 ],

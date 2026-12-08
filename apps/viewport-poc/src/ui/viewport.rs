@@ -135,6 +135,22 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
     // immediate in both renderers.
     let pal = ViewportPalette::for_theme(app.dark_mode);
 
+    // P6: animated mode shapes — the deformation scale oscillates.
+    {
+        use viewport_poc::app_state::ActiveResult;
+        let modal = matches!(
+            app.project.active_result_kind(),
+            ActiveResult::Mode | ActiveResult::Buckling
+        );
+        if modal && app.display.animate_modes {
+            let t = ui.input(|i| i.time);
+            app.display.mode_phase = (t * std::f64::consts::TAU / 1.6).sin();
+            ui.ctx().request_repaint();
+        } else {
+            app.display.mode_phase = 1.0;
+        }
+    }
+
     // Owned clone of the context so the rest of this function can keep using
     // `ctx` (the body below was written against a `&egui::Context`).
     let ctx = ui.ctx().clone();
@@ -748,7 +764,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // depth-tested solids (see `GlGeometry::build`).
         if !use_gpu && app.display.mode == ResultViewMode::Deformed {
             if let Some(result) = app.analysis_result() {
-                let scale = app.display.deformation_scale;
+                let scale = app.display.effective_deformation_scale();
                 let deformed = scene.deformed_positions(&result.displacements, scale);
                 let stroke = egui::Stroke::new(1.5_f32, pal.def_member);
                 for &mi in &order {

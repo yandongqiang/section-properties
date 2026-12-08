@@ -247,10 +247,16 @@ pub enum TableKind {
     /// P5 result tables (all cases and combinations).
     ResultReaction,
     ResultBeamForce,
+    /// P6 tables.
+    ResultDisplacement,
+    Eigenvalue,
+    Participation,
+    BucklingFactor,
+    SpectrumFunction,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 27] = [
+    pub const ALL: [TableKind; 32] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -278,11 +284,24 @@ impl TableKind {
         TableKind::NodalMass,
         TableKind::ResultReaction,
         TableKind::ResultBeamForce,
+        TableKind::ResultDisplacement,
+        TableKind::Eigenvalue,
+        TableKind::Participation,
+        TableKind::BucklingFactor,
+        TableKind::SpectrumFunction,
     ];
 
     /// Result tables need an analysis result, not just the model.
     pub const fn is_result(self) -> bool {
-        matches!(self, TableKind::ResultReaction | TableKind::ResultBeamForce)
+        matches!(
+            self,
+            TableKind::ResultReaction
+                | TableKind::ResultBeamForce
+                | TableKind::ResultDisplacement
+                | TableKind::Eigenvalue
+                | TableKind::Participation
+                | TableKind::BucklingFactor
+        )
     }
 
     pub const fn label(self) -> &'static str {
@@ -314,6 +333,11 @@ impl TableKind {
             TableKind::NodalMass => "Nodal Masses Table",
             TableKind::ResultReaction => "Reaction Result Table",
             TableKind::ResultBeamForce => "Beam Force Result Table",
+            TableKind::ResultDisplacement => "Displacements Result Table",
+            TableKind::Eigenvalue => "Eigenvalue Analysis Result Table",
+            TableKind::Participation => "Modal Participation Masses Table",
+            TableKind::BucklingFactor => "Buckling Analysis Result Table",
+            TableKind::SpectrumFunction => "Response Spectrum Function Table",
         }
     }
 }
@@ -444,7 +468,13 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::Settlement
         | TableKind::NodalMass => super::p5::load_rows(model, kind),
         // Result tables are drawn from the analysis in `table_view`.
-        TableKind::ResultReaction | TableKind::ResultBeamForce => (Vec::new(), Vec::new()),
+        TableKind::ResultReaction
+        | TableKind::ResultBeamForce
+        | TableKind::ResultDisplacement
+        | TableKind::Eigenvalue
+        | TableKind::Participation
+        | TableKind::BucklingFactor => (Vec::new(), Vec::new()),
+        TableKind::SpectrumFunction => super::p6::model_rows(model),
         TableKind::MaterialLib | TableKind::SectionLib => {
             let (header, rows) = super::p3::property_rows(model, kind == TableKind::MaterialLib);
             (

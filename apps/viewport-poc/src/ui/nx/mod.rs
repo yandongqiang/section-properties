@@ -26,6 +26,7 @@ pub mod p2;
 pub mod p3;
 pub mod p4;
 pub mod p5;
+pub mod p6;
 pub mod panes;
 pub mod registry;
 pub mod ribbon;

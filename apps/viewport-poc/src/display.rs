@@ -320,6 +320,11 @@ pub struct ResultDisplayState {
     pub hidden_members: HashSet<MemberId>,
     /// **View-only** section-cut plane (Phase P5).  Never serialized.
     pub section_cut: SectionCut,
+    /// Animate vibration / buckling mode shapes (Civil NX *Mode Shapes →
+    /// Animate*); P6.
+    pub animate_modes: bool,
+    /// Current animation multiplier of the deformation scale (1 = static).
+    pub mode_phase: f64,
 }
 
 impl Default for ResultDisplayState {
@@ -342,11 +347,18 @@ impl Default for ResultDisplayState {
             hidden_nodes: HashSet::new(),
             hidden_members: HashSet::new(),
             section_cut: SectionCut::default(),
+            animate_modes: false,
+            mode_phase: 1.0,
         }
     }
 }
 
 impl ResultDisplayState {
+    /// Effective deformed-shape scale (deformation scale × animation phase).
+    pub fn effective_deformation_scale(&self) -> f64 {
+        self.deformation_scale * self.mode_phase
+    }
+
     /// Reset to defaults.
     pub fn reset(&mut self) {
         *self = Self::default();

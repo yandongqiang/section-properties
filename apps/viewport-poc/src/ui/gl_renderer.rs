@@ -755,7 +755,7 @@ impl GlGeometry {
         // *replaces* the undeformed members unless "show undeformed" is on.
         if display.mode == ResultViewMode::Deformed {
             if let Some(res) = result {
-                let scale = display.deformation_scale;
+                let scale = display.effective_deformation_scale();
                 let deformed = scene.deformed_positions(&res.displacements, scale);
                 for mi in 0..scene.n_members() {
                     if scene

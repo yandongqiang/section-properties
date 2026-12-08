@@ -94,6 +94,7 @@ impl ViewportApp {
             p3: Default::default(),
             p4: Default::default(),
             p5: Default::default(),
+            p6: Default::default(),
         }
     }
 

@@ -176,6 +176,8 @@ pub enum Command {
     Boundary(super::nx::p4::BoundaryTool),
     /// Open a Load-tab dialog (P5).
     Loads(super::nx::p5::LoadTool),
+    /// Open a dynamic / stability analysis dialog (P6).
+    Dynamics(super::nx::p6::DynTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -216,7 +218,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 110] = [
+    pub const ALL: [Command; 119] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -310,6 +312,15 @@ impl Command {
         Command::Loads(super::nx::p5::LoadTool::Settlement),
         Command::Loads(super::nx::p5::LoadTool::NodalMass),
         Command::Loads(super::nx::p5::LoadTool::ComboType),
+        Command::Dynamics(super::nx::p6::DynTool::StructureType),
+        Command::Dynamics(super::nx::p6::DynTool::LoadsToMasses),
+        Command::Dynamics(super::nx::p6::DynTool::SpectrumFunctions),
+        Command::Dynamics(super::nx::p6::DynTool::RsCases),
+        Command::Dynamics(super::nx::p6::DynTool::EigenControl),
+        Command::Dynamics(super::nx::p6::DynTool::BucklingControl),
+        Command::Dynamics(super::nx::p6::DynTool::PDeltaControl),
+        Command::Dynamics(super::nx::p6::DynTool::VibrationModes),
+        Command::Dynamics(super::nx::p6::DynTool::BucklingModes),
         Command::OpenTable(super::nx::panes::TableKind::MaterialLib),
         Command::OpenTable(super::nx::panes::TableKind::SectionLib),
         // Workspace
@@ -385,6 +396,7 @@ impl Command {
             Command::Properties(t) => format!("properties.{}", slug(t.label())),
             Command::Boundary(t) => format!("boundary.{}", slug(t.label())),
             Command::Loads(t) => format!("load.{}", slug(t.label())),
+            Command::Dynamics(t) => format!("dynamics.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -446,6 +458,7 @@ impl Command {
             Command::Properties(t) => t.label().into(),
             Command::Boundary(t) => t.label().into(),
             Command::Loads(t) => t.label().into(),
+            Command::Dynamics(t) => t.label().into(),
             Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
@@ -503,7 +516,8 @@ impl Command {
             | Command::Query
             | Command::Properties(_)
             | Command::Boundary(_)
-            | Command::Loads(_) => CommandCategory::Edit,
+            | Command::Loads(_)
+            | Command::Dynamics(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -592,7 +606,8 @@ impl ViewportApp {
             | Command::Query
             | Command::Properties(_)
             | Command::Boundary(_)
-            | Command::Loads(_) => self.project.model.is_none().then_some("No model loaded"),
+            | Command::Loads(_)
+            | Command::Dynamics(_) => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
@@ -716,6 +731,7 @@ impl ViewportApp {
             Command::Properties(t) => self.open_prop_tool(t),
             Command::Boundary(t) => self.open_boundary_tool(t),
             Command::Loads(t) => self.open_load_tool(t),
+            Command::Dynamics(t) => self.open_dyn_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

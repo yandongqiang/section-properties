@@ -307,7 +307,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     });
                     ui.label(
-                        theme::small("Stored for modal / dynamic analysis (P6); not used by the static solver.")
+                        theme::small("Used by the eigenvalue / response-spectrum analysis (P6); not by the static solver.")
                             .color(ui.visuals().warn_fg_color),
                     );
                 }
@@ -715,6 +715,10 @@ pub(crate) fn result_rows(
         let kind = model.loads().combo_kind(c.combination.0);
         sets.push((c.name.clone(), s(kind.label()), &c.result));
     }
+    // P6: response-spectrum load cases (absolute values).
+    for r in &an.dynamics.spectrum {
+        sets.push((r.name.clone(), s("RS"), &r.result));
+    }
     match kind {
         T::ResultReaction => {
             let mut h = vec![s("Node"), s("Load"), s("Type")];
@@ -788,7 +792,7 @@ pub(crate) fn result_rows(
             }
             (h, rows)
         }
-        _ => (Vec::new(), Vec::new()),
+        _ => super::p6::result_rows(app, kind),
     }
 }
 
