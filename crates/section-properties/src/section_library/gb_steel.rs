@@ -206,10 +206,8 @@ pub fn gb706_channel_row(designation: &str) -> Option<&'static GbChannelRow> {
         (r, false)
     } else if let Some(r) = d.strip_prefix('槽') {
         (r, false)
-    } else if let Some(r) = d.strip_prefix('C').or_else(|| d.strip_prefix('c')) {
-        (r, true)
     } else {
-        return None;
+        (d.strip_prefix('C').or_else(|| d.strip_prefix('c'))?, true)
     };
     let (mut num, letter) = parse_size(rest)?;
     if legacy_ok && num >= 50.0 && !rest.contains('.') {
@@ -252,10 +250,8 @@ pub fn gb11263_h_row(designation: &str) -> Option<&'static GbHRow> {
         (Some("HM"), r)
     } else if let Some(r) = d.strip_prefix("HN") {
         (Some("HN"), r)
-    } else if let Some(r) = d.strip_prefix('H') {
-        (None, r)
     } else {
-        return None;
+        (None, d.strip_prefix('H')?)
     };
     let nums: Option<Vec<f64>> = rest.split('X').map(|p| p.parse::<f64>().ok()).collect();
     let nums = nums?;

@@ -2707,9 +2707,9 @@ fn tapered_equivalent_loads(si: &FrameSection3D, t: &Taper3D, load: &FrameMember
     // Load totals and moments about node i.
     let mut q = [0.0; 3];
     let (mut mz, mut my) = (0.0, 0.0);
-    for k in 0..3 {
+    for (k, qk) in q.iter_mut().enumerate() {
         let (f, m_about_0) = ll.tail(k, L, 0.0);
-        q[k] = f;
+        *qk = f;
         match k {
             1 => mz += m_about_0,
             2 => my -= m_about_0,

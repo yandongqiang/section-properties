@@ -7,6 +7,8 @@ pub mod cold_formed;
 pub mod composite;
 pub mod concrete;
 pub mod gb_steel;
+// Tabulated values such as i = 3.14 cm are data, not π.
+#[allow(clippy::approx_constant)]
 mod gb_tables;
 pub mod primitive;
 pub mod steel;
