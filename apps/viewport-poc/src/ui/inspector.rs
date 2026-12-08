@@ -457,7 +457,9 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
                      count_row(ui, "Free DOF", s.free_dof());
                      value_row(ui, &format!("Max |u| ({})", app.display_units().label(Quantity::Length)), fmt(app.display_units().to_display(Quantity::Length, s.max_translation)));
                      value_row(ui, "Max |\u{03b8}| (rad)", fmt(s.max_rotation));
-                     value_row(ui, "Max |R| (N or N\u{00b7}m)", fmt(s.max_reaction));
+                     let un = app.display_units();
+                     value_row(ui, &format!("Max |R| force ({})", un.label(Quantity::Force)), fmt(un.to_display(Quantity::Force, s.max_reaction_force)));
+                     value_row(ui, &format!("Max |R| moment ({})", un.label(Quantity::Moment)), fmt(un.to_display(Quantity::Moment, s.max_reaction_moment)));
                  }
 );
              if let Some(backend) = app.project.solved_backend() {
@@ -1545,7 +1547,7 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
 fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::edit_model::NodeId) {
     let units = app.display_units();
     ui.separator();
-    ui.label("Nodal load (global X/Y/Z):");
+    super::nx::p2::nodal_load_heading(app, ui);
     let mut load_changed = false;
     let mut new_load = NodalLoadSpec::zero();
     let mut has_load = false;
@@ -1888,7 +1890,7 @@ mod tests {
     fn empty_app() -> ViewportApp {
         ViewportApp::new(
             persistence::AppSettings::default(),
-            std::path::PathBuf::from("unused-settings.json"),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
             None,
         )
     }

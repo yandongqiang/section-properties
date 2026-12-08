@@ -2103,7 +2103,7 @@ fn boundary_body(
         }
         BoundaryPopup::NodeLoad { load, .. } => {
             let units = app.display_units();
-            ui.label("Nodal load (global X/Y/Z):");
+            super::nx::p2::nodal_load_heading(app, ui);
             egui::Grid::new("boundary_nodal_load_grid")
                 .num_columns(2)
                 .spacing([8.0, 3.0])

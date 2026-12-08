@@ -170,31 +170,44 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     .show(ui, |ui| {
         egui::Grid::new("node_results_grid")
             .striped(true)
-            .num_columns(5)
+            .num_columns(6)
             .spacing([12.0, 3.0])
             .show(ui, |ui| {
                 let un = app.display_units();
+                let fu = un.label(viewport_poc::units::Quantity::Force);
+                let mu = un.label(viewport_poc::units::Quantity::Moment);
                 let lu = un.label(viewport_poc::units::Quantity::Length);
                 ui.strong("Node");
                 ui.strong(format!("ux ({lu})"));
                 ui.strong(format!("uy ({lu})"));
                 ui.strong(format!("uz ({lu})"));
-                ui.strong("|R|max (SI)");
+                ui.strong(format!("|R|max ({fu})"));
+                ui.strong(format!("|M|max ({mu})"));
                 ui.end_row();
                 for (i, node) in model.nodes().iter().enumerate() {
                     let ux = result.displacement(i, Dof3D::Ux).unwrap_or(0.0);
                     let uy = result.displacement(i, Dof3D::Uy).unwrap_or(0.0);
                     let uz = result.displacement(i, Dof3D::Uz).unwrap_or(0.0);
-                    let rmax = Dof3D::ALL
-                        .iter()
-                        .map(|d| result.reaction(i, *d).unwrap_or(0.0).abs())
-                        .fold(0.0_f64, f64::max);
+                    let rmax = |ds: &[Dof3D]| {
+                        ds.iter()
+                            .map(|d| result.reaction(i, *d).unwrap_or(0.0).abs())
+                            .fold(0.0_f64, f64::max)
+                    };
+                    let (fmax, mmax) = (
+                        rmax(&[Dof3D::Ux, Dof3D::Uy, Dof3D::Uz]),
+                        rmax(&[Dof3D::Rx, Dof3D::Ry, Dof3D::Rz]),
+                    );
                     ui.label(theme::mono(format!("N{}", node.id.0)));
                     let l = |v: f64| fmt(un.to_display(viewport_poc::units::Quantity::Length, v));
                     ui.label(theme::mono(l(ux)));
                     ui.label(theme::mono(l(uy)));
                     ui.label(theme::mono(l(uz)));
-                    ui.label(theme::mono(fmt(rmax)));
+                    ui.label(theme::mono(fmt(
+                        un.to_display(viewport_poc::units::Quantity::Force, fmax),
+                    )));
+                    ui.label(theme::mono(fmt(
+                        un.to_display(viewport_poc::units::Quantity::Moment, mmax),
+                    )));
                     ui.end_row();
                 }
             });
@@ -227,7 +240,7 @@ mod tests {
     fn empty_app() -> ViewportApp {
         ViewportApp::new(
             persistence::AppSettings::default(),
-            std::path::PathBuf::from("unused-settings.json"),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
             None,
         )
     }

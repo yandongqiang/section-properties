@@ -205,6 +205,8 @@ pub struct ModelOpState {
     pub set_releases: bool,
     pub releases: [bool; 6],
     pub section_from: Option<u32>,
+    /// Translate / rotate copies also copy supports and loads (default off).
+    pub copy_attrs: bool,
 }
 
 impl Default for ModelOpState {
@@ -222,7 +224,8 @@ impl Default for ModelOpState {
             tolerance: 0.001,
             merge_all: true,
             order: NumberingOrder::Xyz,
-            start: 0,
+            // Civil NX numbers from 1.
+            start: 1,
             factors: [1.0, 1.0, 1.0],
             reverse: false,
             set_density: false,
@@ -232,6 +235,7 @@ impl Default for ModelOpState {
             set_releases: false,
             releases: [false; 6],
             section_from: None,
+            copy_attrs: false,
         }
     }
 }
@@ -263,7 +267,16 @@ pub fn run_model_op(
         Needs::Elements if elems.is_empty() => return Err("Select one or more elements".into()),
         _ => {}
     }
-    let mode = if st.copy {
+    let carries = matches!(
+        st.op,
+        ModelOp::TranslateNodes
+            | ModelOp::TranslateElements
+            | ModelOp::RotateNodes
+            | ModelOp::RotateElements
+    );
+    let mode = if st.copy && st.copy_attrs && carries {
+        CopyMode::CopyWithAttributes { times: st.times }
+    } else if st.copy {
         CopyMode::Copy { times: st.times }
     } else {
         CopyMode::Move
@@ -691,6 +704,21 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
         out.push_str("Select nodes or elements to query.");
     }
     out
+}
+
+/// Heading of every nodal-load input.  Nodal loads are always in global
+/// (GCS) directions — the Civil NX default — and in UCS mode this is said
+/// explicitly so the user does not assume UCS components.
+pub(crate) fn nodal_load_heading(app: &ViewportApp, ui: &mut egui::Ui) {
+    ui.label(nodal_load_heading_text(app.display_settings().coord_mode));
+}
+
+/// Text of [`nodal_load_heading`].
+pub(crate) fn nodal_load_heading_text(mode: CoordMode) -> &'static str {
+    match mode {
+        CoordMode::Gcs => "Nodal load (GCS X/Y/Z):",
+        CoordMode::Ucs => "Nodal load (GCS X/Y/Z \u{2014} not UCS):",
+    }
 }
 
 /// Number format shared with the tables.
@@ -1175,6 +1203,7 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
         }
         ModelOp::TranslateNodes | ModelOp::TranslateElements => {
             vec_row(ui, &format!("dx, dy, dz ({lu})"), &mut st.vec);
+            copy_attrs_row(ui, st);
         }
         ModelOp::RotateNodes | ModelOp::RotateElements => {
             vec_row(ui, &format!("Axis point ({lu})"), &mut st.point);
@@ -1182,6 +1211,7 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             ui.label("Angle (°)");
             ui.add(egui::DragValue::new(&mut st.angle_deg).speed(1.0));
             ui.end_row();
+            copy_attrs_row(ui, st);
         }
         ModelOp::MirrorNodes | ModelOp::MirrorElements => {
             axis_row(ui, "Plane", &mut st.axis, true);
@@ -1282,6 +1312,20 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             ui.end_row();
         }
     }
+}
+
+/// "Also copy supports and loads" (only meaningful for copies).
+fn copy_attrs_row(ui: &mut egui::Ui, st: &mut ModelOpState) {
+    ui.label("Attributes");
+    ui.add_enabled(
+        st.copy,
+        egui::Checkbox::new(&mut st.copy_attrs, "Also copy supports and loads"),
+    )
+    .on_hover_text(
+        "New nodes get the source node's support and nodal loads (rotated with the copy); \
+         copied elements get the source element's member loads. Off by default.",
+    );
+    ui.end_row();
 }
 
 fn axis_row(ui: &mut egui::Ui, label: &str, axis: &mut Axis, plane: bool) {
@@ -1694,6 +1738,93 @@ mod tests {
         assert_eq!(out.model.members().len(), 3);
         assert!(out.model.nodes().iter().any(|n| (n.z - 6.0).abs() < 1e-12));
         assert_eq!(out.select.len(), 2);
+    }
+
+    fn beam_with_attrs() -> EditModel {
+        use viewport_poc::edit_model::{LoadCaseId, MemberUniformLoad3D, NodalLoadSpec, SupportSpec};
+        let mut m = beam();
+        m.set_support(NodeId(0), SupportSpec::fixed()).unwrap();
+        m.set_nodal_load(NodeId(1), NodalLoadSpec::new(1000.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        let _ = LoadCaseId(0);
+        m.set_member_uniform_load(MemberId(0), MemberUniformLoad3D { qx: 0.0, qy: 0.0, qz: -5.0 })
+            .unwrap();
+        m
+    }
+
+    #[test]
+    fn copy_attributes_checkbox_defaults_off_and_carries_when_on() {
+        let m = beam_with_attrs();
+        let mut st = ModelOpState {
+            op: ModelOp::TranslateElements,
+            copy: true,
+            times: 1,
+            vec: [0.0, 0.0, 3.0],
+            ..Default::default()
+        };
+        assert!(!st.copy_attrs, "default must be off");
+        let off = run_model_op(&m, &st, &sel_members(&[0])).unwrap().model;
+        assert_eq!(off.supports().len(), 1);
+        assert_eq!(off.member_uniform_loads().len(), 1);
+        st.copy_attrs = true;
+        let on = run_model_op(&m, &st, &sel_members(&[0])).unwrap().model;
+        assert_eq!(on.supports().len(), 2);
+        assert_eq!(on.member_uniform_loads().len(), 2);
+        assert_eq!(on.nodal_loads().len(), 2);
+        // Rotating node copies by 90° about Z turns a +X load into +Y.
+        let st = ModelOpState {
+            op: ModelOp::RotateNodes,
+            copy: true,
+            copy_attrs: true,
+            times: 1,
+            axis: Axis::Z,
+            angle_deg: 90.0,
+            ..Default::default()
+        };
+        let rot = run_model_op(&m, &st, &sel_nodes(&[1])).unwrap().model;
+        let (_, l) = rot.nodal_loads().into_iter().find(|(n, _)| n.0 != 1).unwrap();
+        assert!(l.fx.abs() < 1e-9 && (l.fy - 1000.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn renumber_and_compact_default_start_is_one() {
+        assert_eq!(ModelOpState::default().start, 1);
+        let m = beam();
+        let st = ModelOpState {
+            op: ModelOp::CompactNodes,
+            ..Default::default()
+        };
+        let out = run_model_op(&m, &st, &SelectionSet::default()).unwrap();
+        let ids: Vec<u32> = out.model.nodes().iter().map(|n| n.id.0).collect();
+        assert_eq!(ids, vec![1, 2]);
+    }
+
+    #[test]
+    fn nodal_load_heading_says_gcs_in_ucs_mode() {
+        assert!(nodal_load_heading_text(CoordMode::Ucs).contains("GCS"));
+        assert!(nodal_load_heading_text(CoordMode::Ucs).contains("not UCS"));
+        assert!(nodal_load_heading_text(CoordMode::Gcs).contains("GCS"));
+    }
+
+    #[test]
+    fn element_table_counts_every_member_after_copy() {
+        // P2 screenshot showed 3 of 6 rows: the table reads the live model
+        // every frame (no cache) — the dock was just short.  Guard the count.
+        let mut m = viewport_poc::model::PresetModel::Portal.build_edit();
+        let n0 = m.members().len();
+        let st = ModelOpState {
+            op: ModelOp::TranslateElements,
+            copy: true,
+            vec: [0.0, 0.0, 4.0],
+            ..Default::default()
+        };
+        let ids: Vec<u32> = m.members().iter().map(|x| x.id.0).collect();
+        m = run_model_op(&m, &st, &sel_members(&ids)).unwrap().model;
+        assert_eq!(m.members().len(), 2 * n0);
+        assert_eq!(
+            super::super::panes::table_row_count(&m, super::super::panes::TableKind::Element),
+            2 * n0
+        );
     }
 
     #[test]

@@ -26,6 +26,7 @@ use egui;
 use structural_analysis::FrameAnalysisResult3D;
 use viewport_poc::camera::Camera3D;
 use viewport_poc::display::{ResultDisplayState, fmt_eng};
+use viewport_poc::units::{Quantity, UnitSystem};
 use viewport_poc::scene::{SectionForces3D, ViewportScene};
 use viewport_poc::selection::SelectionState;
 
@@ -74,6 +75,10 @@ impl Comp {
             Comp::Mz => f.mz,
             Comp::My => f.my,
         }
+    }
+
+    fn is_moment(self) -> bool {
+        matches!(self, Comp::Mz | Comp::My)
     }
 
     fn label(self) -> &'static str {
@@ -162,7 +167,12 @@ pub(crate) struct DiagramLine {
 /// A world-space anchor for a painter peak-value label.
 pub(crate) struct DiagramLabel {
     pub pos: [f64; 3],
-    pub text: String,
+    /// Component name (`"N"`, `"My"`, …).
+    pub name: &'static str,
+    /// Peak value in SI (N or N·m); converted to display units when painted.
+    pub value: f64,
+    /// `true` for a moment component (N·m), `false` for a force (N).
+    pub moment: bool,
     pub color: [u8; 3],
 }
 
@@ -170,7 +180,9 @@ pub(crate) struct DiagramLabel {
 pub(crate) struct DiagramLegendRow {
     pub label: &'static str,
     pub color: [u8; 3],
+    /// Peak magnitude in SI (N or N·m).
     pub peak: f64,
+    pub moment: bool,
 }
 
 /// Fully-computed diagram overlay in world space, shared by both renderers.
@@ -361,7 +373,9 @@ pub(crate) fn compute(
             if peaks.get(c) > 0.0 {
                 labels.push(DiagramLabel {
                     pos: tips[peak_idx],
-                    text: format!("{}={}", c.label(), fmt_eng(c.value(&m.forces[peak_idx]))),
+                    name: c.label(),
+                    value: c.value(&m.forces[peak_idx]),
+                    moment: c.is_moment(),
                     color: rgb,
                 });
             }
@@ -374,6 +388,7 @@ pub(crate) fn compute(
             label: c.label(),
             color: c.rgb(),
             peak: peaks.get(c),
+            moment: c.is_moment(),
         })
         .collect();
 
@@ -412,8 +427,9 @@ pub fn show_diagrams(
             painter.line_segment([a, b], egui::Stroke::new(l.width, col));
         }
     }
-    paint_labels(&app.camera, &d, w, h, rect, painter);
-    draw_legend(painter, rect, &d, ViewportPalette::for_theme(app.dark_mode));
+    let units = app.display_units();
+    paint_labels(&app.camera, &d, w, h, rect, painter, units);
+    draw_legend(painter, rect, &d, ViewportPalette::for_theme(app.dark_mode), units);
 }
 
 /// Painter-only companion used in GPU mode: the 3-D strips are drawn by the
@@ -434,8 +450,9 @@ pub fn show_diagram_labels(
     if w < 10.0 || h < 10.0 {
         return;
     }
-    paint_labels(&app.camera, &d, w, h, rect, painter);
-    draw_legend(painter, rect, &d, ViewportPalette::for_theme(app.dark_mode));
+    let units = app.display_units();
+    paint_labels(&app.camera, &d, w, h, rect, painter, units);
+    draw_legend(painter, rect, &d, ViewportPalette::for_theme(app.dark_mode), units);
 }
 
 /// Paint the projected peak-value labels.
@@ -446,13 +463,14 @@ fn paint_labels(
     h: f64,
     rect: egui::Rect,
     painter: &egui::Painter,
+    units: UnitSystem,
 ) {
     for lb in &d.labels {
         if let Some(p) = project(cam, lb.pos, w, h, rect) {
             painter.text(
                 p + egui::vec2(4.0, -4.0),
                 egui::Align2::LEFT_BOTTOM,
-                &lb.text,
+                format!("{}={}", lb.name, fmt_eng(units.to_display(quantity(lb.moment), lb.value))),
                 egui::FontId::proportional(10.0),
                 egui::Color32::from_rgb(lb.color[0], lb.color[1], lb.color[2]),
             );
@@ -465,7 +483,13 @@ fn paint_labels(
 /// The box fill / border / text come from the active theme's
 /// [`ViewportPalette`], so the legend reads correctly on both the dark and
 /// the light canvas (Phase P7-3).
-fn draw_legend(painter: &egui::Painter, rect: egui::Rect, d: &Diagrams, pal: ViewportPalette) {
+fn draw_legend(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    d: &Diagrams,
+    pal: ViewportPalette,
+    units: UnitSystem,
+) {
     if d.legend.is_empty() {
         return;
     }
@@ -508,7 +532,11 @@ fn draw_legend(painter: &egui::Painter, rect: egui::Rect, d: &Diagrams, pal: Vie
         painter.text(
             egui::pos2(origin.x + pad + swatch + 6.0, y),
             egui::Align2::LEFT_TOP,
-            format!("{}  peak {}", row.label, fmt_eng(row.peak)),
+            format!(
+                "{}  peak {}",
+                row.label,
+                fmt_eng(units.to_display(quantity(row.moment), row.peak))
+            ),
             egui::FontId::proportional(10.0),
             pal.label,
         );
@@ -517,10 +545,19 @@ fn draw_legend(painter: &egui::Painter, rect: egui::Rect, d: &Diagrams, pal: Vie
     painter.text(
         egui::pos2(origin.x + pad, y),
         egui::Align2::LEFT_TOP,
-        "local axes; N, N\u{00b7}m",
+        format!(
+            "local axes; {}, {}",
+            units.label(Quantity::Force),
+            units.label(Quantity::Moment)
+        ),
         egui::FontId::proportional(9.0),
         pal.help,
     );
+}
+
+/// Display quantity of a force-diagram value.
+fn quantity(moment: bool) -> Quantity {
+    if moment { Quantity::Moment } else { Quantity::Force }
 }
 
 /// Project a world point to screen space, or `None` if not visible.

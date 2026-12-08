@@ -294,7 +294,7 @@ mod tests {
     fn empty_app() -> ViewportApp {
         ViewportApp::new(
             persistence::AppSettings::default(),
-            std::path::PathBuf::from("unused-settings.json"),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
             None,
         )
     }

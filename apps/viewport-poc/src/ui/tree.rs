@@ -156,9 +156,16 @@ fn nodes_branch(
                     Some(spec) if !spec.is_zero() => " [L]".to_string(),
                     _ => String::new(),
                 };
+                let st = *model.settings();
+                let d = st.coord_to_display([node.x, node.y, node.z]);
                 let text = format!(
-                    "N{} ({:.1}, {:.1}, {:.1}){}{}",
-                    node.id.0, node.x, node.y, node.z, sup_label, load_label
+                    "N{} ({}, {}, {}){}{}",
+                    node.id.0,
+                    crate::ui::nx::p2::fmt_num(d[0]),
+                    crate::ui::nx::p2::fmt_num(d[1]),
+                    crate::ui::nx::p2::fmt_num(d[2]),
+                    sup_label,
+                    load_label
                 );
                 if ui.selectable_label(is_sel, text).clicked() {
                     *clicked = Some(SelectionState::Node(node.id));
@@ -368,7 +375,7 @@ mod tests {
     fn app() -> ViewportApp {
         ViewportApp::new(
             persistence::AppSettings::default(),
-            std::path::PathBuf::from("unused-settings.json"),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
             None,
         )
     }

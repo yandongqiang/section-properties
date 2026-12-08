@@ -268,6 +268,15 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
             theme::small(if editable { "Editable" } else { "Read-only" })
                 .color(ui.visuals().weak_text_color()),
         );
+        // Row count: the dock is short by default, so a long table scrolls;
+        // the count makes clear that rows below the fold exist.
+        if let Some(model) = app.project.model.as_ref() {
+            let n = table_row_count(model, app.table_kind);
+            ui.label(
+                theme::small(format!("{n} row(s) \u{00b7} scroll or drag the dock edge for more"))
+                    .color(ui.visuals().weak_text_color()),
+            );
+        }
     });
     ui.separator();
     let Some(model) = app.project.model.as_ref() else {
@@ -298,6 +307,15 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         });
     if rows.is_empty() {
         ui.label(theme::small("(empty)"));
+    }
+}
+
+/// Number of data rows `kind` shows for `model`.
+pub(crate) fn table_row_count(model: &EditModel, kind: TableKind) -> usize {
+    match kind {
+        TableKind::Node => model.n_nodes(),
+        TableKind::Element => model.n_members(),
+        _ => table_rows(model, kind).1.len(),
     }
 }
 

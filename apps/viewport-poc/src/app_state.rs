@@ -807,6 +807,10 @@ pub struct ResultsSummary {
     pub max_rotation: f64,
     /// Largest absolute reaction component (N for forces, N\u{00b7}m for moments).
     pub max_reaction: f64,
+    /// Largest absolute reaction **force** component (N).
+    pub max_reaction_force: f64,
+    /// Largest absolute reaction **moment** component (N\u{00b7}m).
+    pub max_reaction_moment: f64,
 }
 
 impl ResultsSummary {
@@ -830,7 +834,21 @@ impl ResultsSummary {
             }
         }
 
+        let (mut max_reaction_force, mut max_reaction_moment) = (0.0_f64, 0.0_f64);
+        for (k, r) in result.reactions.iter().enumerate() {
+            if !r.is_finite() {
+                continue;
+            }
+            if k % 6 < 3 {
+                max_reaction_force = max_reaction_force.max(r.abs());
+            } else {
+                max_reaction_moment = max_reaction_moment.max(r.abs());
+            }
+        }
+
         Self {
+            max_reaction_force,
+            max_reaction_moment,
             n_nodes,
             n_members: result.n_members,
             total_dof: n_nodes * 6,

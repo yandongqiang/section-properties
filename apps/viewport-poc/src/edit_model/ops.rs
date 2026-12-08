@@ -21,6 +21,23 @@ pub enum CopyMode {
     Move,
     /// Create `times` successive copies (copy k uses k × the transform).
     Copy { times: u32 },
+    /// Like [`CopyMode::Copy`], but newly created nodes also receive the
+    /// source node's support and nodal loads, and copied elements their
+    /// member loads (Civil NX *copy node / element attributes*).  Nodal load
+    /// vectors are rotated with the transform; member loads are local and are
+    /// copied unchanged.  Existing (reused) nodes are never overwritten.
+    CopyWithAttributes { times: u32 },
+}
+
+impl CopyMode {
+    /// `(times, carry attributes)` for a copy, `None` for a move.
+    fn copies(self) -> Option<(u32, bool)> {
+        match self {
+            CopyMode::Move => None,
+            CopyMode::Copy { times } => Some((times, false)),
+            CopyMode::CopyWithAttributes { times } => Some((times, true)),
+        }
+    }
 }
 
 /// Sort order for renumbering (Civil NX *Renumbering*: primary axis first).
@@ -174,11 +191,11 @@ fn check_vec(v: Vec3, what: &str) -> Result<(), EditError> {
 }
 
 fn check_times(mode: CopyMode) -> Result<(), EditError> {
-    match mode {
-        CopyMode::Copy { times: 0 } => Err(EditError::InvalidOperation(
+    match mode.copies() {
+        Some((0, _)) => Err(EditError::InvalidOperation(
             "number of copies must be at least 1".into(),
         )),
-        CopyMode::Copy { times } if times > 1000 => {
+        Some((times, _)) if times > 1000 => {
             Err(EditError::InvalidOperation("at most 1000 copies".into()))
         }
         _ => Ok(()),
@@ -242,6 +259,59 @@ impl EditModel {
             releases: proto.releases,
         });
         id
+    }
+
+    /// Copy `src`'s support and nodal loads onto the new node `dst`
+    /// (load vectors rotated by the linear part of `x`).
+    fn carry_node_attributes(&mut self, src: NodeId, dst: NodeId, x: &Xform) {
+        if let Some(spec) = self
+            .supports
+            .iter()
+            .find(|(n, _)| *n == src)
+            .map(|(_, s)| *s)
+        {
+            self.supports.push((dst, spec));
+        }
+        let loads: Vec<_> = self
+            .nodal_loads
+            .iter()
+            .filter(|(n, _, _)| *n == src)
+            .map(|(_, l, c)| (*l, *c))
+            .collect();
+        for (l, c) in loads {
+            let f = x.lin([l.fx, l.fy, l.fz]);
+            let m = x.lin([l.mx, l.my, l.mz]);
+            self.nodal_loads.push((
+                dst,
+                super::NodalLoadSpec {
+                    fx: f[0],
+                    fy: f[1],
+                    fz: f[2],
+                    mx: m[0],
+                    my: m[1],
+                    mz: m[2],
+                },
+                c,
+            ));
+        }
+    }
+
+    /// Copy the (local) member loads of `src` onto the new member `dst`.
+    fn carry_member_loads(&mut self, src: MemberId, dst: MemberId) {
+        let uni: Vec<_> = self
+            .member_uniform_loads
+            .iter()
+            .filter(|(m, _, _)| *m == src)
+            .map(|(_, l, c)| (dst, *l, *c))
+            .collect();
+        self.member_uniform_loads.extend(uni);
+        let pts: Vec<_> = self
+            .member_point_loads
+            .iter()
+            .filter(|(m, _, _)| *m == src)
+            .map(|(_, l, c)| (dst, *l, *c))
+            .collect();
+        self.member_point_loads.extend(pts);
     }
 
     fn member_nodes_of(&self, ids: &[MemberId]) -> Result<Vec<NodeId>, EditError> {
@@ -328,14 +398,19 @@ impl EditModel {
                         .ref_vec = rv;
                 }
             }
-            CopyMode::Copy { times } => {
+            CopyMode::Copy { times } | CopyMode::CopyWithAttributes { times } => {
+                let carry = matches!(mode, CopyMode::CopyWithAttributes { .. });
                 for k in 1..=times {
                     let xk = x.power(k);
-                    for p in &pts {
+                    for (&src, p) in ids.iter().zip(&pts) {
                         let q = xk.apply(*p);
                         check_vec(q, "transformed coordinates")?;
                         if self.find_node_at(q, MERGE_TOL).is_none() {
-                            created.push(self.push_node(q));
+                            let nid = self.push_node(q);
+                            if carry {
+                                self.carry_node_attributes(src, nid, &xk);
+                            }
+                            created.push(nid);
                         }
                     }
                 }
@@ -580,7 +655,8 @@ impl EditModel {
                 }
                 Ok(Vec::new())
             }
-            CopyMode::Copy { times } => {
+            CopyMode::Copy { times } | CopyMode::CopyWithAttributes { times } => {
+                let carry = matches!(mode, CopyMode::CopyWithAttributes { .. });
                 let protos: Vec<EditMember> = ids
                     .iter()
                     .map(|&id| self.member(id).unwrap().clone())
@@ -596,7 +672,12 @@ impl EditModel {
                     for &n in &nodes {
                         let q = xk.apply(pts[&n]);
                         check_vec(q, "transformed coordinates")?;
-                        map.insert(n, self.node_at_or_new(q));
+                        let existed = self.find_node_at(q, MERGE_TOL);
+                        let nid = existed.unwrap_or_else(|| self.push_node(q));
+                        if carry && existed.is_none() {
+                            self.carry_node_attributes(n, nid, &xk);
+                        }
+                        map.insert(n, nid);
                     }
                     for p in &protos {
                         let (i, j) = (map[&p.node_i], map[&p.node_j]);
@@ -605,7 +686,11 @@ impl EditModel {
                         }
                         let axis = sub(self.node_pos(j)?, self.node_pos(i)?);
                         let rv = Self::fix_ref_vec(axis, xk.lin(p.ref_vec));
-                        created.push(self.push_member_like(p, i, j, rv));
+                        let nid = self.push_member_like(p, i, j, rv);
+                        if carry {
+                            self.carry_member_loads(p.id, nid);
+                        }
+                        created.push(nid);
                     }
                 }
                 self.bump_revision();
