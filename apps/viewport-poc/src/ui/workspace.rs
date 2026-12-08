@@ -83,6 +83,17 @@ impl CentreContent {
             WorkModule::Results => CentreContent::Results,
         }
     }
+
+    /// The centre body for `module` in the active chrome.  Civil NX (ribbon)
+    /// mode draws results **graphically** in the viewport — deformed shape,
+    /// diagrams, mode shapes — with the result tables in the Table pane, as
+    /// Civil NX does; the classic chrome keeps the tabular Results page.
+    pub(crate) const fn for_app(module: WorkModule, classic_chrome: bool) -> Self {
+        match (module, classic_chrome) {
+            (WorkModule::Results, false) => CentreContent::Viewport,
+            _ => Self::for_module(module),
+        }
+    }
 }
 
 /// Draw the centre workspace: the active module's content plus the
@@ -100,7 +111,7 @@ pub fn show_center_workspace(app: &mut ViewportApp, ctx: &egui::Context) {
         super::status::show_output_dock(app, ui);
 
         // ── Flexible content region (the active module) ─────────────────
-        match CentreContent::for_module(app.module) {
+        match CentreContent::for_app(app.module, app.classic_chrome) {
             CentreContent::Viewport => super::viewport::show_viewport(app, ui),
             CentreContent::Analysis => show_analysis_content(app, ui),
             CentreContent::Results => show_results_content(app, ui),
@@ -270,9 +281,26 @@ mod tests {
         });
     }
 
-    /// The centre content follows the active module exactly as specified: the
-    /// editing modules show the viewport, Analysis the job panel, Results the
-    /// tables.
+    #[test]
+    fn civil_nx_chrome_draws_results_in_the_viewport() {
+        // Regression (P5 screenshots): the ribbon chrome showed the classic
+        // tabular Results page instead of the 3-D model.
+        assert_eq!(
+            CentreContent::for_app(WorkModule::Results, false),
+            CentreContent::Viewport
+        );
+        assert_eq!(
+            CentreContent::for_app(WorkModule::Results, true),
+            CentreContent::Results
+        );
+        for m in [WorkModule::Model, WorkModule::Section, WorkModule::Load, WorkModule::Analysis] {
+            assert_eq!(CentreContent::for_app(m, false), CentreContent::for_module(m));
+            assert_eq!(CentreContent::for_app(m, true), CentreContent::for_module(m));
+        }
+    }
+
+    /// Classic-chrome mapping: the editing modules show the viewport,
+    /// Analysis the job panel, Results the tables.
     #[test]
     fn centre_content_follows_the_active_module() {
         assert_eq!(
