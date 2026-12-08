@@ -16,6 +16,8 @@ pub mod project;
 pub mod scene;
 pub mod section_def;
 pub mod selection;
+pub mod ucs;
+pub mod units;
 
 pub use app_state::{AppMessage, MessageLevel, Project};
 pub use camera::Camera3D;

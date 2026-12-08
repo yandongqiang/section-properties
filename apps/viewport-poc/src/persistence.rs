@@ -133,6 +133,9 @@ pub struct ModelFileV4 {
     /// Case-tagged member point loads.
     #[serde(default)]
     pub member_point_loads: Vec<MemberPointLoadFileV4>,
+    /// Display settings (units, UCS).  Additive: older files load as SI/GCS.
+    #[serde(default)]
+    pub settings: crate::ucs::ProjectSettings,
 }
 
 /// Nodal load DTO (version 4): the version-1 fields plus its case tag.
@@ -480,6 +483,7 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         nodal_loads,
         member_uniform_loads,
         member_point_loads,
+        settings: *model.settings(),
     }
 }
 // ── DTO conversion: DTO → EditModel (with validation) ────────────────
@@ -1152,7 +1156,7 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
 
     // The active case is view state: restore the first case rather than
     // trusting a file-field that could have gone stale.
-    let model = EditModel::from_parts(
+    let mut model = EditModel::from_parts(
         nodes,
         members,
         supports,
@@ -1167,6 +1171,7 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         dto.next_node_id,
         dto.next_member_id,
     );
+    model.set_settings(dto.settings);
     Ok(model)
 }
 
@@ -1803,6 +1808,33 @@ mod tests {
         )
         .unwrap();
         m
+    }
+
+    #[test]
+    fn settings_round_trip_and_old_files_default_to_si() {
+        use crate::ucs::{CoordMode, ProjectSettings, Ucs};
+        use crate::units::{ForceUnit, LengthUnit, UnitSystem};
+        let mut m = sample_model();
+        let s = ProjectSettings {
+            units: UnitSystem::new(ForceUnit::KN, LengthUnit::Mm),
+            ucs: Ucs::from_origin_angle([1.0, 2.0, 0.0], 30.0).unwrap(),
+            coord_mode: CoordMode::Ucs,
+        };
+        let fp = m.fingerprint();
+        let rev = m.revision();
+        m.set_settings(s);
+        assert_eq!(m.revision(), rev, "settings are not engineering data");
+        assert_ne!(m.fingerprint(), fp, "but they make the project dirty");
+        let json = serialize_project(&m).unwrap();
+        assert!(json.contains("\"settings\""));
+        let m2 = deserialize_project(&json).unwrap();
+        assert_eq!(*m2.settings(), s);
+        // A file written before P2 has no `settings` key → SI / GCS.
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        v["model"].as_object_mut().unwrap().remove("settings");
+        let old = deserialize_project(&v.to_string()).unwrap();
+        assert_eq!(*old.settings(), ProjectSettings::default());
+        assert_eq!(old.nodes().len(), 2);
     }
 
     #[test]

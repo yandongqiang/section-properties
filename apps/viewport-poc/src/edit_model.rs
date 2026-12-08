@@ -10,6 +10,11 @@
 
 use std::collections::HashMap;
 
+use crate::ucs::ProjectSettings;
+
+mod ops;
+pub use ops::{CopyMode, ElementParamChange, NumberingOrder};
+
 use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};
 
 /// Tolerance for detecting near-parallel reference vectors.
@@ -21,11 +26,11 @@ const PARALLEL_TOL: f64 = 1e-8;
 // ── Identifiers ────────────────────────────────────────────────────────
 
 /// Stable node identifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u32);
 
 /// Stable member identifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MemberId(pub u32);
 
 /// Stable load-case / load-combination identifier.
@@ -257,6 +262,8 @@ pub enum EditError {
     CombinationCaseMissing(LoadCaseId),
     /// Mass density is not a positive finite number.
     InvalidDensity,
+    /// A modeling operation's parameters are invalid or it does not apply.
+    InvalidOperation(String),
 }
 
 impl EditError {
@@ -284,6 +291,7 @@ impl EditError {
                 format!("Load combination references missing load case #{}", id.0)
             }
             EditError::InvalidDensity => "Mass density must be a positive finite number".into(),
+            EditError::InvalidOperation(s) => s.clone(),
         }
     }
 }
@@ -501,6 +509,10 @@ pub struct EditModel {
     next_combo_id: u32,
     next_node_id: u32,
     next_member_id: u32,
+    /// Display settings (units, UCS).  Not engineering data: changing them
+    /// does not bump the revision, but they are part of the fingerprint so
+    /// the project shows as modified.
+    settings: ProjectSettings,
     revision: u64,
 }
 
@@ -527,6 +539,7 @@ impl EditModel {
             next_combo_id: 0,
             next_node_id: 0,
             next_member_id: 0,
+            settings: ProjectSettings::default(),
             revision: 0,
         }
     }
@@ -566,6 +579,7 @@ impl EditModel {
             next_combo_id,
             next_node_id,
             next_member_id,
+            settings: ProjectSettings::default(),
             revision: 0,
         }
     }
@@ -622,6 +636,7 @@ impl EditModel {
             next_combo_id: 0,
             next_node_id,
             next_member_id,
+            settings: ProjectSettings::default(),
             revision: 0,
         }
     }
@@ -632,6 +647,17 @@ impl EditModel {
     /// to detect stale analysis results without manual stale-flag bookkeeping.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Display settings (units, UCS, coordinate mode).
+    pub fn settings(&self) -> &ProjectSettings {
+        &self.settings
+    }
+
+    /// Replace the display settings.  Does **not** bump the revision (no
+    /// engineering data changes, so analysis results stay current).
+    pub fn set_settings(&mut self, settings: ProjectSettings) {
+        self.settings = settings;
     }
 
     fn bump_revision(&mut self) {
@@ -760,6 +786,8 @@ impl EditModel {
                 r.hash(&mut hasher);
             }
         }
+        // Display settings are saved with the project.
+        self.settings.hash(&mut hasher);
         std::hash::Hasher::finish(&hasher)
     }
 
