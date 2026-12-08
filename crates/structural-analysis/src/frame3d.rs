@@ -3512,6 +3512,16 @@ impl FrameModel3D {
         Ok(())
     }
 
+    /// Member loads.
+    pub fn member_loads(&self) -> &[FrameMemberLoad] {
+        &self.member_loads
+    }
+
+    /// Nodal loads `(node, dof, value)` in node frames.
+    pub fn nodal_forces(&self) -> &[(usize, usize, f64)] {
+        &self.nodal_forces
+    }
+
     /// Springs at nodes.
     pub fn springs(&self) -> &[NodeSpring3D] {
         &self.springs

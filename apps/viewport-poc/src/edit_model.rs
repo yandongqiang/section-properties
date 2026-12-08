@@ -2218,6 +2218,29 @@ impl EditModel {
         Ok(model)
     }
 
+    /// P8: self-weight member loads (global −Y) of every member, in model
+    /// member order (indices of the frame model).
+    pub fn self_weight_member_loads(
+        &self,
+    ) -> Result<Vec<Vec<structural_analysis::FrameMemberLoad>>, EditError> {
+        let case = self
+            .load_cases()
+            .first()
+            .ok_or(EditError::FrameModelBuild("no load case".into()))?
+            .id;
+        let mut model = self.to_frame_model_for_case(case)?;
+        let mut out = Vec::with_capacity(self.members.len());
+        for (idx, member) in self.members.iter().enumerate() {
+            let node_i = self
+                .node(member.node_i)
+                .ok_or(EditError::NodeNotFound(member.node_i))?;
+            let before = model.member_loads().len();
+            self.add_self_weight(&mut model, idx, member, node_i, [0.0, -1.0, 0.0])?;
+            out.push(model.member_loads()[before..].to_vec());
+        }
+        Ok(out)
+    }
+
     /// Append one member's self-weight line load to a `FrameModel3D`.
     ///
     /// Private helper for [`to_frame_model_for_case`](Self::to_frame_model_for_case):

@@ -960,6 +960,16 @@ pub(crate) fn result_rows(
                     sets.push((c.name.clone(), s("MV min"), &c.min));
                 }
             }
+            // P8: final-stage CS cases and the displayed stage step.
+            if let Some(st) = &an.stages {
+                for (n, r) in &st.cs_cases {
+                    sets.push((n.clone(), s("CS"), r));
+                }
+            }
+            if let Some((id, r)) = &an.stage_display {
+                let label = an.stages.as_ref().and_then(|st| st.step_label(*id as usize)).unwrap_or_default();
+                sets.push((label, s("CS step"), r));
+            }
             let mut rows = Vec::new();
             for (ni, node) in model.nodes().iter().enumerate() {
                 for (name, ty, r) in &sets {
@@ -979,6 +989,7 @@ pub(crate) fn result_rows(
             (h, rows)
         }
         T::InfluenceLine | T::MovingTracer => super::p7::result_rows(app, kind),
+        T::TendonLoss | T::CsHistory => super::p8::result_rows(app, kind),
         _ => (Vec::new(), Vec::new()),
     }
 }

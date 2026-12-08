@@ -790,6 +790,16 @@ pub(crate) fn result_rows(
             sets.push((c.name.clone(), s("MV min"), &c.min));
         }
     }
+    // P8: final-stage CS cases and the displayed stage step.
+    if let Some(st) = &an.stages {
+        for (n, r) in &st.cs_cases {
+            sets.push((n.clone(), s("CS"), r));
+        }
+    }
+    if let Some((id, r)) = &an.stage_display {
+        let label = an.stages.as_ref().and_then(|st| st.step_label(*id as usize)).unwrap_or_default();
+        sets.push((label, s("CS step"), r));
+    }
     match kind {
         T::ResultReaction => {
             let mut h = vec![s("Node"), s("Load"), s("Type")];

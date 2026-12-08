@@ -331,7 +331,7 @@ impl ViewportApp {
     }
 }
 
-fn comp_editor(ui: &mut egui::Ui, salt: &str, c: &mut CompSel) {
+pub(crate) fn comp_editor(ui: &mut egui::Ui, salt: &str, c: &mut CompSel) {
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt((salt, "kind"))
             .selected_text(KIND_LABELS[c.kind as usize])

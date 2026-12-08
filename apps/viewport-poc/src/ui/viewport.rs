@@ -1018,6 +1018,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // ── P7: traffic lanes, influence line, envelope, tracer ──
         super::nx::p7::draw_overlays(app, rect, &painter, w, h);
+        // ── P8: stage elements, tendon profiles ──
+        super::nx::p8::draw_overlays(app, rect, &painter, w, h);
 
         // ── Draw local axes for selected member (Software only; GPU triads) ──
         if !use_gpu {

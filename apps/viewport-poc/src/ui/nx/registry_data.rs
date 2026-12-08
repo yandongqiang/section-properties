@@ -97,10 +97,10 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Group",
                         &[
-                            todo("Structure Group", 7),
-                            todo("Boundary Group", 7),
-                            todo("Define Load Group", 7),
-                            todo("Tendon Group", 8),
+                            done("Structure Group", C::Stage(St::StructureGroup)).note("named element groups; activated / removed by construction stages (Tree Menu > Group)"),
+                            part("Boundary Group", C::Stage(St::BoundaryGroup), 8, "groups of support / spring nodes; links always follow their nodes; no per-group support release toggle"),
+                            part("Define Load Group", C::Stage(St::LoadGroup), 8, "a load group = the loads of whole static load cases (self weight applied per activated element); no per-load group assignment"),
+                            part("Tendon Group", C::Stage(St::TendonProfile), 8, "each tendon profile is stressed on its own (stage activation by name); no named tendon groups"),
                             todo("Change Boundary Group", 7),
                             todo("Change Load Group", 7),
                         ],
@@ -359,10 +359,10 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Material Properties",
                         &[
-                            part("Time Dependent Material", C::Properties(Pt::Material), 7, "placeholder only: code / RH / t_s stored on the material; creep & shrinkage functions in the construction-stage phase").sub(&["User Define", "Creep/Shrinkage", "Comp. Strength"]),
+                            part("Time Dependent Material", C::Stage(St::TdMaterial), 8, "JTG 3362-2018 App. C (tables or formula) and CEB-FIP 1990 creep / shrinkage, E(t) by βcc^0.5; every coefficient editable with reset + status; no user-defined φ(t) curves / fib 2010").sub(&["User Define", "Creep/Shrinkage", "Comp. Strength"]),
                             part("Material Properties", C::Properties(Pt::Material), 3, "Steel / Concrete DB (GB 50017, JTG 3362 verified, EN 1993 / 1992, ASTM) + User; no SRC / plastic data / other national codes"),
                             done("Change Property", C::Properties(Pt::Assign)).note("assign material / section to the selected elements; also drag & drop from Works > Properties"),
-                            todo("Material Link", 7),
+                            done("Material Link", C::Stage(St::TdLink)).note("time-dependent material ↔ model material (creep, shrinkage, comp. strength together)"),
                             todo("Plastic Material", 9),
                         ],
                     ),
@@ -543,21 +543,21 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Prestress Loads",
                         &[
-                            todo("Tendon Property", 8),
-                            todo("Tendon Profile", 8),
+                            part("Tendon Property", C::Stage(St::TendonProperty), 8, "internal post-tension strand: Ap, duct (Table 6.2.2 μ/κ), anchor (Table 6.2.3 slip), relaxation, σl6 and σl4 constants — all editable; no pretension / external / bars"),
+                            part("Tendon Profile", C::Stage(St::TendonProfile), 8, "2-D profile (x, e) along an element chain in local y or z, parabolic triples or straight; jacking begin / end / both; no 3-D spline / round / reference-line input"),
                             todo("Change Tendon Profile", 8),
                             todo("Tendon Location for Composite Section", 8),
-                            todo("Tendon Prestress Loads", 8),
+                            part("Tendon Prestress Loads", C::Stage(St::Stages), 8, "tendons are stressed in the stage that lists them (σcon from the property); equivalent loads with friction, anchorage set, elastic shortening; time-dependent losses over the stages"),
                             todo("Prestress Beam Loads", 8),
                             todo("Pretension Loads", 8),
                             todo("External Type Loadcase for Pretension", 8),
-                            todo("Approximate Estimate of Time Dependent Tendon Losses", 8),
+                            part("Approximate Estimate of Time Dependent Tendon Losses", C::OpenTable(TableKind::TendonLoss), 8, "JTG 3362 §6.2.6 / 6.2.7: σl5 with Table C.3.1 development, σl6 with σpc from prestress alone (partial); shown in the Tendon Loss table"),
                         ],
                     ),
                     panel(
                         "Prestress Load Tables",
                         &[
-                            todo("Prestress Load Tables", 8).sub(&["Prestress Loads Table", "Pretension Loads Table", "Tendon Prestress Loads Table"]),
+                            part("Prestress Load Tables", C::OpenTable(TableKind::TendonProfile), 8, "tendon property / profile tables; no pretension tables").sub(&["Prestress Loads Table", "Pretension Loads Table", "Tendon Prestress Loads Table"]),
                         ],
                     ),
                 ],
@@ -637,18 +637,18 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Construction Stage Data",
                         &[
-                            todo("Define Construction Stage", 7),
+                            done("Define Construction Stage", C::Stage(St::Stages)).note("activate / deactivate element (with age), boundary, load groups; tendons; duration; additional steps"),
                             todo("Composite Section for Construction Stage", 7),
                             todo("Time Loads for Construction Stage", 7),
                             todo("Set-Back Loads for Nonlinear Construction Stage", 7),
                             todo("Creep Coefficient for Construction Stage", 7),
-                            todo("Group Activation of Construction Stage", 7),
+                            part("Group Activation of Construction Stage", C::Stage(St::Stages), 8, "activation grid of the Define Construction Stage dialog (per stage)"),
                         ],
                     ),
                     panel(
                         "C.S Load Tables",
                         &[
-                            todo("C.S Load Tables", 7).sub(&["Time Loads for Construction Stage Table", "Creep Coefficient for Construction Stage Table"]),
+                            part("C.S Load Tables", C::OpenTable(TableKind::CsStage), 8, "construction stage and group tables; no time loads / creep coefficient tables").sub(&["Time Loads for Construction Stage Table", "Creep Coefficient for Construction Stage Table"]),
                         ],
                     ),
                 ],
@@ -737,7 +737,7 @@ pub const TABS: &[NxTab] = &[
                             todo("Heat of Hydration Analysis Control", 9),
                             part("Moving Load Analysis Control", C::Moving(Mv::Control), 9, "impact factor μ (JTG §4.3.2 from an eigen mode / user f, or fixed), 1.2·Pk for reactions, longitudinal reduction; exact lane-load / vehicle extremes over stations"),
                             todo("Nonlinear Analysis Control", 9),
-                            todo("Construction Stage Analysis Control", 7),
+                            part("Construction Stage Analysis Control", C::Stage(St::Control), 8, "creep / shrinkage / tendon time losses switches, log-uniform time steps; final stage → CS load cases in combinations; no nonlinear CS / tangential install / restart"),
                             todo("Boundary Change Assignment to Load Cases/Analyses", 7),
                         ],
                     ),
@@ -797,7 +797,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "C.S/Nonlinear",
                         &[
-                            todo("Stage/Step History Graph", 5),
+                            part("Stage/Step History Graph", C::Stage(St::History), 8, "cumulative reaction / displacement / beam end force over every stage step; no multi-function graphs / text output"),
                         ],
                     ),
                     panel(
@@ -873,7 +873,7 @@ pub const TABS: &[NxTab] = &[
                         "Bridge Girder / Tendon",
                         &[
                             todo("Bridge Girder Diagrams", 8),
-                            todo("Tendon Time-dependent Loss Graph", 8),
+                            part("Tendon Time-dependent Loss Graph", C::Stage(St::TendonProfile), 8, "final tendon stress along x drawn in the Tendon Profile dialog; loss table per station"),
                         ],
                     ),
                 ],

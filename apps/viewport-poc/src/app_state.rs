@@ -175,6 +175,10 @@ pub enum ActiveResult {
     Tracer,
     /// Minimum side of a combination with RS / moving terms — P7.
     CombinationMin,
+    /// Construction-stage step (id = step index) — P8.
+    Stage,
+    /// Final-stage CS case (id = index into `stage::CS_CASES`) — P8.
+    CsCase,
 }
 
 /// Analysis result paired with the model revision and solver backend it was
@@ -199,6 +203,10 @@ pub struct AnalysisResult {
     pub dynamics: crate::dynamics::DynamicResults,
     /// Moving-load results (P7; `None` without moving load cases).
     pub moving: Option<crate::moving::MovingResults>,
+    /// Construction-stage results (P8; `None` without stages).
+    pub stages: Option<crate::stage::StageResults>,
+    /// Display copy of the selected stage step (P8).
+    pub stage_display: Option<(u32, FrameAnalysisResult3D)>,
     solved_revision: u64,
     solved_backend: SolverBackend,
 }
@@ -239,6 +247,8 @@ impl AnalysisResult {
             combinations,
             dynamics: crate::dynamics::DynamicResults::default(),
             moving: None,
+            stages: None,
+            stage_display: None,
             solved_revision,
             solved_backend,
         }
@@ -294,6 +304,17 @@ impl AnalysisResult {
                 .iter()
                 .find(|c| c.combination == id)
                 .and_then(|c| c.min.as_ref()),
+            ActiveResult::Stage => self
+                .stage_display
+                .as_ref()
+                .filter(|(s, _)| *s == id.0)
+                .map(|(_, r)| r),
+            ActiveResult::CsCase => self
+                .stages
+                .as_ref()?
+                .cs_cases
+                .get(id.0 as usize)
+                .map(|(_, r)| r),
         }
     }
 
@@ -306,6 +327,7 @@ impl AnalysisResult {
         combos: &[ComboResult],
         dynamics: &crate::dynamics::DynamicResults,
         moving: Option<&crate::moving::MovingResults>,
+        stages: Option<&crate::stage::StageResults>,
         terms: &[ComboTerm],
         sub: &[(u32, f64)],
         dyn_terms: &[crate::moving::DynTerm],
@@ -335,6 +357,9 @@ impl AnalysisResult {
                 DynSource::Moving => {
                     let c = moving?.case(t.id)?;
                     Interval::range(&c.min, &c.max, t.factor)
+                }
+                DynSource::Cs => {
+                    Interval::value(&stages?.cs_cases.get(t.id as usize)?.1, t.factor)
                 }
             });
         }
@@ -625,6 +650,13 @@ impl Project {
     /// Select a P6 result (mode / buckling mode index, or RS case id).
     /// Ignored when it does not exist.
     pub fn set_active_dynamic(&mut self, kind: ActiveResult, id: u32) {
+        if kind == ActiveResult::Stage {
+            // P8: materialise the step's cumulative result for display.
+            if let Some(a) = self.analysis.as_mut() {
+                let r = a.stages.as_ref().and_then(|s| s.step_result(id as usize));
+                a.stage_display = r.map(|r| (id, r));
+            }
+        }
         if self
             .analysis
             .as_ref()
@@ -701,6 +733,14 @@ impl Project {
                     .iter()
                     .find(|c| c.combination == self.active_result_id)?;
                 format!("Combo {} (min)", c.name)
+            }
+            ActiveResult::Stage => {
+                let s = a.stages.as_ref()?;
+                format!("CS {}", s.step_label(self.active_result_id.0 as usize)?)
+            }
+            ActiveResult::CsCase => {
+                let s = a.stages.as_ref()?;
+                s.cs_cases.get(self.active_result_id.0 as usize)?.0.clone()
             }
         })
     }
@@ -812,6 +852,8 @@ impl Project {
         // moving-load cases may enter combinations (as ± / [min, max]).
         let dynamics = edit.run_dynamics(backend.to_selection(), p_delta)?;
         let moving = edit.run_moving(backend.to_selection(), dynamics.modal.as_ref())?;
+        // P8: construction stages (final-stage CS cases enter combinations).
+        let stages = edit.run_stages()?;
 
         // Combinations by linear superposition (exact for linear analysis).
         let mut combinations: Vec<ComboResult> = Vec::with_capacity(edit.n_combinations());
@@ -839,6 +881,7 @@ impl Project {
                     &combinations,
                     &dynamics,
                     moving.as_ref(),
+                    stages.as_ref(),
                     &combo.terms,
                     sub,
                     dyn_terms,
@@ -863,6 +906,7 @@ impl Project {
         let mut result = AnalysisResult::new(cases, combinations, revision, backend);
         result.dynamics = dynamics;
         result.moving = moving;
+        result.stages = stages;
         self.analysis = Some(result);
 
         // Keep the display selection valid: if the previously selected case

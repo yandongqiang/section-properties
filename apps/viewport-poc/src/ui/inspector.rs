@@ -620,6 +620,17 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     v.push((ActiveResult::Tracer, t.case, format!("Tracer: {n}")));
                 }
             }
+            // P8: construction-stage ends and the final CS cases.
+            if let Some(st) = &a.stages {
+                for i in st.stage_last_steps() {
+                    if let Some(l) = st.step_label(i) {
+                        v.push((ActiveResult::Stage, i as u32, format!("CS: {l}")));
+                    }
+                }
+                for (k, (n, _)) in st.cs_cases.iter().enumerate() {
+                    v.push((ActiveResult::CsCase, k as u32, n.clone()));
+                }
+            }
             for c in &a.combinations {
                 if c.min.is_some() {
                     v.push((

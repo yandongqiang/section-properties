@@ -471,3 +471,143 @@ fn validation_errors() {
     sm.stages[0].extra_steps = vec![3.0]; // beyond duration 0
     assert!(sm.validate().is_err());
 }
+
+#[test]
+fn parabolic_tendon_equivalent_load_is_8pe_over_l2() {
+    use structural_analysis::stage::{TendonSpan, tendon_packet};
+    // One 20 m member, P = 2000 kN, e = 0 at the ends, −0.5 m at midspan
+    // (local y = global Z here).
+    let mut base = FrameModel3D::new();
+    let (_n, m) = chain(&mut base, &lin(0.0, 20.0, 1), sec());
+    let p = 2000.0;
+    let pk = tendon_packet(
+        &base,
+        &[TendonSpan {
+            member: m[0],
+            dir: 1,
+            e: [0.0, -0.5, 0.0],
+            p: [p, p],
+        }],
+    )
+    .unwrap();
+    let w = 8.0 * p * 0.5 / 400.0; // 20 kN/m upward
+    match pk.member[..] {
+        [FrameMemberLoad::LinearY { q_i, q_j, .. }] => {
+            assert!(
+                (q_i - w).abs() < 1e-9 && (q_j - w).abs() < 1e-9,
+                "{q_i} {q_j}"
+            );
+        }
+        ref other => panic!("{other:?}"),
+    }
+    // Anchor forces: ±P along X and the vertical P·e' = ∓P·4f/L = ∓200 kN.
+    let (ni, fi) = pk.nodal[0];
+    let (_nj, fj) = pk.nodal[1];
+    assert_eq!(ni, 0);
+    assert!((fi[0] - p).abs() < 1e-9 && (fj[0] + p).abs() < 1e-9);
+    assert!(
+        (fi[2] + 200.0).abs() < 1e-9 && (fj[2] + 200.0).abs() < 1e-9,
+        "{fi:?} {fj:?}"
+    );
+    // Self-equilibrated: ΣFz = 20·20 − 200 − 200 = 0.
+    assert!((w * 20.0 + fi[2] + fj[2]).abs() < 1e-9);
+}
+
+#[test]
+fn tendon_packet_is_self_equilibrated_with_friction_and_eccentric_ends() {
+    use structural_analysis::stage::{TendonSpan, tendon_packet};
+    let mut base = FrameModel3D::new();
+    let (nodes, m) = chain(&mut base, &lin(0.0, 30.0, 3), sec());
+    // Eccentric anchors (0.3 m above), sagging to −0.6, varying force.
+    let path = [
+        TendonSpan {
+            member: m[0],
+            dir: 1,
+            e: [0.3, -0.2, -0.5],
+            p: [3000.0, 2900.0],
+        },
+        TendonSpan {
+            member: m[1],
+            dir: 1,
+            e: [-0.5, -0.6, -0.5],
+            p: [2900.0, 2800.0],
+        },
+        TendonSpan {
+            member: m[2],
+            dir: 1,
+            e: [-0.5, -0.2, 0.3],
+            p: [2800.0, 2700.0],
+        },
+    ];
+    let pk = tendon_packet(&base, &path).unwrap();
+    // Sum of forces (X, Z) and moment about Y at the origin.
+    let (mut fx, mut fz, mut my) = (0.0, 0.0, 0.0);
+    let xs = lin(0.0, 30.0, 3);
+    for (n, f) in &pk.nodal {
+        let x = xs[nodes.iter().position(|k| k == n).unwrap()];
+        fx += f[0];
+        fz += f[2];
+        // M_Y = z·Fx − x·Fz (z = 0 on the axis).
+        my += f[4] - x * f[2];
+    }
+    for l in &pk.member {
+        let i = l.member_idx();
+        let x0 = xs[i];
+        match *l {
+            FrameMemberLoad::UniformAxial { q_x, .. } => fx += q_x * 10.0,
+            FrameMemberLoad::LinearY { q_i, q_j, .. } => {
+                let r = (q_i + q_j) / 2.0 * 10.0;
+                let xc = x0 + 10.0 * (q_i + 2.0 * q_j) / (3.0 * (q_i + q_j));
+                fz += r;
+                my -= xc * r;
+            }
+            ref o => panic!("{o:?}"),
+        }
+    }
+    assert!(
+        fx.abs() < 1e-6 && fz.abs() < 1e-6 && my.abs() < 1e-5,
+        "{fx} {fz} {my}"
+    );
+    // Applied to a simply supported beam: reactions vanish (internal load).
+    let mut bnd = planar(nodes.len());
+    bnd.push(fix(nodes[0], true, true, false));
+    bnd.push(fix(nodes[3], false, true, false));
+    let sm = StagedModel {
+        member_law: vec![None; m.len()],
+        tendons: vec![StageTendon {
+            loads: pk,
+            remaining: vec![],
+        }],
+        stages: vec![ConstructionStage {
+            name: "PS".into(),
+            activate_members: m.iter().map(|&k| (k, 7.0)).collect(),
+            activate_boundaries: (0..bnd.len()).collect(),
+            activate_tendons: vec![0],
+            ..Default::default()
+        }],
+        boundaries: bnd,
+        base,
+        ..Default::default()
+    };
+    let r = sm.analyze().unwrap();
+    let t = r.stage_total(0).unwrap();
+    for n in [nodes[0], nodes[3]] {
+        for d in [0, 2] {
+            assert!(
+                t.r[n * 6 + d].abs() < 1e-6,
+                "reaction {n}/{d} = {}",
+                t.r[n * 6 + d]
+            );
+        }
+    }
+    // Concrete axial force = −P at each member (determinate).
+    let f = r.to_result(t).member_end_forces;
+    assert!((f[m[1]][0] - 2900.0).abs() < 1e-6, "{:?}", f[m[1]]);
+    // Moment at midspan = −P·e (primary only, determinate): P = 2850 at the
+    // middle of member 1? use the i end of member 1: M = P·e = 2900·(−0.5).
+    assert!(
+        (f[m[1]][5].abs() - 2900.0 * 0.5).abs() < 1e-6,
+        "{:?}",
+        f[m[1]]
+    );
+}

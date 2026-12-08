@@ -73,7 +73,7 @@ pub fn tree_tab_body(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .show(ui, |ui| match app.tree_tab {
             TreeTab::Menu => menu_tree(app, ui),
             TreeTab::Tables => tables_tree(app, ui),
-            TreeTab::Group => group_tree(ui),
+            TreeTab::Group => group_tree(app, ui),
             TreeTab::Works => {}
         });
 }
@@ -190,22 +190,49 @@ fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
         });
 }
 
-fn group_tree(ui: &mut egui::Ui) {
-    for name in [
-        "Structure Group",
-        "Boundary Group",
-        "Load Group",
-        "Tendon Group",
-    ] {
-        egui::CollapsingHeader::new(
-            egui::RichText::new(format!("\u{25cb} {name}")).color(ui.visuals().weak_text_color()),
-        )
-        .id_salt(("nx_group", name))
-        .show(ui, |ui| {
-            ui.label(theme::small(
-                "Not implemented (planned P8: construction stages)",
-            ));
-        });
+fn group_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    use super::p8::StageTool as St;
+    let Some(model) = app.project.model.as_ref() else {
+        ui.label(theme::small("No model loaded"));
+        return;
+    };
+    let cs = model.construction().clone();
+    let mut open = None;
+    let sections: [(&str, St, Vec<String>); 4] = [
+        ("Structure Group", St::StructureGroup, cs.structure_groups.iter().map(|g| format!("{} ({} elements)", g.name, g.ids.len())).collect()),
+        ("Boundary Group", St::BoundaryGroup, cs.boundary_groups.iter().map(|g| format!("{} ({} nodes)", g.name, g.ids.len())).collect()),
+        ("Load Group", St::LoadGroup, cs.load_groups.iter().map(|g| format!("{} ({} cases)", g.name, g.cases.len())).collect()),
+        ("Tendon Group", St::TendonProfile, cs.tendons.profiles.iter().map(|t| format!("{} ({})", t.name, t.property)).collect()),
+    ];
+    for (name, tool, items) in sections {
+        egui::CollapsingHeader::new(format!("{name} ({})", items.len()))
+            .id_salt(("nx_group", name))
+            .default_open(!items.is_empty())
+            .show(ui, |ui| {
+                for it in &items {
+                    if ui.selectable_label(false, it).clicked() {
+                        open = Some(tool);
+                    }
+                }
+                if ui.small_button("Edit…").clicked() {
+                    open = Some(tool);
+                }
+            });
+    }
+    if !cs.stages.is_empty() {
+        egui::CollapsingHeader::new(format!("Construction Stages ({})", cs.stages.len()))
+            .id_salt("nx_group_cs")
+            .default_open(true)
+            .show(ui, |ui| {
+                for s in &cs.stages {
+                    if ui.selectable_label(false, format!("{} ({} d)", s.name, super::p2::fmt_num(s.duration))).clicked() {
+                        open = Some(St::Stages);
+                    }
+                }
+            });
+    }
+    if let Some(t) = open {
+        app.open_stage_tool(t);
     }
 }
 
@@ -259,10 +286,18 @@ pub enum TableKind {
     MovingCase,
     InfluenceLine,
     MovingTracer,
+    /// P8 construction-stage tables.
+    CsGroup,
+    CsStage,
+    TimeDependent,
+    TendonProperty,
+    TendonProfile,
+    TendonLoss,
+    CsHistory,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 37] = [
+    pub const ALL: [TableKind; 44] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -300,6 +335,13 @@ impl TableKind {
         TableKind::MovingCase,
         TableKind::InfluenceLine,
         TableKind::MovingTracer,
+        TableKind::CsGroup,
+        TableKind::CsStage,
+        TableKind::TimeDependent,
+        TableKind::TendonProperty,
+        TableKind::TendonProfile,
+        TableKind::TendonLoss,
+        TableKind::CsHistory,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -314,6 +356,8 @@ impl TableKind {
                 | TableKind::BucklingFactor
                 | TableKind::InfluenceLine
                 | TableKind::MovingTracer
+                | TableKind::TendonLoss
+                | TableKind::CsHistory
         )
     }
 
@@ -356,6 +400,13 @@ impl TableKind {
             TableKind::MovingCase => "Moving Load Cases Table",
             TableKind::InfluenceLine => "Influence Line Result Table",
             TableKind::MovingTracer => "Moving Tracer Result Table",
+            TableKind::CsGroup => "Group Table",
+            TableKind::CsStage => "Construction Stage Table",
+            TableKind::TimeDependent => "Time Dependent Material Table",
+            TableKind::TendonProperty => "Tendon Property Table",
+            TableKind::TendonProfile => "Tendon Profile Table",
+            TableKind::TendonLoss => "Tendon Loss Result Table",
+            TableKind::CsHistory => "Construction Stage Step Table",
         }
     }
 }
@@ -495,7 +546,14 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::Participation
         | TableKind::BucklingFactor
         | TableKind::InfluenceLine
-        | TableKind::MovingTracer => (Vec::new(), Vec::new()),
+        | TableKind::MovingTracer
+        | TableKind::TendonLoss
+        | TableKind::CsHistory => (Vec::new(), Vec::new()),
+        TableKind::CsGroup
+        | TableKind::CsStage
+        | TableKind::TimeDependent
+        | TableKind::TendonProperty
+        | TableKind::TendonProfile => super::p8::model_rows(model, kind),
         TableKind::SpectrumFunction => super::p6::model_rows(model),
         TableKind::TrafficLane | TableKind::Vehicle | TableKind::MovingCase => {
             super::p7::model_rows(model, kind)

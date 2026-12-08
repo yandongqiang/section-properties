@@ -258,6 +258,12 @@ pub struct LoadsData {
         skip_serializing_if = "crate::moving::MovingLoadData::is_default"
     )]
     pub moving: crate::moving::MovingLoadData,
+    /// P8 construction stages, groups, time-dependent materials, tendons.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::stage::ConstructionData::is_default"
+    )]
+    pub stage: crate::stage::ConstructionData,
 }
 
 impl LoadsData {
@@ -328,6 +334,7 @@ impl LoadsData {
             c.dyn_terms.retain(|t| match t.source {
                 crate::moving::DynSource::Rs => rs.contains(&t.id),
                 crate::moving::DynSource::Moving => mv.contains(&t.id),
+                crate::moving::DynSource::Cs => (t.id as usize) < crate::stage::CS_CASES.len(),
             });
         }
     }
@@ -485,6 +492,10 @@ impl LoadsData {
                         self.analysis.rs_cases.iter().any(|r| r.id == t.id)
                     }
                     crate::moving::DynSource::Moving => self.moving.case(t.id).is_some(),
+                    crate::moving::DynSource::Cs => {
+                        !self.stage.stages.is_empty()
+                            && (t.id as usize) < crate::stage::CS_CASES.len()
+                    }
                 };
                 if !ok {
                     return Err(format!(

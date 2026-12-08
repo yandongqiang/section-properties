@@ -598,6 +598,9 @@ pub enum DynSource {
     Rs,
     /// Moving-load case ([min, max]).
     Moving,
+    /// Construction-stage final-stage case (P8; id = index into
+    /// [`crate::stage::CS_CASES`]).
+    Cs,
 }
 
 impl DynSource {
@@ -605,6 +608,7 @@ impl DynSource {
         match self {
             DynSource::Rs => "RS",
             DynSource::Moving => "MV",
+            DynSource::Cs => "CS",
         }
     }
 }

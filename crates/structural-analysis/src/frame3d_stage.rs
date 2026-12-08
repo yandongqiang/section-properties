@@ -967,3 +967,126 @@ fn append(a: &mut LoadPacket, b: &LoadPacket) {
     a.nodal.extend(b.nodal.iter().cloned());
     a.member.extend(b.member.iter().cloned());
 }
+
+/// One member of a tendon path: parabolic eccentricity through `e = [i,
+/// mid, j]` in local axis `dir` (1 = y, 2 = z) and the tendon force at the
+/// i and j ends (linear in between, e.g. after friction losses).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TendonSpan {
+    /// Base-model member index.
+    pub member: usize,
+    /// Local axis of the eccentricity: 1 = y, 2 = z.
+    pub dir: usize,
+    /// Eccentricity at the i end, the midpoint and the j end (m).
+    pub e: [f64; 3],
+    /// Tendon force at the i and j ends (N, tension positive).
+    pub p: [f64; 2],
+}
+
+/// Equivalent loads on the concrete of a tendon along `path` (any number of
+/// members, each with its own parabola and force variation).
+///
+/// Per member the tendon acts on the concrete with `d(P·t)/ds` along its
+/// length plus `±P·t` at the member ends (cut forces of adjacent members
+/// cancel except for kinks; the anchorages are the free ends).  With
+/// `e(x)` the parabola and `P(x)` linear:
+///
+/// * axial `q_x = P′` (friction drag),
+/// * transverse `q = (P·e′)′ + e′·P′` — the second term is the distributed
+///   moment `−e·P′` of the eccentric drag converted to an equivalent
+///   transverse load (consistent for Euler–Bernoulli beams, with end
+///   forces `∓e·P′`),
+/// * end forces / moments `P·t` and `P·e` (applied to the nodes in global
+///   axes, so member forces are reported inside the member).
+///
+/// For a constant force and a parabola with sag `f` this is the classic
+/// `w = 8·P·f/L²` plus the anchorage forces `P`, `P·e′`, `P·e`.
+///
+/// # Errors
+///
+/// Out-of-range member or a bad axis.
+pub fn tendon_packet(base: &FrameModel3D, path: &[TendonSpan]) -> Result<LoadPacket, FemError> {
+    let mut out = LoadPacket::default();
+    for s in path {
+        if s.member >= base.n_members() || !(s.dir == 1 || s.dir == 2) {
+            return Err(FemError::InvalidInput(format!(
+                "tendon span on member {} / axis {} is invalid",
+                s.member, s.dir
+            )));
+        }
+        let el = &base.members[s.member];
+        let pi = base.nodes[el.node_i].coords();
+        let pj = base.nodes[el.node_j].coords();
+        let len = el.length(pi, pj);
+        let [ei, em, ej] = s.e;
+        let c = 2.0 * (ei - 2.0 * em + ej) / (len * len);
+        let b = (ej - ei) / len - c * len;
+        let d0 = b;
+        let d1 = b + 2.0 * c * len;
+        let [p0, p1] = s.p;
+        let dp = (p1 - p0) / len;
+        // Transverse line load at both ends: (P e')' + e' P' = 2 P' e' + 2 c P.
+        let q0 = 2.0 * dp * d0 + 2.0 * c * p0;
+        let q1 = 2.0 * dp * d1 + 2.0 * c * p1;
+        let m = s.member;
+        if dp != 0.0 {
+            out.member.push(FrameMemberLoad::UniformAxial {
+                member_idx: m,
+                q_x: dp,
+            });
+        }
+        if q0 != 0.0 || q1 != 0.0 {
+            out.member.push(if s.dir == 1 {
+                FrameMemberLoad::LinearY {
+                    member_idx: m,
+                    q_i: q0,
+                    q_j: q1,
+                }
+            } else {
+                FrameMemberLoad::LinearZ {
+                    member_idx: m,
+                    q_i: q0,
+                    q_j: q1,
+                }
+            });
+        }
+        // End actions in local axes: force (x, transverse) and moment.
+        let mut f = [0.0; 12];
+        let t = s.dir; // transverse slot
+        f[0] = p0;
+        f[t] = p0 * d0 + ei * dp;
+        f[6] = -p1;
+        f[6 + t] = -p1 * d1 - ej * dp;
+        if s.dir == 1 {
+            f[5] = -ei * p0;
+            f[11] = ej * p1;
+        } else {
+            f[4] = ei * p0;
+            f[10] = -ej * p1;
+        }
+        let (x, y, z) = el.local_axes(pi, pj)?;
+        for (end, node) in [(0usize, el.node_i), (6usize, el.node_j)] {
+            let mut g = [0.0; 6];
+            for blk in 0..2 {
+                let o = end + blk * 3;
+                for k in 0..3 {
+                    g[blk * 3 + k] = f[o] * x[k] + f[o + 1] * y[k] + f[o + 2] * z[k];
+                }
+            }
+            let g = match base.node_axes(node) {
+                None => g,
+                Some(r) => {
+                    let mut o = [0.0; 6];
+                    for blk in 0..2 {
+                        for a in 0..3 {
+                            o[blk * 3 + a] = (0..3).map(|c| r[a][c] * g[blk * 3 + c]).sum();
+                        }
+                    }
+                    o
+                }
+            };
+            out.nodal.push((node, g));
+        }
+    }
+    Ok(out)
+}
