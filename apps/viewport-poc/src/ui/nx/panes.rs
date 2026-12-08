@@ -208,6 +208,10 @@ pub enum TableKind {
     Node,
     Element,
     Section,
+    /// Material library (P3, editable).
+    MaterialLib,
+    /// Section library (P3, editable).
+    SectionLib,
     Support,
     NodalLoad,
     BeamLoad,
@@ -217,10 +221,12 @@ pub enum TableKind {
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 9] = [
+    pub const ALL: [TableKind; 11] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
+        TableKind::MaterialLib,
+        TableKind::SectionLib,
         TableKind::Support,
         TableKind::NodalLoad,
         TableKind::BeamLoad,
@@ -233,7 +239,9 @@ impl TableKind {
         match self {
             TableKind::Node => "Node Table",
             TableKind::Element => "Element Table",
-            TableKind::Section => "Section Table",
+            TableKind::Section => "Element Property Table",
+            TableKind::MaterialLib => "Material Table",
+            TableKind::SectionLib => "Section Table",
             TableKind::Support => "Support Table",
             TableKind::NodalLoad => "Nodal Load Table",
             TableKind::BeamLoad => "Beam Load (Uniform) Table",
@@ -263,7 +271,10 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     ui.selectable_value(&mut app.table_kind, k, k.label());
                 }
             });
-        let editable = matches!(app.table_kind, TableKind::Node | TableKind::Element);
+        let editable = matches!(
+            app.table_kind,
+            TableKind::Node | TableKind::Element | TableKind::MaterialLib | TableKind::SectionLib
+        );
         ui.label(
             theme::small(if editable { "Editable" } else { "Read-only" })
                 .color(ui.visuals().weak_text_color()),
@@ -286,6 +297,8 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     match app.table_kind {
         TableKind::Node => return super::p2::editable_table(app, ui, true),
         TableKind::Element => return super::p2::editable_table(app, ui, false),
+        TableKind::MaterialLib => return super::p3::property_table(app, ui, true),
+        TableKind::SectionLib => return super::p3::property_table(app, ui, false),
         _ => {}
     }
     let (header, rows) = table_rows(model, app.table_kind);
@@ -342,6 +355,15 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
     let h = |name: &str, q: Quantity| u.header(name, q);
     let s = |t: &str| t.to_string();
     match kind {
+        TableKind::MaterialLib | TableKind::SectionLib => {
+            let (header, rows) = super::p3::property_rows(model, kind == TableKind::MaterialLib);
+            (
+                header,
+                rows.into_iter()
+                    .map(|(id, cells)| std::iter::once(id.to_string()).chain(cells).collect())
+                    .collect(),
+            )
+        }
         TableKind::Node => (
             vec![
                 s("Node"),

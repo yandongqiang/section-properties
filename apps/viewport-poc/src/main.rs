@@ -138,6 +138,8 @@ struct ViewportApp {
     classic_chrome: bool,
     /// Civil NX P2 windows (unit system, UCS, modeling ops, query, table edit).
     p2: ui::nx::p2::P2State,
+    /// Civil NX P3 windows (material, section, tapered group, assign).
+    p3: ui::nx::p3::P3State,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -340,6 +342,7 @@ impl eframe::App for ViewportApp {
         ui::dialogs::show_unsaved_dialog(self, ctx);
         ui::nx::ribbon::show_placeholder_dialog(self, ctx);
         ui::nx::p2::show_windows(self, ctx);
+        ui::nx::p3::show_windows(self, ctx);
 
         // ── Centre: active module content + centre-scoped dock ───────────
         // Must be last: the root `CentralPanel` claims the remaining region
@@ -487,6 +490,8 @@ fn main() -> eframe::Result {
             app.left_panel_collapsed = layout.tree_collapsed;
             #[cfg(debug_assertions)]
             ui::nx::p2::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p3::apply_demo(&mut app);
             // Phase 159-D: the right panel reopens on the mode the user left
             // it on (an additive layout field; absent → default).  The centre
             // is driven by the work module, which is not persisted.
@@ -496,6 +501,8 @@ fn main() -> eframe::Result {
                     .push(AppMessage::warning(format!("Settings: {warning}")));
             }
             ui::layout::install_restored(&cc.egui_ctx, layout);
+            #[cfg(debug_assertions)]
+            ui::nx::p3::demo_ctx(&cc.egui_ctx);
             match gl_status {
                 Ok(()) => app.messages.push(AppMessage::info(
                     "GPU viewport renderer ready (depth-tested 3-D view).",

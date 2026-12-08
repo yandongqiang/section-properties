@@ -23,6 +23,7 @@
 //! dump_nx_feature_map -- --ignored`.
 
 pub mod p2;
+pub mod p3;
 pub mod panes;
 pub mod registry;
 pub mod ribbon;

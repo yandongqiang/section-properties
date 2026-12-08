@@ -81,18 +81,27 @@ pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
 
             let selection = app.selected.clone();
             let mut clicked: Option<SelectionState> = None;
+            let mut dropped: Option<(viewport_poc::edit_model::MemberId, super::nx::p3::PropDrag)> = None;
+            let mut edit_prop: Option<super::nx::p3::PropDrag> = None;
 
             if let Some(model) = app.project.model.as_ref() {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        clicked = render_tree(ui, model, &selection);
+                        clicked = render_tree(ui, model, &selection, &mut dropped);
+                        edit_prop = super::nx::p3::works_properties_branch(ui, model);
                     });
             } else {
                 ui.label("No model loaded");
             }
 
-            // Phase P6: modifier-aware tree clicks, matching the viewport
+            if let Some((target, drag)) = dropped {
+                app.assign_dropped(target, drag);
+            }
+            if let Some(what) = edit_prop {
+                app.edit_prop(what);
+            }
+                        // Phase P6: modifier-aware tree clicks, matching the viewport
             // (plain = replace, Shift = toggle, Ctrl/Cmd = add).
             if let Some(sel) = clicked {
                 let mods = ctx.input(|i| i.modifiers);
@@ -126,11 +135,12 @@ fn render_tree(
     ui: &mut egui::Ui,
     model: &EditModel,
     selection: &SelectionSet,
+    dropped: &mut Option<(viewport_poc::edit_model::MemberId, super::nx::p3::PropDrag)>,
 ) -> Option<SelectionState> {
     let mut clicked: Option<SelectionState> = None;
 
     nodes_branch(ui, model, selection, &mut clicked);
-    members_branch(ui, model, selection, &mut clicked);
+    members_branch(ui, model, selection, &mut clicked, dropped);
     supports_branch(ui, model, selection, &mut clicked);
     loads_branch(ui, model, selection, &mut clicked);
 
@@ -179,6 +189,7 @@ fn members_branch(
     model: &EditModel,
     selection: &SelectionSet,
     clicked: &mut Option<SelectionState>,
+    dropped: &mut Option<(viewport_poc::edit_model::MemberId, super::nx::p3::PropDrag)>,
 ) {
     egui::CollapsingHeader::new(format!("Members ({})", model.n_members()))
         .default_open(true)
@@ -201,17 +212,29 @@ fn members_branch(
                     Some(_) => " [\u{25cb}i+j]".to_string(),
                     None => String::new(),
                 };
+                // P3: assigned section name (Civil NX shows it in the tree).
+                let sec_label = member
+                    .section_id
+                    .and_then(|id| model.section_prop(id))
+                    .map(|s| format!(" \u{00b7} {}", s.name))
+                    .unwrap_or_default();
                 let text = format!(
-                    "M{}: N{} \u{2192} N{}{}{}{}",
+                    "M{}: N{} \u{2192} N{}{}{}{}{}",
                     member.id.0,
                     member.node_i.0,
                     member.node_j.0,
                     load_label,
                     point_label,
-                    release_label
+                    release_label,
+                    sec_label
                 );
-                if ui.selectable_label(is_sel, text).clicked() {
+                let resp = ui.selectable_label(is_sel, text);
+                if resp.clicked() {
                     *clicked = Some(SelectionState::Member(member.id));
+                }
+                // Drop target for a material / section dragged from Works › Properties.
+                if let Some(p) = resp.dnd_release_payload::<super::nx::p3::PropDrag>() {
+                    *dropped = Some((member.id, *p));
                 }
             }
         });

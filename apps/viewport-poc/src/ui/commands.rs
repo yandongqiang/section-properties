@@ -169,6 +169,10 @@ pub enum Command {
     /// Open the Query window for the selection.
     Query,
 
+    // ── Properties (Civil NX P3) ──
+    /// Open a Properties-tab dialog.
+    Properties(super::nx::p3::PropTool),
+
     // ── Workspace ──
     /// Switch the active work module.
     SwitchModule(WorkModule),
@@ -208,7 +212,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 89] = [
+    pub const ALL: [Command; 95] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -282,6 +286,13 @@ impl Command {
         Command::ModelTool(super::nx::p2::ModelOp::RemoveDuplicates),
         Command::ModelTool(super::nx::p2::ModelOp::ChangeElementParams),
         Command::Query,
+        // Properties
+        Command::Properties(super::nx::p3::PropTool::Material),
+        Command::Properties(super::nx::p3::PropTool::Section),
+        Command::Properties(super::nx::p3::PropTool::TaperedGroup),
+        Command::Properties(super::nx::p3::PropTool::Assign),
+        Command::OpenTable(super::nx::panes::TableKind::MaterialLib),
+        Command::OpenTable(super::nx::panes::TableKind::SectionLib),
         // Workspace
         Command::SwitchModule(WorkModule::Model),
         Command::SwitchModule(WorkModule::Section),
@@ -352,6 +363,7 @@ impl Command {
             Command::ToggleCoordSystem => "project.gcs_ucs".into(),
             Command::ModelTool(op) => format!("node_element.{}", slug(op.label())),
             Command::Query => "query.query".into(),
+            Command::Properties(t) => format!("properties.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -410,6 +422,7 @@ impl Command {
             Command::ToggleCoordSystem => "GCS / UCS".into(),
             Command::ModelTool(op) => op.label().into(),
             Command::Query => "Query Nodes / Elements".into(),
+            Command::Properties(t) => t.label().into(),
             Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
@@ -464,7 +477,8 @@ impl Command {
             | Command::DefineUcs
             | Command::ToggleCoordSystem
             | Command::ModelTool(_)
-            | Command::Query => CommandCategory::Edit,
+            | Command::Query
+            | Command::Properties(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -550,7 +564,8 @@ impl ViewportApp {
             | Command::DefineUcs
             | Command::ToggleCoordSystem
             | Command::ModelTool(_)
-            | Command::Query => self.project.model.is_none().then_some("No model loaded"),
+            | Command::Query
+            | Command::Properties(_) => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
@@ -671,6 +686,7 @@ impl ViewportApp {
             Command::ToggleCoordSystem => self.toggle_coord_system(),
             Command::ModelTool(op) => self.open_model_op(op),
             Command::Query => self.p2.query_open = true,
+            Command::Properties(t) => self.open_prop_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

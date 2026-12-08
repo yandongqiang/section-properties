@@ -359,9 +359,9 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Material Properties",
                         &[
-                            todo("Time Dependent Material", 7).sub(&["User Define", "Creep/Shrinkage", "Comp. Strength"]),
-                            part("Material Properties", C::SwitchModule(M::Model), 3, "E / G / density per element; no material database"),
-                            todo("Change Property", 3),
+                            part("Time Dependent Material", C::Properties(Pt::Material), 7, "placeholder only: code / RH / t_s stored on the material; creep & shrinkage functions in the construction-stage phase").sub(&["User Define", "Creep/Shrinkage", "Comp. Strength"]),
+                            part("Material Properties", C::Properties(Pt::Material), 3, "Steel / Concrete DB (GB 50017, JTG 3362 verified, EN 1993 / 1992, ASTM) + User; no SRC / plastic data / other national codes"),
+                            done("Change Property", C::Properties(Pt::Assign)).note("assign material / section to the selected elements; also drag & drop from Works > Properties"),
                             todo("Material Link", 7),
                             todo("Plastic Material", 9),
                         ],
@@ -369,10 +369,10 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Section Properties",
                         &[
-                            part("Section Data", C::SwitchModule(M::Section), 3, "section builder (section-properties crate) + A / Iy / Iz / J per element; no section DB / PSC / tapered").sub(&["Section Properties - Common", "Section Properties - DB/User", "Section Properties - Value", "Section Properties - SRC", "Section Properties - Combined", "Section Properties - PSC", "Section Properties - Tapered", "Section Properties - Composite", "Section Properties - Steel Girder"]),
-                            todo("Section Manager", 3).sub(&["Element Stiffness Scale Factor", "Section Manager - Stiffness", "Section Manager - Reinforcements", "Section Manager - Stress Points", "Plate Stiffness Scale Factor", "Virtual Section Definition"]),
+                            part("Section Data", C::Properties(Pt::Section), 3, "DB (crate tables) / User (8 shapes) / Value / PSC 1Cell-2Cell-nCell-T-I / Tapered, preview + crate properties, J estimate + FEM refine; no SRC / Combined / Composite / Steel Girder").sub(&["Section Properties - Common", "Section Properties - DB/User", "Section Properties - Value", "Section Properties - SRC", "Section Properties - Combined", "Section Properties - PSC", "Section Properties - Tapered", "Section Properties - Composite", "Section Properties - Steel Girder"]),
+                            todo("Section Manager", 8).note("library listing is in the Section Table; stiffness factors / reinforcement / stress points later").sub(&["Element Stiffness Scale Factor", "Section Manager - Stiffness", "Section Manager - Reinforcements", "Section Manager - Stress Points", "Plate Stiffness Scale Factor", "Virtual Section Definition"]),
                             todo("Thickness", 9).note("needs plate elements"),
-                            todo("Tapered Section Group", 3),
+                            part("Tapered Section Group", C::Properties(Pt::TaperedGroup), 3, "element chain, d(t) = di + (dj - di) t^n, symmetric option; solver uses a prismatic equivalent per element"),
                             todo("Effective Width Scale Factor", 8),
                         ],
                     ),
@@ -395,7 +395,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Property Tables",
                         &[
-                            part("Property Tables", C::OpenTable(TableKind::Section), 3, "per-element section table only").sub(&["Material Table", "Section Table", "Thickness Table", "Change Element Dependent Material Property Table", "Inelastic Hinge Property Table", "Plate Stiffness Scale Factor Table", "Effective Width Scale Factor Table"]),
+                            part("Property Tables", C::OpenTable(TableKind::SectionLib), 3, "Material / Section tables (editable) + Element Property table; no thickness / inelastic / scale-factor tables").sub(&["Material Table", "Section Table", "Thickness Table", "Change Element Dependent Material Property Table", "Inelastic Hinge Property Table", "Plate Stiffness Scale Factor Table", "Effective Width Scale Factor Table"]),
                         ],
                     ),
                 ],
