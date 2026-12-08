@@ -13,6 +13,9 @@ use std::collections::HashMap;
 use crate::ucs::ProjectSettings;
 
 mod ops;
+mod props;
+
+pub use crate::properties::{MaterialId, SectionId};
 pub use ops::{CopyMode, ElementParamChange, NumberingOrder};
 
 use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};
@@ -73,6 +76,12 @@ pub struct EditMember {
     /// A released rotation transmits no moment at that end (a pin) — see
     /// [`EndReleases3D`].  Default: fully rigid.
     pub releases: [bool; 6],
+    /// Assigned material (Civil NX P3).  When set, `E`, `G` and `density`
+    /// follow the material; a direct section / density edit clears it.
+    pub material: Option<MaterialId>,
+    /// Assigned section (Civil NX P3).  When set, `A`, `Iy`, `Iz`, `J`
+    /// follow the section's computed values.
+    pub section_id: Option<SectionId>,
 }
 
 /// A named static load case (one independent pattern of loads).
@@ -513,6 +522,12 @@ pub struct EditModel {
     /// does not bump the revision, but they are part of the fingerprint so
     /// the project shows as modified.
     settings: ProjectSettings,
+    /// Material library (Civil NX *Material Properties*).
+    materials: Vec<crate::properties::MaterialProp>,
+    /// Section library (Civil NX *Section Properties*).
+    sections: Vec<crate::properties::SectionProp>,
+    /// Tapered section groups.
+    tapered_groups: Vec<crate::properties::TaperedGroup>,
     revision: u64,
 }
 
@@ -540,6 +555,9 @@ impl EditModel {
             next_node_id: 0,
             next_member_id: 0,
             settings: ProjectSettings::default(),
+            materials: Vec::new(),
+            sections: Vec::new(),
+            tapered_groups: Vec::new(),
             revision: 0,
         }
     }
@@ -580,6 +598,9 @@ impl EditModel {
             next_node_id,
             next_member_id,
             settings: ProjectSettings::default(),
+            materials: Vec::new(),
+            sections: Vec::new(),
+            tapered_groups: Vec::new(),
             revision: 0,
         }
     }
@@ -611,6 +632,8 @@ impl EditModel {
                 section: m.section,
                 density: DEFAULT_DENSITY,
                 releases: m.releases,
+                material: m.material,
+                section_id: m.section_id,
             })
             .collect();
         Self {
@@ -637,6 +660,9 @@ impl EditModel {
             next_node_id,
             next_member_id,
             settings: ProjectSettings::default(),
+            materials: Vec::new(),
+            sections: Vec::new(),
+            tapered_groups: Vec::new(),
             revision: 0,
         }
     }
@@ -709,7 +735,13 @@ impl EditModel {
             m.section.iz().to_bits().hash(&mut hasher);
             m.section.j().to_bits().hash(&mut hasher);
             m.density.to_bits().hash(&mut hasher);
+            m.material.hash(&mut hasher);
+            m.section_id.hash(&mut hasher);
         }
+        // Property library (P3): hashed through its canonical JSON.
+        serde_json::to_string(&(&self.materials, &self.sections, &self.tapered_groups))
+            .unwrap_or_default()
+            .hash(&mut hasher);
         // Load cases (IDs, names, self-weight flags).
         self.load_cases.len().hash(&mut hasher);
         for c in &self.load_cases {
@@ -928,6 +960,8 @@ impl EditModel {
             section: default_section(),
             density: DEFAULT_DENSITY,
             releases: [false; 6],
+            material: None,
+            section_id: None,
         });
         self.bump_revision();
         Ok(id)
@@ -1110,6 +1144,9 @@ impl EditModel {
             return Ok(());
         }
         member.section = section;
+        // A direct value edit detaches the member from its library entries.
+        member.material = None;
+        member.section_id = None;
         self.bump_revision();
         Ok(())
     }
@@ -1336,6 +1373,7 @@ impl EditModel {
             return Ok(());
         }
         m.density = density;
+        m.material = None;
         self.bump_revision();
         Ok(())
     }

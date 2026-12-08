@@ -99,6 +99,12 @@ pub struct MemberFileV4 {
     /// Rotational end releases `(rx_i, ry_i, rz_i, rx_j, ry_j, rz_j)`.
     #[serde(default)]
     pub releases: [bool; 6],
+    /// Assigned material number (P3, additive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<u32>,
+    /// Assigned section number (P3, additive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_id: Option<u32>,
 }
 
 /// Model data within a project file (version 4).
@@ -136,6 +142,15 @@ pub struct ModelFileV4 {
     /// Display settings (units, UCS).  Additive: older files load as SI/GCS.
     #[serde(default)]
     pub settings: crate::ucs::ProjectSettings,
+    /// Material library (P3, additive: older files load with none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<crate::properties::MaterialProp>,
+    /// Section library (P3, additive).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<crate::properties::SectionProp>,
+    /// Tapered section groups (P3, additive).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tapered_groups: Vec<crate::properties::TaperedGroup>,
 }
 
 /// Nodal load DTO (version 4): the version-1 fields plus its case tag.
@@ -376,6 +391,8 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
             iz: m.section.iz(),
             j: m.section.j(),
             releases: m.releases,
+            material: m.material.map(|x| x.0),
+            section_id: m.section_id.map(|x| x.0),
         })
         .collect();
 
@@ -484,6 +501,9 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         member_uniform_loads,
         member_point_loads,
         settings: *model.settings(),
+        materials: model.materials().to_vec(),
+        sections: model.sections().to_vec(),
+        tapered_groups: model.tapered_groups().to_vec(),
     }
 }
 // ── DTO conversion: DTO → EditModel (with validation) ────────────────
@@ -514,6 +534,8 @@ fn dto_to_model(dto: &ModelFileV1) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
             releases: [false; 6],
+            material: None,
+            section_id: None,
         })
         .collect();
 
@@ -614,6 +636,8 @@ fn dto_v2_to_model(dto: &ModelFileV2) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
             releases: [false; 6],
+            material: None,
+            section_id: None,
         })
         .collect();
 
@@ -751,6 +775,8 @@ fn dto_v3_to_model(dto: &ModelFileV3) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: DEFAULT_DENSITY,
             releases: [false; 6],
+            material: None,
+            section_id: None,
         })
         .collect();
 
@@ -1066,6 +1092,8 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
                 .expect("validated above"),
             density: density_of(MemberId(m.id)),
             releases: m.releases,
+            material: m.material.map(crate::properties::MaterialId),
+            section_id: m.section_id.map(crate::properties::SectionId),
         })
         .collect();
 
@@ -1172,7 +1200,55 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         dto.next_member_id,
     );
     model.set_settings(dto.settings);
+    validate_properties(dto)?;
+    model.set_property_parts(
+        dto.materials.clone(),
+        dto.sections.clone(),
+        dto.tapered_groups.clone(),
+    );
     Ok(model)
+}
+
+/// P3 property library consistency: unique numbers, valid materials,
+/// every member link resolves.
+fn validate_properties(dto: &ModelFileV4) -> Result<(), PersistenceError> {
+    use PersistenceError::Validation as V;
+    let mut mats = std::collections::BTreeSet::new();
+    for m in &dto.materials {
+        m.validate()
+            .map_err(|e| V(format!("material {}: {e}", m.id.0)))?;
+        if m.id.0 == 0 || !mats.insert(m.id.0) {
+            return Err(V(format!("duplicate or zero material number {}", m.id.0)));
+        }
+    }
+    let mut secs = std::collections::BTreeSet::new();
+    for s in &dto.sections {
+        let v = &s.values;
+        if s.id.0 == 0 || !secs.insert(s.id.0) {
+            return Err(V(format!("duplicate or zero section number {}", s.id.0)));
+        }
+        if ![v.area, v.iy, v.iz, v.j].iter().all(|x| x.is_finite() && *x > 0.0) {
+            return Err(V(format!("section {}: non-positive properties", s.id.0)));
+        }
+    }
+    for m in &dto.members {
+        if let Some(x) = m.material
+            && !mats.contains(&x)
+        {
+            return Err(V(format!("member {} references unknown material {x}", m.id)));
+        }
+        if let Some(x) = m.section_id
+            && !secs.contains(&x)
+        {
+            return Err(V(format!("member {} references unknown section {x}", m.id)));
+        }
+    }
+    for g in &dto.tapered_groups {
+        if let Some(x) = g.sections.iter().find(|x| !secs.contains(&x.0)) {
+            return Err(V(format!("tapered group '{}' references unknown section {}", g.name, x.0)));
+        }
+    }
+    Ok(())
 }
 
 // ── Validation ───────────────────────────────────────────────────────

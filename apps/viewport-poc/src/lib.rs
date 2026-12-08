@@ -13,6 +13,7 @@ pub mod edit_model;
 pub mod model;
 pub mod persistence;
 pub mod project;
+pub mod properties;
 pub mod scene;
 pub mod section_def;
 pub mod selection;

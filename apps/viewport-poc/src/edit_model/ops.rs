@@ -257,6 +257,8 @@ impl EditModel {
             section: proto.section,
             density: proto.density,
             releases: proto.releases,
+            material: proto.material,
+            section_id: proto.section_id,
         });
         id
     }
@@ -1219,11 +1221,10 @@ impl EditModel {
             return Err(EditError::InvalidOperation("no elements selected".into()));
         }
         let section = match change.section_from {
-            Some(src) => Some(
-                self.member(src)
-                    .ok_or(EditError::MemberNotFound(src))?
-                    .section,
-            ),
+            Some(src) => {
+                let m = self.member(src).ok_or(EditError::MemberNotFound(src))?;
+                Some((m.section, m.material, m.section_id))
+            }
             None => None,
         };
         if let Some(d) = change.density
@@ -1267,12 +1268,16 @@ impl EditModel {
             }
             if let Some(d) = change.density {
                 m.density = d;
+                // Density now differs from the material's: detach.
+                m.material = None;
             }
             if let Some(r) = change.releases {
                 m.releases = r;
             }
-            if let Some(s) = section {
+            if let Some((s, mat, sec)) = section {
                 m.section = s;
+                m.material = mat;
+                m.section_id = sec;
             }
         }
         self.bump_revision();
