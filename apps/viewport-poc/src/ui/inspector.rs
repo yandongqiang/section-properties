@@ -1854,13 +1854,17 @@ fn show_selection_results(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
                 //  The 4-column force table is intentionally wider than a
                 // narrow panel; scroll it rather than let it pin the panel open.
-                egui::ScrollArea::horizontal().show(ui, |ui| {
+                egui::ScrollArea::horizontal()
+                    .id_salt("member_end_forces_local")
+                    .show(ui, |ui| {
                     forces_grid(ui, "local", f, app.display_units());
                 });
             }
             if let Ok(f) = r.member_end_forces_global(idx) {
                 ui.label("Global end forces:");
-                egui::ScrollArea::horizontal().show(ui, |ui| {
+                egui::ScrollArea::horizontal()
+                    .id_salt("member_end_forces_global")
+                    .show(ui, |ui| {
                     forces_grid(ui, "global", &f, app.display_units());
                 });
             }
