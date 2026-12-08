@@ -485,6 +485,8 @@ fn main() -> eframe::Result {
             app.inspector_collapsed = layout.inspector_collapsed;
             app.bottom_dock_collapsed = layout.dock_collapsed;
             app.left_panel_collapsed = layout.tree_collapsed;
+            #[cfg(debug_assertions)]
+            ui::nx::p2::apply_demo(&mut app);
             // Phase 159-D: the right panel reopens on the mode the user left
             // it on (an additive layout field; absent → default).  The centre
             // is driven by the work module, which is not persisted.

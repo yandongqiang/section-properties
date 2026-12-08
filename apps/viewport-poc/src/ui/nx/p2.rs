@@ -20,6 +20,8 @@ use viewport_poc::units::{ForceUnit, HeatUnit, LengthUnit, Quantity, Temperature
 
 use super::super::theme;
 use crate::ViewportApp;
+#[cfg(debug_assertions)]
+use crate::ui::status::BottomTab;
 
 // ── Modeling operations ─────────────────────────────────────────────────
 
@@ -1889,5 +1891,73 @@ mod app_tests {
         assert!(app.display.show_element_labels);
         app.execute_command(Command::ToggleCoordSystem, &ctx);
         assert_eq!(model(&app).settings().coord_mode, CoordMode::Ucs);
+    }
+}
+
+/// Debug-only screenshot hook: `NX_P2_DEMO=<scenario>` stages a P2 window at
+/// startup (units / ucs / table / translate / divide).  Not compiled in
+/// release builds.
+#[cfg(debug_assertions)]
+pub(crate) fn apply_demo(app: &mut ViewportApp) {
+    use crate::ui::nx::panes::TableKind;
+    let Ok(scenario) = std::env::var("NX_P2_DEMO") else {
+        return;
+    };
+    app.load_preset(crate::model::PresetModel::Portal);
+    app.bottom_dock_collapsed = false;
+    app.bottom_tab = BottomTab::Table;
+    app.table_kind = TableKind::Node;
+    let mut s = app.settings_now();
+    s.units = UnitSystem::new(ForceUnit::KN, LengthUnit::Mm);
+    app.apply_settings(s, "Unit system: kN · mm");
+    match scenario.as_str() {
+        "units" => app.open_unit_dialog(),
+        "ucs" => {
+            let mut s = app.settings_now();
+            s.ucs = Ucs::from_origin_angle([1.0, 0.0, 0.0], 30.0).unwrap();
+            s.coord_mode = CoordMode::Ucs;
+            app.apply_settings(s, "Define UCS");
+            app.open_ucs_dialog();
+        }
+        "table" => {
+            app.selected.set_single(SelectionState::Node(NodeId(1)));
+            app.p2.cell = Some(CellEdit {
+                row: 1,
+                col: 2,
+                text: "3500".into(),
+                focus: true,
+            });
+        }
+        "translate" | "divide" => {
+            app.display.show_element_labels = true;
+            app.table_kind = TableKind::Element;
+            let op = if scenario == "translate" {
+                ModelOp::TranslateElements
+            } else {
+                ModelOp::DivideElements
+            };
+            app.open_model_op(op);
+            let ids: Vec<MemberId> = app
+                .project
+                .model
+                .as_ref()
+                .unwrap()
+                .members()
+                .iter()
+                .map(|m| m.id)
+                .collect();
+            app.selected.clear();
+            for id in ids {
+                app.selected.add_member(id);
+            }
+            if let Some(st) = app.p2.op_window.as_mut() {
+                st.copy = true;
+                st.times = 1;
+                st.vec = [0.0, 4000.0, 0.0];
+                st.divisions = 4;
+            }
+            app.apply_model_op();
+        }
+        _ => {}
     }
 }
