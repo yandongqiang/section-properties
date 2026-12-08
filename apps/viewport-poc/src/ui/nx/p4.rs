@@ -215,7 +215,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.checkbox(&mut d.dofs[a], *n);
                         }
                     });
-                    ui.label(theme::small("Master–slave rigid body coupling (penalty: 10⁶ × largest element stiffness)."));
+                    ui.label(theme::small("Exact master–slave rigid-body constraint: slave DOFs are eliminated (no penalty stiffness)."));
                 }
                 BoundaryTool::EndOffset => {
                     ui.horizontal(|ui| {
@@ -256,7 +256,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.end_row();
                         }
                     });
-                    ui.label(theme::small("Constrains the checked DOFs to the given value (every load case)."));
+                    ui.label(theme::small("Support value in every load case (legacy). Per-case settlement: Load › Specified Displacements."));
                 }
                 BoundaryTool::NodeAxes => {
                     ui.horizontal(|ui| {

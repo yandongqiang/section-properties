@@ -154,6 +154,9 @@ pub struct ModelFileV4 {
     /// Boundary-tab data (P4, additive: older files load with none).
     #[serde(default, skip_serializing_if = "crate::boundary::BoundaryData::is_empty")]
     pub boundary: crate::boundary::BoundaryData,
+    /// Load-tab data (P5, additive: older files load with none).
+    #[serde(default, skip_serializing_if = "crate::loads::LoadsData::is_empty")]
+    pub loads: crate::loads::LoadsData,
 }
 
 /// Nodal load DTO (version 4): the version-1 fields plus its case tag.
@@ -508,6 +511,7 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         sections: model.sections().to_vec(),
         tapered_groups: model.tapered_groups().to_vec(),
         boundary: model.boundary().clone(),
+        loads: model.loads().clone(),
     }
 }
 // ── DTO conversion: DTO → EditModel (with validation) ────────────────
@@ -1214,6 +1218,10 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         .validate_boundary(&dto.boundary)
         .map_err(|e| PersistenceError::Validation(format!("boundary: {}", e.message())))?;
     model.set_boundary_parts(dto.boundary.clone());
+    model
+        .validate_loads(&dto.loads)
+        .map_err(|e| PersistenceError::Validation(format!("loads: {}", e.message())))?;
+    model.set_loads_parts(dto.loads.clone());
     Ok(model)
 }
 

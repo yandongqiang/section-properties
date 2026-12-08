@@ -428,7 +428,7 @@ pub const TABS: &[NxTab] = &[
                         &[
                             todo("General Link", 4).sub(&["General Link Properties", "Change General Link Property"]),
                             part("Elastic Link", C::Boundary(Bt::ElasticLink), 4, "General type, 6 springs at mid-length; comp./tension-only analysed linear; no rigid / hook / cable types"),
-                            done("Rigid Link", C::Boundary(Bt::RigidLink)).note("master–slave, DOF mask (penalty enforcement)"),
+                            done("Rigid Link", C::Boundary(Bt::RigidLink)).note("exact master–slave constraint (slave DOFs eliminated), DOF mask, chains"),
                         ],
                     ),
                     panel(
@@ -478,16 +478,16 @@ pub const TABS: &[NxTab] = &[
                         &[
                             part("Self Weight", C::SwitchModule(M::Load), 5, "per-case toggle, global -Y; no factor / direction"),
                             done("Nodal Loads", C::AddNodeLoad).note("at the selected node, active load case"),
-                            part("Element Beam Loads", C::AddMemberLoad, 5, "uniform + concentrated in local axes; no trapezoidal / projected"),
+                            part("Element Beam Loads", C::Loads(Lt::Trapezoid), 5, "uniform / concentrated (Load panel) + trapezoidal / partial-span in local or global direction; no projected / moment loads"),
                             todo("Line Beam Loads", 5),
                             todo("Typical Beam Loads", 5),
-                            part("Specified Displacements of Supports", C::Boundary(Bt::Settlement), 5, "prescribed support values on the selected nodes; applies to every load case")
+                            done("Specified Displacements of Supports", C::Loads(Lt::Settlement)).note("per load case; DOFs must be restrained (legacy all-case support values still honoured)")
                         ],
                     ),
                     panel(
                         "Masses",
                         &[
-                            todo("Nodal Masses", 5),
+                            part("Nodal Masses", C::Loads(Lt::NodalMass), 6, "stored + table; used by the modal analysis (P6)"),
                             todo("Loads to Masses", 5),
                             todo("Nodal Body Force", 5),
                         ],
@@ -508,7 +508,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Static Load Tables",
                         &[
-                            part("Static Load Tables", C::OpenTable(TableKind::NodalLoad), 5, "nodal / beam load tables only").sub(&["Nodal Body Force Table", "Nodal Masses Table", "Nodal Loads Table", "Specified Displacements Table", "Beam Loads Table", "Floor Load Type Table", "Floor Loads Table", "Finishing Material Loads Table", "Pressure Loads Table", "Plane Loads Table", "Mass Summary Table", "Load Summary Table"]),
+                            part("Static Load Tables", C::OpenTable(TableKind::NodalLoad), 5, "nodal, beam (uniform / concentrated / trapezoidal), specified displacement, nodal mass tables; no floor / pressure / summary tables").sub(&["Nodal Body Force Table", "Nodal Masses Table", "Nodal Loads Table", "Specified Displacements Table", "Beam Loads Table", "Floor Load Type Table", "Floor Loads Table", "Finishing Material Loads Table", "Pressure Loads Table", "Plane Loads Table", "Mass Summary Table", "Load Summary Table"]),
                             done("Beam Load Table", C::OpenTable(TableKind::BeamLoad)).note("extra (not a Civil NX command)"),
                             done("Load Case Table", C::OpenTable(TableKind::LoadCase)).note("extra (not a Civil NX command)"),
                         ],
@@ -521,18 +521,18 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Temperature Loads",
                         &[
-                            todo("Element Temperatures", 5),
-                            todo("Temperature Gradient", 5),
-                            todo("Beam Section Temperatures", 5),
+                            done("Element Temperatures", C::Loads(Lt::ElementTemp)).note("uniform ΔT, α from the element material"),
+                            done("Temperature Gradient", C::Loads(Lt::Gradient)).note("beam ΔT y / z over a depth (free curvature α·ΔT/h)"),
+                            part("Beam Section Temperatures", C::Loads(Lt::SectionTemp), 5, "linear two-point profile (uniform + gradient); no multi-point / self-equilibrating stresses"),
                             todo("Plate Thickness Temperatures", 5),
-                            todo("System Temperature", 5),
+                            done("System Temperature", C::Loads(Lt::SystemTemp)).note("initial → final temperature, all elements of the load case"),
                             todo("Nodal Temperatures", 5),
                         ],
                     ),
                     panel(
                         "Temperature Load Tables",
                         &[
-                            todo("Temperature Load Tables", 5).sub(&["Nodal Temperatures Table", "Element Temperatures Table", "Temperature Gradient Table", "Beam Section Temperatures Table"]),
+                            part("Temperature Load Tables", C::OpenTable(TableKind::Gradient), 5, "element / gradient / beam section / system temperature tables; no nodal temperatures").sub(&["Nodal Temperatures Table", "Element Temperatures Table", "Temperature Gradient Table", "Beam Section Temperatures Table"]),
                         ],
                     ),
                 ],
@@ -768,7 +768,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Combination",
                         &[
-                            part("Load Combination", C::SwitchModule(M::Load), 5, "Add-type combinations in the Properties panel (Load); no envelope / generator"),
+                            part("Load Combination", C::Loads(Lt::ComboType), 5, "Add / Envelope (max, min, absmax) / ABS / SRSS, combinations of combinations; terms in the Load panel; no code-based auto generation"),
                             done("Combination Table", C::OpenTable(TableKind::Combination)).note("extra (not a Civil NX command)"),
                         ],
                     ),
@@ -830,7 +830,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Analysis Result Tables",
                         &[
-                            part("Result Tables", C::SwitchModule(M::Results), 5, "displacement / member end-force tables in the Results work area").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
+                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction + beam force tables for every case / combination (Table pane); displacement table in the Results work area; no stress / concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
                         ],
                     ),
                 ],

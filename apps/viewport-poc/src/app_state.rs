@@ -269,6 +269,57 @@ impl AnalysisResult {
     /// cases come from the same model revision).  Only the load-dependent
     /// vectors (`displacements`, `reactions`, `member_end_forces`) are scaled
     /// and summed; the model topology is copied from the first term.
+    /// Combine a combination of any [`ComboKind`](crate::loads::ComboKind):
+    /// case terms plus terms referencing already-solved combinations
+    /// (`sub`, `(combination id, factor)`).  Every load-dependent component
+    /// (displacements, reactions, member end forces) is folded
+    /// independently, so envelopes are component-wise (not concurrent).
+    pub fn combine_kind(
+        cases: &[CaseResult],
+        combos: &[ComboResult],
+        terms: &[ComboTerm],
+        sub: &[(u32, f64)],
+        kind: crate::loads::ComboKind,
+    ) -> Option<FrameAnalysisResult3D> {
+        if kind == crate::loads::ComboKind::Add && sub.is_empty() {
+            return Self::combine(cases, terms);
+        }
+        let mut items: Vec<(&FrameAnalysisResult3D, f64)> = Vec::new();
+        for t in terms {
+            items.push((&cases.iter().find(|c| c.case == t.case)?.result, t.factor));
+        }
+        for &(id, f) in sub {
+            items.push((&combos.iter().find(|c| c.combination.0 == id)?.result, f));
+        }
+        let (first, _) = *items.first()?;
+        let mut out = first.clone();
+        let mut buf = vec![0.0; items.len()];
+        let mut fold = |get: &dyn Fn(&FrameAnalysisResult3D) -> f64| {
+            for (b, (r, f)) in buf.iter_mut().zip(&items) {
+                *b = f * get(r);
+            }
+            kind.fold(&buf)
+        };
+        for i in 0..out.displacements.len() {
+            out.displacements[i] = fold(&|r| r.displacements.get(i).copied().unwrap_or(0.0));
+        }
+        for i in 0..out.reactions.len() {
+            out.reactions[i] = fold(&|r| r.reactions.get(i).copied().unwrap_or(0.0));
+        }
+        for m in 0..out.member_end_forces.len() {
+            for k in 0..out.member_end_forces[m].len() {
+                out.member_end_forces[m][k] = fold(&|r| {
+                    r.member_end_forces
+                        .get(m)
+                        .and_then(|f| f.get(k))
+                        .copied()
+                        .unwrap_or(0.0)
+                });
+            }
+        }
+        Some(out)
+    }
+
     pub fn combine(cases: &[CaseResult], terms: &[ComboTerm]) -> Option<FrameAnalysisResult3D> {
         let mut iter = terms.iter();
         let first = iter.next()?;
@@ -563,7 +614,11 @@ impl Project {
                     ids.join(", ")
                 ));
             }
-            if combo.terms.is_empty() {
+            let has_sub = edit
+                .loads()
+                .combo(combo.id.0)
+                .is_some_and(|e| !e.sub.is_empty());
+            if combo.terms.is_empty() && !has_sub {
                 return Err(format!(
                     "load combination '{}' has no terms defined",
                     combo.name
@@ -592,9 +647,19 @@ impl Project {
         // Combinations by linear superposition (exact for linear analysis).
         let mut combinations: Vec<ComboResult> = Vec::with_capacity(edit.n_combinations());
         for combo in edit.combinations() {
-            let result = AnalysisResult::combine(&cases, &combo.terms).ok_or_else(|| {
+            let ext = edit.loads().combo(combo.id.0);
+            let kind = ext.map(|e| e.kind).unwrap_or_default();
+            let sub: &[(u32, f64)] = ext.map(|e| e.sub.as_slice()).unwrap_or(&[]);
+            let result = AnalysisResult::combine_kind(
+                &cases,
+                &combinations,
+                &combo.terms,
+                sub,
+                kind,
+            )
+            .ok_or_else(|| {
                 format!(
-                    "load combination '{}' references an unsolved load case",
+                    "load combination '{}' references an unsolved load case or a later combination",
                     combo.name
                 )
             })?;

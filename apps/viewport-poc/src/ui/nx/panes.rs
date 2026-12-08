@@ -146,7 +146,7 @@ fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
     egui::CollapsingHeader::new("Structure Tables")
         .default_open(true)
         .show(ui, |ui| {
-            for kind in TableKind::ALL {
+            for kind in TableKind::ALL.into_iter().filter(|k| !k.is_result()) {
                 if ui
                     .selectable_label(
                         app.bottom_tab == BottomTab::Table && app.table_kind == kind,
@@ -163,19 +163,29 @@ fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             if ui
                 .selectable_label(false, "Displacements / Member Forces")
-                .on_hover_text(
-                    "Shown in the Results work area (partial: no Reaction / Beam Force tables yet)",
-                )
+                .on_hover_text("Shown in the Results work area")
                 .clicked()
             {
                 app.module = WorkModule::Results;
             }
-            for name in ["Reaction", "Beam Force", "Beam Stress", "Truss Force"] {
+            for kind in [TableKind::ResultReaction, TableKind::ResultBeamForce] {
+                if ui
+                    .selectable_label(
+                        app.bottom_tab == BottomTab::Table && app.table_kind == kind,
+                        kind.label(),
+                    )
+                    .on_hover_text("Every load case and combination (envelopes component-wise)")
+                    .clicked()
+                {
+                    app.open_table(kind);
+                }
+            }
+            for name in ["Beam Stress", "Truss Force"] {
                 ui.label(
                     egui::RichText::new(format!("\u{25cb} {name}"))
                         .color(ui.visuals().weak_text_color()),
                 )
-                .on_hover_text("Not implemented (planned P5)");
+                .on_hover_text("Not implemented (planned P6+)");
             }
         });
 }
@@ -226,10 +236,21 @@ pub enum TableKind {
     EndOffset,
     NodeAxes,
     BeamRelease,
+    /// P5 load tables.
+    Trapezoid,
+    SystemTemp,
+    ElementTemp,
+    Gradient,
+    SectionTemp,
+    Settlement,
+    NodalMass,
+    /// P5 result tables (all cases and combinations).
+    ResultReaction,
+    ResultBeamForce,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 18] = [
+    pub const ALL: [TableKind; 27] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -248,7 +269,21 @@ impl TableKind {
         TableKind::BeamRelease,
         TableKind::EndOffset,
         TableKind::NodeAxes,
+        TableKind::Trapezoid,
+        TableKind::SystemTemp,
+        TableKind::ElementTemp,
+        TableKind::Gradient,
+        TableKind::SectionTemp,
+        TableKind::Settlement,
+        TableKind::NodalMass,
+        TableKind::ResultReaction,
+        TableKind::ResultBeamForce,
     ];
+
+    /// Result tables need an analysis result, not just the model.
+    pub const fn is_result(self) -> bool {
+        matches!(self, TableKind::ResultReaction | TableKind::ResultBeamForce)
+    }
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -270,6 +305,15 @@ impl TableKind {
             TableKind::BeamRelease => "Beam End Release Table",
             TableKind::EndOffset => "Beam End Offsets Table",
             TableKind::NodeAxes => "Node Local Axis Table",
+            TableKind::Trapezoid => "Beam Load (Trapezoidal) Table",
+            TableKind::SystemTemp => "System Temperature Table",
+            TableKind::ElementTemp => "Element Temperatures Table",
+            TableKind::Gradient => "Temperature Gradient Table",
+            TableKind::SectionTemp => "Beam Section Temperatures Table",
+            TableKind::Settlement => "Specified Displacements Table",
+            TableKind::NodalMass => "Nodal Masses Table",
+            TableKind::ResultReaction => "Reaction Result Table",
+            TableKind::ResultBeamForce => "Beam Force Result Table",
         }
     }
 }
@@ -304,7 +348,11 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // Row count: the dock is short by default, so a long table scrolls;
         // the count makes clear that rows below the fold exist.
         if let Some(model) = app.project.model.as_ref() {
-            let n = table_row_count(model, app.table_kind);
+            let n = if app.table_kind.is_result() {
+                super::p5::result_rows(app, app.table_kind).1.len()
+            } else {
+                table_row_count(model, app.table_kind)
+            };
             ui.label(
                 theme::small(format!("{n} row(s) \u{00b7} scroll or drag the dock edge for more"))
                     .color(ui.visuals().weak_text_color()),
@@ -323,7 +371,11 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         TableKind::SectionLib => return super::p3::property_table(app, ui, false),
         _ => {}
     }
-    let (header, rows) = table_rows(model, app.table_kind);
+    let (header, rows) = if app.table_kind.is_result() {
+        super::p5::result_rows(app, app.table_kind)
+    } else {
+        table_rows(model, app.table_kind)
+    };
     egui::Grid::new(("nx_table", app.table_kind.label()))
         .striped(true)
         .num_columns(header.len())
@@ -384,6 +436,15 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::BeamRelease
         | TableKind::EndOffset
         | TableKind::NodeAxes => super::p4::boundary_rows(model, kind),
+        TableKind::Trapezoid
+        | TableKind::SystemTemp
+        | TableKind::ElementTemp
+        | TableKind::Gradient
+        | TableKind::SectionTemp
+        | TableKind::Settlement
+        | TableKind::NodalMass => super::p5::load_rows(model, kind),
+        // Result tables are drawn from the analysis in `table_view`.
+        TableKind::ResultReaction | TableKind::ResultBeamForce => (Vec::new(), Vec::new()),
         TableKind::MaterialLib | TableKind::SectionLib => {
             let (header, rows) = super::p3::property_rows(model, kind == TableKind::MaterialLib);
             (
@@ -579,13 +640,31 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
                 .combinations()
                 .iter()
                 .map(|c| {
-                    let terms = c
+                    let ext = model.loads().combo(c.id.0);
+                    let mut parts: Vec<String> = c
                         .terms
                         .iter()
                         .map(|t| format!("{}×{}", t.factor, case_name(model, t.case)))
-                        .collect::<Vec<_>>()
-                        .join(" + ");
-                    vec![c.id.0.to_string(), c.name.clone(), "Add".into(), terms]
+                        .collect();
+                    for (id, f) in ext.map(|e| e.sub.as_slice()).unwrap_or(&[]) {
+                        let n = model
+                            .combination(viewport_poc::edit_model::LoadCaseId(*id))
+                            .map(|x| x.name.clone())
+                            .unwrap_or_else(|| format!("CB#{id}"));
+                        parts.push(format!("{f}×[{n}]"));
+                    }
+                    let kind = ext.map(|e| e.kind).unwrap_or_default();
+                    let sep = if kind == viewport_poc::loads::ComboKind::Add {
+                        " + "
+                    } else {
+                        " , "
+                    };
+                    vec![
+                        c.id.0.to_string(),
+                        c.name.clone(),
+                        kind.label().into(),
+                        parts.join(sep),
+                    ]
                 })
                 .collect(),
         ),

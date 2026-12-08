@@ -1434,6 +1434,21 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     {
         ui.separator();
         ui.label(theme::body(format!("Terms of \u{201c}{name}\u{201d}")).strong());
+        let kind = app
+            .project
+            .model
+            .as_ref()
+            .map(|m| m.loads().combo_kind(combo_id.0))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(theme::small(format!("Type: {}", kind.label())));
+            if ui
+                .small_button("Type / combination terms\u{2026}")
+                .clicked()
+            {
+                app.open_load_tool(crate::ui::nx::p5::LoadTool::ComboType);
+            }
+        });
         let mut remove_row = None;
         for (i, (case_id, factor)) in app.combo_terms_buffer.iter_mut().enumerate() {
             ui.horizontal(|ui| {

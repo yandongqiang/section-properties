@@ -285,6 +285,7 @@ pub fn to_markdown() -> String {
 use super::p2::ModelOp as Op;
 use super::p3::PropTool as Pt;
 use super::p4::BoundaryTool as Bt;
+use super::p5::LoadTool as Lt;
 use super::panes::TableKind;
 use Command as C;
 use WorkModule as M;

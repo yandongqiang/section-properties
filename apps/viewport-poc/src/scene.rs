@@ -11,6 +11,10 @@ use crate::edit_model::{
 use crate::project::Vec3;
 use structural_analysis::FrameAnalysisResult3D;
 
+/// Local partial-span / trapezoidal member load
+/// `(dir 0/1/2, xi1, xi2, q1, q2)` (fractions of the member length).
+pub type LocalTrapezoid = (usize, f64, f64, f64, f64);
+
 /// Internal section forces along a 3D frame member, in the member's **local**
 /// axes (SI units: N and N·m).
 ///
@@ -173,6 +177,10 @@ pub struct ViewportScene {
     /// Member point loads for each member (parallel to `member_ids`).
     /// Empty Vec means no point loads.
     pub member_point_loads: Vec<Vec<MemberPointLoad3D>>,
+    /// P5 partial-span / trapezoidal loads of the active case, resolved
+    /// into local components `(dir 0/1/2, xi1, xi2, q1, q2)` (parallel to
+    /// `member_ids`; may be shorter — missing = none).
+    pub member_trapezoids: Vec<Vec<LocalTrapezoid>>,
     /// Section stiffness properties for each member (parallel to
     /// `member_ids`).  Used by the GPU renderer to size equivalent prisms.
     pub member_sections: Vec<MemberSection>,
@@ -221,6 +229,12 @@ impl ViewportScene {
             .map(|m| model.member_point_loads_for(m.id))
             .collect();
 
+        let member_trapezoids: Vec<Vec<LocalTrapezoid>> = model
+            .members()
+            .iter()
+            .map(|m| model.member_trapezoids_local(m.id, model.active_case()))
+            .collect();
+
         let member_sections: Vec<MemberSection> = model
             .members()
             .iter()
@@ -242,6 +256,7 @@ impl ViewportScene {
             node_loads,
             member_loads,
             member_point_loads,
+            member_trapezoids,
             member_sections,
         }
     }
@@ -485,6 +500,38 @@ impl ViewportScene {
             }
         }
 
+        // Partial-span trapezoidal loads over [0, x] (P5).
+        if let Some(traps) = self.member_trapezoids.get(member_idx) {
+            for &(k, xi1, xi2, q1, q2) in traps {
+                let (a, b) = (xi1 * length, xi2 * length);
+                if b <= a
+                    || b.is_nan()
+                    || a.is_nan()
+                    || x <= a
+                    || ![q1, q2].iter().all(|v| v.is_finite())
+                {
+                    continue;
+                }
+                let len = b.min(x) - a;
+                let slope = (q2 - q1) / (b - a);
+                let force = q1 * len + slope * len * len / 2.0;
+                let d0 = a - x;
+                let mom = q1 * (len * len / 2.0 + d0 * len)
+                    + slope * (len.powi(3) / 3.0 + d0 * len * len / 2.0);
+                match k {
+                    0 => sum_fx += force,
+                    1 => {
+                        sum_fy += force;
+                        mom_z += mom;
+                    }
+                    _ => {
+                        sum_fz += force;
+                        mom_y += mom;
+                    }
+                }
+            }
+        }
+
         // Integrals of the uniform load over [0, x].
         let qx_t = qx * x;
         let qy_t = qy * x;
@@ -620,6 +667,7 @@ mod tests {
             node_loads: vec![None, None, None],
             member_loads: vec![None, None],
             member_point_loads: vec![vec![], vec![]],
+            member_trapezoids: Vec::new(),
             member_sections: vec![MemberSection::default(), MemberSection::default()],
         }
     }
@@ -644,6 +692,7 @@ mod tests {
             node_loads: vec![],
             member_loads: vec![],
             member_point_loads: vec![],
+            member_trapezoids: Vec::new(),
             member_sections: vec![],
         };
         let (min, max) = s.bounding_box();
@@ -676,6 +725,7 @@ mod tests {
             node_loads: vec![],
             member_loads: vec![],
             member_point_loads: vec![],
+            member_trapezoids: Vec::new(),
             member_sections: vec![],
         };
         assert_eq!(s.projection_range([1.0, 0.0, 0.0]), (0.0, 0.0));

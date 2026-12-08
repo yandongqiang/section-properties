@@ -174,6 +174,8 @@ pub enum Command {
     Properties(super::nx::p3::PropTool),
     /// Open a Boundary-tab dialog (P4).
     Boundary(super::nx::p4::BoundaryTool),
+    /// Open a Load-tab dialog (P5).
+    Loads(super::nx::p5::LoadTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -214,7 +216,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 102] = [
+    pub const ALL: [Command; 110] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -300,6 +302,14 @@ impl Command {
         Command::Boundary(super::nx::p4::BoundaryTool::EndOffset),
         Command::Boundary(super::nx::p4::BoundaryTool::NodeAxes),
         Command::Boundary(super::nx::p4::BoundaryTool::Settlement),
+        Command::Loads(super::nx::p5::LoadTool::SystemTemp),
+        Command::Loads(super::nx::p5::LoadTool::ElementTemp),
+        Command::Loads(super::nx::p5::LoadTool::Gradient),
+        Command::Loads(super::nx::p5::LoadTool::SectionTemp),
+        Command::Loads(super::nx::p5::LoadTool::Trapezoid),
+        Command::Loads(super::nx::p5::LoadTool::Settlement),
+        Command::Loads(super::nx::p5::LoadTool::NodalMass),
+        Command::Loads(super::nx::p5::LoadTool::ComboType),
         Command::OpenTable(super::nx::panes::TableKind::MaterialLib),
         Command::OpenTable(super::nx::panes::TableKind::SectionLib),
         // Workspace
@@ -374,6 +384,7 @@ impl Command {
             Command::Query => "query.query".into(),
             Command::Properties(t) => format!("properties.{}", slug(t.label())),
             Command::Boundary(t) => format!("boundary.{}", slug(t.label())),
+            Command::Loads(t) => format!("load.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -434,6 +445,7 @@ impl Command {
             Command::Query => "Query Nodes / Elements".into(),
             Command::Properties(t) => t.label().into(),
             Command::Boundary(t) => t.label().into(),
+            Command::Loads(t) => t.label().into(),
             Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
@@ -490,7 +502,8 @@ impl Command {
             | Command::ModelTool(_)
             | Command::Query
             | Command::Properties(_)
-            | Command::Boundary(_) => CommandCategory::Edit,
+            | Command::Boundary(_)
+            | Command::Loads(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -578,7 +591,8 @@ impl ViewportApp {
             | Command::ModelTool(_)
             | Command::Query
             | Command::Properties(_)
-            | Command::Boundary(_) => self.project.model.is_none().then_some("No model loaded"),
+            | Command::Boundary(_)
+            | Command::Loads(_) => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
@@ -701,6 +715,7 @@ impl ViewportApp {
             Command::Query => self.p2.query_open = true,
             Command::Properties(t) => self.open_prop_tool(t),
             Command::Boundary(t) => self.open_boundary_tool(t),
+            Command::Loads(t) => self.open_load_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

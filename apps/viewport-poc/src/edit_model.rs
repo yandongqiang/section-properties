@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use crate::ucs::ProjectSettings;
 
 mod boundary;
+mod loads;
 mod ops;
 mod props;
 
@@ -531,6 +532,9 @@ pub struct EditModel {
     tapered_groups: Vec<crate::properties::TaperedGroup>,
     /// Boundary-tab data (P4): springs, links, end offsets, node axes.
     boundary: crate::boundary::BoundaryData,
+    /// Load-tab data (P5): temperatures, trapezoidal loads, per-case
+    /// specified displacements, nodal masses, combination types.
+    loads: crate::loads::LoadsData,
     revision: u64,
 }
 
@@ -562,6 +566,7 @@ impl EditModel {
             sections: Vec::new(),
             tapered_groups: Vec::new(),
             boundary: Default::default(),
+            loads: Default::default(),
             revision: 0,
         }
     }
@@ -606,6 +611,7 @@ impl EditModel {
             sections: Vec::new(),
             tapered_groups: Vec::new(),
             boundary: Default::default(),
+            loads: Default::default(),
             revision: 0,
         }
     }
@@ -669,6 +675,7 @@ impl EditModel {
             sections: Vec::new(),
             tapered_groups: Vec::new(),
             boundary: Default::default(),
+            loads: Default::default(),
             revision: 0,
         }
     }
@@ -749,7 +756,13 @@ impl EditModel {
             .unwrap_or_default()
             .hash(&mut hasher);
         // Boundary data (P4).
-        serde_json::to_string(&self.boundary).unwrap_or_default().hash(&mut hasher);
+        serde_json::to_string(&self.boundary)
+            .unwrap_or_default()
+            .hash(&mut hasher);
+        // Load-tab data (P5).
+        serde_json::to_string(&self.loads)
+            .unwrap_or_default()
+            .hash(&mut hasher);
         // Load cases (IDs, names, self-weight flags).
         self.load_cases.len().hash(&mut hasher);
         for c in &self.load_cases {
@@ -891,6 +904,7 @@ impl EditModel {
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
         self.boundary.remove_node(id.0);
+        self.loads.remove_node(id.0);
         self.bump_revision();
         Ok(())
     }
@@ -925,8 +939,10 @@ impl EditModel {
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
         self.boundary.remove_node(id.0);
+        self.loads.remove_node(id.0);
         for m in &removed {
             self.boundary.remove_member(m.0);
+            self.loads.remove_member(m.0);
         }
         self.bump_revision();
         Ok(removed)
@@ -989,6 +1005,7 @@ impl EditModel {
         self.member_uniform_loads.retain(|(mid, _, _)| *mid != id);
         self.member_point_loads.retain(|(mid, _, _)| *mid != id);
         self.boundary.remove_member(id.0);
+        self.loads.remove_member(id.0);
         self.bump_revision();
         Ok(())
     }
@@ -1347,6 +1364,7 @@ impl EditModel {
         self.nodal_loads.retain(|(_, _, c)| *c != id);
         self.member_uniform_loads.retain(|(_, _, c)| *c != id);
         self.member_point_loads.retain(|(_, _, c)| *c != id);
+        self.loads.remove_case(id.0);
         if self.active_case == id {
             self.active_case = self.load_cases[0].id;
         }
@@ -1586,6 +1604,7 @@ impl EditModel {
             return Err(EditError::LoadCaseNotFound(id));
         }
         self.combinations.retain(|c| c.id != id);
+        self.loads.remove_combo(id.0);
         self.bump_revision();
         Ok(())
     }
@@ -2101,11 +2120,15 @@ impl EditModel {
 
         for (nid, spec) in &self.supports {
             let idx = *id_to_idx.get(nid).ok_or(EditError::NodeNotFound(*nid))?;
-            if spec.is_fixed() {
+            // P5: specified displacements of this load case override the
+            // support's prescribed values (restrained DOFs only).
+            let spec = &self.case_support_spec(*nid, *spec, case)?;
+            let all_zero = spec.dofs().iter().all(|d| d.is_none_or(|v| v == 0.0));
+            if spec.is_fixed() && all_zero {
                 model
                     .fix_node(idx)
                     .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
-            } else if spec.is_pinned() {
+            } else if spec.is_pinned() && all_zero {
                 model
                     .pin_node(idx)
                     .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
@@ -2172,6 +2195,9 @@ impl EditModel {
                 .add_point_load(idx, load.xi, load.fx, load.fy, load.fz)
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
         }
+
+        // P5 loads: trapezoidal / partial beam loads, temperatures.
+        self.apply_p5_loads(&mut model, case, &member_id_to_idx)?;
 
         // Self weight: a global −Y line load of `w = ρ·g·A` per member length,
         // resolved into the member's (constant) local axes.  For a vertical
