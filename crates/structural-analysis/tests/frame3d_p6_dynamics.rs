@@ -455,4 +455,8 @@ fn modal_performance_space_frame() {
         r.period[0]
     );
     assert!(r.converged);
+    // P7: Sturm sequence check on the 5k-DOF space frame.
+    let st = r.sturm.expect("sturm check");
+    eprintln!("sturm: shift {:.4e}, count {}, found {}", st.shift, st.count, st.found);
+    assert!(st.passed());
 }

@@ -2291,8 +2291,34 @@ impl FrameSolver3D {
     /// applied loads (pure stiffness recovery, used for mode shapes).
     pub(crate) fn recover(
         &self,
-        mut u_global: Vec<f64>,
+        u_global: Vec<f64>,
         with_loads: bool,
+    ) -> Result<FrameAnalysisResult3D, FemError> {
+        if with_loads {
+            self.recover_inner(u_global, Some(&self.f_full), EquivSource::Stored)
+        } else {
+            self.recover_inner(u_global, None, EquivSource::None)
+        }
+    }
+
+    /// [`recover`](Self::recover) with a custom load: nodal load vector
+    /// `f_full` (node frames) and the local equivalent loads `f_eq` of one
+    /// loaded member.
+    pub(crate) fn recover_custom(
+        &self,
+        u_global: Vec<f64>,
+        f_full: &[f64],
+        member: usize,
+        f_eq: &[f64; 12],
+    ) -> Result<FrameAnalysisResult3D, FemError> {
+        self.recover_inner(u_global, Some(f_full), EquivSource::One(member, f_eq))
+    }
+
+    fn recover_inner(
+        &self,
+        mut u_global: Vec<f64>,
+        f_load: Option<&[f64]>,
+        equiv: EquivSource<'_>,
     ) -> Result<FrameAnalysisResult3D, FemError> {
         let n_dof = self.n_dof;
 
@@ -2302,7 +2328,7 @@ impl FrameSolver3D {
         // masters (R_r = Cᵀ R) so supports report the full reaction.
         let ku = self.k_original.matvec(&u_global);
         let mut reactions: Vec<f64> = (0..n_dof)
-            .map(|i| ku[i] - if with_loads { self.f_full[i] } else { 0.0 })
+            .map(|i| ku[i] - f_load.map_or(0.0, |f| f[i]))
             .collect();
         if !self.dependent.is_empty() {
             let full = reactions.clone();
@@ -2380,8 +2406,11 @@ impl FrameSolver3D {
                 for j in 0..12 {
                     f_local[i] += k_local[i][j] * u_local[j];
                 }
-                if with_loads {
-                    f_local[i] -= self.member_equiv_loads[member_idx][i];
+                match equiv {
+                    EquivSource::None => {}
+                    EquivSource::Stored => f_local[i] -= self.member_equiv_loads[member_idx][i],
+                    EquivSource::One(mi, f) if mi == member_idx => f_local[i] -= f[i],
+                    EquivSource::One(..) => {}
                 }
             }
             f_local = m.mask_released_end_forces(f_local);
@@ -2425,6 +2454,14 @@ impl FrameSolver3D {
     pub fn model(&self) -> &FrameModel3D {
         &self.model
     }
+}
+
+/// Source of the member equivalent loads subtracted in end-force recovery.
+#[derive(Clone, Copy)]
+enum EquivSource<'a> {
+    None,
+    Stored,
+    One(usize, &'a [f64; 12]),
 }
 
 /// Invert a small dense square matrix (Gauss–Jordan, partial pivoting).
@@ -3887,3 +3924,7 @@ impl FrameModel3D {
 #[path = "frame3d_dynamics.rs"]
 mod dynamics;
 pub use dynamics::*;
+
+// Civil NX P7: moving load (influence lines, lane / vehicle envelopes).
+#[path = "frame3d_moving.rs"]
+pub mod moving;

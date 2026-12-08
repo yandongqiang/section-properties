@@ -690,6 +690,197 @@ pub struct ModalResult {
     pub mode_results: Vec<FrameAnalysisResult3D>,
     /// Node-frame shapes (internal, for the spectrum recovery).
     shapes_node: Vec<Vec<f64>>,
+    /// Sturm sequence check of the computed spectrum (`None` when the
+    /// factorisation could not be done, e.g. an empty free set).
+    pub sturm: Option<SturmCheck>,
+}
+
+/// Result of a Sturm sequence check: the number of negative pivots of
+/// `LDLᵀ(K − σM)` equals the number of eigenvalues `ω² < σ`.  With the
+/// shift just above the highest computed `ω²` it must equal the number of
+/// computed modes; a larger count means modes were missed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SturmCheck {
+    /// Shift σ (rad²/s²).
+    pub shift: f64,
+    /// Negative pivots of `K − σM` = eigenvalues below σ.
+    pub count: usize,
+    /// Number of modes the eigen solver returned.
+    pub found: usize,
+}
+
+impl SturmCheck {
+    /// Modes below the highest computed one that the solver missed.
+    pub fn missing(&self) -> usize {
+        self.count.saturating_sub(self.found)
+    }
+    /// `true` when no mode below the highest computed one was missed.
+    pub fn passed(&self) -> bool {
+        self.count == self.found
+    }
+}
+
+/// Number of negative pivots of the symmetric (possibly indefinite)
+/// matrix `a` by a profile `LDLᵀ` without pivoting in reverse
+/// Cuthill–McKee order (Sylvester's law of inertia).  An exactly zero
+/// pivot is perturbed to a tiny positive value.
+pub fn negative_pivot_count(a: &SparseMatrix) -> usize {
+    let n = a.n;
+    if n == 0 {
+        return 0;
+    }
+    let (rp, cols, vals) = a.csr_data();
+    // Adjacency + RCM order.
+    let adj: Vec<Vec<usize>> = (0..n)
+        .map(|i| {
+            (rp[i]..rp[i + 1])
+                .filter(|&k| cols[k] != i && vals[k] != 0.0)
+                .map(|k| cols[k])
+                .collect()
+        })
+        .collect();
+    let mut order = Vec::with_capacity(n);
+    let mut seen = vec![false; n];
+    let mut by_degree: Vec<usize> = (0..n).collect();
+    by_degree.sort_by_key(|&i| adj[i].len());
+    for &start in &by_degree {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(v) = queue.pop_front() {
+            order.push(v);
+            let mut nb: Vec<usize> = adj[v].iter().copied().filter(|&w| !seen[w]).collect();
+            nb.sort_by_key(|&w| adj[w].len());
+            for w in nb {
+                if !seen[w] {
+                    seen[w] = true;
+                    queue.push_back(w);
+                }
+            }
+        }
+    }
+    order.reverse();
+    let mut perm = vec![0usize; n]; // old -> new
+    for (new, &old) in order.iter().enumerate() {
+        perm[old] = new;
+    }
+    // Profile rows (lower triangle incl. diagonal) in the new order.
+    let mut first = (0..n).collect::<Vec<usize>>();
+    for i in 0..n {
+        let pi = perm[i];
+        for k in rp[i]..rp[i + 1] {
+            let pj = perm[cols[k]];
+            if pj < pi && vals[k] != 0.0 {
+                first[pi] = first[pi].min(pj);
+            }
+        }
+    }
+    let mut start = vec![0usize; n + 1];
+    for i in 0..n {
+        start[i + 1] = start[i] + (i - first[i] + 1);
+    }
+    let mut prof = vec![0.0f64; start[n]];
+    let mut scale = 0.0f64;
+    for i in 0..n {
+        let pi = perm[i];
+        for k in rp[i]..rp[i + 1] {
+            let pj = perm[cols[k]];
+            if pj <= pi {
+                prof[start[pi] + pj - first[pi]] += vals[k];
+            }
+            if pj == pi {
+                scale = scale.max(vals[k].abs());
+            }
+        }
+    }
+    let tiny = 1e-14 * scale.max(1e-300);
+    let mut d = vec![0.0f64; n];
+    let mut negatives = 0usize;
+    let mut w = vec![0.0f64; n]; // w_k = l_ik d_k for the current row
+    for i in 0..n {
+        let fi = first[i];
+        let row = start[i];
+        for j in fi..i {
+            let fj = first[j];
+            let rj = start[j];
+            let lo = fi.max(fj);
+            let mut s = prof[row + j - fi];
+            for k in lo..j {
+                s -= w[k] * prof[rj + k - fj];
+            }
+            // s = l_ij d_j ; store w_j = s, l_ij = s / d_j
+            w[j] = s;
+            prof[row + j - fi] = s / d[j];
+        }
+        let mut dii = prof[row + i - fi];
+        for k in fi..i {
+            dii -= w[k] * prof[row + k - fi];
+        }
+        if dii.abs() < tiny {
+            dii = tiny;
+        }
+        if dii < 0.0 {
+            negatives += 1;
+        }
+        d[i] = dii;
+        prof[row + i - fi] = dii;
+    }
+    negatives
+}
+
+/// Number of eigenvalues `ω² < shift` of the model's free system
+/// (Sturm sequence count of `K − shift·M`).
+///
+/// # Errors
+///
+/// Model / mass assembly errors.
+pub fn sturm_count(solver: &FrameSolver3D, mass: &MassInput, shift: f64) -> Result<usize, FemError> {
+    let red = solver.reduced();
+    let k = red.matrix(&solver.k_global_full());
+    let m = red.matrix(&solver.model.mass_matrix(mass)?);
+    let mut a = SparseMatrix::new(k.n);
+    for (src, f) in [(&k, 1.0), (&m, -shift)] {
+        let (rp, cols, vals) = src.csr_data();
+        for i in 0..src.n {
+            for idx in rp[i]..rp[i + 1] {
+                a.add(i, cols[idx], f * vals[idx]);
+            }
+        }
+    }
+    a.compress();
+    Ok(negative_pivot_count(&a))
+}
+
+/// Sturm check of a computed spectrum: negative pivots of `K − σM` with
+/// `σ = ω²_max·(1 + rel_gap)`.
+pub(crate) fn sturm_check(
+    k: &SparseMatrix,
+    m: &SparseMatrix,
+    omega_max: f64,
+    found: usize,
+) -> SturmCheck {
+    let shift = omega_max * omega_max * (1.0 + 1e-6);
+    let mut a = SparseMatrix::new(k.n);
+    let (rp, cols, vals) = k.csr_data();
+    for i in 0..k.n {
+        for idx in rp[i]..rp[i + 1] {
+            a.add(i, cols[idx], vals[idx]);
+        }
+    }
+    let (rp, cols, vals) = m.csr_data();
+    for i in 0..m.n {
+        for idx in rp[i]..rp[i + 1] {
+            a.add(i, cols[idx], -shift * vals[idx]);
+        }
+    }
+    a.compress();
+    SturmCheck {
+        shift,
+        count: negative_pivot_count(&a),
+        found,
+    }
 }
 
 impl ModalResult {
@@ -765,6 +956,7 @@ pub fn modal_analysis_with(
         converged: out.converged,
         mode_results: Vec::new(),
         shapes_node: Vec::new(),
+        sturm: None,
     };
     for (mu, x) in out.mu.iter().zip(&out.x) {
         if res.omega.len() >= n_modes {
@@ -811,6 +1003,8 @@ pub fn modal_analysis_with(
             "eigenvalue analysis found no mode: define masses (self weight, nodal masses or loads to masses) on free DOFs".into(),
         ));
     }
+    let omega_max = res.omega.iter().cloned().fold(0.0f64, f64::max);
+    res.sturm = Some(sturm_check(&k, &m, omega_max, res.omega.len()));
     Ok(res)
 }
 
