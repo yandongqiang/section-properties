@@ -166,10 +166,8 @@ impl FrameModel3D {
             if mbar == 0.0 {
                 continue;
             }
-            let (pi, pj) = m.flexible_ends(
-                self.nodes[m.node_i].coords(),
-                self.nodes[m.node_j].coords(),
-            );
+            let (pi, pj) =
+                m.flexible_ends(self.nodes[m.node_i].coords(), self.nodes[m.node_j].coords());
             let l = m.length(pi, pj);
             let ml = m.mass_local(mbar, l, mass.consistent);
             let t = m.transformation_matrix(pi, pj)?;
@@ -198,9 +196,9 @@ impl FrameModel3D {
                     "node {node}: nodal masses must be finite and ≥ 0"
                 )));
             }
-            let r = self
-                .node_axes(node)
-                .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+            let r =
+                self.node_axes(node)
+                    .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
             for blk in 0..2 {
                 // R·diag(v)·Rᵀ
                 for a in 0..3 {
@@ -241,10 +239,8 @@ impl FrameModel3D {
             if n == 0.0 {
                 continue;
             }
-            let (pi, pj) = m.flexible_ends(
-                self.nodes[m.node_i].coords(),
-                self.nodes[m.node_j].coords(),
-            );
+            let (pi, pj) =
+                m.flexible_ends(self.nodes[m.node_i].coords(), self.nodes[m.node_j].coords());
             let l = m.length(pi, pj);
             let local = if m.releases() == super::EndReleases3D::none() {
                 m.geometric_stiffness_local(n, l)
@@ -281,9 +277,9 @@ impl FrameModel3D {
         let mut out: [Vec<f64>; 6] = std::array::from_fn(|_| vec![0.0; n]);
         for (ni, node) in self.nodes.iter().enumerate() {
             let p = [node.x, node.y, node.z];
-            let r = self
-                .node_axes(ni)
-                .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+            let r =
+                self.node_axes(ni)
+                    .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
             for (d, vec) in out.iter_mut().enumerate() {
                 let mut g = [0.0; 6];
                 if d < 3 {
@@ -459,7 +455,9 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 /// Deterministic pseudo-random vector (LCG) for subspace padding.
 fn pseudo_random(n: usize, seed: u64) -> Vec<f64> {
-    let mut s = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+    let mut s = seed
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
     (0..n)
         .map(|_| {
             s = s
@@ -512,7 +510,9 @@ fn subspace_iteration(
     let p = p.min(n).max(1);
     let q = (2 * p).max(p + 8).min(n);
     let registry = SolverRegistry::default();
-    let mut solver = registry.create_selected(k, selection).map_err(FemError::from)?;
+    let mut solver = registry
+        .create_selected(k, selection)
+        .map_err(FemError::from)?;
     solver.factor(k)?;
 
     // Starting vectors (Bathe): diag(B), unit vectors at max |B_ii|/K_ii.
@@ -593,7 +593,11 @@ fn subspace_iteration(
         }
         // W = D · V_keep · Λ^{-1/2}
         let w: Vec<Vec<f64>> = (0..m)
-            .map(|row| keep.iter().map(|&c| dsc[row] * kv[row][c] / kl[c].sqrt()).collect())
+            .map(|row| {
+                keep.iter()
+                    .map(|&c| dsc[row] * kv[row][c] / kl[c].sqrt())
+                    .collect()
+            })
             .collect();
         // C = Wᵀ B_r W
         let mut c = vec![vec![0.0; r]; r];
@@ -613,7 +617,11 @@ fn subspace_iteration(
         }
         let (cl, cv) = jacobi_eig(c);
         let mut order: Vec<usize> = (0..r).collect();
-        order.sort_by(|&a, &bb| cl[bb].partial_cmp(&cl[a]).unwrap_or(std::cmp::Ordering::Equal));
+        order.sort_by(|&a, &bb| {
+            cl[bb]
+                .partial_cmp(&cl[a])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         // Q = W · Y (m × r), sorted by μ descending
         let mut newx: Vec<Vec<f64>> = Vec::with_capacity(q);
         mu = Vec::with_capacity(r);
@@ -707,6 +715,9 @@ pub struct SturmCheck {
     pub count: usize,
     /// Number of modes the eigen solver returned.
     pub found: usize,
+    /// Subspace re-runs with a tighter tolerance triggered by a failed
+    /// check before this (final) result.
+    pub retries: usize,
 }
 
 impl SturmCheck {
@@ -836,7 +847,11 @@ pub fn negative_pivot_count(a: &SparseMatrix) -> usize {
 /// # Errors
 ///
 /// Model / mass assembly errors.
-pub fn sturm_count(solver: &FrameSolver3D, mass: &MassInput, shift: f64) -> Result<usize, FemError> {
+pub fn sturm_count(
+    solver: &FrameSolver3D,
+    mass: &MassInput,
+    shift: f64,
+) -> Result<usize, FemError> {
     let red = solver.reduced();
     let k = red.matrix(&solver.k_global_full());
     let m = red.matrix(&solver.model.mass_matrix(mass)?);
@@ -880,6 +895,7 @@ pub(crate) fn sturm_check(
         shift,
         count: negative_pivot_count(&a),
         found,
+        retries: 0,
     }
 }
 
@@ -931,7 +947,34 @@ pub fn modal_analysis_with(
     let k = red.matrix(&solver.k_global_full());
     let m_full = model.mass_matrix(mass)?;
     let m = red.matrix(&m_full);
-    let out = subspace_iteration(&k, &m, n_modes, opts, &solver.solver_selection)?;
+    // Subspace iteration can stop on stagnated Ritz values before a mode
+    // that lies between them has emerged (seen on a 3-span girder: 7
+    // modes below the 6th computed one were missed at tol 1e-8).  The
+    // Sturm sequence count detects this; retry with a tighter tolerance.
+    let mut out = subspace_iteration(&k, &m, n_modes, opts, &solver.solver_selection)?;
+    let mut retries = 0usize;
+    loop {
+        let found: Vec<f64> = out.mu.iter().copied().filter(|v| *v > 0.0).collect();
+        let n_found = found.len().min(n_modes);
+        if n_found == 0 || retries >= 3 {
+            break;
+        }
+        let mu_min = found[..n_found]
+            .iter()
+            .cloned()
+            .fold(f64::INFINITY, f64::min);
+        let w2 = 1.0 / mu_min;
+        let st = sturm_check(&k, &m, w2.sqrt(), n_found);
+        if st.passed() {
+            break;
+        }
+        retries += 1;
+        let o = EigenOptions {
+            tolerance: (opts.tolerance * 1e-3f64.powi(retries as i32)).max(1e-15),
+            max_iterations: opts.max_iterations * (1 + retries),
+        };
+        out = subspace_iteration(&k, &m, n_modes, o, &solver.solver_selection)?;
+    }
     let mu_max = out.mu.iter().cloned().fold(0.0f64, f64::max);
     let infl = model.influence_vectors();
     // r is a displacement pattern: restrict (not Cᵀ-sum) to free DOFs.  A
@@ -1004,7 +1047,9 @@ pub fn modal_analysis_with(
         ));
     }
     let omega_max = res.omega.iter().cloned().fold(0.0f64, f64::max);
-    res.sturm = Some(sturm_check(&k, &m, omega_max, res.omega.len()));
+    let mut st = sturm_check(&k, &m, omega_max, res.omega.len());
+    st.retries = retries;
+    res.sturm = Some(st);
     Ok(res)
 }
 
@@ -1097,7 +1142,11 @@ pub fn buckling_analysis(
     if !positive_only {
         run(&kg, -1.0)?;
     }
-    pairs.sort_by(|a, b| a.0.abs().partial_cmp(&b.0.abs()).unwrap_or(std::cmp::Ordering::Equal));
+    pairs.sort_by(|a, b| {
+        a.0.abs()
+            .partial_cmp(&b.0.abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     pairs.truncate(n_modes);
     if pairs.is_empty() {
         return Err(FemError::InvalidModel(
@@ -1120,7 +1169,10 @@ pub fn buckling_analysis(
             }
         }
         if big == 0.0 {
-            big = node.iter().cloned().fold(0.0f64, |a, v| if v.abs() > a.abs() { v } else { a });
+            big = node
+                .iter()
+                .cloned()
+                .fold(0.0f64, |a, v| if v.abs() > a.abs() { v } else { a });
         }
         let s = if big != 0.0 { 1.0 / big } else { 1.0 };
         let node: Vec<f64> = node.iter().map(|v| v * s).collect();
@@ -1174,7 +1226,11 @@ pub fn p_delta_iterate(
     let mut converged = false;
     let mut iterations = 0;
     for it in 0..max_iterations.max(1) + 1 {
-        let ax = if it == 0 { None } else { Some(axial.as_slice()) };
+        let ax = if it == 0 {
+            None
+        } else {
+            Some(axial.as_slice())
+        };
         let mut u: Vec<f64> = Vec::new();
         let mut n_new = vec![0.0; n_mem];
         for (model, f) in cases {
@@ -1196,7 +1252,12 @@ pub fn p_delta_iterate(
         }
         if let Some(p) = &prev_u {
             iterations = it;
-            let du: f64 = u.iter().zip(p).map(|(a, b)| (a - b) * (a - b)).sum::<f64>().sqrt();
+            let du: f64 = u
+                .iter()
+                .zip(p)
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f64>()
+                .sqrt();
             let nu: f64 = u.iter().map(|a| a * a).sum::<f64>().sqrt();
             let rel = if nu > 0.0 { du / nu } else { 0.0 };
             history.push(rel);
@@ -1238,7 +1299,9 @@ pub enum ModalCombination {
 pub fn cqc_coefficient(wi: f64, wj: f64, zi: f64, zj: f64) -> f64 {
     let r = wj / wi;
     let num = 8.0 * (zi * zj).sqrt() * (zi + r * zj) * r.powf(1.5);
-    let den = (1.0 - r * r).powi(2) + 4.0 * zi * zj * r * (1.0 + r * r) + 4.0 * (zi * zi + zj * zj) * r * r;
+    let den = (1.0 - r * r).powi(2)
+        + 4.0 * zi * zj * r * (1.0 + r * r)
+        + 4.0 * (zi * zi + zj * zj) * r * r;
     if den <= 0.0 { 1.0 } else { num / den }
 }
 
