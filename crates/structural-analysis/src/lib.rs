@@ -139,7 +139,8 @@ pub use crate::frame::{
 };
 pub use crate::frame3d::{
     Dof3D, EndReleases3D, FrameAnalysisResult3D, FrameElement3D, FrameMemberLoad, FrameModel3D,
-    FrameNode3D, FrameSection3D, FrameSolver3D,
+    FrameNode3D, FrameSection3D, FrameSolver3D, Link3D, NodeSpring3D, SpringDirection, Taper3D,
+    TaperVariation,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 pub use crate::postprocessing::{
