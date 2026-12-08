@@ -15,7 +15,7 @@ use structural_analysis::moving::ResponseComponent;
 use viewport_poc::app_state::{ActiveResult, AnalysisStatus, AppMessage};
 use viewport_poc::edit_model::{EditModel, MemberId};
 use viewport_poc::moving::{
-    ImpactMode, JtgClass, LaneDirection, MovingLoadCase, MovingLoadData, TracerLoad, TrafficLane,
+    ImpactMode, JtgClass, LaneDirection, MovingLoadCase, JtgD60Settings, MovingLoadData, TracerLoad, TrafficLane,
     Vehicle, VehicleKind, lane_point,
 };
 
@@ -362,6 +362,181 @@ fn comp_editor(ui: &mut egui::Ui, salt: &str, c: &mut CompSel) {
 }
 
 /// Small 2-D plot of an influence line.
+fn status_label(ui: &mut egui::Ui, key: &str) {
+    if let Some((_, _, st, src)) = JtgD60Settings::STATUS.iter().find(|r| r.0 == key) {
+        ui.label(theme::small(st.label())).on_hover_text(*src);
+    } else {
+        ui.label("");
+    }
+}
+
+fn num(ui: &mut egui::Ui, v: &mut f64, speed: f64) -> bool {
+    ui.add(egui::DragValue::new(v).speed(speed).max_decimals(4)).changed()
+}
+
+fn reset_btn(ui: &mut egui::Ui, changed: bool) -> bool {
+    ui.add_enabled(changed, egui::Button::new("Reset").small())
+        .on_hover_text("Reset to the JTG D60-2015 value")
+        .clicked()
+}
+
+/// Editable JTG D60 values with per-row code-default reset and status.
+pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
+    let def = JtgD60Settings::default();
+    egui::Grid::new("p7_code_edit").num_columns(4).striped(true).show(ui, |ui| {
+        ui.strong("Item");
+        ui.strong("Value (code default editable)");
+        ui.strong("Status");
+        ui.strong("");
+        ui.end_row();
+
+        ui.label("Lane load qk, Class I (kN/m)");
+        num(ui, &mut s.qk, 0.1);
+        status_label(ui, "qk");
+        if reset_btn(ui, s.qk != def.qk) {
+            s.qk = def.qk;
+        }
+        ui.end_row();
+
+        ui.label("Pk (kN): L0 \u{2264} a \u{2192} P1, L0 \u{2265} b \u{2192} P2, linear between");
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label("a");
+                num(ui, &mut s.pk_span_lo, 0.5);
+                ui.label("m  P1");
+                num(ui, &mut s.pk_lo, 1.0);
+            });
+            ui.horizontal(|ui| {
+                ui.label("b");
+                num(ui, &mut s.pk_span_hi, 0.5);
+                ui.label("m  P2");
+                num(ui, &mut s.pk_hi, 1.0);
+            });
+        });
+        status_label(ui, "pk");
+        let pk_ch = (s.pk_lo, s.pk_hi, s.pk_span_lo, s.pk_span_hi) != (def.pk_lo, def.pk_hi, def.pk_span_lo, def.pk_span_hi);
+        if reset_btn(ui, pk_ch) {
+            (s.pk_lo, s.pk_hi, s.pk_span_lo, s.pk_span_hi) = (def.pk_lo, def.pk_hi, def.pk_span_lo, def.pk_span_hi);
+        }
+        ui.end_row();
+
+        ui.label("Class II / Class I ratio (qk and Pk)");
+        num(ui, &mut s.class_ii_ratio, 0.01);
+        status_label(ui, "ii");
+        if reset_btn(ui, s.class_ii_ratio != def.class_ii_ratio) {
+            s.class_ii_ratio = def.class_ii_ratio;
+        }
+        ui.end_row();
+
+        ui.label("Pk factor for shear effects");
+        num(ui, &mut s.pk_shear_factor, 0.01);
+        status_label(ui, "shear");
+        if reset_btn(ui, s.pk_shear_factor != def.pk_shear_factor) {
+            s.pk_shear_factor = def.pk_shear_factor;
+        }
+        ui.end_row();
+
+        ui.label("Multi-lane factors \u{3be}1 \u{2026} \u{3be}8");
+        ui.horizontal_wrapped(|ui| {
+            for (i, v) in s.lane_factors.iter_mut().enumerate() {
+                ui.label(format!("{}:", i + 1));
+                num(ui, v, 0.01);
+            }
+        });
+        status_label(ui, "lanes");
+        if reset_btn(ui, s.lane_factors != def.lane_factors) {
+            s.lane_factors = def.lane_factors;
+        }
+        ui.end_row();
+
+        ui.label("Longitudinal reduction (L0 \u{2265} m \u{2192} factor)");
+        ui.vertical(|ui| {
+            let mut del = None;
+            for (i, r) in s.longitudinal.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    num(ui, &mut r[0], 1.0);
+                    ui.label("\u{2192}");
+                    num(ui, &mut r[1], 0.005);
+                    if ui.small_button("Del").clicked() {
+                        del = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = del {
+                s.longitudinal.remove(i);
+            }
+            if ui.small_button("Add row").clicked() {
+                let last = s.longitudinal.last().copied().unwrap_or([150.0, 1.0]);
+                s.longitudinal.push([last[0] + 200.0, last[1]]);
+            }
+        });
+        status_label(ui, "long");
+        if reset_btn(ui, s.longitudinal != def.longitudinal) {
+            s.longitudinal = def.longitudinal.clone();
+        }
+        ui.end_row();
+
+        ui.label("Impact \u{3bc} = a\u{b7}ln f \u{2212} b (f1 \u{2264} f \u{2264} f2)");
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label("a");
+                num(ui, &mut s.mu_a, 0.001);
+                ui.label("b");
+                num(ui, &mut s.mu_b, 0.001);
+            });
+            ui.horizontal(|ui| {
+                ui.label("f1 (Hz)");
+                num(ui, &mut s.mu_f_lo, 0.1);
+                ui.label("\u{3bc} below");
+                num(ui, &mut s.mu_lo, 0.01);
+            });
+            ui.horizontal(|ui| {
+                ui.label("f2 (Hz)");
+                num(ui, &mut s.mu_f_hi, 0.1);
+                ui.label("\u{3bc} above");
+                num(ui, &mut s.mu_hi, 0.01);
+            });
+        });
+        status_label(ui, "mu");
+        let mu_ch = [s.mu_a, s.mu_b, s.mu_f_lo, s.mu_f_hi, s.mu_lo, s.mu_hi] != [def.mu_a, def.mu_b, def.mu_f_lo, def.mu_f_hi, def.mu_lo, def.mu_hi];
+        if reset_btn(ui, mu_ch) {
+            (s.mu_a, s.mu_b, s.mu_f_lo, s.mu_f_hi, s.mu_lo, s.mu_hi) = (def.mu_a, def.mu_b, def.mu_f_lo, def.mu_f_hi, def.mu_lo, def.mu_hi);
+        }
+        ui.end_row();
+
+        for key in ["place", "l0"] {
+            if let Some((_, label, _, _)) = JtgD60Settings::STATUS.iter().find(|r| r.0 == key) {
+                ui.label(*label);
+                ui.label(theme::small(if key == "l0" { "per moving load case (auto / manual)" } else { "rule (not a value)" }));
+                status_label(ui, key);
+                ui.label("");
+                ui.end_row();
+            }
+        }
+        ui.label("Vehicle load 550 kN");
+        ui.label(theme::small("30/120/120/140/140 kN, 3.0+1.4+7.0+1.4 m \u{2014} define a User vehicle to change"));
+        ui.label(theme::small("verified (secondary)"));
+        ui.label("");
+        ui.end_row();
+        ui.label("Manual \u{3bc}");
+        ui.label(theme::small("Analysis \u{2192} Moving Load Analysis Control \u{2192} Fixed \u{3bc}"));
+        ui.label("");
+        ui.label("");
+        ui.end_row();
+    });
+    ui.horizontal(|ui| {
+        if ui.add_enabled(!s.is_default(), egui::Button::new("Reset all to JTG D60-2015")).clicked() {
+            *s = JtgD60Settings::default();
+        }
+        if !s.is_default() {
+            ui.label(theme::small("Modified from the code defaults (saved with the project)."));
+        }
+    });
+    for e in s.validate() {
+        ui.colored_label(egui::Color32::from_rgb(220, 90, 70), e);
+    }
+}
+
 fn il_plot(ui: &mut egui::Ui, s: &[f64], eta: &[f64]) {
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width().min(420.0), 140.0),
@@ -454,28 +629,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 ui.selectable_value(&mut data.code, viewport_poc::moving::MovingCode::JtgD60_2015, "China JTG D60-2015");
                             });
                     });
-                    egui::Grid::new("p7_code_grid").num_columns(3).striped(true).show(ui, |ui| {
-                        ui.strong("Item");
-                        ui.strong("JTG D60-2015 value");
-                        ui.strong("Verification");
-                        ui.end_row();
-                        for (a, b, c) in [
-                            ("Lane load qk (Class I)", "10.5 kN/m", "verified (secondary)"),
-                            ("Pk (Class I)", "270 kN (L0≤5) … 2(L0+130) … 360 kN (L0≥50)", "verified (secondary)"),
-                            ("Pk for shear effects", "1.2 · Pk", "verified (secondary)"),
-                            ("Class II", "0.75 × Class I", "partial"),
-                            ("Vehicle load", "30/120/120/140/140 kN, 3.0+1.4+7.0+1.4 m (550 kN)", "verified (secondary)"),
-                            ("Multi-lane factors", "1.20 / 1.00 / 0.78 / 0.67 / 0.60 / 0.55 / 0.52 / 0.50", "partial (1 lane 1.20)"),
-                            ("Longitudinal reduction", "0.97 … 0.93 for L0 ≥ 150 m", "partial"),
-                            ("Impact μ (§4.3.2)", "0.05 / 0.1767 ln f − 0.0157 / 0.45", "verified (secondary)"),
-                            ("Lateral distribution", "—", "placeholder (eccentric lanes only)"),
-                        ] {
-                            ui.label(a);
-                            ui.label(theme::mono(b));
-                            ui.label(theme::small(c));
-                            ui.end_row();
-                        }
-                    });
+                    code_settings_editor(ui, &mut data.settings);
+                    let errs = data.settings.validate();
+                    d.error = errs.first().cloned();
                     ui.label(theme::small("Units are SI internally (N, m). Other codes (AASHTO, Eurocode, …) are not implemented."));
                 }
                 MovingTool::Lanes => {
@@ -633,13 +789,16 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                     JtgClass::I => structural_analysis::moving::jtg_d60::HighwayClass::I,
                                     JtgClass::II => structural_analysis::moving::jtg_d60::HighwayClass::II,
                                 };
-                                let (q, p) = structural_analysis::moving::jtg_d60::lane_load(c, l0);
+                                let prm = data.settings.to_params();
+                                let (q, p) = prm.lane_load(c, l0);
                                 ui.label(theme::mono(format!(
-                                    "qk = {} kN/m   Pk = {} kN   (shear: 1.2·Pk = {} kN)",
+                                    "qk = {} kN/m   Pk = {} kN   (shear: {}·Pk = {} kN)",
                                     fmt_num(q),
                                     fmt_num(p),
-                                    fmt_num(1.2 * p)
+                                    fmt_num(prm.pk_shear_factor),
+                                    fmt_num(prm.pk_shear_factor * p)
                                 )));
+                                ui.label(theme::small("Values from Load \u{2192} Moving Load Code (editable)."));
                             }
                             VehicleKind::JtgTruck => {
                                 egui::Grid::new("p7_truck").num_columns(3).striped(true).show(ui, |ui| {
@@ -761,11 +920,31 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.label("Scale factor");
                             ui.add(egui::DragValue::new(&mut c.scale).speed(0.05));
                             ui.end_row();
-                            ui.label("Span L0 (m, 0 = auto)");
-                            ui.add(egui::DragValue::new(&mut c.span).speed(0.5).range(0.0..=5000.0));
+                            ui.label("Computed span L0");
+                            ui.vertical(|ui| {
+                                let mut auto = c.span <= 0.0;
+                                ui.horizontal(|ui| {
+                                    if ui.radio_value(&mut auto, true, "Auto (longest span on the lanes)").changed() {
+                                        c.span = 0.0;
+                                    }
+                                    if ui.radio_value(&mut auto, false, "Manual").changed() && c.span <= 0.0 {
+                                        c.span = 30.0;
+                                    }
+                                });
+                                if !auto {
+                                    ui.horizontal(|ui| {
+                                        ui.label("L0 (m)");
+                                        ui.add(egui::DragValue::new(&mut c.span).speed(0.5).range(0.01..=5000.0));
+                                    });
+                                }
+                                if let Some(r) = moving_res.and_then(|m| m.case(c.id)) {
+                                    ui.label(theme::small(format!("Last analysis used L0 = {} m", fmt_num(r.l0))));
+                                }
+                                ui.label(theme::small("Auto rule: JTG B01-2014 \u{a7}7.0.7 (max computed span) \u{2014} verified (secondary)"));
+                            });
                             ui.end_row();
                             ui.label("Multi-lane factors");
-                            ui.checkbox(&mut c.lane_factors, "JTG multi-lane factors");
+                            ui.checkbox(&mut c.lane_factors, "Apply \u{3be}k (values in Moving Load Code)");
                             ui.end_row();
                         });
                     }
@@ -811,7 +990,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 ui.add(egui::DragValue::new(f).speed(0.05).range(0.01..=100.0));
                                 ui.label(theme::mono(format!(
                                     "\u{3bc} = {:.4}",
-                                    structural_analysis::moving::jtg_d60::impact_factor(*f)
+                                    data.settings.to_params().impact_factor(*f)
                                 )));
                             });
                         }
@@ -821,8 +1000,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ImpactMode::None => {}
                     }
                     ui.separator();
-                    ui.checkbox(&mut ctl.pk_shear_reactions, "Apply 1.2\u{b7}Pk to support reactions (always applied to member shear)");
-                    ui.checkbox(&mut ctl.longitudinal, "Longitudinal reduction for L0 \u{2265} 150 m");
+                    ui.checkbox(&mut ctl.pk_shear_reactions, format!("Apply {}\u{b7}Pk to support reactions (always applied to member shear)", fmt_num(data.settings.pk_shear_factor)));
+                    ui.checkbox(&mut ctl.longitudinal, "Longitudinal reduction (table in Moving Load Code)");
                     ui.label(theme::small("Results: max / min of reactions, displacements and beam end forces, selectable in the result list; RS and moving cases can be added to load combinations (Load \u{2192} Combination type)."));
                 }
                 MovingTool::InfluenceLines | MovingTool::Tracer => {

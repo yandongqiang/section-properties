@@ -406,3 +406,34 @@ fn sturm_retry_recovers_missed_modes_on_three_span_girder() {
     }
     eprintln!("retries {} f = {:?}", st.retries, r.frequency);
 }
+
+#[test]
+fn jtg_params_defaults_and_overrides() {
+    let p = jtg_d60::Params::default();
+    assert!(p.validate().is_empty());
+    for l0 in [0.0, 5.0, 12.5, 30.0, 49.0, 50.0, 80.0] {
+        let (q, pk) = p.lane_load(jtg_d60::HighwayClass::I, l0);
+        let code = if l0 <= 5.0 {
+            270.0
+        } else if l0 >= 50.0 {
+            360.0
+        } else {
+            2.0 * (l0 + 130.0)
+        };
+        assert_eq!(q, 10.5);
+        assert!((pk - code).abs() < 1e-9, "{l0}: {pk} vs {code}");
+    }
+    let mut u = p.clone();
+    u.class_ii_ratio = 0.8;
+    u.longitudinal = vec![(100.0, 0.9)];
+    u.mu_lo = 0.0;
+    assert_eq!(
+        u.lane_load(jtg_d60::HighwayClass::II, 60.0),
+        (10.5 * 0.8, 360.0 * 0.8)
+    );
+    assert_eq!(u.longitudinal_factor(120.0), 0.9);
+    assert_eq!(u.longitudinal_factor(99.0), 1.0);
+    assert_eq!(u.impact_factor(1.0), 0.0);
+    u.pk_span_hi = 2.0;
+    assert!(!u.validate().is_empty());
+}

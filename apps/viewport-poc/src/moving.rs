@@ -9,9 +9,11 @@
 //! JTG D60-2015 verification status (see the P7 notes in the feature map):
 //! qk / Pk (incl. 2(L0+130)), the 1.2·Pk shear rule, the 550 kN vehicle and
 //! the impact-factor formula were checked against secondary sources that
-//! quote the clauses; the multi-lane factors (the one-lane 1.20 value),
-//! the longitudinal reduction table and 公路-II级 = 0.75 × 公路-I级 are
-//! **partial** (not seen in a primary text).
+//! quote the clauses; 公路-II级 = 0.75 × 公路-I级, the lane-load placement
+//! rule, 1.2·Pk for reactions and the auto L0 (longest span) were verified
+//! via the JTG B01-2014 / CJJ 11-2011 wording (secondary); the one-lane
+//! factor 1.20 and the longitudinal reduction table stay **partial**.
+//! Every value is user-editable ([`JtgD60Settings`], Moving Load Code).
 
 use serde::{Deserialize, Serialize};
 use structural_analysis::moving::{
@@ -120,7 +122,7 @@ impl JtgClass {
             JtgClass::II => "Highway Class II",
         }
     }
-    fn to_solver(self) -> jtg_d60::HighwayClass {
+    pub fn to_solver(self) -> jtg_d60::HighwayClass {
         match self {
             JtgClass::I => jtg_d60::HighwayClass::I,
             JtgClass::II => jtg_d60::HighwayClass::II,
@@ -259,6 +261,174 @@ impl Default for MovingControl {
     }
 }
 
+/// Verification status of a code value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeStatus {
+    /// Checked against the code text.
+    Verified,
+    /// Checked against secondary sources quoting the clause.
+    VerifiedSecondary,
+    /// Only partly confirmed (conflicting / pre-2015 sources).
+    Partial,
+}
+
+impl CodeStatus {
+    pub const fn label(self) -> &'static str {
+        match self {
+            CodeStatus::Verified => "verified",
+            CodeStatus::VerifiedSecondary => "verified (secondary)",
+            CodeStatus::Partial => "partial",
+        }
+    }
+}
+
+/// User-editable JTG D60-2015 values (defaults = code values).  Persisted
+/// in [`MovingLoadData::settings`]; mirrors [`jtg_d60::Params`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JtgD60Settings {
+    /// qk of 公路-I级 (kN/m).
+    pub qk: f64,
+    /// Pk (kN) at / below `pk_span_lo`.
+    pub pk_lo: f64,
+    /// Pk (kN) at / above `pk_span_hi`.
+    pub pk_hi: f64,
+    /// Pk span breakpoints (m).
+    pub pk_span_lo: f64,
+    pub pk_span_hi: f64,
+    /// 公路-II级 / I级 ratio.
+    pub class_ii_ratio: f64,
+    /// Pk multiplier for shear effects.
+    pub pk_shear_factor: f64,
+    /// Multi-lane factors ξ1..ξ8.
+    pub lane_factors: [f64; 8],
+    /// Longitudinal reduction `[L0 lower bound m, factor]`.
+    pub longitudinal: Vec<[f64; 2]>,
+    /// Impact μ = a·ln f − b between `mu_f_lo` and `mu_f_hi` Hz.
+    pub mu_a: f64,
+    pub mu_b: f64,
+    pub mu_f_lo: f64,
+    pub mu_f_hi: f64,
+    pub mu_lo: f64,
+    pub mu_hi: f64,
+}
+
+impl Default for JtgD60Settings {
+    fn default() -> Self {
+        Self::from_params(&jtg_d60::Params::default())
+    }
+}
+
+impl JtgD60Settings {
+    pub fn from_params(p: &jtg_d60::Params) -> Self {
+        Self {
+            qk: p.qk,
+            pk_lo: p.pk_lo,
+            pk_hi: p.pk_hi,
+            pk_span_lo: p.pk_span_lo,
+            pk_span_hi: p.pk_span_hi,
+            class_ii_ratio: p.class_ii_ratio,
+            pk_shear_factor: p.pk_shear_factor,
+            lane_factors: p.lane_factors,
+            longitudinal: p.longitudinal.iter().map(|&(a, b)| [a, b]).collect(),
+            mu_a: p.mu_a,
+            mu_b: p.mu_b,
+            mu_f_lo: p.mu_f_lo,
+            mu_f_hi: p.mu_f_hi,
+            mu_lo: p.mu_lo,
+            mu_hi: p.mu_hi,
+        }
+    }
+
+    pub fn to_params(&self) -> jtg_d60::Params {
+        jtg_d60::Params {
+            qk: self.qk,
+            pk_lo: self.pk_lo,
+            pk_hi: self.pk_hi,
+            pk_span_lo: self.pk_span_lo,
+            pk_span_hi: self.pk_span_hi,
+            class_ii_ratio: self.class_ii_ratio,
+            pk_shear_factor: self.pk_shear_factor,
+            lane_factors: self.lane_factors,
+            longitudinal: self.longitudinal.iter().map(|v| (v[0], v[1])).collect(),
+            mu_a: self.mu_a,
+            mu_b: self.mu_b,
+            mu_f_lo: self.mu_f_lo,
+            mu_f_hi: self.mu_f_hi,
+            mu_lo: self.mu_lo,
+            mu_hi: self.mu_hi,
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// Validation messages (empty = OK).
+    pub fn validate(&self) -> Vec<String> {
+        self.to_params().validate()
+    }
+
+    /// Verification status and source of each editable group (key, label,
+    /// status, source).
+    pub const STATUS: [(&'static str, &'static str, CodeStatus, &'static str); 9] = [
+        (
+            "qk",
+            "Lane load qk",
+            CodeStatus::VerifiedSecondary,
+            "JTG D60-2015 §4.3.1-4 (quoted)",
+        ),
+        (
+            "pk",
+            "Pk breakpoints 270 / 2(L0+130) / 360, 5 / 50 m",
+            CodeStatus::VerifiedSecondary,
+            "JTG D60-2015 §4.3.1-4 (quoted)",
+        ),
+        (
+            "ii",
+            "Class II ratio 0.75",
+            CodeStatus::VerifiedSecondary,
+            "JTG B01-2014; CJJ 11-2011 §10.0.2",
+        ),
+        (
+            "shear",
+            "Pk shear factor 1.2 (also reactions)",
+            CodeStatus::VerifiedSecondary,
+            "JTG D60 §4.3.1; CJJ 11-2011 §10.0.2",
+        ),
+        (
+            "place",
+            "Placement: qk on same-sign IL, Pk at one peak",
+            CodeStatus::VerifiedSecondary,
+            "JTG B01-2014; CJJ 11-2011 §10.0.2",
+        ),
+        (
+            "l0",
+            "Auto L0 = longest span on the lanes",
+            CodeStatus::VerifiedSecondary,
+            "JTG B01-2014 §7.0.7",
+        ),
+        (
+            "lanes",
+            "Multi-lane factors (ξ1 = 1.20 partial; ξ2..8 secondary)",
+            CodeStatus::Partial,
+            "蒙江鹏 2020 表5 / Zhou 2018",
+        ),
+        (
+            "long",
+            "Longitudinal reduction table",
+            CodeStatus::Partial,
+            "pre-2015 sources only",
+        ),
+        (
+            "mu",
+            "Impact factor μ (§4.3.2)",
+            CodeStatus::VerifiedSecondary,
+            "JTG D60-2015 §4.3.2 (quoted)",
+        ),
+    ];
+}
+
 /// All moving-load input of a model (persisted in `LoadsData::moving`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct MovingLoadData {
@@ -272,6 +442,9 @@ pub struct MovingLoadData {
     pub cases: Vec<MovingLoadCase>,
     #[serde(default)]
     pub control: MovingControl,
+    /// User-edited code values (default = JTG D60-2015).
+    #[serde(default, skip_serializing_if = "JtgD60Settings::is_default")]
+    pub settings: JtgD60Settings,
 }
 
 impl MovingLoadData {
@@ -860,10 +1033,14 @@ impl EditModel {
             });
         }
         let ctl = data.control;
+        let prm = data.settings.to_params();
+        if let Some(e) = prm.validate().first() {
+            return Err(format!("moving load code values: {e}"));
+        }
         let (mu, freq) = match ctl.impact {
             ImpactMode::None => (0.0, None),
             ImpactMode::Fixed { mu } => (mu, None),
-            ImpactMode::JtgFrequency { f } => (jtg_d60::impact_factor(f), Some(f)),
+            ImpactMode::JtgFrequency { f } => (prm.impact_factor(f), Some(f)),
             ImpactMode::JtgMode => {
                 let m = modal.ok_or(
                     "impact factor from the eigen mode needs an eigenvalue analysis (Analysis → Eigenvalue Analysis Control) or a user frequency",
@@ -873,7 +1050,7 @@ impl EditModel {
                     .frequency
                     .get(i)
                     .ok_or("impact factor: eigen mode not computed")?;
-                (jtg_d60::impact_factor(f), Some(f))
+                (prm.impact_factor(f), Some(f))
             }
         };
         for c in &data.cases {
@@ -899,9 +1076,9 @@ impl EditModel {
                 .map_or(LaneDirection::Both, |l| l.direction);
             let (model, lane_load) = match &v.kind {
                 VehicleKind::JtgLane { class } => {
-                    let (q, p) = jtg_d60::lane_load(class.to_solver(), l0);
+                    let (q, p) = prm.lane_load(class.to_solver(), l0);
                     let (q, p) = (q * 1e3, p * 1e3);
-                    let ps = p * jtg_d60::PK_SHEAR_FACTOR;
+                    let ps = p * prm.pk_shear_factor;
                     (MovingLoadModel::Lane { q, p, p_shear: ps }, Some((q, p)))
                 }
                 VehicleKind::UserLane { q, p, p_shear } => (
@@ -921,12 +1098,12 @@ impl EditModel {
                 ),
             };
             let longitudinal = if ctl.longitudinal {
-                jtg_d60::longitudinal_factor(l0)
+                prm.longitudinal_factor(l0)
             } else {
                 1.0
             };
             let factors = if c.lane_factors {
-                jtg_d60::LANE_FACTORS.to_vec()
+                prm.lane_factors.to_vec()
             } else {
                 vec![1.0]
             };
@@ -1116,6 +1293,55 @@ mod tests {
         }
         assert!(d.lanes.is_empty());
         assert!(d.cases.iter().all(|c| c.lanes.is_empty()));
+    }
+
+    #[test]
+    fn code_values_are_user_editable() {
+        // Defaults equal the code values; default settings are not written.
+        let d = JtgD60Settings::default();
+        assert_eq!(d.to_params(), jtg_d60::Params::default());
+        assert!(d.validate().is_empty());
+        let m = p7_demo_bridge();
+        let s = serde_json::to_string(m.moving()).unwrap();
+        assert!(!s.contains("settings"));
+        // Edited values persist and drive the analysis.
+        let mut mv = m.moving().clone();
+        mv.settings.qk = 21.0;
+        mv.settings.pk_lo = 540.0;
+        mv.settings.pk_hi = 720.0;
+        mv.settings.pk_shear_factor = 1.0;
+        mv.settings.mu_a = 0.0;
+        mv.settings.mu_b = -0.1; // μ = 0.1 inside the band
+        mv.settings.lane_factors[0] = 1.0;
+        let js = serde_json::to_string(&mv).unwrap();
+        let back: MovingLoadData = serde_json::from_str(&js).unwrap();
+        assert_eq!(back, mv);
+        let mut m2 = m.clone();
+        m2.edit_loads(|l| l.moving = mv.clone()).unwrap();
+        let mut p = Project::empty();
+        p.load_model("p7".into(), m2);
+        p.solve().unwrap();
+        let a = p.analysis.as_ref().unwrap();
+        let lane = &a.moving.as_ref().unwrap().cases[0];
+        // L0 = 40 m: Pk linear between (5, 540) and (50, 720) = 680 kN.
+        assert_eq!(lane.lane_load, Some((21.0e3, 680.0e3)));
+        let f1 = a.dynamics.modal.as_ref().unwrap().frequency[0];
+        if (1.5..=14.0).contains(&f1) {
+            assert!((lane.mu - 0.1).abs() < 1e-12, "mu {}", lane.mu);
+        }
+        assert_eq!(lane.factors[0], 1.0);
+        // Invalid edits are reported before the analysis.
+        let mut bad = mv.clone();
+        bad.settings.pk_span_hi = 1.0;
+        assert!(!bad.settings.validate().is_empty());
+        let mut m3 = m.clone();
+        m3.edit_loads(|l| l.moving = bad).unwrap();
+        let mut p3 = Project::empty();
+        p3.load_model("p7".into(), m3);
+        assert!(p3.solve().is_err() || p3.analysis.as_ref().is_some_and(|a| a.moving.is_none()));
+        // Old files without `settings` load with the code defaults.
+        let old: MovingLoadData = serde_json::from_str(r#"{"code":"JtgD60_2015"}"#).unwrap();
+        assert!(old.settings.is_default());
     }
 
     #[test]
