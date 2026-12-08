@@ -785,7 +785,7 @@ impl FrameElement3D {
     /// block and **zero** in the released rows/columns, so the assembly step
     /// (which skips zero entries) naturally drops them.  Returns `k`
     /// unchanged when nothing is released.
-    fn condense_matrix(&self, k: [[f64; 12]; 12]) -> [[f64; 12]; 12] {
+    pub(crate) fn condense_matrix(&self, k: [[f64; 12]; 12]) -> [[f64; 12]; 12] {
         let released = self.releases.released_dofs();
         if released.is_empty() {
             return k;
@@ -1902,6 +1902,9 @@ pub struct FrameSolver3D {
     /// slave DOF `g` in independent DOFs (`u_g = Σ c·u_a`); `None` for
     /// independent DOFs.  Empty when the model has no rigid links.
     dependent: DependentDofs,
+    /// Member axial forces (tension +) whose geometric stiffness is added
+    /// to `K` (P-Δ); `None` for a plain linear analysis.
+    axial: Option<Vec<f64>>,
 }
 
 impl FrameSolver3D {
@@ -1916,6 +1919,37 @@ impl FrameSolver3D {
     /// references an out-of-bounds node or has zero length / invalid
     /// orientation.
     pub fn from_model(model: &FrameModel3D) -> Result<Self, FemError> {
+        Self::from_model_with_axial(model, None)
+    }
+
+    /// Like [`from_model`](Self::from_model), with the geometric stiffness
+    /// of the given member axial forces (`axial[m]`, tension positive) added
+    /// to the elastic stiffness: `K + K_G(N)`.  This is the linearised
+    /// P-Δ operator; end forces then include the `K_G` contribution.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_model`](Self::from_model), plus
+    /// [`FemError::InvalidInput`] when `axial` has the wrong length or a
+    /// non-finite entry.
+    pub fn from_model_with_axial(
+        model: &FrameModel3D,
+        axial: Option<&[f64]>,
+    ) -> Result<Self, FemError> {
+        if let Some(a) = axial {
+            if a.len() != model.members.len() {
+                return Err(FemError::InvalidInput(format!(
+                    "axial force vector has {} entries for {} members",
+                    a.len(),
+                    model.members.len()
+                )));
+            }
+            if a.iter().any(|v| !v.is_finite()) {
+                return Err(FemError::InvalidInput(
+                    "axial force vector contains a non-finite value".into(),
+                ));
+            }
+        }
         let n_dof = model.n_dof();
         if n_dof == 0 {
             return Err(FemError::InvalidModel("model has no nodes".to_string()));
@@ -1992,8 +2026,9 @@ impl FrameSolver3D {
         // Assemble global stiffness
         let mut k_global = SparseMatrix::new(n_dof);
         let mut max_diag = 0.0f64;
-        for m in &model.members {
-            let k_e = model.member_assembly_matrix(m)?;
+        for (mi, m) in model.members.iter().enumerate() {
+            let n_ax = axial.map_or(0.0, |a| a[mi]);
+            let k_e = model.member_assembly_matrix_n(m, n_ax)?;
             for (a, row) in k_e.iter().enumerate() {
                 max_diag = max_diag.max(row[a].abs());
             }
@@ -2137,6 +2172,7 @@ impl FrameSolver3D {
             member_equiv_loads,
             f_full,
             dependent,
+            axial: axial.map(<[f64]>::to_vec),
         })
     }
 
@@ -2247,13 +2283,27 @@ impl FrameSolver3D {
                 u_global[g] = terms.iter().map(|&(a, c)| c * u_global[a]).sum();
             }
         }
+        self.recover(u_global, true)
+    }
+
+    /// Reactions and member end forces of a node-frame displacement field
+    /// `u` (slaves already filled).  `with_loads = false` ignores the
+    /// applied loads (pure stiffness recovery, used for mode shapes).
+    pub(crate) fn recover(
+        &self,
+        mut u_global: Vec<f64>,
+        with_loads: bool,
+    ) -> Result<FrameAnalysisResult3D, FemError> {
+        let n_dof = self.n_dof;
 
         // Recover reactions: R = K·u - f (node-axis frame), then rotate
         // nodes with local axes back to global.  With rigid links the
         // residual at slave DOFs is the link force; it is carried to the
         // masters (R_r = Cᵀ R) so supports report the full reaction.
         let ku = self.k_original.matvec(&u_global);
-        let mut reactions: Vec<f64> = (0..n_dof).map(|i| ku[i] - self.f_full[i]).collect();
+        let mut reactions: Vec<f64> = (0..n_dof)
+            .map(|i| ku[i] - if with_loads { self.f_full[i] } else { 0.0 })
+            .collect();
         if !self.dependent.is_empty() {
             let full = reactions.clone();
             for (g, dep) in self.dependent.iter().enumerate() {
@@ -2279,7 +2329,19 @@ impl FrameSolver3D {
             // matrix has zero rows/columns at the released DOFs, so a hinge
             // end reports exactly zero moment (and the sibling-side forces
             // already carry the hinge's effect).
-            let k_local = m.stiffness_with_releases(pi, pj)?;
+            let k_local = match &self.axial {
+                Some(ax) if ax[member_idx] != 0.0 => {
+                    let mut k = m.local_stiffness(pi, pj)?;
+                    let kg = m.geometric_stiffness_local(ax[member_idx], m.length(pi, pj));
+                    for (r, kr) in k.iter_mut().zip(kg.iter()) {
+                        for (x, y) in r.iter_mut().zip(kr.iter()) {
+                            *x += y;
+                        }
+                    }
+                    m.condense_matrix(k)
+                }
+                _ => m.stiffness_with_releases(pi, pj)?,
+            };
             let T = m.transformation_matrix(pi, pj)?;
 
             // Extract 12 global DOFs for this member
@@ -2318,7 +2380,9 @@ impl FrameSolver3D {
                 for j in 0..12 {
                     f_local[i] += k_local[i][j] * u_local[j];
                 }
-                f_local[i] -= self.member_equiv_loads[member_idx][i];
+                if with_loads {
+                    f_local[i] -= self.member_equiv_loads[member_idx][i];
+                }
             }
             f_local = m.mask_released_end_forces(f_local);
 
@@ -3505,11 +3569,50 @@ impl FrameModel3D {
     }
 
     /// Member stiffness as assembled: releases, rigid offsets, node axes.
+    #[allow(dead_code)]
     fn member_assembly_matrix(&self, m: &FrameElement3D) -> Result<[[f64; 12]; 12], FemError> {
+        self.member_assembly_matrix_n(m, 0.0)
+    }
+
+    /// Member stiffness as assembled, plus the geometric stiffness of the
+    /// axial force `n` (tension +).  Releases condense `k + k_G` jointly.
+    pub(crate) fn member_assembly_matrix_n(
+        &self,
+        m: &FrameElement3D,
+        n: f64,
+    ) -> Result<[[f64; 12]; 12], FemError> {
         let pn_i = self.nodes[m.node_i].coords();
         let pn_j = self.nodes[m.node_j].coords();
         let (pi, pj) = m.flexible_ends(pn_i, pn_j);
-        let mut k = m.global_stiffness(pi, pj)?;
+        if n == 0.0 {
+            let mut k = m.global_stiffness(pi, pj)?;
+            if m.has_offsets() {
+                k = congruence(&rigid_arm_h(m.offsets[0], m.offsets[1]), &k);
+            }
+            return Ok(self.rotate_pair_matrix(m.node_i, m.node_j, k));
+        }
+        let mut k = m.local_stiffness(pi, pj)?;
+        let kg = m.geometric_stiffness_local(n, m.length(pi, pj));
+        for (r, kr) in k.iter_mut().zip(kg.iter()) {
+            for (x, y) in r.iter_mut().zip(kr.iter()) {
+                *x += y;
+            }
+        }
+        let k = m.condense_matrix(k);
+        self.local_to_assembly(m, &k, pi, pj)
+    }
+
+    /// Carry a 12×12 **local** element matrix to the assembled frame:
+    /// `Tᵀ·A·T`, rigid end offsets (`Hᵀ·…·H`), node local axes.
+    pub(crate) fn local_to_assembly(
+        &self,
+        m: &FrameElement3D,
+        a: &[[f64; 12]; 12],
+        pi: (f64, f64, f64),
+        pj: (f64, f64, f64),
+    ) -> Result<[[f64; 12]; 12], FemError> {
+        let t = m.transformation_matrix(pi, pj)?;
+        let mut k = congruence(&t, a);
         if m.has_offsets() {
             k = congruence(&rigid_arm_h(m.offsets[0], m.offsets[1]), &k);
         }
@@ -3776,3 +3879,11 @@ impl FrameModel3D {
         Ok(resolved)
     }
 }
+
+// ---------------------------------------------------------------------------
+// Civil NX P6: dynamics, buckling, P-Δ (child module: shares private state).
+// ---------------------------------------------------------------------------
+
+#[path = "frame3d_dynamics.rs"]
+mod dynamics;
+pub use dynamics::*;

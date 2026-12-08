@@ -142,6 +142,11 @@ pub use crate::frame3d::{
     FrameNode3D, FrameSection3D, FrameSolver3D, Link3D, NodeSpring3D, SpringDirection, Taper3D,
     TaperVariation,
 };
+pub use crate::frame3d::{
+    BucklingResult, EigenOptions, MassInput, ModalCombination, ModalResult, PDeltaOutcome,
+    buckling_analysis, combine_modal_values, cqc_coefficient, member_axial_forces,
+    modal_analysis, modal_analysis_with, p_delta_iterate, response_spectrum,
+};
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 pub use crate::postprocessing::{
     Envelope, EnvelopeSample, Extremum, NodeDisplacementSample, NodeReactionSample,
