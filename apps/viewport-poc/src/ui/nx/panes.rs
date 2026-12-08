@@ -9,6 +9,7 @@
 use egui;
 
 use viewport_poc::edit_model::{EditModel, SupportSpec};
+use viewport_poc::units::Quantity;
 
 use super::registry::{FILE_MENU, NxTab, Status, TABS};
 use super::ribbon;
@@ -262,8 +263,9 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     ui.selectable_value(&mut app.table_kind, k, k.label());
                 }
             });
+        let editable = matches!(app.table_kind, TableKind::Node | TableKind::Element);
         ui.label(
-            theme::small("Read-only (cell editing planned P2)")
+            theme::small(if editable { "Editable" } else { "Read-only" })
                 .color(ui.visuals().weak_text_color()),
         );
     });
@@ -272,6 +274,11 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         ui.label("No model loaded");
         return;
     };
+    match app.table_kind {
+        TableKind::Node => return super::p2::editable_table(app, ui, true),
+        TableKind::Element => return super::p2::editable_table(app, ui, false),
+        _ => {}
+    }
     let (header, rows) = table_rows(model, app.table_kind);
     egui::Grid::new(("nx_table", app.table_kind.label()))
         .striped(true)
@@ -279,7 +286,7 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .spacing([14.0, 2.0])
         .show(ui, |ui| {
             for h in &header {
-                ui.strong(*h);
+                ui.strong(h.as_str());
             }
             ui.end_row();
             for row in &rows {
@@ -310,27 +317,39 @@ fn case_name(model: &EditModel, id: viewport_poc::edit_model::LoadCaseId) -> Str
 }
 
 /// Header + rows of a model table (pure, unit-tested).
-pub(crate) fn table_rows(
-    model: &EditModel,
-    kind: TableKind,
-) -> (Vec<&'static str>, Vec<Vec<String>>) {
+pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Vec<Vec<String>>) {
+    let st = *model.settings();
+    let u = st.units;
+    let num = |v: f64, q: Quantity| num(u.to_display(q, v));
+    let h = |name: &str, q: Quantity| u.header(name, q);
+    let s = |t: &str| t.to_string();
     match kind {
         TableKind::Node => (
-            vec!["Node", "X (m)", "Y (m)", "Z (m)"],
+            vec![
+                s("Node"),
+                st.coord_header(0),
+                st.coord_header(1),
+                st.coord_header(2),
+            ],
             model
                 .nodes()
                 .iter()
-                .map(|n| vec![n.id.0.to_string(), num(n.x), num(n.y), num(n.z)])
+                .map(|n| {
+                    let d = st.coord_to_display([n.x, n.y, n.z]);
+                    let mut r = vec![n.id.0.to_string()];
+                    r.extend(d.iter().map(|v| num(*v, Quantity::None)));
+                    r
+                })
                 .collect(),
         ),
         TableKind::Element => (
             vec![
-                "Element",
-                "Type",
-                "Node i",
-                "Node j",
-                "Length (m)",
-                "Releases",
+                s("Element"),
+                s("Type"),
+                s("Node i"),
+                s("Node j"),
+                h("Length", Quantity::Length),
+                s("Releases"),
             ],
             model
                 .members()
@@ -341,7 +360,10 @@ pub(crate) fn table_rows(
                         "BEAM".into(),
                         m.node_i.0.to_string(),
                         m.node_j.0.to_string(),
-                        model.member_length(m.id).map(num).unwrap_or_default(),
+                        model
+                            .member_length(m.id)
+                            .map(|l| num(l, Quantity::Length))
+                            .unwrap_or_default(),
                         EditModel::release_label(m.releases)
                             .unwrap_or("-")
                             .to_string(),
@@ -351,41 +373,43 @@ pub(crate) fn table_rows(
         ),
         TableKind::Section => (
             vec![
-                "Element",
-                "E (Pa)",
-                "G (Pa)",
-                "A (m²)",
-                "Iy (m⁴)",
-                "Iz (m⁴)",
-                "J (m⁴)",
-                "ρ (kg/m³)",
+                s("Element"),
+                h("E", Quantity::Stress),
+                h("G", Quantity::Stress),
+                h("A", Quantity::Area),
+                h("Iy", Quantity::Inertia),
+                h("Iz", Quantity::Inertia),
+                h("J", Quantity::Inertia),
+                h("ρ", Quantity::Density),
             ],
             model
                 .members()
                 .iter()
                 .map(|m| {
-                    let s = &m.section;
+                    let sec = &m.section;
                     vec![
                         m.id.0.to_string(),
-                        num(s.E()),
-                        num(s.G()),
-                        num(s.area()),
-                        num(s.iy()),
-                        num(s.iz()),
-                        num(s.j()),
-                        num(m.density),
+                        num(sec.E(), Quantity::Stress),
+                        num(sec.G(), Quantity::Stress),
+                        num(sec.area(), Quantity::Area),
+                        num(sec.iy(), Quantity::Inertia),
+                        num(sec.iz(), Quantity::Inertia),
+                        num(sec.j(), Quantity::Inertia),
+                        num(m.density, Quantity::Density),
                     ]
                 })
                 .collect(),
         ),
         TableKind::Support => (
-            vec!["Node", "Type", "Dx", "Dy", "Dz", "Rx", "Ry", "Rz"],
+            ["Node", "Type", "Dx", "Dy", "Dz", "Rx", "Ry", "Rz"]
+                .map(s)
+                .to_vec(),
             model
                 .supports()
                 .iter()
-                .map(|(n, s): &(_, SupportSpec)| {
-                    let d = s.dofs();
-                    let mut row = vec![n.0.to_string(), s.label().to_string()];
+                .map(|(n, sp): &(_, SupportSpec)| {
+                    let d = sp.dofs();
+                    let mut row = vec![n.0.to_string(), sp.label().to_string()];
                     row.extend(d.iter().map(|v| dof_cell(*v)));
                     row
                 })
@@ -393,14 +417,14 @@ pub(crate) fn table_rows(
         ),
         TableKind::NodalLoad => (
             vec![
-                "Node",
-                "Load Case",
-                "FX (N)",
-                "FY (N)",
-                "FZ (N)",
-                "MX (N·m)",
-                "MY (N·m)",
-                "MZ (N·m)",
+                s("Node"),
+                s("Load Case"),
+                h("FX", Quantity::Force),
+                h("FY", Quantity::Force),
+                h("FZ", Quantity::Force),
+                h("MX", Quantity::Moment),
+                h("MY", Quantity::Moment),
+                h("MZ", Quantity::Moment),
             ],
             model
                 .nodal_loads_all()
@@ -409,18 +433,24 @@ pub(crate) fn table_rows(
                     vec![
                         n.0.to_string(),
                         case_name(model, *c),
-                        num(l.fx),
-                        num(l.fy),
-                        num(l.fz),
-                        num(l.mx),
-                        num(l.my),
-                        num(l.mz),
+                        num(l.fx, Quantity::Force),
+                        num(l.fy, Quantity::Force),
+                        num(l.fz, Quantity::Force),
+                        num(l.mx, Quantity::Moment),
+                        num(l.my, Quantity::Moment),
+                        num(l.mz, Quantity::Moment),
                     ]
                 })
                 .collect(),
         ),
         TableKind::BeamLoad => (
-            vec!["Element", "Load Case", "qx (N/m)", "qy (N/m)", "qz (N/m)"],
+            vec![
+                s("Element"),
+                s("Load Case"),
+                h("qx", Quantity::ForcePerLength),
+                h("qy", Quantity::ForcePerLength),
+                h("qz", Quantity::ForcePerLength),
+            ],
             model
                 .member_uniform_loads_all()
                 .iter()
@@ -428,15 +458,22 @@ pub(crate) fn table_rows(
                     vec![
                         m.0.to_string(),
                         case_name(model, *c),
-                        num(l.qx),
-                        num(l.qy),
-                        num(l.qz),
+                        num(l.qx, Quantity::ForcePerLength),
+                        num(l.qy, Quantity::ForcePerLength),
+                        num(l.qz, Quantity::ForcePerLength),
                     ]
                 })
                 .collect(),
         ),
         TableKind::PointLoad => (
-            vec!["Element", "Load Case", "x/L", "Px (N)", "Py (N)", "Pz (N)"],
+            vec![
+                s("Element"),
+                s("Load Case"),
+                s("x/L"),
+                h("Px", Quantity::Force),
+                h("Py", Quantity::Force),
+                h("Pz", Quantity::Force),
+            ],
             model
                 .member_point_loads_all()
                 .iter()
@@ -444,16 +481,16 @@ pub(crate) fn table_rows(
                     vec![
                         m.0.to_string(),
                         case_name(model, *c),
-                        num(l.xi),
-                        num(l.fx),
-                        num(l.fy),
-                        num(l.fz),
+                        num(l.xi, Quantity::None),
+                        num(l.fx, Quantity::Force),
+                        num(l.fy, Quantity::Force),
+                        num(l.fz, Quantity::Force),
                     ]
                 })
                 .collect(),
         ),
         TableKind::LoadCase => (
-            vec!["No", "Name", "Type", "Self Weight"],
+            ["No", "Name", "Type", "Self Weight"].map(s).to_vec(),
             model
                 .load_cases()
                 .iter()
@@ -468,7 +505,7 @@ pub(crate) fn table_rows(
                 .collect(),
         ),
         TableKind::Combination => (
-            vec!["No", "Name", "Type", "Terms"],
+            ["No", "Name", "Type", "Terms"].map(s).to_vec(),
             model
                 .combinations()
                 .iter()
@@ -484,20 +521,6 @@ pub(crate) fn table_rows(
                 .collect(),
         ),
     }
-}
-
-// ── Status bar ──────────────────────────────────────────────────────────
-
-/// Civil NX status-bar controls: unit system and coordinate read-out.
-/// The model is SI (N, m) throughout; unit switching is a placeholder.
-pub fn status_units(ui: &mut egui::Ui) {
-    let weak = ui.visuals().weak_text_color();
-    ui.label(theme::body("N").color(weak))
-        .on_hover_text("Force unit — fixed to N (unit switching not implemented, planned P2)");
-    ui.label(theme::body("m").color(weak))
-        .on_hover_text("Length unit — fixed to m (unit switching not implemented, planned P2)");
-    ui.label(theme::body("GCS").color(weak))
-        .on_hover_text("Coordinate system — Global only (UCS not implemented, planned P2)");
 }
 
 #[cfg(test)]

@@ -295,6 +295,8 @@ pub struct ResultDisplayState {
     pub show_global_axes: bool,
     /// Show node labels.
     pub show_node_labels: bool,
+    /// Show element (member) number labels (Civil NX *Element Numbering*).
+    pub show_element_labels: bool,
     /// Show member internal-force diagrams (N / V / M) as an overlay.
     pub show_diagrams: bool,
     /// Include the axial-force diagram (N).
@@ -330,6 +332,7 @@ impl Default for ResultDisplayState {
             show_grid: true,
             show_global_axes: true,
             show_node_labels: true,
+            show_element_labels: false,
             show_diagrams: false,
             diagram_axial: true,
             diagram_shear: true,

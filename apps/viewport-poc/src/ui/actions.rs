@@ -90,6 +90,7 @@ impl ViewportApp {
             tree_tab: super::nx::panes::TreeTab::default(),
             table_kind: super::nx::panes::TableKind::default(),
             classic_chrome: false,
+            p2: Default::default(),
         }
     }
 
@@ -155,6 +156,20 @@ impl ViewportApp {
         }
         self.project.replace_model_after_edit(new_model);
         self.rebuild_scene();
+    }
+
+    /// Current project display settings (SI / GCS when no model).
+    pub(crate) fn display_settings(&self) -> viewport_poc::ucs::ProjectSettings {
+        self.project
+            .model
+            .as_ref()
+            .map(|m| *m.settings())
+            .unwrap_or_default()
+    }
+
+    /// Current display unit system.
+    pub(crate) fn display_units(&self) -> viewport_poc::units::UnitSystem {
+        self.display_settings().units
     }
 
     /// Undo the most recent edit.
@@ -647,8 +662,11 @@ impl ViewportApp {
                     .project
                     .model
                     .as_ref()
-                    .and_then(|m| m.node(id))
-                    .map(|n| (n.x, n.y, n.z))
+                    .and_then(|m| {
+                        m.node(id)
+                            .map(|n| m.settings().coord_to_display([n.x, n.y, n.z]))
+                    })
+                    .map(|d| (d[0], d[1], d[2]))
                 else {
                     return;
                 };
@@ -695,7 +713,12 @@ impl ViewportApp {
             return;
         };
         match qe.target {
-            SelectionState::Node(id) => self.apply_node_edit(id, qe.x, qe.y, qe.z),
+            SelectionState::Node(id) => {
+                let g = self
+                    .display_settings()
+                    .coord_from_display([qe.x, qe.y, qe.z]);
+                self.apply_node_edit(id, g[0], g[1], g[2])
+            }
             SelectionState::Member(id) => {
                 self.apply_member_connectivity_from_strings(id, &qe.node_i, &qe.node_j);
                 self.apply_member_edit(id);
@@ -1446,8 +1469,9 @@ impl ViewportApp {
             self.messages.push(AppMessage::error("No model loaded"));
             return;
         };
+        let g = model.settings().coord_from_display([x, y, z]);
         let mut candidate = model.clone();
-        match candidate.add_node(x, y, z) {
+        match candidate.add_node(g[0], g[1], g[2]) {
             Ok(id) => {
                 self.commit_edit(candidate, format!("Add node N{}", id.0));
                 self.messages.push(AppMessage::info(format!(

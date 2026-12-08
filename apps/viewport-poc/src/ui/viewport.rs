@@ -17,9 +17,11 @@ use viewport_poc::edit_model::{MemberPointLoad3D, SupportSpec};
 use viewport_poc::project;
 use viewport_poc::scene::ViewportScene;
 use viewport_poc::selection::{ScreenRect, SelectionState};
+use viewport_poc::units::Quantity;
 
 use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
+use super::nx::p2::unit_drag;
 use super::theme::{TextPalette, ViewportPalette};
 use crate::{BoundaryPopup, ViewportApp};
 
@@ -1049,6 +1051,34 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
 
+        // ── Element labels (Civil NX Element Numbering) ──
+        if app.display.show_element_labels {
+            for (mi, &mid) in scene.member_ids.iter().enumerate() {
+                if app.display.is_member_hidden(mid) {
+                    continue;
+                }
+                let (ni, nj) = scene.member_nodes[mi];
+                let mpos = viewport_poc::project::lerp(
+                    scene.node_positions[ni],
+                    scene.node_positions[nj],
+                    0.5,
+                );
+                if !cut.keeps(mpos) {
+                    continue;
+                }
+                let Some(p) = app.camera.project(mpos, w, h) else {
+                    continue;
+                };
+                painter.text(
+                    scr(&p, rect) + egui::vec2(0.0, -8.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    format!("M{}", mid.0),
+                    egui::FontId::proportional(10.0),
+                    pal.label,
+                );
+            }
+        }
+
         // ── Help text ──
         painter.text(
             rect.min + egui::vec2(10.0, rect.height() - 10.0),
@@ -1828,6 +1858,12 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
     let Some(mut qe) = app.quick_edit.take() else {
         return;
     };
+    let units = app.display_units();
+    let coord_hint = format!(
+        "{} ({})",
+        app.display_settings().coord_mode.label(),
+        units.label(Quantity::Length)
+    );
     let target = qe.target;
     let mut open = true;
     let mut apply = false;
@@ -1842,7 +1878,7 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             match target {
                 SelectionState::Node(id) => {
-                    ui.label(egui::RichText::new(format!("Node N{}", id.0)).strong());
+                    ui.label(egui::RichText::new(format!("Node N{}  {coord_hint}", id.0)).strong());
                     egui::Grid::new("quick_node_grid")
                         .num_columns(2)
                         .spacing([8.0, 4.0])
@@ -1874,42 +1910,42 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
                         .show(ui, |ui| {
                             ui.label("E:");
                             ui.add(
-                                egui::DragValue::new(&mut app.member_edit.e)
+                                unit_drag(&mut app.member_edit.e, units, Quantity::Stress)
                                     .speed(1e8)
                                     .range(1.0..=1e12),
                             );
                             ui.end_row();
                             ui.label("G:");
                             ui.add(
-                                egui::DragValue::new(&mut app.member_edit.g)
+                                unit_drag(&mut app.member_edit.g, units, Quantity::Stress)
                                     .speed(1e8)
                                     .range(1.0..=1e12),
                             );
                             ui.end_row();
                             ui.label("A:");
                             ui.add(
-                                egui::DragValue::new(&mut app.member_edit.area)
+                                unit_drag(&mut app.member_edit.area, units, Quantity::Area)
                                     .speed(1e-5)
                                     .range(1e-12..=1.0),
                             );
                             ui.end_row();
                             ui.label("Iy:");
                             ui.add(
-                                egui::DragValue::new(&mut app.member_edit.iy)
+                                unit_drag(&mut app.member_edit.iy, units, Quantity::Inertia)
                                     .speed(1e-8)
                                     .range(1e-15..=1.0),
                             );
                             ui.end_row();
                             ui.label("Iz:");
                             ui.add(
-                                egui::DragValue::new(&mut app.member_edit.iz)
+                                unit_drag(&mut app.member_edit.iz, units, Quantity::Inertia)
                                     .speed(1e-8)
                                     .range(1e-15..=1.0),
                             );
                             ui.end_row();
                             ui.label("J:");
                             ui.add(
-                                egui::DragValue::new(&mut app.member_edit.j)
+                                unit_drag(&mut app.member_edit.j, units, Quantity::Inertia)
                                     .speed(1e-8)
                                     .range(1e-15..=1.0),
                             );
@@ -2066,13 +2102,14 @@ fn boundary_body(
             }
         }
         BoundaryPopup::NodeLoad { load, .. } => {
-            ui.label("Nodal load (global coords, N and N\u{00b7}m):");
+            let units = app.display_units();
+            ui.label("Nodal load (global X/Y/Z):");
             egui::Grid::new("boundary_nodal_load_grid")
                 .num_columns(2)
                 .spacing([8.0, 3.0])
                 .show(ui, |ui| {
-                    ui.strong("Force (N)");
-                    ui.strong("Moment (N\u{00b7}m)");
+                    ui.strong(units.header("Force", Quantity::Force));
+                    ui.strong(units.header("Moment", Quantity::Moment));
                     ui.end_row();
                     for (axis, f, m) in [
                         ("x", &mut load.fx, &mut load.mx),
@@ -2080,9 +2117,17 @@ fn boundary_body(
                         ("z", &mut load.fz, &mut load.mz),
                     ] {
                         ui.label(format!("{axis}:"));
-                        ui.add(egui::DragValue::new(f).speed(100.0).range(-1e12..=1e12));
+                        ui.add(
+                            unit_drag(f, units, Quantity::Force)
+                                .speed(100.0)
+                                .range(-1e12..=1e12),
+                        );
                         ui.label(format!("{axis}:"));
-                        ui.add(egui::DragValue::new(m).speed(100.0).range(-1e12..=1e12));
+                        ui.add(
+                            unit_drag(m, units, Quantity::Moment)
+                                .speed(100.0)
+                                .range(-1e12..=1e12),
+                        );
                         ui.end_row();
                     }
                 });
@@ -2098,7 +2143,11 @@ fn boundary_body(
             fz,
             ..
         } => {
-            ui.label("Uniform load (local coords, N/m):");
+            let units = app.display_units();
+            ui.label(format!(
+                "Uniform load (local coords, {}):",
+                units.label(Quantity::ForcePerLength)
+            ));
             egui::Grid::new("boundary_member_load_grid")
                 .num_columns(2)
                 .spacing([8.0, 3.0])
@@ -2109,13 +2158,20 @@ fn boundary_body(
                         ("qz (transverse):", qz),
                     ] {
                         ui.label(label);
-                        ui.add(egui::DragValue::new(value).speed(100.0).range(-1e8..=1e8));
+                        ui.add(
+                            unit_drag(value, units, Quantity::ForcePerLength)
+                                .speed(100.0)
+                                .range(-1e8..=1e8),
+                        );
                         ui.end_row();
                     }
                 });
             ui.checkbox(add_point, "Add a point load");
             if *add_point {
-                ui.label("Point load (local coords, N):");
+                ui.label(format!(
+                    "Point load (local coords, {}):",
+                    units.label(Quantity::Force)
+                ));
                 egui::Grid::new("boundary_point_load_grid")
                     .num_columns(2)
                     .spacing([8.0, 3.0])
@@ -2129,13 +2185,25 @@ fn boundary_body(
                         );
                         ui.end_row();
                         ui.label("fx (axial):");
-                        ui.add(egui::DragValue::new(fx).speed(100.0).range(-1e8..=1e8));
+                        ui.add(
+                            unit_drag(fx, units, Quantity::Force)
+                                .speed(100.0)
+                                .range(-1e8..=1e8),
+                        );
                         ui.end_row();
                         ui.label("fy (transverse):");
-                        ui.add(egui::DragValue::new(fy).speed(100.0).range(-1e8..=1e8));
+                        ui.add(
+                            unit_drag(fy, units, Quantity::Force)
+                                .speed(100.0)
+                                .range(-1e8..=1e8),
+                        );
                         ui.end_row();
                         ui.label("fz (transverse):");
-                        ui.add(egui::DragValue::new(fz).speed(100.0).range(-1e8..=1e8));
+                        ui.add(
+                            unit_drag(fz, units, Quantity::Force)
+                                .speed(100.0)
+                                .range(-1e8..=1e8),
+                        );
                         ui.end_row();
                     });
             }

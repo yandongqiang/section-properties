@@ -136,6 +136,8 @@ struct ViewportApp {
     /// Show the pre-Civil-NX chrome (menu bar + module strip) instead of the
     /// Civil NX ribbon.  In-memory only.
     classic_chrome: bool,
+    /// Civil NX P2 windows (unit system, UCS, modeling ops, query, table edit).
+    p2: ui::nx::p2::P2State,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -337,6 +339,7 @@ impl eframe::App for ViewportApp {
         // ── Modal dialogs ───────────────────────────────────────────────
         ui::dialogs::show_unsaved_dialog(self, ctx);
         ui::nx::ribbon::show_placeholder_dialog(self, ctx);
+        ui::nx::p2::show_windows(self, ctx);
 
         // ── Centre: active module content + centre-scoped dock ───────────
         // Must be last: the root `CentralPanel` claims the remaining region

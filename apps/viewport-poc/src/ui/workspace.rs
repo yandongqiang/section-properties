@@ -173,11 +173,13 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
             .num_columns(5)
             .spacing([12.0, 3.0])
             .show(ui, |ui| {
+                let un = app.display_units();
+                let lu = un.label(viewport_poc::units::Quantity::Length);
                 ui.strong("Node");
-                ui.strong("ux");
-                ui.strong("uy");
-                ui.strong("uz");
-                ui.strong("|R|max");
+                ui.strong(format!("ux ({lu})"));
+                ui.strong(format!("uy ({lu})"));
+                ui.strong(format!("uz ({lu})"));
+                ui.strong("|R|max (SI)");
                 ui.end_row();
                 for (i, node) in model.nodes().iter().enumerate() {
                     let ux = result.displacement(i, Dof3D::Ux).unwrap_or(0.0);
@@ -188,9 +190,10 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
                         .map(|d| result.reaction(i, *d).unwrap_or(0.0).abs())
                         .fold(0.0_f64, f64::max);
                     ui.label(theme::mono(format!("N{}", node.id.0)));
-                    ui.label(theme::mono(fmt(ux)));
-                    ui.label(theme::mono(fmt(uy)));
-                    ui.label(theme::mono(fmt(uz)));
+                    let l = |v: f64| fmt(un.to_display(viewport_poc::units::Quantity::Length, v));
+                    ui.label(theme::mono(l(ux)));
+                    ui.label(theme::mono(l(uy)));
+                    ui.label(theme::mono(l(uz)));
                     ui.label(theme::mono(fmt(rmax)));
                     ui.end_row();
                 }
@@ -203,7 +206,12 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
             for (i, member) in model.members().iter().enumerate() {
                 if let Ok(f) = result.member_end_forces_global(i) {
                     ui.label(format!("M{} (global):", member.id.0));
-                    forces_grid(ui, &format!("workspace_{}", member.id.0), &f);
+                    forces_grid(
+                        ui,
+                        &format!("workspace_{}", member.id.0),
+                        &f,
+                        app.display_units(),
+                    );
                 }
             }
         });

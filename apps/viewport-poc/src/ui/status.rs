@@ -363,7 +363,7 @@ fn history_view(app: &ViewportApp, ui: &mut egui::Ui) {
     }
 }
 
-fn status_line(app: &ViewportApp, ui: &mut egui::Ui) {
+fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     ui.horizontal(|ui| {
         if app.project.is_empty() {
@@ -429,7 +429,7 @@ fn status_line(app: &ViewportApp, ui: &mut egui::Ui) {
         ui.separator();
         ui.label(theme::body(selection_summary(&app.selected)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            super::nx::panes::status_units(ui);
+            super::nx::p2::status_units(app, ui);
         });
     });
 }

@@ -237,7 +237,7 @@ impl EditModel {
             node_i: i,
             node_j: j,
             ref_vec,
-            section: proto.section.clone(),
+            section: proto.section,
             density: proto.density,
             releases: proto.releases,
         });
@@ -680,9 +680,7 @@ impl EditModel {
             let m = self.members.iter_mut().find(|m| m.id == id).unwrap();
             m.node_j = ends[1];
             if n > 1 {
-                for k in 3..6 {
-                    m.releases[k] = false;
-                }
+                m.releases[3..6].fill(false);
             }
         }
         for k in 1..n {
@@ -1139,15 +1137,14 @@ impl EditModel {
             Some(src) => Some(
                 self.member(src)
                     .ok_or(EditError::MemberNotFound(src))?
-                    .section
-                    .clone(),
+                    .section,
             ),
             None => None,
         };
-        if let Some(d) = change.density {
-            if !(d.is_finite() && d > 0.0) {
-                return Err(EditError::InvalidDensity);
-            }
+        if let Some(d) = change.density
+            && !(d.is_finite() && d > 0.0)
+        {
+            return Err(EditError::InvalidDensity);
         }
         for &id in ids {
             self.member(id).ok_or(EditError::MemberNotFound(id))?;
@@ -1189,8 +1186,8 @@ impl EditModel {
             if let Some(r) = change.releases {
                 m.releases = r;
             }
-            if let Some(s) = &section {
-                m.section = s.clone();
+            if let Some(s) = section {
+                m.section = s;
             }
         }
         self.bump_revision();

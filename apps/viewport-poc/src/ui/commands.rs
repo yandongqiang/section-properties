@@ -150,6 +150,24 @@ pub enum Command {
     ToggleClassicChrome,
     /// Open a model table in the Civil NX Table window.
     OpenTable(super::nx::panes::TableKind),
+    /// Toggle element number labels (Civil NX *Element Numbering*).
+    ToggleElementLabels,
+    /// Toggle full-screen mode.
+    ToggleFullScreen,
+
+    // ── Project / coordinate system (Civil NX P2) ──
+    /// Open the *Unit System* dialog.
+    UnitSystem,
+    /// Open the *Define UCS* dialog.
+    DefineUcs,
+    /// Switch display / input between GCS and UCS.
+    ToggleCoordSystem,
+
+    // ── Node / Element modeling (Civil NX P2) ──
+    /// Open the Node / Element operation window on this tool.
+    ModelTool(super::nx::p2::ModelOp),
+    /// Open the Query window for the selection.
+    Query,
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -190,7 +208,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 63] = [
+    pub const ALL: [Command; 89] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -236,6 +254,34 @@ impl Command {
         Command::ToggleTheme,
         Command::ToggleClassicChrome,
         Command::OpenTable(super::nx::panes::TableKind::Node),
+        Command::ToggleElementLabels,
+        Command::ToggleFullScreen,
+        // Project / coordinate system
+        Command::UnitSystem,
+        Command::DefineUcs,
+        Command::ToggleCoordSystem,
+        // Node / Element
+        Command::ModelTool(super::nx::p2::ModelOp::CreateNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::CreateElements),
+        Command::ModelTool(super::nx::p2::ModelOp::TranslateNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::TranslateElements),
+        Command::ModelTool(super::nx::p2::ModelOp::RotateNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::RotateElements),
+        Command::ModelTool(super::nx::p2::ModelOp::MirrorNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::MirrorElements),
+        Command::ModelTool(super::nx::p2::ModelOp::ScaleNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::DivideNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::DivideElements),
+        Command::ModelTool(super::nx::p2::ModelOp::MergeNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::MergeElements),
+        Command::ModelTool(super::nx::p2::ModelOp::IntersectElements),
+        Command::ModelTool(super::nx::p2::ModelOp::RenumberNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::RenumberElements),
+        Command::ModelTool(super::nx::p2::ModelOp::CompactNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::CompactElements),
+        Command::ModelTool(super::nx::p2::ModelOp::RemoveDuplicates),
+        Command::ModelTool(super::nx::p2::ModelOp::ChangeElementParams),
+        Command::Query,
         // Workspace
         Command::SwitchModule(WorkModule::Model),
         Command::SwitchModule(WorkModule::Section),
@@ -299,6 +345,13 @@ impl Command {
             Command::ToggleTheme => "view.theme".into(),
             Command::ToggleClassicChrome => "view.classic_chrome".into(),
             Command::OpenTable(kind) => format!("view.table.{}", slug(kind.label())),
+            Command::ToggleElementLabels => "view.element_labels".into(),
+            Command::ToggleFullScreen => "view.full_screen".into(),
+            Command::UnitSystem => "project.unit_system".into(),
+            Command::DefineUcs => "project.define_ucs".into(),
+            Command::ToggleCoordSystem => "project.gcs_ucs".into(),
+            Command::ModelTool(op) => format!("node_element.{}", slug(op.label())),
+            Command::Query => "query.query".into(),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -350,6 +403,13 @@ impl Command {
             Command::ToggleTheme => "Toggle Light / Dark Theme".into(),
             Command::ToggleClassicChrome => "Civil NX Ribbon / Classic Menu".into(),
             Command::OpenTable(kind) => format!("Open {}", kind.label()),
+            Command::ToggleElementLabels => "Element Numbering".into(),
+            Command::ToggleFullScreen => "Full Screen".into(),
+            Command::UnitSystem => "Unit System".into(),
+            Command::DefineUcs => "Define UCS".into(),
+            Command::ToggleCoordSystem => "GCS / UCS".into(),
+            Command::ModelTool(op) => op.label().into(),
+            Command::Query => "Query Nodes / Elements".into(),
             Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
@@ -397,7 +457,14 @@ impl Command {
             | Command::ResultMode(_)
             | Command::ToggleTheme
             | Command::ToggleClassicChrome
-            | Command::OpenTable(_) => CommandCategory::View,
+            | Command::OpenTable(_)
+            | Command::ToggleElementLabels
+            | Command::ToggleFullScreen => CommandCategory::View,
+            Command::UnitSystem
+            | Command::DefineUcs
+            | Command::ToggleCoordSystem
+            | Command::ModelTool(_)
+            | Command::Query => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -478,7 +545,12 @@ impl ViewportApp {
             Command::DeleteSelection | Command::ClearSelection => {
                 self.selected.is_empty().then_some("Nothing is selected")
             }
-            Command::SelectAll => self.project.model.is_none().then_some("No model loaded"),
+            Command::SelectAll
+            | Command::UnitSystem
+            | Command::DefineUcs
+            | Command::ToggleCoordSystem
+            | Command::ModelTool(_)
+            | Command::Query => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
@@ -587,6 +659,18 @@ impl ViewportApp {
             Command::ToggleTheme => self.dark_mode = !self.dark_mode,
             Command::ToggleClassicChrome => self.classic_chrome = !self.classic_chrome,
             Command::OpenTable(kind) => self.open_table(kind),
+            Command::ToggleElementLabels => {
+                self.display.show_element_labels = !self.display.show_element_labels
+            }
+            Command::ToggleFullScreen => {
+                let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+            Command::UnitSystem => self.open_unit_dialog(),
+            Command::DefineUcs => self.open_ucs_dialog(),
+            Command::ToggleCoordSystem => self.toggle_coord_system(),
+            Command::ModelTool(op) => self.open_model_op(op),
+            Command::Query => self.p2.query_open = true,
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

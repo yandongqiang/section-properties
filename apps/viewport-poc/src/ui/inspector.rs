@@ -2,6 +2,7 @@
 use super::icons::{self, IconFn};
 use super::layout;
 use super::module::WorkModule;
+use super::nx::p2::{fmt_num, unit_drag};
 use super::theme::{self, TextPalette};
 use super::{fmt, forces_grid};
 use crate::ViewportApp;
@@ -15,6 +16,7 @@ use viewport_poc::edit_model::{
     ComboTerm, EditModel, LoadCaseId, MemberPointLoad3D, NodalLoadSpec, SupportSpec,
 };
 use viewport_poc::selection::{SelectionSet, SelectionState};
+use viewport_poc::units::Quantity;
 
 /// Which of the three right-panel modes is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -453,7 +455,7 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
                      count_row(ui, "Members", s.n_members);
                      count_row(ui, "Total DOF", s.total_dof);
                      count_row(ui, "Free DOF", s.free_dof());
-                     value_row(ui, "Max |u| (m)", fmt(s.max_translation));
+                     value_row(ui, &format!("Max |u| ({})", app.display_units().label(Quantity::Length)), fmt(app.display_units().to_display(Quantity::Length, s.max_translation)));
                      value_row(ui, "Max |\u{03b8}| (rad)", fmt(s.max_rotation));
                      value_row(ui, "Max |R| (N or N\u{00b7}m)", fmt(s.max_reaction));
                  }
@@ -748,9 +750,14 @@ fn show_node_geometry(
     let mut new_coords = (0.0, 0.0, 0.0);
     if let Some(model) = app.project.model.as_ref() {
         if let Some(node) = model.node(id) {
-            let mut x = node.x;
-            let mut y = node.y;
-            let mut z = node.z;
+            let st = *model.settings();
+            let d0 = st.coord_to_display([node.x, node.y, node.z]);
+            let [mut x, mut y, mut z] = d0;
+            ui.label(theme::small(format!(
+                "{} ({})",
+                st.coord_mode.label(),
+                st.units.label(Quantity::Length)
+            )));
             ui.horizontal_wrapped(|ui| {
                 ui.label("x:");
                 ui.add(egui::DragValue::new(&mut x).speed(0.1).range(-1e6..=1e6));
@@ -759,9 +766,10 @@ fn show_node_geometry(
                 ui.label("z:");
                 ui.add(egui::DragValue::new(&mut z).speed(0.1).range(-1e6..=1e6));
             });
-            if (x, y, z) != (node.x, node.y, node.z) {
+            if [x, y, z] != d0 {
                 changed = true;
-                new_coords = (x, y, z);
+                let g = st.coord_from_display([x, y, z]);
+                new_coords = (g[0], g[1], g[2]);
             }
         }
     }
@@ -783,39 +791,52 @@ fn show_node_geometry(
     if let Some(s) = &app.scene {
         if let Some(idx) = s.node_index(id) {
             if let Some(&p) = s.node_positions.get(idx) {
+                let st = app.display_settings();
+                let d = st.coord_to_display(p);
                 ui.label(format!(
-                    "Position: ({:.3}, {:.3}, {:.3}) m",
-                    p[0], p[1], p[2]
+                    "Position ({}): ({}, {}, {}) {}",
+                    st.coord_mode.label(),
+                    fmt_num(d[0]),
+                    fmt_num(d[1]),
+                    fmt_num(d[2]),
+                    st.units.label(Quantity::Length)
                 ));
             }
             if let Some(r) = app.analysis_result() {
+                let un = app.display_units();
                 let disp = Dof3D::ALL.map(|d| r.displacement(idx, d).unwrap_or(0.0));
-                ui.label("Displacement:");
+                let reac = Dof3D::ALL.map(|d| r.reaction(idx, d).unwrap_or(0.0));
+                let l = |v: f64| fmt(un.to_display(Quantity::Length, v));
+                let fo = |v: f64| fmt(un.to_display(Quantity::Force, v));
+                let mo = |v: f64| fmt(un.to_display(Quantity::Moment, v));
+                ui.label("Displacement (GCS):");
                 ui.label(format!(
-                    "  u = ({}, {}, {})",
-                    fmt(disp[0]),
-                    fmt(disp[1]),
-                    fmt(disp[2])
+                    "  u = ({}, {}, {}) {}",
+                    l(disp[0]),
+                    l(disp[1]),
+                    l(disp[2]),
+                    un.label(Quantity::Length)
                 ));
                 ui.label(format!(
-                    "  \u{03b8} = ({}, {}, {})",
+                    "  \u{03b8} = ({}, {}, {}) rad",
                     fmt(disp[3]),
                     fmt(disp[4]),
                     fmt(disp[5])
                 ));
-                let reac = Dof3D::ALL.map(|d| r.reaction(idx, d).unwrap_or(0.0));
                 ui.label("Reaction:");
                 ui.label(format!(
-                    "  R = ({}, {}, {})",
-                    fmt(reac[0]),
-                    fmt(reac[1]),
-                    fmt(reac[2])
+                    "  R = ({}, {}, {}) {}",
+                    fo(reac[0]),
+                    fo(reac[1]),
+                    fo(reac[2]),
+                    un.label(Quantity::Force)
                 ));
                 ui.label(format!(
-                    "  M = ({}, {}, {})",
-                    fmt(reac[3]),
-                    fmt(reac[4]),
-                    fmt(reac[5])
+                    "  M = ({}, {}, {}) {}",
+                    mo(reac[3]),
+                    mo(reac[4]),
+                    mo(reac[5]),
+                    un.label(Quantity::Moment)
                 ));
             }
         }
@@ -942,6 +963,7 @@ fn show_member_geometry(
     id: viewport_poc::edit_model::MemberId,
 ) {
     ui.strong(format!("Member M{}", id.0));
+    let units = app.display_units();
     if let Some(s) = &app.scene {
         if let Some(idx) = s.member_index(id) {
             if let Some(&(ni, nj)) = s.member_nodes.get(idx) {
@@ -951,7 +973,11 @@ fn show_member_geometry(
                 ));
             }
             if let Some(len) = s.member_length(idx) {
-                ui.label(format!("Length: {:.4} m", len));
+                ui.label(format!(
+                    "Length: {} {}",
+                    fmt_num(units.to_display(Quantity::Length, len)),
+                    units.label(Quantity::Length)
+                ));
             }
         }
     }
@@ -963,44 +989,44 @@ fn show_member_geometry(
             .num_columns(2)
             .spacing([10.0, 4.0])
             .show(ui, |ui| {
-                ui.label("E (Pa):");
+                ui.label("E:");
                 ui.add(
-                    egui::DragValue::new(&mut app.member_edit.e)
+                    unit_drag(&mut app.member_edit.e, units, Quantity::Stress)
                         .speed(1e8)
                         .range(1.0..=1e12),
                 );
                 ui.end_row();
-                ui.label("G (Pa):");
+                ui.label("G:");
                 ui.add(
-                    egui::DragValue::new(&mut app.member_edit.g)
+                    unit_drag(&mut app.member_edit.g, units, Quantity::Stress)
                         .speed(1e8)
                         .range(1.0..=1e12),
                 );
                 ui.end_row();
-                ui.label("A (m\u{00b2}):");
+                ui.label("A:");
                 ui.add(
-                    egui::DragValue::new(&mut app.member_edit.area)
+                    unit_drag(&mut app.member_edit.area, units, Quantity::Area)
                         .speed(1e-5)
                         .range(1e-12..=1.0),
                 );
                 ui.end_row();
-                ui.label("Iy (m\u{2074}):");
+                ui.label("Iy:");
                 ui.add(
-                    egui::DragValue::new(&mut app.member_edit.iy)
+                    unit_drag(&mut app.member_edit.iy, units, Quantity::Inertia)
                         .speed(1e-8)
                         .range(1e-15..=1.0),
                 );
                 ui.end_row();
-                ui.label("Iz (m\u{2074}):");
+                ui.label("Iz:");
                 ui.add(
-                    egui::DragValue::new(&mut app.member_edit.iz)
+                    unit_drag(&mut app.member_edit.iz, units, Quantity::Inertia)
                         .speed(1e-8)
                         .range(1e-15..=1.0),
                 );
                 ui.end_row();
-                ui.label("J (m\u{2074}):");
+                ui.label("J:");
                 ui.add(
-                    egui::DragValue::new(&mut app.member_edit.j)
+                    unit_drag(&mut app.member_edit.j, units, Quantity::Inertia)
                         .speed(1e-8)
                         .range(1e-15..=1.0),
                 );
@@ -1517,8 +1543,9 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
         });
 }
 fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::edit_model::NodeId) {
+    let units = app.display_units();
     ui.separator();
-    ui.label("Nodal load (global coords, N and N\u{00b7}m):");
+    ui.label("Nodal load (global X/Y/Z):");
     let mut load_changed = false;
     let mut new_load = NodalLoadSpec::zero();
     let mut has_load = false;
@@ -1545,12 +1572,12 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
         .num_columns(2)
         .spacing([8.0, 3.0])
         .show(ui, |ui| {
-            ui.strong("Force (N)");
-            ui.strong("Moment (N\u{00b7}m)");
+            ui.strong(units.header("Force", Quantity::Force));
+            ui.strong(units.header("Moment", Quantity::Moment));
             ui.end_row();
             ui.label("x:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.fx)
+                unit_drag(&mut new_load.fx, units, Quantity::Force)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1559,7 +1586,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             }
             ui.label("x:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.mx)
+                unit_drag(&mut new_load.mx, units, Quantity::Moment)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1569,7 +1596,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             ui.end_row();
             ui.label("y:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.fy)
+                unit_drag(&mut new_load.fy, units, Quantity::Force)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1578,7 +1605,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             }
             ui.label("y:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.my)
+                unit_drag(&mut new_load.my, units, Quantity::Moment)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1588,7 +1615,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             ui.end_row();
             ui.label("z:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.fz)
+                unit_drag(&mut new_load.fz, units, Quantity::Force)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1597,7 +1624,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             }
             ui.label("z:");
             let r = ui.add(
-                egui::DragValue::new(&mut new_load.mz)
+                unit_drag(&mut new_load.mz, units, Quantity::Moment)
                     .speed(100.0)
                     .range(-1e12..=1e12),
             );
@@ -1651,34 +1678,50 @@ fn show_member_loads(
     ui: &mut egui::Ui,
     id: viewport_poc::edit_model::MemberId,
 ) {
+    let units = app.display_units();
     app.sync_member_edit_buffer(id);
 
     // ──── Distributed load editing ————
     ui.collapsing("Distributed Load (local)", |ui| {
-        ui.label("Uniform load in local coordinates (N/m):");
+        ui.label(format!(
+            "Uniform load in local coordinates ({}):",
+            units.label(Quantity::ForcePerLength)
+        ));
         egui::Grid::new("member_load_grid")
             .num_columns(2)
             .spacing([10.0, 4.0])
             .show(ui, |ui| {
                 ui.label("qx (axial):");
                 ui.add(
-                    egui::DragValue::new(&mut app.member_edit.load_qx)
-                        .speed(100.0)
-                        .range(-1e8..=1e8),
+                    unit_drag(
+                        &mut app.member_edit.load_qx,
+                        units,
+                        Quantity::ForcePerLength,
+                    )
+                    .speed(100.0)
+                    .range(-1e8..=1e8),
                 );
                 ui.end_row();
                 ui.label("qy (transverse):");
                 ui.add(
-                    egui::DragValue::new(&mut app.member_edit.load_qy)
-                        .speed(100.0)
-                        .range(-1e8..=1e8),
+                    unit_drag(
+                        &mut app.member_edit.load_qy,
+                        units,
+                        Quantity::ForcePerLength,
+                    )
+                    .speed(100.0)
+                    .range(-1e8..=1e8),
                 );
                 ui.end_row();
                 ui.label("qz (transverse):");
                 ui.add(
-                    egui::DragValue::new(&mut app.member_edit.load_qz)
-                        .speed(100.0)
-                        .range(-1e8..=1e8),
+                    unit_drag(
+                        &mut app.member_edit.load_qz,
+                        units,
+                        Quantity::ForcePerLength,
+                    )
+                    .speed(100.0)
+                    .range(-1e8..=1e8),
                 );
                 ui.end_row();
             });
@@ -1691,7 +1734,10 @@ fn show_member_loads(
 
     // ──── Point load editing ————
     ui.collapsing("Point Loads (local)", |ui| {
-        ui.label("Concentrated forces in local coordinates (N):");
+        ui.label(format!(
+            "Concentrated forces in local coordinates ({}):",
+            units.label(Quantity::Force)
+        ));
         let mut remove_idx = None;
         let mut add_new = false;
         for (i, pl) in app.member_edit.point_loads.iter_mut().enumerate() {
@@ -1710,21 +1756,21 @@ fn show_member_loads(
                         ui.end_row();
                         ui.label("fx (axial):");
                         ui.add(
-                            egui::DragValue::new(&mut pl.fx)
+                            unit_drag(&mut pl.fx, units, Quantity::Force)
                                 .speed(100.0)
                                 .range(-1e8..=1e8),
                         );
                         ui.end_row();
                         ui.label("fy (transverse):");
                         ui.add(
-                            egui::DragValue::new(&mut pl.fy)
+                            unit_drag(&mut pl.fy, units, Quantity::Force)
                                 .speed(100.0)
                                 .range(-1e8..=1e8),
                         );
                         ui.end_row();
                         ui.label("fz (transverse):");
                         ui.add(
-                            egui::DragValue::new(&mut pl.fz)
+                            unit_drag(&mut pl.fz, units, Quantity::Force)
                                 .speed(100.0)
                                 .range(-1e8..=1e8),
                         );
@@ -1792,13 +1838,13 @@ fn show_selection_results(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 //  The 4-column force table is intentionally wider than a
                 // narrow panel; scroll it rather than let it pin the panel open.
                 egui::ScrollArea::horizontal().show(ui, |ui| {
-                    forces_grid(ui, "local", f);
+                    forces_grid(ui, "local", f, app.display_units());
                 });
             }
             if let Ok(f) = r.member_end_forces_global(idx) {
                 ui.label("Global end forces:");
                 egui::ScrollArea::horizontal().show(ui, |ui| {
-                    forces_grid(ui, "global", &f);
+                    forces_grid(ui, "global", &f, app.display_units());
                 });
             }
             if let Ok((x, y, z)) = r.member_local_axes(idx) {

@@ -282,6 +282,7 @@ pub fn to_markdown() -> String {
 // Registry data
 // ════════════════════════════════════════════════════════════════════════
 
+use super::p2::ModelOp as Op;
 use super::panes::TableKind;
 use Command as C;
 use WorkModule as M;

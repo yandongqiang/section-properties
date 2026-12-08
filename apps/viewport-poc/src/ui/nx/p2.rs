@@ -1,0 +1,1893 @@
+//! Civil NX roadmap phase P2: unit system, UCS / GCS, editable Node /
+//! Element tables, the Node / Element modeling-operation window and Query.
+//!
+//! Everything that changes the model goes through
+//! [`ViewportApp::commit_edit`], so every edit — including a unit-system or
+//! UCS change — is one undo step and is saved with the project.  The pure
+//! helpers ([`run_model_op`], [`apply_node_cell`], [`apply_element_cell`],
+//! [`query_text`]) hold the logic and are unit-tested without a GUI.
+
+use egui;
+
+use viewport_poc::app_state::AppMessage;
+use viewport_poc::edit_model::{
+    CopyMode, EditModel, ElementParamChange, MemberId, NodeId, NumberingOrder,
+};
+use viewport_poc::project::Vec3;
+use viewport_poc::selection::{SelectionSet, SelectionState};
+use viewport_poc::ucs::{CoordMode, ProjectSettings, Ucs};
+use viewport_poc::units::{ForceUnit, HeatUnit, LengthUnit, Quantity, TemperatureUnit, UnitSystem};
+
+use super::super::theme;
+use crate::ViewportApp;
+
+// ── Modeling operations ─────────────────────────────────────────────────
+
+/// A Civil NX *Node / Element* tool shown in the operation window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModelOp {
+    #[default]
+    CreateNodes,
+    CreateElements,
+    TranslateNodes,
+    TranslateElements,
+    RotateNodes,
+    RotateElements,
+    MirrorNodes,
+    MirrorElements,
+    ScaleNodes,
+    DivideNodes,
+    DivideElements,
+    MergeNodes,
+    MergeElements,
+    IntersectElements,
+    RenumberNodes,
+    RenumberElements,
+    CompactNodes,
+    CompactElements,
+    RemoveDuplicates,
+    ChangeElementParams,
+}
+
+impl ModelOp {
+    pub const ALL: [ModelOp; 20] = [
+        ModelOp::CreateNodes,
+        ModelOp::CreateElements,
+        ModelOp::TranslateNodes,
+        ModelOp::TranslateElements,
+        ModelOp::RotateNodes,
+        ModelOp::RotateElements,
+        ModelOp::MirrorNodes,
+        ModelOp::MirrorElements,
+        ModelOp::ScaleNodes,
+        ModelOp::DivideNodes,
+        ModelOp::DivideElements,
+        ModelOp::MergeNodes,
+        ModelOp::MergeElements,
+        ModelOp::IntersectElements,
+        ModelOp::RenumberNodes,
+        ModelOp::RenumberElements,
+        ModelOp::CompactNodes,
+        ModelOp::CompactElements,
+        ModelOp::RemoveDuplicates,
+        ModelOp::ChangeElementParams,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            ModelOp::CreateNodes => "Create Nodes",
+            ModelOp::CreateElements => "Create Elements",
+            ModelOp::TranslateNodes => "Translate Nodes",
+            ModelOp::TranslateElements => "Translate Elements",
+            ModelOp::RotateNodes => "Rotate Nodes",
+            ModelOp::RotateElements => "Rotate Elements",
+            ModelOp::MirrorNodes => "Mirror Nodes",
+            ModelOp::MirrorElements => "Mirror Elements",
+            ModelOp::ScaleNodes => "Scale Nodes",
+            ModelOp::DivideNodes => "Divide Nodes",
+            ModelOp::DivideElements => "Divide Elements",
+            ModelOp::MergeNodes => "Merge Nodes",
+            ModelOp::MergeElements => "Merge Elements",
+            ModelOp::IntersectElements => "Intersect Elements",
+            ModelOp::RenumberNodes => "Renumbering Node",
+            ModelOp::RenumberElements => "Renumbering Element",
+            ModelOp::CompactNodes => "Compact Node Numbers",
+            ModelOp::CompactElements => "Compact Element Numbers",
+            ModelOp::RemoveDuplicates => "Check and Remove Duplicate Elements",
+            ModelOp::ChangeElementParams => "Change Element Parameters",
+        }
+    }
+
+    /// Ops whose input is the node selection (vs. the element selection).
+    fn needs(self) -> Needs {
+        match self {
+            ModelOp::CreateNodes
+            | ModelOp::CreateElements
+            | ModelOp::RenumberNodes
+            | ModelOp::RenumberElements
+            | ModelOp::CompactNodes
+            | ModelOp::CompactElements
+            | ModelOp::RemoveDuplicates => Needs::Nothing,
+            ModelOp::MergeNodes => Needs::NodesOrAll,
+            ModelOp::TranslateNodes
+            | ModelOp::RotateNodes
+            | ModelOp::MirrorNodes
+            | ModelOp::ScaleNodes => Needs::Nodes,
+            ModelOp::DivideNodes => Needs::TwoNodes,
+            _ => Needs::Elements,
+        }
+    }
+
+    fn copyable(self) -> bool {
+        matches!(
+            self,
+            ModelOp::TranslateNodes
+                | ModelOp::TranslateElements
+                | ModelOp::RotateNodes
+                | ModelOp::RotateElements
+                | ModelOp::MirrorNodes
+                | ModelOp::MirrorElements
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    Nothing,
+    Nodes,
+    NodesOrAll,
+    TwoNodes,
+    Elements,
+}
+
+/// Axis of the active coordinate system (for rotation / mirror planes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Axis {
+    X,
+    Y,
+    #[default]
+    Z,
+}
+
+impl Axis {
+    pub const ALL: [Axis; 3] = [Axis::X, Axis::Y, Axis::Z];
+    fn unit(self) -> Vec3 {
+        match self {
+            Axis::X => [1.0, 0.0, 0.0],
+            Axis::Y => [0.0, 1.0, 0.0],
+            Axis::Z => [0.0, 0.0, 1.0],
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Axis::X => "x",
+            Axis::Y => "y",
+            Axis::Z => "z",
+        }
+    }
+    fn plane_label(self) -> &'static str {
+        match self {
+            Axis::X => "y-z plane (normal x)",
+            Axis::Y => "z-x plane (normal y)",
+            Axis::Z => "x-y plane (normal z)",
+        }
+    }
+}
+
+/// Parameters of the operation window.  All lengths / coordinates are in
+/// **display** units and the **active** coordinate system (GCS or UCS).
+#[derive(Debug, Clone)]
+pub struct ModelOpState {
+    pub op: ModelOp,
+    pub copy: bool,
+    pub times: u32,
+    /// Translation / create spacing / point of the new node.
+    pub vec: Vec3,
+    /// Second point (Create Elements end / rotation centre / scale centre).
+    pub point: Vec3,
+    pub axis: Axis,
+    pub angle_deg: f64,
+    /// Mirror plane offset along `axis`.
+    pub plane_offset: f64,
+    pub divisions: u32,
+    pub tolerance: f64,
+    pub merge_all: bool,
+    pub order: NumberingOrder,
+    pub start: u32,
+    pub factors: Vec3,
+    pub reverse: bool,
+    pub set_density: bool,
+    pub density: f64,
+    pub set_ref_vec: bool,
+    pub ref_vec: Vec3,
+    pub set_releases: bool,
+    pub releases: [bool; 6],
+    pub section_from: Option<u32>,
+}
+
+impl Default for ModelOpState {
+    fn default() -> Self {
+        Self {
+            op: ModelOp::default(),
+            copy: true,
+            times: 1,
+            vec: [1.0, 0.0, 0.0],
+            point: [0.0; 3],
+            axis: Axis::Z,
+            angle_deg: 90.0,
+            plane_offset: 0.0,
+            divisions: 2,
+            tolerance: 0.001,
+            merge_all: true,
+            order: NumberingOrder::Xyz,
+            start: 0,
+            factors: [1.0, 1.0, 1.0],
+            reverse: false,
+            set_density: false,
+            density: 7850.0,
+            set_ref_vec: false,
+            ref_vec: [0.0, 0.0, 1.0],
+            set_releases: false,
+            releases: [false; 6],
+            section_from: None,
+        }
+    }
+}
+
+/// Outcome of a successful operation: the new model, an undo label, a
+/// message, and whether IDs were renumbered (selection must be cleared).
+#[derive(Debug)]
+pub struct OpOutcome {
+    pub model: EditModel,
+    pub label: String,
+    pub message: String,
+    pub renumbered: bool,
+    pub select: Vec<SelectionState>,
+}
+
+/// Run `st.op` on a clone of `model` with the given selection (pure).
+pub fn run_model_op(
+    model: &EditModel,
+    st: &ModelOpState,
+    sel: &SelectionSet,
+) -> Result<OpOutcome, String> {
+    let s = *model.settings();
+    let u = s.units;
+    let nodes: Vec<NodeId> = sel.nodes().to_vec();
+    let elems: Vec<MemberId> = sel.members().to_vec();
+    match st.op.needs() {
+        Needs::Nodes if nodes.is_empty() => return Err("Select one or more nodes".into()),
+        Needs::TwoNodes if nodes.len() != 2 => return Err("Select exactly two nodes".into()),
+        Needs::Elements if elems.is_empty() => return Err("Select one or more elements".into()),
+        _ => {}
+    }
+    let mode = if st.copy {
+        CopyMode::Copy { times: st.times }
+    } else {
+        CopyMode::Move
+    };
+    let vec_g = s.vector_from_display(st.vec);
+    let point_g = s.point_from_display(st.point);
+    let axis_g = s.direction_from_display(st.axis.unit());
+    let plane_pt = s.point_from_display(scale3(st.axis.unit(), st.plane_offset));
+    let len = |v: f64| u.from_display(Quantity::Length, v);
+    let mut m = model.clone();
+    let e = |e: viewport_poc::EditError| e.message();
+    let what = if st.copy { "Copied" } else { "Moved" };
+    let mut renumbered = false;
+    let mut select = Vec::new();
+    let message = match st.op {
+        ModelOp::CreateNodes => {
+            let p0 = s.point_from_display(st.vec);
+            let mut ids = vec![m.add_node(p0[0], p0[1], p0[2]).map_err(e)?];
+            let step = s.vector_from_display(st.point);
+            if st.copy && st.times > 0 {
+                if viewport_poc::project::length(step) == 0.0 {
+                    return Err("Copy distance is zero".into());
+                }
+                ids.extend(m.translate_nodes(&ids.clone(), step, mode).map_err(e)?);
+            }
+            select.extend(ids.iter().map(|n| SelectionState::Node(*n)));
+            format!("Created {} node(s)", ids.len())
+        }
+        ModelOp::CreateElements => {
+            let a = s.point_from_display(st.vec);
+            let b = s.point_from_display(st.point);
+            let na = m.add_node(a[0], a[1], a[2]).map_err(e)?;
+            let nb = m.add_node(b[0], b[1], b[2]).map_err(e)?;
+            let mut created = m.merge_nodes(None, 1e-6).map_err(e)?;
+            let _ = &mut created;
+            let find = |m: &EditModel, p: Vec3| {
+                m.nodes()
+                    .iter()
+                    .find(|n| {
+                        viewport_poc::project::length(viewport_poc::project::sub(
+                            [n.x, n.y, n.z],
+                            p,
+                        )) <= 1e-6
+                    })
+                    .map(|n| n.id)
+            };
+            let (na, nb) = (find(&m, a).unwrap_or(na), find(&m, b).unwrap_or(nb));
+            let id = m.add_member(na, nb).map_err(e)?;
+            let mut ids = vec![id];
+            if st.divisions > 1 {
+                ids = m.divide_members(&[id], st.divisions).map_err(e)?;
+            }
+            select.extend(ids.iter().map(|x| SelectionState::Member(*x)));
+            format!("Created {} element(s)", ids.len())
+        }
+        ModelOp::TranslateNodes => {
+            let n = m.translate_nodes(&nodes, vec_g, mode).map_err(e)?;
+            select.extend(n.iter().map(|x| SelectionState::Node(*x)));
+            format!("{what} {} node(s)", nodes.len())
+        }
+        ModelOp::TranslateElements => {
+            let n = m.translate_members(&elems, vec_g, mode).map_err(e)?;
+            select.extend(n.iter().map(|x| SelectionState::Member(*x)));
+            format!("{what} {} element(s)", elems.len())
+        }
+        ModelOp::RotateNodes => {
+            m.rotate_nodes(&nodes, point_g, axis_g, st.angle_deg, mode)
+                .map_err(e)?;
+            format!("Rotated {} node(s) by {}°", nodes.len(), st.angle_deg)
+        }
+        ModelOp::RotateElements => {
+            m.rotate_members(&elems, point_g, axis_g, st.angle_deg, mode)
+                .map_err(e)?;
+            format!("Rotated {} element(s) by {}°", elems.len(), st.angle_deg)
+        }
+        ModelOp::MirrorNodes => {
+            m.mirror_nodes(&nodes, plane_pt, axis_g, st.copy)
+                .map_err(e)?;
+            format!("Mirrored {} node(s)", nodes.len())
+        }
+        ModelOp::MirrorElements => {
+            m.mirror_members(&elems, plane_pt, axis_g, st.copy)
+                .map_err(e)?;
+            format!("Mirrored {} element(s)", elems.len())
+        }
+        ModelOp::ScaleNodes => {
+            // Scaling is about the centre along the *active* system's axes;
+            // only axis-aligned factors are supported in a rotated UCS when
+            // all three factors are equal.
+            let ucs = s.active_ucs();
+            if !ucs.is_global()
+                && !(st.factors[0] == st.factors[1] && st.factors[1] == st.factors[2])
+            {
+                return Err(
+                    "Non-uniform scaling in a rotated UCS is not supported; use GCS".into(),
+                );
+            }
+            m.scale_nodes(&nodes, point_g, st.factors).map_err(e)?;
+            format!("Scaled {} node(s)", nodes.len())
+        }
+        ModelOp::DivideNodes => {
+            let n = m
+                .divide_nodes(nodes[0], nodes[1], st.divisions)
+                .map_err(e)?;
+            format!(
+                "Created {} node(s) between N{} and N{}",
+                n.len(),
+                nodes[0].0,
+                nodes[1].0
+            )
+        }
+        ModelOp::DivideElements => {
+            let n = m.divide_members(&elems, st.divisions).map_err(e)?;
+            select.extend(n.iter().map(|x| SelectionState::Member(*x)));
+            format!(
+                "Divided {} element(s) into {} parts",
+                elems.len(),
+                st.divisions
+            )
+        }
+        ModelOp::MergeNodes => {
+            let scope = if st.merge_all || nodes.is_empty() {
+                None
+            } else {
+                Some(nodes.as_slice())
+            };
+            let removed = m.merge_nodes(scope, len(st.tolerance)).map_err(e)?;
+            if removed.is_empty() {
+                return Err("No coincident nodes within the tolerance".into());
+            }
+            format!("Merged {} node(s)", removed.len())
+        }
+        ModelOp::MergeElements => {
+            let removed = m.merge_members(&elems).map_err(e)?;
+            format!("Merged {} element(s)", removed.len())
+        }
+        ModelOp::IntersectElements => {
+            let n = m.intersect_members(&elems, len(st.tolerance)).map_err(e)?;
+            format!("Intersected elements: {n} new node(s)")
+        }
+        ModelOp::RenumberNodes => {
+            m.renumber_nodes(st.order, st.start);
+            renumbered = true;
+            format!("Renumbered nodes ({}) from {}", st.order.label(), st.start)
+        }
+        ModelOp::RenumberElements => {
+            m.renumber_members(st.order, st.start);
+            renumbered = true;
+            format!(
+                "Renumbered elements ({}) from {}",
+                st.order.label(),
+                st.start
+            )
+        }
+        ModelOp::CompactNodes => {
+            m.compact_node_ids(st.start);
+            renumbered = true;
+            format!("Compacted node numbers from {}", st.start)
+        }
+        ModelOp::CompactElements => {
+            m.compact_member_ids(st.start);
+            renumbered = true;
+            format!("Compacted element numbers from {}", st.start)
+        }
+        ModelOp::RemoveDuplicates => {
+            let r = m.remove_duplicate_members();
+            if r.is_empty() {
+                return Err("No duplicate elements found".into());
+            }
+            format!("Removed {} duplicate element(s)", r.len())
+        }
+        ModelOp::ChangeElementParams => {
+            let change = ElementParamChange {
+                reverse: st.reverse,
+                ref_vec: st.set_ref_vec.then(|| s.direction_from_display(st.ref_vec)),
+                density: st.set_density.then_some(st.density),
+                releases: st.set_releases.then_some(st.releases),
+                section_from: st.section_from.map(MemberId),
+            };
+            if !change.reverse
+                && change.ref_vec.is_none()
+                && change.density.is_none()
+                && change.releases.is_none()
+                && change.section_from.is_none()
+            {
+                return Err("Choose at least one parameter to change".into());
+            }
+            m.change_member_params(&elems, &change).map_err(e)?;
+            format!("Changed parameters of {} element(s)", elems.len())
+        }
+    };
+    if m.revision() == model.revision() {
+        return Err("Nothing changed".into());
+    }
+    Ok(OpOutcome {
+        model: m,
+        label: st.op.label().to_string(),
+        message,
+        renumbered,
+        select,
+    })
+}
+
+fn scale3(v: Vec3, s: f64) -> Vec3 {
+    [v[0] * s, v[1] * s, v[2] * s]
+}
+
+// ── Table editing (pure) ────────────────────────────────────────────────
+
+/// Parse a number typed in a table cell.
+fn parse_cell(text: &str) -> Result<f64, String> {
+    let t = text.trim();
+    t.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| format!("'{t}' is not a number"))
+}
+
+/// Edit coordinate column `axis` (0..3, display units / active system) of
+/// node `id`.  Returns the new model, or `None` when unchanged.
+pub fn apply_node_cell(
+    model: &EditModel,
+    id: NodeId,
+    axis: usize,
+    text: &str,
+) -> Result<Option<EditModel>, String> {
+    let s = model.settings();
+    let n = model
+        .node(id)
+        .ok_or_else(|| format!("Node {} not found", id.0))?;
+    let mut d = s.coord_to_display([n.x, n.y, n.z]);
+    let v = parse_cell(text)?;
+    if (d[axis] - v).abs() <= 1e-12 * v.abs().max(1.0) {
+        return Ok(None);
+    }
+    d[axis] = v;
+    let p = s.coord_from_display(d);
+    let mut m = model.clone();
+    m.update_node(id, p[0], p[1], p[2])
+        .map_err(|e| e.message())?;
+    // A node move must not collapse an element.
+    for mem in m.members() {
+        if (mem.node_i == id || mem.node_j == id) && m.member_length(mem.id).unwrap_or(0.0) < 1e-12
+        {
+            return Err(format!("Element {} would have zero length", mem.id.0));
+        }
+    }
+    Ok((m.revision() != model.revision()).then_some(m))
+}
+
+/// Edit element column `col` (0 = Node i, 1 = Node j) of element `id`.
+pub fn apply_element_cell(
+    model: &EditModel,
+    id: MemberId,
+    col: usize,
+    text: &str,
+) -> Result<Option<EditModel>, String> {
+    let mem = model
+        .member(id)
+        .ok_or_else(|| format!("Element {} not found", id.0))?;
+    let n: u32 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{}' is not a node number", text.trim()))?;
+    let (mut i, mut j) = (mem.node_i, mem.node_j);
+    if col == 0 {
+        i = NodeId(n);
+    } else {
+        j = NodeId(n);
+    }
+    if (i, j) == (mem.node_i, mem.node_j) {
+        return Ok(None);
+    }
+    let mut m = model.clone();
+    m.set_member_nodes(id, i, j).map_err(|e| e.message())?;
+    Ok(Some(m))
+}
+
+/// Add a node from display coordinates.
+pub fn table_add_node(
+    model: &EditModel,
+    texts: &[String; 3],
+) -> Result<(EditModel, NodeId), String> {
+    let mut d = [0.0; 3];
+    for (k, t) in texts.iter().enumerate() {
+        d[k] = if t.trim().is_empty() {
+            0.0
+        } else {
+            parse_cell(t)?
+        };
+    }
+    let p = model.settings().coord_from_display(d);
+    let mut m = model.clone();
+    let id = m.add_node(p[0], p[1], p[2]).map_err(|e| e.message())?;
+    Ok((m, id))
+}
+
+/// Add an element between two node numbers.
+pub fn table_add_element(
+    model: &EditModel,
+    texts: &[String; 3],
+) -> Result<(EditModel, MemberId), String> {
+    let parse = |t: &str| {
+        t.trim()
+            .parse::<u32>()
+            .map(NodeId)
+            .map_err(|_| format!("'{}' is not a node number", t.trim()))
+    };
+    let (i, j) = (parse(&texts[0])?, parse(&texts[1])?);
+    let mut m = model.clone();
+    let id = m.add_member(i, j).map_err(|e| e.message())?;
+    Ok((m, id))
+}
+
+// ── Query ───────────────────────────────────────────────────────────────
+
+/// Civil NX *Query Nodes / Elements*: a text report for the selection.
+pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
+    let s = model.settings();
+    let u = s.units;
+    let lu = u.label(Quantity::Length);
+    let mut out = String::new();
+    let f = |v: f64, q: Quantity| fmt_num(u.to_display(q, v));
+    for &n in sel.nodes() {
+        let Some(node) = model.node(n) else { continue };
+        let d = s.coord_to_display([node.x, node.y, node.z]);
+        out.push_str(&format!(
+            "Node {}  ({}) [{}]: {}, {}, {}\n",
+            n.0,
+            s.coord_mode.label(),
+            lu,
+            fmt_num(d[0]),
+            fmt_num(d[1]),
+            fmt_num(d[2])
+        ));
+        let conn: Vec<String> = model
+            .members()
+            .iter()
+            .filter(|m| m.node_i == n || m.node_j == n)
+            .map(|m| m.id.0.to_string())
+            .collect();
+        out.push_str(&format!(
+            "  Connected elements: {}\n",
+            if conn.is_empty() {
+                "-".into()
+            } else {
+                conn.join(", ")
+            }
+        ));
+        if let Some(sp) = model.support(n) {
+            out.push_str(&format!("  Support: {}\n", sp.label()));
+        }
+        for (ln, l, c) in model.nodal_loads_all() {
+            if *ln == n {
+                out.push_str(&format!(
+                    "  Nodal load [{}] ({}, {}): F = ({}, {}, {})  M = ({}, {}, {})\n",
+                    model.load_case(*c).map(|c| c.name.as_str()).unwrap_or("?"),
+                    u.label(Quantity::Force),
+                    u.label(Quantity::Moment),
+                    f(l.fx, Quantity::Force),
+                    f(l.fy, Quantity::Force),
+                    f(l.fz, Quantity::Force),
+                    f(l.mx, Quantity::Moment),
+                    f(l.my, Quantity::Moment),
+                    f(l.mz, Quantity::Moment),
+                ));
+            }
+        }
+    }
+    for &e in sel.members() {
+        let Some(m) = model.member(e) else { continue };
+        out.push_str(&format!(
+            "Element {}  BEAM  nodes {} → {}  L = {} {}\n",
+            e.0,
+            m.node_i.0,
+            m.node_j.0,
+            f(model.member_length(e).unwrap_or(0.0), Quantity::Length),
+            lu
+        ));
+        let sec = &m.section;
+        out.push_str(&format!(
+            "  E = {} {}  A = {} {}  Iy = {}  Iz = {}  J = {} {}  ρ = {} kg/m³\n",
+            f(sec.E(), Quantity::Stress),
+            u.label(Quantity::Stress),
+            f(sec.area(), Quantity::Area),
+            u.label(Quantity::Area),
+            f(sec.iy(), Quantity::Inertia),
+            f(sec.iz(), Quantity::Inertia),
+            f(sec.j(), Quantity::Inertia),
+            u.label(Quantity::Inertia),
+            fmt_num(m.density)
+        ));
+        out.push_str(&format!(
+            "  Ref vector (GCS): ({}, {}, {})  Releases: {}\n",
+            fmt_num(m.ref_vec[0]),
+            fmt_num(m.ref_vec[1]),
+            fmt_num(m.ref_vec[2]),
+            EditModel::release_label(m.releases).unwrap_or("-")
+        ));
+        for (lm, l, _) in model.member_uniform_loads_all() {
+            if *lm == e {
+                out.push_str(&format!(
+                    "  Uniform load ({}): q = ({}, {}, {})\n",
+                    u.label(Quantity::ForcePerLength),
+                    f(l.qx, Quantity::ForcePerLength),
+                    f(l.qy, Quantity::ForcePerLength),
+                    f(l.qz, Quantity::ForcePerLength)
+                ));
+            }
+        }
+        for (lm, l, _) in model.member_point_loads_all() {
+            if *lm == e {
+                out.push_str(&format!(
+                    "  Point load at x/L = {} ({}): P = ({}, {}, {})\n",
+                    fmt_num(l.xi),
+                    u.label(Quantity::Force),
+                    f(l.fx, Quantity::Force),
+                    f(l.fy, Quantity::Force),
+                    f(l.fz, Quantity::Force)
+                ));
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push_str("Select nodes or elements to query.");
+    }
+    out
+}
+
+/// Number format shared with the tables.
+pub(crate) fn fmt_num(v: f64) -> String {
+    if v == 0.0 {
+        return "0".into();
+    }
+    let a = v.abs();
+    if (1e-3..1e6).contains(&a) {
+        let s = format!("{v:.4}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        format!("{v:.4e}")
+    }
+}
+
+/// A [`egui::DragValue`] over an SI value that shows / accepts it in the
+/// current display unit of `q` (with a unit suffix).
+pub fn unit_drag<'a>(value: &'a mut f64, units: UnitSystem, q: Quantity) -> egui::DragValue<'a> {
+    let f = units.factor(q);
+    let suffix = units.label(q);
+    egui::DragValue::new(value)
+        .custom_formatter(move |v, _| fmt_num(v / f))
+        .custom_parser(move |s| s.trim().parse::<f64>().ok().map(|x| x * f))
+        .suffix(if suffix.is_empty() {
+            String::new()
+        } else {
+            format!(" {suffix}")
+        })
+}
+
+// ── App state ───────────────────────────────────────────────────────────
+
+/// Draft of the UCS dialog (display units, GCS coordinates).
+#[derive(Debug, Clone)]
+pub struct UcsDraft {
+    pub three_points: bool,
+    pub origin: Vec3,
+    pub angle_deg: f64,
+    pub on_x: Vec3,
+    pub in_xy: Vec3,
+    pub activate: bool,
+}
+
+/// A table cell being edited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CellEdit {
+    pub row: u32,
+    pub col: usize,
+    pub text: String,
+    pub focus: bool,
+}
+
+/// UI state of the P2 windows (in-memory only).
+#[derive(Debug, Clone, Default)]
+pub struct P2State {
+    pub unit_dialog: Option<UnitSystem>,
+    pub ucs_dialog: Option<UcsDraft>,
+    pub op_window: Option<ModelOpState>,
+    pub query_open: bool,
+    pub cell: Option<CellEdit>,
+    pub new_row: [String; 3],
+}
+
+impl ViewportApp {
+    fn settings_now(&self) -> ProjectSettings {
+        self.project
+            .model
+            .as_ref()
+            .map(|m| *m.settings())
+            .unwrap_or_default()
+    }
+
+    /// Replace the project display settings as one undo step.
+    pub(crate) fn apply_settings(&mut self, s: ProjectSettings, label: &str) {
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        if *model.settings() == s {
+            return;
+        }
+        let mut m = model.clone();
+        m.set_settings(s);
+        self.commit_edit(m, label.to_string());
+        self.messages.push(AppMessage::info(label.to_string()));
+    }
+
+    pub(crate) fn open_unit_dialog(&mut self) {
+        self.p2.unit_dialog = Some(self.settings_now().units);
+    }
+
+    pub(crate) fn open_ucs_dialog(&mut self) {
+        let s = self.settings_now();
+        let u = s.units;
+        let l = |v: Vec3| v.map(|c| u.to_display(Quantity::Length, c));
+        self.p2.ucs_dialog = Some(UcsDraft {
+            three_points: false,
+            origin: l(s.ucs.origin),
+            angle_deg: s.ucs.plan_angle_deg(),
+            on_x: l(viewport_poc::project::add(s.ucs.origin, s.ucs.x_axis)),
+            in_xy: l(viewport_poc::project::add(s.ucs.origin, s.ucs.y_axis)),
+            activate: true,
+        });
+    }
+
+    pub(crate) fn toggle_coord_system(&mut self) {
+        let mut s = self.settings_now();
+        s.coord_mode = match s.coord_mode {
+            CoordMode::Gcs => CoordMode::Ucs,
+            CoordMode::Ucs => CoordMode::Gcs,
+        };
+        let label = format!("Coordinate system: {}", s.coord_mode.label());
+        self.apply_settings(s, &label);
+    }
+
+    pub(crate) fn open_model_op(&mut self, op: ModelOp) {
+        let mut st = self.p2.op_window.take().unwrap_or_default();
+        st.op = op;
+        self.p2.op_window = Some(st);
+    }
+
+    /// Apply the operation window's current op to the selection.
+    pub(crate) fn apply_model_op(&mut self) {
+        let Some(st) = self.p2.op_window.clone() else {
+            return;
+        };
+        let Some(model) = self.project.model.as_ref() else {
+            self.messages.push(AppMessage::error("No model loaded"));
+            return;
+        };
+        match run_model_op(model, &st, &self.selected) {
+            Ok(out) => {
+                self.commit_edit(out.model, out.label);
+                if out.renumbered {
+                    self.selected.clear();
+                } else if !out.select.is_empty() {
+                    self.selected.clear();
+                    self.selected.extend_states(out.select);
+                }
+                self.validate_selection();
+                self.messages.push(AppMessage::info(out.message));
+            }
+            Err(e) => self
+                .messages
+                .push(AppMessage::error(format!("{}: {e}", st.op.label()))),
+        }
+    }
+
+    /// Commit a table edit (one undo step) or report the validation error.
+    fn commit_table(&mut self, r: Result<Option<EditModel>, String>, label: String) {
+        match r {
+            Ok(Some(m)) => {
+                self.commit_edit(m, label.clone());
+                self.messages.push(AppMessage::info(label));
+            }
+            Ok(None) => {}
+            Err(e) => self.messages.push(AppMessage::error(format!("Table: {e}"))),
+        }
+    }
+}
+
+// ── Status bar ──────────────────────────────────────────────────────────
+
+/// Live Civil NX status-bar unit / coordinate-system controls.
+pub fn status_units(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    if app.project.model.is_none() {
+        let weak = ui.visuals().weak_text_color();
+        ui.label(theme::body("GCS").color(weak));
+        ui.label(theme::body("m").color(weak));
+        ui.label(theme::body("N").color(weak));
+        return;
+    }
+    let s = app.settings_now();
+    // Right-to-left layout: rightmost first.
+    let mut next = s;
+    let cs = ui
+        .selectable_label(s.coord_mode == CoordMode::Ucs, s.coord_mode.label())
+        .on_hover_text("Coordinate system for display / input — click to switch GCS ⇄ UCS");
+    if cs.clicked() {
+        next.coord_mode = match s.coord_mode {
+            CoordMode::Gcs => CoordMode::Ucs,
+            CoordMode::Ucs => CoordMode::Gcs,
+        };
+    }
+    egui::ComboBox::from_id_salt("nx_status_length")
+        .width(46.0)
+        .selected_text(s.units.length.symbol())
+        .show_ui(ui, |ui| {
+            for l in LengthUnit::ALL {
+                ui.selectable_value(&mut next.units.length, l, l.symbol());
+            }
+        })
+        .response
+        .on_hover_text("Length unit");
+    egui::ComboBox::from_id_salt("nx_status_force")
+        .width(46.0)
+        .selected_text(s.units.force.symbol())
+        .show_ui(ui, |ui| {
+            for f in ForceUnit::ALL {
+                ui.selectable_value(&mut next.units.force, f, f.symbol());
+            }
+        })
+        .response
+        .on_hover_text("Force unit");
+    if next != s {
+        let label = if next.coord_mode != s.coord_mode {
+            format!("Coordinate system: {}", next.coord_mode.label())
+        } else {
+            format!("Unit system: {}", next.units.summary())
+        };
+        app.apply_settings(next, &label);
+    }
+}
+
+// ── Windows ─────────────────────────────────────────────────────────────
+
+/// Draw every open P2 window.
+pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
+    unit_dialog(app, ctx);
+    ucs_dialog(app, ctx);
+    op_window(app, ctx);
+    query_window(app, ctx);
+}
+
+fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some(mut draft) = app.p2.unit_dialog else {
+        return;
+    };
+    let mut open = true;
+    let mut ok = false;
+    let mut cancel = false;
+    egui::Window::new("Unit System")
+        .id(egui::Id::new("nx_unit_dialog"))
+        .collapsible(false)
+        .resizable(false)
+        .open(&mut open)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            egui::Grid::new("nx_unit_grid")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Length");
+                    unit_radio(ui, &mut draft.length, &LengthUnit::ALL, |u| u.symbol());
+                    ui.end_row();
+                    ui.label("Force (Mass)");
+                    unit_radio(ui, &mut draft.force, &ForceUnit::ALL, |u| u.symbol());
+                    ui.end_row();
+                    ui.label("Heat");
+                    unit_radio(ui, &mut draft.heat, &HeatUnit::ALL, |u| u.symbol());
+                    ui.end_row();
+                    ui.label("Temperature");
+                    unit_radio(ui, &mut draft.temperature, &TemperatureUnit::ALL, |u| {
+                        u.symbol()
+                    });
+                    ui.end_row();
+                });
+            ui.separator();
+            ui.label(
+                theme::small(format!(
+                    "Moment {}  ·  Distributed {}  ·  Stress {}  ·  Density kg/m³ (fixed)",
+                    draft.label(Quantity::Moment),
+                    draft.label(Quantity::ForcePerLength),
+                    draft.label(Quantity::Stress)
+                ))
+                .color(ui.visuals().weak_text_color()),
+            );
+            ui.label(
+                theme::small("The model is stored in SI; units change display and input only.")
+                    .color(ui.visuals().weak_text_color()),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("OK").clicked() {
+                    ok = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+                if ui.button("SI (N, m)").clicked() {
+                    draft = UnitSystem::SI;
+                }
+            });
+        });
+    if ok {
+        let mut s = app.settings_now();
+        s.units = draft;
+        app.apply_settings(s, &format!("Unit system: {}", draft.summary()));
+    }
+    app.p2.unit_dialog = if ok || cancel || !open {
+        None
+    } else {
+        Some(draft)
+    };
+}
+
+fn unit_radio<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    all: &[T],
+    sym: impl Fn(T) -> &'static str,
+) {
+    ui.horizontal(|ui| {
+        for &u in all {
+            ui.radio_value(value, u, sym(u));
+        }
+    });
+}
+
+fn vec_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3) {
+    ui.label(label);
+    ui.horizontal(|ui| {
+        for c in v.iter_mut() {
+            ui.add(egui::DragValue::new(c).speed(0.1).max_decimals(6));
+        }
+    });
+    ui.end_row();
+}
+
+fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some(mut d) = app.p2.ucs_dialog.clone() else {
+        return;
+    };
+    let units = app.settings_now().units;
+    let lu = units.label(Quantity::Length);
+    let mut open = true;
+    let (mut ok, mut cancel, mut reset) = (false, false, false);
+    egui::Window::new("Define UCS")
+        .id(egui::Id::new("nx_ucs_dialog"))
+        .collapsible(false)
+        .resizable(false)
+        .open(&mut open)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut d.three_points, false, "X-Y plane: origin + angle");
+                ui.radio_value(&mut d.three_points, true, "Three points");
+            });
+            ui.label(
+                theme::small(format!("Points in GCS ({lu})")).color(ui.visuals().weak_text_color()),
+            );
+            egui::Grid::new("nx_ucs_grid")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    vec_row(ui, "Origin", &mut d.origin);
+                    if d.three_points {
+                        vec_row(ui, "Point on +x", &mut d.on_x);
+                        vec_row(ui, "Point in x-y (+y side)", &mut d.in_xy);
+                    } else {
+                        ui.label("Angle about Z (°)");
+                        ui.add(egui::DragValue::new(&mut d.angle_deg).speed(1.0));
+                        ui.end_row();
+                    }
+                });
+            ui.checkbox(&mut d.activate, "Switch display / input to UCS");
+            ui.horizontal(|ui| {
+                ok = ui.button("OK").clicked();
+                cancel = ui.button("Cancel").clicked();
+                reset = ui.button("Reset to GCS").clicked();
+            });
+        });
+    let si = |v: Vec3| v.map(|c| units.from_display(Quantity::Length, c));
+    if ok {
+        let ucs = if d.three_points {
+            Ucs::from_three_points(si(d.origin), si(d.on_x), si(d.in_xy))
+        } else {
+            Ucs::from_origin_angle(si(d.origin), d.angle_deg)
+        };
+        match ucs {
+            Ok(ucs) => {
+                let mut s = app.settings_now();
+                s.ucs = ucs;
+                if d.activate {
+                    s.coord_mode = CoordMode::Ucs;
+                }
+                app.apply_settings(s, "Define UCS");
+            }
+            Err(e) => {
+                app.messages
+                    .push(AppMessage::error(format!("Define UCS: {e}")));
+                ok = false;
+            }
+        }
+    }
+    if reset {
+        let mut s = app.settings_now();
+        s.ucs = Ucs::GLOBAL;
+        s.coord_mode = CoordMode::Gcs;
+        app.apply_settings(s, "Reset UCS to GCS");
+    }
+    app.p2.ucs_dialog = if ok || cancel || reset || !open {
+        None
+    } else {
+        Some(d)
+    };
+}
+
+fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some(mut st) = app.p2.op_window.clone() else {
+        return;
+    };
+    let s = app.settings_now();
+    let lu = s.units.label(Quantity::Length);
+    let cs = s.coord_mode.label();
+    let mut open = true;
+    let mut apply = false;
+    let mut close = false;
+    let sel_txt = format!(
+        "Selection: {} node(s), {} element(s)",
+        app.selected.node_count(),
+        app.selected.member_count()
+    );
+    egui::Window::new("Node / Element")
+        .id(egui::Id::new("nx_op_window"))
+        .collapsible(true)
+        .resizable(false)
+        .default_pos(egui::pos2(260.0, 140.0))
+        .open(&mut open)
+        .show(ctx, |ui| {
+            egui::ComboBox::from_id_salt("nx_op_kind")
+                .width(240.0)
+                .selected_text(st.op.label())
+                .show_ui(ui, |ui| {
+                    for op in ModelOp::ALL {
+                        ui.selectable_value(&mut st.op, op, op.label());
+                    }
+                });
+            ui.label(
+                theme::small(format!("{sel_txt}  ·  {cs}, {lu}"))
+                    .color(ui.visuals().weak_text_color()),
+            );
+            ui.separator();
+            if st.op.copyable() {
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut st.copy, false, "Move");
+                    ui.radio_value(&mut st.copy, true, "Copy");
+                    if st.copy && !matches!(st.op, ModelOp::MirrorNodes | ModelOp::MirrorElements) {
+                        ui.label("Number of times");
+                        ui.add(egui::DragValue::new(&mut st.times).range(1..=1000));
+                    }
+                });
+            }
+            egui::Grid::new("nx_op_grid")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    op_params(ui, &mut st, &lu);
+                });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                apply = ui.button("Apply").clicked();
+                close = ui.button("Close").clicked();
+            });
+        });
+    app.p2.op_window = if open && !close { Some(st) } else { None };
+    if apply {
+        app.apply_model_op();
+    }
+}
+
+fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
+    match st.op {
+        ModelOp::CreateNodes => {
+            vec_row(ui, &format!("Coordinates ({lu})"), &mut st.vec);
+            ui.label("Copies");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut st.copy, "");
+                ui.add_enabled(st.copy, egui::DragValue::new(&mut st.times).range(1..=1000));
+            });
+            ui.end_row();
+            if st.copy {
+                vec_row(ui, &format!("Distance dx, dy, dz ({lu})"), &mut st.point);
+            }
+        }
+        ModelOp::CreateElements => {
+            vec_row(ui, &format!("Node i point ({lu})"), &mut st.vec);
+            vec_row(ui, &format!("Node j point ({lu})"), &mut st.point);
+            ui.label("Divisions");
+            ui.add(egui::DragValue::new(&mut st.divisions).range(1..=1000));
+            ui.end_row();
+        }
+        ModelOp::TranslateNodes | ModelOp::TranslateElements => {
+            vec_row(ui, &format!("dx, dy, dz ({lu})"), &mut st.vec);
+        }
+        ModelOp::RotateNodes | ModelOp::RotateElements => {
+            vec_row(ui, &format!("Axis point ({lu})"), &mut st.point);
+            axis_row(ui, "Axis", &mut st.axis, false);
+            ui.label("Angle (°)");
+            ui.add(egui::DragValue::new(&mut st.angle_deg).speed(1.0));
+            ui.end_row();
+        }
+        ModelOp::MirrorNodes | ModelOp::MirrorElements => {
+            axis_row(ui, "Plane", &mut st.axis, true);
+            ui.label(format!("Plane offset ({lu})"));
+            ui.add(egui::DragValue::new(&mut st.plane_offset).speed(0.1));
+            ui.end_row();
+        }
+        ModelOp::ScaleNodes => {
+            vec_row(ui, &format!("Centre ({lu})"), &mut st.point);
+            vec_row(ui, "Factors x, y, z", &mut st.factors);
+        }
+        ModelOp::DivideNodes | ModelOp::DivideElements => {
+            ui.label("Number of divisions");
+            ui.add(egui::DragValue::new(&mut st.divisions).range(2..=1000));
+            ui.end_row();
+        }
+        ModelOp::MergeNodes => {
+            ui.label(format!("Tolerance ({lu})"));
+            ui.add(
+                egui::DragValue::new(&mut st.tolerance)
+                    .speed(0.001)
+                    .range(0.0..=1e6),
+            );
+            ui.end_row();
+            ui.label("Scope");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut st.merge_all, true, "All nodes");
+                ui.radio_value(&mut st.merge_all, false, "Selected nodes");
+            });
+            ui.end_row();
+        }
+        ModelOp::IntersectElements => {
+            ui.label(format!("Tolerance ({lu})"));
+            ui.add(
+                egui::DragValue::new(&mut st.tolerance)
+                    .speed(0.001)
+                    .range(0.0..=1e6),
+            );
+            ui.end_row();
+        }
+        ModelOp::RenumberNodes | ModelOp::RenumberElements => {
+            ui.label("Sort order");
+            egui::ComboBox::from_id_salt("nx_op_order")
+                .selected_text(st.order.label())
+                .show_ui(ui, |ui| {
+                    for o in NumberingOrder::ALL {
+                        ui.selectable_value(&mut st.order, o, o.label());
+                    }
+                });
+            ui.end_row();
+            start_row(ui, &mut st.start);
+        }
+        ModelOp::CompactNodes | ModelOp::CompactElements => start_row(ui, &mut st.start),
+        ModelOp::MergeElements | ModelOp::RemoveDuplicates => {
+            ui.label("");
+            ui.label(theme::small(match st.op {
+                ModelOp::MergeElements => {
+                    "Joins collinear, same-direction elements with matching properties"
+                }
+                _ => "Removes elements that share both end nodes (lowest number kept)",
+            }));
+            ui.end_row();
+        }
+        ModelOp::ChangeElementParams => {
+            ui.label("Direction");
+            ui.checkbox(&mut st.reverse, "Reverse (swap i / j)");
+            ui.end_row();
+            ui.checkbox(&mut st.set_ref_vec, "Reference vector");
+            ui.horizontal(|ui| {
+                for c in st.ref_vec.iter_mut() {
+                    ui.add_enabled(st.set_ref_vec, egui::DragValue::new(c).speed(0.1));
+                }
+            });
+            ui.end_row();
+            ui.checkbox(&mut st.set_density, "Density (kg/m³)");
+            ui.add_enabled(
+                st.set_density,
+                egui::DragValue::new(&mut st.density).speed(10.0),
+            );
+            ui.end_row();
+            ui.checkbox(&mut st.set_releases, "End releases");
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(st.set_releases, |ui| {
+                    for (k, name) in ["i-Rx", "i-Ry", "i-Rz"].iter().enumerate() {
+                        ui.checkbox(&mut st.releases[k], *name);
+                    }
+                    for (k, name) in ["j-Rx", "j-Ry", "j-Rz"].iter().enumerate() {
+                        ui.checkbox(&mut st.releases[k + 3], *name);
+                    }
+                });
+            });
+            ui.end_row();
+            let mut use_sec = st.section_from.is_some();
+            ui.checkbox(&mut use_sec, "Section from element");
+            let mut id = st.section_from.unwrap_or(0);
+            ui.add_enabled(use_sec, egui::DragValue::new(&mut id));
+            st.section_from = use_sec.then_some(id);
+            ui.end_row();
+        }
+    }
+}
+
+fn axis_row(ui: &mut egui::Ui, label: &str, axis: &mut Axis, plane: bool) {
+    ui.label(label);
+    ui.horizontal(|ui| {
+        for a in Axis::ALL {
+            ui.radio_value(axis, a, if plane { a.plane_label() } else { a.label() });
+        }
+    });
+    ui.end_row();
+}
+
+fn start_row(ui: &mut egui::Ui, start: &mut u32) {
+    ui.label("Start number");
+    ui.add(egui::DragValue::new(start).range(0..=1_000_000));
+    ui.end_row();
+}
+
+fn query_window(app: &mut ViewportApp, ctx: &egui::Context) {
+    if !app.p2.query_open {
+        return;
+    }
+    let text = app
+        .project
+        .model
+        .as_ref()
+        .map(|m| query_text(m, &app.selected))
+        .unwrap_or_else(|| "No model loaded".into());
+    let mut open = true;
+    egui::Window::new("Query")
+        .id(egui::Id::new("nx_query_window"))
+        .default_pos(egui::pos2(300.0, 160.0))
+        .default_width(420.0)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    ui.label(theme::mono(text));
+                });
+        });
+    app.p2.query_open = open;
+}
+
+// ── Editable Node / Element tables ──────────────────────────────────────
+
+/// Editable Node / Element table body; `true` when `kind` was handled.
+pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
+    let Some(model) = app.project.model.as_ref() else {
+        return;
+    };
+    let s = *model.settings();
+    let u = s.units;
+    let header: Vec<String> = if nodes {
+        vec![
+            "Node".into(),
+            s.coord_header(0),
+            s.coord_header(1),
+            s.coord_header(2),
+            String::new(),
+        ]
+    } else {
+        vec![
+            "Element".into(),
+            "Type".into(),
+            "Node i".into(),
+            "Node j".into(),
+            u.header("Length", Quantity::Length),
+            "Releases".into(),
+            String::new(),
+        ]
+    };
+    // (id, cells, editable columns)
+    let rows: Vec<(u32, Vec<String>)> = if nodes {
+        model
+            .nodes()
+            .iter()
+            .map(|n| {
+                let d = s.coord_to_display([n.x, n.y, n.z]);
+                (n.id.0, d.iter().map(|v| fmt_num(*v)).collect())
+            })
+            .collect()
+    } else {
+        model
+            .members()
+            .iter()
+            .map(|m| {
+                (
+                    m.id.0,
+                    vec![
+                        "BEAM".into(),
+                        m.node_i.0.to_string(),
+                        m.node_j.0.to_string(),
+                        model
+                            .member_length(m.id)
+                            .map(|l| fmt_num(u.to_display(Quantity::Length, l)))
+                            .unwrap_or_default(),
+                        EditModel::release_label(m.releases)
+                            .unwrap_or("-")
+                            .to_string(),
+                    ],
+                )
+            })
+            .collect()
+    };
+    let editable = |col: usize| if nodes { col < 3 } else { col == 1 || col == 2 };
+    let mut commit: Option<(u32, usize, String)> = None;
+    let mut delete: Option<u32> = None;
+    let mut select: Option<(u32, bool)> = None;
+    let mut cell = app.p2.cell.clone();
+    egui::Grid::new(("nx_edit_table", nodes))
+        .striped(true)
+        .num_columns(header.len())
+        .spacing([14.0, 2.0])
+        .show(ui, |ui| {
+            for h in &header {
+                ui.strong(h.as_str());
+            }
+            ui.end_row();
+            for (id, cells) in &rows {
+                let selected = if nodes {
+                    app.selected.contains_node(NodeId(*id))
+                } else {
+                    app.selected.contains_member(MemberId(*id))
+                };
+                let r = ui.selectable_label(selected, theme::mono(id.to_string()));
+                if r.clicked() {
+                    select = Some((*id, ui.input(|i| i.modifiers.ctrl || i.modifiers.command)));
+                }
+                for (c, text) in cells.iter().enumerate() {
+                    let active = cell.as_ref().is_some_and(|e| e.row == *id && e.col == c);
+                    if active {
+                        let e = cell.as_mut().unwrap();
+                        let resp =
+                            ui.add(egui::TextEdit::singleline(&mut e.text).desired_width(70.0));
+                        if e.focus {
+                            resp.request_focus();
+                            e.focus = false;
+                        }
+                        if resp.lost_focus() {
+                            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                cell = None;
+                            } else {
+                                commit = Some((*id, c, e.text.clone()));
+                            }
+                        }
+                    } else if editable(c) {
+                        let r = ui
+                            .add(egui::Label::new(theme::mono(text)).sense(egui::Sense::click()))
+                            .on_hover_text("Click to edit");
+                        if r.clicked() {
+                            cell = Some(CellEdit {
+                                row: *id,
+                                col: c,
+                                text: text.clone(),
+                                focus: true,
+                            });
+                        }
+                    } else {
+                        ui.label(theme::mono(text).color(ui.visuals().weak_text_color()));
+                    }
+                }
+                if ui.small_button("✕").on_hover_text("Delete row").clicked() {
+                    delete = Some(*id);
+                }
+                ui.end_row();
+            }
+            // New row.
+            ui.label(theme::small("new"));
+            let n_inputs = if nodes { 3 } else { 2 };
+            for c in 0..cells_before_inputs(nodes) {
+                let _ = c;
+                ui.label("");
+            }
+            for k in 0..n_inputs {
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.p2.new_row[k])
+                        .desired_width(70.0)
+                        .hint_text(if nodes {
+                            ["x", "y", "z"][k]
+                        } else {
+                            ["i", "j", ""][k]
+                        }),
+                );
+            }
+            if !nodes {
+                ui.label("");
+                ui.label("");
+            }
+            if ui.button("Add").clicked() {
+                let Some(model) = app.project.model.as_ref() else {
+                    return;
+                };
+                let res = if nodes {
+                    table_add_node(model, &app.p2.new_row)
+                        .map(|(m, id)| (m, format!("Table: add node {}", id.0)))
+                } else {
+                    table_add_element(model, &app.p2.new_row)
+                        .map(|(m, id)| (m, format!("Table: add element {}", id.0)))
+                };
+                match res {
+                    Ok((m, label)) => {
+                        app.commit_edit(m, label.clone());
+                        app.messages.push(AppMessage::info(label));
+                        app.p2.new_row = Default::default();
+                    }
+                    Err(e) => app.messages.push(AppMessage::error(format!("Table: {e}"))),
+                }
+            }
+            ui.end_row();
+        });
+    if rows.is_empty() {
+        ui.label(theme::small("(empty)"));
+    }
+    ui.label(
+        theme::small("Click a cell to edit · Enter / click away to apply · Esc cancels · each edit is one undo step")
+            .color(ui.visuals().weak_text_color()),
+    );
+    if let Some((id, add)) = select {
+        let st = if nodes {
+            SelectionState::Node(NodeId(id))
+        } else {
+            SelectionState::Member(MemberId(id))
+        };
+        if add {
+            app.selected.toggle_state(st);
+        } else {
+            app.selected.set_single(st);
+        }
+    }
+    if let Some((id, col, text)) = commit {
+        cell = None;
+        let Some(model) = app.project.model.as_ref() else {
+            return;
+        };
+        let (r, label) = if nodes {
+            (
+                apply_node_cell(model, NodeId(id), col, &text),
+                format!("Table: edit node {id}"),
+            )
+        } else {
+            (
+                apply_element_cell(model, MemberId(id), col - 1, &text),
+                format!("Table: edit element {id}"),
+            )
+        };
+        app.commit_table(r, label);
+    }
+    app.p2.cell = cell;
+    if let Some(id) = delete {
+        let Some(model) = app.project.model.as_ref() else {
+            return;
+        };
+        let mut m = model.clone();
+        let r = if nodes {
+            m.delete_node_cascade(NodeId(id)).map(|_| ())
+        } else {
+            m.delete_member(MemberId(id))
+        };
+        let label = format!(
+            "Table: delete {} {id}",
+            if nodes { "node" } else { "element" }
+        );
+        app.commit_table(r.map(|_| Some(m)).map_err(|e| e.message()), label);
+        app.validate_selection();
+    }
+}
+
+fn cells_before_inputs(nodes: bool) -> usize {
+    if nodes { 0 } else { 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use viewport_poc::model::PresetModel;
+    use viewport_poc::units::{ForceUnit, LengthUnit};
+
+    fn beam() -> EditModel {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m
+    }
+
+    fn kn_mm(m: &mut EditModel) {
+        let mut s = *m.settings();
+        s.units = UnitSystem::new(ForceUnit::KN, LengthUnit::Mm);
+        m.set_settings(s);
+    }
+
+    #[test]
+    fn node_cell_edit_uses_display_units_and_ucs() {
+        let mut m = beam();
+        kn_mm(&mut m);
+        let m2 = apply_node_cell(&m, NodeId(1), 1, "250").unwrap().unwrap();
+        let n = m2.node(NodeId(1)).unwrap();
+        assert!((n.y - 0.25).abs() < 1e-12);
+        // Unchanged value → no edit.
+        assert!(apply_node_cell(&m, NodeId(1), 0, "4000").unwrap().is_none());
+        // Bad input / zero-length are rejected.
+        assert!(apply_node_cell(&m, NodeId(1), 0, "abc").is_err());
+        assert!(apply_node_cell(&m, NodeId(1), 0, "0").is_err());
+        // UCS shifted 1 m in x: x = 0 (UCS) is global x = 1.
+        let mut s = *m.settings();
+        s.ucs = Ucs::from_origin_angle([1.0, 0.0, 0.0], 0.0).unwrap();
+        s.coord_mode = CoordMode::Ucs;
+        m.set_settings(s);
+        let m3 = apply_node_cell(&m, NodeId(0), 0, "0").unwrap().unwrap();
+        assert!((m3.node(NodeId(0)).unwrap().x - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn element_cell_edit_validates_connectivity() {
+        let mut m = beam();
+        let c = m.add_node(0.0, 3.0, 0.0).unwrap();
+        let m2 = apply_element_cell(&m, MemberId(0), 1, &c.0.to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(m2.member(MemberId(0)).unwrap().node_j, c);
+        assert!(
+            apply_element_cell(&m, MemberId(0), 1, "0").is_err(),
+            "self connection"
+        );
+        assert!(
+            apply_element_cell(&m, MemberId(0), 1, "99").is_err(),
+            "missing node"
+        );
+        assert!(
+            apply_element_cell(&m, MemberId(0), 0, "0")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn table_add_rows() {
+        let mut m = beam();
+        kn_mm(&mut m);
+        let (m2, id) = table_add_node(&m, &["1000".into(), "".into(), "500".into()]).unwrap();
+        let n = m2.node(id).unwrap();
+        assert_eq!((n.x, n.y, n.z), (1.0, 0.0, 0.5));
+        let (m3, e) =
+            table_add_element(&m2, &["0".into(), id.0.to_string(), String::new()]).unwrap();
+        assert_eq!(m3.member(e).unwrap().node_j, id);
+        assert!(
+            table_add_element(&m2, &["0".into(), "1".into(), String::new()]).is_err(),
+            "duplicate"
+        );
+        assert!(table_add_node(&m, &["x".into(), "".into(), "".into()]).is_err());
+    }
+
+    fn sel_members(ids: &[u32]) -> SelectionSet {
+        let mut s = SelectionSet::default();
+        for &i in ids {
+            s.add_member(MemberId(i));
+        }
+        s
+    }
+
+    fn sel_nodes(ids: &[u32]) -> SelectionSet {
+        let mut s = SelectionSet::default();
+        for &i in ids {
+            s.add_node(NodeId(i));
+        }
+        s
+    }
+
+    #[test]
+    fn every_op_runs_on_a_portal_or_reports_why_not() {
+        let model = PresetModel::Portal.build_edit();
+        for op in ModelOp::ALL {
+            let st = ModelOpState {
+                op,
+                ..Default::default()
+            };
+            let sel = match op.needs() {
+                Needs::Elements => sel_members(&[model.members()[0].id.0, model.members()[1].id.0]),
+                Needs::TwoNodes => sel_nodes(&[model.nodes()[0].id.0, model.nodes()[1].id.0]),
+                Needs::Nodes | Needs::NodesOrAll => sel_nodes(&[model.nodes()[1].id.0]),
+                Needs::Nothing => SelectionSet::default(),
+            };
+            match run_model_op(&model, &st, &sel) {
+                Ok(out) => assert_ne!(out.model.revision(), model.revision(), "{op:?}"),
+                Err(e) => assert!(!e.is_empty(), "{op:?}"),
+            }
+            // Missing selection is always reported, never a silent no-op.
+            if !matches!(op.needs(), Needs::Nothing | Needs::NodesOrAll) {
+                assert!(
+                    run_model_op(&model, &st, &SelectionSet::default()).is_err(),
+                    "{op:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn translate_copy_in_display_units() {
+        let mut m = beam();
+        kn_mm(&mut m);
+        let st = ModelOpState {
+            op: ModelOp::TranslateElements,
+            copy: true,
+            times: 2,
+            vec: [0.0, 0.0, 3000.0],
+            ..Default::default()
+        };
+        let out = run_model_op(&m, &st, &sel_members(&[0])).unwrap();
+        assert_eq!(out.model.members().len(), 3);
+        assert!(out.model.nodes().iter().any(|n| (n.z - 6.0).abs() < 1e-12));
+        assert_eq!(out.select.len(), 2);
+    }
+
+    #[test]
+    fn rotate_about_ucs_axis() {
+        let mut m = beam();
+        let mut s = *m.settings();
+        // UCS rotated 90° about Z: UCS z is still global Z.
+        s.ucs = Ucs::from_origin_angle([0.0; 3], 90.0).unwrap();
+        s.coord_mode = CoordMode::Ucs;
+        m.set_settings(s);
+        let st = ModelOpState {
+            op: ModelOp::RotateNodes,
+            copy: false,
+            axis: Axis::Z,
+            angle_deg: 90.0,
+            ..Default::default()
+        };
+        let out = run_model_op(&m, &st, &sel_nodes(&[1])).unwrap();
+        let n = out.model.node(NodeId(1)).unwrap();
+        assert!((n.x).abs() < 1e-9 && (n.y - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn divide_then_merge_round_trip_and_create_ops() {
+        let m = beam();
+        let st = ModelOpState {
+            op: ModelOp::DivideElements,
+            divisions: 4,
+            ..Default::default()
+        };
+        let out = run_model_op(&m, &st, &sel_members(&[0])).unwrap();
+        assert_eq!(out.model.members().len(), 4);
+        let all: Vec<u32> = out.model.members().iter().map(|e| e.id.0).collect();
+        let st = ModelOpState {
+            op: ModelOp::MergeElements,
+            ..Default::default()
+        };
+        let back = run_model_op(&out.model, &st, &sel_members(&all)).unwrap();
+        assert_eq!(back.model.members().len(), 1);
+        // Create Elements reuses existing coincident nodes.
+        let st = ModelOpState {
+            op: ModelOp::CreateElements,
+            vec: [4.0, 0.0, 0.0],
+            point: [4.0, 0.0, 3.0],
+            divisions: 3,
+            ..Default::default()
+        };
+        let c = run_model_op(&m, &st, &SelectionSet::default()).unwrap();
+        assert_eq!(c.model.members().len(), 4);
+        assert_eq!(c.model.nodes().len(), 5);
+        let st = ModelOpState {
+            op: ModelOp::CreateNodes,
+            vec: [0.0, 5.0, 0.0],
+            copy: true,
+            times: 3,
+            point: [1.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        assert_eq!(
+            run_model_op(&m, &st, &SelectionSet::default())
+                .unwrap()
+                .model
+                .nodes()
+                .len(),
+            6
+        );
+    }
+
+    #[test]
+    fn query_reports_in_display_units() {
+        let mut m = beam();
+        kn_mm(&mut m);
+        let mut sel = sel_nodes(&[1]);
+        sel.add_member(MemberId(0));
+        let q = query_text(&m, &sel);
+        assert!(q.contains("Node 1  (GCS) [mm]: 4000, 0, 0"), "{q}");
+        assert!(q.contains("L = 4000 mm"), "{q}");
+        assert!(q.contains("kN/mm²"), "{q}");
+    }
+}
+
+#[cfg(test)]
+mod app_tests {
+    use super::*;
+    use viewport_poc::persistence;
+
+    fn app() -> ViewportApp {
+        let mut app = ViewportApp::new(
+            persistence::AppSettings::default(),
+            std::env::temp_dir().join("sp-p2-test-settings.json"),
+            None,
+        );
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.set_support(a, viewport_poc::edit_model::SupportSpec::fixed())
+            .unwrap();
+        m.set_nodal_load(
+            b,
+            viewport_poc::edit_model::NodalLoadSpec::new(0.0, 0.0, -1000.0, 0.0, 0.0, 0.0),
+        )
+        .unwrap();
+        app.project.load_model("t".into(), m);
+        app.rebuild_scene();
+        app
+    }
+
+    fn model(app: &ViewportApp) -> &EditModel {
+        app.project.model.as_ref().unwrap()
+    }
+
+    #[test]
+    fn unit_and_ucs_changes_are_undoable_and_keep_results() {
+        let mut app = app();
+        app.run_solve();
+        assert!(app.project.has_results());
+        let mut s = *model(&app).settings();
+        s.units = UnitSystem::new(ForceUnit::KN, LengthUnit::Mm);
+        app.apply_settings(s, "Unit system: kN · mm");
+        assert_eq!(model(&app).settings().units.length, LengthUnit::Mm);
+        assert_eq!(
+            app.project.analysis_status(),
+            viewport_poc::app_state::AnalysisStatus::Current,
+            "a unit change is not an engineering edit"
+        );
+        app.toggle_coord_system();
+        assert_eq!(model(&app).settings().coord_mode, CoordMode::Ucs);
+        app.do_undo();
+        assert_eq!(model(&app).settings().coord_mode, CoordMode::Gcs);
+        app.do_undo();
+        assert_eq!(model(&app).settings().units, UnitSystem::SI);
+        app.do_redo();
+        assert_eq!(model(&app).settings().units.length, LengthUnit::Mm);
+    }
+
+    #[test]
+    fn model_op_window_apply_is_one_undo_step() {
+        let mut app = app();
+        app.open_model_op(ModelOp::DivideElements);
+        app.p2.op_window.as_mut().unwrap().divisions = 3;
+        app.selected.set_single(SelectionState::Member(MemberId(0)));
+        let depth = app.history.undo_depth();
+        app.apply_model_op();
+        assert_eq!(model(&app).members().len(), 3);
+        assert_eq!(app.history.undo_depth(), depth + 1);
+        assert_eq!(app.selected.member_count(), 3, "pieces are selected");
+        app.do_undo();
+        assert_eq!(model(&app).members().len(), 1);
+        // Failing op: nothing recorded, error message.
+        app.selected.clear();
+        app.apply_model_op();
+        assert_eq!(app.history.undo_depth(), depth);
+        // Renumber clears the selection.
+        app.open_model_op(ModelOp::RenumberNodes);
+        app.p2.op_window.as_mut().unwrap().start = 10;
+        app.selected.set_single(SelectionState::Node(NodeId(0)));
+        app.apply_model_op();
+        assert!(model(&app).node(NodeId(10)).is_some());
+        assert!(app.selected.is_empty());
+        app.do_undo();
+        assert!(model(&app).node(NodeId(0)).is_some());
+    }
+
+    #[test]
+    fn table_cell_commit_is_undoable() {
+        let mut app = app();
+        let r = apply_node_cell(model(&app), NodeId(1), 2, "1.5");
+        app.commit_table(r, "Table: edit node 1".into());
+        assert_eq!(model(&app).node(NodeId(1)).unwrap().z, 1.5);
+        let r = apply_node_cell(model(&app), NodeId(1), 0, "nope");
+        app.commit_table(r, "bad".into());
+        assert_eq!(
+            app.history.undo_labels().last().copied(),
+            Some("Table: edit node 1")
+        );
+        app.do_undo();
+        assert_eq!(model(&app).node(NodeId(1)).unwrap().z, 0.0);
+    }
+
+    #[test]
+    fn commands_open_the_p2_windows() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        use crate::ui::commands::Command;
+        app.execute_command(Command::UnitSystem, &ctx);
+        assert!(app.p2.unit_dialog.is_some());
+        app.execute_command(Command::DefineUcs, &ctx);
+        assert!(app.p2.ucs_dialog.is_some());
+        app.execute_command(Command::ModelTool(ModelOp::MergeNodes), &ctx);
+        assert_eq!(app.p2.op_window.as_ref().unwrap().op, ModelOp::MergeNodes);
+        app.execute_command(Command::Query, &ctx);
+        assert!(app.p2.query_open);
+        app.execute_command(Command::ToggleElementLabels, &ctx);
+        assert!(app.display.show_element_labels);
+        app.execute_command(Command::ToggleCoordSystem, &ctx);
+        assert_eq!(model(&app).settings().coord_mode, CoordMode::Ucs);
+    }
+}

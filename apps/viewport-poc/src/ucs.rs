@@ -282,9 +282,11 @@ mod tests {
     fn settings_serde_default_for_old_files() {
         let s: ProjectSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(s, ProjectSettings::default());
-        let mut t = ProjectSettings::default();
-        t.coord_mode = CoordMode::Ucs;
-        t.ucs = Ucs::from_origin_angle([1.0, 2.0, 3.0], 30.0).unwrap();
+        let t = ProjectSettings {
+            coord_mode: CoordMode::Ucs,
+            ucs: Ucs::from_origin_angle([1.0, 2.0, 3.0], 30.0).unwrap(),
+            ..Default::default()
+        };
         let j = serde_json::to_string(&t).unwrap();
         assert_eq!(serde_json::from_str::<ProjectSettings>(&j).unwrap(), t);
     }
