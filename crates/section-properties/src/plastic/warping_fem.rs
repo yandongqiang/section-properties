@@ -778,9 +778,15 @@ pub fn compute_fem_warping_solution(
     let clean_elements: Vec<[usize; 3]> = clean_elements
         .iter()
         .filter(|tri| {
-            section.contains_point(mesh.nodes[tri[0]])
-                && section.contains_point(mesh.nodes[tri[1]])
-                && section.contains_point(mesh.nodes[tri[2]])
+            let (a, b, c) = (mesh.nodes[tri[0]], mesh.nodes[tri[1]], mesh.nodes[tri[2]]);
+            // Vertices on a hole edge are material (inner wall face); the
+            // centroid test catches chords whose three vertices all sit on a
+            // hole boundary while the triangle itself spans the hole.
+            let centroid = Point::new((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0);
+            section.contains_point(a)
+                && section.contains_point(b)
+                && section.contains_point(c)
+                && section.contains_point(centroid)
         })
         .copied()
         .collect();
