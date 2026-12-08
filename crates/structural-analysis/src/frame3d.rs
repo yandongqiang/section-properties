@@ -1125,6 +1125,42 @@ pub enum FrameMemberLoad {
         /// Local transverse force component (N), positive in local +z.
         f_z: f64,
     },
+    /// Partial-span trapezoidal distributed force (Civil NX *Beam Loads*,
+    /// trapezoidal / partial).  Acts along local axis `dir` (0 = x, 1 = y,
+    /// 2 = z) between `xi1 < xi2` (nondimensional), varying linearly from
+    /// `q1` at `xi1` to `q2` at `xi2` (N/m).
+    Trapezoid {
+        /// Member index.
+        member_idx: usize,
+        /// Local direction: 0 = x, 1 = y, 2 = z.
+        dir: usize,
+        /// Start position (0..1).
+        xi1: f64,
+        /// End position (0..1), `> xi1`.
+        xi2: f64,
+        /// Intensity at `xi1` (N/m).
+        q1: f64,
+        /// Intensity at `xi2` (N/m).
+        q2: f64,
+    },
+    /// Imposed (thermal) initial strain, uniform along the member:
+    /// axial strain `strain` (e.g. `α·ΔT`) and curvatures `curv_z = dθz/dx`
+    /// (bending in the x–y plane, `θz = +dv/dx`) and `curv_y = dθy/dx`
+    /// (x–z plane, `θy = −dw/dx`) a free member would take.
+    ///
+    /// For a linear temperature difference `ΔT_y = T(+y face) − T(−y face)`
+    /// over the depth `h_y`, `curv_z = −α·ΔT_y/h_y`; for `ΔT_z` over `h_z`,
+    /// `curv_y = +α·ΔT_z/h_z`.
+    Thermal {
+        /// Member index.
+        member_idx: usize,
+        /// Free axial strain (positive = elongation).
+        strain: f64,
+        /// Free curvature about local z (`dθz/dx`, 1/m).
+        curv_z: f64,
+        /// Free curvature about local y (`dθy/dx`, 1/m).
+        curv_y: f64,
+    },
 }
 
 impl FrameMemberLoad {
@@ -1136,7 +1172,9 @@ impl FrameMemberLoad {
             | FrameMemberLoad::UniformZ { member_idx, .. }
             | FrameMemberLoad::LinearY { member_idx, .. }
             | FrameMemberLoad::LinearZ { member_idx, .. }
-            | FrameMemberLoad::PointLoad { member_idx, .. } => member_idx,
+            | FrameMemberLoad::PointLoad { member_idx, .. }
+            | FrameMemberLoad::Trapezoid { member_idx, .. }
+            | FrameMemberLoad::Thermal { member_idx, .. } => member_idx,
         }
     }
 
@@ -1214,6 +1252,84 @@ impl FrameMemberLoad {
                     f[10] = -f_z * n4;
                 }
             }
+            FrameMemberLoad::Trapezoid {
+                dir,
+                xi1,
+                xi2,
+                q1,
+                q2,
+                ..
+            } => {
+                // Exact consistent loads: ∫ q(x)·N(x) dx over [x1, x2] with
+                // 3-point Gauss (integrand ≤ degree 4).
+                let (a, b) = (xi1 * L, xi2 * L);
+                if b <= a || b.is_nan() || a.is_nan() || dir > 2 {
+                    return f;
+                }
+                let h = (b - a) / 2.0;
+                let mid = (a + b) / 2.0;
+                let g = [
+                    (-(0.6f64).sqrt(), 5.0 / 9.0),
+                    (0.0, 8.0 / 9.0),
+                    ((0.6f64).sqrt(), 5.0 / 9.0),
+                ];
+                for (t, w) in g {
+                    let x = mid + h * t;
+                    let q = q1 + (q2 - q1) * (x - a) / (b - a);
+                    let s = x / L;
+                    let wq = w * h * q;
+                    let (n1, n2, n3, n4) = (
+                        1.0 - 3.0 * s * s + 2.0 * s * s * s,
+                        L * s * (1.0 - s) * (1.0 - s),
+                        s * s * (3.0 - 2.0 * s),
+                        -L * s * s * (1.0 - s),
+                    );
+                    match dir {
+                        0 => {
+                            f[0] += wq * (1.0 - s);
+                            f[6] += wq * s;
+                        }
+                        1 => {
+                            f[1] += wq * n1;
+                            f[5] += wq * n2;
+                            f[7] += wq * n3;
+                            f[11] += wq * n4;
+                        }
+                        _ => {
+                            f[2] += wq * n1;
+                            f[4] -= wq * n2;
+                            f[8] += wq * n3;
+                            f[10] -= wq * n4;
+                        }
+                    }
+                }
+            }
+            // Thermal loads need the section rigidities: see
+            // [`FrameMemberLoad::thermal_equivalent_loads_local`].
+            FrameMemberLoad::Thermal { .. } => {}
+        }
+        f
+    }
+
+    /// Equivalent nodal loads (local) of an imposed strain / curvature on a
+    /// **prismatic** member with rigidities `EA`, `EIz`, `EIy`: the
+    /// fixed-end forces that suppress the free thermal deformation, with
+    /// the opposite sign.  Zero for every other load type.
+    pub fn thermal_equivalent_loads_local(&self, ea: f64, eiz: f64, eiy: f64) -> [f64; 12] {
+        let mut f = [0.0; 12];
+        if let FrameMemberLoad::Thermal {
+            strain,
+            curv_z,
+            curv_y,
+            ..
+        } = *self
+        {
+            f[0] = -ea * strain;
+            f[6] = ea * strain;
+            f[5] = -eiz * curv_z;
+            f[11] = eiz * curv_z;
+            f[4] = -eiy * curv_y;
+            f[10] = eiy * curv_y;
         }
         f
     }
@@ -1658,6 +1774,67 @@ impl FrameModel3D {
         Ok(())
     }
 
+    /// Add a partial-span trapezoidal load along local axis `dir`
+    /// (0 = x, 1 = y, 2 = z) from `xi1` (`q1`) to `xi2` (`q2`).
+    ///
+    /// # Errors
+    ///
+    /// Out-of-range member / direction, `xi` outside `0 ≤ xi1 < xi2 ≤ 1`,
+    /// or non-finite values.
+    pub fn add_trapezoid_load(
+        &mut self,
+        member_idx: usize,
+        dir: usize,
+        xi1: f64,
+        xi2: f64,
+        q1: f64,
+        q2: f64,
+    ) -> Result<(), FemError> {
+        self.validate_member_load(member_idx, &[xi1, xi2, q1, q2])?;
+        if dir > 2 {
+            return Err(FemError::InvalidInput(format!(
+                "trapezoid load direction must be 0..=2, got {dir}"
+            )));
+        }
+        if !(0.0..=1.0).contains(&xi1) || !(0.0..=1.0).contains(&xi2) || xi2 <= xi1 {
+            return Err(FemError::InvalidInput(format!(
+                "trapezoid load needs 0 ≤ xi1 < xi2 ≤ 1, got {xi1}, {xi2}"
+            )));
+        }
+        self.member_loads.push(FrameMemberLoad::Trapezoid {
+            member_idx,
+            dir,
+            xi1,
+            xi2,
+            q1,
+            q2,
+        });
+        Ok(())
+    }
+
+    /// Add an imposed (thermal) strain / curvature to a member — see
+    /// [`FrameMemberLoad::Thermal`].  Multiple calls accumulate.
+    ///
+    /// # Errors
+    ///
+    /// Out-of-range member or non-finite values.
+    pub fn add_thermal_load(
+        &mut self,
+        member_idx: usize,
+        strain: f64,
+        curv_z: f64,
+        curv_y: f64,
+    ) -> Result<(), FemError> {
+        self.validate_member_load(member_idx, &[strain, curv_z, curv_y])?;
+        self.member_loads.push(FrameMemberLoad::Thermal {
+            member_idx,
+            strain,
+            curv_z,
+            curv_y,
+        });
+        Ok(())
+    }
+
     fn validate_member_load(&self, member_idx: usize, intensities: &[f64]) -> Result<(), FemError> {
         if member_idx >= self.members.len() {
             return Err(FemError::InvalidMember(format!(
@@ -1719,6 +1896,12 @@ pub struct FrameSolver3D {
     model: FrameModel3D,
     solver_selection: SolverSelection,
     member_equiv_loads: Vec<[f64; 12]>,
+    /// Unreduced load vector (node frames) for reaction recovery.
+    f_full: Vec<f64>,
+    /// Rigid-link master–slave constraints: `dependent[g]` expresses the
+    /// slave DOF `g` in independent DOFs (`u_g = Σ c·u_a`); `None` for
+    /// independent DOFs.  Empty when the model has no rigid links.
+    dependent: DependentDofs,
 }
 
 impl FrameSolver3D {
@@ -1838,6 +2021,7 @@ impl FrameSolver3D {
         }
         model.assemble_boundary(&mut k_global, max_diag)?;
         k_global.compress();
+        let dependent = model.rigid_constraints()?;
 
         // Assemble global load vector
         let mut f_global = vec![0.0; n_dof];
@@ -1919,11 +2103,27 @@ impl FrameSolver3D {
         let mut prescribed_values = vec![None; n_dof];
         for &(node_idx, dof, value) in &model.fixed_dofs {
             let idx = model.dof_index(node_idx, dof);
+            if dependent.get(idx).is_some_and(|d| d.is_some()) {
+                return Err(FemError::InvalidModel(format!(
+                    "node {node_idx} {} is restrained but is also the slave DOF of a rigid link; \
+                     restrain the master instead",
+                    DOF_NAMES[dof]
+                )));
+            }
             fixed_dofs[idx] = true;
             prescribed_values[idx] = Some(value);
         }
 
         let k_original = k_global.clone();
+        let f_full = f_global.clone();
+        // Exact master–slave elimination: K_r = Cᵀ K C, f_r = Cᵀ f with
+        // u = C·u_independent.  Dependent rows / columns end up empty and
+        // are excluded from the free set in `solve`.
+        let (k_global, f_global) = if dependent.is_empty() {
+            (k_global, f_global)
+        } else {
+            reduce_by_constraints(&k_global, &f_global, &dependent)
+        };
 
         Ok(Self {
             k_global,
@@ -1935,6 +2135,8 @@ impl FrameSolver3D {
             model: model.clone(),
             solver_selection: SolverSelection::Auto,
             member_equiv_loads,
+            f_full,
+            dependent,
         })
     }
 
@@ -1957,7 +2159,8 @@ impl FrameSolver3D {
         let mut free_to_global = Vec::new();
         let mut global_to_free = vec![None; n_dof];
         for (i, &fixed) in self.fixed_dofs.iter().enumerate().take(n_dof) {
-            if !fixed {
+            let is_dependent = self.dependent.get(i).is_some_and(|d| d.is_some());
+            if !fixed && !is_dependent {
                 global_to_free[i] = Some(free_to_global.len());
                 free_to_global.push(i);
             }
@@ -2038,10 +2241,30 @@ impl FrameSolver3D {
             let _ = solver_name; // used in result below
         }
 
+        // Rigid-link slaves follow their (independent) masters exactly.
+        for (g, dep) in self.dependent.iter().enumerate() {
+            if let Some(terms) = dep {
+                u_global[g] = terms.iter().map(|&(a, c)| c * u_global[a]).sum();
+            }
+        }
+
         // Recover reactions: R = K·u - f (node-axis frame), then rotate
-        // nodes with local axes back to global.
+        // nodes with local axes back to global.  With rigid links the
+        // residual at slave DOFs is the link force; it is carried to the
+        // masters (R_r = Cᵀ R) so supports report the full reaction.
         let ku = self.k_original.matvec(&u_global);
-        let mut reactions: Vec<f64> = (0..n_dof).map(|i| ku[i] - f_global[i]).collect();
+        let mut reactions: Vec<f64> = (0..n_dof).map(|i| ku[i] - self.f_full[i]).collect();
+        if !self.dependent.is_empty() {
+            let full = reactions.clone();
+            for (g, dep) in self.dependent.iter().enumerate() {
+                if let Some(terms) = dep {
+                    for &(a, c) in terms {
+                        reactions[a] += c * full[g];
+                    }
+                    reactions[g] = 0.0;
+                }
+            }
+        }
         self.model.node_frame_to_global(&mut u_global);
         self.model.node_frame_to_global(&mut reactions);
 
@@ -2635,20 +2858,52 @@ struct LocalLoad {
     q_i: [f64; 3],
     q_j: [f64; 3],
     points: Vec<(f64, [f64; 3])>,
+    /// Partial-span linear segments `(component, a, b, q_a, q_b)`.
+    segs: Vec<(usize, f64, f64, f64, f64)>,
 }
 
 impl LocalLoad {
     fn from_member_load(load: &FrameMemberLoad, L: f64) -> Self {
-        let mut l = LocalLoad { q_i: [0.0; 3], q_j: [0.0; 3], points: Vec::new() };
+        let mut l = LocalLoad {
+            q_i: [0.0; 3],
+            q_j: [0.0; 3],
+            points: Vec::new(),
+            segs: Vec::new(),
+        };
         match *load {
             FrameMemberLoad::UniformAxial { q_x, .. } => (l.q_i[0], l.q_j[0]) = (q_x, q_x),
             FrameMemberLoad::UniformY { q_y, .. } => (l.q_i[1], l.q_j[1]) = (q_y, q_y),
             FrameMemberLoad::UniformZ { q_z, .. } => (l.q_i[2], l.q_j[2]) = (q_z, q_z),
             FrameMemberLoad::LinearY { q_i, q_j, .. } => (l.q_i[1], l.q_j[1]) = (q_i, q_j),
             FrameMemberLoad::LinearZ { q_i, q_j, .. } => (l.q_i[2], l.q_j[2]) = (q_i, q_j),
-            FrameMemberLoad::PointLoad { xi, f_x, f_y, f_z, .. } => l.points.push((xi * L, [f_x, f_y, f_z])),
+            FrameMemberLoad::PointLoad {
+                xi, f_x, f_y, f_z, ..
+            } => l.points.push((xi * L, [f_x, f_y, f_z])),
+            FrameMemberLoad::Trapezoid {
+                dir,
+                xi1,
+                xi2,
+                q1,
+                q2,
+                ..
+            } => {
+                if dir < 3 && xi2 > xi1 {
+                    l.segs.push((dir, xi1 * L, xi2 * L, q1, q2));
+                }
+            }
+            FrameMemberLoad::Thermal { .. } => {}
         }
         l
+    }
+
+    /// Breakpoints of the load (point positions and segment ends).
+    fn breaks(&self) -> Vec<f64> {
+        let mut b: Vec<f64> = self.points.iter().map(|p| p.0).collect();
+        for s in &self.segs {
+            b.push(s.1);
+            b.push(s.2);
+        }
+        b
     }
 
     /// `(∫ₓᴸ q ds, ∫ₓᴸ q·(s − x) ds)` for one component.
@@ -2665,6 +2920,23 @@ impl LocalLoad {
                 m += p[k] * (a - x);
             }
         }
+        for &(c, a, b, qa, qb) in &self.segs {
+            if c != k || b <= x {
+                continue;
+            }
+            // Portion of the segment right of x: [lo, b], linear q.
+            let lo = a.max(x);
+            let slope = (qb - qa) / (b - a);
+            let q_lo = qa + slope * (lo - a);
+            let len = b - lo;
+            // ∫ q ds and ∫ q·(s − x) ds over [lo, b].
+            let force = q_lo * len + slope * len * len / 2.0;
+            let d0 = lo - x;
+            let moment = q_lo * (len * len / 2.0 + d0 * len)
+                + slope * (len.powi(3) / 3.0 + d0 * len * len / 2.0);
+            f += force;
+            m += moment;
+        }
         (f, m)
     }
 
@@ -2678,9 +2950,23 @@ impl LocalLoad {
 }
 
 /// Consistent (exact) equivalent nodal loads of a non-prismatic member.
-fn tapered_equivalent_loads(si: &FrameSection3D, t: &Taper3D, load: &FrameMemberLoad, L: f64) -> [f64; 12] {
+fn tapered_equivalent_loads(
+    si: &FrameSection3D,
+    t: &Taper3D,
+    load: &FrameMemberLoad,
+    L: f64,
+) -> [f64; 12] {
+    if let FrameMemberLoad::Thermal {
+        strain,
+        curv_z,
+        curv_y,
+        ..
+    } = *load
+    {
+        return tapered_thermal_loads(si, t, L, strain, curv_z, curv_y);
+    }
     let ll = LocalLoad::from_member_load(load, L);
-    let breaks: Vec<f64> = ll.points.iter().map(|p| p.0).collect();
+    let breaks = ll.breaks();
     // Tip displacement of the clamped-free member under the load.
     let d0 = integrate_member::<6>(L, &breaks, |x| {
         let d = taper_rigidities(si, t, x / L);
@@ -2724,6 +3010,52 @@ fn tapered_equivalent_loads(si: &FrameSection3D, t: &Taper3D, load: &FrameMember
         -pj[3],
         -pj[4] + L * pj[2] - my,
         -pj[5] - L * pj[1] - mz,
+    ];
+    let mut f = [0.0; 12];
+    for k in 0..6 {
+        f[k] = -pi[k];
+        f[6 + k] = -pj[k];
+    }
+    f
+}
+
+/// Equivalent nodal loads of a uniform imposed strain / curvature on a
+/// non-prismatic member: the clamped-free tip deformation is purely
+/// kinematic (`u = εL`, `θz = κz·L`, `v = κz·L²/2`, `θy = κy·L`,
+/// `w = −κy·L²/2`); the j support force `P_j = −Kjj·d0` suppresses it and
+/// `P_i = −P_j` (no applied load, moments transferred over L).
+fn tapered_thermal_loads(
+    si: &FrameSection3D,
+    t: &Taper3D,
+    L: f64,
+    strain: f64,
+    curv_z: f64,
+    curv_y: f64,
+) -> [f64; 12] {
+    let d0 = [
+        strain * L,
+        curv_z * L * L / 2.0,
+        -curv_y * L * L / 2.0,
+        0.0,
+        curv_y * L,
+        curv_z * L,
+    ];
+    let Ok(kjj) = invert6(&tapered_flexibility(si, t, L)) else {
+        return [0.0; 12];
+    };
+    let mut pj = [0.0; 6];
+    for a in 0..6 {
+        for c in 0..6 {
+            pj[a] -= kjj[a][c] * d0[c];
+        }
+    }
+    let pi = [
+        -pj[0],
+        -pj[1],
+        -pj[2],
+        -pj[3],
+        -pj[4] + L * pj[2],
+        -pj[5] - L * pj[1],
     ];
     let mut f = [0.0; 12];
     for k in 0..6 {
@@ -2845,7 +3177,15 @@ impl FrameElement3D {
     pub fn equivalent_loads_local(&self, load: &FrameMemberLoad, L: f64) -> [f64; 12] {
         match &self.taper {
             Some(t) => tapered_equivalent_loads(&self.section, t, load, L),
-            None => load.equivalent_nodal_loads_local(L),
+            None => {
+                let s = &self.section;
+                let mut f = load.equivalent_nodal_loads_local(L);
+                let t = load.thermal_equivalent_loads_local(s.E * s.area, s.E * s.iz, s.E * s.iy);
+                for k in 0..12 {
+                    f[k] += t[k];
+                }
+                f
+            }
         }
     }
 
@@ -2900,8 +3240,11 @@ pub enum Link3D {
         only: SpringDirection,
     },
     /// Rigid link (master–slave): the slave follows the master's rigid-body
-    /// motion in the selected DOFs.  Enforced by a penalty stiffness
-    /// (10⁶ × the largest element diagonal).
+    /// motion in the selected DOFs, `u_s = u_m + θ_m × (x_s − x_m)` and
+    /// `θ_s = θ_m`.  Enforced **exactly** by eliminating the slave DOFs
+    /// (`K_r = Cᵀ K C`); chains (a master that is itself a slave) are
+    /// resolved, cycles, doubly-constrained or restrained slave DOFs are
+    /// rejected.
     Rigid {
         master: usize,
         slave: usize,
@@ -3198,30 +3541,238 @@ impl FrameModel3D {
                 }
             }
         }
-        let penalty = 1.0e6 * if max_diag > 0.0 { max_diag } else { 1.0 };
+        let _ = max_diag;
         for link in &self.links {
             let (ni, nj, k12) = match *link {
-                Link3D::Elastic { node_i, node_j, k, ref_vec, .. } => {
+                Link3D::Elastic {
+                    node_i,
+                    node_j,
+                    k,
+                    ref_vec,
+                    ..
+                } => {
                     let pi = self.nodes[node_i].coords();
                     let pj = self.nodes[node_j].coords();
                     let r = link_axes(pi, pj, ref_vec);
-                    let half = [(pj.0 - pi.0) / 2.0, (pj.1 - pi.1) / 2.0, (pj.2 - pi.2) / 2.0];
+                    let half = [
+                        (pj.0 - pi.0) / 2.0,
+                        (pj.1 - pi.1) / 2.0,
+                        (pj.2 - pi.2) / 2.0,
+                    ];
                     let h = rigid_arm_h(half, [-half[0], -half[1], -half[2]]);
                     (node_i, node_j, congruence(&h, &spring_pair_matrix(&r, k)))
                 }
-                Link3D::Rigid { master, slave, dofs } => {
-                    let pm = self.nodes[master].coords();
-                    let ps = self.nodes[slave].coords();
-                    let e = [ps.0 - pm.0, ps.1 - pm.1, ps.2 - pm.2];
-                    let k: [f64; 6] = std::array::from_fn(|d| if dofs[d] { penalty } else { 0.0 });
-                    let id = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-                    let h = rigid_arm_h(e, [0.0; 3]);
-                    (master, slave, congruence(&h, &spring_pair_matrix(&id, k)))
-                }
+                // Rigid links are exact constraints, see `rigid_constraints`.
+                Link3D::Rigid { .. } => continue,
             };
             let k12 = self.rotate_pair_matrix(ni, nj, k12);
             self.scatter(k_global, ni, nj, &k12);
         }
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Civil NX P5: exact rigid-link (master–slave) constraints.
+// ---------------------------------------------------------------------------
+
+const DOF_NAMES: [&str; 6] = ["DX", "DY", "DZ", "RX", "RY", "RZ"];
+
+/// `K_r = Cᵀ K C`, `f_r = Cᵀ f` for `u = C·u_independent` (independent DOFs
+/// keep their own index; dependent rows / columns become empty).
+fn reduce_by_constraints(
+    k: &SparseMatrix,
+    f: &[f64],
+    dependent: &[Option<Vec<(usize, f64)>>],
+) -> (SparseMatrix, Vec<f64>) {
+    let n = k.n;
+    let ident: Vec<Vec<(usize, f64)>> = (0..n).map(|i| vec![(i, 1.0)]).collect();
+    let terms = |i: usize| -> &[(usize, f64)] {
+        match &dependent[i] {
+            Some(t) => t,
+            None => &ident[i],
+        }
+    };
+    let mut kr = SparseMatrix::new(n);
+    let (row_ptr, cols, vals) = k.csr_data();
+    for i in 0..n {
+        for idx in row_ptr[i]..row_ptr[i + 1] {
+            let (j, v) = (cols[idx], vals[idx]);
+            if v == 0.0 {
+                continue;
+            }
+            for &(a, ca) in terms(i) {
+                for &(b, cb) in terms(j) {
+                    kr.add(a, b, ca * cb * v);
+                }
+            }
+        }
+    }
+    kr.compress();
+    let mut fr = vec![0.0; n];
+    for (i, &fi) in f.iter().enumerate() {
+        if fi != 0.0 {
+            for &(a, c) in terms(i) {
+                fr[a] += c * fi;
+            }
+        }
+    }
+    (kr, fr)
+}
+
+/// Per-DOF master–slave rows: `Some(terms)` expresses a dependent DOF as
+/// `Σ c·u_a` over independent DOFs; `None` for an independent DOF.
+pub type DependentDofs = Vec<Option<Vec<(usize, f64)>>>;
+
+impl FrameModel3D {
+    /// Master–slave constraint rows of all rigid links, chains resolved to
+    /// independent DOFs.  DOFs are in node frames (global, or the node
+    /// local axes when set).  Returns an empty vector without rigid links.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidModel`] for a slave DOF constrained by two links,
+    /// a cyclic chain, or a partial translation / rotation mask on a slave
+    /// that has node local axes (its node-frame DOFs mix global directions).
+    pub fn rigid_constraints(&self) -> Result<DependentDofs, FemError> {
+        if !self.links.iter().any(|l| matches!(l, Link3D::Rigid { .. })) {
+            return Ok(Vec::new());
+        }
+        let n = self.n_dof();
+        let id3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let mut direct: DependentDofs = vec![None; n];
+        for link in &self.links {
+            let Link3D::Rigid {
+                master,
+                slave,
+                dofs,
+            } = *link
+            else {
+                continue;
+            };
+            self.check_node(master)?;
+            self.check_node(slave)?;
+            if master == slave {
+                return Err(FemError::InvalidModel(
+                    "rigid link master and slave must differ".into(),
+                ));
+            }
+            let pm = self.nodes[master].coords();
+            let ps = self.nodes[slave].coords();
+            let e = [ps.0 - pm.0, ps.1 - pm.1, ps.2 - pm.2];
+            let slave_axes = self.node_axes(slave);
+            if slave_axes.is_some() {
+                for blk in 0..2 {
+                    let cnt = dofs[blk * 3..blk * 3 + 3].iter().filter(|b| **b).count();
+                    if cnt != 0 && cnt != 3 {
+                        return Err(FemError::InvalidModel(format!(
+                            "rigid link slave node {slave} has node local axes: couple all three \
+                             {} or none",
+                            if blk == 0 {
+                                "translations"
+                            } else {
+                                "rotations"
+                            }
+                        )));
+                    }
+                }
+            }
+            // Global map u_s = G·u_m, G = [[I, −[e]×], [0, I]].
+            let sk = skew(e);
+            let mut g = [[0.0; 6]; 6];
+            for (k, row) in g.iter_mut().enumerate() {
+                row[k] = 1.0;
+            }
+            for r in 0..3 {
+                for c in 0..3 {
+                    g[r][3 + c] = -sk[r][c];
+                }
+            }
+            // Node frames: u^n = Q·u^g (Q = diag(R, R), rows of R = axes).
+            let rm = self.node_axes(master).unwrap_or(id3);
+            let rs = slave_axes.unwrap_or(id3);
+            let q = |r: &[[f64; 3]; 3], a: usize, c: usize| -> f64 {
+                if a / 3 == c / 3 { r[a % 3][c % 3] } else { 0.0 }
+            };
+            // M = Q_s · G · Q_mᵀ
+            #[allow(clippy::needless_range_loop)]
+            let m6 = {
+                let mut m6 = [[0.0; 6]; 6];
+                for a in 0..6 {
+                    for c in 0..6 {
+                        let mut v = 0.0;
+                        for p in 0..6 {
+                            let qs = q(&rs, a, p);
+                            if qs == 0.0 {
+                                continue;
+                            }
+                            for t in 0..6 {
+                                v += qs * g[p][t] * q(&rm, c, t);
+                            }
+                        }
+                        m6[a][c] = v;
+                    }
+                }
+                m6
+            };
+            for d in 0..6 {
+                if !dofs[d] {
+                    continue;
+                }
+                let gd = self.dof_index(slave, d);
+                if direct[gd].is_some() {
+                    return Err(FemError::InvalidModel(format!(
+                        "node {slave} {} is the slave of more than one rigid link",
+                        DOF_NAMES[d]
+                    )));
+                }
+                let row: Vec<(usize, f64)> = (0..6)
+                    .filter(|&c| m6[d][c] != 0.0)
+                    .map(|c| (self.dof_index(master, c), m6[d][c]))
+                    .collect();
+                direct[gd] = Some(row);
+            }
+        }
+
+        // Resolve chains: substitute dependent masters until only
+        // independent DOFs remain.  0 = unvisited, 1 = in progress, 2 = done.
+        let mut state = vec![0u8; n];
+        let mut resolved: Vec<Option<Vec<(usize, f64)>>> = vec![None; n];
+        fn expand(
+            g: usize,
+            direct: &[Option<Vec<(usize, f64)>>],
+            state: &mut [u8],
+            resolved: &mut [Option<Vec<(usize, f64)>>],
+        ) -> Result<(), FemError> {
+            if state[g] == 2 || direct[g].is_none() {
+                return Ok(());
+            }
+            if state[g] == 1 {
+                return Err(FemError::InvalidModel(format!(
+                    "rigid links form a cycle through node {} {}",
+                    g / 6,
+                    DOF_NAMES[g % 6]
+                )));
+            }
+            state[g] = 1;
+            let mut acc: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+            for &(a, c) in direct[g].as_ref().into_iter().flatten() {
+                if direct[a].is_some() {
+                    expand(a, direct, state, resolved)?;
+                    for &(b, cb) in resolved[a].as_ref().into_iter().flatten() {
+                        *acc.entry(b).or_insert(0.0) += c * cb;
+                    }
+                } else {
+                    *acc.entry(a).or_insert(0.0) += c;
+                }
+            }
+            resolved[g] = Some(acc.into_iter().filter(|&(_, v)| v != 0.0).collect());
+            state[g] = 2;
+            Ok(())
+        }
+        for g in 0..n {
+            expand(g, &direct, &mut state, &mut resolved)?;
+        }
+        Ok(resolved)
     }
 }
