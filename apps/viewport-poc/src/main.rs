@@ -544,6 +544,10 @@ fn main() -> eframe::Result {
                     && let Some(i) = ui::nx::registry::tab_named(&t)
                 {
                     app.nx_tab = i;
+                    // A module-bound tab would be snapped back otherwise.
+                    if let Some(m) = ui::nx::registry::TABS[i].module {
+                        app.module = m;
+                    }
                 }
                 if std::env::var("NX_OPEN").as_deref() == Ok("moving_code") {
                     app.open_moving_tool(ui::nx::p7::MovingTool::Code);

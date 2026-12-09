@@ -911,7 +911,7 @@ impl PscResults {
                     "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {} | {:.3} | {} |\n",
                     r.member,
                     r.part,
-                    r.check.label(),
+                    crate::i18n::tr(r.check.label()),
                     r.tag,
                     r.load,
                     r.demand,

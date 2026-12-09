@@ -440,10 +440,16 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         ui.end_row();
 
         ui.label(tr("Multi-lane factors \u{3be}1 \u{2026} \u{3be}8"));
-        ui.horizontal_wrapped(|ui| {
-            for (i, v) in s.lane_factors.iter_mut().enumerate() {
-                ui.label(format!("{}:", i + 1));
-                num(ui, v, 0.01);
+        // Two fixed rows of four: a wrapped row inside the grid cell
+        // overlapped the next row once the (Chinese) label column grew.
+        ui.vertical(|ui| {
+            for (row, chunk) in s.lane_factors.chunks_mut(4).enumerate() {
+                ui.horizontal(|ui| {
+                    for (k, v) in chunk.iter_mut().enumerate() {
+                        ui.label(format!("{}:", row * 4 + k + 1));
+                        num(ui, v, 0.01);
+                    }
+                });
             }
         });
         status_label(ui, "lanes");

@@ -869,7 +869,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
         egui::Align2::LEFT_TOP,
         trf!(
             "PSC design: governing demand / capacity per element — {} (JTG 3362-2018)", "PSC设计：各单元控制需求 / 承载力 — {} (JTG 3362-2018)",
-            app.p9.map_group.map_or("all checks", |g| MAP_GROUPS[g as usize])
+            viewport_poc::i18n::tr(app.p9.map_group.map_or("all checks", |g| MAP_GROUPS[g as usize]))
         ),
         font.clone(),
         egui::Color32::LIGHT_GRAY,
@@ -975,7 +975,7 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
             vec![
                 x.member.to_string(),
                 x.part.to_string(),
-                x.check.label().to_string(),
+                viewport_poc::i18n::tr(x.check.label()).to_string(),
                 x.tag.clone(),
                 x.load.clone(),
                 format!("{:.3}", x.demand),

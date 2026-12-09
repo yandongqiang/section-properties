@@ -427,7 +427,7 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
         ui.separator();
         ui.label(theme::body(trf!(
             "Module: {}", "模块：{}",
-            WorkModule::label(app.module)
+            viewport_poc::i18n::tr(WorkModule::label(app.module))
         )));
         ui.separator();
         ui.label(theme::body(selection_summary(&app.selected)));
