@@ -450,11 +450,11 @@ fn selection_summary(selection: &SelectionSet) -> String {
             let mut parts = Vec::new();
             let n = selection.node_count();
             if n > 0 {
-                parts.push(trf!("{n} node{}", "{n} 个节点{}", if n == 1 { "" } else { "s" }));
+                parts.push(trf!("{n} node{}", "{n} 个节点{}", if n == 1 || viewport_poc::i18n::is_zh() { "" } else { "s" }));
             }
             let m = selection.member_count();
             if m > 0 {
-                parts.push(trf!("{m} member{}", "{m} 个构件{}", if m == 1 { "" } else { "s" }));
+                parts.push(trf!("{m} member{}", "{m} 个构件{}", if m == 1 || viewport_poc::i18n::is_zh() { "" } else { "s" }));
             }
             trf!("Selection: {}", "选择：{}", parts.join(", "))
         }
