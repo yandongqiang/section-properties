@@ -428,14 +428,14 @@ pub fn run_model_op(
         ModelOp::RenumberNodes => {
             m.renumber_nodes(st.order, st.start);
             renumbered = true;
-            trf!("Renumbered nodes ({}) from {}", "节点已重新编号（{}），起始号 {}", st.order.label(), st.start)
+            trf!("Renumbered nodes ({}) from {}", "节点已重新编号（{}），起始号 {}", viewport_poc::i18n::trs(st.order.label()), st.start)
         }
         ModelOp::RenumberElements => {
             m.renumber_members(st.order, st.start);
             renumbered = true;
             trf!(
                 "Renumbered elements ({}) from {}", "单元已重新编号（{}），起始号 {}",
-                st.order.label(),
+                viewport_poc::i18n::trs(st.order.label()),
                 st.start
             )
         }
@@ -616,7 +616,7 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
         out.push_str(&trf!(
             "Node {}  ({}) [{}]: {}, {}, {}\n", "节点 {}  （{}）[{}]：{}, {}, {}\n",
             n.0,
-            s.coord_mode.label(),
+            viewport_poc::i18n::trs(s.coord_mode.label()),
             lu,
             fmt_num(d[0]),
             fmt_num(d[1]),
@@ -637,7 +637,7 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
             }
         ));
         if let Some(sp) = model.support(n) {
-            out.push_str(&trf!("  Support: {}\n", "  支承：{}\n", sp.label()));
+            out.push_str(&trf!("  Support: {}\n", "  支承：{}\n", viewport_poc::i18n::trs(sp.label())));
         }
         for (ln, l, c) in model.nodal_loads_all() {
             if *ln == n {
@@ -842,7 +842,7 @@ impl ViewportApp {
             CoordMode::Gcs => CoordMode::Ucs,
             CoordMode::Ucs => CoordMode::Gcs,
         };
-        let label = trf!("Coordinate system: {}", "坐标系：{}", s.coord_mode.label());
+        let label = trf!("Coordinate system: {}", "坐标系：{}", viewport_poc::i18n::trs(s.coord_mode.label()));
         self.apply_settings(s, &label);
     }
 
@@ -937,7 +937,7 @@ pub fn status_units(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .on_hover_text(tr("Force unit"));
     if next != s {
         let label = if next.coord_mode != s.coord_mode {
-            trf!("Coordinate system: {}", "坐标系：{}", next.coord_mode.label())
+            trf!("Coordinate system: {}", "坐标系：{}", viewport_poc::i18n::trs(next.coord_mode.label()))
         } else {
             trf!("Unit system: {}", "单位体系：{}", next.units.summary())
         };

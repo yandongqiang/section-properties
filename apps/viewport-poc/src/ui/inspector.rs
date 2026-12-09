@@ -467,7 +467,7 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
 );
              if let Some(backend) = app.project.solved_backend() {
                  ui.add_space(2.0);
-                 ui.label(trf!("Solver backend: {}", "求解器后端：{}", backend.label()));
+                 ui.label(trf!("Solver backend: {}", "求解器后端：{}", viewport_poc::i18n::trs(backend.label())));
              }
              ui.label(                 theme::small(                     tr("Solver returns displacements, reactions and member end forces; it provides no equilibrium/iteration report."),                 )                 .color(text.help),             );
          }
@@ -896,7 +896,7 @@ fn show_node_geometry(
                 let d = st.coord_to_display(p);
                 ui.label(trf!(
                     "Position ({}): ({}, {}, {}) {}", "位置 ({})：({}, {}, {}) {}",
-                    st.coord_mode.label(),
+                    viewport_poc::i18n::trs(st.coord_mode.label()),
                     fmt_num(d[0]),
                     fmt_num(d[1]),
                     fmt_num(d[2]),
@@ -959,7 +959,7 @@ fn show_node_geometry(
     ui.label(trf!(
         "Current: {}", "当前：{}",
         if has_support {
-            new_spec.label()
+            viewport_poc::i18n::trs(new_spec.label())
         } else {
             "Free (no support)"
         }
@@ -1540,7 +1540,7 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
             .map(|m| m.loads().combo_kind(combo_id.0))
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(theme::small(trf!("Type: {}", "类型：{}", kind.label())));
+            ui.label(theme::small(trf!("Type: {}", "类型：{}", viewport_poc::i18n::trs(kind.label()))));
             if ui
                 .small_button(tr("Type / combination terms\u{2026}"))
                 .clicked()

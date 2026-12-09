@@ -330,7 +330,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         match d.data.validate() {
             Ok(()) => {
                 let data = d.data.clone();
-                let label = trf!("{}: applied", "{}：已应用", d.tool.label());
+                let label = trf!("{}: applied", "{}：已应用", viewport_poc::i18n::trs(d.tool.label()));
                 if app.commit_prop(label, |m| {
                     m.edit_loads(|l| l.psc = data)?;
                     if generate {
@@ -579,7 +579,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
     let rg = dm.rebar_grade();
     ui.label(theme::small(trf!(
         "{}: fsk {} / fsd {} / f'sd {} MPa, Es {:.2e}; stirrup fsv ≤ 330 MPa; β = {:.2}, εcu = {:.5}, ξb = {:.2} (rebar) / {:.2} (tendon), ηθ = {:.3}", "{}：fsk {} / fsd {} / f'sd {} MPa，Es {:.2e}；箍筋 fsv ≤ 330 MPa；β = {:.2}，εcu = {:.5}，ξb = {:.2}（钢筋）/ {:.2}（钢束），ηθ = {:.3}",
-        rg.label(),
+        viewport_poc::i18n::trs(rg.label()),
         rg.fsk(),
         rg.fsd(),
         rg.fsd_c(),

@@ -305,7 +305,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         return;
     }
     if apply || remove {
-        let label = format!("{} {}", if apply { "Assign" } else { "Delete" }, d.tool.label());
+        let label = if apply {
+            trf!("Assign {}", "分配{}", viewport_poc::i18n::trs(d.tool.label()))
+        } else {
+            trf!("Delete {}", "删除{}", viewport_poc::i18n::trs(d.tool.label()))
+        };
         let dd = d.clone();
         let ns: Vec<u32> = nodes.iter().map(|n| n.0).collect();
         let ms: Vec<u32> = members.iter().map(|m| m.0).collect();

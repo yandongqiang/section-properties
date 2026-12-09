@@ -782,8 +782,8 @@ pub(crate) fn result_rows(
         let kind = model.loads().combo_kind(c.combination.0);
         match &c.min {
             Some(mn) => {
-                sets.push((c.name.clone(), trf!("{} max", "{} 最大", kind.label()), &c.result));
-                sets.push((c.name.clone(), trf!("{} min", "{} 最小", kind.label()), mn));
+                sets.push((c.name.clone(), trf!("{} max", "{} 最大", viewport_poc::i18n::trs(kind.label())), &c.result));
+                sets.push((c.name.clone(), trf!("{} min", "{} 最小", viewport_poc::i18n::trs(kind.label())), mn));
             }
             None => sets.push((c.name.clone(), s(kind.label()), &c.result)),
         }

@@ -11,3 +11,16 @@
 {"en": "nodal, beam (uniform / concentrated / trapezoidal), specified displacement, nodal mass tables; no floor / pressure / summary tables", "zh": "节点荷载、梁单元荷载（均布 / 集中 / 梯形）、强制位移、节点质量表格；无楼面 / 压力 / 汇总表格"}
 {"en": "uniform / concentrated (Load panel) + trapezoidal / partial-span in local or global direction; no projected / moment loads", "zh": "均布 / 集中（荷载面板）+ 局部或整体方向的梯形 / 部分跨荷载；不支持投影荷载 / 弯矩荷载"}
 {"en": "creep / shrinkage / tendon time losses switches, log-uniform time steps; final stage → CS load cases in combinations; no nonlinear CS / tangential install / restart", "zh": "徐变 / 收缩 / 钢束时间损失开关，对数均匀时间步；最终阶段 → 组合中的施工阶段荷载工况；不支持非线性施工阶段 / 切向安装 / 重启"}
+{"en": "L-click: select | L-drag: box select | Shift/Ctrl-click: add | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | Alt+L-drag: cut | R: reset | F: fit | 1-4: views | Ctrl+A: all | Del: delete | Dbl-click: edit | R-click: menu | Esc: clear", "zh": "左键：选择 | 左键拖动：框选 | Shift/Ctrl+单击：加选 | 中键拖动：平移 | Shift+中键拖动：旋转 | 右键拖动：平移 | 滚轮：缩放 | Alt+左键拖动：剖切 | R：复位 | F：全部显示 | 1-4：视图 | Ctrl+A：全选 | Del：删除 | 双击：编辑 | 右键：菜单 | Esc：清除"}
+{"en": "L-click: select | L-drag: box select | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | R: reset | F: fit | 1-4: views | Dbl-click: edit | R-click: menu | Esc: clear", "zh": "左键：选择 | 左键拖动：框选 | 中键拖动：平移 | Shift+中键拖动：旋转 | 右键拖动：平移 | 滚轮：缩放 | R：复位 | F：全部显示 | 1-4：视图 | 双击：编辑 | 右键：菜单 | Esc：清除"}
+{"en": "Full prestress", "zh": "全预应力混凝土构件"}
+{"en": "Partial prestress Type A", "zh": "部分预应力混凝土 A 类构件"}
+{"en": "Partial prestress Type B", "zh": "部分预应力混凝土 B 类构件"}
+{"en": "Reinforced concrete", "zh": "钢筋混凝土构件"}
+{"en": "Strand 1×7", "zh": "钢绞线 1×7"}
+{"en": "Stress-relieved wire", "zh": "消除应力钢丝"}
+{"en": "Threaded bar", "zh": "预应力螺纹钢筋"}
+{"en": "Dead Load", "zh": "恒荷载"}
+{"en": "Creep Secondary", "zh": "徐变二次"}
+{"en": "Shrinkage Secondary", "zh": "收缩二次"}
+{"en": "Erection Load", "zh": "施工荷载"}

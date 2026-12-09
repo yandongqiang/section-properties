@@ -320,7 +320,7 @@ impl ViewportApp {
             Ok(t) => {
                 self.messages.push(AppMessage::info(trf!(
                     "Moving tracer: {} {} = {:.4e}", "移动荷载追踪器：{} {} = {:.4e}",
-                    comp.label(),
+                    viewport_poc::i18n::trs(comp.label()),
                     if maximize { "max" } else { "min" },
                     t.value
                 )));
@@ -1117,7 +1117,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     if apply && d.error.is_none() {
         let data = d.data.clone();
-        let ok = app.commit_prop(trf!("{} edited", "{} 已编辑", d.tool.label()), |m| {
+        let ok = app.commit_prop(trf!("{} edited", "{} 已编辑", viewport_poc::i18n::trs(d.tool.label())), |m| {
             m.edit_loads(|l| l.moving = data)
         });
         if !ok {
@@ -1346,7 +1346,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             painter.text(
                 rect.min + egui::vec2(10.0, 30.0),
                 egui::Align2::LEFT_TOP,
-                trf!("Influence line: {} on {}", "影响线：{}，位于 {}", v.comp.label(), l.name),
+                trf!("Influence line: {} on {}", "影响线：{}，位于 {}", viewport_poc::i18n::trs(v.comp.label()), l.name),
                 egui::FontId::proportional(13.0),
                 pos_c,
             );
@@ -1676,7 +1676,7 @@ pub(crate) fn result_rows(
                 s("Element"),
                 s("x/L"),
                 s("s (m)"),
-                trf!("{} (per unit load)", "{}（单位荷载）", v.comp.label()),
+                trf!("{} (per unit load)", "{}（单位荷载）", viewport_poc::i18n::trs(v.comp.label())),
             ];
             let rows = l
                 .table

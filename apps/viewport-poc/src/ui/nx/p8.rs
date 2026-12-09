@@ -601,7 +601,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }) {
             Ok(()) => {
                 let data = d.data.clone();
-                if app.commit_prop(trf!("{}: applied", "{}：已应用", d.tool.label()), |m| {
+                if app.commit_prop(trf!("{}: applied", "{}：已应用", viewport_poc::i18n::trs(d.tool.label())), |m| {
                     m.edit_loads(|l| l.stage = data)
                 }) {
                     d.error = None;

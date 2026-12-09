@@ -230,7 +230,7 @@ impl ViewportApp {
         let m = preset.build_edit();
         self.project.load_model(name, m);
         self.messages
-            .push(AppMessage::info(trf!("Loaded '{}'", "已加载 '{}'", preset.name())));
+            .push(AppMessage::info(trf!("Loaded '{}'", "已加载 '{}'", viewport_poc::i18n::trs(preset.name()))));
         self.project_path = None;
         self.saved_fingerprint = None;
         self.history.clear();
@@ -862,7 +862,7 @@ impl ViewportApp {
                     let msg = if spec.is_free() {
                         trf!("Cleared support at node N{}", "已清除节点 N{} 的支承", id.0)
                     } else {
-                        trf!("Applied {} support at node N{}", "已施加{}支承于节点 N{}", spec.label(), id.0)
+                        trf!("Applied {} support at node N{}", "已施加{}支承于节点 N{}", viewport_poc::i18n::trs(spec.label()), id.0)
                     };
                     self.messages.push(AppMessage::info(msg));
                 } else {

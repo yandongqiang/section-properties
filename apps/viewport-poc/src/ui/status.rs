@@ -186,7 +186,7 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     let label = match tab {
                         BottomTab::Problems => trf!("Problems ({})", "问题（{}）", problem_count(app)),
                         BottomTab::History => trf!("History ({})", "历史（{}）", app.history.undo_depth()),
-                        _ => tab.label().to_string(),
+                        _ => viewport_poc::i18n::tr(tab.label()).to_string(),
                     };
                     let selected = app.bottom_tab == tab;
                     let response = icons::icon_text_button(ui, tab.icon(), &label, selected, true);

@@ -343,7 +343,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             painter.text(
                 rect.min + egui::vec2(10.0, rect.height() - 10.0),
                 egui::Align2::LEFT_BOTTOM,
-                HELP_BINDINGS_EMPTY,
+                viewport_poc::i18n::tr(HELP_BINDINGS_EMPTY),
                 egui::FontId::proportional(11.0),
                 pal.help,
             );
@@ -1109,7 +1109,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         painter.text(
             rect.min + egui::vec2(10.0, rect.height() - 10.0),
             egui::Align2::LEFT_BOTTOM,
-            HELP_BINDINGS,
+            viewport_poc::i18n::tr(HELP_BINDINGS),
             egui::FontId::proportional(11.0),
             pal.help,
         );
@@ -1804,7 +1804,7 @@ fn show_view_cube(
             .interact_pointer_pos()
             .and_then(|pos| cube_pick(pos, &corners, &edge_segments, &face_polys))
         {
-            response.on_hover_text(trf!("{} view — click to snap", "{} 视图 — 单击切换", view.label()));
+            response.on_hover_text(trf!("{} view — click to snap", "{} 视图 — 单击切换", viewport_poc::i18n::trs(view.label())));
         }
     }
 }

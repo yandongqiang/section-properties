@@ -514,7 +514,7 @@ impl LoadsData {
                     return Err(trf!(
                         "load combination #{}: {} case #{} does not exist", "荷载组合 #{}：{} 工况 #{} 不存在",
                         c.combo,
-                        t.source.label(),
+                        crate::i18n::trs(t.source.label()),
                         t.id
                     ));
                 }

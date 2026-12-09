@@ -446,7 +446,7 @@ fn values_grid(ui: &mut egui::Ui, id: &str, u: UnitSystem, v: &SectionValues) {
             ui.end_row();
         }
         ui.label(tr("J method"));
-        ui.label(theme::mono(v.j_method.label()));
+        ui.label(theme::mono(viewport_poc::i18n::tr(v.j_method.label())));
         ui.end_row();
     });
 }
@@ -701,7 +701,7 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
                             props::DbQuality::Verified => ui.visuals().text_color(),
                             _ => ui.visuals().warn_fg_color,
                         };
-                        ui.label(theme::small(trf!("Data: {} — {}", "数据：{} — {}", r.quality.label(), r.source)).color(col))
+                        ui.label(theme::small(trf!("Data: {} — {}", "数据：{} — {}", viewport_poc::i18n::trs(r.quality.label()), r.source)).color(col))
                             .on_hover_text(trs(r.source));
                         if !r.design.is_empty() {
                             let txt: Vec<String> = r.design.iter().map(|(k, v)| trf!("{k} = {v} MPa", "{k} = {v} MPa")).collect();
