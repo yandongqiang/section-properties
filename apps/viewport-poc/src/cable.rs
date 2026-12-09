@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use structural_analysis::FrameAnalysisResult3D;
 use structural_analysis::cable::{
     CableElement3D, CableFormulation, CableNlOptions, Catenary, UlfBound, UlfConstraint, ernst_modulus,
-    funicular_shape, solve_cable_nonlinear, solve_unknown_load_factors,
+    funicular_shape, solve_cable_nonlinear, solve_ulf, UlfObjective,
 };
 
 use crate::edit_model::{
@@ -143,6 +143,68 @@ pub struct UlfDef {
     pub lower: Vec<Option<f64>>,
     pub upper: Vec<Option<f64>>,
     pub constraints: Vec<UlfConstraintDef>,
+    /// P10b: objective, index into [`ULF_OBJECTIVES`] (0 Square = P10 /
+    /// Civil NX default, 1 Linear Σw·|x|, 2 Max Abs max w·|x|).
+    pub objective: u8,
+}
+
+/// ULF objectives (P10b).
+pub const ULF_OBJECTIVES: [&str; 3] = ["Square Σw·x²", "Linear Σw·|x|", "Max Abs max w·|x|"];
+
+/// Objective of an index into [`ULF_OBJECTIVES`].
+pub fn ulf_objective(k: u8) -> UlfObjective {
+    match k {
+        1 => UlfObjective::Linear,
+        2 => UlfObjective::MaxAbs,
+        _ => UlfObjective::Square,
+    }
+}
+
+/// Linear influence of the unknown factors on the ULF constraint responses
+/// (Cable Force Tuning): `response = base + Σ coeffs[i][j]·x_j`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UlfInfluence {
+    pub names: Vec<String>,
+    pub base: Vec<f64>,
+    /// `[constraint][unknown]`.
+    pub coeffs: Vec<Vec<f64>>,
+    pub bounds: Vec<UlfBound>,
+}
+
+impl UlfInfluence {
+    /// Responses for factors `x`.
+    pub fn eval(&self, x: &[f64]) -> Vec<f64> {
+        self.base
+            .iter()
+            .zip(&self.coeffs)
+            .map(|(b, c)| b + c.iter().zip(x).map(|(a, v)| a * v).sum::<f64>())
+            .collect()
+    }
+
+    /// Constraint `i` satisfied by factors `x`: tolerance 1e-7 relative to
+    /// the magnitude of the terms `|base| + Σ|cᵢⱼ·xⱼ|` (round-off of the
+    /// superposition), at least 1e-6 relative to the bound.
+    pub fn ok(&self, i: usize, x: &[f64]) -> bool {
+        let v = self.eval(x)[i];
+        let scale = self.base[i].abs() + self.coeffs[i].iter().zip(x).map(|(c, x)| (c * x).abs()).sum::<f64>();
+        let tol = |r: f64| (1e-7 * scale).max(1e-6 * (1.0 + r.abs()) * if scale > 0.0 { 1.0 } else { 0.0 }).max(1e-12);
+        match self.bounds[i] {
+            UlfBound::Equal(r) => (v - r).abs() <= tol(r),
+            UlfBound::Upper(r) => v <= r + tol(r),
+            UlfBound::Lower(r) => v >= r - tol(r),
+            UlfBound::Range(a, b) => v >= a - tol(a) && v <= b + tol(b),
+        }
+    }
+
+    /// Bound text.
+    pub fn bound_text(&self, i: usize) -> String {
+        match self.bounds[i] {
+            UlfBound::Equal(r) => format!("= {r}"),
+            UlfBound::Upper(r) => format!("≤ {r}"),
+            UlfBound::Lower(r) => format!("≥ {r}"),
+            UlfBound::Range(a, b) => format!("[{a}, {b}]"),
+        }
+    }
 }
 
 /// Cable-stayed wizard input (every value editable, defaults below).
@@ -179,6 +241,12 @@ pub struct CableStayedInput {
     pub ulf_min_cable_force: f64,
     /// Generate forward construction stages.
     pub stages: bool,
+    /// P10b: deck rigidly connected to the pylons (塔梁固结: in-plane
+    /// rotation restrained at the deck–pylon node) instead of a bearing.
+    /// With a bearing, the first cable pair of a balanced cantilever is
+    /// statically determinate (the deck rotates freely about the bearing),
+    /// so its two installation forces cannot be chosen independently.
+    pub deck_pylon_fixed: bool,
 }
 
 impl Default for CableStayedInput {
@@ -205,6 +273,7 @@ impl Default for CableStayedInput {
             ulf_side_tolerance: 0.05,
             ulf_min_cable_force: 1.0e6,
             stages: false,
+            deck_pylon_fixed: false,
         }
     }
 }
@@ -796,8 +865,8 @@ impl EditModel {
         }
     }
 
-    /// Solve an Unknown Load Factor group from the linear case results.
-    pub fn run_ulf(&self, def: &UlfDef, cases: &[crate::app_state::CaseResult]) -> Result<UlfOutcome, String> {
+    /// Influence matrix of a ULF group from the linear case results.
+    pub fn ulf_influence(&self, def: &UlfDef, cases: &[crate::app_state::CaseResult]) -> Result<UlfInfluence, String> {
         if def.unknowns.is_empty() {
             return Err("no unknown load cases".into());
         }
@@ -805,7 +874,7 @@ impl EditModel {
             return Err("no constraints".into());
         }
         let res = |c: u32| cases.iter().find(|r| r.case.0 == c).map(|r| &r.result).ok_or(format!("load case #{c} has no result"));
-        let mut cons = Vec::new();
+        let mut inf = UlfInfluence { names: Vec::new(), base: Vec::new(), coeffs: Vec::new(), bounds: Vec::new() };
         for c in &def.constraints {
             let mut base = 0.0;
             for (case, f) in &def.base {
@@ -816,34 +885,53 @@ impl EditModel {
                 .iter()
                 .map(|u| self.ulf_response(res(*u)?, c).ok_or_else(|| "bad constraint".to_string()))
                 .collect::<Result<Vec<f64>, String>>()?;
-            let bound = match c.bound {
+            inf.bounds.push(match c.bound {
                 0 => UlfBound::Equal(c.v1),
                 1 => UlfBound::Upper(c.v1),
                 2 => UlfBound::Lower(c.v1),
                 _ => UlfBound::Range(c.v1.min(c.v2), c.v1.max(c.v2)),
-            };
-            cons.push(UlfConstraint { base, coeffs, bound });
+            });
+            inf.names.push(c.name.clone());
+            inf.base.push(base);
+            inf.coeffs.push(coeffs);
         }
+        Ok(inf)
+    }
+
+    /// Solve an Unknown Load Factor group from the linear case results
+    /// (objective [`UlfDef::objective`]).
+    pub fn run_ulf(&self, def: &UlfDef, cases: &[crate::app_state::CaseResult]) -> Result<UlfOutcome, String> {
+        let inf = self.ulf_influence(def, cases)?;
+        let cons: Vec<UlfConstraint> = inf
+            .base
+            .iter()
+            .zip(&inf.coeffs)
+            .zip(&inf.bounds)
+            .map(|((b, c), bd)| UlfConstraint { base: *b, coeffs: c.clone(), bound: *bd })
+            .collect();
         let bounds: Vec<(Option<f64>, Option<f64>)> = def.lower.iter().copied().zip(def.upper.iter().copied()).collect();
-        let s = solve_unknown_load_factors(&def.weights, &bounds, &cons).map_err(|e| format!("{e}"))?;
+        let s = solve_ulf(ulf_objective(def.objective), &def.weights, &bounds, &cons).map_err(|e| format!("{e}"))?;
         Ok(UlfOutcome {
             factors: def.unknowns.iter().copied().zip(s.factors.iter().copied()).collect(),
-            responses: def
-                .constraints
-                .iter()
-                .zip(&s.responses)
-                .map(|(c, v)| {
-                    let b = match c.bound {
-                        0 => format!("= {}", c.v1),
-                        1 => format!("≤ {}", c.v1),
-                        2 => format!("≥ {}", c.v1),
-                        _ => format!("[{}, {}]", c.v1.min(c.v2), c.v1.max(c.v2)),
-                    };
-                    (c.name.clone(), *v, b)
-                })
-                .collect(),
+            responses: (0..inf.names.len()).map(|i| (inf.names[i].clone(), s.responses[i], inf.bound_text(i))).collect(),
             objective: s.objective,
         })
+    }
+
+    /// Outcome of manually tuned factors `x` (Cable Force Tuning).
+    pub fn tuned_outcome(&self, def: &UlfDef, inf: &UlfInfluence, x: &[f64]) -> UlfOutcome {
+        let v = inf.eval(x);
+        let w = |i: usize| def.weights.get(i).copied().unwrap_or(1.0);
+        let objective = match def.objective {
+            1 => x.iter().enumerate().map(|(i, x)| w(i) * x.abs()).sum(),
+            2 => x.iter().enumerate().map(|(i, x)| w(i) * x.abs()).fold(0.0, f64::max),
+            _ => x.iter().enumerate().map(|(i, x)| w(i) * x * x).sum(),
+        };
+        UlfOutcome {
+            factors: def.unknowns.iter().copied().zip(x.iter().copied()).collect(),
+            responses: (0..inf.names.len()).map(|i| (inf.names[i].clone(), v[i], inf.bound_text(i))).collect(),
+            objective,
+        }
     }
 
     /// Create a load combination `base + Σ xᵢ·unknownᵢ` from a ULF outcome.
@@ -947,7 +1035,7 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
         // of a stage would rotate about the common anchor of its first
         // cable pair (mechanism).
         let di = xs.iter().position(|x| (x - px).abs() < 1e-9).unwrap_or(0);
-        m.set_support(deck[di], SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(0.0), None]))?;
+        m.set_support(deck[di], SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(0.0), p.deck_pylon_fixed.then_some(0.0)]))?;
         for k in 0..n {
             let anchor = at.iter().find(|(h, _)| (h - anchor_h[k]).abs() < 1e-6).map(|x| x.1).unwrap_or(prev);
             // Outward k: deck index offset (k + 1) from the pylon.
@@ -1021,6 +1109,7 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
             lower: vec![Some(0.0); k],
             upper: vec![None; k],
             constraints: cons,
+            objective: 0,
         });
         c.stayed = Some(pinput.clone());
         if pinput.stages {

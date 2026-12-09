@@ -115,6 +115,9 @@ pub struct ConstructionData {
     pub td_links: Vec<(u32, String)>,
     /// Tendon properties and profiles.
     pub tendons: TendonData,
+    /// P10b: backward analysis settings / cable installation method.
+    #[serde(skip_serializing_if = "crate::backward::CableInstall::is_default")]
+    pub cable_install: crate::backward::CableInstall,
 }
 
 impl ConstructionData {
@@ -382,11 +385,25 @@ impl EditModel {
 
     /// Build the staged model.  Returns `None` without stages.
     pub fn staged_model(&self) -> Result<Option<(StagedModel, Vec<TendonLossRow>)>, String> {
+        let ci = &self.construction().cable_install;
+        let values: Vec<_> = self.install_by_index().into_iter().collect();
+        self.staged_model_with(ci.method, &values)
+    }
+
+    /// P10b: staged model with the cable installation `method` (0 pretension
+    /// load groups, 1 tensions, 2 unstressed lengths; values by member
+    /// index, missing tension = 0).
+    pub fn staged_model_with(
+        &self,
+        method: u8,
+        values: &[(usize, crate::backward::CableInstallValue)],
+    ) -> Result<Option<(StagedModel, Vec<TendonLossRow>)>, String> {
         let cs = self.construction();
         if cs.stages.is_empty() {
             return Ok(None);
         }
         cs.validate(self)?;
+        cs.cable_install.validate()?;
         let first = self
             .load_cases()
             .first()
@@ -635,6 +652,53 @@ impl EditModel {
                 })
                 .collect()
         };
+        let cable_members: Vec<bool> = self
+            .members()
+            .iter()
+            .map(|m| self.cable().element(m.id.0).is_some())
+            .collect();
+        if method != 0 {
+            // P10b: cables of structure groups are installed by tension /
+            // unstressed length; pretension-only load groups are skipped.
+            let pt_cases: std::collections::HashSet<u32> =
+                self.cable().pretensions.iter().map(|p| p.case).collect();
+            let skip: Vec<usize> = cs
+                .load_groups
+                .iter()
+                .filter(|g| !g.cases.is_empty() && g.cases.iter().all(|c| pt_cases.contains(c)))
+                .filter_map(|g| lg_packet.get(g.name.as_str()).copied())
+                .collect();
+            let val: HashMap<usize, crate::backward::CableInstallValue> =
+                values.iter().copied().collect();
+            for (si, st) in stages.iter_mut().enumerate() {
+                st.activate_loads.retain(|p| !skip.contains(p));
+                st.deactivate_loads.retain(|p| !skip.contains(p));
+                if si == 0 {
+                    // Ungrouped cables stay stress-free members of stage 0.
+                    continue;
+                }
+                let (cab, rest): (Vec<_>, Vec<_>) = st
+                    .activate_members
+                    .drain(..)
+                    .partition(|(m, _)| cable_members[*m]);
+                st.activate_members = rest;
+                for (m, _) in cab {
+                    let v = val.get(&m).copied().unwrap_or_default();
+                    if method == 1 {
+                        st.tension_members.push((m, v.force));
+                    } else {
+                        if v.l0 <= 0.0 {
+                            return Err(format!(
+                                "stage '{}': cable {} has no unstressed length — run the backward analysis and apply it first",
+                                st.name,
+                                self.members()[m].id.0
+                            ));
+                        }
+                        st.unstressed_members.push((m, v.l0));
+                    }
+                }
+            }
+        }
         Ok(Some((
             StagedModel {
                 base,
@@ -645,11 +709,7 @@ impl EditModel {
                 tendons,
                 stages,
                 control,
-                cable_members: self
-                    .members()
-                    .iter()
-                    .map(|m| self.cable().element(m.id.0).is_some())
-                    .collect(),
+                cable_members,
             },
             loss_rows,
         )))

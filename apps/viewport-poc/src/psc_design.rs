@@ -310,7 +310,30 @@ pub struct PscDesignData {
     pub checks: CheckSwitches,
     /// JTG D60 combination generator factors.
     pub d60: D60Factors,
+    /// P10b: σp of the §7.1.5 tendon stress check of post-tensioned
+    /// tendons: 0 = literal clause, σkt from the full characteristic
+    /// combination (default, verified); 1 = exclude the effects already
+    /// acting when the tendon is stressed (girder self weight at the
+    /// tensioning stage: the CS *Load* source at the end of the tendon's
+    /// stressing stage) — textbook practice, partial.  Pretensioned
+    /// tendons are not modelled (all P8 tendons are post-tensioned).
+    pub tendon_sigma_p: u8,
 }
+
+/// §7.1.5 tendon stress increment `σp = αEp·σkt` (MPa) with `σkt` the
+/// concrete tension at the tendon from the characteristic combination
+/// (`fibre_chr`, compression +) minus the part already acting when the
+/// tendon was stressed (`fibre_at_tension`, compression +; 0 = literal
+/// clause).  Never negative.
+pub fn sigma_p_715(alpha_ep: f64, fibre_chr: f64, fibre_at_tension: f64) -> f64 {
+    alpha_ep * (-(fibre_chr - fibre_at_tension)).max(0.0)
+}
+
+/// §7.1.5 σp options (P10b).
+pub const TENDON_SIGMA_P: [&str; 2] = [
+    "literal: σkt of the full characteristic combination",
+    "exclude effects acting at tensioning (self weight at stressing)",
+];
 
 impl Default for PscDesignData {
     fn default() -> Self {
@@ -338,6 +361,7 @@ impl Default for PscDesignData {
             diaphragm_half: 0.0,
             shear_extra: Vec::new(),
             checks: CheckSwitches::default(),
+            tendon_sigma_p: 0,
             d60: D60Factors::default(),
         }
     }
@@ -939,6 +963,8 @@ struct TendonAt {
     sigma_pe: f64,
     fpk: f64,
     ep: f64,
+    /// Stage in which the tendon is stressed (P10b, §7.1.5 option).
+    stage: Option<usize>,
 }
 
 /// Role sets of one combination (max / min sides), the Tendon (CS) term
@@ -1281,6 +1307,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                 a.final_stress + w * (b.final_stress - a.final_stress)
             };
             let (x0, x1) = (prof.x_start(), prof.x_end());
+            let stress_stage = cs.stages.iter().position(|s| s.tendons_on.iter().any(|t| *t == p.name));
             for &(mi, xs, l) in &geo {
                 for (j_end, x) in [(false, xs), (true, xs + l)] {
                     if x < x0 - 1e-9 || x > x1 + 1e-9 {
@@ -1296,12 +1323,28 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         sigma_pe: sig_at(x) / 1e6,
                         fpk: prop.fpk,
                         ep: prop.ep,
+                        stage: stress_stage,
                     });
                 }
             }
         }
     }
 
+    // §7.1.5 option 1: CS Load-source state at the end of each stressing
+    // stage (effects acting at tensioning).
+    let mut at_tension: HashMap<usize, FrameAnalysisResult3D> = HashMap::new();
+    if data.tendon_sigma_p == 1
+        && let Some(st) = stages
+    {
+        for t in tendons_at.values().flatten() {
+            if let Some(k) = t.stage
+                && !at_tension.contains_key(&k)
+                && let Some(e) = st.result.stage_ends.iter().find(|e| e.stage == k)
+            {
+                at_tension.insert(k, st.result.to_result(&e.by_source[0]));
+            }
+        }
+    }
     for &eid in &data.members {
         let Some(mi) = model.member_index(MemberId(eid)) else {
             res.warnings.push(format!("design element {eid} does not exist"));
@@ -1565,14 +1608,23 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     }
                     for t in &tendons {
                         let y = g.yc + t.e;
-                        let skt = (-fibre(&g, f.nc, f.m, y)).max(0.0);
-                        let sp_ = t.ep / dm.ec * skt;
+                        // P10b option: σkt of the loads applied after
+                        // stressing only (post-tensioned).
+                        let (excl, opt) = match (data.tendon_sigma_p, t.stage.and_then(|k| at_tension.get(&k))) {
+                            (1, Some(r)) => {
+                                let (nc0, m0, _) = end_forces(r, mi, j_end, axis).unwrap_or((0.0, 0.0, 0.0));
+                                (fibre(&g, nc0, m0, y), "σkt excl. effects at tensioning (partial)")
+                            }
+                            (1, None) => (0.0, "σkt literal (no stressing-stage result)"),
+                            _ => (0.0, "σkt literal (7.1.5)"),
+                        };
+                        let sp_ = sigma_p_715(t.ep / dm.ec, fibre(&g, f.nc, f.m, y), excl);
                         let k = match dm.tendon_steel() {
                             TendonSteel::ThreadedBar => c.tendon_bar_service,
                             _ if data.external => c.tendon_external_service,
                             _ => c.tendon_strand_service,
                         };
-                        cand.push(row(PscCheck::TendonStress, "", &f.label, t.sigma_pe + sp_, k * t.fpk, "MPa", format!("σpe = {:.1}, σp = αEp·σkt = {:.2} MPa (e = {:.0} mm)", t.sigma_pe, sp_, t.e)));
+                        cand.push(row(PscCheck::TendonStress, "", &f.label, t.sigma_pe + sp_, k * t.fpk, "MPa", format!("σpe = {:.1}, σp = αEp·σkt = {:.2} MPa (e = {:.0} mm); {opt}", t.sigma_pe, sp_, t.e)));
                     }
                 }
             }

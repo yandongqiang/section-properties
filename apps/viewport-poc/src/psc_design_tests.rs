@@ -325,3 +325,77 @@ fn demo_tendon_stress_follows_the_jacking_stress() {
     assert_eq!(at(true, 0.75), 18);
     assert_eq!(at(true, 0.72), 0);
 }
+
+/// P10b, yan 2026-12-09: §7.1.5 σp option — hand calculation.  Simply
+/// supported post-tensioned beam b×h = 0.5×1.0 m, L = 20 m, tendon 0.35 m
+/// below the centroid; self weight g = 12.5 kN/m acting at tensioning,
+/// later q = 20 kN/m.  I = bh³/12 = 0.0416667 m⁴; Mg = gL²/8 = 625 kN·m,
+/// Mq = 1000 kN·m; concrete tension at the tendon σ = M·0.35/I: 5.25 and
+/// 8.40 MPa.  αEp = 1.95e5/3.45e4 = 5.6522.
+/// Literal: σp = 5.6522·(5.25 + 8.40) = 77.152 MPa; excluding the effects
+/// at tensioning: σp = 5.6522·8.40 = 47.478 MPa.
+#[test]
+fn tendon_sigma_p_option_hand_calculation() {
+    let i = 0.5 * 1.0f64.powi(3) / 12.0;
+    let s = |m: f64| -m * 1e-3 * 0.35 / i; // MPa, compression + (tension −)
+    let (sg, sq) = (s(625.0), s(1000.0));
+    assert!((sg + 5.25).abs() < 1e-9 && (sq + 8.4).abs() < 1e-9);
+    let a = 1.95e5 / 3.45e4;
+    let lit = sigma_p_715(a, sg + sq, 0.0);
+    let exc = sigma_p_715(a, sg + sq, sg);
+    eprintln!("σp literal {lit:.3} MPa, excluding self weight at tensioning {exc:.3} MPa");
+    assert!((lit - 77.152).abs() < 1e-3, "{lit}");
+    assert!((exc - 47.478).abs() < 1e-3, "{exc}");
+    // Compression at the tendon gives no increment.
+    assert_eq!(sigma_p_715(a, 3.0, 0.0), 0.0);
+    assert_eq!(PscDesignData::default().tendon_sigma_p, 0);
+    let old: PscDesignData = serde_json::from_str("{}").unwrap();
+    assert_eq!(old.tendon_sigma_p, 0);
+}
+
+/// P9 demo under both σp options; every row names the option.  Option 1
+/// can also raise σp where the effects at tensioning compressed the
+/// concrete at the tendon (hogging self weight over the piers).
+#[test]
+fn demo_tendon_stress_under_both_sigma_p_options() {
+    let at = |opt: u8| {
+        let mut m = p9_demo_bridge();
+        m.edit_loads(|l| l.psc.tendon_sigma_p = opt).unwrap();
+        let (_, r) = run_model(m);
+        r.rows.into_iter().filter(|x| x.check == PscCheck::TendonStress).collect::<Vec<_>>()
+    };
+    let (a, b) = (at(0), at(1));
+    assert_eq!(a.len(), b.len());
+    let stat = |v: &[PscRow]| {
+        let max = v.iter().map(|x| x.demand / x.capacity).fold(0.0, f64::max);
+        let ng = v.iter().filter(|x| !x.ok()).count();
+        (max, ng)
+    };
+    let mut dmax: f64 = 0.0;
+    let mut dmin: f64 = 0.0;
+    for (x, y) in a.iter().zip(&b) {
+        assert!(x.detail.contains("literal (7.1.5)"), "{}", x.detail);
+        assert!(y.detail.contains("excl. effects at tensioning"), "{}", y.detail);
+        dmax = dmax.max(x.demand - y.demand);
+        dmin = dmin.min(x.demand - y.demand);
+    }
+    let (ra, na) = stat(&a);
+    let (rb, nb) = stat(&b);
+    eprintln!("P9 demo §7.1.5 tendon stress: {} rows; literal max ratio {ra:.4}, NG {na}; excl. at tensioning max ratio {rb:.4}, NG {nb}; σ change −{dmax:.2} … +{:.2} MPa", a.len(), -dmin);
+    assert!(dmax > 0.0);
+    // σcon 0.72fpk demo passes; at 0.75fpk compare the NG counts.
+    let ng75 = |opt: u8| {
+        let mut m = p9_demo_bridge();
+        m.edit_loads(|l| {
+            l.psc.tendon_sigma_p = opt;
+            l.stage.tendons.properties[0].con_ratio = 0.75;
+        })
+        .unwrap();
+        let (_, r) = run_model(m);
+        let v: Vec<PscRow> = r.rows.into_iter().filter(|x| x.check == PscCheck::TendonStress).collect();
+        stat(&v)
+    };
+    let (r0, n0) = ng75(0);
+    let (r1, n1) = ng75(1);
+    eprintln!("P9 demo σcon 0.75fpk: literal max ratio {r0:.4} NG {n0}; excl. max ratio {r1:.4} NG {n1}");
+}
