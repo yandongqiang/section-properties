@@ -432,3 +432,91 @@ fn closure_lock_in_is_reported_as_residual() {
     let fwd = sm.analyze().unwrap().steps.last().unwrap().total.clone();
     assert!(forces_diff(&fwd, &target) > 100.0);
 }
+
+#[test]
+fn closure_iteration_matches_cable_forces_with_lock_in() {
+    // Fan with the deck tip landing on an abutment bearing activated with
+    // the last segment: statically indeterminate erection (lock-in).
+    let f = fan();
+    let mut sm = staged(&f, &[0.0; 3]);
+    sm.boundaries.push(StageBoundary::Fix {
+        node: 3,
+        dofs: [false, false, true, false, false, false],
+    });
+    let nb = sm.boundaries.len() - 1;
+    sm.stages[3].activate_boundaries.push(nb);
+    let mut one = f.base.clone();
+    for n in 0..one.n_nodes() {
+        for d in [Dof3D::Uy, Dof3D::Rx, Dof3D::Rz] {
+            one.fix_dof(n, d, 0.0).unwrap();
+        }
+    }
+    one.fix_node(0).unwrap();
+    one.fix_dof(3, Dof3D::Uz, 0.0).unwrap();
+    for &d in &f.deck {
+        one.add_uniform_y(d, -110.0).unwrap();
+    }
+    one.add_uniform_axial(f.cables[0], -0.5).unwrap();
+    for &c in &f.cables {
+        one.add_thermal_load(c, -5e-4, 0.0, 0.0).unwrap();
+    }
+    let r = one.solve().unwrap();
+    let target = StageResponse {
+        u: r.displacements,
+        r: r.reactions,
+        f: r.member_end_forces,
+    };
+    let b = sm.analyze_backward(&target).unwrap();
+    let (mf, mr) = b.max_residual();
+    let t_back: Vec<f64> = b.installation_forces().iter().map(|x| x.2).collect();
+    let fwd_back = final_state(&staged_with(&sm, &t_back));
+    let t = sm.match_cable_forces(&target).unwrap();
+    let t: Vec<f64> = t.iter().map(|x| x.2).collect();
+    let fwd = final_state(&staged_with(&sm, &t));
+    let mut e_back: f64 = 0.0;
+    let mut e: f64 = 0.0;
+    for &c in &f.cables {
+        let tt = axial(&target.f[c]);
+        e_back = e_back.max((axial(&fwd_back.f[c]) - tt).abs() / tt.abs());
+        e = e.max((axial(&fwd.f[c]) - tt).abs() / tt.abs());
+    }
+    eprintln!(
+        "P10b lock-in fan: residual {mf:.3} / {mr:.3}; backward-only cable error {e_back:.3e}, closure-iterated {e:.3e}; t {t_back:?} → {t:?}"
+    );
+    assert!(
+        mf > 1.0 || mr > 1.0,
+        "the bearing closure must lock in forces"
+    );
+    assert!(e < 1e-9, "cable force closure {e}");
+    // Without lock-in the closure iteration reproduces the backward tensions.
+    let sm2 = staged(&f, &[0.0; 3]);
+    let tgt2 = one_shot(&f, &[-4e-4, -5e-4, -6e-4]);
+    let tb: Vec<f64> = sm2
+        .analyze_backward(&tgt2)
+        .unwrap()
+        .installation_forces()
+        .iter()
+        .map(|x| x.2)
+        .collect();
+    let tm: Vec<f64> = sm2
+        .match_cable_forces(&tgt2)
+        .unwrap()
+        .iter()
+        .map(|x| x.2)
+        .collect();
+    for (a, b) in tb.iter().zip(&tm) {
+        assert!((a - b).abs() < 1e-8 * a.abs().max(1.0), "{a} vs {b}");
+    }
+}
+
+fn staged_with(sm: &StagedModel, t: &[f64]) -> StagedModel {
+    let mut s = sm.clone();
+    let mut k = 0;
+    for st in &mut s.stages {
+        for p in &mut st.tension_members {
+            p.1 = t[k];
+            k += 1;
+        }
+    }
+    s
+}

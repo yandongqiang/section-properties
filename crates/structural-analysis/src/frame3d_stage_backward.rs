@@ -408,3 +408,134 @@ fn one(p: LoadPacket) -> [LoadPacket; 5] {
     a[0] = p;
     a
 }
+
+impl StagedModel {
+    /// Forward–backward closure iteration (linear, exact in one step):
+    /// installation tensions of the `tension_members` of every stage such
+    /// that the **final cable forces** of the forward analysis equal the
+    /// target's mean axial forces.
+    ///
+    /// The forward final state is affine in the installation tensions
+    /// `t`, so `N_final(t) = N₀ + G·t` is built from one forward run with
+    /// `t = 0` and one per tensioned member, then `G·t = N_target − N₀` is
+    /// solved.  When the backward residuals are zero this reproduces
+    /// [`BackwardResult::installation_forces`]; with a closure lock-in
+    /// (statically indeterminate erection) only the cable forces are
+    /// matched — the girder keeps the locked-in difference.
+    ///
+    /// Returns `(stage, member, N)` in stage order.
+    ///
+    /// # Errors
+    ///
+    /// No tensioned members, a member tensioned twice, creep / shrinkage on
+    /// (not affine in time), a singular influence matrix or analysis
+    /// errors.
+    pub fn match_cable_forces(
+        &self,
+        target: &StageResponse,
+    ) -> Result<Vec<(usize, usize, f64)>, FemError> {
+        if self.control.creep || self.control.shrinkage {
+            return Err(FemError::InvalidInput(
+                "cable force closure: switch creep / shrinkage off (linear superposition)".into(),
+            ));
+        }
+        let slots: Vec<(usize, usize)> = self
+            .stages
+            .iter()
+            .enumerate()
+            .flat_map(|(si, s)| s.tension_members.iter().map(move |&(m, _)| (si, m)))
+            .collect();
+        if slots.is_empty() {
+            return Err(FemError::InvalidInput(
+                "cable force closure: no tensioned members".into(),
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        if !slots.iter().all(|(_, m)| seen.insert(*m)) {
+            return Err(FemError::InvalidInput(
+                "cable force closure: a member is tensioned twice".into(),
+            ));
+        }
+        if target.f.len() != self.base.n_members() {
+            return Err(FemError::InvalidInput(
+                "cable force closure: target size".into(),
+            ));
+        }
+        let run = |t: &[f64]| -> Result<Vec<f64>, FemError> {
+            let mut sm = self.clone();
+            let mut k = 0;
+            for s in &mut sm.stages {
+                for p in &mut s.tension_members {
+                    p.1 = t[k];
+                    k += 1;
+                }
+            }
+            let r = sm.analyze()?;
+            let fin = &r
+                .steps
+                .last()
+                .ok_or_else(|| FemError::InvalidModel("no stage step".into()))?
+                .total;
+            Ok(slots
+                .iter()
+                .map(|&(_, m)| 0.5 * (fin.f[m][6] - fin.f[m][0]))
+                .collect())
+        };
+        let n = slots.len();
+        let n0 = run(&vec![0.0; n])?;
+        let scale = slots
+            .iter()
+            .map(|&(_, m)| (0.5 * (target.f[m][6] - target.f[m][0])).abs())
+            .fold(1.0f64, f64::max);
+        let mut a: Vec<Vec<f64>> = vec![vec![0.0; n + 1]; n];
+        for j in 0..n {
+            let mut t = vec![0.0; n];
+            t[j] = scale;
+            let nj = run(&t)?;
+            for i in 0..n {
+                a[i][j] = (nj[i] - n0[i]) / scale;
+            }
+        }
+        for (i, &(_, m)) in slots.iter().enumerate() {
+            a[i][n] = 0.5 * (target.f[m][6] - target.f[m][0]) - n0[i];
+        }
+        let t = gauss(a).ok_or_else(|| {
+            FemError::InvalidModel("cable force closure: singular cable influence matrix".into())
+        })?;
+        Ok(slots
+            .iter()
+            .zip(t)
+            .map(|(&(si, m), v)| (si, m, v))
+            .collect())
+    }
+}
+
+/// Gaussian elimination with partial pivoting on an augmented `n × (n+1)`
+/// matrix.
+fn gauss(mut a: Vec<Vec<f64>>) -> Option<Vec<f64>> {
+    let n = a.len();
+    for c in 0..n {
+        let p = (c..n).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
+        if a[p][c].abs() < 1e-14 {
+            return None;
+        }
+        a.swap(c, p);
+        for r in c + 1..n {
+            let f = a[r][c] / a[c][c];
+            if f != 0.0 {
+                for k in c..=n {
+                    a[r][k] -= f * a[c][k];
+                }
+            }
+        }
+    }
+    let mut x = vec![0.0; n];
+    for r in (0..n).rev() {
+        let mut s = a[r][n];
+        for k in r + 1..n {
+            s -= a[r][k] * x[k];
+        }
+        x[r] = s / a[r][r];
+    }
+    Some(x)
+}
