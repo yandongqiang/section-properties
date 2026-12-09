@@ -436,6 +436,21 @@ impl StagedModel {
         &self,
         target: &StageResponse,
     ) -> Result<Vec<(usize, usize, f64)>, FemError> {
+        self.match_cable_forces_info(target).map(|r| r.0)
+    }
+
+    /// [`Self::match_cable_forces`] plus whether the influence matrix was
+    /// well conditioned (`true`: exact solve) or the minimum-norm
+    /// least-squares fallback was used (`false`: a stage's cable forces are
+    /// statically determined, e.g. a balanced cantilever on a bearing).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::match_cable_forces`].
+    pub fn match_cable_forces_info(
+        &self,
+        target: &StageResponse,
+    ) -> Result<(Vec<(usize, usize, f64)>, bool), FemError> {
         if self.control.creep || self.control.shrinkage {
             return Err(FemError::InvalidInput(
                 "cable force closure: switch creep / shrinkage off (linear superposition)".into(),
@@ -504,14 +519,17 @@ impl StagedModel {
         // Exact solve; with a rank-deficient influence (cable forces of a
         // stage statically determined) the least-squares minimum-norm
         // tensions — the closure table then shows the remaining error.
-        let t = gauss(a.clone())
-            .filter(|_| well_conditioned(&a))
-            .unwrap_or_else(|| min_norm(&a));
-        Ok(slots
-            .iter()
-            .zip(t)
-            .map(|(&(si, m), v)| (si, m, v))
-            .collect())
+        let exact = gauss(a.clone()).filter(|_| well_conditioned(&a));
+        let ok = exact.is_some();
+        let t = exact.unwrap_or_else(|| min_norm(&a));
+        Ok((
+            slots
+                .iter()
+                .zip(t)
+                .map(|(&(si, m), v)| (si, m, v))
+                .collect(),
+            ok,
+        ))
     }
 }
 

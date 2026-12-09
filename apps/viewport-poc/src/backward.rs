@@ -141,6 +141,11 @@ pub struct BackwardOutput {
     pub closure: (f64, f64, f64),
     pub closure_iterated: bool,
     pub tol: f64,
+    /// P10c: the closure iteration fell back to minimum-norm least squares
+    /// (rank-deficient influence: a stage's cable forces are statically
+    /// determined, e.g. tower–deck on a bearing) — cable forces cannot be
+    /// matched exactly.
+    pub lsq: bool,
 }
 
 impl BackwardOutput {
@@ -152,6 +157,18 @@ impl BackwardOutput {
     /// Whole state (girder too) closed within the tolerance.
     pub fn state_ok(&self) -> bool {
         self.closure.0 <= self.tol && self.closure.1 <= self.tol && self.closure.2 <= self.tol
+    }
+
+    /// P10c: warning text when the closure is a least-squares compromise.
+    pub fn lsq_warning(&self) -> Option<String> {
+        self.lsq.then(|| {
+            format!(
+                "Backward CS: cable force closure is a minimum-norm least-squares compromise (rank-deficient influence matrix — \
+                 e.g. tower–deck connection on a bearing makes the first stay pair statically determinate); cable closure error {:.2e}. \
+                 Use a fixed tower–deck connection for an exact closure.",
+                self.closure.0
+            )
+        })
     }
 
     /// Install values to persist (forward check force + L0).
@@ -221,10 +238,11 @@ impl EditModel {
         }
         let b = sm.analyze_backward(&target).map_err(|e| format!("backward analysis: {e}"))?;
         let plain = b.installation_forces();
-        let used = if ci.closure_iteration {
-            sm.match_cable_forces(&target).map_err(|e| format!("cable force closure: {e}"))?
+        let (used, lsq) = if ci.closure_iteration {
+            let (t, exact) = sm.match_cable_forces_info(&target).map_err(|e| format!("cable force closure: {e}"))?;
+            (t, !exact)
         } else {
-            plain.clone()
+            (plain.clone(), false)
         };
         let fwd = set_tensions(&sm, &used);
         let r = fwd.analyze().map_err(|e| format!("forward check: {e}"))?;
@@ -283,6 +301,7 @@ impl EditModel {
             closure: (dn / nmax.max(1e-300), df / scale, dr / scale),
             closure_iterated: ci.closure_iteration,
             tol: ci.closure_tol,
+            lsq,
         })
     }
 
@@ -319,3 +338,7 @@ fn set_tensions(sm: &StagedModel, t: &[(usize, usize, f64)]) -> StagedModel {
 #[cfg(test)]
 #[path = "p10b_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "p10c_tests.rs"]
+mod p10c_tests;

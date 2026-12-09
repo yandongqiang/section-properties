@@ -246,6 +246,11 @@ pub struct CableStayedInput {
     /// With a bearing, the first cable pair of a balanced cantilever is
     /// statically determinate (the deck rotates freely about the bearing),
     /// so its two installation forces cannot be chosen independently.
+    ///
+    /// P10c: wizard default = fixed (backward CS closes exactly); the
+    /// field-level `serde(default)` keeps `false` (bearing — the P10 / P10b
+    /// behaviour) for stored wizard inputs written before the field existed.
+    #[serde(default)]
     pub deck_pylon_fixed: bool,
 }
 
@@ -273,7 +278,7 @@ impl Default for CableStayedInput {
             ulf_side_tolerance: 0.05,
             ulf_min_cable_force: 1.0e6,
             stages: false,
-            deck_pylon_fixed: false,
+            deck_pylon_fixed: true,
         }
     }
 }

@@ -71,6 +71,9 @@ impl ViewportApp {
         let model = self.project.model.as_ref().ok_or("no model")?;
         let an = self.project.analysis.as_ref().ok_or("no analysis")?;
         let out = model.run_backward(&an.cases)?;
+        if let Some(w) = out.lsq_warning() {
+            self.messages.push(AppMessage::warning(w));
+        }
         self.p10b.backward = Some((model.revision(), out));
         Ok(())
     }
@@ -232,6 +235,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     o.tol,
                     if o.closure_iterated { ", closure-iterated tensions" } else { ", plain backward tensions" }
                 ));
+                if let Some(w) = o.lsq_warning() {
+                    ui.colored_label(ui.visuals().warn_fg_color, w);
+                }
                 let rmax = o.residuals.iter().fold(0.0f64, |a, r| a.max(r.1).max(r.2));
                 ui.label(theme::small(format!(
                     "Max closure residual {} (N / N·m): lock-in of statically indeterminate erection steps (closure segment, abutment landing) — the girder cannot reach the completed state with stress-free activation.",
