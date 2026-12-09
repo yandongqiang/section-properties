@@ -325,6 +325,29 @@ impl StageResults {
     }
 }
 
+impl ConstructionData {
+    /// Effective time-dependent material of an element: the linked TD
+    /// material with, when `h_auto` is on and the element has a section
+    /// polygon, h = 2A/u of that section (P9).  Returns the material and
+    /// the section id the notional size came from (`None` = manual h).
+    pub fn member_td(
+        &self,
+        model: &EditModel,
+        m: &crate::edit_model::EditMember,
+    ) -> Option<(TdMaterial, Option<u32>)> {
+        let mid = m.material?.0;
+        let (_, name) = self.td_links.iter().find(|(id, _)| *id == mid)?;
+        let mut td = self.td_materials.iter().find(|t| &t.name == name)?.clone();
+        if td.h_auto
+            && let Some(h) = crate::psc_design::member_notional_size(model, m, td.inner_perimeter_factor)
+        {
+            td.h_mm = h;
+            return Some((td, m.section_id.map(|s| s.0)));
+        }
+        Some((td, None))
+    }
+}
+
 /// Per-material time-dependent law with a fixed notional size (from the
 /// TD material) — adapter to the solver trait.
 #[derive(Debug)]
@@ -378,19 +401,19 @@ impl EditModel {
         let nm = self.members().len();
 
         // ── Time-dependent laws per member (via material links). ─────────
+        // P9: with auto notional size, one law per (TD material, section).
         let mut laws: Vec<Arc<dyn TimeDependentLaw>> = Vec::new();
-        let mut law_of_td: HashMap<&str, usize> = HashMap::new();
-        for t in &cs.td_materials {
-            law_of_td.insert(t.name.as_str(), laws.len());
-            laws.push(Arc::new(LawAdapter(t.clone())));
-        }
+        let mut law_of: HashMap<(String, Option<u32>), usize> = HashMap::new();
         let member_law: Vec<Option<usize>> = self
             .members()
             .iter()
             .map(|m| {
-                let mid = m.material?.0;
-                let (_, td) = cs.td_links.iter().find(|(id, _)| *id == mid)?;
-                law_of_td.get(td.as_str()).copied()
+                let (td, key_sec) = cs.member_td(self, m)?;
+                let key = (td.name.clone(), key_sec);
+                Some(*law_of.entry(key).or_insert_with(|| {
+                    laws.push(Arc::new(LawAdapter(td)));
+                    laws.len() - 1
+                }))
             })
             .collect();
 

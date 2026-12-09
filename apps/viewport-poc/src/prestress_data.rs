@@ -168,6 +168,33 @@ pub struct TdMaterial {
     pub s_cement: [f64; 4],
     /// Use the modulus development E(t) = βcc(t)^0.5·E28 (otherwise E28).
     pub modulus_development: bool,
+    /// P9: notional size per element from its section, h = 2A/u (u =
+    /// outer perimeter + `inner_perimeter_factor` × inner perimeter);
+    /// elements without a section polygon keep `h_mm`.  Files saved
+    /// before P9 load with this off (their manual h is kept).
+    #[serde(default = "no")]
+    pub h_auto: bool,
+    /// P9: share of the inner (cell) perimeter counted as exposed to the
+    /// atmosphere.  JTG 3362 Annex C only says "perimeter in contact with
+    /// the atmosphere" — 1.0 is the literal reading (partial); 0.5 is
+    /// common practice for closed cells.
+    pub inner_perimeter_factor: f64,
+}
+
+fn no() -> bool {
+    false
+}
+
+/// Provenance of the P9 notional-size inputs.
+pub fn notional_size_provenance() -> Vec<structural_analysis::time_dependent::ParamInfo> {
+    vec![structural_analysis::time_dependent::ParamInfo {
+        key: "inner_perimeter_factor",
+        label: "箱形截面内周长计入系数（JTG 3362 附录 C 仅规定 u 为与大气接触的周长；1.0 = 字面理解，常用 0.5）",
+        unit: "",
+        default: 1.0,
+        status: structural_analysis::time_dependent::VerificationStatus::Partial,
+        source: "JTG 3362-2018 Appendix C (C.1.1 / C.2.1: h = 2A/u, u = perimeter in contact with the atmosphere; Table C.2.2 note: mean A and u for variable sections) — inner-cell share not specified",
+    }]
 }
 
 impl Default for TdMaterial {
@@ -201,6 +228,8 @@ impl Default for TdMaterial {
             delta_f: m.delta_f,
             s_cement: m.s_cement,
             modulus_development: true,
+            h_auto: true,
+            inner_perimeter_factor: 1.0,
         }
     }
 }
@@ -220,6 +249,8 @@ impl TdMaterial {
             fly_ash: self.fly_ash,
             cement: self.cement,
             jtg_formula: self.jtg_formula,
+            h_auto: self.h_auto,
+            inner_perimeter_factor: self.inner_perimeter_factor,
             ..TdMaterial::default()
         };
         *self = d;
@@ -307,6 +338,9 @@ impl TdMaterial {
             }
         };
         pos("h", self.h_mm)?;
+        if !(0.0..=1.0).contains(&self.inner_perimeter_factor) {
+            return Err("inner perimeter factor must be within [0, 1]".into());
+        }
         pos("ts", self.ts)?;
         pos("fck", self.fck)?;
         if !(self.rh > 0.0 && self.rh < 100.0) {
@@ -367,6 +401,11 @@ pub struct TendonProperty {
     /// Relaxation development Table C.3.1: ratio at 2, 10, 20, 30, 40 d.
     pub relax_time_ratio: [f64; 5],
     pub loss6: Loss6Set,
+    /// P9: σpc of σl6 includes the permanent loads (the cases of the
+    /// stage load groups, solved on the final structure) at the tendon
+    /// level — JTG 3362 §6.2.7 "the influence of member self-weight may be
+    /// considered".  Default off (prestress alone).
+    pub sigma_pc_permanent: bool,
     /// Number of jacking batches m (σl4 = (m−1)/2·αEp·Δσpc, App. H).
     pub batches: u32,
     /// Appendix H divisor 2.
@@ -427,6 +466,7 @@ impl Default for TendonProperty {
             relax: RelaxSet::from(r),
             relax_time_ratio: r.time_ratio,
             loss6: Loss6Set::default(),
+            sigma_pc_permanent: false,
             batches: 1,
             es_divisor: ElasticShorteningParams::default().h_divisor,
         }
@@ -674,6 +714,7 @@ impl TendonData {
         let mut out = Vec::new();
         let mut names = Vec::new();
         let mut rows = Vec::new();
+        let mut perm: Option<Vec<[f64; 12]>> = None;
         // Stage start times and member cast times (for the concrete age at
         // stressing and the creep / shrinkage loss).
         let mut t = 0.0;
@@ -767,8 +808,35 @@ impl TendonData {
             let mean_e2: f64 =
                 st.iter().map(|&x| prof.eval(x).y.powi(2)).sum::<f64>() / st.len() as f64;
             let pe = mean_sig * 1e6 * prop.area; // N
-            // σpc at the tendon level from prestress alone (partial).
-            let sigma_pc = (pe / area + pe * mean_e2 / inertia) / 1e6;
+            // σpc at the tendon level from prestress alone (partial) and,
+            // optionally, the permanent loads (P9).
+            let mut sigma_pc = (pe / area + pe * mean_e2 / inertia) / 1e6;
+            if prop.sigma_pc_permanent {
+                if perm.is_none() {
+                    perm = Some(permanent_forces(model, cs)?);
+                }
+                let pf = perm.as_ref().expect("set above");
+                let mut acc = (0.0, 0usize);
+                for &(mi, xs, l) in &geo {
+                    let Some(f) = pf.get(mi) else { continue };
+                    let msec = model.members()[mi].section;
+                    let (a_m, i_m) = (msec.area(), if p.axis == 1 { msec.iz() } else { msec.iy() });
+                    for (x, n_t, msag) in [
+                        (xs, -f[0], if p.axis == 1 { -f[5] } else { f[4] }),
+                        (xs + l, f[6], if p.axis == 1 { f[11] } else { -f[10] }),
+                    ] {
+                        if x < x0 - 1e-9 || x > x1 + 1e-9 {
+                            continue;
+                        }
+                        // Compression positive: Nc/A + M·e/I (e signed).
+                        acc.0 += (-n_t / a_m + msag * prof.eval(x).y / i_m) / 1e6;
+                        acc.1 += 1;
+                    }
+                }
+                if acc.1 > 0 {
+                    sigma_pc += acc.0 / acc.1 as f64;
+                }
+            }
             let l4 = ElasticShorteningParams {
                 h_divisor: prop.es_divisor,
             }
@@ -780,10 +848,8 @@ impl TendonData {
             let sigma_pe0 = (mean_sig - l4).max(1.0);
             // Time-dependent losses.
             let ts = stressed_at.get(p.name.as_str()).copied().unwrap_or(0.0);
-            let td = m0
-                .material
-                .and_then(|mid| cs.td_links.iter().find(|(id, _)| *id == mid.0))
-                .and_then(|(_, n)| cs.td_materials.iter().find(|t| &t.name == n));
+            let td_eff = cs.member_td(model, m0).map(|(t, _)| t);
+            let td = td_eff.as_ref();
             let cast0 = cast.get(&m0.id.0).copied().unwrap_or(-first_age);
             let age0 = (ts - cast0).max(1.0);
             let (rho, rho_ps) = structural_analysis::prestress::reinforcement_ratios(
@@ -890,4 +956,25 @@ impl TendonData {
         }
         Ok((out, names, rows))
     }
+}
+
+/// P9: summed member end forces (local, 12 per member) of the static load
+/// cases used by the stage load groups, solved on the complete structure.
+fn permanent_forces(model: &EditModel, cs: &ConstructionData) -> Result<Vec<[f64; 12]>, String> {
+    let mut cases: Vec<u32> = cs.load_groups.iter().flat_map(|g| g.cases.clone()).collect();
+    cases.sort_unstable();
+    cases.dedup();
+    let mut sum = vec![[0.0; 12]; model.members().len()];
+    for c in cases {
+        let fm = model
+            .to_frame_model_for_case(crate::edit_model::LoadCaseId(c))
+            .map_err(|e| e.message())?;
+        let r = fm.solve().map_err(|e| format!("σpc permanent loads: {e}"))?;
+        for (s, f) in sum.iter_mut().zip(&r.member_end_forces) {
+            for k in 0..12 {
+                s[k] += f[k];
+            }
+        }
+    }
+    Ok(sum)
 }

@@ -534,7 +534,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.label(theme::small("Final-stage results enter load combinations as CS cases: ".to_string() + &CS_CASES.join(", ")));
                 ui.label(theme::small("Not implemented: nonlinear / large-displacement CS, tangential installation of new nodes, initial forces of geometric stiffness, re-tensioning."));
             }
-            StageTool::TdMaterial => td_material_ui(ui, &mut d),
+            StageTool::TdMaterial => td_material_ui(ui, &mut d, model),
             StageTool::TdLink => {
                 ui.label("Link time-dependent materials to model materials:");
                 let names: Vec<String> = d.data.td_materials.iter().map(|t| t.name.clone()).collect();
@@ -826,7 +826,7 @@ fn toggle(ui: &mut egui::Ui, v: &mut Vec<String>, g: &str) {
     }
 }
 
-fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
+fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
     let names: Vec<String> = d.data.td_materials.iter().map(|t| t.name.clone()).collect();
     ui.horizontal(|ui| {
         if ui.button("Add").clicked() {
@@ -897,10 +897,31 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
                 ui,
                 &prov,
                 "h_mm",
-                "Notional size h = 2A/u (mm)",
+                if t.h_auto {
+                    "Notional size h (mm) — elements without section"
+                } else {
+                    "Notional size h = 2A/u (mm)"
+                },
                 &mut t.h_mm,
                 def.h_mm,
             );
+            // P9: automatic h per element section.
+            ui.label("h = 2A/u from the element section");
+            ui.checkbox(&mut t.h_auto, "auto (manual h = override)");
+            ui.label("");
+            ui.label("");
+            ui.end_row();
+            if t.h_auto {
+                let np = viewport_poc::prestress_data::notional_size_provenance();
+                code_row(
+                    ui,
+                    &np,
+                    "inner_perimeter_factor",
+                    "Inner (cell) perimeter share in u",
+                    &mut t.inner_perimeter_factor,
+                    1.0,
+                );
+            }
             code_row(
                 ui,
                 &prov,
@@ -920,6 +941,32 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
                 );
             }
         });
+    if t.h_auto {
+        let linked: Vec<u32> = d
+            .data
+            .td_links
+            .iter()
+            .filter(|(_, n)| *n == t.name)
+            .map(|(m, _)| *m)
+            .collect();
+        let mut seen: Vec<(String, f64)> = Vec::new();
+        for m in model.members().iter().filter(|m| m.material.is_some_and(|x| linked.contains(&x.0))) {
+            let name = m
+                .section_id
+                .and_then(|s| model.section_prop(s))
+                .map_or("(no section)".to_string(), |s| s.name.clone());
+            let h = viewport_poc::psc_design::member_notional_size(model, m, t.inner_perimeter_factor).unwrap_or(t.h_mm);
+            if !seen.iter().any(|(n, _)| *n == name) {
+                seen.push((name, h));
+            }
+        }
+        if !seen.is_empty() {
+            ui.label(theme::small(format!(
+                "h per section (JTG 3362 Annex C: u = perimeter in contact with the atmosphere; variable sections: mean of the ends): {}",
+                seen.iter().map(|(n, h)| format!("{n}: {h:.0} mm")).collect::<Vec<_>>().join(", ")
+            )));
+        }
+    }
     if t.code == TdCode::Jtg3362 {
         ui.checkbox(
             &mut t.jtg_formula,
@@ -1246,6 +1293,11 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
                 def.es_divisor,
             );
         });
+    ui.checkbox(
+        &mut t.sigma_pc_permanent,
+        "σl6: σpc includes the permanent loads (stage load-group cases on the final structure; default prestress only)",
+    )
+    .on_hover_text("JTG 3362 §6.2.7: \"the influence of member self-weight may be considered based on the fabrication conditions\"");
     ui.horizontal(|ui| {
         ui.checkbox(&mut t.low_relaxation, "Low relaxation strand");
         ui.checkbox(&mut t.overstress, "Overstress jacking");
