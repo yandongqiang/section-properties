@@ -189,12 +189,12 @@ fn tensioned_cable_carries_exactly_its_installation_force() {
     let f = fan();
     let sm = staged(&f, &[900.0, 1200.0, 1500.0]);
     let r = sm.analyze().unwrap();
-    // End of CS1 (stage 1): cable 0 carries 900 kN plus its own axial load
-    // effect only (deferred sub-step, −0.5 kN/m × L).
+    // End of CS1 (stage 1): cable 0 is jacked to exactly 900 kN (mean
+    // force, its own axial load acting in the same step).
     let s1 = r.steps.iter().rev().find(|s| s.stage == 1).unwrap();
     let l0 = (10.0f64.powi(2) + 25.0f64.powi(2)).sqrt();
     let n = axial(&s1.total.f[f.cables[0]]);
-    assert!((n - 900.0).abs() < 0.6 * l0, "N = {n}");
+    assert!((n - 900.0).abs() < 1e-9 * 900.0, "N = {n}");
     // Global equilibrium of the final state: vertical reaction = loads.
     let fin = &r.steps.last().unwrap().total;
     let rz: f64 = (0..f.base.n_nodes()).map(|n| fin.r[n * 6 + 2]).sum();

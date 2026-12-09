@@ -2,16 +2,16 @@
 //!
 //! Starting from a **target final state** (typically the completed-bridge
 //! analysis with the cable forces from the Unknown Load Factor), the stages
-//! are undone in reverse order.  Each stage `s` (forward order:
-//! instantaneous step → tension sub-step → loads on the tensioned members,
-//! see [`ConstructionStage::tension_members`]) is reversed exactly:
+//! are undone in reverse order.  Each stage `s` (forward: one
+//! instantaneous step in which the new members are attached stress-free and
+//! the tensioned members are jacked to their force, see
+//! [`ConstructionStage::tension_members`]) is reversed exactly:
 //!
-//! 1. the stage's loads on its tensioned members are removed (structure as
-//!    at the end of `s`);
-//! 2. the tensioned members are released: their current end forces act on
-//!    the remaining structure and the axial force just before the release is
-//!    the **installation tension** (Civil NX *initial force control*);
-//! 3. the stage's other loads and tendon loads are removed;
+//! 1. the axial force of each member tensioned in `s` at the end of `s` is
+//!    its **installation tension** (Civil NX *initial force control*);
+//! 2. the stage's loads and tendon loads are removed;
+//! 3. the jacking is released: the lack of fit that brings the tensioned
+//!    members back to zero force is applied (linear, exact);
 //! 4. the members and boundaries activated in `s` are removed.  A
 //!    stress-free (forward) installation means they should carry nothing
 //!    now — whatever they still carry is reported as the **closure
@@ -37,7 +37,7 @@ pub struct BackwardStage {
     /// Cumulative state at the end of the stage.
     pub state: StageResponse,
     /// Installation tension of each tensioned member `(member, N)` (N,
-    /// tension +; force just after stressing, before its own self weight).
+    /// tension +; mean axial force at the end of its installation stage).
     pub installation: Vec<(usize, f64)>,
     /// Forces still carried by the stress-free members when they are
     /// removed `(member, local end forces)` — non-zero = closure residual.
@@ -284,40 +284,42 @@ impl StagedModel {
                     append(&mut loads, &self.tendons[k].loads.scaled(-1.0));
                 }
             }
-            let (on_tensioned, rest): (Vec<_>, Vec<_>) = loads
-                .member
-                .into_iter()
-                .partition(|l| tensioned.contains(&l.member_idx()));
-            // 1. loads on the tensioned members.
-            if !on_tensioned.is_empty() {
-                let src = one(LoadPacket {
-                    nodal: Vec::new(),
-                    member: on_tensioned,
-                });
+            // 1. installation tensions = forces at the end of the stage.
+            let installation: Vec<(usize, f64)> = tensioned
+                .iter()
+                .map(|&m| (m, 0.5 * (total.f[m][6] - total.f[m][0])))
+                .collect();
+            // 2. remove the stage's loads (tensioned members still attached).
+            if !loads.is_empty() {
+                let src = one(loads);
                 let inc = self.solve_step(&st, &bnd, &mods, &src, &mut template)?;
                 self.record(&mut st, &taus, &inc, &src, &mut total, &mut by_src);
             }
-            // 2. release the tensioned members.
-            let mut installation = Vec::new();
+            // 3. release the jacking: lack of fit that brings the tensioned
+            //    members back to zero force.
             if !tensioned.is_empty() {
-                let mut rel = LoadPacket::default();
-                for &m in &tensioned {
-                    let f = total.f[m];
-                    installation.push((m, 0.5 * (f[6] - f[0])));
-                    self.release(m, &f, &mut rel)?;
-                    st[m].active = false;
-                    total.f[m] = [0.0; 12];
+                let zero: [LoadPacket; 5] = Default::default();
+                let eps = self.lack_of_fit_for(
+                    &st,
+                    &bnd,
+                    &mods,
+                    &taus,
+                    &zero,
+                    &total,
+                    &by_src,
+                    &tensioned,
+                    &vec![0.0; tensioned.len()],
+                    &mut template,
+                )?;
+                let mut src: [LoadPacket; 5] = Default::default();
+                for (k, &m) in tensioned.iter().enumerate() {
+                    src[1].member.push(FrameMemberLoad::Thermal {
+                        member_idx: m,
+                        strain: eps[k],
+                        curv_z: 0.0,
+                        curv_y: 0.0,
+                    });
                 }
-                let src = one(rel);
-                let inc = self.solve_step(&st, &bnd, &mods, &src, &mut template)?;
-                self.record(&mut st, &taus, &inc, &src, &mut total, &mut by_src);
-            }
-            // 3. the stage's other loads.
-            if !rest.is_empty() || !loads.nodal.is_empty() {
-                let src = one(LoadPacket {
-                    nodal: loads.nodal,
-                    member: rest,
-                });
                 let inc = self.solve_step(&st, &bnd, &mods, &src, &mut template)?;
                 self.record(&mut st, &taus, &inc, &src, &mut total, &mut by_src);
             }
@@ -499,9 +501,12 @@ impl StagedModel {
         for (i, &(_, m)) in slots.iter().enumerate() {
             a[i][n] = 0.5 * (target.f[m][6] - target.f[m][0]) - n0[i];
         }
-        let t = gauss(a).ok_or_else(|| {
-            FemError::InvalidModel("cable force closure: singular cable influence matrix".into())
-        })?;
+        // Exact solve; with a rank-deficient influence (cable forces of a
+        // stage statically determined) the least-squares minimum-norm
+        // tensions — the closure table then shows the remaining error.
+        let t = gauss(a.clone())
+            .filter(|_| well_conditioned(&a))
+            .unwrap_or_else(|| min_norm(&a));
         Ok(slots
             .iter()
             .zip(t)
@@ -512,7 +517,7 @@ impl StagedModel {
 
 /// Gaussian elimination with partial pivoting on an augmented `n × (n+1)`
 /// matrix.
-fn gauss(mut a: Vec<Vec<f64>>) -> Option<Vec<f64>> {
+pub(super) fn gauss(mut a: Vec<Vec<f64>>) -> Option<Vec<f64>> {
     let n = a.len();
     for c in 0..n {
         let p = (c..n).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
@@ -538,4 +543,47 @@ fn gauss(mut a: Vec<Vec<f64>>) -> Option<Vec<f64>> {
         x[r] = s / a[r][r];
     }
     Some(x)
+}
+
+/// Rough conditioning test of an augmented `n × (n+1)` matrix: smallest
+/// pivot of a partial-pivoting LU relative to the largest entry.
+pub(super) fn well_conditioned(a: &[Vec<f64>]) -> bool {
+    let n = a.len();
+    let mut m: Vec<Vec<f64>> = a.iter().map(|r| r[..n].to_vec()).collect();
+    let big = m.iter().flatten().fold(0.0f64, |x, v| x.max(v.abs()));
+    if big == 0.0 {
+        return false;
+    }
+    for c in 0..n {
+        let p = (c..n).max_by(|&i, &j| m[i][c].abs().total_cmp(&m[j][c].abs())).unwrap_or(c);
+        if m[p][c].abs() < 1e-9 * big {
+            return false;
+        }
+        m.swap(c, p);
+        for r in c + 1..n {
+            let f = m[r][c] / m[c][c];
+            for k in c..n {
+                m[r][k] -= f * m[c][k];
+            }
+        }
+    }
+    true
+}
+
+/// Minimum-norm least-squares solution of an augmented `n × (n+1)` system
+/// (Tikhonov-regularised normal equations, λ = 1e-10·trace/n).
+pub(super) fn min_norm(a: &[Vec<f64>]) -> Vec<f64> {
+    let n = a.len();
+    let mut ata = vec![vec![0.0; n + 1]; n];
+    for i in 0..n {
+        for j in 0..n {
+            ata[i][j] = (0..n).map(|k| a[k][i] * a[k][j]).sum();
+        }
+        ata[i][n] = (0..n).map(|k| a[k][i] * a[k][n]).sum();
+    }
+    let tr: f64 = (0..n).map(|i| ata[i][i]).sum::<f64>() / n.max(1) as f64;
+    for (i, r) in ata.iter_mut().enumerate() {
+        r[i] += 1e-10 * tr.max(1e-300);
+    }
+    gauss(ata).unwrap_or_else(|| vec![0.0; n])
 }

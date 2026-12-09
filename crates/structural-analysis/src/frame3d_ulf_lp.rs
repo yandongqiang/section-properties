@@ -67,6 +67,118 @@ pub fn solve_ulf(
     if objective == UlfObjective::Square {
         return solve_unknown_load_factors(weights, bounds, constraints);
     }
+    if bounds.len() != weights.len() || constraints.iter().any(|c| c.coeffs.len() != weights.len()) {
+        return Err(FemError::InvalidInput("unknown load factor: inconsistent sizes".into()));
+    }
+    // P10b: column scaling x = s·y (s = 1 / max |coefficient| of the
+    // factor) — the wizard's displacement coefficients (~1e-6) against
+    // factors ~1e4 otherwise defeat the absolute pivot tolerances.
+    let sc: Vec<f64> = (0..weights.len())
+        .map(|j| {
+            let m = constraints.iter().fold(0.0f64, |a, c| a.max(c.coeffs[j].abs()));
+            if m.is_finite() && m > 0.0 { 1.0 / m } else { 1.0 }
+        })
+        .collect();
+    let w2: Vec<f64> = weights.iter().zip(&sc).map(|(w, s)| w * s).collect();
+    let b2: Vec<(Option<f64>, Option<f64>)> = bounds.iter().zip(&sc).map(|((l, h), s)| (l.map(|v| v / s), h.map(|v| v / s))).collect();
+    let c2: Vec<UlfConstraint> = constraints
+        .iter()
+        .map(|c| UlfConstraint { base: c.base, coeffs: c.coeffs.iter().zip(&sc).map(|(a, s)| a * s).collect(), bound: c.bound })
+        .collect();
+    let mut sol = solve_lp(objective, &w2, &b2, &c2)?;
+    for (x, s) in sol.factors.iter_mut().zip(&sc) {
+        *x *= s;
+    }
+    // Round-off of the dense tableau (hundreds of pivots on badly scaled
+    // data) can leave the vertex slightly infeasible: polish it by an exact
+    // least-distance correction Δx that keeps the vertex's active set
+    // (active rows as equalities, zero / bound factors fixed).
+    if violated(constraints, &sol.factors) {
+        let x = sol.factors.clone();
+        let ymax = x.iter().zip(&sc).fold(0.0f64, |m, (x, s)| m.max((x / s).abs()));
+        let mut cons = Vec::new();
+        for c in constraints {
+            let v = c.base + c.coeffs.iter().zip(&x).map(|(a, x)| a * x).sum::<f64>();
+            let scale = c.base.abs() + c.coeffs.iter().zip(&x).map(|(a, x)| (a * x).abs()).sum::<f64>();
+            let near = |r: f64| (v - r).abs() <= 1e-2 * scale.max(1e-300);
+            let bound = match c.bound {
+                UlfBound::Upper(r) | UlfBound::Lower(r) if near(r) => UlfBound::Equal(r),
+                UlfBound::Range(lo, _) if near(lo) => UlfBound::Equal(lo),
+                UlfBound::Range(_, hi) if near(hi) => UlfBound::Equal(hi),
+                bd => bd,
+            };
+            cons.push(UlfConstraint { base: v, coeffs: c.coeffs.clone(), bound });
+        }
+        let fix: Vec<(Option<f64>, Option<f64>)> = (0..x.len())
+            .map(|i| {
+                let y = (x[i] / sc[i]).abs();
+                let at = |b: Option<f64>| b.is_some_and(|b| (x[i] - b).abs() <= 1e-9 * ymax.max(1.0) * sc[i]);
+                if y <= 1e-9 * ymax.max(1.0) || at(bounds[i].0) || at(bounds[i].1) {
+                    (Some(0.0), Some(0.0))
+                } else {
+                    (bounds[i].0.map(|l| l - x[i]), bounds[i].1.map(|h| h - x[i]))
+                }
+            })
+            .collect();
+        let wq: Vec<f64> = vec![1.0; x.len()];
+        // Fallbacks: active set + fixed factors → active set → nearest
+        // feasible point of the original constraints (scaled norm).
+        let free: Vec<(Option<f64>, Option<f64>)> =
+            (0..x.len()).map(|i| (bounds[i].0.map(|l| l - x[i]), bounds[i].1.map(|h| h - x[i]))).collect();
+        let orig: Vec<UlfConstraint> = constraints
+            .iter()
+            .map(|c| UlfConstraint {
+                base: c.base + c.coeffs.iter().zip(&x).map(|(a, x)| a * x).sum::<f64>(),
+                coeffs: c.coeffs.clone(),
+                bound: c.bound,
+            })
+            .collect();
+        for (bd, cs) in [(&fix, &cons), (&free, &cons), (&free, &orig)] {
+            let r = solve_unknown_load_factors(&wq, bd, cs);
+            if let Ok(d) = r {
+                let xs: Vec<f64> = x.iter().zip(&d.factors).map(|(a, b)| a + b).collect();
+                if !violated(constraints, &xs) {
+                    sol.objective = match objective {
+                        UlfObjective::Linear => weights.iter().zip(&xs).map(|(w, x)| w * x.abs()).sum(),
+                        _ => weights.iter().zip(&xs).map(|(w, x)| w * x.abs()).fold(0.0, f64::max),
+                    };
+                    sol.factors = xs;
+                    break;
+                }
+            }
+        }
+    }
+    if violated(constraints, &sol.factors) {
+        return Err(FemError::InvalidInput("unknown load factor: simplex result violates a constraint (ill-conditioned problem)".into()));
+    }
+    sol.responses = constraints
+        .iter()
+        .map(|c| c.base + c.coeffs.iter().zip(&sol.factors).map(|(a, x)| a * x).sum::<f64>())
+        .collect();
+    Ok(sol)
+}
+
+/// A constraint violated by `x` (tolerance 1e-7 relative to the terms).
+fn violated(constraints: &[UlfConstraint], x: &[f64]) -> bool {
+    constraints.iter().any(|c| {
+        let v = c.base + c.coeffs.iter().zip(x).map(|(a, x)| a * x).sum::<f64>();
+        let scale = c.base.abs() + c.coeffs.iter().zip(x).map(|(a, x)| (a * x).abs()).sum::<f64>();
+        let tol = 1e-7 * scale + 1e-12;
+        !match c.bound {
+            UlfBound::Equal(r) => (v - r).abs() <= tol + 1e-9 * r.abs(),
+            UlfBound::Upper(r) => v <= r + tol,
+            UlfBound::Lower(r) => v >= r - tol,
+            UlfBound::Range(a, b) => v >= a - tol && v <= b + tol,
+        }
+    })
+}
+
+fn solve_lp(
+    objective: UlfObjective,
+    weights: &[f64],
+    bounds: &[(Option<f64>, Option<f64>)],
+    constraints: &[UlfConstraint],
+) -> Result<UlfSolution, FemError> {
     let n = weights.len();
     if bounds.len() != n || constraints.iter().any(|c| c.coeffs.len() != n) {
         return Err(FemError::InvalidInput(

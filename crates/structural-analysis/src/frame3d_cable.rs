@@ -757,22 +757,82 @@ pub fn solve_unknown_load_factors(
         }
     }
     let sw: Vec<f64> = weights.iter().map(|w| w.sqrt()).collect();
-    // G y ≥ h with G = −a/√w, h = −b, rows scaled to unit norm.
-    let mut g: Vec<(Vec<f64>, f64)> = Vec::with_capacity(rows.len());
-    for (a, b) in &rows {
-        let gy: Vec<f64> = a.iter().zip(&sw).map(|(v, s)| -v / s).collect();
-        let nr = gy.iter().map(|v| v * v).sum::<f64>().sqrt();
-        if nr <= 1e-300 {
-            if *b < 0.0 {
+    let to_y = |a: &[f64]| -> Vec<f64> { a.iter().zip(&sw).map(|(v, s)| v / s).collect() };
+    // Equalities E·y = f, eliminated exactly: y = y_p + Z·z with y_p the
+    // minimum-norm solution (in the row space of E, ⟂ Z), so
+    // ‖y‖² = ‖y_p‖² + ‖z‖² and the rest is an LDP in z.
+    let eq: Vec<(Vec<f64>, f64)> = constraints
+        .iter()
+        .filter_map(|c| match c.bound {
+            UlfBound::Equal(v) => Some((to_y(&c.coeffs), v - c.base)),
+            _ => None,
+        })
+        .collect();
+    let (q1, z) = row_space_split(n, &eq.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
+    let mut y_p = vec![0.0; n];
+    if !q1.is_empty() {
+        // (E·Q1)·c = f in least squares; y_p = Q1·c.
+        let eq1: Vec<Vec<f64>> = q1
+            .iter()
+            .map(|q| eq.iter().map(|(e, _)| dot(e, q)).collect())
+            .collect();
+        let refs: Vec<&Vec<f64>> = eq1.iter().collect();
+        let f: Vec<f64> = eq.iter().map(|e| e.1).collect();
+        let c = householder_lstsq(&refs, &f);
+        for (q, cv) in q1.iter().zip(&c) {
+            for k in 0..n {
+                y_p[k] += cv * q[k];
+            }
+        }
+    }
+    // Inequalities a·x ≤ b (equalities excluded) → G·z ≥ h in z.
+    let mut g: Vec<(Vec<f64>, f64)> = Vec::new();
+    let mut push_ineq = |a: &[f64], b: f64| -> Result<(), FemError> {
+        let ay = to_y(a);
+        let gz: Vec<f64> = z.iter().map(|zc| -dot(&ay, zc)).collect();
+        let h = -(b - dot(&ay, &y_p));
+        let nr = gz.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if nr <= 1e-12 * (1.0 + ay.iter().map(|v| v * v).sum::<f64>().sqrt()) {
+            if h > 1e-9 * (1.0 + b.abs()) {
                 return Err(FemError::InvalidInput(
-                    "unknown load factor: a constraint does not depend on the factors and is violated".into(),
+                    "unknown load factor: the constraints cannot be met together with the factor bounds (infeasible)".into(),
                 ));
             }
-            continue;
+            return Ok(());
         }
-        g.push((gy.iter().map(|v| v / nr).collect(), -b / nr));
+        g.push((gz.iter().map(|v| v / nr).collect(), h / nr));
+        Ok(())
+    };
+    for c in constraints {
+        let neg: Vec<f64> = c.coeffs.iter().map(|v| -v).collect();
+        match c.bound {
+            UlfBound::Equal(_) => {}
+            UlfBound::Upper(v) => push_ineq(&c.coeffs, v - c.base)?,
+            UlfBound::Lower(v) => push_ineq(&neg, c.base - v)?,
+            UlfBound::Range(lo, hi) => {
+                push_ineq(&c.coeffs, hi - c.base)?;
+                push_ineq(&neg, c.base - lo)?;
+            }
+        }
     }
-    let (y, iterations) = least_distance(n, &g)?;
+    for (i, (lo, hi)) in bounds.iter().enumerate() {
+        let mut e = vec![0.0; n];
+        e[i] = 1.0;
+        if let Some(h) = hi {
+            push_ineq(&e, *h)?;
+        }
+        if let Some(l) = lo {
+            e[i] = -1.0;
+            push_ineq(&e, -*l)?;
+        }
+    }
+    let (zs, iterations) = least_distance(z.len(), &g)?;
+    let mut y = y_p.clone();
+    for (zc, zv) in z.iter().zip(&zs) {
+        for k in 0..n {
+            y[k] += zv * zc[k];
+        }
+    }
     let x: Vec<f64> = y.iter().zip(&sw).map(|(v, s)| v / s).collect();
     // Feasibility check (relative).
     for (a, b) in &rows {
@@ -794,6 +854,53 @@ pub fn solve_unknown_load_factors(
         responses,
         iterations,
     })
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(p, q)| p * q).sum()
+}
+
+/// Orthonormal basis of the row space of `rows` (`Q1`, rank r) and of its
+/// orthogonal complement (`Z`, n − r vectors) — modified Gram–Schmidt with
+/// re-orthogonalisation.
+fn row_space_split(n: usize, rows: &[Vec<f64>]) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let mut q1: Vec<Vec<f64>> = Vec::new();
+    let orth = |v: &mut Vec<f64>, basis: &[Vec<f64>]| {
+        for _ in 0..2 {
+            for q in basis {
+                let d = dot(v, q);
+                for k in 0..v.len() {
+                    v[k] -= d * q[k];
+                }
+            }
+        }
+    };
+    for r in rows {
+        let nr0 = dot(r, r).sqrt();
+        let mut v = r.clone();
+        orth(&mut v, &q1);
+        let nr = dot(&v, &v).sqrt();
+        if nr > 1e-10 * nr0.max(1e-300) {
+            q1.push(v.iter().map(|x| x / nr).collect());
+        }
+    }
+    let mut all = q1.clone();
+    let mut z = Vec::new();
+    for k in 0..n {
+        if all.len() >= n {
+            break;
+        }
+        let mut v = vec![0.0; n];
+        v[k] = 1.0;
+        orth(&mut v, &all);
+        let nr = dot(&v, &v).sqrt();
+        if nr > 1e-8 {
+            let u: Vec<f64> = v.iter().map(|x| x / nr).collect();
+            all.push(u.clone());
+            z.push(u);
+        }
+    }
+    (q1, z)
 }
 
 /// Lawson–Hanson least-distance programming: `min ‖y‖` s.t. `G·y ≥ h`
@@ -837,6 +944,7 @@ fn nnls(cols: &[Vec<f64>], f: &[f64]) -> Result<(Vec<f64>, usize), FemError> {
     let rows = f.len();
     let mut u = vec![0.0; m];
     let mut passive = vec![false; m];
+    let mut excluded = vec![false; m];
     let tol = 1e-12;
     let resid = |u: &[f64]| -> Vec<f64> {
         let mut r = f.to_vec();
@@ -858,10 +966,11 @@ fn nnls(cols: &[Vec<f64>], f: &[f64]) -> Result<(Vec<f64>, usize), FemError> {
             .map(|c| c.iter().zip(&r).map(|(a, b)| a * b).sum())
             .collect();
         let cand = (0..m)
-            .filter(|&j| !passive[j] && w[j] > tol)
+            .filter(|&j| !passive[j] && !excluded[j] && w[j] > tol)
             .max_by(|&a, &b| w[a].total_cmp(&w[b]));
         let Some(t) = cand else { break };
         passive[t] = true;
+        let mut first = true;
         loop {
             it += 1;
             if it > max_it {
@@ -872,6 +981,19 @@ fn nnls(cols: &[Vec<f64>], f: &[f64]) -> Result<(Vec<f64>, usize), FemError> {
             let pidx: Vec<usize> = (0..m).filter(|&j| passive[j]).collect();
             let sub: Vec<&Vec<f64>> = pidx.iter().map(|&j| &cols[j]).collect();
             let z = householder_lstsq(&sub, f);
+            if first {
+                first = false;
+                // Lawson–Hanson safeguard: the entering column must get a
+                // positive coefficient (else it is dependent / round-off) —
+                // exclude it until the solution changes.
+                let kt = pidx.iter().position(|&j| j == t).unwrap_or(0);
+                if z[kt] <= tol {
+                    passive[t] = false;
+                    excluded[t] = true;
+                    break;
+                }
+                excluded.iter_mut().for_each(|e| *e = false);
+            }
             if z.iter().all(|v| *v > tol) {
                 for (k, &j) in pidx.iter().enumerate() {
                     u[j] = z[k];
