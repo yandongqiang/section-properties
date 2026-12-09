@@ -273,6 +273,9 @@ pub struct StageResults {
     pub tendon_losses: Vec<TendonLossRow>,
     /// Members active at each stage end (model order).
     pub active: Vec<Vec<bool>>,
+    /// Per member (model order): `(global time of first activation, concrete
+    /// age at activation)` in days — `None` if never activated.
+    pub birth: Vec<Option<(f64, f64)>>,
 }
 
 /// Names of the CS cases (index = `DynSource::Cs` id).
@@ -295,6 +298,12 @@ impl StageResults {
     pub fn step_result(&self, step: usize) -> Option<FrameAnalysisResult3D> {
         let s = self.result.steps.get(step)?;
         Some(self.result.to_result(&s.total))
+    }
+
+    /// Concrete age (days) of member `mi` at global time `t`.
+    pub fn concrete_age(&self, mi: usize, t: f64) -> Option<f64> {
+        let (t0, a0) = (*self.birth.get(mi)?)?;
+        Some(a0 + (t - t0).max(0.0))
     }
 
     /// Label of a step.
@@ -649,6 +658,19 @@ impl EditModel {
         let result = sm
             .analyze()
             .map_err(|e| format!("construction stage analysis: {e}"))?;
+        let mut birth: Vec<Option<(f64, f64)>> = vec![None; self.members().len()];
+        for (si, st) in sm.stages.iter().enumerate() {
+            let Some(t0) = result.steps.iter().find(|s| s.stage == si).map(|s| s.time) else {
+                continue;
+            };
+            for &(m, age) in &st.activate_members {
+                if let Some(b) = birth.get_mut(m)
+                    && b.is_none()
+                {
+                    *b = Some((t0, age));
+                }
+            }
+        }
         let end = result
             .stage_ends
             .last()
@@ -680,6 +702,7 @@ impl EditModel {
             cs_cases,
             tendon_losses,
             active,
+            birth,
         }))
     }
 }
@@ -703,13 +726,13 @@ pub fn p8_demo_bridge() -> EditModel {
     let sidl = m.add_load_case("SIDL").unwrap();
     m.set_active_case(sidl).unwrap();
     for id in &ids {
-        // Pavement + barriers ≈ 45 kN/m, downward (local y = global Y here).
+        // Pavement + barriers ≈ 45 kN/m, downward (local z = global +Y).
         m.set_member_uniform_load(
             *id,
             MemberUniformLoad3D {
                 qx: 0.0,
-                qy: -45.0e3,
-                qz: 0.0,
+                qy: 0.0,
+                qz: -45.0e3,
             },
         )
         .unwrap();
@@ -778,7 +801,8 @@ pub fn p8_demo_bridge() -> EditModel {
                 name: n.into(),
                 property: "15.2-19 x4".into(),
                 members: ids.clone(),
-                axis: 1,
+                // Eccentricity along local z (up): 0.9 m below the centroid.
+                axis: 2,
                 points: vec![[0.0, 0.0], [l / 2.0, -0.9], [l, 0.0]],
                 jacking: 2,
                 ..Default::default()
@@ -835,17 +859,18 @@ mod tests {
         // Stage 1: only span 1 active.
         assert!(st.active[0].iter().filter(|x| **x).count() == 6);
         assert!(st.active[3].iter().all(|x| *x));
-        // Summation = sum of the sources.
+        // Summation = sum of the sources (index 4 = My, vertical bending
+        // with the Civil NX axes: local z up).
         let sum = &st.cs_cases[5].1;
         let parts: f64 = (0..5)
-            .map(|k| st.cs_cases[k].1.member_end_forces[10][5])
+            .map(|k| st.cs_cases[k].1.member_end_forces[10][4])
             .sum();
         assert!(
-            (parts - sum.member_end_forces[10][5]).abs()
-                < 1e-6 * sum.member_end_forces[10][5].abs().max(1.0)
+            (parts - sum.member_end_forces[10][4]).abs()
+                < 1e-6 * sum.member_end_forces[10][4].abs().max(1.0)
         );
         // Creep changes the forces of this indeterminate girder.
-        assert!(st.cs_cases[2].1.member_end_forces[10][5].abs() > 1.0);
+        assert!(st.cs_cases[2].1.member_end_forces[10][4].abs() > 1.0);
         // Tendon losses: friction + anchorage at every station, final < transfer.
         assert!(!st.tendon_losses.is_empty());
         for r in &st.tendon_losses {

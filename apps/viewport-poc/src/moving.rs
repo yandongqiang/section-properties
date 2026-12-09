@@ -1185,9 +1185,10 @@ pub fn p7_demo_bridge() -> EditModel {
     }
     for w in nodes.windows(2) {
         let id = m.add_member(w[0], w[1]).unwrap();
-        // C50: E 3.45e10, G 1.38e10; A 6.5 m², Iy (lateral) 45 m⁴,
-        // Iz (vertical) 5.2 m⁴, J 9.0 m⁴.
-        m.set_member_section(id, 3.45e10, 1.38e10, 6.5, 45.0, 5.2, 9.0)
+        // C50: E 3.45e10, G 1.38e10; A 6.5 m², J 9.0 m⁴.  Civil NX axes
+        // (β = 0): local z up, so Iy = 5.2 m⁴ carries vertical bending and
+        // Iz = 45 m⁴ the lateral bending of the 12 m wide deck.
+        m.set_member_section(id, 3.45e10, 1.38e10, 6.5, 5.2, 45.0, 9.0)
             .unwrap();
     }
     for (i, n) in sup.iter().enumerate() {

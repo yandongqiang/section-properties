@@ -287,12 +287,14 @@ fn set_member_ref_vec() {
 }
 
 #[test]
-fn default_ref_vec_is_z_axis() {
+fn default_ref_vec_follows_civil_nx_beta_zero() {
+    // Civil NX β = 0 on a horizontal +X member: local z = +Y (up), so the
+    // stored solver reference (local y) is −Z.
     let mut m = EditModel::new();
     let a = m.add_node(0.0, 0.0, 0.0).unwrap();
     let b = m.add_node(3.0, 0.0, 0.0).unwrap();
     let mid = m.add_member(a, b).unwrap();
-    assert_eq!(m.member(mid).unwrap().ref_vec, [0.0, 0.0, 1.0]);
+    assert_eq!(m.member(mid).unwrap().ref_vec, [0.0, 0.0, -1.0]);
 }
 
 // ── Support editing integration tests ───────────────────────────────

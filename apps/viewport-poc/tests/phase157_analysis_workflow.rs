@@ -600,6 +600,8 @@ fn make_mixed_load_model() -> EditModel {
     let b = m.add_node(6.0, 0.0, 0.0).unwrap();
     let mid = m.add_member(a, b).unwrap();
     m.set_member_section(mid, E, G, AREA, IY, IZ, J).unwrap();
+    // Legacy axes (ref +Z) — this check predates the Civil NX β = 0 default.
+    m.set_member_ref_vec(mid, [0.0, 0.0, 1.0]).unwrap();
     m.set_support(a, SupportSpec::fixed()).unwrap();
     m.set_support(
         b,

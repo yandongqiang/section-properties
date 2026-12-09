@@ -200,3 +200,88 @@ fn dump_demo() {
         eprintln!("  e10 I {:?} {} {} d {:.3} c {:.3} | {}", x.check, x.tag, x.load, x.demand, x.capacity, x.detail);
     }
 }
+
+fn run_model(m: EditModel) -> (Project, PscResults) {
+    let mut p = Project::empty();
+    p.load_model("p9".into(), m);
+    p.solve().unwrap();
+    let r = run(p.model.as_ref().unwrap(), p.analysis.as_ref().unwrap()).unwrap();
+    (p, r)
+}
+
+fn ng_by_check(r: &PscResults) -> Vec<(PscCheck, usize, f64)> {
+    let mut out: Vec<(PscCheck, usize, f64)> = Vec::new();
+    for x in &r.rows {
+        let ratio = if x.capacity > 0.0 { x.demand / x.capacity } else { 0.0 };
+        let ng = !x.ok();
+        match out.iter_mut().find(|o| o.0 == x.check) {
+            Some(o) => {
+                o.1 += usize::from(ng);
+                o.2 = o.2.max(ratio);
+            }
+            None => out.push((x.check, usize::from(ng), ratio)),
+        }
+    }
+    out
+}
+
+#[test]
+fn continuity_tendons_change_the_ng_count() {
+    let (_, without) = run_model(p9_demo_bridge_with(false));
+    let (_, with) = run_model(p9_demo_bridge_with(true));
+    eprintln!("NG without continuity: {} {:?}", without.n_ng(), ng_by_check(&without));
+    eprintln!("NG with continuity:    {} {:?}", with.n_ng(), ng_by_check(&with));
+    // Hogging over the piers is relieved: fewer flexure / top-fibre NGs.
+    assert!(with.n_ng() < without.n_ng(), "{} vs {}", with.n_ng(), without.n_ng());
+}
+
+#[test]
+fn shear_positions_follow_clause_5_2_8() {
+    let m = p9_demo_bridge();
+    let mut d = m.loads().psc.clone();
+    let (pos, skip) = shear_positions(&m, &d).unwrap();
+    // End supports at 0 / 100 m: 1-1 at h/2 (box depth 2.5 m → 1.25 m),
+    // snapped conservatively to the support-side end (5 m elements → the
+    // support node itself).
+    let ends: Vec<&ShearPosition> = pos.iter().filter(|p| p.kind.starts_with("1-1")).collect();
+    assert_eq!(ends.len(), 2, "{pos:?}");
+    assert!((ends[0].target - 1.25).abs() < 1e-9 && ends[0].station.abs() < 1e-9, "{ends:?}");
+    assert!((ends[1].target - 98.75).abs() < 1e-9 && (ends[1].station - 100.0).abs() < 1e-9, "{ends:?}");
+    // Interior supports (30, 70 m): 2-3 h/2 on both sides.
+    assert_eq!(pos.iter().filter(|p| p.kind.starts_with("2-3")).count(), 4, "{pos:?}");
+    // Nothing lies strictly inside h/2 = 1.25 m except the support nodes,
+    // which are the snapped positions themselves.
+    assert!(skip.is_empty(), "{skip:?}");
+    // A 6 m diaphragm half-width moves the interior positions outwards.
+    d.diaphragm_half = 6.0;
+    let (pos2, _) = shear_positions(&m, &d).unwrap();
+    let dia: Vec<&ShearPosition> = pos2.iter().filter(|p| p.kind.starts_with("2-1")).collect();
+    assert_eq!(dia.len(), 4);
+    for p in dia {
+        // 30 − 6 = 24 → element end at 25; 30 + 6 = 36 → 35.
+        assert!((p.station - p.target).abs() <= 1.0 + 1e-9, "{p:?}");
+    }
+    let (_, skip2) = shear_positions(&m, &d).unwrap();
+    // Support nodes (30, 70) are inside the 6 m diaphragm zone → skipped.
+    assert!(!skip2.is_empty());
+}
+
+#[test]
+fn construction_strength_follows_concrete_age() {
+    let (_, r) = run_model(p9_demo_bridge());
+    let rows: Vec<&PscRow> = r.rows.iter().filter(|x| x.check == PscCheck::ConstructionCompression).collect();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|x| x.detail.contains("βcc")), "{:?}", rows[0].detail);
+    // Fixed ratio when switched off.
+    let mut m = p9_demo_bridge();
+    m.edit_loads(|l| l.psc.strength_by_age = false).unwrap();
+    let (_, r2) = run_model(m);
+    assert!(r2
+        .rows
+        .iter()
+        .filter(|x| x.check == PscCheck::ConstructionCompression)
+        .all(|x| x.detail.contains("fixed 0.80")));
+    // MC90 βcc(7 d), s = 0.25 (N cement): exp(0.25·(1 − √(28/7))) = 0.7788.
+    let td = crate::prestress_data::TdMaterial::default();
+    assert!((td.mc90().beta_cc(7.0) - (0.25f64 * (1.0 - 2.0)).exp()).abs() < 1e-12);
+}

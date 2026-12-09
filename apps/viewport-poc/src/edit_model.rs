@@ -28,6 +28,89 @@ use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};
 /// reference vector is effectively parallel to the member axis.
 const PARALLEL_TOL: f64 = 1e-8;
 
+// ── Element local-axis convention (Civil NX ECS) ───────────────────────
+//
+// The app's global vertical is **+Y** (self weight acts along −Y).  Element
+// local axes follow the Midas Civil NX element coordinate system with that
+// vertical:
+//
+// * local x runs from node i to node j;
+// * local z is parallel to the section depth (H), local y to its width, so
+//   the section strong axis is local y and `Iy` (= crate `Ixx`) is the
+//   strong-axis second moment;
+// * β = 0 for a non-vertical element puts local z in the vertical plane
+//   through local x, pointing up; for a vertical element (x ∥ Y) local z is
+//   global +X.  β rotates local z about local x (right-hand rule);
+// * local y = z × x.
+//
+// The solver (`FrameElement3D`) takes a reference vector that lies in its
+// local x-y plane (z = x × ref).  The stored `ref_vec` is that solver
+// vector, so [`civil_nx_ref_vec`] returns the Civil NX local y.
+
+/// Global vertical (unit) of the app's world.
+pub const GLOBAL_UP: [f64; 3] = [0.0, 1.0, 0.0];
+
+fn v_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn v_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn v_unit(a: [f64; 3]) -> Option<[f64; 3]> {
+    let n = a[0].hypot(a[1]).hypot(a[2]);
+    (n > 0.0 && n.is_finite()).then(|| [a[0] / n, a[1] / n, a[2] / n])
+}
+
+/// Is a member with unit axis `x` "vertical" in the Civil NX sense?
+fn is_vertical(x: [f64; 3]) -> bool {
+    v_cross(x, GLOBAL_UP).iter().map(|c| c * c).sum::<f64>().sqrt() < 1e-6
+}
+
+/// Civil NX local z at β = 0 for a member along unit vector `x`.
+fn civil_nx_z0(x: [f64; 3]) -> [f64; 3] {
+    if is_vertical(x) {
+        [1.0, 0.0, 0.0]
+    } else {
+        // Component of global up normal to x (points up).
+        let d = v_dot(GLOBAL_UP, x);
+        v_unit([GLOBAL_UP[0] - d * x[0], GLOBAL_UP[1] - d * x[1], GLOBAL_UP[2] - d * x[2]])
+            .unwrap_or([1.0, 0.0, 0.0])
+    }
+}
+
+/// Solver reference vector (= Civil NX local y) for a member along `dir`
+/// (need not be unit) with Civil NX β angle `beta_deg`.
+///
+/// Returns `None` for a zero / non-finite direction.
+pub fn civil_nx_ref_vec(dir: [f64; 3], beta_deg: f64) -> Option<[f64; 3]> {
+    let x = v_unit(dir)?;
+    if !beta_deg.is_finite() {
+        return None;
+    }
+    let z0 = civil_nx_z0(x);
+    let y0 = v_cross(z0, x);
+    let (s, c) = beta_deg.to_radians().sin_cos();
+    // Rotating (y0, z0) about x by β: y = c·y0 + s·z0.
+    let y = [c * y0[0] + s * z0[0], c * y0[1] + s * z0[1], c * y0[2] + s * z0[2]];
+    // Snap round-off so stored vectors stay tidy (e.g. exactly [0,0,1]).
+    let snap = |v: f64| if v.abs() < 1e-14 { 0.0 } else { v };
+    Some([snap(y[0]), snap(y[1]), snap(y[2])])
+}
+
+/// Civil NX β angle (degrees, in (−180, 180]) implied by a stored solver
+/// reference vector on a member along `dir`.  `None` if degenerate.
+pub fn civil_nx_beta(dir: [f64; 3], ref_vec: [f64; 3]) -> Option<f64> {
+    let x = v_unit(dir)?;
+    let z = v_unit(v_cross(x, ref_vec))?;
+    let z0 = civil_nx_z0(x);
+    let y0 = v_cross(z0, x);
+    // z = c·z0 − s·y0  (β rotation about x).
+    let c = v_dot(z, z0);
+    let s = -v_dot(z, y0);
+    let b = s.atan2(c).to_degrees();
+    Some(if b <= -180.0 + 1e-12 { 180.0 } else { b })
+}
+
 // ── Identifiers ────────────────────────────────────────────────────────
 
 /// Stable node identifier.
@@ -985,7 +1068,8 @@ impl EditModel {
             id,
             node_i,
             node_j,
-            ref_vec: [0.0, 0.0, 1.0],
+            // Civil NX β = 0 (local z up, section depth vertical).
+            ref_vec: civil_nx_ref_vec([dx, dy, dz], 0.0).expect("non-zero member"),
             section: default_section(),
             density: DEFAULT_DENSITY,
             releases: [false; 6],
@@ -1116,6 +1200,53 @@ impl EditModel {
         member.ref_vec = ref_vec;
         self.bump_revision();
         Ok(())
+    }
+
+    /// Civil NX β angle (degrees) of a member, from its stored reference
+    /// vector.  `None` for an unknown member or degenerate geometry.
+    pub fn member_beta(&self, id: MemberId) -> Option<f64> {
+        let m = self.members.iter().find(|m| m.id == id)?;
+        let (pi, pj) = (self.node(m.node_i)?, self.node(m.node_j)?);
+        civil_nx_beta([pj.x - pi.x, pj.y - pi.y, pj.z - pi.z], m.ref_vec)
+    }
+
+    /// Load-time note on element axes that differ from the Civil NX β = 0
+    /// default (files written before that default, whose elements were
+    /// created with the old reference vector +Z: local z points *down* on
+    /// horizontal elements, i.e. β = 180°).  Results are unchanged — the
+    /// stored axes are kept — but local-direction loads, My / Mz signs and
+    /// the section top / bottom follow those axes.  `None` when every
+    /// non-vertical element has β = 0.
+    pub fn axis_convention_note(&self) -> Option<String> {
+        let mut flipped = Vec::new();
+        let mut other = 0usize;
+        for m in &self.members {
+            let (Some(pi), Some(pj)) = (self.node(m.node_i), self.node(m.node_j)) else { continue };
+            let dir = [pj.x - pi.x, pj.y - pi.y, pj.z - pi.z];
+            let Some(x) = v_unit(dir) else { continue };
+            if is_vertical(x) {
+                continue;
+            }
+            match civil_nx_beta(dir, m.ref_vec) {
+                Some(b) if b.abs() < 1e-6 => {}
+                Some(b) if (b.abs() - 180.0).abs() < 1e-6 => flipped.push(m.id.0),
+                _ => other += 1,
+            }
+        }
+        if flipped.is_empty() {
+            return None;
+        }
+        let list: Vec<String> = flipped.iter().take(8).map(|i| format!("{i}")).collect();
+        let more = if flipped.len() > 8 { format!(" … (+{})", flipped.len() - 8) } else { String::new() };
+        Some(format!(
+            "{} element(s) use the pre-Civil-NX local axes (β = 180°: local z down, e.g. elements {}{more}); \
+             results are unchanged. To adopt the Civil NX default (local z up) use \
+             Node/Element › Change Element Parameters › β = 0 — local-direction beam loads \
+             (qy, qz) then reverse their global direction and should be re-checked.{}",
+            flipped.len(),
+            list.join(", "),
+            if other > 0 { format!(" {other} other element(s) have a user-set β.") } else { String::new() }
+        ))
     }
 
     /// Query the reference vector of a member.
@@ -3692,7 +3823,8 @@ mod tests {
         let mut manual = sw.clone();
         manual.set_case_self_weight(LoadCaseId(0), false).unwrap();
         manual
-            .set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, 0.0, w))
+            // Civil NX β = 0: local z = +Y (up), so downward is −qz.
+            .set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, 0.0, -w))
             .unwrap();
         let manual_res = manual.to_frame_model().unwrap().solve().unwrap();
         for (x, y) in sw_res
@@ -3704,7 +3836,7 @@ mod tests {
         }
 
         // Analytic tip deflection: δ = w·L⁴ / (8·E·I) — the load resolves
-        // onto the strong axis (local y = global Z, local z = −Y) so the
+        // onto the strong axis (local z = +Y up, local y = −Z) so the
         // governing inertia is `iy`.
         let iy = sw.member(mem).unwrap().section.iy();
         let e = sw.member(mem).unwrap().section.E();
@@ -3991,7 +4123,7 @@ mod tests {
             SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), None, None]),
         )
         .unwrap();
-        m.set_member_uniform_load(beam, MemberUniformLoad3D::new(0.0, 0.0, 800.0))
+        m.set_member_uniform_load(beam, MemberUniformLoad3D::new(0.0, 0.0, -800.0))
             .unwrap();
 
         let res = m.to_frame_model().unwrap().solve().unwrap();

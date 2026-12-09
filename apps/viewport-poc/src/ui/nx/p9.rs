@@ -403,12 +403,60 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
             ui.checkbox(&mut p.external, "external tendons");
         });
         ui.end_row();
-        ui.label("f'cu in construction / fcu,k");
+        ui.label("f'cu in construction");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut p.strength_by_age, "by concrete age: f'cu = βcc(t)·fcu,k");
+            ui.label("cap βcc ≤");
+            ui.add(egui::DragValue::new(&mut p.strength_age_cap).speed(0.01).range(0.1..=1.5));
+            ui.label(theme::small("partial (MC90 βcc of the P8 TD material; JTG 3362 gives no development)"));
+            if reset(ui, !p.strength_by_age || p.strength_age_cap != 1.0) {
+                p.strength_by_age = true;
+                p.strength_age_cap = 1.0;
+            }
+        });
+        ui.end_row();
+        ui.label("f'cu fixed / fcu,k (fallback)");
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut p.construction_strength).speed(0.01).range(0.1..=1.5));
-            ui.label(theme::small("partial (7.2.3: ≥ 0.8 at stressing; stage age not used)"));
+            ui.label(theme::small("7.2.3: ≥ 0.8 at stressing — used when 'by age' is off or no TD material / stage age"));
             if reset(ui, p.construction_strength != 0.8) {
                 p.construction_strength = 0.8;
+            }
+        });
+        ui.end_row();
+        ui.label("Shear positions (5.2.8)");
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut p.shear_positions, 0, "auto (clause positions)");
+            ui.radio_value(&mut p.shear_positions, 1, "every element end");
+            ui.label("diaphragm half-width");
+            ui.add(egui::DragValue::new(&mut p.diaphragm_half).speed(0.05).range(0.0..=20.0).suffix(" m"));
+            ui.label(theme::small("verified clause text; snapped to element ends; 1-2 bent-up bars / 1-3 anchorage ends not modelled (partial)"));
+            if reset(ui, p.shear_positions != 0 || p.diaphragm_half != 0.0) {
+                p.shear_positions = 0;
+                p.diaphragm_half = 0.0;
+            }
+        });
+        ui.end_row();
+        ui.label("Extra shear positions");
+        ui.horizontal(|ui| {
+            let mut txt: String = p
+                .shear_extra
+                .iter()
+                .map(|(e, j)| format!("{e}{}", if *j { "J" } else { "I" }))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if ui
+                .add(egui::TextEdit::singleline(&mut txt).desired_width(180.0).hint_text("e.g. 12I 15J"))
+                .changed()
+            {
+                p.shear_extra = txt
+                    .split_whitespace()
+                    .filter_map(|t| {
+                        let (n, end) = t.split_at(t.len().saturating_sub(1));
+                        let j = match end { "J" | "j" => true, "I" | "i" => false, _ => return None };
+                        n.parse().ok().map(|n| (n, j))
+                    })
+                    .collect();
             }
         });
         ui.end_row();

@@ -79,6 +79,9 @@ pub struct ElementParamChange {
     /// Swap the i / j ends (direction reversal).
     pub reverse: bool,
     pub ref_vec: Option<[f64; 3]>,
+    /// Civil NX β angle (degrees); sets the reference vector from each
+    /// element's own axis (applied after `reverse`, overrides `ref_vec`).
+    pub beta: Option<f64>,
     pub density: Option<f64>,
     pub releases: Option<[bool; 6]>,
     /// Copy the section of this element onto the others.
@@ -1262,8 +1265,18 @@ impl EditModel {
                     )));
                 }
             }
+            let beta_rv = match change.beta {
+                Some(b) => {
+                    let m = self.member(id).unwrap();
+                    let axis = sub(self.node_pos(m.node_j)?, self.node_pos(m.node_i)?);
+                    Some(super::civil_nx_ref_vec(axis, b).ok_or_else(|| {
+                        EditError::InvalidRefVec(format!("β must be finite (element M{})", id.0))
+                    })?)
+                }
+                None => None,
+            };
             let m = self.members.iter_mut().find(|m| m.id == id).unwrap();
-            if let Some(rv) = change.ref_vec {
+            if let Some(rv) = beta_rv.or(change.ref_vec) {
                 m.ref_vec = rv;
             }
             if let Some(d) = change.density {

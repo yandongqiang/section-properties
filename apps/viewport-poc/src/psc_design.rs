@@ -267,7 +267,8 @@ pub struct PscDesignData {
     pub class: u8,
     /// Precast (true) / cast-in-place or mortar-jointed segments.
     pub precast: bool,
-    /// Bending plane: 1 = depth along local y (Mz, Vy), 2 = local z.
+    /// Bending plane: 2 = depth along local z (My, Vz; Civil NX default,
+    /// section depth ∥ local z), 1 = depth along local y (Mz, Vy).
     pub axis: u8,
     /// Environment class 1..=7 (I…VII, Table 6.4.2).
     pub env: u8,
@@ -288,9 +289,24 @@ pub struct PscDesignData {
     pub rebar: Vec<SectionRebar>,
     /// `(element, section)`: design section other than the analysis one.
     pub design_sections: Vec<(u32, u32)>,
-    /// f'cu during construction as a share of fcu,k (§7.2.3: ≥ 0.8 at
-    /// stressing) — partial, the stage age is not used.
+    /// Fixed f'cu during construction as a share of fcu,k (§7.2.3: ≥ 0.8
+    /// at stressing).  Used when `strength_by_age` is off, or for elements
+    /// without a time-dependent material / stage activation.
     pub construction_strength: f64,
+    /// f'cu(t) = βcc(t)·fcu,k at each construction step from the element's
+    /// concrete age (P8 TD material, MC90 βcc — JTG 3362 gives no strength
+    /// development: partial).  Default on.
+    pub strength_by_age: bool,
+    /// Upper bound of βcc(t) for f'cu (1.0 = never above fcu,k).
+    pub strength_age_cap: f64,
+    /// §5.2.8 shear-check positions: 0 = auto (clause positions, snapped to
+    /// element ends), 1 = every element end (P9 behaviour).
+    pub shear_positions: u8,
+    /// Half-width of the support diaphragm (m) — §5.2.8-2 1) interior
+    /// supports; 0 = no diaphragm (h/2 only).  User input.
+    pub diaphragm_half: f64,
+    /// Element ends always checked for shear (manual additions).
+    pub shear_extra: Vec<(u32, bool)>,
     pub checks: CheckSwitches,
     /// JTG D60 combination generator factors.
     pub d60: D60Factors,
@@ -302,7 +318,7 @@ impl Default for PscDesignData {
             members: Vec::new(),
             class: 0,
             precast: false,
-            axis: 1,
+            axis: 2,
             env: 1,
             slab: false,
             external: false,
@@ -316,6 +332,11 @@ impl Default for PscDesignData {
             rebar: Vec::new(),
             design_sections: Vec::new(),
             construction_strength: 0.8,
+            strength_by_age: true,
+            strength_age_cap: 1.0,
+            shear_positions: 0,
+            diaphragm_half: 0.0,
+            shear_extra: Vec::new(),
             checks: CheckSwitches::default(),
             d60: D60Factors::default(),
         }
@@ -364,6 +385,15 @@ impl PscDesignData {
         }
         if !(self.construction_strength > 0.0 && self.construction_strength <= 1.5) {
             return Err("construction strength ratio must be within (0, 1.5]".into());
+        }
+        if !(self.strength_age_cap > 0.0 && self.strength_age_cap <= 1.5) {
+            return Err("βcc cap must be within (0, 1.5]".into());
+        }
+        if !(self.diaphragm_half.is_finite() && self.diaphragm_half >= 0.0) {
+            return Err("diaphragm half-width must be ≥ 0".into());
+        }
+        if self.shear_positions > 1 {
+            return Err("shear position mode must be 0 (auto) or 1 (all ends)".into());
         }
         for m in &self.materials {
             for (n, v) in [("fcu,k", m.fcu_k), ("fck", m.fck), ("ftk", m.ftk), ("fcd", m.fcd), ("ftd", m.ftd), ("Ec", m.ec), ("fpk", m.fpk), ("fpd", m.fpd), ("Ep", m.ep)] {
@@ -602,16 +632,55 @@ pub fn generate_d60(model: &mut EditModel) -> Result<usize, String> {
 /// PSC box (design section), rebar, C50 design values and the D60
 /// combinations.
 pub fn p9_demo_bridge() -> EditModel {
+    p9_demo_bridge_with(true)
+}
+
+/// The P9 demo; `continuity` adds the pier-top continuity tendons C1 / C2
+/// (20 m long over the piers at 30 m and 70 m, e = +0.85 m above the
+/// centroid at the pier) stressed in a stage after the three spans.
+pub fn p9_demo_bridge_with(continuity: bool) -> EditModel {
     use crate::properties::{PscKind, PscParams};
     let mut m = crate::stage::p8_demo_bridge();
-    // The P7/P8 demo members use ref_vec +Z, i.e. local y = global +Z
-    // (horizontal) — their tendons / pavement act laterally.  Orient local
-    // y up so Iz (5.2 m⁴), the pavement qy and the tendon axis 1 are
-    // vertical for the design demo.
-    let ids: Vec<MemberId> = m.members().iter().map(|x| x.id).collect();
-    for id in &ids {
-        m.set_member_ref_vec(*id, [0.0, 1.0, 0.0]).expect("ref vec");
+    if continuity {
+        let span = |m: &EditModel, a: f64, b: f64| -> Vec<u32> {
+            m.members()
+                .iter()
+                .filter(|e| {
+                    let xi = m.node(e.node_i).unwrap().x;
+                    xi >= a - 1e-6 && xi < b - 1e-6
+                })
+                .map(|e| e.id.0)
+                .collect()
+        };
+        let (c1, c2) = (span(&m, 20.0, 40.0), span(&m, 60.0, 80.0));
+        m.edit_loads(|l| {
+            let c = &mut l.stage;
+            for (n, ids) in [("C1", c1), ("C2", c2)] {
+                c.tendons.profiles.push(crate::prestress_data::TendonProfileDef {
+                    name: n.into(),
+                    property: "15.2-19 x4".into(),
+                    members: ids,
+                    axis: 2,
+                    points: vec![[0.0, 0.0], [10.0, 0.85], [20.0, 0.0]],
+                    jacking: 2,
+                    ..Default::default()
+                });
+            }
+            let at = c.stages.len() - 1;
+            c.stages.insert(
+                at,
+                crate::stage::StageDef {
+                    name: "CS3b continuity".into(),
+                    duration: 7.0,
+                    tendons_on: vec!["C1".into(), "C2".into()],
+                    ..Default::default()
+                },
+            );
+        })
+        .expect("continuity tendons");
     }
+    // The P7/P8 demo members already use the Civil NX axes (β = 0, local z
+    // up): vertical bending is My / Vz, so the design axis is local z.
     let sid = m
         .add_section("Box 2.5 m", SectionShape::Psc(PscParams::default_of(PscKind::OneCell)))
         .expect("box section");
@@ -983,6 +1052,154 @@ fn keep_max(rows: &mut Vec<PscRow>, cand: Vec<PscRow>) {
     rows.extend(best);
 }
 
+// ── §5.2.8 shear-check positions ─────────────────────────────────────────
+
+/// One §5.2.8 position snapped to an element end of the design chain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShearPosition {
+    /// Clause item, e.g. "1-1) h/2 from end support".
+    pub kind: String,
+    /// Target station along the design chain (m).
+    pub target: f64,
+    /// Element end used (`member`, j-end?) and its station (m).
+    pub member: u32,
+    pub j_end: bool,
+    pub station: f64,
+}
+
+/// §5.2.8 positions of the design chain and the element ends *inside* the
+/// support zones (closer to a support centreline than its check position),
+/// which the clause does not check.  Clause items implemented: 1-1 (h/2 from
+/// end supports), 2-1 (diaphragm edge, `diaphragm_half`), 2-3 (h/2 also at
+/// interior supports), 1-5 / 2-2 / 1-4 (section changes: web width, depth,
+/// stirrups per section — element boundaries with a different section).
+/// Not modelled (partial): 1-2 bent-up bars, 1-3 anchorage end of tension
+/// bars.  Positions snap to the nearest element end between the support
+/// centreline and the clause position (conservative); the offset is
+/// reported so the user can divide elements to hit the position exactly.
+pub fn shear_positions(
+    model: &EditModel,
+    data: &PscDesignData,
+) -> Result<(Vec<ShearPosition>, Vec<(usize, bool)>), String> {
+    use structural_analysis::Dof3D;
+    let ids: Vec<MemberId> = data.members.iter().map(|&m| MemberId(m)).collect();
+    let chain = model.member_chain(&ids).map_err(|e| format!("{e:?}"))?;
+    // Element ends with their station along the chain.
+    let mut ends: Vec<(usize, bool, f64, f64)> = Vec::new(); // (mi, j_end, x, element mid x)
+    let mut nodes: Vec<(u32, f64, Option<u32>)> = Vec::new(); // (node, x, section of the element after)
+    let mut x = 0.0;
+    let mut secs: Vec<Option<u32>> = Vec::new();
+    for (k, &(id, forward)) in chain.iter().enumerate() {
+        let rev = !forward;
+        let mi = model.member_index(id).ok_or("chain element missing")?;
+        let m = &model.members()[mi];
+        let l = model.member_length(id).unwrap_or(0.0);
+        let (n0, n1) = if rev { (m.node_j.0, m.node_i.0) } else { (m.node_i.0, m.node_j.0) };
+        ends.push((mi, rev, x, x + l / 2.0));
+        ends.push((mi, !rev, x + l, x + l / 2.0));
+        if k == 0 {
+            nodes.push((n0, x, None));
+        }
+        nodes.push((n1, x + l, None));
+        secs.push(data.section_of(m));
+        x += l;
+    }
+    let depth_at = |mi: usize| -> f64 {
+        let m = &model.members()[mi];
+        data.section_of(m)
+            .and_then(|s| model.section_prop(SectionId(s)))
+            .and_then(|sp| design_section(&sp.shape, false))
+            .map(|d| d.gross().h() / 1e3)
+            .unwrap_or(0.0)
+    };
+    let supports: Vec<f64> = nodes
+        .iter()
+        .filter(|(n, _, _)| {
+            model
+                .support(crate::edit_model::NodeId(*n))
+                .is_some_and(|s| s.dof(Dof3D::Uy).is_some())
+        })
+        .map(|(_, x, _)| *x)
+        .collect();
+    let mut pos = Vec::new();
+    let mut skip = Vec::new();
+    let (xmin, xmax) = (
+        supports.iter().copied().fold(f64::INFINITY, f64::min),
+        supports.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+    );
+    let tol = 1e-6;
+    // Snap to the element end nearest the target on the support side
+    // (between the support centreline and the target: conservative).
+    let nearest = |target: f64, ends: &[(usize, bool, f64, f64)], side: f64, s: f64| {
+        ends.iter()
+            .filter(|e| (e.2 - s) * side >= -tol && (e.2 - target) * side <= tol && (e.3 - s) * side > 0.0)
+            .min_by(|a, b| (a.2 - target).abs().total_cmp(&(b.2 - target).abs()))
+            .copied()
+    };
+    for &s in &supports {
+        let end_support = (s - xmin).abs() < tol || (s - xmax).abs() < tol;
+        let mi = ends
+            .iter()
+            .min_by(|a, b| (a.2 - s).abs().total_cmp(&(b.2 - s).abs()))
+            .map(|e| e.0)
+            .unwrap_or(0);
+        let h = depth_at(mi);
+        let zone = if end_support { h / 2.0 } else { (h / 2.0).max(data.diaphragm_half) };
+        for side in [-1.0f64, 1.0] {
+            // End supports: only the side into the span.
+            if end_support && ((side < 0.0 && (s - xmin).abs() < tol) || (side > 0.0 && (s - xmax).abs() < tol)) {
+                continue;
+            }
+            let mut items = vec![(
+                if end_support { "1-1) h/2 from end support" } else { "2-3) h/2 from interior support" },
+                h / 2.0,
+            )];
+            if !end_support && data.diaphragm_half > 0.0 {
+                items.push(("2-1) diaphragm edge", data.diaphragm_half));
+            }
+            for (kind, d) in items {
+                let target = s + side * d;
+                if let Some(e) = nearest(target, &ends, side, s) {
+                    pos.push(ShearPosition {
+                        kind: kind.into(),
+                        target,
+                        member: model.members()[e.0].id.0,
+                        j_end: e.1,
+                        station: e.2,
+                    });
+                }
+            }
+            for e in &ends {
+                let d = (e.2 - s) * side;
+                if d > -tol && d < zone - tol && (e.3 - s) * side > 0.0 {
+                    skip.push((e.0, e.1));
+                }
+            }
+        }
+    }
+    // Section changes along the chain (web width / depth / stirrup data).
+    for k in 1..secs.len() {
+        if secs[k] != secs[k - 1] {
+            let e = ends[2 * k];
+            pos.push(ShearPosition {
+                kind: "1-4/1-5/2-2) section change".into(),
+                target: e.2,
+                member: model.members()[e.0].id.0,
+                j_end: e.1,
+                station: e.2,
+            });
+        }
+    }
+    // Snapped positions are never skipped; manual additions neither.
+    skip.retain(|(mi, j)| {
+        let id = model.members()[*mi].id.0;
+        !pos.iter().any(|p| p.member == id && p.j_end == *j) && !data.shear_extra.contains(&(id, *j))
+    });
+    skip.sort_unstable();
+    skip.dedup();
+    Ok((pos, skip))
+}
+
 // ── Run ─────────────────────────────────────────────────────────────────
 
 /// Run every enabled check for every design element end.
@@ -1006,6 +1223,21 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
         if ids.is_empty() {
             res.warnings.push(format!("No {role} combination assigned: those checks are skipped"));
         }
+    }
+    // §5.2.8 positions.
+    let (positions, shear_skip) = if data.shear_positions == 0 {
+        match shear_positions(model, data) {
+            Ok(v) => v,
+            Err(e) => {
+                res.warnings.push(format!("§5.2.8 positions not generated ({e}): shear checked at every element end"));
+                (Vec::new(), Vec::new())
+            }
+        }
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    if data.shear_positions == 0 && !positions.is_empty() {
+        res.warnings.push("§5.2.8: bent-up bar (1-2) and anchorage-end (1-3) positions are not modelled — add them as manual shear positions".into());
     }
     // Tendons per element end.
     let cs = model.construction();
@@ -1154,7 +1386,12 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     }
                     cand.push(r);
                 }
-                if data.checks.shear {
+                if data.checks.shear && !shear_skip.contains(&(mi, j_end)) {
+                    let pos_note: String = positions
+                        .iter()
+                        .filter(|p| p.member == eid && p.j_end == j_end)
+                        .map(|p| format!("; §5.2.8 {} (target {:.3} m, at {:.3} m)", p.kind, p.target, p.station))
+                        .collect();
                     let vd = c.gamma0 * (f.v + c.gamma_p2 * vp2);
                     let alpha1 = if sag { c.alpha1_simple } else { c.alpha1_continuous };
                     let same_dir = m_prim != 0.0 && m_prim.signum() == f.m.signum();
@@ -1205,7 +1442,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         sr.vu / 1e3,
                         "kN",
                         format!(
-                            "Vcs = {:.1}, Vsb = {:.1}, Vpb = {:.1} kN; α1 {:.2} α2 {:.2} α3 {:.2}; b = {:.0}, h0 = {:.0} mm, P = {:.2}, ρsv = {:.4}{note}",
+                            "Vcs = {:.1}, Vsb = {:.1}, Vpb = {:.1} kN; α1 {:.2} α2 {:.2} α3 {:.2}; b = {:.0}, h0 = {:.0} mm, P = {:.2}, ρsv = {:.4}{note}{pos_note}",
                             sr.vcs / 1e3,
                             sr.vsb / 1e3,
                             sr.vpb / 1e3,
@@ -1408,8 +1645,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
             if data.checks.construction
                 && let Some(st) = stages
             {
-                let fcu_c = data.construction_strength * fcu;
-                let (fck_c, ftk_c) = ConcreteDesign::construction(fcu_c);
+                let td = if data.strength_by_age { model.construction().member_td(model, m).map(|t| t.0) } else { None };
                 let mut cand = Vec::new();
                 for (k, step) in st.result.steps.iter().enumerate() {
                     let last = st.result.steps.get(k + 1).is_none_or(|n| n.stage != step.stage);
@@ -1422,11 +1658,19 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     let r = st.result.to_result(&step.total);
                     let Some((nc, mm, _)) = end_forces(&r, mi, j_end, axis) else { continue };
                     let label = st.step_label(k).unwrap_or_default();
+                    let (fcu_c, how) = match (&td, st.concrete_age(mi, step.time)) {
+                        (Some(td), Some(age)) => {
+                            let b = td.mc90().beta_cc(age).min(data.strength_age_cap);
+                            (b * fcu, format!("age {age:.1} d, βcc = {b:.3}"))
+                        }
+                        _ => (data.construction_strength * fcu, format!("fixed {:.2}·fcu,k", data.construction_strength)),
+                    };
+                    let (fck_c, ftk_c) = ConcreteDesign::construction(fcu_c);
                     for (tag, y) in edges {
                         let s = fibre(&g, nc, mm, y);
                         let rho = if tag == "top" { rb.top_as } else { rb.bottom_as } / g.area;
                         let kc = if class == MemberClass::Rc { c.cs_comp_rc } else { c.cs_comp };
-                        cand.push(row(PscCheck::ConstructionCompression, tag, &label, s, kc * fck_c, "MPa", format!("f'cu = {fcu_c:.1}, f'ck = {fck_c:.2} MPa")));
+                        cand.push(row(PscCheck::ConstructionCompression, tag, &label, s, kc * fck_c, "MPa", format!("f'cu = {fcu_c:.1} ({how}), f'ck = {fck_c:.2} MPa")));
                         if class != MemberClass::Rc {
                             let lim = pd::construction_tension_limit(rho, ftk_c, &c);
                             cand.push(row(PscCheck::ConstructionTension, tag, &label, -s, lim, "MPa", format!("f'tk = {ftk_c:.2} MPa, ρ = {:.3} %", rho * 100.0)));

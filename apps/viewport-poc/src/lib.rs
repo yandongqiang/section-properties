@@ -4,6 +4,8 @@
 //! [`project`] modules contain all logic that can be unit-tested without a
 //! display.  The binary (`main.rs`) wires these into an `eframe` app.
 
+#[cfg(test)]
+mod axis_convention_tests;
 pub mod app_state;
 pub mod boundary;
 pub mod camera;

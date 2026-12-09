@@ -1249,6 +1249,7 @@ impl ViewportApp {
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_else(|| "Untitled".to_string());
                 let fp = loaded.model.fingerprint();
+                let axis_note = loaded.model.axis_convention_note();
                 self.project.load_model(name, loaded.model);
                 // Restore the Section module's definition, if the file has one
                 // (files written before this feature simply won't).
@@ -1265,6 +1266,9 @@ impl ViewportApp {
                     "Project loaded from {}",
                     path.display()
                 )));
+                if let Some(note) = axis_note {
+                    self.messages.push(AppMessage::warning(note));
+                }
             }
             Err(e) => {
                 // Guide the user back to the field so a bad/stale path can be

@@ -202,6 +202,9 @@ pub struct ModelOpState {
     pub density: f64,
     pub set_ref_vec: bool,
     pub ref_vec: Vec3,
+    /// Set the Civil NX β angle instead of a raw reference vector.
+    pub set_beta: bool,
+    pub beta: f64,
     pub set_releases: bool,
     pub releases: [bool; 6],
     pub section_from: Option<u32>,
@@ -232,6 +235,8 @@ impl Default for ModelOpState {
             density: 7850.0,
             set_ref_vec: false,
             ref_vec: [0.0, 0.0, 1.0],
+            set_beta: false,
+            beta: 0.0,
             set_releases: false,
             releases: [false; 6],
             section_from: None,
@@ -452,12 +457,14 @@ pub fn run_model_op(
             let change = ElementParamChange {
                 reverse: st.reverse,
                 ref_vec: st.set_ref_vec.then(|| s.direction_from_display(st.ref_vec)),
+                beta: st.set_beta.then_some(st.beta),
                 density: st.set_density.then_some(st.density),
                 releases: st.set_releases.then_some(st.releases),
                 section_from: st.section_from.map(MemberId),
             };
             if !change.reverse
                 && change.ref_vec.is_none()
+                && change.beta.is_none()
                 && change.density.is_none()
                 && change.releases.is_none()
                 && change.section_from.is_none()
@@ -670,7 +677,8 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
             fmt_num(m.density)
         ));
         out.push_str(&format!(
-            "  Ref vector (GCS): ({}, {}, {})  Releases: {}\n",
+            "  β = {}°  Ref vector (GCS): ({}, {}, {})  Releases: {}\n",
+            model.member_beta(e).map(fmt_num).unwrap_or_else(|| "-".into()),
             fmt_num(m.ref_vec[0]),
             fmt_num(m.ref_vec[1]),
             fmt_num(m.ref_vec[2]),
@@ -1279,7 +1287,13 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             ui.label("Direction");
             ui.checkbox(&mut st.reverse, "Reverse (swap i / j)");
             ui.end_row();
-            ui.checkbox(&mut st.set_ref_vec, "Reference vector");
+            ui.checkbox(&mut st.set_beta, "Beta angle β (°)");
+            ui.horizontal(|ui| {
+                ui.add_enabled(st.set_beta, egui::DragValue::new(&mut st.beta).speed(1.0).range(-180.0..=180.0));
+                ui.label(theme::small("Civil NX: β = 0 → local z up (section depth vertical)"));
+            });
+            ui.end_row();
+            ui.checkbox(&mut st.set_ref_vec, "Reference vector (solver, local x-y plane)");
             ui.horizontal(|ui| {
                 for c in st.ref_vec.iter_mut() {
                     ui.add_enabled(st.set_ref_vec, egui::DragValue::new(c).speed(0.1));

@@ -548,7 +548,8 @@ pub struct TendonProfileDef {
     pub property: String,
     /// Ordered element chain.
     pub members: Vec<u32>,
-    /// Eccentricity axis: 1 = local y, 2 = local z.
+    /// Eccentricity axis: 2 = local z (default; Civil NX: section depth ∥
+    /// local z, positive up at β = 0), 1 = local y.
     pub axis: u8,
     /// `(x along the chain from its start, eccentricity)` (m).
     pub points: Vec<[f64; 2]>,
@@ -563,7 +564,7 @@ impl Default for TendonProfileDef {
             name: "T1".into(),
             property: String::new(),
             members: Vec::new(),
-            axis: 1,
+            axis: 2,
             points: Vec::new(),
             curve: ProfileCurve::Parabolic,
             jacking: 0,
