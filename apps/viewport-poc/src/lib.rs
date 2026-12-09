@@ -16,6 +16,7 @@ pub mod display;
 pub mod dynamics;
 pub mod edit_history;
 pub mod edit_model;
+pub mod i18n;
 pub mod loads;
 pub mod model;
 pub mod moving;

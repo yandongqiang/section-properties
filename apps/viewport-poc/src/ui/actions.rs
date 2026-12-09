@@ -74,6 +74,14 @@ impl ViewportApp {
             dark_mode: settings.dark_mode,
             settings_path,
             last_persisted_dark_mode: settings.dark_mode,
+            language_setting: {
+                // Unit tests build many apps and assert English strings: the
+                // process-wide language is only taken from settings in the
+                // real binary.
+                #[cfg(not(test))]
+                viewport_poc::i18n::set_lang(settings.ui_language());
+                settings.language.clone()
+            },
             window_size: settings.window.map(|w| [w.width, w.height]),
             ctx_menu_target: SelectionState::None,
             quick_edit: None,
@@ -117,6 +125,7 @@ impl ViewportApp {
                 .last_project_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().to_string()),
+            language: self.language_setting.clone(),
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages

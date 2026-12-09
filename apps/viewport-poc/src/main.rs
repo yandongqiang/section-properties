@@ -99,6 +99,9 @@ struct ViewportApp {
     settings_path: std::path::PathBuf,
     /// `dark_mode` value last written to the settings file.
     last_persisted_dark_mode: bool,
+    /// UI language code as stored in the settings file (`None` = never
+    /// chosen → default 中文); the live language is `viewport_poc::i18n`.
+    language_setting: Option<String>,
     /// Last observed window size (points), captured each frame for persistence.
     window_size: Option<[f32; 2]>,
     /// Entity that was under the cursor when the viewport context menu opened
@@ -488,6 +491,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             ui::theme::apply_theme(&cc.egui_ctx, settings.dark_mode);
+            ui::fonts::install(&cc.egui_ctx);
             // Change 1: round the borderless window's corners natively via DWM
             // (Windows 11).  The window exists by the time the app creator runs,
             // so its handle is looked up here; a failure is only cosmetic and is

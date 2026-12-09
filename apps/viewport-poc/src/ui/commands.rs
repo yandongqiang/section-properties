@@ -145,6 +145,8 @@ pub enum Command {
     ResultMode(ResultViewMode),
     /// Toggle the light / dark theme.
     ToggleTheme,
+    /// Switch the UI language 中文 ⇄ English (live, persisted).
+    ToggleLanguage,
     /// Switch between the MIDAS Civil NX ribbon and the classic menu bar +
     /// module strip.
     ToggleClassicChrome,
@@ -226,7 +228,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 150] = [
+    pub const ALL: [Command; 151] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -270,6 +272,7 @@ impl Command {
         Command::ResultMode(ResultViewMode::Reaction),
         Command::ResultMode(ResultViewMode::MemberEndForces),
         Command::ToggleTheme,
+        Command::ToggleLanguage,
         Command::ToggleClassicChrome,
         Command::OpenTable(super::nx::panes::TableKind::Node),
         Command::ToggleElementLabels,
@@ -423,6 +426,7 @@ impl Command {
             Command::ToggleMsaa => "view.msaa".into(),
             Command::ResultMode(m) => format!("results.mode.{}", slug(m.label())),
             Command::ToggleTheme => "view.theme".into(),
+            Command::ToggleLanguage => "view.language".into(),
             Command::ToggleClassicChrome => "view.classic_chrome".into(),
             Command::OpenTable(kind) => format!("view.table.{}", slug(kind.label())),
             Command::ToggleElementLabels => "view.element_labels".into(),
@@ -489,6 +493,7 @@ impl Command {
             Command::ToggleMsaa => "Toggle MSAA (4\u{d7})".into(),
             Command::ResultMode(m) => format!("Result View: {}", m.label()),
             Command::ToggleTheme => "Toggle Light / Dark Theme".into(),
+            Command::ToggleLanguage => "Language: 中文 / English".into(),
             Command::ToggleClassicChrome => "Civil NX Ribbon / Classic Menu".into(),
             Command::OpenTable(kind) => format!("Open {}", kind.label()),
             Command::ToggleElementLabels => "Element Numbering".into(),
@@ -552,6 +557,7 @@ impl Command {
             | Command::ToggleMsaa
             | Command::ResultMode(_)
             | Command::ToggleTheme
+            | Command::ToggleLanguage
             | Command::ToggleClassicChrome
             | Command::OpenTable(_)
             | Command::ToggleElementLabels
@@ -766,6 +772,13 @@ impl ViewportApp {
             }
             Command::ResultMode(mode) => self.display.mode = mode,
             Command::ToggleTheme => self.dark_mode = !self.dark_mode,
+            Command::ToggleLanguage => {
+                let next = viewport_poc::i18n::lang().other();
+                viewport_poc::i18n::set_lang(next);
+                self.language_setting = Some(next.code().to_string());
+                self.persist_settings();
+                ctx.request_repaint();
+            }
             Command::ToggleClassicChrome => self.classic_chrome = !self.classic_chrome,
             Command::OpenTable(kind) => self.open_table(kind),
             Command::ToggleElementLabels => {

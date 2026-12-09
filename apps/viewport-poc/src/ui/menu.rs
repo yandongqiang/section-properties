@@ -348,6 +348,10 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ToggleTheme, ctx);
             ui.close_menu();
         }
+        if ui.button(Command::ToggleLanguage.label()).clicked() {
+            app.execute_command(Command::ToggleLanguage, ctx);
+            ui.close_menu();
+        }
     });
 }
 
@@ -489,6 +493,10 @@ fn help_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.separator();
         if ui.button(theme::toggle_label(app.dark_mode)).clicked() {
             app.execute_command(Command::ToggleTheme, ctx);
+            ui.close_menu();
+        }
+        if ui.button(Command::ToggleLanguage.label()).clicked() {
+            app.execute_command(Command::ToggleLanguage, ctx);
             ui.close_menu();
         }
     });

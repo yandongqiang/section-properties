@@ -161,6 +161,8 @@ pub const TABS: &[NxTab] = &[
                             done("Software Renderer", C::RendererSoftware).note("extra (not a Civil NX command)"),
                             done("MSAA", C::ToggleMsaa).note("extra (not a Civil NX command)"),
                             done("Light / Dark", C::ToggleTheme).note("extra (not a Civil NX command)"),
+                            done("中文 / English", C::ToggleLanguage)
+                                .note("extra (not a Civil NX command)"),
                         ],
                     ),
                     panel(

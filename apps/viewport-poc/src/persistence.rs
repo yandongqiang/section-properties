@@ -1685,6 +1685,24 @@ pub struct AppSettings {
     /// path".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_project_path: Option<String>,
+    /// UI language code (`"zh"` / `"en"`).
+    ///
+    /// Additive, optional field: absent (older settings files, or a fresh
+    /// install) means the default language, Chinese; it is written only once
+    /// the user picks a language, so older files stay byte-for-byte
+    /// unchanged until then.  Unknown codes also fall back to Chinese.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+
+impl AppSettings {
+    /// The UI language these settings select (absent / unknown → 中文).
+    pub fn ui_language(&self) -> crate::i18n::Lang {
+        self.language
+            .as_deref()
+            .and_then(crate::i18n::Lang::from_code)
+            .unwrap_or(crate::i18n::Lang::Zh)
+    }
 }
 
 /// Dark chrome is the historical default.
@@ -1698,6 +1716,7 @@ impl Default for AppSettings {
             dark_mode: default_dark_mode(),
             window: None,
             last_project_path: None,
+            language: None,
         }
     }
 }
@@ -2097,6 +2116,7 @@ mod tests {
                 height: 720.0,
             }),
             last_project_path: None,
+            language: None,
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -2155,6 +2175,7 @@ mod tests {
             dark_mode: true,
             window: None,
             last_project_path: Some("D:/models/portal_frame.saproject".to_string()),
+            language: Some("en".to_string()),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -2170,6 +2191,16 @@ mod tests {
         let (legacy, warning) = load_settings_or_default(&path);
         assert!(warning.is_none());
         assert_eq!(legacy.last_project_path, None);
+        // Language: absent → 中文 (default), stored code round-trips, unknown → 中文.
+        assert_eq!(legacy.language, None);
+        assert_eq!(legacy.ui_language(), crate::i18n::Lang::Zh);
+        assert_eq!(loaded.language.as_deref(), Some("en"));
+        assert_eq!(loaded.ui_language(), crate::i18n::Lang::En);
+        let odd = AppSettings {
+            language: Some("xx".into()),
+            ..AppSettings::default()
+        };
+        assert_eq!(odd.ui_language(), crate::i18n::Lang::Zh);
 
         let _ = std::fs::remove_file(&path);
     }
@@ -2254,6 +2285,7 @@ mod tests {
                     height: 700.0,
                 }),
                 last_project_path: None,
+                language: None,
             },
         )
         .unwrap();
@@ -2408,6 +2440,7 @@ mod tests {
                 dark_mode: false,
                 window: None,
                 last_project_path: None,
+                language: None,
             },
         )
         .unwrap();
