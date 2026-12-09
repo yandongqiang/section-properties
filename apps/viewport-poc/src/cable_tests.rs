@@ -156,3 +156,19 @@ fn cable_data_round_trips_and_old_files_have_none() {
     assert!(m2.cable().element(id.0).is_none());
     assert!(m2.cable().pretensions.iter().all(|p| p.member != id.0));
 }
+
+#[test]
+fn wizard_models_solve_linearly_for_every_case() {
+    use structural_analysis::FrameSolver3D;
+    let models = [
+        cable_stayed_wizard(&CableStayedInput::default()).unwrap(),
+        suspension_wizard(&SuspensionInput::default()).unwrap(),
+    ];
+    for (k, m) in models.iter().enumerate() {
+        for case in m.load_cases() {
+            let fm = m.to_frame_model_for_case(case.id).map_err(|e| e.message()).unwrap();
+            let s = FrameSolver3D::from_model_with_axial(&fm, None).unwrap();
+            s.solve().unwrap_or_else(|e| panic!("model {k} case {}: {e}", case.name));
+        }
+    }
+}

@@ -1067,6 +1067,10 @@ pub struct ShearPosition {
     pub station: f64,
 }
 
+/// Generated §5.2.8 positions and the (design-element index, end J?) pairs
+/// they map to.
+pub type ShearPositionSet = (Vec<ShearPosition>, Vec<(usize, bool)>);
+
 /// §5.2.8 positions of the design chain and the element ends *inside* the
 /// support zones (closer to a support centreline than its check position),
 /// which the clause does not check.  Clause items implemented: 1-1 (h/2 from
@@ -1080,7 +1084,7 @@ pub struct ShearPosition {
 pub fn shear_positions(
     model: &EditModel,
     data: &PscDesignData,
-) -> Result<(Vec<ShearPosition>, Vec<(usize, bool)>), String> {
+) -> Result<ShearPositionSet, String> {
     use structural_analysis::Dof3D;
     let ids: Vec<MemberId> = data.members.iter().map(|&m| MemberId(m)).collect();
     let chain = model.member_chain(&ids).map_err(|e| format!("{e:?}"))?;

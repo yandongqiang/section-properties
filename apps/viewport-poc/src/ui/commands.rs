@@ -184,6 +184,8 @@ pub enum Command {
     Stage(super::nx::p8::StageTool),
     /// Open a PSC design dialog (P9).
     Psc(super::nx::p9::PscTool),
+    /// Open a cable / cable-bridge dialog (P10).
+    Cable(super::nx::p10::CableTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -224,7 +226,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 142] = [
+    pub const ALL: [Command; 149] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -348,6 +350,13 @@ impl Command {
         Command::Psc(super::nx::p9::PscTool::Position),
         Command::Psc(super::nx::p9::PscTool::Combinations),
         Command::Psc(super::nx::p9::PscTool::Perform),
+        Command::Cable(super::nx::p10::CableTool::Elements),
+        Command::Cable(super::nx::p10::CableTool::Pretension),
+        Command::Cable(super::nx::p10::CableTool::Nonlinear),
+        Command::Cable(super::nx::p10::CableTool::Ulf),
+        Command::Cable(super::nx::p10::CableTool::StayedWizard),
+        Command::Cable(super::nx::p10::CableTool::SuspensionWizard),
+        Command::Cable(super::nx::p10::CableTool::Backward),
         Command::Dynamics(super::nx::p6::DynTool::VibrationModes),
         Command::Dynamics(super::nx::p6::DynTool::BucklingModes),
         Command::OpenTable(super::nx::panes::TableKind::MaterialLib),
@@ -429,6 +438,7 @@ impl Command {
             Command::Moving(t) => format!("moving.{}", slug(t.label())),
             Command::Stage(t) => format!("stage.{}", slug(t.label())),
             Command::Psc(t) => format!("psc_design.{}", slug(t.label())),
+            Command::Cable(t) => format!("cable.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -494,6 +504,7 @@ impl Command {
             Command::Moving(t) => t.label().into(),
             Command::Stage(t) => t.label().into(),
             Command::Psc(t) => t.label().into(),
+            Command::Cable(t) => t.label().into(),
             Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
@@ -555,7 +566,8 @@ impl Command {
             | Command::Dynamics(_)
             | Command::Moving(_)
             | Command::Stage(_)
-            | Command::Psc(_) => CommandCategory::Edit,
+            | Command::Psc(_)
+            | Command::Cable(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -774,6 +786,7 @@ impl ViewportApp {
             Command::Moving(t) => self.open_moving_tool(t),
             Command::Stage(t) => self.open_stage_tool(t),
             Command::Psc(t) => self.open_psc_tool(t),
+            Command::Cable(t) => self.open_cable_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

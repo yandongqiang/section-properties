@@ -296,6 +296,7 @@ use super::p6::DynTool as Dt;
 use super::p7::MovingTool as Mv;
 use super::p8::StageTool as St;
 use super::p9::PscTool as Ps;
+use super::p10::CableTool as Cb;
 use super::panes::TableKind;
 use Command as C;
 use WorkModule as M;

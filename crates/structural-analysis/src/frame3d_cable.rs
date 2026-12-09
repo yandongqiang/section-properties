@@ -23,6 +23,9 @@
 //!   M(x)/H` with `H = M(x_c)/f` from the sag `f` at a control point
 //!   (uniform only: `H = wL²/(8f)`).
 
+// `!(x > 0.0)` is deliberate throughout: it also rejects NaN inputs.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
 use super::{FrameAnalysisResult3D, FrameModel3D, FrameSolver3D, member_axial_forces};
 use crate::beam_fem::FemError;
 use section_properties::fea::{SparseMatrix, solver::SolverRegistry};
@@ -559,10 +562,10 @@ pub fn solve_cable_nonlinear(
                 }
                 for (c, ev) in cables.iter().zip(&evals) {
                     for (end, nd) in [c.node_i, c.node_j].into_iter().enumerate() {
-                        for a in 0..3 {
+                        for (a, ga) in ev.g[end].iter().enumerate() {
                             let gi = nd * 6 + a;
                             if g2f[gi] != usize::MAX {
-                                r[g2f[gi]] -= ev.g[end][a];
+                                r[g2f[gi]] -= ga;
                             }
                         }
                     }
@@ -620,10 +623,10 @@ pub fn solve_cable_nonlinear(
         // cable weight (R = K·u + g − f).
         for (c, ev) in cables.iter().zip(&evals) {
             for (end, nd) in [c.node_i, c.node_j].into_iter().enumerate() {
-                for a in 0..3 {
+                for (a, ga) in ev.g[end].iter().enumerate() {
                     let gi = nd * 6 + a;
                     if solver.fixed_dofs[gi] {
-                        res.reactions[gi] += ev.g[end][a];
+                        res.reactions[gi] += ga;
                     }
                 }
             }

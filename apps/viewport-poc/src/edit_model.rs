@@ -2282,7 +2282,12 @@ impl EditModel {
         // P10: rotations of nodes connected only to cable elements.
         for nid in self.cable_only_nodes() {
             let idx = *id_to_idx.get(&nid).ok_or(EditError::NodeNotFound(nid))?;
-            for dof in [Dof3D::Rx, Dof3D::Ry, Dof3D::Rz] {
+            let planar = self.cable_only_free_axes(nid);
+            let trans = [Dof3D::Ux, Dof3D::Uy, Dof3D::Uz];
+            for dof in [Dof3D::Rx, Dof3D::Ry, Dof3D::Rz]
+                .into_iter()
+                .chain(planar.into_iter().map(|k| trans[k]))
+            {
                 model
                     .fix_dof(idx, dof, 0.0)
                     .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;

@@ -27,6 +27,9 @@
 //!
 //! Every default is GUI-editable (P10 dialogs) with reset.
 
+// `!(x > 0.0)` is deliberate throughout: it also rejects NaN inputs.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
+
 use serde::{Deserialize, Serialize};
 use structural_analysis::FrameAnalysisResult3D;
 use structural_analysis::cable::{
@@ -457,6 +460,30 @@ impl EditModel {
         out
     }
 
+    /// Global translation axes (0 = X, 1 = Y, 2 = Z) of a cable-only node
+    /// along which none of its cables has a component: a cable net in a
+    /// global plane has no stiffness normal to that plane in linear
+    /// analysis (truss), so that translation is restrained like the
+    /// rotations (Civil NX singularity auto-constraint).  A nodal load along
+    /// a restrained axis goes into the reaction.
+    pub fn cable_only_free_axes(&self, nid: NodeId) -> Vec<usize> {
+        let pos = |id: NodeId| self.nodes().iter().find(|n| n.id == id).map(|n| [n.x, n.y, n.z]);
+        let Some(p) = pos(nid) else { return Vec::new() };
+        let mut used = [false; 3];
+        for m in self.members().iter().filter(|m| m.node_i == nid || m.node_j == nid) {
+            let other = if m.node_i == nid { m.node_j } else { m.node_i };
+            let Some(q) = pos(other) else { continue };
+            let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+            let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-300);
+            for k in 0..3 {
+                if (d[k] / l).abs() > 1e-9 {
+                    used[k] = true;
+                }
+            }
+        }
+        (0..3).filter(|&k| !used[k]).collect()
+    }
+
     /// Linear initial strain of the pretension loads of `case` on `m`.
     pub(crate) fn pretension_strain(&self, m: &EditMember, case: LoadCaseId) -> f64 {
         let t: f64 = self
@@ -705,7 +732,7 @@ fn set_section(m: &mut EditModel, id: MemberId, s: &[f64; 6], density: f64) -> R
 /// Non-positive dimensions or too few cables.
 pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError> {
     let n = p.cables;
-    if n < 1 || n > 40 || !(p.side_span > 0.0 && p.main_span > 0.0 && p.pylon_height > 0.0) {
+    if !(1..=40).contains(&n) || !(p.side_span > 0.0 && p.main_span > 0.0 && p.pylon_height > 0.0) {
         return Err(op("cable-stayed wizard: spans, pylon height > 0 and 1–40 cables per side"));
     }
     let mut m = EditModel::new();
@@ -770,7 +797,8 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
                 let idx = di as i64 + sgn * (k as i64 + 1);
                 let dn = deck[idx as usize];
                 let e = m.add_member(dn, anchor)?;
-                m.set_member_section(e, p.cable_e, p.cable_e / 2.6, p.cable_area, 1e-9, 1e-9, 1e-9)?;
+                let i = round_bar_inertia(p.cable_area);
+                m.set_member_section(e, p.cable_e, p.cable_e / 2.6, p.cable_area, i, i, 2.0 * i)?;
                 m.set_member_density(e, p.cable_density)?;
                 // Side-span cables: pylon 1 left / pylon 2 right.
                 let is_side = (pi == 0 && side == 0) || (pi == 1 && side == 1);
@@ -915,9 +943,9 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
             v
         };
         let mut groups: Vec<(String, Vec<u32>)> = vec![("Pylons".into(), pylon_ids)];
-        for k in 0..n {
+        for (k, sc) in stage_cables.iter().enumerate().take(n) {
             let mut ids = seg(k);
-            ids.extend(stage_cables[k].iter().map(|e| e.0));
+            ids.extend(sc.iter().map(|e| e.0));
             groups.push((format!("Seg{}", k + 1), ids));
         }
         let _ = total;
@@ -1041,7 +1069,8 @@ pub fn suspension_wizard(p: &SuspensionInput) -> Result<EditModel, EditError> {
     let mut cables: Vec<(MemberId, u8, f64)> = Vec::new();
     let mk_cable = |m: &mut EditModel, a: NodeId, b: NodeId, area: f64| -> Result<MemberId, EditError> {
         let e = m.add_member(a, b)?;
-        m.set_member_section(e, p.cable_e, p.cable_e / 2.6, area, 1e-9, 1e-9, 1e-9)?;
+        let i = round_bar_inertia(area);
+        m.set_member_section(e, p.cable_e, p.cable_e / 2.6, area, i, i, 2.0 * i)?;
         m.set_member_density(e, p.cable_density)?;
         Ok(e)
     };
@@ -1082,6 +1111,14 @@ pub fn suspension_wizard(p: &SuspensionInput) -> Result<EditModel, EditError> {
     Ok(m)
 }
 
+/// Second moment of a solid round bar of area `a` (I = A²/(4π)).  Cable
+/// members are moment-released, so this only gives the viewport a
+/// round-bar-sized section instead of a flat plate.
+fn round_bar_inertia(a: f64) -> f64 {
+    a * a / (4.0 * std::f64::consts::PI)
+}
+
 #[cfg(test)]
 #[path = "cable_tests.rs"]
 mod tests;
+

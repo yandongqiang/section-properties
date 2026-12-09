@@ -1018,6 +1018,7 @@ pub(crate) fn result_rows(
         }
         T::InfluenceLine | T::MovingTracer => super::p7::result_rows(app, kind),
         T::TendonLoss | T::CsHistory => super::p8::result_rows(app, kind),
+        T::CableForce | T::UlfResult => super::p10::result_rows(app, kind),
         _ => (Vec::new(), Vec::new()),
     }
 }

@@ -256,9 +256,9 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Cable Bridge",
                         &[
-                            todo("Suspension Bridge", 8),
-                            todo("Suspension Bridge Form-Finding", 8),
-                            todo("Cable Stayed Bridge", 8),
+                            part("Suspension Bridge", C::Cable(Cb::SuspensionWizard), 10, "3-span single-plane wizard: towers, deck, main / side cables, vertical hangers, nonlinear DL case; every input editable with reset; no 3-D cable planes, no suspended side spans, no saddle / clamp offsets"),
+                            part("Suspension Bridge Form-Finding", C::Cable(Cb::SuspensionWizard), 10, "funicular main cable through the midspan sag under hanger loads (deck + girder weight) + cable weight per arc length (iterated, partial); H checked against wL²/(8f); catenary unstressed lengths at the form-finding H, so the nonlinear DL state reproduces the geometry (H within 0.2 %, deck |dy| 22 mm in the demo)"),
+                            part("Cable Stayed Bridge", C::Cable(Cb::StayedWizard), 10, "two-pylon single-plane fan / harp wizard: unit pretension case per symmetric cable group, ULF set-up (zero deck / pylon-top displacements, cable force ≥ Tmin, factors ≥ 0), optional forward stages; no H / A pylons, two planes, auxiliary piers"),
                         ],
                     ),
                     panel(
@@ -283,7 +283,7 @@ pub const TABS: &[NxTab] = &[
                         "General",
                         &[
                             done("Create Nodes", C::ModelTool(Op::CreateNodes)).note("coordinates + copies; also Node Table / Properties panel"),
-                            part("Create Element", C::ModelTool(Op::CreateElements), 4, "BEAM (3-D frame) only; by two points with divisions, or node i / j in the Element Table"),
+                            part("Create Element", C::ModelTool(Op::CreateElements), 4, "BEAM (3-D frame); by two points with divisions, or node i / j in the Element Table; cable type via Cable Control › Cable Elements (P10)"),
                             done("Translate Nodes", C::ModelTool(Op::TranslateNodes)).note("move or n copies at equal spacing"),
                             done("Translate Elements", C::ModelTool(Op::TranslateElements)).note("move or n copies; copies keep section / releases, not loads"),
                             done("Divide Nodes", C::ModelTool(Op::DivideNodes)).note("equal divisions between two selected nodes"),
@@ -549,7 +549,7 @@ pub const TABS: &[NxTab] = &[
                             todo("Tendon Location for Composite Section", 8),
                             part("Tendon Prestress Loads", C::Stage(St::Stages), 8, "tendons are stressed in the stage that lists them (σcon from the property); equivalent loads with friction, anchorage set, elastic shortening; time-dependent losses over the stages"),
                             todo("Prestress Beam Loads", 8),
-                            todo("Pretension Loads", 8),
+                            part("Pretension Loads", C::Cable(Cb::Pretension), 10, "per load case and cable / truss element: linear = initial strain −T/(E_eq·A), nonlinear = unstressed length shortened by T·L/(EA); undoable, saved; no external-type load case"),
                             todo("External Type Loadcase for Pretension", 8),
                             part("Approximate Estimate of Time Dependent Tendon Losses", C::OpenTable(TableKind::TendonLoss), 8, "JTG 3362 §6.2.6 / 6.2.7: σl5 with Table C.3.1 development, σl6 with σpc from prestress alone (partial); shown in the Tendon Loss table"),
                         ],
@@ -557,7 +557,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Prestress Load Tables",
                         &[
-                            part("Prestress Load Tables", C::OpenTable(TableKind::TendonProfile), 8, "tendon property / profile tables; no pretension tables").sub(&["Prestress Loads Table", "Pretension Loads Table", "Tendon Prestress Loads Table"]),
+                            part("Prestress Load Tables", C::OpenTable(TableKind::TendonProfile), 8, "tendon property / profile tables + Pretension Loads table (P10)").sub(&["Prestress Loads Table", "Pretension Loads Table", "Tendon Prestress Loads Table"]),
                         ],
                     ),
                 ],
@@ -736,7 +736,7 @@ pub const TABS: &[NxTab] = &[
                             part("Eigenvalue Analysis Control", C::Dynamics(Dt::EigenControl), 9, "shift-invert block Lanczos (default, auto / user shift) or subspace iteration + Sturm sequence check with re-solve; no Ritz vectors or frequency range"),
                             todo("Heat of Hydration Analysis Control", 9),
                             part("Moving Load Analysis Control", C::Moving(Mv::Control), 9, "impact factor μ (JTG §4.3.2 from an eigen mode / user f, or fixed), 1.2·Pk for reactions, longitudinal reduction; exact lane-load / vehicle extremes over stations"),
-                            todo("Nonlinear Analysis Control", 9),
+                            part("Nonlinear Analysis Control", C::Cable(Cb::Nonlinear), 10, "large displacement for cable systems: Newton–Raphson with equal load steps, elastic catenary (Irvine) or tension-only truss cables with updated geometry, beams linear + P-Δ outer passes; no material nonlinearity, no arc length, beams not co-rotational (partial)"),
                             part("Construction Stage Analysis Control", C::Stage(St::Control), 8, "creep / shrinkage / tendon time losses switches, log-uniform time steps; final stage → CS load cases in combinations; no nonlinear CS / tangential install / restart"),
                             todo("Boundary Change Assignment to Load Cases/Analyses", 7),
                         ],
@@ -830,7 +830,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Analysis Result Tables",
                         &[
-                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; no stress / concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
+                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; no stress / concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table (P10: Cable Force table)", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
                         ],
                     ),
                 ],
@@ -865,8 +865,10 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Cable Control",
                         &[
-                            todo("Unknown Load Factor", 8),
+                            part("Unknown Load Factor", C::Cable(Cb::Ulf), 10, "square objective Σw·x² with =, ≤, ≥, range constraints on displacements, beam forces, reactions, cable forces + factor bounds (active-set QP on the linear case results); create combination / apply factors to pretension loads; no linear / max-abs objectives, no influence-matrix table"),
                             todo("Cable Force Tuning", 8),
+                            done("Cable Elements", C::Cable(Cb::Elements)).note("extra (Civil NX: Element Type › Cable): pretension as tension at i / horizontal force / Lu; linear = Ernst equivalent truss, nonlinear = elastic catenary; Cable Element table + cable force overlay"),
+                            todo("Backward Construction Stage Analysis", 11).note("extra: dismantling analysis for cable-stayed erection; forward stages with cables + PT load groups are available (wizard)"),
                         ],
                     ),
                     panel(
@@ -1020,7 +1022,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "PSC Design",
                         &[
-                            part("Design Position", C::Psc(Ps::Position), 9, "design elements checked at both ends I / J (as Civil NX), optional design section; no §5.2.8 positions (h/2 from supports, stirrup / web changes) generated"),
+                            part("Design Position", C::Psc(Ps::Position), 9, "JTG 3362 §5.2.8 shear positions generated (h/2 from support centrelines, diaphragm edge, section-change points, conservative snap) with manual extras / every-end override; bent-up bar and anchorage points not modelled (partial)"),
                             part("PSC Design Material", C::Psc(Ps::Material), 9, "JTG 3362-2018 fck/ftk/fcd/ftd/Ec, rebar fsd/f'sd, tendon fpd/f'pd/Ep, ξb/β/εcu/ηθ — every value editable with reset + status; other codes not available").sub(&["Rebar Input for PSC Design"]),
                             part("PSC Result Diagram", C::Psc(Ps::Perform), 9, "viewport colour map of the governing demand / capacity ratio per element + legend; no per-check diagrams along the span"),
                             part("Perform Design", C::Psc(Ps::Perform), 9, "JTG 3362-2018: flexure 5.2.2-5.2.4 (polygon stress block: rect / T / box), shear 5.2.9-5.2.12 (Vcs+Vsb+Vpb, section limit), crack resistance 6.3.1 (full / A / B), principal tension 6.3.3, service stresses 7.1.5-7.1.6, tendon stress, construction 7.2.8 (CS steps), crack width 6.4 (RC / B), deflection 6.5 (ηθ, camber, pre-camber); markdown report placeholder; no torsion 5.5, no eccentric compression, no external tendons in ULS").sub(&["PSC Design Parameters", "Design Load Combinations"]),

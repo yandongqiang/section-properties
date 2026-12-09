@@ -304,10 +304,15 @@ pub enum TableKind {
     PscConstruction,
     PscCrackWidth,
     PscDeflection,
+    /// P10 cable tables.
+    CableElement,
+    PretensionLoad,
+    CableForce,
+    UlfResult,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 53] = [
+    pub const ALL: [TableKind; 57] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -361,6 +366,10 @@ impl TableKind {
         TableKind::PscConstruction,
         TableKind::PscCrackWidth,
         TableKind::PscDeflection,
+        TableKind::CableElement,
+        TableKind::PretensionLoad,
+        TableKind::CableForce,
+        TableKind::UlfResult,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -384,6 +393,8 @@ impl TableKind {
                 | TableKind::PscConstruction
                 | TableKind::PscCrackWidth
                 | TableKind::PscDeflection
+                | TableKind::CableForce
+                | TableKind::UlfResult
         )
     }
 
@@ -442,6 +453,10 @@ impl TableKind {
             TableKind::PscConstruction => "PSC Construction Stress Table",
             TableKind::PscCrackWidth => "PSC Crack Width Table",
             TableKind::PscDeflection => "PSC Deflection Table",
+            TableKind::CableElement => "Cable Element Table",
+            TableKind::PretensionLoad => "Pretension Loads Table",
+            TableKind::CableForce => "Cable Force Result Table",
+            TableKind::UlfResult => "Unknown Load Factor Result Table",
         }
     }
 }
@@ -590,8 +605,11 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::PscStress
         | TableKind::PscConstruction
         | TableKind::PscCrackWidth
-        | TableKind::PscDeflection => (Vec::new(), Vec::new()),
+        | TableKind::PscDeflection
+        | TableKind::CableForce
+        | TableKind::UlfResult => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
+        TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup
         | TableKind::CsStage
         | TableKind::TimeDependent
