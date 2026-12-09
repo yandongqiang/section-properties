@@ -233,6 +233,22 @@ pub struct ConstructionStage {
     pub activate_tendons: Vec<usize>,
     /// Additional step times (days from the stage start).
     pub extra_steps: Vec<f64>,
+    /// P10b: cables / trusses installed **with a given tension** `(member,
+    /// N)` (N, tension +; Civil NX *external* pretension / initial force
+    /// control).  They are activated *after* the stage's instantaneous step:
+    /// the tension pulls on the already active structure (without the
+    /// member), the member is then attached carrying exactly `N`, and the
+    /// stage's loads on the member itself (its self weight) follow in a
+    /// third sub-step.  This is the exact inverse of releasing a tensioned
+    /// member, so forces from [`StagedModel::analyze_backward`] reproduce the
+    /// target state when fed back here.
+    pub tension_members: Vec<(usize, f64)>,
+    /// P10b: cables / trusses installed by their **unstressed length**
+    /// `(member, L0)` (m).  Activated in the instantaneous step with the
+    /// lack-of-fit strain `ε₀ = (L0 − Lc)/L`, `Lc = L + e·(uⱼ − uᵢ)` the
+    /// current (linearised) chord at activation.  In linear analysis the
+    /// final state only depends on `L0`, not on the erection sequence.
+    pub unstressed_members: Vec<(usize, f64)>,
 }
 
 /// Staged-analysis control (Civil NX *Construction Stage Analysis Control*).
@@ -479,6 +495,21 @@ impl StagedModel {
             {
                 return bad(format!("stage {n} (#{si}): reference out of range"));
             }
+            for &(m, v) in s.tension_members.iter().chain(&s.unstressed_members) {
+                if m >= nm {
+                    return bad(format!("stage {n}: member {m} out of range"));
+                }
+                if !v.is_finite() {
+                    return bad(format!(
+                        "stage {n}: cable value of member {m} must be finite"
+                    ));
+                }
+            }
+            if let Some(&(m, _)) = s.unstressed_members.iter().find(|(_, l0)| *l0 <= 0.0) {
+                return bad(format!(
+                    "stage {n}: unstressed length of member {m} must be > 0"
+                ));
+            }
             if s.extra_steps
                 .iter()
                 .any(|&t| !(t.is_finite() && t > 0.0 && t <= s.duration))
@@ -591,6 +622,30 @@ impl StagedModel {
                     };
                 }
             }
+            // P10b: unstressed-length members (lack of fit from the current
+            // chord).
+            for &(m, l0) in &s.unstressed_members {
+                if st[m].active {
+                    continue;
+                }
+                st[m] = MemberState {
+                    active: true,
+                    cast: time - 28.0,
+                    hist: Vec::new(),
+                };
+                let (l, e) = self.chord(m)?;
+                let el = &self.base.members[m];
+                let du: f64 = (0..3)
+                    .map(|k| e[k] * (total.u[el.node_j * 6 + k] - total.u[el.node_i * 6 + k]))
+                    .sum();
+                let lc = l + du;
+                src[1].member.push(FrameMemberLoad::Thermal {
+                    member_idx: m,
+                    strain: (l0 - lc) / l,
+                    curv_z: 0.0,
+                    curv_y: 0.0,
+                });
+            }
             for &b in &s.deactivate_boundaries {
                 if bnd_active[b] {
                     bnd_active[b] = false;
@@ -642,8 +697,92 @@ impl StagedModel {
                 })
                 .collect();
             let taus: Vec<f64> = (0..nm).map(|m| time - st[m].cast).collect();
+            // P10b: loads on members tensioned in this stage wait until they
+            // are attached.
+            let tensioned: Vec<usize> = s
+                .tension_members
+                .iter()
+                .map(|&(m, _)| m)
+                .filter(|&m| !st[m].active)
+                .collect();
+            let mut deferred: [LoadPacket; 5] = Default::default();
+            if !tensioned.is_empty() {
+                for (k, p) in src.iter_mut().enumerate() {
+                    let (keep, later): (Vec<_>, Vec<_>) = p
+                        .member
+                        .drain(..)
+                        .partition(|l| !tensioned.contains(&l.member_idx()));
+                    p.member = keep;
+                    deferred[k].member = later;
+                }
+            }
             let inc = self.solve_step(&st, &bnd_active, &mods, &src, &mut template)?;
             self.record(&mut st, &taus, &inc, &src, &mut total, &mut by_src);
+            if !tensioned.is_empty() {
+                // Pull of the tensions on the structure without the members.
+                let mut pull: [LoadPacket; 5] = Default::default();
+                for &(m, n) in &s.tension_members {
+                    if !tensioned.contains(&m) {
+                        continue;
+                    }
+                    let fl = axial_end_forces(n);
+                    let fg = self.member_global(m, &fl)?;
+                    let el = &self.base.members[m];
+                    let on = |node: usize| {
+                        self.base
+                            .members
+                            .iter()
+                            .zip(&st)
+                            .any(|(e, ms)| ms.active && (e.node_i == node || e.node_j == node))
+                    };
+                    if !(on(el.node_i) && on(el.node_j)) {
+                        return Err(FemError::InvalidModel(format!(
+                            "stage {}: tensioned member {m} needs both end nodes on the active structure",
+                            s.name
+                        )));
+                    }
+                    let mut a = [0.0; 6];
+                    let mut b = [0.0; 6];
+                    for k in 0..6 {
+                        a[k] = -fg[k];
+                        b[k] = -fg[6 + k];
+                    }
+                    pull[1]
+                        .nodal
+                        .push((el.node_i, self.to_node_frame(el.node_i, a)));
+                    pull[1]
+                        .nodal
+                        .push((el.node_j, self.to_node_frame(el.node_j, b)));
+                }
+                let inc = self.solve_step(&st, &bnd_active, &mods, &pull, &mut template)?;
+                self.record(&mut st, &taus, &inc, &pull, &mut total, &mut by_src);
+                for &(m, n) in &s.tension_members {
+                    if !tensioned.contains(&m) {
+                        continue;
+                    }
+                    st[m] = MemberState {
+                        active: true,
+                        cast: time - 28.0,
+                        hist: Vec::new(),
+                    };
+                    let fl = axial_end_forces(n);
+                    total.f[m] = fl;
+                    by_src[1].f[m] = fl;
+                }
+                if deferred.iter().any(|p| !p.is_empty()) {
+                    let mods: Vec<f64> = (0..nm)
+                        .map(|m| {
+                            if st[m].active {
+                                self.ratio(m, time - st[m].cast)
+                            } else {
+                                1.0
+                            }
+                        })
+                        .collect();
+                    let inc = self.solve_step(&st, &bnd_active, &mods, &deferred, &mut template)?;
+                    self.record(&mut st, &taus, &inc, &deferred, &mut total, &mut by_src);
+                }
+            }
             steps.push(StageStep {
                 stage: si,
                 step: 0,
@@ -744,6 +883,20 @@ impl StagedModel {
             stage_ends: ends,
             template,
         })
+    }
+
+    /// Undeformed length and unit chord vector `i → j` of a member.
+    fn chord(&self, m: usize) -> Result<(f64, [f64; 3]), FemError> {
+        let el = &self.base.members[m];
+        let (pi, pj) = (&self.base.nodes[el.node_i], &self.base.nodes[el.node_j]);
+        let d = [pj.x - pi.x, pj.y - pi.y, pj.z - pi.z];
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if l <= 0.0 {
+            return Err(FemError::InvalidModel(format!(
+                "member {m} has zero length"
+            )));
+        }
+        Ok((l, [d[0] / l, d[1] / l, d[2] / l]))
     }
 
     fn restrained_by_other(&self, active: &[bool], node: usize, d: usize) -> bool {
@@ -1030,6 +1183,14 @@ impl StagedModel {
     }
 }
 
+/// Local end forces of a member carrying the axial force `n` (tension +).
+fn axial_end_forces(n: f64) -> [f64; 12] {
+    let mut f = [0.0; 12];
+    f[0] = -n;
+    f[6] = n;
+    f
+}
+
 fn append(a: &mut LoadPacket, b: &LoadPacket) {
     a.nodal.extend(b.nodal.iter().cloned());
     a.member.extend(b.member.iter().cloned());
@@ -1157,3 +1318,8 @@ pub fn tendon_packet(base: &FrameModel3D, path: &[TendonSpan]) -> Result<LoadPac
     }
     Ok(out)
 }
+
+// P10b: backward (dismantling) analysis.
+#[path = "frame3d_stage_backward.rs"]
+mod backward;
+pub use backward::{BackwardResult, BackwardStage};
