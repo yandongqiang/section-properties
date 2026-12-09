@@ -71,10 +71,11 @@ fn cable_stayed_wizard_ulf_flattens_the_deck() {
     let def = model.cable().ulf[0].clone();
     let out = model.run_ulf(&def, &an.cases).unwrap();
     eprintln!("ULF factors {:?}", out.factors);
+    // Lower bounds hold to round-off (LDP/NNLS vertex: ~1e-8 of 1e6 N ≈ 0.01 N).
     for (c, (n, v, _)) in def.constraints.iter().zip(&out.responses) {
         match c.bound {
             0 => assert!(v.abs() <= 1e-9, "{n}: {v}"),
-            2 => assert!(*v >= c.v1 * (1.0 - 1e-9), "{n}: {v}"),
+            2 => assert!(*v >= c.v1 * (1.0 - 1e-7), "{n}: {v}"),
             _ => assert!(v.abs() <= input.ulf_side_tolerance + 1e-9, "{n}: {v}"),
         }
     }
