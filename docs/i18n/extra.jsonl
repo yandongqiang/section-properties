@@ -1,0 +1,13 @@
+{"en": "Structure", "zh": "结构"}
+{"en": "Design", "zh": "设计"}
+{"en": "AASHTO", "zh": "AASHTO"}
+{"en": "CS454/20", "zh": "CS454/20"}
+{"en": "MSAA", "zh": "MSAA"}
+{"en": "RSI", "zh": "RSI"}
+{"en": "GCS / UCS", "zh": "GCS / UCS"}
+{"en": "中文 / English", "zh": "中文 / English"}
+{"en": "uniform ΔT, α from the element material", "zh": "均匀温差 ΔT，α 取自单元材料"}
+{"en": "linear two-point profile (uniform + gradient); no multi-point / self-equilibrating stresses", "zh": "两点线性分布（均匀 + 梯度）；不支持多点分布 / 自平衡应力"}
+{"en": "nodal, beam (uniform / concentrated / trapezoidal), specified displacement, nodal mass tables; no floor / pressure / summary tables", "zh": "节点荷载、梁单元荷载（均布 / 集中 / 梯形）、强制位移、节点质量表格；无楼面 / 压力 / 汇总表格"}
+{"en": "uniform / concentrated (Load panel) + trapezoidal / partial-span in local or global direction; no projected / moment loads", "zh": "均布 / 集中（荷载面板）+ 局部或整体方向的梯形 / 部分跨荷载；不支持投影荷载 / 弯矩荷载"}
+{"en": "creep / shrinkage / tendon time losses switches, log-uniform time steps; final stage → CS load cases in combinations; no nonlinear CS / tangential install / restart", "zh": "徐变 / 收缩 / 钢束时间损失开关，对数均匀时间步；最终阶段 → 组合中的施工阶段荷载工况；不支持非线性施工阶段 / 切向安装 / 重启"}

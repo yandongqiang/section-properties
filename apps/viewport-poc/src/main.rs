@@ -535,6 +535,20 @@ fn main() -> eframe::Result {
             ui::nx::p9::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::p10::apply_demo(&mut app);
+            // Debug-only screenshot hooks for the Chinese UI round:
+            // NX_TAB=<ribbon tab name> selects a tab after the demos ran;
+            // NX_OPEN=moving_code opens the moving-load code dialog.
+            #[cfg(debug_assertions)]
+            {
+                if let Ok(t) = std::env::var("NX_TAB")
+                    && let Some(i) = ui::nx::registry::tab_named(&t)
+                {
+                    app.nx_tab = i;
+                }
+                if std::env::var("NX_OPEN").as_deref() == Ok("moving_code") {
+                    app.open_moving_tool(ui::nx::p7::MovingTool::Code);
+                }
+            }
             // Phase 159-D: the right panel reopens on the mode the user left
             // it on (an additive layout field; absent → default).  The centre
             // is driven by the work module, which is not persisted.

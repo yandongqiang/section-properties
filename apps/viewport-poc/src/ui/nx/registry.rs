@@ -238,8 +238,11 @@ pub fn to_markdown() -> String {
         d + p + t
     ));
     for tab in std::iter::once(&FILE_MENU).chain(TABS.iter()) {
-        out.push_str(&format!("### {}\n\n", tab.name));
-        out.push_str("| 面板 | 命令 | 状态 | 阶段 | 现有实现 / 说明 |\n|---|---|---|---|---|\n");
+        let zh = |en: &str| viewport_poc::i18n::zh(en).unwrap_or(en).to_string();
+        out.push_str(&format!("### {} {}\n\n", tab.name, zh(tab.name)));
+        out.push_str(
+            "| 面板 | 命令 | 中文名 | 状态 | 阶段 | 现有实现 / 说明 |\n|---|---|---|---|---|---|\n",
+        );
         for (m, p, i) in tab.items() {
             {
                 let panel = if m.name.is_empty() {
@@ -270,9 +273,10 @@ pub fn to_markdown() -> String {
                 }
                 let cell = |s: &str| s.replace('|', "\\|");
                 out.push_str(&format!(
-                    "| {} | {} | {} | {} | {} |\n",
+                    "| {} | {} | {} | {} | {} | {} |\n",
                     cell(&panel),
                     cell(i.label),
+                    cell(&zh(i.label)),
                     i.status.label(),
                     phase,
                     cell(&note)
@@ -432,6 +436,48 @@ mod tests {
             .count();
         let (d, p, t) = status_counts();
         assert_eq!(rows, d + p + t);
+    }
+
+    #[test]
+    fn translation_coverage_of_the_ribbon() {
+        // Every tab / mode / panel caption and command label must have a
+        // Chinese entry; dropdown sub-items and notes are reported.
+        let zh = |s: &str| viewport_poc::i18n::zh(s).is_some();
+        let mut missing = Vec::new();
+        let (mut n, mut ok) = (0usize, 0usize);
+        let (mut ns, mut oks) = (0usize, 0usize);
+        for tab in std::iter::once(&FILE_MENU).chain(TABS.iter()) {
+            for name in std::iter::once(tab.name)
+                .chain(tab.modes.iter().map(|m| m.name).filter(|m| !m.is_empty()))
+            {
+                n += 1;
+                if zh(name) { ok += 1 } else { missing.push(name.to_string()) }
+            }
+            for (_, p, i) in tab.items() {
+                for t in [p.name, i.label] {
+                    n += 1;
+                    if zh(t) { ok += 1 } else { missing.push(t.to_string()) }
+                }
+                for t in i.sub.iter().copied().chain((!i.note.is_empty()).then_some(i.note)) {
+                    ns += 1;
+                    if zh(t) { oks += 1 } else { missing.push(format!("(sub/note) {t}")) }
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        println!(
+            "ribbon labels {ok}/{n} ({:.1} %), sub-items + notes {oks}/{ns} ({:.1} %)",
+            100.0 * ok as f64 / n as f64,
+            100.0 * oks as f64 / ns.max(1) as f64
+        );
+        for m in &missing {
+            println!("  untranslated: {m}");
+        }
+        assert!(
+            missing.iter().all(|m| m.starts_with("(sub/note)")),
+            "untranslated ribbon labels: {missing:?}"
+        );
     }
 
     /// Regenerate the feature map table:

@@ -1223,6 +1223,10 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
     let lane_fill = egui::Color32::from_rgba_unmultiplied(240, 170, 40, 40);
     let font = egui::FontId::proportional(11.0);
     if app.p7.show_lanes {
+        // Lanes usually start at the same station: stagger the name labels
+        // (one text row per lane) so parallel lanes don't print on top of
+        // each other.
+        let mut placed_labels: Vec<egui::Rect> = Vec::new();
         for lane in &model.moving().lanes {
             let pts = lane_nodes(model, lane);
             if pts.len() < 2 {
@@ -1258,13 +1262,14 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                 }
             }
             if let (Some(c), _, _) = centre[0] {
-                painter.text(
-                    c + egui::vec2(-6.0, -6.0),
-                    egui::Align2::RIGHT_BOTTOM,
-                    &lane.name,
-                    font.clone(),
-                    lane_col,
-                );
+                let galley = painter.layout_no_wrap(lane.name.clone(), font.clone(), lane_col);
+                let size = galley.size();
+                let mut r = egui::Rect::from_min_size(c + egui::vec2(-6.0 - size.x, -6.0 - size.y), size);
+                while placed_labels.iter().any(|q| q.expand(1.0).intersects(r)) {
+                    r = r.translate(egui::vec2(0.0, -(size.y + 2.0)));
+                }
+                placed_labels.push(r);
+                painter.galley(r.min, galley, lane_col);
             }
             // Travel direction arrow at the start.
             if let ((Some(a), _, _), (Some(b), _, _)) = (centre[0], centre[1]) {
