@@ -285,3 +285,43 @@ fn construction_strength_follows_concrete_age() {
     let td = crate::prestress_data::TdMaterial::default();
     assert!((td.mc90().beta_cc(7.0) - (0.25f64 * (1.0 - 2.0)).exp()).abs() < 1e-12);
 }
+
+/// P10 follow-up, item 2: §7.2.8 is a reinforcement-ratio requirement.  The
+/// row reports required ρ (demand) vs provided ρ = A's/A (capacity, %), so
+/// a too-small ρ gives a finite ratio instead of ∞.  The old demo rebar
+/// (12 000 mm², ρ = 0.181 %) fails the 7-day CS2 bottom tension at 8 ends;
+/// the P9 demo now has 14 000 mm² (ρ = 0.211 %) and passes.
+#[test]
+fn construction_tension_is_a_reinforcement_ratio_check() {
+    let mut m = p9_demo_bridge_with(true);
+    m.edit_loads(|l| l.psc.rebar[0].bottom_as = 12_000.0).unwrap();
+    let (_, old) = run_model(m);
+    let ng: Vec<&PscRow> = old.rows.iter().filter(|x| x.check == PscCheck::ConstructionTension && !x.ok()).collect();
+    assert_eq!(ng.len(), 8, "{ng:?}");
+    for x in &ng {
+        assert_eq!(x.unit, "%");
+        assert!((x.demand - 0.2).abs() < 1e-12, "{x:?}");
+        assert!(x.capacity > 0.17 && x.capacity < 0.19, "{x:?}");
+        assert!(x.ratio().is_finite() && x.ratio() < 1.2, "{x:?}");
+        assert!(x.tag == "bottom" && x.load.contains("CS2") && x.detail.contains("A's ≥"), "{x:?}");
+    }
+    let (_, now) = run_model(p9_demo_bridge_with(true));
+    assert!(now.rows.iter().filter(|x| x.check == PscCheck::ConstructionTension).all(|x| x.ok()));
+}
+
+/// P10 follow-up, item 1: with σcon = 0.75fpk and ~14 % losses σpe is
+/// already ≈ 0.65fpk, so §7.1.5 fails at every tendon apex — span tendons
+/// (14 ends) and, with C1/C2, also the pier tops (+4).  Not a calculation
+/// error: the P9 demo now uses σcon = 0.72fpk and passes.
+#[test]
+fn demo_tendon_stress_follows_the_jacking_stress() {
+    let at = |cont: bool, con: f64| {
+        let mut m = p9_demo_bridge_with(cont);
+        m.edit_loads(|l| l.stage.tendons.properties[0].con_ratio = con).unwrap();
+        let (_, r) = run_model(m);
+        r.rows.iter().filter(|x| x.check == PscCheck::TendonStress && !x.ok()).count()
+    };
+    assert_eq!(at(false, 0.75), 14);
+    assert_eq!(at(true, 0.75), 18);
+    assert_eq!(at(true, 0.72), 0);
+}

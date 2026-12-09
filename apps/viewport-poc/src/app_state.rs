@@ -211,6 +211,8 @@ pub struct AnalysisResult {
     pub stage_display: Option<(u32, FrameAnalysisResult3D)>,
     /// Geometric nonlinear cable cases (P10; `None` without).
     pub cable: Option<crate::cable::CableResults>,
+    /// Linear cable report: compressed cables + tension-only log (P10).
+    pub cable_linear: crate::cable::LinearCableReport,
     solved_revision: u64,
     solved_backend: SolverBackend,
 }
@@ -254,6 +256,7 @@ impl AnalysisResult {
             stages: None,
             stage_display: None,
             cable: None,
+            cable_linear: crate::cable::LinearCableReport::default(),
             solved_revision,
             solved_backend,
         }
@@ -858,14 +861,71 @@ impl Project {
         let p_delta = edit.run_p_delta()?;
         let axial = p_delta.as_ref().map(|p| p.axial.clone());
         let mut cases: Vec<CaseResult> = Vec::with_capacity(edit.n_load_cases());
+        let mut cable_linear = crate::cable::LinearCableReport::default();
+        let lin = edit.cable().linear.clone();
+        let tension_only = lin.tension_only && !edit.cable().elements.is_empty();
         for case in edit.load_cases() {
             let frame_model = edit
                 .to_frame_model_for_case(case.id)
                 .map_err(|e| e.message())?;
-            let mut solver = FrameSolver3D::from_model_with_axial(&frame_model, axial.as_deref())
-                .map_err(|e| format!("{e}"))?;
-            solver.set_solver(backend.to_selection());
-            let result = solver.solve().map_err(|e| format!("{e}"))?;
+            let solve = |fm: &structural_analysis::FrameModel3D| -> Result<FrameAnalysisResult3D, String> {
+                let mut solver = FrameSolver3D::from_model_with_axial(fm, axial.as_deref())
+                    .map_err(|e| format!("{e}"))?;
+                solver.set_solver(backend.to_selection());
+                solver.solve().map_err(|e| format!("{e}"))
+            };
+            let mut result = solve(&frame_model)?;
+            if tension_only {
+                // P10: tension-only iteration of the linear analysis (Civil
+                // NX Main Control Data): compressed cables keep only
+                // `slack_factor` of their stiffness; iterate until the slack
+                // set and the displacements converge.
+                let mut slack: Vec<usize> = Vec::new();
+                let mut converged = false;
+                let mut it = 0;
+                while it < lin.max_iterations {
+                    it += 1;
+                    let mut next: Vec<usize> = edit
+                        .cable_axial(&result)
+                        .into_iter()
+                        .filter(|(_, _, n)| *n < 0.0)
+                        .map(|(_, mi, _)| mi)
+                        .collect();
+                    next.sort_unstable();
+                    if next == slack {
+                        // The result was solved with exactly this slack set.
+                        converged = true;
+                        break;
+                    }
+                    slack = next;
+                    let mut fm = frame_model.clone();
+                    for &mi in &slack {
+                        fm.scale_member_moduli(mi, lin.slack_factor).map_err(|e| format!("{e}"))?;
+                    }
+                    let r = solve(&fm)?;
+                    let du: f64 = r.displacements.iter().zip(&result.displacements).map(|(a, b)| (a - b) * (a - b)).sum();
+                    let uu: f64 = r.displacements.iter().map(|a| a * a).sum();
+                    result = r;
+                    // Displacement error norm (Civil NX convergence measure).
+                    if uu > 0.0 && (du / uu).sqrt() < lin.tolerance {
+                        converged = true;
+                        break;
+                    }
+                }
+                let ids: Vec<u32> = edit
+                    .cable_axial(&result)
+                    .into_iter()
+                    .filter(|(_, mi, _)| slack.contains(mi))
+                    .map(|(m, _, _)| m)
+                    .collect();
+                cable_linear.tension_only.push(crate::cable::TensionOnlyCase {
+                    case: case.id.0,
+                    name: case.name.clone(),
+                    iterations: it,
+                    slack: ids,
+                    converged,
+                });
+            }
             cases.push(CaseResult {
                 case: case.id,
                 name: case.name.clone(),
@@ -935,6 +995,27 @@ impl Project {
         result.moving = moving;
         result.stages = stages;
         result.cable = cable;
+        // P10: compressed cables of the linear cases / combinations.
+        if !edit.cable().elements.is_empty() {
+            let pt = |c: LoadCaseId| edit.cable().pretensions.iter().any(|p| p.case == c.0);
+            let sets = result
+                .cases
+                .iter()
+                .map(|c| (c.name.clone(), pt(c.case), &c.result))
+                .chain(result.combinations.iter().map(|c| (format!("Combo {}", c.name), false, &c.result)));
+            for (name, is_pt, r) in sets {
+                let list = edit.compressed_cables(r);
+                if list.is_empty() {
+                    continue;
+                }
+                if is_pt {
+                    cable_linear.compressed_pretension.push((name, list));
+                } else {
+                    cable_linear.compressed.push((name, list));
+                }
+            }
+        }
+        result.cable_linear = cable_linear;
         self.analysis = Some(result);
 
         // Keep the display selection valid: if the previously selected case

@@ -687,6 +687,15 @@ pub fn p9_demo_bridge_with(continuity: bool) -> EditModel {
     let mid = m.materials()[0].id.0;
     let members: Vec<u32> = m.members().iter().map(|x| x.id.0).collect();
     m.edit_loads(|l| {
+        // P10 follow-up: a sensible demo design.  σcon = 0.72fpk (JTG 3362
+        // §6.1.3 allows ≤ 0.75fpk): with only ~14 % losses 0.75fpk left
+        // σpe ≈ 0.65fpk before any live-load increment, so §7.1.5 failed
+        // at every tendon apex / pier (14 → 18 NG with C1/C2).  Bottom
+        // A's 14 000 mm² gives ρ = 0.21 % ≥ 0.2 % (§7.2.8) for the 7-day
+        // CS2 bottom tension.  The P8 demo itself is unchanged.
+        for t in &mut l.stage.tendons.properties {
+            t.con_ratio = 0.72;
+        }
         let p = &mut l.psc;
         p.members = members.clone();
         p.class = 1; // Type A
@@ -698,7 +707,7 @@ pub fn p9_demo_bridge_with(continuity: bool) -> EditModel {
             top_a: 60.0,
             top_d: 16.0,
             top_c: 40.0,
-            bottom_as: 12_000.0,
+            bottom_as: 14_000.0,
             bottom_a: 60.0,
             bottom_d: 16.0,
             bottom_c: 40.0,
@@ -1676,8 +1685,31 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         let kc = if class == MemberClass::Rc { c.cs_comp_rc } else { c.cs_comp };
                         cand.push(row(PscCheck::ConstructionCompression, tag, &label, s, kc * fck_c, "MPa", format!("f'cu = {fcu_c:.1} ({how}), f'ck = {fck_c:.2} MPa")));
                         if class != MemberClass::Rc {
-                            let lim = pd::construction_tension_limit(rho, ftk_c, &c);
-                            cand.push(row(PscCheck::ConstructionTension, tag, &label, -s, lim, "MPa", format!("f'tk = {ftk_c:.2} MPa, ρ = {:.3} %", rho * 100.0)));
+                            // §7.2.8 is a reinforcement requirement: demand =
+                            // required ρ for σtct, capacity = provided ρ (%).
+                            let sig = -s;
+                            let req = pd::construction_tension_required_rho(sig, ftk_c, &c);
+                            let req_rho = req.unwrap_or(c.cs_rho_high);
+                            let need_as = req_rho * g.area;
+                            let mut r = row(
+                                PscCheck::ConstructionTension,
+                                tag,
+                                &label,
+                                req_rho * 100.0,
+                                rho * 100.0,
+                                "%",
+                                format!(
+                                    "σtct = {sig:.3} MPa (0.70f'tk = {:.3}, 1.15f'tk = {:.3}; f'tk = {ftk_c:.2} MPa), ρ = A's/A = {:.3} % \
+                                     provided, A's ≥ {need_as:.0} mm² required (A'p excluded, post-tensioned)",
+                                    c.cs_tens_low * ftk_c,
+                                    c.cs_tens_high * ftk_c,
+                                    rho * 100.0
+                                ),
+                            );
+                            if req.is_none() {
+                                r.extra_ng = Some(format!("σtct = {sig:.3} MPa > 1.15f'tk = {:.3} MPa (not permitted)", c.cs_tens_high * ftk_c));
+                            }
+                            cand.push(r);
                         }
                     }
                 }

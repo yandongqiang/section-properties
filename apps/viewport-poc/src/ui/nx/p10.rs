@@ -490,6 +490,21 @@ fn nonlinear_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel) {
         row_bool(ui, "Beam P-Δ (geometric stiffness)", &mut c.beam_geometric, def.beam_geometric, "partial: beams small-rotation");
         row_bool(ui, "Elastic catenary (else truss)", &mut c.catenary, def.catenary, CODE);
     });
+    ui.separator();
+    ui.label(egui::RichText::new("Linear analysis of cables").strong());
+    ui.label(theme::small(
+        "Civil NX: in linear analysis a cable element is an equivalent (Ernst) truss and may carry compression \
+         (a warning lists such cables). Optional tension-only iteration (Main Control Data style): compressed cables \
+         are removed and the case re-solved; such results are no longer linearly superposable.",
+    ));
+    let l = &mut d.data.linear;
+    let ld = viewport_poc::cable::LinearCableControl::default();
+    egui::Grid::new("p10_lin").num_columns(4).striped(true).show(ui, |ui| {
+        row_bool(ui, "Tension-only iteration", &mut l.tension_only, ld.tension_only, "default off = Civil NX equivalent truss");
+        row_usize(ui, "Iterations / load case", &mut l.max_iterations, ld.max_iterations, 1..=1000, "default (Civil NX: user input)");
+        row(ui, "Convergence (displacement norm)", &mut l.tolerance, ld.tolerance, "default (Civil NX: user input)");
+        row(ui, "Slack stiffness factor", &mut l.slack_factor, ld.slack_factor, "implementation choice");
+    });
 }
 
 fn bound_text(v: Option<f64>) -> String {
@@ -868,6 +883,9 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
     };
     match kind {
         T::CableForce => {
+            // Linear rows: T i / T j are the end tensions of the equivalent
+            // truss (they differ by the axial self-weight component of an
+            // inclined cable); the state uses the mean axial force.
             let header = ["Result", "Elem", "T i (N)", "T j (N)", "H (N)", "State"].map(s).to_vec();
             let mut rows = Vec::new();
             for nl in an.cable.iter().flat_map(|c| c.nonlinear.iter()) {
@@ -898,7 +916,13 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                         fmt_num(-f[0]),
                         fmt_num(f[6]),
                         s("—"),
-                        if n < 0.0 { s("compression (linear truss)") } else { s("linear") },
+                        if n < 0.0 {
+                            s("compression (linear truss)")
+                        } else if -f[0] < 0.0 || f[6] < 0.0 {
+                            s("linear (end compression from self weight)")
+                        } else {
+                            s("linear")
+                        },
                     ]);
                 }
             }

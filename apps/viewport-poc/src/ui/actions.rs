@@ -1104,6 +1104,10 @@ impl ViewportApp {
                 self.messages.push(AppMessage::info("Analysis complete."));
                 // P7: solver log of the eigen Sturm check and moving loads.
                 if let Some(a) = self.project.analysis.as_ref() {
+                    // P10: compressed cables in linear analysis / tension-only log.
+                    for (warn, msg) in a.cable_linear.messages() {
+                        self.messages.push(if warn { AppMessage::warning(msg) } else { AppMessage::info(msg) });
+                    }
                     if let Some(st) = a.dynamics.modal.as_ref().and_then(|m| m.sturm) {
                         let msg = format!(
                             "Sturm sequence check: {} eigenvalue(s) below {:.4e} rad\u{b2}/s\u{b2}, {} mode(s) found \u{2014} {}",

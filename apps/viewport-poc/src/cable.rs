@@ -257,6 +257,133 @@ impl Default for SuspensionInput {
     }
 }
 
+/// Linear analysis of cable elements (Civil NX: a cable element is an
+/// equivalent (Ernst) truss in linear analysis, so it may go into
+/// compression).  Optional tension-only iteration in the spirit of Civil NX
+/// *Main Control Data › Tension/Compression Truss Element* (iterate the
+/// linear analysis; results are then no longer linearly superposable).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinearCableControl {
+    /// Iterate each linear static case, removing compressed cables.
+    /// Default off (Civil NX: cable = equivalent truss in linear analysis).
+    pub tension_only: bool,
+    /// Number of iterations per load case.
+    pub max_iterations: usize,
+    /// Convergence tolerance (relative displacement error norm).
+    pub tolerance: f64,
+    /// Stiffness factor kept by a slack cable (keeps its nodes connected).
+    pub slack_factor: f64,
+}
+
+impl Default for LinearCableControl {
+    fn default() -> Self {
+        Self { tension_only: false, max_iterations: 20, tolerance: 1e-6, slack_factor: 1e-6 }
+    }
+}
+
+impl LinearCableControl {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=1000).contains(&self.max_iterations) {
+            return Err("linear cable control: 1–1000 iterations per load case".into());
+        }
+        if !(self.tolerance.is_finite() && self.tolerance > 0.0) {
+            return Err("linear cable control: tolerance must be > 0".into());
+        }
+        if !(self.slack_factor.is_finite() && self.slack_factor > 0.0 && self.slack_factor < 1.0) {
+            return Err("linear cable control: slack stiffness factor must be in (0, 1)".into());
+        }
+        Ok(())
+    }
+}
+
+/// Tension-only iteration record of one linear load case.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TensionOnlyCase {
+    pub case: u32,
+    pub name: String,
+    pub iterations: usize,
+    /// Cable members slack (removed) in the converged state.
+    pub slack: Vec<u32>,
+    pub converged: bool,
+}
+
+/// Linear cable report: compressed cables per result + tension-only log.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LinearCableReport {
+    /// `(result name, [(member, N)])` with mean N < 0 (compression, N).
+    pub compressed: Vec<(String, Vec<(u32, f64)>)>,
+    /// Same for load cases that carry pretension loads (unit PT cases of
+    /// the wizards compress the other cables by design; logged as info).
+    pub compressed_pretension: Vec<(String, Vec<(u32, f64)>)>,
+    pub tension_only: Vec<TensionOnlyCase>,
+}
+
+impl LinearCableReport {
+    /// Solver-log / Problems lines (warnings for compressed cables).
+    pub fn messages(&self) -> Vec<(bool, String)> {
+        let mut out = Vec::new();
+        for t in &self.tension_only {
+            out.push((
+                !t.converged,
+                format!(
+                    "Tension-only cables, case '{}': {} iteration(s), {} slack cable(s){}{}",
+                    t.name,
+                    t.iterations,
+                    t.slack.len(),
+                    if t.slack.is_empty() { String::new() } else { format!(" ({})", list_ids(&t.slack)) },
+                    if t.converged { "" } else { " \u{2014} NOT converged" }
+                ),
+            ));
+        }
+        if !self.tension_only.is_empty() {
+            out.push((
+                false,
+                "Tension-only iteration on: combinations of these cases are superposed and are not exact (Civil NX: \
+                 analyse such a combination as one load case)."
+                    .into(),
+            ));
+        }
+        if !self.compressed_pretension.is_empty() {
+            let n: usize = self.compressed_pretension.iter().map(|(_, l)| l.len()).sum();
+            out.push((
+                false,
+                format!(
+                    "{} pretension load case(s) shorten their cables and relieve others ({} compressed cable result(s)) \
+                     \u{2014} expected for unit pretension (PT) cases; only their combinations matter.",
+                    self.compressed_pretension.len(),
+                    n
+                ),
+            ));
+        }
+        for (name, list) in &self.compressed {
+            let worst = list.iter().map(|(_, n)| *n).fold(0.0_f64, f64::min);
+            let ids: Vec<u32> = list.iter().map(|(m, _)| *m).collect();
+            out.push((
+                true,
+                format!(
+                    "Linear analysis '{}': {} cable(s) in compression (min N = {:.1} kN; {}) \u{2014} cables are \
+                     equivalent trusses in linear analysis; run the geometric nonlinear analysis or enable \
+                     tension-only iteration (Cable \u{203a} Nonlinear Analysis Control).",
+                    name,
+                    list.len(),
+                    worst / 1e3,
+                    list_ids(&ids)
+                ),
+            ));
+        }
+        out
+    }
+}
+
+fn list_ids(ids: &[u32]) -> String {
+    let mut v: Vec<String> = ids.iter().take(8).map(|i| format!("E{i}")).collect();
+    if ids.len() > 8 {
+        v.push(format!("… +{}", ids.len() - 8));
+    }
+    v.join(", ")
+}
+
 /// All P10 input (stored in `LoadsData::cable`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -264,6 +391,9 @@ pub struct CableData {
     pub elements: Vec<CableDef>,
     pub pretensions: Vec<PretensionLoad>,
     pub control: NonlinearControl,
+    /// Linear analysis of cables (tension-only iteration option).
+    #[serde(skip_serializing_if = "is_default_linear")]
+    pub linear: LinearCableControl,
     pub ulf: Vec<UlfDef>,
     /// Last wizard inputs (so the dialogs reopen with them).
     pub stayed: Option<CableStayedInput>,
@@ -303,6 +433,7 @@ impl CableData {
 
     /// Validate values and references.
     pub fn validate(&self, nodes: &[u32], members: &[u32], cases: &[u32]) -> Result<(), String> {
+        self.linear.validate()?;
         for c in &self.elements {
             if !members.contains(&c.member) {
                 return Err(format!("cable element {} does not exist", c.member));
@@ -379,11 +510,38 @@ pub struct CableResults {
     pub nonlinear: Vec<NonlinearCase>,
 }
 
+fn is_default_linear(c: &LinearCableControl) -> bool {
+    *c == LinearCableControl::default()
+}
+
 fn op(e: impl Into<String>) -> EditError {
     EditError::InvalidOperation(e.into())
 }
 
 impl EditModel {
+    /// Axial force N (tension +, N) of every cable member in a linear
+    /// result: `(member id, member index, N)`.
+    pub fn cable_axial(&self, r: &FrameAnalysisResult3D) -> Vec<(u32, usize, f64)> {
+        self.cable()
+            .elements
+            .iter()
+            .filter_map(|d| {
+                let mi = self.member_index(MemberId(d.member))?;
+                let f = r.member_end_forces.get(mi)?;
+                Some((d.member, mi, 0.5 * (f[6] - f[0])))
+            })
+            .collect()
+    }
+
+    /// Compressed cables (N < −tol) of a linear result.
+    pub fn compressed_cables(&self, r: &FrameAnalysisResult3D) -> Vec<(u32, f64)> {
+        self.cable_axial(r)
+            .into_iter()
+            .filter(|(_, _, n)| *n < -1e-6 * n.abs().max(1.0))
+            .map(|(m, _, n)| (m, n))
+            .collect()
+    }
+
     pub fn cable(&self) -> &CableData {
         &self.loads().cable
     }
