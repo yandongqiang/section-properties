@@ -264,6 +264,12 @@ pub struct LoadsData {
         skip_serializing_if = "crate::stage::ConstructionData::is_default"
     )]
     pub stage: crate::stage::ConstructionData,
+    /// P9 PSC design input (JTG 3362-2018).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::psc_design::PscDesignData::is_default"
+    )]
+    pub psc: crate::psc_design::PscDesignData,
 }
 
 impl LoadsData {

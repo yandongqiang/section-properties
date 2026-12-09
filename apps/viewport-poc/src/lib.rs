@@ -19,6 +19,7 @@ pub mod prestress_data;
 pub mod persistence;
 pub mod project;
 pub mod properties;
+pub mod psc_design;
 pub mod scene;
 pub mod section_def;
 pub mod selection;
