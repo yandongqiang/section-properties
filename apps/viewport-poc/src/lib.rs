@@ -8,6 +8,7 @@
 mod axis_convention_tests;
 pub mod app_state;
 pub mod boundary;
+pub mod cable;
 pub mod camera;
 pub mod commands;
 pub mod display;

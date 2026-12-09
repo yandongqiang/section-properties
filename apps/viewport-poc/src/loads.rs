@@ -270,6 +270,10 @@ pub struct LoadsData {
         skip_serializing_if = "crate::psc_design::PscDesignData::is_default"
     )]
     pub psc: crate::psc_design::PscDesignData,
+    /// P10 cables, pretension loads, nonlinear control, unknown load
+    /// factors, bridge wizard inputs.
+    #[serde(default, skip_serializing_if = "crate::cable::CableData::is_default")]
+    pub cable: crate::cable::CableData,
 }
 
 impl LoadsData {
@@ -298,6 +302,7 @@ impl LoadsData {
     }
 
     pub fn remove_case(&mut self, case: u32) {
+        self.cable.remove_case(case);
         self.trapezoids.retain(|l| l.case != case);
         self.system_temps.retain(|l| l.case != case);
         self.element_temps.retain(|l| l.case != case);
@@ -346,6 +351,7 @@ impl LoadsData {
     }
 
     pub fn remove_member(&mut self, m: u32) {
+        self.cable.remove_member(m);
         self.moving.remove_member(m);
         self.trapezoids.retain(|l| l.member != m);
         self.element_temps.retain(|l| l.member != m);

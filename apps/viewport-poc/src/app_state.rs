@@ -179,6 +179,8 @@ pub enum ActiveResult {
     Stage,
     /// Final-stage CS case (id = index into `stage::CS_CASES`) — P8.
     CsCase,
+    /// Geometric nonlinear cable case (id = load case id) — P10.
+    Nonlinear,
 }
 
 /// Analysis result paired with the model revision and solver backend it was
@@ -207,6 +209,8 @@ pub struct AnalysisResult {
     pub stages: Option<crate::stage::StageResults>,
     /// Display copy of the selected stage step (P8).
     pub stage_display: Option<(u32, FrameAnalysisResult3D)>,
+    /// Geometric nonlinear cable cases (P10; `None` without).
+    pub cable: Option<crate::cable::CableResults>,
     solved_revision: u64,
     solved_backend: SolverBackend,
 }
@@ -249,6 +253,7 @@ impl AnalysisResult {
             moving: None,
             stages: None,
             stage_display: None,
+            cable: None,
             solved_revision,
             solved_backend,
         }
@@ -315,6 +320,13 @@ impl AnalysisResult {
                 .cs_cases
                 .get(id.0 as usize)
                 .map(|(_, r)| r),
+            ActiveResult::Nonlinear => self
+                .cable
+                .as_ref()?
+                .nonlinear
+                .iter()
+                .find(|c| c.case == id.0)
+                .map(|c| &c.result),
         }
     }
 
@@ -742,6 +754,19 @@ impl Project {
                 let s = a.stages.as_ref()?;
                 s.cs_cases.get(self.active_result_id.0 as usize)?.0.clone()
             }
+            ActiveResult::Nonlinear => {
+                let c = a
+                    .cable
+                    .as_ref()?
+                    .nonlinear
+                    .iter()
+                    .find(|c| c.case == self.active_result_id.0)?;
+                format!(
+                    "NL {}{}",
+                    c.name,
+                    if c.converged { "" } else { " (not converged)" }
+                )
+            }
         })
     }
 
@@ -854,6 +879,8 @@ impl Project {
         let moving = edit.run_moving(backend.to_selection(), dynamics.modal.as_ref())?;
         // P8: construction stages (final-stage CS cases enter combinations).
         let stages = edit.run_stages()?;
+        // P10: geometric nonlinear cable cases.
+        let cable = edit.run_cable_nonlinear()?;
 
         // Combinations by linear superposition (exact for linear analysis).
         let mut combinations: Vec<ComboResult> = Vec::with_capacity(edit.n_combinations());
@@ -907,6 +934,7 @@ impl Project {
         result.dynamics = dynamics;
         result.moving = moving;
         result.stages = stages;
+        result.cable = cable;
         self.analysis = Some(result);
 
         // Keep the display selection valid: if the previously selected case

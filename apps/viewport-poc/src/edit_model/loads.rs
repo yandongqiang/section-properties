@@ -58,6 +58,7 @@ impl EditModel {
         let combos: Vec<u32> = self.combinations.iter().map(|c| c.id.0).collect();
         data.validate(&nodes, &members, &cases, &combos)
             .map_err(op)?;
+        data.cable.validate(&nodes, &members, &cases).map_err(op)?;
         for s in &data.settlements {
             self.check_settlement_restrained(NodeId(s.node), &s.disp)?;
         }

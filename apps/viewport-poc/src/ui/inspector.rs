@@ -631,6 +631,12 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     v.push((ActiveResult::CsCase, k as u32, n.clone()));
                 }
             }
+            // P10: geometric nonlinear cable cases.
+            if let Some(cr) = &a.cable {
+                for c in &cr.nonlinear {
+                    v.push((ActiveResult::Nonlinear, c.case, format!("NL: {}", c.name)));
+                }
+            }
             for c in &a.combinations {
                 if c.min.is_some() {
                     v.push((

@@ -237,3 +237,18 @@ fn funicular_shape_uniform_and_hangers() {
     // A single hanger gives no sag at a support control point → error.
     assert!(funicular_shape(l, 0.0, 0.0, &[(100.0, p)], 0.0, f, &xs).is_err());
 }
+
+#[test]
+fn taut_catenary_converges_without_round_off_floor() {
+    // Suspension main-cable segment: H/w ≈ 5900 m ≫ chord (20 m).
+    let (ea, w, lh, ly, h) = (4.875e10, 19.6e3, 20.0, 7.6, 1.16e8);
+    let l0 = Catenary::l0_for_horizontal(ea, w, lh, ly, h).unwrap();
+    let st = Catenary { l0, ea, w }.solve(lh, ly, None).unwrap();
+    assert!((st.f1 - h).abs() < 1e-7 * h, "H {}", st.f1);
+    let ([gx, gy], _) = Catenary { l0, ea, w }.geometry(st.f1, st.f2);
+    assert!((gx - lh).abs() < 1e-11 && (gy - ly).abs() < 1e-11);
+    // Elastic estimate of L0 (sag negligible): chord / (1 + T/EA).
+    let chord = (lh * lh + ly * ly).sqrt();
+    let t_mean = 0.5 * (st.t_i + st.t_j);
+    assert!((l0 - chord / (1.0 + t_mean / ea)).abs() < 1e-5, "L0 {l0}");
+}

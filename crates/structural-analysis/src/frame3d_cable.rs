@@ -78,12 +78,25 @@ impl Catenary {
         let b = f2 - w * l0;
         let t2 = (f1 * f1 + f2 * f2).sqrt();
         let t1 = (f1 * f1 + b * b).sqrt();
-        let ash = (f2 / f1).asinh() - (b / f1).asinh();
+        // Cancellation-free forms (taut cables, H/w ≫ chord): with
+        // a = F2/F1, c = B/F1 and a − c = wL0/F1,
+        //   asinh a − asinh c = asinh(a√(1+c²) − c√(1+a²)),
+        //   (T2 − T1)/w = L0 (F2 + B)/(T1 + T2),
+        //   F2/T2 − B/T1 = F1² wL0 (F2 + B) / ((F2 T1 + B T2) T1 T2).
+        let (a, c) = (f2 / f1, b / f1);
+        let (p, q) = (a * (1.0 + c * c).sqrt(), c * (1.0 + a * a).sqrt());
+        let arg = if a * c > 0.0 { (w * l0 / f1) * (a + c) / (p + q) } else { p - q };
+        let ash = arg.asinh();
+        let sdiff = if f2 * b > 0.0 {
+            f1 * f1 * w * l0 * (f2 + b) / ((f2 * t1 + b * t2) * t1 * t2)
+        } else {
+            f2 / t2 - b / t1
+        };
         let lh = f1 * l0 / ea + f1 / w * ash;
-        let ly = f2 * l0 / ea - w * l0 * l0 / (2.0 * ea) + (t2 - t1) / w;
-        let a11 = l0 / ea + (ash - f2 / t2 + b / t1) / w;
-        let a12 = f1 / w * (1.0 / t2 - 1.0 / t1);
-        let a22 = l0 / ea + (f2 / t2 - b / t1) / w;
+        let ly = f2 * l0 / ea - w * l0 * l0 / (2.0 * ea) + l0 * (f2 + b) / (t1 + t2);
+        let a11 = l0 / ea + (ash - sdiff) / w;
+        let a12 = -f1 * l0 * (f2 + b) / ((t1 + t2) * t1 * t2);
+        let a22 = l0 / ea + sdiff / w;
         ([lh, ly], [[a11, a12], [a12, a22]])
     }
 
@@ -114,8 +127,18 @@ impl Catenary {
                 self.l0, self.ea, self.w
             )));
         }
-        let (mut f1, mut f2) = guess.filter(|g| g.0 > 0.0).unwrap_or_else(|| self.initial_guess(lh, ly));
+        match self.solve_from(lh, ly, guess.filter(|g| g.0 > 0.0).unwrap_or_else(|| self.initial_guess(lh, ly))) {
+            Ok(s) => Ok(s),
+            // A stale previous state can lie outside the convergence basin.
+            Err(e) if guess.is_some() => self.solve_from(lh, ly, self.initial_guess(lh, ly)).map_err(|_| e),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn solve_from(&self, lh: f64, ly: f64, start: (f64, f64)) -> Result<CatenaryState, FemError> {
+        let (mut f1, mut f2) = start;
         let scale = lh.abs() + ly.abs();
+        let mut best: Option<(f64, CatenaryState)> = None;
         for it in 0..100 {
             let ([gh, gy], a) = self.geometry(f1, f2);
             let (rh, ry) = (gh - lh, gy - ly);
@@ -132,8 +155,29 @@ impl Catenary {
                     iterations: it,
                 });
             }
+            let res = rh.abs() + ry.abs();
+            if res.is_finite() && best.as_ref().is_none_or(|(r, _)| res < *r) {
+                let b = f2 - self.w * self.l0;
+                best = Some((
+                    res,
+                    CatenaryState { f1, f2, t_i: (f1 * f1 + b * b).sqrt(), t_j: (f1 * f1 + f2 * f2).sqrt(), k, iterations: it },
+                ));
+            }
             let mut d1 = -(k[0][0] * rh + k[0][1] * ry);
             let mut d2 = -(k[1][0] * rh + k[1][1] * ry);
+            // Very taut cables: the residual stagnates at the round-off of
+            // the H/w terms; accept a converged force increment.
+            if it > 3 && d1.abs() <= 1e-13 * f1 && d2.abs() <= 1e-13 * (f1 + f2.abs()) {
+                let b = f2 - self.w * self.l0;
+                return Ok(CatenaryState {
+                    f1,
+                    f2,
+                    t_i: (f1 * f1 + b * b).sqrt(),
+                    t_j: (f1 * f1 + f2 * f2).sqrt(),
+                    k,
+                    iterations: it,
+                });
+            }
             // Keep F1 positive (damped step).
             while f1 + d1 <= 0.0 {
                 d1 *= 0.5;
@@ -141,6 +185,12 @@ impl Catenary {
             }
             f1 += d1;
             f2 += d2;
+        }
+        // Round-off floor of very taut cables (H/w ≫ chord).
+        if let Some((r, st)) = best
+            && r <= 1e-9 * scale
+        {
+            return Ok(st);
         }
         Err(FemError::SolverError {
             source: section_properties::fea::solver::SolverError::SingularMatrix("catenary".into()),
@@ -191,11 +241,22 @@ impl Catenary {
             return Err(FemError::InvalidInput("target force must be > 0".into()));
         }
         let chord = (lh * lh + ly * ly).sqrt();
-        let (mut lo, mut hi) = (chord * 0.5, chord * 1.5);
         let val = |l0: f64| -> Result<f64, FemError> { Ok(f(&Catenary { l0, ea, w }.solve(lh, ly, None)?)) };
-        if val(lo)? < target || val(hi)? > target {
+        // Bracket: start just below the elastic estimate and widen (a
+        // strongly over-stretched trial is avoided — its catenary is
+        // needlessly ill-conditioned).
+        let mut lo = chord / (1.0 + 4.0 * target / ea);
+        let mut hi = chord * 1.5;
+        while val(lo)? < target {
+            lo = chord - 2.0 * (chord - lo);
+            if lo < 0.5 * chord {
+                return Err(FemError::InvalidInput(format!("force {target} N not reachable for this chord")));
+            }
+        }
+        if val(hi)? > target {
             return Err(FemError::InvalidInput(format!("force {target} N not reachable for this chord")));
         }
+        hi = hi.max(lo);
         for _ in 0..200 {
             let mid = 0.5 * (lo + hi);
             if val(mid)? > target {
@@ -300,7 +361,25 @@ struct CableEval {
     state: Option<(f64, f64)>,
 }
 
-fn eval_cable(c: &CableElement3D, xi: [f64; 3], xj: [f64; 3], wscale: f64, guess: Option<(f64, f64)>) -> Result<CableEval, FemError> {
+/// Whether a cable uses the catenary formulation: decided once from the
+/// reference geometry (a switch during the iterations would move the
+/// cable weight between distributed and lumped); near-vertical cables
+/// (horizontal projection < 1e-3 of the chord, e.g. hangers) use the truss.
+fn uses_catenary(c: &CableElement3D, xi: [f64; 3], xj: [f64; 3]) -> bool {
+    let d = [xj[0] - xi[0], xj[1] - xi[1], xj[2] - xi[2]];
+    let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let lh = (d[0] * d[0] + d[2] * d[2]).sqrt();
+    c.formulation == CableFormulation::Catenary && c.w > 0.0 && lh > 1e-3 * l
+}
+
+fn eval_cable(
+    c: &CableElement3D,
+    catenary: bool,
+    xi: [f64; 3],
+    xj: [f64; 3],
+    wscale: f64,
+    guess: Option<(f64, f64)>,
+) -> Result<CableEval, FemError> {
     let d = [xj[0] - xi[0], xj[1] - xi[1], xj[2] - xi[2]];
     let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     if !(l > 0.0) {
@@ -308,8 +387,7 @@ fn eval_cable(c: &CableElement3D, xi: [f64; 3], xj: [f64; 3], wscale: f64, guess
     }
     let lh = (d[0] * d[0] + d[2] * d[2]).sqrt();
     let w = c.w * wscale;
-    let catenary = c.formulation == CableFormulation::Catenary && w > 0.0 && lh > 1e-6 * l;
-    if catenary {
+    if catenary && w > 0.0 && lh > 0.0 {
         let cat = Catenary { l0: c.l0, ea: c.ea, w };
         let st = cat.solve(lh, d[1], guess)?;
         let h = [d[0] / lh, 0.0, d[2] / lh];
@@ -431,16 +509,8 @@ pub fn solve_cable_nonlinear(
         let coords: Vec<[f64; 3]> = model.nodes.iter().map(|p| [p.x, p.y, p.z]).collect();
         // Lumped weight of truss-formulated cables (external, −Y).
         let mut f_cw = vec![0.0; n];
-        for c in cables {
-            let lh = {
-                let (a, b) = (coords[c.node_i], coords[c.node_j]);
-                ((b[0] - a[0]).powi(2) + (b[2] - a[2]).powi(2)).sqrt()
-            };
-            let l = {
-                let (a, b) = (coords[c.node_i], coords[c.node_j]);
-                ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt()
-            };
-            let cat = c.formulation == CableFormulation::Catenary && c.w > 0.0 && lh > 1e-6 * l;
+        let cat_of: Vec<bool> = cables.iter().map(|c| uses_catenary(c, coords[c.node_i], coords[c.node_j])).collect();
+        for (c, &cat) in cables.iter().zip(&cat_of) {
             if !cat {
                 f_cw[c.node_i * 6 + 1] -= 0.5 * c.w * c.l0;
                 f_cw[c.node_j * 6 + 1] -= 0.5 * c.w * c.l0;
@@ -478,7 +548,7 @@ pub fn solve_cable_nonlinear(
                 evals.clear();
                 for (k, c) in cables.iter().enumerate() {
                     let pos = |nd: usize| [coords[nd][0] + u[nd * 6], coords[nd][1] + u[nd * 6 + 1], coords[nd][2] + u[nd * 6 + 2]];
-                    let ev = eval_cable(c, pos(c.node_i), pos(c.node_j), lam, states[k])?;
+                    let ev = eval_cable(c, cat_of[k], pos(c.node_i), pos(c.node_j), lam, states[k])?;
                     states[k] = ev.state;
                     evals.push(ev);
                 }
@@ -689,7 +759,7 @@ pub fn solve_unknown_load_factors(
             a[n + r][dim] = b * s;
         }
         let sol = dense_solve(a).ok_or_else(|| {
-            FemError::InvalidInput("unknown load factor: constraints are inconsistent or linearly dependent".into())
+            FemError::InvalidInput("unknown load factor: the constraints cannot be met together with the factor bounds (infeasible) or are linearly dependent".into())
         })?;
         let x = &sol[..n];
         // Multipliers of active inequalities (≥ 0 at the optimum).

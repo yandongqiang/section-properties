@@ -2235,11 +2235,16 @@ impl EditModel {
             let nj = *id_to_idx
                 .get(&member.node_j)
                 .ok_or(EditError::NodeNotFound(member.node_j))?;
+            // P10: cable elements → equivalent truss (Ernst modulus,
+            // moments released).
+            let (section, releases) = self
+                .cable_frame_section(member)
+                .unwrap_or((member.section, member.releases));
             let idx = model
-                .add_member(ni, nj, member.section, member.ref_vec)
+                .add_member(ni, nj, section, member.ref_vec)
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
             model
-                .set_member_releases(idx, EndReleases3D::from_array(member.releases))
+                .set_member_releases(idx, EndReleases3D::from_array(releases))
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
             if let Some(taper) = self.member_taper(member)? {
                 model
@@ -2271,6 +2276,16 @@ impl EditModel {
                             .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
                     }
                 }
+            }
+        }
+
+        // P10: rotations of nodes connected only to cable elements.
+        for nid in self.cable_only_nodes() {
+            let idx = *id_to_idx.get(&nid).ok_or(EditError::NodeNotFound(nid))?;
+            for dof in [Dof3D::Rx, Dof3D::Ry, Dof3D::Rz] {
+                model
+                    .fix_dof(idx, dof, 0.0)
+                    .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
             }
         }
 
@@ -2329,6 +2344,17 @@ impl EditModel {
 
         // P5 loads: trapezoidal / partial beam loads, temperatures.
         self.apply_p5_loads(&mut model, case, &member_id_to_idx)?;
+        // P10 pretension loads: initial strain −T/(E·A).
+        if !self.loads.cable.pretensions.is_empty() {
+            for (idx, member) in self.members.iter().enumerate() {
+                let eps = self.pretension_strain(member, case);
+                if eps != 0.0 {
+                    model
+                        .add_thermal_load(idx, eps, 0.0, 0.0)
+                        .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+                }
+            }
+        }
 
         // Self weight: a global −Y line load of `w = ρ·g·A` per member length,
         // resolved into the member's (constant) local axes.  For a vertical
