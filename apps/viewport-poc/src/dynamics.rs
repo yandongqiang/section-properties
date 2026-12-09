@@ -802,7 +802,6 @@ impl EditModel {
                     max_iterations: e.max_iterations as usize,
                     method: e.method.to_solver(),
                     shift: e.shift,
-                    ..EigenOptions::default()
                 },
             )
             .map_err(|e| format!("eigenvalue analysis: {e}"))?;

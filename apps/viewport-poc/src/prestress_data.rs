@@ -531,6 +531,9 @@ impl Default for TendonProfileDef {
     }
 }
 
+/// Stage tendons, their names and the loss table rows.
+pub type StageTendonSet = (Vec<StageTendon>, Vec<String>, Vec<TendonLossRow>);
+
 /// Tendon input.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -601,7 +604,7 @@ impl TendonProfileDef {
                 CrateProfile::polyline(&p.iter().map(|q| (q[0], q[1], 0.0)).collect::<Vec<_>>())
             }
             ProfileCurve::Parabolic => {
-                if p.len() % 2 == 0 {
+                if p.len().is_multiple_of(2) {
                     return Err(format!(
                         "Tendon '{}': parabolic profile needs an odd number of points (triples)",
                         self.name
@@ -667,7 +670,7 @@ impl TendonData {
         model: &EditModel,
         base: &FrameModel3D,
         cs: &ConstructionData,
-    ) -> Result<(Vec<StageTendon>, Vec<String>, Vec<TendonLossRow>), String> {
+    ) -> Result<StageTendonSet, String> {
         let mut out = Vec::new();
         let mut names = Vec::new();
         let mut rows = Vec::new();

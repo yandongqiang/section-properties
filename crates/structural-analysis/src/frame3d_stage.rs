@@ -52,6 +52,7 @@ pub trait TimeDependentLaw: std::fmt::Debug + Send + Sync {
 
 /// A boundary condition owned by a boundary group.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum StageBoundary {
     /// Restrained DOFs `[ux, uy, uz, rx, ry, rz]` of a node (value 0).
     Fix { node: usize, dofs: [bool; 6] },
@@ -857,9 +858,9 @@ impl StagedModel {
             let mut mk = m.clone();
             for (n, f) in &p.nodal {
                 if node_on[*n] {
-                    for d in 0..6 {
-                        if f[d] != 0.0 {
-                            mk.nodal_forces.push((*n, d, f[d]));
+                    for (d, &fd) in f.iter().enumerate() {
+                        if fd != 0.0 {
+                            mk.nodal_forces.push((*n, d, fd));
                         }
                     }
                 }

@@ -801,16 +801,15 @@ fn stages_ui(
     ));
     if let Some(r) = res {
         let lasts = r.stage_last_steps();
-        if let Some(&step) = lasts.get(sel) {
-            if ui
+        if let Some(&step) = lasts.get(sel)
+            && ui
                 .button(format!(
                     "Show results at the end of {}",
                     r.stage_names.get(sel).cloned().unwrap_or_default()
                 ))
                 .clicked()
-            {
-                *select = Some((ActiveResult::Stage, step as u32));
-            }
+        {
+            *select = Some((ActiveResult::Stage, step as u32));
         }
     }
     let _ = model;

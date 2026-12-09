@@ -499,8 +499,8 @@ impl EditModel {
             let mut newly = Vec::new();
             if si == 0 {
                 let age0 = s.elements_on.first().map_or(28.0, |a| a.age);
-                for m in 0..nm {
-                    if !grouped_mem[m] {
+                for (m, &grouped) in grouped_mem.iter().enumerate().take(nm) {
+                    if !grouped {
                         st.activate_members.push((m, age0));
                         newly.push(m);
                     }
