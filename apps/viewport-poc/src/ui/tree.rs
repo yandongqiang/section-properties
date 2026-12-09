@@ -18,6 +18,8 @@ use super::icons;
 use super::layout;
 use super::theme;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
 
 /// Smallest the left panel may be dragged.  Keeps the resize handle grabbable.
 const TREE_MIN_WIDTH: f32 = 180.0;
@@ -55,8 +57,8 @@ pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
             // Compact panel header: leading glyph + label + trailing Hide.
             theme::panel_header(ui, icons::panel_left, "Tree Menu", |ui| {
                 if ui
-                    .button("\u{25c0} Hide")
-                    .on_hover_text("Hide the Project panel")
+                    .button(tr("\u{25c0} Hide"))
+                    .on_hover_text(tr("Hide the Project panel"))
                     .clicked()
                 {
                     app.left_panel_collapsed = true;
@@ -77,7 +79,7 @@ pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
             // push this section below the fold and make it unreachable.
             project_file_section(app, ui);
             ui.separator();
-            ui.label(theme::header("Model Explorer"));
+            ui.label(theme::header(tr("Model Explorer")));
 
             let selection = app.selected.clone();
             let mut clicked: Option<SelectionState> = None;
@@ -92,7 +94,7 @@ pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
                         edit_prop = super::nx::p3::works_properties_branch(ui, model);
                     });
             } else {
-                ui.label("No model loaded");
+                ui.label(tr("No model loaded"));
             }
 
             if let Some((target, drag)) = dropped {
@@ -153,7 +155,7 @@ fn nodes_branch(
     selection: &SelectionSet,
     clicked: &mut Option<SelectionState>,
 ) {
-    egui::CollapsingHeader::new(format!("Nodes ({})", model.n_nodes()))
+    egui::CollapsingHeader::new(trf!("Nodes ({})", "节点 ({})", model.n_nodes()))
         .default_open(true)
         .show(ui, |ui| {
             for node in model.nodes() {
@@ -191,7 +193,7 @@ fn members_branch(
     clicked: &mut Option<SelectionState>,
     dropped: &mut Option<(viewport_poc::edit_model::MemberId, super::nx::p3::PropDrag)>,
 ) {
-    egui::CollapsingHeader::new(format!("Members ({})", model.n_members()))
+    egui::CollapsingHeader::new(trf!("Members ({})", "构件 ({})", model.n_members()))
         .default_open(true)
         .show(ui, |ui| {
             for member in model.members() {
@@ -251,7 +253,7 @@ fn supports_branch(
         .iter()
         .filter_map(|n| model.support(n.id).map(|s| (n.id, s.label())))
         .collect();
-    egui::CollapsingHeader::new(format!("Supports ({})", supported.len()))
+    egui::CollapsingHeader::new(trf!("Supports ({})", "支承 ({})", supported.len()))
         .default_open(false)
         .show(ui, |ui| {
             for (id, label) in supported {
@@ -306,7 +308,7 @@ fn loads_branch(
         .collect();
     let total = nodal.len() + uniform.len() + points.iter().map(|(_, l)| l.len()).sum::<usize>();
 
-    egui::CollapsingHeader::new(format!("Loads ({total})"))
+    egui::CollapsingHeader::new(trf!("Loads ({total})", "荷载（{total}）"))
         .default_open(false)
         .show(ui, |ui| {
             for (id, spec) in &nodal {
@@ -357,14 +359,14 @@ fn loads_branch(
 fn project_file_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = super::theme::TextPalette::for_theme(app.dark_mode);
     let reveal = app.focus_project_path;
-    egui::CollapsingHeader::new("Project file")
+    egui::CollapsingHeader::new(tr("Project file"))
         .default_open(false)
         .open(reveal.then_some(true))
         .show(ui, |ui| {
-            ui.label("File path:");
+            ui.label(tr("File path:"));
             let response = ui.add(
                 egui::TextEdit::singleline(&mut app.file_path_input)
-                    .hint_text("path to a .saproject file"),
+                    .hint_text(tr("path to a .saproject file")),
             );
             if app.focus_project_path {
                 response.request_focus();
@@ -372,20 +374,20 @@ fn project_file_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 app.focus_project_path = false;
             }
             ui.horizontal(|ui| {
-                if ui.button("Open").clicked() {
+                if ui.button(tr("Open")).clicked() {
                     app.request_open();
                 }
-                if ui.button("Save").clicked() {
+                if ui.button(tr("Save")).clicked() {
                     app.do_save();
                 }
-                if ui.button("Save As").clicked() {
+                if ui.button(tr("Save As")).clicked() {
                     app.do_save_as();
                 }
             });
             if app.is_dirty() {
-                ui.label(egui::RichText::new("\u{26a0} Unsaved changes").color(text.stale));
+                ui.label(egui::RichText::new(tr("\u{26a0} Unsaved changes")).color(text.stale));
             } else if app.project_path.is_some() {
-                ui.label(egui::RichText::new("\u{2713} Saved").color(text.ok));
+                ui.label(egui::RichText::new(tr("\u{2713} Saved")).color(text.ok));
             }
         });
 }

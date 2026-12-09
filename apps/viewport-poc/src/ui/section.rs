@@ -31,6 +31,9 @@ use viewport_poc::selection::SelectionState;
 
 use super::theme::{TextPalette, ViewportPalette};
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// Persistent Section-module state (shape definition + cached results).
 #[derive(Default)]
@@ -151,13 +154,13 @@ impl SectionEditorState {
             self.torsion = None;
             self.torsion_for = None;
             self.torsion_error = Some(msg.to_string());
-            return Some(AppMessage::error(format!("Section torsion: {msg}")));
+            return Some(AppMessage::error(trf!("Section torsion: {msg}", "截面扭转：{msg}")));
         };
         if generation != self.torsion_generation || def != self.def {
             return None; // stale result for a superseded definition
         }
         let failed = self.apply_torsion_result(def, result);
-        failed.map(|e| AppMessage::error(format!("Section torsion: {e}")))
+        failed.map(|e| AppMessage::error(trf!("Section torsion: {e}", "截面扭转：{e}")))
     }
 
     /// Store a torsion result (or error) for `def`.
@@ -245,9 +248,9 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let pal = ViewportPalette::for_theme(app.dark_mode);
     let text = TextPalette::for_theme(app.dark_mode);
 
-    ui.heading("Section");
+    ui.heading(tr("Section"));
     ui.label(
-        egui::RichText::new("Cross-section library \u{2014} compute and bind to a member")
+        egui::RichText::new(tr("Cross-section library \u{2014} compute and bind to a member"))
             .color(text.help),
     );
     ui.separator();
@@ -271,7 +274,7 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
     if let Some(err) = app.section_editor.geometry_error.clone() {
         if app.section_editor.reported_error.as_ref() != Some(&err) {
             app.messages
-                .push(AppMessage::error(format!("Section: {err}")));
+                .push(AppMessage::error(trf!("Section: {err}", "截面：{err}")));
             app.section_editor.reported_error = Some(err);
         }
     } else {
@@ -281,12 +284,12 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.separator();
 
     // ── Preview ─────────────────────────────────────────────────────────
-    ui.label(egui::RichText::new("Preview").strong());
+    ui.label(egui::RichText::new(tr("Preview")).strong());
     match app.section_editor.geometry.as_ref() {
         Some(cache) => draw_preview(ui, cache, pal),
         None => {
             egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.label(egui::RichText::new("(no valid geometry to preview)").color(text.error));
+                ui.label(egui::RichText::new(tr("(no valid geometry to preview)")).color(text.error));
             });
         }
     }
@@ -303,17 +306,17 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
 }
 
 fn shape_controls(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextPalette) {
-    egui::CollapsingHeader::new("Shape")
+    egui::CollapsingHeader::new(tr("Shape"))
         .default_open(true)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Type:");
+                ui.label(tr("Type:"));
                 let before = state.def.kind;
                 egui::ComboBox::from_id_salt("section_kind")
-                    .selected_text(before.label())
+                    .selected_text(trs(before.label()))
                     .show_ui(ui, |ui| {
                         for kind in SectionKind::ALL {
-                            ui.selectable_value(&mut state.def.kind, kind, kind.label());
+                            ui.selectable_value(&mut state.def.kind, kind, trs(kind.label()));
                         }
                     });
                 if state.def.kind != before {
@@ -322,7 +325,7 @@ fn shape_controls(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextP
                 }
             });
 
-            ui.label(format!("Designation: {}", state.def.designation()));
+            ui.label(trf!("Designation: {}", "名称：{}", state.def.designation()));
             ui.add_space(4.0);
 
             let p = &mut state.def.params;
@@ -352,7 +355,7 @@ fn shape_controls(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextP
                 }
             });
             ui.label(
-                egui::RichText::new("Dimensions in mm; properties in SI (m², m⁴).")
+                egui::RichText::new(tr("Dimensions in mm; properties in SI (m², m⁴)."))
                     .color(text.help),
             );
         });
@@ -370,20 +373,20 @@ fn dim(ui: &mut egui::Ui, label: &str, value: &mut f64) {
 }
 
 fn material_controls(state: &mut SectionEditorState, ui: &mut egui::Ui) {
-    egui::CollapsingHeader::new("Material")
+    egui::CollapsingHeader::new(tr("Material"))
         .default_open(true)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Preset:");
+                ui.label(tr("Preset:"));
                 let before = state.def.material.preset;
                 egui::ComboBox::from_id_salt("section_material")
-                    .selected_text(before.label())
+                    .selected_text(trs(before.label()))
                     .show_ui(ui, |ui| {
                         for preset in MaterialPreset::ALL {
                             ui.selectable_value(
                                 &mut state.def.material.preset,
                                 preset,
-                                preset.label(),
+                                trs(preset.label()),
                             );
                         }
                     });
@@ -436,7 +439,7 @@ fn material_controls(state: &mut SectionEditorState, ui: &mut egui::Ui) {
 }
 
 fn property_table(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextPalette) {
-    ui.label(egui::RichText::new("Properties").strong());
+    ui.label(egui::RichText::new(tr("Properties")).strong());
 
     if let Some(err) = state.geometry_error.clone() {
         ui.label(egui::RichText::new(format!("\u{26a0} {err}")).color(text.error));
@@ -452,9 +455,9 @@ fn property_table(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextP
         .spacing([10.0, 3.0])
         .striped(true)
         .show(ui, |ui| {
-            ui.strong("Property");
-            ui.strong("SI");
-            ui.strong("Other");
+            ui.strong(tr("Property"));
+            ui.strong(tr("SI"));
+            ui.strong(tr("Other"));
             ui.end_row();
 
             row(
@@ -511,7 +514,7 @@ fn property_table(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextP
     if computing {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(egui::RichText::new("Computing torsion (J)\u{2026}").color(text.help));
+            ui.label(egui::RichText::new(tr("Computing torsion (J)\u{2026}")).color(text.help));
         });
     } else {
         match state.current_torsion().copied() {
@@ -537,7 +540,7 @@ fn property_table(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextP
                     });
             }
             None => {
-                ui.label(egui::RichText::new("J (torsion): not computed").color(text.stale));
+                ui.label(egui::RichText::new(tr("J (torsion): not computed")).color(text.stale));
             }
         }
         if let Some(err) = state.torsion_error.clone() {
@@ -554,7 +557,7 @@ fn property_table(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextP
         "Compute torsion (J)"
     };
     let enabled = !computing && state.geometry.is_some();
-    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+    if ui.add_enabled(enabled, egui::Button::new(trs(label))).clicked() {
         let ctx = ui.ctx().clone();
         state.start_torsion(ctx);
     }
@@ -564,12 +567,12 @@ fn property_table(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextP
         } else {
             "Solved by the warping FEM in the background; the UI stays responsive."
         };
-        ui.label(egui::RichText::new(note).color(text.help));
+        ui.label(egui::RichText::new(trs(note)).color(text.help));
     }
 }
 
 fn row(ui: &mut egui::Ui, name: &str, si: String, other: String) {
-    ui.label(name);
+    ui.label(trs(name));
     ui.monospace(si);
     ui.monospace(other);
     ui.end_row();
@@ -578,10 +581,10 @@ fn row(ui: &mut egui::Ui, name: &str, si: String, other: String) {
 // ── Binding ─────────────────────────────────────────────────────────────
 
 fn bind_controls(app: &mut ViewportApp, ui: &mut egui::Ui, text: TextPalette) {
-    ui.label(egui::RichText::new("Bind to member").strong());
+    ui.label(egui::RichText::new(tr("Bind to member")).strong());
 
     let Some(props) = app.section_editor.geometry.as_ref().map(|g| g.props) else {
-        ui.label(egui::RichText::new("(fix the geometry error first)").color(text.error));
+        ui.label(egui::RichText::new(tr("(fix the geometry error first)")).color(text.error));
         return;
     };
     let torsion = app.section_editor.current_torsion().copied();
@@ -592,15 +595,15 @@ fn bind_controls(app: &mut ViewportApp, ui: &mut egui::Ui, text: TextPalette) {
     };
 
     let ready = target.is_some() && torsion.is_some();
-    let response = ui.add_enabled(ready, egui::Button::new("Apply to selected member"));
+    let response = ui.add_enabled(ready, egui::Button::new(tr("Apply to selected member")));
 
     if target.is_none() {
         response
             .clone()
-            .on_disabled_hover_text("Select a member in the viewport or tree first.");
+            .on_disabled_hover_text(tr("Select a member in the viewport or tree first."));
     } else if torsion.is_none() {
         response.clone().on_disabled_hover_text(
-            "Press \u{201c}Compute torsion (J)\u{201d} first \u{2014} the member needs a positive J.",
+            tr("Press \u{201c}Compute torsion (J)\u{201d} first \u{2014} the member needs a positive J."),
         );
     }
 
@@ -610,7 +613,7 @@ fn bind_controls(app: &mut ViewportApp, ui: &mut egui::Ui, text: TextPalette) {
 
     ui.label(
         egui::RichText::new(
-            "Writes E, G, A, Iy, Iz, J into the member's section (visible/tweakable on the Model tab).",
+            tr("Writes E, G, A, Iy, Iz, J into the member's section (visible/tweakable on the Model tab)."),
         )
         .color(text.help),
     );

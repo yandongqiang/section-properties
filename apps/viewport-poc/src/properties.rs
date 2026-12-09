@@ -38,6 +38,7 @@ use section_properties::section_library::primitive::{
     CircularHollowSection, CircularSection, RectangularSection,
 };
 use section_properties::{Point, Polygon, Section, SectionProperties, WarpingProperties};
+use crate::trf;
 
 // ── IDs ─────────────────────────────────────────────────────────────────
 
@@ -179,7 +180,7 @@ impl MaterialProp {
         }
         for (l, v) in [("E", self.e), ("G", self.g), ("density", self.density)] {
             if !v.is_finite() || v <= 0.0 {
-                return Err(format!("{l} must be positive"));
+                return Err(trf!("{l} must be positive", "{l} 必须为正值"));
             }
         }
         if !self.nu.is_finite() || self.nu <= -1.0 || self.nu >= 0.5 {
@@ -920,7 +921,7 @@ impl PscParams {
             if v.is_finite() && v > 0.0 {
                 Ok(())
             } else {
-                Err(format!("{l} must be positive"))
+                Err(trf!("{l} must be positive", "{l} 必须为正值"))
             }
         };
         pos("H", self.h)?;
@@ -1186,7 +1187,7 @@ fn require(cond: bool, msg: &str) -> Result<(), String> {
 fn positive(vals: &[(&str, f64)]) -> Result<(), String> {
     for (l, v) in vals {
         if !v.is_finite() || *v <= 0.0 {
-            return Err(format!("{l} must be positive"));
+            return Err(trf!("{l} must be positive", "{l} 必须为正值"));
         }
     }
     Ok(())
@@ -1433,7 +1434,7 @@ fn j_estimate(shape: &SectionShape) -> Option<(f64, JMethod)> {
 fn integrate(section: &Section) -> Result<SectionValues, String> {
     let area = section.area();
     if !area.is_finite() || area <= 0.0 {
-        return Err(format!("section has non-positive area ({area:.3e} m²)"));
+        return Err(trf!("section has non-positive area ({area:.3e} m²)", "截面面积非正（{area:.3e} m²）"));
     }
     let g = SectionProperties::from_section(section);
     let c = section
@@ -1509,7 +1510,7 @@ pub fn refine_j_fem(shape: &SectionShape, nu: f64) -> Result<f64, String> {
     };
     WarpingProperties::try_from_section(&section, nu)
         .map(|w| w.j)
-        .map_err(|e| format!("warping FEM failed: {e}"))
+        .map_err(|e| trf!("warping FEM failed: {e}", "翘曲有限元计算失败：{e}"))
 }
 
 // ── Tapered section group ───────────────────────────────────────────────

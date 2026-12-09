@@ -17,6 +17,7 @@
 #![allow(dead_code)]
 
 use egui::{Color32, Painter, Pos2, Rect, Stroke};
+use viewport_poc::i18n::trs;
 
 /// Stroke width shared by every icon (points).
 const W: f32 = 1.4;
@@ -585,7 +586,7 @@ pub fn icon_toggle(ui: &mut egui::Ui, icon: IconFn, active: bool, tooltip: &str)
         );
         icon(painter, icon_rect, fg);
     }
-    response.on_hover_text(tooltip)
+    response.on_hover_text(trs(tooltip))
 }
 
 /// Paint a compact window-control button (minimize / maximize / close) and
@@ -631,7 +632,7 @@ pub fn window_control_button(
         );
         icon(painter, icon_rect, fg);
     }
-    response.on_hover_text(tooltip)
+    response.on_hover_text(trs(tooltip))
 }
 
 /// Paint a compact button with a leading icon and a text label, returning its

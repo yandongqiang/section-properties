@@ -22,6 +22,9 @@ use viewport_poc::units::Quantity;
 use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// P6 tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,11 +106,11 @@ pub(crate) fn parse_points(t: &str) -> Result<Vec<[f64; 2]>, String> {
             .filter(|s| !s.is_empty())
             .map(|s| {
                 s.parse::<f64>()
-                    .map_err(|_| format!("line {}: '{s}' is not a number", i + 1))
+                    .map_err(|_| trf!("line {}: '{s}' is not a number", "第 {} 行：'{s}' 不是数字", i + 1))
             })
             .collect::<Result<_, _>>()?;
         if v.len() != 2 {
-            return Err(format!("line {}: expected 'T, Sa'", i + 1));
+            return Err(trf!("line {}: expected 'T, Sa'", "第 {} 行：应为 'T, Sa'", i + 1));
         }
         out.push([v[0], v[1]]);
     }
@@ -117,7 +120,7 @@ pub(crate) fn parse_points(t: &str) -> Result<Vec<[f64; 2]>, String> {
 impl ViewportApp {
     pub(crate) fn open_dyn_tool(&mut self, tool: DynTool) {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         let mut ctl = model.analysis_control().clone();
@@ -180,21 +183,21 @@ fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, cases: &[(u32, String
         .map(|c| c.1.clone())
         .unwrap_or_else(|| format!("#{v}"));
     egui::ComboBox::from_id_salt(id)
-        .selected_text(name)
+        .selected_text(trs(name))
         .width(110.0)
         .show_ui(ui, |ui| {
             for (cid, n) in cases {
-                ui.selectable_value(v, *cid, n);
+                ui.selectable_value(v, *cid, trs(n));
             }
         });
 }
 
 fn dirs_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut MassDirs) {
     egui::ComboBox::from_id_salt(id)
-        .selected_text(v.label())
+        .selected_text(trs(v.label()))
         .show_ui(ui, |ui| {
             for k in MassDirs::ALL {
-                ui.selectable_value(v, k, k.label());
+                ui.selectable_value(v, k, trs(k.label()));
             }
         });
 }
@@ -229,7 +232,7 @@ fn spectrum_plot(ui: &mut egui::Ui, pts: &[[f64; 2]]) {
     p.text(
         egui::pos2(rect.left() + 3.0, rect.top() + 3.0),
         egui::Align2::LEFT_TOP,
-        format!("Sa max {} g", fmt_num(smax)),
+        trf!("Sa max {} g", "Sa 最大 {} g", fmt_num(smax)),
         font.clone(),
         vis.text_color(),
     );
@@ -270,8 +273,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             .map(|m| {
                 (0..m.omega.len())
                     .map(|i| {
-                        format!(
-                            "Mode {:>2}   T = {:.4} s   f = {:.4} Hz",
+                        trf!(
+                            "Mode {:>2}   T = {:.4} s   f = {:.4} Hz", "振型 {:>2}   T = {:.4} s   f = {:.4} Hz",
                             i + 1,
                             m.period[i],
                             m.frequency[i]
@@ -286,7 +289,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 b.factors
                     .iter()
                     .enumerate()
-                    .map(|(i, f)| format!("Mode {:>2}   \u{3bb} = {f:.5}", i + 1))
+                    .map(|(i, f)| trf!("Mode {:>2}   \u{3bb} = {f:.5}", "模态 {:>2}   λ = {f:.5}", i + 1))
                     .collect()
             })
             .unwrap_or_default();
@@ -297,7 +300,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         app.project.active_result_id().0,
     );
     let mut animate = app.display.animate_modes;
-    egui::Window::new(d.tool.label())
+    egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::new("nx_p6_dyn"))
         .collapsible(true)
         .resizable(false)
@@ -307,30 +310,30 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             let c = &mut d.ctl;
             match d.tool {
                 DynTool::StructureType => {
-                    ui.checkbox(&mut c.structure.self_weight_mass, "Convert self weight into masses (\u{3c1}\u{b7}A)");
+                    ui.checkbox(&mut c.structure.self_weight_mass, tr("Convert self weight into masses (\u{3c1}\u{b7}A)"));
                     ui.horizontal(|ui| {
-                        ui.label("Mass directions");
+                        ui.label(tr("Mass directions"));
                         dirs_combo(ui, "p6_st_dirs", &mut c.structure.mass_dirs);
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Mass matrix");
-                        ui.radio_value(&mut c.structure.consistent, true, "Consistent");
-                        ui.radio_value(&mut c.structure.consistent, false, "Lumped");
+                        ui.label(tr("Mass matrix"));
+                        ui.radio_value(&mut c.structure.consistent, true, tr("Consistent"));
+                        ui.radio_value(&mut c.structure.consistent, false, tr("Lumped"));
                     });
-                    ui.label(theme::small("Structure type is always 3-D; gravity is global \u{2212}Y. Nodal masses (Load tab) are always included."));
+                    ui.label(theme::small(tr("Structure type is always 3-D; gravity is global \u{2212}Y. Nodal masses (Load tab) are always included.")));
                 }
                 DynTool::LoadsToMasses => {
                     let mut rm = None;
                     egui::Grid::new("p6_l2m").num_columns(4).show(ui, |ui| {
-                        ui.strong("Load case");
-                        ui.strong("Factor");
-                        ui.strong("Mass directions");
+                        ui.strong(tr("Load case"));
+                        ui.strong(tr("Factor"));
+                        ui.strong(tr("Mass directions"));
                         ui.end_row();
                         for (i, l) in c.loads_to_masses.iter_mut().enumerate() {
                             case_combo(ui, ("p6_l2m_c", i), &cases, &mut l.case);
                             ui.add(egui::DragValue::new(&mut l.factor).speed(0.05).range(0.0..=100.0));
                             dirs_combo(ui, ("p6_l2m_d", i), &mut l.dirs);
-                            if ui.small_button("Delete").clicked() {
+                            if ui.small_button(tr("Delete")).clicked() {
                                 rm = Some(i);
                             }
                             ui.end_row();
@@ -339,14 +342,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     if let Some(i) = rm {
                         c.loads_to_masses.remove(i);
                     }
-                    if ui.button("Add").clicked() {
+                    if ui.button(tr("Add")).clicked() {
                         c.loads_to_masses.push(LoadsToMass {
                             case: first_case,
                             factor: 1.0,
                             dirs: MassDirs::Xyz,
                         });
                     }
-                    ui.label(theme::small("The \u{2212}Y (gravity) component of nodal loads and member equivalent nodal loads becomes nodal mass F/g \u{b7} factor."));
+                    ui.label(theme::small(tr("The \u{2212}Y (gravity) component of nodal loads and member equivalent nodal loads becomes nodal mass F/g \u{b7} factor.")));
                 }
                 DynTool::SpectrumFunctions => {
                     let mut new_sel = None;
@@ -363,7 +366,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         d.points_error = None;
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Add GB 50011").clicked() {
+                        if ui.button(tr("Add GB 50011")).clicked() {
                             let p = Gb50011Params::default();
                             let id = c.next_spectrum_id();
                             c.spectra.push(SpectrumFunction {
@@ -376,7 +379,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             d.func = c.spectra.len() - 1;
                             d.points_text = points_to_text(&c.spectra[d.func].points);
                         }
-                        if ui.button("Add JTG/T 2231-01").clicked() {
+                        if ui.button(tr("Add JTG/T 2231-01")).clicked() {
                             let p = Jtg2231Params::default();
                             let id = c.next_spectrum_id();
                             c.spectra.push(SpectrumFunction {
@@ -389,7 +392,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             d.func = c.spectra.len() - 1;
                             d.points_text = points_to_text(&c.spectra[d.func].points);
                         }
-                        if ui.button("Add user").clicked() {
+                        if ui.button(tr("Add user")).clicked() {
                             let id = c.next_spectrum_id();
                             c.spectra.push(SpectrumFunction {
                                 id,
@@ -401,7 +404,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             d.func = c.spectra.len() - 1;
                             d.points_text = points_to_text(&c.spectra[d.func].points);
                         }
-                        if !c.spectra.is_empty() && ui.button("Delete").clicked() {
+                        if !c.spectra.is_empty() && ui.button(tr("Delete")).clicked() {
                             let id = c.spectra[d.func].id;
                             c.spectra.remove(d.func);
                             c.rs_cases.retain(|r| r.function != id);
@@ -412,10 +415,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     if let Some(s) = c.spectra.get_mut(d.func) {
                         ui.separator();
                         egui::Grid::new("p6_sf").num_columns(2).show(ui, |ui| {
-                            ui.label("Name");
+                            ui.label(tr("Name"));
                             ui.text_edit_singleline(&mut s.name);
                             ui.end_row();
-                            ui.label("Damping ratio");
+                            ui.label(tr("Damping ratio"));
                             ui.add(egui::DragValue::new(&mut s.damping).speed(0.005).range(0.005..=0.5));
                             ui.end_row();
                         });
@@ -423,33 +426,33 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         match &mut s.source {
                             SpectrumSource::Gb50011(p) => {
                                 egui::Grid::new("p6_gb").num_columns(2).show(ui, |ui| {
-                                    ui.label("Intensity");
+                                    ui.label(tr("Intensity"));
                                     egui::ComboBox::from_id_salt("p6_gb_i")
-                                        .selected_text(GB_INTENSITY_LABELS[usize::from(p.intensity.min(5))])
+                                        .selected_text(trs(GB_INTENSITY_LABELS[usize::from(p.intensity.min(5))]))
                                         .show_ui(ui, |ui| {
                                             for (i, l) in GB_INTENSITY_LABELS.iter().enumerate() {
-                                                regen |= ui.selectable_value(&mut p.intensity, i as u8, *l).changed();
+                                                regen |= ui.selectable_value(&mut p.intensity, i as u8, trs(*l)).changed();
                                             }
                                         });
                                     ui.end_row();
-                                    ui.label("Earthquake level");
+                                    ui.label(tr("Earthquake level"));
                                     ui.horizontal(|ui| {
                                         for (k, l) in [(GbLevel::Frequent, "Frequent"), (GbLevel::Fortification, "Fortification"), (GbLevel::Rare, "Rare")] {
-                                            regen |= ui.radio_value(&mut p.level, k, l).changed();
+                                            regen |= ui.radio_value(&mut p.level, k, trs(l)).changed();
                                         }
                                     });
                                     ui.end_row();
-                                    ui.label("Site class");
+                                    ui.label(tr("Site class"));
                                     ui.horizontal(|ui| {
                                         for (i, l) in SITE_LABELS.iter().enumerate() {
-                                            regen |= ui.radio_value(&mut p.site, i as u8, *l).changed();
+                                            regen |= ui.radio_value(&mut p.site, i as u8, trs(*l)).changed();
                                         }
                                     });
                                     ui.end_row();
-                                    ui.label("Design group");
+                                    ui.label(tr("Design group"));
                                     ui.horizontal(|ui| {
                                         for g in 1..=3u8 {
-                                            regen |= ui.radio_value(&mut p.group, g, g.to_string()).changed();
+                                            regen |= ui.radio_value(&mut p.group, g, trs(g.to_string())).changed();
                                         }
                                     });
                                     ui.end_row();
@@ -458,8 +461,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                     p.damping = s.damping;
                                     regen = true;
                                 }
-                                ui.label(theme::small(format!(
-                                    "GB 50011-2010 (2016) \u{a7}5.1.4/5.1.5: \u{3b1}max = {}, Tg = {} s; \u{3b3}, \u{3b7}1, \u{3b7}2 from \u{3b6}. Sa in g.",
+                                ui.label(theme::small(trf!(
+                                    "GB 50011-2010 (2016) \u{a7}5.1.4/5.1.5: \u{3b1}max = {}, Tg = {} s; \u{3b3}, \u{3b7}1, \u{3b7}2 from \u{3b6}. Sa in g.", "GB 50011-2010（2016）§5.1.4/5.1.5：αmax = {}，Tg = {} s；γ、η1、η2 由 ζ 确定。Sa 单位为 g。",
                                     fmt_num(gb50011_alpha_max(p.intensity, p.level)),
                                     fmt_num(gb50011_tg(p.site, p.group, p.level))
                                 )));
@@ -471,28 +474,28 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             SpectrumSource::Jtg2231(p) => {
                                 egui::Grid::new("p6_jtg").num_columns(2).show(ui, |ui| {
                                     for (l, v) in [("A (g)", &mut p.a), ("Ci", &mut p.ci), ("Cs", &mut p.cs), ("Cd", &mut p.cd)] {
-                                        ui.label(l);
+                                        ui.label(trs(l));
                                         regen |= ui.add(egui::DragValue::new(v).speed(0.01).range(0.0..=5.0)).changed();
                                         ui.end_row();
                                     }
-                                    ui.label("Zoning Tg");
+                                    ui.label(tr("Zoning Tg"));
                                     ui.horizontal(|ui| {
                                         for (i, l) in ["0.35", "0.40", "0.45"].iter().enumerate() {
-                                            regen |= ui.radio_value(&mut p.tg_zone, i as u8, *l).changed();
+                                            regen |= ui.radio_value(&mut p.tg_zone, i as u8, trs(*l)).changed();
                                         }
                                     });
                                     ui.end_row();
-                                    ui.label("Site class");
+                                    ui.label(tr("Site class"));
                                     ui.horizontal(|ui| {
                                         for (i, l) in SITE_LABELS.iter().enumerate() {
-                                            regen |= ui.radio_value(&mut p.site, i as u8, *l).changed();
+                                            regen |= ui.radio_value(&mut p.site, i as u8, trs(*l)).changed();
                                         }
                                     });
                                     ui.end_row();
                                 });
                                 ui.label(
-                                    theme::small(format!(
-                                        "Partial: JTG/T 2231-01-2020 \u{a7}5.2 shape, Smax = 2.5\u{b7}Ci\u{b7}Cs\u{b7}Cd\u{b7}A, Tg = {} s; Ci / Cs / Cd tables not verified \u{2014} enter them.",
+                                    theme::small(trf!(
+                                        "Partial: JTG/T 2231-01-2020 \u{a7}5.2 shape, Smax = 2.5\u{b7}Ci\u{b7}Cs\u{b7}Cd\u{b7}A, Tg = {} s; Ci / Cs / Cd tables not verified \u{2014} enter them.", "部分实现：JTG/T 2231-01-2020 §5.2 谱形，Smax = 2.5·Ci·Cs·Cd·A，Tg = {} s；Ci / Cs / Cd 表格未核实 — 请自行输入。",
                                         fmt_num(jtg2231_tg(p.tg_zone, p.site))
                                     ))
                                     .color(ui.visuals().warn_fg_color),
@@ -505,7 +508,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             SpectrumSource::User => {}
                         }
                         spectrum_plot(ui, &s.points);
-                        ui.label(theme::small("Points: T (s), Sa (g) per line"));
+                        ui.label(theme::small(tr("Points: T (s), Sa (g) per line")));
                         egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
                             if ui
                                 .add(egui::TextEdit::multiline(&mut d.points_text).desired_rows(5).code_editor())
@@ -529,37 +532,37 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 DynTool::RsCases => {
                     let funcs: Vec<(u32, String)> = c.spectra.iter().map(|s| (s.id, s.name.clone())).collect();
                     if funcs.is_empty() {
-                        ui.label("Define a Response Spectrum Function first.");
+                        ui.label(tr("Define a Response Spectrum Function first."));
                     }
                     let mut rm = None;
                     egui::Grid::new("p6_rs").num_columns(8).show(ui, |ui| {
                         for h in ["Name", "Function", "X", "Y", "Z", "Scale", "Modal", "Directions"] {
-                            ui.strong(h);
+                            ui.strong(trs(h));
                         }
                         ui.end_row();
                         for (i, r) in c.rs_cases.iter_mut().enumerate() {
                             ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(60.0));
                             let fname = funcs.iter().find(|f| f.0 == r.function).map(|f| f.1.clone()).unwrap_or_default();
-                            egui::ComboBox::from_id_salt(("p6_rs_f", i)).selected_text(fname).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("p6_rs_f", i)).selected_text(trs(fname)).show_ui(ui, |ui| {
                                 for (id, n) in &funcs {
-                                    ui.selectable_value(&mut r.function, *id, n);
+                                    ui.selectable_value(&mut r.function, *id, trs(n));
                                 }
                             });
                             for dir in r.dirs.iter_mut() {
                                 ui.add(egui::DragValue::new(dir).speed(0.05).range(0.0..=1.0));
                             }
                             ui.add(egui::DragValue::new(&mut r.scale).speed(0.05).range(0.01..=10.0));
-                            egui::ComboBox::from_id_salt(("p6_rs_m", i)).selected_text(r.method.label()).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("p6_rs_m", i)).selected_text(trs(r.method.label())).show_ui(ui, |ui| {
                                 for m in [ModalRule::Srss, ModalRule::Cqc] {
-                                    ui.selectable_value(&mut r.method, m, m.label());
+                                    ui.selectable_value(&mut r.method, m, trs(m.label()));
                                 }
                             });
-                            egui::ComboBox::from_id_salt(("p6_rs_d", i)).selected_text(r.dir_combination.label()).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("p6_rs_d", i)).selected_text(trs(r.dir_combination.label())).show_ui(ui, |ui| {
                                 for m in [DirCombination::Srss, DirCombination::Percent30] {
-                                    ui.selectable_value(&mut r.dir_combination, m, m.label());
+                                    ui.selectable_value(&mut r.dir_combination, m, trs(m.label()));
                                 }
                             });
-                            if ui.small_button("Delete").clicked() {
+                            if ui.small_button(tr("Delete")).clicked() {
                                 rm = Some(i);
                             }
                             ui.end_row();
@@ -569,7 +572,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         c.rs_cases.remove(i);
                     }
                     if let Some((fid, _)) = funcs.first()
-                        && ui.button("Add").clicked()
+                        && ui.button(tr("Add")).clicked()
                     {
                         let id = c.next_rs_id();
                         c.rs_cases.push(RsCase {
@@ -582,11 +585,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             dir_combination: DirCombination::Srss,
                         });
                     }
-                    ui.label(theme::small("Results are absolute (SRSS / CQC of modal responses; several directions combined per row). RS cases cannot yet enter load combinations."));
+                    ui.label(theme::small(tr("Results are absolute (SRSS / CQC of modal responses; several directions combined per row). RS cases cannot yet enter load combinations.")));
                 }
                 DynTool::EigenControl => {
                     let mut on = c.eigen.is_some();
-                    ui.checkbox(&mut on, "Perform eigenvalue analysis");
+                    ui.checkbox(&mut on, tr("Perform eigenvalue analysis"));
                     if on && c.eigen.is_none() {
                         c.eigen = Some(EigenControl::default());
                     } else if !on {
@@ -594,22 +597,22 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     if let Some(e) = &mut c.eigen {
                         egui::Grid::new("p6_eig").num_columns(2).show(ui, |ui| {
-                            ui.label("Number of frequencies");
+                            ui.label(tr("Number of frequencies"));
                             ui.add(egui::DragValue::new(&mut e.n_modes).range(1..=500));
                             ui.end_row();
-                            ui.label("Eigen solver");
+                            ui.label(tr("Eigen solver"));
                             egui::ComboBox::from_id_salt("p6_eig_m")
-                                .selected_text(e.method.label())
+                                .selected_text(trs(e.method.label()))
                                 .show_ui(ui, |ui| {
                                     for m in [viewport_poc::dynamics::EigenSolverKind::Lanczos, viewport_poc::dynamics::EigenSolverKind::Subspace] {
-                                        ui.selectable_value(&mut e.method, m, m.label());
+                                        ui.selectable_value(&mut e.method, m, trs(m.label()));
                                     }
                                 });
                             ui.end_row();
-                            ui.label("Shift \u{3c3} (rad\u{b2}/s\u{b2})");
+                            ui.label(tr("Shift \u{3c3} (rad\u{b2}/s\u{b2})"));
                             ui.horizontal(|ui| {
                                 let mut auto = e.shift.is_none();
-                                if ui.checkbox(&mut auto, "Auto").changed() {
+                                if ui.checkbox(&mut auto, tr("Auto")).changed() {
                                     e.shift = if auto { None } else { Some(0.0) };
                                 }
                                 if let Some(sh) = &mut e.shift {
@@ -617,19 +620,19 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 }
                             });
                             ui.end_row();
-                            ui.label(if e.method == viewport_poc::dynamics::EigenSolverKind::Lanczos { "Restarts (max)" } else { "Iterations (max)" });
+                            ui.label(trs(if e.method == viewport_poc::dynamics::EigenSolverKind::Lanczos { "Restarts (max)" } else { "Iterations (max)" }));
                             ui.add(egui::DragValue::new(&mut e.max_iterations).range(1..=5000));
                             ui.end_row();
-                            ui.label("Convergence tolerance");
+                            ui.label(tr("Convergence tolerance"));
                             ui.add(egui::DragValue::new(&mut e.tolerance).speed(1e-9).range(1e-14..=1e-2));
                             ui.end_row();
                         });
                     }
-                    ui.label(theme::small("Mass: Structure Type (self weight), Nodal Masses, Loads to Masses. RS cases run it automatically. Sturm-sequence check after every run (missed modes are re-solved); Lanczos falls back to subspace if it does not converge."));
+                    ui.label(theme::small(tr("Mass: Structure Type (self weight), Nodal Masses, Loads to Masses. RS cases run it automatically. Sturm-sequence check after every run (missed modes are re-solved); Lanczos falls back to subspace if it does not converge.")));
                 }
                 DynTool::BucklingControl => {
                     let mut on = c.buckling.is_some();
-                    ui.checkbox(&mut on, "Perform linear buckling analysis");
+                    ui.checkbox(&mut on, tr("Perform linear buckling analysis"));
                     if !on {
                         c.buckling = None;
                     } else if c.buckling.is_none() {
@@ -641,27 +644,27 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     if let Some(b) = &mut c.buckling {
                         egui::Grid::new("p6_bk").num_columns(2).show(ui, |ui| {
-                            ui.label("Number of modes");
+                            ui.label(tr("Number of modes"));
                             ui.add(egui::DragValue::new(&mut b.n_modes).range(1..=100));
                             ui.end_row();
-                            ui.label("Load factor range");
+                            ui.label(tr("Load factor range"));
                             ui.horizontal(|ui| {
-                                ui.radio_value(&mut b.positive_only, true, "Positive only");
-                                ui.radio_value(&mut b.positive_only, false, "Both");
+                                ui.radio_value(&mut b.positive_only, true, tr("Positive only"));
+                                ui.radio_value(&mut b.positive_only, false, tr("Both"));
                             });
                             ui.end_row();
                         });
-                        ui.strong("Load cases");
+                        ui.strong(tr("Load cases"));
                         let mut rm = None;
                         egui::Grid::new("p6_bk_t").num_columns(4).show(ui, |ui| {
                             for (i, t) in b.terms.iter_mut().enumerate() {
                                 case_combo(ui, ("p6_bk_c", i), &cases, &mut t.case);
                                 ui.add(egui::DragValue::new(&mut t.factor).speed(0.05));
                                 ui.horizontal(|ui| {
-                                    ui.radio_value(&mut t.constant, false, "Variable");
-                                    ui.radio_value(&mut t.constant, true, "Constant");
+                                    ui.radio_value(&mut t.constant, false, tr("Variable"));
+                                    ui.radio_value(&mut t.constant, true, tr("Constant"));
                                 });
-                                if ui.small_button("Delete").clicked() {
+                                if ui.small_button(tr("Delete")).clicked() {
                                     rm = Some(i);
                                 }
                                 ui.end_row();
@@ -670,15 +673,15 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         if let Some(i) = rm {
                             b.terms.remove(i);
                         }
-                        if ui.button("Add case").clicked() {
+                        if ui.button(tr("Add case")).clicked() {
                             b.terms.push(BucklingTerm { case: first_case, factor: 1.0, constant: false });
                         }
                     }
-                    ui.label(theme::small("(K + K_G(constant) + \u{3bb}\u{b7}K_G(variable))\u{b7}\u{3c6} = 0; axial forces from a linear solve of each case."));
+                    ui.label(theme::small(tr("(K + K_G(constant) + \u{3bb}\u{b7}K_G(variable))\u{b7}\u{3c6} = 0; axial forces from a linear solve of each case.")));
                 }
                 DynTool::PDeltaControl => {
                     let mut on = c.p_delta.is_some();
-                    ui.checkbox(&mut on, "Perform P-Delta analysis");
+                    ui.checkbox(&mut on, tr("Perform P-Delta analysis"));
                     if !on {
                         c.p_delta = None;
                     } else if c.p_delta.is_none() {
@@ -686,20 +689,20 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     if let Some(p) = &mut c.p_delta {
                         egui::Grid::new("p6_pd").num_columns(2).show(ui, |ui| {
-                            ui.label("Number of iterations");
+                            ui.label(tr("Number of iterations"));
                             ui.add(egui::DragValue::new(&mut p.max_iterations).range(1..=100));
                             ui.end_row();
-                            ui.label("Convergence tolerance (displacement norm)");
+                            ui.label(tr("Convergence tolerance (displacement norm)"));
                             ui.add(egui::DragValue::new(&mut p.tolerance).speed(1e-6).range(1e-12..=0.1));
                             ui.end_row();
                         });
-                        ui.strong("P-Delta combination");
+                        ui.strong(tr("P-Delta combination"));
                         let mut rm = None;
                         egui::Grid::new("p6_pd_t").num_columns(3).show(ui, |ui| {
                             for (i, t) in p.terms.iter_mut().enumerate() {
                                 case_combo(ui, ("p6_pd_c", i), &cases, &mut t.0);
                                 ui.add(egui::DragValue::new(&mut t.1).speed(0.05));
-                                if ui.small_button("Delete").clicked() {
+                                if ui.small_button(tr("Delete")).clicked() {
                                     rm = Some(i);
                                 }
                                 ui.end_row();
@@ -708,11 +711,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         if let Some(i) = rm {
                             p.terms.remove(i);
                         }
-                        if ui.button("Add case").clicked() {
+                        if ui.button(tr("Add case")).clicked() {
                             p.terms.push((first_case, 1.0));
                         }
                     }
-                    ui.label(theme::small("Iterates the member axial forces of the combination; every static case is then solved with K + K_G(N) (superposition stays exact)."));
+                    ui.label(theme::small(tr("Iterates the member axial forces of the combination; every static case is then solved with K + K_G(N) (superposition stays exact).")));
                 }
                 DynTool::VibrationModes | DynTool::BucklingModes => {
                     let (list, k) = if d.tool == DynTool::VibrationModes {
@@ -721,7 +724,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         (&buck_list, ActiveResult::Buckling)
                     };
                     if list.is_empty() {
-                        ui.label("No current mode results \u{2014} define the analysis control and run the analysis.");
+                        ui.label(tr("No current mode results \u{2014} define the analysis control and run the analysis."));
                     }
                     egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                         for (i, l) in list.iter().enumerate() {
@@ -731,20 +734,20 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             }
                         }
                     });
-                    ui.checkbox(&mut animate, "Animate");
-                    ui.label(theme::small("Shapes are normalised for display (10 % of the model size at deformation scale \u{d7}100)."));
+                    ui.checkbox(&mut animate, tr("Animate"));
+                    ui.label(theme::small(tr("Shapes are normalised for display (10 % of the model size at deformation scale \u{d7}100).")));
                 }
             }
             ui.separator();
             ui.horizontal(|ui| {
-                if !matches!(d.tool, DynTool::VibrationModes | DynTool::BucklingModes) && ui.button("OK").clicked() {
+                if !matches!(d.tool, DynTool::VibrationModes | DynTool::BucklingModes) && ui.button(tr("OK")).clicked() {
                     apply = true;
                     close = true;
                 }
-                if !matches!(d.tool, DynTool::VibrationModes | DynTool::BucklingModes) && ui.button("Apply").clicked() {
+                if !matches!(d.tool, DynTool::VibrationModes | DynTool::BucklingModes) && ui.button(tr("Apply")).clicked() {
                     apply = true;
                 }
-                if ui.button("Close").clicked() {
+                if ui.button(tr("Close")).clicked() {
                     close = true;
                 }
             });
@@ -757,7 +760,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if apply {
         if let Some(e) = &d.points_error {
             app.messages
-                .push(AppMessage::error(format!("Spectrum points: {e}")));
+                .push(AppMessage::error(trf!("Spectrum points: {e}", "反应谱数据点：{e}")));
         } else {
             let ctl = d.ctl.clone();
             app.commit_prop(d.tool.label().to_string(), move |m| {
@@ -867,26 +870,26 @@ pub(crate) fn result_rows(
             rows.push(vec![
                 s("Solver"),
                 format!("{:?}", m.method),
-                format!("{} step(s)", m.iterations),
-                format!("{} restart(s)", m.restarts),
+                trf!("{} step(s)", "{} 步", m.iterations),
+                trf!("{} restart(s)", "重启 {} 次", m.restarts),
                 String::new(),
                 String::new(),
             ]);
             if let Some(st) = m.sturm {
                 rows.push(vec![
                     s("Sturm check"),
-                    format!("{} below \u{3c3}", st.count),
-                    format!("{} found", st.found),
+                    trf!("{} below \u{3c3}", "{} 个低于 σ", st.count),
+                    trf!("{} found", "找到 {} 个", st.found),
                     String::new(),
                     e(st.shift),
                     if st.passed() {
                         if st.retries > 0 {
-                            format!("passed ({:?}, {} re-run(s))", st.method, st.retries)
+                            trf!("passed ({:?}, {} re-run(s))", "通过（{:?}，重新运行 {} 次）", st.method, st.retries)
                         } else {
                             s("passed")
                         }
                     } else {
-                        format!("{} MISSED", st.missing())
+                        trf!("{} MISSED", "遗漏 {} 个", st.missing())
                     },
                 ]);
             }
@@ -898,8 +901,8 @@ pub(crate) fn result_rows(
             };
             let mut h = vec![s("Mode")];
             for d in ["TRAN-X", "TRAN-Y", "TRAN-Z", "ROTN-X", "ROTN-Y", "ROTN-Z"] {
-                h.push(format!("{d} mass (%)"));
-                h.push(format!("{d} sum (%)"));
+                h.push(trf!("{d} mass (%)", "{d} 质量（%）"));
+                h.push(trf!("{d} sum (%)", "{d} 累计（%）"));
             }
             let mut rows: Vec<Vec<String>> = (0..m.omega.len())
                 .map(|i| {
@@ -973,8 +976,8 @@ pub(crate) fn result_rows(
                 let k = model.loads().combo_kind(c.combination.0).label();
                 match &c.min {
                     Some(mn) => {
-                        sets.push((c.name.clone(), format!("{k} max"), &c.result));
-                        sets.push((c.name.clone(), format!("{k} min"), mn));
+                        sets.push((c.name.clone(), trf!("{k} max", "{k} 最大"), &c.result));
+                        sets.push((c.name.clone(), trf!("{k} min", "{k} 最小"), mn));
                     }
                     None => sets.push((c.name.clone(), s(k), &c.result)),
                 }

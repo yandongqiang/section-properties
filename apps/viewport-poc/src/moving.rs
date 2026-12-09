@@ -23,6 +23,7 @@ use structural_analysis::moving::{
 use structural_analysis::{FrameAnalysisResult3D, FrameSolver3D, ModalResult};
 
 use crate::edit_model::EditModel;
+use crate::trf;
 
 /// Moving load code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -490,30 +491,30 @@ impl MovingLoadData {
         let mut ids = std::collections::HashSet::new();
         for l in &self.lanes {
             if !ids.insert(l.id) {
-                return Err(format!("duplicate lane id {}", l.id));
+                return Err(trf!("duplicate lane id {}", "车道编号 {} 重复", l.id));
             }
             if l.members.is_empty() {
-                return Err(format!("lane '{}' has no elements", l.name));
+                return Err(trf!("lane '{}' has no elements", "车道“{}”没有单元", l.name));
             }
             for m in &l.members {
                 if !members.contains(m) {
-                    return Err(format!("lane '{}': element {m} does not exist", l.name));
+                    return Err(trf!("lane '{}': element {m} does not exist", "车道“{}”：单元 {m} 不存在", l.name));
                 }
             }
             if !l.eccentricity.is_finite() || !(l.width.is_finite() && l.width > 0.0) {
-                return Err(format!(
-                    "lane '{}': eccentricity / width must be finite, width > 0",
+                return Err(trf!(
+                    "lane '{}': eccentricity / width must be finite, width > 0", "车道“{}”：偏心距 / 宽度必须为有限值，宽度 > 0",
                     l.name
                 ));
             }
             if !(1..=50).contains(&l.subdivisions) {
-                return Err(format!("lane '{}': 1–50 stations per element", l.name));
+                return Err(trf!("lane '{}': 1–50 stations per element", "车道“{}”：每个单元 1–50 个计算点", l.name));
             }
         }
         let mut ids = std::collections::HashSet::new();
         for v in &self.vehicles {
             if !ids.insert(v.id) {
-                return Err(format!("duplicate vehicle id {}", v.id));
+                return Err(trf!("duplicate vehicle id {}", "车辆编号 {} 重复", v.id));
             }
             match &v.kind {
                 VehicleKind::UserLane { q, p, p_shear } => {
@@ -521,19 +522,19 @@ impl MovingLoadData {
                         .iter()
                         .all(|x| x.is_finite() && *x >= 0.0)
                     {
-                        return Err(format!(
-                            "vehicle '{}': loads must be finite and ≥ 0",
+                        return Err(trf!(
+                            "vehicle '{}': loads must be finite and ≥ 0", "车辆“{}”：荷载必须为有限值且 ≥ 0",
                             v.name
                         ));
                     }
                 }
                 VehicleKind::UserTruck { axles } => {
                     if axles.is_empty() {
-                        return Err(format!("vehicle '{}' has no axles", v.name));
+                        return Err(trf!("vehicle '{}' has no axles", "车辆“{}”没有车轴", v.name));
                     }
                     if axles.iter().flatten().any(|x| !x.is_finite() || *x < 0.0) {
-                        return Err(format!(
-                            "vehicle '{}': spacings / loads must be finite and ≥ 0",
+                        return Err(trf!(
+                            "vehicle '{}': spacings / loads must be finite and ≥ 0", "车辆“{}”：轴距 / 荷载必须为有限值且 ≥ 0",
                             v.name
                         ));
                     }
@@ -544,34 +545,34 @@ impl MovingLoadData {
         let mut ids = std::collections::HashSet::new();
         for c in &self.cases {
             if !ids.insert(c.id) {
-                return Err(format!("duplicate moving load case id {}", c.id));
+                return Err(trf!("duplicate moving load case id {}", "移动荷载工况编号 {} 重复", c.id));
             }
             if self.vehicle(c.vehicle).is_none() {
-                return Err(format!(
-                    "moving load case '{}': vehicle #{} does not exist",
+                return Err(trf!(
+                    "moving load case '{}': vehicle #{} does not exist", "移动荷载工况“{}”：车辆 #{} 不存在",
                     c.name, c.vehicle
                 ));
             }
             if c.lanes.is_empty() {
-                return Err(format!("moving load case '{}' has no lanes", c.name));
+                return Err(trf!("moving load case '{}' has no lanes", "移动荷载工况“{}”没有车道", c.name));
             }
             for l in &c.lanes {
                 if self.lane(*l).is_none() {
-                    return Err(format!(
-                        "moving load case '{}': lane #{l} does not exist",
+                    return Err(trf!(
+                        "moving load case '{}': lane #{l} does not exist", "移动荷载工况“{}”：车道 #{l} 不存在",
                         c.name
                     ));
                 }
             }
             if c.min_lanes < 1 || c.max_lanes < c.min_lanes {
-                return Err(format!(
-                    "moving load case '{}': need 1 ≤ min ≤ max loaded lanes",
+                return Err(trf!(
+                    "moving load case '{}': need 1 ≤ min ≤ max loaded lanes", "移动荷载工况“{}”：需满足 1 ≤ 最少 ≤ 最多加载车道数",
                     c.name
                 ));
             }
             if !c.scale.is_finite() || !c.span.is_finite() || c.span < 0.0 {
-                return Err(format!(
-                    "moving load case '{}': scale / span must be finite (span ≥ 0)",
+                return Err(trf!(
+                    "moving load case '{}': scale / span must be finite (span ≥ 0)", "移动荷载工况“{}”：比例系数 / 跨径必须为有限值（跨径 ≥ 0）",
                     c.name
                 ));
             }
@@ -1014,7 +1015,7 @@ impl EditModel {
                 .iter()
                 .map(|&m| {
                     self.member_index(crate::edit_model::MemberId(m))
-                        .ok_or_else(|| format!("lane '{}': element {m} missing", lane.name))
+                        .ok_or_else(|| trf!("lane '{}': element {m} missing", "车道“{}”：缺少单元 {m}", lane.name))
                 })
                 .collect::<Result<_, _>>()?;
             let geo = LaneGeometry {
@@ -1024,10 +1025,10 @@ impl EditModel {
             };
             let st = base
                 .lane_stations(&geo)
-                .map_err(|e| format!("lane '{}': {e}", lane.name))?;
+                .map_err(|e| trf!("lane '{}': {e}", "车道“{}”：{e}", lane.name))?;
             let table = solver
                 .influence_table(&st, [0.0, -1.0, 0.0], lane.eccentricity)
-                .map_err(|e| format!("lane '{}' influence lines: {e}", lane.name))?;
+                .map_err(|e| trf!("lane '{}' influence lines: {e}", "车道“{}”影响线：{e}", lane.name))?;
             out.lanes.push(LaneInfluence {
                 id: lane.id,
                 name: lane.name.clone(),
@@ -1039,7 +1040,7 @@ impl EditModel {
         let ctl = data.control;
         let prm = data.settings.to_params();
         if let Some(e) = prm.validate().first() {
-            return Err(format!("moving load code values: {e}"));
+            return Err(trf!("moving load code values: {e}", "移动荷载规范取值：{e}"));
         }
         let (mu, freq) = match ctl.impact {
             ImpactMode::None => (0.0, None),

@@ -5,6 +5,9 @@
 //! `main.rs` keeps the [`ViewportApp`](crate::ViewportApp) state and its
 //! command logic, and orchestrates these panels.
 
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 pub mod actions;
 pub mod commands;
 pub mod diagrams;
@@ -58,35 +61,35 @@ pub(crate) fn forces_grid(
         .num_columns(4)
         .spacing([8.0, 3.0])
         .show(ui, |ui| {
-            ui.strong(format!("End ({})", units.label(Quantity::Force)));
-            ui.strong("Fx");
-            ui.strong("Fy");
-            ui.strong("Fz");
+            ui.strong(trf!("End ({})", "端（{}）", units.label(Quantity::Force)));
+            ui.strong(tr("Fx"));
+            ui.strong(tr("Fy"));
+            ui.strong(tr("Fz"));
             ui.end_row();
             ui.label("i");
-            ui.label(force(f[0]));
-            ui.label(force(f[1]));
-            ui.label(force(f[2]));
+            ui.label(trs(force(f[0])));
+            ui.label(trs(force(f[1])));
+            ui.label(trs(force(f[2])));
             ui.end_row();
             ui.label("j");
-            ui.label(force(f[6]));
-            ui.label(force(f[7]));
-            ui.label(force(f[8]));
+            ui.label(trs(force(f[6])));
+            ui.label(trs(force(f[7])));
+            ui.label(trs(force(f[8])));
             ui.end_row();
-            ui.strong(format!("End ({})", units.label(Quantity::Moment)));
-            ui.strong("Mx");
-            ui.strong("My");
-            ui.strong("Mz");
+            ui.strong(trf!("End ({})", "端（{}）", units.label(Quantity::Moment)));
+            ui.strong(tr("Mx"));
+            ui.strong(tr("My"));
+            ui.strong(tr("Mz"));
             ui.end_row();
             ui.label("i");
-            ui.label(moment(f[3]));
-            ui.label(moment(f[4]));
-            ui.label(moment(f[5]));
+            ui.label(trs(moment(f[3])));
+            ui.label(trs(moment(f[4])));
+            ui.label(trs(moment(f[5])));
             ui.end_row();
             ui.label("j");
-            ui.label(moment(f[9]));
-            ui.label(moment(f[10]));
-            ui.label(moment(f[11]));
+            ui.label(trs(moment(f[9])));
+            ui.label(trs(moment(f[10])));
+            ui.label(trs(moment(f[11])));
             ui.end_row();
         });
 }

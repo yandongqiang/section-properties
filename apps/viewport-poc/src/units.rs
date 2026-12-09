@@ -275,6 +275,8 @@ impl UnitSystem {
 
     /// Column header `"<name> (<unit>)"`, or just the name when dimensionless.
     pub fn header(&self, name: &str, q: Quantity) -> String {
+        // Column names are UI text: translated here (no-op in English).
+        let name = crate::i18n::tr(name);
         let u = self.label(q);
         if u.is_empty() {
             name.to_string()

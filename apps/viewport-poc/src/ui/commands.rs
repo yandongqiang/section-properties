@@ -28,6 +28,8 @@ use viewport_poc::model::PresetModel;
 use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
 
 /// Lower-case, underscore-separated slug used to build stable command ids.
 fn slug(s: &str) -> String {
@@ -462,10 +464,16 @@ impl Command {
     }
 
     /// Human-readable label shown by the palette and menus.
+    /// Palette / menu label in the current UI language.
     pub fn label(&self) -> String {
+        viewport_poc::i18n::trs(self.label_en())
+    }
+
+    /// English label (the string-table key).
+    pub fn label_en(&self) -> String {
         match self {
             Command::New => "New Empty Model".into(),
-            Command::LoadPreset(p) => format!("New: {}", p.name()),
+            Command::LoadPreset(p) => trf!("New: {}", "新建：{}", p.name()),
             Command::Open => "Open Project\u{2026}".into(),
             Command::Save => "Save".into(),
             Command::SaveAs => "Save Project As\u{2026}".into(),
@@ -477,7 +485,7 @@ impl Command {
             Command::ClearSelection => "Clear Selection".into(),
             Command::Fit => "Fit / Zoom Extents".into(),
             Command::ResetView => "Reset View".into(),
-            Command::StandardView(v) => format!("Standard View: {}", v.label()),
+            Command::StandardView(v) => trf!("Standard View: {}", "标准视图：{}", v.label()),
             Command::ToggleGrid => "Toggle Ground Grid".into(),
             Command::ToggleGlobalAxes => "Toggle Global Axes".into(),
             Command::ToggleNodeLabels => "Toggle Node Labels".into(),
@@ -491,11 +499,11 @@ impl Command {
             Command::RendererGpu => "Renderer: GPU".into(),
             Command::ToggleShading => "Toggle Shading / Lighting".into(),
             Command::ToggleMsaa => "Toggle MSAA (4\u{d7})".into(),
-            Command::ResultMode(m) => format!("Result View: {}", m.label()),
+            Command::ResultMode(m) => trf!("Result View: {}", "结果视图：{}", m.label()),
             Command::ToggleTheme => "Toggle Light / Dark Theme".into(),
             Command::ToggleLanguage => "Language: 中文 / English".into(),
             Command::ToggleClassicChrome => "Civil NX Ribbon / Classic Menu".into(),
-            Command::OpenTable(kind) => format!("Open {}", kind.label()),
+            Command::OpenTable(kind) => trf!("Open {}", "打开{}", kind.label()),
             Command::ToggleElementLabels => "Element Numbering".into(),
             Command::ToggleFullScreen => "Full Screen".into(),
             Command::UnitSystem => "Unit System".into(),
@@ -511,12 +519,12 @@ impl Command {
             Command::Stage(t) => t.label().into(),
             Command::Psc(t) => t.label().into(),
             Command::Cable(t) => t.label().into(),
-            Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
+            Command::SwitchModule(m) => trf!("Switch to {} Module", "切换到{}模块", m.label()),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
             Command::ToggleBottomDock => "Toggle Output Dock".into(),
             Command::RunAnalysis => "Run Analysis".into(),
-            Command::SolverBackend(b) => format!("Solver Backend: {}", b.label()),
+            Command::SolverBackend(b) => trf!("Solver Backend: {}", "求解器后端：{}", b.label()),
             Command::SelectAll => "Select All Visible".into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
@@ -698,8 +706,8 @@ impl ViewportApp {
     /// is no second implementation.
     pub(crate) fn execute_command(&mut self, cmd: Command, ctx: &egui::Context) {
         if let Some(reason) = self.command_disabled_reason(cmd) {
-            self.messages.push(AppMessage::warning(format!(
-                "{} \u{2014} unavailable: {reason}",
+            self.messages.push(AppMessage::warning(trf!(
+                "{} \u{2014} unavailable: {reason}", "{} — 不可用：{reason}",
                 cmd.label()
             )));
             return;
@@ -758,7 +766,7 @@ impl ViewportApp {
             Command::RendererGpu => {
                 if !gl_renderer::set_mode(RenderMode::Gpu) {
                     self.messages.push(AppMessage::error(
-                        "GPU renderer unavailable \u{2014} see Messages",
+                        tr("GPU renderer unavailable \u{2014} see Messages"),
                     ));
                 }
             }

@@ -31,6 +31,7 @@ use structural_analysis::stage::{
 
 use crate::edit_model::{EditModel, LoadCaseId};
 use crate::prestress_data::{TdMaterial, TendonData, TendonLossRow};
+use crate::trf;
 
 /// A named group of elements (Structure Group) or nodes (Boundary Group).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -131,10 +132,10 @@ impl ConstructionData {
             let mut seen = std::collections::HashSet::new();
             for n in names {
                 if n.trim().is_empty() {
-                    return Err(format!("{kind}: empty name"));
+                    return Err(trf!("{kind}: empty name", "{kind}：名称为空"));
                 }
                 if !seen.insert(n) {
-                    return Err(format!("{kind} '{n}' is defined twice"));
+                    return Err(trf!("{kind} '{n}' is defined twice", "{kind} '{n}' 重复定义"));
                 }
             }
             Ok(())
@@ -170,16 +171,16 @@ impl ConstructionData {
         let nodes: std::collections::HashSet<u32> = model.nodes().iter().map(|n| n.id.0).collect();
         for g in &self.structure_groups {
             if let Some(i) = g.ids.iter().find(|i| !members.contains(i)) {
-                return Err(format!(
-                    "Structure group '{}': element {i} does not exist",
+                return Err(trf!(
+                    "Structure group '{}': element {i} does not exist", "结构组 '{}'：单元 {i} 不存在",
                     g.name
                 ));
             }
         }
         for g in &self.boundary_groups {
             if let Some(i) = g.ids.iter().find(|i| !nodes.contains(i)) {
-                return Err(format!(
-                    "Boundary group '{}': node {i} does not exist",
+                return Err(trf!(
+                    "Boundary group '{}': node {i} does not exist", "边界组 '{}'：节点 {i} 不存在",
                     g.name
                 ));
             }
@@ -190,8 +191,8 @@ impl ConstructionData {
                 .iter()
                 .find(|c| model.load_case(LoadCaseId(**c)).is_none())
             {
-                return Err(format!(
-                    "Load group '{}': load case #{c} does not exist",
+                return Err(trf!(
+                    "Load group '{}': load case #{c} does not exist", "荷载组 '{}'：荷载工况 #{c} 不存在",
                     g.name
                 ));
             }
@@ -199,18 +200,18 @@ impl ConstructionData {
         let has = |v: &[NamedGroup], n: &str| v.iter().any(|g| g.name == n);
         for s in &self.stages {
             let bad = |what: &str, n: &str| {
-                Err(format!("Stage '{}': {what} '{n}' does not exist", s.name))
+                Err(trf!("Stage '{}': {what} '{n}' does not exist", "施工阶段 '{}'：{what} '{n}' 不存在", s.name))
             };
             if !(s.duration.is_finite() && s.duration >= 0.0) {
-                return Err(format!("Stage '{}': duration must be ≥ 0", s.name));
+                return Err(trf!("Stage '{}': duration must be ≥ 0", "施工阶段 '{}'：持续时间必须 ≥ 0", s.name));
             }
             for a in &s.elements_on {
                 if !has(&self.structure_groups, &a.group) {
                     return bad("structure group", &a.group);
                 }
                 if !(a.age.is_finite() && a.age > 0.0) {
-                    return Err(format!(
-                        "Stage '{}': age of '{}' must be > 0 days",
+                    return Err(trf!(
+                        "Stage '{}': age of '{}' must be > 0 days", "施工阶段 '{}'：'{}' 的龄期必须 > 0 天",
                         s.name, a.group
                     ));
                 }
@@ -240,25 +241,25 @@ impl ConstructionData {
                 .iter()
                 .find(|t| !(t.is_finite() && **t > 0.0 && **t <= s.duration))
             {
-                return Err(format!(
-                    "Stage '{}': additional step {t} d is outside (0, duration]",
+                return Err(trf!(
+                    "Stage '{}': additional step {t} d is outside (0, duration]", "施工阶段 '{}'：追加步骤 {t} d 超出 (0, 持续时间] 范围",
                     s.name
                 ));
             }
         }
         for (mid, td) in &self.td_links {
             if !model.materials().iter().any(|m| m.id.0 == *mid) {
-                return Err(format!(
-                    "Time dependent link: material #{mid} does not exist"
+                return Err(trf!(
+                    "Time dependent link: material #{mid} does not exist", "时间依存性材料连接：材料 #{mid} 不存在"
                 ));
             }
             if !self.td_materials.iter().any(|t| &t.name == td) {
-                return Err(format!("Time dependent link: '{td}' is not defined"));
+                return Err(trf!("Time dependent link: '{td}' is not defined", "时间依存性材料连接：'{td}' 未定义"));
             }
         }
         for t in &self.td_materials {
             t.validate()
-                .map_err(|e| format!("Time dependent material '{}': {e}", t.name))?;
+                .map_err(|e| trf!("Time dependent material '{}': {e}", "时间依存性材料 '{}'：{e}", t.name))?;
         }
         self.tendons.validate(model)?;
         Ok(())
@@ -688,8 +689,8 @@ impl EditModel {
                         st.tension_members.push((m, v.force));
                     } else {
                         if v.l0 <= 0.0 {
-                            return Err(format!(
-                                "stage '{}': cable {} has no unstressed length — run the backward analysis and apply it first",
+                            return Err(trf!(
+                                "stage '{}': cable {} has no unstressed length — run the backward analysis and apply it first", "施工阶段 '{}'：索 {} 无无应力长度 — 请先运行倒拆分析并应用结果",
                                 st.name,
                                 self.members()[m].id.0
                             ));
@@ -722,7 +723,7 @@ impl EditModel {
         };
         let result = sm
             .analyze()
-            .map_err(|e| format!("construction stage analysis: {e}"))?;
+            .map_err(|e| trf!("construction stage analysis: {e}", "施工阶段分析：{e}"))?;
         let mut birth: Vec<Option<(f64, f64)>> = vec![None; self.members().len()];
         for (si, st) in sm.stages.iter().enumerate() {
             let Some(t0) = result.steps.iter().find(|s| s.stage == si).map(|s| s.time) else {

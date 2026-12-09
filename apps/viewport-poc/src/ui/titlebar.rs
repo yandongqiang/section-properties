@@ -28,6 +28,7 @@ use egui;
 use super::icons;
 use super::theme::{self, TextPalette};
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
 
 /// Thickness of the custom resize-grip band at the window edge (points).
 ///
@@ -87,8 +88,8 @@ fn project_title(app: &ViewportApp, ui: &mut egui::Ui) {
     };
     ui.label(theme::header(name));
     if app.is_dirty() {
-        ui.label(theme::header("\u{25cf}").color(text.stale))
-            .on_hover_text("Unsaved changes");
+        ui.label(theme::header(tr("\u{25cf}")).color(text.stale))
+            .on_hover_text(tr("Unsaved changes"));
     }
 }
 

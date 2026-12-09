@@ -14,6 +14,9 @@ use viewport_poc::app_state::AppMessage;
 use super::registry::{self, FILE_MENU, NxItem, NxPanel, Status, TABS};
 use crate::ViewportApp;
 use crate::ui::theme;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// Height of one command row inside a panel.
 const ROW_H: f32 = 19.0;
@@ -57,7 +60,7 @@ pub fn show_ribbon(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.add_space(4.0);
             for (i, tab) in TABS.iter().enumerate() {
                 let selected = app.nx_tab == i;
-                let text = egui::RichText::new(tab.name).size(theme::TEXT_BODY);
+                let text = egui::RichText::new(trs(tab.name)).size(theme::TEXT_BODY);
                 let text = if selected { text.strong() } else { text };
                 if ui.add(egui::SelectableLabel::new(selected, text)).clicked() {
                     if app.nx_tab != i {
@@ -104,14 +107,15 @@ fn mode_selector(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &registry::NxTab
     ui.vertical(|ui| {
         let current = tab.modes.get(app.nx_mode).map_or("", |m| m.name);
         egui::ComboBox::from_id_salt(("nx_mode", tab.name))
-            .selected_text(egui::RichText::new(current).size(ITEM_SIZE))
+            .selected_text(egui::RichText::new(trs(current)).size(ITEM_SIZE))
             .width(150.0)
             .show_ui(ui, |ui| {
                 for (i, m) in tab.modes.iter().enumerate() {
                     let (d, p, t) = mode_counts(m);
                     let marker = if d + p == 0 { "  (placeholders)" } else { "" };
-                    ui.selectable_value(&mut app.nx_mode, i, format!("{}{marker}", m.name))
-                        .on_hover_text(format!("{d} implemented, {p} partial, {t} placeholders"));
+                    let marker = tr(marker);
+                    ui.selectable_value(&mut app.nx_mode, i, format!("{}{marker}", tr(m.name)))
+                        .on_hover_text(trf!("{d} implemented, {p} partial, {t} placeholders", "{d} 已实现，{p} 部分实现，{t} 占位"));
                 }
             });
         let used = 22.0;
@@ -138,7 +142,7 @@ fn mode_counts(m: &registry::NxMode) -> (usize, usize, usize) {
 /// The application button (Civil NX's File / application menu).
 fn file_button(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let accent = theme::accent(app.dark_mode);
-    let text = egui::RichText::new(" File ")
+    let text = egui::RichText::new(tr(" File "))
         .size(theme::TEXT_BODY)
         .strong()
         .color(theme::on_accent(app.dark_mode));
@@ -159,8 +163,8 @@ fn file_button(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     ui.separator();
                 }
                 for item in p.items {
-                    let path = format!("File \u{203a} {} \u{203a} {}", p.name, item.label);
-                    if menu_entry(app, ui, item, item.label).clicked() {
+                    let path = trf!("File \u{203a} {} \u{203a} {}", "文件 › {} › {}", tr(p.name), tr(item.label));
+                    if menu_entry(app, ui, item, tr(item.label)).clicked() {
                         activate(app, ui.ctx(), path, *item);
                     }
                 }
@@ -193,7 +197,7 @@ fn panel_group(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, p: &NxPanel)
 /// Panel caption centred under a block of `width` (without claiming the
 /// whole row, which would push the next panels off-screen).
 fn caption_under(ui: &mut egui::Ui, caption: &str, width: f32) {
-    let text = egui::RichText::new(caption)
+    let text = egui::RichText::new(trs(caption))
         .size(CAPTION_SIZE)
         .color(ui.visuals().weak_text_color());
     ui.allocate_ui_with_layout(
@@ -208,11 +212,11 @@ fn caption_under(ui: &mut egui::Ui, caption: &str, width: f32) {
 
 /// Draw one ribbon command and run / explain it on click.
 fn item_button(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, panel: &str, item: &NxItem) {
-    let path = format!("{tab} \u{203a} {panel} \u{203a} {}", item.label);
+    let path = format!("{} \u{203a} {} \u{203a} {}", tr(tab), tr(panel), tr(item.label));
     let label = if item.sub.is_empty() {
-        item.label.to_string()
+        tr(item.label).to_string()
     } else {
-        format!("{} \u{2026}", item.label)
+        format!("{} \u{2026}", tr(item.label))
     };
     let resp = paint_item(app, ui, item, &label);
     if item.sub.is_empty() {
@@ -234,14 +238,14 @@ fn item_button(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, panel: &str,
         egui::PopupCloseBehavior::CloseOnClick,
         |ui| {
             ui.set_min_width(180.0);
-            if menu_entry(app, ui, item, item.label).clicked() {
+            if menu_entry(app, ui, item, tr(item.label)).clicked() {
                 activate(app, ui.ctx(), path.clone(), *item);
             }
             ui.separator();
             for sub in item.sub {
                 let sub_item = registry::todo(sub, item.phase.max(1));
-                if menu_entry(app, ui, &sub_item, sub).clicked() {
-                    activate(app, ui.ctx(), format!("{path} \u{203a} {sub}"), sub_item);
+                if menu_entry(app, ui, &sub_item, tr(sub)).clicked() {
+                    activate(app, ui.ctx(), format!("{path} \u{203a} {}", tr(sub)), sub_item);
                 }
             }
         },
@@ -255,25 +259,25 @@ fn disabled_reason(app: &ViewportApp, item: &NxItem) -> Option<&'static str> {
 
 /// Tooltip text for an item.
 fn tooltip(app: &ViewportApp, item: &NxItem) -> String {
-    let mut t = String::from(item.label);
+    let mut t = String::from(tr(item.label));
     match item.status {
         Status::Done => {}
         Status::Partial => {
-            t.push_str(&format!(
-                "\nPartially implemented (completion planned P{})",
+            t.push_str(&trf!(
+                "\nPartially implemented (completion planned P{})", "\n部分实现（计划 P{} 完成）",
                 item.phase
             ));
         }
         Status::Todo => {
-            t.push_str(&format!("\nNot implemented (planned P{})", item.phase));
+            t.push_str(&trf!("\nNot implemented (planned P{})", "\n未实现（计划 P{}）", item.phase));
         }
     }
     if !item.note.is_empty() {
         t.push('\n');
-        t.push_str(item.note);
+        t.push_str(tr(item.note));
     }
     if let Some(reason) = disabled_reason(app, item) {
-        t.push_str(&format!("\nUnavailable: {reason}"));
+        t.push_str(&trf!("\nUnavailable: {reason}", "\n不可用：{reason}"));
     }
     t
 }
@@ -315,7 +319,7 @@ fn paint_item(app: &ViewportApp, ui: &mut egui::Ui, item: &NxItem, label: &str) 
             }
         }
     }
-    resp.on_hover_text(tooltip(app, item))
+    resp.on_hover_text(trs(tooltip(app, item)))
 }
 
 /// Menu-style entry (File menu, drop-downs).
@@ -334,7 +338,7 @@ fn menu_entry(app: &ViewportApp, ui: &mut egui::Ui, item: &NxItem, label: &str) 
         job.append(marker, 6.0, egui::TextFormat::simple(font, c));
     }
     ui.add(egui::Button::new(job).frame(false))
-        .on_hover_text(tooltip(app, item))
+        .on_hover_text(trs(tooltip(app, item)))
 }
 
 /// Text marker + colour for a status (`None` for implemented items).
@@ -357,11 +361,11 @@ pub(crate) fn activate(app: &mut ViewportApp, ctx: &egui::Context, path: String,
         (Status::Partial, None) => {
             // Available through direct viewport interaction only.
             app.messages
-                .push(AppMessage::info(format!("{path}: {}", item.note)));
+                .push(AppMessage::info(format!("{path}: {}", tr(item.note))));
         }
         _ => {
-            app.messages.push(AppMessage::info(format!(
-                "{path} \u{2014} not implemented yet (planned P{})",
+            app.messages.push(AppMessage::info(trf!(
+                "{path} \u{2014} not implemented yet (planned P{})", "{path} — 尚未实现（计划 P{}）",
                 item.phase
             )));
             app.nx_placeholder = Some(PlaceholderInfo { path, item });
@@ -376,26 +380,26 @@ pub fn show_placeholder_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     };
     let mut open = true;
     let mut close = false;
-    egui::Window::new("Not implemented")
+    egui::Window::new(tr("Not implemented"))
         .id(egui::Id::new("nx_placeholder_dialog"))
         .collapsible(false)
         .resizable(false)
         .open(&mut open)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
-            ui.label(theme::header(info.item.label));
+            ui.label(theme::header(tr(info.item.label)));
             ui.label(theme::small(&info.path).color(ui.visuals().weak_text_color()));
             ui.separator();
-            ui.label(format!(
-                "This MIDAS Civil NX command is a placeholder.\nPlanned in roadmap phase P{}.",
+            ui.label(trf!(
+                "This MIDAS Civil NX command is a placeholder.\nPlanned in roadmap phase P{}.", "此 MIDAS Civil NX 命令为占位。\n计划在路线图阶段 P{} 实现。",
                 info.item.phase
             ));
             if !info.item.note.is_empty() {
-                ui.label(info.item.note);
+                ui.label(trs(info.item.note));
             }
             ui.add_space(6.0);
             ui.vertical_centered(|ui| {
-                if ui.button("Close").clicked() {
+                if ui.button(tr("Close")).clicked() {
                     close = true;
                 }
             });

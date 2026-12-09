@@ -24,6 +24,9 @@ use super::module::WorkModule;
 use super::nx::p2::unit_drag;
 use super::theme::{TextPalette, ViewportPalette};
 use crate::{BoundaryPopup, ViewportApp};
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// Samples per member for the deformed-shape curve.
 const DEFORM_SAMPLES: usize = 12;
@@ -1301,59 +1304,59 @@ fn view_cube_rect(rect: egui::Rect) -> egui::Rect {
 fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: SelectionState) {
     match target {
         SelectionState::Node(id) => {
-            ui.label(egui::RichText::new(format!("Node N{}", id.0)).strong());
+            ui.label(egui::RichText::new(trf!("Node N{}", "节点 N{}", id.0)).strong());
             ui.separator();
             let target = SelectionState::Node(id);
             let multi = app.selected.contains_state(target) && app.selected.len() > 1;
             let del_label = if multi {
-                format!("Delete selection ({})", app.selected.len())
+                trf!("Delete selection ({})", "删除选择（{}）", app.selected.len())
             } else {
                 "Delete node".to_string()
             };
-            if ui.button(del_label).clicked() {
+            if ui.button(trs(del_label)).clicked() {
                 app.delete_target_or_selection(target);
                 ui.close_menu();
             }
             let hide_label = if multi { "Hide selection" } else { "Hide node" };
-            if ui.button(hide_label).clicked() {
+            if ui.button(trs(hide_label)).clicked() {
                 app.hide_target_or_selection(target);
                 ui.close_menu();
             }
-            if ui.button("Hide others").clicked() {
+            if ui.button(tr("Hide others")).clicked() {
                 app.select_only(target);
                 app.hide_others_for_selection();
                 ui.close_menu();
             }
-            if ui.button("Show all").clicked() {
+            if ui.button(tr("Show all")).clicked() {
                 app.show_all_hidden();
                 ui.close_menu();
             }
             ui.separator();
-            if ui.button("Add support\u{2026}").clicked() {
+            if ui.button(tr("Add support\u{2026}")).clicked() {
                 app.select_and_open(SelectionState::Node(id), WorkModule::Model);
                 ui.close_menu();
             }
-            if ui.button("Add nodal load\u{2026}").clicked() {
+            if ui.button(tr("Add nodal load\u{2026}")).clicked() {
                 app.select_and_open(SelectionState::Node(id), WorkModule::Load);
                 ui.close_menu();
             }
             ui.separator();
-            if ui.button("Zoom to node").clicked() {
+            if ui.button(tr("Zoom to node")).clicked() {
                 app.zoom_to_node(id);
                 ui.close_menu();
             }
         }
         SelectionState::Member(id) => {
-            ui.label(egui::RichText::new(format!("Member M{}", id.0)).strong());
+            ui.label(egui::RichText::new(trf!("Member M{}", "构件 M{}", id.0)).strong());
             ui.separator();
             let target = SelectionState::Member(id);
             let multi = app.selected.contains_state(target) && app.selected.len() > 1;
             let del_label = if multi {
-                format!("Delete selection ({})", app.selected.len())
+                trf!("Delete selection ({})", "删除选择（{}）", app.selected.len())
             } else {
                 "Delete member".to_string()
             };
-            if ui.button(del_label).clicked() {
+            if ui.button(trs(del_label)).clicked() {
                 app.delete_target_or_selection(target);
                 ui.close_menu();
             }
@@ -1362,58 +1365,58 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             } else {
                 "Hide member"
             };
-            if ui.button(hide_label).clicked() {
+            if ui.button(trs(hide_label)).clicked() {
                 app.hide_target_or_selection(target);
                 ui.close_menu();
             }
-            if ui.button("Hide others").clicked() {
+            if ui.button(tr("Hide others")).clicked() {
                 app.select_only(target);
                 app.hide_others_for_selection();
                 ui.close_menu();
             }
-            if ui.button("Show all").clicked() {
+            if ui.button(tr("Show all")).clicked() {
                 app.show_all_hidden();
                 ui.close_menu();
             }
             ui.separator();
-            if ui.button("Assign section\u{2026}").clicked() {
+            if ui.button(tr("Assign section\u{2026}")).clicked() {
                 app.select_and_open(SelectionState::Member(id), WorkModule::Section);
                 ui.close_menu();
             }
-            if ui.button("Add member load\u{2026}").clicked() {
+            if ui.button(tr("Add member load\u{2026}")).clicked() {
                 app.select_and_open(SelectionState::Member(id), WorkModule::Load);
                 ui.close_menu();
             }
-            if ui.button("Show end forces").clicked() {
+            if ui.button(tr("Show end forces")).clicked() {
                 app.show_member_end_forces(id);
                 ui.close_menu();
             }
             ui.separator();
-            if ui.button("Zoom to member").clicked() {
+            if ui.button(tr("Zoom to member")).clicked() {
                 app.zoom_to_member(id);
                 ui.close_menu();
             }
         }
         SelectionState::None => {
-            if ui.button("Fit").clicked() {
+            if ui.button(tr("Fit")).clicked() {
                 app.fit_view();
                 ui.close_menu();
             }
-            if ui.button("Show all").clicked() {
+            if ui.button(tr("Show all")).clicked() {
                 app.show_all_hidden();
                 ui.close_menu();
             }
             ui.separator();
             let mut grid = app.display.show_grid;
-            if ui.checkbox(&mut grid, "Ground grid").changed() {
+            if ui.checkbox(&mut grid, tr("Ground grid")).changed() {
                 app.display.show_grid = grid;
             }
             let mut labels = app.display.show_node_labels;
-            if ui.checkbox(&mut labels, "Node labels").changed() {
+            if ui.checkbox(&mut labels, tr("Node labels")).changed() {
                 app.display.show_node_labels = labels;
             }
             let mut axes = app.display.show_local_axes;
-            if ui.checkbox(&mut axes, "Local axes").changed() {
+            if ui.checkbox(&mut axes, tr("Local axes")).changed() {
                 app.display.show_local_axes = axes;
             }
         }
@@ -1801,7 +1804,7 @@ fn show_view_cube(
             .interact_pointer_pos()
             .and_then(|pos| cube_pick(pos, &corners, &edge_segments, &face_polys))
         {
-            response.on_hover_text(format!("{} view — click to snap", view.label()));
+            response.on_hover_text(trf!("{} view — click to snap", "{} 视图 — 单击切换", view.label()));
         }
     }
 }
@@ -1892,7 +1895,7 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut apply = false;
     let mut close = false;
 
-    egui::Window::new("Quick edit")
+    egui::Window::new(tr("Quick edit"))
         .id(egui::Id::new("quick_edit_popup"))
         .collapsible(false)
         .resizable(false)
@@ -1901,7 +1904,7 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             match target {
                 SelectionState::Node(id) => {
-                    ui.label(egui::RichText::new(format!("Node N{}  {coord_hint}", id.0)).strong());
+                    ui.label(egui::RichText::new(trf!("Node N{}  {coord_hint}", "节点 N{}  {coord_hint}", id.0)).strong());
                     egui::Grid::new("quick_node_grid")
                         .num_columns(2)
                         .spacing([8.0, 4.0])
@@ -1918,7 +1921,7 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
                         });
                 }
                 SelectionState::Member(id) => {
-                    ui.label(egui::RichText::new(format!("Member M{}", id.0)).strong());
+                    ui.label(egui::RichText::new(trf!("Member M{}", "构件 M{}", id.0)).strong());
                     ui.horizontal(|ui| {
                         ui.label("N i:");
                         ui.add(egui::TextEdit::singleline(&mut qe.node_i).desired_width(48.0));
@@ -1926,7 +1929,7 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.add(egui::TextEdit::singleline(&mut qe.node_j).desired_width(48.0));
                     });
                     ui.separator();
-                    ui.label("Section / material:");
+                    ui.label(tr("Section / material:"));
                     egui::Grid::new("quick_section_grid")
                         .num_columns(2)
                         .spacing([8.0, 3.0])
@@ -1952,14 +1955,14 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
                                     .range(1e-12..=1.0),
                             );
                             ui.end_row();
-                            ui.label("Iy:");
+                            ui.label(tr("Iy:"));
                             ui.add(
                                 unit_drag(&mut app.member_edit.iy, units, Quantity::Inertia)
                                     .speed(1e-8)
                                     .range(1e-15..=1.0),
                             );
                             ui.end_row();
-                            ui.label("Iz:");
+                            ui.label(tr("Iz:"));
                             ui.add(
                                 unit_drag(&mut app.member_edit.iz, units, Quantity::Inertia)
                                     .speed(1e-8)
@@ -1979,10 +1982,10 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button("Apply").clicked() {
+                if ui.button(tr("Apply")).clicked() {
                     apply = true;
                 }
-                if ui.button("Close").clicked() {
+                if ui.button(tr("Close")).clicked() {
                     close = true;
                 }
             });
@@ -2026,7 +2029,7 @@ pub fn show_boundary_popup(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut close = false;
     let mut apply = false;
 
-    egui::Window::new(boundary_title(&pop))
+    egui::Window::new(trs(boundary_title(&pop)))
         .id(egui::Id::new("boundary_popup"))
         .collapsible(false)
         .resizable(false)
@@ -2080,12 +2083,12 @@ pub fn show_boundary_popup(app: &mut ViewportApp, ctx: &egui::Context) {
 /// Popup window title naming the target entity.
 fn boundary_title(pop: &BoundaryPopup) -> String {
     match pop {
-        BoundaryPopup::Support { node, .. } => format!("Add support \u{2014} Node N{}", node.0),
+        BoundaryPopup::Support { node, .. } => trf!("Add support \u{2014} Node N{}", "添加支承 — 节点 N{}", node.0),
         BoundaryPopup::NodeLoad { node, .. } => {
-            format!("Add nodal load \u{2014} Node N{}", node.0)
+            trf!("Add nodal load \u{2014} Node N{}", "添加节点荷载 — 节点 N{}", node.0)
         }
         BoundaryPopup::MemLoad { member, .. } => {
-            format!("Add member load \u{2014} Member M{}", member.0)
+            trf!("Add member load \u{2014} Member M{}", "添加构件荷载 — 构件 M{}", member.0)
         }
     }
 }
@@ -2100,26 +2103,26 @@ fn boundary_body(
 ) {
     let text = TextPalette::for_theme(app.dark_mode);
     if let Some(err) = pop.error() {
-        ui.label(egui::RichText::new(err).color(text.error));
+        ui.label(egui::RichText::new(trs(err)).color(text.error));
     }
     match pop {
         BoundaryPopup::Support { spec, .. } => {
-            ui.label("Support type:");
+            ui.label(tr("Support type:"));
             ui.horizontal(|ui| {
                 for (label, preset) in [
                     ("Fixed", SupportSpec::fixed as fn() -> SupportSpec),
                     ("Pinned", SupportSpec::pinned),
                     ("Custom", SupportSpec::free),
                 ] {
-                    if ui.selectable_label(spec.label() == label, label).clicked() {
+                    if ui.selectable_label(spec.label() == label, trs(label)).clicked() {
                         *spec = preset();
                     }
                 }
             });
-            ui.label("DOFs (checked = constrained to 0):");
+            ui.label(tr("DOFs (checked = constrained to 0):"));
             for dof in Dof3D::ALL {
                 let mut constrained = spec.dof(dof).is_some();
-                if ui.checkbox(&mut constrained, dof.name()).changed() {
+                if ui.checkbox(&mut constrained, trs(dof.name())).changed() {
                     spec.set_dof(dof, if constrained { Some(0.0) } else { None });
                 }
             }
@@ -2131,8 +2134,8 @@ fn boundary_body(
                 .num_columns(2)
                 .spacing([8.0, 3.0])
                 .show(ui, |ui| {
-                    ui.strong(units.header("Force", Quantity::Force));
-                    ui.strong(units.header("Moment", Quantity::Moment));
+                    ui.strong(trs(units.header(tr("Force"), Quantity::Force)));
+                    ui.strong(trs(units.header(tr("Moment"), Quantity::Moment)));
                     ui.end_row();
                     for (axis, f, m) in [
                         ("x", &mut load.fx, &mut load.mx),
@@ -2167,8 +2170,8 @@ fn boundary_body(
             ..
         } => {
             let units = app.display_units();
-            ui.label(format!(
-                "Uniform load (local coords, {}):",
+            ui.label(trf!(
+                "Uniform load (local coords, {}):", "均布荷载（局部坐标，{}）：",
                 units.label(Quantity::ForcePerLength)
             ));
             egui::Grid::new("boundary_member_load_grid")
@@ -2180,7 +2183,7 @@ fn boundary_body(
                         ("qy (transverse):", qy),
                         ("qz (transverse):", qz),
                     ] {
-                        ui.label(label);
+                        ui.label(trs(label));
                         ui.add(
                             unit_drag(value, units, Quantity::ForcePerLength)
                                 .speed(100.0)
@@ -2189,17 +2192,17 @@ fn boundary_body(
                         ui.end_row();
                     }
                 });
-            ui.checkbox(add_point, "Add a point load");
+            ui.checkbox(add_point, tr("Add a point load"));
             if *add_point {
-                ui.label(format!(
-                    "Point load (local coords, {}):",
+                ui.label(trf!(
+                    "Point load (local coords, {}):", "集中荷载（局部坐标，{}）：",
                     units.label(Quantity::Force)
                 ));
                 egui::Grid::new("boundary_point_load_grid")
                     .num_columns(2)
                     .spacing([8.0, 3.0])
                     .show(ui, |ui| {
-                        ui.label("xi (position):");
+                        ui.label(tr("xi (position):"));
                         ui.add(
                             egui::DragValue::new(xi)
                                 .speed(0.05)
@@ -2207,21 +2210,21 @@ fn boundary_body(
                                 .fixed_decimals(2),
                         );
                         ui.end_row();
-                        ui.label("fx (axial):");
+                        ui.label(tr("fx (axial):"));
                         ui.add(
                             unit_drag(fx, units, Quantity::Force)
                                 .speed(100.0)
                                 .range(-1e8..=1e8),
                         );
                         ui.end_row();
-                        ui.label("fy (transverse):");
+                        ui.label(tr("fy (transverse):"));
                         ui.add(
                             unit_drag(fy, units, Quantity::Force)
                                 .speed(100.0)
                                 .range(-1e8..=1e8),
                         );
                         ui.end_row();
-                        ui.label("fz (transverse):");
+                        ui.label(tr("fz (transverse):"));
                         ui.add(
                             unit_drag(fz, units, Quantity::Force)
                                 .speed(100.0)
@@ -2234,10 +2237,10 @@ fn boundary_body(
     }
     ui.separator();
     ui.horizontal(|ui| {
-        if ui.button("Apply").clicked() {
+        if ui.button(tr("Apply")).clicked() {
             *apply = true;
         }
-        if ui.button("Close").clicked() {
+        if ui.button(tr("Close")).clicked() {
             *close = true;
         }
     });

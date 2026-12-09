@@ -23,6 +23,7 @@
 //! crate.  Alpha is dropped (the captured window is opaque).
 
 use std::path::{Path, PathBuf};
+use viewport_poc::trf;
 
 /// Ask egui/eframe to capture the composited window.
 ///
@@ -122,11 +123,11 @@ fn next_capture_index(dir: &Path) -> u32 {
 /// Save `image` into `dir` as `capture-<n>.bmp`, returning the full path.
 pub fn save_to(dir: &Path, image: &egui::ColorImage) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir)
-        .map_err(|e| format!("could not create {} ({e})", dir.display()))?;
+        .map_err(|e| trf!("could not create {} ({e})", "无法创建 {}（{e}）", dir.display()))?;
     let path = dir.join(format!("capture-{}.bmp", next_capture_index(dir)));
     let bytes = encode_bmp(image);
     std::fs::write(&path, &bytes)
-        .map_err(|e| format!("could not write {} ({e})", path.display()))?;
+        .map_err(|e| trf!("could not write {} ({e})", "无法写入 {}（{e}）", path.display()))?;
     Ok(path)
 }
 
@@ -139,8 +140,8 @@ pub fn save(image: &egui::ColorImage) -> Result<PathBuf, String> {
         Err(first) => {
             let fallback = PathBuf::from(".");
             save_to(&fallback, image).map_err(|second| {
-                format!(
-                    "could not write to {} ({first}) or the current directory ({second})",
+                trf!(
+                    "could not write to {} ({first}) or the current directory ({second})", "无法写入 {}（{first}）或当前目录（{second}）",
                     preferred.display()
                 )
             })

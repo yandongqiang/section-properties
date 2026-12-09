@@ -23,6 +23,7 @@
 use egui;
 
 use super::icons;
+use viewport_poc::i18n::trs;
 
 // ── Panel / semantic palette (dark-tuned historical values) ─────────────
 // Used as the *dark* half of [`ViewportPalette`] / [`TextPalette`]; the light
@@ -261,15 +262,15 @@ pub fn body_font() -> egui::FontId {
 
 /// Header [`egui::RichText`] (strong, sized to the scale).
 pub fn header(text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text).size(TEXT_HEADER).strong()
+    egui::RichText::new(trs(text.into())).size(TEXT_HEADER).strong()
 }
 /// Body [`egui::RichText`] (sized to the scale).
 pub fn body(text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text).size(TEXT_BODY)
+    egui::RichText::new(trs(text.into())).size(TEXT_BODY)
 }
 /// Small / de-emphasised [`egui::RichText`].
 pub fn small(text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text).size(TEXT_SMALL)
+    egui::RichText::new(trs(text.into())).size(TEXT_SMALL)
 }
 /// Monospace [`egui::RichText`] for numeric / code-like readouts.
 pub fn mono(text: impl Into<String>) -> egui::RichText {

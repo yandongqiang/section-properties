@@ -32,6 +32,7 @@ use viewport_poc::selection::SelectionState;
 
 use super::theme::ViewportPalette;
 use crate::ViewportApp;
+use viewport_poc::trf;
 
 /// Samples per member along its length.
 const SAMPLES: usize = 21;
@@ -514,7 +515,7 @@ fn draw_legend(
     painter.text(
         egui::pos2(origin.x + pad, y),
         egui::Align2::LEFT_TOP,
-        format!("Force diagrams (x{:.2})", d.scale),
+        trf!("Force diagrams (x{:.2})", "内力图 (x{:.2})", d.scale),
         egui::FontId::proportional(11.0),
         pal.label,
     );
@@ -532,8 +533,8 @@ fn draw_legend(
         painter.text(
             egui::pos2(origin.x + pad + swatch + 6.0, y),
             egui::Align2::LEFT_TOP,
-            format!(
-                "{}  peak {}",
+            trf!(
+                "{}  peak {}", "{}  峰值 {}",
                 row.label,
                 fmt_eng(units.to_display(quantity(row.moment), row.peak))
             ),
@@ -545,8 +546,8 @@ fn draw_legend(
     painter.text(
         egui::pos2(origin.x + pad, y),
         egui::Align2::LEFT_TOP,
-        format!(
-            "local axes; {}, {}",
+        trf!(
+            "local axes; {}, {}", "局部坐标轴；{}，{}",
             units.label(Quantity::Force),
             units.label(Quantity::Moment)
         ),

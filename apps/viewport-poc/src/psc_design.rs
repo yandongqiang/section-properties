@@ -29,6 +29,7 @@ use crate::app_state::AnalysisResult;
 use crate::edit_model::{EditMember, EditModel, MemberId};
 use crate::moving::DynSource;
 use crate::properties::{SectionId, SectionShape, shape_section};
+use crate::trf;
 
 // ── Coefficient mirror (serde) ──────────────────────────────────────────
 
@@ -422,14 +423,14 @@ impl PscDesignData {
         for m in &self.materials {
             for (n, v) in [("fcu,k", m.fcu_k), ("fck", m.fck), ("ftk", m.ftk), ("fcd", m.fcd), ("ftd", m.ftd), ("Ec", m.ec), ("fpk", m.fpk), ("fpd", m.fpd), ("Ep", m.ep)] {
                 if !(v.is_finite() && v > 0.0) {
-                    return Err(format!("design material {}: {n} must be > 0", m.material));
+                    return Err(trf!("design material {}: {n} must be > 0", "设计材料 {}：{n} 必须 > 0", m.material));
                 }
             }
         }
         for r in &self.rebar {
             for v in [r.top_as, r.top_a, r.bottom_as, r.bottom_a, r.asv, r.sv, r.top_d, r.bottom_d, r.top_c, r.bottom_c, r.apv, r.sp] {
                 if !(v.is_finite() && v >= 0.0) {
-                    return Err(format!("rebar of section {}: values must be ≥ 0", r.section));
+                    return Err(trf!("rebar of section {}: values must be ≥ 0", "截面 {} 的钢筋：数值必须 ≥ 0", r.section));
                 }
             }
         }
@@ -983,7 +984,7 @@ fn combo_sets(
     let mut out = Vec::new();
     for &id in ids {
         let Some(c) = an.combinations.iter().find(|c| c.combination.0 == id) else {
-            warn.push(format!("combination {id} has no result"));
+            warn.push(trf!("combination {id} has no result", "荷载组合 {id} 没有结果"));
             continue;
         };
         let f_tendon: f64 = model
@@ -1260,7 +1261,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
     }
     for (role, ids) in [("ULS", &data.uls), ("frequent", &data.frequent), ("quasi-permanent", &data.quasi), ("characteristic", &data.characteristic)] {
         if ids.is_empty() {
-            res.warnings.push(format!("No {role} combination assigned: those checks are skipped"));
+            res.warnings.push(trf!("No {role} combination assigned: those checks are skipped", "未指定{role}组合：跳过相关验算"));
         }
     }
     // §5.2.8 positions.
@@ -1268,7 +1269,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
         match shear_positions(model, data) {
             Ok(v) => v,
             Err(e) => {
-                res.warnings.push(format!("§5.2.8 positions not generated ({e}): shear checked at every element end"));
+                res.warnings.push(trf!("§5.2.8 positions not generated ({e}): shear checked at every element end", "§5.2.8 验算位置未生成 ({e})：在每个单元端部验算抗剪"));
                 (Vec::new(), Vec::new())
             }
         }
@@ -1347,21 +1348,21 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
     }
     for &eid in &data.members {
         let Some(mi) = model.member_index(MemberId(eid)) else {
-            res.warnings.push(format!("design element {eid} does not exist"));
+            res.warnings.push(trf!("design element {eid} does not exist", "设计单元 {eid} 不存在"));
             continue;
         };
         let m = &model.members()[mi];
         let Some(sid) = data.section_of(m) else {
-            res.warnings.push(format!("element {eid}: no section assigned (Properties → Section or a design section)"));
+            res.warnings.push(trf!("element {eid}: no section assigned (Properties → Section or a design section)", "单元 {eid}：未指定截面（特性 → 截面 或设计截面）"));
             continue;
         };
         let Some(sp) = model.section_prop(SectionId(sid)) else {
-            res.warnings.push(format!("element {eid}: section {sid} not found"));
+            res.warnings.push(trf!("element {eid}: section {sid} not found", "单元 {eid}：未找到截面 {sid}"));
             continue;
         };
         let dm = data.material_for(model, m.material.map(|x| x.0));
         if m.material.is_none() {
-            res.warnings.push(format!("element {eid}: no material — C50 design values assumed"));
+            res.warnings.push(trf!("element {eid}: no material — C50 design values assumed", "单元 {eid}：无材料 — 按 C50 设计值考虑"));
         }
         let rb = data.rebar_for(sid).cloned().unwrap_or_else(|| SectionRebar {
             section: sid,
@@ -1370,7 +1371,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
         for j_end in [false, true] {
             let part = if j_end { "J" } else { "I" };
             let Some(ds) = design_section(&sp.shape, j_end) else {
-                res.warnings.push(format!("element {eid}: section '{}' has no geometry (Value section) — not designed", sp.name));
+                res.warnings.push(trf!("element {eid}: section '{}' has no geometry (Value section) — not designed", "单元 {eid}：截面 '{}' 无几何形状（数值型截面）— 不进行设计", sp.name));
                 break;
             };
             let g = ds.gross();
@@ -1759,7 +1760,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                                 ),
                             );
                             if req.is_none() {
-                                r.extra_ng = Some(format!("σtct = {sig:.3} MPa > 1.15f'tk = {:.3} MPa (not permitted)", c.cs_tens_high * ftk_c));
+                                r.extra_ng = Some(trf!("σtct = {sig:.3} MPa > 1.15f'tk = {:.3} MPa (not permitted)", "σtct = {sig:.3} MPa > 1.15f'tk = {:.3} MPa（不允许）", c.cs_tens_high * ftk_c));
                             }
                             cand.push(r);
                         }

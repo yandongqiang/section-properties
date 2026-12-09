@@ -17,6 +17,9 @@ use crate::ViewportApp;
 use crate::ui::module::WorkModule;
 use crate::ui::status::BottomTab;
 use crate::ui::theme;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 // ── Tree Menu ───────────────────────────────────────────────────────────
 
@@ -82,8 +85,8 @@ fn menu_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let (d, p, t) = super::registry::status_counts();
     ui.label(
-        theme::small(format!(
-            "Civil NX commands: {d} implemented, {p} partial, {t} placeholders"
+        theme::small(trf!(
+            "Civil NX commands: {d} implemented, {p} partial, {t} placeholders", "Civil NX 命令：已实现 {d}，部分实现 {p}，占位 {t}"
         ))
         .color(ui.visuals().weak_text_color()),
     );
@@ -93,7 +96,7 @@ fn menu_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
 }
 
 fn menu_tab_branch(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context, tab: &NxTab) {
-    egui::CollapsingHeader::new(tab.name)
+    egui::CollapsingHeader::new(trs(tab.name))
         .id_salt(("nx_menu_tab", tab.name))
         .show(ui, |ui| {
             for (m, p) in tab
@@ -128,7 +131,7 @@ fn menu_tab_branch(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context
                             );
                             let resp = ui
                                 .add(egui::Label::new(text).sense(egui::Sense::click()))
-                                .on_hover_text(item.status.ui_label());
+                                .on_hover_text(trs(item.status.ui_label()));
                             if resp.double_clicked() || resp.clicked() {
                                 let path = format!(
                                     "{} \u{203a} {} \u{203a} {}",
@@ -143,14 +146,14 @@ fn menu_tab_branch(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context
 }
 
 fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
-    egui::CollapsingHeader::new("Structure Tables")
+    egui::CollapsingHeader::new(tr("Structure Tables"))
         .default_open(true)
         .show(ui, |ui| {
             for kind in TableKind::ALL.into_iter().filter(|k| !k.is_result()) {
                 if ui
                     .selectable_label(
                         app.bottom_tab == BottomTab::Table && app.table_kind == kind,
-                        kind.label(),
+                        trs(kind.label()),
                     )
                     .clicked()
                 {
@@ -158,12 +161,12 @@ fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 }
             }
         });
-    egui::CollapsingHeader::new("Result Tables")
+    egui::CollapsingHeader::new(tr("Result Tables"))
         .default_open(true)
         .show(ui, |ui| {
             if ui
-                .selectable_label(false, "Displacements / Member Forces")
-                .on_hover_text("Shown in the Results work area")
+                .selectable_label(false, tr("Displacements / Member Forces"))
+                .on_hover_text(tr("Shown in the Results work area"))
                 .clicked()
             {
                 app.module = WorkModule::Results;
@@ -172,9 +175,9 @@ fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 if ui
                     .selectable_label(
                         app.bottom_tab == BottomTab::Table && app.table_kind == kind,
-                        kind.label(),
+                        trs(kind.label()),
                     )
-                    .on_hover_text("Every load case and combination (envelopes component-wise)")
+                    .on_hover_text(tr("Every load case and combination (envelopes component-wise)"))
                     .clicked()
                 {
                     app.open_table(kind);
@@ -185,7 +188,7 @@ fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     egui::RichText::new(format!("\u{25cb} {name}"))
                         .color(ui.visuals().weak_text_color()),
                 )
-                .on_hover_text("Not implemented (planned P6+)");
+                .on_hover_text(tr("Not implemented (planned P6+)"));
             }
         });
 }
@@ -193,15 +196,15 @@ fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
 fn group_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
     use super::p8::StageTool as St;
     let Some(model) = app.project.model.as_ref() else {
-        ui.label(theme::small("No model loaded"));
+        ui.label(theme::small(tr("No model loaded")));
         return;
     };
     let cs = model.construction().clone();
     let mut open = None;
     let sections: [(&str, St, Vec<String>); 4] = [
-        ("Structure Group", St::StructureGroup, cs.structure_groups.iter().map(|g| format!("{} ({} elements)", g.name, g.ids.len())).collect()),
-        ("Boundary Group", St::BoundaryGroup, cs.boundary_groups.iter().map(|g| format!("{} ({} nodes)", g.name, g.ids.len())).collect()),
-        ("Load Group", St::LoadGroup, cs.load_groups.iter().map(|g| format!("{} ({} cases)", g.name, g.cases.len())).collect()),
+        ("Structure Group", St::StructureGroup, cs.structure_groups.iter().map(|g| trf!("{} ({} elements)", "{}（{} 个单元）", g.name, g.ids.len())).collect()),
+        ("Boundary Group", St::BoundaryGroup, cs.boundary_groups.iter().map(|g| trf!("{} ({} nodes)", "{}（{} 个节点）", g.name, g.ids.len())).collect()),
+        ("Load Group", St::LoadGroup, cs.load_groups.iter().map(|g| trf!("{} ({} cases)", "{}（{} 个工况）", g.name, g.cases.len())).collect()),
         ("Tendon Group", St::TendonProfile, cs.tendons.profiles.iter().map(|t| format!("{} ({})", t.name, t.property)).collect()),
     ];
     for (name, tool, items) in sections {
@@ -210,17 +213,17 @@ fn group_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
             .default_open(!items.is_empty())
             .show(ui, |ui| {
                 for it in &items {
-                    if ui.selectable_label(false, it).clicked() {
+                    if ui.selectable_label(false, trs(it)).clicked() {
                         open = Some(tool);
                     }
                 }
-                if ui.small_button("Edit…").clicked() {
+                if ui.small_button(tr("Edit…")).clicked() {
                     open = Some(tool);
                 }
             });
     }
     if !cs.stages.is_empty() {
-        egui::CollapsingHeader::new(format!("Construction Stages ({})", cs.stages.len()))
+        egui::CollapsingHeader::new(trf!("Construction Stages ({})", "施工阶段 ({})", cs.stages.len()))
             .id_salt("nx_group_cs")
             .default_open(true)
             .show(ui, |ui| {
@@ -491,10 +494,10 @@ impl ViewportApp {
 pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("nx_table_kind")
-            .selected_text(app.table_kind.label())
+            .selected_text(trs(app.table_kind.label()))
             .show_ui(ui, |ui| {
                 for k in TableKind::ALL {
-                    ui.selectable_value(&mut app.table_kind, k, k.label());
+                    ui.selectable_value(&mut app.table_kind, k, trs(k.label()));
                 }
             });
         let editable = matches!(
@@ -514,8 +517,8 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 table_row_count(model, app.table_kind)
             };
             ui.label(
-                theme::small(format!(
-                    "{n} row(s) \u{00b7} scroll or drag the dock edge for more"
+                theme::small(trf!(
+                    "{n} row(s) \u{00b7} scroll or drag the dock edge for more", "{n} 行 · 滚动或拖动停靠边缘查看更多"
                 ))
                 .color(ui.visuals().weak_text_color()),
             );
@@ -523,7 +526,7 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     });
     ui.separator();
     let Some(model) = app.project.model.as_ref() else {
-        ui.label("No model loaded");
+        ui.label(tr("No model loaded"));
         return;
     };
     match app.table_kind {
@@ -544,7 +547,7 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .spacing([14.0, 2.0])
         .show(ui, |ui| {
             for h in &header {
-                ui.strong(h.as_str());
+                ui.strong(trs(h.as_str()));
             }
             ui.end_row();
             for row in &rows {
@@ -555,7 +558,7 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         });
     if rows.is_empty() {
-        ui.label(theme::small("(empty)"));
+        ui.label(theme::small(tr("(empty)")));
     }
 }
 

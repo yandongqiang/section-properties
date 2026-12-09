@@ -26,6 +26,9 @@ use super::super::theme;
 use super::p2::fmt_num;
 use super::p7::{CompSel, comp_editor, ids_to_text, parse_ids};
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// P8 tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,7 +129,7 @@ fn parse_steps(t: &str) -> Result<Vec<f64>, String> {
         .filter(|s| !s.is_empty())
         .map(|s| {
             s.parse::<f64>()
-                .map_err(|_| format!("'{s}' is not a number of days"))
+                .map_err(|_| trf!("'{s}' is not a number of days", "'{s}' 不是有效天数"))
         })
         .collect()
 }
@@ -158,14 +161,14 @@ fn num(ui: &mut egui::Ui, v: &mut f64, speed: f64) -> bool {
 }
 
 fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new("Reset").small())
-        .on_hover_text("Reset to the code value")
+    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
+        .on_hover_text(tr("Reset to the code value"))
         .clicked()
 }
 
 /// One editable code value row: label, value, status, reset.
 fn code_row(ui: &mut egui::Ui, rows: &[ParamInfo], key: &str, label: &str, v: &mut f64, def: f64) {
-    ui.label(label);
+    ui.label(trs(label));
     num(ui, v, (def.abs() * 0.01).max(1e-6));
     prov_label(ui, rows, key);
     if reset(ui, *v != def) {
@@ -265,7 +268,7 @@ pub(crate) fn xy_plot(
 impl ViewportApp {
     pub(crate) fn open_stage_tool(&mut self, tool: StageTool) {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         let data = model.construction().clone();
@@ -288,7 +291,7 @@ impl ViewportApp {
         d.load_selection();
         if tool == StageTool::History && self.project.analysis_status() != AnalysisStatus::Current {
             self.messages.push(AppMessage::info(
-                "Run the analysis to see construction-stage results.",
+                tr("Run the analysis to see construction-stage results."),
             ));
         }
         self.p8.draft = Some(d);
@@ -376,7 +379,7 @@ fn name_list(ui: &mut egui::Ui, names: &[String], sel: usize) -> Option<usize> {
         .max_height(120.0)
         .show(ui, |ui| {
             for (i, n) in names.iter().enumerate() {
-                if ui.selectable_label(sel == i, n).clicked() {
+                if ui.selectable_label(sel == i, trs(n)).clicked() {
                     out = Some(i);
                 }
             }
@@ -405,7 +408,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .as_ref()
         .filter(|_| current)
         .and_then(|a| a.stages.as_ref());
-    let mut win = egui::Window::new(d.tool.label())
+    let mut win = egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::new(("nx_p8", d.tool.label())))
         .collapsible(true)
         .resizable(false)
@@ -425,7 +428,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     d.data.boundary_groups.iter().map(|g| g.name.clone()).collect()
                 };
                 ui.horizontal(|ui| {
-                    if ui.button("New").clicked() {
+                    if ui.button(tr("New")).clicked() {
                         let _ = d.store_text();
                         let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
                         let g = NamedGroup {
@@ -437,7 +440,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         d.sel = v.len() - 1;
                         d.load_selection();
                     }
-                    if ui.add_enabled(!names.is_empty(), egui::Button::new("Delete")).clicked() {
+                    if ui.add_enabled(!names.is_empty(), egui::Button::new(tr("Delete"))).clicked() {
                         let v = if structure { &mut d.data.structure_groups } else { &mut d.data.boundary_groups };
                         if d.sel < v.len() {
                             v.remove(d.sel);
@@ -455,14 +458,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 if let Some(g) = v.get_mut(d.sel) {
                     ui.separator();
                     ui.horizontal(|ui| {
-                        ui.label("Name");
+                        ui.label(tr("Name"));
                         ui.text_edit_singleline(&mut g.name);
                     });
-                    ui.label(if structure { "Elements (e.g. 1to6 9)" } else { "Nodes with supports / springs" });
+                    ui.label(trs(if structure { "Elements (e.g. 1to6 9)" } else { "Nodes with supports / springs" }));
                     ui.text_edit_multiline(&mut d.ids_text);
                     let pick = if structure { &sel_members } else { &sel_nodes };
                     if ui
-                        .add_enabled(!pick.is_empty(), egui::Button::new(format!("Use selection ({})", pick.len())))
+                        .add_enabled(!pick.is_empty(), egui::Button::new(trf!("Use selection ({})", "使用选择集（{}）", pick.len())))
                         .clicked()
                     {
                         d.ids_text = ids_to_text(pick);
@@ -477,7 +480,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             StageTool::LoadGroup => {
                 let names: Vec<String> = d.data.load_groups.iter().map(|g| g.name.clone()).collect();
                 ui.horizontal(|ui| {
-                    if ui.button("New").clicked() {
+                    if ui.button(tr("New")).clicked() {
                         let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
                         d.data.load_groups.push(LoadGroup {
                             name: unique("LG", &taken),
@@ -485,7 +488,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         });
                         d.sel = d.data.load_groups.len() - 1;
                     }
-                    if ui.add_enabled(!names.is_empty(), egui::Button::new("Delete")).clicked() && d.sel < d.data.load_groups.len() {
+                    if ui.add_enabled(!names.is_empty(), egui::Button::new(tr("Delete"))).clicked() && d.sel < d.data.load_groups.len() {
                         d.data.load_groups.remove(d.sel);
                         d.sel = d.sel.saturating_sub(1);
                     }
@@ -496,18 +499,18 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 if let Some(g) = d.data.load_groups.get_mut(d.sel) {
                     ui.separator();
                     ui.horizontal(|ui| {
-                        ui.label("Name");
+                        ui.label(tr("Name"));
                         ui.text_edit_singleline(&mut g.name);
                     });
-                    ui.label("Loads of the static load cases:");
+                    ui.label(tr("Loads of the static load cases:"));
                     for c in model.load_cases() {
                         let mut on = g.cases.contains(&c.id.0);
                         let label = if c.self_weight {
-                            format!("{} (incl. self weight, applied per activated element)", c.name)
+                            trf!("{} (incl. self weight, applied per activated element)", "{}（含自重，按激活的单元施加）", c.name)
                         } else {
                             c.name.clone()
                         };
-                        if ui.checkbox(&mut on, label).changed() {
+                        if ui.checkbox(&mut on, trs(label)).changed() {
                             if on {
                                 g.cases.push(c.id.0);
                             } else {
@@ -520,39 +523,39 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             StageTool::Stages => stages_ui(ui, &mut d, model, stage_res, &mut show_stage, &mut select),
             StageTool::Control => {
                 let c = &mut d.data.control;
-                ui.checkbox(&mut c.creep, "Creep (step-by-step, full stress history)");
-                ui.checkbox(&mut c.shrinkage, "Shrinkage (imposed strain increments)");
-                ui.checkbox(&mut c.tendon_time_losses, "Tendon time-dependent losses (relaxation σl5, creep/shrinkage σl6)");
+                ui.checkbox(&mut c.creep, tr("Creep (step-by-step, full stress history)"));
+                ui.checkbox(&mut c.shrinkage, tr("Shrinkage (imposed strain increments)"));
+                ui.checkbox(&mut c.tendon_time_losses, tr("Tendon time-dependent losses (relaxation σl5, creep/shrinkage σl6)"));
                 ui.horizontal(|ui| {
-                    ui.label("Auto time steps per stage");
+                    ui.label(tr("Auto time steps per stage"));
                     ui.add(egui::DragValue::new(&mut c.auto_steps).range(1..=200));
                 });
                 ui.label(theme::small(
-                    "Steps are log-uniform from min(1 d, D/n) to the stage duration D, plus each stage's additional steps. \
-                     Method: Bažant step-by-step (midpoint rule), J(t,τ) = 1/E(τ) + φ(t,τ)/E28; first-order in the step size.",
+                    tr("Steps are log-uniform from min(1 d, D/n) to the stage duration D, plus each stage's additional steps. \
+                     Method: Bažant step-by-step (midpoint rule), J(t,τ) = 1/E(τ) + φ(t,τ)/E28; first-order in the step size."),
                 ));
                 ui.label(theme::small("Final-stage results enter load combinations as CS cases: ".to_string() + &CS_CASES.join(", ")));
-                ui.label(theme::small("Not implemented: nonlinear / large-displacement CS, tangential installation of new nodes, initial forces of geometric stiffness, re-tensioning."));
+                ui.label(theme::small(tr("Not implemented: nonlinear / large-displacement CS, tangential installation of new nodes, initial forces of geometric stiffness, re-tensioning.")));
             }
             StageTool::TdMaterial => td_material_ui(ui, &mut d, model),
             StageTool::TdLink => {
-                ui.label("Link time-dependent materials to model materials:");
+                ui.label(tr("Link time-dependent materials to model materials:"));
                 let names: Vec<String> = d.data.td_materials.iter().map(|t| t.name.clone()).collect();
                 egui::Grid::new("p8_tdlink").num_columns(3).striped(true).show(ui, |ui| {
-                    ui.strong("Material");
-                    ui.strong("Creep / Shrinkage + Comp. Strength");
-                    ui.strong("Elements");
+                    ui.strong(tr("Material"));
+                    ui.strong(tr("Creep / Shrinkage + Comp. Strength"));
+                    ui.strong(tr("Elements"));
                     ui.end_row();
                     for mat in model.materials() {
                         ui.label(format!("{} {}", mat.id.0, mat.name));
                         let mut cur = d.data.td_links.iter().find(|(id, _)| *id == mat.id.0).map(|(_, n)| n.clone()).unwrap_or_default();
                         let before = cur.clone();
                         egui::ComboBox::from_id_salt(("p8_link", mat.id.0))
-                            .selected_text(if cur.is_empty() { "(none)".to_string() } else { cur.clone() })
+                            .selected_text(trs(if cur.is_empty() { "(none)".to_string() } else { cur.clone() }))
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut cur, String::new(), "(none)");
+                                ui.selectable_value(&mut cur, String::new(), tr("(none)"));
                                 for n in &names {
-                                    ui.selectable_value(&mut cur, n.clone(), n);
+                                    ui.selectable_value(&mut cur, n.clone(), trs(n));
                                 }
                             });
                         if cur != before {
@@ -561,12 +564,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 d.data.td_links.push((mat.id.0, cur));
                             }
                         }
-                        ui.label(model.members_with_material(mat.id).len().to_string());
+                        ui.label(trs(model.members_with_material(mat.id).len().to_string()));
                         ui.end_row();
                     }
                 });
                 if model.materials().is_empty() {
-                    ui.label(theme::small("No materials: define one in Properties → Material first."));
+                    ui.label(theme::small(tr("No materials: define one in Properties → Material first.")));
                 }
             }
             StageTool::TendonProperty => tendon_property_ui(ui, &mut d),
@@ -578,10 +581,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if tool != StageTool::History && ui.button("Apply").clicked() {
+            if tool != StageTool::History && ui.button(tr("Apply")).clicked() {
                 apply = true;
             }
-            if ui.button("Close").clicked() {
+            if ui.button(tr("Close")).clicked() {
                 close = true;
             }
         });
@@ -598,7 +601,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }) {
             Ok(()) => {
                 let data = d.data.clone();
-                if app.commit_prop(format!("{}: applied", d.tool.label()), |m| {
+                if app.commit_prop(trf!("{}: applied", "{}：已应用", d.tool.label()), |m| {
                     m.edit_loads(|l| l.stage = data)
                 }) {
                     d.error = None;
@@ -622,7 +625,7 @@ fn stages_ui(
 ) {
     let names: Vec<String> = d.data.stages.iter().map(|s| s.name.clone()).collect();
     ui.horizontal(|ui| {
-        if ui.button("Add").clicked() {
+        if ui.button(tr("Add")).clicked() {
             let _ = d.store_text();
             let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
             d.data.stages.push(StageDef {
@@ -634,7 +637,7 @@ fn stages_ui(
             d.load_selection();
         }
         if ui
-            .add_enabled(!names.is_empty(), egui::Button::new("Delete"))
+            .add_enabled(!names.is_empty(), egui::Button::new(tr("Delete")))
             .clicked()
             && d.sel < d.data.stages.len()
         {
@@ -642,13 +645,13 @@ fn stages_ui(
             d.sel = d.sel.saturating_sub(1);
             d.load_selection();
         }
-        if ui.add_enabled(d.sel > 0, egui::Button::new("Up")).clicked() {
+        if ui.add_enabled(d.sel > 0, egui::Button::new(tr("Up"))).clicked() {
             let _ = d.store_text();
             d.data.stages.swap(d.sel, d.sel - 1);
             d.sel -= 1;
         }
         if ui
-            .add_enabled(d.sel + 1 < names.len(), egui::Button::new("Down"))
+            .add_enabled(d.sel + 1 < names.len(), egui::Button::new(tr("Down")))
             .clicked()
         {
             let _ = d.store_text();
@@ -656,7 +659,7 @@ fn stages_ui(
             d.sel += 1;
         }
         let mut hl = show_stage.is_some();
-        if ui.checkbox(&mut hl, "Show stage in viewport").changed() {
+        if ui.checkbox(&mut hl, tr("Show stage in viewport")).changed() {
             *show_stage = hl.then_some(d.sel);
         }
     });
@@ -667,17 +670,17 @@ fn stages_ui(
         .num_columns(4)
         .striped(true)
         .show(ui, |ui| {
-            ui.strong("Stage");
-            ui.strong("Duration (d)");
-            ui.strong("Start (d)");
-            ui.strong("Activates");
+            ui.strong(tr("Stage"));
+            ui.strong(tr("Duration (d)"));
+            ui.strong(tr("Start (d)"));
+            ui.strong(tr("Activates"));
             ui.end_row();
             for (i, s) in d.data.stages.iter().enumerate() {
-                if ui.selectable_label(d.sel == i, &s.name).clicked() {
+                if ui.selectable_label(d.sel == i, trs(&s.name)).clicked() {
                     new_sel = Some(i);
                 }
-                ui.label(fmt_num(s.duration));
-                ui.label(fmt_num(t));
+                ui.label(trs(fmt_num(s.duration)));
+                ui.label(trs(fmt_num(t)));
                 let act: Vec<String> = s
                     .elements_on
                     .iter()
@@ -721,14 +724,14 @@ fn stages_ui(
         .collect();
     let sel = d.sel;
     let Some(s) = d.data.stages.get_mut(sel) else {
-        ui.label(theme::small("No stage: Add one."));
+        ui.label(theme::small(tr("No stage: Add one.")));
         return;
     };
     ui.separator();
     ui.horizontal(|ui| {
-        ui.label("Name");
+        ui.label(tr("Name"));
         ui.text_edit_singleline(&mut s.name);
-        ui.label("Duration (d)");
+        ui.label(tr("Duration (d)"));
         ui.add(
             egui::DragValue::new(&mut s.duration)
                 .range(0.0..=1.0e6)
@@ -736,20 +739,20 @@ fn stages_ui(
         );
     });
     ui.horizontal(|ui| {
-        ui.label("Additional steps (days from stage start)");
+        ui.label(tr("Additional steps (days from stage start)"));
         ui.text_edit_singleline(&mut d.steps_text);
     });
     egui::Grid::new("p8_stage_act")
         .num_columns(4)
         .striped(true)
         .show(ui, |ui| {
-            ui.strong("Group");
-            ui.strong("Activate");
-            ui.strong("Age (d)");
-            ui.strong("Deactivate");
+            ui.strong(tr("Group"));
+            ui.strong(tr("Activate"));
+            ui.strong(tr("Age (d)"));
+            ui.strong(tr("Deactivate"));
             ui.end_row();
             for g in &sg {
-                ui.label(format!("Element: {g}"));
+                ui.label(trf!("Element: {g}", "单元：{g}"));
                 let pos = s.elements_on.iter().position(|a| &a.group == g);
                 let mut on = pos.is_some();
                 if ui.checkbox(&mut on, "").changed() {
@@ -775,36 +778,36 @@ fn stages_ui(
                 ui.end_row();
             }
             for g in &bg {
-                ui.label(format!("Boundary: {g}"));
+                ui.label(trf!("Boundary: {g}", "边界：{g}"));
                 toggle(ui, &mut s.boundaries_on, g);
                 ui.label("");
                 toggle(ui, &mut s.boundaries_off, g);
                 ui.end_row();
             }
             for g in &lg {
-                ui.label(format!("Load: {g}"));
+                ui.label(trf!("Load: {g}", "荷载：{g}"));
                 toggle(ui, &mut s.loads_on, g);
                 ui.label("");
                 toggle(ui, &mut s.loads_off, g);
                 ui.end_row();
             }
             for g in &tg {
-                ui.label(format!("Tendon: {g}"));
+                ui.label(trf!("Tendon: {g}", "钢束：{g}"));
                 toggle(ui, &mut s.tendons_on, g);
-                ui.label(theme::small("stressed at start"));
+                ui.label(theme::small(tr("stressed at start")));
                 ui.label("");
                 ui.end_row();
             }
         });
     ui.label(theme::small(
-        "Element ages are the concrete age at activation (creep / shrinkage / modulus). Loads, boundaries and tendons act at the stage start (Civil NX 'First').",
+        tr("Element ages are the concrete age at activation (creep / shrinkage / modulus). Loads, boundaries and tendons act at the stage start (Civil NX 'First')."),
     ));
     if let Some(r) = res {
         let lasts = r.stage_last_steps();
         if let Some(&step) = lasts.get(sel)
             && ui
-                .button(format!(
-                    "Show results at the end of {}",
+                .button(trf!(
+                    "Show results at the end of {}", "在 {} 结束时显示结果",
                     r.stage_names.get(sel).cloned().unwrap_or_default()
                 ))
                 .clicked()
@@ -829,7 +832,7 @@ fn toggle(ui: &mut egui::Ui, v: &mut Vec<String>, g: &str) {
 fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
     let names: Vec<String> = d.data.td_materials.iter().map(|t| t.name.clone()).collect();
     ui.horizontal(|ui| {
-        if ui.button("Add").clicked() {
+        if ui.button(tr("Add")).clicked() {
             let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
             d.data.td_materials.push(TdMaterial {
                 name: unique("TD", &taken),
@@ -838,7 +841,7 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
             d.sel = d.data.td_materials.len() - 1;
         }
         if ui
-            .add_enabled(!names.is_empty(), egui::Button::new("Delete"))
+            .add_enabled(!names.is_empty(), egui::Button::new(tr("Delete")))
             .clicked()
             && d.sel < d.data.td_materials.len()
         {
@@ -856,22 +859,22 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
     let prov = t.provenance();
     ui.separator();
     ui.horizontal(|ui| {
-        ui.label("Name");
+        ui.label(tr("Name"));
         ui.text_edit_singleline(&mut t.name);
         egui::ComboBox::from_id_salt("p8_td_code")
-            .selected_text(t.code.label())
+            .selected_text(trs(t.code.label()))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut t.code, TdCode::Jtg3362, TdCode::Jtg3362.label());
-                ui.selectable_value(&mut t.code, TdCode::CebFip1990, TdCode::CebFip1990.label());
+                ui.selectable_value(&mut t.code, TdCode::Jtg3362, trs(TdCode::Jtg3362.label()));
+                ui.selectable_value(&mut t.code, TdCode::CebFip1990, trs(TdCode::CebFip1990.label()));
             });
     });
     egui::Grid::new("p8_td_main")
         .num_columns(4)
         .striped(true)
         .show(ui, |ui| {
-            ui.strong("Input");
-            ui.strong("Value");
-            ui.strong("Status");
+            ui.strong(tr("Input"));
+            ui.strong(tr("Value"));
+            ui.strong(tr("Status"));
             ui.strong("");
             ui.end_row();
             if t.code == TdCode::Jtg3362 {
@@ -906,8 +909,8 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
                 def.h_mm,
             );
             // P9: automatic h per element section.
-            ui.label("h = 2A/u from the element section");
-            ui.checkbox(&mut t.h_auto, "auto (manual h = override)");
+            ui.label(tr("h = 2A/u from the element section"));
+            ui.checkbox(&mut t.h_auto, tr("auto (manual h = override)"));
             ui.label("");
             ui.label("");
             ui.end_row();
@@ -961,8 +964,8 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
             }
         }
         if !seen.is_empty() {
-            ui.label(theme::small(format!(
-                "h per section (JTG 3362 Annex C: u = perimeter in contact with the atmosphere; variable sections: mean of the ends): {}",
+            ui.label(theme::small(trf!(
+                "h per section (JTG 3362 Annex C: u = perimeter in contact with the atmosphere; variable sections: mean of the ends): {}", "各截面 h（JTG 3362 附录 C：u = 与大气接触的周长；变截面：取两端平均值）：{}",
                 seen.iter().map(|(n, h)| format!("{n}: {h:.0} mm")).collect::<Vec<_>>().join(", ")
             )));
         }
@@ -970,18 +973,18 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
     if t.code == TdCode::Jtg3362 {
         ui.checkbox(
             &mut t.jtg_formula,
-            "Formula (C.1.1 / C.2.1) instead of the staged Tables C.1.2 / C.2.2",
+            tr("Formula (C.1.1 / C.2.1) instead of the staged Tables C.1.2 / C.2.2"),
         );
     } else {
         ui.horizontal(|ui| {
-            ui.label("Cement");
+            ui.label(tr("Cement"));
             for (k, n) in ["SL", "N", "R", "RS"].iter().enumerate() {
-                ui.radio_value(&mut t.cement, k as u8, *n);
+                ui.radio_value(&mut t.cement, k as u8, trs(*n));
             }
         });
     }
-    ui.checkbox(&mut t.modulus_development, "Comp. strength / modulus development E(t) = βcc(t)^0.5·E28 (CEB-FIP 1990 form; JTG gives none — partial)");
-    egui::CollapsingHeader::new("Code coefficients (all editable)")
+    ui.checkbox(&mut t.modulus_development, tr("Comp. strength / modulus development E(t) = βcc(t)^0.5·E28 (CEB-FIP 1990 form; JTG gives none — partial)"));
+    egui::CollapsingHeader::new(tr("Code coefficients (all editable)"))
         .id_salt("p8_td_coef")
         .show(ui, |ui| {
             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
@@ -1002,7 +1005,7 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
                         code_row(ui, &prov, "hs_ref_fck", "√(ref/fck): ref", &mut t.hs_ref_fck, def.hs_ref_fck);
                         code_row(ui, &prov, "hs_exponent", "√(ref/fck): exponent", &mut t.hs_exponent, def.hs_exponent);
                         for k in 0..2 {
-                            code_row(ui, &prov, "eps_cs0_table", &format!("Table C.1.2 εcs0 ×1e-3 [{}]", ["40–70 %", "70–99 %"][k]), &mut t.eps_cs0_table[k], def.eps_cs0_table[k]);
+                            code_row(ui, &prov, "eps_cs0_table", &trf!("Table C.1.2 εcs0 ×1e-3 [{}]", "表 C.1.2 εcs0 ×1e-3 [{}]", ["40–70 %", "70–99 %"][k]), &mut t.eps_cs0_table[k], def.eps_cs0_table[k]);
                         }
                     } else {
                         code_row(ui, &prov, "delta_f", "fcm = fck + Δf", &mut t.delta_f, def.delta_f);
@@ -1011,16 +1014,16 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
                         }
                     }
                 });
-                ui.checkbox(&mut t.hs_correction, "Apply the ≥C50 reduction √(32.4/fck)");
+                ui.checkbox(&mut t.hs_correction, tr("Apply the ≥C50 reduction √(32.4/fck)"));
                 if t.code == TdCode::Jtg3362 {
-                    ui.label("Table C.2.2 φ0 (rows t0 = 3, 7, 14, 28, 60, 90 d; columns h = 100, 200, 300, ≥600 mm for 40–70 % | 70–99 %):");
+                    ui.label(tr("Table C.2.2 φ0 (rows t0 = 3, 7, 14, 28, 60, 90 d; columns h = 100, 200, 300, ≥600 mm for 40–70 % | 70–99 %):"));
                     egui::Grid::new("p8_phi0").num_columns(8).show(ui, |ui| {
                         for (r, row) in t.phi0_table.iter_mut().enumerate() {
                             for (c, v) in row.iter_mut().enumerate() {
                                 let dv = def.phi0_table[r][c];
                                 let resp = ui.add(egui::DragValue::new(v).speed(0.01).max_decimals(3));
                                 if *v != dv {
-                                    resp.on_hover_text(format!("code {dv}"));
+                                    resp.on_hover_text(trf!("code {dv}", "规范值 {dv}"));
                                 }
                             }
                             ui.end_row();
@@ -1029,7 +1032,7 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
                     prov_label(ui, &prov, "phi0_table");
                 }
             });
-            if ui.button("Reset all coefficients to the code").clicked() {
+            if ui.button(tr("Reset all coefficients to the code")).clicked() {
                 t.reset_coefficients();
             }
         });
@@ -1048,7 +1051,7 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
                 .collect(),
         ));
     }
-    ui.label(theme::small("Creep coefficient vs log10(t) (days):"));
+    ui.label(theme::small(tr("Creep coefficient vs log10(t) (days):")));
     xy_plot(ui, &series, "log10 t", &[], egui::vec2(520.0, 120.0));
     let e = t.shrinkage(10000.0);
     ui.label(format!(
@@ -1069,7 +1072,7 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
         .map(|t| t.name.clone())
         .collect();
     ui.horizontal(|ui| {
-        if ui.button("Add").clicked() {
+        if ui.button(tr("Add")).clicked() {
             let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
             d.data.tendons.properties.push(TendonProperty {
                 name: unique("TP", &taken),
@@ -1078,7 +1081,7 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
             d.sel = d.data.tendons.properties.len() - 1;
         }
         if ui
-            .add_enabled(!names.is_empty(), egui::Button::new("Delete"))
+            .add_enabled(!names.is_empty(), egui::Button::new(tr("Delete")))
             .clicked()
             && d.sel < d.data.tendons.properties.len()
         {
@@ -1105,18 +1108,18 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
     let def = TendonProperty::default();
     ui.separator();
     ui.horizontal(|ui| {
-        ui.label("Name");
+        ui.label(tr("Name"));
         ui.text_edit_singleline(&mut t.name);
-        ui.label("Type: internal, post-tension");
+        ui.label(tr("Type: internal, post-tension"));
     });
     ui.horizontal(|ui| {
-        ui.label("Duct");
+        ui.label(tr("Duct"));
         let before = t.duct;
         egui::ComboBox::from_id_salt("p8_duct")
-            .selected_text(DUCT_TYPES[(t.duct as usize).min(6)])
+            .selected_text(trs(DUCT_TYPES[(t.duct as usize).min(6)]))
             .show_ui(ui, |ui| {
                 for (k, n) in DUCT_TYPES.iter().enumerate() {
-                    ui.selectable_value(&mut t.duct, k as u8, *n);
+                    ui.selectable_value(&mut t.duct, k as u8, trs(*n));
                 }
             });
         if t.duct != before {
@@ -1124,13 +1127,13 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
             t.mu = f.mu;
             t.kappa = f.k;
         }
-        ui.label("Anchor");
+        ui.label(tr("Anchor"));
         let before = t.anchor;
         egui::ComboBox::from_id_salt("p8_anchor")
-            .selected_text(ANCHOR_TYPES[(t.anchor as usize).min(7)].1)
+            .selected_text(trs(ANCHOR_TYPES[(t.anchor as usize).min(7)].1))
             .show_ui(ui, |ui| {
                 for (k, (_, n)) in ANCHOR_TYPES.iter().enumerate() {
-                    ui.selectable_value(&mut t.anchor, k as u8, *n);
+                    ui.selectable_value(&mut t.anchor, k as u8, trs(*n));
                 }
             });
         if t.anchor != before {
@@ -1144,22 +1147,22 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
         .num_columns(4)
         .striped(true)
         .show(ui, |ui| {
-            ui.strong("Item");
-            ui.strong("Value");
-            ui.strong("Status");
+            ui.strong(tr("Item"));
+            ui.strong(tr("Value"));
+            ui.strong(tr("Status"));
             ui.strong("");
             ui.end_row();
-            ui.label("Strand area Ap (mm²)");
+            ui.label(tr("Strand area Ap (mm²)"));
             let mut a = t.area * 1e6;
             if num(ui, &mut a, 10.0) {
                 t.area = a * 1e-6;
             }
-            ui.label(theme::small("input"));
+            ui.label(theme::small(tr("input")));
             ui.label("");
             ui.end_row();
-            ui.label("Duct diameter (m)");
+            ui.label(tr("Duct diameter (m)"));
             num(ui, &mut t.duct_d, 0.005);
-            ui.label(theme::small("display"));
+            ui.label(theme::small(tr("display")));
             ui.label("");
             ui.end_row();
             code_row(ui, &prov, "fpk", "fpk (MPa)", &mut t.fpk, def.fpk);
@@ -1254,7 +1257,7 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
                     ui,
                     &prov,
                     "time_ratio",
-                    &format!("σl5 development at {dd} d (Table C.3.1)"),
+                    &trf!("σl5 development at {dd} d (Table C.3.1)", "{dd} d 时 σl5 发展系数（表 C.3.1）"),
                     &mut t.relax_time_ratio[k],
                     def.relax_time_ratio[k],
                 );
@@ -1295,17 +1298,17 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
         });
     ui.checkbox(
         &mut t.sigma_pc_permanent,
-        "σl6: σpc includes the permanent loads (stage load-group cases on the final structure; default prestress only)",
+        tr("σl6: σpc includes the permanent loads (stage load-group cases on the final structure; default prestress only)"),
     )
-    .on_hover_text("JTG 3362 §6.2.7: \"the influence of member self-weight may be considered based on the fabrication conditions\"");
+    .on_hover_text(tr("JTG 3362 §6.2.7: \"the influence of member self-weight may be considered based on the fabrication conditions\""));
     ui.horizontal(|ui| {
-        ui.checkbox(&mut t.low_relaxation, "Low relaxation strand");
-        ui.checkbox(&mut t.overstress, "Overstress jacking");
-        ui.label("Batches m");
+        ui.checkbox(&mut t.low_relaxation, tr("Low relaxation strand"));
+        ui.checkbox(&mut t.overstress, tr("Overstress jacking"));
+        ui.label(tr("Batches m"));
         ui.add(egui::DragValue::new(&mut t.batches).range(1..=50));
     });
-    ui.label(theme::small(format!(
-        "σcon = {:.1} MPa (limit 0.75·fpk = {:.1}, +0.05·fpk with overstress, §6.1.4)",
+    ui.label(theme::small(trf!(
+        "σcon = {:.1} MPa (limit 0.75·fpk = {:.1}, +0.05·fpk with overstress, §6.1.4)", "σcon = {:.1} MPa（限值 0.75·fpk = {:.1}，超张拉时 +0.05·fpk，§6.1.4）",
         t.sigma_con(),
         0.75 * t.fpk
     )));
@@ -1334,7 +1337,7 @@ fn tendon_profile_ui(
         .map(|t| t.name.clone())
         .collect();
     ui.horizontal(|ui| {
-        if ui.button("Add").clicked() {
+        if ui.button(tr("Add")).clicked() {
             let _ = d.store_text();
             let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
             let members = sel_members.to_vec();
@@ -1354,7 +1357,7 @@ fn tendon_profile_ui(
             d.load_selection();
         }
         if ui
-            .add_enabled(!names.is_empty(), egui::Button::new("Delete"))
+            .add_enabled(!names.is_empty(), egui::Button::new(tr("Delete")))
             .clicked()
             && d.sel < d.data.tendons.profiles.len()
         {
@@ -1362,7 +1365,7 @@ fn tendon_profile_ui(
             d.sel = d.sel.saturating_sub(1);
             d.load_selection();
         }
-        ui.checkbox(show_tendons, "Show tendons in viewport");
+        ui.checkbox(show_tendons, tr("Show tendons in viewport"));
     });
     if let Some(i) = name_list(ui, &names, d.sel) {
         let _ = d.store_text();
@@ -1372,55 +1375,55 @@ fn tendon_profile_ui(
     let sel = d.sel;
     let Some(t) = d.data.tendons.profiles.get_mut(sel) else {
         if props.is_empty() {
-            ui.label(theme::small("Define a Tendon Property first."));
+            ui.label(theme::small(tr("Define a Tendon Property first.")));
         }
         return;
     };
     ui.separator();
     ui.horizontal(|ui| {
-        ui.label("Name");
+        ui.label(tr("Name"));
         ui.text_edit_singleline(&mut t.name);
-        ui.label("Property");
+        ui.label(tr("Property"));
         egui::ComboBox::from_id_salt("p8_tprop")
-            .selected_text(t.property.clone())
+            .selected_text(trs(t.property.clone()))
             .show_ui(ui, |ui| {
                 for p in &props {
-                    ui.selectable_value(&mut t.property, p.clone(), p);
+                    ui.selectable_value(&mut t.property, p.clone(), trs(p));
                 }
             });
     });
     ui.horizontal(|ui| {
-        ui.label("Eccentricity axis");
-        ui.radio_value(&mut t.axis, 1, "local y");
-        ui.radio_value(&mut t.axis, 2, "local z");
-        ui.label("Curve");
+        ui.label(tr("Eccentricity axis"));
+        ui.radio_value(&mut t.axis, 1, tr("local y"));
+        ui.radio_value(&mut t.axis, 2, tr("local z"));
+        ui.label(tr("Curve"));
         ui.radio_value(
             &mut t.curve,
             ProfileCurve::Parabolic,
-            "Parabolic (point triples)",
+            tr("Parabolic (point triples)"),
         );
-        ui.radio_value(&mut t.curve, ProfileCurve::Straight, "Straight");
+        ui.radio_value(&mut t.curve, ProfileCurve::Straight, tr("Straight"));
     });
     ui.horizontal(|ui| {
-        ui.label("Jacking");
-        ui.radio_value(&mut t.jacking, 0, "Begin");
-        ui.radio_value(&mut t.jacking, 1, "End");
-        ui.radio_value(&mut t.jacking, 2, "Both");
+        ui.label(tr("Jacking"));
+        ui.radio_value(&mut t.jacking, 0, tr("Begin"));
+        ui.radio_value(&mut t.jacking, 1, tr("End"));
+        ui.radio_value(&mut t.jacking, 2, tr("Both"));
     });
-    ui.label("Assigned elements (ordered chain)");
+    ui.label(tr("Assigned elements (ordered chain)"));
     ui.horizontal(|ui| {
         ui.text_edit_singleline(&mut d.ids_text);
         if ui
             .add_enabled(
                 !sel_members.is_empty(),
-                egui::Button::new(format!("Use selection ({})", sel_members.len())),
+                egui::Button::new(trf!("Use selection ({})", "使用选择集（{}）", sel_members.len())),
             )
             .clicked()
         {
             d.ids_text = ids_to_text(sel_members);
         }
     });
-    ui.label("Profile points: x along the chain (m), eccentricity e (m) per line");
+    ui.label(tr("Profile points: x along the chain (m), eccentricity e (m) per line"));
     ui.add(egui::TextEdit::multiline(&mut d.points_text).desired_rows(4));
     // Live preview of the profile.
     let mut preview = t.clone();
@@ -1476,7 +1479,7 @@ fn tendon_profile_ui(
             .collect();
         if !rows.is_empty() {
             ui.label(theme::small(
-                "Tendon loss table (MPa) — see also Tables → Tendon Loss:",
+                tr("Tendon loss table (MPa) — see also Tables → Tendon Loss:"),
             ));
             egui::ScrollArea::vertical()
                 .id_salt("p8_loss")
@@ -1497,11 +1500,11 @@ fn tendon_profile_ui(
                                 "σl4",
                                 "σl5+σl6",
                             ] {
-                                ui.strong(h);
+                                ui.strong(trs(h));
                             }
                             ui.end_row();
                             for q in rows.iter().step_by(2) {
-                                ui.label(fmt_num(q.x));
+                                ui.label(trs(fmt_num(q.x)));
                                 for v in [
                                     q.after_friction,
                                     q.after_anchorage,
@@ -1520,7 +1523,7 @@ fn tendon_profile_ui(
                 });
         }
     } else {
-        ui.label(theme::small("Run the analysis for the loss table (σl1 friction, σl2 anchorage set, σl4 elastic shortening, σl5 relaxation, σl6 creep/shrinkage)."));
+        ui.label(theme::small(tr("Run the analysis for the loss table (σl1 friction, σl2 anchorage set, σl4 elastic shortening, σl5 relaxation, σl6 creep/shrinkage).")));
     }
 }
 
@@ -1546,7 +1549,7 @@ fn history_ui(
     comp_editor(ui, "p8_hist", &mut d.comp);
     let Some(r) = res else {
         ui.label(theme::small(
-            "No construction-stage result: define stages and run the analysis.",
+            tr("No construction-stage result: define stages and run the analysis."),
         ));
         return;
     };
@@ -1581,14 +1584,14 @@ fn history_ui(
                     r.stage_names.get(k).cloned().unwrap_or_default(),
                     fmt_num(v)
                 ))
-                .on_hover_text(format!("t = {:.1} d — click to display", steps[i].time))
+                .on_hover_text(trf!("t = {:.1} d — click to display", "t = {:.1} d — 点击显示", steps[i].time))
                 .clicked()
             {
                 *select = Some((ActiveResult::Stage, i as u32));
             }
         }
     });
-    ui.label(theme::small("x axis: analysis steps (each stage: first step, then its time steps); dashed lines = stage ends. Values are cumulative (SI units)."));
+    ui.label(theme::small(tr("x axis: analysis steps (each stage: first step, then its time steps); dashed lines = stage ends. Values are cumulative (SI units).")));
 }
 
 // ── Viewport overlay ─────────────────────────────────────────────────────
@@ -1651,8 +1654,8 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
         painter.text(
             rect.left_top() + egui::vec2(12.0, 12.0),
             egui::Align2::LEFT_TOP,
-            format!(
-                "Stage {} (green: active, yellow: activated in this stage)",
+            trf!(
+                "Stage {} (green: active, yellow: activated in this stage)", "施工阶段 {}（绿：已激活，黄：本阶段新激活）",
                 cs.stages[si].name
             ),
             font.clone(),

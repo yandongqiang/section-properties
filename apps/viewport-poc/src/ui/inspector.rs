@@ -17,6 +17,9 @@ use viewport_poc::edit_model::{
 };
 use viewport_poc::selection::{SelectionSet, SelectionState};
 use viewport_poc::units::Quantity;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// Which of the three right-panel modes is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -136,8 +139,8 @@ pub fn show_inspector(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .button("\u{25b6} Hide")
-                        .on_hover_text("Hide the right panel (Ctrl+I)")
+                        .button(tr("\u{25b6} Hide"))
+                        .on_hover_text(tr("Hide the right panel (Ctrl+I)"))
                         .clicked()
                     {
                         app.inspector_collapsed = true;
@@ -190,16 +193,16 @@ fn show_module_inspector(app: &mut ViewportApp, ui: &mut egui::Ui) {
 // ──── Agent (reserved, honestly disconnected) ——————————————————————————————————————————————————————————  /// Agent mode: a clearly-labelled, non-functional placeholder. /// /// There is deliberately **no** LLM / HTTP / fake behaviour here: the status /// is "Not connected", the input and command-preview region are disabled, and ///the note forwards the user to the (already real) command layer.
 fn show_agent_placeholder(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
-    ui.label(theme::header("Agent"));
+    ui.label(theme::header(tr("Agent")));
     ui.horizontal(|ui| {
         ui.label(
-            theme::body("\u{25cf} Not connected")
+            theme::body(tr("\u{25cf} Not connected"))
                 .color(text.stale)
                 .strong(),
         );
     });
     ui.label(
-        theme::body("This surface reserves the AI-assistant panel. No model is connected.")
+        theme::body(tr("This surface reserves the AI-assistant panel. No model is connected."))
             .color(text.help),
     );
     ui.separator();
@@ -209,76 +212,76 @@ fn show_agent_placeholder(app: &ViewportApp, ui: &mut egui::Ui) {
         let mut prompt = String::new();
         ui.add(
             egui::TextEdit::singleline(&mut prompt)
-                .hint_text("Ask the agent to modify the model\u{2026}")
+                .hint_text(tr("Ask the agent to modify the model\u{2026}"))
                 .desired_width(ui.available_width()),
         );
         ui.add_space(6.0);
-        ui.label(theme::small("Command preview"));
+        ui.label(theme::small(tr("Command preview")));
         let mut preview = String::new();
         ui.add(
             egui::TextEdit::singleline(&mut preview)
-                .hint_text("no command")
+                .hint_text(tr("no command"))
                 .desired_width(ui.available_width()),
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let _ = ui.button("Run");
-            let _ = ui.button("Cancel");
+            let _ = ui.button(tr("Run"));
+            let _ = ui.button(tr("Cancel"));
         });
     });
     ui.separator();
-    ui.label(         theme::small(             "When implemented, AI commands will be dispatched through the same command layer as the palette and menus (Ctrl+Shift+P) \u{2014} never by editing the model directly.",         )         .color(text.help),     );
+    ui.label(         theme::small(             tr("When implemented, AI commands will be dispatched through the same command layer as the palette and menus (Ctrl+Shift+P) \u{2014} never by editing the model directly."),         )         .color(text.help),     );
 }
 
 // ──── Outline (compact read-only summary) ——————————————————————————————————————————————————————————————————  ///Outline mode: model counts, groups and the selected entity path.
 fn show_outline(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
-    ui.label(theme::header("Outline"));
+    ui.label(theme::header(tr("Outline")));
     let Some(model) = app.project.model.as_ref() else {
-        ui.label(egui::RichText::new("No model loaded").color(text.help));
+        ui.label(egui::RichText::new(tr("No model loaded")).color(text.help));
         return;
     };
     let summary = ModelSummary::from_model(model);
-    ui.label(theme::body("Model").strong());
-    ui.label(format!("Nodes ({})", summary.n_nodes));
-    ui.label(format!("Members ({})", summary.n_members));
-    ui.label(format!("Supports ({})", summary.n_supports));
-    ui.label(format!(
-        "Loads ({})",
+    ui.label(theme::body(tr("Model")).strong());
+    ui.label(trf!("Nodes ({})", "节点 ({})", summary.n_nodes));
+    ui.label(trf!("Members ({})", "构件 ({})", summary.n_members));
+    ui.label(trf!("Supports ({})", "支承 ({})", summary.n_supports));
+    ui.label(trf!(
+        "Loads ({})", "荷载 ({})",
         summary.n_nodal_loads + summary.n_member_loads
     ));
     ui.separator();
-    ui.label(theme::body("Selection").strong());
+    ui.label(theme::body(tr("Selection")).strong());
     match app.selected.primary() {
         SelectionState::Node(id) => {
-            ui.label(format!("Model / Nodes / N{}", id.0));
+            ui.label(trf!("Model / Nodes / N{}", "模型 / 节点 / N{}", id.0));
         }
         SelectionState::Member(id) => {
-            ui.label(format!("Model / Members / M{}", id.0));
+            ui.label(trf!("Model / Members / M{}", "模型 / 构件 / M{}", id.0));
         }
         SelectionState::None => {
-            ui.label(egui::RichText::new("(nothing selected)").color(text.help));
+            ui.label(egui::RichText::new(tr("(nothing selected)")).color(text.help));
         }
     }
     if app.selected.len() > 1 {
         ui.label(
-            theme::small(format!("+{} more selected", app.selected.len() - 1)).color(text.help),
+            theme::small(trf!("+{} more selected", "另有 {} 个已选", app.selected.len() - 1)).color(text.help),
         );
     }
     ui.separator();
-    ui.label(theme::body("Analysis").strong());
+    ui.label(theme::body(tr("Analysis")).strong());
     let (status, color) = match app.project.analysis_status() {
         AnalysisStatus::Current => ("Current", text.ok),
         AnalysisStatus::Stale => ("Stale \u{2014} re-run", text.stale),
         AnalysisStatus::Failed => ("Failed", text.error),
         AnalysisStatus::NeverSolved => ("Not run", text.help),
     };
-    ui.label(egui::RichText::new(status).color(color));
+    ui.label(egui::RichText::new(trs(status)).color(color));
 }
 
 // ──── Analysis ————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————  /// MIDAS/Abaqus-style analysis job panel. /// /// Presents the solve action, the current [`AnalysisStatus`], a model /// summary, the one solver option the crate really honours (the linear /// backend), a post-solve results summary, and a warnings/errors list. /// /// Shared with the centre workspace's **Analysis** module /// (`ui::workspace::show_analysis_content`), which calls this same function —— /// the body is *mirrored*, never duplicated, so both surfaces read the one /// `Project`.
 pub(crate) fn show_analysis_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
-    ui.label(theme::header("Analysis"));
+    ui.label(theme::header(tr("Analysis")));
 
     // Snapshot the model-derived data up-front so the immutable borrow of
     // the model ends before any button mutates the project.
@@ -336,7 +339,7 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
         } else {
             "Run the linear-static FEM solve"
         };
-        response.on_hover_text(hint)
+        response.on_hover_text(trs(hint))
     } else {
         let reason = if app.project.model.is_none() {
             "Load a model, or add at least one node, to run the analysis."
@@ -357,7 +360,7 @@ fn show_job_status(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     let status = app.project.analysis_status();
     ui.horizontal(|ui| {
-        ui.label("Status:");
+        ui.label(tr("Status:"));
         let (text_label, color) = match status {
             AnalysisStatus::Current => ("Current \u{2713}", text.ok),
             AnalysisStatus::Stale => ("Stale \u{2014} re-run", text.stale),
@@ -370,11 +373,11 @@ fn show_job_status(app: &ViewportApp, ui: &mut egui::Ui) {
 
 ///Counts table + a compact validity-warning indicator.
 fn show_model_summary(ui: &mut egui::Ui, summary: Option<&ModelSummary>, text: TextPalette) {
-    egui::CollapsingHeader::new("Model summary")
+    egui::CollapsingHeader::new(tr("Model summary"))
         .default_open(true)
         .show(ui, |ui| {
             let Some(s) = summary else {
-                ui.label(egui::RichText::new("No model loaded.").color(text.help));
+                ui.label(egui::RichText::new(tr("No model loaded.")).color(text.help));
                 return;
             };
             egui::Grid::new("analysis_model_summary")
@@ -395,8 +398,8 @@ fn show_model_summary(ui: &mut egui::Ui, summary: Option<&ModelSummary>, text: T
             if !s.warnings.is_empty() {
                 ui.add_space(2.0);
                 ui.label(
-                    egui::RichText::new(format!(
-                        "\u{26a0} {} model warning(s) \u{2014} see below",
+                    egui::RichText::new(trf!(
+                        "\u{26a0} {} model warning(s) \u{2014} see below", "⚠ {} 条模型警告 — 见下文",
                         s.warnings.len()
                     ))
                     .color(text.stale),
@@ -408,18 +411,18 @@ fn show_model_summary(ui: &mut egui::Ui, summary: Option<&ModelSummary>, text: T
 ///The one real solver option: the linear backend. Plus reset-to-defaults.
 fn show_solver_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
-    egui::CollapsingHeader::new("Solver options")
+    egui::CollapsingHeader::new(tr("Solver options"))
         .default_open(true)
         .show(ui, |ui| {
             let current = app.project.solver_backend();
             ui.horizontal(|ui| {
-                ui.label("Linear backend:");
+                ui.label(tr("Linear backend:"));
                 egui::ComboBox::from_id_salt("solver_backend_combo")
-                    .selected_text(current.label())
+                    .selected_text(trs(current.label()))
                     .show_ui(ui, |ui| {
                         for backend in SolverBackend::ALL {
                             if ui
-                                .selectable_label(backend == current, backend.label())
+                                .selectable_label(backend == current, trs(backend.label()))
                                 .clicked()
                                 && backend != current
                             {
@@ -432,7 +435,7 @@ fn show_solver_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
             ui.add_space(2.0);
             let is_default = current == SolverBackend::default();
             if ui
-                .add_enabled(!is_default, egui::Button::new("Reset to defaults"))
+                .add_enabled(!is_default, egui::Button::new(tr("Reset to defaults")))
                 .clicked()
             {
                 app.project.reset_solver_options();
@@ -443,9 +446,9 @@ fn show_solver_options(app: &mut ViewportApp, ui: &mut egui::Ui) {
 /// Post-solve headline figures. The 3D solver exposes no equilibrium report, ///so none is shown.
 fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
-    egui::CollapsingHeader::new("Results summary")         .default_open(true)         .show(ui, |ui| {
+    egui::CollapsingHeader::new(tr("Results summary"))         .default_open(true)         .show(ui, |ui| {
              let Some(result) = app.analysis_result() else {
-                 ui.label(                     egui::RichText::new("(no current result \u{2014} run analysis)")                         .color(text.stale),                 );
+                 ui.label(                     egui::RichText::new(tr("(no current result \u{2014} run analysis)"))                         .color(text.stale),                 );
                  return;
              }
 ;
@@ -455,18 +458,18 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
                      count_row(ui, "Members", s.n_members);
                      count_row(ui, "Total DOF", s.total_dof);
                      count_row(ui, "Free DOF", s.free_dof());
-                     value_row(ui, &format!("Max |u| ({})", app.display_units().label(Quantity::Length)), fmt(app.display_units().to_display(Quantity::Length, s.max_translation)));
+                     value_row(ui, &trf!("Max |u| ({})", "最大 |u| ({})", app.display_units().label(Quantity::Length)), fmt(app.display_units().to_display(Quantity::Length, s.max_translation)));
                      value_row(ui, "Max |\u{03b8}| (rad)", fmt(s.max_rotation));
                      let un = app.display_units();
-                     value_row(ui, &format!("Max |R| force ({})", un.label(Quantity::Force)), fmt(un.to_display(Quantity::Force, s.max_reaction_force)));
-                     value_row(ui, &format!("Max |R| moment ({})", un.label(Quantity::Moment)), fmt(un.to_display(Quantity::Moment, s.max_reaction_moment)));
+                     value_row(ui, &trf!("Max |R| force ({})", "最大 |R| 力 ({})", un.label(Quantity::Force)), fmt(un.to_display(Quantity::Force, s.max_reaction_force)));
+                     value_row(ui, &trf!("Max |R| moment ({})", "最大 |R| 弯矩 ({})", un.label(Quantity::Moment)), fmt(un.to_display(Quantity::Moment, s.max_reaction_moment)));
                  }
 );
              if let Some(backend) = app.project.solved_backend() {
                  ui.add_space(2.0);
-                 ui.label(format!("Solver backend: {}", backend.label()));
+                 ui.label(trf!("Solver backend: {}", "求解器后端：{}", backend.label()));
              }
-             ui.label(                 theme::small(                     "Solver returns displacements, reactions and member end forces; it provides no equilibrium/iteration report.",                 )                 .color(text.help),             );
+             ui.label(                 theme::small(                     tr("Solver returns displacements, reactions and member end forces; it provides no equilibrium/iteration report."),                 )                 .color(text.help),             );
          }
 );
 }
@@ -474,14 +477,14 @@ fn show_results_summary(app: &ViewportApp, ui: &mut egui::Ui) {
 /// Aggregated warnings and errors: solver failures plus model-validity ///warnings.  A failed computation is always surfaced, never a silent zero.
 fn show_analysis_diagnostics(app: &ViewportApp, ui: &mut egui::Ui, summary: Option<&ModelSummary>) {
     let text = TextPalette::for_theme(app.dark_mode);
-    egui::CollapsingHeader::new("Warnings / errors")
+    egui::CollapsingHeader::new(tr("Warnings / errors"))
         .default_open(true)
         .show(ui, |ui| {
             let mut any = false;
             if let Some(err) = app.project.last_solve_error() {
                 any = true;
                 ui.label(
-                    egui::RichText::new(format!("\u{2717} Solve failed: {err}")).color(text.error),
+                    egui::RichText::new(trf!("\u{2717} Solve failed: {err}", "✗ 求解失败：{err}")).color(text.error),
                 );
             }
             if let Some(s) = summary {
@@ -491,22 +494,22 @@ fn show_analysis_diagnostics(app: &ViewportApp, ui: &mut egui::Ui, summary: Opti
                 }
             }
             if !any {
-                ui.label(egui::RichText::new("No issues.").color(text.help));
+                ui.label(egui::RichText::new(tr("No issues.")).color(text.help));
             }
         });
 }
 
 ///Two-column grid row for an integer count.
 fn count_row(ui: &mut egui::Ui, label: &str, value: usize) {
-    ui.label(label);
+    ui.label(trs(label));
     ui.label(format!("{value}"));
     ui.end_row();
 }
 
 ///Two-column grid row for a pre-formatted value.
 fn value_row(ui: &mut egui::Ui, label: &str, value: String) {
-    ui.label(label);
-    ui.label(value);
+    ui.label(trs(label));
+    ui.label(trs(value));
     ui.end_row();
 }
 
@@ -531,10 +534,10 @@ fn solver_hint(backend: SolverBackend) -> &'static str {
 // ──── Display ————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————  /// Result selector: which solved load case or load combination the Results /// module displays (the viewport, diagrams and result tables all follow it). /// /// Pure view state —— switching never marks the results stale, because the ///model they were solved from has not changed.
 pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
-    ui.label(theme::header("Displayed result"));
+    ui.label(theme::header(tr("Displayed result")));
     if app.project.analysis_status() != AnalysisStatus::Current {
         ui.label(
-            egui::RichText::new("No current results \u{2014} run the analysis.").color(text.help),
+            egui::RichText::new(tr("No current results \u{2014} run the analysis.")).color(text.help),
         );
         return;
     }
@@ -555,7 +558,7 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     for (id, name) in &cases {
         let selected = kind == ActiveResult::Case && active == *id;
         if ui
-            .selectable_label(selected, format!("Case: {name}"))
+            .selectable_label(selected, trf!("Case: {name}", "工况：{name}"))
             .clicked()
             && !selected
         {
@@ -565,7 +568,7 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     for (id, name) in &combos {
         let selected = kind == ActiveResult::Combination && active == *id;
         if ui
-            .selectable_label(selected, format!("Combo: {name}"))
+            .selectable_label(selected, trf!("Combo: {name}", "组合：{name}"))
             .clicked()
             && !selected
         {
@@ -585,7 +588,7 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     v.push((
                         ActiveResult::Mode,
                         i as u32,
-                        format!("Mode {}: T = {:.4} s", i + 1, t),
+                        trf!("Mode {}: T = {:.4} s", "振型 {}：T = {:.4} s", i + 1, t),
                     ));
                 }
             }
@@ -594,12 +597,12 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     v.push((
                         ActiveResult::Buckling,
                         i as u32,
-                        format!("Buckling {}: \u{3bb} = {f:.4}", i + 1),
+                        trf!("Buckling {}: \u{3bb} = {f:.4}", "屈曲 {}：λ = {f:.4}", i + 1),
                     ));
                 }
             }
             for r in &d.spectrum {
-                v.push((ActiveResult::Spectrum, r.id, format!("RS: {}", r.name)));
+                v.push((ActiveResult::Spectrum, r.id, trf!("RS: {}", "反应谱：{}", r.name)));
             }
             // P7: moving-load envelopes, tracer, combination min sides.
             if let Some(mv) = &a.moving {
@@ -607,24 +610,24 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     v.push((
                         ActiveResult::MovingMax,
                         c.id,
-                        format!("MV: {} (max)", c.name),
+                        trf!("MV: {} (max)", "移动荷载：{} (最大)", c.name),
                     ));
                     v.push((
                         ActiveResult::MovingMin,
                         c.id,
-                        format!("MV: {} (min)", c.name),
+                        trf!("MV: {} (min)", "移动荷载：{} (最小)", c.name),
                     ));
                 }
                 if let Some(t) = &mv.tracer {
                     let n = mv.case(t.case).map(|c| c.name.clone()).unwrap_or_default();
-                    v.push((ActiveResult::Tracer, t.case, format!("Tracer: {n}")));
+                    v.push((ActiveResult::Tracer, t.case, trf!("Tracer: {n}", "追踪器：{n}")));
                 }
             }
             // P8: construction-stage ends and the final CS cases.
             if let Some(st) = &a.stages {
                 for i in st.stage_last_steps() {
                     if let Some(l) = st.step_label(i) {
-                        v.push((ActiveResult::Stage, i as u32, format!("CS: {l}")));
+                        v.push((ActiveResult::Stage, i as u32, trf!("CS: {l}", "施工阶段：{l}")));
                     }
                 }
                 for (k, (n, _)) in st.cs_cases.iter().enumerate() {
@@ -634,7 +637,7 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             // P10: geometric nonlinear cable cases.
             if let Some(cr) = &a.cable {
                 for c in &cr.nonlinear {
-                    v.push((ActiveResult::Nonlinear, c.case, format!("NL: {}", c.name)));
+                    v.push((ActiveResult::Nonlinear, c.case, trf!("NL: {}", "非线性：{}", c.name)));
                 }
             }
             for c in &a.combinations {
@@ -642,7 +645,7 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     v.push((
                         ActiveResult::CombinationMin,
                         c.combination.0,
-                        format!("Combo min: {}", c.name),
+                        trf!("Combo min: {}", "组合最小值：{}", c.name),
                     ));
                 }
             }
@@ -656,7 +659,7 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             .show(ui, |ui| {
                 for (k, id, label) in &dynamic {
                     let selected = kind == *k && active.0 == *id;
-                    if ui.selectable_label(selected, label.as_str()).clicked() && !selected {
+                    if ui.selectable_label(selected, trs(label.as_str())).clicked() && !selected {
                         app.project.set_active_dynamic(*k, *id);
                         if matches!(*k, ActiveResult::Mode | ActiveResult::Buckling) {
                             app.display.mode = viewport_poc::display::ResultViewMode::Deformed;
@@ -665,12 +668,12 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 }
             });
         if matches!(kind, ActiveResult::Mode | ActiveResult::Buckling) {
-            ui.checkbox(&mut app.display.animate_modes, "Animate mode shape");
+            ui.checkbox(&mut app.display.animate_modes, tr("Animate mode shape"));
         }
     }
     if let Some(label) = app.project.active_result_label() {
         ui.label(
-            egui::RichText::new(format!("Showing {label}"))
+            egui::RichText::new(trf!("Showing {label}", "显示 {label}"))
                 .color(text.help)
                 .small(),
         );
@@ -679,16 +682,16 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
 }
 fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
-    egui::CollapsingHeader::new("Display")
+    egui::CollapsingHeader::new(tr("Display"))
         .default_open(true)
         .show(ui, |ui| {
             show_result_selector(app, ui);
-            ui.label("Result view mode:");
+            ui.label(tr("Result view mode:"));
             ui.horizontal_wrapped(|ui| {
                 for mode in ResultViewMode::ALL {
                     let selected = app.display.mode == mode;
                     if ui
-                        .add(egui::SelectableLabel::new(selected, mode.label()))
+                        .add(egui::SelectableLabel::new(selected, trs(mode.label())))
                         .clicked()
                     {
                         app.display.mode = mode;
@@ -698,39 +701,39 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
             let result_available = app.analysis_result().is_some();
             if app.display.mode.requires_result() && !result_available {
                 ui.label(
-                    egui::RichText::new("(no current result \u{2014} solve first)")
+                    egui::RichText::new(tr("(no current result \u{2014} solve first)"))
                         .color(text.stale),
                 );
             }
             ui.separator();
             if app.display.mode == ResultViewMode::Deformed {
-                ui.checkbox(&mut app.display.show_undeformed, "Undeformed reference");
+                ui.checkbox(&mut app.display.show_undeformed, tr("Undeformed reference"));
                 ui.add(
                     egui::Slider::new(&mut app.display.deformation_scale, 0.0..=2000.0)
                         .text("Deform scale")
                         .logarithmic(true),
                 );
-                ui.label(format!(
-                    "Scale: {:.1}x actual displacement",
+                ui.label(trf!(
+                    "Scale: {:.1}x actual displacement", "放大：{:.1} 倍实际位移",
                     app.display.deformation_scale
                 ));
-                if ui.button("Reset scale").clicked() {
+                if ui.button(tr("Reset scale")).clicked() {
                     app.display.deformation_scale = 100.0;
                 }
                 ui.separator();
             }
-            ui.checkbox(&mut app.display.show_local_axes, "Local axes (selected)");
-            ui.checkbox(&mut app.display.show_grid, "Ground grid");
-            ui.checkbox(&mut app.display.show_global_axes, "Global axes");
-            ui.checkbox(&mut app.display.show_node_labels, "Node labels");
+            ui.checkbox(&mut app.display.show_local_axes, tr("Local axes (selected)"));
+            ui.checkbox(&mut app.display.show_grid, tr("Ground grid"));
+            ui.checkbox(&mut app.display.show_global_axes, tr("Global axes"));
+            ui.checkbox(&mut app.display.show_node_labels, tr("Node labels"));
             ui.separator();
-            ui.label(theme::body("Internal-force diagrams").strong());
-            ui.checkbox(&mut app.display.show_diagrams, "Show diagrams");
+            ui.label(theme::body(tr("Internal-force diagrams")).strong());
+            ui.checkbox(&mut app.display.show_diagrams, tr("Show diagrams"));
             ui.add_enabled_ui(app.display.show_diagrams, |ui| {
-                ui.checkbox(&mut app.display.diagram_moment, "Moment (M)");
-                ui.checkbox(&mut app.display.diagram_shear, "Shear (V)");
-                ui.checkbox(&mut app.display.diagram_axial, "Axial (N)");
-                ui.checkbox(&mut app.display.diagram_all_members, "All members");
+                ui.checkbox(&mut app.display.diagram_moment, tr("Moment (M)"));
+                ui.checkbox(&mut app.display.diagram_shear, tr("Shear (V)"));
+                ui.checkbox(&mut app.display.diagram_axial, tr("Axial (N)"));
+                ui.checkbox(&mut app.display.diagram_all_members, tr("All members"));
                 ui.add(egui::Slider::new(&mut app.display.diagram_scale, 0.1..=5.0).text("Scale"));
             });
         });
@@ -738,10 +741,10 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
 // ──── Add node / member ——————————————————————————————————————————————————————————————————————————————————————————————————————
 fn show_add_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
-    egui::CollapsingHeader::new("Add")
+    egui::CollapsingHeader::new(tr("Add"))
         .default_open(true)
         .show(ui, |ui| {
-            ui.label("Add node:");
+            ui.label(tr("Add node:"));
             let node_field = entry_width(ui);
             ui.horizontal_wrapped(|ui| {
                 ui.label("x:");
@@ -750,12 +753,12 @@ fn show_add_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ui.add(egui::TextEdit::singleline(&mut app.new_node_y).desired_width(node_field));
                 ui.label("z:");
                 ui.add(egui::TextEdit::singleline(&mut app.new_node_z).desired_width(node_field));
-                if ui.button("Add node").clicked() {
+                if ui.button(tr("Add node")).clicked() {
                     app.add_node_from_input();
                 }
             });
             ui.separator();
-            ui.label("Add member:");
+            ui.label(tr("Add member:"));
             let member_field = entry_width(ui);
             ui.horizontal_wrapped(|ui| {
                 ui.label("N i:");
@@ -766,7 +769,7 @@ fn show_add_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ui.add(
                     egui::TextEdit::singleline(&mut app.new_member_j).desired_width(member_field),
                 );
-                if ui.button("Add member").clicked() {
+                if ui.button(tr("Add member")).clicked() {
                     app.add_member_from_input();
                 }
             });
@@ -776,13 +779,13 @@ fn show_add_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
 // ──── Selection: geometry & supports (Model module) ——————————————————————————————————————————————
 fn show_selection_geometry(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let set = app.selected.clone();
-    egui::CollapsingHeader::new("Selection")
+    egui::CollapsingHeader::new(tr("Selection"))
         .default_open(true)
         .show(ui, |ui| match set.single() {
             Some(SelectionState::Node(id)) => show_node_geometry(app, ui, id),
             Some(SelectionState::Member(id)) => show_member_geometry(app, ui, id),
             _ if set.is_empty() => {
-                ui.label("Nothing selected. Click a node or member.");
+                ui.label(tr("Nothing selected. Click a node or member."));
             }
             _ => show_multi_selection(app, ui, &set),
         });
@@ -791,30 +794,30 @@ fn show_selection_geometry(app: &mut ViewportApp, ui: &mut egui::Ui) {
 /// Compact summary + bulk actions shown when more than one entity is selected. /// /// Replaces the per-entity detail fields (which are meaningless for a mixed /// selection) with the actions that *are* meaningful in bulk: delete the whole /// selection in one undo step, hide it, or route to the Section module when the ///selection contains members.
 fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &SelectionSet) {
     let text = TextPalette::for_theme(app.dark_mode);
-    ui.strong(format!("{} entities selected", set.len()));
-    ui.label(format!(
-        "{} node(s), {} member(s)",
+    ui.strong(trf!("{} entities selected", "已选择 {} 个对象", set.len()));
+    ui.label(trf!(
+        "{} node(s), {} member(s)", "{} 个节点，{} 个构件",
         set.node_count(),
         set.member_count()
     ));
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         if ui
-            .button("Delete")
-            .on_hover_text("Delete the whole selection (single undo step)")
+            .button(tr("Delete"))
+            .on_hover_text(tr("Delete the whole selection (single undo step)"))
             .clicked()
         {
             app.delete_selection();
         }
         if ui
-            .button("Hide")
-            .on_hover_text("Hide the whole selection (view only)")
+            .button(tr("Hide"))
+            .on_hover_text(tr("Hide the whole selection (view only)"))
             .clicked()
         {
             app.hide_selected();
         }
     });
-    if set.member_count() > 0 && ui.button("Assign section\u{2026}").clicked() {
+    if set.member_count() > 0 && ui.button(tr("Assign section\u{2026}")).clicked() {
         app.module = WorkModule::Section;
     }
 
@@ -831,7 +834,7 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
     if !preview.is_empty() {
         let more = set.len().saturating_sub(preview.len());
         let suffix = if more > 0 {
-            format!(" \u{2026} (+{more})")
+            trf!(" \u{2026} (+{more})", " …（另 {more} 个）")
         } else {
             String::new()
         };
@@ -843,7 +846,7 @@ fn show_node_geometry(
     ui: &mut egui::Ui,
     id: viewport_poc::edit_model::NodeId,
 ) {
-    ui.strong(format!("Node N{}", id.0));
+    ui.strong(trf!("Node N{}", "节点 N{}", id.0));
     let mut changed = false;
     let mut new_coords = (0.0, 0.0, 0.0);
     if let Some(model) = app.project.model.as_ref() {
@@ -877,7 +880,7 @@ fn show_node_geometry(
             match candidate.update_node(id, new_coords.0, new_coords.1, new_coords.2) {
                 Ok(()) => {
                     if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Edit node N{}", id.0));
+                        app.commit_edit(candidate, trf!("Edit node N{}", "编辑节点 N{}", id.0));
                     }
                 }
                 Err(e) => app
@@ -891,8 +894,8 @@ fn show_node_geometry(
             if let Some(&p) = s.node_positions.get(idx) {
                 let st = app.display_settings();
                 let d = st.coord_to_display(p);
-                ui.label(format!(
-                    "Position ({}): ({}, {}, {}) {}",
+                ui.label(trf!(
+                    "Position ({}): ({}, {}, {}) {}", "位置 ({})：({}, {}, {}) {}",
                     st.coord_mode.label(),
                     fmt_num(d[0]),
                     fmt_num(d[1]),
@@ -907,7 +910,7 @@ fn show_node_geometry(
                 let l = |v: f64| fmt(un.to_display(Quantity::Length, v));
                 let fo = |v: f64| fmt(un.to_display(Quantity::Force, v));
                 let mo = |v: f64| fmt(un.to_display(Quantity::Moment, v));
-                ui.label("Displacement (GCS):");
+                ui.label(tr("Displacement (GCS):"));
                 ui.label(format!(
                     "  u = ({}, {}, {}) {}",
                     l(disp[0]),
@@ -921,7 +924,7 @@ fn show_node_geometry(
                     fmt(disp[4]),
                     fmt(disp[5])
                 ));
-                ui.label("Reaction:");
+                ui.label(tr("Reaction:"));
                 ui.label(format!(
                     "  R = ({}, {}, {}) {}",
                     fo(reac[0]),
@@ -942,7 +945,7 @@ fn show_node_geometry(
 
     // ──── Support editing ————
     ui.separator();
-    ui.label("Support:");
+    ui.label(tr("Support:"));
     let mut support_changed = false;
     let mut new_spec = SupportSpec::free();
     let mut has_support = false;
@@ -953,8 +956,8 @@ fn show_node_geometry(
             has_support = true;
         }
     }
-    ui.label(format!(
-        "Current: {}",
+    ui.label(trf!(
+        "Current: {}", "当前：{}",
         if has_support {
             new_spec.label()
         } else {
@@ -962,30 +965,30 @@ fn show_node_geometry(
         }
     ));
     ui.horizontal_wrapped(|ui| {
-        if ui.button("Fixed").clicked() {
+        if ui.button(tr("Fixed")).clicked() {
             new_spec = SupportSpec::fixed();
             support_changed = true;
         }
-        if ui.button("Pinned").clicked() {
+        if ui.button(tr("Pinned")).clicked() {
             new_spec = SupportSpec::pinned();
             support_changed = true;
         }
-        if ui.button("Custom").clicked() {
+        if ui.button(tr("Custom")).clicked() {
             if !has_support {
                 new_spec = SupportSpec::free();
             }
             support_changed = true;
         }
-        if has_support && ui.button("Clear").clicked() {
+        if has_support && ui.button(tr("Clear")).clicked() {
             clear_clicked = true;
         }
     });
     if has_support || support_changed {
-        ui.label("DOFs (checked = constrained to 0):");
+        ui.label(tr("DOFs (checked = constrained to 0):"));
         let mut dof_changed = false;
         for dof in Dof3D::ALL {
             let mut constrained = new_spec.dof(dof).is_some();
-            if ui.checkbox(&mut constrained, dof.name()).changed() {
+            if ui.checkbox(&mut constrained, trs(dof.name())).changed() {
                 new_spec.set_dof(dof, if constrained { Some(0.0) } else { None });
                 dof_changed = true;
             }
@@ -1000,10 +1003,10 @@ fn show_node_geometry(
             match candidate.clear_support(id) {
                 Ok(()) => {
                     if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Clear support N{}", id.0));
+                        app.commit_edit(candidate, trf!("Clear support N{}", "清除支承 N{}", id.0));
                         app.messages
-                            .push(viewport_poc::app_state::AppMessage::info(format!(
-                                "Cleared support at node N{}",
+                            .push(viewport_poc::app_state::AppMessage::info(trf!(
+                                "Cleared support at node N{}", "已清除节点 N{} 的支承",
                                 id.0
                             )));
                     }
@@ -1019,7 +1022,7 @@ fn show_node_geometry(
             match candidate.set_support(id, new_spec) {
                 Ok(()) => {
                     if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Support N{}", id.0));
+                        app.commit_edit(candidate, trf!("Support N{}", "支承 N{}", id.0));
                     }
                 }
                 Err(e) => app
@@ -1028,17 +1031,17 @@ fn show_node_geometry(
             }
         }
     }
-    if ui.button("Delete node").clicked() {
+    if ui.button(tr("Delete node")).clicked() {
         if let Some(model) = app.project.model.as_ref() {
             let mut candidate = model.clone();
             match candidate.delete_node(id) {
                 Ok(()) => {
                     if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Delete node N{}", id.0));
+                        app.commit_edit(candidate, trf!("Delete node N{}", "删除节点 N{}", id.0));
                         app.clear_selection();
                         app.messages
-                            .push(viewport_poc::app_state::AppMessage::info(format!(
-                                "Deleted node N{}",
+                            .push(viewport_poc::app_state::AppMessage::info(trf!(
+                                "Deleted node N{}", "已删除节点 N{}",
                                 id.0
                             )));
                     }
@@ -1060,19 +1063,19 @@ fn show_member_geometry(
     ui: &mut egui::Ui,
     id: viewport_poc::edit_model::MemberId,
 ) {
-    ui.strong(format!("Member M{}", id.0));
+    ui.strong(trf!("Member M{}", "构件 M{}", id.0));
     let units = app.display_units();
     if let Some(s) = &app.scene {
         if let Some(idx) = s.member_index(id) {
             if let Some(&(ni, nj)) = s.member_nodes.get(idx) {
-                ui.label(format!(
-                    "Nodes: N{} \u{2192} N{}",
+                ui.label(trf!(
+                    "Nodes: N{} \u{2192} N{}", "节点：N{} → N{}",
                     s.node_ids[ni].0, s.node_ids[nj].0
                 ));
             }
             if let Some(len) = s.member_length(idx) {
-                ui.label(format!(
-                    "Length: {} {}",
+                ui.label(trf!(
+                    "Length: {} {}", "长度：{} {}",
                     fmt_num(units.to_display(Quantity::Length, len)),
                     units.label(Quantity::Length)
                 ));
@@ -1082,7 +1085,7 @@ fn show_member_geometry(
     app.sync_member_edit_buffer(id);
 
     // ──── Section / Material editing ————
-    ui.collapsing("Section / Material", |ui| {
+    ui.collapsing(tr("Section / Material"), |ui| {
         egui::Grid::new("member_section_grid")
             .num_columns(2)
             .spacing([10.0, 4.0])
@@ -1108,14 +1111,14 @@ fn show_member_geometry(
                         .range(1e-12..=1.0),
                 );
                 ui.end_row();
-                ui.label("Iy:");
+                ui.label(tr("Iy:"));
                 ui.add(
                     unit_drag(&mut app.member_edit.iy, units, Quantity::Inertia)
                         .speed(1e-8)
                         .range(1e-15..=1.0),
                 );
                 ui.end_row();
-                ui.label("Iz:");
+                ui.label(tr("Iz:"));
                 ui.add(
                     unit_drag(&mut app.member_edit.iz, units, Quantity::Inertia)
                         .speed(1e-8)
@@ -1134,7 +1137,7 @@ fn show_member_geometry(
 
     //  ──── End releases (pins) ————————————————————————————————————————————————————————————————————————————————————————
     // MIDAS-style member end release: a released rotation transmits no moment.  The freed rotation is only restrained by the joint's other members (or a support), so releasing both ends of a lone member is a mechanism ——the label warns about exactly that.
-    ui.collapsing("End Releases", |ui| {
+    ui.collapsing(tr("End Releases"), |ui| {
         let current = app
             .project
             .model
@@ -1148,12 +1151,12 @@ fn show_member_geometry(
             .spacing([10.0, 3.0])
             .show(ui, |ui| {
                 ui.strong("");
-                ui.strong("Rx");
-                ui.strong("Ry");
-                ui.strong("Rz");
+                ui.strong(tr("Rx"));
+                ui.strong(tr("Ry"));
+                ui.strong(tr("Rz"));
                 ui.end_row();
                 for (label, base) in [("End i", 0usize), ("End j", 3usize)] {
-                    ui.strong(label);
+                    ui.strong(trs(label));
                     for k in 0..3 {
                         if ui.checkbox(&mut releases[base + k], "").changed() {
                             changed = true;
@@ -1163,17 +1166,17 @@ fn show_member_geometry(
                 }
             });
         let label = EditModel::release_label(releases);
-        ui.label(match label {
-            None => theme::small("Rigid connection at both ends.")
+        ui.label(trs(match label {
+            None => theme::small(tr("Rigid connection at both ends."))
                 .color(TextPalette::for_theme(app.dark_mode).help),
-            Some(l) => theme::small(format!(
-                "{l} \u{2014} no moment transferred at the released end(s)."
+            Some(l) => theme::small(trf!(
+                "{l} \u{2014} no moment transferred at the released end(s).", "{l} — 释放端不传递弯矩。"
             )),
-        });
+        }));
         if all_released(&releases) {
             ui.label(
                 theme::small(
-                    "\u{26a0} Both ends released: the member gives no bending stiffness at all.",
+                    tr("\u{26a0} Both ends released: the member gives no bending stiffness at all."),
                 )
                 .color(TextPalette::for_theme(app.dark_mode).stale),
             );
@@ -1184,7 +1187,7 @@ fn show_member_geometry(
                 match candidate.set_member_releases(id, releases) {
                     Ok(()) => {
                         if candidate.revision() != model.revision() {
-                            app.commit_edit(candidate, format!("Releases M{}", id.0));
+                            app.commit_edit(candidate, trf!("Releases M{}", "释放 M{}", id.0));
                         }
                     }
                     Err(e) => app
@@ -1196,26 +1199,26 @@ fn show_member_geometry(
     });
 
     // ──── Reference vector editing ————
-    ui.collapsing("Reference Vector", |ui| {
+    ui.collapsing(tr("Reference Vector"), |ui| {
         egui::Grid::new("member_refvec_grid")
             .num_columns(2)
             .spacing([10.0, 4.0])
             .show(ui, |ui| {
-                ui.label("ref_x:");
+                ui.label(tr("ref_x:"));
                 ui.add(
                     egui::DragValue::new(&mut app.member_edit.ref_x)
                         .speed(0.1)
                         .range(-10.0..=10.0),
                 );
                 ui.end_row();
-                ui.label("ref_y:");
+                ui.label(tr("ref_y:"));
                 ui.add(
                     egui::DragValue::new(&mut app.member_edit.ref_y)
                         .speed(0.1)
                         .range(-10.0..=10.0),
                 );
                 ui.end_row();
-                ui.label("ref_z:");
+                ui.label(tr("ref_z:"));
                 ui.add(
                     egui::DragValue::new(&mut app.member_edit.ref_z)
                         .speed(0.1)
@@ -1225,24 +1228,24 @@ fn show_member_geometry(
             });
     });
     ui.horizontal_wrapped(|ui| {
-        if ui.button("Apply Changes").clicked() {
+        if ui.button(tr("Apply Changes")).clicked() {
             app.apply_member_edit(id);
         }
-        if ui.button("Reset").clicked() {
+        if ui.button(tr("Reset")).clicked() {
             app.reset_member_edit(id);
         }
     });
-    if ui.button("Delete member").clicked() {
+    if ui.button(tr("Delete member")).clicked() {
         if let Some(model) = app.project.model.as_ref() {
             let mut candidate = model.clone();
             match candidate.delete_member(id) {
                 Ok(()) => {
                     if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Delete member M{}", id.0));
+                        app.commit_edit(candidate, trf!("Delete member M{}", "删除构件 M{}", id.0));
                         app.clear_selection();
                         app.messages
-                            .push(viewport_poc::app_state::AppMessage::info(format!(
-                                "Deleted member M{}",
+                            .push(viewport_poc::app_state::AppMessage::info(trf!(
+                                "Deleted member M{}", "已删除构件 M{}",
                                 id.0
                             )));
                     }
@@ -1265,7 +1268,7 @@ impl ViewportApp {
         let mut candidate = model.clone();
         match candidate.add_load_case(name) {
             Ok(id) => {
-                self.commit_edit(candidate, format!("Add load case {name}"));
+                self.commit_edit(candidate, trf!("Add load case {name}", "添加荷载工况 {name}"));
                 Ok(id)
             }
             Err(e) => Err(e.message()),
@@ -1284,7 +1287,7 @@ impl ViewportApp {
         let mut candidate = model.clone();
         match candidate.delete_load_case(id) {
             Ok(()) => {
-                self.commit_edit(candidate, format!("Delete load case {name}"));
+                self.commit_edit(candidate, trf!("Delete load case {name}", "删除荷载工况 {name}"));
                 Ok(())
             }
             Err(e) => Err(e.message()),
@@ -1317,7 +1320,7 @@ impl ViewportApp {
         let mut candidate = model.clone();
         match candidate.add_load_combination(name) {
             Ok(id) => {
-                self.commit_edit(candidate, format!("Add load combination {name}"));
+                self.commit_edit(candidate, trf!("Add load combination {name}", "添加荷载组合 {name}"));
                 Ok(id)
             }
             Err(e) => Err(e.message()),
@@ -1372,8 +1375,8 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
     // ── Snapshot ──
     let Some(model) = app.project.model.as_ref() else {
-        ui.label(theme::header("Load cases"));
-        ui.label(egui::RichText::new("No model loaded.").color(text.help));
+        ui.label(theme::header(tr("Load cases")));
+        ui.label(egui::RichText::new(tr("No model loaded.")).color(text.help));
         return;
     };
     let active = model.active_case();
@@ -1430,11 +1433,11 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     });
 
     // ──── Active case ——————————————————————————————————————————————————————————————————————————————————————————————————————
-    ui.label(theme::header("Load case"));
+    ui.label(theme::header(tr("Load case")));
     for (id, name, sw) in &cases {
         ui.horizontal(|ui| {
             let selected = active == *id;
-            if ui.selectable_label(selected, name.as_str()).clicked() && !selected {
+            if ui.selectable_label(selected, trs(name.as_str())).clicked() && !selected {
                 if let Some(m) = app.project.model.as_mut() {
                     let _ = m.set_active_case(*id);
                     app.rebuild_scene();
@@ -1442,7 +1445,7 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut on = *sw;
-                if ui.checkbox(&mut on, "Self weight").changed() {
+                if ui.checkbox(&mut on, tr("Self weight")).changed() {
                     if let Err(e) = app.set_case_self_weight(*id, on) {
                         app.messages
                             .push(viewport_poc::app_state::AppMessage::error(e));
@@ -1456,10 +1459,10 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut app.new_case_name)
-                .hint_text("New case name")
+                .hint_text(tr("New case name"))
                 .desired_width(entry_width(ui)),
         );
-        if ui.button("Add").clicked() {
+        if ui.button(tr("Add")).clicked() {
             let name = app.new_case_name.clone();
             if let Err(e) = app.add_load_case(&name) {
                 app.messages
@@ -1469,8 +1472,8 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
         if ui
-            .add_enabled(cases.len() > 1, egui::Button::new("Delete"))
-            .on_disabled_hover_text("A model must keep at least one load case")
+            .add_enabled(cases.len() > 1, egui::Button::new(tr("Delete")))
+            .on_disabled_hover_text(tr("A model must keep at least one load case"))
             .clicked()
             && let Err(e) = app.delete_load_case(active)
         {
@@ -1481,10 +1484,10 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.separator();
 
     // ──── Load combinations ——————————————————————————————————————————————————————————————————————————————————————————
-    ui.label(theme::header("Load combinations"));
+    ui.label(theme::header(tr("Load combinations")));
     if combos.is_empty() {
         ui.label(
-            egui::RichText::new("None \u{2014} combinations superpose load cases.")
+            egui::RichText::new(tr("None \u{2014} combinations superpose load cases."))
                 .color(text.help)
                 .small(),
         );
@@ -1505,10 +1508,10 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut app.new_combo_name)
-                .hint_text("New combination name")
+                .hint_text(tr("New combination name"))
                 .desired_width(entry_width(ui)),
         );
-        if ui.button("Add").clicked() {
+        if ui.button(tr("Add")).clicked() {
             let name = app.new_combo_name.clone();
             if let Err(e) = app.add_load_combination(&name) {
                 app.messages
@@ -1529,7 +1532,7 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     if let (Some(combo_id), Some((name, _, danglers))) = (app.editing_combination, editing.as_ref())
     {
         ui.separator();
-        ui.label(theme::body(format!("Terms of \u{201c}{name}\u{201d}")).strong());
+        ui.label(theme::body(trf!("Terms of \u{201c}{name}\u{201d}", "“{name}”的组合项")).strong());
         let kind = app
             .project
             .model
@@ -1537,9 +1540,9 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
             .map(|m| m.loads().combo_kind(combo_id.0))
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(theme::small(format!("Type: {}", kind.label())));
+            ui.label(theme::small(trf!("Type: {}", "类型：{}", kind.label())));
             if ui
-                .small_button("Type / combination terms\u{2026}")
+                .small_button(tr("Type / combination terms\u{2026}"))
                 .clicked()
             {
                 app.open_load_tool(crate::ui::nx::p5::LoadTool::ComboType);
@@ -1549,11 +1552,11 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
         for (i, (case_id, factor)) in app.combo_terms_buffer.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 egui::ComboBox::from_id_salt(format!("combo_term_case_{i}"))
-                    .selected_text(name_of(*case_id))
+                    .selected_text(trs(name_of(*case_id)))
                     .show_ui(ui, |ui| {
                         for (cid, cname) in &case_names {
                             if ui
-                                .selectable_label(*case_id == *cid, cname.as_str())
+                                .selectable_label(*case_id == *cid, trs(cname.as_str()))
                                 .clicked()
                             {
                                 *case_id = *cid;
@@ -1570,7 +1573,7 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
             app.combo_terms_buffer.remove(i);
         }
         ui.horizontal(|ui| {
-            if ui.button("Add term").clicked() {
+            if ui.button(tr("Add term")).clicked() {
                 let first = case_names
                     .first()
                     .map(|(id, _)| (*id, 1.0))
@@ -1585,13 +1588,13 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     factor: *factor,
                 })
                 .collect();
-            if ui.button("Apply").clicked() {
+            if ui.button(tr("Apply")).clicked() {
                 if let Err(e) = app.apply_combination_terms(combo_id, None, terms) {
                     app.messages
                         .push(viewport_poc::app_state::AppMessage::error(e));
                 }
             }
-            if ui.button("Delete").clicked() {
+            if ui.button(tr("Delete")).clicked() {
                 if let Err(e) = app.delete_load_combination(combo_id) {
                     app.messages
                         .push(viewport_poc::app_state::AppMessage::error(e));
@@ -1603,8 +1606,8 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if !danglers.is_empty() {
             let ids: Vec<String> = danglers.iter().map(|d| format!("#{}", d.0)).collect();
             ui.label(
-                egui::RichText::new(format!(
-                    "Missing load case(s): {} \u{2014} fix or remove the term(s) to solve.",
+                egui::RichText::new(trf!(
+                    "Missing load case(s): {} \u{2014} fix or remove the term(s) to solve.", "缺少荷载工况：{} — 请修正或删除相应组合项后再求解。",
                     ids.join(", ")
                 ))
                 .color(text.error),
@@ -1627,29 +1630,29 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let set = app.selected.clone();
     show_load_cases(app, ui);
     ui.separator();
-    egui::CollapsingHeader::new("Selection")
+    egui::CollapsingHeader::new(tr("Selection"))
         .default_open(true)
         .show(ui, |ui| match set.single() {
             Some(SelectionState::Node(id)) => {
-                ui.strong(format!("Node N{}", id.0));
+                ui.strong(trf!("Node N{}", "节点 N{}", id.0));
                 show_node_loads(app, ui, id);
             }
             Some(SelectionState::Member(id)) => {
-                ui.strong(format!("Member M{}", id.0));
+                ui.strong(trf!("Member M{}", "构件 M{}", id.0));
                 show_member_loads(app, ui, id);
             }
             _ if set.is_empty() => {
-                ui.label("Nothing selected. Click a node or member.");
+                ui.label(tr("Nothing selected. Click a node or member."));
             }
             _ => {
-                ui.strong(format!("{} entities selected", set.len()));
-                ui.label(format!(
-                    "{} node(s), {} member(s)",
+                ui.strong(trf!("{} entities selected", "已选择 {} 个对象", set.len()));
+                ui.label(trf!(
+                    "{} node(s), {} member(s)", "{} 个节点，{} 个构件",
                     set.node_count(),
                     set.member_count()
                 ));
                 ui.label(
-                    egui::RichText::new("Select a single entity to edit its load.")
+                    egui::RichText::new(tr("Select a single entity to edit its load."))
                         .color(text.help),
                 );
             }
@@ -1669,8 +1672,8 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             has_load = true;
         }
     }
-    ui.label(format!(
-        "Current: {}",
+    ui.label(trf!(
+        "Current: {}", "当前：{}",
         if has_load {
             if new_load.is_zero() {
                 "zero load"
@@ -1685,8 +1688,8 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
         .num_columns(2)
         .spacing([8.0, 3.0])
         .show(ui, |ui| {
-            ui.strong(units.header("Force", Quantity::Force));
-            ui.strong(units.header("Moment", Quantity::Moment));
+            ui.strong(trs(units.header(tr("Force"), Quantity::Force)));
+            ui.strong(trs(units.header(tr("Moment"), Quantity::Moment)));
             ui.end_row();
             ui.label("x:");
             let r = ui.add(
@@ -1747,7 +1750,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             ui.end_row();
         });
     ui.horizontal(|ui| {
-        if has_load && ui.button("Clear load").clicked() {
+        if has_load && ui.button(tr("Clear load")).clicked() {
             clear_load_clicked = true;
         }
     });
@@ -1757,10 +1760,10 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             match candidate.clear_nodal_load(id) {
                 Ok(()) => {
                     if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Clear load N{}", id.0));
+                        app.commit_edit(candidate, trf!("Clear load N{}", "清除荷载 N{}", id.0));
                         app.messages
-                            .push(viewport_poc::app_state::AppMessage::info(format!(
-                                "Cleared load at node N{}",
+                            .push(viewport_poc::app_state::AppMessage::info(trf!(
+                                "Cleared load at node N{}", "已清除节点 N{} 的荷载",
                                 id.0
                             )));
                     }
@@ -1776,7 +1779,7 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
             match candidate.set_nodal_load(id, new_load) {
                 Ok(()) => {
                     if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, format!("Load N{}", id.0));
+                        app.commit_edit(candidate, trf!("Load N{}", "荷载 N{}", id.0));
                     }
                 }
                 Err(e) => app
@@ -1795,16 +1798,16 @@ fn show_member_loads(
     app.sync_member_edit_buffer(id);
 
     // ──── Distributed load editing ————
-    ui.collapsing("Distributed Load (local)", |ui| {
-        ui.label(format!(
-            "Uniform load in local coordinates ({}):",
+    ui.collapsing(tr("Distributed Load (local)"), |ui| {
+        ui.label(trf!(
+            "Uniform load in local coordinates ({}):", "局部坐标系下的均布荷载 ({})：",
             units.label(Quantity::ForcePerLength)
         ));
         egui::Grid::new("member_load_grid")
             .num_columns(2)
             .spacing([10.0, 4.0])
             .show(ui, |ui| {
-                ui.label("qx (axial):");
+                ui.label(tr("qx (axial):"));
                 ui.add(
                     unit_drag(
                         &mut app.member_edit.load_qx,
@@ -1815,7 +1818,7 @@ fn show_member_loads(
                     .range(-1e8..=1e8),
                 );
                 ui.end_row();
-                ui.label("qy (transverse):");
+                ui.label(tr("qy (transverse):"));
                 ui.add(
                     unit_drag(
                         &mut app.member_edit.load_qy,
@@ -1826,7 +1829,7 @@ fn show_member_loads(
                     .range(-1e8..=1e8),
                 );
                 ui.end_row();
-                ui.label("qz (transverse):");
+                ui.label(tr("qz (transverse):"));
                 ui.add(
                     unit_drag(
                         &mut app.member_edit.load_qz,
@@ -1838,7 +1841,7 @@ fn show_member_loads(
                 );
                 ui.end_row();
             });
-        if ui.button("Clear Load").clicked() {
+        if ui.button(tr("Clear Load")).clicked() {
             app.member_edit.load_qx = 0.0;
             app.member_edit.load_qy = 0.0;
             app.member_edit.load_qz = 0.0;
@@ -1846,9 +1849,9 @@ fn show_member_loads(
     });
 
     // ──── Point load editing ————
-    ui.collapsing("Point Loads (local)", |ui| {
-        ui.label(format!(
-            "Concentrated forces in local coordinates ({}):",
+    ui.collapsing(tr("Point Loads (local)"), |ui| {
+        ui.label(trf!(
+            "Concentrated forces in local coordinates ({}):", "局部坐标系下的集中力 ({})：",
             units.label(Quantity::Force)
         ));
         let mut remove_idx = None;
@@ -1859,7 +1862,7 @@ fn show_member_loads(
                     .num_columns(2)
                     .spacing([10.0, 4.0])
                     .show(ui, |ui| {
-                        ui.label("xi (position):");
+                        ui.label(tr("xi (position):"));
                         ui.add(
                             egui::DragValue::new(&mut pl.xi)
                                 .speed(0.05)
@@ -1867,21 +1870,21 @@ fn show_member_loads(
                                 .fixed_decimals(2),
                         );
                         ui.end_row();
-                        ui.label("fx (axial):");
+                        ui.label(tr("fx (axial):"));
                         ui.add(
                             unit_drag(&mut pl.fx, units, Quantity::Force)
                                 .speed(100.0)
                                 .range(-1e8..=1e8),
                         );
                         ui.end_row();
-                        ui.label("fy (transverse):");
+                        ui.label(tr("fy (transverse):"));
                         ui.add(
                             unit_drag(&mut pl.fy, units, Quantity::Force)
                                 .speed(100.0)
                                 .range(-1e8..=1e8),
                         );
                         ui.end_row();
-                        ui.label("fz (transverse):");
+                        ui.label(tr("fz (transverse):"));
                         ui.add(
                             unit_drag(&mut pl.fz, units, Quantity::Force)
                                 .speed(100.0)
@@ -1889,15 +1892,15 @@ fn show_member_loads(
                         );
                         ui.end_row();
                     });
-                if ui.button("Delete").clicked() {
+                if ui.button(tr("Delete")).clicked() {
                     remove_idx = Some(i);
                 }
             });
         }
-        if ui.button("Add Point Load").clicked() {
+        if ui.button(tr("Add Point Load")).clicked() {
             add_new = true;
         }
-        if ui.button("Clear All").clicked() {
+        if ui.button(tr("Clear All")).clicked() {
             app.member_edit.point_loads.clear();
         }
         if add_new {
@@ -1910,10 +1913,10 @@ fn show_member_loads(
         }
     });
     ui.horizontal(|ui| {
-        if ui.button("Apply Changes").clicked() {
+        if ui.button(tr("Apply Changes")).clicked() {
             app.apply_member_edit(id);
         }
-        if ui.button("Reset").clicked() {
+        if ui.button(tr("Reset")).clicked() {
             app.reset_member_edit(id);
         }
     });
@@ -1929,7 +1932,7 @@ fn show_selection_results(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let Some(SelectionState::Member(id)) = app.selected.single() else {
         return;
     };
-    egui::CollapsingHeader::new(format!("Member M{} results", id.0))
+    egui::CollapsingHeader::new(trf!("Member M{} results", "构件 M{} 结果", id.0))
         .default_open(true)
         .show(ui, |ui| {
             let Some(s) = &app.scene else {
@@ -1940,13 +1943,13 @@ fn show_selection_results(app: &mut ViewportApp, ui: &mut egui::Ui) {
             };
             let Some(r) = app.analysis_result() else {
                 ui.label(
-                    egui::RichText::new("(no current result \u{2014} solve first)")
+                    egui::RichText::new(tr("(no current result \u{2014} solve first)"))
                         .color(text.stale),
                 );
                 return;
             };
             if let Ok(f) = r.member_end_forces(idx) {
-                ui.label("Local end forces:");
+                ui.label(tr("Local end forces:"));
 
                 //  The 4-column force table is intentionally wider than a
                 // narrow panel; scroll it rather than let it pin the panel open.
@@ -1957,7 +1960,7 @@ fn show_selection_results(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     });
             }
             if let Ok(f) = r.member_end_forces_global(idx) {
-                ui.label("Global end forces:");
+                ui.label(tr("Global end forces:"));
                 egui::ScrollArea::horizontal()
                     .id_salt("member_end_forces_global")
                     .show(ui, |ui| {
@@ -1965,7 +1968,7 @@ fn show_selection_results(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     });
             }
             if let Ok((x, y, z)) = r.member_local_axes(idx) {
-                ui.label("Local axes (in global coords):");
+                ui.label(tr("Local axes (in global coords):"));
                 ui.label(format!("  x = ({:.4}, {:.4}, {:.4})", x[0], x[1], x[2]));
                 ui.label(format!("  y = ({:.4}, {:.4}, {:.4})", y[0], y[1], y[2]));
                 ui.label(format!("  z = ({:.4}, {:.4}, {:.4})", z[0], z[1], z[2]));
@@ -1975,24 +1978,24 @@ fn show_selection_results(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
 // ──── Camera ————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————————
 fn show_camera_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
-    egui::CollapsingHeader::new("Camera")
+    egui::CollapsingHeader::new(tr("Camera"))
         .default_open(false)
         .show(ui, |ui| {
-            ui.label(format!(
-                "Target: ({:.2}, {:.2}, {:.2})",
+            ui.label(trf!(
+                "Target: ({:.2}, {:.2}, {:.2})", "目标点：({:.2}, {:.2}, {:.2})",
                 app.camera.target[0], app.camera.target[1], app.camera.target[2]
             ));
-            ui.label(format!("Distance: {:.2} m", app.camera.distance));
-            ui.label(format!(
-                "Azimuth: {:.1}\u{00b0}",
+            ui.label(trf!("Distance: {:.2} m", "距离：{:.2} m", app.camera.distance));
+            ui.label(trf!(
+                "Azimuth: {:.1}\u{00b0}", "方位角：{:.1}°",
                 app.camera.azimuth.to_degrees()
             ));
-            ui.label(format!(
-                "Elevation: {:.1}\u{00b0}",
+            ui.label(trf!(
+                "Elevation: {:.1}\u{00b0}", "仰角：{:.1}°",
                 app.camera.elevation.to_degrees()
             ));
-            ui.label(format!("FOV: {:.1}\u{00b0}", app.camera.fov.to_degrees()));
-            if ui.button("Reset view").clicked() {
+            ui.label(trf!("FOV: {:.1}\u{00b0}", "视场角：{:.1}°", app.camera.fov.to_degrees()));
+            if ui.button(tr("Reset view")).clicked() {
                 app.camera.reset();
             }
         });

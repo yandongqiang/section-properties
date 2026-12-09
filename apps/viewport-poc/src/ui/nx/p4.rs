@@ -18,6 +18,9 @@ use viewport_poc::units::Quantity;
 use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// Boundary-tab tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +109,7 @@ pub struct P4State {
 impl ViewportApp {
     pub(crate) fn open_boundary_tool(&mut self, tool: BoundaryTool) {
         if self.project.model.is_none() {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         }
         self.p4.draft = Some(BoundaryDraft::new(tool));
@@ -134,7 +137,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let (nodes, members) = (app.selected.nodes().to_vec(), app.selected.members().to_vec());
     let mut open = true;
     let (mut apply, mut remove, mut close) = (false, false, false);
-    egui::Window::new(d.tool.label())
+    egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::new("nx_p4_boundary"))
         .collapsible(true)
         .resizable(false)
@@ -142,10 +145,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .open(&mut open)
         .show(ctx, |ui| {
             let target = match d.tool {
-                BoundaryTool::EndOffset => format!("{} selected element(s)", members.len()),
-                BoundaryTool::ElasticLink => format!("{} selected node(s) — first = i, second = j", nodes.len()),
-                BoundaryTool::RigidLink => format!("{} selected node(s) — first = master, rest = slaves", nodes.len()),
-                _ => format!("{} selected node(s)", nodes.len()),
+                BoundaryTool::EndOffset => trf!("{} selected element(s)", "已选 {} 个单元", members.len()),
+                BoundaryTool::ElasticLink => trf!("{} selected node(s) — first = i, second = j", "已选 {} 个节点 — 第一个 = i，第二个 = j", nodes.len()),
+                BoundaryTool::RigidLink => trf!("{} selected node(s) — first = master, rest = slaves", "已选 {} 个节点 — 第一个 = 主节点，其余 = 从属节点", nodes.len()),
+                _ => trf!("{} selected node(s)", "已选 {} 个节点", nodes.len()),
             };
             ui.label(theme::small(target).color(ui.visuals().weak_text_color()));
             ui.separator();
@@ -153,45 +156,45 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 BoundaryTool::PointSpring | BoundaryTool::ElasticLink => {
                     egui::Grid::new("p4_k").num_columns(3).spacing([8.0, 3.0]).show(ui, |ui| {
                         for a in 0..6 {
-                            ui.label(SK[a]);
+                            ui.label(trs(SK[a]));
                             drag(ui, &mut d.k[a]);
                             ui.label(theme::small(k_unit(a)));
                             ui.end_row();
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Type");
+                        ui.label(tr("Type"));
                         for k in SpringKind::ALL {
-                            ui.radio_value(&mut d.kind, k, k.label());
+                            ui.radio_value(&mut d.kind, k, trs(k.label()));
                         }
                     });
                     if d.kind != SpringKind::Linear {
                         ui.label(
-                            theme::small("Partial: the solver is linear — compression / tension-only is stored but analysed as linear.")
+                            theme::small(tr("Partial: the solver is linear — compression / tension-only is stored but analysed as linear."))
                                 .color(ui.visuals().warn_fg_color),
                         );
                     }
                     if d.tool == BoundaryTool::ElasticLink {
                         ui.horizontal(|ui| {
-                            ui.label("Ref. vector (local z)");
+                            ui.label(tr("Ref. vector (local z)"));
                             for v in &mut d.ref_vec {
                                 ui.add(egui::DragValue::new(v).speed(0.1));
                             }
                         });
-                        ui.label(theme::small("Shear springs act at mid-length (rigid arms to both nodes)."));
+                        ui.label(theme::small(tr("Shear springs act at mid-length (rigid arms to both nodes).")));
                     } else {
-                        ui.label(theme::small("Axes: node local axes when the node has them, else global."));
+                        ui.label(theme::small(tr("Axes: node local axes when the node has them, else global.")));
                     }
                 }
                 BoundaryTool::GeneralSpring => {
                     egui::Grid::new("p4_kk").num_columns(7).spacing([4.0, 2.0]).show(ui, |ui| {
                         ui.label("");
                         for h in DOF {
-                            ui.strong(h);
+                            ui.strong(trs(h));
                         }
                         ui.end_row();
                         for a in 0..6 {
-                            ui.strong(DOF[a]);
+                            ui.strong(trs(DOF[a]));
                             for c in 0..6 {
                                 if c >= a {
                                     let mut v = d.kk[a][c];
@@ -200,33 +203,33 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                     d.kk[a][c] = v;
                                     d.kk[c][a] = v;
                                 } else {
-                                    ui.label(theme::small("sym."));
+                                    ui.label(theme::small(tr("sym.")));
                                 }
                             }
                             ui.end_row();
                         }
                     });
-                    ui.label(theme::small("Symmetric 6×6 stiffness (N/m, N, N·m/rad)."));
+                    ui.label(theme::small(tr("Symmetric 6×6 stiffness (N/m, N, N·m/rad).")));
                 }
                 BoundaryTool::RigidLink => {
                     ui.horizontal(|ui| {
-                        ui.label("DOF");
+                        ui.label(tr("DOF"));
                         for (a, n) in DOF.iter().enumerate() {
-                            ui.checkbox(&mut d.dofs[a], *n);
+                            ui.checkbox(&mut d.dofs[a], trs(*n));
                         }
                     });
-                    ui.label(theme::small("Exact master–slave rigid-body constraint: slave DOFs are eliminated (no penalty stiffness)."));
+                    ui.label(theme::small(tr("Exact master–slave rigid-body constraint: slave DOFs are eliminated (no penalty stiffness).")));
                 }
                 BoundaryTool::EndOffset => {
                     ui.horizontal(|ui| {
-                        ui.label("Coordinate");
-                        ui.radio_value(&mut d.coord, OffsetCoord::Element, "Element (along axis)");
-                        ui.radio_value(&mut d.coord, OffsetCoord::Global, "Global vector");
+                        ui.label(tr("Coordinate"));
+                        ui.radio_value(&mut d.coord, OffsetCoord::Element, tr("Element (along axis)"));
+                        ui.radio_value(&mut d.coord, OffsetCoord::Global, tr("Global vector"));
                     });
                     let n = if d.coord == OffsetCoord::Element { 1 } else { 3 };
                     egui::Grid::new("p4_off").num_columns(4).show(ui, |ui| {
                         for (label, v) in [("RGDXi", &mut d.off_i), ("RGDXj", &mut d.off_j)] {
-                            ui.label(u.header(label, Quantity::Length));
+                            ui.label(trs(u.header(label, Quantity::Length)));
                             for x in v.iter_mut().take(n) {
                                 let mut disp = u.to_display(Quantity::Length, *x);
                                 if ui.add(egui::DragValue::new(&mut disp).speed(1.0)).changed() {
@@ -236,13 +239,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.end_row();
                         }
                     });
-                    ui.label(theme::small("Rigid end zones: the flexible part runs between the offset points."));
+                    ui.label(theme::small(tr("Rigid end zones: the flexible part runs between the offset points.")));
                 }
                 BoundaryTool::Settlement => {
                     egui::Grid::new("p4_disp").num_columns(3).show(ui, |ui| {
                         for a in 0..6 {
                             let mut on = d.disp[a].is_some();
-                            ui.checkbox(&mut on, DOF[a]);
+                            ui.checkbox(&mut on, trs(DOF[a]));
                             let q = if a < 3 { Quantity::Length } else { Quantity::Rotation };
                             let mut v = d.disp[a].unwrap_or(0.0);
                             let mut shown = u.to_display(q, v);
@@ -256,16 +259,16 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.end_row();
                         }
                     });
-                    ui.label(theme::small("Support value in every load case (legacy). Per-case settlement: Load › Specified Displacements."));
+                    ui.label(theme::small(tr("Support value in every load case (legacy). Per-case settlement: Load › Specified Displacements.")));
                 }
                 BoundaryTool::NodeAxes => {
                     ui.horizontal(|ui| {
-                        ui.label("Angle (deg) about X / Y / Z");
+                        ui.label(tr("Angle (deg) about X / Y / Z"));
                         for v in &mut d.angles {
                             ui.add(egui::DragValue::new(v).speed(1.0).range(-360.0..=360.0));
                         }
                     });
-                    ui.label(theme::small("Supports, springs and nodal loads of these nodes act in the node axes."));
+                    ui.label(theme::small(tr("Supports, springs and nodal loads of these nodes act in the node axes.")));
                 }
             }
             ui.separator();
@@ -275,17 +278,17 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     BoundaryTool::ElasticLink | BoundaryTool::RigidLink => nodes.len() >= 2,
                     _ => !nodes.is_empty(),
                 };
-                apply = ui.add_enabled(ok, egui::Button::new("Apply")).clicked();
+                apply = ui.add_enabled(ok, egui::Button::new(tr("Apply"))).clicked();
                 remove = ui
-                    .add_enabled(!nodes.is_empty() || !members.is_empty(), egui::Button::new("Delete"))
-                    .on_hover_text("Remove this boundary type from the selection")
+                    .add_enabled(!nodes.is_empty() || !members.is_empty(), egui::Button::new(tr("Delete")))
+                    .on_hover_text(tr("Remove this boundary type from the selection"))
                     .clicked();
-                close = ui.button("Close").clicked();
+                close = ui.button(tr("Close")).clicked();
             });
         });
     if (apply || remove) && d.tool == BoundaryTool::Settlement {
         let dd = d.disp;
-        let label = format!("{} support settlement", if apply { "Assign" } else { "Delete" });
+        let label = trf!("{} support settlement", "{} 支座强制位移", if apply { "Assign" } else { "Delete" });
         app.commit_prop(label, move |m| {
             for n in &nodes {
                 let mut spec = m.supports().iter().find(|(id, _)| id == n).map(|(_, s)| *s).unwrap_or_default();
@@ -400,7 +403,7 @@ pub(crate) fn boundary_rows(model: &EditModel, kind: super::panes::TableKind) ->
                     let mut r = vec![g.node.to_string()];
                     r.extend((0..6).map(|a| fmt_num(g.k[a][a])));
                     let off = (0..6).flat_map(|a| ((a + 1)..6).map(move |c| (a, c))).filter(|&(a, c)| g.k[a][c] != 0.0).count();
-                    r.push(format!("{off} term(s)"));
+                    r.push(trf!("{off} term(s)", "{off} 项"));
                     r
                 })
                 .collect(),

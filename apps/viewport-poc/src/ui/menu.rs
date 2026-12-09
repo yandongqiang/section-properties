@@ -23,6 +23,8 @@ use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
 use super::theme;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::i18n::trs;
 
 /// Draw the application menu bar as a top panel.
 pub fn show_menu_bar(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -41,12 +43,12 @@ pub fn show_menu_bar(app: &mut ViewportApp, ctx: &egui::Context) {
 }
 
 fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("File", |ui| {
-        ui.menu_button("New", |ui| {
+    ui.menu_button(tr("File"), |ui| {
+        ui.menu_button(tr("New"), |ui| {
             for &preset in PresetModel::all() {
                 let is_active = app.project.name == preset.name();
                 if ui
-                    .add_enabled(!is_active, egui::Button::new(preset.name()))
+                    .add_enabled(!is_active, egui::Button::new(trs(preset.name())))
                     .clicked()
                 {
                     app.execute_command(Command::LoadPreset(preset), ctx);
@@ -54,42 +56,42 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 }
             }
             ui.separator();
-            if ui.button("Empty model").clicked() {
+            if ui.button(tr("Empty model")).clicked() {
                 app.execute_command(Command::New, ctx);
                 ui.close_menu();
             }
         });
         ui.separator();
         if ui
-            .button("Open\u{2026}")
-            .on_hover_text("Choose a .saproject file to open (native file dialog)")
+            .button(tr("Open\u{2026}"))
+            .on_hover_text(tr("Choose a .saproject file to open (native file dialog)"))
             .clicked()
         {
             app.execute_command(Command::Open, ctx);
             ui.close_menu();
         }
         if ui
-            .button("Save")
-            .on_hover_text("Save to the current file path (asks for a location when none)")
+            .button(tr("Save"))
+            .on_hover_text(tr("Save to the current file path (asks for a location when none)"))
             .clicked()
         {
             app.execute_command(Command::Save, ctx);
             ui.close_menu();
         }
         if ui
-            .button("Save As\u{2026}")
-            .on_hover_text("Choose where to save the project (native file dialog)")
+            .button(tr("Save As\u{2026}"))
+            .on_hover_text(tr("Choose where to save the project (native file dialog)"))
             .clicked()
         {
             app.execute_command(Command::SaveAs, ctx);
             ui.close_menu();
         }
         ui.separator();
-        ui.menu_button("Export", |ui| {
+        ui.menu_button(tr("Export"), |ui| {
             if ui
-                .button("Viewport screenshot\u{2026}")
+                .button(tr("Viewport screenshot\u{2026}"))
                 .on_hover_text(
-                    "Save the viewport as a BMP image in Pictures\\section-properties (Ctrl+Shift+S)",
+                    tr("Save the viewport as a BMP image in Pictures\\section-properties (Ctrl+Shift+S)"),
                 )
                 .clicked()
             {
@@ -101,23 +103,23 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
         });
         ui.separator();
-        if ui.button("Clear project").clicked() {
+        if ui.button(tr("Clear project")).clicked() {
             app.execute_command(Command::ClearProject, ctx);
             ui.close_menu();
         }
         ui.separator();
-        if ui.button("Exit").clicked() {
+        if ui.button(tr("Exit")).clicked() {
             app.execute_command(Command::Exit, ctx);
         }
     });
 }
 
 fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Edit", |ui| {
+    ui.menu_button(tr("Edit"), |ui| {
         if ui
             .add_enabled(
                 app.command_is_enabled(Command::Undo),
-                egui::Button::new("Undo"),
+                egui::Button::new(tr("Undo")),
             )
             .clicked()
         {
@@ -127,7 +129,7 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         if ui
             .add_enabled(
                 app.command_is_enabled(Command::Redo),
-                egui::Button::new("Redo"),
+                egui::Button::new(tr("Redo")),
             )
             .clicked()
         {
@@ -138,7 +140,7 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         if ui
             .add_enabled(
                 app.command_is_enabled(Command::ClearSelection),
-                egui::Button::new("Clear selection"),
+                egui::Button::new(tr("Clear selection")),
             )
             .clicked()
         {
@@ -149,10 +151,10 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 }
 
 fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("View", |ui| {
+    ui.menu_button(tr("View"), |ui| {
         if ui
-            .button("MIDAS Civil NX ribbon")
-            .on_hover_text("Switch back to the Civil NX ribbon shell")
+            .button(tr("MIDAS Civil NX ribbon"))
+            .on_hover_text(tr("Switch back to the Civil NX ribbon shell"))
             .clicked()
         {
             app.execute_command(Command::ToggleClassicChrome, ctx);
@@ -162,20 +164,20 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         // Overlay checkboxes: the click flips a local mirror, the command
         // flips the real state (net effect unchanged, single dispatch path).
         let mut show_grid = app.display.show_grid;
-        if ui.checkbox(&mut show_grid, "Ground grid").changed() {
+        if ui.checkbox(&mut show_grid, tr("Ground grid")).changed() {
             app.execute_command(Command::ToggleGrid, ctx);
         }
         let mut show_axes = app.display.show_global_axes;
-        if ui.checkbox(&mut show_axes, "Global axes").changed() {
+        if ui.checkbox(&mut show_axes, tr("Global axes")).changed() {
             app.execute_command(Command::ToggleGlobalAxes, ctx);
         }
         let mut show_node_labels = app.display.show_node_labels;
-        if ui.checkbox(&mut show_node_labels, "Node labels").changed() {
+        if ui.checkbox(&mut show_node_labels, tr("Node labels")).changed() {
             app.execute_command(Command::ToggleNodeLabels, ctx);
         }
         let mut show_local_axes = app.display.show_local_axes;
         if ui
-            .checkbox(&mut show_local_axes, "Local axes (selected)")
+            .checkbox(&mut show_local_axes, tr("Local axes (selected)"))
             .changed()
         {
             app.execute_command(Command::ToggleLocalAxes, ctx);
@@ -183,9 +185,9 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         if ui
             .add_enabled(
                 app.command_is_enabled(Command::ShowAll),
-                egui::Button::new("Show all (unhide)"),
+                egui::Button::new(tr("Show all (unhide)")),
             )
-            .on_hover_text("Unhide every node and member hidden from the viewport")
+            .on_hover_text(tr("Unhide every node and member hidden from the viewport"))
             .clicked()
         {
             app.execute_command(Command::ShowAll, ctx);
@@ -193,11 +195,11 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         ui.separator();
         // Section cut plane (Phase P5).
-        ui.menu_button("Section cut", |ui| {
+        ui.menu_button(tr("Section cut"), |ui| {
             let mut enabled = app.display.section_cut.enabled;
             if ui
-                .checkbox(&mut enabled, "Enable cut plane")
-                .on_hover_text("Clip the model with a plane so the interior is visible")
+                .checkbox(&mut enabled, tr("Enable cut plane"))
+                .on_hover_text(tr("Clip the model with a plane so the interior is visible"))
                 .changed()
             {
                 app.execute_command(Command::ToggleSectionCut, ctx);
@@ -206,17 +208,17 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             let cut_enabled = app.display.section_cut.enabled;
             ui.add_enabled_ui(cut_enabled, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Axis:");
+                    ui.label(tr("Axis:"));
                     for axis in CutAxis::ALL {
                         let selected = app.display.section_cut.axis == axis
                             && app.display.section_cut.normal.is_none();
-                        if ui.selectable_label(selected, axis.label()).clicked() {
+                        if ui.selectable_label(selected, trs(axis.label())).clicked() {
                             app.set_cut_axis(axis);
                         }
                     }
                 });
                 let mut flip = app.display.section_cut.flip;
-                if ui.checkbox(&mut flip, "Flip kept side").changed() {
+                if ui.checkbox(&mut flip, tr("Flip kept side")).changed() {
                     app.display.section_cut.flip = flip;
                 }
                 // Phase P7-1: fill the open cut with a solid-looking cap
@@ -224,10 +226,10 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 // shows the open cut.
                 let mut cap = app.display.section_cut.cap;
                 if ui
-                    .checkbox(&mut cap, "Cap cut faces")
+                    .checkbox(&mut cap, tr("Cap cut faces"))
                     .on_hover_text(
-                        "Fill the hollow interior at the cut with a solid cap \
-                         (GPU renderer only; ignored in Software mode)",
+                        tr("Fill the hollow interior at the cut with a solid cap \
+                         (GPU renderer only; ignored in Software mode)"),
                     )
                     .changed()
                 {
@@ -249,8 +251,8 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                     }
                 }
                 if ui
-                    .button("Center on model")
-                    .on_hover_text("Re-centre the plane on the model bounds")
+                    .button(tr("Center on model"))
+                    .on_hover_text(tr("Re-centre the plane on the model bounds"))
                     .clicked()
                 {
                     app.recenter_section_cut();
@@ -258,11 +260,11 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             });
         });
         ui.separator();
-        ui.label(theme::header("Renderer"));
+        ui.label(theme::header(tr("Renderer")));
         let gpu_active = gl_renderer::mode() == RenderMode::Gpu;
         if ui
-            .selectable_label(!gpu_active, RenderMode::Software.label())
-            .on_hover_text("Legacy software-projected view (always available)")
+            .selectable_label(!gpu_active, trs(RenderMode::Software.label()))
+            .on_hover_text(tr("Legacy software-projected view (always available)"))
             .clicked()
         {
             app.execute_command(Command::RendererSoftware, ctx);
@@ -271,11 +273,11 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         let gpu_available = gl_renderer::available();
         let mut gpu_label = ui.add_enabled(
             app.command_is_enabled(Command::RendererGpu),
-            egui::SelectableLabel::new(gpu_active, RenderMode::Gpu.label()),
+            egui::SelectableLabel::new(gpu_active, trs(RenderMode::Gpu.label())),
         );
-        gpu_label = gpu_label.on_hover_text("GPU 3-D view with depth testing");
+        gpu_label = gpu_label.on_hover_text(tr("GPU 3-D view with depth testing"));
         if !gpu_available {
-            gpu_label = gpu_label.on_disabled_hover_text("GPU renderer unavailable — see Messages");
+            gpu_label = gpu_label.on_disabled_hover_text(tr("GPU renderer unavailable — see Messages"));
         }
         if gpu_label.clicked() {
             app.execute_command(Command::RendererGpu, ctx);
@@ -287,9 +289,9 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         if ui
             .add_enabled(
                 app.command_is_enabled(Command::ToggleShading),
-                egui::Checkbox::new(&mut shading, "Shading / lighting"),
+                egui::Checkbox::new(&mut shading, tr("Shading / lighting")),
             )
-            .on_hover_text("Lambert shading on the extruded members and nodes")
+            .on_hover_text(tr("Lambert shading on the extruded members and nodes"))
             .changed()
         {
             app.execute_command(Command::ToggleShading, ctx);
@@ -298,17 +300,17 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         if ui
             .add_enabled(
                 app.command_is_enabled(Command::ToggleMsaa),
-                egui::Checkbox::new(&mut msaa, "MSAA (4\u{d7})"),
+                egui::Checkbox::new(&mut msaa, tr("MSAA (4\u{d7})")),
             )
-            .on_hover_text("Multisampled anti-aliasing on the offscreen target")
+            .on_hover_text(tr("Multisampled anti-aliasing on the offscreen target"))
             .changed()
         {
             app.execute_command(Command::ToggleMsaa, ctx);
         }
         ui.separator();
-        ui.label(theme::header("Standard views"));
+        ui.label(theme::header(tr("Standard views")));
         for view in StandardView::ALL {
-            if ui.button(view.label()).clicked() {
+            if ui.button(trs(view.label())).clicked() {
                 app.execute_command(Command::StandardView(view), ctx);
                 ui.close_menu();
             }
@@ -316,29 +318,29 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.separator();
         // Camera navigation has no mode to pick any more: the mouse bindings
         // are fixed (see the viewport help line and the Help menu).
-        if ui.button("Fit / Zoom extents").clicked() {
+        if ui.button(tr("Fit / Zoom extents")).clicked() {
             app.execute_command(Command::Fit, ctx);
             ui.close_menu();
         }
-        if ui.button("Reset view").clicked() {
+        if ui.button(tr("Reset view")).clicked() {
             app.execute_command(Command::ResetView, ctx);
             ui.close_menu();
         }
         ui.separator();
         let mut show_project = !app.left_panel_collapsed;
-        if ui.checkbox(&mut show_project, "Project panel").changed() {
+        if ui.checkbox(&mut show_project, tr("Project panel")).changed() {
             app.execute_command(Command::ToggleLeftPanel, ctx);
         }
         let mut show_dock = !app.bottom_dock_collapsed;
         if ui
-            .checkbox(&mut show_dock, "Output dock (Ctrl+M)")
+            .checkbox(&mut show_dock, tr("Output dock (Ctrl+M)"))
             .changed()
         {
             app.execute_command(Command::ToggleBottomDock, ctx);
         }
         let mut show_inspector = !app.inspector_collapsed;
         if ui
-            .checkbox(&mut show_inspector, "Right panel (Ctrl+I)")
+            .checkbox(&mut show_inspector, tr("Right panel (Ctrl+I)"))
             .changed()
         {
             app.execute_command(Command::ToggleRightPanel, ctx);
@@ -348,7 +350,7 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ToggleTheme, ctx);
             ui.close_menu();
         }
-        if ui.button(Command::ToggleLanguage.label()).clicked() {
+        if ui.button(trs(Command::ToggleLanguage.label())).clicked() {
             app.execute_command(Command::ToggleLanguage, ctx);
             ui.close_menu();
         }
@@ -356,17 +358,17 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 }
 
 fn model_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Model", |ui| {
+    ui.menu_button(tr("Model"), |ui| {
         // Geometry group equivalents: the module switches that the ribbon's
         // Node / Member / Section buttons performed.
         for module in [WorkModule::Model, WorkModule::Section, WorkModule::Load] {
-            if ui.button(module.label()).clicked() {
+            if ui.button(trs(module.label())).clicked() {
                 app.execute_command(Command::SwitchModule(module), ctx);
                 ui.close_menu();
             }
         }
         ui.separator();
-        if ui.button("Add node / member").clicked() {
+        if ui.button(tr("Add node / member")).clicked() {
             app.execute_command(Command::SwitchModule(WorkModule::Model), ctx);
             ui.close_menu();
         }
@@ -379,7 +381,7 @@ fn model_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 /// for the **primary** selected entity; the entries are disabled (with the
 /// palette's explanation on hover) when the wrong entity is selected.
 fn boundary_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Boundary", |ui| {
+    ui.menu_button(tr("Boundary"), |ui| {
         let items: [(Command, &str, &str); 3] = [
             (
                 Command::AddSupport,
@@ -400,8 +402,8 @@ fn boundary_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) 
         for (cmd, label, hint) in items {
             let enabled = app.command_is_enabled(cmd);
             if ui
-                .add_enabled(enabled, egui::Button::new(label))
-                .on_hover_text(hint)
+                .add_enabled(enabled, egui::Button::new(trs(label)))
+                .on_hover_text(trs(hint))
                 .clicked()
             {
                 app.execute_command(cmd, ctx);
@@ -412,11 +414,11 @@ fn boundary_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) 
 }
 
 fn analysis_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Analysis", |ui| {
+    ui.menu_button(tr("Analysis"), |ui| {
         if ui
             .add_enabled(
                 app.command_is_enabled(Command::RunAnalysis),
-                egui::Button::new("Solve"),
+                egui::Button::new(tr("Solve")),
             )
             .clicked()
         {
@@ -424,7 +426,7 @@ fn analysis_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) 
             ui.close_menu();
         }
         ui.separator();
-        if ui.button("Solver options...").clicked() {
+        if ui.button(tr("Solver options...")).clicked() {
             app.execute_command(Command::SwitchModule(WorkModule::Analysis), ctx);
             ui.close_menu();
         }
@@ -432,11 +434,11 @@ fn analysis_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) 
 }
 
 fn results_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Results", |ui| {
+    ui.menu_button(tr("Results"), |ui| {
         for mode in ResultViewMode::ALL {
             let selected = app.display.mode == mode;
             if ui
-                .add(egui::SelectableLabel::new(selected, mode.label()))
+                .add(egui::SelectableLabel::new(selected, trs(mode.label())))
                 .clicked()
             {
                 app.execute_command(Command::ResultMode(mode), ctx);
@@ -448,7 +450,7 @@ fn results_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         // all-members, scale) live in the inspector's Results section.
         let mut show_diagrams = app.display.show_diagrams;
         if ui
-            .checkbox(&mut show_diagrams, "Internal-force diagrams")
+            .checkbox(&mut show_diagrams, tr("Internal-force diagrams"))
             .changed()
         {
             app.execute_command(Command::ToggleDiagrams, ctx);
@@ -457,34 +459,34 @@ fn results_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 }
 
 fn help_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Help", |ui| {
-        ui.label(theme::header("Mouse"));
-        ui.label("Left click: select");
-        ui.label("Left drag: box select");
-        ui.label("Shift+click: toggle in selection");
-        ui.label("Ctrl+click: add to selection");
-        ui.label("Middle drag: pan");
-        ui.label("Shift+middle drag: orbit");
-        ui.label("Right drag: pan");
-        ui.label("Wheel: zoom");
-        ui.label("Alt+left drag: slide section cut");
-        ui.label("Double-click: quick edit");
-        ui.label("Right-click: context menu");
+    ui.menu_button(tr("Help"), |ui| {
+        ui.label(theme::header(tr("Mouse")));
+        ui.label(tr("Left click: select"));
+        ui.label(tr("Left drag: box select"));
+        ui.label(tr("Shift+click: toggle in selection"));
+        ui.label(tr("Ctrl+click: add to selection"));
+        ui.label(tr("Middle drag: pan"));
+        ui.label(tr("Shift+middle drag: orbit"));
+        ui.label(tr("Right drag: pan"));
+        ui.label(tr("Wheel: zoom"));
+        ui.label(tr("Alt+left drag: slide section cut"));
+        ui.label(tr("Double-click: quick edit"));
+        ui.label(tr("Right-click: context menu"));
         ui.separator();
-        ui.label(theme::header("Keyboard"));
-        ui.label("R: reset view");
-        ui.label("F: fit / zoom extents");
-        ui.label("1-4: standard views");
-        ui.label("Ctrl+A: select all visible");
-        ui.label("Delete: delete selection");
-        ui.label("Esc: clear selection");
-        ui.label("Ctrl+Z / Ctrl+Y: undo / redo");
-        ui.label("Ctrl+Shift+S: viewport screenshot");
-        ui.label("Ctrl+Shift+P: command palette");
+        ui.label(theme::header(tr("Keyboard")));
+        ui.label(tr("R: reset view"));
+        ui.label(tr("F: fit / zoom extents"));
+        ui.label(tr("1-4: standard views"));
+        ui.label(tr("Ctrl+A: select all visible"));
+        ui.label(tr("Delete: delete selection"));
+        ui.label(tr("Esc: clear selection"));
+        ui.label(tr("Ctrl+Z / Ctrl+Y: undo / redo"));
+        ui.label(tr("Ctrl+Shift+S: viewport screenshot"));
+        ui.label(tr("Ctrl+Shift+P: command palette"));
         ui.separator();
         if ui
-            .button("Command Palette\u{2026} (Ctrl+Shift+P)")
-            .on_hover_text("Search and run every command by name")
+            .button(tr("Command Palette\u{2026} (Ctrl+Shift+P)"))
+            .on_hover_text(tr("Search and run every command by name"))
             .clicked()
         {
             app.execute_command(Command::TogglePalette, ctx);
@@ -495,7 +497,7 @@ fn help_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ToggleTheme, ctx);
             ui.close_menu();
         }
-        if ui.button(Command::ToggleLanguage.label()).clicked() {
+        if ui.button(trs(Command::ToggleLanguage.label())).clicked() {
             app.execute_command(Command::ToggleLanguage, ctx);
             ui.close_menu();
         }

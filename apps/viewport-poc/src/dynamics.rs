@@ -17,6 +17,7 @@ use structural_analysis::{
 };
 
 use crate::edit_model::{EditModel, GRAVITY, LoadCaseId};
+use crate::trf;
 
 // ---------------------------------------------------------------------------
 // Control data
@@ -408,7 +409,7 @@ impl AnalysisControl {
             if cases.contains(&c) {
                 Ok(())
             } else {
-                Err(format!("load case #{c} does not exist"))
+                Err(trf!("load case #{c} does not exist", "荷载工况 #{c} 不存在"))
             }
         };
         for l in &self.loads_to_masses {
@@ -456,39 +457,39 @@ impl AnalysisControl {
         let mut ids = std::collections::HashSet::new();
         for s in &self.spectra {
             if !ids.insert(s.id) {
-                return Err(format!("duplicate spectrum function id {}", s.id));
+                return Err(trf!("duplicate spectrum function id {}", "反应谱函数编号 {} 重复", s.id));
             }
             if s.points.len() < 2 {
-                return Err(format!("spectrum function '{}': at least 2 points", s.name));
+                return Err(trf!("spectrum function '{}': at least 2 points", "反应谱函数“{}”：至少 2 个点", s.name));
             }
             if s.points.windows(2).any(|w| w[1][0] <= w[0][0])
                 || s.points.iter().any(|p| !p[0].is_finite() || !p[1].is_finite() || p[0] < 0.0 || p[1] < 0.0)
             {
-                return Err(format!(
-                    "spectrum function '{}': periods must increase, values ≥ 0",
+                return Err(trf!(
+                    "spectrum function '{}': periods must increase, values ≥ 0", "反应谱函数“{}”：周期必须递增，数值 ≥ 0",
                     s.name
                 ));
             }
             if !(s.damping > 0.0 && s.damping < 1.0) {
-                return Err(format!("spectrum function '{}': damping in (0, 1)", s.name));
+                return Err(trf!("spectrum function '{}': damping in (0, 1)", "反应谱函数“{}”：阻尼比在 (0, 1) 内", s.name));
             }
         }
         let mut rs_ids = std::collections::HashSet::new();
         for r in &self.rs_cases {
             if !rs_ids.insert(r.id) {
-                return Err(format!("duplicate RS load case id {}", r.id));
+                return Err(trf!("duplicate RS load case id {}", "RS 荷载工况编号 {} 重复", r.id));
             }
             if self.spectrum(r.function).is_none() {
-                return Err(format!(
-                    "RS load case '{}': spectrum function #{} does not exist",
+                return Err(trf!(
+                    "RS load case '{}': spectrum function #{} does not exist", "RS 荷载工况“{}”：反应谱函数 #{} 不存在",
                     r.name, r.function
                 ));
             }
             if r.dirs.iter().all(|d| *d == 0.0) || r.dirs.iter().any(|d| !d.is_finite()) {
-                return Err(format!("RS load case '{}': set an excitation direction", r.name));
+                return Err(trf!("RS load case '{}': set an excitation direction", "RS 荷载工况“{}”：请设置激励方向", r.name));
             }
             if !r.scale.is_finite() || r.scale <= 0.0 {
-                return Err(format!("RS load case '{}': scale factor > 0", r.name));
+                return Err(trf!("RS load case '{}': scale factor > 0", "RS 荷载工况“{}”：比例系数 > 0", r.name));
             }
         }
         Ok(())
@@ -659,7 +660,7 @@ impl EditModel {
             self.nodes()
                 .iter()
                 .position(|n| n.id.0 == id)
-                .ok_or_else(|| format!("node {id} does not exist"))
+                .ok_or_else(|| trf!("node {id} does not exist", "节点 {id} 不存在"))
         };
         let mut nodal: Vec<(usize, [f64; 6])> = Vec::new();
         for nm in &self.loads().masses {
@@ -726,7 +727,7 @@ impl EditModel {
             models.iter().map(|(m, f)| (m, *f)).collect();
         p_delta_iterate(&refs, p.max_iterations as usize, p.tolerance)
             .map(Some)
-            .map_err(|e| format!("P-Delta analysis: {e}"))
+            .map_err(|e| trf!("P-Delta analysis: {e}", "P-Delta分析：{e}"))
     }
 
     /// Run modal, buckling and RS analyses as configured.  `axial` are the
@@ -804,7 +805,7 @@ impl EditModel {
                     shift: e.shift,
                 },
             )
-            .map_err(|e| format!("eigenvalue analysis: {e}"))?;
+            .map_err(|e| trf!("eigenvalue analysis: {e}", "特征值分析：{e}"))?;
             out.mode_display = modal.mode_results.iter().map(disp_scale).collect();
             for r in &ctl.rs_cases {
                 let func = ctl.spectrum(r.function).ok_or("missing spectrum function")?;
@@ -829,7 +830,7 @@ impl EditModel {
                         func.damping,
                         r.method.to_solver(),
                     )
-                    .map_err(|e| format!("response spectrum '{}': {e}", r.name))?;
+                    .map_err(|e| trf!("response spectrum '{}': {e}", "反应谱“{}”：{e}", r.name))?;
                     sa_all.extend(sa);
                     dir_res.push(res);
                 }
@@ -852,7 +853,7 @@ impl EditModel {
                 let fm = self
                     .to_frame_model_for_case(LoadCaseId(t.case))
                     .map_err(|e| e.message())?;
-                let r = fm.solve().map_err(|e| format!("buckling reference case: {e}"))?;
+                let r = fm.solve().map_err(|e| trf!("buckling reference case: {e}", "屈曲参考工况：{e}"))?;
                 let ax = member_axial_forces(&r);
                 let tgt = if t.constant {
                     any_const = true;
@@ -872,7 +873,7 @@ impl EditModel {
                 b.positive_only,
                 EigenOptions::default(),
             )
-            .map_err(|e| format!("buckling analysis: {e}"))?;
+            .map_err(|e| trf!("buckling analysis: {e}", "屈曲分析：{e}"))?;
             out.buckling_display = res.mode_results.iter().map(disp_scale).collect();
             out.buckling = Some(res);
         }

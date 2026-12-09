@@ -25,6 +25,8 @@ use viewport_poc::{
 use ui::WorkModule;
 use ui::inspector::RightPanelMode;
 use ui::status::BottomTab;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
 
 /// Minimum inner window size (points).
 ///
@@ -410,16 +412,16 @@ impl eframe::App for ViewportApp {
         for image in &shots {
             match ui::screenshot::save(image) {
                 Ok(path) => {
-                    self.messages.push(AppMessage::info(format!(
-                        "Viewport screenshot saved to {}",
+                    self.messages.push(AppMessage::info(trf!(
+                        "Viewport screenshot saved to {}", "视口截图已保存到 {}",
                         path.display()
                     )));
                     // Make sure the path is seen even when the dock sits on
                     // another tab (the screenshot note is informational).
                     self.bottom_tab = BottomTab::SolverLog;
                 }
-                Err(e) => self.messages.push(AppMessage::error(format!(
-                    "Viewport screenshot failed: {e}"
+                Err(e) => self.messages.push(AppMessage::error(trf!(
+                    "Viewport screenshot failed: {e}", "视口截图失败：{e}"
                 ))),
             }
         }
@@ -451,7 +453,7 @@ impl eframe::App for ViewportApp {
             ui::layout::set_last_saved(ctx, layout);
             if let Err(e) = persistence::save_layout(&self.settings_path, &layout) {
                 self.messages
-                    .push(AppMessage::warning(format!("Could not save layout: {e}")));
+                    .push(AppMessage::warning(trf!("Could not save layout: {e}", "无法保存布局：{e}")));
             }
         }
     }
@@ -503,8 +505,8 @@ fn main() -> eframe::Result {
             let gl_status = ui::gl_renderer::init(cc.gl.clone());
             let mut app = ViewportApp::new(settings, settings_path, settings_warning);
             if let Err(e) = corners {
-                app.messages.push(AppMessage::warning(format!(
-                    "Rounded window corners unavailable ({e}); using square corners."
+                app.messages.push(AppMessage::warning(trf!(
+                    "Rounded window corners unavailable ({e}); using square corners.", "圆角窗口不可用（{e}）；使用直角窗口。"
                 )));
             }
             // Phase P7-3 C2: restore the persisted layout preset.  The panel
@@ -539,17 +541,17 @@ fn main() -> eframe::Result {
             app.right_panel_mode = RightPanelMode::from_index(layout.right_panel_mode);
             if let Some(warning) = layout_warning {
                 app.messages
-                    .push(AppMessage::warning(format!("Settings: {warning}")));
+                    .push(AppMessage::warning(trf!("Settings: {warning}", "设置：{warning}")));
             }
             ui::layout::install_restored(&cc.egui_ctx, layout);
             #[cfg(debug_assertions)]
             ui::nx::p3::demo_ctx(&cc.egui_ctx);
             match gl_status {
                 Ok(()) => app.messages.push(AppMessage::info(
-                    "GPU viewport renderer ready (depth-tested 3-D view).",
+                    tr("GPU viewport renderer ready (depth-tested 3-D view)."),
                 )),
-                Err(e) => app.messages.push(AppMessage::warning(format!(
-                    "GPU renderer unavailable ({e}); using the Software renderer."
+                Err(e) => app.messages.push(AppMessage::warning(trf!(
+                    "GPU renderer unavailable ({e}); using the Software renderer.", "GPU 渲染器不可用（{e}）；使用软件渲染器。"
                 ))),
             }
             Ok(Box::new(app))

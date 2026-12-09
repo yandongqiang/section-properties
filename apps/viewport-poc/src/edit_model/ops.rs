@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{EditError, EditMember, EditModel, EditNode, MemberId, MemberPointLoad3D, NodeId};
 use crate::project::{Vec3, add, cross, dot, length, normalize, scale, sub};
+use crate::trf;
 
 /// Default coincidence tolerance (m) for merging / reusing nodes.
 pub const MERGE_TOL: f64 = 1e-6;
@@ -187,8 +188,8 @@ fn check_vec(v: Vec3, what: &str) -> Result<(), EditError> {
     if v.iter().all(|c| c.is_finite()) {
         Ok(())
     } else {
-        Err(EditError::InvalidOperation(format!(
-            "{what} must be finite"
+        Err(EditError::InvalidOperation(trf!(
+            "{what} must be finite", "{what} 必须为有限值"
         )))
     }
 }
@@ -843,8 +844,8 @@ impl EditModel {
                 .map(|&t| self.node_at_or_new(crate::project::lerp(a, b, t)))
                 .collect();
             if nodes.contains(&m.node_i) || nodes.contains(&m.node_j) {
-                return Err(EditError::InvalidOperation(format!(
-                    "element M{} is too short to divide",
+                return Err(EditError::InvalidOperation(trf!(
+                    "element M{} is too short to divide", "单元 M{} 太短，无法分割",
                     id.0
                 )));
             }

@@ -22,6 +22,9 @@ use viewport_poc::moving::{
 use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// P7 tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,10 +118,10 @@ impl CompSel {
 
     pub fn label(&self) -> String {
         match self.kind {
-            0 => format!("Reaction N{} {}", self.id, FORCE_LABELS[self.dof]),
-            1 => format!("Displacement N{} {}", self.id, DISP_LABELS[self.dof]),
-            _ => format!(
-                "Beam E{} {} ({})",
+            0 => trf!("Reaction N{} {}", "反力 N{} {}", self.id, FORCE_LABELS[self.dof]),
+            1 => trf!("Displacement N{} {}", "位移 N{} {}", self.id, DISP_LABELS[self.dof]),
+            _ => trf!(
+                "Beam E{} {} ({})", "梁单元 E{} {}（{}）",
                 self.id,
                 BEAM_LABELS[self.dof],
                 if self.end_j { "J" } else { "I" }
@@ -182,11 +185,11 @@ pub(crate) fn parse_ids(t: &str) -> Result<Vec<u32>, String> {
                 let a: u32 = a
                     .trim()
                     .parse()
-                    .map_err(|_| format!("'{tok}' is not a range"))?;
+                    .map_err(|_| trf!("'{tok}' is not a range", "'{tok}' 不是范围"))?;
                 let b: u32 = b
                     .trim()
                     .parse()
-                    .map_err(|_| format!("'{tok}' is not a range"))?;
+                    .map_err(|_| trf!("'{tok}' is not a range", "'{tok}' 不是范围"))?;
                 if a <= b {
                     out.extend(a..=b);
                 } else {
@@ -195,7 +198,7 @@ pub(crate) fn parse_ids(t: &str) -> Result<Vec<u32>, String> {
             }
             None => out.push(
                 tok.parse()
-                    .map_err(|_| format!("'{tok}' is not an element id"))?,
+                    .map_err(|_| trf!("'{tok}' is not an element id", "'{tok}' 不是单元号"))?,
             ),
         }
     }
@@ -238,7 +241,7 @@ pub(crate) fn parse_axles(t: &str) -> Result<Vec<[f64; 2]>, String> {
 impl ViewportApp {
     pub(crate) fn open_moving_tool(&mut self, tool: MovingTool) {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         let data = model.moving().clone();
@@ -271,7 +274,7 @@ impl ViewportApp {
         let tr_case = data.cases.first().map_or(0, |c| c.id);
         if tool.is_result() && self.project.analysis_status() != AnalysisStatus::Current {
             self.messages.push(AppMessage::info(
-                "Run the analysis to see moving-load results.",
+                tr("Run the analysis to see moving-load results."),
             ));
         }
         self.p7.draft = Some(MvDraft {
@@ -295,13 +298,13 @@ impl ViewportApp {
         };
         let Some(rc) = comp.resolve(model) else {
             self.messages.push(AppMessage::error(
-                "Moving tracer: the node / element does not exist",
+                tr("Moving tracer: the node / element does not exist"),
             ));
             return;
         };
         let Some(a) = self.project.analysis.as_mut() else {
             self.messages
-                .push(AppMessage::error("Moving tracer: run the analysis first"));
+                .push(AppMessage::error(tr("Moving tracer: run the analysis first")));
             return;
         };
         let Some(tpl) = a.cases.first().map(|c| c.result.clone()) else {
@@ -309,14 +312,14 @@ impl ViewportApp {
         };
         let Some(mv) = a.moving.as_mut() else {
             self.messages.push(AppMessage::error(
-                "Moving tracer: no moving load case was analysed",
+                tr("Moving tracer: no moving load case was analysed"),
             ));
             return;
         };
         match mv.trace(case, rc, maximize, &tpl) {
             Ok(t) => {
-                self.messages.push(AppMessage::info(format!(
-                    "Moving tracer: {} {} = {:.4e}",
+                self.messages.push(AppMessage::info(trf!(
+                    "Moving tracer: {} {} = {:.4e}", "移动荷载追踪器：{} {} = {:.4e}",
                     comp.label(),
                     if maximize { "max" } else { "min" },
                     t.value
@@ -326,7 +329,7 @@ impl ViewportApp {
             }
             Err(e) => self
                 .messages
-                .push(AppMessage::error(format!("Moving tracer: {e}"))),
+                .push(AppMessage::error(trf!("Moving tracer: {e}", "移动荷载追踪器：{e}"))),
         }
     }
 }
@@ -334,13 +337,13 @@ impl ViewportApp {
 pub(crate) fn comp_editor(ui: &mut egui::Ui, salt: &str, c: &mut CompSel) {
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt((salt, "kind"))
-            .selected_text(KIND_LABELS[c.kind as usize])
+            .selected_text(trs(KIND_LABELS[c.kind as usize]))
             .show_ui(ui, |ui| {
                 for (k, l) in KIND_LABELS.iter().enumerate() {
-                    ui.selectable_value(&mut c.kind, k as u8, *l);
+                    ui.selectable_value(&mut c.kind, k as u8, trs(*l));
                 }
             });
-        ui.label(if c.kind == 2 { "Element" } else { "Node" });
+        ui.label(trs(if c.kind == 2 { "Element" } else { "Node" }));
         ui.add(egui::DragValue::new(&mut c.id).range(0..=u32::MAX));
         let labels = match c.kind {
             0 => FORCE_LABELS,
@@ -348,10 +351,10 @@ pub(crate) fn comp_editor(ui: &mut egui::Ui, salt: &str, c: &mut CompSel) {
             _ => BEAM_LABELS,
         };
         egui::ComboBox::from_id_salt((salt, "dof"))
-            .selected_text(labels[c.dof])
+            .selected_text(trs(labels[c.dof]))
             .show_ui(ui, |ui| {
                 for (k, l) in labels.iter().enumerate() {
-                    ui.selectable_value(&mut c.dof, k, *l);
+                    ui.selectable_value(&mut c.dof, k, trs(*l));
                 }
             });
         if c.kind == 2 {
@@ -364,7 +367,7 @@ pub(crate) fn comp_editor(ui: &mut egui::Ui, salt: &str, c: &mut CompSel) {
 /// Small 2-D plot of an influence line.
 fn status_label(ui: &mut egui::Ui, key: &str) {
     if let Some((_, _, st, src)) = JtgD60Settings::STATUS.iter().find(|r| r.0 == key) {
-        ui.label(theme::small(st.label())).on_hover_text(*src);
+        ui.label(theme::small(st.label())).on_hover_text(trs(*src));
     } else {
         ui.label("");
     }
@@ -375,8 +378,8 @@ fn num(ui: &mut egui::Ui, v: &mut f64, speed: f64) -> bool {
 }
 
 fn reset_btn(ui: &mut egui::Ui, changed: bool) -> bool {
-    ui.add_enabled(changed, egui::Button::new("Reset").small())
-        .on_hover_text("Reset to the JTG D60-2015 value")
+    ui.add_enabled(changed, egui::Button::new(tr("Reset")).small())
+        .on_hover_text(tr("Reset to the JTG D60-2015 value"))
         .clicked()
 }
 
@@ -384,13 +387,13 @@ fn reset_btn(ui: &mut egui::Ui, changed: bool) -> bool {
 pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
     let def = JtgD60Settings::default();
     egui::Grid::new("p7_code_edit").num_columns(4).striped(true).show(ui, |ui| {
-        ui.strong("Item");
-        ui.strong("Value (code default editable)");
-        ui.strong("Status");
+        ui.strong(tr("Item"));
+        ui.strong(tr("Value (code default editable)"));
+        ui.strong(tr("Status"));
         ui.strong("");
         ui.end_row();
 
-        ui.label("Lane load qk, Class I (kN/m)");
+        ui.label(tr("Lane load qk, Class I (kN/m)"));
         num(ui, &mut s.qk, 0.1);
         status_label(ui, "qk");
         if reset_btn(ui, s.qk != def.qk) {
@@ -398,7 +401,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label("Pk (kN): L0 \u{2264} a \u{2192} P1, L0 \u{2265} b \u{2192} P2, linear between");
+        ui.label(tr("Pk (kN): L0 \u{2264} a \u{2192} P1, L0 \u{2265} b \u{2192} P2, linear between"));
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.label("a");
@@ -420,7 +423,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label("Class II / Class I ratio (qk and Pk)");
+        ui.label(tr("Class II / Class I ratio (qk and Pk)"));
         num(ui, &mut s.class_ii_ratio, 0.01);
         status_label(ui, "ii");
         if reset_btn(ui, s.class_ii_ratio != def.class_ii_ratio) {
@@ -428,7 +431,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label("Pk factor for shear effects");
+        ui.label(tr("Pk factor for shear effects"));
         num(ui, &mut s.pk_shear_factor, 0.01);
         status_label(ui, "shear");
         if reset_btn(ui, s.pk_shear_factor != def.pk_shear_factor) {
@@ -436,7 +439,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label("Multi-lane factors \u{3be}1 \u{2026} \u{3be}8");
+        ui.label(tr("Multi-lane factors \u{3be}1 \u{2026} \u{3be}8"));
         ui.horizontal_wrapped(|ui| {
             for (i, v) in s.lane_factors.iter_mut().enumerate() {
                 ui.label(format!("{}:", i + 1));
@@ -449,7 +452,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label("Longitudinal reduction (L0 \u{2265} m \u{2192} factor)");
+        ui.label(tr("Longitudinal reduction (L0 \u{2265} m \u{2192} factor)"));
         ui.vertical(|ui| {
             let mut del = None;
             for (i, r) in s.longitudinal.iter_mut().enumerate() {
@@ -457,7 +460,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
                     num(ui, &mut r[0], 1.0);
                     ui.label("\u{2192}");
                     num(ui, &mut r[1], 0.005);
-                    if ui.small_button("Del").clicked() {
+                    if ui.small_button(tr("Del")).clicked() {
                         del = Some(i);
                     }
                 });
@@ -465,7 +468,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
             if let Some(i) = del {
                 s.longitudinal.remove(i);
             }
-            if ui.small_button("Add row").clicked() {
+            if ui.small_button(tr("Add row")).clicked() {
                 let last = s.longitudinal.last().copied().unwrap_or([150.0, 1.0]);
                 s.longitudinal.push([last[0] + 200.0, last[1]]);
             }
@@ -476,7 +479,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label("Impact \u{3bc} = a\u{b7}ln f \u{2212} b (f1 \u{2264} f \u{2264} f2)");
+        ui.label(tr("Impact \u{3bc} = a\u{b7}ln f \u{2212} b (f1 \u{2264} f \u{2264} f2)"));
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.label("a");
@@ -485,15 +488,15 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
                 num(ui, &mut s.mu_b, 0.001);
             });
             ui.horizontal(|ui| {
-                ui.label("f1 (Hz)");
+                ui.label(tr("f1 (Hz)"));
                 num(ui, &mut s.mu_f_lo, 0.1);
-                ui.label("\u{3bc} below");
+                ui.label(tr("\u{3bc} below"));
                 num(ui, &mut s.mu_lo, 0.01);
             });
             ui.horizontal(|ui| {
-                ui.label("f2 (Hz)");
+                ui.label(tr("f2 (Hz)"));
                 num(ui, &mut s.mu_f_hi, 0.1);
-                ui.label("\u{3bc} above");
+                ui.label(tr("\u{3bc} above"));
                 num(ui, &mut s.mu_hi, 0.01);
             });
         });
@@ -506,30 +509,30 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
 
         for key in ["place", "l0"] {
             if let Some((_, label, _, _)) = JtgD60Settings::STATUS.iter().find(|r| r.0 == key) {
-                ui.label(*label);
+                ui.label(trs(*label));
                 ui.label(theme::small(if key == "l0" { "per moving load case (auto / manual)" } else { "rule (not a value)" }));
                 status_label(ui, key);
                 ui.label("");
                 ui.end_row();
             }
         }
-        ui.label("Vehicle load 550 kN");
-        ui.label(theme::small("30/120/120/140/140 kN, 3.0+1.4+7.0+1.4 m \u{2014} define a User vehicle to change"));
-        ui.label(theme::small("verified (secondary)"));
+        ui.label(tr("Vehicle load 550 kN"));
+        ui.label(theme::small(tr("30/120/120/140/140 kN, 3.0+1.4+7.0+1.4 m \u{2014} define a User vehicle to change")));
+        ui.label(theme::small(tr("verified (secondary)")));
         ui.label("");
         ui.end_row();
-        ui.label("Manual \u{3bc}");
-        ui.label(theme::small("Analysis \u{2192} Moving Load Analysis Control \u{2192} Fixed \u{3bc}"));
+        ui.label(tr("Manual \u{3bc}"));
+        ui.label(theme::small(tr("Analysis \u{2192} Moving Load Analysis Control \u{2192} Fixed \u{3bc}")));
         ui.label("");
         ui.label("");
         ui.end_row();
     });
     ui.horizontal(|ui| {
-        if ui.add_enabled(!s.is_default(), egui::Button::new("Reset all to JTG D60-2015")).clicked() {
+        if ui.add_enabled(!s.is_default(), egui::Button::new(tr("Reset all to JTG D60-2015"))).clicked() {
             *s = JtgD60Settings::default();
         }
         if !s.is_default() {
-            ui.label(theme::small("Modified from the code defaults (saved with the project)."));
+            ui.label(theme::small(tr("Modified from the code defaults (saved with the project).")));
         }
     });
     for e in s.validate() {
@@ -573,7 +576,7 @@ fn il_plot(ui: &mut egui::Ui, s: &[f64], eta: &[f64]) {
     p.text(
         rect.left_top() + egui::vec2(3.0, 3.0),
         egui::Align2::LEFT_TOP,
-        format!("max {:.4e}  min {:.4e}", hi, lo),
+        trf!("max {:.4e}  min {:.4e}", "最大 {:.4e}  最小 {:.4e}", hi, lo),
         font.clone(),
         vis.text_color(),
     );
@@ -608,7 +611,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .filter(|_| current)
         .and_then(|a| a.moving.as_ref());
     let mut show_lanes = app.p7.show_lanes;
-    let mut win = egui::Window::new(d.tool.label())
+    let mut win = egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::new(("nx_p7_moving_r", d.tool.label())))
         .collapsible(true)
         .resizable(false)
@@ -622,23 +625,23 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             match d.tool {
                 MovingTool::Code => {
                     ui.horizontal(|ui| {
-                        ui.label("Moving load code");
+                        ui.label(tr("Moving load code"));
                         egui::ComboBox::from_id_salt("p7_code")
-                            .selected_text(data.code.label())
+                            .selected_text(trs(data.code.label()))
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut data.code, viewport_poc::moving::MovingCode::JtgD60_2015, "China JTG D60-2015");
+                                ui.selectable_value(&mut data.code, viewport_poc::moving::MovingCode::JtgD60_2015, tr("China JTG D60-2015"));
                             });
                     });
                     code_settings_editor(ui, &mut data.settings);
                     let errs = data.settings.validate();
                     d.error = errs.first().cloned();
-                    ui.label(theme::small("Units are SI internally (N, m). Other codes (AASHTO, Eurocode, …) are not implemented."));
+                    ui.label(theme::small(tr("Units are SI internally (N, m). Other codes (AASHTO, Eurocode, …) are not implemented.")));
                 }
                 MovingTool::Lanes => {
                     let mut new_sel = None;
                     ui.horizontal_wrapped(|ui| {
                         for (i, l) in data.lanes.iter().enumerate() {
-                            if ui.selectable_label(d.sel == i, &l.name).clicked() {
+                            if ui.selectable_label(d.sel == i, trs(&l.name)).clicked() {
                                 new_sel = Some(i);
                             }
                         }
@@ -648,7 +651,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         d.members_text = ids_to_text(&data.lanes[i].members);
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Add lane").clicked() {
+                        if ui.button(tr("Add lane")).clicked() {
                             let id = MovingLoadData::next_id(data.lanes.iter().map(|l| l.id));
                             let members = if selected_members.is_empty() {
                                 model.members().iter().map(|m| m.id.0).collect()
@@ -658,7 +661,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             d.members_text = ids_to_text(&members);
                             data.lanes.push(TrafficLane {
                                 id,
-                                name: format!("Lane {id}"),
+                                name: trf!("Lane {id}", "车道 {id}"),
                                 members,
                                 eccentricity: 0.0,
                                 width: 3.5,
@@ -667,7 +670,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             });
                             d.sel = data.lanes.len() - 1;
                         }
-                        if ui.add_enabled(d.sel < data.lanes.len(), egui::Button::new("Delete lane")).clicked() {
+                        if ui.add_enabled(d.sel < data.lanes.len(), egui::Button::new(tr("Delete lane"))).clicked() {
                             let id = data.lanes[d.sel].id;
                             data.lanes.remove(d.sel);
                             for c in &mut data.cases {
@@ -679,10 +682,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     });
                     if let Some(l) = data.lanes.get_mut(d.sel) {
                         egui::Grid::new("p7_lane").num_columns(2).show(ui, |ui| {
-                            ui.label("Name");
+                            ui.label(tr("Name"));
                             ui.text_edit_singleline(&mut l.name);
                             ui.end_row();
-                            ui.label("Elements (travel order)");
+                            ui.label(tr("Elements (travel order)"));
                             ui.horizontal(|ui| {
                                 if ui.text_edit_singleline(&mut d.members_text).changed() {
                                     match parse_ids(&d.members_text) {
@@ -693,40 +696,40 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                         Err(e) => d.error = Some(e),
                                     }
                                 }
-                                if ui.add_enabled(!selected_members.is_empty(), egui::Button::new("From selection")).clicked() {
+                                if ui.add_enabled(!selected_members.is_empty(), egui::Button::new(tr("From selection"))).clicked() {
                                     l.members = selected_members.clone();
                                     d.members_text = ids_to_text(&l.members);
                                 }
                             });
                             ui.end_row();
-                            ui.label("Eccentricity (m)");
+                            ui.label(tr("Eccentricity (m)"));
                             ui.add(egui::DragValue::new(&mut l.eccentricity).speed(0.05));
                             ui.end_row();
-                            ui.label("Lane width (m)");
+                            ui.label(tr("Lane width (m)"));
                             ui.add(egui::DragValue::new(&mut l.width).speed(0.05).range(0.1..=20.0));
                             ui.end_row();
-                            ui.label("Direction");
-                            egui::ComboBox::from_id_salt("p7_dir").selected_text(l.direction.label()).show_ui(ui, |ui| {
+                            ui.label(tr("Direction"));
+                            egui::ComboBox::from_id_salt("p7_dir").selected_text(trs(l.direction.label())).show_ui(ui, |ui| {
                                 for k in LaneDirection::ALL {
-                                    ui.selectable_value(&mut l.direction, k, k.label());
+                                    ui.selectable_value(&mut l.direction, k, trs(k.label()));
                                 }
                             });
                             ui.end_row();
-                            ui.label("Stations per element");
+                            ui.label(tr("Stations per element"));
                             ui.add(egui::DragValue::new(&mut l.subdivisions).range(1..=50));
                             ui.end_row();
                         });
                     }
-                    ui.checkbox(&mut show_lanes, "Show lanes in the viewport");
+                    ui.checkbox(&mut show_lanes, tr("Show lanes in the viewport"));
                     ui.label(theme::small(
-                        "Eccentricity is horizontal, positive to the left of the first element's direction (+Z for a lane along +X). The lane adds the torque e·P about the element axis. Lateral distribution (influence surfaces) is a placeholder.",
+                        tr("Eccentricity is horizontal, positive to the left of the first element's direction (+Z for a lane along +X). The lane adds the torque e·P about the element axis. Lateral distribution (influence surfaces) is a placeholder."),
                     ));
                 }
                 MovingTool::Vehicles => {
                     let mut new_sel = None;
                     ui.horizontal_wrapped(|ui| {
                         for (i, v) in data.vehicles.iter().enumerate() {
-                            if ui.selectable_label(d.sel == i, &v.name).clicked() {
+                            if ui.selectable_label(d.sel == i, trs(&v.name)).clicked() {
                                 new_sel = Some(i);
                             }
                         }
@@ -738,50 +741,50 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     }
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("Add:");
+                        ui.label(tr("Add:"));
                         let add = |name: &str, kind: VehicleKind, data: &mut MovingLoadData| {
                             let id = MovingLoadData::next_id(data.vehicles.iter().map(|v| v.id));
                             data.vehicles.push(Vehicle { id, name: name.into(), kind });
                             data.vehicles.len() - 1
                         };
-                        if ui.button("JTG lane I").clicked() {
+                        if ui.button(tr("JTG lane I")).clicked() {
                             d.sel = add("CH-CD (Class I)", VehicleKind::JtgLane { class: JtgClass::I }, data);
                         }
-                        if ui.button("JTG lane II").clicked() {
+                        if ui.button(tr("JTG lane II")).clicked() {
                             d.sel = add("CH-CD (Class II)", VehicleKind::JtgLane { class: JtgClass::II }, data);
                         }
-                        if ui.button("JTG 550 kN vehicle").clicked() {
+                        if ui.button(tr("JTG 550 kN vehicle")).clicked() {
                             d.sel = add("CH-CL (550 kN)", VehicleKind::JtgTruck, data);
                         }
-                        if ui.button("User lane").clicked() {
+                        if ui.button(tr("User lane")).clicked() {
                             d.sel = add("User lane", VehicleKind::UserLane { q: 10.0e3, p: 300.0e3, p_shear: 360.0e3 }, data);
                         }
-                        if ui.button("User vehicle").clicked() {
+                        if ui.button(tr("User vehicle")).clicked() {
                             let axles = vec![[0.0, 100.0e3], [4.0, 200.0e3]];
                             d.axles_text = axles_to_text(&axles);
                             d.sel = add("User vehicle", VehicleKind::UserTruck { axles }, data);
                         }
                     });
-                    if ui.add_enabled(d.sel < data.vehicles.len(), egui::Button::new("Delete vehicle")).clicked() {
+                    if ui.add_enabled(d.sel < data.vehicles.len(), egui::Button::new(tr("Delete vehicle"))).clicked() {
                         data.vehicles.remove(d.sel);
                         d.sel = 0;
                     }
                     if let Some(v) = data.vehicles.get_mut(d.sel) {
                         ui.separator();
                         ui.horizontal(|ui| {
-                            ui.label("Name");
+                            ui.label(tr("Name"));
                             ui.text_edit_singleline(&mut v.name);
                         });
                         ui.label(theme::small(v.kind.label()));
                         match &mut v.kind {
                             VehicleKind::JtgLane { class } => {
                                 ui.horizontal(|ui| {
-                                    ui.radio_value(class, JtgClass::I, JtgClass::I.label());
-                                    ui.radio_value(class, JtgClass::II, JtgClass::II.label());
+                                    ui.radio_value(class, JtgClass::I, trs(JtgClass::I.label()));
+                                    ui.radio_value(class, JtgClass::II, trs(JtgClass::II.label()));
                                 });
                                 let mut l0: f64 = ctx.data(|m| m.get_temp(egui::Id::new("p7_l0"))).unwrap_or(30.0);
                                 ui.horizontal(|ui| {
-                                    ui.label("Preview for L0 (m)");
+                                    ui.label(tr("Preview for L0 (m)"));
                                     ui.add(egui::DragValue::new(&mut l0).speed(0.5).range(0.0..=2000.0));
                                 });
                                 ctx.data_mut(|m| m.insert_temp(egui::Id::new("p7_l0"), l0));
@@ -791,34 +794,34 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 };
                                 let prm = data.settings.to_params();
                                 let (q, p) = prm.lane_load(c, l0);
-                                ui.label(theme::mono(format!(
-                                    "qk = {} kN/m   Pk = {} kN   (shear: {}·Pk = {} kN)",
+                                ui.label(theme::mono(trf!(
+                                    "qk = {} kN/m   Pk = {} kN   (shear: {}·Pk = {} kN)", "qk = {} kN/m   Pk = {} kN   （剪力：{}·Pk = {} kN）",
                                     fmt_num(q),
                                     fmt_num(p),
                                     fmt_num(prm.pk_shear_factor),
                                     fmt_num(prm.pk_shear_factor * p)
                                 )));
-                                ui.label(theme::small("Values from Load \u{2192} Moving Load Code (editable)."));
+                                ui.label(theme::small(tr("Values from Load \u{2192} Moving Load Code (editable).")));
                             }
                             VehicleKind::JtgTruck => {
                                 egui::Grid::new("p7_truck").num_columns(3).striped(true).show(ui, |ui| {
-                                    ui.strong("Axle");
-                                    ui.strong("Offset from front (m)");
-                                    ui.strong("Load (kN)");
+                                    ui.strong(tr("Axle"));
+                                    ui.strong(tr("Offset from front (m)"));
+                                    ui.strong(tr("Load (kN)"));
                                     ui.end_row();
                                     for (i, (o, p)) in structural_analysis::moving::jtg_d60::STANDARD_TRUCK.iter().enumerate() {
                                         ui.label((i + 1).to_string());
-                                        ui.label(fmt_num(*o));
-                                        ui.label(fmt_num(*p));
+                                        ui.label(trs(fmt_num(*o)));
+                                        ui.label(trs(fmt_num(*p)));
                                         ui.end_row();
                                     }
                                 });
-                                ui.label(theme::small("Total 550 kN, length 15 m, wheel track 1.8 m (lateral position: placeholder)."));
+                                ui.label(theme::small(tr("Total 550 kN, length 15 m, wheel track 1.8 m (lateral position: placeholder).")));
                             }
                             VehicleKind::UserLane { q, p, p_shear } => {
                                 egui::Grid::new("p7_ul").num_columns(2).show(ui, |ui| {
                                     for (lbl, v, k) in [("Uniform q (kN/m)", q, 1e3), ("Concentrated P (kN)", p, 1e3), ("P for shear (kN)", p_shear, 1e3)] {
-                                        ui.label(lbl);
+                                        ui.label(trs(lbl));
                                         let mut kv = *v / k;
                                         if ui.add(egui::DragValue::new(&mut kv).speed(1.0).range(0.0..=1e6)).changed() {
                                             *v = kv * k;
@@ -828,7 +831,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 });
                             }
                             VehicleKind::UserTruck { axles } => {
-                                ui.label("Axles: spacing from previous axle (m), load (kN) — one per line");
+                                ui.label(tr("Axles: spacing from previous axle (m), load (kN) — one per line"));
                                 if ui.add(egui::TextEdit::multiline(&mut d.axles_text).desired_rows(5).code_editor()).changed() {
                                     match parse_axles(&d.axles_text) {
                                         Ok(a) if !a.is_empty() => {
@@ -840,7 +843,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                     }
                                 }
                                 let total: f64 = axles.iter().map(|a| a[1]).sum::<f64>() / 1e3;
-                                ui.label(theme::small(format!("{} axles, total {} kN", axles.len(), fmt_num(total))));
+                                ui.label(theme::small(trf!("{} axles, total {} kN", "{} 个车轴，总重 {} kN", axles.len(), fmt_num(total))));
                             }
                         }
                     }
@@ -849,7 +852,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     let mut new_sel = None;
                     ui.horizontal_wrapped(|ui| {
                         for (i, c) in data.cases.iter().enumerate() {
-                            if ui.selectable_label(d.sel == i, &c.name).clicked() {
+                            if ui.selectable_label(d.sel == i, trs(&c.name)).clicked() {
                                 new_sel = Some(i);
                             }
                         }
@@ -859,7 +862,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(!data.vehicles.is_empty() && !data.lanes.is_empty(), egui::Button::new("Add case"))
+                            .add_enabled(!data.vehicles.is_empty() && !data.lanes.is_empty(), egui::Button::new(tr("Add case")))
                             .clicked()
                         {
                             let id = MovingLoadData::next_id(data.cases.iter().map(|c| c.id));
@@ -877,7 +880,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             });
                             d.sel = data.cases.len() - 1;
                         }
-                        if ui.add_enabled(d.sel < data.cases.len(), egui::Button::new("Delete case")).clicked() {
+                        if ui.add_enabled(d.sel < data.cases.len(), egui::Button::new(tr("Delete case"))).clicked() {
                             data.cases.remove(d.sel);
                             d.sel = 0;
                         }
@@ -886,22 +889,22 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     let lanes: Vec<(u32, String)> = data.lanes.iter().map(|l| (l.id, l.name.clone())).collect();
                     if let Some(c) = data.cases.get_mut(d.sel) {
                         egui::Grid::new("p7_case").num_columns(2).show(ui, |ui| {
-                            ui.label("Name");
+                            ui.label(tr("Name"));
                             ui.text_edit_singleline(&mut c.name);
                             ui.end_row();
-                            ui.label("Vehicle");
+                            ui.label(tr("Vehicle"));
                             let vn = vehicles.iter().find(|v| v.0 == c.vehicle).map(|v| v.1.clone()).unwrap_or_default();
-                            egui::ComboBox::from_id_salt("p7_cv").selected_text(vn).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt("p7_cv").selected_text(trs(vn)).show_ui(ui, |ui| {
                                 for (id, n) in &vehicles {
-                                    ui.selectable_value(&mut c.vehicle, *id, n);
+                                    ui.selectable_value(&mut c.vehicle, *id, trs(n));
                                 }
                             });
                             ui.end_row();
-                            ui.label("Lanes");
+                            ui.label(tr("Lanes"));
                             ui.horizontal_wrapped(|ui| {
                                 for (id, n) in &lanes {
                                     let mut on = c.lanes.contains(id);
-                                    if ui.checkbox(&mut on, n).changed() {
+                                    if ui.checkbox(&mut on, trs(n)).changed() {
                                         if on {
                                             c.lanes.push(*id);
                                         } else {
@@ -911,23 +914,23 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 }
                             });
                             ui.end_row();
-                            ui.label("Loaded lanes min / max");
+                            ui.label(tr("Loaded lanes min / max"));
                             ui.horizontal(|ui| {
                                 ui.add(egui::DragValue::new(&mut c.min_lanes).range(1..=8));
                                 ui.add(egui::DragValue::new(&mut c.max_lanes).range(1..=8));
                             });
                             ui.end_row();
-                            ui.label("Scale factor");
+                            ui.label(tr("Scale factor"));
                             ui.add(egui::DragValue::new(&mut c.scale).speed(0.05));
                             ui.end_row();
-                            ui.label("Computed span L0");
+                            ui.label(tr("Computed span L0"));
                             ui.vertical(|ui| {
                                 let mut auto = c.span <= 0.0;
                                 ui.horizontal(|ui| {
-                                    if ui.radio_value(&mut auto, true, "Auto (longest span on the lanes)").changed() {
+                                    if ui.radio_value(&mut auto, true, tr("Auto (longest span on the lanes)")).changed() {
                                         c.span = 0.0;
                                     }
-                                    if ui.radio_value(&mut auto, false, "Manual").changed() && c.span <= 0.0 {
+                                    if ui.radio_value(&mut auto, false, tr("Manual")).changed() && c.span <= 0.0 {
                                         c.span = 30.0;
                                     }
                                 });
@@ -938,23 +941,23 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                     });
                                 }
                                 if let Some(r) = moving_res.and_then(|m| m.case(c.id)) {
-                                    ui.label(theme::small(format!("Last analysis used L0 = {} m", fmt_num(r.l0))));
+                                    ui.label(theme::small(trf!("Last analysis used L0 = {} m", "上次分析采用 L0 = {} m", fmt_num(r.l0))));
                                 }
-                                ui.label(theme::small("Auto rule: JTG B01-2014 \u{a7}7.0.7 (max computed span) \u{2014} verified (secondary)"));
+                                ui.label(theme::small(tr("Auto rule: JTG B01-2014 \u{a7}7.0.7 (max computed span) \u{2014} verified (secondary)")));
                             });
                             ui.end_row();
-                            ui.label("Multi-lane factors");
-                            ui.checkbox(&mut c.lane_factors, "Apply \u{3be}k (values in Moving Load Code)");
+                            ui.label(tr("Multi-lane factors"));
+                            ui.checkbox(&mut c.lane_factors, tr("Apply \u{3be}k (values in Moving Load Code)"));
                             ui.end_row();
                         });
                     }
                     ui.label(theme::small(
-                        "Lane loads use only adverse influence areas + Pk at the peak; vehicles are moved exactly over every station (both directions per lane setting). Envelopes are component-wise; the tracer gives concurrent forces.",
+                        tr("Lane loads use only adverse influence areas + Pk at the peak; vehicles are moved exactly over every station (both directions per lane setting). Envelopes are component-wise; the tracer gives concurrent forces."),
                     ));
                 }
                 MovingTool::Control => {
                     let ctl = &mut data.control;
-                    ui.strong("Impact factor (JTG D60-2015 §4.3.2)");
+                    ui.strong(tr("Impact factor (JTG D60-2015 §4.3.2)"));
                     let mut mode = match ctl.impact {
                         ImpactMode::None => 0,
                         ImpactMode::JtgMode => 1,
@@ -963,10 +966,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     };
                     let prev = mode;
                     ui.horizontal_wrapped(|ui| {
-                        ui.radio_value(&mut mode, 0, "None");
-                        ui.radio_value(&mut mode, 1, "From eigen mode");
-                        ui.radio_value(&mut mode, 2, "From frequency");
-                        ui.radio_value(&mut mode, 3, "Fixed \u{3bc}");
+                        ui.radio_value(&mut mode, 0, tr("None"));
+                        ui.radio_value(&mut mode, 1, tr("From eigen mode"));
+                        ui.radio_value(&mut mode, 2, tr("From frequency"));
+                        ui.radio_value(&mut mode, 3, tr("Fixed \u{3bc}"));
                     });
                     if mode != prev {
                         ctl.impact = match mode {
@@ -979,14 +982,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     match &mut ctl.impact {
                         ImpactMode::JtgMode => {
                             ui.horizontal(|ui| {
-                                ui.label("Mode number");
+                                ui.label(tr("Mode number"));
                                 ui.add(egui::DragValue::new(&mut ctl.impact_mode).range(1..=100));
                             });
-                            ui.label(theme::small("Needs Analysis \u{2192} Eigenvalue Analysis Control. Pick the vertical bending mode."));
+                            ui.label(theme::small(tr("Needs Analysis \u{2192} Eigenvalue Analysis Control. Pick the vertical bending mode.")));
                         }
                         ImpactMode::JtgFrequency { f } => {
                             ui.horizontal(|ui| {
-                                ui.label("f (Hz)");
+                                ui.label(tr("f (Hz)"));
                                 ui.add(egui::DragValue::new(f).speed(0.05).range(0.01..=100.0));
                                 ui.label(theme::mono(format!(
                                     "\u{3bc} = {:.4}",
@@ -1000,36 +1003,36 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ImpactMode::None => {}
                     }
                     ui.separator();
-                    ui.checkbox(&mut ctl.pk_shear_reactions, format!("Apply {}\u{b7}Pk to support reactions (always applied to member shear)", fmt_num(data.settings.pk_shear_factor)));
-                    ui.checkbox(&mut ctl.longitudinal, "Longitudinal reduction (table in Moving Load Code)");
-                    ui.label(theme::small("Results: max / min of reactions, displacements and beam end forces, selectable in the result list; RS and moving cases can be added to load combinations (Load \u{2192} Combination type)."));
+                    ui.checkbox(&mut ctl.pk_shear_reactions, trf!("Apply {}\u{b7}Pk to support reactions (always applied to member shear)", "支座反力采用 {}·Pk（构件剪力始终采用）", fmt_num(data.settings.pk_shear_factor)));
+                    ui.checkbox(&mut ctl.longitudinal, tr("Longitudinal reduction (table in Moving Load Code)"));
+                    ui.label(theme::small(tr("Results: max / min of reactions, displacements and beam end forces, selectable in the result list; RS and moving cases can be added to load combinations (Load \u{2192} Combination type).")));
                 }
                 MovingTool::InfluenceLines | MovingTool::Tracer => {
                     let lanes: Vec<(u32, String)> = model.moving().lanes.iter().map(|l| (l.id, l.name.clone())).collect();
                     if d.tool == MovingTool::InfluenceLines {
                         let ln = lanes.iter().find(|l| l.0 == d.il_lane).map(|l| l.1.clone()).unwrap_or_else(|| "(none)".into());
-                        egui::ComboBox::from_label("Lane").selected_text(ln).show_ui(ui, |ui| {
+                        egui::ComboBox::from_label(tr("Lane")).selected_text(trs(ln)).show_ui(ui, |ui| {
                             for (id, n) in &lanes {
-                                ui.selectable_value(&mut d.il_lane, *id, n);
+                                ui.selectable_value(&mut d.il_lane, *id, trs(n));
                             }
                         });
                     } else {
                         let cases: Vec<(u32, String)> = model.moving().cases.iter().map(|c| (c.id, c.name.clone())).collect();
                         let cn = cases.iter().find(|c| c.0 == d.tr_case).map(|c| c.1.clone()).unwrap_or_else(|| "(none)".into());
-                        egui::ComboBox::from_label("Moving load case").selected_text(cn).show_ui(ui, |ui| {
+                        egui::ComboBox::from_label(tr("Moving load case")).selected_text(trs(cn)).show_ui(ui, |ui| {
                             for (id, n) in &cases {
-                                ui.selectable_value(&mut d.tr_case, *id, n);
+                                ui.selectable_value(&mut d.tr_case, *id, trs(n));
                             }
                         });
                         ui.horizontal(|ui| {
-                            ui.radio_value(&mut d.tr_max, true, "Max");
-                            ui.radio_value(&mut d.tr_max, false, "Min");
+                            ui.radio_value(&mut d.tr_max, true, tr("Max"));
+                            ui.radio_value(&mut d.tr_max, false, tr("Min"));
                         });
                     }
                     comp_editor(ui, "p7_comp", &mut d.comp);
                     let rc = d.comp.resolve(model);
                     if rc.is_none() {
-                        ui.label(theme::small("The node / element does not exist.").color(ui.visuals().warn_fg_color));
+                        ui.label(theme::small(tr("The node / element does not exist.")).color(ui.visuals().warn_fg_color));
                     }
                     match (moving_res, rc) {
                         (Some(mv), Some(rc)) => {
@@ -1037,30 +1040,30 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 if let Some(l) = mv.lanes.iter().find(|l| l.id == d.il_lane) {
                                     let ci = rc.index(l.table.n_nodes);
                                     il_plot(ui, &l.table.s(), &l.table.line(ci));
-                                    if ui.button("Show in viewport").clicked() {
+                                    if ui.button(tr("Show in viewport")).clicked() {
                                         show_il = Some(IlView { lane: d.il_lane, comp: d.comp });
                                     }
                                 } else {
-                                    ui.label(theme::small("This lane is not used by any moving load case (no influence line computed)."));
+                                    ui.label(theme::small(tr("This lane is not used by any moving load case (no influence line computed).")));
                                 }
                             } else {
                                 if let Some(c) = mv.case(d.tr_case) {
                                     let v = if d.tr_max { &c.max } else { &c.min };
                                     let ci = rc.index(l_nodes(v));
                                     let val = flat(v, ci);
-                                    ui.label(theme::mono(format!("Envelope {}: {:.4e}", if d.tr_max { "max" } else { "min" }, val)));
+                                    ui.label(theme::mono(trf!("Envelope {}: {:.4e}", "包络 {}：{:.4e}", if d.tr_max { "max" } else { "min" }, val)));
                                 }
-                                if ui.button("Trace").clicked() {
+                                if ui.button(tr("Trace")).clicked() {
                                     trace = Some((d.tr_case, d.comp, d.tr_max));
                                 }
                                 if let Some(t) = &mv.tracer {
-                                    ui.label(theme::small(format!(
-                                        "Last trace: value {:.4e}, lanes loaded {}, lane factor {:.2}",
+                                    ui.label(theme::small(trf!(
+                                        "Last trace: value {:.4e}, lanes loaded {}, lane factor {:.2}", "上次追踪：数值 {:.4e}，加载车道 {}，车道系数 {:.2}",
                                         t.value,
                                         t.arrangement.lanes.len(),
                                         t.arrangement.lane_factor
                                     )));
-                                    if ui.button("Show concurrent result").clicked() {
+                                    if ui.button(tr("Show concurrent result")).clicked() {
                                         select = Some((ActiveResult::Tracer, t.case));
                                     }
                                 }
@@ -1068,21 +1071,21 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.separator();
                             ui.horizontal_wrapped(|ui| {
                                 for c in &mv.cases {
-                                    if ui.small_button(format!("{} max", c.name)).clicked() {
+                                    if ui.small_button(trf!("{} max", "{} 最大", c.name)).clicked() {
                                         select = Some((ActiveResult::MovingMax, c.id));
                                     }
-                                    if ui.small_button(format!("{} min", c.name)).clicked() {
+                                    if ui.small_button(trf!("{} min", "{} 最小", c.name)).clicked() {
                                         select = Some((ActiveResult::MovingMin, c.id));
                                     }
                                 }
                             });
                         }
                         (None, _) => {
-                            ui.label(theme::small("No current moving-load result: define moving load cases and run the analysis."));
+                            ui.label(theme::small(tr("No current moving-load result: define moving load cases and run the analysis.")));
                         }
                         _ => {}
                     }
-                    ui.label(theme::small("Influence surfaces (plate decks) are not implemented."));
+                    ui.label(theme::small(tr("Influence surfaces (plate decks) are not implemented.")));
                 }
             }
             if let Some(e) = &d.error {
@@ -1091,13 +1094,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.separator();
             ui.horizontal(|ui| {
                 if !d.tool.is_result() {
-                    apply = ui.button("Apply").clicked();
-                    if ui.button("OK").clicked() {
+                    apply = ui.button(tr("Apply")).clicked();
+                    if ui.button(tr("OK")).clicked() {
                         apply = true;
                         close = true;
                     }
                 }
-                if ui.button("Close").clicked() {
+                if ui.button(tr("Close")).clicked() {
                     close = true;
                 }
             });
@@ -1114,7 +1117,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     if apply && d.error.is_none() {
         let data = d.data.clone();
-        let ok = app.commit_prop(format!("{} edited", d.tool.label()), |m| {
+        let ok = app.commit_prop(trf!("{} edited", "{} 已编辑", d.tool.label()), |m| {
             m.edit_loads(|l| l.moving = data)
         });
         if !ok {
@@ -1338,7 +1341,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             painter.text(
                 rect.min + egui::vec2(10.0, 30.0),
                 egui::Align2::LEFT_TOP,
-                format!("Influence line: {} on {}", v.comp.label(), l.name),
+                trf!("Influence line: {} on {}", "影响线：{}，位于 {}", v.comp.label(), l.name),
                 egui::FontId::proportional(13.0),
                 pos_c,
             );
@@ -1408,8 +1411,8 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             painter.text(
                     rect.min + egui::vec2(10.0, 30.0),
                     egui::Align2::LEFT_TOP,
-                    format!(
-                        "Moving-load envelope {} (\u{3bc} = {:.4}): M max {:.1} kN\u{b7}m (red), M min {:.1} kN\u{b7}m (blue)",
+                    trf!(
+                        "Moving-load envelope {} (\u{3bc} = {:.4}): M max {:.1} kN\u{b7}m (red), M min {:.1} kN\u{b7}m (blue)", "移动荷载包络 {}（μ = {:.4}）：M 最大 {:.1} kN·m（红），M 最小 {:.1} kN·m（蓝）",
                         c.name,
                         c.mu,
                         gmax / 1e3,
@@ -1494,8 +1497,8 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
         painter.text(
             rect.min + egui::vec2(10.0, 48.0),
             egui::Align2::LEFT_TOP,
-            format!(
-                "Moving tracer: {} {} = {:.4e}  ({} lane(s), factor {:.2})",
+            trf!(
+                "Moving tracer: {} {} = {:.4e}  ({} lane(s), factor {:.2})", "移动荷载追踪器：{} {} = {:.4e}（{} 个车道，系数 {:.2}）",
                 cname,
                 if t.maximize { "max" } else { "min" },
                 t.value,
@@ -1549,8 +1552,8 @@ pub(crate) fn model_rows(
                 .iter()
                 .map(|v| {
                     let def = match &v.kind {
-                        VehicleKind::JtgLane { class } => format!(
-                            "qk = {} kN/m, Pk(L0) {}",
+                        VehicleKind::JtgLane { class } => trf!(
+                            "qk = {} kN/m, Pk(L0) {}", "qk = {} kN/m，Pk(L0) {}",
                             if *class == JtgClass::I {
                                 "10.5"
                             } else {
@@ -1563,8 +1566,8 @@ pub(crate) fn model_rows(
                             }
                         ),
                         VehicleKind::JtgTruck => s("30/120/120/140/140 kN @ 3.0/1.4/7.0/1.4 m"),
-                        VehicleKind::UserLane { q, p, p_shear } => format!(
-                            "q = {} kN/m, P = {} kN, P(shear) = {} kN",
+                        VehicleKind::UserLane { q, p, p_shear } => trf!(
+                            "q = {} kN/m, P = {} kN, P(shear) = {} kN", "q = {} kN/m，P = {} kN，P(剪力) = {} kN",
                             fmt_num(q / 1e3),
                             fmt_num(p / 1e3),
                             fmt_num(p_shear / 1e3)
@@ -1668,7 +1671,7 @@ pub(crate) fn result_rows(
                 s("Element"),
                 s("x/L"),
                 s("s (m)"),
-                format!("{} (per unit load)", v.comp.label()),
+                trf!("{} (per unit load)", "{}（单位荷载）", v.comp.label()),
             ];
             let rows = l
                 .table
@@ -1732,8 +1735,8 @@ pub(crate) fn result_rows(
                 s(if t.maximize { "max" } else { "min" }),
                 String::new(),
                 format!("{:.5e}", t.value),
-                format!(
-                    "lane factor {:.2} (incl. scale × (1+\u{3bc}) × long.)",
+                trf!(
+                    "lane factor {:.2} (incl. scale × (1+\u{3bc}) × long.)", "车道系数 {:.2}（含 比例 × (1+μ) × 纵向折减）",
                     t.arrangement.lane_factor
                 ),
             ]);

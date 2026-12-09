@@ -25,6 +25,9 @@ use super::super::theme;
 use super::p2::fmt_num;
 use super::p7::{ids_to_text, parse_ids};
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// P9 tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,14 +120,14 @@ fn prov(ui: &mut egui::Ui, r: Option<&ParamInfo>) {
 }
 
 fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new("Reset").small())
-        .on_hover_text("Reset to the code value")
+    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
+        .on_hover_text(tr("Reset to the code value"))
         .clicked()
 }
 
 /// One editable value row: label, value, status, reset.
 fn value_row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, info: Option<&ParamInfo>) {
-    ui.label(label);
+    ui.label(trs(label));
     ui.add(egui::DragValue::new(v).speed((def.abs() * 0.01).max(1e-6)).max_decimals(6));
     prov(ui, info);
     if reset(ui, *v != def) {
@@ -208,10 +211,10 @@ fn en_label(key: &str) -> &str {
 
 fn combo_u8(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut u8, labels: &[&str]) {
     egui::ComboBox::from_id_salt(id)
-        .selected_text(labels.get(*v as usize).copied().unwrap_or("?"))
+        .selected_text(trs(labels.get(*v as usize).copied().unwrap_or("?")))
         .show_ui(ui, |ui| {
             for (k, l) in labels.iter().enumerate() {
-                ui.selectable_value(v, k as u8, *l);
+                ui.selectable_value(v, k as u8, trs(*l));
             }
         });
 }
@@ -229,7 +232,7 @@ const ENV: [&str; 7] = [
 impl ViewportApp {
     pub(crate) fn open_psc_tool(&mut self, tool: PscTool) {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         let data = model.loads().psc.clone();
@@ -279,7 +282,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut show_map = app.p9.show_map;
     let mut map_group = app.p9.map_group;
     let res = current_results(app).cloned();
-    let mut win = egui::Window::new(d.tool.label())
+    let mut win = egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::new(("nx_p9", d.tool.label())))
         .collapsible(true)
         .resizable(false)
@@ -302,10 +305,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if d.tool != PscTool::Perform && ui.button("Apply").clicked() {
+            if d.tool != PscTool::Perform && ui.button(tr("Apply")).clicked() {
                 apply = true;
             }
-            if ui.button("Close").clicked() {
+            if ui.button(tr("Close")).clicked() {
                 close = true;
             }
         });
@@ -327,7 +330,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         match d.data.validate() {
             Ok(()) => {
                 let data = d.data.clone();
-                let label = format!("{}: applied", d.tool.label());
+                let label = trf!("{}: applied", "{}：已应用", d.tool.label());
                 if app.commit_prop(label, |m| {
                     m.edit_loads(|l| l.psc = data)?;
                     if generate {
@@ -349,7 +352,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             Ok(n) => {
                 d.error = None;
                 app.p9.show_map = true;
-                app.messages.push(AppMessage::info(format!("PSC design done: {n} NG row(s)")));
+                app.messages.push(AppMessage::info(trf!("PSC design done: {n} NG row(s)", "PSC设计完成：{n} 行不满足 (NG)")));
                 app.open_table(super::panes::TableKind::PscFlexure);
             }
             Err(e) => d.error = Some(e),
@@ -363,9 +366,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         match std::fs::write(&path, md) {
             Ok(()) => {
                 app.p9.report = Some(path.display().to_string());
-                app.messages.push(AppMessage::info(format!("Report written to {}", path.display())));
+                app.messages.push(AppMessage::info(trf!("Report written to {}", "报告已写入 {}", path.display())));
             }
-            Err(e) => d.error = Some(format!("report: {e}")),
+            Err(e) => d.error = Some(trf!("report: {e}", "报告：{e}")),
         }
     }
     if open && !close {
@@ -376,58 +379,58 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
 fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
     let p = &mut d.data;
     egui::Grid::new("p9_par").num_columns(2).show(ui, |ui| {
-        ui.label("Member class (6.1.2)");
+        ui.label(tr("Member class (6.1.2)"));
         let labels: Vec<&str> = MemberClass::ALL.iter().map(|c| c.label()).collect();
         combo_u8(ui, "p9_class", &mut p.class, &labels);
         ui.end_row();
-        ui.label("Construction");
+        ui.label(tr("Construction"));
         ui.horizontal(|ui| {
-            ui.radio_value(&mut p.precast, true, "Precast");
-            ui.radio_value(&mut p.precast, false, "Cast-in-place / segmental");
+            ui.radio_value(&mut p.precast, true, tr("Precast"));
+            ui.radio_value(&mut p.precast, false, tr("Cast-in-place / segmental"));
         });
         ui.end_row();
-        ui.label("Bending plane");
+        ui.label(tr("Bending plane"));
         ui.horizontal(|ui| {
-            ui.radio_value(&mut p.axis, 1, "local y (Mz, Vy)");
-            ui.radio_value(&mut p.axis, 2, "local z (My, Vz)");
+            ui.radio_value(&mut p.axis, 1, tr("local y (Mz, Vy)"));
+            ui.radio_value(&mut p.axis, 2, tr("local z (My, Vz)"));
         });
         ui.end_row();
-        ui.label("Environment (Table 6.4.2)");
+        ui.label(tr("Environment (Table 6.4.2)"));
         let mut e = p.env.saturating_sub(1);
         combo_u8(ui, "p9_env", &mut e, &ENV);
         p.env = e + 1;
         ui.end_row();
-        ui.label("Member type");
+        ui.label(tr("Member type"));
         ui.horizontal(|ui| {
-            ui.checkbox(&mut p.slab, "slab-type");
-            ui.checkbox(&mut p.external, "external tendons");
+            ui.checkbox(&mut p.slab, tr("slab-type"));
+            ui.checkbox(&mut p.external, tr("external tendons"));
         });
         ui.end_row();
-        ui.label("f'cu in construction");
+        ui.label(tr("f'cu in construction"));
         ui.horizontal(|ui| {
-            ui.checkbox(&mut p.strength_by_age, "by concrete age: f'cu = βcc(t)·fcu,k");
-            ui.label("cap βcc ≤");
+            ui.checkbox(&mut p.strength_by_age, tr("by concrete age: f'cu = βcc(t)·fcu,k"));
+            ui.label(tr("cap βcc ≤"));
             ui.add(egui::DragValue::new(&mut p.strength_age_cap).speed(0.01).range(0.1..=1.5));
-            ui.label(theme::small("partial (MC90 βcc of the P8 TD material; JTG 3362 gives no development)"));
+            ui.label(theme::small(tr("partial (MC90 βcc of the P8 TD material; JTG 3362 gives no development)")));
             if reset(ui, !p.strength_by_age || p.strength_age_cap != 1.0) {
                 p.strength_by_age = true;
                 p.strength_age_cap = 1.0;
             }
         });
         ui.end_row();
-        ui.label("f'cu fixed / fcu,k (fallback)");
+        ui.label(tr("f'cu fixed / fcu,k (fallback)"));
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut p.construction_strength).speed(0.01).range(0.1..=1.5));
-            ui.label(theme::small("7.2.3: ≥ 0.8 at stressing — used when 'by age' is off or no TD material / stage age"));
+            ui.label(theme::small(tr("7.2.3: ≥ 0.8 at stressing — used when 'by age' is off or no TD material / stage age")));
             if reset(ui, p.construction_strength != 0.8) {
                 p.construction_strength = 0.8;
             }
         });
         ui.end_row();
-        ui.label("Tendon stress σp (7.1.5)");
+        ui.label(tr("Tendon stress σp (7.1.5)"));
         ui.horizontal(|ui| {
-            ui.radio_value(&mut p.tendon_sigma_p, 0, viewport_poc::psc_design::TENDON_SIGMA_P[0]);
-            ui.radio_value(&mut p.tendon_sigma_p, 1, viewport_poc::psc_design::TENDON_SIGMA_P[1]);
+            ui.radio_value(&mut p.tendon_sigma_p, 0, trs(viewport_poc::psc_design::TENDON_SIGMA_P[0]));
+            ui.radio_value(&mut p.tendon_sigma_p, 1, trs(viewport_poc::psc_design::TENDON_SIGMA_P[1]));
             ui.label(theme::small(if p.tendon_sigma_p == 0 {
                 "verified: clause text, characteristic combination"
             } else {
@@ -438,20 +441,20 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
             }
         });
         ui.end_row();
-        ui.label("Shear positions (5.2.8)");
+        ui.label(tr("Shear positions (5.2.8)"));
         ui.horizontal(|ui| {
-            ui.radio_value(&mut p.shear_positions, 0, "auto (clause positions)");
-            ui.radio_value(&mut p.shear_positions, 1, "every element end");
-            ui.label("diaphragm half-width");
+            ui.radio_value(&mut p.shear_positions, 0, tr("auto (clause positions)"));
+            ui.radio_value(&mut p.shear_positions, 1, tr("every element end"));
+            ui.label(tr("diaphragm half-width"));
             ui.add(egui::DragValue::new(&mut p.diaphragm_half).speed(0.05).range(0.0..=20.0).suffix(" m"));
-            ui.label(theme::small("verified clause text; snapped to element ends; 1-2 bent-up bars / 1-3 anchorage ends not modelled (partial)"));
+            ui.label(theme::small(tr("verified clause text; snapped to element ends; 1-2 bent-up bars / 1-3 anchorage ends not modelled (partial)")));
             if reset(ui, p.shear_positions != 0 || p.diaphragm_half != 0.0) {
                 p.shear_positions = 0;
                 p.diaphragm_half = 0.0;
             }
         });
         ui.end_row();
-        ui.label("Extra shear positions");
+        ui.label(tr("Extra shear positions"));
         ui.horizontal(|ui| {
             let mut txt: String = p
                 .shear_extra
@@ -475,22 +478,22 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
         });
         ui.end_row();
     });
-    ui.label("Checks:");
+    ui.label(tr("Checks:"));
     ui.horizontal_wrapped(|ui| {
         let c = &mut p.checks;
-        ui.checkbox(&mut c.flexure, "Flexure");
-        ui.checkbox(&mut c.shear, "Shear");
-        ui.checkbox(&mut c.crack, "Crack resistance");
-        ui.checkbox(&mut c.principal, "Principal tension");
-        ui.checkbox(&mut c.stress, "Service stresses");
-        ui.checkbox(&mut c.construction, "Construction");
-        ui.checkbox(&mut c.crack_width, "Crack width");
-        ui.checkbox(&mut c.deflection, "Deflection");
+        ui.checkbox(&mut c.flexure, tr("Flexure"));
+        ui.checkbox(&mut c.shear, tr("Shear"));
+        ui.checkbox(&mut c.crack, tr("Crack resistance"));
+        ui.checkbox(&mut c.principal, tr("Principal tension"));
+        ui.checkbox(&mut c.stress, tr("Service stresses"));
+        ui.checkbox(&mut c.construction, tr("Construction"));
+        ui.checkbox(&mut c.crack_width, tr("Crack width"));
+        ui.checkbox(&mut c.deflection, tr("Deflection"));
     });
     ui.separator();
     ui.horizontal(|ui| {
-        ui.strong("Code coefficients (JTG 3362-2018)");
-        if ui.button("Reset all").clicked() {
+        ui.strong(tr("Code coefficients (JTG 3362-2018)"));
+        if ui.button(tr("Reset all")).clicked() {
             p.coeffs = Default::default();
         }
     });
@@ -502,17 +505,17 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
 
 fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
     if model.materials().is_empty() {
-        ui.label(theme::small("No materials: define one in Properties → Material first."));
+        ui.label(theme::small(tr("No materials: define one in Properties → Material first.")));
         return;
     }
     let names: Vec<String> = model.materials().iter().map(|m| format!("{} {}", m.id.0, m.name)).collect();
     ui.horizontal(|ui| {
-        ui.label("Material");
+        ui.label(tr("Material"));
         egui::ComboBox::from_id_salt("p9_mat")
-            .selected_text(names.get(d.sel).cloned().unwrap_or_default())
+            .selected_text(trs(names.get(d.sel).cloned().unwrap_or_default()))
             .show_ui(ui, |ui| {
                 for (k, n) in names.iter().enumerate() {
-                    ui.selectable_value(&mut d.sel, k, n);
+                    ui.selectable_value(&mut d.sel, k, trs(n));
                 }
             });
     });
@@ -524,7 +527,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
     let dm = d.data.materials.iter_mut().find(|m| m.material == mid).expect("pushed");
     let table_grade = ConcreteDesign::is_table_grade(dm.fcu_k);
     egui::Grid::new("p9_mat_g").num_columns(2).show(ui, |ui| {
-        ui.label("Concrete class fcu,k (MPa)");
+        ui.label(tr("Concrete class fcu,k (MPa)"));
         ui.horizontal(|ui| {
             let before = dm.fcu_k;
             egui::ComboBox::from_id_salt("p9_grade")
@@ -540,14 +543,14 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
             }
         });
         ui.end_row();
-        ui.label("Longitudinal rebar");
+        ui.label(tr("Longitudinal rebar"));
         let rl: Vec<&str> = RebarGrade::ALL.iter().map(|g| g.label()).collect();
         combo_u8(ui, "p9_rb", &mut dm.rebar, &rl);
         ui.end_row();
-        ui.label("Stirrups");
+        ui.label(tr("Stirrups"));
         combo_u8(ui, "p9_st", &mut dm.stirrup, &rl);
         ui.end_row();
-        ui.label("Prestressing steel");
+        ui.label(tr("Prestressing steel"));
         let tl: Vec<&str> = TendonSteel::ALL.iter().map(|g| g.label()).collect();
         let before = dm.tendon;
         combo_u8(ui, "p9_ts", &mut dm.tendon, &tl);
@@ -574,8 +577,8 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
         value_row(ui, "Ep (MPa, Table 3.2.4)", &mut dm.ep, code.ep, tab.get(2));
     });
     let rg = dm.rebar_grade();
-    ui.label(theme::small(format!(
-        "{}: fsk {} / fsd {} / f'sd {} MPa, Es {:.2e}; stirrup fsv ≤ 330 MPa; β = {:.2}, εcu = {:.5}, ξb = {:.2} (rebar) / {:.2} (tendon), ηθ = {:.3}",
+    ui.label(theme::small(trf!(
+        "{}: fsk {} / fsd {} / f'sd {} MPa, Es {:.2e}; stirrup fsv ≤ 330 MPa; β = {:.2}, εcu = {:.5}, ξb = {:.2} (rebar) / {:.2} (tendon), ηθ = {:.3}", "{}：fsk {} / fsd {} / f'sd {} MPa，Es {:.2e}；箍筋 fsv ≤ 330 MPa；β = {:.2}，εcu = {:.5}，ξb = {:.2}（钢筋）/ {:.2}（钢束），ηθ = {:.3}",
         rg.label(),
         rg.fsk(),
         rg.fsd(),
@@ -587,7 +590,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
         dm.tendon_steel().xi_b(dm.fcu_k),
         structural_analysis::psc_design::eta_theta(dm.fcu_k)
     )));
-    if ui.button("Reset this material to code values").clicked() {
+    if ui.button(tr("Reset this material to code values")).clicked() {
         *dm = dm.code_default();
     }
 }
@@ -595,16 +598,16 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
 fn rebar_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
     let secs: Vec<(u32, String)> = model.sections().iter().map(|s| (s.id.0, format!("{} {}", s.id.0, s.name))).collect();
     if secs.is_empty() {
-        ui.label(theme::small("No sections: define one in Properties → Section first."));
+        ui.label(theme::small(tr("No sections: define one in Properties → Section first.")));
         return;
     }
     ui.horizontal(|ui| {
-        ui.label("Section");
+        ui.label(tr("Section"));
         egui::ComboBox::from_id_salt("p9_sec")
-            .selected_text(secs.get(d.sel).map(|s| s.1.clone()).unwrap_or_default())
+            .selected_text(trs(secs.get(d.sel).map(|s| s.1.clone()).unwrap_or_default()))
             .show_ui(ui, |ui| {
                 for (k, s) in secs.iter().enumerate() {
-                    ui.selectable_value(&mut d.sel, k, &s.1);
+                    ui.selectable_value(&mut d.sel, k, trs(&s.1));
                 }
             });
     });
@@ -617,19 +620,19 @@ fn rebar_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
     }
     let r = d.data.rebar.iter_mut().find(|r| r.section == sid).expect("pushed");
     let row = |ui: &mut egui::Ui, label: &str, v: &mut f64| {
-        ui.label(label);
+        ui.label(trs(label));
         ui.add(egui::DragValue::new(v).speed(1.0).range(0.0..=1.0e7));
         ui.end_row();
     };
     ui.columns(2, |c| {
-        c[0].strong("Longitudinal — top");
+        c[0].strong(tr("Longitudinal — top"));
         egui::Grid::new("p9_rb_top").num_columns(2).show(&mut c[0], |ui| {
             row(ui, "As (mm²)", &mut r.top_as);
             row(ui, "a — centroid from face (mm)", &mut r.top_a);
             row(ui, "Bar d (mm)", &mut r.top_d);
             row(ui, "Clear cover c (mm)", &mut r.top_c);
         });
-        c[1].strong("Longitudinal — bottom");
+        c[1].strong(tr("Longitudinal — bottom"));
         egui::Grid::new("p9_rb_bot").num_columns(2).show(&mut c[1], |ui| {
             row(ui, "As (mm²)", &mut r.bottom_as);
             row(ui, "a — centroid from face (mm)", &mut r.bottom_a);
@@ -637,7 +640,7 @@ fn rebar_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
             row(ui, "Clear cover c (mm)", &mut r.bottom_c);
         });
     });
-    ui.strong("Shear reinforcement");
+    ui.strong(tr("Shear reinforcement"));
     egui::Grid::new("p9_rb_sh").num_columns(2).show(ui, |ui| {
         row(ui, "Stirrups Asv, all legs (mm²)", &mut r.asv);
         row(ui, "Stirrup spacing sv (mm)", &mut r.sv);
@@ -647,37 +650,37 @@ fn rebar_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
         row(ui, "Vertical bar σ'pe (MPa)", &mut r.sigma_pv);
     });
     ui.label(theme::small(
-        "Top / bottom are the physical faces of the section. Prestressing steel comes from the tendon profiles (P8). \
-         Crack width uses the bar d and cover of the tension face (tendon diameters not included — partial).",
+        tr("Top / bottom are the physical faces of the section. Prestressing steel comes from the tendon profiles (P8). \
+         Crack width uses the bar d and cover of the tension face (tendon diameters not included — partial)."),
     ));
 }
 
 fn position_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel, sel: &[u32]) {
-    ui.label("Design elements (checked at both ends I / J, like Civil NX)");
+    ui.label(tr("Design elements (checked at both ends I / J, like Civil NX)"));
     ui.text_edit_multiline(&mut d.ids_text);
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(!sel.is_empty(), egui::Button::new(format!("Use selection ({})", sel.len())))
+            .add_enabled(!sel.is_empty(), egui::Button::new(trf!("Use selection ({})", "使用选择集（{}）", sel.len())))
             .clicked()
         {
             d.ids_text = ids_to_text(sel);
         }
-        if ui.button("All elements").clicked() {
+        if ui.button(tr("All elements")).clicked() {
             let all: Vec<u32> = model.members().iter().map(|m| m.id.0).collect();
             d.ids_text = ids_to_text(&all);
         }
     });
     ui.separator();
-    ui.label("Design section (if different from the analysis section):");
+    ui.label(tr("Design section (if different from the analysis section):"));
     let secs: Vec<(u32, String)> = model.sections().iter().map(|s| (s.id.0, s.name.clone())).collect();
     let mut cur = d.data.design_sections.first().map_or(0, |(_, s)| *s);
     let before = cur;
     egui::ComboBox::from_id_salt("p9_dsec")
-        .selected_text(secs.iter().find(|s| s.0 == cur).map_or("(analysis section)".to_string(), |s| s.1.clone()))
+        .selected_text(trs(secs.iter().find(|s| s.0 == cur).map_or("(analysis section)".to_string(), |s| s.1.clone())))
         .show_ui(ui, |ui| {
-            ui.selectable_value(&mut cur, 0, "(analysis section)");
+            ui.selectable_value(&mut cur, 0, tr("(analysis section)"));
             for (id, n) in &secs {
-                ui.selectable_value(&mut cur, *id, n);
+                ui.selectable_value(&mut cur, *id, trs(n));
             }
         });
     if cur != before {
@@ -685,7 +688,7 @@ fn position_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel, sel: &[u3
         d.data.design_sections = if cur == 0 { Vec::new() } else { ids.iter().map(|&e| (e, cur)).collect() };
     }
     ui.label(theme::small(
-        "§5.2.8 positions (h/2 from supports, stirrup / web changes) are not generated — split elements there (partial).",
+        tr("§5.2.8 positions (h/2 from supports, stirrup / web changes) are not generated — split elements there (partial)."),
     ));
 }
 
@@ -693,7 +696,7 @@ fn role_list(ui: &mut egui::Ui, model: &EditModel, v: &mut Vec<u32>, id: &str) {
     egui::ScrollArea::vertical().id_salt(id).max_height(90.0).show(ui, |ui| {
         for c in model.combinations() {
             let mut on = v.contains(&c.id.0);
-            if ui.checkbox(&mut on, &c.name).changed() {
+            if ui.checkbox(&mut on, trs(&c.name)).changed() {
                 if on {
                     v.push(c.id.0);
                 } else {
@@ -706,33 +709,33 @@ fn role_list(ui: &mut egui::Ui, model: &EditModel, v: &mut Vec<u32>, id: &str) {
 
 fn combinations_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel, generate: &mut bool) {
     if model.combinations().is_empty() {
-        ui.label(theme::small("No combinations yet — use the JTG D60 generator below."));
+        ui.label(theme::small(tr("No combinations yet — use the JTG D60 generator below.")));
     }
     let p = &mut d.data;
     ui.columns(3, |c| {
-        c[0].strong("ULS basic (5.1.2)");
+        c[0].strong(tr("ULS basic (5.1.2)"));
         role_list(&mut c[0], model, &mut p.uls, "p9_r0");
-        c[1].strong("Frequent (6.3, 6.4, 6.5)");
+        c[1].strong(tr("Frequent (6.3, 6.4, 6.5)"));
         role_list(&mut c[1], model, &mut p.frequent, "p9_r1");
-        c[2].strong("Quasi-permanent");
+        c[2].strong(tr("Quasi-permanent"));
         role_list(&mut c[2], model, &mut p.quasi, "p9_r2");
     });
     ui.columns(2, |c| {
-        c[0].strong("Characteristic (7.1)");
+        c[0].strong(tr("Characteristic (7.1)"));
         role_list(&mut c[0], model, &mut p.characteristic, "p9_r3");
-        c[1].strong("Deflection: vehicle + pedestrian frequent");
+        c[1].strong(tr("Deflection: vehicle + pedestrian frequent"));
         role_list(&mut c[1], model, &mut p.deflection, "p9_r4");
     });
     ui.label(theme::small(
-        "A Tendon (CS) term in a role combination is removed: prestress enters as resistance (ULS) / σpc (SLS); Mp2 = Tendon (CS) − primary.",
+        tr("A Tendon (CS) term in a role combination is removed: prestress enters as resistance (ULS) / σpc (SLS); Mp2 = Tendon (CS) − primary."),
     ));
     ui.separator();
-    ui.strong("JTG D60-2015 §4.1 generator (factors unverified)");
+    ui.strong(tr("JTG D60-2015 §4.1 generator (factors unverified)"));
     let rows = D60Factors::provenance();
     coeff_grid(ui, "p9_d60", p.d60.fields_mut(), &rows);
     if ui
-        .button("Generate D60 combinations + assign roles")
-        .on_hover_text("Permanent = CS cases (or self-weight cases), one set per moving-load case; re-running updates them")
+        .button(tr("Generate D60 combinations + assign roles"))
+        .on_hover_text(tr("Permanent = CS cases (or self-weight cases), one set per moving-load case; re-running updates them"))
         .clicked()
     {
         *generate = true;
@@ -748,40 +751,40 @@ fn perform_ui(
     show_map: &mut bool,
     map_group: &mut Option<u8>,
 ) {
-    ui.label(format!(
-        "{} element(s), {}; {} {}",
+    ui.label(trf!(
+        "{} element(s), {}; {} {}", "{} 个单元，{}；{} {}",
         d.data.members.len(),
         d.data.member_class().label(),
         if d.data.precast { "precast" } else { "cast-in-place" },
         ENV[(d.data.env.clamp(1, 7) - 1) as usize]
     ));
     ui.horizontal(|ui| {
-        if ui.button("Perform Design").clicked() {
+        if ui.button(tr("Perform Design")).clicked() {
             *perform = true;
         }
-        if ui.add_enabled(res.is_some(), egui::Button::new("Export report (.md)")).clicked() {
+        if ui.add_enabled(res.is_some(), egui::Button::new(tr("Export report (.md)"))).clicked() {
             *export = true;
         }
-        ui.checkbox(show_map, "PSC Result Diagram (ratio map)");
+        ui.checkbox(show_map, tr("PSC Result Diagram (ratio map)"));
         egui::ComboBox::from_id_salt("p9_mapg")
-            .selected_text(map_group.map_or("All checks", |g| MAP_GROUPS[g as usize]))
+            .selected_text(trs(map_group.map_or("All checks", |g| MAP_GROUPS[g as usize])))
             .show_ui(ui, |ui| {
-                ui.selectable_value(map_group, None, "All checks");
+                ui.selectable_value(map_group, None, tr("All checks"));
                 for (k, n) in MAP_GROUPS.iter().enumerate() {
-                    ui.selectable_value(map_group, Some(k as u8), *n);
+                    ui.selectable_value(map_group, Some(k as u8), trs(*n));
                 }
             });
     });
     match res {
         None => {
-            ui.label(theme::small("No current design result (run Perform Design)."));
+            ui.label(theme::small(tr("No current design result (run Perform Design).")));
         }
         Some(r) => {
             egui::Grid::new("p9_sum").num_columns(4).striped(true).show(ui, |ui| {
-                ui.strong("Check");
-                ui.strong("Rows");
-                ui.strong("NG");
-                ui.strong("Max ratio");
+                ui.strong(tr("Check"));
+                ui.strong(tr("Rows"));
+                ui.strong(tr("NG"));
+                ui.strong(tr("Max ratio"));
                 ui.end_row();
                 let mut kinds: Vec<PscCheck> = Vec::new();
                 for x in &r.rows {
@@ -793,11 +796,11 @@ fn perform_ui(
                     let rows: Vec<_> = r.rows.iter().filter(|x| x.check == k).collect();
                     let ng = rows.iter().filter(|x| !x.ok()).count();
                     let mx = rows.iter().map(|x| x.ratio()).fold(f64::NEG_INFINITY, f64::max);
-                    ui.label(k.label());
-                    ui.label(rows.len().to_string());
-                    let t = egui::RichText::new(ng.to_string());
-                    ui.label(if ng > 0 { t.color(egui::Color32::from_rgb(230, 80, 60)) } else { t });
-                    ui.label(if k == PscCheck::Torsion { "—".into() } else { format!("{mx:.3}") });
+                    ui.label(trs(k.label()));
+                    ui.label(trs(rows.len().to_string()));
+                    let t = egui::RichText::new(trs(ng.to_string()));
+                    ui.label(trs(if ng > 0 { t.color(egui::Color32::from_rgb(230, 80, 60)) } else { t }));
+                    ui.label(trs(if k == PscCheck::Torsion { "—".into() } else { format!("{mx:.3}") }));
                     ui.end_row();
                 }
             });
@@ -864,8 +867,8 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
     painter.text(
         egui::pos2(x0, y0),
         egui::Align2::LEFT_TOP,
-        format!(
-            "PSC design: governing demand / capacity per element — {} (JTG 3362-2018)",
+        trf!(
+            "PSC design: governing demand / capacity per element — {} (JTG 3362-2018)", "PSC设计：各单元控制需求 / 承载力 — {} (JTG 3362-2018)",
             app.p9.map_group.map_or("all checks", |g| MAP_GROUPS[g as usize])
         ),
         font.clone(),
@@ -980,7 +983,7 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                 x.unit.to_string(),
                 if x.check == PscCheck::Torsion { "—".into() } else { format!("{:.3}", x.ratio()) },
                 match (&x.extra_ng, x.ok()) {
-                    (Some(e), _) => format!("NG: {e}"),
+                    (Some(e), _) => trf!("NG: {e}", "NG：{e}"),
                     (None, true) => s("OK"),
                     (None, false) => s("NG"),
                 },

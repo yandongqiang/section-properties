@@ -34,6 +34,9 @@ use super::layout;
 use super::module::WorkModule;
 use super::theme::{self, TextPalette};
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// Tabs available in the bottom output dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -181,8 +184,8 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ui.set_min_height(theme::ROW_HEIGHT);
                 for tab in BottomTab::ALL {
                     let label = match tab {
-                        BottomTab::Problems => format!("Problems ({})", problem_count(app)),
-                        BottomTab::History => format!("History ({})", app.history.undo_depth()),
+                        BottomTab::Problems => trf!("Problems ({})", "问题（{}）", problem_count(app)),
+                        BottomTab::History => trf!("History ({})", "历史（{}）", app.history.undo_depth()),
                         _ => tab.label().to_string(),
                     };
                     let selected = app.bottom_tab == tab;
@@ -191,7 +194,7 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         app.bottom_tab = tab;
                     }
                     if response.hovered() {
-                        response.on_hover_text(tab_hint(tab));
+                        response.on_hover_text(trs(tab_hint(tab)));
                     }
                 }
                 // Per-tab clear action (Problems / Solver Log only).
@@ -199,8 +202,8 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     BottomTab::Problems if problem_count(app) > 0 => {
                         ui.separator();
                         if ui
-                            .button("Clear")
-                            .on_hover_text("Clear warning / error messages")
+                            .button(tr("Clear"))
+                            .on_hover_text(tr("Clear warning / error messages"))
                             .clicked()
                         {
                             app.messages.retain(|m| !is_problem(m));
@@ -209,8 +212,8 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     BottomTab::SolverLog => {
                         ui.separator();
                         if ui
-                            .button("Clear")
-                            .on_hover_text("Clear informational messages")
+                            .button(tr("Clear"))
+                            .on_hover_text(tr("Clear informational messages"))
                             .clicked()
                         {
                             app.messages.retain(|m| is_problem(m));
@@ -220,8 +223,8 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .button("\u{25bc} Hide")
-                        .on_hover_text("Hide the Output dock (Ctrl+M)")
+                        .button(tr("\u{25bc} Hide"))
+                        .on_hover_text(tr("Hide the Output dock (Ctrl+M)"))
                         .clicked()
                     {
                         app.bottom_dock_collapsed = true;
@@ -268,7 +271,7 @@ fn collapse_toggle(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let problems = problem_count(app);
     let (label, hint) = if app.bottom_dock_collapsed {
         let label = if problems > 0 {
-            format!("\u{25b2} Output \u{26a0}{problems}")
+            trf!("\u{25b2} Output \u{26a0}{problems}", "▲ 输出 ⚠{problems}")
         } else {
             "\u{25b2} Output".to_string()
         };
@@ -280,8 +283,8 @@ fn collapse_toggle(app: &mut ViewportApp, ui: &mut egui::Ui) {
         )
     };
     if ui
-        .selectable_label(false, label)
-        .on_hover_text(hint)
+        .selectable_label(false, trs(label))
+        .on_hover_text(trs(hint))
         .clicked()
     {
         app.bottom_dock_collapsed = !app.bottom_dock_collapsed;
@@ -292,7 +295,7 @@ fn collapse_toggle(app: &mut ViewportApp, ui: &mut egui::Ui) {
 fn problems_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     if problem_count(app) == 0 {
-        ui.label(egui::RichText::new("(no problems)").color(text.help));
+        ui.label(egui::RichText::new(tr("(no problems)")).color(text.help));
         return;
     }
     for msg in app.messages.iter().filter(|m| is_problem(m)) {
@@ -310,10 +313,10 @@ fn solver_log_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let mut any = false;
     for msg in app.messages.iter().filter(|m| !is_problem(m)) {
         any = true;
-        ui.label(egui::RichText::new(&msg.text).color(text.label));
+        ui.label(egui::RichText::new(trs(&msg.text)).color(text.label));
     }
     if !any {
-        ui.label(egui::RichText::new("(no messages)").color(text.help));
+        ui.label(egui::RichText::new(tr("(no messages)")).color(text.help));
     }
 }
 
@@ -325,15 +328,15 @@ fn history_view(app: &ViewportApp, ui: &mut egui::Ui) {
 
     if undo.is_empty() && redo.is_empty() {
         ui.label(
-            egui::RichText::new("(no edits yet \u{2014} model changes appear here)")
+            egui::RichText::new(tr("(no edits yet \u{2014} model changes appear here)"))
                 .color(text.help),
         );
         return;
     }
 
     ui.label(
-        theme::small(format!(
-            "{} committed edit(s) \u{b7} {} undo available \u{b7} Ctrl+Z / Ctrl+Y",
+        theme::small(trf!(
+            "{} committed edit(s) \u{b7} {} undo available \u{b7} Ctrl+Z / Ctrl+Y", "已提交 {} 次编辑 · 可撤销 {} 次 · Ctrl+Z / Ctrl+Y",
             undo.len(),
             app.history.undo_depth()
         ))
@@ -351,7 +354,7 @@ fn history_view(app: &ViewportApp, ui: &mut egui::Ui) {
 
     if !redo.is_empty() {
         ui.separator();
-        ui.label(theme::small("Redo available (newest undone first)").color(text.help));
+        ui.label(theme::small(tr("Redo available (newest undone first)")).color(text.help));
         for label in &redo {
             let display = if label.is_empty() { "(edit)" } else { label };
             ui.label(
@@ -367,25 +370,25 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     ui.horizontal(|ui| {
         if app.project.is_empty() {
-            ui.label(theme::body("No model loaded"));
+            ui.label(theme::body(tr("No model loaded")));
         } else {
-            ui.label(theme::body(format!("Model: {}", app.project.name)));
+            ui.label(theme::body(trf!("Model: {}", "模型：{}", app.project.name)));
             if let Some(m) = &app.project.model {
-                ui.label(theme::body(format!("Nodes: {}", m.n_nodes())));
-                ui.label(theme::body(format!("Members: {}", m.n_members())));
+                ui.label(theme::body(trf!("Nodes: {}", "节点：{}", m.n_nodes())));
+                ui.label(theme::body(trf!("Members: {}", "构件：{}", m.n_members())));
             }
             match app.project.analysis_status() {
                 AnalysisStatus::Current => {
-                    ui.label(theme::body("Analysis: \u{2713}"));
+                    ui.label(theme::body(tr("Analysis: \u{2713}")));
                 }
                 AnalysisStatus::Stale => {
-                    ui.label(theme::body("Analysis: STALE").color(text.stale));
+                    ui.label(theme::body(tr("Analysis: STALE")).color(text.stale));
                 }
                 AnalysisStatus::Failed => {
-                    ui.label(theme::body("Analysis: FAILED").color(text.error));
+                    ui.label(theme::body(tr("Analysis: FAILED")).color(text.error));
                 }
                 AnalysisStatus::NeverSolved => {
-                    ui.label(theme::body("Analysis: not run"));
+                    ui.label(theme::body(tr("Analysis: not run")));
                 }
             }
             // MIDAS-style status read-out: which load case the editors are
@@ -395,16 +398,16 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 && let Some(case) = m.load_case(m.active_case())
             {
                 ui.separator();
-                ui.label(theme::body(format!("Editing: {}", case.name)));
+                ui.label(theme::body(trf!("Editing: {}", "正在编辑：{}", case.name)));
                 if case.self_weight {
-                    ui.label(theme::small("(SW)").color(text.help));
+                    ui.label(theme::small(tr("(SW)")).color(text.help));
                 }
             }
             if app.project.analysis_status() == AnalysisStatus::Current
                 && let Some(label) = app.project.active_result_label()
             {
                 ui.separator();
-                ui.label(theme::body(format!("Result: {label}")));
+                ui.label(theme::body(trf!("Result: {label}", "结果：{label}")));
             }
         }
         // Diagnostics badge: keeps the error / warning count visible even when
@@ -422,8 +425,8 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
             ui.label(theme::body(format!("\u{26a0} {warnings}")).color(text.stale));
         }
         ui.separator();
-        ui.label(theme::body(format!(
-            "Module: {}",
+        ui.label(theme::body(trf!(
+            "Module: {}", "模块：{}",
             WorkModule::label(app.module)
         )));
         ui.separator();
@@ -440,20 +443,20 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
 /// behaviour); a multi-selection reports counts, e.g. `3 nodes, 2 members`.
 fn selection_summary(selection: &SelectionSet) -> String {
     match selection.single() {
-        Some(SelectionState::Node(id)) => format!("Selection: N{}", id.0),
-        Some(SelectionState::Member(id)) => format!("Selection: M{}", id.0),
+        Some(SelectionState::Node(id)) => trf!("Selection: N{}", "选择：N{}", id.0),
+        Some(SelectionState::Member(id)) => trf!("Selection: M{}", "选择：M{}", id.0),
         _ if selection.is_empty() => "Selection: none".to_string(),
         _ => {
             let mut parts = Vec::new();
             let n = selection.node_count();
             if n > 0 {
-                parts.push(format!("{n} node{}", if n == 1 { "" } else { "s" }));
+                parts.push(trf!("{n} node{}", "{n} 个节点{}", if n == 1 { "" } else { "s" }));
             }
             let m = selection.member_count();
             if m > 0 {
-                parts.push(format!("{m} member{}", if m == 1 { "" } else { "s" }));
+                parts.push(trf!("{m} member{}", "{m} 个构件{}", if m == 1 { "" } else { "s" }));
             }
-            format!("Selection: {}", parts.join(", "))
+            trf!("Selection: {}", "选择：{}", parts.join(", "))
         }
     }
 }

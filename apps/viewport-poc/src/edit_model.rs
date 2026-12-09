@@ -21,6 +21,7 @@ pub use crate::properties::{MaterialId, SectionId};
 pub use ops::{CopyMode, ElementParamChange, NumberingOrder};
 
 use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};
+use crate::trf;
 
 /// Tolerance for detecting near-parallel reference vectors.
 ///
@@ -1238,11 +1239,11 @@ impl EditModel {
         }
         let list: Vec<String> = flipped.iter().take(8).map(|i| format!("{i}")).collect();
         let more = if flipped.len() > 8 { format!(" … (+{})", flipped.len() - 8) } else { String::new() };
-        Some(format!(
+        Some(trf!(
             "{} element(s) use the pre-Civil-NX local axes (β = 180°: local z down, e.g. elements {}{more}); \
              results are unchanged. To adopt the Civil NX default (local z up) use \
              Node/Element › Change Element Parameters › β = 0 — local-direction beam loads \
-             (qy, qz) then reverse their global direction and should be re-checked.{}",
+             (qy, qz) then reverse their global direction and should be re-checked.{}", "{} 个单元使用 Civil NX 之前的局部坐标轴（β = 180°：局部 z 向下，例如单元 {}{more}）；结果不变。如需采用 Civil NX 默认值（局部 z 向上），请使用 节点/单元 › 修改单元参数 › β = 0 — 此后局部方向的梁单元荷载（qy, qz）的整体方向将反向，应重新检查。{}",
             flipped.len(),
             list.join(", "),
             if other > 0 { format!(" {other} other element(s) have a user-set β.") } else { String::new() }

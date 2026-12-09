@@ -27,6 +27,8 @@ use egui;
 use super::commands::{self, Command};
 use super::theme;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
 
 /// Row height of one result (points).
 const ROW_HEIGHT: f32 = 24.0;
@@ -154,7 +156,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
                     // ── Search field ──
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut app.palette.query)
-                            .hint_text("Type a command\u{2026}")
+                            .hint_text(tr("Type a command\u{2026}"))
                             .frame(false),
                     );
                     if app.palette.focus_pending {
@@ -178,7 +180,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
                         .show(ui, |ui| {
                             ui.set_width(width);
                             if results.is_empty() {
-                                ui.label(egui::RichText::new("No matching commands").weak());
+                                ui.label(egui::RichText::new(tr("No matching commands")).weak());
                             }
                             for (i, &cmd) in results.iter().enumerate() {
                                 if let Some(clicked) = row(ui, app, i, cmd) {
@@ -273,7 +275,7 @@ fn row(ui: &mut egui::Ui, app: &mut ViewportApp, index: usize, cmd: Command) -> 
 
     // Explanation for disabled rows; a compact hint for enabled ones.
     resp = match reason {
-        Some(reason) => resp.on_hover_text(format!("Unavailable \u{2014} {reason}")),
+        Some(reason) => resp.on_hover_text(trf!("Unavailable \u{2014} {reason}", "不可用 — {reason}")),
         None => resp.on_hover_text(format!("{} \u{b7} {}", cmd.category().label(), cmd.id())),
     };
 

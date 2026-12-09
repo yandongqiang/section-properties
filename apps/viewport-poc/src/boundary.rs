@@ -11,6 +11,7 @@
 //! Units are SI: N/m, N·m/rad, m.
 
 use serde::{Deserialize, Serialize};
+use crate::trf;
 
 /// Direction restriction of a spring / link (Civil NX *Type*).  The solver
 /// is linear: `CompressionOnly` / `TensionOnly` are stored and shown but
@@ -216,13 +217,13 @@ impl BoundaryData {
     /// that exist).
     pub fn validate(&self, nodes: &[u32], members: &[u32]) -> Result<(), String> {
         let node = |n: u32| {
-            if nodes.contains(&n) { Ok(()) } else { Err(format!("node {n} does not exist")) }
+            if nodes.contains(&n) { Ok(()) } else { Err(trf!("node {n} does not exist", "节点 {n} 不存在")) }
         };
         let fin = |v: &[f64], what: &str| {
             if v.iter().all(|x| x.is_finite() && *x >= 0.0) {
                 Ok(())
             } else {
-                Err(format!("{what}: stiffnesses must be finite and ≥ 0"))
+                Err(trf!("{what}: stiffnesses must be finite and ≥ 0", "{what}：刚度必须为有限值且 ≥ 0"))
             }
         };
         for s in &self.point_springs {
@@ -247,17 +248,17 @@ impl BoundaryData {
             node(l.node_i)?;
             node(l.node_j)?;
             if l.node_i == l.node_j {
-                return Err(format!("elastic link {}: i and j must differ", l.id));
+                return Err(trf!("elastic link {}: i and j must differ", "弹性连接 {}：i 端和 j 端节点必须不同", l.id));
             }
             if !ids.insert(l.id) {
-                return Err(format!("duplicate elastic link number {}", l.id));
+                return Err(trf!("duplicate elastic link number {}", "弹性连接编号 {} 重复", l.id));
             }
             fin(&l.k, "elastic link")?;
         }
         for r in &self.rigid_links {
             node(r.master)?;
             if r.slaves.is_empty() {
-                return Err(format!("rigid link at master {} has no slave", r.master));
+                return Err(trf!("rigid link at master {} has no slave", "主节点 {} 处的刚性连接没有从属节点", r.master));
             }
             for &s in &r.slaves {
                 node(s)?;
@@ -268,7 +269,7 @@ impl BoundaryData {
         }
         for o in &self.end_offsets {
             if !members.contains(&o.member) {
-                return Err(format!("element {} does not exist", o.member));
+                return Err(trf!("element {} does not exist", "单元 {} 不存在", o.member));
             }
             if o.i.iter().chain(&o.j).any(|v| !v.is_finite()) {
                 return Err("end offsets must be finite".into());

@@ -26,6 +26,7 @@ use crate::edit_model::{
 };
 use crate::section_def::SectionDef;
 use structural_analysis::FrameSection3D;
+use crate::trf;
 
 // ── File format version ───────────────────────────────────────────────
 
@@ -1804,13 +1805,13 @@ pub fn load_settings_or_default(path: &Path) -> (AppSettings, Option<String>) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (AppSettings::default(), None),
         Err(e) => (
             AppSettings::default(),
-            Some(format!("could not read {} ({e})", path.display())),
+            Some(trf!("could not read {} ({e})", "无法读取 {}（{e}）", path.display())),
         ),
         Ok(text) => match serde_json::from_str::<AppSettings>(&text) {
             Ok(settings) => (settings, None),
             Err(e) => (
                 AppSettings::default(),
-                Some(format!("settings file {} is corrupt ({e})", path.display())),
+                Some(trf!("settings file {} is corrupt ({e})", "设置文件 {} 已损坏（{e}）", path.display())),
             ),
         },
     }
@@ -1848,8 +1849,8 @@ pub fn load_layout_or_default(path: &Path) -> (LayoutPrefs, Option<String>) {
             Ok(layout) => (layout, None),
             Err(e) => (
                 LayoutPrefs::default(),
-                Some(format!(
-                    "settings file {} has an invalid layout ({e})",
+                Some(trf!(
+                    "settings file {} has an invalid layout ({e})", "设置文件 {} 的布局无效（{e}）",
                     path.display()
                 )),
             ),

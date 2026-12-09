@@ -24,6 +24,8 @@ use super::inspector::RightPanelMode;
 use super::module::WorkModule;
 use super::status::BottomTab;
 use crate::{BoundaryPopup, MemberEditBuffer, PendingAction, QuickEdit, ViewportApp};
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
 
 impl ViewportApp {
     /// Build the application, threading in settings loaded from disk (and an
@@ -34,10 +36,10 @@ impl ViewportApp {
         settings_warning: Option<String>,
     ) -> Self {
         let mut messages = vec![AppMessage::info(
-            "Application started. Select a model from the browser.",
+            tr("Application started. Select a model from the browser."),
         )];
         if let Some(warning) = settings_warning {
-            messages.push(AppMessage::warning(format!("Settings: {warning}")));
+            messages.push(AppMessage::warning(trf!("Settings: {warning}", "设置：{warning}")));
         }
         Self {
             project: Project::empty(),
@@ -129,7 +131,7 @@ impl ViewportApp {
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages
-                .push(AppMessage::warning(format!("Could not save settings: {e}")));
+                .push(AppMessage::warning(trf!("Could not save settings: {e}", "无法保存设置：{e}")));
         }
         // Record the attempted value either way so a permanently failing save
         // does not retry on every subsequent frame.
@@ -203,7 +205,7 @@ impl ViewportApp {
         self.project.replace_model(restored);
         self.rebuild_scene();
         self.validate_selection();
-        self.messages.push(AppMessage::info("Undo"));
+        self.messages.push(AppMessage::info(tr("Undo")));
     }
 
     /// Redo the most recently undone edit.
@@ -219,7 +221,7 @@ impl ViewportApp {
         self.project.replace_model(restored);
         self.rebuild_scene();
         self.validate_selection();
-        self.messages.push(AppMessage::info("Redo"));
+        self.messages.push(AppMessage::info(tr("Redo")));
     }
 
     /// Load a preset model and immediately solve it.
@@ -228,7 +230,7 @@ impl ViewportApp {
         let m = preset.build_edit();
         self.project.load_model(name, m);
         self.messages
-            .push(AppMessage::info(format!("Loaded '{}'", preset.name())));
+            .push(AppMessage::info(trf!("Loaded '{}'", "已加载 '{}'", preset.name())));
         self.project_path = None;
         self.saved_fingerprint = None;
         self.history.clear();
@@ -595,16 +597,16 @@ impl ViewportApp {
     /// Update a node's coordinates (undoable; reuses the inspector's rule).
     pub(crate) fn apply_node_edit(&mut self, id: NodeId, x: f64, y: f64, z: f64) {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         let mut candidate = model.clone();
         match candidate.update_node(id, x, y, z) {
             Ok(()) => {
                 if candidate.revision() != model.revision() {
-                    self.commit_edit(candidate, format!("Move node N{}", id.0));
+                    self.commit_edit(candidate, trf!("Move node N{}", "移动节点 N{}", id.0));
                     self.messages
-                        .push(AppMessage::info(format!("Updated node N{}", id.0)));
+                        .push(AppMessage::info(trf!("Updated node N{}", "已更新节点 N{}", id.0)));
                 }
             }
             Err(e) => self.messages.push(AppMessage::error(e.message())),
@@ -625,7 +627,7 @@ impl ViewportApp {
         let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
         let member_ids: Vec<MemberId> = self.selected.members().to_vec();
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return false;
         };
         let mut candidate = model.clone();
@@ -651,11 +653,11 @@ impl ViewportApp {
         }
         self.commit_edit(
             candidate,
-            format!("Delete {n_nodes} node(s), {n_members} member(s)"),
+            trf!("Delete {n_nodes} node(s), {n_members} member(s)", "删除 {n_nodes} 个节点、{n_members} 个构件"),
         );
         self.clear_selection();
-        self.messages.push(AppMessage::info(format!(
-            "Deleted {n_nodes} node(s) and {n_members} member(s)"
+        self.messages.push(AppMessage::info(trf!(
+            "Deleted {n_nodes} node(s) and {n_members} member(s)", "已删除 {n_nodes} 个节点和 {n_members} 个构件"
         )));
         true
     }
@@ -852,19 +854,19 @@ impl ViewportApp {
             Ok(()) => {
                 if candidate.revision() != model.revision() {
                     let label = if spec.is_free() {
-                        format!("Clear support N{}", id.0)
+                        trf!("Clear support N{}", "清除支承 N{}", id.0)
                     } else {
-                        format!("Support N{}", id.0)
+                        trf!("Support N{}", "支承 N{}", id.0)
                     };
                     self.commit_edit(candidate, label);
                     let msg = if spec.is_free() {
-                        format!("Cleared support at node N{}", id.0)
+                        trf!("Cleared support at node N{}", "已清除节点 N{} 的支承", id.0)
                     } else {
-                        format!("Applied {} support at node N{}", spec.label(), id.0)
+                        trf!("Applied {} support at node N{}", "已施加{}支承于节点 N{}", spec.label(), id.0)
                     };
                     self.messages.push(AppMessage::info(msg));
                 } else {
-                    self.messages.push(AppMessage::info("No changes to apply."));
+                    self.messages.push(AppMessage::info(tr("No changes to apply.")));
                 }
                 Ok(())
             }
@@ -899,19 +901,19 @@ impl ViewportApp {
             Ok(()) => {
                 if candidate.revision() != model.revision() {
                     let label = if load.is_zero() {
-                        format!("Clear load N{}", id.0)
+                        trf!("Clear load N{}", "清除荷载 N{}", id.0)
                     } else {
-                        format!("Load N{}", id.0)
+                        trf!("Load N{}", "荷载 N{}", id.0)
                     };
                     self.commit_edit(candidate, label);
                     let msg = if load.is_zero() {
-                        format!("Cleared load at node N{}", id.0)
+                        trf!("Cleared load at node N{}", "已清除节点 N{} 的荷载", id.0)
                     } else {
-                        format!("Applied nodal load at node N{}", id.0)
+                        trf!("Applied nodal load at node N{}", "已在节点 N{} 施加节点荷载", id.0)
                     };
                     self.messages.push(AppMessage::info(msg));
                 } else {
-                    self.messages.push(AppMessage::info("No changes to apply."));
+                    self.messages.push(AppMessage::info(tr("No changes to apply.")));
                 }
                 Ok(())
             }
@@ -963,13 +965,13 @@ impl ViewportApp {
             }
         }
         if candidate.revision() != model.revision() {
-            self.commit_edit(candidate, format!("Member load M{}", id.0));
-            self.messages.push(AppMessage::info(format!(
-                "Applied member load to M{}",
+            self.commit_edit(candidate, trf!("Member load M{}", "构件荷载 M{}", id.0));
+            self.messages.push(AppMessage::info(trf!(
+                "Applied member load to M{}", "已对 M{} 施加构件荷载",
                 id.0
             )));
         } else {
-            self.messages.push(AppMessage::info("No changes to apply."));
+            self.messages.push(AppMessage::info(tr("No changes to apply.")));
         }
         Ok(())
     }
@@ -994,7 +996,7 @@ impl ViewportApp {
             Ok(()) => {
                 let changed = candidate.revision() != model.revision();
                 if changed {
-                    self.commit_edit(candidate, format!("Reconnect member M{}", id.0));
+                    self.commit_edit(candidate, trf!("Reconnect member M{}", "重新连接构件 M{}", id.0));
                 }
             }
             Err(e) => self.messages.push(AppMessage::error(e.message())),
@@ -1096,11 +1098,11 @@ impl ViewportApp {
         }
 
         if candidate.revision() != model.revision() {
-            self.commit_edit(candidate, format!("Edit member M{}", id.0));
+            self.commit_edit(candidate, trf!("Edit member M{}", "编辑构件 M{}", id.0));
             self.messages
-                .push(AppMessage::info(format!("Applied changes to M{}", id.0)));
+                .push(AppMessage::info(trf!("Applied changes to M{}", "已将修改应用到 M{}", id.0)));
         } else {
-            self.messages.push(AppMessage::info("No changes to apply."));
+            self.messages.push(AppMessage::info(tr("No changes to apply.")));
         }
     }
 
@@ -1111,7 +1113,7 @@ impl ViewportApp {
     pub(crate) fn run_solve(&mut self) {
         match self.project.solve() {
             Ok(()) => {
-                self.messages.push(AppMessage::info("Analysis complete."));
+                self.messages.push(AppMessage::info(tr("Analysis complete.")));
                 // P7: solver log of the eigen Sturm check and moving loads.
                 if let Some(a) = self.project.analysis.as_ref() {
                     // P10: compressed cables in linear analysis / tension-only log.
@@ -1119,19 +1121,19 @@ impl ViewportApp {
                         self.messages.push(if warn { AppMessage::warning(msg) } else { AppMessage::info(msg) });
                     }
                     if let Some(st) = a.dynamics.modal.as_ref().and_then(|m| m.sturm) {
-                        let msg = format!(
-                            "Sturm sequence check: {} eigenvalue(s) below {:.4e} rad\u{b2}/s\u{b2}, {} mode(s) found \u{2014} {}",
+                        let msg = trf!(
+                            "Sturm sequence check: {} eigenvalue(s) below {:.4e} rad\u{b2}/s\u{b2}, {} mode(s) found \u{2014} {}", "Sturm序列检查：{} 个特征值低于 {:.4e} rad²/s²，已求得 {} 阶振型 — {}",
                             st.count,
                             st.shift,
                             st.found,
                             if st.passed() {
                                 if st.retries > 0 {
-                                    format!("no mode missed after {} re-run(s) ({:?})", st.retries, st.method)
+                                    trf!("no mode missed after {} re-run(s) ({:?})", "经 {} 次重算后无遗漏振型 ({:?})", st.retries, st.method)
                                 } else {
                                     "no mode missed".to_string()
                                 }
                             } else {
-                                format!("{} mode(s) MISSED", st.missing())
+                                trf!("{} mode(s) MISSED", "遗漏 {} 阶振型", st.missing())
                             }
                         );
                         self.messages.push(if st.passed() {
@@ -1142,8 +1144,8 @@ impl ViewportApp {
                     }
                     if let Some(mv) = &a.moving {
                         for c in &mv.cases {
-                            self.messages.push(AppMessage::info(format!(
-                                "Moving load '{}': L0 = {:.2} m, \u{3bc} = {:.4}{}",
+                            self.messages.push(AppMessage::info(trf!(
+                                "Moving load '{}': L0 = {:.2} m, \u{3bc} = {:.4}{}", "移动荷载 '{}'：L0 = {:.2} m, μ = {:.4}{}",
                                 c.name,
                                 c.l0,
                                 c.mu,
@@ -1157,7 +1159,7 @@ impl ViewportApp {
             }
             Err(e) => {
                 self.messages
-                    .push(AppMessage::error(format!("Analysis failed: {e}")));
+                    .push(AppMessage::error(trf!("Analysis failed: {e}", "分析失败：{e}")));
             }
         }
     }
@@ -1170,7 +1172,7 @@ impl ViewportApp {
         self.project_path = None;
         self.saved_fingerprint = None;
         self.history.clear();
-        self.messages.push(AppMessage::info("Project cleared."));
+        self.messages.push(AppMessage::info(tr("Project cleared.")));
     }
 
     /// `true` if the current model has unsaved changes.
@@ -1194,7 +1196,7 @@ impl ViewportApp {
         self.project_path = None;
         self.saved_fingerprint = None;
         self.history.clear();
-        self.messages.push(AppMessage::info("Created empty model."));
+        self.messages.push(AppMessage::info(tr("Created empty model.")));
     }
 
     /// The most recently known project path: the current one if set, else the
@@ -1226,9 +1228,9 @@ impl ViewportApp {
     /// The message shown when Open / Save has no path to work with.  It names
     /// the action so the guidance matches the command the user picked.
     fn no_path_message(action: &str) -> String {
-        format!(
+        trf!(
             "No file path set \u{2014} enter a project file path in the \
-             \u{201c}Project file\u{201d} section of the left panel, then choose {action}."
+             \u{201c}Project file\u{201d} section of the left panel, then choose {action}.", "未设置文件路径 — 请在左侧面板“项目文件”区输入项目文件路径，然后选择{action}。"
         )
     }
 
@@ -1277,8 +1279,8 @@ impl ViewportApp {
                 self.saved_fingerprint = Some(fp);
                 self.history.clear();
                 self.remember_last_path(&path);
-                self.messages.push(AppMessage::info(format!(
-                    "Project loaded from {}",
+                self.messages.push(AppMessage::info(trf!(
+                    "Project loaded from {}", "已从 {} 加载项目",
                     path.display()
                 )));
                 if let Some(note) = axis_note {
@@ -1290,7 +1292,7 @@ impl ViewportApp {
                 // corrected rather than dead-ending.
                 self.reveal_project_path();
                 self.messages
-                    .push(AppMessage::error(format!("Load failed: {e}")));
+                    .push(AppMessage::error(trf!("Load failed: {e}", "加载失败：{e}")));
             }
         }
     }
@@ -1383,7 +1385,7 @@ impl ViewportApp {
     /// Returns `true` on success.
     pub(crate) fn save_to_path(&mut self, path: &std::path::Path) -> bool {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model to save."));
+            self.messages.push(AppMessage::error(tr("No model to save.")));
             return false;
         };
         let fp = model.fingerprint();
@@ -1397,12 +1399,12 @@ impl ViewportApp {
                 self.file_path_input = path.to_string_lossy().to_string();
                 self.remember_last_path(path);
                 self.messages
-                    .push(AppMessage::info(format!("Saved to {}", path.display())));
+                    .push(AppMessage::info(trf!("Saved to {}", "已保存到 {}", path.display())));
                 true
             }
             Err(e) => {
                 self.messages
-                    .push(AppMessage::error(format!("Save failed: {e}")));
+                    .push(AppMessage::error(trf!("Save failed: {e}", "保存失败：{e}")));
                 false
             }
         }
@@ -1509,7 +1511,7 @@ impl ViewportApp {
             Ok(v) => v,
             Err(_) => {
                 self.messages
-                    .push(AppMessage::error("Invalid x coordinate"));
+                    .push(AppMessage::error(tr("Invalid x coordinate")));
                 return;
             }
         };
@@ -1517,7 +1519,7 @@ impl ViewportApp {
             Ok(v) => v,
             Err(_) => {
                 self.messages
-                    .push(AppMessage::error("Invalid y coordinate"));
+                    .push(AppMessage::error(tr("Invalid y coordinate")));
                 return;
             }
         };
@@ -1525,21 +1527,21 @@ impl ViewportApp {
             Ok(v) => v,
             Err(_) => {
                 self.messages
-                    .push(AppMessage::error("Invalid z coordinate"));
+                    .push(AppMessage::error(tr("Invalid z coordinate")));
                 return;
             }
         };
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         let g = model.settings().coord_from_display([x, y, z]);
         let mut candidate = model.clone();
         match candidate.add_node(g[0], g[1], g[2]) {
             Ok(id) => {
-                self.commit_edit(candidate, format!("Add node N{}", id.0));
-                self.messages.push(AppMessage::info(format!(
-                    "Added node N{} at ({}, {}, {})",
+                self.commit_edit(candidate, trf!("Add node N{}", "添加节点 N{}", id.0));
+                self.messages.push(AppMessage::info(trf!(
+                    "Added node N{} at ({}, {}, {})", "已添加节点 N{}，位于 ({}, {}, {})",
                     id.0, x, y, z
                 )));
                 self.new_node_x.clear();
@@ -1555,27 +1557,27 @@ impl ViewportApp {
         let ni: u32 = match self.new_member_i.trim().parse() {
             Ok(v) => v,
             Err(_) => {
-                self.messages.push(AppMessage::error("Invalid node i ID"));
+                self.messages.push(AppMessage::error(tr("Invalid node i ID")));
                 return;
             }
         };
         let nj: u32 = match self.new_member_j.trim().parse() {
             Ok(v) => v,
             Err(_) => {
-                self.messages.push(AppMessage::error("Invalid node j ID"));
+                self.messages.push(AppMessage::error(tr("Invalid node j ID")));
                 return;
             }
         };
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         let mut candidate = model.clone();
         match candidate.add_member(NodeId(ni), NodeId(nj)) {
             Ok(id) => {
-                self.commit_edit(candidate, format!("Add member M{}", id.0));
-                self.messages.push(AppMessage::info(format!(
-                    "Added member M{} (N{} \u{2192} N{})",
+                self.commit_edit(candidate, trf!("Add member M{}", "添加构件 M{}", id.0));
+                self.messages.push(AppMessage::info(trf!(
+                    "Added member M{} (N{} \u{2192} N{})", "已添加构件 M{} (N{} → N{})",
                     id.0, ni, nj
                 )));
                 self.new_member_i.clear();

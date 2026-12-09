@@ -107,6 +107,67 @@ pub fn tr_string(en: impl AsRef<str>) -> String {
     tr(en.as_ref()).to_string()
 }
 
+/// Translation for any string-ish label value (`&str`, `&&str`, `String`,
+/// `&String`) — used where a label arrives in a variable rather than as a
+/// literal.  Non-matching text (numbers, user names) passes through.
+pub trait Tr {
+    type Out;
+    fn translated(self) -> Self::Out;
+}
+
+impl<'a> Tr for &'a str {
+    type Out = &'a str;
+    fn translated(self) -> &'a str {
+        tr(self)
+    }
+}
+
+impl<'a, 'b> Tr for &'a &'b str {
+    type Out = &'b str;
+    fn translated(self) -> &'b str {
+        tr(self)
+    }
+}
+
+impl<'a> Tr for &'a String {
+    type Out = &'a str;
+    fn translated(self) -> &'a str {
+        tr(self.as_str())
+    }
+}
+
+impl Tr for String {
+    type Out = String;
+    fn translated(self) -> String {
+        match is_zh().then(|| zh(&self)).flatten() {
+            Some(z) => z.to_string(),
+            None => self,
+        }
+    }
+}
+
+/// Already-styled text passes through unchanged (its string was translated
+/// where it was built, e.g. by `theme::small`).
+impl Tr for egui::RichText {
+    type Out = egui::RichText;
+    fn translated(self) -> egui::RichText {
+        self
+    }
+}
+
+impl Tr for egui::WidgetText {
+    type Out = egui::WidgetText;
+    fn translated(self) -> egui::WidgetText {
+        self
+    }
+}
+
+/// [`Tr::translated`] as a function: `ui.label(trs(item.label))`.
+#[inline]
+pub fn trs<T: Tr>(text: T) -> T::Out {
+    text.translated()
+}
+
 /// The Chinese entry for `en`, if the table has one.
 pub fn zh(en: &str) -> Option<&'static str> {
     table().get(en).copied()

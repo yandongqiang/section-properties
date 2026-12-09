@@ -21,6 +21,9 @@ use viewport_poc::units::Quantity;
 use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// Load-tab tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +128,7 @@ pub struct P5State {
 impl ViewportApp {
     pub(crate) fn open_load_tool(&mut self, tool: LoadTool) {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         let mut d = LoadDraft::new(tool);
@@ -201,18 +204,18 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             (
                 viewport_poc::moving::DynSource::Rs,
                 r.id,
-                format!("RS: {}", r.name),
+                trf!("RS: {}", "反应谱：{}", r.name),
             )
         })
         .chain(model.moving().cases.iter().map(|c| {
             (
                 viewport_poc::moving::DynSource::Moving,
                 c.id,
-                format!("MV: {}", c.name),
+                trf!("MV: {}", "MV：{}", c.name),
             )
         }))
         .collect();
-    egui::Window::new(d.tool.label())
+    egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::new("nx_p5_load"))
         .collapsible(true)
         .resizable(false)
@@ -220,90 +223,90 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .open(&mut open)
         .show(ctx, |ui| {
             let target = match d.tool {
-                LoadTool::SystemTemp => format!("Load case: {case_name} (all elements)"),
+                LoadTool::SystemTemp => trf!("Load case: {case_name} (all elements)", "荷载工况：{case_name}（全部单元）"),
                 LoadTool::ComboType => "Load combination".to_string(),
-                LoadTool::NodalMass => format!("{} selected node(s) (all cases)", nodes.len()),
-                LoadTool::Settlement => format!("{} selected node(s) \u{00b7} load case {case_name}", nodes.len()),
-                _ => format!("{} selected element(s) \u{00b7} load case {case_name}", members.len()),
+                LoadTool::NodalMass => trf!("{} selected node(s) (all cases)", "已选 {} 个节点（全部工况）", nodes.len()),
+                LoadTool::Settlement => trf!("{} selected node(s) \u{00b7} load case {case_name}", "已选 {} 个节点 · 荷载工况 {case_name}", nodes.len()),
+                _ => trf!("{} selected element(s) \u{00b7} load case {case_name}", "已选 {} 个单元 · 荷载工况 {case_name}", members.len()),
             };
             ui.label(theme::small(target).color(ui.visuals().weak_text_color()));
             ui.separator();
             match d.tool {
                 LoadTool::SystemTemp => {
                     egui::Grid::new("p5_sys").num_columns(2).show(ui, |ui| {
-                        ui.label("Initial temperature (°C)");
+                        ui.label(tr("Initial temperature (°C)"));
                         ui.add(egui::DragValue::new(&mut d.t0).speed(0.5));
                         ui.end_row();
-                        ui.label("Final temperature (°C)");
+                        ui.label(tr("Final temperature (°C)"));
                         ui.add(egui::DragValue::new(&mut d.t1).speed(0.5));
                         ui.end_row();
                     });
-                    ui.label(theme::small("ΔT = final − initial acts on every element (α from its material)."));
+                    ui.label(theme::small(tr("ΔT = final − initial acts on every element (α from its material).")));
                 }
                 LoadTool::ElementTemp => {
                     ui.horizontal(|ui| {
-                        ui.label("Temperature change ΔT (K)");
+                        ui.label(tr("Temperature change ΔT (K)"));
                         ui.add(egui::DragValue::new(&mut d.dt).speed(0.5));
                     });
-                    ui.label(theme::small("Uniform over the section: free strain α·ΔT."));
+                    ui.label(theme::small(tr("Uniform over the section: free strain α·ΔT.")));
                 }
                 LoadTool::Gradient => {
                     egui::Grid::new("p5_grad").num_columns(3).show(ui, |ui| {
                         ui.label("ΔT y = T(+y) − T(−y) (K)");
                         ui.add(egui::DragValue::new(&mut d.dt_y).speed(0.5));
                         ui.end_row();
-                        ui.label(u.header("Depth hy", Quantity::Length));
+                        ui.label(trs(u.header(tr("Depth hy"), Quantity::Length)));
                         num_field(ui, &u, Quantity::Length, &mut d.h_y, 0.01);
                         ui.end_row();
                         ui.label("ΔT z = T(+z) − T(−z) (K)");
                         ui.add(egui::DragValue::new(&mut d.dt_z).speed(0.5));
                         ui.end_row();
-                        ui.label(u.header("Depth hz", Quantity::Length));
+                        ui.label(trs(u.header(tr("Depth hz"), Quantity::Length)));
                         num_field(ui, &u, Quantity::Length, &mut d.h_z, 0.01);
                         ui.end_row();
                     });
-                    ui.label(theme::small("Linear gradient: free curvature α·ΔT/h (local axes)."));
+                    ui.label(theme::small(tr("Linear gradient: free curvature α·ΔT/h (local axes).")));
                 }
                 LoadTool::SectionTemp => {
                     ui.horizontal(|ui| {
-                        ui.label("Direction");
-                        ui.radio_value(&mut d.sec_dir, 1, "Local y");
-                        ui.radio_value(&mut d.sec_dir, 2, "Local z");
+                        ui.label(tr("Direction"));
+                        ui.radio_value(&mut d.sec_dir, 1, tr("Local y"));
+                        ui.radio_value(&mut d.sec_dir, 2, tr("Local z"));
                     });
                     egui::Grid::new("p5_sec").num_columns(2).show(ui, |ui| {
-                        ui.label(u.header("Section depth h", Quantity::Length));
+                        ui.label(trs(u.header(tr("Section depth h"), Quantity::Length)));
                         num_field(ui, &u, Quantity::Length, &mut d.sec_h, 0.01);
                         ui.end_row();
-                        ui.label("T at + face (K)");
+                        ui.label(tr("T at + face (K)"));
                         ui.add(egui::DragValue::new(&mut d.t_top).speed(0.5));
                         ui.end_row();
-                        ui.label("T at − face (K)");
+                        ui.label(tr("T at − face (K)"));
                         ui.add(egui::DragValue::new(&mut d.t_bottom).speed(0.5));
                         ui.end_row();
                     });
                     ui.label(
-                        theme::small("Partial: linear profile only (uniform + gradient); no multi-point / self-equilibrating part.")
+                        theme::small(tr("Partial: linear profile only (uniform + gradient); no multi-point / self-equilibrating part."))
                             .color(ui.visuals().warn_fg_color),
                     );
                 }
                 LoadTool::Trapezoid => {
-                    egui::ComboBox::from_label("Direction")
-                        .selected_text(d.dir.label())
+                    egui::ComboBox::from_label(tr("Direction"))
+                        .selected_text(trs(d.dir.label()))
                         .show_ui(ui, |ui| {
                             for k in LoadDir::ALL {
-                                ui.selectable_value(&mut d.dir, k, k.label());
+                                ui.selectable_value(&mut d.dir, k, trs(k.label()));
                             }
                         });
                     egui::Grid::new("p5_trap").num_columns(3).show(ui, |ui| {
                         for (i, n) in ["x1 / L, w1", "x2 / L, w2"].iter().enumerate() {
-                            ui.label(*n);
+                            ui.label(trs(*n));
                             ui.add(egui::DragValue::new(&mut d.xi[i]).speed(0.01).range(0.0..=1.0));
                             num_field(ui, &u, Quantity::ForcePerLength, &mut d.q[i], 10.0);
                             ui.end_row();
                         }
                     });
-                    ui.label(theme::small(format!(
-                        "Relative distances; w in {} per member length (no projection).",
+                    ui.label(theme::small(trf!(
+                        "Relative distances; w in {} per member length (no projection).", "相对距离；w 单位为 {}，按构件长度（不投影）。",
                         u.label(Quantity::ForcePerLength)
                     )));
                 }
@@ -311,7 +314,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     egui::Grid::new("p5_disp").num_columns(3).show(ui, |ui| {
                         for a in 0..6 {
                             let mut on = d.disp[a].is_some();
-                            ui.checkbox(&mut on, DOF[a]);
+                            ui.checkbox(&mut on, trs(DOF[a]));
                             let q = if a < 3 { Quantity::Length } else { Quantity::Rotation };
                             let mut v = d.disp[a].unwrap_or(0.0);
                             ui.add_enabled_ui(on, |ui| num_field(ui, &u, q, &mut v, 0.1));
@@ -320,50 +323,50 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.end_row();
                         }
                     });
-                    ui.label(theme::small("Only in the active load case; each DOF must be restrained by a support."));
+                    ui.label(theme::small(tr("Only in the active load case; each DOF must be restrained by a support.")));
                 }
                 LoadTool::NodalMass => {
                     egui::Grid::new("p5_mass").num_columns(2).show(ui, |ui| {
                         for (a, n) in ["mX (kg)", "mY (kg)", "mZ (kg)", "rmX (kg·m²)", "rmY (kg·m²)", "rmZ (kg·m²)"].iter().enumerate() {
-                            ui.label(*n);
+                            ui.label(trs(*n));
                             ui.add(egui::DragValue::new(&mut d.mass[a]).speed(10.0).range(0.0..=f64::MAX));
                             ui.end_row();
                         }
                     });
                     ui.label(
-                        theme::small("Used by the eigenvalue / response-spectrum analysis (P6); not by the static solver.")
+                        theme::small(tr("Used by the eigenvalue / response-spectrum analysis (P6); not by the static solver."))
                             .color(ui.visuals().warn_fg_color),
                     );
                 }
                 LoadTool::ComboType => {
                     let sel = d.combo.and_then(|c| combos.iter().find(|x| x.0 == c)).map(|x| x.1.clone());
-                    egui::ComboBox::from_label("Combination")
-                        .selected_text(sel.unwrap_or_else(|| "(none)".into()))
+                    egui::ComboBox::from_label(tr("Combination"))
+                        .selected_text(trs(sel.unwrap_or_else(|| "(none)".into())))
                         .show_ui(ui, |ui| {
                             for (id, n) in &combos {
-                                if ui.selectable_label(d.combo == Some(*id), n).clicked() {
+                                if ui.selectable_label(d.combo == Some(*id), trs(n)).clicked() {
                                     d.combo = Some(*id);
                                     reload_combo = Some(*id);
                                 }
                             }
                         });
-                    egui::ComboBox::from_label("Type")
-                        .selected_text(d.kind.label())
+                    egui::ComboBox::from_label(tr("Type"))
+                        .selected_text(trs(d.kind.label()))
                         .show_ui(ui, |ui| {
                             for k in ComboKind::ALL {
-                                ui.selectable_value(&mut d.kind, k, k.label());
+                                ui.selectable_value(&mut d.kind, k, trs(k.label()));
                             }
                         });
-                    ui.strong("Combination terms (listed earlier only)");
+                    ui.strong(tr("Combination terms (listed earlier only)"));
                     let pos = d.combo.and_then(|c| combos.iter().position(|x| x.0 == c)).unwrap_or(0);
                     let earlier: Vec<(LoadCaseId, String)> = combos.iter().take(pos).cloned().collect();
                     let mut rm = None;
                     for (i, (cid, f)) in d.sub.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
                             let name = earlier.iter().find(|x| x.0 .0 == *cid).map(|x| x.1.clone()).unwrap_or(format!("#{cid}"));
-                            egui::ComboBox::from_id_salt(("p5_sub", i)).selected_text(name).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("p5_sub", i)).selected_text(trs(name)).show_ui(ui, |ui| {
                                 for (id, n) in &earlier {
-                                    ui.selectable_value(cid, id.0, n);
+                                    ui.selectable_value(cid, id.0, trs(n));
                                 }
                             });
                             ui.add(egui::DragValue::new(f).speed(0.05));
@@ -375,10 +378,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     if let Some(i) = rm {
                         d.sub.remove(i);
                     }
-                    if ui.add_enabled(!earlier.is_empty(), egui::Button::new("Add combination term")).clicked() {
+                    if ui.add_enabled(!earlier.is_empty(), egui::Button::new(tr("Add combination term"))).clicked() {
                         d.sub.push((earlier[0].0 .0, 1.0));
                     }
-                    ui.strong("RS / moving-load terms");
+                    ui.strong(tr("RS / moving-load terms"));
                     let mut rm = None;
                     for (i, t) in d.dyn_terms.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
@@ -387,9 +390,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 .find(|x| x.0 == t.source && x.1 == t.id)
                                 .map(|x| x.2.clone())
                                 .unwrap_or(format!("{} #{}", t.source.label(), t.id));
-                            egui::ComboBox::from_id_salt(("p5_dyn", i)).selected_text(name).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("p5_dyn", i)).selected_text(trs(name)).show_ui(ui, |ui| {
                                 for (src, id, n) in &dyn_cases {
-                                    if ui.selectable_label(t.source == *src && t.id == *id, n).clicked() {
+                                    if ui.selectable_label(t.source == *src && t.id == *id, trs(n)).clicked() {
                                         t.source = *src;
                                         t.id = *id;
                                     }
@@ -404,15 +407,15 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     if let Some(i) = rm {
                         d.dyn_terms.remove(i);
                     }
-                    if ui.add_enabled(!dyn_cases.is_empty(), egui::Button::new("Add RS / moving term")).clicked() {
+                    if ui.add_enabled(!dyn_cases.is_empty(), egui::Button::new(tr("Add RS / moving term"))).clicked() {
                         let (source, id, _) = dyn_cases[0].clone();
                         d.dyn_terms.push(viewport_poc::moving::DynTerm { source, id, factor: 1.0 });
                     }
                     ui.label(theme::small(
-                        "RS terms enter as \u{b1}|R| and moving-load terms as [min, max]: the combination then has a max and a min result.",
+                        tr("RS terms enter as \u{b1}|R| and moving-load terms as [min, max]: the combination then has a max and a min result."),
                     ));
                     ui.label(theme::small(
-                        "Load-case terms are edited in the Load panel. Envelopes are component-wise (not concurrent).",
+                        tr("Load-case terms are edited in the Load panel. Envelopes are component-wise (not concurrent)."),
                     ));
                 }
             }
@@ -424,9 +427,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     LoadTool::Settlement | LoadTool::NodalMass => !nodes.is_empty(),
                     _ => !members.is_empty(),
                 };
-                apply = ui.add_enabled(ok, egui::Button::new("Apply")).clicked();
-                remove = ui.add_enabled(ok, egui::Button::new("Delete")).clicked();
-                close = ui.button("Close").clicked();
+                apply = ui.add_enabled(ok, egui::Button::new(tr("Apply"))).clicked();
+                remove = ui.add_enabled(ok, egui::Button::new(tr("Delete"))).clicked();
+                close = ui.button(tr("Close")).clicked();
             });
         });
     if let (Some(c), Some(model)) = (reload_combo, app.project.model.as_ref()) {
@@ -620,9 +623,9 @@ pub(crate) fn load_rows(
                 s("Element"),
                 s("Load Case"),
                 s("ΔTy (K)"),
-                u.header("hy", Quantity::Length),
+                u.header(tr("hy"), Quantity::Length),
                 s("ΔTz (K)"),
-                u.header("hz", Quantity::Length),
+                u.header(tr("hz"), Quantity::Length),
             ],
             l.gradients
                 .iter()
@@ -724,7 +727,7 @@ pub(crate) fn load_rows(
                 if a < 3 {
                     u.header(DOF[a], Quantity::Length)
                 } else {
-                    format!("{} (rad)", DOF[a])
+                    trf!("{} (rad)", "{}（rad）", DOF[a])
                 }
             }));
             (h, rows)
@@ -779,8 +782,8 @@ pub(crate) fn result_rows(
         let kind = model.loads().combo_kind(c.combination.0);
         match &c.min {
             Some(mn) => {
-                sets.push((c.name.clone(), format!("{} max", kind.label()), &c.result));
-                sets.push((c.name.clone(), format!("{} min", kind.label()), mn));
+                sets.push((c.name.clone(), trf!("{} max", "{} 最大", kind.label()), &c.result));
+                sets.push((c.name.clone(), trf!("{} min", "{} 最小", kind.label()), mn));
             }
             None => sets.push((c.name.clone(), s(kind.label()), &c.result)),
         }

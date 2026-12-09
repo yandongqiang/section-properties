@@ -74,6 +74,7 @@ use viewport_poc::scene::{ViewportScene, equivalent_rectangle};
 use viewport_poc::selection::SelectionSet;
 
 use super::theme::ViewportPalette;
+use viewport_poc::trf;
 
 /// Floats per interleaved scene vertex: position(3) + normal(3) + colour(4).
 const FLOATS_PER_VERTEX: usize = 10;
@@ -328,8 +329,8 @@ pub fn paint(painter: &egui_glow::Painter, info: &egui::PaintCallbackInfo, geom:
             eprintln!(
                 "[viewport-poc] GPU renderer runtime failure: {e}; falling back to software."
             );
-            inner.pending_message = Some(format!(
-                "GPU renderer failed ({e}); switched to Software renderer."
+            inner.pending_message = Some(trf!(
+                "GPU renderer failed ({e}); switched to Software renderer.", "GPU 渲染器失败 ({e})；已切换到软件渲染器。"
             ));
             inner.renderer = None;
             inner.available = false;
@@ -1732,10 +1733,10 @@ void main() {{\n\
             // Scene geometry buffer + VAO (pos3 + normal3 + colour4).
             let scene_vao = gl
                 .create_vertex_array()
-                .map_err(|e| format!("create VAO failed: {e}"))?;
+                .map_err(|e| trf!("create VAO failed: {e}", "创建 VAO 失败：{e}"))?;
             let vbo = gl
                 .create_buffer()
-                .map_err(|e| format!("create VBO failed: {e}"))?;
+                .map_err(|e| trf!("create VBO failed: {e}", "创建 VBO 失败：{e}"))?;
             gl.bind_vertex_array(Some(scene_vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
             let stride = (FLOATS_PER_VERTEX * std::mem::size_of::<f32>()) as i32;
@@ -1750,10 +1751,10 @@ void main() {{\n\
             // Blit quad buffer + VAO (two NDC triangles => a fullscreen quad).
             let blit_vao = gl
                 .create_vertex_array()
-                .map_err(|e| format!("create blit VAO failed: {e}"))?;
+                .map_err(|e| trf!("create blit VAO failed: {e}", "创建 blit VAO 失败：{e}"))?;
             let blit_vbo = gl
                 .create_buffer()
-                .map_err(|e| format!("create blit VBO failed: {e}"))?;
+                .map_err(|e| trf!("create blit VBO failed: {e}", "创建 blit VBO 失败：{e}"))?;
             let quad: [f32; 12] = [
                 -1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0,
             ];
@@ -1766,23 +1767,23 @@ void main() {{\n\
 
             let fbo = gl
                 .create_framebuffer()
-                .map_err(|e| format!("create FBO failed: {e}"))?;
+                .map_err(|e| trf!("create FBO failed: {e}", "创建 FBO 失败：{e}"))?;
             let color_tex = gl
                 .create_texture()
-                .map_err(|e| format!("create colour texture failed: {e}"))?;
+                .map_err(|e| trf!("create colour texture failed: {e}", "创建颜色纹理失败：{e}"))?;
             let depth_rb = gl
                 .create_renderbuffer()
-                .map_err(|e| format!("create depth renderbuffer failed: {e}"))?;
+                .map_err(|e| trf!("create depth renderbuffer failed: {e}", "创建深度渲染缓冲失败：{e}"))?;
 
             let msaa_fbo = gl
                 .create_framebuffer()
-                .map_err(|e| format!("create MSAA FBO failed: {e}"))?;
+                .map_err(|e| trf!("create MSAA FBO failed: {e}", "创建 MSAA FBO 失败：{e}"))?;
             let msaa_color_rb = gl
                 .create_renderbuffer()
-                .map_err(|e| format!("create MSAA colour renderbuffer failed: {e}"))?;
+                .map_err(|e| trf!("create MSAA colour renderbuffer failed: {e}", "创建 MSAA 颜色渲染缓冲失败：{e}"))?;
             let msaa_depth_rb = gl
                 .create_renderbuffer()
-                .map_err(|e| format!("create MSAA depth renderbuffer failed: {e}"))?;
+                .map_err(|e| trf!("create MSAA depth renderbuffer failed: {e}", "创建 MSAA 深度渲染缓冲失败：{e}"))?;
 
             let max_samples = gl.get_parameter_i32(glow::MAX_SAMPLES);
 
@@ -1909,7 +1910,7 @@ void main() {{\n\
             if status != glow::FRAMEBUFFER_COMPLETE {
                 self.broken = true;
                 self.msaa_built = false;
-                return Err(format!("framebuffer incomplete (0x{status:x})"));
+                return Err(trf!("framebuffer incomplete (0x{status:x})", "帧缓冲不完整 (0x{status:x})"));
             }
             self.broken = false;
             self.msaa_built = false;
@@ -1950,9 +1951,9 @@ void main() {{\n\
                         self.reported_samples = samples;
                     }
                 } else {
-                    self.warn_once(format!(
+                    self.warn_once(trf!(
                         "MSAA {samples}× target incomplete (0x{ms_status:x}); \
-                         using a non-MSAA offscreen target."
+                         using a non-MSAA offscreen target.", "MSAA {samples}× 目标不完整 (0x{ms_status:x})；改用非 MSAA 离屏目标。"
                     ));
                 }
             }
@@ -2166,7 +2167,7 @@ fn compile_shader(gl: &glow::Context, kind: u32, source: &str) -> Result<glow::S
         if !gl.get_shader_compile_status(shader) {
             let log = gl.get_shader_info_log(shader);
             gl.delete_shader(shader);
-            return Err(format!("shader compile error: {log}"));
+            return Err(trf!("shader compile error: {log}", "着色器编译错误：{log}"));
         }
         Ok(shader)
     }
@@ -2194,7 +2195,7 @@ fn link_program(
         if !ok {
             let log = gl.get_program_info_log(program);
             gl.delete_program(program);
-            return Err(format!("program link error: {log}"));
+            return Err(trf!("program link error: {log}", "程序链接错误：{log}"));
         }
         Ok(program)
     }

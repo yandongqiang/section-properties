@@ -22,6 +22,9 @@ use super::super::theme;
 use crate::ViewportApp;
 #[cfg(debug_assertions)]
 use crate::ui::status::BottomTab;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 // ── Modeling operations ─────────────────────────────────────────────────
 
@@ -308,7 +311,7 @@ pub fn run_model_op(
                 ids.extend(m.translate_nodes(&ids.clone(), step, mode).map_err(e)?);
             }
             select.extend(ids.iter().map(|n| SelectionState::Node(*n)));
-            format!("Created {} node(s)", ids.len())
+            trf!("Created {} node(s)", "已建立 {} 个节点", ids.len())
         }
         ModelOp::CreateElements => {
             let a = s.point_from_display(st.vec);
@@ -335,37 +338,37 @@ pub fn run_model_op(
                 ids = m.divide_members(&[id], st.divisions).map_err(e)?;
             }
             select.extend(ids.iter().map(|x| SelectionState::Member(*x)));
-            format!("Created {} element(s)", ids.len())
+            trf!("Created {} element(s)", "已建立 {} 个单元", ids.len())
         }
         ModelOp::TranslateNodes => {
             let n = m.translate_nodes(&nodes, vec_g, mode).map_err(e)?;
             select.extend(n.iter().map(|x| SelectionState::Node(*x)));
-            format!("{what} {} node(s)", nodes.len())
+            trf!("{what} {} node(s)", "{what} {} 个节点", nodes.len())
         }
         ModelOp::TranslateElements => {
             let n = m.translate_members(&elems, vec_g, mode).map_err(e)?;
             select.extend(n.iter().map(|x| SelectionState::Member(*x)));
-            format!("{what} {} element(s)", elems.len())
+            trf!("{what} {} element(s)", "{what} {} 个单元", elems.len())
         }
         ModelOp::RotateNodes => {
             m.rotate_nodes(&nodes, point_g, axis_g, st.angle_deg, mode)
                 .map_err(e)?;
-            format!("Rotated {} node(s) by {}°", nodes.len(), st.angle_deg)
+            trf!("Rotated {} node(s) by {}°", "已旋转 {} 个节点，角度 {}°", nodes.len(), st.angle_deg)
         }
         ModelOp::RotateElements => {
             m.rotate_members(&elems, point_g, axis_g, st.angle_deg, mode)
                 .map_err(e)?;
-            format!("Rotated {} element(s) by {}°", elems.len(), st.angle_deg)
+            trf!("Rotated {} element(s) by {}°", "已旋转 {} 个单元，角度 {}°", elems.len(), st.angle_deg)
         }
         ModelOp::MirrorNodes => {
             m.mirror_nodes(&nodes, plane_pt, axis_g, st.copy)
                 .map_err(e)?;
-            format!("Mirrored {} node(s)", nodes.len())
+            trf!("Mirrored {} node(s)", "已镜像 {} 个节点", nodes.len())
         }
         ModelOp::MirrorElements => {
             m.mirror_members(&elems, plane_pt, axis_g, st.copy)
                 .map_err(e)?;
-            format!("Mirrored {} element(s)", elems.len())
+            trf!("Mirrored {} element(s)", "已镜像 {} 个单元", elems.len())
         }
         ModelOp::ScaleNodes => {
             // Scaling is about the centre along the *active* system's axes;
@@ -380,14 +383,14 @@ pub fn run_model_op(
                 );
             }
             m.scale_nodes(&nodes, point_g, st.factors).map_err(e)?;
-            format!("Scaled {} node(s)", nodes.len())
+            trf!("Scaled {} node(s)", "已缩放 {} 个节点", nodes.len())
         }
         ModelOp::DivideNodes => {
             let n = m
                 .divide_nodes(nodes[0], nodes[1], st.divisions)
                 .map_err(e)?;
-            format!(
-                "Created {} node(s) between N{} and N{}",
+            trf!(
+                "Created {} node(s) between N{} and N{}", "已建立 {} 个节点，位于 N{} 与 N{} 之间",
                 n.len(),
                 nodes[0].0,
                 nodes[1].0
@@ -396,8 +399,8 @@ pub fn run_model_op(
         ModelOp::DivideElements => {
             let n = m.divide_members(&elems, st.divisions).map_err(e)?;
             select.extend(n.iter().map(|x| SelectionState::Member(*x)));
-            format!(
-                "Divided {} element(s) into {} parts",
+            trf!(
+                "Divided {} element(s) into {} parts", "已将 {} 个单元分割为 {} 段",
                 elems.len(),
                 st.divisions
             )
@@ -412,26 +415,26 @@ pub fn run_model_op(
             if removed.is_empty() {
                 return Err("No coincident nodes within the tolerance".into());
             }
-            format!("Merged {} node(s)", removed.len())
+            trf!("Merged {} node(s)", "已合并 {} 个节点", removed.len())
         }
         ModelOp::MergeElements => {
             let removed = m.merge_members(&elems).map_err(e)?;
-            format!("Merged {} element(s)", removed.len())
+            trf!("Merged {} element(s)", "已合并 {} 个单元", removed.len())
         }
         ModelOp::IntersectElements => {
             let n = m.intersect_members(&elems, len(st.tolerance)).map_err(e)?;
-            format!("Intersected elements: {n} new node(s)")
+            trf!("Intersected elements: {n} new node(s)", "交叉分割单元：新增 {n} 个节点")
         }
         ModelOp::RenumberNodes => {
             m.renumber_nodes(st.order, st.start);
             renumbered = true;
-            format!("Renumbered nodes ({}) from {}", st.order.label(), st.start)
+            trf!("Renumbered nodes ({}) from {}", "节点已重新编号（{}），起始号 {}", st.order.label(), st.start)
         }
         ModelOp::RenumberElements => {
             m.renumber_members(st.order, st.start);
             renumbered = true;
-            format!(
-                "Renumbered elements ({}) from {}",
+            trf!(
+                "Renumbered elements ({}) from {}", "单元已重新编号（{}），起始号 {}",
                 st.order.label(),
                 st.start
             )
@@ -439,19 +442,19 @@ pub fn run_model_op(
         ModelOp::CompactNodes => {
             m.compact_node_ids(st.start);
             renumbered = true;
-            format!("Compacted node numbers from {}", st.start)
+            trf!("Compacted node numbers from {}", "节点已紧凑编号，起始号 {}", st.start)
         }
         ModelOp::CompactElements => {
             m.compact_member_ids(st.start);
             renumbered = true;
-            format!("Compacted element numbers from {}", st.start)
+            trf!("Compacted element numbers from {}", "单元已紧凑编号，起始号 {}", st.start)
         }
         ModelOp::RemoveDuplicates => {
             let r = m.remove_duplicate_members();
             if r.is_empty() {
                 return Err("No duplicate elements found".into());
             }
-            format!("Removed {} duplicate element(s)", r.len())
+            trf!("Removed {} duplicate element(s)", "已删除 {} 个重复单元", r.len())
         }
         ModelOp::ChangeElementParams => {
             let change = ElementParamChange {
@@ -472,7 +475,7 @@ pub fn run_model_op(
                 return Err("Choose at least one parameter to change".into());
             }
             m.change_member_params(&elems, &change).map_err(e)?;
-            format!("Changed parameters of {} element(s)", elems.len())
+            trf!("Changed parameters of {} element(s)", "已修改 {} 个单元的参数", elems.len())
         }
     };
     if m.revision() == model.revision() {
@@ -499,7 +502,7 @@ fn parse_cell(text: &str) -> Result<f64, String> {
     t.parse::<f64>()
         .ok()
         .filter(|v| v.is_finite())
-        .ok_or_else(|| format!("'{t}' is not a number"))
+        .ok_or_else(|| trf!("'{t}' is not a number", "'{t}' 不是数字"))
 }
 
 /// Edit coordinate column `axis` (0..3, display units / active system) of
@@ -513,7 +516,7 @@ pub fn apply_node_cell(
     let s = model.settings();
     let n = model
         .node(id)
-        .ok_or_else(|| format!("Node {} not found", id.0))?;
+        .ok_or_else(|| trf!("Node {} not found", "未找到节点 {}", id.0))?;
     let mut d = s.coord_to_display([n.x, n.y, n.z]);
     let v = parse_cell(text)?;
     if (d[axis] - v).abs() <= 1e-12 * v.abs().max(1.0) {
@@ -528,7 +531,7 @@ pub fn apply_node_cell(
     for mem in m.members() {
         if (mem.node_i == id || mem.node_j == id) && m.member_length(mem.id).unwrap_or(0.0) < 1e-12
         {
-            return Err(format!("Element {} would have zero length", mem.id.0));
+            return Err(trf!("Element {} would have zero length", "单元 {} 长度将为零", mem.id.0));
         }
     }
     Ok((m.revision() != model.revision()).then_some(m))
@@ -543,11 +546,11 @@ pub fn apply_element_cell(
 ) -> Result<Option<EditModel>, String> {
     let mem = model
         .member(id)
-        .ok_or_else(|| format!("Element {} not found", id.0))?;
+        .ok_or_else(|| trf!("Element {} not found", "未找到单元 {}", id.0))?;
     let n: u32 = text
         .trim()
         .parse()
-        .map_err(|_| format!("'{}' is not a node number", text.trim()))?;
+        .map_err(|_| trf!("'{}' is not a node number", "'{}' 不是节点号", text.trim()))?;
     let (mut i, mut j) = (mem.node_i, mem.node_j);
     if col == 0 {
         i = NodeId(n);
@@ -590,7 +593,7 @@ pub fn table_add_element(
         t.trim()
             .parse::<u32>()
             .map(NodeId)
-            .map_err(|_| format!("'{}' is not a node number", t.trim()))
+            .map_err(|_| trf!("'{}' is not a node number", "'{}' 不是节点号", t.trim()))
     };
     let (i, j) = (parse(&texts[0])?, parse(&texts[1])?);
     let mut m = model.clone();
@@ -610,8 +613,8 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
     for &n in sel.nodes() {
         let Some(node) = model.node(n) else { continue };
         let d = s.coord_to_display([node.x, node.y, node.z]);
-        out.push_str(&format!(
-            "Node {}  ({}) [{}]: {}, {}, {}\n",
+        out.push_str(&trf!(
+            "Node {}  ({}) [{}]: {}, {}, {}\n", "节点 {}  （{}）[{}]：{}, {}, {}\n",
             n.0,
             s.coord_mode.label(),
             lu,
@@ -625,8 +628,8 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
             .filter(|m| m.node_i == n || m.node_j == n)
             .map(|m| m.id.0.to_string())
             .collect();
-        out.push_str(&format!(
-            "  Connected elements: {}\n",
+        out.push_str(&trf!(
+            "  Connected elements: {}\n", "  连接单元：{}\n",
             if conn.is_empty() {
                 "-".into()
             } else {
@@ -634,12 +637,12 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
             }
         ));
         if let Some(sp) = model.support(n) {
-            out.push_str(&format!("  Support: {}\n", sp.label()));
+            out.push_str(&trf!("  Support: {}\n", "  支承：{}\n", sp.label()));
         }
         for (ln, l, c) in model.nodal_loads_all() {
             if *ln == n {
-                out.push_str(&format!(
-                    "  Nodal load [{}] ({}, {}): F = ({}, {}, {})  M = ({}, {}, {})\n",
+                out.push_str(&trf!(
+                    "  Nodal load [{}] ({}, {}): F = ({}, {}, {})  M = ({}, {}, {})\n", "  节点荷载 [{}]（{}, {}）：F = ({}, {}, {})  M = ({}, {}, {})\n",
                     model.load_case(*c).map(|c| c.name.as_str()).unwrap_or("?"),
                     u.label(Quantity::Force),
                     u.label(Quantity::Moment),
@@ -655,8 +658,8 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
     }
     for &e in sel.members() {
         let Some(m) = model.member(e) else { continue };
-        out.push_str(&format!(
-            "Element {}  BEAM  nodes {} → {}  L = {} {}\n",
+        out.push_str(&trf!(
+            "Element {}  BEAM  nodes {} → {}  L = {} {}\n", "单元 {}  BEAM  节点 {} → {}  L = {} {}\n",
             e.0,
             m.node_i.0,
             m.node_j.0,
@@ -664,8 +667,8 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
             lu
         ));
         let sec = &m.section;
-        out.push_str(&format!(
-            "  E = {} {}  A = {} {}  Iy = {}  Iz = {}  J = {} {}  ρ = {} kg/m³\n",
+        out.push_str(&trf!(
+            "  E = {} {}  A = {} {}  Iy = {}  Iz = {}  J = {} {}  ρ = {} kg/m³\n", "  E = {} {}  A = {} {}  Iy = {}  Iz = {}  J = {} {}  ρ = {} kg/m³\n",
             f(sec.E(), Quantity::Stress),
             u.label(Quantity::Stress),
             f(sec.area(), Quantity::Area),
@@ -676,8 +679,8 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
             u.label(Quantity::Inertia),
             fmt_num(m.density)
         ));
-        out.push_str(&format!(
-            "  β = {}°  Ref vector (GCS): ({}, {}, {})  Releases: {}\n",
+        out.push_str(&trf!(
+            "  β = {}°  Ref vector (GCS): ({}, {}, {})  Releases: {}\n", "  β = {}°  参考向量（GCS）：({}, {}, {})  约束释放：{}\n",
             model.member_beta(e).map(fmt_num).unwrap_or_else(|| "-".into()),
             fmt_num(m.ref_vec[0]),
             fmt_num(m.ref_vec[1]),
@@ -686,8 +689,8 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
         ));
         for (lm, l, _) in model.member_uniform_loads_all() {
             if *lm == e {
-                out.push_str(&format!(
-                    "  Uniform load ({}): q = ({}, {}, {})\n",
+                out.push_str(&trf!(
+                    "  Uniform load ({}): q = ({}, {}, {})\n", "  均布荷载（{}）：q = ({}, {}, {})\n",
                     u.label(Quantity::ForcePerLength),
                     f(l.qx, Quantity::ForcePerLength),
                     f(l.qy, Quantity::ForcePerLength),
@@ -697,8 +700,8 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
         }
         for (lm, l, _) in model.member_point_loads_all() {
             if *lm == e {
-                out.push_str(&format!(
-                    "  Point load at x/L = {} ({}): P = ({}, {}, {})\n",
+                out.push_str(&trf!(
+                    "  Point load at x/L = {} ({}): P = ({}, {}, {})\n", "  集中荷载 x/L = {}（{}）：P = ({}, {}, {})\n",
                     fmt_num(l.xi),
                     u.label(Quantity::Force),
                     f(l.fx, Quantity::Force),
@@ -718,7 +721,7 @@ pub fn query_text(model: &EditModel, sel: &SelectionSet) -> String {
 /// (GCS) directions — the Civil NX default — and in UCS mode this is said
 /// explicitly so the user does not assume UCS components.
 pub(crate) fn nodal_load_heading(app: &ViewportApp, ui: &mut egui::Ui) {
-    ui.label(nodal_load_heading_text(app.display_settings().coord_mode));
+    ui.label(trs(nodal_load_heading_text(app.display_settings().coord_mode)));
 }
 
 /// Text of [`nodal_load_heading`].
@@ -803,7 +806,7 @@ impl ViewportApp {
     /// Replace the project display settings as one undo step.
     pub(crate) fn apply_settings(&mut self, s: ProjectSettings, label: &str) {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         if *model.settings() == s {
@@ -839,7 +842,7 @@ impl ViewportApp {
             CoordMode::Gcs => CoordMode::Ucs,
             CoordMode::Ucs => CoordMode::Gcs,
         };
-        let label = format!("Coordinate system: {}", s.coord_mode.label());
+        let label = trf!("Coordinate system: {}", "坐标系：{}", s.coord_mode.label());
         self.apply_settings(s, &label);
     }
 
@@ -855,7 +858,7 @@ impl ViewportApp {
             return;
         };
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         match run_model_op(model, &st, &self.selected) {
@@ -884,7 +887,7 @@ impl ViewportApp {
                 self.messages.push(AppMessage::info(label));
             }
             Ok(None) => {}
-            Err(e) => self.messages.push(AppMessage::error(format!("Table: {e}"))),
+            Err(e) => self.messages.push(AppMessage::error(trf!("Table: {e}", "表格：{e}"))),
         }
     }
 }
@@ -895,7 +898,7 @@ impl ViewportApp {
 pub fn status_units(app: &mut ViewportApp, ui: &mut egui::Ui) {
     if app.project.model.is_none() {
         let weak = ui.visuals().weak_text_color();
-        ui.label(theme::body("GCS").color(weak));
+        ui.label(theme::body(tr("GCS")).color(weak));
         ui.label(theme::body("m").color(weak));
         ui.label(theme::body("N").color(weak));
         return;
@@ -904,8 +907,8 @@ pub fn status_units(app: &mut ViewportApp, ui: &mut egui::Ui) {
     // Right-to-left layout: rightmost first.
     let mut next = s;
     let cs = ui
-        .selectable_label(s.coord_mode == CoordMode::Ucs, s.coord_mode.label())
-        .on_hover_text("Coordinate system for display / input — click to switch GCS ⇄ UCS");
+        .selectable_label(s.coord_mode == CoordMode::Ucs, trs(s.coord_mode.label()))
+        .on_hover_text(tr("Coordinate system for display / input — click to switch GCS ⇄ UCS"));
     if cs.clicked() {
         next.coord_mode = match s.coord_mode {
             CoordMode::Gcs => CoordMode::Ucs,
@@ -914,29 +917,29 @@ pub fn status_units(app: &mut ViewportApp, ui: &mut egui::Ui) {
     }
     egui::ComboBox::from_id_salt("nx_status_length")
         .width(46.0)
-        .selected_text(s.units.length.symbol())
+        .selected_text(trs(s.units.length.symbol()))
         .show_ui(ui, |ui| {
             for l in LengthUnit::ALL {
-                ui.selectable_value(&mut next.units.length, l, l.symbol());
+                ui.selectable_value(&mut next.units.length, l, trs(l.symbol()));
             }
         })
         .response
-        .on_hover_text("Length unit");
+        .on_hover_text(tr("Length unit"));
     egui::ComboBox::from_id_salt("nx_status_force")
         .width(46.0)
-        .selected_text(s.units.force.symbol())
+        .selected_text(trs(s.units.force.symbol()))
         .show_ui(ui, |ui| {
             for f in ForceUnit::ALL {
-                ui.selectable_value(&mut next.units.force, f, f.symbol());
+                ui.selectable_value(&mut next.units.force, f, trs(f.symbol()));
             }
         })
         .response
-        .on_hover_text("Force unit");
+        .on_hover_text(tr("Force unit"));
     if next != s {
         let label = if next.coord_mode != s.coord_mode {
-            format!("Coordinate system: {}", next.coord_mode.label())
+            trf!("Coordinate system: {}", "坐标系：{}", next.coord_mode.label())
         } else {
-            format!("Unit system: {}", next.units.summary())
+            trf!("Unit system: {}", "单位体系：{}", next.units.summary())
         };
         app.apply_settings(next, &label);
     }
@@ -959,7 +962,7 @@ fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let mut ok = false;
     let mut cancel = false;
-    egui::Window::new("Unit System")
+    egui::Window::new(tr("Unit System"))
         .id(egui::Id::new("nx_unit_dialog"))
         .collapsible(false)
         .resizable(false)
@@ -970,16 +973,16 @@ fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                 .num_columns(2)
                 .spacing([16.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Length");
+                    ui.label(tr("Length"));
                     unit_radio(ui, &mut draft.length, &LengthUnit::ALL, |u| u.symbol());
                     ui.end_row();
-                    ui.label("Force (Mass)");
+                    ui.label(tr("Force (Mass)"));
                     unit_radio(ui, &mut draft.force, &ForceUnit::ALL, |u| u.symbol());
                     ui.end_row();
-                    ui.label("Heat");
+                    ui.label(tr("Heat"));
                     unit_radio(ui, &mut draft.heat, &HeatUnit::ALL, |u| u.symbol());
                     ui.end_row();
-                    ui.label("Temperature");
+                    ui.label(tr("Temperature"));
                     unit_radio(ui, &mut draft.temperature, &TemperatureUnit::ALL, |u| {
                         u.symbol()
                     });
@@ -987,8 +990,8 @@ fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                 });
             ui.separator();
             ui.label(
-                theme::small(format!(
-                    "Moment {}  ·  Distributed {}  ·  Stress {}  ·  Density kg/m³ (fixed)",
+                theme::small(trf!(
+                    "Moment {}  ·  Distributed {}  ·  Stress {}  ·  Density kg/m³ (fixed)", "弯矩 {}  ·  分布荷载 {}  ·  应力 {}  ·  密度 kg/m³（固定）",
                     draft.label(Quantity::Moment),
                     draft.label(Quantity::ForcePerLength),
                     draft.label(Quantity::Stress)
@@ -996,17 +999,17 @@ fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                 .color(ui.visuals().weak_text_color()),
             );
             ui.label(
-                theme::small("The model is stored in SI; units change display and input only.")
+                theme::small(tr("The model is stored in SI; units change display and input only."))
                     .color(ui.visuals().weak_text_color()),
             );
             ui.horizontal(|ui| {
-                if ui.button("OK").clicked() {
+                if ui.button(tr("OK")).clicked() {
                     ok = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     cancel = true;
                 }
-                if ui.button("SI (N, m)").clicked() {
+                if ui.button(tr("SI (N, m)")).clicked() {
                     draft = UnitSystem::SI;
                 }
             });
@@ -1014,7 +1017,7 @@ fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     if ok {
         let mut s = app.settings_now();
         s.units = draft;
-        app.apply_settings(s, &format!("Unit system: {}", draft.summary()));
+        app.apply_settings(s, &trf!("Unit system: {}", "单位体系：{}", draft.summary()));
     }
     app.p2.unit_dialog = if ok || cancel || !open {
         None
@@ -1031,13 +1034,13 @@ fn unit_radio<T: Copy + PartialEq>(
 ) {
     ui.horizontal(|ui| {
         for &u in all {
-            ui.radio_value(value, u, sym(u));
+            ui.radio_value(value, u, trs(sym(u)));
         }
     });
 }
 
 fn vec_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3) {
-    ui.label(label);
+    ui.label(trs(label));
     ui.horizontal(|ui| {
         for c in v.iter_mut() {
             ui.add(egui::DragValue::new(c).speed(0.1).max_decimals(6));
@@ -1054,7 +1057,7 @@ fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     let lu = units.label(Quantity::Length);
     let mut open = true;
     let (mut ok, mut cancel, mut reset) = (false, false, false);
-    egui::Window::new("Define UCS")
+    egui::Window::new(tr("Define UCS"))
         .id(egui::Id::new("nx_ucs_dialog"))
         .collapsible(false)
         .resizable(false)
@@ -1062,11 +1065,11 @@ fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.radio_value(&mut d.three_points, false, "X-Y plane: origin + angle");
-                ui.radio_value(&mut d.three_points, true, "Three points");
+                ui.radio_value(&mut d.three_points, false, tr("X-Y plane: origin + angle"));
+                ui.radio_value(&mut d.three_points, true, tr("Three points"));
             });
             ui.label(
-                theme::small(format!("Points in GCS ({lu})")).color(ui.visuals().weak_text_color()),
+                theme::small(trf!("Points in GCS ({lu})", "GCS 中的点（{lu}）")).color(ui.visuals().weak_text_color()),
             );
             egui::Grid::new("nx_ucs_grid")
                 .num_columns(2)
@@ -1077,16 +1080,16 @@ fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                         vec_row(ui, "Point on +x", &mut d.on_x);
                         vec_row(ui, "Point in x-y (+y side)", &mut d.in_xy);
                     } else {
-                        ui.label("Angle about Z (°)");
+                        ui.label(tr("Angle about Z (°)"));
                         ui.add(egui::DragValue::new(&mut d.angle_deg).speed(1.0));
                         ui.end_row();
                     }
                 });
-            ui.checkbox(&mut d.activate, "Switch display / input to UCS");
+            ui.checkbox(&mut d.activate, tr("Switch display / input to UCS"));
             ui.horizontal(|ui| {
-                ok = ui.button("OK").clicked();
-                cancel = ui.button("Cancel").clicked();
-                reset = ui.button("Reset to GCS").clicked();
+                ok = ui.button(tr("OK")).clicked();
+                cancel = ui.button(tr("Cancel")).clicked();
+                reset = ui.button(tr("Reset to GCS")).clicked();
             });
         });
     let si = |v: Vec3| v.map(|c| units.from_display(Quantity::Length, c));
@@ -1107,7 +1110,7 @@ fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             Err(e) => {
                 app.messages
-                    .push(AppMessage::error(format!("Define UCS: {e}")));
+                    .push(AppMessage::error(trf!("Define UCS: {e}", "定义 UCS：{e}")));
                 ok = false;
             }
         }
@@ -1135,12 +1138,12 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let mut apply = false;
     let mut close = false;
-    let sel_txt = format!(
-        "Selection: {} node(s), {} element(s)",
+    let sel_txt = trf!(
+        "Selection: {} node(s), {} element(s)", "选择：{} 个节点，{} 个单元",
         app.selected.node_count(),
         app.selected.member_count()
     );
-    egui::Window::new("Node / Element")
+    egui::Window::new(tr("Node / Element"))
         .id(egui::Id::new("nx_op_window"))
         .collapsible(true)
         .resizable(false)
@@ -1149,10 +1152,10 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             egui::ComboBox::from_id_salt("nx_op_kind")
                 .width(240.0)
-                .selected_text(st.op.label())
+                .selected_text(trs(st.op.label()))
                 .show_ui(ui, |ui| {
                     for op in ModelOp::ALL {
-                        ui.selectable_value(&mut st.op, op, op.label());
+                        ui.selectable_value(&mut st.op, op, trs(op.label()));
                     }
                 });
             ui.label(
@@ -1162,10 +1165,10 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.separator();
             if st.op.copyable() {
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut st.copy, false, "Move");
-                    ui.radio_value(&mut st.copy, true, "Copy");
+                    ui.radio_value(&mut st.copy, false, tr("Move"));
+                    ui.radio_value(&mut st.copy, true, tr("Copy"));
                     if st.copy && !matches!(st.op, ModelOp::MirrorNodes | ModelOp::MirrorElements) {
-                        ui.label("Number of times");
+                        ui.label(tr("Number of times"));
                         ui.add(egui::DragValue::new(&mut st.times).range(1..=1000));
                     }
                 });
@@ -1178,8 +1181,8 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                apply = ui.button("Apply").clicked();
-                close = ui.button("Close").clicked();
+                apply = ui.button(tr("Apply")).clicked();
+                close = ui.button(tr("Close")).clicked();
             });
         });
     app.p2.op_window = if open && !close { Some(st) } else { None };
@@ -1191,68 +1194,68 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
 fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
     match st.op {
         ModelOp::CreateNodes => {
-            vec_row(ui, &format!("Coordinates ({lu})"), &mut st.vec);
-            ui.label("Copies");
+            vec_row(ui, &trf!("Coordinates ({lu})", "坐标（{lu}）"), &mut st.vec);
+            ui.label(tr("Copies"));
             ui.horizontal(|ui| {
                 ui.checkbox(&mut st.copy, "");
                 ui.add_enabled(st.copy, egui::DragValue::new(&mut st.times).range(1..=1000));
             });
             ui.end_row();
             if st.copy {
-                vec_row(ui, &format!("Distance dx, dy, dz ({lu})"), &mut st.point);
+                vec_row(ui, &trf!("Distance dx, dy, dz ({lu})", "间距 dx, dy, dz（{lu}）"), &mut st.point);
             }
         }
         ModelOp::CreateElements => {
-            vec_row(ui, &format!("Node i point ({lu})"), &mut st.vec);
-            vec_row(ui, &format!("Node j point ({lu})"), &mut st.point);
-            ui.label("Divisions");
+            vec_row(ui, &trf!("Node i point ({lu})", "节点 i 坐标（{lu}）"), &mut st.vec);
+            vec_row(ui, &trf!("Node j point ({lu})", "节点 j 坐标（{lu}）"), &mut st.point);
+            ui.label(tr("Divisions"));
             ui.add(egui::DragValue::new(&mut st.divisions).range(1..=1000));
             ui.end_row();
         }
         ModelOp::TranslateNodes | ModelOp::TranslateElements => {
-            vec_row(ui, &format!("dx, dy, dz ({lu})"), &mut st.vec);
+            vec_row(ui, &trf!("dx, dy, dz ({lu})", "dx, dy, dz（{lu}）"), &mut st.vec);
             copy_attrs_row(ui, st);
         }
         ModelOp::RotateNodes | ModelOp::RotateElements => {
-            vec_row(ui, &format!("Axis point ({lu})"), &mut st.point);
+            vec_row(ui, &trf!("Axis point ({lu})", "轴上一点（{lu}）"), &mut st.point);
             axis_row(ui, "Axis", &mut st.axis, false);
-            ui.label("Angle (°)");
+            ui.label(tr("Angle (°)"));
             ui.add(egui::DragValue::new(&mut st.angle_deg).speed(1.0));
             ui.end_row();
             copy_attrs_row(ui, st);
         }
         ModelOp::MirrorNodes | ModelOp::MirrorElements => {
             axis_row(ui, "Plane", &mut st.axis, true);
-            ui.label(format!("Plane offset ({lu})"));
+            ui.label(trf!("Plane offset ({lu})", "平面偏移（{lu}）"));
             ui.add(egui::DragValue::new(&mut st.plane_offset).speed(0.1));
             ui.end_row();
         }
         ModelOp::ScaleNodes => {
-            vec_row(ui, &format!("Centre ({lu})"), &mut st.point);
+            vec_row(ui, &trf!("Centre ({lu})", "中心（{lu}）"), &mut st.point);
             vec_row(ui, "Factors x, y, z", &mut st.factors);
         }
         ModelOp::DivideNodes | ModelOp::DivideElements => {
-            ui.label("Number of divisions");
+            ui.label(tr("Number of divisions"));
             ui.add(egui::DragValue::new(&mut st.divisions).range(2..=1000));
             ui.end_row();
         }
         ModelOp::MergeNodes => {
-            ui.label(format!("Tolerance ({lu})"));
+            ui.label(trf!("Tolerance ({lu})", "容许误差（{lu}）"));
             ui.add(
                 egui::DragValue::new(&mut st.tolerance)
                     .speed(0.001)
                     .range(0.0..=1e6),
             );
             ui.end_row();
-            ui.label("Scope");
+            ui.label(tr("Scope"));
             ui.horizontal(|ui| {
-                ui.radio_value(&mut st.merge_all, true, "All nodes");
-                ui.radio_value(&mut st.merge_all, false, "Selected nodes");
+                ui.radio_value(&mut st.merge_all, true, tr("All nodes"));
+                ui.radio_value(&mut st.merge_all, false, tr("Selected nodes"));
             });
             ui.end_row();
         }
         ModelOp::IntersectElements => {
-            ui.label(format!("Tolerance ({lu})"));
+            ui.label(trf!("Tolerance ({lu})", "容许误差（{lu}）"));
             ui.add(
                 egui::DragValue::new(&mut st.tolerance)
                     .speed(0.001)
@@ -1261,12 +1264,12 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             ui.end_row();
         }
         ModelOp::RenumberNodes | ModelOp::RenumberElements => {
-            ui.label("Sort order");
+            ui.label(tr("Sort order"));
             egui::ComboBox::from_id_salt("nx_op_order")
-                .selected_text(st.order.label())
+                .selected_text(trs(st.order.label()))
                 .show_ui(ui, |ui| {
                     for o in NumberingOrder::ALL {
-                        ui.selectable_value(&mut st.order, o, o.label());
+                        ui.selectable_value(&mut st.order, o, trs(o.label()));
                     }
                 });
             ui.end_row();
@@ -1284,42 +1287,42 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             ui.end_row();
         }
         ModelOp::ChangeElementParams => {
-            ui.label("Direction");
-            ui.checkbox(&mut st.reverse, "Reverse (swap i / j)");
+            ui.label(tr("Direction"));
+            ui.checkbox(&mut st.reverse, tr("Reverse (swap i / j)"));
             ui.end_row();
-            ui.checkbox(&mut st.set_beta, "Beta angle β (°)");
+            ui.checkbox(&mut st.set_beta, tr("Beta angle β (°)"));
             ui.horizontal(|ui| {
                 ui.add_enabled(st.set_beta, egui::DragValue::new(&mut st.beta).speed(1.0).range(-180.0..=180.0));
-                ui.label(theme::small("Civil NX: β = 0 → local z up (section depth vertical)"));
+                ui.label(theme::small(tr("Civil NX: β = 0 → local z up (section depth vertical)")));
             });
             ui.end_row();
-            ui.checkbox(&mut st.set_ref_vec, "Reference vector (solver, local x-y plane)");
+            ui.checkbox(&mut st.set_ref_vec, tr("Reference vector (solver, local x-y plane)"));
             ui.horizontal(|ui| {
                 for c in st.ref_vec.iter_mut() {
                     ui.add_enabled(st.set_ref_vec, egui::DragValue::new(c).speed(0.1));
                 }
             });
             ui.end_row();
-            ui.checkbox(&mut st.set_density, "Density (kg/m³)");
+            ui.checkbox(&mut st.set_density, tr("Density (kg/m³)"));
             ui.add_enabled(
                 st.set_density,
                 egui::DragValue::new(&mut st.density).speed(10.0),
             );
             ui.end_row();
-            ui.checkbox(&mut st.set_releases, "End releases");
+            ui.checkbox(&mut st.set_releases, tr("End releases"));
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(st.set_releases, |ui| {
                     for (k, name) in ["i-Rx", "i-Ry", "i-Rz"].iter().enumerate() {
-                        ui.checkbox(&mut st.releases[k], *name);
+                        ui.checkbox(&mut st.releases[k], trs(*name));
                     }
                     for (k, name) in ["j-Rx", "j-Ry", "j-Rz"].iter().enumerate() {
-                        ui.checkbox(&mut st.releases[k + 3], *name);
+                        ui.checkbox(&mut st.releases[k + 3], trs(*name));
                     }
                 });
             });
             ui.end_row();
             let mut use_sec = st.section_from.is_some();
-            ui.checkbox(&mut use_sec, "Section from element");
+            ui.checkbox(&mut use_sec, tr("Section from element"));
             let mut id = st.section_from.unwrap_or(0);
             ui.add_enabled(use_sec, egui::DragValue::new(&mut id));
             st.section_from = use_sec.then_some(id);
@@ -1330,30 +1333,30 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
 
 /// "Also copy supports and loads" (only meaningful for copies).
 fn copy_attrs_row(ui: &mut egui::Ui, st: &mut ModelOpState) {
-    ui.label("Attributes");
+    ui.label(tr("Attributes"));
     ui.add_enabled(
         st.copy,
-        egui::Checkbox::new(&mut st.copy_attrs, "Also copy supports and loads"),
+        egui::Checkbox::new(&mut st.copy_attrs, tr("Also copy supports and loads")),
     )
     .on_hover_text(
-        "New nodes get the source node's support and nodal loads (rotated with the copy); \
-         copied elements get the source element's member loads. Off by default.",
+        tr("New nodes get the source node's support and nodal loads (rotated with the copy); \
+         copied elements get the source element's member loads. Off by default."),
     );
     ui.end_row();
 }
 
 fn axis_row(ui: &mut egui::Ui, label: &str, axis: &mut Axis, plane: bool) {
-    ui.label(label);
+    ui.label(trs(label));
     ui.horizontal(|ui| {
         for a in Axis::ALL {
-            ui.radio_value(axis, a, if plane { a.plane_label() } else { a.label() });
+            ui.radio_value(axis, a, trs(if plane { a.plane_label() } else { a.label() }));
         }
     });
     ui.end_row();
 }
 
 fn start_row(ui: &mut egui::Ui, start: &mut u32) {
-    ui.label("Start number");
+    ui.label(tr("Start number"));
     ui.add(egui::DragValue::new(start).range(0..=1_000_000));
     ui.end_row();
 }
@@ -1369,7 +1372,7 @@ fn query_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .map(|m| query_text(m, &app.selected))
         .unwrap_or_else(|| "No model loaded".into());
     let mut open = true;
-    egui::Window::new("Query")
+    egui::Window::new(tr("Query"))
         .id(egui::Id::new("nx_query_window"))
         .default_pos(egui::pos2(300.0, 160.0))
         .default_width(420.0)
@@ -1407,7 +1410,7 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
             "Type".into(),
             "Node i".into(),
             "Node j".into(),
-            u.header("Length", Quantity::Length),
+            u.header(tr("Length"), Quantity::Length),
             "Releases".into(),
             String::new(),
         ]
@@ -1456,7 +1459,7 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
         .spacing([14.0, 2.0])
         .show(ui, |ui| {
             for h in &header {
-                ui.strong(h.as_str());
+                ui.strong(trs(h.as_str()));
             }
             ui.end_row();
             for (id, cells) in &rows {
@@ -1489,7 +1492,7 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
                     } else if editable(c) {
                         let r = ui
                             .add(egui::Label::new(theme::mono(text)).sense(egui::Sense::click()))
-                            .on_hover_text("Click to edit");
+                            .on_hover_text(tr("Click to edit"));
                         if r.clicked() {
                             cell = Some(CellEdit {
                                 row: *id,
@@ -1502,13 +1505,13 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
                         ui.label(theme::mono(text).color(ui.visuals().weak_text_color()));
                     }
                 }
-                if ui.small_button("Del").on_hover_text("Delete row").clicked() {
+                if ui.small_button(tr("Del")).on_hover_text(tr("Delete row")).clicked() {
                     delete = Some(*id);
                 }
                 ui.end_row();
             }
             // New row.
-            ui.label(theme::small("new"));
+            ui.label(theme::small(tr("new")));
             let n_inputs = if nodes { 3 } else { 2 };
             for c in 0..cells_before_inputs(nodes) {
                 let _ = c;
@@ -1529,16 +1532,16 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
                 ui.label("");
                 ui.label("");
             }
-            if ui.button("Add").clicked() {
+            if ui.button(tr("Add")).clicked() {
                 let Some(model) = app.project.model.as_ref() else {
                     return;
                 };
                 let res = if nodes {
                     table_add_node(model, &app.p2.new_row)
-                        .map(|(m, id)| (m, format!("Table: add node {}", id.0)))
+                        .map(|(m, id)| (m, trf!("Table: add node {}", "表格：添加节点 {}", id.0)))
                 } else {
                     table_add_element(model, &app.p2.new_row)
-                        .map(|(m, id)| (m, format!("Table: add element {}", id.0)))
+                        .map(|(m, id)| (m, trf!("Table: add element {}", "表格：添加单元 {}", id.0)))
                 };
                 match res {
                     Ok((m, label)) => {
@@ -1546,16 +1549,16 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
                         app.messages.push(AppMessage::info(label));
                         app.p2.new_row = Default::default();
                     }
-                    Err(e) => app.messages.push(AppMessage::error(format!("Table: {e}"))),
+                    Err(e) => app.messages.push(AppMessage::error(trf!("Table: {e}", "表格：{e}"))),
                 }
             }
             ui.end_row();
         });
     if rows.is_empty() {
-        ui.label(theme::small("(empty)"));
+        ui.label(theme::small(tr("(empty)")));
     }
     ui.label(
-        theme::small("Click a cell to edit · Enter / click away to apply · Esc cancels · each edit is one undo step")
+        theme::small(tr("Click a cell to edit · Enter / click away to apply · Esc cancels · each edit is one undo step"))
             .color(ui.visuals().weak_text_color()),
     );
     if let Some((id, add)) = select {
@@ -1578,12 +1581,12 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
         let (r, label) = if nodes {
             (
                 apply_node_cell(model, NodeId(id), col, &text),
-                format!("Table: edit node {id}"),
+                trf!("Table: edit node {id}", "表格：编辑节点 {id}"),
             )
         } else {
             (
                 apply_element_cell(model, MemberId(id), col - 1, &text),
-                format!("Table: edit element {id}"),
+                trf!("Table: edit element {id}", "表格：编辑单元 {id}"),
             )
         };
         app.commit_table(r, label);
@@ -1599,8 +1602,8 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
         } else {
             m.delete_member(MemberId(id))
         };
-        let label = format!(
-            "Table: delete {} {id}",
+        let label = trf!(
+            "Table: delete {} {id}", "表格：删除{} {id}",
             if nodes { "node" } else { "element" }
         );
         app.commit_table(r.map(|_| Some(m)).map_err(|e| e.message()), label);

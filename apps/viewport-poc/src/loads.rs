@@ -11,6 +11,7 @@
 //! member references are the stable ids (`u32`).  Units are SI.
 
 use serde::{Deserialize, Serialize};
+use crate::trf;
 
 /// Default thermal expansion coefficient when a member has no material
 /// (structural steel, 1/K).
@@ -372,28 +373,28 @@ impl LoadsData {
             if cases.contains(&c) {
                 Ok(())
             } else {
-                Err(format!("load case #{c} does not exist"))
+                Err(trf!("load case #{c} does not exist", "荷载工况 #{c} 不存在"))
             }
         };
         let member = |m: u32| {
             if members.contains(&m) {
                 Ok(())
             } else {
-                Err(format!("element {m} does not exist"))
+                Err(trf!("element {m} does not exist", "单元 {m} 不存在"))
             }
         };
         let node = |n: u32| {
             if nodes.contains(&n) {
                 Ok(())
             } else {
-                Err(format!("node {n} does not exist"))
+                Err(trf!("node {n} does not exist", "节点 {n} 不存在"))
             }
         };
         let fin = |v: &[f64], what: &str| {
             if v.iter().all(|x| x.is_finite()) {
                 Ok(())
             } else {
-                Err(format!("{what}: values must be finite"))
+                Err(trf!("{what}: values must be finite", "{what}：数值必须为有限值"))
             }
         };
         for l in &self.trapezoids {
@@ -401,8 +402,8 @@ impl LoadsData {
             member(l.member)?;
             fin(&[l.xi1, l.xi2, l.q1, l.q2], "trapezoidal load")?;
             if !(0.0..=1.0).contains(&l.xi1) || !(0.0..=1.0).contains(&l.xi2) || l.xi2 <= l.xi1 {
-                return Err(format!(
-                    "element {}: trapezoidal load needs 0 ≤ x1 < x2 ≤ 1",
+                return Err(trf!(
+                    "element {}: trapezoidal load needs 0 ≤ x1 < x2 ≤ 1", "单元 {}：梯形荷载需满足 0 ≤ x1 < x2 ≤ 1",
                     l.member
                 ));
             }
@@ -412,8 +413,8 @@ impl LoadsData {
             case(t.case)?;
             fin(&[t.initial, t.final_t], "system temperature")?;
             if !seen.insert(t.case) {
-                return Err(format!(
-                    "load case #{} has more than one system temperature",
+                return Err(trf!(
+                    "load case #{} has more than one system temperature", "荷载工况 #{} 有多个系统温度",
                     t.case
                 ));
             }
@@ -428,8 +429,8 @@ impl LoadsData {
             member(g.member)?;
             fin(&[g.dt_y, g.h_y, g.dt_z, g.h_z], "temperature gradient")?;
             if (g.dt_y != 0.0 && g.h_y <= 0.0) || (g.dt_z != 0.0 && g.h_z <= 0.0) {
-                return Err(format!(
-                    "element {}: temperature gradient needs a positive depth",
+                return Err(trf!(
+                    "element {}: temperature gradient needs a positive depth", "单元 {}：温度梯度需要正的截面高度",
                     g.member
                 ));
             }
@@ -439,8 +440,8 @@ impl LoadsData {
             member(t.member)?;
             fin(&[t.h, t.t_top, t.t_bottom], "beam section temperature")?;
             if t.h <= 0.0 || !(1..=2).contains(&t.dir) {
-                return Err(format!(
-                    "element {}: beam section temperature needs h > 0 and direction y or z",
+                return Err(trf!(
+                    "element {}: beam section temperature needs h > 0 and direction y or z", "单元 {}：梁截面温度需要 h > 0 且方向为 y 或 z",
                     t.member
                 ));
             }
@@ -453,8 +454,8 @@ impl LoadsData {
                 return Err("specified displacement must be finite".into());
             }
             if !seen.insert((s.case, s.node)) {
-                return Err(format!(
-                    "node {} has two specified displacements in one load case",
+                return Err(trf!(
+                    "node {} has two specified displacements in one load case", "节点 {} 在同一荷载工况中有两个支座强制位移",
                     s.node
                 ));
             }
@@ -462,17 +463,17 @@ impl LoadsData {
         for m in &self.masses {
             node(m.node)?;
             if m.m.iter().any(|v| !v.is_finite() || *v < 0.0) {
-                return Err(format!("node {}: masses must be finite and ≥ 0", m.node));
+                return Err(trf!("node {}: masses must be finite and ≥ 0", "节点 {}：质量必须为有限值且 ≥ 0", m.node));
             }
         }
         let mut seen = std::collections::HashSet::new();
         for c in &self.combos {
             let Some(pos) = combos.iter().position(|x| *x == c.combo) else {
-                return Err(format!("load combination #{} does not exist", c.combo));
+                return Err(trf!("load combination #{} does not exist", "荷载组合 #{} 不存在", c.combo));
             };
             if !seen.insert(c.combo) {
-                return Err(format!(
-                    "load combination #{} has two type records",
+                return Err(trf!(
+                    "load combination #{} has two type records", "荷载组合 #{} 有两条类型记录",
                     c.combo
                 ));
             }
@@ -483,12 +484,12 @@ impl LoadsData {
                 match combos.iter().position(|x| x == s) {
                     Some(p) if p < pos => {}
                     Some(_) => {
-                        return Err(format!(
-                            "load combination #{} may only reference combinations listed before it (#{s})",
+                        return Err(trf!(
+                            "load combination #{} may only reference combinations listed before it (#{s})", "荷载组合 #{} 只能引用排在其前面的组合（#{s}）",
                             c.combo
                         ));
                     }
-                    None => return Err(format!("load combination #{s} does not exist")),
+                    None => return Err(trf!("load combination #{s} does not exist", "荷载组合 #{s} 不存在")),
                 }
             }
         }
@@ -510,8 +511,8 @@ impl LoadsData {
                     }
                 };
                 if !ok {
-                    return Err(format!(
-                        "load combination #{}: {} case #{} does not exist",
+                    return Err(trf!(
+                        "load combination #{}: {} case #{} does not exist", "荷载组合 #{}：{} 工况 #{} 不存在",
                         c.combo,
                         t.source.label(),
                         t.id

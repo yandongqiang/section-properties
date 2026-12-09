@@ -54,6 +54,8 @@ use viewport_poc::app_state::{AnalysisStatus, ModelSummary};
 use super::theme::{self, TextPalette};
 use super::{WorkModule, fmt, forces_grid};
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
 
 /// Which centre body the active work module shows.
 ///
@@ -147,19 +149,19 @@ fn show_results_content(app: &ViewportApp, ui: &mut egui::Ui) {
 fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     let Some(model) = app.project.model.as_ref() else {
-        ui.label("No model loaded");
+        ui.label(tr("No model loaded"));
         return;
     };
     let Some(result) = app.analysis_result() else {
-        ui.label(egui::RichText::new("(no current result \u{2014} solve first)").color(text.stale));
+        ui.label(egui::RichText::new(tr("(no current result \u{2014} solve first)")).color(text.stale));
         return;
     };
 
     // A short header repeats the headline status so the panel is self-describing.
     let summary = ModelSummary::from_model(model);
     ui.label(
-        theme::small(format!(
-            "{} node(s) \u{b7} {} member(s) \u{b7} {}",
+        theme::small(trf!(
+            "{} node(s) \u{b7} {} member(s) \u{b7} {}", "{} 个节点 · {} 个构件 · {}",
             summary.n_nodes,
             summary.n_members,
             match app.project.analysis_status() {
@@ -173,8 +175,8 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     );
     ui.separator();
 
-    egui::CollapsingHeader::new(format!(
-        "Nodal displacements / reactions ({})",
+    egui::CollapsingHeader::new(trf!(
+        "Nodal displacements / reactions ({})", "节点位移 / 反力（{}）",
         model.n_nodes()
     ))
     .default_open(true)
@@ -188,7 +190,7 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
                 let fu = un.label(viewport_poc::units::Quantity::Force);
                 let mu = un.label(viewport_poc::units::Quantity::Moment);
                 let lu = un.label(viewport_poc::units::Quantity::Length);
-                ui.strong("Node");
+                ui.strong(tr("Node"));
                 ui.strong(format!("ux ({lu})"));
                 ui.strong(format!("uy ({lu})"));
                 ui.strong(format!("uz ({lu})"));
@@ -224,12 +226,12 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
             });
     });
 
-    egui::CollapsingHeader::new(format!("Member end forces ({})", model.n_members()))
+    egui::CollapsingHeader::new(trf!("Member end forces ({})", "构件端部内力（{}）", model.n_members()))
         .default_open(false)
         .show(ui, |ui| {
             for (i, member) in model.members().iter().enumerate() {
                 if let Ok(f) = result.member_end_forces_global(i) {
-                    ui.label(format!("M{} (global):", member.id.0));
+                    ui.label(trf!("M{} (global):", "M{}（整体）：", member.id.0));
                     forces_grid(
                         ui,
                         &format!("workspace_{}", member.id.0),

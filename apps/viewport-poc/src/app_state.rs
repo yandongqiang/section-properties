@@ -10,6 +10,7 @@ use structural_analysis::{FrameAnalysisResult3D, FrameSolver3D};
 
 use crate::display;
 use crate::edit_model::{ComboTerm, EditModel, LoadCaseId};
+use crate::trf;
 
 // ── Messages ───────────────────────────────────────────────────────────
 
@@ -834,8 +835,8 @@ impl Project {
             let missing = edit.dangling_combination_cases(combo.id);
             if !missing.is_empty() {
                 let ids: Vec<String> = missing.iter().map(|m| format!("#{}", m.0)).collect();
-                return Err(format!(
-                    "load combination '{}' references missing load case(s): {}",
+                return Err(trf!(
+                    "load combination '{}' references missing load case(s): {}", "荷载组合“{}”引用了不存在的荷载工况：{}",
                     combo.name,
                     ids.join(", ")
                 ));
@@ -845,8 +846,8 @@ impl Project {
                 .combo(combo.id.0)
                 .is_some_and(|e| !e.sub.is_empty() || !e.dyn_terms.is_empty());
             if combo.terms.is_empty() && !has_sub {
-                return Err(format!(
-                    "load combination '{}' has no terms defined",
+                return Err(trf!(
+                    "load combination '{}' has no terms defined", "荷载组合“{}”未定义任何组合项",
                     combo.name
                 ));
             }
