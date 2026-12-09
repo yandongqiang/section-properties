@@ -1020,10 +1020,10 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "PSC Design",
                         &[
-                            todo("Design Position", 9),
-                            todo("PSC Design Material", 9),
-                            todo("PSC Result Diagram", 9),
-                            todo("Perform Design", 9),
+                            part("Design Position", C::Psc(Ps::Position), 9, "design elements checked at both ends I / J (as Civil NX), optional design section; no §5.2.8 positions (h/2 from supports, stirrup / web changes) generated"),
+                            part("PSC Design Material", C::Psc(Ps::Material), 9, "JTG 3362-2018 fck/ftk/fcd/ftd/Ec, rebar fsd/f'sd, tendon fpd/f'pd/Ep, ξb/β/εcu/ηθ — every value editable with reset + status; other codes not available").sub(&["Rebar Input for PSC Design"]),
+                            part("PSC Result Diagram", C::Psc(Ps::Perform), 9, "viewport colour map of the governing demand / capacity ratio per element + legend; no per-check diagrams along the span"),
+                            part("Perform Design", C::Psc(Ps::Perform), 9, "JTG 3362-2018: flexure 5.2.2-5.2.4 (polygon stress block: rect / T / box), shear 5.2.9-5.2.12 (Vcs+Vsb+Vpb, section limit), crack resistance 6.3.1 (full / A / B), principal tension 6.3.3, service stresses 7.1.5-7.1.6, tendon stress, construction 7.2.8 (CS steps), crack width 6.4 (RC / B), deflection 6.5 (ηθ, camber, pre-camber); markdown report placeholder; no torsion 5.5, no eccentric compression, no external tendons in ULS").sub(&["PSC Design Parameters", "Design Load Combinations"]),
                         ],
                     ),
                     panel(
@@ -1032,7 +1032,7 @@ pub const TABS: &[NxTab] = &[
                             todo("General Design Table", 9),
                             todo("Definition of Frame", 9),
                             todo("Load Contribution for Non Linear Load Case", 9),
-                            todo("Short/Long Term Load Case", 9),
+                            part("Short/Long Term Load Case", C::Psc(Ps::Combinations), 9, "PSC design roles ULS / frequent / quasi-permanent / characteristic / deflection + JTG D60 §4.1 generator (factors editable, unverified)"),
                             todo("Unbraced Length (L,Lb)", 9),
                             todo("Effective Length Factor (K)", 9),
                             todo("Limiting Slenderness Ratio", 9),

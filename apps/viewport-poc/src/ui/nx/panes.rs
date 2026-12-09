@@ -294,10 +294,20 @@ pub enum TableKind {
     TendonProfile,
     TendonLoss,
     CsHistory,
+    /// P9 PSC design tables.
+    PscMaterial,
+    PscRebar,
+    PscFlexure,
+    PscShear,
+    PscCrack,
+    PscStress,
+    PscConstruction,
+    PscCrackWidth,
+    PscDeflection,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 44] = [
+    pub const ALL: [TableKind; 53] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -342,6 +352,15 @@ impl TableKind {
         TableKind::TendonProfile,
         TableKind::TendonLoss,
         TableKind::CsHistory,
+        TableKind::PscMaterial,
+        TableKind::PscRebar,
+        TableKind::PscFlexure,
+        TableKind::PscShear,
+        TableKind::PscCrack,
+        TableKind::PscStress,
+        TableKind::PscConstruction,
+        TableKind::PscCrackWidth,
+        TableKind::PscDeflection,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -358,6 +377,13 @@ impl TableKind {
                 | TableKind::MovingTracer
                 | TableKind::TendonLoss
                 | TableKind::CsHistory
+                | TableKind::PscFlexure
+                | TableKind::PscShear
+                | TableKind::PscCrack
+                | TableKind::PscStress
+                | TableKind::PscConstruction
+                | TableKind::PscCrackWidth
+                | TableKind::PscDeflection
         )
     }
 
@@ -407,6 +433,15 @@ impl TableKind {
             TableKind::TendonProfile => "Tendon Profile Table",
             TableKind::TendonLoss => "Tendon Loss Result Table",
             TableKind::CsHistory => "Construction Stage Step Table",
+            TableKind::PscMaterial => "PSC Design Material Table",
+            TableKind::PscRebar => "PSC Rebar Table",
+            TableKind::PscFlexure => "PSC Flexural Strength Table",
+            TableKind::PscShear => "PSC Shear Strength Table",
+            TableKind::PscCrack => "PSC Crack Resistance Table",
+            TableKind::PscStress => "PSC Service Stress Table",
+            TableKind::PscConstruction => "PSC Construction Stress Table",
+            TableKind::PscCrackWidth => "PSC Crack Width Table",
+            TableKind::PscDeflection => "PSC Deflection Table",
         }
     }
 }
@@ -548,7 +583,15 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::InfluenceLine
         | TableKind::MovingTracer
         | TableKind::TendonLoss
-        | TableKind::CsHistory => (Vec::new(), Vec::new()),
+        | TableKind::CsHistory
+        | TableKind::PscFlexure
+        | TableKind::PscShear
+        | TableKind::PscCrack
+        | TableKind::PscStress
+        | TableKind::PscConstruction
+        | TableKind::PscCrackWidth
+        | TableKind::PscDeflection => (Vec::new(), Vec::new()),
+        TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::CsGroup
         | TableKind::CsStage
         | TableKind::TimeDependent

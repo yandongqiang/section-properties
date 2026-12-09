@@ -754,6 +754,12 @@ pub(crate) fn result_rows(
 ) -> (Vec<String>, Vec<Vec<String>>) {
     use super::panes::TableKind as T;
     let s = |t: &str| t.to_string();
+    if matches!(
+        kind,
+        T::PscFlexure | T::PscShear | T::PscCrack | T::PscStress | T::PscConstruction | T::PscCrackWidth | T::PscDeflection
+    ) {
+        return super::p9::result_rows(app, kind);
+    }
     let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref())
     else {
         return (

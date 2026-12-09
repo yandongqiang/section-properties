@@ -207,6 +207,12 @@ pub fn tab_for_module(module: WorkModule) -> Option<usize> {
     TABS.iter().position(|t| t.module == Some(module))
 }
 
+/// Index of the tab named `name`.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+pub fn tab_named(name: &str) -> Option<usize> {
+    TABS.iter().position(|t| t.name == name)
+}
+
 /// Counts of (done, partial, todo) items over the whole registry.
 pub fn status_counts() -> (usize, usize, usize) {
     let mut c = (0, 0, 0);
@@ -289,6 +295,7 @@ use super::p5::LoadTool as Lt;
 use super::p6::DynTool as Dt;
 use super::p7::MovingTool as Mv;
 use super::p8::StageTool as St;
+use super::p9::PscTool as Ps;
 use super::panes::TableKind;
 use Command as C;
 use WorkModule as M;
