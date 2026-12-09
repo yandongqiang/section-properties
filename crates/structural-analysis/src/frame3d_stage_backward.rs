@@ -957,9 +957,14 @@ impl StagedModel {
         };
         let mut active_upper = Vec::new();
         let mut active_lower = Vec::new();
+        // Activity tolerance relative to the solution size (a zero bound
+        // has no scale of its own; rows / columns are normalised, so an
+        // absolute floor of 1e-9 is a relative 1e-9 of the weighted target).
+        let ys = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
         for (g, h, idx, up) in &cons {
             let v: f64 = g.iter().zip(&y).map(|(a, b)| a * b).sum();
-            if (v - h).abs() <= 1e-7 * h.abs().max(1e-6) {
+            let gs = g.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            if (v - h).abs() <= 1e-7 * h.abs().max(gs * ys).max(1e-2) {
                 if *up {
                     active_upper.push(*idx);
                 } else {

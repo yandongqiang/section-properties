@@ -387,7 +387,29 @@ impl EditModel {
     pub fn staged_model(&self) -> Result<Option<(StagedModel, Vec<TendonLossRow>)>, String> {
         let ci = &self.construction().cable_install;
         let values: Vec<_> = self.install_by_index().into_iter().collect();
-        self.staged_model_with(ci.method, &values)
+        let r = self.staged_model_with(ci.method, &values)?;
+        if ci.method == 0 || ci.adjust_loads.is_empty() {
+            return Ok(r);
+        }
+        // P10c: solved closure adjustment loads (counterweight / jacking).
+        let Some((sm, rows)) = r else { return Ok(None) };
+        let mut adj = Vec::new();
+        for a in &ci.adjust_loads {
+            let node = self.nodes().iter().position(|n| n.id.0 == a.node).ok_or_else(|| format!("closure adjustment: node {} not found", a.node))?;
+            let stage = |name: &str| sm.stages.iter().position(|s| s.name == name).ok_or_else(|| format!("closure adjustment: stage '{name}' not found"));
+            adj.push(structural_analysis::stage::ClosureAdjustment {
+                name: a.kind.clone(),
+                apply_stage: stage(&a.apply_stage)?,
+                remove_stage: stage(&a.remove_stage)?,
+                load: structural_analysis::stage::LoadPacket {
+                    nodal: vec![(node, sm.nodal_in_node_frame(node, [a.force[0], a.force[1], a.force[2], 0.0, 0.0, 0.0]))],
+                    member: Vec::new(),
+                },
+                lower: None,
+            });
+        }
+        let ones = vec![1.0; adj.len()];
+        Ok(Some((sm.with_closure_adjustments(&adj, &ones), rows)))
     }
 
     /// P10b: staged model with the cable installation `method` (0 pretension

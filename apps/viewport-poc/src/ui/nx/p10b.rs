@@ -240,6 +240,42 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     ui.end_row();
                 }
+                // P10c: closure-segment lock-in adjustment.
+                let da = def.adjust;
+                ui.label("Closure adjustment");
+                ui.vertical(|ui| {
+                    ui.checkbox(&mut d.adjust.counterweight, "Counterweight (vertical force at the closure tips, before closure, removed after)");
+                    ui.checkbox(&mut d.adjust.jacking, "Jacking (horizontal force pair across the closure, released after closure)");
+                    ui.label(theme::small("Extra unknowns of the closure solve (weighted least squares with the installation tensions); needs the closure iteration. Default off."));
+                });
+                if reset(ui, d.adjust.counterweight != da.counterweight || d.adjust.jacking != da.jacking) {
+                    d.adjust.counterweight = da.counterweight;
+                    d.adjust.jacking = da.jacking;
+                }
+                ui.end_row();
+                if d.adjust.enabled() {
+                    ui.label("Counterweight downward only");
+                    ui.checkbox(&mut d.adjust.downward_only, theme::small("factor ≥ 0 (a ballast cannot pull up); off: either sign (e.g. lifting / pull-down jack)"));
+                    if reset(ui, d.adjust.downward_only != da.downward_only) {
+                        d.adjust.downward_only = da.downward_only;
+                    }
+                    ui.end_row();
+                    for (label, v, dv) in [
+                        ("Weight: cable forces", &mut d.adjust.w_cable, da.w_cable),
+                        ("Weight: girder end forces", &mut d.adjust.w_girder, da.w_girder),
+                        ("Weight: reactions", &mut d.adjust.w_reaction, da.w_reaction),
+                    ] {
+                        ui.label(label);
+                        ui.vertical(|ui| {
+                            ui.add(egui::DragValue::new(v).speed(0.05).range(0.0..=1000.0).max_decimals(3));
+                            ui.label(theme::small("rows scaled by max |target| (cables: max |N|; girder / reactions: max end force) — engineering choice, not a code value"));
+                        });
+                        if reset(ui, *v != dv) {
+                            *v = dv;
+                        }
+                        ui.end_row();
+                    }
+                }
                 ui.label("Forward CS cable installation");
                 ui.vertical(|ui| {
                     for (k, l) in INSTALL_METHODS.iter().enumerate() {
@@ -293,6 +329,25 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 ));
                 if let Some(w) = o.lsq_warning() {
                     ui.colored_label(ui.visuals().warn_fg_color, w);
+                }
+                if !o.adjust.is_empty() {
+                    if let Some(b) = o.closure_before {
+                        ui.label(format!(
+                            "Closure adjustment: cable / girder / reaction closure {:.2e} / {:.2e} / {:.2e} without → {:.2e} / {:.2e} / {:.2e} with the adjustment",
+                            b.0, b.1, b.2, o.closure.0, o.closure.1, o.closure.2
+                        ));
+                    }
+                    for a in &o.adjust {
+                        ui.label(format!(
+                            "  {} nodes {:?}: {} kN (applied {}, removed {}){}",
+                            a.kind,
+                            a.nodes,
+                            fmt_num(a.factor / 1e3),
+                            a.apply_stage,
+                            a.remove_stage,
+                            if a.at_lower { " — at its lower bound" } else { "" }
+                        ));
+                    }
                 }
                 if let (Some(c), Some((n, ng))) = (o.check, o.check_counts()) {
                     let worst = o.cables.iter().map(|r| r.check(&c)).fold(0.0f64, |a, k| a.max(k.r_install).max(k.r_erection).max(k.r_final));

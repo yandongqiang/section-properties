@@ -525,7 +525,114 @@ fn staged_with(sm: &StagedModel, t: &[f64]) -> StagedModel {
 // P10c: closure solve — installation-force bounds, closure adjustments.
 // ---------------------------------------------------------------------------
 
-use structural_analysis::stage::ClosureSolveOptions;
+use structural_analysis::stage::{ClosureAdjustment, ClosureSolveOptions};
+
+/// Two cantilevers fixed at x = 0 and x = 22 (tips at 10 / 12) closed by a
+/// 2 m segment in CS1; q on everything.  Returns (staged, target, members).
+fn twin_cantilevers(q: f64) -> (StagedModel, StageResponse, Vec<usize>) {
+    let mut m = FrameModel3D::new();
+    let n: Vec<usize> = [0.0, 10.0, 12.0, 22.0]
+        .iter()
+        .map(|&x| m.add_node(x, 0.0, 0.0).unwrap())
+        .collect();
+    let e0 = m.add_member(n[0], n[1], deck(), [0.0, 0.0, 1.0]).unwrap();
+    let e1 = m.add_member(n[2], n[3], deck(), [0.0, 0.0, 1.0]).unwrap();
+    let ec = m.add_member(n[1], n[2], deck(), [0.0, 0.0, 1.0]).unwrap();
+    let mut bnd = boundaries(4);
+    bnd.push(StageBoundary::Fix { node: 3, dofs: [true; 6] });
+    let sm = StagedModel {
+        base: m.clone(),
+        member_law: vec![None; 3],
+        boundaries: bnd,
+        packets: vec![udl(&[e0, e1], q), udl(&[ec], q)],
+        stages: vec![
+            ConstructionStage {
+                name: "CS0 cantilevers".into(),
+                duration: 1.0,
+                activate_members: vec![(e0, 28.0), (e1, 28.0)],
+                activate_boundaries: vec![0, 1, 2, 3, 4, 5],
+                activate_loads: vec![0],
+                ..Default::default()
+            },
+            ConstructionStage {
+                name: "CS1 closure".into(),
+                duration: 1.0,
+                activate_members: vec![(ec, 28.0)],
+                activate_loads: vec![1],
+                ..Default::default()
+            },
+        ],
+        control: structural_analysis::stage::StageControl { creep: false, shrinkage: false, auto_steps: 1 },
+        ..Default::default()
+    };
+    let mut one = m;
+    for k in 0..4 {
+        for d in [Dof3D::Uy, Dof3D::Rx, Dof3D::Rz] {
+            one.fix_dof(k, d, 0.0).unwrap();
+        }
+    }
+    one.fix_node(0).unwrap();
+    one.fix_node(3).unwrap();
+    for e in [e0, e1, ec] {
+        one.add_uniform_y(e, q).unwrap();
+    }
+    let r = one.solve().unwrap();
+    let target = StageResponse { u: r.displacements, r: r.reactions, f: r.member_end_forces };
+    (sm, target, vec![e0, e1, ec])
+}
+
+#[test]
+fn closure_sites_find_the_closure_segment() {
+    let (sm, _, mem) = twin_cantilevers(-80.0);
+    let s = sm.closure_sites();
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].stage, 1);
+    assert_eq!(s[0].tips, vec![1, 2]);
+    assert_eq!(s[0].members, vec![mem[2]]);
+    // The fan (no closure, only a growing cantilever) has none.
+    assert!(staged(&fan(), &[0.0; 3]).closure_sites().is_empty());
+}
+
+#[test]
+fn closure_vertical_force_cancels_the_lock_in_hand_check() {
+    // Hand check (Euler–Bernoulli or Timoshenko, symmetric): the lock-in is
+    // a constant moment X = (q·L³/6)/a with L = 10 (loaded cantilever),
+    // a = 11 (fixed end to the cut at midspan): 80·1000/6/11 = 1212.12.  A
+    // vertical tip force V applied before closure and removed after it
+    // locks in V·(L²/2)/a, so V = −q·L/3 = 266.67 against the load
+    // direction cancels it exactly.
+    let q = -80.0;
+    let (sm, target, mem) = twin_cantilevers(q);
+    let fwd = final_state(&sm);
+    let lock = forces_diff(&fwd, &target);
+    assert!((lock - 80.0 * 1000.0 / 6.0 / 11.0).abs() < 1e-6 * lock, "lock-in {lock}");
+    // Unit load in the direction of q at both tips: the load direction of
+    // `UniformY` here is global Z (bending in XZ, Uy restrained).
+    let dir = if target.r[2] > 0.0 { -1.0 } else { 1.0 }; // reaction opposes the load
+    let unit = LoadPacket { nodal: vec![(1, [0.0, 0.0, dir, 0.0, 0.0, 0.0]), (2, [0.0, 0.0, dir, 0.0, 0.0, 0.0])], member: vec![] };
+    let opts = ClosureSolveOptions {
+        adjustments: vec![ClosureAdjustment { name: "V".into(), apply_stage: 0, remove_stage: 1, load: unit, lower: None }],
+        w_cable: 1.0,
+        w_member: 1.0,
+        w_reaction: 1.0,
+        members: mem.clone(),
+        upper: vec![],
+    };
+    let sol = sm.solve_closure(&target, &opts).unwrap();
+    let v = sol.factors[0];
+    eprintln!("P10c twin cantilevers: lock-in {lock:.4} kN·m, V = {v:.6} kN (hand −qL/3 = {:.6})", -80.0 * 10.0 / 3.0);
+    assert!((v + 80.0 * 10.0 / 3.0).abs() < 1e-6 * 266.67, "V = {v}");
+    let after = final_state(&sm.with_closure_adjustments(&opts.adjustments, &sol.factors));
+    let d = forces_diff(&after, &target);
+    assert!(d < 1e-6 * lock, "residual after {d}");
+    // A downward-only counterweight (lower bound 0) cannot help here: the
+    // bound is active and the lock-in stays.
+    let mut o2 = opts.clone();
+    o2.adjustments[0].lower = Some(0.0);
+    let s2 = sm.solve_closure(&target, &o2).unwrap();
+    assert_eq!(s2.active_lower, vec![0]);
+    assert!(s2.factors[0].abs() < 1e-9);
+}
 
 #[test]
 fn closure_solve_with_install_force_bounds() {
