@@ -31,6 +31,7 @@ pub mod p7;
 pub mod p8;
 pub mod p9;
 pub mod p10;
+pub mod p10b;
 pub mod panes;
 pub mod registry;
 pub mod ribbon;

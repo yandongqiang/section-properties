@@ -154,6 +154,7 @@ struct ViewportApp {
     p9: ui::nx::p9::P9State,
     /// Civil NX P10 cable / cable-bridge windows and the cable force overlay.
     p10: ui::nx::p10::P10State,
+    p10b: ui::nx::p10b::P10bState,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -364,6 +365,7 @@ impl eframe::App for ViewportApp {
         ui::nx::p8::show_windows(self, ctx);
         ui::nx::p9::show_windows(self, ctx);
         ui::nx::p10::show_windows(self, ctx);
+        ui::nx::p10b::show_windows(self, ctx);
 
         // ── Centre: active module content + centre-scoped dock ───────────
         // Must be last: the root `CentralPanel` claims the remaining region

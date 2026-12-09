@@ -15,7 +15,7 @@ use egui;
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
 use viewport_poc::cable::{
     CableData, CableDef, CableStayedInput, NonlinearControl, PRETENSION_KINDS, PretensionLoad,
-    SuspensionInput, ULF_BOUNDS, ULF_KINDS, UlfConstraintDef, UlfDef, UlfOutcome,
+    SuspensionInput, ULF_BOUNDS, ULF_KINDS, ULF_OBJECTIVES, UlfConstraintDef, UlfDef, UlfOutcome,
 };
 use viewport_poc::edit_model::{EditModel, LoadCaseId, MemberId};
 
@@ -34,11 +34,12 @@ pub enum CableTool {
     StayedWizard,
     SuspensionWizard,
     Backward,
+    Tuning,
 }
 
 impl CableTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [CableTool; 7] = [
+    pub const ALL: [CableTool; 8] = [
         CableTool::Elements,
         CableTool::Pretension,
         CableTool::Nonlinear,
@@ -46,6 +47,7 @@ impl CableTool {
         CableTool::StayedWizard,
         CableTool::SuspensionWizard,
         CableTool::Backward,
+        CableTool::Tuning,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -56,7 +58,8 @@ impl CableTool {
             CableTool::Ulf => "Unknown Load Factor",
             CableTool::StayedWizard => "Cable Stayed Bridge Wizard",
             CableTool::SuspensionWizard => "Suspension Bridge Wizard",
-            CableTool::Backward => "Backward Analysis (placeholder)",
+            CableTool::Backward => "Backward Construction Stage Analysis",
+            CableTool::Tuning => "Cable Force Tuning",
         }
     }
 }
@@ -138,6 +141,14 @@ const CODE: &str = "Civil NX default";
 
 impl ViewportApp {
     pub(crate) fn open_cable_tool(&mut self, tool: CableTool) {
+        match tool {
+            CableTool::Backward => return self.open_backward(),
+            CableTool::Tuning => {
+                let i = self.p10.draft.as_ref().map_or(0, |d| d.ulf_sel);
+                return self.open_tuning(i);
+            }
+            _ => {}
+        }
         let Some(model) = self.project.model.as_ref() else {
             self.messages.push(AppMessage::error("No model loaded"));
             return;
@@ -199,6 +210,7 @@ struct Actions {
     ulf_combo: bool,
     ulf_apply: bool,
     wizard: bool,
+    tuning: bool,
 }
 
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -230,7 +242,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             CableTool::Ulf => ulf_ui(ui, &mut d, model, ulf.as_ref(), &mut act),
             CableTool::StayedWizard => stayed_ui(ui, &mut d),
             CableTool::SuspensionWizard => suspension_ui(ui, &mut d),
-            CableTool::Backward => backward_ui(ui),
+            CableTool::Backward | CableTool::Tuning => {}
         }
         if let Some(e) = &d.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
@@ -243,7 +255,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         act.wizard = true;
                     }
                 }
-                CableTool::Backward => {}
+                CableTool::Backward | CableTool::Tuning => {}
                 _ => {
                     if ui.button("Apply").clicked() {
                         act.apply = true;
@@ -296,6 +308,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             Err(e) => d.error = Some(e),
         }
+    }
+    if act.tuning {
+        let i = d.ulf_sel;
+        app.p10.draft = Some(d);
+        app.open_tuning(i);
+        return;
     }
     if act.wizard {
         let r = match d.tool {
@@ -517,8 +535,8 @@ fn parse_bound(t: &str) -> Option<f64> {
 
 fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<&(usize, UlfOutcome)>, act: &mut Actions) {
     ui.label(theme::small(
-        "Find the factors x of the unknown load cases minimising Σ w·x² subject to constraints on displacements, beam forces, \
-         reactions or cable forces of base + Σ x·case (linear superposition of the linear case results, Civil NX square objective).",
+        "Find the factors x of the unknown load cases minimising the objective (Σ w·x², Σ w·|x| or max w·|x|) subject to constraints on \
+         displacements, beam forces, reactions or cable forces of base + Σ x·case (linear superposition of the linear case results).",
     ));
     ui.horizontal(|ui| {
         ui.label("Group");
@@ -545,6 +563,18 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
     ui.horizontal(|ui| {
         ui.label("Name");
         ui.text_edit_singleline(&mut u.name);
+    });
+    ui.horizontal(|ui| {
+        ui.label("Objective");
+        combo_u8(ui, "p10_ulf_obj", &mut u.objective, &ULF_OBJECTIVES);
+        ui.label(theme::small(match u.objective {
+            0 => "Civil NX default; Lawson–Hanson least-distance (NNLS) solver",
+            1 => "LP: two-phase dense simplex, Bland's rule (name from Civil NX recalled — partial)",
+            _ => "LP: min t, −t ≤ w·x ≤ t; two-phase dense simplex, Bland's rule (partial)",
+        }));
+        if reset(ui, u.objective != 0) {
+            u.objective = 0;
+        }
     });
     egui::CollapsingHeader::new(format!("Base load cases ({})", u.base.len())).id_salt("p10_ulf_base").show(ui, |ui| {
         let mut rm = None;
@@ -661,11 +691,14 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
         if ui.button("Apply factors to pretension loads").on_hover_text("scale the pretension loads of every unknown case by its factor (undoable)").clicked() {
             act.ulf_apply = true;
         }
+        if ui.button("Cable Force Tuning…").clicked() {
+            act.tuning = true;
+        }
     });
     if let Some((i, o)) = res
         && *i == d.ulf_sel
     {
-        ui.label(format!("Objective Σw·x² = {:.6e}", o.objective));
+        ui.label(format!("Objective {} = {:.6e}", ULF_OBJECTIVES[u.objective.min(2) as usize], o.objective));
         egui::ScrollArea::vertical().id_salt("p10_ulf_res").max_height(160.0).show(ui, |ui| {
             egui::Grid::new("p10_ulf_r").num_columns(2).striped(true).show(ui, |ui| {
                 for (c, f) in &o.factors {
@@ -722,6 +755,7 @@ fn stayed_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
             row(ui, "ULF side-span |dy| tolerance (m)", &mut p.ulf_side_tolerance, def.ulf_side_tolerance, DEMO);
             row(ui, "ULF minimum cable force (N)", &mut p.ulf_min_cable_force, def.ulf_min_cable_force, DEMO);
             row_bool(ui, "Forward construction stages", &mut p.stages, def.stages, DEMO);
+            row_bool(ui, "Deck fixed to pylon (backward analysis)", &mut p.deck_pylon_fixed, def.deck_pylon_fixed, "P10b: off = bearing (first stay pair statically determined)");
         });
     });
 }
@@ -762,14 +796,6 @@ fn suspension_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
             row_usize(ui, "Arc-weight iterations", &mut p.arc_weight_iterations, def.arc_weight_iterations, 0..=20, "partial");
         });
     });
-}
-
-fn backward_ui(ui: &mut egui::Ui) {
-    ui.label(
-        "Backward (dismantling) construction-stage analysis is not implemented yet (placeholder). \
-         Forward stages with cables and pretension load groups are available: Cable Stayed Bridge Wizard › \
-         Forward construction stages, then Construction Stage Analysis.",
-    );
 }
 
 // ── Viewport overlay ────────────────────────────────────────────────────
@@ -939,7 +965,8 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                 .map(|(c, f)| vec![name.clone(), s("factor"), case_name(model, *c), format!("{f:.6}"), String::new()])
                 .collect();
             rows.extend(o.responses.iter().map(|(n, v, b)| vec![name.clone(), s("constraint"), n.clone(), format!("{v:.6e}"), b.clone()]));
-            rows.push(vec![name, s("objective"), s("Σ w·x²"), format!("{:.6e}", o.objective), String::new()]);
+            let obj = model.cable().ulf.get(i).map_or(0, |u| u.objective.min(2)) as usize;
+            rows.push(vec![name, s("objective"), s(viewport_poc::cable::ULF_OBJECTIVES[obj]), format!("{:.6e}", o.objective), String::new()]);
             (["Group", "Kind", "Item", "Value", "Bound"].map(s).to_vec(), rows)
         }
         _ => (Vec::new(), Vec::new()),
@@ -1043,6 +1070,35 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             app.camera.zoom(0.22);
             app.camera.pan(-270.0, 0.0);
             app.open_cable_tool(CableTool::SuspensionWizard);
+        }
+        "backward" | "tuning" => {
+            let input = CableStayedInput { stages: true, deck_pylon_fixed: true, ..Default::default() };
+            let m = viewport_poc::cable::cable_stayed_wizard(&input).expect("wizard");
+            load(app, "Cable-stayed staged demo (P10b)", m);
+            app.camera.set_view(viewport_poc::camera::StandardView::Front);
+            app.camera.zoom(0.2);
+            app.camera.pan(-250.0, 0.0);
+            app.p10.show_forces = true;
+            if scenario == "backward" {
+                app.open_backward();
+                app.run_backward().expect("backward");
+                // Show the forward check: final CS stage step with tensions.
+                app.table_kind = if std::env::var("NX_P10B_TABLE").as_deref() == Ok("camber") {
+                    TableKind::BackwardCamber
+                } else {
+                    TableKind::BackwardCable
+                };
+            } else {
+                app.open_tuning(0);
+                if let Some(t) = app.p10b.tuning.as_mut() {
+                    for (k, x) in t.x.iter_mut().enumerate() {
+                        if k % 4 == 1 {
+                            *x *= 1.1;
+                        }
+                    }
+                }
+                app.table_kind = TableKind::CableTuning;
+            }
         }
         "elements" => {
             let m = viewport_poc::cable::cable_stayed_wizard(&CableStayedInput::default()).expect("wizard");

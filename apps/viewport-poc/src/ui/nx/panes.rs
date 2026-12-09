@@ -309,10 +309,15 @@ pub enum TableKind {
     PretensionLoad,
     CableForce,
     UlfResult,
+    /// P10b: backward CS / Cable Force Tuning tables.
+    BackwardCable,
+    BackwardCamber,
+    BackwardResidual,
+    CableTuning,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 57] = [
+    pub const ALL: [TableKind; 61] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -370,6 +375,10 @@ impl TableKind {
         TableKind::PretensionLoad,
         TableKind::CableForce,
         TableKind::UlfResult,
+        TableKind::BackwardCable,
+        TableKind::BackwardCamber,
+        TableKind::BackwardResidual,
+        TableKind::CableTuning,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -395,6 +404,10 @@ impl TableKind {
                 | TableKind::PscDeflection
                 | TableKind::CableForce
                 | TableKind::UlfResult
+                | TableKind::BackwardCable
+                | TableKind::BackwardCamber
+                | TableKind::BackwardResidual
+                | TableKind::CableTuning
         )
     }
 
@@ -457,6 +470,10 @@ impl TableKind {
             TableKind::PretensionLoad => "Pretension Loads Table",
             TableKind::CableForce => "Cable Force Result Table",
             TableKind::UlfResult => "Unknown Load Factor Result Table",
+            TableKind::BackwardCable => "Backward CS Cable Installation Table",
+            TableKind::BackwardCamber => "Backward CS Pre-camber Table",
+            TableKind::BackwardResidual => "Backward CS Closure Residual Table",
+            TableKind::CableTuning => "Cable Force Tuning Table",
         }
     }
 }
@@ -607,7 +624,11 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::PscCrackWidth
         | TableKind::PscDeflection
         | TableKind::CableForce
-        | TableKind::UlfResult => (Vec::new(), Vec::new()),
+        | TableKind::UlfResult
+        | TableKind::BackwardCable
+        | TableKind::BackwardCamber
+        | TableKind::BackwardResidual
+        | TableKind::CableTuning => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup

@@ -226,7 +226,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 149] = [
+    pub const ALL: [Command; 150] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -357,6 +357,7 @@ impl Command {
         Command::Cable(super::nx::p10::CableTool::StayedWizard),
         Command::Cable(super::nx::p10::CableTool::SuspensionWizard),
         Command::Cable(super::nx::p10::CableTool::Backward),
+        Command::Cable(super::nx::p10::CableTool::Tuning),
         Command::Dynamics(super::nx::p6::DynTool::VibrationModes),
         Command::Dynamics(super::nx::p6::DynTool::BucklingModes),
         Command::OpenTable(super::nx::panes::TableKind::MaterialLib),

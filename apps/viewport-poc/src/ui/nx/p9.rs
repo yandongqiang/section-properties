@@ -424,6 +424,20 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
             }
         });
         ui.end_row();
+        ui.label("Tendon stress σp (7.1.5)");
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut p.tendon_sigma_p, 0, viewport_poc::psc_design::TENDON_SIGMA_P[0]);
+            ui.radio_value(&mut p.tendon_sigma_p, 1, viewport_poc::psc_design::TENDON_SIGMA_P[1]);
+            ui.label(theme::small(if p.tendon_sigma_p == 0 {
+                "verified: clause text, characteristic combination"
+            } else {
+                "partial: textbook practice for post-tensioned members — CS Load source at the end of the tendon's stressing stage removed"
+            }));
+            if reset(ui, p.tendon_sigma_p != 0) {
+                p.tendon_sigma_p = 0;
+            }
+        });
+        ui.end_row();
         ui.label("Shear positions (5.2.8)");
         ui.horizontal(|ui| {
             ui.radio_value(&mut p.shear_positions, 0, "auto (clause positions)");
