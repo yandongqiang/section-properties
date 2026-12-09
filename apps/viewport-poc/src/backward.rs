@@ -163,6 +163,9 @@ impl BackwardOutput {
     }
 }
 
+/// `(ULF group name, factors, completed state)`.
+pub type UlfTarget = (String, Vec<(u32, f64)>, StageResponse);
+
 fn mean_n(f: &[f64; 12]) -> f64 {
     0.5 * (f[6] - f[0])
 }
@@ -174,7 +177,7 @@ impl EditModel {
     }
 
     /// Target completed state of a ULF group: `base + Σ x·unknown`.
-    pub fn ulf_target(&self, ulf: &str, cases: &[CaseResult]) -> Result<(String, Vec<(u32, f64)>, StageResponse), String> {
+    pub fn ulf_target(&self, ulf: &str, cases: &[CaseResult]) -> Result<UlfTarget, String> {
         let defs = &self.cable().ulf;
         let def = if ulf.trim().is_empty() { defs.first() } else { defs.iter().find(|d| d.name == ulf) }
             .ok_or_else(|| format!("backward analysis: no Unknown Load Factor group '{ulf}' (target)"))?;

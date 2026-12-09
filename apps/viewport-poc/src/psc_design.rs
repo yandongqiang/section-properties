@@ -1307,7 +1307,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                 a.final_stress + w * (b.final_stress - a.final_stress)
             };
             let (x0, x1) = (prof.x_start(), prof.x_end());
-            let stress_stage = cs.stages.iter().position(|s| s.tendons_on.iter().any(|t| *t == p.name));
+            let stress_stage = cs.stages.iter().position(|s| s.tendons_on.contains(&p.name));
             for &(mi, xs, l) in &geo {
                 for (j_end, x) in [(false, xs), (true, xs + l)] {
                     if x < x0 - 1e-9 || x > x1 + 1e-9 {
