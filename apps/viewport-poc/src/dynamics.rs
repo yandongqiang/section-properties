@@ -88,7 +88,32 @@ pub struct LoadsToMass {
     pub dirs: MassDirs,
 }
 
-/// Civil NX *Eigenvalue Analysis Control* (subspace iteration).
+/// Eigen solver choice (serde mirror of `structural_analysis::EigenMethod`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EigenSolverKind {
+    /// Shift-invert block Lanczos (default).
+    #[default]
+    Lanczos,
+    /// Subspace iteration (P6 method, fallback).
+    Subspace,
+}
+
+impl EigenSolverKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lanczos => "Lanczos (shift-invert, block)",
+            Self::Subspace => "Subspace iteration",
+        }
+    }
+    pub fn to_solver(self) -> structural_analysis::EigenMethod {
+        match self {
+            Self::Lanczos => structural_analysis::EigenMethod::Lanczos,
+            Self::Subspace => structural_analysis::EigenMethod::Subspace,
+        }
+    }
+}
+
+/// Civil NX *Eigenvalue Analysis Control* (Lanczos or subspace iteration).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EigenControl {
     pub n_modes: u32,
@@ -96,6 +121,12 @@ pub struct EigenControl {
     pub max_iterations: u32,
     #[serde(default = "default_tol")]
     pub tolerance: f64,
+    /// Eigen solver; older files load as Lanczos.
+    #[serde(default)]
+    pub method: EigenSolverKind,
+    /// Spectral shift σ (rad²/s²); `None` = automatic.
+    #[serde(default)]
+    pub shift: Option<f64>,
 }
 
 fn default_max_iter() -> u32 {
@@ -112,6 +143,8 @@ impl Default for EigenControl {
             n_modes: 12,
             max_iterations: default_max_iter(),
             tolerance: default_tol(),
+            method: EigenSolverKind::Lanczos,
+            shift: None,
         }
     }
 }
@@ -767,6 +800,8 @@ impl EditModel {
                 EigenOptions {
                     tolerance: e.tolerance,
                     max_iterations: e.max_iterations as usize,
+                    method: e.method.to_solver(),
+                    shift: e.shift,
                     ..EigenOptions::default()
                 },
             )

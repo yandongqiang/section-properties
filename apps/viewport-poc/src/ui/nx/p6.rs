@@ -586,7 +586,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 DynTool::EigenControl => {
                     let mut on = c.eigen.is_some();
-                    ui.checkbox(&mut on, "Perform eigenvalue analysis (subspace iteration)");
+                    ui.checkbox(&mut on, "Perform eigenvalue analysis");
                     if on && c.eigen.is_none() {
                         c.eigen = Some(EigenControl::default());
                     } else if !on {
@@ -597,7 +597,27 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.label("Number of frequencies");
                             ui.add(egui::DragValue::new(&mut e.n_modes).range(1..=500));
                             ui.end_row();
-                            ui.label("Iterations (max)");
+                            ui.label("Eigen solver");
+                            egui::ComboBox::from_id_salt("p6_eig_m")
+                                .selected_text(e.method.label())
+                                .show_ui(ui, |ui| {
+                                    for m in [viewport_poc::dynamics::EigenSolverKind::Lanczos, viewport_poc::dynamics::EigenSolverKind::Subspace] {
+                                        ui.selectable_value(&mut e.method, m, m.label());
+                                    }
+                                });
+                            ui.end_row();
+                            ui.label("Shift \u{3c3} (rad\u{b2}/s\u{b2})");
+                            ui.horizontal(|ui| {
+                                let mut auto = e.shift.is_none();
+                                if ui.checkbox(&mut auto, "Auto").changed() {
+                                    e.shift = if auto { None } else { Some(0.0) };
+                                }
+                                if let Some(sh) = &mut e.shift {
+                                    ui.add(egui::DragValue::new(sh).speed(0.1));
+                                }
+                            });
+                            ui.end_row();
+                            ui.label(if e.method == viewport_poc::dynamics::EigenSolverKind::Lanczos { "Restarts (max)" } else { "Iterations (max)" });
                             ui.add(egui::DragValue::new(&mut e.max_iterations).range(1..=5000));
                             ui.end_row();
                             ui.label("Convergence tolerance");
@@ -605,7 +625,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.end_row();
                         });
                     }
-                    ui.label(theme::small("Mass: Structure Type (self weight), Nodal Masses, Loads to Masses. RS cases run it automatically. No Sturm-sequence check."));
+                    ui.label(theme::small("Mass: Structure Type (self weight), Nodal Masses, Loads to Masses. RS cases run it automatically. Sturm-sequence check after every run (missed modes are re-solved); Lanczos falls back to subspace if it does not converge."));
                 }
                 DynTool::BucklingControl => {
                     let mut on = c.buckling.is_some();
@@ -844,6 +864,14 @@ pub(crate) fn result_rows(
                 })
                 .collect::<Vec<_>>();
             let mut rows = rows;
+            rows.push(vec![
+                s("Solver"),
+                format!("{:?}", m.method),
+                format!("{} step(s)", m.iterations),
+                format!("{} restart(s)", m.restarts),
+                String::new(),
+                String::new(),
+            ]);
             if let Some(st) = m.sturm {
                 rows.push(vec![
                     s("Sturm check"),
@@ -853,7 +881,7 @@ pub(crate) fn result_rows(
                     e(st.shift),
                     if st.passed() {
                         if st.retries > 0 {
-                            format!("passed ({} re-run(s))", st.retries)
+                            format!("passed ({:?}, {} re-run(s))", st.method, st.retries)
                         } else {
                             s("passed")
                         }

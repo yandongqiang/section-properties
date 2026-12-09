@@ -1110,7 +1110,7 @@ impl ViewportApp {
                             st.found,
                             if st.passed() {
                                 if st.retries > 0 {
-                                    format!("no mode missed after {} tighter re-run(s)", st.retries)
+                                    format!("no mode missed after {} re-run(s) ({:?})", st.retries, st.method)
                                 } else {
                                     "no mode missed".to_string()
                                 }

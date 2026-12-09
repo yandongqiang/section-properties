@@ -732,8 +732,8 @@ pub const TABS: &[NxTab] = &[
                         &[
                             todo("Main Control Data", 5),
                             done("P-Delta Analysis Control", C::Dynamics(Dt::PDeltaControl)).note("iterative K + K_G(N) of a P-Δ combination; every static case solved with it"),
-                            done("Buckling Analysis Control", C::Dynamics(Dt::BucklingControl)).note("variable / constant load cases, positive or both signs; subspace iteration (no Sturm check)"),
-                            part("Eigenvalue Analysis Control", C::Dynamics(Dt::EigenControl), 9, "subspace iteration (eigen vectors) + Sturm sequence check (LDLᵀ of K − σM, reported in the eigen table / message log); no Lanczos / Ritz vectors or frequency range"),
+                            done("Buckling Analysis Control", C::Dynamics(Dt::BucklingControl)).note("variable / constant load cases, positive or both signs; shift-invert Lanczos with Sturm check (subspace fallback)"),
+                            part("Eigenvalue Analysis Control", C::Dynamics(Dt::EigenControl), 9, "shift-invert block Lanczos (default, auto / user shift) or subspace iteration + Sturm sequence check with re-solve; no Ritz vectors or frequency range"),
                             todo("Heat of Hydration Analysis Control", 9),
                             part("Moving Load Analysis Control", C::Moving(Mv::Control), 9, "impact factor μ (JTG §4.3.2 from an eigen mode / user f, or fixed), 1.2·Pk for reactions, longitudinal reduction; exact lane-load / vehicle extremes over stations"),
                             todo("Nonlinear Analysis Control", 9),
