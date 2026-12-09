@@ -1318,4 +1318,4 @@ pub fn tendon_packet(base: &FrameModel3D, path: &[TendonSpan]) -> Result<LoadPac
 // P10b: backward (dismantling) analysis.
 #[path = "frame3d_stage_backward.rs"]
 mod backward;
-pub use backward::{BackwardResult, BackwardStage};
+pub use backward::{BackwardResult, BackwardStage, ClosureAdjustment, ClosureSite, ClosureSolution, ClosureSolveOptions};

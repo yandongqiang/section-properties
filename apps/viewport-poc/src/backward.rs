@@ -32,7 +32,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use structural_analysis::FrameAnalysisResult3D;
-use structural_analysis::stage::{StageResponse, StagedModel};
+use structural_analysis::stage::{ClosureSolveOptions, StageResponse, StagedModel};
 
 use crate::app_state::CaseResult;
 use crate::edit_model::{EditModel, EditError, MemberId};
@@ -55,6 +55,61 @@ pub struct CableInstallValue {
     pub l0: f64,
 }
 
+/// P10c: installation cable-force limit check `T ≤ T_allow = fpk·A / K`
+/// (JTG/T 3365-01-2020 style safety factors; see the P10c verification
+/// note): installation force and maximum force during erection vs
+/// `K_construction`, final force vs `K_service`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CableForceCheck {
+    /// Show the check (OK / NG columns, not enforced).
+    pub enabled: bool,
+    /// Standard tensile strength of the stay cable steel (Pa).
+    pub fpk: f64,
+    /// Safety factor, completed bridge / service (持久状况).
+    pub k_service: f64,
+    /// Safety factor, construction (施工阶段).
+    pub k_construction: f64,
+    /// Add `t ≤ fpk·A/K_construction` as inequality constraints of the
+    /// closure solve (LSI → LDP / NNLS).
+    pub bound_in_solve: bool,
+}
+
+impl Default for CableForceCheck {
+    fn default() -> Self {
+        Self { enabled: true, fpk: FPK_DEFAULT, k_service: K_SERVICE_DEFAULT, k_construction: K_CONSTRUCTION_DEFAULT, bound_in_solve: false }
+    }
+}
+
+/// JTG/T 3365-01-2020 §3.3.2: strand standard strength not below 1770 MPa
+/// (§3.3.1 wire: 1670 MPa) — minimum, verified.
+pub const FPK_DEFAULT: f64 = 1770.0e6;
+/// Stay cable safety factor, completed bridge (2.5) / construction (2.0):
+/// DB32/T 1367-2009 §9.5.2 (secondary); the JTG/T 3365-01-2020 cable
+/// strength clause itself was not seen (it uses γ0·Nd ≤ fd·A/φd).
+pub const K_SERVICE_DEFAULT: f64 = 2.5;
+pub const K_CONSTRUCTION_DEFAULT: f64 = 2.0;
+/// Verification status labels.
+pub const FPK_STATUS: &str = "JTG/T 3365-01-2020 §3.3.2 strand minimum 1770 MPa (wire 1670 MPa) — verified";
+pub const K_STATUS: &str = "2.5 service / 2.0 construction: DB32/T 1367-2009 §9.5.2 — verified-secondary; JTG/T 3365-01 clause not seen (partial)";
+
+impl CableForceCheck {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.fpk.is_finite() && self.fpk > 0.0) {
+            return Err("cable force check: fpk must be > 0".into());
+        }
+        if !(self.k_service.is_finite() && self.k_service > 0.0 && self.k_construction.is_finite() && self.k_construction > 0.0) {
+            return Err("cable force check: safety factors must be > 0".into());
+        }
+        Ok(())
+    }
+
+    /// `(T_allow construction, T_allow service)` for area `a` (N).
+    pub fn allow(&self, a: f64) -> (f64, f64) {
+        (self.fpk * a / self.k_construction, self.fpk * a / self.k_service)
+    }
+}
+
 /// Backward analysis settings + cable installation of the forward CS
 /// analysis (persisted in `ConstructionData::cable_install`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -71,6 +126,8 @@ pub struct CableInstall {
     pub closure_iteration: bool,
     /// Relative closure tolerance for the OK / NG status.
     pub closure_tol: f64,
+    /// P10c: installation cable-force limit check.
+    pub check: CableForceCheck,
 }
 
 impl Default for CableInstall {
@@ -81,6 +138,7 @@ impl Default for CableInstall {
             target_ulf: String::new(),
             closure_iteration: true,
             closure_tol: 1e-6,
+            check: CableForceCheck::default(),
         }
     }
 }
@@ -100,7 +158,7 @@ impl CableInstall {
         if self.cables.iter().any(|c| !(c.force.is_finite() && c.l0.is_finite() && c.l0 >= 0.0)) {
             return Err("cable installation: values must be finite, L0 ≥ 0".into());
         }
-        Ok(())
+        self.check.validate()
     }
 }
 
@@ -119,6 +177,43 @@ pub struct BackwardCableRow {
     pub forward: f64,
     /// Unstressed length from the forward final state (m).
     pub l0: f64,
+    /// P10c: cable area (m²).
+    pub area: f64,
+    /// P10c: maximum mean force during the erection (forward check, from
+    /// its installation stage to the end) (N).
+    pub max_erection: f64,
+}
+
+/// P10c: limit-check result of one cable row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CableCheckRow {
+    /// `fpk·A/K_construction`, `fpk·A/K_service` (N).
+    pub allow_c: f64,
+    pub allow_s: f64,
+    /// `install / allow_c`, `max_erection / allow_c`, `final / allow_s`.
+    pub r_install: f64,
+    pub r_erection: f64,
+    pub r_final: f64,
+}
+
+impl CableCheckRow {
+    pub fn ok(&self) -> bool {
+        self.r_install <= 1.0 && self.r_erection <= 1.0 && self.r_final <= 1.0
+    }
+}
+
+impl BackwardCableRow {
+    /// Limit check of the row.
+    pub fn check(&self, c: &CableForceCheck) -> CableCheckRow {
+        let (allow_c, allow_s) = c.allow(self.area);
+        CableCheckRow {
+            allow_c,
+            allow_s,
+            r_install: self.install / allow_c,
+            r_erection: self.max_erection / allow_c,
+            r_final: self.forward / allow_s,
+        }
+    }
 }
 
 /// Backward analysis output.
@@ -146,6 +241,12 @@ pub struct BackwardOutput {
     /// determined, e.g. tower–deck on a bearing) — cable forces cannot be
     /// matched exactly.
     pub lsq: bool,
+    /// P10c: limit check settings used (`None` = check off).
+    pub check: Option<CableForceCheck>,
+    /// P10c: install-force bounds were part of the closure solve.
+    pub bounded: bool,
+    /// P10c: members whose installation force is at its bound.
+    pub at_bound: Vec<u32>,
 }
 
 impl BackwardOutput {
@@ -169,6 +270,12 @@ impl BackwardOutput {
                 self.closure.0
             )
         })
+    }
+
+    /// P10c: `(checked rows, NG rows)`.
+    pub fn check_counts(&self) -> Option<(usize, usize)> {
+        let c = self.check?;
+        Some((self.cables.len(), self.cables.iter().filter(|r| !r.check(&c).ok()).count()))
     }
 
     /// Install values to persist (forward check force + L0).
@@ -238,7 +345,20 @@ impl EditModel {
         }
         let b = sm.analyze_backward(&target).map_err(|e| format!("backward analysis: {e}"))?;
         let plain = b.installation_forces();
-        let (used, lsq) = if ci.closure_iteration {
+        let members = self.members();
+        let bounded = ci.closure_iteration && ci.check.enabled && ci.check.bound_in_solve;
+        let mut at_bound = Vec::new();
+        let (used, lsq) = if bounded {
+            let slots = sm.tension_slots();
+            let upper = slots
+                .iter()
+                .map(|&(_, m)| Some(ci.check.allow(sm.base.member(m).map_or(0.0, |e| e.section().area())).0))
+                .collect();
+            let opts = ClosureSolveOptions { upper, ..Default::default() };
+            let sol = sm.solve_closure(&target, &opts).map_err(|e| format!("cable force closure: {e}"))?;
+            at_bound = sol.active_upper.iter().map(|&k| members[slots[k].1].id.0).collect();
+            (sol.tensions, !sol.well_conditioned)
+        } else if ci.closure_iteration {
             let (t, exact) = sm.match_cable_forces_info(&target).map_err(|e| format!("cable force closure: {e}"))?;
             (t, !exact)
         } else {
@@ -247,7 +367,6 @@ impl EditModel {
         let fwd = set_tensions(&sm, &used);
         let r = fwd.analyze().map_err(|e| format!("forward check: {e}"))?;
         let fin = r.steps.last().ok_or("forward check: no step")?.total.clone();
-        let members = self.members();
         let stage_names: Vec<String> = sm.stages.iter().map(|s| s.name.clone()).collect();
         let mut cables = Vec::new();
         let mut nmax: f64 = 0.0;
@@ -264,6 +383,8 @@ impl EditModel {
                 target: t,
                 forward: fw,
                 l0: fwd.unstressed_length(m, &fin).map_err(|e| format!("{e}"))?,
+                area: sm.base.member(m).map_or(0.0, |e| e.section().area()),
+                max_erection: r.steps.iter().filter(|s| s.stage >= si).map(|s| mean_n(&s.total.f[m])).fold(f64::NEG_INFINITY, f64::max),
             });
         }
         let scale = target.f.iter().flat_map(|f| f.iter()).fold(1e-300f64, |a, v| a.max(v.abs()));
@@ -302,6 +423,9 @@ impl EditModel {
             closure_iterated: ci.closure_iteration,
             tol: ci.closure_tol,
             lsq,
+            check: ci.check.enabled.then_some(ci.check),
+            bounded,
+            at_bound,
         })
     }
 

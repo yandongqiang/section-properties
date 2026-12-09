@@ -520,3 +520,56 @@ fn staged_with(sm: &StagedModel, t: &[f64]) -> StagedModel {
     }
     s
 }
+
+// ---------------------------------------------------------------------------
+// P10c: closure solve — installation-force bounds, closure adjustments.
+// ---------------------------------------------------------------------------
+
+use structural_analysis::stage::ClosureSolveOptions;
+
+#[test]
+fn closure_solve_with_install_force_bounds() {
+    let f = fan();
+    let sm = staged(&f, &[0.0; 3]);
+    let target = one_shot(&f, &[-4e-4, -5e-4, -6e-4]);
+    let free = sm.solve_closure(&target, &ClosureSolveOptions::default()).unwrap();
+    let exact: Vec<f64> = sm.match_cable_forces(&target).unwrap().iter().map(|x| x.2).collect();
+    for (a, b) in free.tensions.iter().zip(&exact) {
+        assert!((a.2 - b).abs() < 1e-9 * b.abs(), "{} vs {b}", a.2);
+    }
+    assert!(free.well_conditioned && free.active_upper.is_empty());
+    // Loose bounds change nothing; a bound below the exact tension of the
+    // second cable becomes active and the other two are the least-squares
+    // optimum with t₂ fixed (checked against an independent 2×2 normal
+    // solve built from forward runs).
+    let loose = sm
+        .solve_closure(&target, &ClosureSolveOptions { upper: vec![Some(1e9); 3], ..Default::default() })
+        .unwrap();
+    assert_eq!(loose.tensions, free.tensions);
+    let u = 0.8 * exact[1];
+    let sol = sm
+        .solve_closure(&target, &ClosureSolveOptions { upper: vec![None, Some(u), None], ..Default::default() })
+        .unwrap();
+    assert_eq!(sol.active_upper, vec![1]);
+    assert!((sol.tensions[1].2 - u).abs() < 1e-7 * u);
+    let nf = |t: &[f64]| -> Vec<f64> {
+        let s = final_state(&staged_with(&sm, t));
+        f.cables.iter().map(|&c| axial(&s.f[c])).collect()
+    };
+    let tc: Vec<f64> = f.cables.iter().map(|&c| axial(&target.f[c])).collect();
+    let sc = tc.iter().fold(1.0f64, |a, v| a.max(v.abs()));
+    let base = nf(&[0.0, u, 0.0]);
+    let g0: Vec<f64> = nf(&[1.0, u, 0.0]).iter().zip(&base).map(|(a, b)| (a - b) / sc).collect();
+    let g2: Vec<f64> = nf(&[0.0, u, 1.0]).iter().zip(&base).map(|(a, b)| (a - b) / sc).collect();
+    let r: Vec<f64> = tc.iter().zip(&base).map(|(a, b)| (a - b) / sc).collect();
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let (a11, a12, a22, b1, b2) = (dot(&g0, &g0), dot(&g0, &g2), dot(&g2, &g2), dot(&g0, &r), dot(&g2, &r));
+    let det = a11 * a22 - a12 * a12;
+    let (x0, x2) = ((b1 * a22 - b2 * a12) / det, (a11 * b2 - a12 * b1) / det);
+    eprintln!(
+        "P10c bounds: exact {exact:?}; bound {u:.3} on cable 2 → {:?}; independent 2×2 ({x0:.6}, {x2:.6})",
+        sol.tensions.iter().map(|x| x.2).collect::<Vec<_>>()
+    );
+    assert!((sol.tensions[0].2 - x0).abs() < 1e-6 * x0.abs().max(1.0));
+    assert!((sol.tensions[2].2 - x2).abs() < 1e-6 * x2.abs().max(1.0));
+}
