@@ -1082,6 +1082,26 @@ pub fn construction_tension_limit(rho: f64, ftk_c: f64, c: &DesignCoefficients) 
     ftk_c * (c.cs_tens_low + w * (c.cs_tens_high - c.cs_tens_low))
 }
 
+/// Required tension-zone reinforcement ratio ρ for a construction-stage
+/// tensile stress σtct (§7.2.8, MPa, tension +): `Some(0)` for σtct ≤ 0,
+/// ρlow (0.2 %) up to 0.70f'tk, linear to ρhigh (0.4 %) at 1.15f'tk;
+/// `None` above 1.15f'tk (not permitted).  ρ = A's / A (A'p counts for
+/// pretensioned members only).
+pub fn construction_tension_required_rho(sigma: f64, ftk_c: f64, c: &DesignCoefficients) -> Option<f64> {
+    if sigma <= 0.0 {
+        return Some(0.0);
+    }
+    let (lo, hi) = (c.cs_tens_low * ftk_c, c.cs_tens_high * ftk_c);
+    if sigma <= lo {
+        return Some(c.cs_rho_low);
+    }
+    if sigma > hi * (1.0 + 1e-12) {
+        return None;
+    }
+    let w = ((sigma - lo) / (hi - lo)).clamp(0.0, 1.0);
+    Some(c.cs_rho_low + w * (c.cs_rho_high - c.cs_rho_low))
+}
+
 #[cfg(test)]
 #[path = "psc_design_tests.rs"]
 mod tests;

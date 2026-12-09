@@ -260,6 +260,17 @@ fn construction_tension() {
     // ρ = 0.3 % → (0.70 + 0.5·0.45) f'tk = 0.925·2.
     assert!(close(construction_tension_limit(0.003, 2.0, &c), 1.85, 1e-12));
     assert!(close(construction_tension_limit(0.01, 2.0, &c), 2.3, 1e-12));
+    // Inverse form (P10 follow-up): required ρ for σtct, f'tk = 2.0 MPa.
+    assert_eq!(construction_tension_required_rho(-0.5, 2.0, &c), Some(0.0));
+    assert_eq!(construction_tension_required_rho(1.0, 2.0, &c), Some(0.002));
+    assert!(close(construction_tension_required_rho(1.85, 2.0, &c).unwrap(), 0.003, 1e-12));
+    assert!(close(construction_tension_required_rho(2.3, 2.0, &c).unwrap(), 0.004, 1e-12));
+    assert_eq!(construction_tension_required_rho(2.31, 2.0, &c), None);
+    // Round trip with the limit form.
+    for rho in [0.002, 0.0025, 0.0033, 0.004] {
+        let s = construction_tension_limit(rho, 2.0, &c);
+        assert!(close(construction_tension_required_rho(s, 2.0, &c).unwrap(), rho, 1e-12));
+    }
     let (fck, ftk) = ConcreteDesign::construction(40.0);
     assert_eq!((fck, ftk), (26.8, 2.40));
 }

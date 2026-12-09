@@ -1460,6 +1460,27 @@ impl FrameModel3D {
         self.members.get(idx)
     }
 
+    /// Scale the elastic moduli (E and G) of member `idx` by `factor`
+    /// (P10 tension-only cable iteration: a slack cable keeps a negligible
+    /// stiffness so that its nodes stay connected).
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] for an unknown member or a factor that is
+    /// not finite and positive.
+    pub fn scale_member_moduli(&mut self, idx: usize, factor: f64) -> Result<(), FemError> {
+        if !(factor.is_finite() && factor > 0.0) {
+            return Err(FemError::InvalidInput(format!("modulus factor must be finite and > 0, got {factor}")));
+        }
+        let m = self
+            .members
+            .get_mut(idx)
+            .ok_or_else(|| FemError::InvalidInput(format!("member {idx} does not exist")))?;
+        m.section.E *= factor;
+        m.section.G *= factor;
+        Ok(())
+    }
+
     /// Add a node at `(x, y, z)` and return its index.
     ///
     /// # Errors

@@ -277,6 +277,13 @@ pub struct StagedModel {
     pub stages: Vec<ConstructionStage>,
     /// Control data.
     pub control: StageControl,
+    /// Members that are cable / truss elements for the singularity
+    /// auto-constraint (P10): at every step, an active node whose active
+    /// members are all flagged here and that has no active support gets
+    /// its rotations restrained, plus the global translations along which
+    /// none of its active cables has a component (Civil NX auto-constraint
+    /// of truss / cable nodes).  Empty = no auto-constraint.
+    pub cable_members: Vec<bool>,
 }
 
 /// Result sources.
@@ -775,6 +782,57 @@ impl StagedModel {
         }
     }
 
+    /// Auto-constrained `(node, dof)` pairs for the active `members` (see
+    /// [`StagedModel::cable_members`]); DOFs already in `fixed` are skipped.
+    fn cable_auto_constraints(
+        &self,
+        active: &[usize],
+        node_on: &[bool],
+        fixed: &[(usize, usize, f64)],
+    ) -> Vec<(usize, usize)> {
+        if !self.cable_members.iter().any(|&c| c) {
+            return Vec::new();
+        }
+        let nn = node_on.len();
+        // Per node: any non-cable active member, and the axes used by cables.
+        let mut non_cable = vec![false; nn];
+        let mut used = vec![[false; 3]; nn];
+        for &i in active {
+            let el = &self.base.members[i];
+            let is_cable = self.cable_members.get(i).copied().unwrap_or(false);
+            let (pi, pj) = (&self.base.nodes[el.node_i], &self.base.nodes[el.node_j]);
+            let d = [pj.x - pi.x, pj.y - pi.y, pj.z - pi.z];
+            let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-300);
+            for n in [el.node_i, el.node_j] {
+                if !is_cable {
+                    non_cable[n] = true;
+                    continue;
+                }
+                for (ax, dv) in d.iter().enumerate() {
+                    if (dv / l).abs() > 1e-9 {
+                        used[n][ax] = true;
+                    }
+                }
+            }
+        }
+        let supported = |n: usize| fixed.iter().any(|&(f, _, _)| f == n);
+        let mut out = Vec::new();
+        for n in 0..nn {
+            if !node_on[n] || non_cable[n] || supported(n) {
+                continue;
+            }
+            for d in 3..6 {
+                out.push((n, d));
+            }
+            for (ax, &u) in used[n].iter().enumerate() {
+                if !u {
+                    out.push((n, ax));
+                }
+            }
+        }
+        out
+    }
+
     /// Solve one step for each non-empty source with the active structure
     /// and modulus ratios `mods`.
     fn solve_step(
@@ -796,6 +854,7 @@ impl StagedModel {
         let mut map = vec![None; nm];
         let mut members = Vec::new();
         let mut node_on = vec![false; nn];
+        let mut active_idx = Vec::new();
         for (i, el) in self.base.members.iter().enumerate() {
             if st[i].active {
                 let mut e = el.clone();
@@ -803,6 +862,7 @@ impl StagedModel {
                 e.section.E *= s;
                 e.section.G *= s;
                 map[i] = Some(members.len());
+                active_idx.push(i);
                 node_on[e.node_i] = true;
                 node_on[e.node_j] = true;
                 members.push(e);
@@ -839,6 +899,12 @@ impl StagedModel {
                     }
                 }
             }
+        }
+        // P10: singularity auto-constraint of nodes carried only by active
+        // cables (re-derived per step from the active members; the base
+        // model's own fixed DOFs are cleared above).
+        for (n, d) in self.cable_auto_constraints(&active_idx, &node_on, &m.fixed_dofs) {
+            m.fixed_dofs.push((n, d, 0.0));
         }
         // Nodes outside the active structure are held.
         for (n, &on) in node_on.iter().enumerate() {

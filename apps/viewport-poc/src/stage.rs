@@ -645,6 +645,11 @@ impl EditModel {
                 tendons,
                 stages,
                 control,
+                cable_members: self
+                    .members()
+                    .iter()
+                    .map(|m| self.cable().element(m.id.0).is_some())
+                    .collect(),
             },
             loss_rows,
         )))
