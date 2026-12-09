@@ -698,13 +698,20 @@ pub struct UlfSolution {
 
 /// Minimise `Σ wᵢ·xᵢ²` subject to the response constraints and the factor
 /// bounds `lo_i ≤ x_i ≤ hi_i` (`None` = unbounded) — Civil NX *Unknown
-/// Load Factor* with the "square" objective.  Primal active-set method on
-/// the dense KKT system (problems are small: one factor per cable).
+/// Load Factor* with the "square" objective.
+///
+/// With `y = √W·x` the problem is a *least-distance program*
+/// `min ‖y‖ s.t. G·y ≥ h`, solved exactly by the Lawson–Hanson LDP
+/// algorithm through one non-negative least-squares problem (NNLS,
+/// Householder least squares in the inner loop).  Equalities enter as two
+/// opposite inequalities.  P10b: replaces the P10 primal active-set
+/// method, which could stop with a false "infeasible" on feasible
+/// problems when its working set became linearly dependent.
 ///
 /// # Errors
 ///
-/// Inconsistent sizes, non-positive weights, an infeasible / degenerate
-/// constraint set (singular KKT) or no termination in 500 iterations.
+/// Inconsistent sizes, non-positive weights, an infeasible constraint set
+/// or no NNLS termination.
 pub fn solve_unknown_load_factors(
     weights: &[f64],
     bounds: &[(Option<f64>, Option<f64>)],
@@ -712,23 +719,29 @@ pub fn solve_unknown_load_factors(
 ) -> Result<UlfSolution, FemError> {
     let n = weights.len();
     if bounds.len() != n || constraints.iter().any(|c| c.coeffs.len() != n) {
-        return Err(FemError::InvalidInput("unknown load factor: inconsistent sizes".into()));
+        return Err(FemError::InvalidInput(
+            "unknown load factor: inconsistent sizes".into(),
+        ));
     }
     if weights.iter().any(|w| !(w.is_finite() && *w > 0.0)) {
-        return Err(FemError::InvalidInput("unknown load factor: weights must be > 0".into()));
+        return Err(FemError::InvalidInput(
+            "unknown load factor: weights must be > 0".into(),
+        ));
     }
-    // Rows a·x (= | ≤) b.
-    let mut eq: Vec<(Vec<f64>, f64)> = Vec::new();
-    let mut ineq: Vec<(Vec<f64>, f64)> = Vec::new();
+    // Rows a·x ≤ b.
+    let mut rows: Vec<(Vec<f64>, f64)> = Vec::new();
     for c in constraints {
         let neg: Vec<f64> = c.coeffs.iter().map(|v| -v).collect();
         match c.bound {
-            UlfBound::Equal(v) => eq.push((c.coeffs.clone(), v - c.base)),
-            UlfBound::Upper(v) => ineq.push((c.coeffs.clone(), v - c.base)),
-            UlfBound::Lower(v) => ineq.push((neg, c.base - v)),
+            UlfBound::Equal(v) => {
+                rows.push((c.coeffs.clone(), v - c.base));
+                rows.push((neg, c.base - v));
+            }
+            UlfBound::Upper(v) => rows.push((c.coeffs.clone(), v - c.base)),
+            UlfBound::Lower(v) => rows.push((neg, c.base - v)),
             UlfBound::Range(lo, hi) => {
-                ineq.push((c.coeffs.clone(), hi - c.base));
-                ineq.push((neg, c.base - lo));
+                rows.push((c.coeffs.clone(), hi - c.base));
+                rows.push((neg, c.base - lo));
             }
         }
     }
@@ -736,100 +749,215 @@ pub fn solve_unknown_load_factors(
         let mut e = vec![0.0; n];
         e[i] = 1.0;
         if let Some(h) = hi {
-            ineq.push((e.clone(), *h));
+            rows.push((e.clone(), *h));
         }
         if let Some(l) = lo {
             e[i] = -1.0;
-            ineq.push((e, -*l));
+            rows.push((e, -*l));
         }
     }
-    let norm = |a: &[f64]| a.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-300);
-    let mut active: Vec<usize> = Vec::new();
-    for it in 0..500 {
-        let rows: Vec<&(Vec<f64>, f64)> = eq.iter().chain(active.iter().map(|&k| &ineq[k])).collect();
-        let m = rows.len();
-        let dim = n + m;
-        let mut a = vec![vec![0.0; dim + 1]; dim];
-        for i in 0..n {
-            a[i][i] = 2.0 * weights[i];
-        }
-        for (r, (row, b)) in rows.iter().enumerate() {
-            let s = 1.0 / norm(row);
-            for i in 0..n {
-                a[i][n + r] = row[i] * s;
-                a[n + r][i] = row[i] * s;
+    let sw: Vec<f64> = weights.iter().map(|w| w.sqrt()).collect();
+    // G y ≥ h with G = −a/√w, h = −b, rows scaled to unit norm.
+    let mut g: Vec<(Vec<f64>, f64)> = Vec::with_capacity(rows.len());
+    for (a, b) in &rows {
+        let gy: Vec<f64> = a.iter().zip(&sw).map(|(v, s)| -v / s).collect();
+        let nr = gy.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if nr <= 1e-300 {
+            if *b < 0.0 {
+                return Err(FemError::InvalidInput(
+                    "unknown load factor: a constraint does not depend on the factors and is violated".into(),
+                ));
             }
-            a[n + r][dim] = b * s;
-        }
-        let sol = dense_solve(a).ok_or_else(|| {
-            FemError::InvalidInput("unknown load factor: the constraints cannot be met together with the factor bounds (infeasible) or are linearly dependent".into())
-        })?;
-        let x = &sol[..n];
-        // Multipliers of active inequalities (≥ 0 at the optimum).
-        let mut worst_mult: Option<(usize, f64)> = None;
-        for (k, &ai) in active.iter().enumerate() {
-            let lam = sol[n + eq.len() + k];
-            if lam < -1e-10 && worst_mult.is_none_or(|(_, v)| lam < v) {
-                worst_mult = Some((ai, lam));
-            }
-        }
-        let mut worst_viol: Option<(usize, f64)> = None;
-        for (k, (row, b)) in ineq.iter().enumerate() {
-            if active.contains(&k) {
-                continue;
-            }
-            let v = (row.iter().zip(x).map(|(p, q)| p * q).sum::<f64>() - b) / norm(row);
-            if v > 1e-10 * (1.0 + b.abs() / norm(row)) && worst_viol.is_none_or(|(_, w)| v > w) {
-                worst_viol = Some((k, v));
-            }
-        }
-        if let Some((k, _)) = worst_viol {
-            active.push(k);
             continue;
         }
-        if let Some((k, _)) = worst_mult {
-            active.retain(|&a| a != k);
-            continue;
-        }
-        let responses = constraints
-            .iter()
-            .map(|c| c.base + c.coeffs.iter().zip(x).map(|(p, q)| p * q).sum::<f64>())
-            .collect();
-        return Ok(UlfSolution {
-            factors: x.to_vec(),
-            responses,
-            objective: weights.iter().zip(x).map(|(w, v)| w * v * v).sum(),
-            iterations: it + 1,
-        });
+        g.push((gy.iter().map(|v| v / nr).collect(), -b / nr));
     }
-    Err(FemError::InvalidInput("unknown load factor: active set did not terminate".into()))
+    let (y, iterations) = least_distance(n, &g)?;
+    let x: Vec<f64> = y.iter().zip(&sw).map(|(v, s)| v / s).collect();
+    // Feasibility check (relative).
+    for (a, b) in &rows {
+        let lhs: f64 = a.iter().zip(&x).map(|(p, q)| p * q).sum();
+        let scale = 1.0 + b.abs() + a.iter().zip(&x).map(|(p, q)| (p * q).abs()).sum::<f64>();
+        if lhs - b > 1e-7 * scale {
+            return Err(FemError::InvalidInput(
+                "unknown load factor: the constraints cannot be met together with the factor bounds (infeasible)".into(),
+            ));
+        }
+    }
+    let responses = constraints
+        .iter()
+        .map(|c| c.base + c.coeffs.iter().zip(&x).map(|(p, q)| p * q).sum::<f64>())
+        .collect();
+    Ok(UlfSolution {
+        objective: weights.iter().zip(&x).map(|(w, v)| w * v * v).sum(),
+        factors: x,
+        responses,
+        iterations,
+    })
 }
 
-/// Gaussian elimination with partial pivoting on an augmented matrix.
-fn dense_solve(mut a: Vec<Vec<f64>>) -> Option<Vec<f64>> {
-    let n = a.len();
-    let scale = a.iter().flat_map(|r| r[..n].iter()).fold(0.0f64, |m, v| m.max(v.abs())).max(1e-300);
-    for c in 0..n {
-        let p = (c..n).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
-        if a[p][c].abs() < 1e-13 * scale {
-            return None;
+/// Lawson–Hanson least-distance programming: `min ‖y‖` s.t. `G·y ≥ h`
+/// (rows `(g, h)`).  Returns `(y, NNLS iterations)`.
+fn least_distance(n: usize, g: &[(Vec<f64>, f64)]) -> Result<(Vec<f64>, usize), FemError> {
+    let m = g.len();
+    if m == 0 || g.iter().all(|(_, h)| *h <= 0.0) {
+        return Ok((vec![0.0; n], 0));
+    }
+    // E = [Gᵀ; hᵀ] ((n+1) × m), f = e_{n+1}.
+    let col = |j: usize| -> Vec<f64> {
+        let mut c = g[j].0.clone();
+        c.push(g[j].1);
+        c
+    };
+    let cols: Vec<Vec<f64>> = (0..m).map(col).collect();
+    let mut f = vec![0.0; n + 1];
+    f[n] = 1.0;
+    let (u, it) = nnls(&cols, &f)?;
+    let mut r = f.iter().map(|v| -v).collect::<Vec<f64>>();
+    for (j, c) in cols.iter().enumerate() {
+        if u[j] != 0.0 {
+            for k in 0..=n {
+                r[k] += c[k] * u[j];
+            }
         }
-        a.swap(c, p);
-        for r in c + 1..n {
-            let f = a[r][c] / a[c][c];
-            if f != 0.0 {
-                for k in c..=n {
-                    a[r][k] -= f * a[c][k];
+    }
+    let rn = r.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if rn < 1e-12 || r[n].abs() < 1e-14 {
+        return Err(FemError::InvalidInput(
+            "unknown load factor: the constraints cannot be met together with the factor bounds (infeasible)".into(),
+        ));
+    }
+    Ok(((0..n).map(|k| -r[k] / r[n]).collect(), it))
+}
+
+/// Lawson–Hanson non-negative least squares `min ‖E·u − f‖, u ≥ 0` with
+/// `E` given by columns.
+fn nnls(cols: &[Vec<f64>], f: &[f64]) -> Result<(Vec<f64>, usize), FemError> {
+    let m = cols.len();
+    let rows = f.len();
+    let mut u = vec![0.0; m];
+    let mut passive = vec![false; m];
+    let tol = 1e-12;
+    let resid = |u: &[f64]| -> Vec<f64> {
+        let mut r = f.to_vec();
+        for (j, c) in cols.iter().enumerate() {
+            if u[j] != 0.0 {
+                for k in 0..rows {
+                    r[k] -= c[k] * u[j];
                 }
             }
         }
+        r
+    };
+    let max_it = 30 * (m + rows) + 100;
+    let mut it = 0;
+    loop {
+        let r = resid(&u);
+        let w: Vec<f64> = cols
+            .iter()
+            .map(|c| c.iter().zip(&r).map(|(a, b)| a * b).sum())
+            .collect();
+        let cand = (0..m)
+            .filter(|&j| !passive[j] && w[j] > tol)
+            .max_by(|&a, &b| w[a].total_cmp(&w[b]));
+        let Some(t) = cand else { break };
+        passive[t] = true;
+        loop {
+            it += 1;
+            if it > max_it {
+                return Err(FemError::InvalidInput(
+                    "unknown load factor: NNLS did not terminate".into(),
+                ));
+            }
+            let pidx: Vec<usize> = (0..m).filter(|&j| passive[j]).collect();
+            let sub: Vec<&Vec<f64>> = pidx.iter().map(|&j| &cols[j]).collect();
+            let z = householder_lstsq(&sub, f);
+            if z.iter().all(|v| *v > tol) {
+                for (k, &j) in pidx.iter().enumerate() {
+                    u[j] = z[k];
+                }
+                break;
+            }
+            let mut alpha = f64::INFINITY;
+            for (k, &j) in pidx.iter().enumerate() {
+                if z[k] <= tol {
+                    let d = u[j] - z[k];
+                    if d > 0.0 {
+                        alpha = alpha.min(u[j] / d);
+                    }
+                }
+            }
+            if !alpha.is_finite() {
+                alpha = 0.0;
+            }
+            for (k, &j) in pidx.iter().enumerate() {
+                u[j] += alpha * (z[k] - u[j]);
+                if u[j] <= tol {
+                    u[j] = 0.0;
+                    passive[j] = false;
+                }
+            }
+            if !passive.iter().any(|p| *p) {
+                break;
+            }
+        }
     }
-    let mut x = vec![0.0; n];
-    for r in (0..n).rev() {
-        let s: f64 = (r + 1..n).map(|k| a[r][k] * x[k]).sum();
-        x[r] = (a[r][n] - s) / a[r][r];
+    Ok((u, it))
+}
+
+/// Least squares `min ‖A·z − f‖` (A by columns) via Householder QR;
+/// dependent columns get `z = 0`.
+fn householder_lstsq(cols: &[&Vec<f64>], f: &[f64]) -> Vec<f64> {
+    let rows = f.len();
+    let k = cols.len();
+    let mut a: Vec<Vec<f64>> = cols.iter().map(|c| (*c).clone()).collect();
+    let mut b = f.to_vec();
+    let scale = a
+        .iter()
+        .flat_map(|c| c.iter())
+        .fold(0.0f64, |m, v| m.max(v.abs()))
+        .max(1e-300);
+    let mut diag_ok = vec![true; k];
+    let mut r = 0;
+    for j in 0..k {
+        if r >= rows {
+            diag_ok[j] = false;
+            continue;
+        }
+        let norm = a[j][r..].iter().map(|v| v * v).sum::<f64>().sqrt();
+        if norm <= 1e-12 * scale {
+            diag_ok[j] = false;
+            continue;
+        }
+        let alpha = if a[j][r] > 0.0 { -norm } else { norm };
+        let mut v: Vec<f64> = a[j][r..].to_vec();
+        v[0] -= alpha;
+        let vn = v.iter().map(|x| x * x).sum::<f64>();
+        if vn > 0.0 {
+            for c in a.iter_mut().skip(j) {
+                let d: f64 = c[r..].iter().zip(&v).map(|(p, q)| p * q).sum::<f64>() * 2.0 / vn;
+                for (x, vv) in c[r..].iter_mut().zip(&v) {
+                    *x -= d * vv;
+                }
+            }
+            let d: f64 = b[r..].iter().zip(&v).map(|(p, q)| p * q).sum::<f64>() * 2.0 / vn;
+            for (x, vv) in b[r..].iter_mut().zip(&v) {
+                *x -= d * vv;
+            }
+        }
+        r += 1;
     }
-    Some(x)
+    // Back substitution on the independent columns.
+    let mut z = vec![0.0; k];
+    let ind: Vec<usize> = (0..k).filter(|&j| diag_ok[j]).collect();
+    for (row, &j) in ind.iter().enumerate().rev() {
+        let mut s = b[row];
+        for &jj in ind.iter().skip(row + 1) {
+            s -= a[jj][row] * z[jj];
+        }
+        z[j] = s / a[j][row];
+    }
+    z
 }
 
 // ---------------------------------------------------------------------------
@@ -878,3 +1006,7 @@ pub fn funicular_shape(
 #[cfg(test)]
 #[path = "frame3d_cable_tests.rs"]
 mod tests;
+
+#[path = "frame3d_ulf_lp.rs"]
+mod ulf_lp;
+pub use ulf_lp::{UlfObjective, solve_ulf};
