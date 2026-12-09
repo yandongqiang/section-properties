@@ -450,7 +450,7 @@ impl StagedModel {
     pub fn match_cable_forces_info(
         &self,
         target: &StageResponse,
-    ) -> Result<(Vec<(usize, usize, f64)>, bool), FemError> {
+    ) -> Result<(Tensions, bool), FemError> {
         if self.control.creep || self.control.shrinkage {
             return Err(FemError::InvalidInput(
                 "cable force closure: switch creep / shrinkage off (linear superposition)".into(),
@@ -610,6 +610,9 @@ pub(super) fn min_norm(a: &[Vec<f64>]) -> Vec<f64> {
 // P10c: closure solve with installation-force bounds and closure-segment
 // adjustments (counterweight / jacking).
 // ---------------------------------------------------------------------------
+
+/// Installation tensions `(stage, member, N)` in stage order.
+pub type Tensions = Vec<(usize, usize, f64)>;
 
 /// An extra unknown of the closure solve: a unit load applied in the step
 /// of `apply_stage` (before the closure) and removed again in the step of

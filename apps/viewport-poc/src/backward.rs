@@ -582,7 +582,7 @@ impl EditModel {
     /// Cable installation values of the forward analysis by member index.
     /// P10c: unit closure adjustments `(adjustment, kind, node indices,
     /// unit global directions)` at the closures of the stage sequence.
-    fn closure_adjustments(&self, sm: &StagedModel, s: &ClosureAdjustSettings) -> Vec<(ClosureAdjustment, &'static str, Vec<usize>, Vec<[f64; 3]>)> {
+    fn closure_adjustments(&self, sm: &StagedModel, s: &ClosureAdjustSettings) -> Vec<UnitAdjustment> {
         let nodes = self.nodes();
         let mut out = Vec::new();
         let packet = |dirs: &[(usize, [f64; 3])]| LoadPacket {
@@ -642,6 +642,9 @@ impl EditModel {
             .collect()
     }
 }
+
+/// `(adjustment, kind, node indices, unit global directions)`.
+type UnitAdjustment = (ClosureAdjustment, &'static str, Vec<usize>, Vec<[f64; 3]>);
 
 /// Closure `(cable, end force, reaction)` of `fin` vs `target`.
 fn closure_of(target: &StageResponse, fin: &StageResponse, used: &[(usize, usize, f64)]) -> (f64, f64, f64) {
