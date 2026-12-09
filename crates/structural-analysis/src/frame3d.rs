@@ -3946,3 +3946,8 @@ pub mod moving;
 // Civil NX P8: construction-stage analysis (time-dependent, tendons).
 #[path = "frame3d_stage.rs"]
 pub mod stage;
+
+// Civil NX P10: cable elements (Ernst, elastic catenary), geometric
+// nonlinear cable analysis, Unknown Load Factor, suspension form finding.
+#[path = "frame3d_cable.rs"]
+pub mod cable;

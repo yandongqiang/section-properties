@@ -153,6 +153,7 @@ pub use crate::frame3d::{
 };
 pub use crate::frame3d::moving;
 pub use crate::frame3d::stage;
+pub use crate::frame3d::cable;
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 pub use crate::postprocessing::{
     Envelope, EnvelopeSample, Extremum, NodeDisplacementSample, NodeReactionSample,
