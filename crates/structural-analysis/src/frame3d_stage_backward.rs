@@ -436,6 +436,21 @@ impl StagedModel {
         &self,
         target: &StageResponse,
     ) -> Result<Vec<(usize, usize, f64)>, FemError> {
+        self.match_cable_forces_info(target).map(|r| r.0)
+    }
+
+    /// [`Self::match_cable_forces`] plus whether the influence matrix was
+    /// well conditioned (`true`: exact solve) or the minimum-norm
+    /// least-squares fallback was used (`false`: a stage's cable forces are
+    /// statically determined, e.g. a balanced cantilever on a bearing).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::match_cable_forces`].
+    pub fn match_cable_forces_info(
+        &self,
+        target: &StageResponse,
+    ) -> Result<(Tensions, bool), FemError> {
         if self.control.creep || self.control.shrinkage {
             return Err(FemError::InvalidInput(
                 "cable force closure: switch creep / shrinkage off (linear superposition)".into(),
@@ -504,14 +519,17 @@ impl StagedModel {
         // Exact solve; with a rank-deficient influence (cable forces of a
         // stage statically determined) the least-squares minimum-norm
         // tensions — the closure table then shows the remaining error.
-        let t = gauss(a.clone())
-            .filter(|_| well_conditioned(&a))
-            .unwrap_or_else(|| min_norm(&a));
-        Ok(slots
-            .iter()
-            .zip(t)
-            .map(|(&(si, m), v)| (si, m, v))
-            .collect())
+        let exact = gauss(a.clone()).filter(|_| well_conditioned(&a));
+        let ok = exact.is_some();
+        let t = exact.unwrap_or_else(|| min_norm(&a));
+        Ok((
+            slots
+                .iter()
+                .zip(t)
+                .map(|(&(si, m), v)| (si, m, v))
+                .collect(),
+            ok,
+        ))
     }
 }
 
@@ -586,4 +604,424 @@ pub(super) fn min_norm(a: &[Vec<f64>]) -> Vec<f64> {
         r[i] += 1e-10 * tr.max(1e-300);
     }
     gauss(ata).unwrap_or_else(|| vec![0.0; n])
+}
+
+// ---------------------------------------------------------------------------
+// P10c: closure solve with installation-force bounds and closure-segment
+// adjustments (counterweight / jacking).
+// ---------------------------------------------------------------------------
+
+/// Installation tensions `(stage, member, N)` in stage order.
+pub type Tensions = Vec<(usize, usize, f64)>;
+
+/// An extra unknown of the closure solve: a unit load applied in the step
+/// of `apply_stage` (before the closure) and removed again in the step of
+/// `remove_stage` (after the closure members are attached, so the removal
+/// acts on the closed structure).  The net load is zero; what is left is a
+/// self-equilibrated lock-in that cancels part of the closure residual.
+#[derive(Debug, Clone, Default)]
+pub struct ClosureAdjustment {
+    /// Display name (e.g. "counterweight node 12").
+    pub name: String,
+    pub apply_stage: usize,
+    pub remove_stage: usize,
+    /// Unit load (node frame) scaled by the unknown factor.
+    pub load: LoadPacket,
+    /// Lower bound of the factor (e.g. `Some(0)`: a counterweight only
+    /// pushes down).
+    pub lower: Option<f64>,
+}
+
+/// A closure detected in the stage sequence: the non-cable members
+/// activated in `stage` connect the previously active nodes `tips` (two
+/// cantilever tips for an ordinary closure segment).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosureSite {
+    pub stage: usize,
+    pub tips: Vec<usize>,
+    pub members: Vec<usize>,
+}
+
+/// Options of [`StagedModel::solve_closure`].
+#[derive(Debug, Clone, Default)]
+pub struct ClosureSolveOptions {
+    pub adjustments: Vec<ClosureAdjustment>,
+    /// Row weights: cable forces (relative to max |N target|), member end
+    /// forces and reactions (relative to max |target end force|).
+    pub w_cable: f64,
+    pub w_member: f64,
+    pub w_reaction: f64,
+    /// Members whose end forces enter the objective.
+    pub members: Vec<usize>,
+    /// Upper bound of each installation tension in slot (stage) order
+    /// (`None` = free; empty = no bounds).
+    pub upper: Vec<Option<f64>>,
+}
+
+/// Result of [`StagedModel::solve_closure`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosureSolution {
+    /// `(stage, member, N)` in stage order.
+    pub tensions: Vec<(usize, usize, f64)>,
+    /// Factors of the adjustments.
+    pub factors: Vec<f64>,
+    /// `false`: the normal matrix is (near) singular — minimum-norm
+    /// regularised least squares.
+    pub well_conditioned: bool,
+    /// Tension slots at their upper bound.
+    pub active_upper: Vec<usize>,
+    /// Adjustments at their lower bound.
+    pub active_lower: Vec<usize>,
+}
+
+impl StagedModel {
+    /// `(stage, member)` of every tensioned member, stage order.
+    pub fn tension_slots(&self) -> Vec<(usize, usize)> {
+        self.stages
+            .iter()
+            .enumerate()
+            .flat_map(|(si, s)| s.tension_members.iter().map(move |&(m, _)| (si, m)))
+            .collect()
+    }
+
+    /// A global nodal load `[Fx, Fy, Fz, Mx, My, Mz]` in the node frame.
+    pub fn nodal_in_node_frame(&self, node: usize, v: [f64; 6]) -> [f64; 6] {
+        self.to_node_frame(node, v)
+    }
+
+    /// Copy with the closure adjustments applied with `factors`.
+    pub fn with_closure_adjustments(&self, adj: &[ClosureAdjustment], factors: &[f64]) -> StagedModel {
+        let mut sm = self.clone();
+        for (a, &f) in adj.iter().zip(factors) {
+            if f == 0.0 || a.apply_stage >= sm.stages.len() || a.remove_stage >= sm.stages.len() {
+                continue;
+            }
+            sm.stages[a.apply_stage].activate_loads.push(sm.packets.len());
+            sm.packets.push(a.load.scaled(f));
+            sm.stages[a.remove_stage].activate_loads.push(sm.packets.len());
+            sm.packets.push(a.load.scaled(-f));
+        }
+        sm
+    }
+
+    /// Closures of the stage sequence: in each stage `s ≥ 1`, the newly
+    /// activated non-cable members are grouped into connected components;
+    /// a component touching two or more nodes that were already active
+    /// before `s` closes the structure between them.
+    pub fn closure_sites(&self) -> Vec<ClosureSite> {
+        let first = self.node_first_stage();
+        let mut out = Vec::new();
+        for (si, s) in self.stages.iter().enumerate().skip(1) {
+            let mems: Vec<usize> = s
+                .activate_members
+                .iter()
+                .map(|&(m, _)| m)
+                .filter(|&m| !self.cable_members.get(m).copied().unwrap_or(false))
+                .collect();
+            let mut seen = vec![false; mems.len()];
+            for start in 0..mems.len() {
+                if seen[start] {
+                    continue;
+                }
+                seen[start] = true;
+                let mut comp = vec![mems[start]];
+                let mut k = 0;
+                while k < comp.len() {
+                    let e = &self.base.members[comp[k]];
+                    let (a, b) = (e.node_i, e.node_j);
+                    for (j, &m) in mems.iter().enumerate() {
+                        if seen[j] {
+                            continue;
+                        }
+                        let f = &self.base.members[m];
+                        // Connect through new nodes only (old nodes are the
+                        // tips the component closes between).
+                        let shared = [f.node_i, f.node_j].into_iter().any(|n| {
+                            (n == a || n == b) && first[n].is_some_and(|fs| fs >= si)
+                        });
+                        if shared {
+                            seen[j] = true;
+                            comp.push(m);
+                        }
+                    }
+                    k += 1;
+                }
+                let mut tips: Vec<usize> = comp
+                    .iter()
+                    .flat_map(|&m| {
+                        let e = &self.base.members[m];
+                        [e.node_i, e.node_j]
+                    })
+                    .filter(|&n| first[n].is_some_and(|fs| fs < si))
+                    .collect();
+                tips.sort_unstable();
+                tips.dedup();
+                if tips.len() >= 2 {
+                    comp.sort_unstable();
+                    out.push(ClosureSite { stage: si, tips, members: comp });
+                }
+            }
+        }
+        out
+    }
+
+    /// Closure solve (P10c): installation tensions `t` (and adjustment
+    /// factors `a`) minimising the weighted least-squares misfit of the
+    /// forward final state against `target` — cable mean forces, the end
+    /// forces of `opts.members` and the reactions — subject to
+    /// `t ≤ upper` and the adjustments' lower bounds (Lawson–Hanson
+    /// LSI → LDP / NNLS).  The forward state is affine in `(t, a)`: one
+    /// forward run at zero plus one per unknown builds the influence
+    /// matrix.  Without adjustments, the cable rows alone are used and the
+    /// square system is solved exactly when well conditioned and within
+    /// the bounds (= [`Self::match_cable_forces`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::match_cable_forces`]; infeasible bounds.
+    pub fn solve_closure(
+        &self,
+        target: &StageResponse,
+        opts: &ClosureSolveOptions,
+    ) -> Result<ClosureSolution, FemError> {
+        if self.control.creep || self.control.shrinkage {
+            return Err(FemError::InvalidInput(
+                "closure solve: switch creep / shrinkage off (linear superposition)".into(),
+            ));
+        }
+        let slots = self.tension_slots();
+        if slots.is_empty() && opts.adjustments.is_empty() {
+            return Err(FemError::InvalidInput("closure solve: no unknowns (tensioned members / adjustments)".into()));
+        }
+        let mut seen = std::collections::HashSet::new();
+        if !slots.iter().all(|(_, m)| seen.insert(*m)) {
+            return Err(FemError::InvalidInput("closure solve: a member is tensioned twice".into()));
+        }
+        let nm = self.base.n_members();
+        if target.f.len() != nm || target.r.len() != self.base.n_nodes() * 6 {
+            return Err(FemError::InvalidInput("closure solve: target size".into()));
+        }
+        if opts.members.iter().any(|&m| m >= nm) {
+            return Err(FemError::InvalidInput("closure solve: member index".into()));
+        }
+        let adj = &opts.adjustments;
+        let (n, na) = (slots.len(), adj.len());
+        let nx = n + na;
+        let mean = |f: &[f64; 12]| 0.5 * (f[6] - f[0]);
+        let sc = slots.iter().map(|&(_, m)| mean(&target.f[m]).abs()).fold(1.0f64, f64::max);
+        let sf = target.f.iter().flat_map(|f| f.iter()).fold(1e-300f64, |a, v| a.max(v.abs()));
+        let (wm, wr) = if na == 0 { (0.0, 0.0) } else { (opts.w_member, opts.w_reaction) };
+        let wc = if na == 0 { 1.0 } else { opts.w_cable };
+        let resp = |s: &StageResponse| -> Vec<f64> {
+            let mut v: Vec<f64> = slots.iter().map(|&(_, m)| wc / sc * mean(&s.f[m])).collect();
+            if wm != 0.0 {
+                for &m in &opts.members {
+                    v.extend(s.f[m].iter().map(|x| wm / sf * x));
+                }
+            }
+            if wr != 0.0 {
+                v.extend(s.r.iter().map(|x| wr / sf * x));
+            }
+            v
+        };
+        let run = |t: &[f64], a: &[f64]| -> Result<StageResponse, FemError> {
+            let mut sm = self.with_closure_adjustments(adj, a);
+            let mut k = 0;
+            for s in &mut sm.stages {
+                for p in &mut s.tension_members {
+                    p.1 = t[k];
+                    k += 1;
+                }
+            }
+            let r = sm.analyze()?;
+            Ok(r
+                .steps
+                .last()
+                .ok_or_else(|| FemError::InvalidModel("no stage step".into()))?
+                .total
+                .clone())
+        };
+        let r0 = resp(&run(&vec![0.0; n], &vec![0.0; na])?);
+        let b: Vec<f64> = resp(target).iter().zip(&r0).map(|(t, z)| t - z).collect();
+        let rows = b.len();
+        // Columns: tension j per unit `sc`, adjustment k per unit factor;
+        // then normalised to unit length.
+        let mut cols: Vec<Vec<f64>> = Vec::with_capacity(nx);
+        for j in 0..n {
+            let mut t = vec![0.0; n];
+            t[j] = sc;
+            let r = resp(&run(&t, &vec![0.0; na])?);
+            cols.push(r.iter().zip(&r0).map(|(a, z)| a - z).collect());
+        }
+        for k in 0..na {
+            let mut a = vec![0.0; na];
+            a[k] = 1.0;
+            let r = resp(&run(&vec![0.0; n], &a)?);
+            cols.push(r.iter().zip(&r0).map(|(a, z)| a - z).collect());
+        }
+        let unit: Vec<f64> = (0..nx).map(|j| if j < n { sc } else { 1.0 }).collect();
+        let norm: Vec<f64> = cols
+            .iter()
+            .map(|c| {
+                let v = c.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if v > 0.0 { v } else { 1.0 }
+            })
+            .collect();
+        for (c, s) in cols.iter_mut().zip(&norm) {
+            c.iter_mut().for_each(|x| *x /= s);
+        }
+        // Bounds in y = x·norm (x in column units): rows g·y ≥ h.
+        let mut cons: Vec<(Vec<f64>, f64, usize, bool)> = Vec::new();
+        for j in 0..n {
+            if let Some(u) = opts.upper.get(j).copied().flatten() {
+                let mut g = vec![0.0; nx];
+                g[j] = -1.0;
+                cons.push((g, -u / unit[j] * norm[j], j, true));
+            }
+        }
+        for (k, a) in adj.iter().enumerate() {
+            if let Some(l) = a.lower {
+                let mut g = vec![0.0; nx];
+                g[n + k] = 1.0;
+                cons.push((g, l * norm[n + k], k, false));
+            }
+        }
+        let feasible = |y: &[f64]| {
+            cons.iter().all(|(g, h, _, _)| {
+                g.iter().zip(y).map(|(a, b)| a * b).sum::<f64>() >= h - 1e-10 * h.abs().max(1.0)
+            })
+        };
+        // Normal equations (regularised) and Cholesky.
+        let mut ata = vec![vec![0.0; nx]; nx];
+        let mut atb = vec![0.0; nx];
+        for i in 0..nx {
+            for j in i..nx {
+                let v: f64 = cols[i].iter().zip(&cols[j]).map(|(a, b)| a * b).sum();
+                ata[i][j] = v;
+                ata[j][i] = v;
+            }
+            atb[i] = cols[i].iter().zip(&b).map(|(a, b)| a * b).sum();
+        }
+        let _ = rows;
+        let lam = 1e-10;
+        for (i, r) in ata.iter_mut().enumerate() {
+            r[i] += lam;
+        }
+        let l = cholesky(&ata)
+            .ok_or_else(|| FemError::InvalidModel("closure solve: singular normal matrix".into()))?;
+        let dmax = (0..nx).map(|i| l[i][i] * l[i][i]).fold(0.0f64, f64::max);
+        let dmin = (0..nx).map(|i| l[i][i] * l[i][i]).fold(f64::INFINITY, f64::min);
+        let mut well = dmin > 1e-9 * dmax;
+        // Exact square solve without adjustments (P10b path).
+        let mut y: Option<Vec<f64>> = None;
+        if na == 0 {
+            let mut a: Vec<Vec<f64>> = (0..n)
+                .map(|i| {
+                    let mut r: Vec<f64> = (0..n).map(|j| cols[j][i]).collect();
+                    r.push(b[i]);
+                    r
+                })
+                .collect();
+            if well_conditioned(&a) {
+                if let Some(v) = gauss(std::mem::take(&mut a)) {
+                    y = Some(v);
+                }
+            } else {
+                well = false;
+            }
+        }
+        let d = forward_sub(&l, &atb);
+        let y = match y {
+            Some(v) if feasible(&v) => v,
+            _ => {
+                let y0 = back_sub(&l, &d);
+                if feasible(&y0) {
+                    y0
+                } else {
+                    // LSI → LDP: z = Rᵀ… with R = Lᵀ: y = R⁻¹(z + d).
+                    let g: Vec<(Vec<f64>, f64)> = cons
+                        .iter()
+                        .map(|(g, h, _, _)| {
+                            let w = forward_sub(&l, g); // R⁻ᵀ g
+                            let hd = h - w.iter().zip(&d).map(|(a, b)| a * b).sum::<f64>();
+                            (w, hd)
+                        })
+                        .collect();
+                    let (z, _) = crate::frame3d::cable::least_distance(nx, &g).map_err(|_| {
+                        FemError::InvalidInput(
+                            "closure solve: the installation-force limits and bounds cannot be met together (infeasible)"
+                                .into(),
+                        )
+                    })?;
+                    let zd: Vec<f64> = z.iter().zip(&d).map(|(a, b)| a + b).collect();
+                    back_sub(&l, &zd)
+                }
+            }
+        };
+        let mut active_upper = Vec::new();
+        let mut active_lower = Vec::new();
+        // Activity tolerance relative to the solution size (a zero bound
+        // has no scale of its own; rows / columns are normalised, so an
+        // absolute floor of 1e-9 is a relative 1e-9 of the weighted target).
+        let ys = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        for (g, h, idx, up) in &cons {
+            let v: f64 = g.iter().zip(&y).map(|(a, b)| a * b).sum();
+            let gs = g.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            if (v - h).abs() <= 1e-7 * h.abs().max(gs * ys).max(1e-2) {
+                if *up {
+                    active_upper.push(*idx);
+                } else {
+                    active_lower.push(*idx);
+                }
+            }
+        }
+        let x: Vec<f64> = (0..nx).map(|j| y[j] / norm[j] * unit[j]).collect();
+        Ok(ClosureSolution {
+            tensions: slots.iter().zip(&x).map(|(&(si, m), &v)| (si, m, v)).collect(),
+            factors: x[n..].to_vec(),
+            well_conditioned: well,
+            active_upper,
+            active_lower,
+        })
+    }
+}
+
+/// Cholesky `A = L·Lᵀ` (lower triangular), `None` if not positive definite.
+fn cholesky(a: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+    let n = a.len();
+    let mut l = vec![vec![0.0; n]; n];
+    for i in 0..n {
+        for j in 0..=i {
+            let s: f64 = a[i][j] - (0..j).map(|k| l[i][k] * l[j][k]).sum::<f64>();
+            if i == j {
+                if s <= 0.0 {
+                    return None;
+                }
+                l[i][i] = s.sqrt();
+            } else {
+                l[i][j] = s / l[j][j];
+            }
+        }
+    }
+    Some(l)
+}
+
+/// Solve `L·x = b`.
+fn forward_sub(l: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
+    let n = b.len();
+    let mut x = vec![0.0; n];
+    for i in 0..n {
+        x[i] = (b[i] - (0..i).map(|k| l[i][k] * x[k]).sum::<f64>()) / l[i][i];
+    }
+    x
+}
+
+/// Solve `Lᵀ·x = b`.
+fn back_sub(l: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
+    let n = b.len();
+    let mut x = vec![0.0; n];
+    for i in (0..n).rev() {
+        x[i] = (b[i] - (i + 1..n).map(|k| l[k][i] * x[k]).sum::<f64>()) / l[i][i];
+    }
+    x
 }

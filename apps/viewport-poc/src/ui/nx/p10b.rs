@@ -10,7 +10,7 @@
 use egui;
 
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
-use viewport_poc::backward::{BackwardOutput, CableInstall, INSTALL_METHODS};
+use viewport_poc::backward::{BackwardOutput, CableInstall, FPK_STATUS, INSTALL_METHODS, K_STATUS};
 use viewport_poc::cable::{ULF_OBJECTIVES, UlfDef, UlfInfluence};
 use viewport_poc::edit_model::LoadCaseId;
 
@@ -71,6 +71,19 @@ impl ViewportApp {
         let model = self.project.model.as_ref().ok_or("no model")?;
         let an = self.project.analysis.as_ref().ok_or("no analysis")?;
         let out = model.run_backward(&an.cases)?;
+        if let Some(w) = out.lsq_warning() {
+            self.messages.push(AppMessage::warning(w));
+        }
+        if let Some((n, ng)) = out.check_counts().filter(|c| c.1 > 0) {
+            self.messages.push(AppMessage::warning(format!("Backward CS: cable force limit check — {ng} of {n} cables NG (T > fpk·A/K)")));
+        }
+        if out.bounded && !out.at_bound.is_empty() {
+            self.messages.push(AppMessage::warning(format!(
+                "Backward CS: {} installation forces at the limit fpk·A/K construction — target cable forces not reachable (cable closure error {:.2e})",
+                out.at_bound.len(),
+                out.closure.0
+            )));
+        }
         self.p10b.backward = Some((model.revision(), out));
         Ok(())
     }
@@ -181,6 +194,88 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     d.closure_tol = def.closure_tol;
                 }
                 ui.end_row();
+                // P10c: installation cable-force limit check.
+                let dc = def.check;
+                ui.label("Cable force limit check");
+                ui.checkbox(&mut d.check.enabled, theme::small("T ≤ fpk·A/K (installation & erection: K construction; final: K service) — shown, not enforced"));
+                if reset(ui, d.check.enabled != dc.enabled) {
+                    d.check.enabled = dc.enabled;
+                }
+                ui.end_row();
+                if d.check.enabled {
+                    ui.label("fpk (MPa)");
+                    ui.vertical(|ui| {
+                        let mut v = d.check.fpk / 1e6;
+                        if ui.add(egui::DragValue::new(&mut v).speed(10.0).range(1.0..=5000.0).max_decimals(1)).changed() {
+                            d.check.fpk = v * 1e6;
+                        }
+                        ui.label(theme::small(FPK_STATUS));
+                    });
+                    if reset(ui, d.check.fpk != dc.fpk) {
+                        d.check.fpk = dc.fpk;
+                    }
+                    ui.end_row();
+                    ui.label("K service (completed bridge)");
+                    ui.vertical(|ui| {
+                        ui.add(egui::DragValue::new(&mut d.check.k_service).speed(0.01).range(0.1..=10.0).max_decimals(3));
+                        ui.label(theme::small(K_STATUS));
+                    });
+                    if reset(ui, d.check.k_service != dc.k_service) {
+                        d.check.k_service = dc.k_service;
+                    }
+                    ui.end_row();
+                    ui.label("K construction");
+                    ui.vertical(|ui| {
+                        ui.add(egui::DragValue::new(&mut d.check.k_construction).speed(0.01).range(0.1..=10.0).max_decimals(3));
+                        ui.label(theme::small(K_STATUS));
+                    });
+                    if reset(ui, d.check.k_construction != dc.k_construction) {
+                        d.check.k_construction = dc.k_construction;
+                    }
+                    ui.end_row();
+                    ui.label("Limit installation forces in the closure solve");
+                    ui.checkbox(&mut d.check.bound_in_solve, theme::small("t ≤ fpk·A/K construction as inequality constraints (LDP / NNLS); needs the closure iteration"));
+                    if reset(ui, d.check.bound_in_solve != dc.bound_in_solve) {
+                        d.check.bound_in_solve = dc.bound_in_solve;
+                    }
+                    ui.end_row();
+                }
+                // P10c: closure-segment lock-in adjustment.
+                let da = def.adjust;
+                ui.label("Closure adjustment");
+                ui.vertical(|ui| {
+                    ui.checkbox(&mut d.adjust.counterweight, "Counterweight (vertical force at the closure tips, before closure, removed after)");
+                    ui.checkbox(&mut d.adjust.jacking, "Jacking (horizontal force pair across the closure, released after closure)");
+                    ui.label(theme::small("Extra unknowns of the closure solve (weighted least squares with the installation tensions); needs the closure iteration. Default off."));
+                });
+                if reset(ui, d.adjust.counterweight != da.counterweight || d.adjust.jacking != da.jacking) {
+                    d.adjust.counterweight = da.counterweight;
+                    d.adjust.jacking = da.jacking;
+                }
+                ui.end_row();
+                if d.adjust.enabled() {
+                    ui.label("Counterweight downward only");
+                    ui.checkbox(&mut d.adjust.downward_only, theme::small("factor ≥ 0 (a ballast cannot pull up); off: either sign (e.g. lifting / pull-down jack)"));
+                    if reset(ui, d.adjust.downward_only != da.downward_only) {
+                        d.adjust.downward_only = da.downward_only;
+                    }
+                    ui.end_row();
+                    for (label, v, dv) in [
+                        ("Weight: cable forces", &mut d.adjust.w_cable, da.w_cable),
+                        ("Weight: girder end forces", &mut d.adjust.w_girder, da.w_girder),
+                        ("Weight: reactions", &mut d.adjust.w_reaction, da.w_reaction),
+                    ] {
+                        ui.label(label);
+                        ui.vertical(|ui| {
+                            ui.add(egui::DragValue::new(v).speed(0.05).range(0.0..=1000.0).max_decimals(3));
+                            ui.label(theme::small("rows scaled by max |target| (cables: max |N|; girder / reactions: max end force) — engineering choice, not a code value"));
+                        });
+                        if reset(ui, *v != dv) {
+                            *v = dv;
+                        }
+                        ui.end_row();
+                    }
+                }
                 ui.label("Forward CS cable installation");
                 ui.vertical(|ui| {
                     for (k, l) in INSTALL_METHODS.iter().enumerate() {
@@ -232,6 +327,56 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     o.tol,
                     if o.closure_iterated { ", closure-iterated tensions" } else { ", plain backward tensions" }
                 ));
+                if let Some(w) = o.lsq_warning() {
+                    ui.colored_label(ui.visuals().warn_fg_color, w);
+                }
+                if !o.adjust.is_empty() {
+                    if let Some(b) = o.closure_before {
+                        ui.label(format!(
+                            "Closure adjustment: cable / girder / reaction closure {:.2e} / {:.2e} / {:.2e} without → {:.2e} / {:.2e} / {:.2e} with the adjustment",
+                            b.0, b.1, b.2, o.closure.0, o.closure.1, o.closure.2
+                        ));
+                    }
+                    for a in &o.adjust {
+                        ui.label(format!(
+                            "  {} nodes {:?}: {} kN (applied {}, removed {}){}",
+                            a.kind,
+                            a.nodes,
+                            fmt_num(a.factor / 1e3),
+                            a.apply_stage,
+                            a.remove_stage,
+                            if a.at_lower { " — at its lower bound" } else { "" }
+                        ));
+                    }
+                }
+                if let (Some(c), Some((n, ng))) = (o.check, o.check_counts()) {
+                    let worst = o.cables.iter().map(|r| r.check(&c)).fold(0.0f64, |a, k| a.max(k.r_install).max(k.r_erection).max(k.r_final));
+                    let txt = format!(
+                        "Cable force limit (fpk {:.0} MPa, K service {}, K construction {}): {n} cables, {ng} NG, max ratio {worst:.3}{}",
+                        c.fpk / 1e6,
+                        c.k_service,
+                        c.k_construction,
+                        if o.bounded {
+                            format!(" — limits in the closure solve: {} installation forces at the limit", o.at_bound.len())
+                        } else {
+                            String::new()
+                        }
+                    );
+                    if ng > 0 {
+                        ui.colored_label(ui.visuals().error_fg_color, txt);
+                    } else {
+                        ui.label(txt);
+                    }
+                    if o.bounded && !o.at_bound.is_empty() {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!(
+                                "The target cable forces cannot be reached within the installation-force limits (elements {:?}): cable closure error {:.2e}.",
+                                o.at_bound, o.closure.0
+                            ),
+                        );
+                    }
+                }
                 let rmax = o.residuals.iter().fold(0.0f64, |a, r| a.max(r.1).max(r.2));
                 ui.label(theme::small(format!(
                     "Max closure residual {} (N / N·m): lock-in of statically indeterminate erection steps (closure segment, abutment landing) — the girder cannot reach the completed state with stress-free activation.",
@@ -448,12 +593,18 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
         return (vec![s("(no current backward result — Backward Construction Stage Analysis › Run)")], Vec::new());
     };
     match kind {
-        T::BackwardCable => (
-            ["Stage", "Elem", "Backward T (N)", "Installation T (N)", "Target final (N)", "Forward final (N)", "Rel. error", "L0 (m)"].map(s).to_vec(),
-            o.cables
+        T::BackwardCable => {
+            let mut head = ["Stage", "Elem", "Backward T (N)", "Installation T (N)", "Target final (N)", "Forward final (N)", "Rel. error", "L0 (m)"].map(s).to_vec();
+            if o.check.is_some() {
+                head.extend(
+                    ["Max erection T (N)", "T allow constr. (N)", "Install / allow", "Erection / allow", "T allow service (N)", "Final / allow", "Limit"].map(s),
+                );
+            }
+            let rows = o
+                .cables
                 .iter()
                 .map(|r| {
-                    vec![
+                    let mut v = vec![
                         r.stage.clone(),
                         r.member.to_string(),
                         fmt_num(r.backward),
@@ -462,10 +613,24 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                         fmt_num(r.forward),
                         format!("{:.2e}", (r.forward - r.target).abs() / r.target.abs().max(1e-300)),
                         format!("{:.6}", r.l0),
-                    ]
+                    ];
+                    if let Some(c) = o.check {
+                        let k = r.check(&c);
+                        v.extend([
+                            fmt_num(r.max_erection),
+                            fmt_num(k.allow_c),
+                            format!("{:.3}", k.r_install),
+                            format!("{:.3}", k.r_erection),
+                            fmt_num(k.allow_s),
+                            format!("{:.3}", k.r_final),
+                            s(if k.ok() { "OK" } else { "NG" }) + if o.at_bound.contains(&r.member) { " (at limit)" } else { "" },
+                        ]);
+                    }
+                    v
                 })
-                .collect(),
-        ),
+                .collect();
+            (head, rows)
+        }
         T::BackwardCamber => (
             ["Node", "Installed in", "dx (m)", "dy (m)", "dz (m)"].map(s).to_vec(),
             o.camber

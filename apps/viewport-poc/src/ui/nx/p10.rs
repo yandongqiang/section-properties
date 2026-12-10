@@ -755,7 +755,20 @@ fn stayed_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
             row(ui, "ULF side-span |dy| tolerance (m)", &mut p.ulf_side_tolerance, def.ulf_side_tolerance, DEMO);
             row(ui, "ULF minimum cable force (N)", &mut p.ulf_min_cable_force, def.ulf_min_cable_force, DEMO);
             row_bool(ui, "Forward construction stages", &mut p.stages, def.stages, DEMO);
-            row_bool(ui, "Deck fixed to pylon (backward analysis)", &mut p.deck_pylon_fixed, def.deck_pylon_fixed, "P10b: off = bearing (first stay pair statically determined)");
+            ui.label("Tower–deck connection");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut p.deck_pylon_fixed, true, "Fixed");
+                ui.radio_value(&mut p.deck_pylon_fixed, false, "Bearing");
+            });
+            ui.label(theme::small(if p.deck_pylon_fixed {
+                "default: rigid tower–deck connection — backward CS closes exactly"
+            } else {
+                "bearing: first stay pair statically determinate — backward CS uses min-norm least squares (warning)"
+            }));
+            if reset(ui, p.deck_pylon_fixed != def.deck_pylon_fixed) {
+                p.deck_pylon_fixed = def.deck_pylon_fixed;
+            }
+            ui.end_row();
         });
     });
 }

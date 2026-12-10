@@ -905,7 +905,7 @@ fn row_space_split(n: usize, rows: &[Vec<f64>]) -> (Vec<Vec<f64>>, Vec<Vec<f64>>
 
 /// Lawson–Hanson least-distance programming: `min ‖y‖` s.t. `G·y ≥ h`
 /// (rows `(g, h)`).  Returns `(y, NNLS iterations)`.
-fn least_distance(n: usize, g: &[(Vec<f64>, f64)]) -> Result<(Vec<f64>, usize), FemError> {
+pub(crate) fn least_distance(n: usize, g: &[(Vec<f64>, f64)]) -> Result<(Vec<f64>, usize), FemError> {
     let m = g.len();
     if m == 0 || g.iter().all(|(_, h)| *h <= 0.0) {
         return Ok((vec![0.0; n], 0));
