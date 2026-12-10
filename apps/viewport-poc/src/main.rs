@@ -109,6 +109,12 @@ struct ViewportApp {
     gpu_backend_setting: Option<String>,
     /// egui_dock workspace layout (GUI optimisation round, item 3).
     dock: ui::dock::DockUi,
+    /// Running background job (GUI optimisation round, item 4).
+    job: Option<ui::jobs::Job>,
+    /// Request replayed after the running analysis job succeeds.
+    job_followup: Option<ui::jobs::Followup>,
+    /// Last job failure (shown by the dialog that started it).
+    job_error: Option<(ui::jobs::JobKind, String)>,
     /// Last observed window size (points), captured each frame for persistence.
     window_size: Option<[f32; 2]>,
     /// Entity that was under the cursor when the viewport context menu opened
@@ -343,6 +349,8 @@ impl eframe::App for ViewportApp {
         }
 
         self.handle_shortcuts(ctx);
+        // Collect a finished background job (item 4).
+        self.poll_job(ctx);
 
         // ── Top: title bar + menu bar + module strip ────────────────────
         ui::titlebar::show_title_bar(self, root);

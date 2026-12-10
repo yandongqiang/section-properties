@@ -81,6 +81,8 @@ pub struct CableDraft {
     pub pt_force: f64,
     pub ulf_sel: usize,
     pub error: Option<String>,
+    /// ULF request waiting for a background analysis: `(combination, apply)`.
+    pub pending_ulf: Option<(bool, bool)>,
 }
 
 #[derive(Default)]
@@ -169,6 +171,7 @@ impl ViewportApp {
             pt_case: model.active_case().0,
             pt_force: 1.0e6,
             ulf_sel: 0,
+            pending_ulf: None,
             error: None,
         });
     }
@@ -282,6 +285,23 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 d.error = Some("invalid input — see messages".into());
             }
         }
+    }
+    // GUI optimisation round: a stale analysis is re-solved in the
+    // background; the request is replayed when it finishes.
+    if let Some((combo, apply)) = d.pending_ulf.take()
+        && app.project.analysis_status() == AnalysisStatus::Current
+    {
+        act.run_ulf = true;
+        act.ulf_combo |= combo;
+        act.ulf_apply |= apply;
+    }
+    if (act.run_ulf || act.ulf_combo || act.ulf_apply)
+        && app.project.analysis_status() != AnalysisStatus::Current
+    {
+        app.after_analysis(crate::ui::jobs::Followup::Ulf { combo: act.ulf_combo, apply: act.ulf_apply });
+        act.run_ulf = false;
+        act.ulf_combo = false;
+        act.ulf_apply = false;
     }
     if act.run_ulf || act.ulf_combo || act.ulf_apply {
         match app.run_ulf(d.ulf_sel) {
@@ -1014,11 +1034,16 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     if let Some(t) = crate::ui::nx::registry::tab_named("Structure") {
         app.nx_tab = t;
     }
+    // NX_ASYNC=1: the `backward` scenario runs through the background job
+    // (UI responsive from the first frame; used for frame-time checks).
+    let asynchronous = std::env::var("NX_ASYNC").as_deref() == Ok("1");
     let load = |app: &mut ViewportApp, name: &str, m: EditModel| {
         app.project.load_model(name.into(), m);
         app.history.clear();
         app.rebuild_scene();
-        app.run_solve();
+        if !(asynchronous && scenario == "backward") {
+            app.run_solve();
+        }
     };
     match scenario.as_str() {
         "axis" => {
@@ -1098,7 +1123,11 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             app.p10.show_forces = true;
             if scenario == "backward" {
                 app.open_backward();
-                app.run_backward().expect("backward");
+                if asynchronous {
+                    app.start_job(crate::ui::jobs::JobKind::Backward);
+                } else {
+                    app.run_backward().expect("backward");
+                }
                 // Show the forward check: final CS stage step with tensions.
                 app.table_kind = if std::env::var("NX_P10B_TABLE").as_deref() == Ok("camber") {
                     TableKind::BackwardCamber

@@ -835,7 +835,10 @@ impl ViewportApp {
             Command::ToggleRightPanel => self.inspector_collapsed = !self.inspector_collapsed,
             Command::ToggleBottomDock => self.bottom_dock_collapsed = !self.bottom_dock_collapsed,
             // ── Analysis ──
-            Command::RunAnalysis => self.run_solve(),
+            // GUI optimisation round: the solve runs on a worker thread.
+            Command::RunAnalysis => {
+                self.start_job(super::jobs::JobKind::Analysis);
+            }
             Command::SolverBackend(backend) => self.project.set_solver_backend(backend),
             // ── Selection ──
             Command::SelectAll => self.select_all_visible(),
@@ -1189,6 +1192,7 @@ mod tests {
         let ctx = egui::Context::default();
         // An unsupported beam cannot solve — the failure is surfaced, not hidden.
         app.execute_command(Command::RunAnalysis, &ctx);
+        crate::ui::jobs::finish(&mut app);
         assert!(last_message(&app).contains("Analysis failed"));
         // Add a fixed base through the shared quick path, then solve.
         let node = app.project.model.as_ref().unwrap().nodes()[0].id;
@@ -1196,6 +1200,7 @@ mod tests {
         app.apply_support_quick(node, viewport_poc::edit_model::SupportSpec::fixed())
             .unwrap();
         app.execute_command(Command::RunAnalysis, &ctx);
+        crate::ui::jobs::finish(&mut app);
         assert!(last_message(&app).contains("Analysis complete"));
         assert!(app.analysis_result().is_some());
     }

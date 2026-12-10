@@ -349,15 +349,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }
     }
     if perform {
-        match app.perform_psc_design() {
-            Ok(n) => {
-                d.error = None;
-                app.p9.show_map = true;
-                app.messages.push(AppMessage::info(trf!("PSC design done: {n} NG row(s)", "PSC设计完成：{n} 行不满足 (NG)")));
-                app.open_table(super::panes::TableKind::PscFlexure);
-            }
-            Err(e) => d.error = Some(e),
-        }
+        // GUI optimisation round: background job (re-solves first when the
+        // analysis is stale); results / table appear when it finishes.
+        d.error = None;
+        app.start_job(crate::ui::jobs::JobKind::PscDesign);
     }
     if export
         && let (Some(r), Some(m)) = (current_results(app), app.project.model.as_ref())

@@ -39,3 +39,24 @@
 {"en": "wgpu (DX12 / Vulkan / Metal)", "zh": "wgpu（DX12 / Vulkan / Metal）"}
 {"en": "OpenGL (glow)", "zh": "OpenGL（glow）"}
 {"en": "No wgpu adapter found; using the OpenGL (glow) backend.", "zh": "未找到 wgpu 适配器；改用 OpenGL（glow）后端。"}
+{"en": "Backward CS analysis", "zh": "倒拆施工阶段分析"}
+{"en": "PSC design", "zh": "PSC设计"}
+{"en": "P-Delta", "zh": "P-Δ 分析"}
+{"en": "Static load cases", "zh": "静力荷载工况"}
+{"en": "Eigenvalue / buckling / spectrum", "zh": "特征值 / 屈曲 / 反应谱"}
+{"en": "Moving load", "zh": "移动荷载"}
+{"en": "Construction stages", "zh": "施工阶段"}
+{"en": "Cable nonlinear cases", "zh": "拉索非线性工况"}
+{"en": "construction stage", "zh": "施工阶段"}
+{"en": "backward stage", "zh": "倒拆阶段"}
+{"en": "done", "zh": "完成"}
+{"en": "Runs in the background; the model can still be edited (an edit discards the result).", "zh": "在后台运行；仍可编辑模型（编辑会使本次结果作废）。"}
+{"en": "model edited — result will be discarded", "zh": "模型已修改——结果将作废"}
+{"en": "Del", "zh": "删除"}
+{"en": "BEAM", "zh": "梁单元"}
+{"en": "sym.", "zh": "对称"}
+{"en": "OK", "zh": "确定"}
+{"en": "Run the backward analysis first (it runs in the background); then apply.", "zh": "请先运行倒拆分析（在后台运行），完成后再应用。"}
+{"en": "Partial: linear profile only (uniform + gradient); no multi-point / self-equilibrating part.", "zh": "部分实现：仅线性分布（均匀 + 梯度）；不含多点 / 自平衡部分。"}
+{"en": "Steps are log-uniform from min(1 d, D/n) to the stage duration D, plus each stage's additional steps. Method: Bažant step-by-step (midpoint rule), J(t,τ) = 1/E(τ) + φ(t,τ)/E28; first-order in the step size.", "zh": "时间步在 min(1 d, D/n) 至阶段持续时间 D 之间按对数均匀划分，并加上各阶段的附加步。方法：Bažant 逐步法（中点法则），J(t,τ) = 1/E(τ) + φ(t,τ)/E28；对步长为一阶精度。"}
+{"en": "auto", "zh": "自动"}

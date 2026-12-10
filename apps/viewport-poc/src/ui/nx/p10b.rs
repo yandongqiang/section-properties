@@ -75,6 +75,14 @@ impl ViewportApp {
         let model = self.project.model.as_ref().ok_or("no model")?;
         let an = self.project.analysis.as_ref().ok_or("no analysis")?;
         let out = model.run_backward(&an.cases)?;
+        self.apply_backward_output(out);
+        Ok(())
+    }
+
+    /// Install a backward-analysis output (sync run or background job) with
+    /// its warnings.
+    pub(crate) fn apply_backward_output(&mut self, out: viewport_poc::backward::BackwardOutput) {
+        let Some(rev) = self.project.model.as_ref().map(|m| m.revision()) else { return };
         if let Some(w) = out.lsq_warning() {
             self.messages.push(AppMessage::warning(w));
         }
@@ -88,13 +96,14 @@ impl ViewportApp {
                 out.closure.0
             )));
         }
-        self.p10b.backward = Some((model.revision(), out));
-        Ok(())
+        self.p10b.backward = Some((rev, out));
     }
 
     pub(crate) fn open_tuning(&mut self, ulf: usize) {
-        if let Err(e) = self.ensure_solved() {
-            self.messages.push(AppMessage::error(e));
+        // GUI optimisation round: a stale analysis is re-solved in the
+        // background first; the dialog opens when it finishes.
+        if self.project.analysis_status() != AnalysisStatus::Current {
+            self.after_analysis(crate::ui::jobs::Followup::OpenTuning(ulf));
             return;
         }
         let (Some(model), Some(an)) = (self.project.model.as_ref(), self.project.analysis.as_ref()) else {
@@ -518,19 +527,17 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }
     }
     if act.run {
-        match app.run_backward() {
-            Ok(()) => {
-                app.p10b.error = None;
-                app.open_table(super::panes::TableKind::BackwardCable);
-            }
-            Err(e) => app.p10b.error = Some(e),
-        }
+        // GUI optimisation round: runs on a worker thread (progress + Cancel
+        // in the status line); the result table opens when it finishes.
+        app.p10b.error = None;
+        app.start_job(crate::ui::jobs::JobKind::Backward);
     }
     if let Some(method) = act.apply {
-        if app.p10b.backward.as_ref().map(|b| b.0) != app.project.model.as_ref().map(|m| m.revision())
-            && let Err(e) = app.run_backward()
-        {
-            app.p10b.error = Some(e);
+        if app.p10b.backward.as_ref().map(|b| b.0) != app.project.model.as_ref().map(|m| m.revision()) {
+            // Applying needs a current backward result: compute it in the
+            // background first (the user applies once it is done).
+            app.p10b.error = Some(tr("Run the backward analysis first (it runs in the background); then apply.").into());
+            app.start_job(crate::ui::jobs::JobKind::Backward);
             return;
         }
         if let Some((_, out)) = app.p10b.backward.clone() {

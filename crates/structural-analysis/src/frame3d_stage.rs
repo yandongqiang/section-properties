@@ -588,6 +588,7 @@ impl StagedModel {
         let mut template: Option<FrameAnalysisResult3D> = None;
         let mut time = 0.0;
         for (si, s) in self.stages.iter().enumerate() {
+            crate::progress::report(si as f32 / self.stages.len().max(1) as f32, "construction stage")?;
             // ---- instantaneous step --------------------------------------
             let mut src: [LoadPacket; 5] = Default::default();
             for &m in &s.deactivate_members {

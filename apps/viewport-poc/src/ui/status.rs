@@ -117,6 +117,10 @@ pub fn show_status_line(app: &mut ViewportApp, root: &mut egui::Ui) {
         ui.horizontal(|ui| {
             collapse_toggle(app, ui);
             ui.separator();
+            if app.job_running() {
+                super::jobs::status_widget(app, ui);
+                ui.separator();
+            }
             status_line(app, ui);
         });
     });

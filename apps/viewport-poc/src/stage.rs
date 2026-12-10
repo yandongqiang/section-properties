@@ -267,6 +267,7 @@ impl ConstructionData {
 }
 
 /// Construction-stage results kept with the analysis.
+#[derive(Clone)]
 pub struct StageResults {
     pub stage_names: Vec<String>,
     pub result: StagedResult,

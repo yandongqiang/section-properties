@@ -253,6 +253,10 @@ impl StagedModel {
         let mut template: Option<FrameAnalysisResult3D> = None;
         let mut out: Vec<BackwardStage> = Vec::new();
         for si in (0..self.stages.len()).rev() {
+            crate::progress::report(
+                (self.stages.len() - si) as f32 / self.stages.len().max(1) as f32,
+                "backward stage",
+            )?;
             let s = &self.stages[si];
             let t = stage_time[si];
             let mods: Vec<f64> = (0..nm)

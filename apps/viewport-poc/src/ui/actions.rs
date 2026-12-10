@@ -86,6 +86,9 @@ impl ViewportApp {
             },
             gpu_backend_setting: settings.gpu_backend.clone(),
             dock: super::dock::DockUi::default(),
+            job: None,
+            job_followup: None,
+            job_error: None,
             window_size: settings.window.map(|w| [w.width, w.height]),
             ctx_menu_target: SelectionState::None,
             quick_edit: None,
@@ -1111,52 +1114,57 @@ impl ViewportApp {
         match self.project.solve() {
             Ok(()) => {
                 self.messages.push(AppMessage::info(tr("Analysis complete.")));
-                // P7: solver log of the eigen Sturm check and moving loads.
-                if let Some(a) = self.project.analysis.as_ref() {
-                    // P10: compressed cables in linear analysis / tension-only log.
-                    for (warn, msg) in a.cable_linear.messages() {
-                        self.messages.push(if warn { AppMessage::warning(msg) } else { AppMessage::info(msg) });
-                    }
-                    if let Some(st) = a.dynamics.modal.as_ref().and_then(|m| m.sturm) {
-                        let msg = trf!(
-                            "Sturm sequence check: {} eigenvalue(s) below {:.4e} rad\u{b2}/s\u{b2}, {} mode(s) found \u{2014} {}", "Sturm序列检查：{} 个特征值低于 {:.4e} rad²/s²，已求得 {} 阶振型 — {}",
-                            st.count,
-                            st.shift,
-                            st.found,
-                            if st.passed() {
-                                if st.retries > 0 {
-                                    trf!("no mode missed after {} re-run(s) ({:?})", "经 {} 次重算后无遗漏振型 ({:?})", st.retries, st.method)
-                                } else {
-                                    "no mode missed".to_string()
-                                }
-                            } else {
-                                trf!("{} mode(s) MISSED", "遗漏 {} 阶振型", st.missing())
-                            }
-                        );
-                        self.messages.push(if st.passed() {
-                            AppMessage::info(msg)
-                        } else {
-                            AppMessage::error(msg)
-                        });
-                    }
-                    if let Some(mv) = &a.moving {
-                        for c in &mv.cases {
-                            self.messages.push(AppMessage::info(trf!(
-                                "Moving load '{}': L0 = {:.2} m, \u{3bc} = {:.4}{}", "移动荷载 '{}'：L0 = {:.2} m, μ = {:.4}{}",
-                                c.name,
-                                c.l0,
-                                c.mu,
-                                c.frequency
-                                    .map(|f| format!(" (f = {f:.4} Hz)"))
-                                    .unwrap_or_default()
-                            )));
-                        }
-                    }
-                }
+                self.report_analysis_messages();
             }
             Err(e) => {
                 self.messages
                     .push(AppMessage::error(trf!("Analysis failed: {e}", "分析失败：{e}")));
+            }
+        }
+    }
+
+    /// Solver-log messages of the current analysis (eigen Sturm check,
+    /// moving loads, linear cable report) — after a sync or background solve.
+    pub(crate) fn report_analysis_messages(&mut self) {
+        if let Some(a) = self.project.analysis.as_ref() {
+            // P10: compressed cables in linear analysis / tension-only log.
+            for (warn, msg) in a.cable_linear.messages() {
+                self.messages.push(if warn { AppMessage::warning(msg) } else { AppMessage::info(msg) });
+            }
+            if let Some(st) = a.dynamics.modal.as_ref().and_then(|m| m.sturm) {
+                let msg = trf!(
+                    "Sturm sequence check: {} eigenvalue(s) below {:.4e} rad\u{b2}/s\u{b2}, {} mode(s) found \u{2014} {}", "Sturm序列检查：{} 个特征值低于 {:.4e} rad²/s²，已求得 {} 阶振型 — {}",
+                    st.count,
+                    st.shift,
+                    st.found,
+                    if st.passed() {
+                        if st.retries > 0 {
+                            trf!("no mode missed after {} re-run(s) ({:?})", "经 {} 次重算后无遗漏振型 ({:?})", st.retries, st.method)
+                        } else {
+                            "no mode missed".to_string()
+                        }
+                    } else {
+                        trf!("{} mode(s) MISSED", "遗漏 {} 阶振型", st.missing())
+                    }
+                );
+                self.messages.push(if st.passed() {
+                    AppMessage::info(msg)
+                } else {
+                    AppMessage::error(msg)
+                });
+            }
+            if let Some(mv) = &a.moving {
+                for c in &mv.cases {
+                    self.messages.push(AppMessage::info(trf!(
+                        "Moving load '{}': L0 = {:.2} m, \u{3bc} = {:.4}{}", "移动荷载 '{}'：L0 = {:.2} m, μ = {:.4}{}",
+                        c.name,
+                        c.l0,
+                        c.mu,
+                        c.frequency
+                            .map(|f| format!(" (f = {f:.4} Hz)"))
+                            .unwrap_or_default()
+                    )));
+                }
             }
         }
     }

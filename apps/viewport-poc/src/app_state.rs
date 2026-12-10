@@ -197,6 +197,7 @@ pub enum ActiveResult {
 /// identical, only the load vector differs), and every **combination** is
 /// assembled from them by linear superposition — exact for a linear-static
 /// analysis and far cheaper than re-solving.
+#[derive(Clone)]
 pub struct AnalysisResult {
     /// Per-case results, in model case order.
     pub cases: Vec<CaseResult>,
@@ -219,6 +220,7 @@ pub struct AnalysisResult {
 }
 
 /// One load case's solved result.
+#[derive(Clone)]
 pub struct CaseResult {
     /// The load case ID this result belongs to.
     pub case: LoadCaseId,
@@ -229,6 +231,7 @@ pub struct CaseResult {
 }
 
 /// One load combination's superposed result.
+#[derive(Clone)]
 pub struct ComboResult {
     /// The combination ID this result belongs to.
     pub combination: LoadCaseId,
@@ -825,199 +828,24 @@ impl Project {
     /// failed flag.  Only modifies `self.analysis` on success.
     fn run_analysis(&mut self) -> Result<(), String> {
         let edit = self.model.as_ref().ok_or("No model loaded")?;
-        let revision = edit.revision();
-        let backend = self.solver_backend;
+        let result = compute_analysis(edit, self.solver_backend)?;
+        self.install_analysis(result);
+        Ok(())
+    }
 
-        // Validate the load combinations up-front: a combination that
-        // references a deleted load case can never be solved, and failing
-        // here names the culprit instead of producing silently wrong sums.
-        for combo in edit.combinations() {
-            let missing = edit.dangling_combination_cases(combo.id);
-            if !missing.is_empty() {
-                let ids: Vec<String> = missing.iter().map(|m| format!("#{}", m.0)).collect();
-                return Err(trf!(
-                    "load combination '{}' references missing load case(s): {}", "荷载组合“{}”引用了不存在的荷载工况：{}",
-                    combo.name,
-                    ids.join(", ")
-                ));
-            }
-            let has_sub = edit
-                .loads()
-                .combo(combo.id.0)
-                .is_some_and(|e| !e.sub.is_empty() || !e.dyn_terms.is_empty());
-            if combo.terms.is_empty() && !has_sub {
-                return Err(trf!(
-                    "load combination '{}' has no terms defined", "荷载组合“{}”未定义任何组合项",
-                    combo.name
-                ));
-            }
-        }
+    /// Record a failed solve (background job) like [`Project::solve`] does.
+    pub fn mark_solve_failed(&mut self, error: String) {
+        self.last_solve_failed = true;
+        self.last_solve_error = Some(error);
+    }
 
-        // Solve every load case.  The stiffness matrix is identical across
-        // cases; only the load vector (and self weight) differs, so this is
-        // a per-case re-solve rather than a full re-assembly each time.
-        // P6: a P-Δ combination makes every static case use K + K_G(N),
-        // N from the converged P-Δ iteration (identical K for all cases, so
-        // combinations stay exact superpositions).
-        let p_delta = edit.run_p_delta()?;
-        let axial = p_delta.as_ref().map(|p| p.axial.clone());
-        let mut cases: Vec<CaseResult> = Vec::with_capacity(edit.n_load_cases());
-        let mut cable_linear = crate::cable::LinearCableReport::default();
-        let lin = edit.cable().linear.clone();
-        let tension_only = lin.tension_only && !edit.cable().elements.is_empty();
-        for case in edit.load_cases() {
-            let frame_model = edit
-                .to_frame_model_for_case(case.id)
-                .map_err(|e| e.message())?;
-            let solve = |fm: &structural_analysis::FrameModel3D| -> Result<FrameAnalysisResult3D, String> {
-                let mut solver = FrameSolver3D::from_model_with_axial(fm, axial.as_deref())
-                    .map_err(|e| format!("{e}"))?;
-                solver.set_solver(backend.to_selection());
-                solver.solve().map_err(|e| format!("{e}"))
-            };
-            let mut result = solve(&frame_model)?;
-            if tension_only {
-                // P10: tension-only iteration of the linear analysis (Civil
-                // NX Main Control Data): compressed cables keep only
-                // `slack_factor` of their stiffness; iterate until the slack
-                // set and the displacements converge.
-                let mut slack: Vec<usize> = Vec::new();
-                let mut converged = false;
-                let mut it = 0;
-                while it < lin.max_iterations {
-                    it += 1;
-                    let mut next: Vec<usize> = edit
-                        .cable_axial(&result)
-                        .into_iter()
-                        .filter(|(_, _, n)| *n < 0.0)
-                        .map(|(_, mi, _)| mi)
-                        .collect();
-                    next.sort_unstable();
-                    if next == slack {
-                        // The result was solved with exactly this slack set.
-                        converged = true;
-                        break;
-                    }
-                    slack = next;
-                    let mut fm = frame_model.clone();
-                    for &mi in &slack {
-                        fm.scale_member_moduli(mi, lin.slack_factor).map_err(|e| format!("{e}"))?;
-                    }
-                    let r = solve(&fm)?;
-                    let du: f64 = r.displacements.iter().zip(&result.displacements).map(|(a, b)| (a - b) * (a - b)).sum();
-                    let uu: f64 = r.displacements.iter().map(|a| a * a).sum();
-                    result = r;
-                    // Displacement error norm (Civil NX convergence measure).
-                    if uu > 0.0 && (du / uu).sqrt() < lin.tolerance {
-                        converged = true;
-                        break;
-                    }
-                }
-                let ids: Vec<u32> = edit
-                    .cable_axial(&result)
-                    .into_iter()
-                    .filter(|(_, mi, _)| slack.contains(mi))
-                    .map(|(m, _, _)| m)
-                    .collect();
-                cable_linear.tension_only.push(crate::cable::TensionOnlyCase {
-                    case: case.id.0,
-                    name: case.name.clone(),
-                    iterations: it,
-                    slack: ids,
-                    converged,
-                });
-            }
-            cases.push(CaseResult {
-                case: case.id,
-                name: case.name.clone(),
-                result,
-            });
-        }
-
-        // P6 dynamics and P7 moving loads first: response-spectrum and
-        // moving-load cases may enter combinations (as ± / [min, max]).
-        let dynamics = edit.run_dynamics(backend.to_selection(), p_delta)?;
-        let moving = edit.run_moving(backend.to_selection(), dynamics.modal.as_ref())?;
-        // P8: construction stages (final-stage CS cases enter combinations).
-        let stages = edit.run_stages()?;
-        // P10: geometric nonlinear cable cases.
-        let cable = edit.run_cable_nonlinear()?;
-
-        // Combinations by linear superposition (exact for linear analysis).
-        let mut combinations: Vec<ComboResult> = Vec::with_capacity(edit.n_combinations());
-        for combo in edit.combinations() {
-            let ext = edit.loads().combo(combo.id.0);
-            let kind = ext.map(|e| e.kind).unwrap_or_default();
-            let sub: &[(u32, f64)] = ext.map(|e| e.sub.as_slice()).unwrap_or(&[]);
-            let dyn_terms: &[crate::moving::DynTerm] =
-                ext.map(|e| e.dyn_terms.as_slice()).unwrap_or(&[]);
-            let interval = !dyn_terms.is_empty()
-                || sub.iter().any(|(id, _)| {
-                    combinations
-                        .iter()
-                        .any(|c: &ComboResult| c.combination.0 == *id && c.min.is_some())
-                });
-            let err = || {
-                format!(
-                    "load combination '{}' references an unsolved load case or a later combination",
-                    combo.name
-                )
-            };
-            let (result, min) = if interval {
-                let (hi, lo) = AnalysisResult::combine_interval(
-                    &cases,
-                    &combinations,
-                    &dynamics,
-                    moving.as_ref(),
-                    stages.as_ref(),
-                    &combo.terms,
-                    sub,
-                    dyn_terms,
-                    kind,
-                )
-                .ok_or_else(err)?;
-                (hi, Some(lo))
-            } else {
-                let r =
-                    AnalysisResult::combine_kind(&cases, &combinations, &combo.terms, sub, kind)
-                        .ok_or_else(err)?;
-                (r, None)
-            };
-            combinations.push(ComboResult {
-                combination: combo.id,
-                name: combo.name.clone(),
-                result,
-                min,
-            });
-        }
-
-        let mut result = AnalysisResult::new(cases, combinations, revision, backend);
-        result.dynamics = dynamics;
-        result.moving = moving;
-        result.stages = stages;
-        result.cable = cable;
-        // P10: compressed cables of the linear cases / combinations.
-        if !edit.cable().elements.is_empty() {
-            let pt = |c: LoadCaseId| edit.cable().pretensions.iter().any(|p| p.case == c.0);
-            let sets = result
-                .cases
-                .iter()
-                .map(|c| (c.name.clone(), pt(c.case), &c.result))
-                .chain(result.combinations.iter().map(|c| (format!("Combo {}", c.name), false, &c.result)));
-            for (name, is_pt, r) in sets {
-                let list = edit.compressed_cables(r);
-                if list.is_empty() {
-                    continue;
-                }
-                if is_pt {
-                    cable_linear.compressed_pretension.push((name, list));
-                } else {
-                    cable_linear.compressed.push((name, list));
-                }
-            }
-        }
-        result.cable_linear = cable_linear;
+    /// Install a freshly computed analysis (synchronous solve or a finished
+    /// background job) and keep the display selection valid.
+    pub fn install_analysis(&mut self, result: AnalysisResult) {
         self.analysis = Some(result);
+        self.last_solve_failed = false;
+        self.last_solve_error = None;
+
 
         // Keep the display selection valid: if the previously selected case
         // or combination no longer exists in the fresh result, fall back to
@@ -1035,7 +863,6 @@ impl Project {
                 .map(|c| c.case)
                 .unwrap_or(LoadCaseId(0));
         }
-        Ok(())
     }
 
     /// Replace the current model, preserving the project name.
@@ -1269,6 +1096,217 @@ impl ResultsSummary {
     pub fn free_dof(&self) -> usize {
         self.total_dof.saturating_sub(self.constrained_dof)
     }
+}
+
+
+/// Compute a full analysis of `edit` (load cases, P-Δ, dynamics, moving
+/// load, construction stages, nonlinear cable cases, combinations) without
+/// touching any project state — so it can run on a worker thread.  Reports
+/// progress / honours cancellation through [`crate::progress::step`].
+pub fn compute_analysis(edit: &EditModel, backend: SolverBackend) -> Result<AnalysisResult, String> {
+    let revision = edit.revision();
+    // Validate the load combinations up-front: a combination that
+    // references a deleted load case can never be solved, and failing
+    // here names the culprit instead of producing silently wrong sums.
+    for combo in edit.combinations() {
+        let missing = edit.dangling_combination_cases(combo.id);
+        if !missing.is_empty() {
+            let ids: Vec<String> = missing.iter().map(|m| format!("#{}", m.0)).collect();
+            return Err(trf!(
+                "load combination '{}' references missing load case(s): {}", "荷载组合“{}”引用了不存在的荷载工况：{}",
+                combo.name,
+                ids.join(", ")
+            ));
+        }
+        let has_sub = edit
+            .loads()
+            .combo(combo.id.0)
+            .is_some_and(|e| !e.sub.is_empty() || !e.dyn_terms.is_empty());
+        if combo.terms.is_empty() && !has_sub {
+            return Err(trf!(
+                "load combination '{}' has no terms defined", "荷载组合“{}”未定义任何组合项",
+                combo.name
+            ));
+        }
+    }
+
+    // Solve every load case.  The stiffness matrix is identical across
+    // cases; only the load vector (and self weight) differs, so this is
+    // a per-case re-solve rather than a full re-assembly each time.
+    // P6: a P-Δ combination makes every static case use K + K_G(N),
+    // N from the converged P-Δ iteration (identical K for all cases, so
+    // combinations stay exact superpositions).
+    crate::progress::step(0.02, "P-Delta")?;
+    let p_delta = edit.run_p_delta()?;
+    let axial = p_delta.as_ref().map(|p| p.axial.clone());
+    let mut cases: Vec<CaseResult> = Vec::with_capacity(edit.n_load_cases());
+    let mut cable_linear = crate::cable::LinearCableReport::default();
+    let lin = edit.cable().linear.clone();
+    let tension_only = lin.tension_only && !edit.cable().elements.is_empty();
+    let n_cases = edit.n_load_cases().max(1);
+    for (ci, case) in edit.load_cases().iter().enumerate() {
+        crate::progress::step(
+            crate::progress::sub(0.05, 0.35, ci as f32 / n_cases as f32),
+            "Static load cases",
+        )?;
+        let frame_model = edit
+            .to_frame_model_for_case(case.id)
+            .map_err(|e| e.message())?;
+        let solve = |fm: &structural_analysis::FrameModel3D| -> Result<FrameAnalysisResult3D, String> {
+            let mut solver = FrameSolver3D::from_model_with_axial(fm, axial.as_deref())
+                .map_err(|e| format!("{e}"))?;
+            solver.set_solver(backend.to_selection());
+            solver.solve().map_err(|e| format!("{e}"))
+        };
+        let mut result = solve(&frame_model)?;
+        if tension_only {
+            // P10: tension-only iteration of the linear analysis (Civil
+            // NX Main Control Data): compressed cables keep only
+            // `slack_factor` of their stiffness; iterate until the slack
+            // set and the displacements converge.
+            let mut slack: Vec<usize> = Vec::new();
+            let mut converged = false;
+            let mut it = 0;
+            while it < lin.max_iterations {
+                it += 1;
+                let mut next: Vec<usize> = edit
+                    .cable_axial(&result)
+                    .into_iter()
+                    .filter(|(_, _, n)| *n < 0.0)
+                    .map(|(_, mi, _)| mi)
+                    .collect();
+                next.sort_unstable();
+                if next == slack {
+                    // The result was solved with exactly this slack set.
+                    converged = true;
+                    break;
+                }
+                slack = next;
+                let mut fm = frame_model.clone();
+                for &mi in &slack {
+                    fm.scale_member_moduli(mi, lin.slack_factor).map_err(|e| format!("{e}"))?;
+                }
+                let r = solve(&fm)?;
+                let du: f64 = r.displacements.iter().zip(&result.displacements).map(|(a, b)| (a - b) * (a - b)).sum();
+                let uu: f64 = r.displacements.iter().map(|a| a * a).sum();
+                result = r;
+                // Displacement error norm (Civil NX convergence measure).
+                if uu > 0.0 && (du / uu).sqrt() < lin.tolerance {
+                    converged = true;
+                    break;
+                }
+            }
+            let ids: Vec<u32> = edit
+                .cable_axial(&result)
+                .into_iter()
+                .filter(|(_, mi, _)| slack.contains(mi))
+                .map(|(m, _, _)| m)
+                .collect();
+            cable_linear.tension_only.push(crate::cable::TensionOnlyCase {
+                case: case.id.0,
+                name: case.name.clone(),
+                iterations: it,
+                slack: ids,
+                converged,
+            });
+        }
+        cases.push(CaseResult {
+            case: case.id,
+            name: case.name.clone(),
+            result,
+        });
+    }
+
+    // P6 dynamics and P7 moving loads first: response-spectrum and
+    // moving-load cases may enter combinations (as ± / [min, max]).
+    crate::progress::phase(0.35, 0.5, "Eigenvalue / buckling / spectrum")?;
+    let dynamics = edit.run_dynamics(backend.to_selection(), p_delta)?;
+    crate::progress::phase(0.5, 0.6, "Moving load")?;
+    let moving = edit.run_moving(backend.to_selection(), dynamics.modal.as_ref())?;
+    // P8: construction stages (final-stage CS cases enter combinations).
+    crate::progress::phase(0.6, 0.8, "Construction stages")?;
+    let stages = edit.run_stages()?;
+    crate::progress::phase(0.8, 0.9, "Cable nonlinear cases")?;
+    // P10: geometric nonlinear cable cases.
+    let cable = edit.run_cable_nonlinear()?;
+
+    // Combinations by linear superposition (exact for linear analysis).
+    crate::progress::step(0.9, "Load combinations")?;
+    let mut combinations: Vec<ComboResult> = Vec::with_capacity(edit.n_combinations());
+    for combo in edit.combinations() {
+        let ext = edit.loads().combo(combo.id.0);
+        let kind = ext.map(|e| e.kind).unwrap_or_default();
+        let sub: &[(u32, f64)] = ext.map(|e| e.sub.as_slice()).unwrap_or(&[]);
+        let dyn_terms: &[crate::moving::DynTerm] =
+            ext.map(|e| e.dyn_terms.as_slice()).unwrap_or(&[]);
+        let interval = !dyn_terms.is_empty()
+            || sub.iter().any(|(id, _)| {
+                combinations
+                    .iter()
+                    .any(|c: &ComboResult| c.combination.0 == *id && c.min.is_some())
+            });
+        let err = || {
+            format!(
+                "load combination '{}' references an unsolved load case or a later combination",
+                combo.name
+            )
+        };
+        let (result, min) = if interval {
+            let (hi, lo) = AnalysisResult::combine_interval(
+                &cases,
+                &combinations,
+                &dynamics,
+                moving.as_ref(),
+                stages.as_ref(),
+                &combo.terms,
+                sub,
+                dyn_terms,
+                kind,
+            )
+            .ok_or_else(err)?;
+            (hi, Some(lo))
+        } else {
+            let r =
+                AnalysisResult::combine_kind(&cases, &combinations, &combo.terms, sub, kind)
+                    .ok_or_else(err)?;
+            (r, None)
+        };
+        combinations.push(ComboResult {
+            combination: combo.id,
+            name: combo.name.clone(),
+            result,
+            min,
+        });
+    }
+
+    let mut result = AnalysisResult::new(cases, combinations, revision, backend);
+    result.dynamics = dynamics;
+    result.moving = moving;
+    result.stages = stages;
+    result.cable = cable;
+    // P10: compressed cables of the linear cases / combinations.
+    if !edit.cable().elements.is_empty() {
+        let pt = |c: LoadCaseId| edit.cable().pretensions.iter().any(|p| p.case == c.0);
+        let sets = result
+            .cases
+            .iter()
+            .map(|c| (c.name.clone(), pt(c.case), &c.result))
+            .chain(result.combinations.iter().map(|c| (format!("Combo {}", c.name), false, &c.result)));
+        for (name, is_pt, r) in sets {
+            let list = edit.compressed_cables(r);
+            if list.is_empty() {
+                continue;
+            }
+            if is_pt {
+                cable_linear.compressed_pretension.push((name, list));
+            } else {
+                cable_linear.compressed.push((name, list));
+            }
+        }
+    }
+    result.cable_linear = cable_linear;
+    crate::progress::step(1.0, "done")?;
+    Ok(result)
 }
 
 #[cfg(test)]

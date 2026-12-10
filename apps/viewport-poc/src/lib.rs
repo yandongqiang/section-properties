@@ -21,6 +21,7 @@ pub mod loads;
 pub mod model;
 pub mod moving;
 pub mod prestress_data;
+pub mod progress;
 pub mod persistence;
 pub mod project;
 pub mod properties;
