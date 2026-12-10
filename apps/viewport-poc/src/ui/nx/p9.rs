@@ -209,7 +209,7 @@ fn en_label(key: &str) -> &str {
     }
 }
 
-fn combo_u8(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut u8, labels: &[&str]) {
+fn combo_u8(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, v: &mut u8, labels: &[&str]) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(trs(labels.get(*v as usize).copied().unwrap_or("?")))
         .show_ui(ui, |ui| {
@@ -283,7 +283,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut map_group = app.p9.map_group;
     let res = current_results(app).cloned();
     let mut win = egui::Window::new(trs(d.tool.label()))
-        .id(egui::Id::new(("nx_p9", d.tool.label())))
+        .id(egui::Id::unique(("nx_p9", d.tool.label())))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(880.0, 110.0));

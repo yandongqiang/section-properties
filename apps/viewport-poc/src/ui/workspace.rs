@@ -7,7 +7,7 @@
 //! [`egui::SidePanel`]s, so the remaining screen region is the *centre
 //! workspace*.  Everything that belongs to the centre — the active content and
 //! the resizable bottom output dock — is laid out **inside** that region with
-//! the nested [`egui::TopBottomPanel::show_inside`] API.  A root-level
+//! the nested [`egui::Panel::show_inside`] API.  A root-level
 //! `TopBottomPanel::bottom(...).show(ctx, …)` would span the *whole* window
 //! width, which is exactly what this phase forbids: the dock's left and right
 //! edges must align with the centre workspace (between the two side panels).
@@ -103,8 +103,8 @@ impl CentreContent {
 ///
 /// Must be called **after** the left / right side panels and the status bar so
 /// the root [`egui::CentralPanel`] naturally receives the centre region only.
-pub fn show_center_workspace(app: &mut ViewportApp, ctx: &egui::Context) {
-    egui::CentralPanel::default().show(ctx, |ui| {
+pub fn show_center_workspace(app: &mut ViewportApp, root: &mut egui::Ui) {
+    egui::CentralPanel::default().show(root, |ui| {
         // ── Bottom output dock (nested → centre-scoped width) ───────────
         // Stays visible for every module.  Laying it out *inside* this `Ui` is
         // what keeps its left/right edges aligned with the centre workspace.
@@ -278,9 +278,9 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            show_center_workspace(app, ctx);
-        });
+        crate::ui::discard_output(ctx.run_ui(input, |root| {
+            show_center_workspace(app, root);
+        }));
     }
 
     #[test]

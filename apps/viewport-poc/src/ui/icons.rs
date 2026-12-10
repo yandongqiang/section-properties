@@ -714,8 +714,8 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            crate::ui::discard_output(ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
                     for glyph in [
                         search,
                         panel_left,
@@ -751,7 +751,7 @@ mod tests {
                         assert!(!r.clicked(), "a freshly drawn control is not clicked");
                     }
                 });
-            });
+            }));
         });
     }
 }

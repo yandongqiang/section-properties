@@ -304,7 +304,8 @@ impl BoundaryPopup {
 }
 
 impl eframe::App for ViewportApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         ui::theme::apply_theme(ctx, self.dark_mode);
 
         // Keep the legacy single-entity projection in lock-step with the
@@ -312,7 +313,7 @@ impl eframe::App for ViewportApp {
         self.selection = self.selected.primary();
 
         // Capture the current window size (cheap) so it can be persisted.
-        let size = ctx.input(|i| i.screen_rect().size());
+        let size = ctx.input(|i| i.content_rect().size());
         self.window_size = Some([size.x, size.y]);
 
         // Phase P7-3 C1: Ctrl+Shift+S captures the viewport.  Handled here
@@ -338,25 +339,25 @@ impl eframe::App for ViewportApp {
         self.handle_shortcuts(ctx);
 
         // ── Top: title bar + menu bar + module strip ────────────────────
-        ui::titlebar::show_title_bar(self, ctx);
+        ui::titlebar::show_title_bar(self, root);
         if self.classic_chrome {
-            ui::menu::show_menu_bar(self, ctx);
-            ui::module::show_module_tabs(self, ctx);
+            ui::menu::show_menu_bar(self, root);
+            ui::module::show_module_tabs(self, root);
         } else {
             // MIDAS Civil NX shell: File button + ribbon tabs / panels.
-            ui::nx::ribbon::show_ribbon(self, ctx);
+            ui::nx::ribbon::show_ribbon(self, root);
         }
 
         // ── Bottom: full-width status line (outside the main workspace) ──
         // Added *before* the side panels so it spans the whole window width;
         // the main workspace (left + centre + right) is laid out above it.
-        ui::status::show_status_line(self, ctx);
+        ui::status::show_status_line(self, root);
 
         // ── Left: model browser tree ────────────────────────────────────
-        ui::tree::show_model_tree(self, ctx);
+        ui::tree::show_model_tree(self, root);
 
         // ── Right: module-dependent inspector ───────────────────────────
-        ui::inspector::show_inspector(self, ctx);
+        ui::inspector::show_inspector(self, root);
 
         // ── Modal dialogs ───────────────────────────────────────────────
         ui::dialogs::show_unsaved_dialog(self, ctx);
@@ -376,7 +377,7 @@ impl eframe::App for ViewportApp {
         // Must be last: the root `CentralPanel` claims the remaining region
         // (the centre workspace), inside which the module's content and the
         // output dock are laid out with nested `show_inside` panels.
-        ui::workspace::show_center_workspace(self, ctx);
+        ui::workspace::show_center_workspace(self, root);
 
         // ── Custom window chrome: resize grips (undecorated window) ─────
         // With the OS decorations off there are no native resize borders, so
@@ -400,15 +401,7 @@ impl eframe::App for ViewportApp {
         // agnostic — see `ui::screenshot`) and delivered as
         // `Event::Screenshot` on a later frame.  Drain every pending reply
         // and write each to disk, surfacing the full path in the dock.
-        let shots: Vec<std::sync::Arc<egui::ColorImage>> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                    _ => None,
-                })
-                .collect()
-        });
+        let shots = ui::screenshot::take_pending();
         for image in &shots {
             match ui::screenshot::save(image) {
                 Ok(path) => {
@@ -486,6 +479,10 @@ fn main() -> eframe::Result {
             .with_min_inner_size(MIN_INNER_SIZE)
             .with_decorations(false)
             .with_title(WINDOW_TITLE),
+        // The 3-D viewport renderer is a glow PaintCallback, so the glow
+        // backend must be selected explicitly (eframe 0.38 defaults to wgpu
+        // when both backends are compiled in).
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
     eframe::run_native(

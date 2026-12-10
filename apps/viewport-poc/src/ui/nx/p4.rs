@@ -138,7 +138,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let (mut apply, mut remove, mut close) = (false, false, false);
     egui::Window::new(trs(d.tool.label()))
-        .id(egui::Id::new("nx_p4_boundary"))
+        .id(egui::Id::unique("nx_p4_boundary"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(320.0, 140.0))

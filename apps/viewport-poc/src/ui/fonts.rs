@@ -40,10 +40,10 @@ pub fn definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     fonts
         .font_data
-        .insert(CJK_FONT.to_owned(), FontData::from_static(CJK_FONT_BYTES));
+        .insert(CJK_FONT.to_owned(), std::sync::Arc::new(FontData::from_static(CJK_FONT_BYTES)));
     fonts
         .font_data
-        .insert(SYMBOL_FONT.to_owned(), FontData::from_static(SYMBOL_FONT_BYTES));
+        .insert(SYMBOL_FONT.to_owned(), std::sync::Arc::new(FontData::from_static(SYMBOL_FONT_BYTES)));
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         let list = fonts.families.entry(family).or_default();
         list.push(CJK_FONT.to_owned());
@@ -77,9 +77,9 @@ mod tests {
     fn cjk_and_engineering_symbols_have_glyphs() {
         let ctx = egui::Context::default();
         install(&ctx);
-        let _ = ctx.run(Default::default(), |_| {});
+        crate::ui::discard_output(ctx.run_ui(Default::default(), |_| {}));
         let text = "工字钢 工20a 槽20a ∠100×10 σcon ≤ 0.75fpk ≥ φ ξ μ ° ² ³ · — … 施工阶段 倒拆分析 索力调整 荷载组合 徐变收缩 钢束特性值 ✓ ✗ ⁶ m⁶";
-        ctx.fonts(|f| {
+        ctx.fonts_mut(|f| {
             for ch in text.chars() {
                 if ch == ' ' {
                     continue;

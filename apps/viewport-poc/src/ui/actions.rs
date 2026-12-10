@@ -749,7 +749,7 @@ impl ViewportApp {
     /// when the cursor is available, else the centre of the screen.
     fn popup_anchor(ctx: &egui::Context) -> egui::Pos2 {
         ctx.input(|i| i.pointer.interact_pos())
-            .unwrap_or_else(|| ctx.screen_rect().center())
+            .unwrap_or_else(|| ctx.content_rect().center())
     }
 
     /// Open the Support popup for the primary selected node.

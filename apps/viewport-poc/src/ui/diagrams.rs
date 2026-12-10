@@ -508,7 +508,7 @@ fn draw_legend(
     painter.rect_stroke(
         egui::Rect::from_min_size(origin, egui::vec2(width, height)),
         4.0,
-        egui::Stroke::new(1.0_f32, pal.legend_border),
+        egui::Stroke::new(1.0_f32, pal.legend_border), egui::StrokeKind::Inside
     );
 
     let mut y = origin.y + pad * 0.5;

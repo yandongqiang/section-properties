@@ -156,7 +156,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         let mut d = app.p10b.draft.clone();
         let cur = app.p10b.backward.as_ref().filter(|(r, _)| *r == rev).map(|(_, o)| o);
         let mut win = egui::Window::new(tr("Backward Construction Stage Analysis"))
-            .id(egui::Id::new("nx_p10b_backward"))
+            .id(egui::Id::unique("nx_p10b_backward"))
             .resizable(false)
             .default_pos(egui::pos2(860.0, 110.0));
         if pin {
@@ -401,7 +401,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         let model = app.project.model.as_ref().unwrap();
         let mut open = true;
         let mut win = egui::Window::new(tr("Cable Force Tuning"))
-            .id(egui::Id::new("nx_p10b_tuning"))
+            .id(egui::Id::unique("nx_p10b_tuning"))
             .resizable(false)
             .default_pos(egui::pos2(860.0, 110.0));
         if pin {

@@ -34,13 +34,14 @@ const TREE_DEFAULT_FRACTION: f32 = 0.2;
 const TREE_MAX_FRACTION: f32 = 0.45;
 
 /// Draw the left Project panel.
-pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
+pub fn show_model_tree(app: &mut ViewportApp, root: &mut egui::Ui) {
+    let ctx = &root.ctx().clone();
     // A collapsed panel is not created at all, so the viewport reclaims its
     // space with no residual gap (matching the right / bottom panels).
     if app.left_panel_collapsed {
         return;
     }
-    let window_w = ctx.screen_rect().width();
+    let window_w = ctx.content_rect().width();
     let max_w = (window_w * TREE_MAX_FRACTION).max(TREE_DEFAULT_MAX);
     // Phase P7-3 C2: a persisted layout preset overrides the window-fraction
     // default width (egui still clamps it into the panel's allowed range).
@@ -48,12 +49,12 @@ pub fn show_model_tree(app: &mut ViewportApp, ctx: &egui::Context) {
         (window_w * TREE_DEFAULT_FRACTION).clamp(TREE_DEFAULT_MIN, TREE_DEFAULT_MAX)
     });
 
-    egui::SidePanel::left("model_tree")
+    egui::Panel::left("model_tree")
         .resizable(true)
-        .min_width(TREE_MIN_WIDTH)
-        .max_width(max_w)
-        .default_width(default_w)
-        .show(ctx, |ui| {
+        .min_size(TREE_MIN_WIDTH)
+        .max_size(max_w)
+        .default_size(default_w)
+        .show(root, |ui| {
             // Compact panel header: leading glyph + label + trailing Hide.
             theme::panel_header(ui, icons::panel_left, "Tree Menu", |ui| {
                 if ui
@@ -414,9 +415,9 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            show_model_tree(app, ctx);
-        });
+        crate::ui::discard_output(ctx.run_ui(input, |root| {
+            show_model_tree(app, root);
+        }));
     }
 
     #[test]

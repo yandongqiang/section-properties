@@ -455,7 +455,7 @@ fn values_grid(ui: &mut egui::Ui, id: &str, u: UnitSystem, v: &SectionValues) {
 pub fn preview(ui: &mut egui::Ui, shape: &SectionShape, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color));
+    painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color), egui::StrokeKind::Inside);
     let loops = props::preview_loops(shape);
     let Some(first) = loops.first() else {
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, "invalid", egui::FontId::proportional(12.0), ui.visuals().error_fg_color);
@@ -629,7 +629,7 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
         None => "Material Data — new".into(),
     };
     egui::Window::new(title)
-        .id(egui::Id::new("nx_p3_material"))
+        .id(egui::Id::unique("nx_p3_material"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(300.0, 140.0))
@@ -827,7 +827,7 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
         None => "Section Data — new".into(),
     };
     egui::Window::new(title)
-        .id(egui::Id::new("nx_p3_section"))
+        .id(egui::Id::unique("nx_p3_section"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(280.0, 120.0))
@@ -843,7 +843,7 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.selectable_value(&mut d.tab, t, trs(l));
                 }
                 for l in ["SRC", "Combined", "Composite", "Steel Girder"] {
-                    ui.add_enabled(false, egui::SelectableLabel::new(false, trs(l)))
+                    ui.add_enabled(false, egui::Button::selectable(false, trs(l)))
                         .on_disabled_hover_text(tr("Planned (placeholder)"));
                 }
             });
@@ -1024,7 +1024,7 @@ fn taper_group_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .unwrap_or_default();
     let mut delete: Option<String> = None;
     egui::Window::new(tr("Tapered Section Group"))
-        .id(egui::Id::new("nx_p3_taper_group"))
+        .id(egui::Id::unique("nx_p3_taper_group"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(300.0, 130.0))
@@ -1103,7 +1103,7 @@ fn assign_window(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let (mut apply, mut close) = (false, false);
     egui::Window::new(tr("Assign Material / Section"))
-        .id(egui::Id::new("nx_p3_assign"))
+        .id(egui::Id::unique("nx_p3_assign"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(320.0, 160.0))
@@ -1168,7 +1168,7 @@ pub fn works_properties_branch(ui: &mut egui::Ui, model: &EditModel) -> Option<P
             .show(ui, |ui| {
                 for m in model.materials() {
                     let n = model.members_with_material(m.id).len();
-                    let id = egui::Id::new(("drag_mat", m.id.0));
+                    let id = egui::Id::unique(("drag_mat", m.id.0));
                     let r = ui
                         .dnd_drag_source(id, PropDrag::Material(m.id), |ui| {
                             ui.label(format!("{}: {} [{}] ({n})", m.id.0, m.name, m.kind.label()));
@@ -1185,7 +1185,7 @@ pub fn works_properties_branch(ui: &mut egui::Ui, model: &EditModel) -> Option<P
             .show(ui, |ui| {
                 for s in model.sections() {
                     let n = model.members_with_section(s.id).len();
-                    let id = egui::Id::new(("drag_sec", s.id.0));
+                    let id = egui::Id::unique(("drag_sec", s.id.0));
                     let r = ui
                         .dnd_drag_source(id, PropDrag::Section(s.id), |ui| {
                             ui.label(format!("{}: {} [{} {}] ({n})", s.id.0, s.name, s.shape.type_label(), s.shape.shape_label()));
@@ -1539,9 +1539,9 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
 pub(crate) fn demo_ctx(ctx: &egui::Context) {
     if std::env::var("NX_P3_DEMO").is_ok_and(|s| s == "table" || s == "material") {
         let state = egui::containers::panel::PanelState {
-            rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 330.0)),
+            outer_rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 330.0)),
         };
-        ctx.data_mut(|d| d.insert_persisted(egui::Id::new("workspace_output"), state));
+        ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("workspace_output"), state));
     }
 }
 

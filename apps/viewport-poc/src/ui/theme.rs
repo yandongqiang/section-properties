@@ -389,8 +389,8 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     } else {
         egui::Visuals::light()
     };
-    visuals.window_rounding = 4.0.into();
-    visuals.menu_rounding = 4.0.into();
+    visuals.window_corner_radius = 4.into();
+    visuals.menu_corner_radius = 4.into();
 
     // ── Hover / focus / selection states (Phase 159-D) ──────────────────
     // One restrained accent drives every interactive surface (segmented tabs,
@@ -426,7 +426,7 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, sep);
 
     ctx.set_visuals(visuals);
-    ctx.style_mut(|style| {
+    ctx.global_style_mut(|style| {
         style.spacing.item_spacing = egui::vec2(6.0, 4.0);
         style.spacing.button_padding = egui::vec2(6.0, 3.0);
     });
@@ -649,7 +649,7 @@ mod tests {
         for dark in [true, false] {
             egui::__run_test_ctx(|ctx| {
                 apply_theme(ctx, dark);
-                let v = ctx.style().visuals.clone();
+                let v = ctx.global_style().visuals.clone();
                 assert_eq!(v.selection.bg_fill, accent(dark));
                 assert_eq!(v.selection.stroke.color, on_accent(dark));
                 assert_eq!(v.hyperlink_color, accent(dark));
@@ -679,15 +679,15 @@ mod tests {
                 ..Default::default()
             };
             let mut clicked = false;
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            crate::ui::discard_output(ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
                     panel_header(ui, super::icons::panel_left, "Project", |ui| {
                         if ui.button("\u{25c0} Hide").clicked() {
                             clicked = true;
                         }
                     });
                 });
-            });
+            }));
             assert!(!clicked, "a freshly drawn header is not clicked");
         });
     }

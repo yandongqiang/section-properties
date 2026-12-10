@@ -216,7 +216,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }))
         .collect();
     egui::Window::new(trs(d.tool.label()))
-        .id(egui::Id::new("nx_p5_load"))
+        .id(egui::Id::unique("nx_p5_load"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(320.0, 140.0))

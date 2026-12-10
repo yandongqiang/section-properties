@@ -176,7 +176,7 @@ impl ViewportApp {
     }
 }
 
-fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, cases: &[(u32, String)], v: &mut u32) {
+fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, cases: &[(u32, String)], v: &mut u32) {
     let name = cases
         .iter()
         .find(|c| c.0 == *v)
@@ -192,7 +192,7 @@ fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, cases: &[(u32, String
         });
 }
 
-fn dirs_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut MassDirs) {
+fn dirs_combo(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, v: &mut MassDirs) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(trs(v.label()))
         .show_ui(ui, |ui| {
@@ -210,7 +210,7 @@ fn spectrum_plot(ui: &mut egui::Ui, pts: &[[f64; 2]]) {
     );
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
-    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()));
+    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()), egui::StrokeKind::Inside);
     if pts.len() < 2 {
         return;
     }
@@ -301,7 +301,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     );
     let mut animate = app.display.animate_modes;
     egui::Window::new(trs(d.tool.label()))
-        .id(egui::Id::new("nx_p6_dyn"))
+        .id(egui::Id::unique("nx_p6_dyn"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(330.0, 130.0))

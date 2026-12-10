@@ -48,14 +48,14 @@ impl WorkModule {
 }
 
 /// Draw the module tab strip as a top panel.
-pub fn show_module_tabs(app: &mut ViewportApp, ctx: &egui::Context) {
-    egui::TopBottomPanel::top("module_tabs").show(ctx, |ui| {
+pub fn show_module_tabs(app: &mut ViewportApp, root: &mut egui::Ui) {
+    egui::Panel::top("module_tabs").show(root, |ui| {
         ui.horizontal(|ui| {
             ui.add_space(2.0);
             for module in WorkModule::ALL {
                 let selected = app.module == module;
                 let text = theme::header(module.label());
-                if ui.add(egui::SelectableLabel::new(selected, text)).clicked() {
+                if ui.add(egui::Button::selectable(selected, text)).clicked() {
                     app.module = module;
                 }
             }

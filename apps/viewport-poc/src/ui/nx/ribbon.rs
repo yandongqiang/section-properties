@@ -50,9 +50,9 @@ pub fn sync_tab_with_module(app: &mut ViewportApp) {
 }
 
 /// Draw the ribbon as a top panel.
-pub fn show_ribbon(app: &mut ViewportApp, ctx: &egui::Context) {
+pub fn show_ribbon(app: &mut ViewportApp, root: &mut egui::Ui) {
     sync_tab_with_module(app);
-    egui::TopBottomPanel::top("nx_ribbon").show(ctx, |ui| {
+    egui::Panel::top("nx_ribbon").show(root, |ui| {
         // ── Tab row ──
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -62,7 +62,7 @@ pub fn show_ribbon(app: &mut ViewportApp, ctx: &egui::Context) {
                 let selected = app.nx_tab == i;
                 let text = egui::RichText::new(trs(tab.name)).size(theme::TEXT_BODY);
                 let text = if selected { text.strong() } else { text };
-                if ui.add(egui::SelectableLabel::new(selected, text)).clicked() {
+                if ui.add(egui::Button::selectable(selected, text)).clicked() {
                     if app.nx_tab != i {
                         app.nx_mode = 0;
                     }
@@ -148,15 +148,10 @@ fn file_button(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .color(theme::on_accent(app.dark_mode));
     let resp = ui.add(egui::Button::new(text).fill(accent));
     let id = ui.make_persistent_id("nx_file_menu");
-    if resp.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(id));
-    }
-    egui::popup::popup_below_widget(
-        ui,
-        id,
-        &resp,
-        egui::PopupCloseBehavior::CloseOnClick,
-        |ui| {
+    egui::Popup::menu(&resp)
+        .id(id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
             ui.set_min_width(220.0);
             for (pi, p) in FILE_MENU.panels(0).iter().enumerate() {
                 if pi > 0 {
@@ -228,15 +223,10 @@ fn item_button(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, panel: &str,
     // Drop-down: the command itself first, then its Civil NX sub-entries
     // (placeholders — the registry lists implemented ones as items).
     let id = ui.make_persistent_id(("nx_sub", &path));
-    if resp.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(id));
-    }
-    egui::popup::popup_below_widget(
-        ui,
-        id,
-        &resp,
-        egui::PopupCloseBehavior::CloseOnClick,
-        |ui| {
+    egui::Popup::menu(&resp)
+        .id(id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
             ui.set_min_width(180.0);
             if menu_entry(app, ui, item, tr(item.label)).clicked() {
                 activate(app, ui.ctx(), path.clone(), *item);
@@ -381,7 +371,7 @@ pub fn show_placeholder_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let mut close = false;
     egui::Window::new(tr("Not implemented"))
-        .id(egui::Id::new("nx_placeholder_dialog"))
+        .id(egui::Id::unique("nx_placeholder_dialog"))
         .collapsible(false)
         .resizable(false)
         .open(&mut open)

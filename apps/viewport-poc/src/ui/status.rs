@@ -4,7 +4,7 @@
 //! Phase 159-B introduced the three purpose-built dock tabs; Phase 159-B2/C
 //! **scoped the dock to the centre workspace**: [`show_output_dock`] lays the
 //! panel out *inside* the caller's `Ui` with
-//! [`egui::TopBottomPanel::bottom`]`::show_inside`, so its left/right edges
+//! [`egui::Panel::bottom`]`::show_inside`, so its left/right edges
 //! align exactly with the centre workspace (between the left Project panel and
 //! the right auxiliary panel) instead of spanning the whole window.  The
 //! compositional entry point is `ui::workspace::show_center_workspace`.
@@ -145,8 +145,8 @@ pub(crate) fn dock_default_height(central_h: f32, restored: Option<f32>) -> f32 
 /// full window width and lies outside the main workspace.  It carries the
 /// output-dock collapse toggle plus the model / analysis / module / selection
 /// summary.
-pub fn show_status_line(app: &mut ViewportApp, ctx: &egui::Context) {
-    egui::TopBottomPanel::bottom("status_line").show(ctx, |ui| {
+pub fn show_status_line(app: &mut ViewportApp, root: &mut egui::Ui) {
+    egui::Panel::bottom("status_line").show(root, |ui| {
         ui.horizontal(|ui| {
             collapse_toggle(app, ui);
             ui.separator();
@@ -157,7 +157,7 @@ pub fn show_status_line(app: &mut ViewportApp, ctx: &egui::Context) {
 
 /// Draw the resizable Output dock **inside the centre workspace**.
 ///
-/// The panel is laid out with [`egui::TopBottomPanel::bottom`]`::show_inside`
+/// The panel is laid out with [`egui::Panel::bottom`]`::show_inside`
 /// on the caller's `Ui` (the centre workspace), so its width equals the centre
 /// workspace width — it never spans the full application width, and expanding /
 /// collapsing it only ever changes the centre region's height.  When collapsed
@@ -174,12 +174,18 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let max_h = dock_max_height(central_h);
     let default_h = dock_default_height(central_h, layout::restored_dock_height(&ctx));
 
-    egui::TopBottomPanel::bottom("workspace_output")
+    // egui 0.38 keys panel state under the parent Ui's scope id; tests look
+    // it up through this temp entry.
+    #[cfg(test)]
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(egui::Id::unique("test_dock_panel_id"), ui.scope_id().with("workspace_output"))
+    });
+    egui::Panel::bottom("workspace_output")
         .resizable(true)
-        .min_height(DOCK_MIN_HEIGHT)
-        .max_height(max_h)
-        .default_height(default_h)
-        .show_inside(ui, |ui| {
+        .min_size(DOCK_MIN_HEIGHT)
+        .max_size(max_h)
+        .default_size(default_h)
+        .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.set_min_height(theme::ROW_HEIGHT);
                 for tab in BottomTab::ALL {
@@ -475,19 +481,25 @@ mod tests {
         )
     }
 
-    /// The egui panel id under which the centre output dock stores its height.
-    const DOCK_ID: &str = "workspace_output";
+    /// The egui panel id under which the centre output dock stores its height
+    /// (recorded by `show_output_dock` during a frame; egui 0.38 scopes panel
+    /// ids to the parent Ui).
+    fn dock_id(ctx: &egui::Context) -> egui::Id {
+        ctx.data(|d| d.get_temp(egui::Id::unique("test_dock_panel_id")))
+            .expect("run a dock frame first")
+    }
 
     fn stored_dock_height(ctx: &egui::Context) -> Option<f32> {
-        egui::containers::panel::PanelState::load(ctx, egui::Id::new(DOCK_ID)).map(|s| s.size().y)
+        egui::containers::panel::PanelState::load(ctx, dock_id(ctx)).map(|s| s.size().y)
     }
 
     /// Force the dock's stored panel height (as a drag would).
     fn force_dock_height(ctx: &egui::Context, height: f32) {
         let state = egui::containers::panel::PanelState {
-            rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, height)),
+            outer_rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, height)),
         };
-        ctx.data_mut(|d| d.insert_persisted(egui::Id::new(DOCK_ID), state));
+        let id = dock_id(ctx);
+        ctx.data_mut(|d| d.insert_persisted(id, state));
     }
 
     /// Run one headless frame of just the centre output dock.
@@ -499,11 +511,11 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::ui::discard_output(ctx.run_ui(input, |root| {
+            egui::CentralPanel::default().show(root, |ui| {
                 show_output_dock(app, ui);
             });
-        });
+        }));
     }
 
     /// Every tab has a distinct, non-empty label and a glyph.
@@ -640,6 +652,7 @@ mod tests {
     fn dock_height_is_clamped_to_the_maximum() {
         let ctx = egui::Context::default();
         let mut app = empty_app();
+        run_dock_frame(&mut app, &ctx);
         force_dock_height(&ctx, 10_000.0);
         run_dock_frame(&mut app, &ctx);
         let h = stored_dock_height(&ctx).unwrap();

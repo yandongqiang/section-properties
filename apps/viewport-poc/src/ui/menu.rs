@@ -27,9 +27,10 @@ use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
 
 /// Draw the application menu bar as a top panel.
-pub fn show_menu_bar(app: &mut ViewportApp, ctx: &egui::Context) {
-    egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-        egui::menu::bar(ui, |ui| {
+pub fn show_menu_bar(app: &mut ViewportApp, root: &mut egui::Ui) {
+    let ctx = &root.ctx().clone();
+    egui::Panel::top("menu_bar").show(root, |ui| {
+        egui::MenuBar::new().ui(ui, |ui| {
             file_menu(app, ui, ctx);
             edit_menu(app, ui, ctx);
             view_menu(app, ui, ctx);
@@ -52,13 +53,13 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                     .clicked()
                 {
                     app.execute_command(Command::LoadPreset(preset), ctx);
-                    ui.close_menu();
+                    ui.close();
                 }
             }
             ui.separator();
             if ui.button(tr("Empty model")).clicked() {
                 app.execute_command(Command::New, ctx);
-                ui.close_menu();
+                ui.close();
             }
         });
         ui.separator();
@@ -68,7 +69,7 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::Open, ctx);
-            ui.close_menu();
+            ui.close();
         }
         if ui
             .button(tr("Save"))
@@ -76,7 +77,7 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::Save, ctx);
-            ui.close_menu();
+            ui.close();
         }
         if ui
             .button(tr("Save As\u{2026}"))
@@ -84,7 +85,7 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::SaveAs, ctx);
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         ui.menu_button(tr("Export"), |ui| {
@@ -99,13 +100,13 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 // window; the reply is handled in `main.rs` and the saved
                 // path is reported in the Messages dock.
                 app.execute_command(Command::Screenshot, ctx);
-                ui.close_menu();
+                ui.close();
             }
         });
         ui.separator();
         if ui.button(tr("Clear project")).clicked() {
             app.execute_command(Command::ClearProject, ctx);
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         if ui.button(tr("Exit")).clicked() {
@@ -124,7 +125,7 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::Undo, ctx);
-            ui.close_menu();
+            ui.close();
         }
         if ui
             .add_enabled(
@@ -134,7 +135,7 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::Redo, ctx);
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         if ui
@@ -145,7 +146,7 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::ClearSelection, ctx);
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -158,7 +159,7 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::ToggleClassicChrome, ctx);
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         // Overlay checkboxes: the click flips a local mirror, the command
@@ -191,7 +192,7 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::ShowAll, ctx);
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         // Section cut plane (Phase P5).
@@ -268,12 +269,12 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::RendererSoftware, ctx);
-            ui.close_menu();
+            ui.close();
         }
         let gpu_available = gl_renderer::available();
         let mut gpu_label = ui.add_enabled(
             app.command_is_enabled(Command::RendererGpu),
-            egui::SelectableLabel::new(gpu_active, trs(RenderMode::Gpu.label())),
+            egui::Button::selectable(gpu_active, trs(RenderMode::Gpu.label())),
         );
         gpu_label = gpu_label.on_hover_text(tr("GPU 3-D view with depth testing"));
         if !gpu_available {
@@ -281,7 +282,7 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         if gpu_label.clicked() {
             app.execute_command(Command::RendererGpu, ctx);
-            ui.close_menu();
+            ui.close();
         }
         // GPU options (Phase P2).  Harmless in software mode; disabled when the
         // GPU renderer never came up.
@@ -312,7 +313,7 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         for view in StandardView::ALL {
             if ui.button(trs(view.label())).clicked() {
                 app.execute_command(Command::StandardView(view), ctx);
-                ui.close_menu();
+                ui.close();
             }
         }
         ui.separator();
@@ -320,11 +321,11 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         // are fixed (see the viewport help line and the Help menu).
         if ui.button(tr("Fit / Zoom extents")).clicked() {
             app.execute_command(Command::Fit, ctx);
-            ui.close_menu();
+            ui.close();
         }
         if ui.button(tr("Reset view")).clicked() {
             app.execute_command(Command::ResetView, ctx);
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         let mut show_project = !app.left_panel_collapsed;
@@ -348,11 +349,11 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.separator();
         if ui.button(theme::toggle_label(app.dark_mode)).clicked() {
             app.execute_command(Command::ToggleTheme, ctx);
-            ui.close_menu();
+            ui.close();
         }
         if ui.button(trs(Command::ToggleLanguage.label())).clicked() {
             app.execute_command(Command::ToggleLanguage, ctx);
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -364,13 +365,13 @@ fn model_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         for module in [WorkModule::Model, WorkModule::Section, WorkModule::Load] {
             if ui.button(trs(module.label())).clicked() {
                 app.execute_command(Command::SwitchModule(module), ctx);
-                ui.close_menu();
+                ui.close();
             }
         }
         ui.separator();
         if ui.button(tr("Add node / member")).clicked() {
             app.execute_command(Command::SwitchModule(WorkModule::Model), ctx);
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -407,7 +408,7 @@ fn boundary_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) 
                 .clicked()
             {
                 app.execute_command(cmd, ctx);
-                ui.close_menu();
+                ui.close();
             }
         }
     });
@@ -423,12 +424,12 @@ fn analysis_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) 
             .clicked()
         {
             app.execute_command(Command::RunAnalysis, ctx);
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         if ui.button(tr("Solver options...")).clicked() {
             app.execute_command(Command::SwitchModule(WorkModule::Analysis), ctx);
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -438,11 +439,11 @@ fn results_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         for mode in ResultViewMode::ALL {
             let selected = app.display.mode == mode;
             if ui
-                .add(egui::SelectableLabel::new(selected, trs(mode.label())))
+                .add(egui::Button::selectable(selected, trs(mode.label())))
                 .clicked()
             {
                 app.execute_command(Command::ResultMode(mode), ctx);
-                ui.close_menu();
+                ui.close();
             }
         }
         ui.separator();
@@ -490,16 +491,16 @@ fn help_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             .clicked()
         {
             app.execute_command(Command::TogglePalette, ctx);
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         if ui.button(theme::toggle_label(app.dark_mode)).clicked() {
             app.execute_command(Command::ToggleTheme, ctx);
-            ui.close_menu();
+            ui.close();
         }
         if ui.button(trs(Command::ToggleLanguage.label())).clicked() {
             app.execute_command(Command::ToggleLanguage, ctx);
-            ui.close_menu();
+            ui.close();
         }
     });
 }

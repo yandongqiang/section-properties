@@ -129,7 +129,7 @@ fn row_bool(ui: &mut egui::Ui, label: &str, v: &mut bool, def: bool, status: &st
     ui.end_row();
 }
 
-fn combo_u8(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut u8, labels: &[&str]) {
+fn combo_u8(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, v: &mut u8, labels: &[&str]) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(viewport_poc::i18n::trs(labels.get(*v as usize).copied().unwrap_or("?")))
         .show_ui(ui, |ui| {
@@ -229,7 +229,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let ulf = current_ulf(app).map(|(i, o)| (i, o.clone()));
     let mut show_forces = app.p10.show_forces;
     let mut win = egui::Window::new(trs(d.tool.label()))
-        .id(egui::Id::new(("nx_p10", d.tool.label())))
+        .id(egui::Id::unique(("nx_p10", d.tool.label())))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(860.0, 110.0));
@@ -345,7 +345,7 @@ fn case_name(model: &EditModel, c: u32) -> String {
     model.load_case(LoadCaseId(c)).map_or(format!("#{c}"), |x| x.name.clone())
 }
 
-fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, model: &EditModel, v: &mut u32) {
+fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, model: &EditModel, v: &mut u32) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(trs(case_name(model, *v)))
         .show_ui(ui, |ui| {

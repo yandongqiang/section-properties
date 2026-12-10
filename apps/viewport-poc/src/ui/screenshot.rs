@@ -30,7 +30,24 @@ use viewport_poc::trf;
 /// The reply arrives as [`egui::Event::Screenshot`] on a later frame; the
 /// application loop handles it (see `main.rs`).
 pub fn request(ctx: &egui::Context) {
-    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+    // egui 0.38: the reply is a one-shot callback instead of an input event.
+    // It is queued here and drained by the application loop (`take_pending`).
+    let repaint = ctx.clone();
+    ctx.request_screenshot(move |image| {
+        if let Ok(mut q) = PENDING.lock() {
+            q.push(image);
+        }
+        repaint.request_repaint();
+    });
+}
+
+/// Screenshot replies delivered by eframe, waiting for the application loop.
+static PENDING: std::sync::Mutex<Vec<std::sync::Arc<egui::ColorImage>>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Take every screenshot reply delivered since the last call.
+pub fn take_pending() -> Vec<std::sync::Arc<egui::ColorImage>> {
+    PENDING.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
 }
 
 /// Encode an [`egui::ColorImage`] as an uncompressed 24-bit BMP.
@@ -38,7 +55,7 @@ pub fn request(ctx: &egui::Context) {
 /// `ColorImage` pixels are RGBA, row by row, **top to bottom**; BMP stores
 /// rows **bottom-up** as BGR triples padded to a 4-byte boundary.
 pub fn encode_bmp(image: &egui::ColorImage) -> Vec<u8> {
-    let [w, h] = image.size;
+    let [w, h] = image.resolution();
     let row_bytes = w * 3;
     let pad = (4 - (row_bytes % 4)) % 4;
     let row_size = row_bytes + pad;
@@ -71,7 +88,7 @@ pub fn encode_bmp(image: &egui::ColorImage) -> Vec<u8> {
     // ── Pixel data: bottom-up rows, BGR order, 4-byte row padding ──
     for y in (0..h).rev() {
         for x in 0..w {
-            let c = image.pixels[y * w + x];
+            let c = image.pixels()[y * w + x];
             out.push(c.b());
             out.push(c.g());
             out.push(c.r());
@@ -164,10 +181,7 @@ mod tests {
             egui::Color32::from_rgb(130, 140, 150),
             egui::Color32::from_rgb(160, 170, 180),
         ];
-        egui::ColorImage {
-            size: [3, 2],
-            pixels,
-        }
+        egui::ColorImage::new([3, 2], pixels)
     }
 
     #[test]

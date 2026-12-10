@@ -553,7 +553,7 @@ fn il_plot(ui: &mut egui::Ui, s: &[f64], eta: &[f64]) {
     );
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
-    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()));
+    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()), egui::StrokeKind::Inside);
     if s.len() < 2 {
         return;
     }
@@ -618,7 +618,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .and_then(|a| a.moving.as_ref());
     let mut show_lanes = app.p7.show_lanes;
     let mut win = egui::Window::new(trs(d.tool.label()))
-        .id(egui::Id::new(("nx_p7_moving_r", d.tool.label())))
+        .id(egui::Id::unique(("nx_p7_moving_r", d.tool.label())))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(960.0, 140.0));
@@ -788,12 +788,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                     ui.radio_value(class, JtgClass::I, trs(JtgClass::I.label()));
                                     ui.radio_value(class, JtgClass::II, trs(JtgClass::II.label()));
                                 });
-                                let mut l0: f64 = ctx.data(|m| m.get_temp(egui::Id::new("p7_l0"))).unwrap_or(30.0);
+                                let mut l0: f64 = ctx.data(|m| m.get_temp(egui::Id::unique("p7_l0"))).unwrap_or(30.0);
                                 ui.horizontal(|ui| {
                                     ui.label(tr("Preview for L0 (m)"));
                                     ui.add(egui::DragValue::new(&mut l0).speed(0.5).range(0.0..=2000.0));
                                 });
-                                ctx.data_mut(|m| m.insert_temp(egui::Id::new("p7_l0"), l0));
+                                ctx.data_mut(|m| m.insert_temp(egui::Id::unique("p7_l0"), l0));
                                 let c = match class {
                                     JtgClass::I => structural_analysis::moving::jtg_d60::HighwayClass::I,
                                     JtgClass::II => structural_analysis::moving::jtg_d60::HighwayClass::II,

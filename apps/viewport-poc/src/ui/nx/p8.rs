@@ -188,7 +188,7 @@ pub(crate) fn xy_plot(
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
-    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()));
+    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()), egui::StrokeKind::Inside);
     let pts: Vec<&[f64; 2]> = series.iter().flat_map(|s| s.2.iter()).collect();
     if pts.len() < 2 {
         return;
@@ -409,7 +409,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .filter(|_| current)
         .and_then(|a| a.stages.as_ref());
     let mut win = egui::Window::new(trs(d.tool.label()))
-        .id(egui::Id::new(("nx_p8", d.tool.label())))
+        .id(egui::Id::unique(("nx_p8", d.tool.label())))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(900.0, 120.0));

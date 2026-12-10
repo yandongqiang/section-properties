@@ -107,11 +107,12 @@ fn entry_width(ui: &egui::Ui) -> f32 {
 }
 
 /// Draw the right panel (Inspector / Agent / Outline) for the active mode. /// /// The panel is resizable within a bounded width range (a small fraction of the /// window by default, hard-capped so it can never swallow the viewport) and can /// be collapsed entirely —— when collapsed its panel is not created at all, so ///the central viewport reclaims the space with no residual gap.
-pub fn show_inspector(app: &mut ViewportApp, ctx: &egui::Context) {
+pub fn show_inspector(app: &mut ViewportApp, root: &mut egui::Ui) {
+    let ctx = &root.ctx().clone();
     if app.inspector_collapsed {
         return;
     }
-    let window_w = ctx.screen_rect().width();
+    let window_w = ctx.content_rect().width();
     let max_w = (window_w * INSPECTOR_MAX_FRACTION).max(INSPECTOR_DEFAULT_MAX);
 
     //  Phase P7-3 C2: a persisted layout preset overrides the window-fraction
@@ -119,12 +120,12 @@ pub fn show_inspector(app: &mut ViewportApp, ctx: &egui::Context) {
     let default_w = layout::restored_inspector_width(ctx).unwrap_or_else(|| {
         (window_w * INSPECTOR_DEFAULT_FRACTION).clamp(INSPECTOR_DEFAULT_MIN, INSPECTOR_DEFAULT_MAX)
     });
-    egui::SidePanel::right("inspector")
+    egui::Panel::right("inspector")
         .resizable(true)
-        .min_width(INSPECTOR_MIN_WIDTH)
-        .max_width(max_w)
-        .default_width(default_w)
-        .show(ctx, |ui| {
+        .min_size(INSPECTOR_MIN_WIDTH)
+        .max_size(max_w)
+        .default_size(default_w)
+        .show(root, |ui| {
             // ──── Header row: mode switcher (compact segmented control) ——————
             ui.horizontal(|ui| {
                 ui.set_min_height(theme::ROW_HEIGHT);
@@ -691,7 +692,7 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 for mode in ResultViewMode::ALL {
                     let selected = app.display.mode == mode;
                     if ui
-                        .add(egui::SelectableLabel::new(selected, trs(mode.label())))
+                        .add(egui::Button::selectable(selected, trs(mode.label())))
                         .clicked()
                     {
                         app.display.mode = mode;
@@ -2071,9 +2072,9 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                show_inspector(&mut app, ctx);
-            });
+            crate::ui::discard_output(ctx.run_ui(input, |root| {
+                show_inspector(&mut app, root);
+            }));
         }
         assert_eq!(app.selected.primary(), SelectionState::Node(a));
     }
@@ -2218,9 +2219,9 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            show_inspector(&mut app, ctx);
-        });
+        crate::ui::discard_output(ctx.run_ui(input, |root| {
+            show_inspector(&mut app, root);
+        }));
 
         //Drawing the panel must not mutate the model.
         let fingerprint = app.project.model.as_ref().unwrap().fingerprint();

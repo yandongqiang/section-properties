@@ -963,7 +963,7 @@ fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut ok = false;
     let mut cancel = false;
     egui::Window::new(tr("Unit System"))
-        .id(egui::Id::new("nx_unit_dialog"))
+        .id(egui::Id::unique("nx_unit_dialog"))
         .collapsible(false)
         .resizable(false)
         .open(&mut open)
@@ -1058,7 +1058,7 @@ fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let (mut ok, mut cancel, mut reset) = (false, false, false);
     egui::Window::new(tr("Define UCS"))
-        .id(egui::Id::new("nx_ucs_dialog"))
+        .id(egui::Id::unique("nx_ucs_dialog"))
         .collapsible(false)
         .resizable(false)
         .open(&mut open)
@@ -1144,7 +1144,7 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
         app.selected.member_count()
     );
     egui::Window::new(tr("Node / Element"))
-        .id(egui::Id::new("nx_op_window"))
+        .id(egui::Id::unique("nx_op_window"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(260.0, 140.0))
@@ -1373,7 +1373,7 @@ fn query_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .unwrap_or_else(|| "No model loaded".into());
     let mut open = true;
     egui::Window::new(tr("Query"))
-        .id(egui::Id::new("nx_query_window"))
+        .id(egui::Id::unique("nx_query_window"))
         .default_pos(egui::pos2(300.0, 160.0))
         .default_width(420.0)
         .open(&mut open)

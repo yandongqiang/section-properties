@@ -126,7 +126,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
     });
 
     // ── Layout: one full-screen layer holding the dim + the palette box ─
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let width = (screen.width() * 0.5).clamp(420.0, 640.0);
     let rows = results.len().min(MAX_VISIBLE_ROWS);
     let list_h = rows as f32 * ROW_HEIGHT + 8.0;
@@ -141,7 +141,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
 
     let mut search_id: Option<egui::Id> = None;
     let mut row_clicked: Option<Command> = None;
-    let area = egui::Area::new("command_palette".into())
+    let area = egui::Area::new(egui::Id::unique("command_palette"))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
@@ -157,7 +157,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut app.palette.query)
                             .hint_text(tr("Type a command\u{2026}"))
-                            .frame(false),
+                            .frame(egui::Frame::NONE),
                     );
                     if app.palette.focus_pending {
                         resp.request_focus();
@@ -241,7 +241,7 @@ fn row(ui: &mut egui::Ui, app: &mut ViewportApp, index: usize, cmd: Command) -> 
     };
     if bg != egui::Color32::TRANSPARENT {
         ui.painter()
-            .rect_filled(rect, egui::Rounding::same(4.0), bg);
+            .rect_filled(rect, egui::CornerRadius::same(4), bg);
     }
 
     // Label (dimmed + marked when unavailable) with the category · shortcut
@@ -344,13 +344,16 @@ mod tests {
                 egui::pos2(0.0, 0.0),
                 egui::vec2(1200.0, 800.0),
             )),
-            events,
-            modifiers,
+            // egui 0.38: modifiers are carried by a `ModifiersChanged` event.
+            events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                .chain(events)
+                .collect(),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
+        crate::ui::discard_output(ctx.run_ui(input, |root| {
+                let ctx = &root.ctx().clone();
             show(app, ctx);
-        });
+        }));
     }
 
     #[test]

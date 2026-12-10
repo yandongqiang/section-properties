@@ -38,13 +38,14 @@ use viewport_poc::i18n::tr;
 const RESIZE_BAND: f32 = 5.0;
 
 /// Draw the title bar.
-pub fn show_title_bar(app: &mut ViewportApp, ctx: &egui::Context) {
+pub fn show_title_bar(app: &mut ViewportApp, root: &mut egui::Ui) {
+    let ctx = &root.ctx().clone();
     // Rects of every interactive control drawn on the bar this frame.  They are
     // published *after* the panel is laid out so [`show_resize_grips`] can keep
     // the north (top) resize band off them — a press on a control's top pixels
     // must press the control, never start a resize.
     let mut controls: Vec<egui::Rect> = Vec::new();
-    egui::TopBottomPanel::top("title_bar").show(ctx, |ui| {
+    egui::Panel::top("title_bar").show(root, |ui| {
         // The whole bar is a drag / double-click region.  It is registered
         // *before* the controls so the buttons (added later) win the hit-test
         // wherever they overlap: egui resolves overlapping widgets to the
@@ -53,7 +54,7 @@ pub fn show_title_bar(app: &mut ViewportApp, ctx: &egui::Context) {
         let bar_rect = ui.max_rect();
         let drag = ui.interact(
             bar_rect,
-            ui.id().with("title_bar_drag"),
+            ui.scope_id().with("title_bar_drag"),
             egui::Sense::click(),
         );
         if drag.double_clicked() {
@@ -202,7 +203,7 @@ pub fn maximize_icon(maximized: bool) -> icons::IconFn {
 /// control geometry between them without widening [`ViewportApp`] (whose shape
 /// is frozen by `ui/actions.rs`).  Kept in egui memory only — never persisted.
 fn control_rects_id() -> egui::Id {
-    egui::Id::new("title_bar_control_rects")
+    egui::Id::unique("title_bar_control_rects")
 }
 
 /// Record the title-bar control rects drawn this frame.
@@ -390,7 +391,7 @@ pub fn show_resize_grips(ctx: &egui::Context, dark_mode: bool) {
     if is_maximized(ctx) {
         return;
     }
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let occupied = control_rects(ctx);
     // The grips (north edge split around the controls) are the single source of
     // truth for both the hit-test and the widgets that own the press.
@@ -401,7 +402,7 @@ pub fn show_resize_grips(ctx: &egui::Context, dark_mode: bool) {
     if let Some(dir) = hovered {
         ctx.set_cursor_icon(cursor_for(dir));
     }
-    egui::Area::new(egui::Id::new("window_resize_grips"))
+    egui::Area::new(egui::Id::unique("window_resize_grips"))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .movable(false)
@@ -410,7 +411,7 @@ pub fn show_resize_grips(ctx: &egui::Context, dark_mode: bool) {
             for (index, (dir, rect)) in grips.into_iter().enumerate() {
                 let response = ui.interact(
                     rect,
-                    egui::Id::new(("window_resize_grip", index)),
+                    egui::Id::unique(("window_resize_grip", index)),
                     egui::Sense::click(),
                 );
                 if hovered == Some(dir) && response.hovered() {

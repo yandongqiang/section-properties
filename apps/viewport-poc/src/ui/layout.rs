@@ -30,26 +30,26 @@ const KEY_DOCK_H: &str = "layout/dock_h";
 /// from it on the first frames.
 pub fn install_restored(ctx: &egui::Context, layout: LayoutPrefs) {
     ctx.data_mut(|d| {
-        d.insert_persisted(egui::Id::new(KEY_RESTORED), layout);
+        d.insert_persisted(egui::Id::unique(KEY_RESTORED), layout);
         // Seed the "last saved" snapshot so an unchanged layout produces no
         // write on startup.
-        d.insert_persisted(egui::Id::new(KEY_LAST_SAVED), layout);
+        d.insert_persisted(egui::Id::unique(KEY_LAST_SAVED), layout);
     });
 }
 
 /// Publish the live width of the left model-tree panel (called every frame).
 pub fn publish_tree_width(ctx: &egui::Context, width: f32) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::new(KEY_TREE_W), width));
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique(KEY_TREE_W), width));
 }
 
 /// Publish the live width of the right inspector panel (called every frame).
 pub fn publish_inspector_width(ctx: &egui::Context, width: f32) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::new(KEY_INSPECTOR_W), width));
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique(KEY_INSPECTOR_W), width));
 }
 
 /// Publish the live height of the bottom Messages / Results dock.
 pub fn publish_dock_height(ctx: &egui::Context, height: f32) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::new(KEY_DOCK_H), height));
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique(KEY_DOCK_H), height));
 }
 
 /// Restored width of the model-tree panel, if one was persisted.
@@ -77,7 +77,7 @@ pub fn capture(
     dock_collapsed: bool,
 ) -> LayoutPrefs {
     let restored = restored(ctx);
-    let published = |key: &str| ctx.data_mut(|d| d.get_persisted::<f32>(egui::Id::new(key)));
+    let published = |key: &str| ctx.data_mut(|d| d.get_persisted::<f32>(egui::Id::unique(key)));
     LayoutPrefs {
         tree_width: published(KEY_TREE_W).or_else(|| restored.and_then(|l| l.tree_width)),
         inspector_width: published(KEY_INSPECTOR_W)
@@ -95,17 +95,17 @@ pub fn capture(
 
 /// The layout last written to disk, if any.
 pub fn last_saved(ctx: &egui::Context) -> Option<LayoutPrefs> {
-    ctx.data_mut(|d| d.get_persisted(egui::Id::new(KEY_LAST_SAVED)))
+    ctx.data_mut(|d| d.get_persisted(egui::Id::unique(KEY_LAST_SAVED)))
 }
 
 /// Record `layout` as the last one written to disk.
 pub fn set_last_saved(ctx: &egui::Context, layout: LayoutPrefs) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::new(KEY_LAST_SAVED), layout));
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique(KEY_LAST_SAVED), layout));
 }
 
 /// The layout restored from disk, if any.
 fn restored(ctx: &egui::Context) -> Option<LayoutPrefs> {
-    ctx.data_mut(|d| d.get_persisted(egui::Id::new(KEY_RESTORED)))
+    ctx.data_mut(|d| d.get_persisted(egui::Id::unique(KEY_RESTORED)))
 }
 
 #[cfg(test)]

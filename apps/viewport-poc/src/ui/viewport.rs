@@ -510,7 +510,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     let half = 10.0_f32;
                     let sq =
                         egui::Rect::from_center_size(center, egui::vec2(half * 2.0, half * 2.0));
-                    painter.rect_stroke(sq, 0.0, stroke);
+                    painter.rect_stroke(sq, 0.0, stroke, egui::StrokeKind::Inside);
                 } else if spec.is_pinned() {
                     let r = 12.0_f32;
                     let p1 = center + egui::vec2(0.0, -r);
@@ -1097,7 +1097,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 && let Some(cur) = response.interact_pointer_pos() {
                     let band = egui::Rect::from_two_pos(start, cur);
                     painter.rect_filled(band, 0.0, pal.band_fill);
-                    painter.rect_stroke(band, 0.0, egui::Stroke::new(1.0_f32, pal.band_stroke));
+                    painter.rect_stroke(band, 0.0, egui::Stroke::new(1.0_f32, pal.band_stroke), egui::StrokeKind::Inside);
                 }
 
         // ── Section-cut plane indicator (both renderers) ──
@@ -1290,35 +1290,35 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             };
             if ui.button(trs(del_label)).clicked() {
                 app.delete_target_or_selection(target);
-                ui.close_menu();
+                ui.close();
             }
             let hide_label = if multi { "Hide selection" } else { "Hide node" };
             if ui.button(trs(hide_label)).clicked() {
                 app.hide_target_or_selection(target);
-                ui.close_menu();
+                ui.close();
             }
             if ui.button(tr("Hide others")).clicked() {
                 app.select_only(target);
                 app.hide_others_for_selection();
-                ui.close_menu();
+                ui.close();
             }
             if ui.button(tr("Show all")).clicked() {
                 app.show_all_hidden();
-                ui.close_menu();
+                ui.close();
             }
             ui.separator();
             if ui.button(tr("Add support\u{2026}")).clicked() {
                 app.select_and_open(SelectionState::Node(id), WorkModule::Model);
-                ui.close_menu();
+                ui.close();
             }
             if ui.button(tr("Add nodal load\u{2026}")).clicked() {
                 app.select_and_open(SelectionState::Node(id), WorkModule::Load);
-                ui.close_menu();
+                ui.close();
             }
             ui.separator();
             if ui.button(tr("Zoom to node")).clicked() {
                 app.zoom_to_node(id);
-                ui.close_menu();
+                ui.close();
             }
         }
         SelectionState::Member(id) => {
@@ -1333,7 +1333,7 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             };
             if ui.button(trs(del_label)).clicked() {
                 app.delete_target_or_selection(target);
-                ui.close_menu();
+                ui.close();
             }
             let hide_label = if multi {
                 "Hide selection"
@@ -1342,44 +1342,44 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             };
             if ui.button(trs(hide_label)).clicked() {
                 app.hide_target_or_selection(target);
-                ui.close_menu();
+                ui.close();
             }
             if ui.button(tr("Hide others")).clicked() {
                 app.select_only(target);
                 app.hide_others_for_selection();
-                ui.close_menu();
+                ui.close();
             }
             if ui.button(tr("Show all")).clicked() {
                 app.show_all_hidden();
-                ui.close_menu();
+                ui.close();
             }
             ui.separator();
             if ui.button(tr("Assign section\u{2026}")).clicked() {
                 app.select_and_open(SelectionState::Member(id), WorkModule::Section);
-                ui.close_menu();
+                ui.close();
             }
             if ui.button(tr("Add member load\u{2026}")).clicked() {
                 app.select_and_open(SelectionState::Member(id), WorkModule::Load);
-                ui.close_menu();
+                ui.close();
             }
             if ui.button(tr("Show end forces")).clicked() {
                 app.show_member_end_forces(id);
-                ui.close_menu();
+                ui.close();
             }
             ui.separator();
             if ui.button(tr("Zoom to member")).clicked() {
                 app.zoom_to_member(id);
-                ui.close_menu();
+                ui.close();
             }
         }
         SelectionState::None => {
             if ui.button(tr("Fit")).clicked() {
                 app.fit_view();
-                ui.close_menu();
+                ui.close();
             }
             if ui.button(tr("Show all")).clicked() {
                 app.show_all_hidden();
-                ui.close_menu();
+                ui.close();
             }
             ui.separator();
             let mut grid = app.display.show_grid;
@@ -1687,7 +1687,7 @@ fn show_view_cube(
     }
 
     painter.rect_filled(region, 4.0, pal.cube_panel);
-    painter.rect_stroke(region, 4.0, egui::Stroke::new(1.0_f32, pal.cube_border));
+    painter.rect_stroke(region, 4.0, egui::Stroke::new(1.0_f32, pal.cube_border), egui::StrokeKind::Inside);
 
     let (forward, right, up) = app.camera.basis();
     let eye_dir = [-forward[0], -forward[1], -forward[2]];
@@ -1760,7 +1760,7 @@ fn show_view_cube(
 
     let response = ui.interact(
         region,
-        ui.id().with("view_cube"),
+        ui.scope_id().with("view_cube"),
         egui::Sense::click_and_drag(),
     );
     if response.dragged() {
@@ -1868,7 +1868,7 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut close = false;
 
     egui::Window::new(tr("Quick edit"))
-        .id(egui::Id::new("quick_edit_popup"))
+        .id(egui::Id::unique("quick_edit_popup"))
         .collapsible(false)
         .resizable(false)
         .open(&mut open)
@@ -2002,7 +2002,7 @@ pub fn show_boundary_popup(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut apply = false;
 
     egui::Window::new(trs(boundary_title(&pop)))
-        .id(egui::Id::new("boundary_popup"))
+        .id(egui::Id::unique("boundary_popup"))
         .collapsible(false)
         .resizable(false)
         .open(&mut open)

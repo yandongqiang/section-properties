@@ -93,3 +93,10 @@ pub(crate) fn forces_grid(
             ui.end_row();
         });
 }
+
+/// Drop a headless test frame's output (egui 0.38 asserts that texture deltas
+/// are handled before a `TexturesDelta` is dropped).
+#[cfg(test)]
+pub(crate) fn discard_output(mut out: egui::FullOutput) {
+    out.textures_delta.clear();
+}
