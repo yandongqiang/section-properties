@@ -235,6 +235,27 @@ pub enum Command {
 }
 
 impl Command {
+    /// Whether running this command changes (or replaces) the model — such
+    /// commands are refused while a background job runs.  Commands that only
+    /// *open* a tool dialog are not listed: the dialog opens, drawn disabled
+    /// (see `ui::dock::DockableWindow::show_scrolled`).
+    pub const fn edits_model(self) -> bool {
+        matches!(
+            self,
+            Command::New
+                | Command::LoadPreset(_)
+                | Command::Open
+                | Command::ClearProject
+                | Command::Undo
+                | Command::Redo
+                | Command::DeleteSelection
+                | Command::AddSupport
+                | Command::AddNodeLoad
+                | Command::AddMemberLoad
+                | Command::ToggleCoordSystem
+        )
+    }
+
     /// The single registry — every command the palette and menus can run.
     pub const ALL: [Command; 154] = [
         // File
@@ -675,6 +696,9 @@ impl ViewportApp {
     /// The reason is shown by the palette (and used as the menu's
     /// `add_enabled` guard) so a disabled command is explained, never silent.
     pub(crate) fn command_disabled_reason(&self, cmd: Command) -> Option<&'static str> {
+        if cmd.edits_model() && self.edit_locked() {
+            return Some(super::jobs::LOCK_REASON);
+        }
         match cmd {
             Command::Undo => (!self.history.can_undo()).then_some("Nothing to undo"),
             Command::Redo => (!self.history.can_redo()).then_some("Nothing to redo"),

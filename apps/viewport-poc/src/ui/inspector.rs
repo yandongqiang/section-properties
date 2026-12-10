@@ -149,13 +149,20 @@ pub fn show_inspector(app: &mut ViewportApp, root: &mut egui::Ui) {
 
 ///Inspector mode: the module-dependent property editing (unchanged content).
 fn show_module_inspector(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    // Editing sections are greyed out while a background job runs.
+    let locked = app.edit_locked();
+    if locked && matches!(app.module, WorkModule::Model | WorkModule::Section | WorkModule::Load) {
+        super::jobs::lock_banner(ui);
+    }
     match app.module {
-        WorkModule::Model => {
+        WorkModule::Model => super::jobs::locked_scope(ui, locked, |ui| {
             show_add_section(app, ui);
             show_selection_geometry(app, ui);
+        }),
+        WorkModule::Section => {
+            super::jobs::locked_scope(ui, locked, |ui| super::section::show_section_module(app, ui))
         }
-        WorkModule::Section => super::section::show_section_module(app, ui),
-        WorkModule::Load => show_selection_loads(app, ui),
+        WorkModule::Load => super::jobs::locked_scope(ui, locked, |ui| show_selection_loads(app, ui)),
         WorkModule::Analysis => show_analysis_section(app, ui),
         WorkModule::Results => {
             show_display_section(app, ui);

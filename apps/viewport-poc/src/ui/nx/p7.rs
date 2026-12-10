@@ -626,8 +626,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if app.p7.pin_right {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 140.0));
     }
+    let read_only = matches!(d.tool, MovingTool::InfluenceLines | MovingTool::Tracer);
     win.dockable(ctx, egui::Id::unique(("nx_p7_moving_r", d.tool.label())), trs(d.tool.label())).open(&mut open)
-        .show_scrolled(ctx, |ui| {
+        .show_scrolled_with(ctx, read_only, |ui| {
             let data = &mut d.data;
             match d.tool {
                 MovingTool::Code => {

@@ -45,3 +45,35 @@ pub fn show_unsaved_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             });
         });
 }
+
+/// Close requested while a background job runs: cancel it and exit, or keep
+/// running (GUI optimisation round — editing is locked during a run).
+pub fn show_exit_while_running_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    if !app.exit_job_dialog {
+        return;
+    }
+    if !app.job_running() {
+        // The job finished meanwhile: nothing left to confirm.
+        app.exit_job_dialog = false;
+        return;
+    }
+    egui::Window::new(tr("Computation running"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.label(tr("A background computation is still running."));
+            ui.label(tr("Cancel it and exit, or keep it running?"));
+            ui.horizontal(|ui| {
+                if ui.button(tr("Cancel computation and exit")).clicked() {
+                    app.cancel_job();
+                    app.exit_job_dialog = false;
+                    app.exit_confirmed = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if ui.button(tr("Keep running")).clicked() {
+                    app.exit_job_dialog = false;
+                }
+            });
+        });
+}

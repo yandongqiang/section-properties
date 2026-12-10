@@ -308,7 +308,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(330.0, 130.0))
         .dockable(ctx, egui::Id::unique("nx_p6_dyn"), trs(d.tool.label()))
         .open(&mut open)
-        .show_scrolled(ctx, |ui| {
+        // Mode / buckling-shape browsing stays live while editing is locked.
+        .show_scrolled_with(ctx, matches!(d.tool, DynTool::VibrationModes | DynTool::BucklingModes), |ui| {
             let c = &mut d.ctl;
             match d.tool {
                 DynTool::StructureType => {

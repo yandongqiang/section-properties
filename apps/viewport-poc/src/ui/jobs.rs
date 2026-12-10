@@ -15,12 +15,24 @@
 //!
 //! The worker owns a **clone** of the model (and of the current analysis
 //! when it is reused), so the project is never touched off the UI thread.
-//! Results are applied on completion only if the model revision is still the
-//! one the job started from; an edit made meanwhile **invalidates** the run
-//! (the result is discarded with a message — editing stays possible, nothing
-//! is blocked).  *Cancel* flags the worker (it stops at its next checkpoint)
-//! and detaches it immediately: nothing is applied, so the model and the
-//! previous results stay exactly as they were.  The pattern follows the
+//! **Model editing is locked while a job runs** (yan, 2026-12-10: “编辑改成
+//! 运行时锁定”).  Every model-mutating path refuses with
+//! [`LOCK_REASON`]: the single commit point [`ViewportApp::commit_edit`],
+//! undo / redo, New / Open / Clear / presets, and the command layer
+//! ([`Command::edits_model`](super::commands::Command::edits_model)); the
+//! tool dialogs, editable tables, inspector edit sections and status-bar
+//! unit / UCS switches are drawn disabled with the lock tooltip.  Viewing,
+//! selection, camera, table browsing, result browsing, render quality,
+//! docking and the UI language stay available.  Unit / UCS switches are
+//! locked too: they are saved in the project and recorded in the undo
+//! history, i.e. they are model edits.
+//!
+//! *Cancel* flags the worker (it stops at its next checkpoint) and detaches
+//! it immediately — the lock is released at once and nothing is applied, so
+//! the model and the previous results stay exactly as they were.  On
+//! completion the results are applied first and the lock is released in the
+//! same frame.  The revision check that used to discard a result after an
+//! edit is kept only as a defensive assertion.  The pattern follows the
 //! existing *Refine J* FEM job (`p3::FemJob`).
 
 use std::sync::Arc;
@@ -34,6 +46,44 @@ use viewport_poc::psc_design::PscResults;
 use viewport_poc::trf;
 
 use crate::ViewportApp;
+
+/// Tooltip / message shown on every control locked during a run.
+pub const LOCK_REASON: &str = "Computation running — editing is locked (cancel to unlock)";
+
+fn lock_key() -> egui::Id {
+    egui::Id::unique("job_edit_lock")
+}
+
+/// Publish this frame's lock state (called once per frame after `poll_job`).
+pub(crate) fn publish_lock(ctx: &egui::Context, locked: bool) {
+    ctx.data_mut(|d| d.insert_temp(lock_key(), locked));
+}
+
+/// Whether model editing is locked (as published this frame).
+pub(crate) fn is_locked(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(lock_key())).unwrap_or(false)
+}
+
+/// One-line banner telling the user why a panel is greyed out.
+pub(crate) fn lock_banner(ui: &mut egui::Ui) {
+    ui.label(
+        super::theme::small(viewport_poc::i18n::tr(LOCK_REASON)).color(ui.visuals().warn_fg_color),
+    );
+}
+
+/// Draw `f` disabled (greyed, with the lock tooltip) when `locked`.
+pub(crate) fn locked_scope<R>(
+    ui: &mut egui::Ui,
+    locked: bool,
+    f: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    if !locked {
+        return f(ui);
+    }
+    let r = ui.add_enabled_ui(false, f);
+    r.response.on_disabled_hover_text(viewport_poc::i18n::tr(LOCK_REASON));
+    r.inner
+}
 
 /// What a job computes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +133,25 @@ impl ViewportApp {
     /// Whether a background job is running.
     pub(crate) fn job_running(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// Whether model editing is locked (a background job is running).
+    pub(crate) fn edit_locked(&self) -> bool {
+        self.job_running()
+    }
+
+    /// Refuse a model edit while locked: pushes the lock warning (once per
+    /// burst — repeated attempts do not flood the Messages dock) and returns
+    /// `true` when the caller must not proceed.
+    pub(crate) fn refuse_if_locked(&mut self, what: &str) -> bool {
+        if !self.edit_locked() {
+            return false;
+        }
+        let text = trf!("{}: {}", "{}：{}", viewport_poc::i18n::trs(what), viewport_poc::i18n::tr(LOCK_REASON));
+        if self.messages.last().map(|m| m.text.as_str()) != Some(text.as_str()) {
+            self.messages.push(AppMessage::warning(text));
+        }
+        true
     }
 
     /// Start `kind` on a worker thread.  Returns `false` (with a message)
@@ -205,7 +274,10 @@ impl ViewportApp {
                 )));
                 self.job_error = Some((job.kind, e));
             }
+            // Defensive only: editing is locked during a run, so the
+            // revision cannot change.  Never install a mismatching result.
             Ok(_) if current != Some(job.revision) => {
+                debug_assert!(false, "model revision changed while editing was locked");
                 self.job_followup = None;
                 self.messages.push(AppMessage::warning(trf!(
                     "{label}: the model was edited while it ran — result discarded; run it again.",
@@ -296,7 +368,6 @@ pub fn status_widget(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let p = job.shared.progress();
     let frac = p.fraction;
     let secs = job.started.elapsed().as_secs();
-    let edited = app.project.model.as_ref().map(|m| m.revision()) != Some(job.revision);
     let label = viewport_poc::i18n::tr(job.kind.label());
     ui.add(
         egui::ProgressBar::new(frac)
@@ -313,16 +384,14 @@ pub fn status_widget(app: &mut ViewportApp, ui: &mut egui::Ui) {
         text.push_str(&format!(" \u{b7} {} {pct}%", viewport_poc::i18n::tr(inner)));
     }
     text.push_str(&format!(" \u{b7} {secs} s"));
-    ui.label(super::theme::small(text))
-        .on_hover_text(viewport_poc::i18n::tr(
-            "Runs in the background; the model can still be edited (an edit discards the result).",
-        ));
-    if edited {
-        ui.label(
-            super::theme::small(viewport_poc::i18n::tr("model edited — result will be discarded"))
-                .color(ui.visuals().warn_fg_color),
-        );
-    }
+    ui.label(super::theme::small(text)).on_hover_text(viewport_poc::i18n::tr(
+        "Runs in the background; model editing is locked until it finishes or is cancelled.",
+    ));
+    ui.label(
+        super::theme::small(viewport_poc::i18n::tr("Editing locked"))
+            .color(ui.visuals().warn_fg_color),
+    )
+    .on_hover_text(viewport_poc::i18n::tr(LOCK_REASON));
     if ui.small_button(viewport_poc::i18n::tr("Cancel")).clicked() {
         app.cancel_job();
     }
@@ -384,19 +453,107 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_during_the_run_discards_the_result() {
+    fn an_edit_during_the_run_is_refused_and_the_result_applies() {
         let mut app = app_with_preset();
+        let depth = app.history.undo_depth();
+        let fp = app.project.model.as_ref().unwrap().fingerprint();
         assert!(app.start_job(JobKind::Analysis));
-        // Bump the revision as any edit would.
+        assert!(app.edit_locked());
         let mut m = app.project.model.clone().unwrap();
         m.add_node(9.0, 9.0, 9.0).unwrap();
-        app.commit_edit(m, "test edit");
+        assert!(!app.commit_edit(m, "test edit"), "commit must be refused while locked");
+        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp);
+        assert_eq!(app.history.undo_depth(), depth);
+        assert!(app.messages.iter().any(|m| m.text.contains("locked")));
         wait(&mut app);
-        assert_ne!(
-            app.project.analysis_status(),
-            AnalysisStatus::Current,
-            "a result computed for the old revision must not be installed"
-        );
-        assert!(app.messages.iter().any(|m| m.text.contains("discarded")));
+        assert!(!app.edit_locked(), "completion unlocks");
+        assert_eq!(app.project.analysis_status(), AnalysisStatus::Current);
+        // Unlocked again: the same edit now commits.
+        let mut m = app.project.model.clone().unwrap();
+        m.add_node(9.0, 9.0, 9.0).unwrap();
+        assert!(app.commit_edit(m, "test edit"));
+        assert_eq!(app.history.undo_depth(), depth + 1);
+    }
+
+    #[test]
+    fn locked_run_result_equals_the_synchronous_solve() {
+        let mut a = app_with_preset();
+        a.run_solve();
+        let sync = a.project.analysis.as_ref().unwrap().cases[0].result.displacements.clone();
+        let mut b = app_with_preset();
+        assert!(b.start_job(JobKind::Analysis));
+        // Attempted edits / undo during the run change nothing.
+        let mut m = b.project.model.clone().unwrap();
+        m.add_node(1.0, 2.0, 3.0).unwrap();
+        b.commit_edit(m, "x");
+        b.do_undo();
+        wait(&mut b);
+        let bg = &b.project.analysis.as_ref().unwrap().cases[0].result.displacements;
+        assert_eq!(&sync, bg);
+    }
+
+    #[test]
+    fn undo_and_redo_are_blocked_while_running() {
+        let mut app = app_with_preset();
+        wait(&mut app);
+        let mut m = app.project.model.clone().unwrap();
+        m.add_node(5.0, 5.0, 5.0).unwrap();
+        assert!(app.commit_edit(m, "add"));
+        let fp_edit = app.project.model.as_ref().unwrap().fingerprint();
+        assert!(app.start_job(JobKind::Analysis));
+        app.do_undo();
+        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp_edit, "undo blocked");
+        app.cancel_job();
+        assert!(!app.edit_locked(), "cancel unlocks immediately");
+        app.do_undo();
+        let fp_undone = app.project.model.as_ref().unwrap().fingerprint();
+        assert_ne!(fp_undone, fp_edit);
+        assert!(app.start_job(JobKind::Analysis));
+        app.do_redo();
+        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp_undone, "redo blocked");
+        wait(&mut app);
+        app.do_redo();
+        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp_edit);
+    }
+
+    #[test]
+    fn mutating_commands_are_disabled_with_the_lock_reason() {
+        use super::super::commands::Command;
+        let mut app = app_with_preset();
+        wait(&mut app);
+        let mut m = app.project.model.clone().unwrap();
+        m.add_node(5.0, 5.0, 5.0).unwrap();
+        app.commit_edit(m, "add");
+        assert!(app.start_job(JobKind::Analysis));
+        let ctx = egui::Context::default();
+        for cmd in Command::ALL {
+            let r = app.command_disabled_reason(cmd);
+            if cmd.edits_model() {
+                assert_eq!(r, Some(LOCK_REASON), "{cmd:?} must be locked");
+            } else {
+                assert_ne!(r, Some(LOCK_REASON), "{cmd:?} must stay available");
+            }
+        }
+        let fp = app.project.model.as_ref().unwrap().fingerprint();
+        for cmd in [Command::Undo, Command::New, Command::ClearProject, Command::ToggleCoordSystem] {
+            app.execute_command(cmd, &ctx);
+        }
+        assert!(app.project.model.is_some());
+        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp);
+        // Read-only commands still run.
+        app.execute_command(Command::ToggleGrid, &ctx);
+        app.execute_command(Command::Fit, &ctx);
+        app.cancel_job();
+        assert_eq!(app.command_disabled_reason(Command::Undo), None);
+    }
+
+    #[test]
+    fn loading_a_preset_is_refused_while_running() {
+        let mut app = app_with_preset();
+        let fp = app.project.model.as_ref().unwrap().fingerprint();
+        assert!(app.start_job(JobKind::Analysis));
+        app.load_preset(PresetModel::Grid3x3);
+        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp);
+        app.cancel_job();
     }
 }

@@ -89,6 +89,8 @@ impl ViewportApp {
             job: None,
             job_followup: None,
             job_error: None,
+            exit_job_dialog: false,
+            exit_confirmed: false,
             render_quality_open: false,
             window_size: settings.window.map(|w| [w.width, w.height]),
             ctx_menu_target: SelectionState::None,
@@ -178,12 +180,20 @@ impl ViewportApp {
     /// hidden by Policy A), rather than falling back to `NeverSolved`.
     /// Undo/redo use the wholesale [`Project::replace_model`], which discards
     /// the result.
-    pub(crate) fn commit_edit(&mut self, new_model: EditModel, label: impl Into<String>) {
+    ///
+    /// Returns `false` (and changes nothing) while a background job runs:
+    /// model editing is locked during a run (see `ui::jobs`).
+    pub(crate) fn commit_edit(&mut self, new_model: EditModel, label: impl Into<String>) -> bool {
+        let label = label.into();
+        if self.refuse_if_locked(&label) {
+            return false;
+        }
         if let Some(old_model) = self.project.model.take() {
             self.history.record_labeled(old_model, label);
         }
         self.project.replace_model_after_edit(new_model);
         self.rebuild_scene();
+        true
     }
 
     /// Current project display settings (SI / GCS when no model).
@@ -202,6 +212,9 @@ impl ViewportApp {
 
     /// Undo the most recent edit.
     pub(crate) fn do_undo(&mut self) {
+        if self.refuse_if_locked("Undo") {
+            return;
+        }
         let Some(current) = self.project.model.clone() else {
             return;
         };
@@ -218,6 +231,9 @@ impl ViewportApp {
 
     /// Redo the most recently undone edit.
     pub(crate) fn do_redo(&mut self) {
+        if self.refuse_if_locked("Redo") {
+            return;
+        }
         let Some(current) = self.project.model.clone() else {
             return;
         };
@@ -234,6 +250,9 @@ impl ViewportApp {
 
     /// Load a preset model and immediately solve it.
     pub(crate) fn load_preset(&mut self, preset: model::PresetModel) {
+        if self.refuse_if_locked("Load preset") {
+            return;
+        }
         let name = preset.name().to_string();
         let m = preset.build_edit();
         self.project.load_model(name, m);
@@ -1173,6 +1192,9 @@ impl ViewportApp {
 
     /// Clear the project to the empty state.
     pub(crate) fn clear_project(&mut self) {
+        if self.refuse_if_locked("Clear Project") {
+            return;
+        }
         self.project.clear();
         self.scene = None;
         self.clear_selection();
@@ -1197,6 +1219,9 @@ impl ViewportApp {
 
     /// Create a new empty model.
     pub(crate) fn do_new(&mut self) {
+        if self.refuse_if_locked("New") {
+            return;
+        }
         self.project.load_model("Untitled".into(), EditModel::new());
         self.rebuild_scene();
         self.clear_selection();
@@ -1249,6 +1274,9 @@ impl ViewportApp {
     /// all (headless / CI / test builds) the app falls back to the typed-path
     /// field, so Open never dead-ends.
     pub(crate) fn do_open(&mut self) {
+        if self.refuse_if_locked("Open") {
+            return;
+        }
         let start_dir = self.dialog_start_dir();
         match pick_open_file(start_dir.as_deref()) {
             DialogOutcome::Picked(path) => self.open_from_path(&path),
@@ -1263,6 +1291,9 @@ impl ViewportApp {
     /// On failure the current model/path/dirty state are preserved and the
     /// "Project file" field is revealed with the error surfaced.
     pub(crate) fn open_from_path(&mut self, path_in: &std::path::Path) {
+        if self.refuse_if_locked("Open") {
+            return;
+        }
         let path = path_in.to_path_buf();
         // Mirror the chosen path into the field so the user sees what was used.
         self.file_path_input = path.to_string_lossy().to_string();
@@ -1345,6 +1376,9 @@ impl ViewportApp {
     /// Dependency-free Open fallback: resolve the path from the typed field /
     /// last known path, else reveal and focus the field with a guiding warning.
     fn open_from_field(&mut self) {
+        if self.refuse_if_locked("Open") {
+            return;
+        }
         let known = self.known_project_path();
         let Some(path) = persistence::choose_project_path(&self.file_path_input, known.as_deref())
         else {

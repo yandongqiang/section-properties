@@ -463,23 +463,51 @@ pub trait DockableWindow: Sized {
         self,
         ctx: &egui::Context,
         add_contents: impl FnOnce(&mut egui::Ui) -> R,
-    ) -> Option<egui::InnerResponse<Option<R>>>;
-}
+    ) -> Option<egui::InnerResponse<Option<R>>> {
+        self.show_scrolled_with(ctx, false, add_contents)
+    }
 
-impl DockableWindow for egui::Window<'_> {
-    fn show_scrolled<R>(
+    /// [`show_scrolled`](Self::show_scrolled) for a dialog that only
+    /// *views* the model / results (Query, influence lines, mode shapes…):
+    /// it stays interactive while a background job locks editing.
+    fn show_scrolled_ro<R>(
         self,
         ctx: &egui::Context,
         add_contents: impl FnOnce(&mut egui::Ui) -> R,
     ) -> Option<egui::InnerResponse<Option<R>>> {
+        self.show_scrolled_with(ctx, true, add_contents)
+    }
+
+    /// Shared body: an editing dialog is drawn disabled (greyed, lock
+    /// banner + tooltip) while a job runs; scrolling and the title-bar close
+    /// button keep working.
+    fn show_scrolled_with<R>(
+        self,
+        ctx: &egui::Context,
+        read_only: bool,
+        add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> Option<egui::InnerResponse<Option<R>>>;
+}
+
+impl DockableWindow for egui::Window<'_> {
+    fn show_scrolled_with<R>(
+        self,
+        ctx: &egui::Context,
+        read_only: bool,
+        add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> Option<egui::InnerResponse<Option<R>>> {
+        let locked = !read_only && super::jobs::is_locked(ctx);
         // Title bar + frame margins ≈ 40 pt; the window's own max_height is
         // screen − 150 (see `dockable`).
         let max_h = (ctx.content_rect().height() - 190.0).max(180.0);
         self.show(ctx, |ui| {
+            if locked {
+                super::jobs::lock_banner(ui);
+            }
             egui::ScrollArea::vertical()
                 .max_height(max_h)
                 .auto_shrink([false, true])
-                .show(ui, add_contents)
+                .show(ui, |ui| super::jobs::locked_scope(ui, locked, add_contents))
                 .inner
         })
     }

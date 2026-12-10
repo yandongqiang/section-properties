@@ -395,7 +395,9 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
         ui.separator();
         ui.label(theme::body(selection_summary(&app.selected)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            super::nx::p2::status_units(app, ui);
+            // Unit / UCS switches are project edits (saved + undoable): locked during a run.
+            let locked = app.edit_locked();
+            super::jobs::locked_scope(ui, locked, |ui| super::nx::p2::status_units(app, ui));
         });
     });
 }

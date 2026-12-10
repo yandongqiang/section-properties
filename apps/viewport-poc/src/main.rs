@@ -115,6 +115,10 @@ struct ViewportApp {
     job_followup: Option<ui::jobs::Followup>,
     /// Last job failure (shown by the dialog that started it).
     job_error: Option<(ui::jobs::JobKind, String)>,
+    /// Close requested while a job runs: the confirm dialog is up.
+    exit_job_dialog: bool,
+    /// The user chose "cancel and exit" — let the next close through.
+    exit_confirmed: bool,
     /// View ▸ Render Quality dialog open.
     render_quality_open: bool,
     /// Last observed window size (points), captured each frame for persistence.
@@ -356,6 +360,17 @@ impl eframe::App for ViewportApp {
         self.handle_shortcuts(ctx);
         // Collect a finished background job (item 4).
         self.poll_job(ctx);
+        // Model editing is locked while a job runs; publish the state so
+        // the dialogs (which only see `&Context`) can grey themselves out.
+        ui::jobs::publish_lock(ctx, self.edit_locked());
+        // Closing the window while a job runs asks first.
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.job_running()
+            && !self.exit_confirmed
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.exit_job_dialog = true;
+        }
 
         // ── Top: title bar + menu bar + module strip ────────────────────
         ui::titlebar::show_title_bar(self, root);
@@ -374,6 +389,7 @@ impl eframe::App for ViewportApp {
 
         // ── Modal dialogs ───────────────────────────────────────────────
         ui::dialogs::show_unsaved_dialog(self, ctx);
+        ui::dialogs::show_exit_while_running_dialog(self, ctx);
         ui::nx::ribbon::show_placeholder_dialog(self, ctx);
         ui::nx::p2::show_windows(self, ctx);
         ui::nx::p3::show_windows(self, ctx);

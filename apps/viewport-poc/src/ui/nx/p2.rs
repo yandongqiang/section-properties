@@ -1382,7 +1382,7 @@ fn query_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_width(420.0)
         .dockable(ctx, egui::Id::unique("nx_query_window"), tr("Query"))
         .open(&mut open)
-        .show_scrolled(ctx, |ui| {
+        .show_scrolled_ro(ctx, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
@@ -1448,7 +1448,13 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
             )
         }
     };
-    let editable = |col: usize| if nodes { col < 3 } else { col == 1 || col == 2 };
+    // Locked while a background job runs: browsing and row selection stay,
+    // cell editing / add / delete are disabled.
+    let locked = app.edit_locked();
+    let editable = |col: usize| !locked && if nodes { col < 3 } else { col == 1 || col == 2 };
+    if locked {
+        app.p2.cell = None;
+    }
     let mut commit: Option<(u32, usize, String)> = None;
     let mut delete: Option<u32> = None;
     let mut select: Option<(u32, bool)> = None;
@@ -1458,7 +1464,7 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
 
     // New row (above the table, so it stays reachable however long the
     // table is).
-    ui.horizontal_wrapped(|ui| {
+    crate::ui::jobs::locked_scope(ui, locked, |ui| ui.horizontal_wrapped(|ui| {
         ui.label(theme::small(tr("new")));
         let n_inputs = if nodes { 3 } else { 2 };
         for (k, field) in new_row.iter_mut().enumerate().take(n_inputs) {
@@ -1475,7 +1481,7 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
             theme::small(tr("Click a cell to edit · Enter / click away to apply · Esc cancels · each edit is one undo step"))
                 .color(ui.visuals().weak_text_color()),
         );
-    });
+    }));
     if n_rows == 0 {
         ui.label(theme::small(tr("(empty)")));
     }
@@ -1496,7 +1502,12 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
             return;
         }
         if c == n_cols - 1 {
-            if ui.small_button(tr("Del")).on_hover_text(tr("Delete row")).clicked() {
+            if ui
+                .add_enabled(!locked, egui::Button::new(tr("Del")).small())
+                .on_hover_text(tr("Delete row"))
+                .on_disabled_hover_text(tr(crate::ui::jobs::LOCK_REASON))
+                .clicked()
+            {
                 delete = Some(id);
             }
             return;

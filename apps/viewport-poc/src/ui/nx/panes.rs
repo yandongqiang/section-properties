@@ -508,6 +508,9 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
             theme::small(if editable { "Editable" } else { "Read-only" })
                 .color(ui.visuals().weak_text_color()),
         );
+        if editable && app.edit_locked() {
+            crate::ui::jobs::lock_banner(ui);
+        }
         // Row count: the dock is short by default, so a long table scrolls;
         // the count makes clear that rows below the fold exist.
         if let Some(model) = app.project.model.as_ref() {
@@ -536,9 +539,10 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // area (the Table pane does not scroll by itself).
         TableKind::MaterialLib | TableKind::SectionLib => {
             let materials = app.table_kind == TableKind::MaterialLib;
-            egui::ScrollArea::both()
-                .auto_shrink([false, false])
-                .show(ui, |ui| super::p3::property_table(app, ui, materials));
+            let locked = app.edit_locked();
+            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                crate::ui::jobs::locked_scope(ui, locked, |ui| super::p3::property_table(app, ui, materials))
+            });
             return;
         }
         _ => {}
