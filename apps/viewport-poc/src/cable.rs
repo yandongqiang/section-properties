@@ -41,6 +41,7 @@ use crate::edit_model::{
     ComboTerm, EditError, EditMember, EditModel, LoadCaseId, MemberId, MemberUniformLoad3D, NodeId,
     SupportSpec,
 };
+use crate::trf;
 
 /// Standard gravity used for the cable weight (m/s²) — same as self weight.
 pub const G: f64 = 9.80665;
@@ -510,15 +511,15 @@ impl CableData {
         self.linear.validate()?;
         for c in &self.elements {
             if !members.contains(&c.member) {
-                return Err(format!("cable element {} does not exist", c.member));
+                return Err(trf!("cable element {} does not exist", "索单元 {} 不存在", c.member));
             }
             if c.kind > 2 || !(c.value.is_finite() && c.value > 0.0) {
-                return Err(format!("cable element {}: pretension must be > 0", c.member));
+                return Err(trf!("cable element {}: pretension must be > 0", "索单元 {}：初拉力必须 > 0", c.member));
             }
         }
         for p in &self.pretensions {
             if !members.contains(&p.member) || !cases.contains(&p.case) {
-                return Err(format!("pretension load on element {} / case #{} is dangling", p.member, p.case));
+                return Err(trf!("pretension load on element {} / case #{} is dangling", "单元 {} / 工况 #{} 上的初拉力荷载悬空（引用无效）", p.member, p.case));
             }
             if !p.force.is_finite() {
                 return Err("pretension load must be finite".into());
@@ -534,10 +535,10 @@ impl CableData {
         for u in &self.ulf {
             let k = u.unknowns.len();
             if u.weights.len() != k || u.lower.len() != k || u.upper.len() != k {
-                return Err(format!("unknown load factor '{}': inconsistent factor data", u.name));
+                return Err(trf!("unknown load factor '{}': inconsistent factor data", "未知荷载系数“{}”：系数数据不一致", u.name));
             }
             if u.unknowns.iter().chain(u.base.iter().map(|(c, _)| c)).any(|c| !cases.contains(c)) {
-                return Err(format!("unknown load factor '{}' references a missing load case", u.name));
+                return Err(trf!("unknown load factor '{}' references a missing load case", "未知荷载系数“{}”引用了不存在的荷载工况", u.name));
             }
             for c in &u.constraints {
                 let ok = match c.kind {
@@ -546,7 +547,7 @@ impl CableData {
                     _ => false,
                 };
                 if !ok || c.comp > 5 || c.bound > 3 {
-                    return Err(format!("unknown load factor '{}': constraint '{}' is invalid", u.name, c.name));
+                    return Err(trf!("unknown load factor '{}': constraint '{}' is invalid", "未知荷载系数“{}”：约束条件“{}”无效", u.name, c.name));
                 }
             }
         }
@@ -753,7 +754,7 @@ impl EditModel {
             } else {
                 Catenary::l0_for_tension_i(ea, w, lh, d[1], def.value)
             };
-            return r.map_err(|e| format!("cable element {}: {e}", m.id.0));
+            return r.map_err(|e| trf!("cable element {}: {e}", "索单元 {}：{e}", m.id.0));
         }
         let t = self.cable_reference_tension(m, def);
         Ok(l / (1.0 + t / ea))
@@ -782,7 +783,7 @@ impl EditModel {
                 let tp: f64 = c.pretensions.iter().filter(|p| p.case == case && p.member == def.member).map(|p| p.force).sum();
                 l0 -= tp * l / ea;
                 if !(l0 > 0.0) {
-                    return Err(format!("cable element {}: pretension load exceeds its length", def.member));
+                    return Err(trf!("cable element {}: pretension load exceeds its length", "索单元 {}：初拉力荷载超过其长度", def.member));
                 }
                 let self_weight = self.load_case(cid).is_some_and(|x| x.self_weight);
                 cables.push(CableElement3D {
@@ -807,7 +808,7 @@ impl EditModel {
                 tolerance: ctl.tolerance,
                 beam_geometric: ctl.beam_geometric,
             };
-            let r = solve_cable_nonlinear(&fm, &cables, &opts).map_err(|e| format!("nonlinear case '{name}': {e}"))?;
+            let r = solve_cable_nonlinear(&fm, &cables, &opts).map_err(|e| trf!("nonlinear case '{name}': {e}", "非线性工况“{name}”：{e}"))?;
             // Full-model result in model member order.
             let mut res = r.result.clone();
             let mut forces = Vec::with_capacity(self.members().len());
@@ -878,7 +879,7 @@ impl EditModel {
         if def.constraints.is_empty() {
             return Err("no constraints".into());
         }
-        let res = |c: u32| cases.iter().find(|r| r.case.0 == c).map(|r| &r.result).ok_or(format!("load case #{c} has no result"));
+        let res = |c: u32| cases.iter().find(|r| r.case.0 == c).map(|r| &r.result).ok_or(trf!("load case #{c} has no result", "荷载工况 #{c} 没有结果"));
         let mut inf = UlfInfluence { names: Vec::new(), base: Vec::new(), coeffs: Vec::new(), bounds: Vec::new() };
         for c in &def.constraints {
             let mut base = 0.0;

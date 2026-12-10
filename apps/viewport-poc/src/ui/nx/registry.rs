@@ -482,6 +482,125 @@ mod tests {
 
     /// Regenerate the feature map table:
     /// `NX_MAP_OUT=<file> cargo test -p viewport-poc dump_nx_feature_map -- --ignored`
+    /// P10/P10b dialogs: no raw English literal may reach an egui text call
+    /// (label / button / checkbox / radio / selectable / window title /
+    /// selected_text / hover text / AppMessage). Text must go through
+    /// `tr` / `trs` / `trf!` (or a helper that does, e.g. `row`, `theme::small`,
+    /// the `s` header closure in `p10b::result_rows`).
+    #[test]
+    fn p10_p10b_dialog_labels_are_translated() {
+        // Split top-level comma arguments of the call starting at `open`.
+        fn args(src: &str, open: usize) -> Vec<String> {
+            let mut out = Vec::new();
+            let b = src.as_bytes();
+            let mut depth = 0i32;
+            let mut instr = false;
+            let mut start = open + 1;
+            let mut j = open + 1;
+            while j < b.len() {
+                let c = b[j] as char;
+                if instr {
+                    if c == '\\' {
+                        j += 1;
+                    } else if c == '"' {
+                        instr = false;
+                    }
+                } else if c == '"' {
+                    instr = true;
+                } else if c == '(' || c == '[' || c == '{' {
+                    depth += 1;
+                } else if c == ')' || c == ']' || c == '}' {
+                    if depth == 0 {
+                        out.push(src[start..j].trim().to_string());
+                        return out;
+                    }
+                    depth -= 1;
+                } else if c == ',' && depth == 0 {
+                    out.push(src[start..j].trim().to_string());
+                    start = j + 1;
+                }
+                j += 1;
+            }
+            out
+        }
+        // Raw string literal (not empty, not a one-character marker).
+        fn raw_lit(arg: &str) -> Option<String> {
+            let a = arg.trim();
+            if a.len() >= 2 && a.starts_with('"') && a.ends_with('"') {
+                let inner = &a[1..a.len() - 1];
+                // Status codes stay as they are in Chinese too.
+                if inner == "NG" || inner == "OK" {
+                    return None;
+                }
+                if inner.chars().count() > 1 && inner.chars().any(|c| c.is_ascii_alphabetic()) {
+                    return Some(inner.to_string());
+                }
+            }
+            None
+        }
+        let mut bad: Vec<String> = Vec::new();
+        for (name, src) in [("p10.rs", include_str!("p10.rs")), ("p10b.rs", include_str!("p10b.rs"))] {
+            // call name -> text argument index
+            let calls: &[(&str, usize)] = &[
+                ("ui.label", 0), ("ui.button", 0), ("ui.small_button", 0), ("ui.heading", 0),
+                ("ui.weak", 0), ("ui.strong", 0), ("ui.menu_button", 0), ("ui.collapsing", 0),
+                ("ui.checkbox", 1), ("ui.radio_value", 2), ("ui.selectable_value", 2),
+                ("ui.selectable_label", 1), ("ui.colored_label", 1),
+                ("egui::Button::new", 0), ("egui::Label::new", 0), ("egui::RichText::new", 0),
+                ("egui::Window::new", 0), ("egui::CollapsingHeader::new", 0),
+                ("ComboBox::from_label", 0), (".selected_text", 0), (".hint_text", 0),
+                (".on_hover_text", 0),
+                ("AppMessage::error", 0), ("AppMessage::warning", 0), ("AppMessage::info", 0),
+            ];
+            for (call, idx) in calls {
+                let mut from = 0;
+                while let Some(pos) = src[from..].find(call) {
+                    let p = from + pos;
+                    // must be followed by '(' (not part of a longer name)
+                    let after = p + call.len();
+                    if src[after..].starts_with('(') {
+                        let a = args(src, after);
+                        if let Some(arg) = a.get(*idx)
+                            && let Some(lit) = raw_lit(arg)
+                        {
+                            let line = src[..p].matches('\n').count() + 1;
+                            bad.push(format!("{name}:{line} {call} -> {lit:?}"));
+                        }
+                    }
+                    from = after;
+                }
+            }
+            // format! templates with letters must have become trf! already.
+            let mut from = 0;
+            while let Some(pos) = src[from..].find("format!(\"") {
+                let p = from + pos + 9;
+                let end = src[p..].find('"').map(|e| p + e).unwrap_or(p);
+                let lit = &src[p..end];
+                // Letters inside {} are format specifiers (variable names),
+                // not text; only literal text outside braces counts.
+                let outside: String = lit
+                    .split('{')
+                    .enumerate()
+                    .flat_map(|(i, part)| {
+                        if i == 0 {
+                            part.chars().collect::<Vec<_>>()
+                        } else {
+                            part.split('}').nth(1).unwrap_or("").chars().collect::<Vec<_>>()
+                        }
+                    })
+                    .collect();
+                if outside.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 2 {
+                    let line = src[..p].matches('\n').count() + 1;
+                    bad.push(format!("{name}:{line} format! not converted: {lit:?}"));
+                }
+                from = end.max(p + 1);
+            }
+        }
+        bad.sort();
+        bad.dedup();
+        assert!(bad.is_empty(), "untranslated P10/P10b dialog strings:\n{}", bad.join("\n"));
+    }
+
     #[test]
     #[ignore]
     fn dump_nx_feature_map() {

@@ -396,8 +396,8 @@ impl EditModel {
         let Some((sm, rows)) = r else { return Ok(None) };
         let mut adj = Vec::new();
         for a in &ci.adjust_loads {
-            let node = self.nodes().iter().position(|n| n.id.0 == a.node).ok_or_else(|| format!("closure adjustment: node {} not found", a.node))?;
-            let stage = |name: &str| sm.stages.iter().position(|s| s.name == name).ok_or_else(|| format!("closure adjustment: stage '{name}' not found"));
+            let node = self.nodes().iter().position(|n| n.id.0 == a.node).ok_or_else(|| trf!("closure adjustment: node {} not found", "合龙调整：节点 {} 未找到", a.node))?;
+            let stage = |name: &str| sm.stages.iter().position(|s| s.name == name).ok_or_else(|| trf!("closure adjustment: stage '{name}' not found", "合龙调整：施工阶段“{name}”未找到"));
             adj.push(structural_analysis::stage::ClosureAdjustment {
                 name: a.kind.clone(),
                 apply_stage: stage(&a.apply_stage)?,

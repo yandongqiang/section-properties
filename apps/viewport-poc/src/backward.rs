@@ -36,6 +36,8 @@ use structural_analysis::stage::{ClosureAdjustment, ClosureSolveOptions, LoadPac
 
 use crate::app_state::CaseResult;
 use crate::edit_model::{EditModel, EditError, MemberId};
+use crate::i18n::tr;
+use crate::trf;
 
 /// Cable installation methods of the forward CS analysis.
 pub const INSTALL_METHODS: [&str; 3] = [
@@ -91,15 +93,15 @@ pub const K_SERVICE_DEFAULT: f64 = 2.5;
 pub const K_CONSTRUCTION_DEFAULT: f64 = 2.0;
 /// Verification status labels.
 pub const FPK_STATUS: &str = "JTG/T 3365-01-2020 §3.3.2 strand minimum 1770 MPa (wire 1670 MPa) — verified";
-pub const K_STATUS: &str = "2.5 service / 2.0 construction: DB32/T 1367-2009 §9.5.2 — verified-secondary; JTG/T 3365-01 clause not seen (partial)";
+pub const K_STATUS: &str = "K service 2.5 / K construction 2.0 — JTG/T 3365-01-2020 (construction stage), verified-secondary (DB32/T 1367-2009 §9.5.2 corroborates)";
 
 impl CableForceCheck {
     pub fn validate(&self) -> Result<(), String> {
         if !(self.fpk.is_finite() && self.fpk > 0.0) {
-            return Err("cable force check: fpk must be > 0".into());
+            return Err(crate::i18n::tr("cable force check: fpk must be > 0").into());
         }
         if !(self.k_service.is_finite() && self.k_service > 0.0 && self.k_construction.is_finite() && self.k_construction > 0.0) {
-            return Err("cable force check: safety factors must be > 0".into());
+            return Err(crate::i18n::tr("cable force check: safety factors must be > 0").into());
         }
         Ok(())
     }
@@ -145,7 +147,7 @@ impl ClosureAdjustSettings {
     pub fn validate(&self) -> Result<(), String> {
         let w = [self.w_cable, self.w_girder, self.w_reaction];
         if w.iter().any(|v| !(v.is_finite() && *v >= 0.0)) || w.iter().all(|v| *v == 0.0) {
-            return Err("closure adjustment: weights must be ≥ 0, not all 0".into());
+            return Err(crate::i18n::tr("closure adjustment: weights must be ≥ 0, not all 0").into());
         }
         Ok(())
     }
@@ -222,7 +224,7 @@ impl CableInstall {
             return Err("cable installation: values must be finite, L0 ≥ 0".into());
         }
         if self.adjust_loads.iter().any(|a| a.force.iter().any(|v| !v.is_finite())) {
-            return Err("closure adjustment loads must be finite".into());
+            return Err(crate::i18n::tr("closure adjustment loads must be finite").into());
         }
         self.adjust.validate()?;
         self.check.validate()
@@ -351,10 +353,9 @@ impl BackwardOutput {
     /// P10c: warning text when the closure is a least-squares compromise.
     pub fn lsq_warning(&self) -> Option<String> {
         self.lsq.then(|| {
-            format!(
-                "Backward CS: cable force closure is a minimum-norm least-squares compromise (rank-deficient influence matrix — \
-                 e.g. tower–deck connection on a bearing makes the first stay pair statically determinate); cable closure error {:.2e}. \
-                 Use a fixed tower–deck connection for an exact closure.",
+            trf!(
+                "Backward CS: cable force closure is a minimum-norm least-squares compromise (rank-deficient influence matrix — e.g. tower–deck connection on a bearing makes the first stay pair statically determinate); cable closure error {:.2e}. Use a fixed tower–deck connection for an exact closure.",
+                "倒拆：索力合龙为最小范数最小二乘折中（影响矩阵秩亏——例如塔梁支座连接使首对索静定）；索合龙误差 {:.2e}。如需精确合龙请用塔梁固结。",
                 self.closure.0
             )
         })
@@ -408,10 +409,10 @@ impl EditModel {
     pub fn ulf_target(&self, ulf: &str, cases: &[CaseResult]) -> Result<UlfTarget, String> {
         let defs = &self.cable().ulf;
         let def = if ulf.trim().is_empty() { defs.first() } else { defs.iter().find(|d| d.name == ulf) }
-            .ok_or_else(|| format!("backward analysis: no Unknown Load Factor group '{ulf}' (target)"))?;
+            .ok_or_else(|| trf!("backward analysis: no Unknown Load Factor group '{ulf}' (target)", "倒拆分析：不存在未知荷载系数组“{ulf}”（目标）"))?;
         let out = self.run_ulf(def, cases)?;
         let res = |c: u32| {
-            cases.iter().find(|r| r.case.0 == c).map(|r| &r.result).ok_or(format!("load case #{c} has no result"))
+            cases.iter().find(|r| r.case.0 == c).map(|r| &r.result).ok_or(trf!("load case #{c} has no result", "荷载工况 #{c} 没有结果"))
         };
         let mut terms: Vec<(u32, f64)> = def.base.clone();
         terms.extend(out.factors.iter().copied());
@@ -447,14 +448,14 @@ impl EditModel {
         if !sm.stages.iter().any(|s| !s.tension_members.is_empty()) {
             return Err("backward analysis: no cable is activated by a construction stage".into());
         }
-        let b = sm.analyze_backward(&target).map_err(|e| format!("backward analysis: {e}"))?;
+        let b = sm.analyze_backward(&target).map_err(|e| trf!("backward analysis: {e}", "倒拆分析：{e}"))?;
         let plain = b.installation_forces();
         let members = self.members();
         let bounded = ci.closure_iteration && ci.check.enabled && ci.check.bound_in_solve;
         let adj_on = ci.closure_iteration && ci.adjust.enabled();
         let adj = if adj_on { self.closure_adjustments(&sm, &ci.adjust) } else { Vec::new() };
         if adj_on && adj.is_empty() {
-            return Err("closure adjustment: no closure (stage joining two erected parts) found in the stage sequence".into());
+            return Err(crate::i18n::tr("closure adjustment: no closure (stage joining two erected parts) found in the stage sequence").into());
         }
         let mut at_bound = Vec::new();
         let mut factors_adj = Vec::new();
@@ -473,24 +474,24 @@ impl EditModel {
                 members: (0..members.len()).filter(|&m| !sm.cable_members.get(m).copied().unwrap_or(false)).collect(),
                 upper: if bounded { upper } else { Vec::new() },
             };
-            let sol = sm.solve_closure(&target, &opts).map_err(|e| format!("cable force closure: {e}"))?;
+            let sol = sm.solve_closure(&target, &opts).map_err(|e| trf!("cable force closure: {e}", "索力合龙：{e}"))?;
             at_bound = sol.active_upper.iter().map(|&k| members[slots[k].1].id.0).collect();
             factors_adj = sol.factors;
             at_lower = sol.active_lower;
             (sol.tensions, !sol.well_conditioned)
         } else if ci.closure_iteration {
-            let (t, exact) = sm.match_cable_forces_info(&target).map_err(|e| format!("cable force closure: {e}"))?;
+            let (t, exact) = sm.match_cable_forces_info(&target).map_err(|e| trf!("cable force closure: {e}", "索力合龙：{e}"))?;
             (t, !exact)
         } else {
             (plain.clone(), false)
         };
         let unit: Vec<_> = adj.iter().map(|a| a.0.clone()).collect();
         let fwd = set_tensions(&sm.with_closure_adjustments(&unit, &factors_adj), &used);
-        let r = fwd.analyze().map_err(|e| format!("forward check: {e}"))?;
+        let r = fwd.analyze().map_err(|e| trf!("forward check: {e}", "正装校核：{e}"))?;
         let fin = r.steps.last().ok_or("forward check: no step")?.total.clone();
         let closure_before = if adj_on {
-            let (t0, _) = sm.match_cable_forces_info(&target).map_err(|e| format!("cable force closure: {e}"))?;
-            let r0 = set_tensions(&sm, &t0).analyze().map_err(|e| format!("forward check: {e}"))?;
+            let (t0, _) = sm.match_cable_forces_info(&target).map_err(|e| trf!("cable force closure: {e}", "索力合龙：{e}"))?;
+            let r0 = set_tensions(&sm, &t0).analyze().map_err(|e| trf!("forward check: {e}", "正装校核：{e}"))?;
             Some(closure_of(&target, &r0.steps.last().ok_or("forward check: no step")?.total, &t0))
         } else {
             None

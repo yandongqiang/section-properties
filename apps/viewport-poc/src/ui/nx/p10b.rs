@@ -17,6 +17,9 @@ use viewport_poc::edit_model::LoadCaseId;
 use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// Cable Force Tuning state.
 #[derive(Debug, Clone)]
@@ -58,7 +61,7 @@ impl ViewportApp {
 
     pub(crate) fn open_backward(&mut self) {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         self.p10b.draft = model.cable_install().clone();
@@ -75,11 +78,11 @@ impl ViewportApp {
             self.messages.push(AppMessage::warning(w));
         }
         if let Some((n, ng)) = out.check_counts().filter(|c| c.1 > 0) {
-            self.messages.push(AppMessage::warning(format!("Backward CS: cable force limit check — {ng} of {n} cables NG (T > fpk·A/K)")));
+            self.messages.push(AppMessage::warning(trf!("Backward CS: cable force limit check — {ng} of {n} cables NG (T > fpk·A/K)", "倒拆：索力限值检查——{ng} 项 NG，共 {n} 根索（T > fpk·A/K）")));
         }
         if out.bounded && !out.at_bound.is_empty() {
-            self.messages.push(AppMessage::warning(format!(
-                "Backward CS: {} installation forces at the limit fpk·A/K construction — target cable forces not reachable (cable closure error {:.2e})",
+            self.messages.push(AppMessage::warning(trf!(
+                "Backward CS: {} installation forces at the limit fpk·A/K construction — target cable forces not reachable (cable closure error {:.2e})", "倒拆：{} 根安装索力达到 fpk·A/K 施工限值——目标索力不可达（索合龙误差 {:.2e}）",
                 out.at_bound.len(),
                 out.closure.0
             )));
@@ -97,7 +100,7 @@ impl ViewportApp {
             return;
         };
         let Some(def) = model.cable().ulf.get(ulf).cloned() else {
-            self.messages.push(AppMessage::error("Cable Force Tuning needs an Unknown Load Factor group (Results › Unknown Load Factor)"));
+            self.messages.push(AppMessage::error(tr("Cable Force Tuning needs an Unknown Load Factor group (Results › Unknown Load Factor)")));
             return;
         };
         let r = model
@@ -117,14 +120,14 @@ impl ViewportApp {
                 });
                 self.p10b.error = None;
             }
-            Err(e) => self.messages.push(AppMessage::error(format!("Cable Force Tuning: {e}"))),
+            Err(e) => self.messages.push(AppMessage::error(trf!("Cable Force Tuning: {e}", "索力调整：{e}"))),
         }
     }
 }
 
 fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new("Reset").small())
-        .on_hover_text("Reset to the default")
+    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
+        .on_hover_text(tr("Reset to the default"))
         .clicked()
 }
 
@@ -152,7 +155,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         let mut open = true;
         let mut d = app.p10b.draft.clone();
         let cur = app.p10b.backward.as_ref().filter(|(r, _)| *r == rev).map(|(_, o)| o);
-        let mut win = egui::Window::new("Backward Construction Stage Analysis")
+        let mut win = egui::Window::new(tr("Backward Construction Stage Analysis"))
             .id(egui::Id::new("nx_p10b_backward"))
             .resizable(false)
             .default_pos(egui::pos2(860.0, 110.0));
@@ -162,33 +165,33 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         win.open(&mut open).show(ctx, |ui| {
             ui.set_max_width(600.0);
             ui.label(theme::small(
-                "Linear dismantling from the completed-bridge state of an Unknown Load Factor group (base + Σx·PT): each cable \
+                tr("Linear dismantling from the completed-bridge state of an Unknown Load Factor group (base + Σx·PT): each cable \
                  is released in the stage it was installed — its force there is the installation tension; deck displacement \
                  after a node's installation = pre-camber; forces left in stress-free members / boundaries = closure residual. \
-                 Creep / shrinkage must be off (partial: no time-dependent or nonlinear backward analysis).",
+                 Creep / shrinkage must be off (partial: no time-dependent or nonlinear backward analysis)."),
             ));
             let def = CableInstall::default();
             egui::Grid::new("p10b_bw").num_columns(3).striped(true).show(ui, |ui| {
-                ui.label("Target (ULF group)");
+                ui.label(tr("Target (ULF group)"));
                 let names: Vec<String> = model.cable().ulf.iter().map(|u| u.name.clone()).collect();
                 egui::ComboBox::from_id_salt("p10b_target")
-                    .selected_text(if d.target_ulf.is_empty() { names.first().cloned().unwrap_or_else(|| "(none)".into()) } else { d.target_ulf.clone() })
+                    .selected_text(trs(if d.target_ulf.is_empty() { names.first().cloned().unwrap_or_else(|| "(none)".into()) } else { d.target_ulf.clone() }))
                     .show_ui(ui, |ui| {
                         for n in &names {
-                            ui.selectable_value(&mut d.target_ulf, n.clone(), n);
+                            ui.selectable_value(&mut d.target_ulf, n.clone(), trs(n));
                         }
                     });
                 if reset(ui, !d.target_ulf.is_empty()) {
                     d.target_ulf.clear();
                 }
                 ui.end_row();
-                ui.label("Cable force closure iteration");
-                ui.checkbox(&mut d.closure_iteration, theme::small("forward cable forces = target (linear influence)"));
+                ui.label(tr("Cable force closure iteration"));
+                ui.checkbox(&mut d.closure_iteration, theme::small(tr("forward cable forces = target (linear influence)")));
                 if reset(ui, d.closure_iteration != def.closure_iteration) {
                     d.closure_iteration = def.closure_iteration;
                 }
                 ui.end_row();
-                ui.label("Closure tolerance (relative)");
+                ui.label(tr("Closure tolerance (relative)"));
                 ui.add(egui::DragValue::new(&mut d.closure_tol).speed(1e-7).range(1e-12..=0.1).max_decimals(10));
                 if reset(ui, d.closure_tol != def.closure_tol) {
                     d.closure_tol = def.closure_tol;
@@ -196,14 +199,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.end_row();
                 // P10c: installation cable-force limit check.
                 let dc = def.check;
-                ui.label("Cable force limit check");
-                ui.checkbox(&mut d.check.enabled, theme::small("T ≤ fpk·A/K (installation & erection: K construction; final: K service) — shown, not enforced"));
+                ui.label(tr("Cable force limit check"));
+                ui.checkbox(&mut d.check.enabled, theme::small(tr("T ≤ fpk·A/K (installation & erection: K construction; final: K service) — shown, not enforced")));
                 if reset(ui, d.check.enabled != dc.enabled) {
                     d.check.enabled = dc.enabled;
                 }
                 ui.end_row();
                 if d.check.enabled {
-                    ui.label("fpk (MPa)");
+                    ui.label(tr("fpk (MPa)"));
                     ui.vertical(|ui| {
                         let mut v = d.check.fpk / 1e6;
                         if ui.add(egui::DragValue::new(&mut v).speed(10.0).range(1.0..=5000.0).max_decimals(1)).changed() {
@@ -215,7 +218,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         d.check.fpk = dc.fpk;
                     }
                     ui.end_row();
-                    ui.label("K service (completed bridge)");
+                    ui.label(tr("K service (completed bridge)"));
                     ui.vertical(|ui| {
                         ui.add(egui::DragValue::new(&mut d.check.k_service).speed(0.01).range(0.1..=10.0).max_decimals(3));
                         ui.label(theme::small(K_STATUS));
@@ -224,7 +227,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         d.check.k_service = dc.k_service;
                     }
                     ui.end_row();
-                    ui.label("K construction");
+                    ui.label(tr("K construction"));
                     ui.vertical(|ui| {
                         ui.add(egui::DragValue::new(&mut d.check.k_construction).speed(0.01).range(0.1..=10.0).max_decimals(3));
                         ui.label(theme::small(K_STATUS));
@@ -233,8 +236,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         d.check.k_construction = dc.k_construction;
                     }
                     ui.end_row();
-                    ui.label("Limit installation forces in the closure solve");
-                    ui.checkbox(&mut d.check.bound_in_solve, theme::small("t ≤ fpk·A/K construction as inequality constraints (LDP / NNLS); needs the closure iteration"));
+                    ui.label(tr("Limit installation forces in the closure solve"));
+                    ui.checkbox(&mut d.check.bound_in_solve, theme::small(tr("t ≤ fpk·A/K construction as inequality constraints (LDP / NNLS); needs the closure iteration")));
                     if reset(ui, d.check.bound_in_solve != dc.bound_in_solve) {
                         d.check.bound_in_solve = dc.bound_in_solve;
                     }
@@ -242,11 +245,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 // P10c: closure-segment lock-in adjustment.
                 let da = def.adjust;
-                ui.label("Closure adjustment");
+                ui.label(tr("Closure adjustment"));
                 ui.vertical(|ui| {
-                    ui.checkbox(&mut d.adjust.counterweight, "Counterweight (vertical force at the closure tips, before closure, removed after)");
-                    ui.checkbox(&mut d.adjust.jacking, "Jacking (horizontal force pair across the closure, released after closure)");
-                    ui.label(theme::small("Extra unknowns of the closure solve (weighted least squares with the installation tensions); needs the closure iteration. Default off."));
+                    ui.checkbox(&mut d.adjust.counterweight, tr("Counterweight (vertical force at the closure tips, before closure, removed after)"));
+                    ui.checkbox(&mut d.adjust.jacking, tr("Jacking (horizontal force pair across the closure, released after closure)"));
+                    ui.label(theme::small(tr("Extra unknowns of the closure solve (weighted least squares with the installation tensions); needs the closure iteration. Default off.")));
                 });
                 if reset(ui, d.adjust.counterweight != da.counterweight || d.adjust.jacking != da.jacking) {
                     d.adjust.counterweight = da.counterweight;
@@ -254,8 +257,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 ui.end_row();
                 if d.adjust.enabled() {
-                    ui.label("Counterweight downward only");
-                    ui.checkbox(&mut d.adjust.downward_only, theme::small("factor ≥ 0 (a ballast cannot pull up); off: either sign (e.g. lifting / pull-down jack)"));
+                    ui.label(tr("Counterweight downward only"));
+                    ui.checkbox(&mut d.adjust.downward_only, theme::small(tr("factor ≥ 0 (a ballast cannot pull up); off: either sign (e.g. lifting / pull-down jack)")));
                     if reset(ui, d.adjust.downward_only != da.downward_only) {
                         d.adjust.downward_only = da.downward_only;
                     }
@@ -265,10 +268,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ("Weight: girder end forces", &mut d.adjust.w_girder, da.w_girder),
                         ("Weight: reactions", &mut d.adjust.w_reaction, da.w_reaction),
                     ] {
-                        ui.label(label);
+                        ui.label(trs(label));
                         ui.vertical(|ui| {
                             ui.add(egui::DragValue::new(v).speed(0.05).range(0.0..=1000.0).max_decimals(3));
-                            ui.label(theme::small("rows scaled by max |target| (cables: max |N|; girder / reactions: max end force) — engineering choice, not a code value"));
+                            ui.label(theme::small(tr("rows scaled by max |target| (cables: max |N|; girder / reactions: max end force) — engineering choice, not a code value")));
                         });
                         if reset(ui, *v != dv) {
                             *v = dv;
@@ -276,10 +279,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.end_row();
                     }
                 }
-                ui.label("Forward CS cable installation");
+                ui.label(tr("Forward CS cable installation"));
                 ui.vertical(|ui| {
                     for (k, l) in INSTALL_METHODS.iter().enumerate() {
-                        ui.radio_value(&mut d.method, k as u8, *l);
+                        ui.radio_value(&mut d.method, k as u8, trs(*l));
                     }
                     ui.label(theme::small(match d.method {
                         0 => "P10 behaviour: pretension load groups as lack of fit (default)",
@@ -291,32 +294,32 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     d.method = 0;
                 }
                 ui.end_row();
-                ui.label("Stored installation values");
-                ui.label(format!("{} cables", d.cables.len()));
-                if ui.add_enabled(!d.cables.is_empty(), egui::Button::new("Clear").small()).clicked() {
+                ui.label(tr("Stored installation values"));
+                ui.label(trf!("{} cables", "{} 根索", d.cables.len()));
+                if ui.add_enabled(!d.cables.is_empty(), egui::Button::new(tr("Clear")).small()).clicked() {
                     d.cables.clear();
                 }
                 ui.end_row();
             });
             ui.horizontal(|ui| {
-                if ui.button("Save settings").clicked() {
+                if ui.button(tr("Save settings")).clicked() {
                     act.save = true;
                 }
-                if ui.button("Run backward analysis").clicked() {
+                if ui.button(tr("Run backward analysis")).clicked() {
                     act.run = true;
                 }
-                if ui.add_enabled(cur.is_some(), egui::Button::new("Use tensions in forward CS")).on_hover_text("store the installation tensions, method 1 (undoable)").clicked() {
+                if ui.add_enabled(cur.is_some(), egui::Button::new(tr("Use tensions in forward CS"))).on_hover_text(tr("store the installation tensions, method 1 (undoable)")).clicked() {
                     act.apply = Some(1);
                 }
-                if ui.add_enabled(cur.is_some(), egui::Button::new("Use unstressed lengths")).on_hover_text("store L0, method 2 (undoable)").clicked() {
+                if ui.add_enabled(cur.is_some(), egui::Button::new(tr("Use unstressed lengths"))).on_hover_text(tr("store L0, method 2 (undoable)")).clicked() {
                     act.apply = Some(2);
                 }
             });
             if let Some(o) = cur {
                 ui.separator();
                 let ok = |b: bool| if b { "OK" } else { "NG" };
-                ui.label(format!(
-                    "Target '{}': {} cables. Forward check closure — cable forces {:.2e} [{}], member forces {:.2e}, reactions {:.2e} [{}] (tol {:.0e}){}",
+                ui.label(trf!(
+                    "Target '{}': {} cables. Forward check closure — cable forces {:.2e} [{}], member forces {:.2e}, reactions {:.2e} [{}] (tol {:.0e}){}", "目标 '{}'：{} 根索。正装校核闭合 — 索力 {:.2e} [{}]，构件内力 {:.2e}，反力 {:.2e} [{}]（容许 {:.0e}）{}",
                     o.ulf,
                     o.cables.len(),
                     o.closure.0,
@@ -332,15 +335,15 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 if !o.adjust.is_empty() {
                     if let Some(b) = o.closure_before {
-                        ui.label(format!(
-                            "Closure adjustment: cable / girder / reaction closure {:.2e} / {:.2e} / {:.2e} without → {:.2e} / {:.2e} / {:.2e} with the adjustment",
+                        ui.label(trf!(
+                            "Closure adjustment: cable / girder / reaction closure {:.2e} / {:.2e} / {:.2e} without → {:.2e} / {:.2e} / {:.2e} with the adjustment", "合龙调整：索 / 梁 / 支座合龙残差 {:.2e} / {:.2e} / {:.2e}（无调整）→ {:.2e} / {:.2e} / {:.2e}（有调整）",
                             b.0, b.1, b.2, o.closure.0, o.closure.1, o.closure.2
                         ));
                     }
                     for a in &o.adjust {
-                        ui.label(format!(
-                            "  {} nodes {:?}: {} kN (applied {}, removed {}){}",
-                            a.kind,
+                        ui.label(trf!(
+                            "  {} nodes {:?}: {} kN (applied {}, removed {}){}", "{} 节点 {:?}：{} kN（施加于 {}，拆除于 {}）{}",
+                            viewport_poc::i18n::trs(a.kind),
                             a.nodes,
                             fmt_num(a.factor / 1e3),
                             a.apply_stage,
@@ -351,13 +354,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 if let (Some(c), Some((n, ng))) = (o.check, o.check_counts()) {
                     let worst = o.cables.iter().map(|r| r.check(&c)).fold(0.0f64, |a, k| a.max(k.r_install).max(k.r_erection).max(k.r_final));
-                    let txt = format!(
-                        "Cable force limit (fpk {:.0} MPa, K service {}, K construction {}): {n} cables, {ng} NG, max ratio {worst:.3}{}",
+                    let txt = trf!(
+                        "Cable force limit (fpk {:.0} MPa, K service {}, K construction {}): {n} cables, {ng} NG, max ratio {worst:.3}{}", "索力限值（fpk {:.0} MPa，K 成桥 {}，K 施工 {}）：{n} 根索，{ng} 项 NG，最大比值 {worst:.3}{}",
                         c.fpk / 1e6,
                         c.k_service,
                         c.k_construction,
                         if o.bounded {
-                            format!(" — limits in the closure solve: {} installation forces at the limit", o.at_bound.len())
+                            trf!(" — limits in the closure solve: {} installation forces at the limit", "——合龙求解已设限：{} 根安装索力达到限值", o.at_bound.len())
                         } else {
                             String::new()
                         }
@@ -365,21 +368,21 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     if ng > 0 {
                         ui.colored_label(ui.visuals().error_fg_color, txt);
                     } else {
-                        ui.label(txt);
+                        ui.label(trs(txt));
                     }
                     if o.bounded && !o.at_bound.is_empty() {
                         ui.colored_label(
                             ui.visuals().warn_fg_color,
-                            format!(
-                                "The target cable forces cannot be reached within the installation-force limits (elements {:?}): cable closure error {:.2e}.",
+                            trf!(
+                                "The target cable forces cannot be reached within the installation-force limits (elements {:?}): cable closure error {:.2e}.", "在安装索力限值内无法达到目标索力（单元 {:?}）：索合龙误差 {:.2e}。",
                                 o.at_bound, o.closure.0
                             ),
                         );
                     }
                 }
                 let rmax = o.residuals.iter().fold(0.0f64, |a, r| a.max(r.1).max(r.2));
-                ui.label(theme::small(format!(
-                    "Max closure residual {} (N / N·m): lock-in of statically indeterminate erection steps (closure segment, abutment landing) — the girder cannot reach the completed state with stress-free activation.",
+                ui.label(theme::small(trf!(
+                    "Max closure residual {} (N / N·m): lock-in of statically indeterminate erection steps (closure segment, abutment landing) — the girder cannot reach the completed state with stress-free activation.", "最大合龙残差 {}（N / N·m）：超静定架设步骤（合龙段、桥台落梁）锁定的内力 — 以无应力激活方式主梁无法达到成桥状态。",
                     fmt_num(rmax)
                 )));
             }
@@ -397,7 +400,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if let Some(mut t) = app.p10b.tuning.take() {
         let model = app.project.model.as_ref().unwrap();
         let mut open = true;
-        let mut win = egui::Window::new("Cable Force Tuning")
+        let mut win = egui::Window::new(tr("Cable Force Tuning"))
             .id(egui::Id::new("nx_p10b_tuning"))
             .resizable(false)
             .default_pos(egui::pos2(860.0, 110.0));
@@ -407,28 +410,28 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         let stale = t.revision != rev;
         win.open(&mut open).show(ctx, |ui| {
             ui.set_max_width(640.0);
-            ui.label(theme::small(format!(
+            ui.label(theme::small(trf!(
                 "ULF '{}' ({}): adjust the factors of the unit pretension cases; responses = base + Σ x·influence (exact linear \
-                 superposition of the case results, no re-analysis).",
+                 superposition of the case results, no re-analysis).", "ULF '{}'（{}）：调整单位初拉力工况的系数；响应 = 基本 + Σ x·影响值（工况结果的精确线性叠加，无需重新分析）。",
                 t.def.name,
                 ULF_OBJECTIVES[t.def.objective.min(2) as usize]
             )));
             if stale {
-                ui.colored_label(ui.visuals().warn_fg_color, "The model changed — reopen the tool to refresh the influence matrix.");
+                ui.colored_label(ui.visuals().warn_fg_color, tr("The model changed — reopen the tool to refresh the influence matrix."));
             }
             ui.horizontal(|ui| {
-                ui.label("Step");
+                ui.label(tr("Step"));
                 ui.add(egui::DragValue::new(&mut t.step).speed(0.001).range(1e-6..=10.0).max_decimals(6));
                 if reset(ui, t.step != STEP) {
                     t.step = STEP;
                 }
-                if ui.button("Reset to ULF optimum").clicked() {
+                if ui.button(tr("Reset to ULF optimum")).clicked() {
                     t.x = t.solved.clone();
                 }
-                if ui.button("All").clicked() {
+                if ui.button(tr("All")).clicked() {
                     t.picked.iter_mut().for_each(|p| *p = true);
                 }
-                if ui.button("None").clicked() {
+                if ui.button(tr("None")).clicked() {
                     t.picked.iter_mut().for_each(|p| *p = false);
                 }
             });
@@ -440,7 +443,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.end_row();
                     for k in 0..t.x.len() {
                         ui.checkbox(&mut t.picked[k], "");
-                        ui.label(case_name(model, t.def.unknowns[k]));
+                        ui.label(trs(case_name(model, t.def.unknowns[k])));
                         ui.label(format!("{:.4}", t.solved[k]));
                         if t.picked[k] {
                             ui.add(egui::DragValue::new(&mut t.x[k]).speed(t.step).max_decimals(6));
@@ -465,7 +468,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             let v = t.inf.eval(&t.x);
             let v0 = t.inf.eval(&t.solved);
             let ng = (0..v.len()).filter(|&i| !t.inf.ok(i, &t.x)).count();
-            ui.label(format!("Responses ({} constraints, {} NG)", v.len(), ng));
+            ui.label(trf!("Responses ({} constraints, {} NG)", "响应（{} 个约束条件，{} 个 NG）", v.len(), ng));
             egui::ScrollArea::vertical().id_salt("p10b_tune_r").max_height(170.0).show(ui, |ui| {
                 egui::Grid::new("p10b_tune_rg").num_columns(5).striped(true).show(ui, |ui| {
                     for h in ["Constraint", "ULF", "Tuned", "Bound", "Status"] {
@@ -473,12 +476,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     ui.end_row();
                     for i in 0..v.len() {
-                        ui.label(&t.inf.names[i]);
+                        ui.label(trs(&t.inf.names[i]));
                         ui.label(format!("{:.4e}", v0[i]));
                         ui.label(format!("{:.4e}", v[i]));
-                        ui.label(t.inf.bound_text(i));
+                        ui.label(trs(t.inf.bound_text(i)));
                         if t.inf.ok(i, &t.x) {
-                            ui.label("OK");
+                            ui.label(tr("OK"));
                         } else {
                             ui.colored_label(ui.visuals().error_fg_color, "NG");
                         }
@@ -487,10 +490,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 });
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(!stale, egui::Button::new("Create load combination")).on_hover_text("base + Σ x·unknown with the tuned factors (undoable)").clicked() {
+                if ui.add_enabled(!stale, egui::Button::new(tr("Create load combination"))).on_hover_text(tr("base + Σ x·unknown with the tuned factors (undoable)")).clicked() {
                     act.tune_combo = true;
                 }
-                if ui.add_enabled(!stale, egui::Button::new("Apply to pretension loads")).on_hover_text("scale the PT cases by the tuned factors (undoable)").clicked() {
+                if ui.add_enabled(!stale, egui::Button::new(tr("Apply to pretension loads"))).on_hover_text(tr("scale the PT cases by the tuned factors (undoable)")).clicked() {
                     act.tune_apply = true;
                 }
             });
@@ -530,7 +533,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             return;
         }
         if let Some((_, out)) = app.p10b.backward.clone() {
-            let label = format!("Backward CS: {} in forward CS", if method == 1 { "installation tensions" } else { "unstressed lengths" });
+            let label = trf!("Backward CS: {} in forward CS", "倒拆施工阶段：正装施工阶段中使用{}", if method == 1 { "installation tensions" } else { "unstressed lengths" });
             if app.commit_prop(label, |m| m.apply_backward(&out, method)) {
                 if let Some(m) = app.project.model.as_ref() {
                     app.p10b.draft = m.cable_install().clone();
@@ -545,7 +548,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         let out = model.tuned_outcome(&t.def, &t.inf, &t.x);
         if act.tune_combo {
             let mut id = None;
-            app.commit_prop(format!("Cable Force Tuning '{}': combination", t.def.name), |m| {
+            app.commit_prop(trf!("Cable Force Tuning '{}': combination", "索力调整 '{}'：组合", t.def.name), |m| {
                 id = Some(m.ulf_combination(&t.def, &out)?);
                 Ok(())
             });
@@ -554,7 +557,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 app.project.set_active_combination(id);
             }
         } else {
-            app.commit_prop(format!("Cable Force Tuning '{}': pretension loads", t.def.name), |m| m.apply_ulf_to_pretensions(&out));
+            app.commit_prop(trf!("Cable Force Tuning '{}': pretension loads", "索力调整 '{}'：初拉力荷载", t.def.name), |m| m.apply_ulf_to_pretensions(&out));
             app.p10b.tuning = None;
         }
     }
@@ -563,7 +566,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
 /// Tables: backward cable installation, pre-camber, residuals, tuning.
 pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (Vec<String>, Vec<Vec<String>>) {
     use super::panes::TableKind as T;
-    let s = |t: &str| t.to_string();
+    let s = |t: &str| viewport_poc::i18n::trs(t).to_string();
     let Some(model) = app.project.model.as_ref() else {
         return (vec![s("(no model)")], Vec::new());
     };
@@ -583,7 +586,7 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                 format!("{:.6e}", t.inf.base[i]),
                 format!("{:.6e}", v[i]),
                 t.inf.bound_text(i),
-                format!("{} | influence [{}]", if t.inf.ok(i, &t.x) { "OK" } else { "NG" }, row.join(", ")),
+                trf!("{} | influence [{}]", "{} | 影响值 [{}]", if t.inf.ok(i, &t.x) { "OK" } else { "NG" }, row.join(", ")),
             ]);
         }
         return (["Kind", "Item", "ULF x / base", "Tuned", "Bound", "Status / influence row"].map(s).to_vec(), rows);

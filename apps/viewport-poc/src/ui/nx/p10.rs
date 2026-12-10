@@ -23,6 +23,9 @@ use super::super::theme;
 use super::p2::fmt_num;
 use super::p7::{ids_to_text, parse_ids};
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
+use viewport_poc::i18n::trs;
 
 /// P10 tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,14 +93,14 @@ pub struct P10State {
 }
 
 fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new("Reset").small())
-        .on_hover_text("Reset to the default")
+    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
+        .on_hover_text(tr("Reset to the default"))
         .clicked()
 }
 
 /// Value row: label, value, status, reset.
 fn row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, status: &str) {
-    ui.label(label);
+    ui.label(viewport_poc::i18n::trs(label));
     ui.add(egui::DragValue::new(v).speed((def.abs() * 0.01).max(1e-6)).max_decimals(6));
     ui.label(theme::small(status));
     if reset(ui, *v != def) {
@@ -107,7 +110,7 @@ fn row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, status: &str) {
 }
 
 fn row_usize(ui: &mut egui::Ui, label: &str, v: &mut usize, def: usize, range: std::ops::RangeInclusive<usize>, status: &str) {
-    ui.label(label);
+    ui.label(viewport_poc::i18n::trs(label));
     ui.add(egui::DragValue::new(v).range(range));
     ui.label(theme::small(status));
     if reset(ui, *v != def) {
@@ -117,7 +120,7 @@ fn row_usize(ui: &mut egui::Ui, label: &str, v: &mut usize, def: usize, range: s
 }
 
 fn row_bool(ui: &mut egui::Ui, label: &str, v: &mut bool, def: bool, status: &str) {
-    ui.label(label);
+    ui.label(viewport_poc::i18n::trs(label));
     ui.checkbox(v, "");
     ui.label(theme::small(status));
     if reset(ui, *v != def) {
@@ -128,10 +131,10 @@ fn row_bool(ui: &mut egui::Ui, label: &str, v: &mut bool, def: bool, status: &st
 
 fn combo_u8(ui: &mut egui::Ui, id: impl std::hash::Hash, v: &mut u8, labels: &[&str]) {
     egui::ComboBox::from_id_salt(id)
-        .selected_text(labels.get(*v as usize).copied().unwrap_or("?"))
+        .selected_text(viewport_poc::i18n::trs(labels.get(*v as usize).copied().unwrap_or("?")))
         .show_ui(ui, |ui| {
             for (k, l) in labels.iter().enumerate() {
-                ui.selectable_value(v, k as u8, *l);
+                ui.selectable_value(v, k as u8, viewport_poc::i18n::trs(*l));
             }
         });
 }
@@ -150,7 +153,7 @@ impl ViewportApp {
             _ => {}
         }
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error("No model loaded"));
+            self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         };
         let data = model.cable().clone();
@@ -225,7 +228,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let sel_members: Vec<u32> = app.selected.members().iter().map(|m| m.0).collect();
     let ulf = current_ulf(app).map(|(i, o)| (i, o.clone()));
     let mut show_forces = app.p10.show_forces;
-    let mut win = egui::Window::new(d.tool.label())
+    let mut win = egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::new(("nx_p10", d.tool.label())))
         .collapsible(true)
         .resizable(false)
@@ -251,18 +254,18 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             match d.tool {
                 CableTool::StayedWizard | CableTool::SuspensionWizard => {
-                    if ui.button("Create model").on_hover_text("Replaces the current model (undoable)").clicked() {
+                    if ui.button(tr("Create model")).on_hover_text(tr("Replaces the current model (undoable)")).clicked() {
                         act.wizard = true;
                     }
                 }
                 CableTool::Backward | CableTool::Tuning => {}
                 _ => {
-                    if ui.button("Apply").clicked() {
+                    if ui.button(tr("Apply")).clicked() {
                         act.apply = true;
                     }
                 }
             }
-            if ui.button("Close").clicked() {
+            if ui.button(tr("Close")).clicked() {
                 act.close = true;
             }
         });
@@ -271,7 +274,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if act.apply || act.run_ulf || act.ulf_combo || act.ulf_apply {
         let data = d.data.clone();
         if data != *model.cable() {
-            let label = format!("{}: applied", d.tool.label());
+            let label = trf!("{}: applied", "{}：已应用", viewport_poc::i18n::trs(d.tool.label()));
             if app.commit_prop(label, |m| m.edit_loads(|l| l.cable = data)) {
                 d.error = None;
             } else {
@@ -288,7 +291,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 if let Some(def) = def {
                     if act.ulf_combo {
                         let mut id = None;
-                        app.commit_prop(format!("ULF '{}': combination", def.name), |m| {
+                        app.commit_prop(trf!("ULF '{}': combination", "ULF '{}'：组合", def.name), |m| {
                             id = Some(m.ulf_combination(&def, &out)?);
                             Ok(())
                         });
@@ -297,7 +300,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     }
                     if act.ulf_apply {
-                        app.commit_prop(format!("ULF '{}': factors applied to pretension loads", def.name), |m| {
+                        app.commit_prop(trf!("ULF '{}': factors applied to pretension loads", "ULF '{}'：系数已应用到初拉力荷载", def.name), |m| {
                             m.apply_ulf_to_pretensions(&out)
                         });
                         if let Some(m) = app.project.model.as_ref() {
@@ -344,18 +347,18 @@ fn case_name(model: &EditModel, c: u32) -> String {
 
 fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, model: &EditModel, v: &mut u32) {
     egui::ComboBox::from_id_salt(id)
-        .selected_text(case_name(model, *v))
+        .selected_text(trs(case_name(model, *v)))
         .show_ui(ui, |ui| {
             for c in model.load_cases() {
-                ui.selectable_value(v, c.id.0, &c.name);
+                ui.selectable_value(v, c.id.0, trs(&c.name));
             }
         });
 }
 
 fn elements_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[u32], show: &mut bool) {
     ui.label(theme::small(
-        "Linear analysis: equivalent truss with the Ernst modulus E/(1+(γLh)²E/(12σ³)) at the element pretension, moments released. \
-         Geometric nonlinear analysis: elastic catenary (Irvine) or tension-only truss, unstressed length from the pretension (Civil NX cable element).",
+        tr("Linear analysis: equivalent truss with the Ernst modulus E/(1+(γLh)²E/(12σ³)) at the element pretension, moments released. \
+         Geometric nonlinear analysis: elastic catenary (Irvine) or tension-only truss, unstressed length from the pretension (Civil NX cable element)."),
     ));
     let mut remove = None;
     egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
@@ -365,7 +368,7 @@ fn elements_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[
             }
             ui.end_row();
             for (k, c) in d.data.elements.iter_mut().enumerate() {
-                ui.label(c.member.to_string());
+                ui.label(trs(c.member.to_string()));
                 combo_u8(ui, ("p10_kind", k), &mut c.kind, &PRETENSION_KINDS);
                 let sp = c.value.abs() * 0.01 + 1.0;
                 ui.add(egui::DragValue::new(&mut c.value).speed(sp));
@@ -375,7 +378,7 @@ fn elements_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[
                     .map(|m| model.cable_linear_modulus(m, c) / m.section.E())
                     .unwrap_or(f64::NAN);
                 ui.label(format!("{ratio:.4}"));
-                if ui.small_button("Remove").clicked() {
+                if ui.small_button(tr("Remove")).clicked() {
                     remove = Some(k);
                 }
                 ui.end_row();
@@ -387,25 +390,25 @@ fn elements_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[
     }
     ui.separator();
     egui::Grid::new("p10_el_new").num_columns(2).show(ui, |ui| {
-        ui.label("Elements");
+        ui.label(tr("Elements"));
         ui.horizontal(|ui| {
             ui.text_edit_singleline(&mut d.ids_text);
-            if ui.small_button("Use selection").clicked() {
+            if ui.small_button(tr("Use selection")).clicked() {
                 d.ids_text = ids_to_text(sel);
             }
         });
         ui.end_row();
-        ui.label("Pretension input");
+        ui.label(tr("Pretension input"));
         combo_u8(ui, "p10_new_kind", &mut d.new_def.kind, &PRETENSION_KINDS);
         ui.end_row();
-        ui.label(if d.new_def.kind == 2 { "Lu (m)" } else { "Force (N)" });
+        ui.label(trs(if d.new_def.kind == 2 { "Lu (m)" } else { "Force (N)" }));
         ui.add(egui::DragValue::new(&mut d.new_def.value).speed(1000.0));
         ui.end_row();
-        ui.label("Ernst modulus (linear)");
+        ui.label(tr("Ernst modulus (linear)"));
         ui.checkbox(&mut d.new_def.ernst, "");
         ui.end_row();
     });
-    if ui.button("Define as cable").clicked() {
+    if ui.button(tr("Define as cable")).clicked() {
         match parse_ids(&d.ids_text) {
             Ok(ids) if !ids.is_empty() => {
                 for id in ids {
@@ -422,16 +425,16 @@ fn elements_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[
             Err(e) => d.error = Some(e),
         }
     }
-    ui.checkbox(show, "Show cable forces of the active result in the viewport");
+    ui.checkbox(show, tr("Show cable forces of the active result in the viewport"));
 }
 
 fn pretension_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[u32]) {
     ui.label(theme::small(
-        "Pretension load of a load case: linear analysis — initial strain −T/(E_eq·A) (the force T appears between fixed ends); \
-         nonlinear analysis — the unstressed length is shortened by T·L/(EA).",
+        tr("Pretension load of a load case: linear analysis — initial strain −T/(E_eq·A) (the force T appears between fixed ends); \
+         nonlinear analysis — the unstressed length is shortened by T·L/(EA)."),
     ));
     ui.horizontal(|ui| {
-        ui.label("Load case");
+        ui.label(tr("Load case"));
         case_combo(ui, "p10_pt_case", model, &mut d.pt_case);
     });
     let mut remove = None;
@@ -442,9 +445,9 @@ fn pretension_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: 
             }
             ui.end_row();
             for (k, p) in d.data.pretensions.iter_mut().enumerate().filter(|(_, p)| p.case == d.pt_case) {
-                ui.label(p.member.to_string());
+                ui.label(trs(p.member.to_string()));
                 ui.add(egui::DragValue::new(&mut p.force).speed(1000.0));
-                if ui.small_button("Remove").clicked() {
+                if ui.small_button(tr("Remove")).clicked() {
                     remove = Some(k);
                 }
                 ui.end_row();
@@ -456,16 +459,16 @@ fn pretension_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: 
     }
     ui.separator();
     ui.horizontal(|ui| {
-        ui.label("Elements");
+        ui.label(tr("Elements"));
         ui.text_edit_singleline(&mut d.ids_text);
-        if ui.small_button("Use selection").clicked() {
+        if ui.small_button(tr("Use selection")).clicked() {
             d.ids_text = ids_to_text(sel);
         }
     });
     ui.horizontal(|ui| {
-        ui.label("Pretension (N)");
+        ui.label(tr("Pretension (N)"));
         ui.add(egui::DragValue::new(&mut d.pt_force).speed(1000.0));
-        if ui.button("Add / replace").clicked() {
+        if ui.button(tr("Add / replace")).clicked() {
             match parse_ids(&d.ids_text) {
                 Ok(ids) if !ids.is_empty() => {
                     for id in ids {
@@ -483,16 +486,16 @@ fn pretension_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: 
 
 fn nonlinear_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel) {
     ui.label(theme::small(
-        "Large-displacement static analysis of the cables (catenary / tension-only truss, updated geometry) with the beams \
-         linear + P-Δ of their axial forces; Newton–Raphson with equal load steps. Results: 'NL: <case>' in the result selector.",
+        tr("Large-displacement static analysis of the cables (catenary / tension-only truss, updated geometry) with the beams \
+         linear + P-Δ of their axial forces; Newton–Raphson with equal load steps. Results: 'NL: <case>' in the result selector."),
     ));
     let c = &mut d.data.control;
     let def = NonlinearControl::default();
-    ui.label("Load cases analysed nonlinear");
+    ui.label(tr("Load cases analysed nonlinear"));
     ui.horizontal_wrapped(|ui| {
         for lc in model.load_cases() {
             let mut on = c.cases.contains(&lc.id.0);
-            if ui.checkbox(&mut on, &lc.name).changed() {
+            if ui.checkbox(&mut on, trs(&lc.name)).changed() {
                 if on {
                     c.cases.push(lc.id.0);
                 } else {
@@ -509,11 +512,11 @@ fn nonlinear_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel) {
         row_bool(ui, "Elastic catenary (else truss)", &mut c.catenary, def.catenary, CODE);
     });
     ui.separator();
-    ui.label(egui::RichText::new("Linear analysis of cables").strong());
+    ui.label(egui::RichText::new(tr("Linear analysis of cables")).strong());
     ui.label(theme::small(
-        "Civil NX: in linear analysis a cable element is an equivalent (Ernst) truss and may carry compression \
+        tr("Civil NX: in linear analysis a cable element is an equivalent (Ernst) truss and may carry compression \
          (a warning lists such cables). Optional tension-only iteration (Main Control Data style): compressed cables \
-         are removed and the case re-solved; such results are no longer linearly superposable.",
+         are removed and the case re-solved; such results are no longer linearly superposable."),
     ));
     let l = &mut d.data.linear;
     let ld = viewport_poc::cable::LinearCableControl::default();
@@ -535,24 +538,24 @@ fn parse_bound(t: &str) -> Option<f64> {
 
 fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<&(usize, UlfOutcome)>, act: &mut Actions) {
     ui.label(theme::small(
-        "Find the factors x of the unknown load cases minimising the objective (Σ w·x², Σ w·|x| or max w·|x|) subject to constraints on \
-         displacements, beam forces, reactions or cable forces of base + Σ x·case (linear superposition of the linear case results).",
+        tr("Find the factors x of the unknown load cases minimising the objective (Σ w·x², Σ w·|x| or max w·|x|) subject to constraints on \
+         displacements, beam forces, reactions or cable forces of base + Σ x·case (linear superposition of the linear case results)."),
     ));
     ui.horizontal(|ui| {
-        ui.label("Group");
+        ui.label(tr("Group"));
         let names: Vec<String> = d.data.ulf.iter().map(|u| u.name.clone()).collect();
         egui::ComboBox::from_id_salt("p10_ulf_sel")
-            .selected_text(names.get(d.ulf_sel).cloned().unwrap_or_else(|| "(none)".into()))
+            .selected_text(trs(names.get(d.ulf_sel).cloned().unwrap_or_else(|| "(none)".into())))
             .show_ui(ui, |ui| {
                 for (k, n) in names.iter().enumerate() {
-                    ui.selectable_value(&mut d.ulf_sel, k, n);
+                    ui.selectable_value(&mut d.ulf_sel, k, trs(n));
                 }
             });
-        if ui.small_button("New").clicked() {
-            d.data.ulf.push(UlfDef { name: format!("ULF {}", d.data.ulf.len() + 1), ..Default::default() });
+        if ui.small_button(tr("New")).clicked() {
+            d.data.ulf.push(UlfDef { name: trf!("ULF {}", "ULF {}", d.data.ulf.len() + 1), ..Default::default() });
             d.ulf_sel = d.data.ulf.len() - 1;
         }
-        if ui.small_button("Delete").clicked() && d.ulf_sel < d.data.ulf.len() {
+        if ui.small_button(tr("Delete")).clicked() && d.ulf_sel < d.data.ulf.len() {
             d.data.ulf.remove(d.ulf_sel);
             d.ulf_sel = d.ulf_sel.saturating_sub(1);
         }
@@ -561,11 +564,11 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
         return;
     };
     ui.horizontal(|ui| {
-        ui.label("Name");
+        ui.label(tr("Name"));
         ui.text_edit_singleline(&mut u.name);
     });
     ui.horizontal(|ui| {
-        ui.label("Objective");
+        ui.label(tr("Objective"));
         combo_u8(ui, "p10_ulf_obj", &mut u.objective, &ULF_OBJECTIVES);
         ui.label(theme::small(match u.objective {
             0 => "Civil NX default; Lawson–Hanson least-distance (NNLS) solver",
@@ -576,13 +579,13 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
             u.objective = 0;
         }
     });
-    egui::CollapsingHeader::new(format!("Base load cases ({})", u.base.len())).id_salt("p10_ulf_base").show(ui, |ui| {
+    egui::CollapsingHeader::new(trf!("Base load cases ({})", "基本荷载工况（{}）", u.base.len())).id_salt("p10_ulf_base").show(ui, |ui| {
         let mut rm = None;
         for (k, (c, f)) in u.base.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 case_combo(ui, ("p10_ulf_b", k), model, c);
                 ui.add(egui::DragValue::new(f).speed(0.01));
-                if ui.small_button("Remove").clicked() {
+                if ui.small_button(tr("Remove")).clicked() {
                     rm = Some(k);
                 }
             });
@@ -590,11 +593,11 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
         if let Some(k) = rm {
             u.base.remove(k);
         }
-        if ui.small_button("Add base case").clicked() {
+        if ui.small_button(tr("Add base case")).clicked() {
             u.base.push((model.active_case().0, 1.0));
         }
     });
-    egui::CollapsingHeader::new(format!("Unknown load cases ({})", u.unknowns.len())).id_salt("p10_ulf_unk").show(ui, |ui| {
+    egui::CollapsingHeader::new(trf!("Unknown load cases ({})", "未知荷载工况（{}）", u.unknowns.len())).id_salt("p10_ulf_unk").show(ui, |ui| {
         let mut rm = None;
         egui::ScrollArea::vertical().id_salt("p10_ulf_unk_s").max_height(160.0).show(ui, |ui| {
             egui::Grid::new("p10_ulf_u").num_columns(5).striped(true).show(ui, |ui| {
@@ -613,7 +616,7 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
                     if ui.add(egui::TextEdit::singleline(&mut hi).desired_width(60.0)).changed() {
                         u.upper[k] = parse_bound(&hi);
                     }
-                    if ui.small_button("Remove").clicked() {
+                    if ui.small_button(tr("Remove")).clicked() {
                         rm = Some(k);
                     }
                     ui.end_row();
@@ -626,14 +629,14 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
             u.lower.remove(k);
             u.upper.remove(k);
         }
-        if ui.small_button("Add unknown case").clicked() {
+        if ui.small_button(tr("Add unknown case")).clicked() {
             u.unknowns.push(model.active_case().0);
             u.weights.push(1.0);
             u.lower.push(None);
             u.upper.push(None);
         }
     });
-    egui::CollapsingHeader::new(format!("Constraints ({})", u.constraints.len())).id_salt("p10_ulf_con").show(ui, |ui| {
+    egui::CollapsingHeader::new(trf!("Constraints ({})", "约束条件（{}）", u.constraints.len())).id_salt("p10_ulf_con").show(ui, |ui| {
         let mut rm = None;
         egui::ScrollArea::vertical().id_salt("p10_ulf_con_s").max_height(180.0).show(ui, |ui| {
             egui::Grid::new("p10_ulf_c").num_columns(8).striped(true).show(ui, |ui| {
@@ -667,7 +670,7 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
                     } else {
                         ui.label("");
                     }
-                    if ui.small_button("Remove").clicked() {
+                    if ui.small_button(tr("Remove")).clicked() {
                         rm = Some(k);
                     }
                     ui.end_row();
@@ -677,32 +680,32 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
         if let Some(k) = rm {
             u.constraints.remove(k);
         }
-        if ui.small_button("Add constraint").clicked() {
+        if ui.small_button(tr("Add constraint")).clicked() {
             u.constraints.push(UlfConstraintDef { name: format!("C{}", u.constraints.len() + 1), comp: 1, ..Default::default() });
         }
     });
     ui.horizontal(|ui| {
-        if ui.button("Apply + solve ULF").clicked() {
+        if ui.button(tr("Apply + solve ULF")).clicked() {
             act.run_ulf = true;
         }
-        if ui.button("Create load combination").on_hover_text("base + Σ x·unknown as a new combination (undoable)").clicked() {
+        if ui.button(tr("Create load combination")).on_hover_text(tr("base + Σ x·unknown as a new combination (undoable)")).clicked() {
             act.ulf_combo = true;
         }
-        if ui.button("Apply factors to pretension loads").on_hover_text("scale the pretension loads of every unknown case by its factor (undoable)").clicked() {
+        if ui.button(tr("Apply factors to pretension loads")).on_hover_text(tr("scale the pretension loads of every unknown case by its factor (undoable)")).clicked() {
             act.ulf_apply = true;
         }
-        if ui.button("Cable Force Tuning…").clicked() {
+        if ui.button(tr("Cable Force Tuning…")).clicked() {
             act.tuning = true;
         }
     });
     if let Some((i, o)) = res
         && *i == d.ulf_sel
     {
-        ui.label(format!("Objective {} = {:.6e}", ULF_OBJECTIVES[u.objective.min(2) as usize], o.objective));
+        ui.label(trf!("Objective {} = {:.6e}", "目标函数 {} = {:.6e}", ULF_OBJECTIVES[u.objective.min(2) as usize], o.objective));
         egui::ScrollArea::vertical().id_salt("p10_ulf_res").max_height(160.0).show(ui, |ui| {
             egui::Grid::new("p10_ulf_r").num_columns(2).striped(true).show(ui, |ui| {
                 for (c, f) in &o.factors {
-                    ui.label(case_name(model, *c));
+                    ui.label(trs(case_name(model, *c)));
                     ui.label(format!("{f:.6}"));
                     ui.end_row();
                 }
@@ -721,15 +724,15 @@ const SEC: [&str; 6] = ["E (Pa)", "G (Pa)", "A (m²)", "Iy vertical (m⁴)", "Iz
 
 fn stayed_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
     ui.label(theme::small(
-        "Two-pylon single-plane cable-stayed bridge (Y up, deck along X). Unit pretension case per symmetric cable group (PT-S k / PT-M k, \
-         both pylons); ULF group 'Deck profile': main-span anchors dy = 0, pylon-top dx = 0, side-span anchors |dy| ≤ tol, cable forces ≥ Tmin, factors ≥ 0.",
+        tr("Two-pylon single-plane cable-stayed bridge (Y up, deck along X). Unit pretension case per symmetric cable group (PT-S k / PT-M k, \
+         both pylons); ULF group 'Deck profile': main-span anchors dy = 0, pylon-top dx = 0, side-span anchors |dy| ≤ tol, cable forces ≥ Tmin, factors ≥ 0."),
     ));
     let p = &mut d.stayed;
     let def = CableStayedInput::default();
     ui.horizontal(|ui| {
-        ui.label("Layout");
-        ui.radio_value(&mut p.layout, 0, "Fan");
-        ui.radio_value(&mut p.layout, 1, "Harp");
+        ui.label(tr("Layout"));
+        ui.radio_value(&mut p.layout, 0, tr("Fan"));
+        ui.radio_value(&mut p.layout, 1, tr("Harp"));
     });
     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
         egui::Grid::new("p10_cs").num_columns(4).striped(true).show(ui, |ui| {
@@ -755,10 +758,10 @@ fn stayed_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
             row(ui, "ULF side-span |dy| tolerance (m)", &mut p.ulf_side_tolerance, def.ulf_side_tolerance, DEMO);
             row(ui, "ULF minimum cable force (N)", &mut p.ulf_min_cable_force, def.ulf_min_cable_force, DEMO);
             row_bool(ui, "Forward construction stages", &mut p.stages, def.stages, DEMO);
-            ui.label("Tower–deck connection");
+            ui.label(tr("Tower–deck connection"));
             ui.horizontal(|ui| {
-                ui.radio_value(&mut p.deck_pylon_fixed, true, "Fixed");
-                ui.radio_value(&mut p.deck_pylon_fixed, false, "Bearing");
+                ui.radio_value(&mut p.deck_pylon_fixed, true, tr("Fixed"));
+                ui.radio_value(&mut p.deck_pylon_fixed, false, tr("Bearing"));
             });
             ui.label(theme::small(if p.deck_pylon_fixed {
                 "default: rigid tower–deck connection — backward CS closes exactly"
@@ -775,16 +778,16 @@ fn stayed_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
 
 fn suspension_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
     ui.label(theme::small(
-        "Three-span suspension bridge (single cable plane, unsuspended hinged side spans). Form finding: funicular main cable through the \
+        tr("Three-span suspension bridge (single cable plane, unsuspended hinged side spans). Form finding: funicular main cable through the \
          sag at midspan under the hanger loads (deck + girder weight) and the cable weight per arc length (iterated); catenary unstressed \
-         lengths at the form-finding H; dead load analysed geometrically nonlinear.",
+         lengths at the form-finding H; dead load analysed geometrically nonlinear."),
     ));
     let p = &mut d.susp;
     let def = SuspensionInput::default();
     if let Ok((h, _, _, ss)) = viewport_poc::cable::suspension_form(p) {
         let w = viewport_poc::cable::deck_line_load(p) + p.cable_density * viewport_poc::cable::G * p.cable_area;
-        ui.label(format!(
-            "Form finding: H = {:.4e} N (parabola wL²/(8f) = {:.4e} N), side-cable sag {:.3} m",
+        ui.label(trf!(
+            "Form finding: H = {:.4e} N (parabola wL²/(8f) = {:.4e} N), side-cable sag {:.3} m", "找形分析：H = {:.4e} N（抛物线 wL²/(8f) = {:.4e} N），边缆垂度 {:.3} m",
             h,
             w * p.main_span * p.main_span / (8.0 * p.sag),
             ss
@@ -864,7 +867,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
     painter.text(
         egui::pos2(rect.left() + 12.0, rect.top() + 12.0),
         egui::Align2::LEFT_TOP,
-        format!("Cable force (kN), max |T| = {:.0} kN", tmax / 1e3),
+        trf!("Cable force (kN), max |T| = {:.0} kN", "索力（kN），max |T| = {:.0} kN", tmax / 1e3),
         egui::FontId::proportional(12.0),
         egui::Color32::LIGHT_GRAY,
     );
@@ -930,7 +933,7 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
             for nl in an.cable.iter().flat_map(|c| c.nonlinear.iter()) {
                 for (id, ti, tj, h, slack) in &nl.cables {
                     rows.push(vec![
-                        format!("NL {}", nl.name),
+                        trf!("NL {}", "NL {}", nl.name),
                         id.to_string(),
                         fmt_num(*ti),
                         fmt_num(*tj),
@@ -943,7 +946,7 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                 .cases
                 .iter()
                 .map(|c| (c.name.clone(), &c.result))
-                .chain(an.combinations.iter().map(|c| (format!("Combo {}", c.name), &c.result)));
+                .chain(an.combinations.iter().map(|c| (trf!("Combo {}", "组合 {}", c.name), &c.result)));
             for (name, r) in sets {
                 for d in &model.cable().elements {
                     let Some(mi) = model.member_index(MemberId(d.member)) else { continue };
