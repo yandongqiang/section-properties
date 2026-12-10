@@ -441,20 +441,38 @@ pub fn show_diagram_labels(
     rect: egui::Rect,
     painter: &egui::Painter,
 ) {
+    if !app.display.show_diagrams {
+        return;
+    }
     let Some(result) = app.analysis_result() else {
         return;
     };
-    let Some(d) = compute(scene, &app.display, result, app.selection) else {
-        return;
+    // Reuse the diagrams the geometry cache sampled for this frame's GPU
+    // strips (re-sampling every member each frame cost ~0.3 s on a
+    // 5000-node mesh); fall back to sampling when the cache has none.
+    let cached = app.geom_cache.diagrams();
+    let owned;
+    let d: &Diagrams = match cached.as_deref() {
+        Some(d) => d,
+        None => {
+            let Some(c) = compute(scene, &app.display, result, app.selection) else {
+                return;
+            };
+            owned = c;
+            &owned
+        }
     };
     let (w, h) = (rect.width() as f64, rect.height() as f64);
     if w < 10.0 || h < 10.0 {
         return;
     }
     let units = app.display_units();
-    paint_labels(&app.camera, &d, w, h, rect, painter, units);
-    draw_legend(painter, rect, &d, ViewportPalette::for_theme(app.dark_mode), units);
+    paint_labels(&app.camera, d, w, h, rect, painter, units);
+    draw_legend(painter, rect, d, ViewportPalette::for_theme(app.dark_mode), units);
 }
+
+/// Most peak-value labels queued per frame (largest |value| first).
+const MAX_PEAK_LABELS: usize = 400;
 
 /// Paint the projected peak-value labels.
 fn paint_labels(
@@ -466,18 +484,29 @@ fn paint_labels(
     painter: &egui::Painter,
     units: UnitSystem,
 ) {
-    for lb in &d.labels {
-        if let Some(p) = project(cam, lb.pos, w, h, rect) {
-            super::labels::text(
-                painter,
-                p + egui::vec2(4.0, -4.0),
-                egui::Align2::LEFT_BOTTOM,
-                format!("{}={}", lb.name, fmt_eng(units.to_display(quantity(lb.moment), lb.value))),
-                egui::FontId::proportional(10.0),
-                egui::Color32::from_rgb(lb.color[0], lb.color[1], lb.color[2]),
-                super::labels::PRIO_NAME,
-            );
-        }
+    // Dense models (thousands of members) would queue one label per member
+    // and component every frame; only labels inside the view can be placed,
+    // and of those the overlap avoidance keeps a few hundred at most — so
+    // keep the largest |values| up to that budget before formatting.
+    let mut visible: Vec<(egui::Pos2, &DiagramLabel)> = d
+        .labels
+        .iter()
+        .filter_map(|lb| project(cam, lb.pos, w, h, rect).filter(|p| rect.contains(*p)).map(|p| (p, lb)))
+        .collect();
+    if visible.len() > MAX_PEAK_LABELS {
+        visible.select_nth_unstable_by(MAX_PEAK_LABELS, |a, b| b.1.value.abs().total_cmp(&a.1.value.abs()));
+        visible.truncate(MAX_PEAK_LABELS);
+    }
+    for (p, lb) in visible {
+        super::labels::text(
+            painter,
+            p + egui::vec2(4.0, -4.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{}={}", lb.name, fmt_eng(units.to_display(quantity(lb.moment), lb.value))),
+            egui::FontId::proportional(10.0),
+            egui::Color32::from_rgb(lb.color[0], lb.color[1], lb.color[2]),
+            super::labels::PRIO_NAME,
+        );
     }
 }
 

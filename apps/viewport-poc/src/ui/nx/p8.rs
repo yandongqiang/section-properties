@@ -1663,14 +1663,17 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             egui::Color32::from_rgb(40, 200, 120),
         );
     }
-    if !app.p8.show_tendons {
+    // Nothing to draw → return before any per-frame model work (this used
+    // to build a full frame model every frame: ~120 ms on a 5000-node mesh).
+    if !app.p8.show_tendons || cs.tendons.profiles.is_empty() {
         return;
     }
     let col = egui::Color32::from_rgb(220, 60, 160);
     let scale = app.p8.tendon_scale;
-    let Ok(fm) =
-        model.to_frame_model_for_case(LoadCaseId(model.load_cases().first().map_or(0, |c| c.id.0)))
-    else {
+    // Local member axes come from the cached viewport scene (same
+    // convention as the solver's frame model) instead of rebuilding a frame
+    // model each frame.
+    let Some(scene) = app.scene.as_ref() else {
         return;
     };
     for t in &cs.tendons.profiles {
@@ -1683,8 +1686,8 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             let (Some(a), Some(b)) = (model.node(m.node_i), model.node(m.node_j)) else {
                 continue;
             };
-            let Some(el) = fm.member(mi) else { continue };
-            let Ok((_, y, z)) = el.local_axes((a.x, a.y, a.z), (b.x, b.y, b.z)) else {
+            let Some((_, y, z)) = scene.member_index(m.id).and_then(|si| scene.member_local_axes(si))
+            else {
                 continue;
             };
             let ax = if t.axis == 1 { y } else { z };

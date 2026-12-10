@@ -74,18 +74,52 @@ fn candidates(pos: Pos2, align: Align2, size: Vec2) -> [Rect; 5] {
     ]
 }
 
+/// Side of the spatial-hash cells used by [`place`] (px).
+const CELL: f32 = 32.0;
+
+/// Cell range covered by `r`.
+fn cells(r: Rect) -> (i32, i32, i32, i32) {
+    (
+        (r.min.x / CELL).floor() as i32,
+        (r.min.y / CELL).floor() as i32,
+        (r.max.x / CELL).floor() as i32,
+        (r.max.y / CELL).floor() as i32,
+    )
+}
+
 /// Greedy placement: returns the chosen rect per input (None = culled).
+///
+/// Placed rects are bucketed in a uniform grid, so each overlap test only
+/// looks at nearby labels (dense views with thousands of node labels used
+/// to be quadratic here).
 pub fn place(items: &[(Pos2, Align2, Vec2, i32)], clip: Rect) -> Vec<Option<Rect>> {
     let mut idx: Vec<usize> = (0..items.len()).collect();
     idx.sort_by_key(|&i| (-items[i].3, i));
     let mut placed: Vec<Rect> = Vec::new();
+    let mut grid: std::collections::HashMap<(i32, i32), Vec<u32>> = std::collections::HashMap::new();
     let mut out = vec![None; items.len()];
     for i in idx {
         let (pos, align, size, _) = items[i];
         for r in candidates(pos, align, size) {
+            if !clip.contains_rect(r) {
+                continue;
+            }
             let padded = r.expand(2.0);
-            if clip.contains_rect(r) && !placed.iter().any(|p| p.intersects(padded)) {
+            let (x0, y0, x1, y1) = cells(padded);
+            let hit = (y0..=y1).any(|cy| {
+                (x0..=x1).any(|cx| {
+                    grid.get(&(cx, cy))
+                        .is_some_and(|v| v.iter().any(|&k| placed[k as usize].intersects(padded)))
+                })
+            });
+            if !hit {
+                let k = placed.len() as u32;
                 placed.push(padded);
+                for cy in y0..=y1 {
+                    for cx in x0..=x1 {
+                        grid.entry((cx, cy)).or_default().push(k);
+                    }
+                }
                 out[i] = Some(r);
                 break;
             }
@@ -97,7 +131,11 @@ pub fn place(items: &[(Pos2, Align2, Vec2, i32)], clip: Rect) -> Vec<Option<Rect
 /// Lay out and draw the queued labels (call once per frame after all
 /// overlays).  `plate` is the background colour.
 pub fn flush(painter: &egui::Painter, plate: Color32, border: Color32) {
-    let queued: Vec<Queued> = QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+    let mut queued: Vec<Queued> = QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+    // Labels anchored far outside the view can never be placed (every
+    // candidate must lie inside the clip rect): skip their text layout.
+    let reach = painter.clip_rect().expand(240.0);
+    queued.retain(|l| reach.contains(l.pos));
     if queued.is_empty() {
         return;
     }
