@@ -505,6 +505,9 @@ fn main() -> eframe::Result {
             let gl_status = ui::gl_renderer::init(cc.gl.clone());
             let mut app = ViewportApp::new(settings, settings_path, settings_warning);
             if let Err(e) = corners {
+                // Translate the (English) reason before embedding it, so the
+                // warning is fully Chinese in zh mode.
+                let e = viewport_poc::i18n::trs(e.as_str());
                 app.messages.push(AppMessage::warning(trf!(
                     "Rounded window corners unavailable ({e}); using square corners.", "圆角窗口不可用（{e}）；使用直角窗口。"
                 )));
