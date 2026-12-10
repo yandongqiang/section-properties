@@ -303,7 +303,9 @@ fn linear_cable_control_validates_and_old_files_default() {
 
 #[test]
 fn stayed_wizard_unit_pt_cases_are_info_and_ulf_combo_is_all_tension() {
-    let m = cable_stayed_wizard(&CableStayedInput::default()).unwrap();
+    // P10 configuration: tower–deck on a bearing (P10c default is fixed,
+    // where DL alone compresses the short stays — see the fixed variant).
+    let m = cable_stayed_wizard(&CableStayedInput { deck_pylon_fixed: false, ..Default::default() }).unwrap();
     let mut p = Project::empty();
     p.load_model("cs".into(), m);
     p.solve().unwrap();
@@ -335,7 +337,8 @@ fn stayed_wizard_unit_pt_cases_are_info_and_ulf_combo_is_all_tension() {
 /// self weight makes T i ≠ T j; the mean axial force is a small tension.
 #[test]
 fn stayed_wizard_shortest_stay_under_dl_is_mean_tension() {
-    let m = cable_stayed_wizard(&CableStayedInput::default()).unwrap();
+    // P10 screenshot configuration: tower–deck on a bearing.
+    let m = cable_stayed_wizard(&CableStayedInput { deck_pylon_fixed: false, ..Default::default() }).unwrap();
     let mut p = Project::empty();
     p.load_model("cs".into(), m);
     p.solve().unwrap();
@@ -358,4 +361,28 @@ fn stayed_wizard_shortest_stay_under_dl_is_mean_tension() {
     }
     assert!(seen, "shortest stays show an i-end compression from self weight");
     assert!(an.cable_linear.compressed.iter().all(|(n, _)| n != "DL"), "DL mean forces are tensions");
+}
+
+/// P10c default (tower–deck fixed): DL alone (no stay pretension) puts the
+/// short stays near the pylon into compression — the fixed deck carries the
+/// load by bending — but the ULF completed state has every stay in tension.
+#[test]
+fn stayed_wizard_fixed_ulf_combo_is_all_tension() {
+    let m = cable_stayed_wizard(&CableStayedInput::default()).unwrap();
+    assert!(CableStayedInput::default().deck_pylon_fixed);
+    let mut p = Project::empty();
+    p.load_model("cs".into(), m);
+    p.solve().unwrap();
+    let model = p.model.as_ref().unwrap();
+    let an = p.analysis.as_ref().unwrap();
+    let def = model.cable().ulf[0].clone();
+    let out = model.run_ulf(&def, &an.cases).unwrap();
+    let mut m2 = model.clone();
+    let combo = m2.ulf_combination(&def, &out).unwrap();
+    let mut p2 = Project::empty();
+    p2.load_model("cs2".into(), m2);
+    p2.solve().unwrap();
+    let an2 = p2.analysis.as_ref().unwrap();
+    let cname = an2.combinations.iter().find(|c| c.combination == combo).unwrap().name.clone();
+    assert!(!an2.cable_linear.compressed.iter().any(|(n, _)| n == &format!("Combo {cname}")), "{:?}", an2.cable_linear.compressed);
 }
