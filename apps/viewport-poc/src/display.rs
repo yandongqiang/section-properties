@@ -521,6 +521,199 @@ pub fn magnitude_color(t: f64) -> [u8; 3] {
     [r as u8, g as u8, b as u8]
 }
 
+/// Colour map for contour / result colouring (GUI optimisation round,
+/// render quality).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum ColorMap {
+    /// Perceptually uniform (viridis) — the default.
+    #[default]
+    Viridis,
+    /// Turbo: improved rainbow (smooth, high contrast, not lightness-uniform).
+    Turbo,
+    /// The historical cyan → green → red ramp ([`magnitude_color`]).
+    Rainbow,
+}
+
+impl ColorMap {
+    pub const ALL: [ColorMap; 3] = [ColorMap::Viridis, ColorMap::Turbo, ColorMap::Rainbow];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            ColorMap::Viridis => "Viridis (perceptually uniform)",
+            ColorMap::Turbo => "Turbo",
+            ColorMap::Rainbow => "Classic rainbow",
+        }
+    }
+
+    /// Colour of the normalised value `t` (clamped to `[0, 1]`).
+    pub fn color(self, t: f64) -> [u8; 3] {
+        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+        let to8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        match self {
+            ColorMap::Rainbow => magnitude_color(t),
+            ColorMap::Viridis => {
+                // The darkest 12 % of viridis is near-black purple, invisible
+                // on the dark viewport: start the ramp at 0.12.
+                let t = 0.12 + 0.88 * t;
+                // Polynomial fit of matplotlib's viridis (within a few 1/255).
+                const C: [[f64; 3]; 7] = [
+                    [0.277_727_327_223_417_7, 0.005_407_344_544_966_578, 0.334_099_805_335_306_1],
+                    [0.105_093_043_108_577_4, 1.404_613_529_898_575, 1.384_590_162_594_685],
+                    [-0.330_861_828_725_556_3, 0.214_847_559_468_213, 0.095_095_163_028_236_59],
+                    [-4.634_230_498_983_486, -5.799_100_973_351_585, -19.332_440_956_279_87],
+                    [6.228_269_936_347_081, 14.179_933_366_805_09, 56.690_552_600_681_05],
+                    [4.776_384_997_670_288, -13.745_145_377_746_01, -65.353_032_633_372_34],
+                    [-5.435_455_855_934_631, 4.645_852_612_178_535, 26.312_435_249_583_2],
+                ];
+                let mut out = [0u8; 3];
+                for (k, o) in out.iter_mut().enumerate() {
+                    let mut v = C[6][k];
+                    for i in (0..6).rev() {
+                        v = C[i][k] + t * v;
+                    }
+                    *o = to8(v);
+                }
+                out
+            }
+            ColorMap::Turbo => {
+                // Google's polynomial approximation of Turbo.
+                let r = 0.135_721_38
+                    + t * (4.615_392_60 + t * (-42.660_322_58 + t * (132.131_082_34 + t * (-152.942_393_96 + t * 59.286_379_43))));
+                let g = 0.091_402_61
+                    + t * (2.194_188_39 + t * (4.842_966_58 + t * (-14.185_033_33 + t * (4.277_298_57 + t * 2.829_566_04))));
+                let b = 0.106_673_30
+                    + t * (12.641_946_08 + t * (-60.582_048_36 + t * (110.362_767_71 + t * (-89.903_109_12 + t * 27.348_249_73))));
+                [to8(r), to8(g), to8(b)]
+            }
+        }
+    }
+}
+
+/// 3-D viewport render-quality settings (View ▸ Render quality), persisted
+/// in the settings file.  Defaults = the improved look; [`Self::legacy`]
+/// reproduces the renderer before this round.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RenderQuality {
+    /// Screen-space thick lines with round caps / joins (wgpu).
+    pub thick_lines: bool,
+    /// Member / cable / tendon / diagram line width in logical px (scaled by
+    /// the DPI factor); the old fixed width was 2 px.
+    pub line_width: f32,
+    /// Smooth normals on curved geometry, hemisphere ambient + key light.
+    pub enhanced_lighting: bool,
+    /// Draw members with their real section outline (PSC box, I, tube…)
+    /// instead of the stiffness-equivalent rectangle.
+    pub section_solids: bool,
+    /// Dark silhouette / crease outline on solids ("solid + edges", wgpu).
+    pub edges: bool,
+    /// Screen-space ambient occlusion (wgpu; half resolution + blur).
+    pub ssao: bool,
+    /// Labels on background plates with overlap avoidance.
+    pub label_plates: bool,
+    /// MSAA sample count: 1, 4 or 8 (clamped to what the adapter supports).
+    pub msaa: u32,
+    /// Node sphere size relative to the historical size.
+    pub node_scale: f32,
+    /// Colour map of contour results.
+    pub colormap: ColorMap,
+}
+
+impl Default for RenderQuality {
+    fn default() -> Self {
+        Self {
+            thick_lines: true,
+            line_width: 2.0,
+            enhanced_lighting: true,
+            section_solids: true,
+            edges: true,
+            ssao: false,
+            label_plates: true,
+            msaa: 4,
+            node_scale: 0.6,
+            colormap: ColorMap::Viridis,
+        }
+    }
+}
+
+impl RenderQuality {
+    /// The look before the render-quality step (for comparisons:
+    /// `SP_QUALITY=legacy`).
+    pub fn legacy() -> Self {
+        Self {
+            thick_lines: false,
+            line_width: 2.0,
+            enhanced_lighting: false,
+            section_solids: false,
+            edges: false,
+            ssao: false,
+            label_plates: false,
+            msaa: 4,
+            node_scale: 1.0,
+            colormap: ColorMap::Rainbow,
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Valid MSAA choices.
+    pub const MSAA_CHOICES: [u32; 3] = [1, 4, 8];
+
+    /// Clamp out-of-range values from a hand-edited settings file.
+    pub fn sanitized(mut self) -> Self {
+        if !Self::MSAA_CHOICES.contains(&self.msaa) {
+            self.msaa = 4;
+        }
+        if !(self.line_width.is_finite() && (0.5..=8.0).contains(&self.line_width)) {
+            self.line_width = 2.0;
+        }
+        if !(self.node_scale.is_finite() && (0.2..=2.0).contains(&self.node_scale)) {
+            self.node_scale = 0.6;
+        }
+        self
+    }
+}
+
+static QUALITY: std::sync::RwLock<Option<RenderQuality>> = std::sync::RwLock::new(None);
+
+/// Current render-quality settings (process-wide; defaults until set).
+pub fn quality() -> RenderQuality {
+    QUALITY.read().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
+}
+
+/// Replace the process-wide render-quality settings.
+pub fn set_quality(q: RenderQuality) {
+    *QUALITY.write().unwrap_or_else(|e| e.into_inner()) = Some(q.sanitized());
+}
+
+/// Contour colour of `t` with the active colour map.
+pub fn contour_color(t: f64) -> [u8; 3] {
+    quality().colormap.color(t)
+}
+
+/// "Nice" tick values for a legend spanning `[0, max]` (about `n` ticks).
+pub fn legend_ticks(max: f64, n: usize) -> Vec<f64> {
+    if !(max.is_finite() && max > 0.0) || n == 0 {
+        return vec![0.0];
+    }
+    let raw = max / n as f64;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 2.5, 5.0, 10.0]
+        .iter()
+        .map(|m| m * mag)
+        .find(|s| *s >= raw)
+        .unwrap_or(10.0 * mag);
+    let mut out = Vec::new();
+    let mut v = 0.0;
+    while v <= max * (1.0 + 1e-9) {
+        out.push(v);
+        v += step;
+    }
+    out
+}
+
 /// Format an engineering value with adaptive precision.
 ///
 /// * Non-finite → `"NaN"`
@@ -534,6 +727,52 @@ pub fn fmt_eng(v: f64) -> String {
         return "0".into();
     }
     format!("{:.4e}", v)
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+
+    #[test]
+    fn colormaps_are_monotone_in_lightness_where_promised() {
+        // Viridis: luminance strictly increases.
+        let lum = |c: [u8; 3]| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64;
+        let mut prev = -1.0;
+        for i in 0..=20 {
+            let l = lum(ColorMap::Viridis.color(i as f64 / 20.0));
+            assert!(l > prev, "viridis luminance not increasing at {i}");
+            prev = l;
+        }
+        let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| (*x as i32 - y as i32).abs() <= 6);
+        // Ramp starts at viridis(0.12) (dark-background readability).
+        assert!(near(ColorMap::Viridis.color(0.0), [71, 37, 117]), "{:?}", ColorMap::Viridis.color(0.0));
+        assert!(near(ColorMap::Viridis.color(1.0), [253, 231, 37]), "{:?}", ColorMap::Viridis.color(1.0));
+        assert_eq!(ColorMap::Rainbow.color(0.3), magnitude_color(0.3));
+        assert_eq!(ColorMap::Turbo.color(f64::NAN), ColorMap::Turbo.color(0.0));
+    }
+
+    #[test]
+    fn legend_ticks_are_nice_and_cover_the_range() {
+        assert_eq!(legend_ticks(10.0, 5), vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+        let t = legend_ticks(0.0371, 4);
+        assert_eq!(t[0], 0.0);
+        assert!(t.last().unwrap() <= &0.0371 && t.len() >= 3);
+        assert_eq!(legend_ticks(0.0, 4), vec![0.0]);
+    }
+
+    #[test]
+    fn quality_defaults_legacy_and_sanitising() {
+        let d = RenderQuality::default();
+        assert!(d.thick_lines && d.edges && !d.ssao && d.msaa == 4);
+        assert_eq!(d.colormap, ColorMap::Viridis);
+        let l = RenderQuality::legacy();
+        assert!(!l.thick_lines && !l.edges && l.colormap == ColorMap::Rainbow);
+        let bad = RenderQuality { msaa: 3, line_width: 99.0, node_scale: -1.0, ..d }.sanitized();
+        assert_eq!((bad.msaa, bad.line_width, bad.node_scale), (4, 2.0, 0.6));
+        // Old settings files (no field / partial object) load with defaults.
+        let p: RenderQuality = serde_json::from_str(r#"{"ssao": true}"#).unwrap();
+        assert!(p.ssao && p.thick_lines);
+    }
 }
 
 #[cfg(test)]

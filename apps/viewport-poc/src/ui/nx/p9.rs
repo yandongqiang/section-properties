@@ -848,12 +848,14 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                 continue;
             }
             last_label = Some(at);
-            painter.text(
+            crate::ui::labels::text(
+                painter,
                 at + egui::vec2(0.0, -10.0),
                 egui::Align2::CENTER_BOTTOM,
                 format!("{q:.2}"),
                 font.clone(),
                 ratio_color(q),
+                crate::ui::labels::PRIO_VALUE,
             );
         }
     }

@@ -28,6 +28,7 @@ pub mod properties;
 pub mod psc_design;
 pub mod scene;
 pub mod section_def;
+pub mod section_solid;
 pub mod selection;
 pub mod stage;
 pub mod ucs;

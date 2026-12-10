@@ -184,6 +184,10 @@ pub struct ViewportScene {
     /// Section stiffness properties for each member (parallel to
     /// `member_ids`).  Used by the GPU renderer to size equivalent prisms.
     pub member_sections: Vec<MemberSection>,
+    /// Real section outlines for the solid view (parallel to `member_ids`;
+    /// may be shorter — missing / `None` = equivalent rectangle).  Shared
+    /// per section, built once per scene rebuild.
+    pub member_outlines: Vec<Option<std::sync::Arc<crate::section_solid::SectionSolid>>>,
 }
 
 impl ViewportScene {
@@ -246,7 +250,29 @@ impl ViewportScene {
             })
             .collect();
 
+        let mut by_section: std::collections::HashMap<
+            crate::properties::SectionId,
+            Option<std::sync::Arc<crate::section_solid::SectionSolid>>,
+        > = std::collections::HashMap::new();
+        let member_outlines = model
+            .members()
+            .iter()
+            .map(|m| {
+                let sid = m.section_id?;
+                by_section
+                    .entry(sid)
+                    .or_insert_with(|| {
+                        model
+                            .section_prop(sid)
+                            .and_then(|p| crate::section_solid::from_shape(&p.shape))
+                            .map(std::sync::Arc::new)
+                    })
+                    .clone()
+            })
+            .collect();
+
         Self {
+            member_outlines,
             node_positions,
             node_ids,
             member_nodes,
@@ -658,6 +684,7 @@ mod tests {
 
     fn dummy_scene() -> ViewportScene {
         ViewportScene {
+            member_outlines: Vec::new(),
             node_positions: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]],
             node_ids: vec![NodeId(0), NodeId(1), NodeId(2)],
             member_nodes: vec![(0, 1), (0, 2)],
@@ -683,6 +710,7 @@ mod tests {
     #[test]
     fn empty_bounding_box() {
         let s = ViewportScene {
+            member_outlines: Vec::new(),
             node_positions: vec![],
             node_ids: vec![],
             member_nodes: vec![],
@@ -716,6 +744,7 @@ mod tests {
     #[test]
     fn projection_range_empty_and_degenerate() {
         let s = ViewportScene {
+            member_outlines: Vec::new(),
             node_positions: vec![],
             node_ids: vec![],
             member_nodes: vec![],

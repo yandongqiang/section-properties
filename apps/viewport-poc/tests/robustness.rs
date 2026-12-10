@@ -8,6 +8,7 @@ use viewport_poc::{
 #[test]
 fn empty_scene_bounding_box() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![],
         node_ids: vec![],
         member_nodes: vec![],
@@ -28,6 +29,7 @@ fn empty_scene_bounding_box() {
 #[test]
 fn empty_scene_deformed_positions() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![],
         node_ids: vec![],
         member_nodes: vec![],
@@ -47,6 +49,7 @@ fn empty_scene_deformed_positions() {
 #[test]
 fn single_node_scene() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[1.0, 2.0, 3.0]],
         node_ids: vec![viewport_poc::edit_model::NodeId(0)],
         member_nodes: vec![],
@@ -71,6 +74,7 @@ fn single_node_scene() {
 #[test]
 fn coincident_nodes_bounding_box() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[2.0, 2.0, 2.0], [2.0, 2.0, 2.0], [2.0, 2.0, 2.0]],
         node_ids: vec![
             viewport_poc::edit_model::NodeId(0),
@@ -102,6 +106,7 @@ fn coincident_nodes_bounding_box() {
 #[test]
 fn non_finite_displacement_returns_original() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
         node_ids: vec![
             viewport_poc::edit_model::NodeId(0),
@@ -154,6 +159,7 @@ fn non_finite_node_position_projects_to_none() {
 #[test]
 fn zero_length_member() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]],
         node_ids: vec![
             viewport_poc::edit_model::NodeId(0),

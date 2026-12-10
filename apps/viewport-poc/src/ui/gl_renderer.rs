@@ -66,7 +66,7 @@ use structural_analysis::FrameAnalysisResult3D;
 
 use viewport_poc::camera::Camera3D;
 use viewport_poc::display::{
-    ResultDisplayState, ResultViewMode, displacement_magnitudes, magnitude_color, max_abs,
+    ResultDisplayState, ResultViewMode, displacement_magnitudes, max_abs,
     normalize,
 };
 use viewport_poc::edit_model::SupportSpec;
@@ -91,9 +91,6 @@ const SPHERE_VERTS: usize = 20 * 3;
 /// camera orbits — which is exactly what makes the solids read as 3-D.
 pub(super) const LIGHT_DIR: [f32; 3] = [0.35, 0.85, 0.45];
 
-/// MSAA sample count requested for the offscreen target (clamped to the
-/// context's `MAX_SAMPLES`).
-const DESIRED_SAMPLES: i32 = 4;
 
 /// Node sphere radius as a fraction of the scene bounding-box diagonal, so
 /// nodes stay a sensible size regardless of model scale.
@@ -220,8 +217,6 @@ struct Inner {
     pending_message: Option<String>,
     /// Per-face Lambert lighting on solids (`View ▸ Shading / lighting`).
     shading: bool,
-    /// Request MSAA on the offscreen target (`View ▸ MSAA (4×)`).
-    msaa: bool,
 }
 
 fn state() -> &'static Mutex<Inner> {
@@ -235,7 +230,6 @@ fn state() -> &'static Mutex<Inner> {
             renderer: None,
             pending_message: None,
             shading: true,
-            msaa: true,
         })
     })
 }
@@ -355,15 +349,18 @@ pub fn set_shading(on: bool) {
     state().lock().unwrap_or_else(|e| e.into_inner()).shading = on;
 }
 
-/// Whether MSAA is requested for the offscreen GPU target.
+/// Whether MSAA is requested for the offscreen GPU target (render-quality
+/// sample count > 1).
 pub fn msaa_enabled() -> bool {
-    state().lock().unwrap_or_else(|e| e.into_inner()).msaa
+    viewport_poc::display::quality().msaa > 1
 }
 
 /// Toggle MSAA.  The FBO is rebuilt automatically on the next draw because the
 /// requested sample state no longer matches the allocated one.
 pub fn set_msaa(on: bool) {
-    state().lock().unwrap_or_else(|e| e.into_inner()).msaa = on;
+    let mut q = viewport_poc::display::quality();
+    q.msaa = if on { 4 } else { 1 };
+    viewport_poc::display::set_quality(q);
 }
 
 /// Take a pending one-shot message (if any) for display in the dock.
@@ -391,8 +388,9 @@ pub fn paint(painter: &egui_glow::Painter, info: &egui::PaintCallbackInfo, geom:
         vp.height_px.max(1),
     ];
 
+    let want_samples = viewport_poc::display::quality().msaa as i32;
+    let want_msaa = want_samples > 1;
     let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
-    let want_msaa = inner.msaa;
     let want_shade = inner.shading;
 
     let outcome = {
@@ -553,7 +551,8 @@ impl GlGeometry {
             + (bmax[1] - bmin[1]).powi(2)
             + (bmax[2] - bmin[2]).powi(2))
         .sqrt();
-        let node_r = (NODE_RADIUS_FRACTION * diag).max(1e-6);
+        let quality = viewport_poc::display::quality();
+        let node_r = (NODE_RADIUS_FRACTION * diag * quality.node_scale as f64).max(1e-6);
         let glyph = (node_r * 2.0).max(1e-6);
 
         // ── Displacement magnitudes for the contour colouring (item 5) ──
@@ -615,18 +614,35 @@ impl GlGeometry {
                         (c, c)
                     }
                 };
-                push_prism_grad(
-                    &mut solids,
-                    pi,
-                    pj,
-                    x_hat,
-                    y_hat,
-                    z_hat,
-                    dim_y * 0.5,
-                    dim_z * 0.5,
-                    ci,
-                    cj,
-                );
+                let outline = quality
+                    .section_solids
+                    .then(|| scene.member_outlines.get(mi).cloned().flatten())
+                    .flatten();
+                if let Some(o) = outline {
+                    push_section_solid(
+                        &mut solids,
+                        pi,
+                        pj,
+                        (y_hat, z_hat),
+                        &o,
+                        quality.enhanced_lighting,
+                        ci,
+                        cj,
+                    );
+                } else {
+                    push_prism_grad(
+                        &mut solids,
+                        pi,
+                        pj,
+                        x_hat,
+                        y_hat,
+                        z_hat,
+                        dim_y * 0.5,
+                        dim_z * 0.5,
+                        ci,
+                        cj,
+                    );
+                }
             }
 
             for (i, &pos) in scene.node_positions.iter().enumerate() {
@@ -1177,6 +1193,85 @@ fn push_prism_grad(
     push_quad_c(buf, i3, i0, j0, j3, py, ci, ci, cj, cj);
 }
 
+/// Crease angle below which adjacent outline edges share a smooth normal
+/// (fillets, circles); sharper corners stay flat (render-quality step).
+const SMOOTH_CREASE_COS: f64 = 0.819_152; // cos 35°
+
+/// Extrude a real section outline from `pi` to `pj` (render-quality step):
+/// side walls per outline edge (outer CCW / holes CW in local `(y, z)`, so
+/// every wall faces out of the material), smooth vertex normals across
+/// gentle corners when `smooth`, flat caps from the bridged triangulation.
+/// Colours `ci` / `cj` at the two ends (contour gradient).
+#[allow(clippy::too_many_arguments)]
+fn push_section_solid(
+    buf: &mut Vec<f32>,
+    pi: [f64; 3],
+    pj: [f64; 3],
+    (y_hat, z_hat): ([f64; 3], [f64; 3]),
+    s: &viewport_poc::section_solid::SectionSolid,
+    smooth: bool,
+    ci: [f32; 4],
+    cj: [f32; 4],
+) {
+    let at = |base: [f64; 3], p: [f64; 2]| add3(base, add3(scale3(y_hat, p[0]), scale3(z_hat, p[1])));
+    let n3 = |n: [f64; 2]| normalize3(add3(scale3(y_hat, n[0]), scale3(z_hat, n[1])));
+    for lp in &s.loops {
+        let n = lp.len();
+        if n < 3 {
+            continue;
+        }
+        // Outward (right-hand) 2-D normal of edge k → k+1.
+        let edge_n: Vec<[f64; 2]> = (0..n)
+            .map(|k| {
+                let (a, b) = (lp[k], lp[(k + 1) % n]);
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let l = (dx * dx + dy * dy).sqrt().max(1e-30);
+                [dy / l, -dx / l]
+            })
+            .collect();
+        // Vertex normal at k for the edge `e` (k is one of its two ends).
+        let vn = |k: usize, e: usize| -> [f64; 2] {
+            let prev = edge_n[(k + n - 1) % n];
+            let next = edge_n[k % n];
+            let dot = prev[0] * next[0] + prev[1] * next[1];
+            if smooth && dot > SMOOTH_CREASE_COS {
+                let m = [prev[0] + next[0], prev[1] + next[1]];
+                let l = (m[0] * m[0] + m[1] * m[1]).sqrt().max(1e-30);
+                [m[0] / l, m[1] / l]
+            } else {
+                edge_n[e]
+            }
+        };
+        for k in 0..n {
+            let k1 = (k + 1) % n;
+            let (na, nb) = (n3(vn(k, k)), n3(vn(k1, k)));
+            let (ai, bi, bj, aj) = (at(pi, lp[k]), at(pi, lp[k1]), at(pj, lp[k1]), at(pj, lp[k]));
+            push_vertex_f(buf, ai, na, ci);
+            push_vertex_f(buf, bi, nb, ci);
+            push_vertex_f(buf, bj, nb, cj);
+            push_vertex_f(buf, ai, na, ci);
+            push_vertex_f(buf, bj, nb, cj);
+            push_vertex_f(buf, aj, na, cj);
+        }
+    }
+    // Caps: j end faces +x (CCW in (y, z)), i end faces −x (reversed).
+    let nx = normalize3(sub3(pj, pi));
+    let mx = scale3(nx, -1.0);
+    for t in &s.cap_tris {
+        let (a, b, c) = (s.cap_pts[t[0]], s.cap_pts[t[1]], s.cap_pts[t[2]]);
+        push_vertex_f(buf, at(pj, a), nx, cj);
+        push_vertex_f(buf, at(pj, b), nx, cj);
+        push_vertex_f(buf, at(pj, c), nx, cj);
+        push_vertex_f(buf, at(pi, a), mx, ci);
+        push_vertex_f(buf, at(pi, c), mx, ci);
+        push_vertex_f(buf, at(pi, b), mx, ci);
+    }
+}
+
+fn push_vertex_f(buf: &mut Vec<f32>, p: [f64; 3], n: [f64; 3], c: [f32; 4]) {
+    push_vertex(buf, p, n, c);
+}
+
 /// Append a low-poly (icosahedron) shaded sphere of radius `r`.
 ///
 /// Smooth normals (the normalised vertex direction) make the 20 faces read as
@@ -1219,7 +1314,7 @@ fn rgb(c: [u8; 3]) -> [f32; 4] {
 /// Delegates to [`viewport_poc::display::magnitude_color`] so the GPU
 /// member colouring and the painter legend agree exactly.
 fn contour_colour(t: f64) -> [f32; 4] {
-    rgb(magnitude_color(t))
+    rgb(viewport_poc::display::contour_color(t))
 }
 
 fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -1922,7 +2017,12 @@ void main() {{\n\
         want_msaa: bool,
     ) -> Result<(), String> {
         let want_msaa = want_msaa && self.max_samples >= 2;
-        if self.target_size == (w, h) && self.msaa_built == want_msaa && !self.broken {
+        let want_samples = self.max_samples.min(viewport_poc::display::quality().msaa as i32);
+        if self.target_size == (w, h)
+            && self.msaa_built == want_msaa
+            && (!want_msaa || self.reported_samples == want_samples)
+            && !self.broken
+        {
             return Ok(());
         }
         self.target_size = (w, h);
@@ -1991,7 +2091,10 @@ void main() {{\n\
 
             // ── Optional multisample scene target ──
             if want_msaa {
-                let samples = self.max_samples.min(DESIRED_SAMPLES).max(2);
+                let samples = self
+                    .max_samples
+                    .min(viewport_poc::display::quality().msaa as i32)
+                    .max(2);
                 gl.bind_renderbuffer(glow::RENDERBUFFER, Some(self.msaa_color_rb));
                 gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, glow::RGBA8, w, h);
                 gl.bind_renderbuffer(glow::RENDERBUFFER, Some(self.msaa_depth_rb));
@@ -2653,15 +2756,11 @@ mod tests {
     /// so the GPU members and the legend agree.
     #[test]
     fn contour_colour_matches_display_ramp() {
+        // Render-quality step: the GPU contour follows the active colour map
+        // (the same one the legend / software path use).
         for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            assert_eq!(contour_colour(t), rgb(magnitude_color(t)), "t = {t}");
+            assert_eq!(contour_colour(t), rgb(viewport_poc::display::contour_color(t)), "t = {t}");
         }
-        // Endpoints: blue → red per the documented ramp.
-        assert_eq!(&contour_colour(0.0)[..3], &[80.0 / 255.0, 1.0, 1.0]);
-        assert_eq!(
-            &contour_colour(1.0)[..3],
-            &[1.0, 80.0 / 255.0, 80.0 / 255.0]
-        );
     }
 
     /// A scene with loads and a fixed support emits solid symbols (arrow,

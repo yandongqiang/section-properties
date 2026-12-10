@@ -52,6 +52,7 @@ fn mode_switching() {
 #[test]
 fn deformation_amplification_scales_linearly() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
         node_ids: vec![NodeId(0), NodeId(1)],
         member_nodes: vec![(0, 1)],

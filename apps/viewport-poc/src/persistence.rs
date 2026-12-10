@@ -1701,6 +1701,10 @@ pub struct AppSettings {
     /// Written only once the user picks a backend.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_backend: Option<String>,
+    /// 3-D render-quality settings (View ▸ Render quality).  Additive: absent
+    /// → defaults; written only when they differ from the defaults.
+    #[serde(default, skip_serializing_if = "crate::display::RenderQuality::is_default")]
+    pub render: crate::display::RenderQuality,
 }
 
 impl AppSettings {
@@ -1726,6 +1730,7 @@ impl Default for AppSettings {
             last_project_path: None,
             language: None,
             gpu_backend: None,
+            render: Default::default(),
         }
     }
 }
@@ -2164,6 +2169,7 @@ mod tests {
             last_project_path: None,
             language: None,
             gpu_backend: None,
+            render: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -2224,6 +2230,7 @@ mod tests {
             last_project_path: Some("D:/models/portal_frame.saproject".to_string()),
             language: Some("en".to_string()),
             gpu_backend: None,
+            render: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -2247,6 +2254,7 @@ mod tests {
         let odd = AppSettings {
             language: Some("xx".into()),
             gpu_backend: None,
+            render: Default::default(),
             ..AppSettings::default()
         };
         assert_eq!(odd.ui_language(), crate::i18n::Lang::Zh);
@@ -2349,6 +2357,7 @@ mod tests {
                 last_project_path: None,
                 language: None,
                 gpu_backend: None,
+                render: Default::default(),
             },
         )
         .unwrap();
@@ -2505,6 +2514,7 @@ mod tests {
                 last_project_path: None,
                 language: None,
                 gpu_backend: None,
+                render: Default::default(),
             },
         )
         .unwrap();

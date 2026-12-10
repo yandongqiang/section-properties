@@ -468,12 +468,14 @@ fn paint_labels(
 ) {
     for lb in &d.labels {
         if let Some(p) = project(cam, lb.pos, w, h, rect) {
-            painter.text(
+            super::labels::text(
+                painter,
                 p + egui::vec2(4.0, -4.0),
                 egui::Align2::LEFT_BOTTOM,
                 format!("{}={}", lb.name, fmt_eng(units.to_display(quantity(lb.moment), lb.value))),
                 egui::FontId::proportional(10.0),
                 egui::Color32::from_rgb(lb.color[0], lb.color[1], lb.color[2]),
+                super::labels::PRIO_NAME,
             );
         }
     }

@@ -160,6 +160,8 @@ pub enum Command {
     ToggleFullScreen,
     /// Restore the default dock layout (all panes visible).
     ResetLayout,
+    /// Open the render-quality settings.
+    RenderQuality,
     /// Dock tool dialogs into the Dialogs pane instead of floating windows.
     ToggleDockDialogs,
 
@@ -234,7 +236,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 153] = [
+    pub const ALL: [Command; 154] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -284,6 +286,7 @@ impl Command {
         Command::ToggleElementLabels,
         Command::ToggleFullScreen,
         Command::ResetLayout,
+        Command::RenderQuality,
         Command::ToggleDockDialogs,
         // Project / coordinate system
         Command::UnitSystem,
@@ -440,6 +443,7 @@ impl Command {
             Command::ToggleElementLabels => "view.element_labels".into(),
             Command::ToggleFullScreen => "view.full_screen".into(),
             Command::ResetLayout => "view.reset_layout".into(),
+            Command::RenderQuality => "view.render_quality".into(),
             Command::ToggleDockDialogs => "view.dock_dialogs".into(),
             Command::UnitSystem => "project.unit_system".into(),
             Command::DefineUcs => "project.define_ucs".into(),
@@ -515,6 +519,7 @@ impl Command {
             Command::ToggleElementLabels => "Element Numbering".into(),
             Command::ToggleFullScreen => "Full Screen".into(),
             Command::ResetLayout => "Reset Layout".into(),
+            Command::RenderQuality => "Render Quality".into(),
             Command::ToggleDockDialogs => "Dock Dialogs".into(),
             Command::UnitSystem => "Unit System".into(),
             Command::DefineUcs => "Define UCS".into(),
@@ -581,6 +586,7 @@ impl Command {
             | Command::ToggleElementLabels
             | Command::ToggleFullScreen
             | Command::ResetLayout
+            | Command::RenderQuality
             | Command::ToggleDockDialogs => CommandCategory::View,
             Command::UnitSystem
             | Command::DefineUcs
@@ -811,6 +817,7 @@ impl ViewportApp {
                 self.bottom_dock_collapsed = false;
             }
             Command::ToggleDockDialogs => self.dock.dock_dialogs = !self.dock.dock_dialogs,
+            Command::RenderQuality => self.render_quality_open = true,
             Command::ToggleFullScreen => {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));

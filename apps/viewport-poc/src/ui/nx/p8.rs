@@ -1710,12 +1710,14 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                 pts.clone(),
                 egui::Stroke::new(2.0_f32, col),
             ));
-            painter.text(
+            crate::ui::labels::text(
+                painter,
                 pts[pts.len() / 2] + egui::vec2(0.0, 6.0),
                 egui::Align2::CENTER_TOP,
                 &t.name,
                 font.clone(),
                 col,
+                crate::ui::labels::PRIO_NAME,
             );
         }
     }

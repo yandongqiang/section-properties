@@ -89,6 +89,7 @@ impl ViewportApp {
             job: None,
             job_followup: None,
             job_error: None,
+            render_quality_open: false,
             window_size: settings.window.map(|w| [w.width, w.height]),
             ctx_menu_target: SelectionState::None,
             quick_edit: None,
@@ -134,6 +135,7 @@ impl ViewportApp {
                 .map(|p| p.to_string_lossy().to_string()),
             language: self.language_setting.clone(),
             gpu_backend: self.gpu_backend_setting.clone(),
+            render: viewport_poc::display::quality(),
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages

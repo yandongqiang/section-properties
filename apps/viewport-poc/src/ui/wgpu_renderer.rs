@@ -1,35 +1,45 @@
-//! wgpu 3-D viewport backend (GUI optimisation round, item 2).
+//! wgpu 3-D viewport backend (GUI optimisation round, item 2 + render
+//! quality step).
 //!
 //! Draws the exact same CPU-side [`GlGeometry`] as the OpenGL backend in
 //! [`super::gl_renderer`], but through `egui-wgpu`, so on Windows the viewport
 //! runs on DX12 (or Vulkan), on macOS on Metal, and on Linux on Vulkan / GL.
 //!
-//! # Passes (mirrors the glow backend)
+//! # Passes
 //!
 //! 1. **Offscreen scene pass** (recorded in [`CallbackTrait::prepare`] on
 //!    egui's command encoder, i.e. before egui's own render pass): our own
-//!    colour target (4× MSAA when enabled, resolved into a single-sample
-//!    texture) plus a `Depth32Float` depth buffer.  Line batches first, then
-//!    the lit solids (back faces culled), then the **cap pass** (front faces
-//!    culled, same keep-plane, flat hatched "cut material").
-//! 2. **Blit** (in [`CallbackTrait::paint`], inside egui's render pass): a
-//!    full-viewport triangle samples the resolved texture.  egui sets the
-//!    viewport to the callback rect and the scissor to its clip rect.
+//!    colour target (1 / 4 / 8× MSAA, resolved into a single-sample texture)
+//!    plus a `Depth32Float` depth buffer.  Line batches first, then the lit
+//!    solids (back faces culled), then the **cap pass** (front faces culled,
+//!    same keep-plane, flat hatched "cut material").
+//! 2. **Prepass** (render quality; only when edges or SSAO are on): the
+//!    solids (and cap) again, single-sample, into a normal + view-depth
+//!    target (`Rgba16Float`: world normal xyz, clip w).
+//! 3. **SSAO** (optional): half-resolution screen-space occlusion from the
+//!    prepass, then a 3×3 blur.
+//! 4. **Blit** (in [`CallbackTrait::paint`], inside egui's render pass): a
+//!    full-viewport triangle samples the resolved colour, darkens feature
+//!    edges (normal / depth discontinuities of the prepass → "solid +
+//!    edges") and multiplies the blurred AO.
+//!
+//! Picking stays on the CPU (unchanged); the clip plane is honoured by every
+//! pass (fragment `discard`); the cap pass also feeds the prepass, so cut
+//! faces get edges / AO like any other solid.
 //!
 //! # Differences from the GL path, and how they are handled
 //!
 //! * **Depth range** — the camera's view-projection is GL-style (NDC z in
-//!   −1..1); the vertex shader remaps z to wgpu's 0..1 (`(z + w) / 2`).
+//!   −1..1); the vertex shaders remap z to wgpu's 0..1 (`(z + w) / 2`).
 //! * **Clip plane** — wgpu has no portable `gl_ClipDistance`; fragments on
-//!   the removed side are `discard`ed using the interpolated world position.
-//!   Visually identical for opaque geometry.
+//!   the removed side are discarded using the interpolated world position.
 //! * **Wide lines** — wgpu only rasterises 1-px lines, so every segment is
 //!   expanded to a screen-space quad in the vertex shader (6 vertices per
-//!   instance, the line batch buffer itself is read as an *instance* buffer
-//!   with one 2-vertex segment per instance — no CPU re-layout).  Segments
-//!   crossing the near plane are clipped in the shader first.  Unlike GL
-//!   core profiles (which often cap `glLineWidth` at 1 px) the requested
-//!   width is always honoured.
+//!   instance; the line batch buffer is read as an *instance* buffer with one
+//!   2-vertex segment per instance).  Segments crossing the near plane are
+//!   clipped in the shader first.  With *thick lines* on, the quads are
+//!   extended by half a width and the fragment shader cuts a capsule, which
+//!   gives round caps — and, where polyline segments meet, round joins.
 //!
 //! All GPU objects live in egui-wgpu's `CallbackResources` type map.
 
@@ -39,15 +49,16 @@ use eframe::egui_wgpu::{self, CallbackTrait, wgpu};
 
 use super::gl_renderer::{FLOATS_PER_VERTEX, GlGeometry, LIGHT_DIR};
 
-/// MSAA sample count when anti-aliasing is on (guaranteed by WebGPU for
-/// `Rgba8Unorm` / `Depth32Float`).
-const MSAA_SAMPLES: u32 = 4;
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// Dynamic-offset stride of one uniform slot (WebGPU's minimum alignment).
 const UNIFORM_STRIDE: u64 = 256;
 /// Bytes actually used by [`Uniforms`].
-const UNIFORM_SIZE: u64 = 128;
+const UNIFORM_SIZE: u64 = 160;
+/// Bytes of the post-processing uniform block.
+const POST_SIZE: u64 = 32;
 /// Bytes per interleaved vertex.
 const VERTEX_BYTES: u64 = (FLOATS_PER_VERTEX * 4) as u64;
 
@@ -60,6 +71,9 @@ struct U {
     viewport: vec4<f32>,
     // x = shade, y = clip enabled, z = cap mode
     flags: vec4<f32>,
+    // x = enhanced lighting, y = round caps
+    params: vec4<f32>,
+    misc: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 
@@ -68,6 +82,15 @@ struct VOut {
     @location(0) color: vec4<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) world: vec3<f32>,
+    @location(3) depth_w: f32,
+};
+
+struct LOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(2) world: vec3<f32>,
+    // (along px, across px, segment length px, half width px), screen-linear.
+    @location(4) @interpolate(linear) seg: vec4<f32>,
 };
 
 // GL-style clip space (z in -w..w) -> wgpu (z in 0..w).
@@ -75,21 +98,27 @@ fn to_wgpu(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(c.x, c.y, (c.z + c.w) * 0.5, c.w);
 }
 
+fn clipped(world: vec3<f32>) -> bool {
+    return u.flags.y > 0.5 && dot(world, u.clip_plane.xyz) - u.clip_plane.w < 0.0;
+}
+
 @vertex
 fn vs_solid(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>,
             @location(2) color: vec4<f32>) -> VOut {
     var o: VOut;
-    o.pos = to_wgpu(u.mvp * vec4<f32>(pos, 1.0));
+    let c = u.mvp * vec4<f32>(pos, 1.0);
+    o.pos = to_wgpu(c);
     o.color = color;
     o.normal = normal;
     o.world = pos;
+    o.depth_w = c.w;
     return o;
 }
 
 @vertex
 fn vs_line(@builtin(vertex_index) vi: u32,
            @location(0) a_pos: vec3<f32>, @location(1) a_col: vec4<f32>,
-           @location(2) b_pos: vec3<f32>, @location(3) b_col: vec4<f32>) -> VOut {
+           @location(2) b_pos: vec3<f32>, @location(3) b_col: vec4<f32>) -> LOut {
     var ca = u.mvp * vec4<f32>(a_pos, 1.0);
     var cb = u.mvp * vec4<f32>(b_pos, 1.0);
     var pa = a_pos;
@@ -100,12 +129,12 @@ fn vs_line(@builtin(vertex_index) vi: u32,
     // the perspective divide below stays finite).
     let da = ca.z + ca.w - 1e-5;
     let db = cb.z + cb.w - 1e-5;
-    var o: VOut;
+    var o: LOut;
     if (da < 0.0 && db < 0.0) {
         o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         o.color = vec4<f32>(0.0);
-        o.normal = vec3<f32>(0.0, 1.0, 0.0);
         o.world = a_pos;
+        o.seg = vec4<f32>(0.0);
         return o;
     }
     if (da < 0.0) {
@@ -116,28 +145,57 @@ fn vs_line(@builtin(vertex_index) vi: u32,
         cb = mix(cb, ca, t); pb = mix(pb, pa, t); colb = mix(colb, cola, t);
     }
     let vp = max(u.viewport.xy, vec2<f32>(1.0, 1.0));
-    var dir = (cb.xy / cb.w - ca.xy / ca.w) * vp;
-    let len = length(dir);
-    if (len < 1e-6) { dir = vec2<f32>(1.0, 0.0); } else { dir = dir / len; }
+    // Segment in pixels.
+    let d_px = (cb.xy / cb.w - ca.xy / ca.w) * 0.5 * vp;
+    let len = length(d_px);
+    var dir = vec2<f32>(1.0, 0.0);
+    if (len > 1e-6) { dir = d_px / len; }
     let nrm = vec2<f32>(-dir.y, dir.x);
     var ends = array<u32, 6>(0u, 1u, 1u, 0u, 1u, 0u);
     var sides = array<f32, 6>(-1.0, -1.0, 1.0, -1.0, 1.0, 1.0);
     let corner = vi % 6u;
     let is_b = ends[corner] == 1u;
+    let side = sides[corner];
+    let hw = max(u.viewport.z, 1.0) * 0.5;
+    // Round caps: extend each end by half a width (cut to a capsule in the
+    // fragment shader).
+    let ext = select(0.0, hw, u.params.y > 0.5);
+    let along = select(-ext, ext, is_b);
+    let off_px = nrm * side * hw + dir * along;
     var c = select(ca, cb, is_b);
-    // Half the line width in pixels, converted to NDC (2 / size per pixel).
-    let off = nrm * sides[corner] * max(u.viewport.z, 1.0) / vp;
-    c = vec4<f32>(c.xy + off * c.w, c.z, c.w);
+    c = vec4<f32>(c.xy + off_px * 2.0 / vp * c.w, c.z, c.w);
     o.pos = to_wgpu(c);
     o.color = select(cola, colb, is_b);
-    o.normal = vec3<f32>(0.0, 1.0, 0.0);
     o.world = select(pa, pb, is_b);
+    o.seg = vec4<f32>(select(-ext, len + ext, is_b), side * hw, len, hw);
     return o;
 }
 
 @fragment
+fn fs_line(i: LOut) -> @location(0) vec4<f32> {
+    if (clipped(i.world)) {
+        discard;
+    }
+    if (u.params.y > 0.5) {
+        let along = i.seg.x;
+        let across = i.seg.y;
+        let len = i.seg.z;
+        var d = abs(across);
+        if (along < 0.0) {
+            d = length(vec2<f32>(along, across));
+        } else if (along > len) {
+            d = length(vec2<f32>(along - len, across));
+        }
+        if (d > i.seg.w) {
+            discard;
+        }
+    }
+    return i.color;
+}
+
+@fragment
 fn fs_scene(i: VOut) -> @location(0) vec4<f32> {
-    if (u.flags.y > 0.5 && dot(i.world, u.clip_plane.xyz) - u.clip_plane.w < 0.0) {
+    if (clipped(i.world)) {
         discard;
     }
     if (u.flags.z > 0.5) {
@@ -152,10 +210,41 @@ fn fs_scene(i: VOut) -> @location(0) vec4<f32> {
         return i.color;
     }
     let n = normalize(i.normal);
-    let diff = max(dot(n, normalize(u.light_dir.xyz)), 0.0);
+    let l = normalize(u.light_dir.xyz);
+    if (u.params.x > 0.5) {
+        // Hemisphere ambient (sky above +Y, ground below) + key light + a
+        // weak opposite fill so back sides never go flat black.
+        let hemi = mix(0.30, 0.52, 0.5 + 0.5 * n.y);
+        let key = 0.62 * max(dot(n, l), 0.0);
+        let fill = 0.12 * max(dot(n, -vec3<f32>(l.x, 0.0, l.z)), 0.0);
+        let lit = min(hemi + key + fill, 1.15);
+        return vec4<f32>(i.color.rgb * lit, i.color.a);
+    }
+    let diff = max(dot(n, l), 0.0);
     let lit = 0.35 + 0.65 * diff;
     return vec4<f32>(i.color.rgb * lit, i.color.a);
 }
+
+@fragment
+fn fs_prepass(i: VOut) -> @location(0) vec4<f32> {
+    if (clipped(i.world)) {
+        discard;
+    }
+    var n = normalize(i.normal);
+    if (u.flags.z > 0.5) {
+        n = -n;
+    }
+    return vec4<f32>(n, i.depth_w);
+}
+
+// ── Post processing ─────────────────────────────────────────────────────
+
+struct Post {
+    // x = edges on, y = ssao on, z = target width px, w = target height px
+    a: vec4<f32>,
+    // x = ssao radius px, y = edge strength, z = ao strength
+    b: vec4<f32>,
+};
 
 struct BOut {
     @builtin(position) pos: vec4<f32>,
@@ -175,14 +264,103 @@ fn vs_blit(@builtin(vertex_index) vi: u32) -> BOut {
 
 @group(0) @binding(0) var t_scene: texture_2d<f32>;
 @group(0) @binding(1) var s_scene: sampler;
+@group(0) @binding(2) var t_normal: texture_2d<f32>;
+@group(0) @binding(3) var t_ao: texture_2d<f32>;
+@group(0) @binding(4) var<uniform> post: Post;
+
+fn load_n(p: vec2<i32>) -> vec4<f32> {
+    let sz = vec2<i32>(textureDimensions(t_normal));
+    return textureLoad(t_normal, clamp(p, vec2<i32>(0, 0), sz - vec2<i32>(1, 1)), 0);
+}
+
+fn edge_between(c: vec4<f32>, q: vec4<f32>) -> f32 {
+    let cs = c.w > 0.0;
+    let qs = q.w > 0.0;
+    if (!cs && !qs) {
+        return 0.0;
+    }
+    if (cs != qs) {
+        return 1.0;
+    }
+    let dn = 1.0 - dot(normalize(c.xyz), normalize(q.xyz));
+    let dz = abs(c.w - q.w) / max(min(c.w, q.w), 1e-6);
+    return max(smoothstep(0.12, 0.30, dn), smoothstep(0.012, 0.035, dz));
+}
 
 @fragment
 fn fs_blit(i: BOut) -> @location(0) vec4<f32> {
-    return textureSample(t_scene, s_scene, i.uv);
+    var col = textureSample(t_scene, s_scene, i.uv);
+    let ao = textureSample(t_ao, s_scene, i.uv).r;
+    let px = vec2<i32>(i.uv * post.a.zw);
+    let c = load_n(px);
+    var k = 1.0;
+    if (post.a.x > 0.5) {
+        var e = 0.0;
+        e = max(e, edge_between(c, load_n(px + vec2<i32>(1, 0))));
+        e = max(e, edge_between(c, load_n(px + vec2<i32>(-1, 0))));
+        e = max(e, edge_between(c, load_n(px + vec2<i32>(0, 1))));
+        e = max(e, edge_between(c, load_n(px + vec2<i32>(0, -1))));
+        k = k * (1.0 - post.b.y * e);
+    }
+    if (post.a.y > 0.5 && c.w > 0.0) {
+        k = k * ao;
+    }
+    return vec4<f32>(col.rgb * k, col.a);
+}
+
+@group(0) @binding(0) var a_normal: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> apost: Post;
+
+fn hash(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+}
+
+@fragment
+fn fs_ssao(i: BOut) -> @location(0) vec4<f32> {
+    let sz = vec2<i32>(textureDimensions(a_normal));
+    let full = vec2<i32>(i.pos.xy * 2.0);
+    let c = textureLoad(a_normal, clamp(full, vec2<i32>(0, 0), sz - vec2<i32>(1, 1)), 0);
+    if (c.w <= 0.0) {
+        return vec4<f32>(1.0);
+    }
+    var occ = 0.0;
+    let r = apost.b.x;
+    let rot = hash(i.pos.xy) * 6.2831853;
+    for (var s = 0; s < 12; s = s + 1) {
+        let a = f32(s) * 2.3999632 + rot;
+        let rr = r * (f32(s) + 1.0) / 12.0;
+        let o = vec2<i32>(vec2<f32>(cos(a), sin(a)) * rr);
+        let q = textureLoad(a_normal, clamp(full + o, vec2<i32>(0, 0), sz - vec2<i32>(1, 1)), 0);
+        if (q.w > 0.0) {
+            let d = (c.w - q.w) / c.w;
+            if (d > 0.004 && d < 0.2) {
+                occ = occ + (1.0 - d / 0.2);
+            }
+        }
+    }
+    let ao = clamp(1.0 - apost.b.z * occ / 12.0, 0.0, 1.0);
+    return vec4<f32>(ao, ao, ao, 1.0);
+}
+
+@group(0) @binding(0) var b_ao: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> bpost: Post;
+
+@fragment
+fn fs_blur(i: BOut) -> @location(0) vec4<f32> {
+    let sz = vec2<i32>(textureDimensions(b_ao));
+    let p = vec2<i32>(i.pos.xy);
+    var acc = 0.0;
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            acc = acc + textureLoad(b_ao, clamp(p + vec2<i32>(x, y), vec2<i32>(0, 0), sz - vec2<i32>(1, 1)), 0).r;
+        }
+    }
+    let ao = acc / 9.0;
+    return vec4<f32>(ao, ao, ao, 1.0);
 }
 "#;
 
-/// Per-draw uniforms (std140-compatible: mat4 + 4 × vec4 = 128 bytes).
+/// Per-draw uniforms (std140-compatible: mat4 + 6 × vec4 = 160 bytes).
 #[derive(Clone, Copy)]
 struct Uniforms {
     mvp: [f32; 16],
@@ -190,6 +368,8 @@ struct Uniforms {
     light_dir: [f32; 4],
     viewport: [f32; 4],
     flags: [f32; 4],
+    params: [f32; 4],
+    misc: [f32; 4],
 }
 
 impl Uniforms {
@@ -202,6 +382,8 @@ impl Uniforms {
             .chain(&self.light_dir)
             .chain(&self.viewport)
             .chain(&self.flags)
+            .chain(&self.params)
+            .chain(&self.misc)
         {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -212,6 +394,10 @@ impl Uniforms {
 fn f32_bytes(data: &[f32]) -> &[u8] {
     // SAFETY: f32 has no padding / invalid bit patterns as bytes.
     unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, std::mem::size_of_val(data)) }
+}
+
+fn f32s_le(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
 /// Scene pipelines for one sample count.
@@ -230,7 +416,13 @@ struct Targets {
     msaa_view: Option<wgpu::TextureView>,
     resolve_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
+    normal_view: wgpu::TextureView,
+    pre_depth_view: wgpu::TextureView,
+    ao_raw_view: wgpu::TextureView,
+    ao_view: wgpu::TextureView,
     blit_bind_group: wgpu::BindGroup,
+    ssao_bind_group: wgpu::BindGroup,
+    blur_bind_group: wgpu::BindGroup,
 }
 
 /// Everything the backend keeps between frames (stored in egui-wgpu's
@@ -240,14 +432,22 @@ pub struct WgpuResources {
     scene_layout: wgpu::PipelineLayout,
     uniform_bgl: wgpu::BindGroupLayout,
     blit_bgl: wgpu::BindGroupLayout,
+    tex_post_bgl: wgpu::BindGroupLayout,
     blit_pipeline: wgpu::RenderPipeline,
+    pre_solid: wgpu::RenderPipeline,
+    pre_cap: wgpu::RenderPipeline,
+    ssao_pipeline: wgpu::RenderPipeline,
+    blur_pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     pipelines: Option<ScenePipelines>,
     targets: Option<Targets>,
     uniform_buf: wgpu::Buffer,
     uniform_slots: u64,
     uniform_bg: wgpu::BindGroup,
+    post_buf: wgpu::Buffer,
     vertex_buf: wgpu::Buffer,
+    /// Highest MSAA sample count usable for both attachment formats.
+    max_samples: u32,
     /// Whether the last frame drew anything (paint skips the blit if not).
     ready: bool,
 }
@@ -256,6 +456,156 @@ pub struct WgpuResources {
 pub fn adapter_summary(rs: &egui_wgpu::RenderState) -> String {
     let info = rs.adapter.get_info();
     format!("{:?} \u{b7} {}", info.backend, info.name)
+}
+
+/// Device feature that unlocks 8× MSAA (requested at startup when the adapter
+/// offers it, see `main.rs`).
+pub const MSAA8_FEATURE: wgpu::Features = wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+
+/// Highest of 1 / 4 / 8 samples supported by both attachment formats.
+fn max_msaa(rs: &egui_wgpu::RenderState) -> u32 {
+    if rs.device.features().contains(MSAA8_FEATURE) {
+        let ok = |n| {
+            rs.adapter.get_texture_format_features(COLOR_FORMAT).flags.sample_count_supported(n)
+                && rs.adapter.get_texture_format_features(DEPTH_FORMAT).flags.sample_count_supported(n)
+        };
+        if ok(8) {
+            return 8;
+        }
+        if ok(4) {
+            return 4;
+        }
+        1
+    } else {
+        // Without the adapter-specific feature WebGPU guarantees 1 and 4.
+        4
+    }
+}
+
+fn tex_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn ubo_entry(binding: u32, size: u64) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(size),
+        },
+        count: None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fullscreen_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    label: &str,
+    bgl: &wgpu::BindGroupLayout,
+    fs: &str,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_blit"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fs),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn solid_attrs() -> [wgpu::VertexAttribute; 3] {
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scene_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    label: &str,
+    vs: &str,
+    fs: &str,
+    buffer: wgpu::VertexBufferLayout<'_>,
+    cull: Option<wgpu::Face>,
+    blend: Option<wgpu::BlendState>,
+    format: wgpu::TextureFormat,
+    samples: u32,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(vs),
+            compilation_options: Default::default(),
+            buffers: &[Some(buffer)],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: cull,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fs),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// Create the persistent resources and park them in the egui-wgpu renderer.
@@ -281,59 +631,63 @@ pub fn init(rs: &egui_wgpu::RenderState) -> Result<String, String> {
     let blit_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("viewport blit"),
         entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
+            tex_entry(0, true),
             wgpu::BindGroupLayoutEntry {
                 binding: 1,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
+            tex_entry(2, false),
+            tex_entry(3, true),
+            ubo_entry(4, POST_SIZE),
         ],
+    });
+    let tex_post_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("viewport post"),
+        entries: &[tex_entry(0, false), ubo_entry(1, POST_SIZE)],
     });
     let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("viewport scene"),
         bind_group_layouts: &[Some(&uniform_bgl)],
         immediate_size: 0,
     });
-    let blit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("viewport blit"),
-        bind_group_layouts: &[Some(&blit_bgl)],
-        immediate_size: 0,
-    });
-    let blit_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("viewport blit"),
-        layout: Some(&blit_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_blit"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_blit"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: rs.target_format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
+    let blit_pipeline =
+        fullscreen_pipeline(device, &shader, "viewport blit", &blit_bgl, "fs_blit", rs.target_format);
+    let ssao_pipeline = fullscreen_pipeline(device, &shader, "viewport ssao", &tex_post_bgl, "fs_ssao", AO_FORMAT);
+    let blur_pipeline = fullscreen_pipeline(device, &shader, "viewport ao blur", &tex_post_bgl, "fs_blur", AO_FORMAT);
+    let attrs = solid_attrs();
+    let solid_layout = || wgpu::VertexBufferLayout {
+        array_stride: VERTEX_BYTES,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &attrs,
+    };
+    let pre_solid = scene_pipeline(
+        device,
+        &shader,
+        &scene_layout,
+        "viewport prepass",
+        "vs_solid",
+        "fs_prepass",
+        solid_layout(),
+        Some(wgpu::Face::Back),
+        None,
+        NORMAL_FORMAT,
+        1,
+    );
+    let pre_cap = scene_pipeline(
+        device,
+        &shader,
+        &scene_layout,
+        "viewport prepass cap",
+        "vs_solid",
+        "fs_prepass",
+        solid_layout(),
+        Some(wgpu::Face::Front),
+        None,
+        NORMAL_FORMAT,
+        1,
+    );
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("viewport blit"),
         mag_filter: wgpu::FilterMode::Linear,
@@ -343,25 +697,39 @@ pub fn init(rs: &egui_wgpu::RenderState) -> Result<String, String> {
     let uniform_slots = 16;
     let uniform_buf = make_uniform_buf(device, uniform_slots);
     let uniform_bg = make_uniform_bg(device, &uniform_bgl, &uniform_buf);
+    let post_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("viewport post"),
+        size: POST_SIZE,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let vertex_buf = make_vertex_buf(device, 1 << 20);
+    let max_samples = max_msaa(rs);
 
     let res = WgpuResources {
         shader,
         scene_layout,
         uniform_bgl,
         blit_bgl,
+        tex_post_bgl,
         blit_pipeline,
+        pre_solid,
+        pre_cap,
+        ssao_pipeline,
+        blur_pipeline,
         sampler,
         pipelines: None,
         targets: None,
         uniform_buf,
         uniform_slots,
         uniform_bg,
+        post_buf,
         vertex_buf,
+        max_samples,
         ready: false,
     };
     rs.renderer.write().callback_resources.insert(res);
-    Ok(adapter_summary(rs))
+    Ok(format!("{} \u{b7} MSAA \u{2264} {max_samples}\u{d7}", adapter_summary(rs)))
 }
 
 fn make_uniform_buf(device: &wgpu::Device, slots: u64) -> wgpu::Buffer {
@@ -406,7 +774,7 @@ impl WgpuResources {
         if self.pipelines.as_ref().is_some_and(|p| p.samples == samples) {
             return;
         }
-        let solid_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4];
+        let attrs = solid_attrs();
         let line_attrs = [
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x3,
@@ -429,51 +797,6 @@ impl WgpuResources {
                 shader_location: 3,
             },
         ];
-        let make = |label: &str,
-                    vs: &str,
-                    layout: wgpu::VertexBufferLayout<'_>,
-                    cull: Option<wgpu::Face>,
-                    blend: Option<wgpu::BlendState>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&self.scene_layout),
-                vertex: wgpu::VertexState {
-                    module: &self.shader,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(layout)],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: cull,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: samples,
-                    ..Default::default()
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.shader,
-                    entry_point: Some("fs_scene"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: COLOR_FORMAT,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
         let line_layout = || wgpu::VertexBufferLayout {
             array_stride: 2 * VERTEX_BYTES,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -482,36 +805,58 @@ impl WgpuResources {
         let solid_layout = || wgpu::VertexBufferLayout {
             array_stride: VERTEX_BYTES,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &solid_attrs,
+            attributes: &attrs,
         };
+        let (sh, lay) = (&self.shader, &self.scene_layout);
         self.pipelines = Some(ScenePipelines {
             samples,
-            line_opaque: make("viewport lines", "vs_line", line_layout(), None, None),
-            line_blend: make(
+            line_opaque: scene_pipeline(
+                device, sh, lay, "viewport lines", "vs_line", "fs_line", line_layout(), None, None,
+                COLOR_FORMAT, samples,
+            ),
+            line_blend: scene_pipeline(
+                device,
+                sh,
+                lay,
                 "viewport lines (blend)",
                 "vs_line",
+                "fs_line",
                 line_layout(),
                 None,
                 Some(wgpu::BlendState::ALPHA_BLENDING),
+                COLOR_FORMAT,
+                samples,
             ),
-            solid: make(
+            solid: scene_pipeline(
+                device,
+                sh,
+                lay,
                 "viewport solids",
                 "vs_solid",
+                "fs_scene",
                 solid_layout(),
                 Some(wgpu::Face::Back),
                 None,
+                COLOR_FORMAT,
+                samples,
             ),
-            cap: make(
+            cap: scene_pipeline(
+                device,
+                sh,
+                lay,
                 "viewport cap",
                 "vs_solid",
+                "fs_scene",
                 solid_layout(),
                 Some(wgpu::Face::Front),
                 None,
+                COLOR_FORMAT,
+                samples,
             ),
         });
     }
 
-    fn ensure_targets(&mut self, device: &wgpu::Device, size: [u32; 2], samples: u32) {
+    fn ensure_targets(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2], samples: u32) {
         if self
             .targets
             .as_ref()
@@ -519,16 +864,15 @@ impl WgpuResources {
         {
             return;
         }
-        let extent = wgpu::Extent3d {
-            width: size[0],
-            height: size[1],
-            depth_or_array_layers: 1,
-        };
-        let tex = |label: &str, format, count, usage| {
+        let tex = |label: &str, sz: [u32; 2], format, count, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
-                    size: extent,
+                    size: wgpu::Extent3d {
+                        width: sz[0],
+                        height: sz[1],
+                        depth_or_array_layers: 1,
+                    },
                     mip_level_count: 1,
                     sample_count: count,
                     dimension: wgpu::TextureDimension::D2,
@@ -538,26 +882,51 @@ impl WgpuResources {
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
-        let resolve_view = tex(
-            "viewport colour",
-            COLOR_FORMAT,
-            1,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
+        let rt_tex = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let resolve_view = tex("viewport colour", size, COLOR_FORMAT, 1, rt_tex);
         let msaa_view = (samples > 1).then(|| {
             tex(
                 "viewport colour (msaa)",
+                size,
                 COLOR_FORMAT,
                 samples,
                 wgpu::TextureUsages::RENDER_ATTACHMENT,
             )
         });
-        let depth_view = tex(
-            "viewport depth",
-            DEPTH_FORMAT,
-            samples,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
+        let depth_view = tex("viewport depth", size, DEPTH_FORMAT, samples, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let normal_view = tex("viewport normal+w", size, NORMAL_FORMAT, 1, rt_tex);
+        let pre_depth_view = tex("viewport prepass depth", size, DEPTH_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let half = [size[0].div_ceil(2).max(1), size[1].div_ceil(2).max(1)];
+        let ao_raw_view = tex("viewport ao raw", half, AO_FORMAT, 1, rt_tex);
+        let ao_view = tex("viewport ao", half, AO_FORMAT, 1, rt_tex);
+        // AO starts white (unused when SSAO is off, but sampled by the blit).
+        {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ao clear") });
+            for v in [&ao_raw_view, &ao_view] {
+                let _p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("ao clear"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: v,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+            }
+            queue.submit([enc.finish()]);
+        }
+        let post = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer: &self.post_buf,
+            offset: 0,
+            size: wgpu::BufferSize::new(POST_SIZE),
+        });
         let blit_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("viewport blit"),
             layout: &self.blit_bgl,
@@ -570,8 +939,38 @@ impl WgpuResources {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&normal_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&ao_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: post.clone(),
+                },
             ],
         });
+        let tex_post = |label: &str, view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &self.tex_post_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: post.clone(),
+                    },
+                ],
+            })
+        };
+        let ssao_bind_group = tex_post("viewport ssao", &normal_view);
+        let blur_bind_group = tex_post("viewport ao blur", &ao_raw_view);
         if samples > 1 {
             eprintln!(
                 "[viewport-poc] wgpu offscreen target: {samples}\u{d7} MSAA ({}\u{d7}{}).",
@@ -584,7 +983,13 @@ impl WgpuResources {
             msaa_view,
             resolve_view,
             depth_view,
+            normal_view,
+            pre_depth_view,
+            ao_raw_view,
+            ao_view,
             blit_bind_group,
+            ssao_bind_group,
+            blur_bind_group,
         });
     }
 }
@@ -594,8 +999,13 @@ pub struct SceneCallback {
     pub geom: Arc<GlGeometry>,
     /// Target size in physical pixels (the callback rect × pixels-per-point).
     pub size_px: [u32; 2],
-    pub msaa: bool,
+    /// Requested MSAA samples (1 / 4 / 8; clamped to the adapter).
+    pub msaa: u32,
     pub shade: bool,
+    /// Render-quality settings of this frame.
+    pub quality: viewport_poc::display::RenderQuality,
+    /// Pixels per point (line widths / SSAO radius are DPI-scaled).
+    pub ppp: f32,
 }
 
 /// One recorded draw: which pipeline, uniform slot, buffer byte range, and
@@ -617,6 +1027,22 @@ enum Draw {
     },
 }
 
+/// Clamp a requested sample count to 1 / 4 / 8 within `max`.
+pub fn effective_samples(requested: u32, max: u32) -> u32 {
+    let r = if requested >= 8 { 8 } else if requested >= 4 { 4 } else { 1 };
+    if r <= max { r } else if max >= 4 { 4 } else { 1 }
+}
+
+/// Width (px) of a line batch under the render-quality settings: the faded
+/// grid keeps its width; entity lines scale with the configured width.
+pub fn line_width_px(batch_width: f32, blend: bool, q: &viewport_poc::display::RenderQuality) -> f32 {
+    if q.thick_lines && !blend {
+        (batch_width * q.line_width / 2.0).max(1.0)
+    } else {
+        batch_width.max(1.0)
+    }
+}
+
 impl CallbackTrait for SceneCallback {
     fn prepare(
         &self,
@@ -635,9 +1061,11 @@ impl CallbackTrait for SceneCallback {
             self.size_px[0].clamp(1, max_dim),
             self.size_px[1].clamp(1, max_dim),
         ];
-        let samples = if self.msaa { MSAA_SAMPLES } else { 1 };
+        let samples = effective_samples(self.msaa, res.max_samples);
         res.ensure_pipelines(device, samples);
-        res.ensure_targets(device, size, samples);
+        res.ensure_targets(device, queue, size, samples);
+        let q = self.quality;
+        let post_on = q.edges || q.ssao;
 
         let geom = &*self.geom;
         let base = Uniforms {
@@ -646,6 +1074,13 @@ impl CallbackTrait for SceneCallback {
             light_dir: [LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2], 0.0],
             viewport: [size[0] as f32, size[1] as f32, 1.0, 0.0],
             flags: [0.0; 4],
+            params: [
+                if q.enhanced_lighting { 1.0 } else { 0.0 },
+                if q.thick_lines { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
+            ],
+            misc: [0.0; 4],
         };
         let cut_on = geom.clip_plane.is_some();
 
@@ -661,8 +1096,12 @@ impl CallbackTrait for SceneCallback {
             }
             let data = &batch.verts[..segs * 2 * FLOATS_PER_VERTEX];
             let mut u = base;
-            u.viewport[2] = batch.width.max(1.0);
+            u.viewport[2] = line_width_px(batch.width, batch.blend, &q);
             u.flags = [0.0, if cut_on && batch.clip { 1.0 } else { 0.0 }, 0.0, 0.0];
+            // The faded grid stays a plain quad (no caps).
+            if batch.blend {
+                u.params[1] = 0.0;
+            }
             uniforms.push(u);
             let bytes = std::mem::size_of_val(data) as u64;
             draws.push(Draw::Lines {
@@ -726,6 +1165,21 @@ impl CallbackTrait for SceneCallback {
         for (offset, data) in chunks {
             queue.write_buffer(&res.vertex_buf, offset, f32_bytes(data));
         }
+        let ppp = self.ppp.max(0.5);
+        queue.write_buffer(
+            &res.post_buf,
+            0,
+            &f32s_le(&[
+                if q.edges { 1.0 } else { 0.0 },
+                if q.ssao { 1.0 } else { 0.0 },
+                size[0] as f32,
+                size[1] as f32,
+                10.0 * ppp,
+                0.72,
+                0.85,
+                0.0,
+            ]),
+        );
 
         // ── Offscreen scene pass ──
         let (Some(pipes), Some(targets)) = (res.pipelines.as_ref(), res.targets.as_ref()) else {
@@ -794,6 +1248,76 @@ impl CallbackTrait for SceneCallback {
                 }
             }
         }
+
+        // ── Prepass (normal + view depth) for edges / SSAO ──
+        if post_on {
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("viewport prepass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &targets.normal_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &targets.pre_depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                for d in &draws {
+                    if let Draw::Solids {
+                        cap,
+                        slot,
+                        offset,
+                        bytes,
+                        vertices,
+                    } = *d
+                    {
+                        pass.set_pipeline(if cap { &res.pre_cap } else { &res.pre_solid });
+                        pass.set_bind_group(0, &res.uniform_bg, &[(slot * UNIFORM_STRIDE) as u32]);
+                        pass.set_vertex_buffer(0, res.vertex_buf.slice(offset..offset + bytes));
+                        pass.draw(0..vertices, 0..1);
+                    }
+                }
+            }
+            if q.ssao {
+                for (label, pipe, bg, out) in [
+                    ("viewport ssao", &res.ssao_pipeline, &targets.ssao_bind_group, &targets.ao_raw_view),
+                    ("viewport ao blur", &res.blur_pipeline, &targets.blur_bind_group, &targets.ao_view),
+                ] {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some(label),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: out,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(pipe);
+                    pass.set_bind_group(0, bg, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+        }
         res.ready = true;
         Vec::new()
     }
@@ -839,7 +1363,9 @@ mod tests {
             naga::valid::Capabilities::empty(),
         );
         v.validate(&module).expect("WGSL validates");
-        for ep in ["vs_solid", "vs_line", "fs_scene", "vs_blit", "fs_blit"] {
+        for ep in [
+            "vs_solid", "vs_line", "fs_line", "fs_scene", "fs_prepass", "vs_blit", "fs_blit", "fs_ssao", "fs_blur",
+        ] {
             assert!(
                 module.entry_points.iter().any(|e| e.name == ep),
                 "missing entry point {ep}"
@@ -848,21 +1374,45 @@ mod tests {
     }
 
     #[test]
-    fn uniforms_are_128_bytes() {
+    fn uniforms_are_160_bytes() {
         let u = Uniforms {
             mvp: [0.0; 16],
             clip_plane: [0.0; 4],
             light_dir: [0.0; 4],
             viewport: [0.0; 4],
             flags: [0.0; 4],
+            params: [0.0; 4],
+            misc: [0.0; 4],
         };
         assert_eq!(u.bytes().len() as u64, UNIFORM_SIZE);
         assert!(UNIFORM_SIZE <= UNIFORM_STRIDE);
+        assert_eq!(f32s_le(&[0.0; 8]).len() as u64, POST_SIZE);
     }
 
     #[test]
     fn size_px_matches_rounded_edges() {
         let r = egui::Rect::from_min_max(egui::pos2(10.3, 20.0), egui::pos2(110.6, 70.0));
         assert_eq!(size_px(r, 1.5), [(165.9_f32.round() - 15.45_f32.round()) as u32, 75]);
+    }
+
+    #[test]
+    fn msaa_requests_clamp_to_the_adapter() {
+        assert_eq!(effective_samples(8, 8), 8);
+        assert_eq!(effective_samples(8, 4), 4);
+        assert_eq!(effective_samples(4, 8), 4);
+        assert_eq!(effective_samples(2, 8), 1);
+        assert_eq!(effective_samples(1, 4), 1);
+        assert_eq!(effective_samples(4, 1), 1);
+    }
+
+    #[test]
+    fn line_widths_follow_the_quality_settings() {
+        let mut q = viewport_poc::display::RenderQuality::default();
+        assert_eq!(line_width_px(2.0, false, &q), 2.0);
+        q.line_width = 4.0;
+        assert_eq!(line_width_px(2.0, false, &q), 4.0);
+        assert_eq!(line_width_px(1.0, true, &q), 1.0, "grid keeps its width");
+        q.thick_lines = false;
+        assert_eq!(line_width_px(2.0, false, &q), 2.0, "legacy width");
     }
 }

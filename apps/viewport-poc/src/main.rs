@@ -115,6 +115,8 @@ struct ViewportApp {
     job_followup: Option<ui::jobs::Followup>,
     /// Last job failure (shown by the dialog that started it).
     job_error: Option<(ui::jobs::JobKind, String)>,
+    /// View ▸ Render Quality dialog open.
+    render_quality_open: bool,
     /// Last observed window size (points), captured each frame for persistence.
     window_size: Option<[f32; 2]>,
     /// Entity that was under the cursor when the viewport context menu opened
@@ -318,6 +320,9 @@ impl eframe::App for ViewportApp {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
         let _frame_timer = ui::frametime::FrameTimer::start();
+        if ui::frametime::continuous() {
+            ctx.request_repaint();
+        }
         ui::theme::apply_theme(ctx, self.dark_mode);
 
         // Keep the legacy single-entity projection in lock-step with the
@@ -380,6 +385,7 @@ impl eframe::App for ViewportApp {
         ui::nx::p9::show_windows(self, ctx);
         ui::nx::p10::show_windows(self, ctx);
         ui::nx::p10b::show_windows(self, ctx);
+        ui::quality::show_window(self, ctx);
 
         // ── Docked workspace (GUI optimisation round, item 3) ───────────
         // Tree / workspace / inspector / output / table (and docked dialogs)
@@ -506,6 +512,15 @@ fn main() -> eframe::Result {
             .as_deref()
             .or(settings.gpu_backend.as_deref()),
     );
+    // Render quality (persisted; SP_QUALITY=legacy reproduces the look
+    // before the render-quality step for comparisons).
+    // SP_QUALITY=legacy | ssao (defaults + SSAO) | max (+ SSAO, 8× MSAA).
+    viewport_poc::display::set_quality(match std::env::var("SP_QUALITY").as_deref() {
+        Ok("legacy") => viewport_poc::display::RenderQuality::legacy(),
+        Ok("ssao") => viewport_poc::display::RenderQuality { ssao: true, ..Default::default() },
+        Ok("max") => viewport_poc::display::RenderQuality { ssao: true, msaa: 8, ..Default::default() },
+        _ => settings.render,
+    });
     let mut backend_note: Option<String> = None;
     let backend = if requested == ui::gl_renderer::GpuBackend::Wgpu && !wgpu_adapter_available() {
         backend_note = Some(tr("No wgpu adapter found; using the OpenGL (glow) backend.").to_string());
@@ -524,6 +539,23 @@ fn main() -> eframe::Result {
             .with_min_inner_size(MIN_INNER_SIZE)
             .with_decorations(false)
             .with_title(WINDOW_TITLE),
+        // Request the adapter-specific format features (8× MSAA) when the
+        // adapter offers them; otherwise egui-wgpu's default device.
+        wgpu_options: {
+            let mut o = eframe::egui_wgpu::WgpuConfiguration::default();
+            if let eframe::egui_wgpu::WgpuSetup::CreateNew(c) = &mut o.wgpu_setup {
+                let base = c.device_descriptor.clone();
+                c.device_descriptor = std::sync::Arc::new(move |adapter| {
+                    let mut d = base(adapter);
+                    let f = ui::wgpu_renderer::MSAA8_FEATURE;
+                    if adapter.features().contains(f) {
+                        d.required_features |= f;
+                    }
+                    d
+                });
+            }
+            o
+        },
         renderer: match backend {
             ui::gl_renderer::GpuBackend::Wgpu => eframe::Renderer::Wgpu,
             ui::gl_renderer::GpuBackend::Glow => eframe::Renderer::Glow,
@@ -609,6 +641,55 @@ fn main() -> eframe::Result {
                     if let Some(m) = ui::nx::registry::TABS[i].module {
                         app.module = m;
                     }
+                }
+                // Render-quality comparison hooks: NX_VIEW=iso|front|top|right,
+                // NX_ORBIT=<daz>,<del> (deg), NX_ZOOM=<factor>, NX_PAN=<dx>,<dy>,
+                // NX_MODE=model|deformed|displacement, NX_PLAIN=1 (no result
+                // overlays), NX_NODOCK=1 (hide the output dock).
+                if let Ok(v) = std::env::var("NX_VIEW") {
+                    use viewport_poc::camera::StandardView as SV;
+                    let view = match v.as_str() {
+                        "front" => Some(SV::Front),
+                        "top" => Some(SV::Top),
+                        "right" => Some(SV::Right),
+                        "iso" => Some(SV::Iso),
+                        _ => None,
+                    };
+                    if let Some(view) = view {
+                        app.camera.set_view(view);
+                    }
+                }
+                let pair = |k: &str| -> Option<(f64, f64)> {
+                    let v = std::env::var(k).ok()?;
+                    let (a, b) = v.split_once(',')?;
+                    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+                };
+                if let Some((a, e)) = pair("NX_ORBIT") {
+                    app.camera.orbit(a.to_radians(), e.to_radians());
+                }
+                if let Some(z) = std::env::var("NX_ZOOM").ok().and_then(|v| v.parse::<f64>().ok()) {
+                    app.camera.zoom(z);
+                }
+                if let Some((x, y)) = pair("NX_PAN") {
+                    app.camera.pan(x, y);
+                }
+                match std::env::var("NX_MODE").as_deref() {
+                    Ok("model") => app.display.mode = viewport_poc::display::ResultViewMode::Model,
+                    Ok("deformed") => app.display.mode = viewport_poc::display::ResultViewMode::Deformed,
+                    Ok("displacement") => {
+                        app.display.mode = viewport_poc::display::ResultViewMode::Displacement
+                    }
+                    _ => {}
+                }
+                if std::env::var("NX_PLAIN").as_deref() == Ok("1") {
+                    app.p9.show_map = false;
+                    app.p10.show_forces = false;
+                    app.p9.draft = None;
+                    app.p10.draft = None;
+                    app.display.show_diagrams = false;
+                }
+                if std::env::var("NX_NODOCK").as_deref() == Ok("1") {
+                    app.bottom_dock_collapsed = true;
                 }
                 // NX_CUT=1 turns the (capped) section cut on — renderer
                 // comparison screenshots.

@@ -1269,14 +1269,26 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                 }
             }
             if let (Some(c), _, _) = centre[0] {
-                let galley = painter.layout_no_wrap(lane.name.clone(), font.clone(), lane_col);
-                let size = galley.size();
-                let mut r = egui::Rect::from_min_size(c + egui::vec2(-6.0 - size.x, -6.0 - size.y), size);
-                while placed_labels.iter().any(|q| q.expand(1.0).intersects(r)) {
-                    r = r.translate(egui::vec2(0.0, -(size.y + 2.0)));
+                if viewport_poc::display::quality().label_plates {
+                    crate::ui::labels::text(
+                        painter,
+                        c + egui::vec2(-6.0, -6.0),
+                        egui::Align2::RIGHT_BOTTOM,
+                        lane.name.clone(),
+                        font.clone(),
+                        lane_col,
+                        crate::ui::labels::PRIO_LANE,
+                    );
+                } else {
+                    let galley = painter.layout_no_wrap(lane.name.clone(), font.clone(), lane_col);
+                    let size = galley.size();
+                    let mut r = egui::Rect::from_min_size(c + egui::vec2(-6.0 - size.x, -6.0 - size.y), size);
+                    while placed_labels.iter().any(|q| q.expand(1.0).intersects(r)) {
+                        r = r.translate(egui::vec2(0.0, -(size.y + 2.0)));
+                    }
+                    placed_labels.push(r);
+                    painter.galley(r.min, galley, lane_col);
                 }
-                placed_labels.push(r);
-                painter.galley(r.min, galley, lane_col);
             }
             // Travel direction arrow at the start.
             if let ((Some(a), _, _), (Some(b), _, _)) = (centre[0], centre[1]) {
@@ -1341,12 +1353,14 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                 if let Some(base) = lane_point(l, l.table.stations[k].s)
                     && let Some(t) = proj([base[0], base[1] + scale * eta[k], base[2]])
                 {
-                    painter.text(
+                    crate::ui::labels::text(
+                        painter,
                         t + egui::vec2(4.0, -4.0),
                         egui::Align2::LEFT_BOTTOM,
                         format!("{:.4e}", eta[k]),
                         font.clone(),
                         col,
+                        crate::ui::labels::PRIO_VALUE,
                     );
                 }
             }
@@ -1460,12 +1474,14 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                             let top = [b[0], b[1] + len * (p.abs() / pmax).max(0.25), b[2]];
                             if let (Some(pb), Some(pt)) = (proj(b), proj(top)) {
                                 painter.arrow(pt, pb - pt, egui::Stroke::new(2.5_f32, col));
-                                painter.text(
+                                crate::ui::labels::text(
+                                    painter,
                                     pt,
                                     egui::Align2::CENTER_BOTTOM,
                                     format!("{:.0} kN", p / 1e3),
                                     font.clone(),
                                     col,
+                                    crate::ui::labels::PRIO_VALUE,
                                 );
                             }
                         }
@@ -1493,12 +1509,14 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                                 tops.clone(),
                                 egui::Stroke::new(1.5_f32, col),
                             ));
-                            painter.text(
+                            crate::ui::labels::text(
+                                painter,
                                 tops[tops.len() / 2],
                                 egui::Align2::CENTER_BOTTOM,
                                 format!("{:.2} kN/m", q / 1e3),
                                 font.clone(),
                                 col,
+                                crate::ui::labels::PRIO_VALUE,
                             );
                         }
                     }

@@ -11,7 +11,7 @@ use structural_analysis::Dof3D;
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::camera::{Camera3D, ScreenPos, StandardView};
 use viewport_poc::display::{
-    ResultViewMode, displacement_magnitudes, fmt_eng, magnitude_color, max_abs, normalize,
+    ResultViewMode, displacement_magnitudes, fmt_eng, max_abs, normalize,
 };
 use viewport_poc::edit_model::{MemberPointLoad3D, SupportSpec};
 use viewport_poc::project;
@@ -387,8 +387,10 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     super::wgpu_renderer::SceneCallback {
                         geom: std::sync::Arc::new(geom),
                         size_px: super::wgpu_renderer::size_px(rect, ppp),
-                        msaa: gl_renderer::msaa_enabled(),
+                        msaa: viewport_poc::display::quality().msaa,
                         shade: gl_renderer::shading_enabled(),
+                        quality: viewport_poc::display::quality(),
+                        ppp,
                     },
                 ));
             } else {
@@ -852,47 +854,27 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                             continue;
                         };
                         let t = normalize(mag, max_mag);
-                        let [r, g, b] = magnitude_color(t);
+                        let [r, g, b] = viewport_poc::display::contour_color(t);
                         let col = egui::Color32::from_rgb(r, g, b);
                         let radius = (5.0 + t * 4.0) as f32;
                         painter.circle_filled(scr(&p, rect), radius, col);
                     }
                 }
-                // Legend
+                // Legend (render-quality step: active colour map, ticked
+                // scale in display units).
                 if max_mag > 0.0 {
-                    let ly = rect.min.y + 20.0;
-                    let lx = rect.max.x - 180.0;
-                    painter.text(
-                        egui::pos2(lx, ly),
-                        egui::Align2::LEFT_TOP,
-                        format!("|u| max = {}", fmt_eng(max_mag)),
-                        egui::FontId::proportional(11.0),
-                        pal.label,
-                    );
-                    for j in 0..40 {
-                        let t = j as f64 / 39.0;
-                        let [r, g, b] = magnitude_color(t);
-                        painter.line_segment(
-                            [
-                                egui::pos2(lx + j as f32 * 3.0, ly + 20.0),
-                                egui::pos2(lx + j as f32 * 3.0, ly + 30.0),
-                            ],
-                            egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(r, g, b)),
-                        );
-                    }
-                    painter.text(
-                        egui::pos2(lx, ly + 32.0),
-                        egui::Align2::LEFT_TOP,
-                        "0",
-                        egui::FontId::proportional(9.0),
-                        pal.label,
-                    );
-                    painter.text(
-                        egui::pos2(lx + 120.0, ly + 32.0),
-                        egui::Align2::LEFT_TOP,
-                        format!("{}", fmt_eng(max_mag)),
-                        egui::FontId::proportional(9.0),
-                        pal.label,
+                    let units = app
+                        .project
+                        .model
+                        .as_ref()
+                        .map(|m| m.settings().units)
+                        .unwrap_or_default();
+                    draw_contour_legend(
+                        &painter,
+                        rect,
+                        &trf!("Displacement |u| ({})", "位移 |u|（{}）", units.label(Quantity::Length)),
+                        units.to_display(Quantity::Length, max_mag),
+                        pal,
                     );
                 }
             }
@@ -1057,12 +1039,14 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 let Some(p) = app.camera.project(pos, w, h) else {
                     continue;
                 };
-                painter.text(
+                super::labels::text(
+                    &painter,
                     scr(&p, rect) + egui::vec2(8.0, 0.0),
                     egui::Align2::LEFT_CENTER,
                     format!("N{}", scene.node_ids[i].0),
                     egui::FontId::proportional(10.0),
                     pal.label,
+                    super::labels::PRIO_ID,
                 );
             }
         }
@@ -1085,15 +1069,20 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 let Some(p) = app.camera.project(mpos, w, h) else {
                     continue;
                 };
-                painter.text(
+                super::labels::text(
+                    &painter,
                     scr(&p, rect) + egui::vec2(0.0, -8.0),
                     egui::Align2::CENTER_BOTTOM,
                     format!("M{}", mid.0),
                     egui::FontId::proportional(10.0),
                     pal.label,
+                    super::labels::PRIO_ID,
                 );
             }
         }
+
+        // ── Label layer: plates + overlap avoidance (render quality) ──
+        super::labels::flush(&painter, pal.legend_bg, pal.legend_border);
 
         // ── Help text ──
         painter.text(
@@ -2229,6 +2218,70 @@ fn boundary_body(
             *close = true;
         }
     });
+}
+
+/// Horizontal colour-map legend with "nice" ticks (top-right of the
+/// viewport): `max` is already in display units.
+pub(crate) fn draw_contour_legend(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    title: &str,
+    max: f64,
+    pal: ViewportPalette,
+) {
+    let w = 200.0;
+    let bar_h = 10.0;
+    let origin = egui::pos2(rect.max.x - w - 24.0, rect.min.y + 16.0);
+    let frame = egui::Rect::from_min_size(origin - egui::vec2(8.0, 6.0), egui::vec2(w + 16.0, 56.0));
+    painter.rect_filled(frame, 4.0, pal.legend_bg);
+    painter.rect_stroke(frame, 4.0, egui::Stroke::new(1.0_f32, pal.legend_border), egui::StrokeKind::Inside);
+    painter.text(origin, egui::Align2::LEFT_TOP, title, egui::FontId::proportional(11.0), pal.label);
+    let bar = egui::Rect::from_min_size(origin + egui::vec2(0.0, 17.0), egui::vec2(w, bar_h));
+    let n = 64;
+    for j in 0..n {
+        let t = (j as f64 + 0.5) / n as f64;
+        let [r, g, b] = viewport_poc::display::contour_color(t);
+        let x0 = bar.min.x + w * j as f32 / n as f32;
+        let x1 = bar.min.x + w * (j + 1) as f32 / n as f32 + 0.5;
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(x0, bar.min.y), egui::pos2(x1, bar.max.y)),
+            0.0,
+            egui::Color32::from_rgb(r, g, b),
+        );
+    }
+    for v in viewport_poc::display::legend_ticks(max, 4) {
+        let x = bar.min.x + w * (v / max).clamp(0.0, 1.0) as f32;
+        painter.line_segment(
+            [egui::pos2(x, bar.max.y), egui::pos2(x, bar.max.y + 4.0)],
+            egui::Stroke::new(1.0_f32, pal.label),
+        );
+        painter.text(
+            egui::pos2(x, bar.max.y + 5.0),
+            egui::Align2::CENTER_TOP,
+            fmt_tick(v),
+            egui::FontId::proportional(9.0),
+            pal.label,
+        );
+    }
+    painter.text(
+        egui::pos2(bar.max.x, bar.min.y - 1.0),
+        egui::Align2::RIGHT_BOTTOM,
+        format!("max {}", fmt_eng(max)),
+        egui::FontId::proportional(9.0),
+        pal.label,
+    );
+}
+
+/// Compact tick label (`0`, `2.5`, `0.004`, `1.2e-5`).
+fn fmt_tick(v: f64) -> String {
+    if v == 0.0 {
+        "0".into()
+    } else if (1e-3..1e4).contains(&v.abs()) {
+        let s = format!("{v:.4}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        format!("{v:.1e}")
+    }
 }
 
 #[cfg(test)]

@@ -883,7 +883,15 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             continue;
         }
         labels.push(at);
-        painter.text(at, egui::Align2::CENTER_BOTTOM, format!("{:.0}", t / 1e3), font.clone(), col);
+        crate::ui::labels::text(
+            painter,
+            at,
+            egui::Align2::CENTER_BOTTOM,
+            format!("{:.0}", t / 1e3),
+            font.clone(),
+            col,
+            crate::ui::labels::PRIO_VALUE,
+        );
     }
     painter.text(
         egui::pos2(rect.left() + 12.0, rect.top() + 12.0),

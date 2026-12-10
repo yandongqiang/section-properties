@@ -18,6 +18,8 @@ pub mod frametime;
 pub mod vtable;
 pub mod gl_renderer;
 pub mod jobs;
+pub mod labels;
+pub mod quality;
 pub mod wgpu_renderer;
 pub mod icons;
 pub mod inspector;

@@ -60,3 +60,23 @@
 {"en": "Partial: linear profile only (uniform + gradient); no multi-point / self-equilibrating part.", "zh": "部分实现：仅线性分布（均匀 + 梯度）；不含多点 / 自平衡部分。"}
 {"en": "Steps are log-uniform from min(1 d, D/n) to the stage duration D, plus each stage's additional steps. Method: Bažant step-by-step (midpoint rule), J(t,τ) = 1/E(τ) + φ(t,τ)/E28; first-order in the step size.", "zh": "时间步在 min(1 d, D/n) 至阶段持续时间 D 之间按对数均匀划分，并加上各阶段的附加步。方法：Bažant 逐步法（中点法则），J(t,τ) = 1/E(τ) + φ(t,τ)/E28；对步长为一阶精度。"}
 {"en": "auto", "zh": "自动"}
+{"en": "wgpu renderer only (skipped by the OpenGL fallback)", "zh": "仅 wgpu 渲染器（OpenGL 备用渲染器跳过）"}
+{"en": "Thick lines (round caps / joins)", "zh": "粗线（圆端头 / 圆连接）"}
+{"en": "Line width (px)", "zh": "线宽（像素）"}
+{"en": "Enhanced lighting (smooth normals, hemisphere + key light)", "zh": "增强光照（平滑法线、半球环境光 + 主光源）"}
+{"en": "Real section shapes (PSC box, I, tube…)", "zh": "真实截面形状（PSC 箱梁、工字形、圆管…）"}
+{"en": "Solid + feature edges", "zh": "实体 + 特征边线"}
+{"en": "Ambient occlusion (SSAO)", "zh": "环境光遮蔽（SSAO）"}
+{"en": "Label plates + overlap avoidance", "zh": "标签底板 + 避让重叠"}
+{"en": "off", "zh": "关"}
+{"en": "Node size", "zh": "节点大小"}
+{"en": "Colour map", "zh": "色带"}
+{"en": "Defaults", "zh": "默认值"}
+{"en": "Classic look", "zh": "经典外观"}
+{"en": "The look before the render-quality step", "zh": "画质提升之前的外观"}
+{"en": "OpenGL fallback active: thick lines, edges and SSAO are not drawn.", "zh": "当前为 OpenGL 备用渲染器：不绘制粗线、特征边线和 SSAO。"}
+{"en": "Render Quality", "zh": "画质"}
+{"en": "Render quality", "zh": "画质"}
+{"en": "Viridis (perceptually uniform)", "zh": "Viridis（感知均匀）"}
+{"en": "Turbo", "zh": "Turbo"}
+{"en": "Classic rainbow", "zh": "经典彩虹"}

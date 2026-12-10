@@ -324,17 +324,9 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         {
             app.execute_command(Command::ToggleShading, ctx);
         }
-        let mut msaa = gl_renderer::msaa_enabled();
-        if ui
-            .add_enabled(
-                app.command_is_enabled(Command::ToggleMsaa),
-                egui::Checkbox::new(&mut msaa, tr("MSAA (4\u{d7})")),
-            )
-            .on_hover_text(tr("Multisampled anti-aliasing on the offscreen target"))
-            .changed()
-        {
-            app.execute_command(Command::ToggleMsaa, ctx);
-        }
+        ui.separator();
+        ui.label(theme::header(tr("Render quality")));
+        super::quality::settings_ui(app, ui);
         ui.separator();
         ui.label(theme::header(tr("Standard views")));
         for view in StandardView::ALL {
