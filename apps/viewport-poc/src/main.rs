@@ -326,6 +326,11 @@ impl eframe::App for ViewportApp {
         let _frame_timer = ui::frametime::FrameTimer::start();
         if ui::frametime::continuous() {
             ctx.request_repaint();
+            // SP_SPIN=1: orbit the camera a little every frame (frame-time
+            // benchmark of camera-only redraws).
+            if ui::frametime::spin() {
+                self.camera.orbit(0.01, 0.0);
+            }
         }
         ui::theme::apply_theme(ctx, self.dark_mode);
 
@@ -739,7 +744,33 @@ fn main() -> eframe::Result {
                         let _ = m.add_member(ids[k], ids[k + cols]);
                     }
                 }
+                // NX_BIG_RESULT=1: fix the first row, load every node and
+                // solve, then show the moment diagrams of all members
+                // (frame-time with result overlays).
+                let with_result = std::env::var("NX_BIG_RESULT").as_deref() == Ok("1");
+                if with_result {
+                    for (k, &id) in ids.iter().enumerate() {
+                        if k < cols {
+                            let _ = m.set_support(id, viewport_poc::edit_model::SupportSpec::fixed());
+                        } else {
+                            let _ = m.set_nodal_load(
+                                id,
+                                viewport_poc::edit_model::NodalLoadSpec { fy: -1000.0, ..Default::default() },
+                            );
+                        }
+                    }
+                }
                 app.project.load_model(format!("Grid {n}"), m);
+                if with_result {
+                    // Large grid: conjugate gradient (no size cap, small memory).
+                    app.project.set_solver_backend(viewport_poc::app_state::SolverBackend::Cg);
+                    if let Err(e) = app.project.solve() {
+                        eprintln!("[NX_BIG] solve failed: {e}");
+                    }
+                    app.display.show_diagrams = true;
+                    app.display.diagram_moment = true;
+                    app.display.diagram_all_members = true;
+                }
                 app.rebuild_scene();
                 if std::env::var("NX_BIG_TABLE").as_deref() != Ok("0") {
                     app.open_table(ui::nx::panes::TableKind::Node);

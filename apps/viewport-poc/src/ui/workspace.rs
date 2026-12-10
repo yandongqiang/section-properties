@@ -107,7 +107,9 @@ pub fn show_center_workspace(app: &mut ViewportApp, ui: &mut egui::Ui) {
     // GUI optimisation round: this is the (non-closable) "Workspace" dock tab;
     // the Output / Table panes are separate dock tabs (`ui::dock`).
     match CentreContent::for_app(app.module, app.classic_chrome) {
-        CentreContent::Viewport => super::viewport::show_viewport(app, ui),
+        CentreContent::Viewport => {
+            super::frametime::timed("viewport", || super::viewport::show_viewport(app, ui))
+        }
         CentreContent::Analysis => show_analysis_content(app, ui),
         CentreContent::Results => show_results_content(app, ui),
     }
