@@ -102,6 +102,13 @@ pub fn tr(en: &str) -> &str {
     if is_zh() { zh(en).unwrap_or(en) } else { en }
 }
 
+/// Translation of a **table cell**: value tokens such as `linear`, `taut`,
+/// `yes`, enum labels or `BEAM` are translated; cells containing an ASCII
+/// digit (numbers, IDs, "CS1 …", user names with numbers) pass through.
+pub fn tr_cell(cell: &str) -> &str {
+    if cell.bytes().any(|b| b.is_ascii_digit()) { cell } else { tr(cell) }
+}
+
 /// Owned variant of [`tr`] for `String` labels.
 pub fn tr_string(en: impl AsRef<str>) -> String {
     tr(en.as_ref()).to_string()
@@ -211,6 +218,25 @@ mod tests {
             assert!(!en.is_empty() && !zh.is_empty(), "empty entry {en:?}");
             assert!(seen.insert(*en), "duplicate key {en:?}");
         }
+    }
+
+    /// GUI optimisation round (item 5): raw model values shown in tables /
+    /// widgets have Chinese entries, and `tr_cell` leaves numeric cells alone.
+    #[test]
+    fn value_tokens_are_translated_and_numbers_pass_through() {
+        let _g = LANG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        set_lang(Lang::Zh);
+        for v in [
+            "linear", "estimate", "exact", "Both", "Forward", "Backward", "Del", "BEAM", "taut", "slack",
+            "yes", "no", "auto", "OK", "sym.", "converged", "not converged",
+        ] {
+            assert_ne!(tr(v), v, "{v} has no Chinese entry");
+            assert_eq!(tr_cell(v), tr(v));
+        }
+        assert_eq!(tr_cell("CS1 segment"), "CS1 segment");
+        assert_eq!(tr_cell("3.4417e6"), "3.4417e6");
+        set_lang(Lang::En);
+        assert_eq!(tr_cell("linear"), "linear");
     }
 
     #[test]

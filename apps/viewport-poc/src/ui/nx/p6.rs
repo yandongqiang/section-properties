@@ -308,16 +308,16 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(330.0, 130.0))
         .dockable(ctx, egui::Id::unique("nx_p6_dyn"), trs(d.tool.label()))
         .open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled(ctx, |ui| {
             let c = &mut d.ctl;
             match d.tool {
                 DynTool::StructureType => {
                     ui.checkbox(&mut c.structure.self_weight_mass, tr("Convert self weight into masses (\u{3c1}\u{b7}A)"));
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Mass directions"));
                         dirs_combo(ui, "p6_st_dirs", &mut c.structure.mass_dirs);
                     });
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Mass matrix"));
                         ui.radio_value(&mut c.structure.consistent, true, tr("Consistent"));
                         ui.radio_value(&mut c.structure.consistent, false, tr("Lumped"));
@@ -367,7 +367,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         d.points_text = points_to_text(&c.spectra[i].points);
                         d.points_error = None;
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui.button(tr("Add GB 50011")).clicked() {
                             let p = Gb50011Params::default();
                             let id = c.next_spectrum_id();
@@ -438,21 +438,21 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                         });
                                     ui.end_row();
                                     ui.label(tr("Earthquake level"));
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         for (k, l) in [(GbLevel::Frequent, "Frequent"), (GbLevel::Fortification, "Fortification"), (GbLevel::Rare, "Rare")] {
                                             regen |= ui.radio_value(&mut p.level, k, trs(l)).changed();
                                         }
                                     });
                                     ui.end_row();
                                     ui.label(tr("Site class"));
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         for (i, l) in SITE_LABELS.iter().enumerate() {
                                             regen |= ui.radio_value(&mut p.site, i as u8, trs(*l)).changed();
                                         }
                                     });
                                     ui.end_row();
                                     ui.label(tr("Design group"));
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         for g in 1..=3u8 {
                                             regen |= ui.radio_value(&mut p.group, g, trs(g.to_string())).changed();
                                         }
@@ -481,14 +481,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                         ui.end_row();
                                     }
                                     ui.label(tr("Zoning Tg"));
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         for (i, l) in ["0.35", "0.40", "0.45"].iter().enumerate() {
                                             regen |= ui.radio_value(&mut p.tg_zone, i as u8, trs(*l)).changed();
                                         }
                                     });
                                     ui.end_row();
                                     ui.label(tr("Site class"));
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         for (i, l) in SITE_LABELS.iter().enumerate() {
                                             regen |= ui.radio_value(&mut p.site, i as u8, trs(*l)).changed();
                                         }
@@ -612,7 +612,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 });
                             ui.end_row();
                             ui.label(tr("Shift \u{3c3} (rad\u{b2}/s\u{b2})"));
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 let mut auto = e.shift.is_none();
                                 if ui.checkbox(&mut auto, tr("Auto")).changed() {
                                     e.shift = if auto { None } else { Some(0.0) };
@@ -650,7 +650,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.add(egui::DragValue::new(&mut b.n_modes).range(1..=100));
                             ui.end_row();
                             ui.label(tr("Load factor range"));
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.radio_value(&mut b.positive_only, true, tr("Positive only"));
                                 ui.radio_value(&mut b.positive_only, false, tr("Both"));
                             });
@@ -662,7 +662,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             for (i, t) in b.terms.iter_mut().enumerate() {
                                 case_combo(ui, ("p6_bk_c", i), &cases, &mut t.case);
                                 ui.add(egui::DragValue::new(&mut t.factor).speed(0.05));
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.radio_value(&mut t.constant, false, tr("Variable"));
                                     ui.radio_value(&mut t.constant, true, tr("Constant"));
                                 });
@@ -741,7 +741,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
             }
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if !matches!(d.tool, DynTool::VibrationModes | DynTool::BucklingModes) && ui.button(tr("OK")).clicked() {
                     apply = true;
                     close = true;

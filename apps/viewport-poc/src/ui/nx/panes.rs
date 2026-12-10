@@ -554,7 +554,7 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     }
     super::super::vtable::show(ui, ("nx_table", app.table_kind.label()), &header, rows.len(), |ui, r, c| {
         if let Some(cell) = rows[r].get(c) {
-            ui.label(theme::mono(cell));
+            ui.label(theme::mono(viewport_poc::i18n::tr_cell(cell)));
         }
     });
 }

@@ -223,7 +223,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(320.0, 140.0))
         .dockable(ctx, egui::Id::unique("nx_p5_load"), trs(d.tool.label()))
         .open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled(ctx, |ui| {
             let target = match d.tool {
                 LoadTool::SystemTemp => trf!("Load case: {case_name} (all elements)", "荷载工况：{case_name}（全部单元）"),
                 LoadTool::ComboType => "Load combination".to_string(),
@@ -246,7 +246,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.label(theme::small(tr("ΔT = final − initial acts on every element (α from its material).")));
                 }
                 LoadTool::ElementTemp => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Temperature change ΔT (K)"));
                         ui.add(egui::DragValue::new(&mut d.dt).speed(0.5));
                     });
@@ -270,7 +270,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.label(theme::small(tr("Linear gradient: free curvature α·ΔT/h (local axes).")));
                 }
                 LoadTool::SectionTemp => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Direction"));
                         ui.radio_value(&mut d.sec_dir, 1, tr("Local y"));
                         ui.radio_value(&mut d.sec_dir, 2, tr("Local z"));
@@ -364,7 +364,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     let earlier: Vec<(LoadCaseId, String)> = combos.iter().take(pos).cloned().collect();
                     let mut rm = None;
                     for (i, (cid, f)) in d.sub.iter_mut().enumerate() {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let name = earlier.iter().find(|x| x.0 .0 == *cid).map(|x| x.1.clone()).unwrap_or(format!("#{cid}"));
                             egui::ComboBox::from_id_salt(("p5_sub", i)).selected_text(trs(name)).show_ui(ui, |ui| {
                                 for (id, n) in &earlier {
@@ -386,7 +386,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.strong(tr("RS / moving-load terms"));
                     let mut rm = None;
                     for (i, t) in d.dyn_terms.iter_mut().enumerate() {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let name = dyn_cases
                                 .iter()
                                 .find(|x| x.0 == t.source && x.1 == t.id)
@@ -422,7 +422,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
             }
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let ok = match d.tool {
                     LoadTool::SystemTemp => true,
                     LoadTool::ComboType => d.combo.is_some(),

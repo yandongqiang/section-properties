@@ -291,7 +291,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if app.p9.pin_right {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0));
     }
-    win.dockable(ctx, egui::Id::unique(("nx_p9", d.tool.label())), trs(d.tool.label())).open(&mut open).show(ctx, |ui| {
+    win.dockable(ctx, egui::Id::unique(("nx_p9", d.tool.label())), trs(d.tool.label())).open(&mut open).show_scrolled(ctx, |ui| {
         ui.set_max_width(600.0);
         match d.tool {
             PscTool::Parameters => parameters_ui(ui, &mut d),
@@ -305,7 +305,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if d.tool != PscTool::Perform && ui.button(tr("Apply")).clicked() {
                 apply = true;
             }
@@ -380,13 +380,13 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
         combo_u8(ui, "p9_class", &mut p.class, &labels);
         ui.end_row();
         ui.label(tr("Construction"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut p.precast, true, tr("Precast"));
             ui.radio_value(&mut p.precast, false, tr("Cast-in-place / segmental"));
         });
         ui.end_row();
         ui.label(tr("Bending plane"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut p.axis, 1, tr("local y (Mz, Vy)"));
             ui.radio_value(&mut p.axis, 2, tr("local z (My, Vz)"));
         });
@@ -397,13 +397,13 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
         p.env = e + 1;
         ui.end_row();
         ui.label(tr("Member type"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut p.slab, tr("slab-type"));
             ui.checkbox(&mut p.external, tr("external tendons"));
         });
         ui.end_row();
         ui.label(tr("f'cu in construction"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut p.strength_by_age, tr("by concrete age: f'cu = βcc(t)·fcu,k"));
             ui.label(tr("cap βcc ≤"));
             ui.add(egui::DragValue::new(&mut p.strength_age_cap).speed(0.01).range(0.1..=1.5));
@@ -415,7 +415,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
         });
         ui.end_row();
         ui.label(tr("f'cu fixed / fcu,k (fallback)"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::DragValue::new(&mut p.construction_strength).speed(0.01).range(0.1..=1.5));
             ui.label(theme::small(tr("7.2.3: ≥ 0.8 at stressing — used when 'by age' is off or no TD material / stage age")));
             if reset(ui, p.construction_strength != 0.8) {
@@ -424,7 +424,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
         });
         ui.end_row();
         ui.label(tr("Tendon stress σp (7.1.5)"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut p.tendon_sigma_p, 0, trs(viewport_poc::psc_design::TENDON_SIGMA_P[0]));
             ui.radio_value(&mut p.tendon_sigma_p, 1, trs(viewport_poc::psc_design::TENDON_SIGMA_P[1]));
             ui.label(theme::small(if p.tendon_sigma_p == 0 {
@@ -438,7 +438,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
         });
         ui.end_row();
         ui.label(tr("Shear positions (5.2.8)"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut p.shear_positions, 0, tr("auto (clause positions)"));
             ui.radio_value(&mut p.shear_positions, 1, tr("every element end"));
             ui.label(tr("diaphragm half-width"));
@@ -451,7 +451,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
         });
         ui.end_row();
         ui.label(tr("Extra shear positions"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mut txt: String = p
                 .shear_extra
                 .iter()
@@ -487,7 +487,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
         ui.checkbox(&mut c.deflection, tr("Deflection"));
     });
     ui.separator();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.strong(tr("Code coefficients (JTG 3362-2018)"));
         if ui.button(tr("Reset all")).clicked() {
             p.coeffs = Default::default();
@@ -505,7 +505,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
         return;
     }
     let names: Vec<String> = model.materials().iter().map(|m| format!("{} {}", m.id.0, m.name)).collect();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Material"));
         egui::ComboBox::from_id_salt("p9_mat")
             .selected_text(trs(names.get(d.sel).cloned().unwrap_or_default()))
@@ -524,7 +524,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
     let table_grade = ConcreteDesign::is_table_grade(dm.fcu_k);
     egui::Grid::new("p9_mat_g").num_columns(2).show(ui, |ui| {
         ui.label(tr("Concrete class fcu,k (MPa)"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let before = dm.fcu_k;
             egui::ComboBox::from_id_salt("p9_grade")
                 .selected_text(format!("C{}", fmt_num(dm.fcu_k)))
@@ -597,7 +597,7 @@ fn rebar_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
         ui.label(theme::small(tr("No sections: define one in Properties → Section first.")));
         return;
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Section"));
         egui::ComboBox::from_id_salt("p9_sec")
             .selected_text(trs(secs.get(d.sel).map(|s| s.1.clone()).unwrap_or_default()))
@@ -654,7 +654,7 @@ fn rebar_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
 fn position_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel, sel: &[u32]) {
     ui.label(tr("Design elements (checked at both ends I / J, like Civil NX)"));
     ui.text_edit_multiline(&mut d.ids_text);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(!sel.is_empty(), egui::Button::new(trf!("Use selection ({})", "使用选择集（{}）", sel.len())))
             .clicked()
@@ -754,7 +754,7 @@ fn perform_ui(
         if d.data.precast { "precast" } else { "cast-in-place" },
         ENV[(d.data.env.clamp(1, 7) - 1) as usize]
     ));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button(tr("Perform Design")).clicked() {
             *perform = true;
         }

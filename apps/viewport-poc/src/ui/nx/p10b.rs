@@ -172,7 +172,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         if pin {
             win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0));
         }
-        win.dockable(ctx, egui::Id::unique("nx_p10b_backward"), tr("Backward Construction Stage Analysis")).open(&mut open).show(ctx, |ui| {
+        win.dockable(ctx, egui::Id::unique("nx_p10b_backward"), tr("Backward Construction Stage Analysis")).open(&mut open).show_scrolled(ctx, |ui| {
             ui.set_max_width(600.0);
             ui.label(theme::small(
                 tr("Linear dismantling from the completed-bridge state of an Unknown Load Factor group (base + Σx·PT): each cable \
@@ -311,7 +311,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 ui.end_row();
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button(tr("Save settings")).clicked() {
                     act.save = true;
                 }
@@ -418,7 +418,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0));
         }
         let stale = t.revision != rev;
-        win.dockable(ctx, egui::Id::unique("nx_p10b_tuning"), tr("Cable Force Tuning")).open(&mut open).show(ctx, |ui| {
+        win.dockable(ctx, egui::Id::unique("nx_p10b_tuning"), tr("Cable Force Tuning")).open(&mut open).show_scrolled(ctx, |ui| {
             ui.set_max_width(640.0);
             ui.label(theme::small(trf!(
                 "ULF '{}' ({}): adjust the factors of the unit pretension cases; responses = base + Σ x·influence (exact linear \
@@ -429,7 +429,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             if stale {
                 ui.colored_label(ui.visuals().warn_fg_color, tr("The model changed — reopen the tool to refresh the influence matrix."));
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Step"));
                 ui.add(egui::DragValue::new(&mut t.step).speed(0.001).range(1e-6..=10.0).max_decimals(6));
                 if reset(ui, t.step != STEP) {
@@ -458,7 +458,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         if t.picked[k] {
                             ui.add(egui::DragValue::new(&mut t.x[k]).speed(t.step).max_decimals(6));
                             ui.label(format!("{:+.4}", t.x[k] - t.solved[k]));
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if ui.small_button("−").clicked() {
                                     t.x[k] -= t.step;
                                 }
@@ -499,7 +499,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                 });
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(!stale, egui::Button::new(tr("Create load combination"))).on_hover_text(tr("base + Σ x·unknown with the tuned factors (undoable)")).clicked() {
                     act.tune_combo = true;
                 }

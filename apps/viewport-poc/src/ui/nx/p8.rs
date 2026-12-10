@@ -417,7 +417,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if app.p8.pin_right {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 120.0));
     }
-    win.dockable(ctx, egui::Id::unique(("nx_p8", d.tool.label())), trs(d.tool.label())).open(&mut open).show(ctx, |ui| {
+    win.dockable(ctx, egui::Id::unique(("nx_p8", d.tool.label())), trs(d.tool.label())).open(&mut open).show_scrolled(ctx, |ui| {
         ui.set_max_width(560.0);
         let tool = d.tool;
         match tool {
@@ -428,7 +428,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 } else {
                     d.data.boundary_groups.iter().map(|g| g.name.clone()).collect()
                 };
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button(tr("New")).clicked() {
                         let _ = d.store_text();
                         let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
@@ -458,7 +458,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 let v = if structure { &mut d.data.structure_groups } else { &mut d.data.boundary_groups };
                 if let Some(g) = v.get_mut(d.sel) {
                     ui.separator();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Name"));
                         ui.text_edit_singleline(&mut g.name);
                     });
@@ -480,7 +480,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             StageTool::LoadGroup => {
                 let names: Vec<String> = d.data.load_groups.iter().map(|g| g.name.clone()).collect();
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button(tr("New")).clicked() {
                         let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
                         d.data.load_groups.push(LoadGroup {
@@ -499,7 +499,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 if let Some(g) = d.data.load_groups.get_mut(d.sel) {
                     ui.separator();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Name"));
                         ui.text_edit_singleline(&mut g.name);
                     });
@@ -527,7 +527,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.checkbox(&mut c.creep, tr("Creep (step-by-step, full stress history)"));
                 ui.checkbox(&mut c.shrinkage, tr("Shrinkage (imposed strain increments)"));
                 ui.checkbox(&mut c.tendon_time_losses, tr("Tendon time-dependent losses (relaxation σl5, creep/shrinkage σl6)"));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(tr("Auto time steps per stage"));
                     ui.add(egui::DragValue::new(&mut c.auto_steps).range(1..=200));
                 });
@@ -581,7 +581,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if tool != StageTool::History && ui.button(tr("Apply")).clicked() {
                 apply = true;
             }
@@ -625,7 +625,7 @@ fn stages_ui(
     select: &mut Option<(ActiveResult, u32)>,
 ) {
     let names: Vec<String> = d.data.stages.iter().map(|s| s.name.clone()).collect();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button(tr("Add")).clicked() {
             let _ = d.store_text();
             let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
@@ -729,7 +729,7 @@ fn stages_ui(
         return;
     };
     ui.separator();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Name"));
         ui.text_edit_singleline(&mut s.name);
         ui.label(tr("Duration (d)"));
@@ -739,7 +739,7 @@ fn stages_ui(
                 .speed(1.0),
         );
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Additional steps (days from stage start)"));
         ui.text_edit_singleline(&mut d.steps_text);
     });
@@ -832,7 +832,7 @@ fn toggle(ui: &mut egui::Ui, v: &mut Vec<String>, g: &str) {
 
 fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
     let names: Vec<String> = d.data.td_materials.iter().map(|t| t.name.clone()).collect();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button(tr("Add")).clicked() {
             let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
             d.data.td_materials.push(TdMaterial {
@@ -859,7 +859,7 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
     let def = TdMaterial::default();
     let prov = t.provenance();
     ui.separator();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Name"));
         ui.text_edit_singleline(&mut t.name);
         egui::ComboBox::from_id_salt("p8_td_code")
@@ -977,7 +977,7 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
             tr("Formula (C.1.1 / C.2.1) instead of the staged Tables C.1.2 / C.2.2"),
         );
     } else {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr("Cement"));
             for (k, n) in ["SL", "N", "R", "RS"].iter().enumerate() {
                 ui.radio_value(&mut t.cement, k as u8, trs(*n));
@@ -1072,7 +1072,7 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
         .iter()
         .map(|t| t.name.clone())
         .collect();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button(tr("Add")).clicked() {
             let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
             d.data.tendons.properties.push(TendonProperty {
@@ -1108,12 +1108,12 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
     prov.extend(structural_analysis::prestress::DuctFrictionTable::provenance());
     let def = TendonProperty::default();
     ui.separator();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Name"));
         ui.text_edit_singleline(&mut t.name);
         ui.label(tr("Type: internal, post-tension"));
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Duct"));
         let before = t.duct;
         egui::ComboBox::from_id_salt("p8_duct")
@@ -1302,7 +1302,7 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
         tr("σl6: σpc includes the permanent loads (stage load-group cases on the final structure; default prestress only)"),
     )
     .on_hover_text(tr("JTG 3362 §6.2.7: \"the influence of member self-weight may be considered based on the fabrication conditions\""));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut t.low_relaxation, tr("Low relaxation strand"));
         ui.checkbox(&mut t.overstress, tr("Overstress jacking"));
         ui.label(tr("Batches m"));
@@ -1337,7 +1337,7 @@ fn tendon_profile_ui(
         .iter()
         .map(|t| t.name.clone())
         .collect();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button(tr("Add")).clicked() {
             let _ = d.store_text();
             let taken: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
@@ -1381,7 +1381,7 @@ fn tendon_profile_ui(
         return;
     };
     ui.separator();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Name"));
         ui.text_edit_singleline(&mut t.name);
         ui.label(tr("Property"));
@@ -1393,7 +1393,7 @@ fn tendon_profile_ui(
                 }
             });
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Eccentricity axis"));
         ui.radio_value(&mut t.axis, 1, tr("local y"));
         ui.radio_value(&mut t.axis, 2, tr("local z"));
@@ -1405,14 +1405,14 @@ fn tendon_profile_ui(
         );
         ui.radio_value(&mut t.curve, ProfileCurve::Straight, tr("Straight"));
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(tr("Jacking"));
         ui.radio_value(&mut t.jacking, 0, tr("Begin"));
         ui.radio_value(&mut t.jacking, 1, tr("End"));
         ui.radio_value(&mut t.jacking, 2, tr("Both"));
     });
     ui.label(tr("Assigned elements (ordered chain)"));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.text_edit_singleline(&mut d.ids_text);
         if ui
             .add_enabled(

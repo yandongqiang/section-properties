@@ -448,13 +448,42 @@ impl DialogHost {
     }
 }
 
+/// Widest a floating tool dialog may grow (points).
+pub const DIALOG_MAX_WIDTH: f32 = 680.0;
+
 /// Opt-in docking for a tool dialog window (see the module docs).
 pub trait DockableWindow: Sized {
     /// Apply docking to this window; call right before `.open()/.show()`.
     fn dockable(self, ctx: &egui::Context, id: Id, title: impl std::fmt::Display) -> Self;
+
+    /// `show` with the dialog body inside a vertical scroll area capped to
+    /// the window height (the window itself still sizes to its content —
+    /// egui's built-in window scroll would pin it to a fixed height).
+    fn show_scrolled<R>(
+        self,
+        ctx: &egui::Context,
+        add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> Option<egui::InnerResponse<Option<R>>>;
 }
 
 impl DockableWindow for egui::Window<'_> {
+    fn show_scrolled<R>(
+        self,
+        ctx: &egui::Context,
+        add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> Option<egui::InnerResponse<Option<R>>> {
+        // Title bar + frame margins ≈ 40 pt; the window's own max_height is
+        // screen − 150 (see `dockable`).
+        let max_h = (ctx.content_rect().height() - 190.0).max(180.0);
+        self.show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(max_h)
+                .auto_shrink([false, true])
+                .show(ui, add_contents)
+                .inner
+        })
+    }
+
     fn dockable(self, ctx: &egui::Context, id: Id, title: impl std::fmt::Display) -> Self {
         let mut host = DialogHost::load(ctx);
         if !host.seen_now.iter().any(|(i, _)| *i == id) {
@@ -470,7 +499,17 @@ impl DockableWindow for egui::Window<'_> {
         let rect = host.rect.filter(|(_, f)| *f + 1 >= frame).map(|(r, _)| r);
         host.store(ctx);
         if !docked {
-            return self;
+            // Item 5 (dialog layout pass): a floating tool dialog never
+            // outgrows the window — width capped, height capped below the
+            // ribbon with a vertical scroll bar instead of running off the
+            // bottom edge (or needing a horizontal scroll).
+            let screen = ctx.content_rect();
+            return self
+                .max_width((screen.width() - 40.0).clamp(320.0, DIALOG_MAX_WIDTH))
+                .max_height((screen.height() - 150.0).max(220.0))
+                // egui's default window height (420) would otherwise cap the
+                // scroll area; non-resizable windows still shrink to content.
+                .default_height((screen.height() - 150.0).max(220.0));
         }
         match rect {
             Some(r) if active == id => {
@@ -482,7 +521,6 @@ impl DockableWindow for egui::Window<'_> {
                     .constrain(false)
                     .anchor(egui::Align2::LEFT_TOP, r.min.to_vec2())
                     .fixed_size(r.size() - egui::vec2(12.0, 12.0))
-                    .scroll([true, true])
                     .frame(egui::Frame::NONE.fill(fill).inner_margin(6))
             }
             // Not selected, or the pane is hidden behind another tab: park.
@@ -605,5 +643,46 @@ mod tests {
         let (_, warn) = DockUi::load(&path);
         assert!(warn.is_none());
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod dialog_size_tests {
+    use super::DockableWindow;
+
+    fn window_height(n_lines: usize) -> f32 {
+        let ctx = egui::Context::default();
+        let mut h = 0.0;
+        for _ in 0..12 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))),
+                ..Default::default()
+            };
+            crate::ui::discard_output(ctx.run_ui(input, |root| {
+                let ctx = root.ctx().clone();
+                let r = egui::Window::new("t")
+                    .id(egui::Id::unique("size_test"))
+                    .resizable(false)
+                    .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0))
+                    .dockable(&ctx, egui::Id::unique("size_test"), "t")
+                    .show_scrolled(&ctx, |ui| {
+                        for i in 0..n_lines {
+                            ui.label(format!("line {i}"));
+                        }
+                    });
+                h = r.map(|r| r.response.rect.height()).unwrap_or(0.0);
+            }));
+        }
+        h
+    }
+
+    /// Floating dialogs size to their content up to the cap below the
+    /// ribbon (long ones scroll instead of running off-screen).
+    #[test]
+    fn floating_dialog_height_follows_content_up_to_the_cap() {
+        let short = window_height(3);
+        let long = window_height(200);
+        assert!(short < 200.0, "short dialog {short}");
+        assert!(long > 600.0 && long <= 900.0 - 110.0, "long dialog {long}");
     }
 }

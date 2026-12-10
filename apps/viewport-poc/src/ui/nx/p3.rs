@@ -535,7 +535,7 @@ fn psc_editor(ui: &mut egui::Ui, id: &str, u: UnitSystem, p: &mut PscParams, kin
             });
     });
     if p.kind == PscKind::NCell {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr("Cells"));
             ui.add_enabled(!kind_fixed, egui::DragValue::new(&mut p.cells).range(1..=20));
         });
@@ -591,7 +591,7 @@ fn pair_editor(ui: &mut egui::Ui, id: &str, u: UnitSystem, i: &mut SectionShape,
                 }
                 SectionShape::Psc(p) => {
                     if p.kind == PscKind::NCell {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(tr("Cells"));
                             ui.add(egui::DragValue::new(&mut p.cells).range(1..=20));
                         });
@@ -610,7 +610,7 @@ fn pair_editor(ui: &mut egui::Ui, id: &str, u: UnitSystem, i: &mut SectionShape,
 }
 
 fn var_row(ui: &mut egui::Ui, label: &str, v: &mut Variation) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(trs(label));
         for x in Variation::ALL {
             ui.radio_value(v, x, trs(x.label()));
@@ -627,7 +627,7 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
     let (mut ok, mut apply, mut cancel) = (false, false, false);
     let title = match d.editing {
         Some(id) => trf!("Material Data — {}", "材料数据 — {}", id.0),
-        None => "Material Data — new".into(),
+        None => tr("Material Data — new").to_string(),
     };
     egui::Window::new(title.clone())
         .id(egui::Id::unique("nx_p3_material"))
@@ -636,7 +636,7 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(300.0, 140.0))
         .dockable(ctx, egui::Id::unique("nx_p3_material"), title)
         .open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled(ctx, |ui| {
             egui::Grid::new("p3_mat_head").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
                 ui.label(tr("Material ID"));
                 ui.label(theme::mono(d.prop.id.0.to_string()));
@@ -645,7 +645,7 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.text_edit_singleline(&mut d.prop.name);
                 ui.end_row();
                 ui.label(tr("Type of Design"));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for k in MaterialType::ALL {
                         if ui.radio(d.prop.kind == k, trs(k.label())).clicked() && d.prop.kind != k {
                             d.prop.kind = k;
@@ -661,7 +661,7 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
             });
             ui.separator();
             if d.prop.kind != MaterialType::User {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.checkbox(&mut d.from_db, tr("Standard"));
                     ui.add_enabled_ui(d.from_db, |ui| {
                         egui::ComboBox::from_id_salt("p3_mat_std")
@@ -762,7 +762,7 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 d.prop.time_dependent = None;
             }
             if let Some(t) = d.prop.time_dependent.as_mut() {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(tr("Code"));
                     egui::ComboBox::from_id_salt("p3_td_code").selected_text(trs(t.model.clone())).show_ui(ui, |ui| {
                         for c in ["JTG 3362-2018", "CEB-FIP 1990", "CEB-FIP 2010", "ACI 209"] {
@@ -780,7 +780,7 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 );
             }
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ok = ui.button(tr("OK")).clicked();
                 apply = ui.button(tr("Apply")).clicked();
                 cancel = ui.button(tr("Cancel")).clicked();
@@ -826,7 +826,7 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
     let fem_running = app.p3.fem.as_ref().map(|j| (j.section, j.started.elapsed().as_secs()));
     let title = match d.editing {
         Some(id) => trf!("Section Data — {}", "截面数据 — {}", id.0),
-        None => "Section Data — new".into(),
+        None => tr("Section Data — new").to_string(),
     };
     egui::Window::new(title.clone())
         .id(egui::Id::unique("nx_p3_section"))
@@ -835,8 +835,8 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(280.0, 120.0))
         .dockable(ctx, egui::Id::unique("nx_p3_section"), title)
         .open(&mut open)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
+        .show_scrolled(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (t, l) in [
                     (SectionTab::DbUser, "DB/User"),
                     (SectionTab::Value, "Value"),
@@ -851,7 +851,7 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
             });
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Section ID"));
                 ui.label(theme::mono(
                     d.editing.map(|i| i.0).unwrap_or_else(|| app.project.model.as_ref().map(|m| m.next_section_id().0).unwrap_or(1)).to_string(),
@@ -863,7 +863,7 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 let ui = &mut cols[0];
                 match d.tab {
                     SectionTab::DbUser => {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.radio_value(&mut d.use_db, true, tr("DB"));
                             ui.radio_value(&mut d.use_db, false, tr("User"));
                         });
@@ -953,7 +953,7 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                         values_grid(ui, "p3_sec_vals", u, &v);
                         let can_refine = !matches!(shape, SectionShape::Value(_) | SectionShape::Tapered { .. });
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             match fem_running {
                                 Some((sid, secs)) => {
                                     ui.spinner();
@@ -975,7 +975,7 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
             });
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ok = ui.button(tr("OK")).clicked();
                 apply = ui.button(tr("Apply")).clicked();
                 cancel = ui.button(tr("Cancel")).clicked();
@@ -1033,8 +1033,8 @@ fn taper_group_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(300.0, 130.0))
         .dockable(ctx, egui::Id::unique("nx_p3_taper_group"), tr("Tapered Section Group"))
         .open(&mut open)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
+        .show_scrolled(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Group Name"));
                 ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(100.0));
                 ui.label(theme::small(trf!("Element list: {n_sel} selected element(s), must form one chain", "单元列表：已选择 {n_sel} 个单元，必须构成一条连续链")).color(ui.visuals().weak_text_color()));
@@ -1044,14 +1044,14 @@ fn taper_group_window(app: &mut ViewportApp, ctx: &egui::Context) {
             pair_editor(ui, "p3_tg", u, &mut i, &mut j);
             d.i = i;
             d.j = j;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Section shape variation: d(t) = d_i + (d_j − d_i)·t^n,  n ="));
                 ui.add(egui::DragValue::new(&mut d.exponent).speed(0.1).range(0.1..=10.0));
                 ui.checkbox(&mut d.symmetric, tr("Symmetric about mid-chain"));
             });
             var_row(ui, "Iyy variation", &mut d.y_var);
             var_row(ui, "Izz variation", &mut d.z_var);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {
                     ui.label(theme::small(tr("i-end")));
                     preview(ui, &d.i, 120.0);
@@ -1062,7 +1062,7 @@ fn taper_group_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 });
             });
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ok = ui.add_enabled(n_sel > 0, egui::Button::new(tr("Add"))).clicked();
                 close = ui.button(tr("Close")).clicked();
             });
@@ -1070,7 +1070,7 @@ fn taper_group_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.separator();
                 ui.label(tr("Defined groups"));
                 for (name, n) in &groups {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(theme::mono(trf!("{name}  ({n} elements)", "{name}（{n} 个单元）")));
                         if ui.small_button(tr("Delete")).clicked() {
                             delete = Some(name.clone());
@@ -1113,7 +1113,7 @@ fn assign_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(320.0, 160.0))
         .dockable(ctx, egui::Id::unique("nx_p3_assign"), tr("Assign Material / Section"))
         .open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled(ctx, |ui| {
             ui.label(theme::small(trf!("{n_sel} selected element(s)", "已选择 {n_sel} 个单元")).color(ui.visuals().weak_text_color()));
             let name = |list: &[(u32, String)], id: Option<u32>| {
                 id.and_then(|i| list.iter().find(|x| x.0 == i).map(|x| format!("{} {}", x.0, x.1)))
@@ -1140,7 +1140,7 @@ fn assign_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.end_row();
             });
             ui.label(theme::small(tr("Tip: drag a material or section from Works › Properties onto an element in the tree.")).color(ui.visuals().weak_text_color()));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 apply = ui.add_enabled(n_sel > 0, egui::Button::new(tr("Apply"))).clicked();
                 close = ui.button(tr("Close")).clicked();
             });
@@ -1383,7 +1383,7 @@ pub fn property_table(app: &mut ViewportApp, ui: &mut egui::Ui, materials: bool)
     let mut delete: Option<u32> = None;
     let mut edit: Option<u32> = None;
     let mut add = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         add = ui.button(trs(if materials { "Add Material…" } else { "Add Section…" })).clicked();
         ui.label(theme::small(tr("Click a white cell to edit · Edit… opens the dialog · Del refuses entries in use")).color(ui.visuals().weak_text_color()));
     });

@@ -145,7 +145,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(320.0, 140.0))
         .dockable(ctx, egui::Id::unique("nx_p4_boundary"), trs(d.tool.label()))
         .open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled(ctx, |ui| {
             let target = match d.tool {
                 BoundaryTool::EndOffset => trf!("{} selected element(s)", "已选 {} 个单元", members.len()),
                 BoundaryTool::ElasticLink => trf!("{} selected node(s) — first = i, second = j", "已选 {} 个节点 — 第一个 = i，第二个 = j", nodes.len()),
@@ -164,7 +164,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.end_row();
                         }
                     });
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Type"));
                         for k in SpringKind::ALL {
                             ui.radio_value(&mut d.kind, k, trs(k.label()));
@@ -177,7 +177,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         );
                     }
                     if d.tool == BoundaryTool::ElasticLink {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(tr("Ref. vector (local z)"));
                             for v in &mut d.ref_vec {
                                 ui.add(egui::DragValue::new(v).speed(0.1));
@@ -214,7 +214,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.label(theme::small(tr("Symmetric 6×6 stiffness (N/m, N, N·m/rad).")));
                 }
                 BoundaryTool::RigidLink => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("DOF"));
                         for (a, n) in DOF.iter().enumerate() {
                             ui.checkbox(&mut d.dofs[a], trs(*n));
@@ -223,7 +223,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.label(theme::small(tr("Exact master–slave rigid-body constraint: slave DOFs are eliminated (no penalty stiffness).")));
                 }
                 BoundaryTool::EndOffset => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Coordinate"));
                         ui.radio_value(&mut d.coord, OffsetCoord::Element, tr("Element (along axis)"));
                         ui.radio_value(&mut d.coord, OffsetCoord::Global, tr("Global vector"));
@@ -264,7 +264,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.label(theme::small(tr("Support value in every load case (legacy). Per-case settlement: Load › Specified Displacements.")));
                 }
                 BoundaryTool::NodeAxes => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Angle (deg) about X / Y / Z"));
                         for v in &mut d.angles {
                             ui.add(egui::DragValue::new(v).speed(1.0).range(-360.0..=360.0));
@@ -274,7 +274,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
             }
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let ok = match d.tool {
                     BoundaryTool::EndOffset => !members.is_empty(),
                     BoundaryTool::ElasticLink | BoundaryTool::RigidLink => nodes.len() >= 2,

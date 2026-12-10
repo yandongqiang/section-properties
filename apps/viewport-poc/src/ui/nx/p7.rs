@@ -336,7 +336,7 @@ impl ViewportApp {
 }
 
 pub(crate) fn comp_editor(ui: &mut egui::Ui, salt: &str, c: &mut CompSel) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         egui::ComboBox::from_id_salt((salt, "kind"))
             .selected_text(trs(KIND_LABELS[c.kind as usize]))
             .show_ui(ui, |ui| {
@@ -404,13 +404,13 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
 
         ui.label(tr("Pk (kN): L0 \u{2264} a \u{2192} P1, L0 \u{2265} b \u{2192} P2, linear between"));
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("a");
                 num(ui, &mut s.pk_span_lo, 0.5);
                 ui.label("m  P1");
                 num(ui, &mut s.pk_lo, 1.0);
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("b");
                 num(ui, &mut s.pk_span_hi, 0.5);
                 ui.label("m  P2");
@@ -445,7 +445,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         // overlapped the next row once the (Chinese) label column grew.
         ui.vertical(|ui| {
             for (row, chunk) in s.lane_factors.chunks_mut(4).enumerate() {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (k, v) in chunk.iter_mut().enumerate() {
                         ui.label(format!("{}:", row * 4 + k + 1));
                         num(ui, v, 0.01);
@@ -463,7 +463,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         ui.vertical(|ui| {
             let mut del = None;
             for (i, r) in s.longitudinal.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     num(ui, &mut r[0], 1.0);
                     ui.label("\u{2192}");
                     num(ui, &mut r[1], 0.005);
@@ -488,19 +488,19 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
 
         ui.label(tr("Impact \u{3bc} = a\u{b7}ln f \u{2212} b (f1 \u{2264} f \u{2264} f2)"));
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("a");
                 num(ui, &mut s.mu_a, 0.001);
                 ui.label("b");
                 num(ui, &mut s.mu_b, 0.001);
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("f1 (Hz)"));
                 num(ui, &mut s.mu_f_lo, 0.1);
                 ui.label(tr("\u{3bc} below"));
                 num(ui, &mut s.mu_lo, 0.01);
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(tr("f2 (Hz)"));
                 num(ui, &mut s.mu_f_hi, 0.1);
                 ui.label(tr("\u{3bc} above"));
@@ -534,7 +534,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         ui.label("");
         ui.end_row();
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(!s.is_default(), egui::Button::new(tr("Reset all to JTG D60-2015"))).clicked() {
             *s = JtgD60Settings::default();
         }
@@ -627,11 +627,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 140.0));
     }
     win.dockable(ctx, egui::Id::unique(("nx_p7_moving_r", d.tool.label())), trs(d.tool.label())).open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled(ctx, |ui| {
             let data = &mut d.data;
             match d.tool {
                 MovingTool::Code => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Moving load code"));
                         egui::ComboBox::from_id_salt("p7_code")
                             .selected_text(trs(data.code.label()))
@@ -657,7 +657,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         d.sel = i;
                         d.members_text = ids_to_text(&data.lanes[i].members);
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui.button(tr("Add lane")).clicked() {
                             let id = MovingLoadData::next_id(data.lanes.iter().map(|l| l.id));
                             let members = if selected_members.is_empty() {
@@ -693,7 +693,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.text_edit_singleline(&mut l.name);
                             ui.end_row();
                             ui.label(tr("Elements (travel order)"));
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if ui.text_edit_singleline(&mut d.members_text).changed() {
                                     match parse_ids(&d.members_text) {
                                         Ok(v) => {
@@ -778,19 +778,19 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     if let Some(v) = data.vehicles.get_mut(d.sel) {
                         ui.separator();
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(tr("Name"));
                             ui.text_edit_singleline(&mut v.name);
                         });
                         ui.label(theme::small(v.kind.label()));
                         match &mut v.kind {
                             VehicleKind::JtgLane { class } => {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.radio_value(class, JtgClass::I, trs(JtgClass::I.label()));
                                     ui.radio_value(class, JtgClass::II, trs(JtgClass::II.label()));
                                 });
                                 let mut l0: f64 = ctx.data(|m| m.get_temp(egui::Id::unique("p7_l0"))).unwrap_or(30.0);
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(tr("Preview for L0 (m)"));
                                     ui.add(egui::DragValue::new(&mut l0).speed(0.5).range(0.0..=2000.0));
                                 });
@@ -867,7 +867,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     if let Some(i) = new_sel {
                         d.sel = i;
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui
                             .add_enabled(!data.vehicles.is_empty() && !data.lanes.is_empty(), egui::Button::new(tr("Add case")))
                             .clicked()
@@ -922,7 +922,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             });
                             ui.end_row();
                             ui.label(tr("Loaded lanes min / max"));
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.add(egui::DragValue::new(&mut c.min_lanes).range(1..=8));
                                 ui.add(egui::DragValue::new(&mut c.max_lanes).range(1..=8));
                             });
@@ -933,7 +933,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.label(tr("Computed span L0"));
                             ui.vertical(|ui| {
                                 let mut auto = c.span <= 0.0;
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     if ui.radio_value(&mut auto, true, tr("Auto (longest span on the lanes)")).changed() {
                                         c.span = 0.0;
                                     }
@@ -942,7 +942,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                     }
                                 });
                                 if !auto {
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         ui.label("L0 (m)");
                                         ui.add(egui::DragValue::new(&mut c.span).speed(0.5).range(0.01..=5000.0));
                                     });
@@ -988,14 +988,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     match &mut ctl.impact {
                         ImpactMode::JtgMode => {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label(tr("Mode number"));
                                 ui.add(egui::DragValue::new(&mut ctl.impact_mode).range(1..=100));
                             });
                             ui.label(theme::small(tr("Needs Analysis \u{2192} Eigenvalue Analysis Control. Pick the vertical bending mode.")));
                         }
                         ImpactMode::JtgFrequency { f } => {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label(tr("f (Hz)"));
                                 ui.add(egui::DragValue::new(f).speed(0.05).range(0.01..=100.0));
                                 ui.label(theme::mono(format!(
@@ -1031,7 +1031,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 ui.selectable_value(&mut d.tr_case, *id, trs(n));
                             }
                         });
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.radio_value(&mut d.tr_max, true, tr("Max"));
                             ui.radio_value(&mut d.tr_max, false, tr("Min"));
                         });
@@ -1099,7 +1099,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.label(theme::small(e.as_str()).color(ui.visuals().warn_fg_color));
             }
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if !d.tool.is_result() {
                     apply = ui.button(tr("Apply")).clicked();
                     if ui.button(tr("OK")).clicked() {

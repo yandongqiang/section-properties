@@ -970,7 +970,7 @@ fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         .dockable(ctx, egui::Id::unique("nx_unit_dialog"), tr("Unit System"))
         .open(&mut open)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .show(ctx, |ui| {
+        .show_scrolled(ctx, |ui| {
             egui::Grid::new("nx_unit_grid")
                 .num_columns(2)
                 .spacing([16.0, 6.0])
@@ -1004,7 +1004,7 @@ fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                 theme::small(tr("The model is stored in SI; units change display and input only."))
                     .color(ui.visuals().weak_text_color()),
             );
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button(tr("OK")).clicked() {
                     ok = true;
                 }
@@ -1034,7 +1034,7 @@ fn unit_radio<T: Copy + PartialEq>(
     all: &[T],
     sym: impl Fn(T) -> &'static str,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for &u in all {
             ui.radio_value(value, u, trs(sym(u)));
         }
@@ -1043,7 +1043,7 @@ fn unit_radio<T: Copy + PartialEq>(
 
 fn vec_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3) {
     ui.label(trs(label));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for c in v.iter_mut() {
             ui.add(egui::DragValue::new(c).speed(0.1).max_decimals(6));
         }
@@ -1066,8 +1066,8 @@ fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         .dockable(ctx, egui::Id::unique("nx_ucs_dialog"), tr("Define UCS"))
         .open(&mut open)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
+        .show_scrolled(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.radio_value(&mut d.three_points, false, tr("X-Y plane: origin + angle"));
                 ui.radio_value(&mut d.three_points, true, tr("Three points"));
             });
@@ -1089,7 +1089,7 @@ fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                 });
             ui.checkbox(&mut d.activate, tr("Switch display / input to UCS"));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ok = ui.button(tr("OK")).clicked();
                 cancel = ui.button(tr("Cancel")).clicked();
                 reset = ui.button(tr("Reset to GCS")).clicked();
@@ -1153,7 +1153,7 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(260.0, 140.0))
         .dockable(ctx, egui::Id::unique("nx_op_window"), tr("Node / Element"))
         .open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled(ctx, |ui| {
             egui::ComboBox::from_id_salt("nx_op_kind")
                 .width(240.0)
                 .selected_text(trs(st.op.label()))
@@ -1168,7 +1168,7 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
             );
             ui.separator();
             if st.op.copyable() {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.radio_value(&mut st.copy, false, tr("Move"));
                     ui.radio_value(&mut st.copy, true, tr("Copy"));
                     if st.copy && !matches!(st.op, ModelOp::MirrorNodes | ModelOp::MirrorElements) {
@@ -1184,7 +1184,7 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
                     op_params(ui, &mut st, &lu);
                 });
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 apply = ui.button(tr("Apply")).clicked();
                 close = ui.button(tr("Close")).clicked();
             });
@@ -1200,7 +1200,7 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
         ModelOp::CreateNodes => {
             vec_row(ui, &trf!("Coordinates ({lu})", "坐标（{lu}）"), &mut st.vec);
             ui.label(tr("Copies"));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut st.copy, "");
                 ui.add_enabled(st.copy, egui::DragValue::new(&mut st.times).range(1..=1000));
             });
@@ -1252,7 +1252,7 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             );
             ui.end_row();
             ui.label(tr("Scope"));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.radio_value(&mut st.merge_all, true, tr("All nodes"));
                 ui.radio_value(&mut st.merge_all, false, tr("Selected nodes"));
             });
@@ -1295,13 +1295,13 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             ui.checkbox(&mut st.reverse, tr("Reverse (swap i / j)"));
             ui.end_row();
             ui.checkbox(&mut st.set_beta, tr("Beta angle β (°)"));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add_enabled(st.set_beta, egui::DragValue::new(&mut st.beta).speed(1.0).range(-180.0..=180.0));
                 ui.label(theme::small(tr("Civil NX: β = 0 → local z up (section depth vertical)")));
             });
             ui.end_row();
             ui.checkbox(&mut st.set_ref_vec, tr("Reference vector (solver, local x-y plane)"));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for c in st.ref_vec.iter_mut() {
                     ui.add_enabled(st.set_ref_vec, egui::DragValue::new(c).speed(0.1));
                 }
@@ -1314,7 +1314,7 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             );
             ui.end_row();
             ui.checkbox(&mut st.set_releases, tr("End releases"));
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(st.set_releases, |ui| {
                     for (k, name) in ["i-Rx", "i-Ry", "i-Rz"].iter().enumerate() {
                         ui.checkbox(&mut st.releases[k], trs(*name));
@@ -1351,7 +1351,7 @@ fn copy_attrs_row(ui: &mut egui::Ui, st: &mut ModelOpState) {
 
 fn axis_row(ui: &mut egui::Ui, label: &str, axis: &mut Axis, plane: bool) {
     ui.label(trs(label));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for a in Axis::ALL {
             ui.radio_value(axis, a, trs(if plane { a.plane_label() } else { a.label() }));
         }
@@ -1382,7 +1382,7 @@ fn query_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_width(420.0)
         .dockable(ctx, egui::Id::unique("nx_query_window"), tr("Query"))
         .open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled(ctx, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
@@ -1458,7 +1458,7 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
 
     // New row (above the table, so it stays reachable however long the
     // table is).
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::small(tr("new")));
         let n_inputs = if nodes { 3 } else { 2 };
         for (k, field) in new_row.iter_mut().enumerate().take(n_inputs) {
@@ -1531,7 +1531,7 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
                 });
             }
         } else {
-            ui.label(theme::mono(text).color(weak));
+            ui.label(theme::mono(viewport_poc::i18n::tr_cell(text)).color(weak));
         }
     });
     app.p2.new_row = new_row;
