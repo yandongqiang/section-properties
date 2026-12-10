@@ -44,6 +44,8 @@ impl ViewportApp {
         Self {
             project: Project::empty(),
             scene: None,
+            scene_gen: 0,
+            geom_cache: Default::default(),
             camera: Camera3D::default(),
             selected: SelectionSet::default(),
             selection: SelectionState::None,
@@ -267,6 +269,7 @@ impl ViewportApp {
 
     /// Rebuild the viewport scene from the current edit model.
     pub(crate) fn rebuild_scene(&mut self) {
+        self.scene_gen = self.scene_gen.wrapping_add(1);
         if let Some(ref model) = self.project.model {
             self.scene = Some(ViewportScene::from_edit_model(model));
             if let Some(ref s) = self.scene {
@@ -1197,6 +1200,7 @@ impl ViewportApp {
         }
         self.project.clear();
         self.scene = None;
+        self.scene_gen = self.scene_gen.wrapping_add(1);
         self.clear_selection();
         self.project_path = None;
         self.saved_fingerprint = None;

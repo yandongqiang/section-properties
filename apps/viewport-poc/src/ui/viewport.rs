@@ -127,6 +127,32 @@ fn click_select(mods: egui::Modifiers) -> ClickSelect {
 /// scope the viewport, the workspace tab bar and the output dock to the centre
 /// region.  This is the only change to this file; the drawing order and colours
 /// are otherwise unchanged.
+/// The viewport's GPU frame geometry through the geometry cache: the scene
+/// mesh and selection overlay are rebuilt only when their inputs changed;
+/// camera-only changes reuse both.
+pub(crate) fn frame_geometry(
+    cache: &mut gl_renderer::GeomCache,
+    app: &ViewportApp,
+    scene: &viewport_poc::scene::ViewportScene,
+    aspect: f64,
+    pixels_per_point: f32,
+    pal: ViewportPalette,
+) -> gl_renderer::GlGeometry {
+    let show_base = app.display.mode != ResultViewMode::Deformed || app.display.show_undeformed;
+    let inputs = gl_renderer::GeomInputs {
+        scene,
+        scene_gen: app.scene_gen,
+        display: &app.display,
+        selected: &app.selected,
+        result: app.analysis_result(),
+        show_base,
+        pixels_per_point,
+        pal,
+        quality: viewport_poc::display::quality(),
+    };
+    cache.geometry(&inputs, &app.camera, aspect)
+}
+
 pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
     // Surface any one-shot GPU-renderer message (e.g. a runtime fallback).
     if let Some(msg) = gl_renderer::take_message() {
@@ -137,6 +163,15 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
     // the light/dark toggle, re-read every frame so a theme switch is
     // immediate in both renderers.
     let pal = ViewportPalette::for_theme(app.dark_mode);
+    // Fine-grained probe laps (only when SP_FRAMETIME=1; no clock reads
+    // otherwise).
+    let mut tp = super::frametime::enabled().then(std::time::Instant::now);
+    let mut lap = |name: &'static str| {
+        if let Some(t) = tp.as_mut() {
+            super::frametime::record(name, t.elapsed());
+            *t = std::time::Instant::now();
+        }
+    };
 
     // P6: animated mode shapes — the deformation scale oscillates.
     {
@@ -326,6 +361,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             viewport_context_menu(app, ui, menu_target);
         });
 
+        lap("vp_input");
         let Some(scene) = &app.scene else {
             painter.text(
                 rect.center(),
@@ -369,17 +405,13 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         let use_gpu = gl_renderer::mode() == RenderMode::Gpu;
 
         if use_gpu {
-            let geom = gl_renderer::GlGeometry::build(
-                &app.camera,
-                scene,
-                &app.display,
-                &app.selected,
-                app.analysis_result(),
-                show_base,
-                w / h,
-                ctx.pixels_per_point(),
-                pal,
-            );
+            // The cache lives in the app; take it out for the build so the
+            // inputs can borrow the rest of the app immutably.
+            let mut cache = std::mem::take(&mut app.geom_cache);
+            let geom = super::frametime::timed("geom_build", || {
+                frame_geometry(&mut cache, app, scene, w / h, ctx.pixels_per_point(), pal)
+            });
+            app.geom_cache = cache;
             if gl_renderer::backend() == Some(gl_renderer::GpuBackend::Wgpu) {
                 let ppp = ctx.pixels_per_point();
                 painter.add(eframe::egui_wgpu::Callback::new_paint_callback(
@@ -442,6 +474,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
 
+        lap("vp_gpu");
         // ── Depth-sort members ──
         let order: Vec<usize> = (0..scene.n_members()).collect();
 
@@ -479,6 +512,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // ── Draw undeformed nodes (software renderer only) ──
         if show_base && !use_gpu {
+            let node_q = viewport_poc::display::quality();
             for (i, &pos) in scene.node_positions.iter().enumerate() {
                 if app.display.is_node_hidden(scene.node_ids[i]) {
                     continue;
@@ -490,7 +524,10 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     continue;
                 };
                 let is_sel = app.selected.contains_node(scene.node_ids[i]);
-                let r = if is_sel { 7.0 } else { 5.0 };
+                if !is_sel && !node_q.show_nodes {
+                    continue;
+                }
+                let r = if is_sel { node_q.node_px * 0.8 + 1.0 } else { node_q.node_px * 0.5 };
                 let col = if is_sel { pal.selected } else { pal.node };
                 painter.circle_filled(scr(&p, rect), r, col);
             }
@@ -988,6 +1025,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                             }
                         }
 
+        lap("vp_soft");
         // ── Internal-force diagrams (N / V / M) ──
         // Software: the full painter diagram (polylines, hatching, labels,
         // legend).  GPU: the 3-D depth-tested line strips are emitted by the
@@ -998,13 +1036,18 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             super::diagrams::show_diagrams(app, scene, rect, &painter);
         }
 
+        lap("vp_diag_labels");
         // ── P7: traffic lanes, influence line, envelope, tracer ──
         super::nx::p7::draw_overlays(app, rect, &painter, w, h);
+        lap("ov_p7");
         // ── P8: stage elements, tendon profiles ──
         super::nx::p8::draw_overlays(app, rect, &painter, w, h);
+        lap("ov_p8");
         super::nx::p9::draw_overlays(app, rect, &painter, w, h);
+        lap("ov_p9");
         super::nx::p10::draw_overlays(app, rect, &painter, w, h);
 
+        lap("vp_nx_overlays");
         // ── Draw local axes for selected member (Software only; GPU triads) ──
         if !use_gpu
             && let (Some(mid), Some(result)) =
@@ -1081,9 +1124,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
 
+        lap("vp_labels");
         // ── Label layer: plates + overlap avoidance (render quality) ──
         super::labels::flush(&painter, pal.legend_bg, pal.legend_border);
 
+        lap("vp_label_flush");
         // ── Help text ──
         painter.text(
             rect.min + egui::vec2(10.0, rect.height() - 10.0),
@@ -2447,5 +2492,156 @@ mod tests {
         assert_eq!(click_select(mods(false, false, true)), ClickSelect::Add);
         // Shift wins when both are held (matches the click handler's order).
         assert_eq!(click_select(mods(false, true, true)), ClickSelect::Toggle);
+    }
+}
+
+#[cfg(test)]
+mod geom_cache_tests {
+    use super::*;
+    use viewport_poc::edit_model::{EditModel, NodeId};
+    use viewport_poc::persistence;
+    use viewport_poc::selection::SelectionState;
+    use viewport_poc::units::{ForceUnit, LengthUnit, UnitSystem};
+
+    fn app() -> ViewportApp {
+        let mut app = ViewportApp::new(
+            persistence::AppSettings::default(),
+            std::env::temp_dir().join("sp-geomcache-test-settings.json"),
+            None,
+        );
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        let c = m.add_node(4.0, 3.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.add_member(b, c).unwrap();
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+        app.project.load_model("t".into(), m);
+        app.rebuild_scene();
+        app
+    }
+
+    /// One viewport frame through the real cache path.
+    fn frame(app: &mut ViewportApp) -> gl_renderer::GlGeometry {
+        let mut cache = std::mem::take(&mut app.geom_cache);
+        let scene = app.scene.take().expect("scene");
+        let g = frame_geometry(&mut cache, app, &scene, 1.5, 1.0, ViewportPalette::dark());
+        app.scene = Some(scene);
+        app.geom_cache = cache;
+        g
+    }
+
+    fn builds(app: &ViewportApp) -> (u64, u64) {
+        (app.geom_cache.mesh_builds, app.geom_cache.overlay_builds)
+    }
+
+    #[test]
+    fn camera_only_changes_rebuild_nothing() {
+        let mut app = app();
+        let g0 = frame(&mut app);
+        assert_eq!(builds(&app), (1, 1));
+        for k in 0..20 {
+            app.camera.orbit(0.05, 0.01);
+            app.camera.zoom(if k % 2 == 0 { 0.9 } else { 1.1 });
+            app.camera.pan(3.0, -2.0);
+            let g = frame(&mut app);
+            // The very same cached meshes are shared, only the matrix moved.
+            assert!(std::sync::Arc::ptr_eq(&g.mesh, &g0.mesh));
+            assert!(std::sync::Arc::ptr_eq(&g.overlay, &g0.overlay));
+        }
+        assert_eq!(builds(&app), (1, 1), "camera moves must not rebuild geometry");
+    }
+
+    #[test]
+    fn selection_change_rebuilds_only_the_overlay() {
+        let mut app = app();
+        let g0 = frame(&mut app);
+        app.select_only(SelectionState::Node(NodeId(1)));
+        let g1 = frame(&mut app);
+        assert_eq!(builds(&app), (1, 2));
+        assert!(std::sync::Arc::ptr_eq(&g0.mesh, &g1.mesh));
+        assert_eq!(g1.overlay.points.len(), gl_renderer::FLOATS_PER_POINT, "one selected node");
+        app.select_only(SelectionState::Member(viewport_poc::edit_model::MemberId(0)));
+        let g2 = frame(&mut app);
+        assert_eq!(builds(&app), (1, 3));
+        assert!(!g2.overlay.solids.is_empty(), "selected member re-drawn in the overlay");
+        assert!(g2.overlay.points.is_empty());
+        // Same selection again: nothing rebuilt.
+        frame(&mut app);
+        assert_eq!(builds(&app), (1, 3));
+        app.clear_selection();
+        let g3 = frame(&mut app);
+        assert_eq!(builds(&app), (1, 4));
+        assert!(g3.overlay.is_empty());
+    }
+
+    #[test]
+    fn node_edit_and_undo_rebuild_the_scene_mesh() {
+        let mut app = app();
+        let g0 = frame(&mut app);
+        app.apply_node_edit(NodeId(2), 4.0, 5.0, 0.0);
+        let g1 = frame(&mut app);
+        assert_eq!(app.geom_cache.mesh_builds, 2, "an edit rebuilds the mesh");
+        assert!(!std::sync::Arc::ptr_eq(&g0.mesh, &g1.mesh));
+        assert_ne!(g0.mesh.points, g1.mesh.points, "moved node marker");
+        app.do_undo();
+        let g2 = frame(&mut app);
+        assert_eq!(app.geom_cache.mesh_builds, 3, "undo rebuilds the mesh");
+        assert_eq!(g0.mesh.points, g2.mesh.points, "undo restores the node marker");
+        assert_eq!(g0.mesh.solids, g2.mesh.solids, "undo restores the member solids");
+    }
+
+    #[test]
+    fn display_option_change_rebuilds_the_scene_mesh() {
+        let mut app = app();
+        frame(&mut app);
+        app.display.hide_node(NodeId(2));
+        let g = frame(&mut app);
+        assert_eq!(app.geom_cache.mesh_builds, 2);
+        assert_eq!(g.mesh.points.len(), 2 * gl_renderer::FLOATS_PER_POINT, "hidden node dropped");
+        frame(&mut app);
+        assert_eq!(app.geom_cache.mesh_builds, 2);
+    }
+
+    #[test]
+    fn unit_and_language_switches_keep_geometry_correct() {
+        let mut app = app();
+        let g0 = frame(&mut app);
+        // Unit switch: a (display-only) settings edit — the geometry is in
+        // SI internally and must come out identical.
+        let mut s = *app.project.model.as_ref().unwrap().settings();
+        s.units = UnitSystem::new(ForceUnit::KN, LengthUnit::Mm);
+        app.apply_settings(s, "units");
+        let g1 = frame(&mut app);
+        assert_eq!(g0.mesh.solids, g1.mesh.solids);
+        assert_eq!(g0.mesh.points, g1.mesh.points);
+        // Language switch: the geometry has no text, so nothing is rebuilt
+        // (restore the language immediately; it is process-global).
+        let before = builds(&app);
+        let prev = viewport_poc::i18n::lang();
+        viewport_poc::i18n::set_lang(prev.other());
+        let g2 = frame(&mut app);
+        viewport_poc::i18n::set_lang(prev);
+        assert_eq!(builds(&app), before);
+        assert!(std::sync::Arc::ptr_eq(&g1.mesh, &g2.mesh));
+    }
+
+    #[test]
+    fn node_markers_are_screen_sized_not_model_sized() {
+        // Scale the whole model ×100: the marker size (px) must not change,
+        // while the support glyph follows the model scale.
+        let mut small = app();
+        let gs = frame(&mut small);
+        let mut big = app();
+        let mut m = big.project.model.clone().unwrap();
+        for (id, x, y) in [(0, 0.0, 0.0), (1, 400.0, 0.0), (2, 400.0, 300.0)] {
+            m.update_node(NodeId(id), x, y, 0.0).unwrap();
+        }
+        big.project.load_model("big".into(), m);
+        big.rebuild_scene();
+        let gb = frame(&mut big);
+        let px = |g: &gl_renderer::GlGeometry| g.mesh.points[7];
+        assert_eq!(px(&gs), px(&gb));
+        assert_eq!(px(&gs), viewport_poc::display::RenderQuality::DEFAULT_NODE_PX);
     }
 }

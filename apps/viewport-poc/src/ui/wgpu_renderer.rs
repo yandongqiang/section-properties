@@ -47,7 +47,7 @@ use std::sync::Arc;
 
 use eframe::egui_wgpu::{self, CallbackTrait, wgpu};
 
-use super::gl_renderer::{FLOATS_PER_VERTEX, GlGeometry, LIGHT_DIR};
+use super::gl_renderer::{FLOATS_PER_POINT, FLOATS_PER_VERTEX, GlGeometry, LIGHT_DIR, MIN_MARKER_PX, SceneMesh};
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -61,6 +61,8 @@ const UNIFORM_SIZE: u64 = 160;
 const POST_SIZE: u64 = 32;
 /// Bytes per interleaved vertex.
 const VERTEX_BYTES: u64 = (FLOATS_PER_VERTEX * 4) as u64;
+/// Bytes per node-marker instance.
+const POINT_BYTES: u64 = (FLOATS_PER_POINT * 4) as u64;
 
 const SHADER: &str = r#"
 struct U {
@@ -78,7 +80,9 @@ struct U {
 @group(0) @binding(0) var<uniform> u: U;
 
 struct VOut {
-    @builtin(position) pos: vec4<f32>,
+    // Invariant: the selection overlay re-draws identical geometry and must
+    // produce bit-identical depth to win its `LessEqual` test.
+    @builtin(position) @invariant pos: vec4<f32>,
     @location(0) color: vec4<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) world: vec3<f32>,
@@ -223,6 +227,83 @@ fn fs_scene(i: VOut) -> @location(0) vec4<f32> {
     let diff = max(dot(n, l), 0.0);
     let lit = 0.35 + 0.65 * diff;
     return vec4<f32>(i.color.rgb * lit, i.color.a);
+}
+
+// ── Node markers: screen-space discs (point sprites) ────────────────────
+
+struct POut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    // Offset from the disc centre in px (x, y), disc radius px (z).
+    @location(1) @interpolate(linear) uvr: vec3<f32>,
+    @location(2) world: vec3<f32>,
+};
+
+@vertex
+fn vs_point(@builtin(vertex_index) vi: u32,
+            @location(0) p: vec3<f32>, @location(1) col: vec4<f32>,
+            @location(2) size: f32, @location(3) cap: f32, @location(4) bias: f32) -> POut {
+    var o: POut;
+    // Pull the marker toward the eye by its depth bias (the attached section
+    // half-size): visible through its own member, hidden by members in front.
+    let to_eye = u.misc.xyz - p;
+    let d = length(to_eye);
+    var w = p;
+    if (d > 1e-6) {
+        w = p + to_eye / d * min(bias, d * 0.5);
+    }
+    var c = u.mvp * vec4<f32>(w, 1.0);
+    if (c.w <= 1e-6) {
+        o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        o.color = vec4<f32>(0.0);
+        o.uvr = vec3<f32>(0.0);
+        o.world = p;
+        return o;
+    }
+    let vp = max(u.viewport.xy, vec2<f32>(1.0, 1.0));
+    // World size of one pixel at this depth.
+    let wpp = c.w * 2.0 / (max(u.params.z, 1e-6) * vp.y);
+    var px = abs(size);
+    if (cap > 0.0) {
+        px = min(px, cap / wpp);
+    }
+    px = max(px, u.params.w);
+    let r = px * 0.5;
+    let half = r + 1.0;
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    let k = corners[vi % 6u];
+    c = vec4<f32>(c.xy + k * half * 2.0 / vp * c.w, c.z, c.w);
+    if (size < 0.0) {
+        // Selection: always on top.
+        c.z = -c.w * 0.9999;
+    }
+    o.pos = to_wgpu(c);
+    o.color = col;
+    o.uvr = vec3<f32>(k * half, r);
+    o.world = p;
+    return o;
+}
+
+@fragment
+fn fs_point(i: POut) -> @location(0) vec4<f32> {
+    if (clipped(i.world)) {
+        discard;
+    }
+    let r = i.uvr.z;
+    let q = length(i.uvr.xy);
+    if (q > r) {
+        discard;
+    }
+    // Fake sphere shading + a darker rim so the dot reads on any background.
+    let t = q / max(r, 1e-3);
+    let nz = sqrt(max(1.0 - t * t, 0.0));
+    var rgb = i.color.rgb * (0.75 + 0.25 * nz);
+    if (r >= 3.0 && q > r - 0.8) {
+        rgb = i.color.rgb * 0.5;
+    }
+    return vec4<f32>(rgb, i.color.a);
 }
 
 @fragment
@@ -422,7 +503,11 @@ struct ScenePipelines {
     line_opaque: wgpu::RenderPipeline,
     line_blend: wgpu::RenderPipeline,
     solid: wgpu::RenderPipeline,
+    /// Selection overlay solids (`LessEqual` over identical geometry).
+    solid_over: wgpu::RenderPipeline,
     cap: wgpu::RenderPipeline,
+    /// Node-marker sprites.
+    point: wgpu::RenderPipeline,
 }
 
 /// Offscreen targets for one size / sample count.
@@ -461,7 +546,12 @@ pub struct WgpuResources {
     uniform_slots: u64,
     uniform_bg: wgpu::BindGroup,
     post_buf: wgpu::Buffer,
+    /// Per-frame vertices (grid + global axes only).
     vertex_buf: wgpu::Buffer,
+    /// Cached scene mesh on the GPU (re-uploaded only when its id changes).
+    mesh_gpu: MeshGpu,
+    /// Cached selection overlay on the GPU.
+    overlay_gpu: MeshGpu,
     /// Highest MSAA sample count usable for both attachment formats.
     max_samples: u32,
     /// Whether the last frame drew anything (paint skips the blit if not).
@@ -583,6 +673,27 @@ fn scene_pipeline(
     format: wgpu::TextureFormat,
     samples: u32,
 ) -> wgpu::RenderPipeline {
+    scene_pipeline_depth(
+        device, shader, layout, label, vs, fs, buffer, cull, blend, format, samples,
+        wgpu::CompareFunction::Less,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scene_pipeline_depth(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    label: &str,
+    vs: &str,
+    fs: &str,
+    buffer: wgpu::VertexBufferLayout<'_>,
+    cull: Option<wgpu::Face>,
+    blend: Option<wgpu::BlendState>,
+    format: wgpu::TextureFormat,
+    samples: u32,
+    depth: wgpu::CompareFunction,
+) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
@@ -601,7 +712,7 @@ fn scene_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Less),
+            depth_compare: Some(depth),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
@@ -741,6 +852,8 @@ pub fn init(rs: &egui_wgpu::RenderState) -> Result<String, String> {
         uniform_bg,
         post_buf,
         vertex_buf,
+        mesh_gpu: MeshGpu::new(device, "viewport scene mesh"),
+        overlay_gpu: MeshGpu::new(device, "viewport selection overlay"),
         max_samples,
         ready: false,
     };
@@ -776,9 +889,66 @@ fn make_uniform_bg(
     })
 }
 
+/// One cached [`SceneMesh`] in a GPU buffer: `[lines | solids | points]`.
+struct MeshGpu {
+    label: &'static str,
+    buf: wgpu::Buffer,
+    /// Id of the uploaded mesh (0 = nothing uploaded yet).
+    id: u64,
+    lines: (u64, u64),
+    solids: (u64, u64),
+    points: (u64, u64),
+}
+
+impl MeshGpu {
+    fn new(device: &wgpu::Device, label: &'static str) -> Self {
+        Self {
+            label,
+            buf: make_vertex_buf_labeled(device, 1 << 16, label),
+            id: 0,
+            lines: (0, 0),
+            solids: (0, 0),
+            points: (0, 0),
+        }
+    }
+
+    /// Upload `mesh` unless it is the one already on the GPU.  Returns whether
+    /// an upload happened.
+    fn sync(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &SceneMesh) -> bool {
+        if self.id == mesh.id {
+            return false;
+        }
+        let seg = 2 * FLOATS_PER_VERTEX;
+        let lines = &mesh.lines.verts[..mesh.lines.verts.len() / seg * seg];
+        let solids = &mesh.solids[..mesh.solids.len() / FLOATS_PER_VERTEX * FLOATS_PER_VERTEX];
+        let points = &mesh.points[..mesh.points.len() / FLOATS_PER_POINT * FLOATS_PER_POINT];
+        let lb = std::mem::size_of_val(lines) as u64;
+        let sb = std::mem::size_of_val(solids) as u64;
+        let pb = std::mem::size_of_val(points) as u64;
+        let total = lb + sb + pb;
+        if total > self.buf.size() {
+            self.buf = make_vertex_buf_labeled(device, total.next_power_of_two(), self.label);
+        }
+        self.lines = (0, lb);
+        self.solids = (lb, sb);
+        self.points = (lb + sb, pb);
+        for (off, data) in [(0, lines), (lb, solids), (lb + sb, points)] {
+            if !data.is_empty() {
+                queue.write_buffer(&self.buf, off, f32_bytes(data));
+            }
+        }
+        self.id = mesh.id;
+        true
+    }
+}
+
 fn make_vertex_buf(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    make_vertex_buf_labeled(device, size, "viewport vertices")
+}
+
+fn make_vertex_buf_labeled(device: &wgpu::Device, size: u64, label: &str) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("viewport vertices"),
+        label: Some(label),
         size,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
@@ -823,6 +993,14 @@ impl WgpuResources {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &attrs,
         };
+        let point_attrs = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x4, 2 => Float32, 3 => Float32, 4 => Float32
+        ];
+        let point_layout = || wgpu::VertexBufferLayout {
+            array_stride: POINT_BYTES,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &point_attrs,
+        };
         let (sh, lay) = (&self.shader, &self.scene_layout);
         self.pipelines = Some(ScenePipelines {
             samples,
@@ -856,6 +1034,20 @@ impl WgpuResources {
                 COLOR_FORMAT,
                 samples,
             ),
+            solid_over: scene_pipeline_depth(
+                device,
+                sh,
+                lay,
+                "viewport selection solids",
+                "vs_solid",
+                "fs_scene",
+                solid_layout(),
+                Some(wgpu::Face::Back),
+                None,
+                COLOR_FORMAT,
+                samples,
+                wgpu::CompareFunction::LessEqual,
+            ),
             cap: scene_pipeline(
                 device,
                 sh,
@@ -865,6 +1057,19 @@ impl WgpuResources {
                 "fs_scene",
                 solid_layout(),
                 Some(wgpu::Face::Front),
+                None,
+                COLOR_FORMAT,
+                samples,
+            ),
+            point: scene_pipeline(
+                device,
+                sh,
+                lay,
+                "viewport node markers",
+                "vs_point",
+                "fs_point",
+                point_layout(),
+                None,
                 None,
                 COLOR_FORMAT,
                 samples,
@@ -1028,6 +1233,7 @@ pub struct SceneCallback {
 /// vertex / instance counts.
 enum Draw {
     Lines {
+        buf: Buf,
         blend: bool,
         slot: u64,
         offset: u64,
@@ -1035,12 +1241,38 @@ enum Draw {
         instances: u32,
     },
     Solids {
-        cap: bool,
+        buf: Buf,
+        kind: SolidKind,
         slot: u64,
         offset: u64,
         bytes: u64,
         vertices: u32,
     },
+    Points {
+        buf: Buf,
+        slot: u64,
+        offset: u64,
+        bytes: u64,
+        instances: u32,
+    },
+}
+
+/// Which vertex buffer a draw reads.
+#[derive(Clone, Copy)]
+enum Buf {
+    /// Per-frame (grid + axes).
+    Frame,
+    /// Cached scene mesh.
+    Mesh,
+    /// Cached selection overlay.
+    Overlay,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SolidKind {
+    Scene,
+    Cap,
+    Overlay,
 }
 
 /// Clamp a requested sample count to 1 / 4 / 8 within `max`.
@@ -1059,6 +1291,13 @@ pub fn line_width_px(batch_width: f32, blend: bool, q: &viewport_poc::display::R
     }
 }
 
+struct PrepTimer(std::time::Instant);
+impl Drop for PrepTimer {
+    fn drop(&mut self) {
+        super::frametime::record("wgpu_prepare", self.0.elapsed());
+    }
+}
+
 impl CallbackTrait for SceneCallback {
     fn prepare(
         &self,
@@ -1068,6 +1307,7 @@ impl CallbackTrait for SceneCallback {
         encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        let _t = PrepTimer(std::time::Instant::now());
         let Some(res) = resources.get_mut::<WgpuResources>() else {
             return Vec::new();
         };
@@ -1093,24 +1333,23 @@ impl CallbackTrait for SceneCallback {
             params: [
                 if q.enhanced_lighting { 1.0 } else { 0.0 },
                 if q.thick_lines { 1.0 } else { 0.0 },
-                0.0,
-                0.0,
+                geom.focal,
+                MIN_MARKER_PX,
             ],
-            misc: [0.0; 4],
+            misc: [geom.eye[0], geom.eye[1], geom.eye[2], 0.0],
         };
         let cut_on = geom.clip_plane.is_some();
 
-        // ── Lay out uniforms + vertex data ──
-        let mut uniforms: Vec<Uniforms> = Vec::new();
-        let mut draws: Vec<Draw> = Vec::new();
-        let mut chunks: Vec<(u64, &[f32])> = Vec::new();
+        // ── Cached meshes: upload only when their id changed ──
+        res.mesh_gpu.sync(device, queue, &geom.mesh);
+        res.overlay_gpu.sync(device, queue, &geom.overlay);
+
+        // ── Lay out uniforms, per-frame vertex data and draws ──
+        let mut uniforms: Vec<Uniforms> = Vec::with_capacity(12);
+        let mut draws: Vec<Draw> = Vec::with_capacity(12);
         let mut cursor = 0_u64;
-        for batch in &geom.line_batches {
-            let segs = batch.verts.len() / (2 * FLOATS_PER_VERTEX);
-            if segs == 0 {
-                continue;
-            }
-            let data = &batch.verts[..segs * 2 * FLOATS_PER_VERTEX];
+        let seg_floats = 2 * FLOATS_PER_VERTEX;
+        let line_uniform = |batch: &super::gl_renderer::LineBatch| {
             let mut u = base;
             u.viewport[2] = line_width_px(batch.width, batch.blend, &q);
             u.flags = [0.0, if cut_on && batch.clip { 1.0 } else { 0.0 }, 0.0, 0.0];
@@ -1118,36 +1357,76 @@ impl CallbackTrait for SceneCallback {
             if batch.blend {
                 u.params[1] = 0.0;
             }
-            uniforms.push(u);
-            let bytes = std::mem::size_of_val(data) as u64;
+            u
+        };
+        // Draw order: axes, scene lines, overlay lines, grid (as before).
+        let mut frame_chunks: Vec<(u64, &[f32])> = Vec::with_capacity(2);
+        let push_frame_lines = |batch: &'_ super::gl_renderer::LineBatch,
+                                    uniforms: &mut Vec<Uniforms>,
+                                    draws: &mut Vec<Draw>,
+                                    cursor: &mut u64| {
+            let segs = batch.verts.len() / seg_floats;
+            if segs == 0 {
+                return;
+            }
+            let bytes = (segs * seg_floats * 4) as u64;
+            uniforms.push(line_uniform(batch));
             draws.push(Draw::Lines {
+                buf: Buf::Frame,
                 blend: batch.blend,
                 slot: (uniforms.len() - 1) as u64,
-                offset: cursor,
+                offset: *cursor,
                 bytes,
                 instances: segs as u32,
             });
-            chunks.push((cursor, data));
-            cursor += bytes;
+            *cursor += bytes;
+        };
+        push_frame_lines(&geom.axes, &mut uniforms, &mut draws, &mut cursor);
+        if !geom.axes.verts.is_empty() {
+            frame_chunks.push((0, &geom.axes.verts[..geom.axes.verts.len() / seg_floats * seg_floats]));
         }
-        let solid_verts = geom.solids.len() / FLOATS_PER_VERTEX;
-        if solid_verts > 0 {
-            let data = &geom.solids[..solid_verts * FLOATS_PER_VERTEX];
-            let bytes = std::mem::size_of_val(data) as u64;
+        for (which, gpu, mesh) in [
+            (Buf::Mesh, &res.mesh_gpu, &*geom.mesh),
+            (Buf::Overlay, &res.overlay_gpu, &*geom.overlay),
+        ] {
+            let (offset, bytes) = gpu.lines;
+            if bytes > 0 {
+                uniforms.push(line_uniform(&mesh.lines));
+                draws.push(Draw::Lines {
+                    buf: which,
+                    blend: false,
+                    slot: (uniforms.len() - 1) as u64,
+                    offset,
+                    bytes,
+                    instances: (bytes / (2 * VERTEX_BYTES)) as u32,
+                });
+            }
+        }
+        let grid_at = cursor;
+        push_frame_lines(&geom.grid, &mut uniforms, &mut draws, &mut cursor);
+        if !geom.grid.verts.is_empty() {
+            frame_chunks.push((grid_at, &geom.grid.verts[..geom.grid.verts.len() / seg_floats * seg_floats]));
+        }
+
+        // Solids: scene mesh (+ cap pass), then the selection overlay.
+        let solid_flags = [
+            if self.shade { 1.0 } else { 0.0 },
+            if cut_on { 1.0 } else { 0.0 },
+            0.0,
+            0.0,
+        ];
+        let (s_off, s_bytes) = res.mesh_gpu.solids;
+        if s_bytes > 0 {
             let mut u = base;
-            u.flags = [
-                if self.shade { 1.0 } else { 0.0 },
-                if cut_on { 1.0 } else { 0.0 },
-                0.0,
-                0.0,
-            ];
+            u.flags = solid_flags;
             uniforms.push(u);
             draws.push(Draw::Solids {
-                cap: false,
+                buf: Buf::Mesh,
+                kind: SolidKind::Scene,
                 slot: (uniforms.len() - 1) as u64,
-                offset: cursor,
-                bytes,
-                vertices: solid_verts as u32,
+                offset: s_off,
+                bytes: s_bytes,
+                vertices: (s_bytes / VERTEX_BYTES) as u32,
             });
             if let Some(cap) = geom.cap_plane {
                 let mut u = base;
@@ -1155,15 +1434,45 @@ impl CallbackTrait for SceneCallback {
                 u.flags = [0.0, 1.0, 1.0, 0.0];
                 uniforms.push(u);
                 draws.push(Draw::Solids {
-                    cap: true,
+                    buf: Buf::Mesh,
+                    kind: SolidKind::Cap,
                     slot: (uniforms.len() - 1) as u64,
-                    offset: cursor,
-                    bytes,
-                    vertices: solid_verts as u32,
+                    offset: s_off,
+                    bytes: s_bytes,
+                    vertices: (s_bytes / VERTEX_BYTES) as u32,
                 });
             }
-            chunks.push((cursor, data));
-            cursor += bytes;
+        }
+        let (o_off, o_bytes) = res.overlay_gpu.solids;
+        if o_bytes > 0 {
+            let mut u = base;
+            u.flags = solid_flags;
+            uniforms.push(u);
+            draws.push(Draw::Solids {
+                buf: Buf::Overlay,
+                kind: SolidKind::Overlay,
+                slot: (uniforms.len() - 1) as u64,
+                offset: o_off,
+                bytes: o_bytes,
+                vertices: (o_bytes / VERTEX_BYTES) as u32,
+            });
+        }
+        // Node markers last (depth-tested against the solids; the selected
+        // ones are forced on top in the shader).
+        for (which, gpu) in [(Buf::Mesh, &res.mesh_gpu), (Buf::Overlay, &res.overlay_gpu)] {
+            let (offset, bytes) = gpu.points;
+            if bytes > 0 {
+                let mut u = base;
+                u.flags = [0.0, if cut_on { 1.0 } else { 0.0 }, 0.0, 0.0];
+                uniforms.push(u);
+                draws.push(Draw::Points {
+                    buf: which,
+                    slot: (uniforms.len() - 1) as u64,
+                    offset,
+                    bytes,
+                    instances: (bytes / POINT_BYTES) as u32,
+                });
+            }
         }
 
         // Grow buffers if needed.
@@ -1175,10 +1484,15 @@ impl CallbackTrait for SceneCallback {
         if cursor > res.vertex_buf.size() {
             res.vertex_buf = make_vertex_buf(device, cursor.next_power_of_two());
         }
-        for (i, u) in uniforms.iter().enumerate() {
-            queue.write_buffer(&res.uniform_buf, i as u64 * UNIFORM_STRIDE, &u.bytes());
+        let mut ubytes = Vec::with_capacity(uniforms.len() * UNIFORM_STRIDE as usize);
+        for u in &uniforms {
+            ubytes.extend_from_slice(&u.bytes());
+            ubytes.resize(ubytes.len() + (UNIFORM_STRIDE - UNIFORM_SIZE) as usize, 0);
         }
-        for (offset, data) in chunks {
+        if !ubytes.is_empty() {
+            queue.write_buffer(&res.uniform_buf, 0, &ubytes);
+        }
+        for (offset, data) in frame_chunks {
             queue.write_buffer(&res.vertex_buf, offset, f32_bytes(data));
         }
         let ppp = self.ppp.max(0.5);
@@ -1200,6 +1514,11 @@ impl CallbackTrait for SceneCallback {
         // ── Offscreen scene pass ──
         let (Some(pipes), Some(targets)) = (res.pipelines.as_ref(), res.targets.as_ref()) else {
             return Vec::new();
+        };
+        let buf_of = |b: Buf| match b {
+            Buf::Frame => &res.vertex_buf,
+            Buf::Mesh => &res.mesh_gpu.buf,
+            Buf::Overlay => &res.overlay_gpu.buf,
         };
         let (view, resolve) = match &targets.msaa_view {
             Some(ms) => (ms, Some(&targets.resolve_view)),
@@ -1238,6 +1557,7 @@ impl CallbackTrait for SceneCallback {
             for d in &draws {
                 match *d {
                     Draw::Lines {
+                        buf,
                         blend,
                         slot,
                         offset,
@@ -1246,20 +1566,37 @@ impl CallbackTrait for SceneCallback {
                     } => {
                         pass.set_pipeline(if blend { &pipes.line_blend } else { &pipes.line_opaque });
                         pass.set_bind_group(0, &res.uniform_bg, &[(slot * UNIFORM_STRIDE) as u32]);
-                        pass.set_vertex_buffer(0, res.vertex_buf.slice(offset..offset + bytes));
+                        pass.set_vertex_buffer(0, buf_of(buf).slice(offset..offset + bytes));
                         pass.draw(0..6, 0..instances);
                     }
                     Draw::Solids {
-                        cap,
+                        buf,
+                        kind,
                         slot,
                         offset,
                         bytes,
                         vertices,
                     } => {
-                        pass.set_pipeline(if cap { &pipes.cap } else { &pipes.solid });
+                        pass.set_pipeline(match kind {
+                            SolidKind::Scene => &pipes.solid,
+                            SolidKind::Cap => &pipes.cap,
+                            SolidKind::Overlay => &pipes.solid_over,
+                        });
                         pass.set_bind_group(0, &res.uniform_bg, &[(slot * UNIFORM_STRIDE) as u32]);
-                        pass.set_vertex_buffer(0, res.vertex_buf.slice(offset..offset + bytes));
+                        pass.set_vertex_buffer(0, buf_of(buf).slice(offset..offset + bytes));
                         pass.draw(0..vertices, 0..1);
+                    }
+                    Draw::Points {
+                        buf,
+                        slot,
+                        offset,
+                        bytes,
+                        instances,
+                    } => {
+                        pass.set_pipeline(&pipes.point);
+                        pass.set_bind_group(0, &res.uniform_bg, &[(slot * UNIFORM_STRIDE) as u32]);
+                        pass.set_vertex_buffer(0, buf_of(buf).slice(offset..offset + bytes));
+                        pass.draw(0..6, 0..instances);
                     }
                 }
             }
@@ -1293,16 +1630,20 @@ impl CallbackTrait for SceneCallback {
                 });
                 for d in &draws {
                     if let Draw::Solids {
-                        cap,
+                        buf,
+                        kind,
                         slot,
                         offset,
                         bytes,
                         vertices,
                     } = *d
                     {
-                        pass.set_pipeline(if cap { &res.pre_cap } else { &res.pre_solid });
+                        if kind == SolidKind::Overlay {
+                            continue;
+                        }
+                        pass.set_pipeline(if kind == SolidKind::Cap { &res.pre_cap } else { &res.pre_solid });
                         pass.set_bind_group(0, &res.uniform_bg, &[(slot * UNIFORM_STRIDE) as u32]);
-                        pass.set_vertex_buffer(0, res.vertex_buf.slice(offset..offset + bytes));
+                        pass.set_vertex_buffer(0, buf_of(buf).slice(offset..offset + bytes));
                         pass.draw(0..vertices, 0..1);
                     }
                 }
@@ -1380,7 +1721,7 @@ mod tests {
         );
         v.validate(&module).expect("WGSL validates");
         for ep in [
-            "vs_solid", "vs_line", "fs_line", "fs_scene", "fs_prepass", "vs_blit", "fs_blit", "fs_ssao", "fs_blur",
+            "vs_solid", "vs_line", "fs_line", "fs_scene", "fs_prepass", "vs_point", "fs_point", "vs_blit", "fs_blit", "fs_ssao", "fs_blur",
         ] {
             assert!(
                 module.entry_points.iter().any(|e| e.name == ep),

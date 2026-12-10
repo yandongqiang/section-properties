@@ -44,6 +44,11 @@ const WINDOW_TITLE: &str = "Section Properties & Frame Analysis";
 struct ViewportApp {
     project: Project,
     scene: Option<ViewportScene>,
+    /// Bumped every time `scene` is replaced (edit, undo, load, clear): part
+    /// of the viewport geometry-cache key.
+    scene_gen: u64,
+    /// Viewport geometry cache (scene mesh + selection overlay).
+    geom_cache: ui::gl_renderer::GeomCache,
     camera: Camera3D,
     /// Authoritative multi-selection (Phase P6).
     selected: SelectionSet,

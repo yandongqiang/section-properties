@@ -613,8 +613,15 @@ pub struct RenderQuality {
     pub label_plates: bool,
     /// MSAA sample count: 1, 4 or 8 (clamped to what the adapter supports).
     pub msaa: u32,
-    /// Node sphere size relative to the historical size.
-    pub node_scale: f32,
+    /// Support / load symbol size factor (1 = default; the base size is a
+    /// fraction of the model diagonal capped by the median member length).
+    /// Replaces the old `node_scale` (node spheres scaled with the model —
+    /// the oversized yellow blocks on long bridges).
+    pub symbol_scale: f32,
+    /// Node marker diameter in logical px (DPI-scaled, constant on screen).
+    pub node_px: f32,
+    /// Draw node markers (selected nodes are always drawn).
+    pub show_nodes: bool,
     /// Colour map of contour results.
     pub colormap: ColorMap,
 }
@@ -630,7 +637,9 @@ impl Default for RenderQuality {
             ssao: false,
             label_plates: true,
             msaa: 4,
-            node_scale: 0.6,
+            symbol_scale: 1.0,
+            node_px: Self::DEFAULT_NODE_PX,
+            show_nodes: true,
             colormap: ColorMap::Viridis,
         }
     }
@@ -649,7 +658,9 @@ impl RenderQuality {
             ssao: false,
             label_plates: false,
             msaa: 4,
-            node_scale: 1.0,
+            symbol_scale: 1.0,
+            node_px: Self::DEFAULT_NODE_PX,
+            show_nodes: true,
             colormap: ColorMap::Rainbow,
         }
     }
@@ -660,6 +671,12 @@ impl RenderQuality {
 
     /// Valid MSAA choices.
     pub const MSAA_CHOICES: [u32; 3] = [1, 4, 8];
+    /// Default node marker diameter (logical px).
+    pub const DEFAULT_NODE_PX: f32 = 6.0;
+    /// Node marker size range (logical px).
+    pub const NODE_PX_RANGE: std::ops::RangeInclusive<f32> = 2.0..=16.0;
+    /// Symbol size factor range.
+    pub const SYMBOL_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.2..=3.0;
 
     /// Clamp out-of-range values from a hand-edited settings file.
     pub fn sanitized(mut self) -> Self {
@@ -669,8 +686,11 @@ impl RenderQuality {
         if !(self.line_width.is_finite() && (0.5..=8.0).contains(&self.line_width)) {
             self.line_width = 2.0;
         }
-        if !(self.node_scale.is_finite() && (0.2..=2.0).contains(&self.node_scale)) {
-            self.node_scale = 0.6;
+        if !(self.symbol_scale.is_finite() && Self::SYMBOL_SCALE_RANGE.contains(&self.symbol_scale)) {
+            self.symbol_scale = 1.0;
+        }
+        if !(self.node_px.is_finite() && Self::NODE_PX_RANGE.contains(&self.node_px)) {
+            self.node_px = Self::DEFAULT_NODE_PX;
         }
         self
     }
@@ -767,11 +787,17 @@ mod quality_tests {
         assert_eq!(d.colormap, ColorMap::Viridis);
         let l = RenderQuality::legacy();
         assert!(!l.thick_lines && !l.edges && l.colormap == ColorMap::Rainbow);
-        let bad = RenderQuality { msaa: 3, line_width: 99.0, node_scale: -1.0, ..d }.sanitized();
-        assert_eq!((bad.msaa, bad.line_width, bad.node_scale), (4, 2.0, 0.6));
-        // Old settings files (no field / partial object) load with defaults.
-        let p: RenderQuality = serde_json::from_str(r#"{"ssao": true}"#).unwrap();
-        assert!(p.ssao && p.thick_lines);
+        let bad = RenderQuality { msaa: 3, line_width: 99.0, symbol_scale: -1.0, node_px: 99.0, ..d }
+            .sanitized();
+        assert_eq!((bad.msaa, bad.line_width, bad.symbol_scale, bad.node_px), (4, 2.0, 1.0, 6.0));
+        // Old settings files (no field / partial object) load with defaults;
+        // the retired `node_scale` key is ignored.
+        let p: RenderQuality =
+            serde_json::from_str(r#"{"ssao": true, "node_scale": 0.6}"#).unwrap();
+        assert!(p.ssao && p.thick_lines && p.show_nodes);
+        assert_eq!((p.node_px, p.symbol_scale), (6.0, 1.0));
+        // Small default markers.
+        assert!(d.node_px <= 6.0 && d.show_nodes);
     }
 }
 

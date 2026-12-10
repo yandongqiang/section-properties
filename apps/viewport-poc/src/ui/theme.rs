@@ -34,6 +34,9 @@ pub const AXIS_X: egui::Color32 = egui::Color32::from_rgb(255, 80, 80);
 pub const AXIS_Y: egui::Color32 = egui::Color32::from_rgb(80, 255, 80);
 pub const AXIS_Z: egui::Color32 = egui::Color32::from_rgb(80, 120, 255);
 pub const NODE_C: egui::Color32 = egui::Color32::from_rgb(255, 220, 0);
+/// Node markers in the dark viewport: a muted sand yellow (the saturated
+/// `NODE_C` dominated dense models; it stays for the view-cube face).
+pub const NODE_MARKER_C: egui::Color32 = egui::Color32::from_rgb(228, 208, 128);
 pub const MEMBER_C: egui::Color32 = egui::Color32::from_rgb(180, 210, 255);
 pub const SELECTED_C: egui::Color32 = egui::Color32::from_rgb(255, 165, 0);
 pub const DEF_NODE: egui::Color32 = egui::Color32::from_rgb(255, 100, 255);
@@ -115,7 +118,7 @@ impl ViewportPalette {
             axis_y: AXIS_Y,
             axis_z: AXIS_Z,
             member: MEMBER_C,
-            node: NODE_C,
+            node: NODE_MARKER_C,
             selected: SELECTED_C,
             def_member: DEF_MEMBER,
             def_node: DEF_NODE,
@@ -148,7 +151,7 @@ impl ViewportPalette {
             axis_y: egui::Color32::from_rgb(35, 150, 60),
             axis_z: egui::Color32::from_rgb(45, 85, 210),
             member: egui::Color32::from_rgb(60, 90, 140),
-            node: egui::Color32::from_rgb(185, 145, 0),
+            node: egui::Color32::from_rgb(150, 124, 48),
             selected: egui::Color32::from_rgb(235, 125, 0),
             def_member: egui::Color32::from_rgb(130, 60, 200),
             def_node: egui::Color32::from_rgb(200, 50, 200),
@@ -496,7 +499,7 @@ mod tests {
         assert_eq!(p.axis_y, AXIS_Y);
         assert_eq!(p.axis_z, AXIS_Z);
         assert_eq!(p.member, MEMBER_C);
-        assert_eq!(p.node, NODE_C);
+        assert_eq!(p.node, NODE_MARKER_C);
         assert_eq!(p.selected, SELECTED_C);
         assert_eq!(p.def_member, DEF_MEMBER);
         assert_eq!(p.def_node, DEF_NODE);

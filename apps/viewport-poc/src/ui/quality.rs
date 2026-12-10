@@ -41,8 +41,30 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
         }
     });
     ui.horizontal(|ui| {
-        ui.label(tr("Node size"));
-        ui.add(egui::Slider::new(&mut q.node_scale, 0.2..=2.0).fixed_decimals(1));
+        ui.checkbox(&mut q.show_nodes, tr("Show nodes"));
+        ui.label(tr("Node marker size (px)"));
+        ui.add_enabled(
+            q.show_nodes,
+            egui::Slider::new(&mut q.node_px, RenderQuality::NODE_PX_RANGE).fixed_decimals(0),
+        )
+        .on_hover_text(tr("Screen-space size; selected nodes are always drawn"));
+        if ui
+            .add_enabled(
+                q.node_px != RenderQuality::DEFAULT_NODE_PX || !q.show_nodes,
+                egui::Button::new(tr("Reset")).small(),
+            )
+            .clicked()
+        {
+            q.node_px = RenderQuality::DEFAULT_NODE_PX;
+            q.show_nodes = true;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("Symbol size (supports / loads)"));
+        ui.add(egui::Slider::new(&mut q.symbol_scale, RenderQuality::SYMBOL_SCALE_RANGE).fixed_decimals(1));
+        if ui.add_enabled(q.symbol_scale != 1.0, egui::Button::new(tr("Reset")).small()).clicked() {
+            q.symbol_scale = 1.0;
+        }
     });
     ui.horizontal(|ui| {
         ui.label(tr("Colour map"));
