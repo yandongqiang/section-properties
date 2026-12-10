@@ -8,6 +8,7 @@
 //! Every change goes through [`ViewportApp::commit_prop`] (one undo step,
 //! saved with the project); validation lives in `EditModel::set_loads`.
 
+use crate::ui::dock::DockableWindow;
 use egui;
 
 use viewport_poc::app_state::AppMessage;
@@ -220,6 +221,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(320.0, 140.0))
+        .dockable(ctx, egui::Id::unique("nx_p5_load"), trs(d.tool.label()))
         .open(&mut open)
         .show(ctx, |ui| {
             let target = match d.tool {

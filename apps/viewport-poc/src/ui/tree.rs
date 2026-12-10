@@ -21,18 +21,6 @@ use crate::ViewportApp;
 use viewport_poc::i18n::tr;
 use viewport_poc::trf;
 
-/// Smallest the left panel may be dragged.  Keeps the resize handle grabbable.
-const TREE_MIN_WIDTH: f32 = 180.0;
-/// Ceiling for the default left-panel width (points).
-const TREE_DEFAULT_MAX: f32 = 340.0;
-/// Floor for the default left-panel width (points).
-const TREE_DEFAULT_MIN: f32 = 220.0;
-/// Default left-panel width as a fraction of the window width.
-const TREE_DEFAULT_FRACTION: f32 = 0.2;
-/// The left panel may never exceed this fraction of the window width, so it can
-/// never swallow the viewport.
-const TREE_MAX_FRACTION: f32 = 0.45;
-
 /// Draw the left Project panel.
 pub fn show_model_tree(app: &mut ViewportApp, root: &mut egui::Ui) {
     let ctx = &root.ctx().clone();
@@ -41,20 +29,9 @@ pub fn show_model_tree(app: &mut ViewportApp, root: &mut egui::Ui) {
     if app.left_panel_collapsed {
         return;
     }
-    let window_w = ctx.content_rect().width();
-    let max_w = (window_w * TREE_MAX_FRACTION).max(TREE_DEFAULT_MAX);
-    // Phase P7-3 C2: a persisted layout preset overrides the window-fraction
-    // default width (egui still clamps it into the panel's allowed range).
-    let default_w = layout::restored_tree_width(ctx).unwrap_or_else(|| {
-        (window_w * TREE_DEFAULT_FRACTION).clamp(TREE_DEFAULT_MIN, TREE_DEFAULT_MAX)
-    });
-
-    egui::Panel::left("model_tree")
-        .resizable(true)
-        .min_size(TREE_MIN_WIDTH)
-        .max_size(max_w)
-        .default_size(default_w)
-        .show(root, |ui| {
+    // GUI optimisation round: the tree is an egui_dock tab now; its size
+    // comes from the dock layout (`ui::dock`), not a side panel.
+    (|ui: &mut egui::Ui| {
             // Compact panel header: leading glyph + label + trailing Hide.
             theme::panel_header(ui, icons::panel_left, "Tree Menu", |ui| {
                 if ui
@@ -125,7 +102,7 @@ pub fn show_model_tree(app: &mut ViewportApp, root: &mut egui::Ui) {
                 ctx,
                 ui.max_rect().width() + (margin.left + margin.right) as f32,
             );
-        });
+        })(root);
 }
 
 /// Render the Model Explorer groups, returning any newly requested selection.

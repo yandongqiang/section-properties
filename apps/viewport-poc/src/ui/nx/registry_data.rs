@@ -214,6 +214,8 @@ pub const TABS: &[NxTab] = &[
                         "Screen",
                         &[
                             done("Full Screen", C::ToggleFullScreen),
+                            done("Reset Layout", C::ResetLayout).note("extra (not a Civil NX command): dockable panes"),
+                            done("Dock Dialogs", C::ToggleDockDialogs).note("extra (not a Civil NX command)"),
                         ],
                     ),
                 ],

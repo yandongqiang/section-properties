@@ -9,6 +9,7 @@
 //! Every code-derived value has its code default, a Reset button and its
 //! verification status (hover = source).
 
+use crate::ui::dock::DockableWindow;
 use egui;
 
 use structural_analysis::psc_design::{
@@ -290,7 +291,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if app.p9.pin_right {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0));
     }
-    win.open(&mut open).show(ctx, |ui| {
+    win.dockable(ctx, egui::Id::unique(("nx_p9", d.tool.label())), trs(d.tool.label())).open(&mut open).show(ctx, |ui| {
         ui.set_max_width(600.0);
         match d.tool {
             PscTool::Parameters => parameters_ui(ui, &mut d),

@@ -7,6 +7,7 @@
 //! Settings live in `ConstructionData::cable_install` and `UlfDef`; every
 //! change goes through [`ViewportApp::commit_prop`] (one undo step, saved).
 
+use crate::ui::dock::DockableWindow;
 use egui;
 
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
@@ -162,7 +163,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         if pin {
             win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0));
         }
-        win.open(&mut open).show(ctx, |ui| {
+        win.dockable(ctx, egui::Id::unique("nx_p10b_backward"), tr("Backward Construction Stage Analysis")).open(&mut open).show(ctx, |ui| {
             ui.set_max_width(600.0);
             ui.label(theme::small(
                 tr("Linear dismantling from the completed-bridge state of an Unknown Load Factor group (base + Σx·PT): each cable \
@@ -408,7 +409,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0));
         }
         let stale = t.revision != rev;
-        win.open(&mut open).show(ctx, |ui| {
+        win.dockable(ctx, egui::Id::unique("nx_p10b_tuning"), tr("Cable Force Tuning")).open(&mut open).show(ctx, |ui| {
             ui.set_max_width(640.0);
             ui.label(theme::small(trf!(
                 "ULF '{}' ({}): adjust the factors of the unit pretension cases; responses = base + Σ x·influence (exact linear \

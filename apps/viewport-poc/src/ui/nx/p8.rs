@@ -9,6 +9,7 @@
 //! Every code-derived value has its code default, a Reset button and its
 //! verification status (hover = source).
 
+use crate::ui::dock::DockableWindow;
 use egui;
 
 use structural_analysis::time_dependent::{ParamInfo, VerificationStatus};
@@ -416,7 +417,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if app.p8.pin_right {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 120.0));
     }
-    win.open(&mut open).show(ctx, |ui| {
+    win.dockable(ctx, egui::Id::unique(("nx_p8", d.tool.label())), trs(d.tool.label())).open(&mut open).show(ctx, |ui| {
         ui.set_max_width(560.0);
         let tool = d.tool;
         match tool {

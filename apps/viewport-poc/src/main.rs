@@ -107,6 +107,8 @@ struct ViewportApp {
     /// Persisted GPU backend choice (`AppSettings::gpu_backend`); applied
     /// at the next launch.
     gpu_backend_setting: Option<String>,
+    /// egui_dock workspace layout (GUI optimisation round, item 3).
+    dock: ui::dock::DockUi,
     /// Last observed window size (points), captured each frame for persistence.
     window_size: Option<[f32; 2]>,
     /// Entity that was under the cursor when the viewport context menu opened
@@ -309,6 +311,7 @@ impl BoundaryPopup {
 impl eframe::App for ViewportApp {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
+        let _frame_timer = ui::frametime::FrameTimer::start();
         ui::theme::apply_theme(ctx, self.dark_mode);
 
         // Keep the legacy single-entity projection in lock-step with the
@@ -356,12 +359,6 @@ impl eframe::App for ViewportApp {
         // the main workspace (left + centre + right) is laid out above it.
         ui::status::show_status_line(self, root);
 
-        // ── Left: model browser tree ────────────────────────────────────
-        ui::tree::show_model_tree(self, root);
-
-        // ── Right: module-dependent inspector ───────────────────────────
-        ui::inspector::show_inspector(self, root);
-
         // ── Modal dialogs ───────────────────────────────────────────────
         ui::dialogs::show_unsaved_dialog(self, ctx);
         ui::nx::ribbon::show_placeholder_dialog(self, ctx);
@@ -376,11 +373,13 @@ impl eframe::App for ViewportApp {
         ui::nx::p10::show_windows(self, ctx);
         ui::nx::p10b::show_windows(self, ctx);
 
-        // ── Centre: active module content + centre-scoped dock ───────────
-        // Must be last: the root `CentralPanel` claims the remaining region
-        // (the centre workspace), inside which the module's content and the
-        // output dock are laid out with nested `show_inside` panels.
-        ui::workspace::show_center_workspace(self, root);
+        // ── Docked workspace (GUI optimisation round, item 3) ───────────
+        // Tree / workspace / inspector / output / table (and docked dialogs)
+        // are egui_dock tabs in the remaining central region.  Must be last:
+        // the root `CentralPanel` claims what the bars above left over.
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(ctx.global_style().visuals.panel_fill))
+            .show(root, |ui| ui::dock::show(self, ui));
 
         // ── Custom window chrome: resize grips (undecorated window) ─────
         // With the OS decorations off there are no native resize borders, so
@@ -560,6 +559,17 @@ fn main() -> eframe::Result {
             app.inspector_collapsed = layout.inspector_collapsed;
             app.bottom_dock_collapsed = layout.dock_collapsed;
             app.left_panel_collapsed = layout.tree_collapsed;
+            // GUI optimisation round: restore the egui_dock layout (additive
+            // "dock" settings key; absent / invalid → default arrangement).
+            let (dock, dock_warning) = ui::dock::DockUi::load(&app.settings_path);
+            app.dock = dock;
+            #[cfg(debug_assertions)]
+            if std::env::var("NX_DOCK_DIALOGS").as_deref() == Ok("1") {
+                app.dock.dock_dialogs = true;
+            }
+            if let Some(w) = dock_warning {
+                app.messages.push(AppMessage::warning(w));
+            }
             #[cfg(debug_assertions)]
             ui::nx::p2::apply_demo(&mut app);
             #[cfg(debug_assertions)]
@@ -599,6 +609,34 @@ fn main() -> eframe::Result {
                 }
                 if std::env::var("NX_OPEN").as_deref() == Ok("moving_code") {
                     app.open_moving_tool(ui::nx::p7::MovingTool::Code);
+                }
+            }
+            // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and
+            // opens the node table — large-table / virtualisation checks and the
+            // frame-time probe (`SP_FRAMETIME=1`); also in release builds.
+            // NX_BIG_TABLE=0 keeps the table closed (viewport-only timing).
+            if let Some(n) = std::env::var("NX_BIG").ok().and_then(|v| v.parse::<usize>().ok()) {
+                let mut m = viewport_poc::edit_model::EditModel::new();
+                let cols = (n as f64).sqrt().ceil() as usize;
+                let mut ids = Vec::with_capacity(n);
+                for k in 0..n {
+                    let (i, j) = (k % cols, k / cols);
+                    ids.push(m.add_node(i as f64 * 2.0, 0.0, j as f64 * 2.0).unwrap());
+                }
+                for k in 0..n {
+                    if (k % cols) + 1 < cols && k + 1 < n {
+                        let _ = m.add_member(ids[k], ids[k + 1]);
+                    }
+                    if k + cols < n {
+                        let _ = m.add_member(ids[k], ids[k + cols]);
+                    }
+                }
+                app.project.load_model(format!("Grid {n}"), m);
+                app.rebuild_scene();
+                if std::env::var("NX_BIG_TABLE").as_deref() != Ok("0") {
+                    app.open_table(ui::nx::panes::TableKind::Node);
+                } else {
+                    app.bottom_dock_collapsed = true;
                 }
             }
             // Phase 159-D: the right panel reopens on the mode the user left

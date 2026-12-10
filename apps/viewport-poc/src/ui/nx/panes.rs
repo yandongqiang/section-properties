@@ -532,8 +532,15 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     match app.table_kind {
         TableKind::Node => return super::p2::editable_table(app, ui, true),
         TableKind::Element => return super::p2::editable_table(app, ui, false),
-        TableKind::MaterialLib => return super::p3::property_table(app, ui, true),
-        TableKind::SectionLib => return super::p3::property_table(app, ui, false),
+        // Short libraries: plain (non-virtualised) grid in its own scroll
+        // area (the Table pane does not scroll by itself).
+        TableKind::MaterialLib | TableKind::SectionLib => {
+            let materials = app.table_kind == TableKind::MaterialLib;
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
+                .show(ui, |ui| super::p3::property_table(app, ui, materials));
+            return;
+        }
         _ => {}
     }
     let (header, rows) = if app.table_kind.is_result() {
@@ -541,25 +548,15 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     } else {
         table_rows(model, app.table_kind)
     };
-    egui::Grid::new(("nx_table", app.table_kind.label()))
-        .striped(true)
-        .num_columns(header.len())
-        .spacing([14.0, 2.0])
-        .show(ui, |ui| {
-            for h in &header {
-                ui.strong(trs(h.as_str()));
-            }
-            ui.end_row();
-            for row in &rows {
-                for cell in row {
-                    ui.label(theme::mono(cell));
-                }
-                ui.end_row();
-            }
-        });
+    // GUI optimisation round: virtualised (only visible rows are drawn).
     if rows.is_empty() {
         ui.label(theme::small(tr("(empty)")));
     }
+    super::super::vtable::show(ui, ("nx_table", app.table_kind.label()), &header, rows.len(), |ui, r, c| {
+        if let Some(cell) = rows[r].get(c) {
+            ui.label(theme::mono(cell));
+        }
+    });
 }
 
 /// Number of data rows `kind` shows for `model`.

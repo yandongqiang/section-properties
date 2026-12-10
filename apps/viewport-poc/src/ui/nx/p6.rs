@@ -7,6 +7,7 @@
 //! Control data lives in `LoadsData::analysis`; every change goes through
 //! [`ViewportApp::commit_prop`] (one undo step, saved with the project).
 
+use crate::ui::dock::DockableWindow;
 use egui;
 
 use viewport_poc::app_state::{ActiveResult, AnalysisStatus, AppMessage};
@@ -305,6 +306,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(330.0, 130.0))
+        .dockable(ctx, egui::Id::unique("nx_p6_dyn"), trs(d.tool.label()))
         .open(&mut open)
         .show(ctx, |ui| {
             let c = &mut d.ctl;

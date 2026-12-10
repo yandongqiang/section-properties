@@ -85,6 +85,7 @@ impl ViewportApp {
                 settings.language.clone()
             },
             gpu_backend_setting: settings.gpu_backend.clone(),
+            dock: super::dock::DockUi::default(),
             window_size: settings.window.map(|w| [w.width, w.height]),
             ctx_menu_target: SelectionState::None,
             quick_edit: None,

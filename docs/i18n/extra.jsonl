@@ -24,3 +24,18 @@
 {"en": "Creep Secondary", "zh": "徐变二次"}
 {"en": "Shrinkage Secondary", "zh": "收缩二次"}
 {"en": "Erection Load", "zh": "施工荷载"}
+{"en": "Reset Layout", "zh": "重置布局"}
+{"en": "Dock Dialogs", "zh": "停靠对话框"}
+{"en": "extra (not a Civil NX command): dockable panes", "zh": "附加功能（非 Civil NX 命令）：可停靠窗格"}
+{"en": "Reset layout", "zh": "重置布局"}
+{"en": "Dock dialogs", "zh": "停靠对话框"}
+{"en": "Show tool dialogs inside a dockable Dialogs pane instead of floating windows", "zh": "在可停靠的“对话框”窗格中显示工具对话框，而非浮动窗口"}
+{"en": "Workspace", "zh": "工作区"}
+{"en": "Properties", "zh": "特性"}
+{"en": "Output", "zh": "输出"}
+{"en": "Dialogs", "zh": "对话框"}
+{"en": "(no open dialog)", "zh": "（无打开的对话框）"}
+{"en": "GPU backend (restart to apply)", "zh": "GPU 后端（重启后生效）"}
+{"en": "wgpu (DX12 / Vulkan / Metal)", "zh": "wgpu（DX12 / Vulkan / Metal）"}
+{"en": "OpenGL (glow)", "zh": "OpenGL（glow）"}
+{"en": "No wgpu adapter found; using the OpenGL (glow) backend.", "zh": "未找到 wgpu 适配器；改用 OpenGL（glow）后端。"}

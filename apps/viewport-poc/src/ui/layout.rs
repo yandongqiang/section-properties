@@ -53,16 +53,19 @@ pub fn publish_dock_height(ctx: &egui::Context, height: f32) {
 }
 
 /// Restored width of the model-tree panel, if one was persisted.
+#[cfg(test)]
 pub fn restored_tree_width(ctx: &egui::Context) -> Option<f32> {
     restored(ctx).and_then(|l| l.tree_width)
 }
 
 /// Restored width of the inspector panel, if one was persisted.
+#[cfg(test)]
 pub fn restored_inspector_width(ctx: &egui::Context) -> Option<f32> {
     restored(ctx).and_then(|l| l.inspector_width)
 }
 
 /// Restored height of the bottom dock, if one was persisted.
+#[cfg(test)]
 pub fn restored_dock_height(ctx: &egui::Context) -> Option<f32> {
     restored(ctx).and_then(|l| l.dock_height)
 }

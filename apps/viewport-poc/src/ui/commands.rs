@@ -158,6 +158,10 @@ pub enum Command {
     ToggleElementLabels,
     /// Toggle full-screen mode.
     ToggleFullScreen,
+    /// Restore the default dock layout (all panes visible).
+    ResetLayout,
+    /// Dock tool dialogs into the Dialogs pane instead of floating windows.
+    ToggleDockDialogs,
 
     // ── Project / coordinate system (Civil NX P2) ──
     /// Open the *Unit System* dialog.
@@ -230,7 +234,7 @@ pub enum Command {
 
 impl Command {
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 151] = [
+    pub const ALL: [Command; 153] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -279,6 +283,8 @@ impl Command {
         Command::OpenTable(super::nx::panes::TableKind::Node),
         Command::ToggleElementLabels,
         Command::ToggleFullScreen,
+        Command::ResetLayout,
+        Command::ToggleDockDialogs,
         // Project / coordinate system
         Command::UnitSystem,
         Command::DefineUcs,
@@ -433,6 +439,8 @@ impl Command {
             Command::OpenTable(kind) => format!("view.table.{}", slug(kind.label())),
             Command::ToggleElementLabels => "view.element_labels".into(),
             Command::ToggleFullScreen => "view.full_screen".into(),
+            Command::ResetLayout => "view.reset_layout".into(),
+            Command::ToggleDockDialogs => "view.dock_dialogs".into(),
             Command::UnitSystem => "project.unit_system".into(),
             Command::DefineUcs => "project.define_ucs".into(),
             Command::ToggleCoordSystem => "project.gcs_ucs".into(),
@@ -506,6 +514,8 @@ impl Command {
             Command::OpenTable(kind) => trf!("Open {}", "打开{}", viewport_poc::i18n::trs(kind.label())),
             Command::ToggleElementLabels => "Element Numbering".into(),
             Command::ToggleFullScreen => "Full Screen".into(),
+            Command::ResetLayout => "Reset Layout".into(),
+            Command::ToggleDockDialogs => "Dock Dialogs".into(),
             Command::UnitSystem => "Unit System".into(),
             Command::DefineUcs => "Define UCS".into(),
             Command::ToggleCoordSystem => "GCS / UCS".into(),
@@ -569,7 +579,9 @@ impl Command {
             | Command::ToggleClassicChrome
             | Command::OpenTable(_)
             | Command::ToggleElementLabels
-            | Command::ToggleFullScreen => CommandCategory::View,
+            | Command::ToggleFullScreen
+            | Command::ResetLayout
+            | Command::ToggleDockDialogs => CommandCategory::View,
             Command::UnitSystem
             | Command::DefineUcs
             | Command::ToggleCoordSystem
@@ -792,6 +804,13 @@ impl ViewportApp {
             Command::ToggleElementLabels => {
                 self.display.show_element_labels = !self.display.show_element_labels
             }
+            Command::ResetLayout => {
+                self.dock.reset();
+                self.left_panel_collapsed = false;
+                self.inspector_collapsed = false;
+                self.bottom_dock_collapsed = false;
+            }
+            Command::ToggleDockDialogs => self.dock.dock_dialogs = !self.dock.dock_dialogs,
             Command::ToggleFullScreen => {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));

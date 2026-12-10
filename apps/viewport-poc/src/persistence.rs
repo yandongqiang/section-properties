@@ -1838,6 +1838,12 @@ pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), Persiste
     {
         obj.insert("layout".to_string(), layout);
     }
+    // The dock layout (GUI optimisation round) is preserved the same way.
+    if let Some(dock) = read_settings_key(path, "dock")
+        && let Some(obj) = json.as_object_mut()
+    {
+        obj.insert("dock".to_string(), dock);
+    }
     let text = serde_json::to_string_pretty(&json)
         .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
     write_atomic(path, &text)
@@ -1888,6 +1894,37 @@ pub fn save_layout(path: &Path, layout: &LayoutPrefs) -> Result<(), PersistenceE
     let text = serde_json::to_string_pretty(&root)
         .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
     write_atomic(path, &text)
+}
+
+/// Merge one additive top-level `key` into the settings file at `path`
+/// (read-modify-write, atomic), preserving every other key.  Used for the
+/// egui_dock layout (`"dock"`).
+pub fn save_settings_key(
+    path: &Path,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<(), PersistenceError> {
+    let mut root = match std::fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(map)) => serde_json::Value::Object(map),
+            _ => serde_json::Value::Object(serde_json::Map::new()),
+        },
+        Err(_) => serde_json::Value::Object(serde_json::Map::new()),
+    };
+    if let Some(obj) = root.as_object_mut() {
+        obj.insert(key.to_string(), value);
+    }
+    let text = serde_json::to_string_pretty(&root)
+        .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+    write_atomic(path, &text)
+}
+
+/// Read one raw top-level JSON value out of the settings file (absent file,
+/// unparsable file or missing key → `None`).
+pub fn read_settings_key(path: &Path, key: &str) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.as_object()?.get(key).cloned()
 }
 
 /// Read the raw `"layout"` JSON value out of the settings file, if the file
@@ -2278,6 +2315,19 @@ mod tests {
         assert!(warning.is_none());
         assert_eq!(settings, AppSettings::default());
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn settings_key_round_trips_and_survives_other_writers() {
+        let path = std::env::temp_dir().join("test_dock_key_preserved.json");
+        let _ = std::fs::remove_file(&path);
+        save_settings_key(&path, "dock", serde_json::json!({"a": 1})).unwrap();
+        save_layout(&path, &sample_layout()).unwrap();
+        save_settings(&path, &AppSettings::default()).unwrap();
+        assert_eq!(read_settings_key(&path, "dock"), Some(serde_json::json!({"a": 1})));
+        assert_eq!(load_layout_or_default(&path).0, sample_layout());
+        assert_eq!(read_settings_key(&path, "missing"), None);
         let _ = std::fs::remove_file(&path);
     }
 

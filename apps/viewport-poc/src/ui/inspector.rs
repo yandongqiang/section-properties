@@ -86,21 +86,6 @@ impl ViewportApp {
     }
 }
 
-///Smallest the inspector may be dragged.  Keeps the resize handle grabbable.
-const INSPECTOR_MIN_WIDTH: f32 = 200.0;
-
-///Ceiling for the default inspector width (points).
-const INSPECTOR_DEFAULT_MAX: f32 = 360.0;
-
-///Floor for the default inspector width (points).
-const INSPECTOR_DEFAULT_MIN: f32 = 280.0;
-
-///Default inspector width as a fraction of the window width.
-const INSPECTOR_DEFAULT_FRACTION: f32 = 0.25;
-
-/// The inspector may never exceed this fraction of the window width, so it can ///never swallow the viewport.
-const INSPECTOR_MAX_FRACTION: f32 = 0.45;
-
 /// Desired width for a compact single-line entry field. /// /// A `TextEdit` defaults to a fixed `ui.spacing().text_edit_width` of 280 px; /// several of those side-by-side in a non-wrapping row would impose a minimum /// width far larger than [`INSPECTOR_MIN_WIDTH`], pinning the resizable panel /// open.  Sizing the fields from the current row width instead keeps the row ///narrower than the panel's own minimum.
 fn entry_width(ui: &egui::Ui) -> f32 {
     (ui.available_width() * 0.30).clamp(48.0, 110.0)
@@ -112,20 +97,8 @@ pub fn show_inspector(app: &mut ViewportApp, root: &mut egui::Ui) {
     if app.inspector_collapsed {
         return;
     }
-    let window_w = ctx.content_rect().width();
-    let max_w = (window_w * INSPECTOR_MAX_FRACTION).max(INSPECTOR_DEFAULT_MAX);
-
-    //  Phase P7-3 C2: a persisted layout preset overrides the window-fraction
-    // default width (egui still clamps it into the panel's allowed range).
-    let default_w = layout::restored_inspector_width(ctx).unwrap_or_else(|| {
-        (window_w * INSPECTOR_DEFAULT_FRACTION).clamp(INSPECTOR_DEFAULT_MIN, INSPECTOR_DEFAULT_MAX)
-    });
-    egui::Panel::right("inspector")
-        .resizable(true)
-        .min_size(INSPECTOR_MIN_WIDTH)
-        .max_size(max_w)
-        .default_size(default_w)
-        .show(root, |ui| {
+    // GUI optimisation round: drawn inside an egui_dock tab (`ui::dock`).
+    (|ui: &mut egui::Ui| {
             // ──── Header row: mode switcher (compact segmented control) ——————
             ui.horizontal(|ui| {
                 ui.set_min_height(theme::ROW_HEIGHT);
@@ -169,7 +142,7 @@ pub fn show_inspector(app: &mut ViewportApp, root: &mut egui::Ui) {
                 ctx,
                 ui.max_rect().width() + (margin.left + margin.right) as f32,
             );
-        });
+        })(root);
 }
 
 ///Inspector mode: the module-dependent property editing (unchanged content).

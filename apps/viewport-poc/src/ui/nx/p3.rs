@@ -9,6 +9,7 @@
 //! `viewport_poc::properties` and `EditModel` (`edit_model/props.rs`); this
 //! module only edits drafts and commits them.
 
+use crate::ui::dock::DockableWindow;
 use std::sync::mpsc;
 
 use egui;
@@ -628,11 +629,12 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
         Some(id) => trf!("Material Data — {}", "材料数据 — {}", id.0),
         None => "Material Data — new".into(),
     };
-    egui::Window::new(title)
+    egui::Window::new(title.clone())
         .id(egui::Id::unique("nx_p3_material"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(300.0, 140.0))
+        .dockable(ctx, egui::Id::unique("nx_p3_material"), title)
         .open(&mut open)
         .show(ctx, |ui| {
             egui::Grid::new("p3_mat_head").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
@@ -826,11 +828,12 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
         Some(id) => trf!("Section Data — {}", "截面数据 — {}", id.0),
         None => "Section Data — new".into(),
     };
-    egui::Window::new(title)
+    egui::Window::new(title.clone())
         .id(egui::Id::unique("nx_p3_section"))
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(280.0, 120.0))
+        .dockable(ctx, egui::Id::unique("nx_p3_section"), title)
         .open(&mut open)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -1028,6 +1031,7 @@ fn taper_group_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(300.0, 130.0))
+        .dockable(ctx, egui::Id::unique("nx_p3_taper_group"), tr("Tapered Section Group"))
         .open(&mut open)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -1107,6 +1111,7 @@ fn assign_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(320.0, 160.0))
+        .dockable(ctx, egui::Id::unique("nx_p3_assign"), tr("Assign Material / Section"))
         .open(&mut open)
         .show(ctx, |ui| {
             ui.label(theme::small(trf!("{n_sel} selected element(s)", "已选择 {n_sel} 个单元")).color(ui.visuals().weak_text_color()));

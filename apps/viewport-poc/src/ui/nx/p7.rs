@@ -9,6 +9,7 @@
 //! Input lives in `LoadsData::moving`; every change goes through
 //! [`ViewportApp::commit_prop`] (one undo step, saved with the project).
 
+use crate::ui::dock::DockableWindow;
 use egui;
 
 use structural_analysis::moving::ResponseComponent;
@@ -625,7 +626,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if app.p7.pin_right {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 140.0));
     }
-    win.open(&mut open)
+    win.dockable(ctx, egui::Id::unique(("nx_p7_moving_r", d.tool.label())), trs(d.tool.label())).open(&mut open)
         .show(ctx, |ui| {
             let data = &mut d.data;
             match d.tool {

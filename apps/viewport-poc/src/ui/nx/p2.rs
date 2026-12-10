@@ -7,6 +7,7 @@
 //! helpers ([`run_model_op`], [`apply_node_cell`], [`apply_element_cell`],
 //! [`query_text`]) hold the logic and are unit-tested without a GUI.
 
+use crate::ui::dock::DockableWindow;
 use egui;
 
 use viewport_poc::app_state::AppMessage;
@@ -966,6 +967,7 @@ fn unit_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         .id(egui::Id::unique("nx_unit_dialog"))
         .collapsible(false)
         .resizable(false)
+        .dockable(ctx, egui::Id::unique("nx_unit_dialog"), tr("Unit System"))
         .open(&mut open)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
@@ -1061,6 +1063,7 @@ fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         .id(egui::Id::unique("nx_ucs_dialog"))
         .collapsible(false)
         .resizable(false)
+        .dockable(ctx, egui::Id::unique("nx_ucs_dialog"), tr("Define UCS"))
         .open(&mut open)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
@@ -1148,6 +1151,7 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .collapsible(true)
         .resizable(false)
         .default_pos(egui::pos2(260.0, 140.0))
+        .dockable(ctx, egui::Id::unique("nx_op_window"), tr("Node / Element"))
         .open(&mut open)
         .show(ctx, |ui| {
             egui::ComboBox::from_id_salt("nx_op_kind")
@@ -1376,6 +1380,7 @@ fn query_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .id(egui::Id::unique("nx_query_window"))
         .default_pos(egui::pos2(300.0, 160.0))
         .default_width(420.0)
+        .dockable(ctx, egui::Id::unique("nx_query_window"), tr("Query"))
         .open(&mut open)
         .show(ctx, |ui| {
             egui::ScrollArea::vertical()
@@ -1415,152 +1420,141 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
             String::new(),
         ]
     };
-    // (id, cells, editable columns)
-    let rows: Vec<(u32, Vec<String>)> = if nodes {
-        model
-            .nodes()
-            .iter()
-            .map(|n| {
-                let d = s.coord_to_display([n.x, n.y, n.z]);
-                (n.id.0, d.iter().map(|v| fmt_num(*v)).collect())
-            })
-            .collect()
-    } else {
-        model
-            .members()
-            .iter()
-            .map(|m| {
-                (
-                    m.id.0,
-                    vec![
-                        "BEAM".into(),
-                        m.node_i.0.to_string(),
-                        m.node_j.0.to_string(),
-                        model
-                            .member_length(m.id)
-                            .map(|l| fmt_num(u.to_display(Quantity::Length, l)))
-                            .unwrap_or_default(),
-                        EditModel::release_label(m.releases)
-                            .unwrap_or("-")
-                            .to_string(),
-                    ],
-                )
-            })
-            .collect()
+    // GUI optimisation round: rows are formatted lazily (only the visible
+    // ones) and rendered through a virtualised table, so a 5 000-row model
+    // costs the same per frame as a 50-row one.
+    let n_rows = if nodes { model.n_nodes() } else { model.n_members() };
+    let row_at = |i: usize| -> (u32, Vec<String>) {
+        if nodes {
+            let n = &model.nodes()[i];
+            let d = s.coord_to_display([n.x, n.y, n.z]);
+            (n.id.0, d.iter().map(|v| fmt_num(*v)).collect())
+        } else {
+            let m = &model.members()[i];
+            (
+                m.id.0,
+                vec![
+                    "BEAM".into(),
+                    m.node_i.0.to_string(),
+                    m.node_j.0.to_string(),
+                    model
+                        .member_length(m.id)
+                        .map(|l| fmt_num(u.to_display(Quantity::Length, l)))
+                        .unwrap_or_default(),
+                    EditModel::release_label(m.releases)
+                        .unwrap_or("-")
+                        .to_string(),
+                ],
+            )
+        }
     };
     let editable = |col: usize| if nodes { col < 3 } else { col == 1 || col == 2 };
     let mut commit: Option<(u32, usize, String)> = None;
     let mut delete: Option<u32> = None;
     let mut select: Option<(u32, bool)> = None;
+    let mut add_clicked = false;
     let mut cell = app.p2.cell.clone();
-    egui::Grid::new(("nx_edit_table", nodes))
-        .striped(true)
-        .num_columns(header.len())
-        .spacing([14.0, 2.0])
-        .show(ui, |ui| {
-            for h in &header {
-                ui.strong(trs(h.as_str()));
-            }
-            ui.end_row();
-            for (id, cells) in &rows {
-                let selected = if nodes {
-                    app.selected.contains_node(NodeId(*id))
-                } else {
-                    app.selected.contains_member(MemberId(*id))
-                };
-                let r = ui.selectable_label(selected, theme::mono(id.to_string()));
-                if r.clicked() {
-                    select = Some((*id, ui.input(|i| i.modifiers.ctrl || i.modifiers.command)));
-                }
-                for (c, text) in cells.iter().enumerate() {
-                    let active = cell.as_ref().is_some_and(|e| e.row == *id && e.col == c);
-                    if active {
-                        let e = cell.as_mut().unwrap();
-                        let resp =
-                            ui.add(egui::TextEdit::singleline(&mut e.text).desired_width(70.0));
-                        if e.focus {
-                            resp.request_focus();
-                            e.focus = false;
-                        }
-                        if resp.lost_focus() {
-                            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                                cell = None;
-                            } else {
-                                commit = Some((*id, c, e.text.clone()));
-                            }
-                        }
-                    } else if editable(c) {
-                        let r = ui
-                            .add(egui::Label::new(theme::mono(text)).sense(egui::Sense::click()))
-                            .on_hover_text(tr("Click to edit"));
-                        if r.clicked() {
-                            cell = Some(CellEdit {
-                                row: *id,
-                                col: c,
-                                text: text.clone(),
-                                focus: true,
-                            });
-                        }
-                    } else {
-                        ui.label(theme::mono(text).color(ui.visuals().weak_text_color()));
-                    }
-                }
-                if ui.small_button(tr("Del")).on_hover_text(tr("Delete row")).clicked() {
-                    delete = Some(*id);
-                }
-                ui.end_row();
-            }
-            // New row.
-            ui.label(theme::small(tr("new")));
-            let n_inputs = if nodes { 3 } else { 2 };
-            for c in 0..cells_before_inputs(nodes) {
-                let _ = c;
-                ui.label("");
-            }
-            for k in 0..n_inputs {
-                ui.add(
-                    egui::TextEdit::singleline(&mut app.p2.new_row[k])
-                        .desired_width(70.0)
-                        .hint_text(if nodes {
-                            ["x", "y", "z"][k]
-                        } else {
-                            ["i", "j", ""][k]
-                        }),
-                );
-            }
-            if !nodes {
-                ui.label("");
-                ui.label("");
-            }
-            if ui.button(tr("Add")).clicked() {
-                let Some(model) = app.project.model.as_ref() else {
-                    return;
-                };
-                let res = if nodes {
-                    table_add_node(model, &app.p2.new_row)
-                        .map(|(m, id)| (m, trf!("Table: add node {}", "表格：添加节点 {}", id.0)))
-                } else {
-                    table_add_element(model, &app.p2.new_row)
-                        .map(|(m, id)| (m, trf!("Table: add element {}", "表格：添加单元 {}", id.0)))
-                };
-                match res {
-                    Ok((m, label)) => {
-                        app.commit_edit(m, label.clone());
-                        app.messages.push(AppMessage::info(label));
-                        app.p2.new_row = Default::default();
-                    }
-                    Err(e) => app.messages.push(AppMessage::error(trf!("Table: {e}", "表格：{e}"))),
-                }
-            }
-            ui.end_row();
-        });
-    if rows.is_empty() {
+    let mut new_row = app.p2.new_row.clone();
+
+    // New row (above the table, so it stays reachable however long the
+    // table is).
+    ui.horizontal(|ui| {
+        ui.label(theme::small(tr("new")));
+        let n_inputs = if nodes { 3 } else { 2 };
+        for (k, field) in new_row.iter_mut().enumerate().take(n_inputs) {
+            ui.add(
+                egui::TextEdit::singleline(field)
+                    .desired_width(70.0)
+                    .hint_text(if nodes { ["x", "y", "z"][k] } else { ["i", "j", ""][k] }),
+            );
+        }
+        if ui.button(tr("Add")).clicked() {
+            add_clicked = true;
+        }
+        ui.label(
+            theme::small(tr("Click a cell to edit · Enter / click away to apply · Esc cancels · each edit is one undo step"))
+                .color(ui.visuals().weak_text_color()),
+        );
+    });
+    if n_rows == 0 {
         ui.label(theme::small(tr("(empty)")));
     }
-    ui.label(
-        theme::small(tr("Click a cell to edit · Enter / click away to apply · Esc cancels · each edit is one undo step"))
-            .color(ui.visuals().weak_text_color()),
-    );
+    let weak = ui.visuals().weak_text_color();
+    let n_cols = header.len();
+    crate::ui::vtable::show(ui, ("nx_edit_table", nodes), &header, n_rows, |ui, r, c| {
+        let (id, cells) = row_at(r);
+        if c == 0 {
+            let selected = if nodes {
+                app.selected.contains_node(NodeId(id))
+            } else {
+                app.selected.contains_member(MemberId(id))
+            };
+            let resp = ui.selectable_label(selected, theme::mono(id.to_string()));
+            if resp.clicked() {
+                select = Some((id, ui.input(|i| i.modifiers.ctrl || i.modifiers.command)));
+            }
+            return;
+        }
+        if c == n_cols - 1 {
+            if ui.small_button(tr("Del")).on_hover_text(tr("Delete row")).clicked() {
+                delete = Some(id);
+            }
+            return;
+        }
+        let cc = c - 1;
+        let Some(text) = cells.get(cc) else { return };
+        let active = cell.as_ref().is_some_and(|e| e.row == id && e.col == cc);
+        if active {
+            let e = cell.as_mut().unwrap();
+            let resp = ui.add(egui::TextEdit::singleline(&mut e.text).desired_width(70.0));
+            if e.focus {
+                resp.request_focus();
+                e.focus = false;
+            }
+            if resp.lost_focus() {
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cell = None;
+                } else {
+                    commit = Some((id, cc, e.text.clone()));
+                }
+            }
+        } else if editable(cc) {
+            let resp = ui
+                .add(egui::Label::new(theme::mono(text)).sense(egui::Sense::click()))
+                .on_hover_text(tr("Click to edit"));
+            if resp.clicked() {
+                cell = Some(CellEdit {
+                    row: id,
+                    col: cc,
+                    text: text.clone(),
+                    focus: true,
+                });
+            }
+        } else {
+            ui.label(theme::mono(text).color(weak));
+        }
+    });
+    app.p2.new_row = new_row;
+    if add_clicked {
+        let Some(model) = app.project.model.as_ref() else {
+            return;
+        };
+        let res = if nodes {
+            table_add_node(model, &app.p2.new_row)
+                .map(|(m, id)| (m, trf!("Table: add node {}", "表格：添加节点 {}", id.0)))
+        } else {
+            table_add_element(model, &app.p2.new_row)
+                .map(|(m, id)| (m, trf!("Table: add element {}", "表格：添加单元 {}", id.0)))
+        };
+        match res {
+            Ok((m, label)) => {
+                app.commit_edit(m, label.clone());
+                app.messages.push(AppMessage::info(label));
+                app.p2.new_row = Default::default();
+            }
+            Err(e) => app.messages.push(AppMessage::error(trf!("Table: {e}", "表格：{e}"))),
+        }
+    }
     if let Some((id, add)) = select {
         let st = if nodes {
             SelectionState::Node(NodeId(id))
@@ -1609,10 +1603,6 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
         app.commit_table(r.map(|_| Some(m)).map_err(|e| e.message()), label);
         app.validate_selection();
     }
-}
-
-fn cells_before_inputs(nodes: bool) -> usize {
-    if nodes { 0 } else { 1 }
 }
 
 #[cfg(test)]

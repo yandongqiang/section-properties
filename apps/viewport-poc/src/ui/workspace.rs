@@ -103,22 +103,14 @@ impl CentreContent {
 ///
 /// Must be called **after** the left / right side panels and the status bar so
 /// the root [`egui::CentralPanel`] naturally receives the centre region only.
-pub fn show_center_workspace(app: &mut ViewportApp, root: &mut egui::Ui) {
-    egui::CentralPanel::default().show(root, |ui| {
-        // ── Bottom output dock (nested → centre-scoped width) ───────────
-        // Stays visible for every module.  Laying it out *inside* this `Ui` is
-        // what keeps its left/right edges aligned with the centre workspace.
-        // The dock code is unchanged — only the (removed) tab bar used to sit
-        // above it.
-        super::status::show_output_dock(app, ui);
-
-        // ── Flexible content region (the active module) ─────────────────
-        match CentreContent::for_app(app.module, app.classic_chrome) {
-            CentreContent::Viewport => super::viewport::show_viewport(app, ui),
-            CentreContent::Analysis => show_analysis_content(app, ui),
-            CentreContent::Results => show_results_content(app, ui),
-        }
-    });
+pub fn show_center_workspace(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    // GUI optimisation round: this is the (non-closable) "Workspace" dock tab;
+    // the Output / Table panes are separate dock tabs (`ui::dock`).
+    match CentreContent::for_app(app.module, app.classic_chrome) {
+        CentreContent::Viewport => super::viewport::show_viewport(app, ui),
+        CentreContent::Analysis => show_analysis_content(app, ui),
+        CentreContent::Results => show_results_content(app, ui),
+    }
 }
 
 /// Analysis content: the analysis job panel (the same body the right panel's

@@ -80,19 +80,6 @@ impl BottomTab {
     }
 }
 
-/// Smallest the dock may be dragged.  Keeps the resize handle grabbable and
-/// the tab row visible even when the dock is at its minimum.
-const DOCK_MIN_HEIGHT: f32 = 28.0;
-/// Ceiling for the default dock height (points).
-const DOCK_DEFAULT_MAX: f32 = 200.0;
-/// Floor for the default dock height (points).
-const DOCK_DEFAULT_MIN: f32 = 110.0;
-/// Default dock height as a fraction of the central workspace height.
-const DOCK_DEFAULT_FRACTION: f32 = 0.25;
-/// The dock may never exceed this fraction of the **central workspace** height,
-/// so it can never swallow the viewport (Phase 159-B2 requirement: ≤ ~60–70%).
-const DOCK_MAX_FRACTION: f32 = 0.70;
-
 /// Is this message a problem (warning or error)?
 fn is_problem(msg: &AppMessage) -> bool {
     matches!(msg.level, MessageLevel::Warning | MessageLevel::Error)
@@ -117,26 +104,6 @@ fn warning_count(app: &ViewportApp) -> usize {
         .iter()
         .filter(|m| m.level == MessageLevel::Warning)
         .count()
-}
-
-/// Maximum allowed dock height for a central workspace of `central_h` points.
-///
-/// The ceiling is a fraction of the **central** height (not the window), and it
-/// never drops below the grab handle.  Callers additionally rely on egui
-/// clamping the panel to the available height, so the dock can never consume
-/// the whole viewport.
-pub(crate) fn dock_max_height(central_h: f32) -> f32 {
-    (central_h * DOCK_MAX_FRACTION).max(DOCK_MIN_HEIGHT)
-}
-
-/// Default dock height for a central workspace of `central_h` points, honouring
-/// a restored (persisted) height when one exists, then clamped into the dock's
-/// allowed range.
-pub(crate) fn dock_default_height(central_h: f32, restored: Option<f32>) -> f32 {
-    let desired = restored.unwrap_or_else(|| {
-        (central_h * DOCK_DEFAULT_FRACTION).clamp(DOCK_DEFAULT_MIN, DOCK_DEFAULT_MAX)
-    });
-    desired.clamp(DOCK_MIN_HEIGHT, dock_max_height(central_h))
 }
 
 /// Draw the always-visible status strip.
@@ -168,33 +135,19 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
         return;
     }
     let ctx = ui.ctx().clone();
-    // The dock is capped against the *central* height — the height still
-    // available after the workspace tab bar has been laid out.
-    let central_h = ui.available_rect_before_wrap().height();
-    let max_h = dock_max_height(central_h);
-    let default_h = dock_default_height(central_h, layout::restored_dock_height(&ctx));
-
-    // egui 0.38 keys panel state under the parent Ui's scope id; tests look
-    // it up through this temp entry.
-    #[cfg(test)]
-    ui.ctx().data_mut(|d| {
-        d.insert_temp(egui::Id::unique("test_dock_panel_id"), ui.scope_id().with("workspace_output"))
-    });
-    egui::Panel::bottom("workspace_output")
-        .resizable(true)
-        .min_size(DOCK_MIN_HEIGHT)
-        .max_size(max_h)
-        .default_size(default_h)
-        .show(ui, |ui| {
+    // GUI optimisation round: drawn inside an egui_dock tab (`ui::dock`).
+    (|ui: &mut egui::Ui| {
             ui.horizontal(|ui| {
                 ui.set_min_height(theme::ROW_HEIGHT);
-                for tab in BottomTab::ALL {
+                // The Table is its own dock tab now (`ui::dock::Pane::Table`).
+                for tab in BottomTab::ALL.into_iter().filter(|t| *t != BottomTab::Table) {
                     let label = match tab {
                         BottomTab::Problems => trf!("Problems ({})", "问题（{}）", problem_count(app)),
                         BottomTab::History => trf!("History ({})", "历史（{}）", app.history.undo_depth()),
                         _ => viewport_poc::i18n::tr(tab.label()).to_string(),
                     };
-                    let selected = app.bottom_tab == tab;
+                    let selected = app.bottom_tab == tab
+                        || (tab == BottomTab::Problems && app.bottom_tab == BottomTab::Table);
                     let response = icons::icon_text_button(ui, tab.icon(), &label, selected, true);
                     if response.clicked() {
                         app.bottom_tab = tab;
@@ -242,10 +195,9 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| match app.bottom_tab {
-                    BottomTab::Problems => problems_view(app, ui),
+                    BottomTab::Problems | BottomTab::Table => problems_view(app, ui),
                     BottomTab::SolverLog => solver_log_view(app, ui),
                     BottomTab::History => history_view(app, ui),
-                    BottomTab::Table => super::nx::panes::table_view(app, ui),
                 });
 
             // Publish the live dock height for layout-preset persistence
@@ -256,7 +208,7 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 &ctx,
                 ui.max_rect().height() + (margin.top + margin.bottom) as f32,
             );
-        });
+        })(ui);
 }
 
 /// Tooltip for a dock tab button.
@@ -481,27 +433,6 @@ mod tests {
         )
     }
 
-    /// The egui panel id under which the centre output dock stores its height
-    /// (recorded by `show_output_dock` during a frame; egui 0.38 scopes panel
-    /// ids to the parent Ui).
-    fn dock_id(ctx: &egui::Context) -> egui::Id {
-        ctx.data(|d| d.get_temp(egui::Id::unique("test_dock_panel_id")))
-            .expect("run a dock frame first")
-    }
-
-    fn stored_dock_height(ctx: &egui::Context) -> Option<f32> {
-        egui::containers::panel::PanelState::load(ctx, dock_id(ctx)).map(|s| s.size().y)
-    }
-
-    /// Force the dock's stored panel height (as a drag would).
-    fn force_dock_height(ctx: &egui::Context, height: f32) {
-        let state = egui::containers::panel::PanelState {
-            outer_rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, height)),
-        };
-        let id = dock_id(ctx);
-        ctx.data_mut(|d| d.insert_persisted(id, state));
-    }
-
     /// Run one headless frame of just the centre output dock.
     fn run_dock_frame(app: &mut ViewportApp, ctx: &egui::Context) {
         let input = egui::RawInput {
@@ -573,94 +504,17 @@ mod tests {
         assert_eq!(app.selected.primary(), SelectionState::Node(a));
     }
 
-    /// The dock's ceiling is always a fraction of the central height, so it can
-    /// never consume the whole viewport.
+    /// The Output dock body (now an egui_dock tab) draws every tab headlessly;
+    /// a Table request shows Problems here (the Table has its own pane).
     #[test]
-    fn dock_max_height_never_consumes_the_workspace() {
-        for central_h in [200.0_f32, 400.0, 800.0, 1600.0] {
-            let max_h = dock_max_height(central_h);
-            assert!(
-                max_h < central_h,
-                "max {max_h} must be < central {central_h}"
-            );
-            assert!(
-                max_h <= central_h * DOCK_MAX_FRACTION + 1e-3,
-                "max {max_h} exceeds {}% of {central_h}",
-                DOCK_MAX_FRACTION * 100.0
-            );
-            assert!(max_h >= DOCK_MIN_HEIGHT);
+    fn output_dock_draws_every_tab() {
+        let ctx = egui::Context::default();
+        let mut app = empty_app();
+        for tab in BottomTab::ALL {
+            app.bottom_tab = tab;
+            run_dock_frame(&mut app, &ctx);
+            assert_eq!(app.bottom_tab, tab);
         }
     }
 
-    /// The restored height wins, then is clamped into the dock's range.
-    #[test]
-    fn dock_default_height_honours_restored_value_and_clamps() {
-        // A restored value inside the range is used verbatim.
-        assert_eq!(dock_default_height(1000.0, Some(180.0)), 180.0);
-        // A restored value below the minimum clamps up.
-        assert_eq!(dock_default_height(1000.0, Some(4.0)), DOCK_MIN_HEIGHT);
-        // A restored value above the maximum clamps down to the ceiling.
-        assert_eq!(
-            dock_default_height(1000.0, Some(9000.0)),
-            dock_max_height(1000.0)
-        );
-        // No restored value → a window-fraction default inside the range.
-        let d = dock_default_height(800.0, None);
-        assert!((DOCK_DEFAULT_MIN..=DOCK_DEFAULT_MAX).contains(&d));
-    }
-
-    /// Collapsing the dock must not forget its expanded height; reopening
-    /// restores it (egui keeps the panel's stored height while it is not drawn).
-    #[test]
-    fn dock_height_is_remembered_across_collapse() {
-        let ctx = egui::Context::default();
-        let mut app = empty_app();
-
-        // One frame with the dock expanded so the panel stores a height.
-        run_dock_frame(&mut app, &ctx);
-        assert!(
-            stored_dock_height(&ctx).is_some(),
-            "the dock stores its height"
-        );
-
-        // Simulate a resize.
-        force_dock_height(&ctx, 180.0);
-        run_dock_frame(&mut app, &ctx);
-        let expanded = stored_dock_height(&ctx).unwrap();
-        assert!(
-            (expanded - 180.0).abs() < 1.0,
-            "resized height in use: {expanded}"
-        );
-
-        // Collapse → not created; the stored height is untouched.
-        app.bottom_dock_collapsed = true;
-        run_dock_frame(&mut app, &ctx);
-        assert_eq!(
-            stored_dock_height(&ctx),
-            Some(expanded),
-            "collapse must not forget the dock height"
-        );
-
-        // Reopen → the remembered height is restored.
-        app.bottom_dock_collapsed = false;
-        run_dock_frame(&mut app, &ctx);
-        assert_eq!(stored_dock_height(&ctx), Some(expanded));
-    }
-
-    /// An over-large stored height is clamped to the ceiling on the next frame.
-    #[test]
-    fn dock_height_is_clamped_to_the_maximum() {
-        let ctx = egui::Context::default();
-        let mut app = empty_app();
-        run_dock_frame(&mut app, &ctx);
-        force_dock_height(&ctx, 10_000.0);
-        run_dock_frame(&mut app, &ctx);
-        let h = stored_dock_height(&ctx).unwrap();
-        // Central panel is 600 pt high here → ceiling = 420.
-        assert!(
-            h <= 0.70 * 600.0 + 1.0,
-            "clamped height {h} exceeds the ceiling"
-        );
-        assert!(h > DOCK_MIN_HEIGHT);
-    }
 }

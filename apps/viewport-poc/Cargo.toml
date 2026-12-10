@@ -22,6 +22,10 @@ eframe = { version = "0.38", default-features = false, features = [
 egui = "0.38"
 # Startup probe for a usable wgpu adapter (eframe already depends on it).
 pollster = "1"
+# Dockable / floatable workspace panes (egui 0.38 compatible).
+egui_dock = { version = "0.23", features = ["serde"] }
+# Virtualised tables (TableBuilder body.rows).
+egui_extras = { version = "0.38", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 structural-analysis = { path = "../../crates/structural-analysis" }

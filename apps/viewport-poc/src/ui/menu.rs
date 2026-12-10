@@ -373,6 +373,18 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         {
             app.execute_command(Command::ToggleRightPanel, ctx);
         }
+        let mut dock_dialogs = app.dock.dock_dialogs;
+        if ui
+            .checkbox(&mut dock_dialogs, tr("Dock dialogs"))
+            .on_hover_text(tr("Show tool dialogs inside a dockable Dialogs pane instead of floating windows"))
+            .changed()
+        {
+            app.execute_command(Command::ToggleDockDialogs, ctx);
+        }
+        if ui.button(tr("Reset layout")).clicked() {
+            app.execute_command(Command::ResetLayout, ctx);
+            ui.close();
+        }
         ui.separator();
         if ui.button(theme::toggle_label(app.dark_mode)).clicked() {
             app.execute_command(Command::ToggleTheme, ctx);
