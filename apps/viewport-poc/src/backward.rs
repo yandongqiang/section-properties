@@ -36,7 +36,6 @@ use structural_analysis::stage::{ClosureAdjustment, ClosureSolveOptions, LoadPac
 
 use crate::app_state::CaseResult;
 use crate::edit_model::{EditModel, EditError, MemberId};
-use crate::i18n::tr;
 use crate::trf;
 
 /// Cable installation methods of the forward CS analysis.
