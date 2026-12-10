@@ -5,3 +5,8 @@ apps/viewport-poc/assets/fonts/NotoSansSC-Subset.otf
   (http://www.adobe.com/), with Reserved Font Name 'Source'.
   Licensed under the SIL Open Font License, Version 1.1 —
   see apps/viewport-poc/assets/fonts/OFL.txt.
+
+apps/viewport-poc/assets/fonts/DejaVuSans-Symbols.ttf
+  11-glyph subset of DejaVu Sans (DejaVu fonts), covering ✓ ✗ ✕ ▸ ∘ ⁶ ₁₂₃₄ ₒ ⱼ.
+  DejaVu fonts are free (Bitstream Vera licence with public-domain additions) —
+  see apps/viewport-poc/assets/fonts/DejaVu-LICENSE.txt.

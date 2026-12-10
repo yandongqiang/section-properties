@@ -316,9 +316,9 @@ fn show_run_control(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let can_run = app.can_run_analysis();
     let status = app.project.analysis_status();
     let label = if status == AnalysisStatus::Stale {
-        "Re-run Analysis"
+        tr("Re-run Analysis")
     } else {
-        "Run Analysis"
+        tr("Run Analysis")
     };
 
     let mut text = theme::body(format!("\u{25b6} {label}")).strong();
