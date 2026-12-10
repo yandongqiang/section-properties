@@ -380,13 +380,26 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ctx.pixels_per_point(),
                 pal,
             );
-            let callback = egui_glow::CallbackFn::new(move |info, painter| {
-                gl_renderer::paint(painter, &info, &geom);
-            });
-            painter.add(egui::PaintCallback {
-                rect,
-                callback: std::sync::Arc::new(callback),
-            });
+            if gl_renderer::backend() == Some(gl_renderer::GpuBackend::Wgpu) {
+                let ppp = ctx.pixels_per_point();
+                painter.add(eframe::egui_wgpu::Callback::new_paint_callback(
+                    rect,
+                    super::wgpu_renderer::SceneCallback {
+                        geom: std::sync::Arc::new(geom),
+                        size_px: super::wgpu_renderer::size_px(rect, ppp),
+                        msaa: gl_renderer::msaa_enabled(),
+                        shade: gl_renderer::shading_enabled(),
+                    },
+                ));
+            } else {
+                let callback = egui_glow::CallbackFn::new(move |info, painter| {
+                    gl_renderer::paint(painter, &info, &geom);
+                });
+                painter.add(egui::PaintCallback {
+                    rect,
+                    callback: std::sync::Arc::new(callback),
+                });
+            }
         } else if app.display.show_grid {
             // ── Draw grid (software) ──
             let gmin = -2.0;

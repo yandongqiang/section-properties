@@ -1693,6 +1693,14 @@ pub struct AppSettings {
     /// unchanged until then.  Unknown codes also fall back to Chinese.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// GPU backend for the 3-D viewport (`"wgpu"` / `"glow"`), applied at
+    /// the next launch.
+    ///
+    /// Additive, optional field (GUI optimisation round): absent means the
+    /// default, wgpu (DX12 on Windows); `"glow"` selects the OpenGL fallback.
+    /// Written only once the user picks a backend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_backend: Option<String>,
 }
 
 impl AppSettings {
@@ -1717,6 +1725,7 @@ impl Default for AppSettings {
             window: None,
             last_project_path: None,
             language: None,
+            gpu_backend: None,
         }
     }
 }
@@ -2117,6 +2126,7 @@ mod tests {
             }),
             last_project_path: None,
             language: None,
+            gpu_backend: None,
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -2176,6 +2186,7 @@ mod tests {
             window: None,
             last_project_path: Some("D:/models/portal_frame.saproject".to_string()),
             language: Some("en".to_string()),
+            gpu_backend: None,
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -2198,6 +2209,7 @@ mod tests {
         assert_eq!(loaded.ui_language(), crate::i18n::Lang::En);
         let odd = AppSettings {
             language: Some("xx".into()),
+            gpu_backend: None,
             ..AppSettings::default()
         };
         assert_eq!(odd.ui_language(), crate::i18n::Lang::Zh);
@@ -2286,6 +2298,7 @@ mod tests {
                 }),
                 last_project_path: None,
                 language: None,
+                gpu_backend: None,
             },
         )
         .unwrap();
@@ -2441,6 +2454,7 @@ mod tests {
                 window: None,
                 last_project_path: None,
                 language: None,
+                gpu_backend: None,
             },
         )
         .unwrap();

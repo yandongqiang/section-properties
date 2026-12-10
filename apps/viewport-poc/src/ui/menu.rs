@@ -23,6 +23,8 @@ use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
 use super::theme;
 use crate::ViewportApp;
+use viewport_poc::trf;
+use viewport_poc::app_state::AppMessage;
 use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
 
@@ -283,6 +285,31 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         if gpu_label.clicked() {
             app.execute_command(Command::RendererGpu, ctx);
             ui.close();
+        }
+        // GPU backend (GUI optimisation round): picked at launch, so a change
+        // is persisted and takes effect after a restart.
+        ui.label(theme::header(tr("GPU backend (restart to apply)")));
+        let live = gl_renderer::backend();
+        let chosen = gl_renderer::GpuBackend::from_code(app.gpu_backend_setting.as_deref());
+        for b in [gl_renderer::GpuBackend::Wgpu, gl_renderer::GpuBackend::Glow] {
+            let mut text = trs(b.label()).to_string();
+            if live == Some(b) {
+                text.push_str(&trf!(" \u{2014} active", " \u{2014} 当前"));
+            }
+            if ui
+                .add(egui::Button::selectable(chosen == b, text))
+                .on_hover_text(gl_renderer::backend_info())
+                .clicked()
+                && chosen != b
+            {
+                app.gpu_backend_setting = Some(b.code().to_string());
+                app.persist_settings();
+                app.messages.push(AppMessage::info(trf!(
+                    "GPU backend set to {}; restart to apply.", "GPU 后端已设为 {}；重启后生效。",
+                    trs(b.label())
+                )));
+                ui.close();
+            }
         }
         // GPU options (Phase P2).  Harmless in software mode; disabled when the
         // GPU renderer never came up.

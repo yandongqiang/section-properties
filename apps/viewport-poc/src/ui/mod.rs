@@ -14,6 +14,7 @@ pub mod diagrams;
 pub mod dialogs;
 pub mod fonts;
 pub mod gl_renderer;
+pub mod wgpu_renderer;
 pub mod icons;
 pub mod inspector;
 pub mod layout;

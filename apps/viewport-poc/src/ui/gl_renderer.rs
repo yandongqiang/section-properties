@@ -77,7 +77,7 @@ use super::theme::ViewportPalette;
 use viewport_poc::trf;
 
 /// Floats per interleaved scene vertex: position(3) + normal(3) + colour(4).
-const FLOATS_PER_VERTEX: usize = 10;
+pub(super) const FLOATS_PER_VERTEX: usize = 10;
 
 /// Vertex count of one extruded member prism (6 quads = 12 triangles).
 #[cfg(test)]
@@ -89,7 +89,7 @@ const SPHERE_VERTS: usize = 20 * 3;
 /// World-space direction the directional light comes *from* (normalised in the
 /// fragment shader).  Fixed in world space, so faces brighten/darken as the
 /// camera orbits — which is exactly what makes the solids read as 3-D.
-const LIGHT_DIR: [f32; 3] = [0.35, 0.85, 0.45];
+pub(super) const LIGHT_DIR: [f32; 3] = [0.35, 0.85, 0.45];
 
 /// MSAA sample count requested for the offscreen target (clamped to the
 /// context's `MAX_SAMPLES`).
@@ -133,15 +133,15 @@ impl RenderMode {
 }
 
 /// A batch of line segments sharing one line width.
-struct LineBatch {
-    width: f32,
+pub(super) struct LineBatch {
+    pub(super) width: f32,
     /// Whether this batch is alpha-blended (used by the fading ground grid).
-    blend: bool,
+    pub(super) blend: bool,
     /// Whether the section-cut clip distance applies to this batch.  Reference
     /// geometry (grid, global axes) is deliberately **exempt** so it stays a
     /// stable backdrop; entity / result overlays are clipped.
-    clip: bool,
-    verts: Vec<f32>,
+    pub(super) clip: bool,
+    pub(super) verts: Vec<f32>,
 }
 
 /// CPU-side scene description handed to the paint callback each frame.
@@ -150,17 +150,17 @@ struct LineBatch {
 /// the projection so depth testing is exact.
 pub struct GlGeometry {
     /// Column-major view-projection matrix.
-    mvp: [f32; 16],
+    pub(super) mvp: [f32; 16],
     /// Line primitives, grouped by width (axes first, then the faded grid).
-    line_batches: Vec<LineBatch>,
+    pub(super) line_batches: Vec<LineBatch>,
     /// Shaded triangles (member prisms + node spheres), interleaved per
     /// [`FLOATS_PER_VERTEX`].
-    solids: Vec<f32>,
+    pub(super) solids: Vec<f32>,
     /// Clear colour (the viewport background).
-    clear: [f32; 4],
+    pub(super) clear: [f32; 4],
     /// Section-cut plane as `[n.x, n.y, n.z, offset]`, pre-flipped so a
     /// positive `gl_ClipDistance[0]` means "keep".  `None` = no cut.
-    clip_plane: Option<[f32; 4]>,
+    pub(super) clip_plane: Option<[f32; 4]>,
     /// **Cap pass** (Phase P7-1) plane — deliberately the *same* keep-plane
     /// as `clip_plane`: the opening the cut leaves exposes the **kept**
     /// half's interior (the removed half's shell is clipped away entirely),
@@ -168,11 +168,51 @@ pub struct GlGeometry {
     /// the removed half instead would paint grey geometry in front of the
     /// model and leave the opening unfilled.  `None` = no cap (cut off, or
     /// the user disabled `SectionCut::cap`).
-    cap_plane: Option<[f32; 4]>,
+    pub(super) cap_plane: Option<[f32; 4]>,
+}
+
+/// Which GPU API drives [`RenderMode::Gpu`] (chosen at startup; see
+/// `AppSettings::gpu_backend`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuBackend {
+    /// `egui-wgpu` (DX12 / Vulkan / Metal / GL) — [`super::wgpu_renderer`].
+    Wgpu,
+    /// OpenGL through `egui_glow` — this module's [`GlRenderer`].
+    Glow,
+}
+
+impl GpuBackend {
+    /// Settings code (`"wgpu"` / `"glow"`).
+    pub const fn code(self) -> &'static str {
+        match self {
+            GpuBackend::Wgpu => "wgpu",
+            GpuBackend::Glow => "glow",
+        }
+    }
+
+    /// Parse a settings code; absent / unknown → wgpu (the default).
+    pub fn from_code(code: Option<&str>) -> Self {
+        match code {
+            Some("glow") => GpuBackend::Glow,
+            _ => GpuBackend::Wgpu,
+        }
+    }
+
+    /// Menu label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            GpuBackend::Wgpu => "wgpu (DX12 / Vulkan / Metal)",
+            GpuBackend::Glow => "OpenGL (glow)",
+        }
+    }
 }
 
 /// Persistent GL resources plus the current render mode and options.
 struct Inner {
+    /// Backend that actually initialised (`None` = no GPU path).
+    backend: Option<GpuBackend>,
+    /// Human-readable adapter / API description of the live backend.
+    backend_info: String,
     mode: RenderMode,
     available: bool,
     renderer: Option<GlRenderer>,
@@ -188,6 +228,8 @@ fn state() -> &'static Mutex<Inner> {
     static STATE: OnceLock<Mutex<Inner>> = OnceLock::new();
     STATE.get_or_init(|| {
         Mutex::new(Inner {
+            backend: None,
+            backend_info: String::new(),
             mode: RenderMode::Software,
             available: false,
             renderer: None,
@@ -223,6 +265,13 @@ pub fn init(gl: Option<Arc<glow::Context>>) -> Result<(), String> {
             inner.renderer = Some(renderer);
             inner.available = true;
             inner.mode = RenderMode::Gpu;
+            inner.backend = Some(GpuBackend::Glow);
+            inner.backend_info = format!(
+                "OpenGL {}.{}{}",
+                v.major,
+                v.minor,
+                if v.is_embedded { " ES" } else { "" }
+            );
             Ok(())
         }
         Err(e) => {
@@ -233,6 +282,43 @@ pub fn init(gl: Option<Arc<glow::Context>>) -> Result<(), String> {
             Err(e)
         }
     }
+}
+
+/// Bring up the wgpu backend against eframe's render state (called once at
+/// startup when eframe runs on wgpu).  Mirrors [`init`]: success selects
+/// [`RenderMode::Gpu`]; failure leaves the software renderer active.
+pub fn init_wgpu(rs: Option<&eframe::egui_wgpu::RenderState>) -> Result<(), String> {
+    let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(rs) = rs else {
+        inner.available = false;
+        inner.mode = RenderMode::Software;
+        return Err("no wgpu render state".to_string());
+    };
+    match super::wgpu_renderer::init(rs) {
+        Ok(info) => {
+            eprintln!("[viewport-poc] GPU renderer ready (wgpu: {info}).");
+            inner.available = true;
+            inner.mode = RenderMode::Gpu;
+            inner.backend = Some(GpuBackend::Wgpu);
+            inner.backend_info = format!("wgpu \u{b7} {info}");
+            Ok(())
+        }
+        Err(e) => {
+            inner.available = false;
+            inner.mode = RenderMode::Software;
+            Err(e)
+        }
+    }
+}
+
+/// The GPU backend that initialised, if any.
+pub fn backend() -> Option<GpuBackend> {
+    state().lock().unwrap_or_else(|e| e.into_inner()).backend
+}
+
+/// Description of the live GPU backend / adapter (empty when none).
+pub fn backend_info() -> String {
+    state().lock().unwrap_or_else(|e| e.into_inner()).backend_info.clone()
 }
 
 /// Whether the GPU renderer initialised successfully.

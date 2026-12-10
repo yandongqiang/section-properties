@@ -104,6 +104,9 @@ struct ViewportApp {
     /// UI language code as stored in the settings file (`None` = never
     /// chosen → default 中文); the live language is `viewport_poc::i18n`.
     language_setting: Option<String>,
+    /// Persisted GPU backend choice (`AppSettings::gpu_backend`); applied
+    /// at the next launch.
+    gpu_backend_setting: Option<String>,
     /// Last observed window size (points), captured each frame for persistence.
     window_size: Option<[f32; 2]>,
     /// Entity that was under the cursor when the viewport context menu opened
@@ -452,6 +455,22 @@ impl eframe::App for ViewportApp {
     }
 }
 
+/// Whether wgpu can find any adapter with eframe's default backend set
+/// (`WGPU_BACKEND` env or primary + GL).
+fn wgpu_adapter_available() -> bool {
+    use eframe::egui_wgpu::wgpu;
+    let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL);
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapters = pollster::block_on(instance.enumerate_adapters(backends));
+    if adapters.is_empty() {
+        eprintln!("[viewport-poc] no wgpu adapter for {backends:?}; using glow.");
+    }
+    !adapters.is_empty()
+}
+
 // ── Entry point ─────────────────────────────────────────────────────────
 fn main() -> eframe::Result {
     let settings_path = persistence::settings_path();
@@ -469,6 +488,25 @@ fn main() -> eframe::Result {
         })
         .unwrap_or([1200.0, 800.0]);
 
+    // GUI optimisation round: the GPU backend (wgpu by default — DX12 on
+    // Windows — or the OpenGL fallback) is picked here, before the window
+    // exists, from the persisted setting (or the SP_RENDERER override).  A
+    // machine without any usable wgpu adapter falls back to glow up front,
+    // because winit cannot recreate its event loop for a second attempt.
+    let requested = ui::gl_renderer::GpuBackend::from_code(
+        std::env::var("SP_RENDERER")
+            .ok()
+            .as_deref()
+            .or(settings.gpu_backend.as_deref()),
+    );
+    let mut backend_note: Option<String> = None;
+    let backend = if requested == ui::gl_renderer::GpuBackend::Wgpu && !wgpu_adapter_available() {
+        backend_note = Some(tr("No wgpu adapter found; using the OpenGL (glow) backend.").to_string());
+        ui::gl_renderer::GpuBackend::Glow
+    } else {
+        requested
+    };
+
     // Zed-style custom window chrome: an undecorated (borderless) window whose
     // title bar and resize grips the app draws itself (`ui::titlebar`).  The
     // title string is unchanged — it is still what the taskbar / OS show — and
@@ -479,10 +517,10 @@ fn main() -> eframe::Result {
             .with_min_inner_size(MIN_INNER_SIZE)
             .with_decorations(false)
             .with_title(WINDOW_TITLE),
-        // The 3-D viewport renderer is a glow PaintCallback, so the glow
-        // backend must be selected explicitly (eframe 0.38 defaults to wgpu
-        // when both backends are compiled in).
-        renderer: eframe::Renderer::Glow,
+        renderer: match backend {
+            ui::gl_renderer::GpuBackend::Wgpu => eframe::Renderer::Wgpu,
+            ui::gl_renderer::GpuBackend::Glow => eframe::Renderer::Glow,
+        },
         ..Default::default()
     };
     eframe::run_native(
@@ -499,7 +537,12 @@ fn main() -> eframe::Result {
             // Phase P1: try to bring up the GPU (glow) viewport renderer.  Any
             // failure leaves the software renderer active and is reported in
             // the Messages dock.
-            let gl_status = ui::gl_renderer::init(cc.gl.clone());
+            let gl_status = match backend {
+                ui::gl_renderer::GpuBackend::Wgpu => {
+                    ui::gl_renderer::init_wgpu(cc.wgpu_render_state.as_ref())
+                }
+                ui::gl_renderer::GpuBackend::Glow => ui::gl_renderer::init(cc.gl.clone()),
+            };
             let mut app = ViewportApp::new(settings, settings_path, settings_warning);
             if let Err(e) = corners {
                 // Translate the (English) reason before embedding it, so the
@@ -549,6 +592,11 @@ fn main() -> eframe::Result {
                         app.module = m;
                     }
                 }
+                // NX_CUT=1 turns the (capped) section cut on — renderer
+                // comparison screenshots.
+                if std::env::var("NX_CUT").as_deref() == Ok("1") {
+                    app.set_cut_enabled(true);
+                }
                 if std::env::var("NX_OPEN").as_deref() == Ok("moving_code") {
                     app.open_moving_tool(ui::nx::p7::MovingTool::Code);
                 }
@@ -564,10 +612,14 @@ fn main() -> eframe::Result {
             ui::layout::install_restored(&cc.egui_ctx, layout);
             #[cfg(debug_assertions)]
             ui::nx::p3::demo_ctx(&cc.egui_ctx);
+            if let Some(note) = backend_note {
+                app.messages.push(AppMessage::warning(note));
+            }
             match gl_status {
-                Ok(()) => app.messages.push(AppMessage::info(
-                    tr("GPU viewport renderer ready (depth-tested 3-D view)."),
-                )),
+                Ok(()) => app.messages.push(AppMessage::info(trf!(
+                    "GPU viewport renderer ready ({}).", "GPU 视口渲染器就绪（{}）。",
+                    ui::gl_renderer::backend_info()
+                ))),
                 Err(e) => app.messages.push(AppMessage::warning(trf!(
                     "GPU renderer unavailable ({e}); using the Software renderer.", "GPU 渲染器不可用（{e}）；使用软件渲染器。"
                 ))),

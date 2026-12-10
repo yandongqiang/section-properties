@@ -84,6 +84,7 @@ impl ViewportApp {
                 viewport_poc::i18n::set_lang(settings.ui_language());
                 settings.language.clone()
             },
+            gpu_backend_setting: settings.gpu_backend.clone(),
             window_size: settings.window.map(|w| [w.width, w.height]),
             ctx_menu_target: SelectionState::None,
             quick_edit: None,
@@ -128,6 +129,7 @@ impl ViewportApp {
                 .as_ref()
                 .map(|p| p.to_string_lossy().to_string()),
             language: self.language_setting.clone(),
+            gpu_backend: self.gpu_backend_setting.clone(),
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages
