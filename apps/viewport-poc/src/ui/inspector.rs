@@ -849,8 +849,8 @@ fn show_node_geometry(
     ui.strong(trf!("Node N{}", "节点 N{}", id.0));
     let mut changed = false;
     let mut new_coords = (0.0, 0.0, 0.0);
-    if let Some(model) = app.project.model.as_ref() {
-        if let Some(node) = model.node(id) {
+    if let Some(model) = app.project.model.as_ref()
+        && let Some(node) = model.node(id) {
             let st = *model.settings();
             let d0 = st.coord_to_display([node.x, node.y, node.z]);
             let [mut x, mut y, mut z] = d0;
@@ -873,9 +873,8 @@ fn show_node_geometry(
                 new_coords = (g[0], g[1], g[2]);
             }
         }
-    }
-    if changed {
-        if let Some(model) = app.project.model.as_ref() {
+    if changed
+        && let Some(model) = app.project.model.as_ref() {
             let mut candidate = model.clone();
             match candidate.update_node(id, new_coords.0, new_coords.1, new_coords.2) {
                 Ok(()) => {
@@ -888,9 +887,8 @@ fn show_node_geometry(
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    }
-    if let Some(s) = &app.scene {
-        if let Some(idx) = s.node_index(id) {
+    if let Some(s) = &app.scene
+        && let Some(idx) = s.node_index(id) {
             if let Some(&p) = s.node_positions.get(idx) {
                 let st = app.display_settings();
                 let d = st.coord_to_display(p);
@@ -941,7 +939,6 @@ fn show_node_geometry(
                 ));
             }
         }
-    }
 
     // ──── Support editing ————
     ui.separator();
@@ -950,12 +947,11 @@ fn show_node_geometry(
     let mut new_spec = SupportSpec::free();
     let mut has_support = false;
     let mut clear_clicked = false;
-    if let Some(model) = app.project.model.as_ref() {
-        if let Some(spec) = model.support(id) {
+    if let Some(model) = app.project.model.as_ref()
+        && let Some(spec) = model.support(id) {
             new_spec = *spec;
             has_support = true;
         }
-    }
     ui.label(trf!(
         "Current: {}", "当前：{}",
         if has_support {
@@ -1016,8 +1012,8 @@ fn show_node_geometry(
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    } else if support_changed {
-        if let Some(model) = app.project.model.as_ref() {
+    } else if support_changed
+        && let Some(model) = app.project.model.as_ref() {
             let mut candidate = model.clone();
             match candidate.set_support(id, new_spec) {
                 Ok(()) => {
@@ -1030,9 +1026,8 @@ fn show_node_geometry(
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    }
-    if ui.button(tr("Delete node")).clicked() {
-        if let Some(model) = app.project.model.as_ref() {
+    if ui.button(tr("Delete node")).clicked()
+        && let Some(model) = app.project.model.as_ref() {
             let mut candidate = model.clone();
             match candidate.delete_node(id) {
                 Ok(()) => {
@@ -1051,7 +1046,6 @@ fn show_node_geometry(
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    }
 }
 
 /// 	rue when every rotational DOF of a member is released (a pin at both ///ends: no moment, no bending stiffness anywhere).
@@ -1065,8 +1059,8 @@ fn show_member_geometry(
 ) {
     ui.strong(trf!("Member M{}", "构件 M{}", id.0));
     let units = app.display_units();
-    if let Some(s) = &app.scene {
-        if let Some(idx) = s.member_index(id) {
+    if let Some(s) = &app.scene
+        && let Some(idx) = s.member_index(id) {
             if let Some(&(ni, nj)) = s.member_nodes.get(idx) {
                 ui.label(trf!(
                     "Nodes: N{} \u{2192} N{}", "节点：N{} → N{}",
@@ -1081,7 +1075,6 @@ fn show_member_geometry(
                 ));
             }
         }
-    }
     app.sync_member_edit_buffer(id);
 
     // ──── Section / Material editing ————
@@ -1181,8 +1174,8 @@ fn show_member_geometry(
                 .color(TextPalette::for_theme(app.dark_mode).stale),
             );
         }
-        if changed {
-            if let Some(model) = app.project.model.as_ref() {
+        if changed
+            && let Some(model) = app.project.model.as_ref() {
                 let mut candidate = model.clone();
                 match candidate.set_member_releases(id, releases) {
                     Ok(()) => {
@@ -1195,7 +1188,6 @@ fn show_member_geometry(
                         .push(viewport_poc::app_state::AppMessage::error(e.message())),
                 }
             }
-        }
     });
 
     // ──── Reference vector editing ————
@@ -1235,8 +1227,8 @@ fn show_member_geometry(
             app.reset_member_edit(id);
         }
     });
-    if ui.button(tr("Delete member")).clicked() {
-        if let Some(model) = app.project.model.as_ref() {
+    if ui.button(tr("Delete member")).clicked()
+        && let Some(model) = app.project.model.as_ref() {
             let mut candidate = model.clone();
             match candidate.delete_member(id) {
                 Ok(()) => {
@@ -1255,7 +1247,6 @@ fn show_member_geometry(
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    }
 }
 
 // ──── Selection: loads (Load module) ————————————————————————————————————————————————————————————————————————————
@@ -1437,20 +1428,18 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     for (id, name, sw) in &cases {
         ui.horizontal(|ui| {
             let selected = active == *id;
-            if ui.selectable_label(selected, trs(name.as_str())).clicked() && !selected {
-                if let Some(m) = app.project.model.as_mut() {
+            if ui.selectable_label(selected, trs(name.as_str())).clicked() && !selected
+                && let Some(m) = app.project.model.as_mut() {
                     let _ = m.set_active_case(*id);
                     app.rebuild_scene();
                 }
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut on = *sw;
-                if ui.checkbox(&mut on, tr("Self weight")).changed() {
-                    if let Err(e) = app.set_case_self_weight(*id, on) {
+                if ui.checkbox(&mut on, tr("Self weight")).changed()
+                    && let Err(e) = app.set_case_self_weight(*id, on) {
                         app.messages
                             .push(viewport_poc::app_state::AppMessage::error(e));
                     }
-                }
             });
         });
     }
@@ -1588,12 +1577,11 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     factor: *factor,
                 })
                 .collect();
-            if ui.button(tr("Apply")).clicked() {
-                if let Err(e) = app.apply_combination_terms(combo_id, None, terms) {
+            if ui.button(tr("Apply")).clicked()
+                && let Err(e) = app.apply_combination_terms(combo_id, None, terms) {
                     app.messages
                         .push(viewport_poc::app_state::AppMessage::error(e));
                 }
-            }
             if ui.button(tr("Delete")).clicked() {
                 if let Err(e) = app.delete_load_combination(combo_id) {
                     app.messages
@@ -1666,12 +1654,11 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
     let mut new_load = NodalLoadSpec::zero();
     let mut has_load = false;
     let mut clear_load_clicked = false;
-    if let Some(model) = app.project.model.as_ref() {
-        if let Some(spec) = model.nodal_load(id) {
+    if let Some(model) = app.project.model.as_ref()
+        && let Some(spec) = model.nodal_load(id) {
             new_load = *spec;
             has_load = true;
         }
-    }
     ui.label(trf!(
         "Current: {}", "当前：{}",
         if has_load {
@@ -1773,8 +1760,8 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    } else if load_changed {
-        if let Some(model) = app.project.model.as_ref() {
+    } else if load_changed
+        && let Some(model) = app.project.model.as_ref() {
             let mut candidate = model.clone();
             match candidate.set_nodal_load(id, new_load) {
                 Ok(()) => {
@@ -1787,7 +1774,6 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    }
 }
 fn show_member_loads(
     app: &mut ViewportApp,

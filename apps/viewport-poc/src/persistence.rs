@@ -953,14 +953,13 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
             }
         }
     }
-    if let Some(max_combo_id) = dto.combinations.iter().map(|c| c.id).max() {
-        if dto.next_combination_id <= max_combo_id {
+    if let Some(max_combo_id) = dto.combinations.iter().map(|c| c.id).max()
+        && dto.next_combination_id <= max_combo_id {
             return Err(V(format!(
                 "next_combination_id {} must exceed the largest combination ID {}",
                 dto.next_combination_id, max_combo_id
             )));
         }
-    }
 
     // ── Nodal / member loads: existing owners, existing cases, finite values ──
     let case_exists = |id: u32| dto.load_cases.iter().any(|c| c.id == id);

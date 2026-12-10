@@ -204,12 +204,11 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
     // Enter (or a row click) executes the highlighted command — only when it
     // is enabled; disabled rows are inert by design.
     let mut did_run = false;
-    if let Some(cmd) = enter_command.or(row_clicked) {
-        if app.command_is_enabled(cmd) {
+    if let Some(cmd) = enter_command.or(row_clicked)
+        && app.command_is_enabled(cmd) {
             app.execute_command(cmd, ctx);
             did_run = true;
         }
-    }
 
     if close_requested || did_run || outside_click {
         close(app, ctx);

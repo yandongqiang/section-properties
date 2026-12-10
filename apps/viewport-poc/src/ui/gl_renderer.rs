@@ -754,8 +754,8 @@ impl GlGeometry {
         // The sampled Hermite curve is swept as a GPU solid (extruded with the
         // member's equivalent rectangular section).  In deformed mode this
         // *replaces* the undeformed members unless "show undeformed" is on.
-        if display.mode == ResultViewMode::Deformed {
-            if let Some(res) = result {
+        if display.mode == ResultViewMode::Deformed
+            && let Some(res) = result {
                 let scale = display.effective_deformation_scale();
                 let deformed = scene.deformed_positions(&res.displacements, scale);
                 for mi in 0..scene.n_members() {
@@ -793,11 +793,10 @@ impl GlGeometry {
                     push_sphere(&mut solids, pos, node_r * 0.9, rgba(pal.def_node));
                 }
             }
-        }
 
         // ── Reactions (item 3) ──
-        if display.mode == ResultViewMode::Reaction {
-            if let Some(res) = result {
+        if display.mode == ResultViewMode::Reaction
+            && let Some(res) = result {
                 for (i, &pos) in scene.node_positions.iter().enumerate() {
                     if scene
                         .node_ids
@@ -843,16 +842,15 @@ impl GlGeometry {
                     }
                 }
             }
-        }
 
         // ── Member end-force arrows (item 3) ──
         // Result overlays follow the *primary* (last-clicked) member so a
         // multi-selection still has well-defined end-force arrows.
-        if display.mode == ResultViewMode::MemberEndForces {
-            if let (Some(mid), Some(res)) = (selected.primary().member_id(), result) {
-                if let Some(mi) = scene.member_index(mid) {
-                    if !display.is_member_hidden(mid) {
-                        if let Ok(f_global) = res.member_end_forces_global(mi) {
+        if display.mode == ResultViewMode::MemberEndForces
+            && let (Some(mid), Some(res)) = (selected.primary().member_id(), result)
+                && let Some(mi) = scene.member_index(mid)
+                    && !display.is_member_hidden(mid)
+                        && let Ok(f_global) = res.member_end_forces_global(mi) {
                             let (ni, nj) = scene.member_nodes[mi];
                             let pi = scene.node_positions[ni];
                             let pj = scene.node_positions[nj];
@@ -876,40 +874,30 @@ impl GlGeometry {
                                 );
                             }
                         }
-                    }
-                }
-            }
-        }
 
         // ── Local member axes (item 6) ──
-        if display.show_local_axes && result.is_some() {
-            if let Some(mid) = selected.primary().member_id() {
-                if let Some(mi) = scene.member_index(mid) {
-                    if !display.is_member_hidden(mid) {
-                        if let (Some(mpos), Some((xh, yh, zh))) =
+        if display.show_local_axes && result.is_some()
+            && let Some(mid) = selected.primary().member_id()
+                && let Some(mi) = scene.member_index(mid)
+                    && !display.is_member_hidden(mid)
+                        && let (Some(mpos), Some((xh, yh, zh))) =
                             (scene.member_midpoint(mi), scene.member_local_axes(mi))
                         {
                             push_triad(&mut overlay.verts, mpos, xh, yh, zh, TRIAD_LEN, pal);
                         }
-                    }
-                }
-            }
-        }
 
         // ── Internal-force diagrams as depth-tested 3-D line strips (item 7) ──
         // The M/V/N strips are already computed in the member's local y/z; we
         // emit the same world-space segments the painter path uses, so they
         // occlude / are occluded correctly.  Labels + legend stay on the
         // painter (see `diagrams::show_diagram_labels`).
-        if display.show_diagrams {
-            if let Some(res) = result {
-                if let Some(d) = super::diagrams::compute(scene, display, res, selected.primary()) {
+        if display.show_diagrams
+            && let Some(res) = result
+                && let Some(d) = super::diagrams::compute(scene, display, res, selected.primary()) {
                     for l in &d.lines {
                         push_line(&mut overlay.verts, l.a, l.b, rgb(l.color));
                     }
                 }
-            }
-        }
 
         // Axes first (opaque, wins coincident depth), then the depth-tested
         // overlay lines, then the blended grid.
@@ -2078,8 +2066,8 @@ void main() {{\n\
             // by `u_cap_mode`.  Draw order: opaque front geometry first
             // (above), then this fill — same offscreen FBO + depth buffer,
             // so nothing is drawn in front of visible geometry.
-            if let Some(cap) = geom.cap_plane {
-                if !geom.solids.is_empty() {
+            if let Some(cap) = geom.cap_plane
+                && !geom.solids.is_empty() {
                     gl.enable(glow::CULL_FACE);
                     gl.cull_face(glow::FRONT);
                     gl.front_face(glow::CCW);
@@ -2099,7 +2087,6 @@ void main() {{\n\
                     gl.depth_func(glow::LESS);
                     gl.disable(glow::CULL_FACE);
                 }
-            }
 
             // ── Resolve the multisample target into the colour texture ──
             if use_msaa {

@@ -122,7 +122,7 @@ impl<'a> Tr for &'a str {
     }
 }
 
-impl<'a, 'b> Tr for &'a &'b str {
+impl<'b> Tr for &'_ &'b str {
     type Out = &'b str;
     fn translated(self) -> &'b str {
         tr(self)
@@ -239,12 +239,12 @@ mod tests {
             let b: Vec<char> = s.chars().collect();
             let mut i = 0;
             while i < b.len() {
-                if b[i] == '{' {
-                    if let Some(j) = b[i..].iter().position(|&c| c == '}') {
-                        out.push(b[i..=i + j].iter().collect());
-                        i += j + 1;
-                        continue;
-                    }
+                if b[i] == '{'
+                    && let Some(j) = b[i..].iter().position(|&c| c == '}')
+                {
+                    out.push(b[i..=i + j].iter().collect());
+                    i += j + 1;
+                    continue;
                 }
                 i += 1;
             }

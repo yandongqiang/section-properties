@@ -458,11 +458,10 @@ impl ViewportApp {
                 if self.display.is_node_hidden(id) || !self.display.section_cut.keeps(pos) {
                     continue;
                 }
-                if let Some(p) = self.camera.project(pos, w, h) {
-                    if box_.hits_point([p.x, p.y]) {
+                if let Some(p) = self.camera.project(pos, w, h)
+                    && box_.hits_point([p.x, p.y]) {
                         set.add_node(id);
                     }
-                }
             }
             for mi in 0..scene.n_members() {
                 let Some(&id) = scene.member_ids.get(mi) else {
@@ -484,11 +483,9 @@ impl ViewportApp {
                 };
                 if let (Some(pa), Some(pb)) =
                     (self.camera.project(ca, w, h), self.camera.project(cb, w, h))
-                {
-                    if box_.hits_segment([pa.x, pa.y], [pb.x, pb.y]) {
+                    && box_.hits_segment([pa.x, pa.y], [pb.x, pb.y]) {
                         set.add_member(id);
                     }
-                }
             }
         }
         self.set_selection(set);
@@ -641,12 +638,11 @@ impl ViewportApp {
             }
         }
         for nid in node_ids {
-            if candidate.node(nid).is_some() {
-                if let Ok(removed) = candidate.delete_node_cascade(nid) {
+            if candidate.node(nid).is_some()
+                && let Ok(removed) = candidate.delete_node_cascade(nid) {
                     n_nodes += 1;
                     n_members += removed.len();
                 }
-            }
         }
         if n_nodes == 0 && n_members == 0 {
             return false;
@@ -957,13 +953,12 @@ impl ViewportApp {
             self.messages.push(AppMessage::error(msg.clone()));
             return Err(msg);
         }
-        if let Some(pl) = point {
-            if let Err(e) = candidate.add_member_point_load(id, pl) {
+        if let Some(pl) = point
+            && let Err(e) = candidate.add_member_point_load(id, pl) {
                 let msg = e.message();
                 self.messages.push(AppMessage::error(msg.clone()));
                 return Err(msg);
             }
-        }
         if candidate.revision() != model.revision() {
             self.commit_edit(candidate, trf!("Member load M{}", "构件荷载 M{}", id.0));
             self.messages.push(AppMessage::info(trf!(
@@ -1013,8 +1008,8 @@ impl ViewportApp {
 
     /// Reset the edit buffer to the current model values for a member.
     pub(crate) fn reset_member_edit(&mut self, id: MemberId) {
-        if let Some(model) = &self.project.model {
-            if let Some(member) = model.members().iter().find(|m| m.id == id) {
+        if let Some(model) = &self.project.model
+            && let Some(member) = model.members().iter().find(|m| m.id == id) {
                 let sec = &member.section;
                 let load = model.member_uniform_load(id).copied().unwrap_or_default();
                 let point_loads = model.member_point_loads_for(id);
@@ -1035,7 +1030,6 @@ impl ViewportApp {
                     point_loads,
                 };
             }
-        }
     }
 
     /// Apply the edit buffer to the model for a member.
