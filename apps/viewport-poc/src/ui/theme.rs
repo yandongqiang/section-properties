@@ -372,6 +372,12 @@ pub fn panel_header(
 
 // ── Theme ───────────────────────────────────────────────────────────────
 
+/// Opacity of disabled widgets per theme (egui's default is 0.5, which on
+/// the dark theme left locked buttons looking almost enabled).
+pub fn disabled_alpha(dark: bool) -> f32 {
+    if dark { 0.32 } else { 0.38 }
+}
+
 /// Install the application theme on `ctx`.
 ///
 /// `dark == true` selects the dark chrome; otherwise the light chrome is
@@ -391,6 +397,10 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     };
     visuals.window_corner_radius = 4.into();
     visuals.menu_corner_radius = 4.into();
+    // Disabled widgets (e.g. editing locked while a computation runs) fade
+    // further than egui's default 0.5 so greyed buttons read as clearly
+    // inactive next to enabled ones, in both themes.
+    visuals.disabled_alpha = disabled_alpha(dark);
 
     // ── Hover / focus / selection states (Phase 159-D) ──────────────────
     // One restrained accent drives every interactive surface (segmented tabs,
@@ -444,6 +454,18 @@ pub fn toggle_label(dark: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabled_widgets_fade_more_than_egui_default_in_both_themes() {
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, dark);
+            let a = ctx.global_style().visuals.disabled_alpha;
+            assert_eq!(a, disabled_alpha(dark));
+            assert!(a < 0.45, "dark={dark}: disabled alpha {a} too close to enabled");
+            assert!(a > 0.2, "dark={dark}: disabled text must stay readable");
+        }
+    }
 
     /// Rec. 709 relative luminance of a colour, in `0.0..=1.0`.
     ///
