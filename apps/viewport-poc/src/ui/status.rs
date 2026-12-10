@@ -134,6 +134,7 @@ pub fn show_status_line(app: &mut ViewportApp, root: &mut egui::Ui) {
 /// collapsing it only ever changes the centre region's height.  When collapsed
 /// the panel is not created at all; egui keeps its last stored height, so
 /// reopening restores it (Phase 159-B2 requirement 7).
+#[allow(clippy::redundant_closure_call)] // closure body keeps the pre-dock diff small
 pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
     if app.bottom_dock_collapsed {
         return;

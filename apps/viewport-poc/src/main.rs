@@ -699,6 +699,9 @@ fn main() -> eframe::Result {
                 if std::env::var("NX_OPEN").as_deref() == Ok("moving_code") {
                     app.open_moving_tool(ui::nx::p7::MovingTool::Code);
                 }
+                if std::env::var("NX_OPEN").as_deref() == Ok("render_quality") {
+                    app.render_quality_open = true;
+                }
             }
             // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and
             // opens the node table — large-table / virtualisation checks and the

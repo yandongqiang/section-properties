@@ -92,6 +92,8 @@ fn entry_width(ui: &egui::Ui) -> f32 {
 }
 
 /// Draw the right panel (Inspector / Agent / Outline) for the active mode. /// /// The panel is resizable within a bounded width range (a small fraction of the /// window by default, hard-capped so it can never swallow the viewport) and can /// be collapsed entirely —— when collapsed its panel is not created at all, so ///the central viewport reclaims the space with no residual gap.
+// The body is an immediately-called closure to keep the pre-dock diff small.
+#[allow(clippy::redundant_closure_call)]
 pub fn show_inspector(app: &mut ViewportApp, root: &mut egui::Ui) {
     let ctx = &root.ctx().clone();
     if app.inspector_collapsed {

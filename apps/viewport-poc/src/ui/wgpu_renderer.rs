@@ -1401,7 +1401,7 @@ mod tests {
             misc: [0.0; 4],
         };
         assert_eq!(u.bytes().len() as u64, UNIFORM_SIZE);
-        assert!(UNIFORM_SIZE <= UNIFORM_STRIDE);
+        const { assert!(UNIFORM_SIZE <= UNIFORM_STRIDE) };
         assert_eq!(f32s_le(&[0.0; 8]).len() as u64, POST_SIZE);
     }
 
