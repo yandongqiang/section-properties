@@ -273,18 +273,36 @@ fn load_n(p: vec2<i32>) -> vec4<f32> {
     return textureLoad(t_normal, clamp(p, vec2<i32>(0, 0), sz - vec2<i32>(1, 1)), 0);
 }
 
-fn edge_between(c: vec4<f32>, q: vec4<f32>) -> f32 {
-    let cs = c.w > 0.0;
-    let qs = q.w > 0.0;
-    if (!cs && !qs) {
+// Edge contribution of the neighbour pair (a, b) on opposite sides of c.
+// * Silhouette: drawn on the *outside* (background) pixel only, so thin
+//   members (cables, hangers a few px wide) are outlined, not blackened.
+// * Depth step: drawn on the farther pixel only.
+// * Crease: a one-sided normal jump (c matches one neighbour, not the
+//   other); steady curvature across a thin tube is not a crease.
+fn dn(c: vec4<f32>, q: vec4<f32>) -> f32 {
+    return 1.0 - dot(normalize(c.xyz), normalize(q.xyz));
+}
+
+fn edge_side(c: vec4<f32>, q: vec4<f32>) -> f32 {
+    if (c.w <= 0.0) {
+        return select(0.0, 1.0, q.w > 0.0);
+    }
+    if (q.w <= 0.0) {
         return 0.0;
     }
-    if (cs != qs) {
-        return 1.0;
+    let dz = (c.w - q.w) / max(min(c.w, q.w), 1e-6);
+    return smoothstep(0.012, 0.035, dz);
+}
+
+fn edge_pair(c: vec4<f32>, a: vec4<f32>, b: vec4<f32>) -> f32 {
+    var e = max(edge_side(c, a), edge_side(c, b));
+    if (c.w > 0.0 && a.w > 0.0 && b.w > 0.0) {
+        let da = dn(c, a);
+        let db = dn(c, b);
+        let crease = smoothstep(0.12, 0.30, max(da, db)) * (1.0 - smoothstep(0.03, 0.10, min(da, db)));
+        e = max(e, crease);
     }
-    let dn = 1.0 - dot(normalize(c.xyz), normalize(q.xyz));
-    let dz = abs(c.w - q.w) / max(min(c.w, q.w), 1e-6);
-    return max(smoothstep(0.12, 0.30, dn), smoothstep(0.012, 0.035, dz));
+    return e;
 }
 
 @fragment
@@ -296,10 +314,8 @@ fn fs_blit(i: BOut) -> @location(0) vec4<f32> {
     var k = 1.0;
     if (post.a.x > 0.5) {
         var e = 0.0;
-        e = max(e, edge_between(c, load_n(px + vec2<i32>(1, 0))));
-        e = max(e, edge_between(c, load_n(px + vec2<i32>(-1, 0))));
-        e = max(e, edge_between(c, load_n(px + vec2<i32>(0, 1))));
-        e = max(e, edge_between(c, load_n(px + vec2<i32>(0, -1))));
+        e = max(e, edge_pair(c, load_n(px + vec2<i32>(1, 0)), load_n(px + vec2<i32>(-1, 0))));
+        e = max(e, edge_pair(c, load_n(px + vec2<i32>(0, 1)), load_n(px + vec2<i32>(0, -1))));
         k = k * (1.0 - post.b.y * e);
     }
     if (post.a.y > 0.5 && c.w > 0.0) {

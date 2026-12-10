@@ -552,9 +552,9 @@ impl ColorMap {
         match self {
             ColorMap::Rainbow => magnitude_color(t),
             ColorMap::Viridis => {
-                // The darkest 12 % of viridis is near-black purple, invisible
-                // on the dark viewport: start the ramp at 0.12.
-                let t = 0.12 + 0.88 * t;
+                // The darkest part of viridis is near-black purple, barely
+                // visible on the dark viewport: start the ramp at 0.22.
+                let t = 0.22 + 0.78 * t;
                 // Polynomial fit of matplotlib's viridis (within a few 1/255).
                 const C: [[f64; 3]; 7] = [
                     [0.277_727_327_223_417_7, 0.005_407_344_544_966_578, 0.334_099_805_335_306_1],
@@ -744,8 +744,8 @@ mod quality_tests {
             prev = l;
         }
         let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| (*x as i32 - y as i32).abs() <= 6);
-        // Ramp starts at viridis(0.12) (dark-background readability).
-        assert!(near(ColorMap::Viridis.color(0.0), [71, 37, 117]), "{:?}", ColorMap::Viridis.color(0.0));
+        // Ramp starts at viridis(0.22) (dark-background readability).
+        assert!(near(ColorMap::Viridis.color(0.0), [64, 74, 138]), "{:?}", ColorMap::Viridis.color(0.0));
         assert!(near(ColorMap::Viridis.color(1.0), [253, 231, 37]), "{:?}", ColorMap::Viridis.color(1.0));
         assert_eq!(ColorMap::Rainbow.color(0.3), magnitude_color(0.3));
         assert_eq!(ColorMap::Turbo.color(f64::NAN), ColorMap::Turbo.color(0.0));
