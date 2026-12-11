@@ -35,7 +35,7 @@ There are no cycles. `structural-analysis` has a **dev-only** dependency on `des
 | `crates/section-properties` | General cross-section analysis: geometric and warping FEM, plastic, cold-formed, fire, and the section library. **`civil`**, new: Civil NX section shapes (DB/User/Value/PSC/tapered), torsion estimates, the *Section* module definitions, and extrusion outlines. | nx-i18n | no |
 | `crates/structural-analysis` | Solvers only: 2-D/3-D frame, shell (DKQ/DKT/MITC4/MITC3), modal, response spectrum, buckling, moving-load influence, construction stages, cables, backward analysis kernels. | section-properties | no |
 | `crates/design-codes` | Code data and checks: `psc_design`, `time_dependent`, `prestress`, `jtg_d60`, `materials`. Every value has a default and a verification status. | section-properties | no |
-| `crates/structural-model` | Model layer: `edit_model` (+ ops, gen_ops, plates, props, loads, boundary), `edit_history`, `units`, `ucs`, `wizards`, `plate`, `properties` (IDs, materials, `SectionProp`, `TaperedGroup`), `persistence` (project format V1–V4), and the analysis assembly (`app_state::Project`, `stage`, `moving`, `dynamics`, `cable`, `backward`, `psc_design`, `prestress_data`, `loads`, `model`, `progress`, `result_stats`). | nx-i18n, section-properties, structural-analysis, design-codes | no |
+| `crates/structural-model` | Model layer: `edit_model` (+ ops, gen_ops, plates, props, loads, boundary), `edit_history`, `units`, `ucs`, `wizards`, `plate`, `properties` (IDs, materials, `SectionProp`, `TaperedGroup`), `persistence` (project format V1–V5), `zup` (Y-up → Z-up conversion), and the analysis assembly (`app_state::Project`, `stage`, `moving`, `dynamics`, `cable`, `backward`, `psc_design`, `prestress_data`, `loads`, `model`, `progress`, `result_stats`). | nx-i18n, section-properties, structural-analysis, design-codes | no |
 | `apps/viewport-poc` | The GUI. `main.rs` and `ui/` (egui/eframe/egui_dock/wgpu), plus GUI-free viewport helpers: `camera`, `scene`, `selection`, `display`, `commands`. `persistence` = model `persistence::*` plus GUI settings and layout. | all above | yes |
 
 ## Compatibility
@@ -43,6 +43,13 @@ There are no cycles. `structural-analysis` has a **dev-only** dependency on `des
 * The app re-exports every moved module under its old name (`viewport_poc::edit_model`, `viewport_poc::properties`, `viewport_poc::i18n`, `viewport_poc::trf!`, …), so the GUI code and the app's integration tests are unchanged.
 * `properties` in structural-model re-exports `section_properties::civil::shapes::*` and `design_codes::materials::*`, so `properties::SectionShape`, `properties::MATERIAL_DB` and similar paths still work.
 * No serde type, field or variant name changed. Project files of every format version load as before.
+
+## Global axes: Z up (format version 5)
+
+* Since format version 5 the global system is **Z up** as in Civil NX: gravity, self weight, loads → masses and cable weight act along −Z (`edit_model::GRAVITY_DIR`, `VERTICAL_AXIS = 2`); wizards build in the X–Y plan; Civil NX β = 0 gives a non-vertical member local z in the vertical plane pointing up (+Z) and a vertical member local z = global X. Structure Type plane options: 3-D (default), X–Z (vertical), Y–Z, X–Y (horizontal).
+* Files of format ≤ 4 were **Y up**. `persistence::deserialize_loaded_project` rotates them on open with (x, y, z)_old → (x, −z, y)_new (`zup` + `EditModel::rotate_y_up_to_z_up`): nodes, member / link reference vectors, UCS, node local axes (vector form), support / spring / settlement / mass DOF permutations, general-spring matrices, rigid-link DOF masks, global end offsets, global load directions (GlobalY ↔ GlobalZ with sign), plate pressure, Structure Type plane, RS directions, ULF displacement / reaction components (bound flipped on a sign change) and closure-adjustment forces. `LoadedProject::converted_from_y_up` makes the GUI show a one-line notice and mark the project modified; saving writes version 5.
+* `structural-analysis` keeps its solvers frame-agnostic; the only vertical-axis-aware piece, the nonlinear cable, takes `CableNlOptions::vertical_axis` (1 = Y, default for the solver crate; 2 = Z, used by the model layer).
+* Evidence: `crates/structural-model/tests/zup_conversion.rs` (fixtures under `tests/fixtures/zup`, written by the last Y-up build with `tests/zup_old_dump.rs`).
 
 ## Guards
 
@@ -58,6 +65,8 @@ cargo test -p structural-model -- --skip backward::       # model layer (debug)
 cargo test -p structural-model --release backward::       # backward CS (slow in debug)
 cargo test -p design-codes -p nx-i18n
 cargo test -p structural-analysis --release
+# Y-up → Z-up evidence over every demo (needs old dumps, see zup_conversion.rs):
+# NX_ZUP_DIR=<dir> cargo test -p structural-model --release --test zup_conversion -- --include-ignored
 cargo test -p section-properties --release
 scripts/check-no-egui.sh
 ```
