@@ -39,6 +39,7 @@
 //! | [`material`]            | Isotropic linear-elastic material                    |
 //! | [`stress`]              | Cross-section stress analysis                        |
 //! | [`section_library`]     | Standard section shapes (I, channel, tube, …)        |
+//! | [`civil`]               | Civil NX section layer: DB/User/Value/PSC/tapered    |
 //!
 //! # Error handling conventions
 //!
@@ -49,6 +50,7 @@
 //! * **Panicking APIs** delegate to the `try_*` variant and `expect()` —
 //!   they document the panic condition in a `# Panics` section.
 
+pub mod civil;
 pub mod cold_formed_analysis;
 pub mod composite;
 pub mod database;

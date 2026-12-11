@@ -63,7 +63,7 @@ mod tests {
 
     /// Source trees (relative to the workspace root) of the GUI-free crates
     /// whose strings reach the screen.
-    const SCANNED_CRATE_DIRS: &[&str] = &["crates/nx-i18n/src"];
+    const SCANNED_CRATE_DIRS: &[&str] = &["crates/nx-i18n/src", "crates/section-properties/src/civil"];
 
     #[test]
     fn cjk_font_is_a_fallback_in_both_families() {

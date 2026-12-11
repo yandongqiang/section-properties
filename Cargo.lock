@@ -2947,6 +2947,7 @@ name = "section-properties"
 version = "0.4.0"
 dependencies = [
  "csv",
+ "nx-i18n",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

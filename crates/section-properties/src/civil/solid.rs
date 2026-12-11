@@ -8,10 +8,10 @@
 //! stiffness-equivalent rectangle.  Built once per section when the scene is
 //! rebuilt (model edits), not per frame.
 
-use section_properties::Polygon;
-use section_properties::mesh::triangulation::triangulate_section_bridged;
+use crate::Polygon;
+use crate::mesh::triangulation::triangulate_section_bridged;
 
-use crate::properties::{SectionShape, shape_section};
+use super::shapes::{SectionShape, shape_section};
 
 /// Extrudable section outline in local `(y, z)` metres, centroid at origin.
 #[derive(Debug, Clone, PartialEq)]
@@ -96,7 +96,7 @@ pub fn from_shape(shape: &SectionShape) -> Option<SectionSolid> {
     shift(&mut outer);
     holes.iter_mut().for_each(shift);
 
-    let poly = |l: &[[f64; 2]]| Polygon::new(l.iter().map(|p| section_properties::Point::new(p[0], p[1])).collect());
+    let poly = |l: &[[f64; 2]]| Polygon::new(l.iter().map(|p| crate::Point::new(p[0], p[1])).collect());
     let hole_polys: Vec<Polygon> = holes.iter().map(|h| poly(h)).collect();
     let (pts, tris) = triangulate_section_bridged(&poly(&outer), &hole_polys);
     let cap_pts: Vec<[f64; 2]> = pts.iter().map(|p| [p.x, p.y]).collect();
@@ -117,7 +117,7 @@ pub fn from_shape(shape: &SectionShape) -> Option<SectionSolid> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::properties::{PscKind, PscParams};
+    use crate::civil::shapes::{PscKind, PscParams};
 
     #[test]
     fn psc_box_has_a_hole_and_a_closed_cap() {

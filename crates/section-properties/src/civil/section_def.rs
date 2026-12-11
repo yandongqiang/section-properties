@@ -52,13 +52,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use section_properties::material::{Material, presets};
-use section_properties::section_library::ParametricSection;
-use section_properties::section_library::primitive::{
+use crate::material::{Material, presets};
+use crate::section_library::ParametricSection;
+use crate::section_library::primitive::{
     CircularHollowSection, CircularSection, RectangularSection, TriangularSection,
 };
-use section_properties::section_library::steel::{ISection, RectangularHollowSection};
-use section_properties::{Section, SectionProperties, WarpingProperties};
+use crate::section_library::steel::{ISection, RectangularHollowSection};
+use crate::{Section, SectionProperties, WarpingProperties};
 use nx_i18n::trf;
 
 /// Millimetre → metre conversion factor.

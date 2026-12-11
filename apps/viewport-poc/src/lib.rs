@@ -27,8 +27,6 @@ pub mod project;
 pub mod properties;
 pub mod psc_design;
 pub mod scene;
-pub mod section_def;
-pub mod section_solid;
 pub mod selection;
 pub mod stage;
 pub mod ucs;
@@ -38,6 +36,9 @@ pub mod wizards;
 /// UI language and string table (crate `nx-i18n`; path kept for the GUI).
 pub use nx_i18n as i18n;
 pub use nx_i18n::trf;
+/// Section layer (crate `section-properties`, module `civil`).
+pub use section_properties::civil::section_def;
+pub use section_properties::civil::solid as section_solid;
 
 pub use app_state::{AppMessage, MessageLevel, Project};
 pub use camera::Camera3D;
