@@ -9,14 +9,14 @@
 
 use serde::{Deserialize, Serialize};
 use structural_analysis::FrameModel3D;
-use structural_analysis::prestress::{
+use design_codes::prestress::{
     AnchorSetMethod, AnchorType, CreepShrinkageLossParams, DuctFrictionTable, DuctType,
     ElasticShorteningParams, FrictionCoefficients, JackingEnds, JackingProcedure, QuadSegment,
     RangePick, RelaxationClass, RelaxationParams, StrandProperties, TendonLossInput,
     TendonProfile as CrateProfile, tendon_instant_losses,
 };
 use structural_analysis::stage::{StageTendon, TendonSpan, tendon_packet};
-use structural_analysis::time_dependent::{
+use design_codes::time_dependent::{
     CebFip1990CreepShrinkage, CementClass, CreepShrinkageCoefficients, Jtg3362CreepShrinkage,
     JtgMethod, ProductCreepModel,
 };
@@ -187,13 +187,13 @@ fn no() -> bool {
 }
 
 /// Provenance of the P9 notional-size inputs.
-pub fn notional_size_provenance() -> Vec<structural_analysis::time_dependent::ParamInfo> {
-    vec![structural_analysis::time_dependent::ParamInfo {
+pub fn notional_size_provenance() -> Vec<design_codes::time_dependent::ParamInfo> {
+    vec![design_codes::time_dependent::ParamInfo {
         key: "inner_perimeter_factor",
         label: "箱形截面内周长计入系数（JTG 3362 附录 C 仅规定 u 为与大气接触的周长；1.0 = 字面理解，常用 0.5）",
         unit: "",
         default: 1.0,
-        status: structural_analysis::time_dependent::VerificationStatus::Partial,
+        status: design_codes::time_dependent::VerificationStatus::Partial,
         source: "JTG 3362-2018 Appendix C (C.1.1 / C.2.1: h = 2A/u, u = perimeter in contact with the atmosphere; Table C.2.2 note: mean A and u for variable sections) — inner-cell share not specified",
     }]
 }
@@ -358,7 +358,7 @@ impl TdMaterial {
     }
 
     /// Provenance rows `(key, label, status, source)` of the active code.
-    pub fn provenance(&self) -> Vec<structural_analysis::time_dependent::ParamInfo> {
+    pub fn provenance(&self) -> Vec<design_codes::time_dependent::ParamInfo> {
         let mut v = CreepShrinkageCoefficients::provenance();
         v.extend(match self.code {
             TdCode::Jtg3362 => Jtg3362CreepShrinkage::provenance(),
@@ -447,7 +447,7 @@ impl Default for TendonProperty {
             false,
             RangePick::Upper,
         );
-        let slip = structural_analysis::prestress::AnchorSlipTable::default();
+        let slip = design_codes::prestress::AnchorSlipTable::default();
         Self {
             name: "15.2-12".into(),
             // 12 strands Φs15.2: 12 × 140 mm².
@@ -483,7 +483,7 @@ impl TendonProperty {
 
     /// Table 6.2.3 slip of the anchor type (mm).
     pub fn table_slip(&self) -> f64 {
-        structural_analysis::prestress::AnchorSlipTable::default()
+        design_codes::prestress::AnchorSlipTable::default()
             .slip(ANCHOR_TYPES[(self.anchor as usize).min(7)].0)
     }
 
@@ -854,7 +854,7 @@ impl TendonData {
             let td = td_eff.as_ref();
             let cast0 = cast.get(&m0.id.0).copied().unwrap_or(-first_age);
             let age0 = (ts - cast0).max(1.0);
-            let (rho, rho_ps) = structural_analysis::prestress::reinforcement_ratios(
+            let (rho, rho_ps) = design_codes::prestress::reinforcement_ratios(
                 prop.area,
                 0.0,
                 mean_e2.sqrt(),

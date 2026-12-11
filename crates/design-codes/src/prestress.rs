@@ -16,7 +16,7 @@
 //! nodal load vector in **element local coordinates** with the frame3d DOF
 //! ordering `[u_i, v_i, w_i, rx_i, ry_i, rz_i, u_j, …]` and frame3d sign
 //! conventions (`θz = +dv/dx`, `θy = −dw/dx`) — the same object as
-//! [`crate::frame3d::FrameMemberLoad::equivalent_nodal_loads_local`].  It is
+//! `structural_analysis::frame3d::FrameMemberLoad::equivalent_nodal_loads_local`.  It is
 //! the action of the tendon on the concrete of one element with the tendon
 //! cut at the element ends (anchor-like end forces included), so it is
 //! self-equilibrated per element, the end terms cancel between neighbours,

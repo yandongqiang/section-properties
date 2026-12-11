@@ -754,6 +754,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
+name = "design-codes"
+version = "0.1.0"
+dependencies = [
+ "section-properties",
+ "serde",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3203,6 +3211,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "structural-analysis"
 version = "0.1.0"
 dependencies = [
+ "design-codes",
  "section-properties",
  "thiserror 1.0.69",
 ]
@@ -3534,6 +3543,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "viewport-poc"
 version = "0.1.0"
 dependencies = [
+ "design-codes",
  "eframe",
  "egui",
  "egui_dock",

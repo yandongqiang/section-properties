@@ -806,8 +806,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 });
                                 ctx.data_mut(|m| m.insert_temp(egui::Id::unique("p7_l0"), l0));
                                 let c = match class {
-                                    JtgClass::I => structural_analysis::moving::jtg_d60::HighwayClass::I,
-                                    JtgClass::II => structural_analysis::moving::jtg_d60::HighwayClass::II,
+                                    JtgClass::I => design_codes::jtg_d60::HighwayClass::I,
+                                    JtgClass::II => design_codes::jtg_d60::HighwayClass::II,
                                 };
                                 let prm = data.settings.to_params();
                                 let (q, p) = prm.lane_load(c, l0);
@@ -826,7 +826,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                     ui.strong(tr("Offset from front (m)"));
                                     ui.strong(tr("Load (kN)"));
                                     ui.end_row();
-                                    for (i, (o, p)) in structural_analysis::moving::jtg_d60::STANDARD_TRUCK.iter().enumerate() {
+                                    for (i, (o, p)) in design_codes::jtg_d60::STANDARD_TRUCK.iter().enumerate() {
                                         ui.label((i + 1).to_string());
                                         ui.label(trs(fmt_num(*o)));
                                         ui.label(trs(fmt_num(*p)));

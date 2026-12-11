@@ -12,10 +12,10 @@
 use crate::ui::dock::DockableWindow;
 use egui;
 
-use structural_analysis::psc_design::{
+use design_codes::psc_design::{
     ConcreteDesign, DesignCoefficients, MemberClass, RebarGrade, TendonSteel,
 };
-use structural_analysis::time_dependent::{ParamInfo, VerificationStatus};
+use design_codes::time_dependent::{ParamInfo, VerificationStatus};
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
 use viewport_poc::edit_model::EditModel;
 use viewport_poc::psc_design::{
@@ -515,7 +515,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
             egui::ComboBox::from_id_salt("p9_grade")
                 .selected_text(format!("C{}", fmt_num(dm.fcu_k)))
                 .show_ui(ui, |ui| {
-                    for g in structural_analysis::psc_design::CONCRETE_GRADES {
+                    for g in design_codes::psc_design::CONCRETE_GRADES {
                         ui.selectable_value(&mut dm.fcu_k, g, format!("C{g}"));
                     }
                 });
@@ -566,11 +566,11 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
         rg.fsd(),
         rg.fsd_c(),
         rg.es(),
-        structural_analysis::psc_design::beta_block(dm.fcu_k),
-        structural_analysis::psc_design::eps_cu(dm.fcu_k),
+        design_codes::psc_design::beta_block(dm.fcu_k),
+        design_codes::psc_design::eps_cu(dm.fcu_k),
         rg.xi_b(dm.fcu_k),
         dm.tendon_steel().xi_b(dm.fcu_k),
-        structural_analysis::psc_design::eta_theta(dm.fcu_k)
+        design_codes::psc_design::eta_theta(dm.fcu_k)
     )));
     if ui.button(tr("Reset this material to code values")).clicked() {
         *dm = dm.code_default();

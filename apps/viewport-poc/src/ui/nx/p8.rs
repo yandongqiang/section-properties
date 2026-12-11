@@ -12,7 +12,7 @@
 use crate::ui::dock::DockableWindow;
 use egui;
 
-use structural_analysis::time_dependent::{ParamInfo, VerificationStatus};
+use design_codes::time_dependent::{ParamInfo, VerificationStatus};
 use viewport_poc::app_state::{ActiveResult, AnalysisStatus, AppMessage};
 use viewport_poc::edit_model::{EditModel, LoadCaseId, MemberId};
 use viewport_poc::prestress_data::{
@@ -1096,7 +1096,7 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
     let Some(t) = d.data.tendons.properties.get_mut(d.sel) else {
         return;
     };
-    use structural_analysis::prestress::{
+    use design_codes::prestress::{
         AnchorSlipTable, CreepShrinkageLossParams, ElasticShorteningParams, RelaxationParams,
         StrandProperties,
     };
@@ -1105,7 +1105,7 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
     prov.extend(RelaxationParams::provenance());
     prov.extend(CreepShrinkageLossParams::provenance());
     prov.extend(ElasticShorteningParams::provenance());
-    prov.extend(structural_analysis::prestress::DuctFrictionTable::provenance());
+    prov.extend(design_codes::prestress::DuctFrictionTable::provenance());
     let def = TendonProperty::default();
     ui.separator();
     ui.horizontal_wrapped(|ui| {

@@ -1,0 +1,24 @@
+//! # design-codes
+//!
+//! Code-specific data and checks, separated from the general solvers in
+//! `structural-analysis` and from the model in `structural-model`
+//! (crate-restructure round, 2026-12).  Nothing here depends on a GUI or on
+//! the model; inputs are plain numbers / section values, outputs are plain
+//! results that callers map onto their own records.
+//!
+//! | Module | Content |
+//! |---|---|
+//! | [`psc_design`] | JTG 3362-2018 PSC member checks (flexure, shear, cracking, principal / service stresses, construction, crack width, deflection) with GUI-editable coefficients |
+//! | [`time_dependent`] | JTG 3362 Annex C / CEB-FIP 1990 creep and shrinkage, parameter metadata ([`time_dependent::ParamInfo`]) |
+//! | [`prestress`] | JTG 3362 §6.2 tendon losses (friction, anchorage, elastic shortening, relaxation, creep/shrinkage) |
+//! | [`jtg_d60`] | JTG D60-2015 moving-load values (lane load, vehicle, impact factor, lane factors) |
+//! | [`materials`] | Bundled material database with verification status |
+//!
+//! Every code value carries a default (the code value) and a verification
+//! status; the app exposes each one for editing.
+
+pub mod jtg_d60;
+pub mod materials;
+pub mod prestress;
+pub mod psc_design;
+pub mod time_dependent;

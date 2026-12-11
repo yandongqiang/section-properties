@@ -5,7 +5,7 @@
 //! tables, every value editable), the reinforcement per section and the
 //! design combinations per role.  [`run`] collects the design forces at
 //! both ends of every design element from the analysis result and runs
-//! the checks of [`structural_analysis::psc_design`].
+//! the checks of [`design_codes::psc_design`].
 //!
 //! Prestress is taken from the construction-stage analysis (P8): the
 //! *Tendon (CS)* case gives the prestress effects (primary + secondary,
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use structural_analysis::FrameAnalysisResult3D;
-use structural_analysis::psc_design::{
+use design_codes::psc_design::{
     self as pd, ConcreteDesign, DesignCoefficients, DesignSection, MemberClass, RebarGrade,
     SectionSteel, TendonSteel,
 };
@@ -441,8 +441,8 @@ impl PscDesignData {
 /// Provenance rows of the design material dialog: `[concrete, ftk,
 /// prestressing steel]` — verified for table classes / fpk values,
 /// partial when interpolated or user-defined.
-pub fn material_info(table_grade: bool, fpk_in_table: bool) -> Vec<structural_analysis::time_dependent::ParamInfo> {
-    use structural_analysis::time_dependent::{ParamInfo, VerificationStatus as V};
+pub fn material_info(table_grade: bool, fpk_in_table: bool) -> Vec<design_codes::time_dependent::ParamInfo> {
+    use design_codes::time_dependent::{ParamInfo, VerificationStatus as V};
     let st = |ok: bool| if ok { V::Verified } else { V::Partial };
     vec![
         ParamInfo {
@@ -555,8 +555,8 @@ impl D60Factors {
             ("psi_q", &mut self.psi_q),
         ]
     }
-    pub fn provenance() -> Vec<structural_analysis::time_dependent::ParamInfo> {
-        use structural_analysis::time_dependent::{ParamInfo, VerificationStatus as V};
+    pub fn provenance() -> Vec<design_codes::time_dependent::ParamInfo> {
+        use design_codes::time_dependent::{ParamInfo, VerificationStatus as V};
         let d = Self::default();
         let p = |key, label, default| ParamInfo { key, label, unit: "", default, status: V::Unverified, source: SRC_D60_41 };
         vec![

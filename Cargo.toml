@@ -3,6 +3,7 @@ members = [
     "crates/nx-i18n",
     "crates/section-properties",
     "crates/structural-analysis",
+    "crates/design-codes",
     "apps/viewport-poc",
 ]
 resolver = "2"

@@ -17,3 +17,8 @@ publish = false
 [dependencies]
 section-properties = { path = "../section-properties", version = "0.4" }
 thiserror = "1.0"
+
+[dev-dependencies]
+# JTG D60 lane-load values used by the moving-load integration tests
+# (design-codes does not depend on this crate, so there is no cycle).
+design-codes = { path = "../design-codes" }

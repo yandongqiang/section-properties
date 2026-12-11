@@ -129,11 +129,8 @@ pub mod frame3d;
 pub mod load;
 pub mod mechanism;
 pub mod postprocessing;
-pub mod prestress;
 pub mod progress;
-pub mod psc_design;
 pub mod shell;
-pub mod time_dependent;
 pub mod truss;
 pub mod truss3d;
 

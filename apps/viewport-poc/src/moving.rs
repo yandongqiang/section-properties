@@ -4,7 +4,7 @@
 //! lets response-spectrum and moving-load results enter load combinations.
 //!
 //! Units are SI (N, m).  The JTG D60-2015 values of
-//! [`structural_analysis::moving::jtg_d60`] are in kN and converted here.
+//! [`design_codes::jtg_d60`] are in kN and converted here.
 //!
 //! JTG D60-2015 verification status (see the P7 notes in the feature map):
 //! qk / Pk (incl. 2(L0+130)), the 1.2·Pk shear rule, the 550 kN vehicle and
@@ -18,8 +18,9 @@
 use serde::{Deserialize, Serialize};
 use structural_analysis::moving::{
     AxleTrain, CriticalArrangement, InfluenceTable, LaneArrangement, LaneGeometry,
-    MovingCase as SolverCase, MovingLoadModel, ResponseComponent, TravelDirection, jtg_d60,
+    MovingCase as SolverCase, MovingLoadModel, ResponseComponent, TravelDirection,
 };
+use design_codes::jtg_d60;
 use structural_analysis::{FrameAnalysisResult3D, FrameSolver3D, ModalResult};
 
 use crate::edit_model::EditModel;

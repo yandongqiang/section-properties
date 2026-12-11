@@ -30,6 +30,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 nx-i18n = { path = "../../crates/nx-i18n", features = ["egui"] }
 structural-analysis = { path = "../../crates/structural-analysis" }
+design-codes = { path = "../../crates/design-codes" }
 section-properties = { path = "../../crates/section-properties" }
 rfd = "0.15"
 
