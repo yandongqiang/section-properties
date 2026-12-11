@@ -124,6 +124,8 @@ pub struct SectionDraft {
     pub taper_j: SectionShape,
     pub y_var: Variation,
     pub z_var: Variation,
+    /// Effective shear areas (Timoshenko): Auto / Off / User.
+    pub shear: viewport_poc::properties::ShearAreaMode,
 }
 
 impl SectionDraft {
@@ -144,6 +146,7 @@ impl SectionDraft {
             taper_j: SectionShape::User(UserShape::I { h: 0.5, b: 0.3, tw: 0.012, tf: 0.02 }),
             y_var: Variation::Cubic,
             z_var: Variation::Linear,
+            shear: viewport_poc::properties::ShearAreaMode::Auto,
         }
     }
 
@@ -152,6 +155,7 @@ impl SectionDraft {
         let mut d = Self::new(model);
         d.editing = Some(id);
         d.name = s.name.clone();
+        d.shear = s.shear;
         match &s.shape {
             SectionShape::Db { family, designation } => {
                 d.tab = SectionTab::DbUser;
@@ -241,7 +245,7 @@ pub struct AssignDraft {
 pub struct FemJob {
     pub section: SectionId,
     pub shape: SectionShape,
-    pub rx: mpsc::Receiver<Result<f64, String>>,
+    pub rx: mpsc::Receiver<Result<props::FemSectionProps, String>>,
     pub started: std::time::Instant,
 }
 
@@ -363,11 +367,11 @@ impl ViewportApp {
         let (tx, rx) = mpsc::channel();
         let job_shape = shape.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(props::refine_j_fem(&job_shape, nu));
+            let _ = tx.send(props::refine_fem(&job_shape, nu));
         });
         self.p3.fem = Some(FemJob { section: id, shape, rx, started: std::time::Instant::now() });
         self.messages.push(AppMessage::info(trf!(
-            "Refine J (warping FEM) started for section {} — this can take a minute", "精化 J（翘曲 FEM）已开始，截面 {} — 可能需要约一分钟",
+            "Refine (warping FEM: J, Iw, shear centre, shear areas) started for section {}", "精化（翘曲 FEM：J、Iw、剪心、剪切面积）已开始，截面 {}",
             id.0
         )));
     }
@@ -395,7 +399,7 @@ impl ViewportApp {
                         if same {
                             self.commit_prop(
                                 trf!("Refine J of section {} (FEM, {secs:.1} s)", "精化 J，截面 {}（FEM，{secs:.1} s）", job.section.0),
-                                |m| m.set_section_j(job.section, j, JMethod::Fem),
+                                |m| m.set_section_fem(job.section, &j),
                             );
                         } else {
                             self.messages.push(AppMessage::warning(
@@ -449,7 +453,84 @@ fn values_grid(ui: &mut egui::Ui, id: &str, u: UnitSystem, v: &SectionValues) {
         ui.label(tr("J method"));
         ui.label(theme::mono(viewport_poc::i18n::tr(v.j_method.label())));
         ui.end_row();
+        if v.j_method == JMethod::Fem {
+            for (name, q, x) in [
+                ("Iw (warping)", Quantity::Length, v.iw),
+                ("Shear centre y (from centroid)", Quantity::Length, v.sc_y),
+                ("Shear centre z (from centroid)", Quantity::Length, v.sc_z),
+            ] {
+                let label = if name.starts_with("Iw") { "Iw (warping, m⁶)".to_string() } else { qlabel(u, name, q) };
+                ui.label(trs(label));
+                ui.label(theme::mono(if name.starts_with("Iw") { format!("{x:.4e}") } else { val(u, q, x) }));
+                ui.end_row();
+            }
+        }
     });
+}
+
+/// *Effective shear area* row of the Section dialog (Timoshenko beam):
+/// Auto (FEM after Refine, else estimate) / Off / User with reset.
+fn shear_area_row(
+    ui: &mut egui::Ui,
+    u: UnitSystem,
+    shape: &SectionShape,
+    v: &SectionValues,
+    mode: &mut viewport_poc::properties::ShearAreaMode,
+) {
+    use viewport_poc::properties::{ShearAreaMode, shear_area_estimate};
+    let auto = if v.asy > 0.0 || v.asz > 0.0 {
+        Some((v.asy, v.asz, v.j_method == JMethod::Fem))
+    } else {
+        shear_area_estimate(shape).map(|(a, b)| (a, b, false))
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr("Effective shear area"));
+        let mut k = match mode {
+            ShearAreaMode::Auto => 0,
+            ShearAreaMode::Off => 1,
+            ShearAreaMode::User { .. } => 2,
+        };
+        let before = k;
+        ui.radio_value(&mut k, 0, tr("Auto"));
+        ui.radio_value(&mut k, 1, tr("Off"));
+        ui.radio_value(&mut k, 2, tr("User"));
+        if k != before {
+            *mode = match k {
+                0 => ShearAreaMode::Auto,
+                1 => ShearAreaMode::Off,
+                _ => {
+                    let (a, b, _) = auto.unwrap_or((0.0, 0.0, false));
+                    ShearAreaMode::User { asy: a, asz: b }
+                }
+            };
+        }
+        if ui.add_enabled(*mode != ShearAreaMode::Auto, egui::Button::new(tr("Reset")).small()).clicked() {
+            *mode = ShearAreaMode::Auto;
+        }
+    });
+    match mode {
+        ShearAreaMode::User { asy, asz } => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Asy");
+                ui.add(unit_drag(asy, u, Quantity::Area).speed(u.factor(Quantity::Area) * 1e-4).range(0.0..=1.0e6));
+                ui.label("Asz");
+                ui.add(unit_drag(asz, u, Quantity::Area).speed(u.factor(Quantity::Area) * 1e-4).range(0.0..=1.0e6));
+            });
+        }
+        ShearAreaMode::Auto => {
+            if let Some((a, b, fem)) = auto {
+                ui.label(theme::small(format!(
+                    "Asy {} · Asz {} ({})",
+                    val(u, Quantity::Area, a),
+                    val(u, Quantity::Area, b),
+                    if fem { tr("warping FEM") } else { tr("estimate") }
+                )));
+            }
+        }
+        ShearAreaMode::Off => {
+            ui.label(theme::small(tr("Shear deformation neglected for this section")));
+        }
+    }
 }
 
 /// Draw the section outline (outer + holes) scaled into a square.
@@ -952,6 +1033,7 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                             v = s.values;
                         }
                         values_grid(ui, "p3_sec_vals", u, &v);
+                        shear_area_row(ui, u, &shape, &v, &mut d.shear);
                         let can_refine = !matches!(shape, SectionShape::Value(_) | SectionShape::Tapered { .. });
                         ui.horizontal_wrapped(|ui| {
                             match fem_running {
@@ -961,8 +1043,8 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                                 }
                                 None => {
                                     refine = ui
-                                        .add_enabled(can_refine && d.editing.is_some(), egui::Button::new(tr("Refine J (FEM)")))
-                                        .on_hover_text(tr("Warping FEM of the section-properties crate in the background (seconds to minutes). Save the section first."))
+                                        .add_enabled(can_refine && d.editing.is_some(), egui::Button::new(tr("Refine J / Iw / shear (FEM)")))
+                                        .on_hover_text(tr("Warping FEM in the background (typically under a second in release builds): J, Iw, shear centre and effective shear areas. Save the section first."))
                                         .on_disabled_hover_text(tr("Available for saved geometric sections"))
                                         .clicked();
                                 }
@@ -986,15 +1068,17 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
         let shape = d.shape();
         let name = d.name.trim().to_string();
         let editing = d.editing;
+        let shear = d.shear;
         let label = match editing {
             Some(id) => trf!("Modify section {} '{name}'", "修改截面 {} '{name}'", id.0),
             None => trf!("Add section '{name}'", "添加截面 '{name}'"),
         };
         let mut created = None;
         let done = app.commit_prop(label, |m| match editing {
-            Some(id) => m.update_section(id, &name, shape),
-            None => m.add_section(&name, shape).map(|id| {
+            Some(id) => m.update_section(id, &name, shape).and_then(|_| m.set_section_shear(id, shear)),
+            None => m.add_section(&name, shape).and_then(|id| {
                 created = Some(id);
+                m.set_section_shear(id, shear)
             }),
         });
         if done {
