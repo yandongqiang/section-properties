@@ -37,6 +37,7 @@ pub enum GenTool {
 }
 
 impl GenTool {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub const ALL: [GenTool; 11] = [
         GenTool::Beam,
         GenTool::Column,
@@ -248,7 +249,7 @@ impl ViewportApp {
                 return false;
             }
         };
-        let base = self.project.model.clone().unwrap_or_else(EditModel::new);
+        let base = self.project.model.clone().unwrap_or_default();
         let ucs = base.settings().active_ucs();
         match wz::place(&base, &g, &d.place, ucs) {
             Ok((mut m, rep)) => {

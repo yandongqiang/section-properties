@@ -207,8 +207,8 @@ mod tests {
                 m.add_plate(&[ids[i][j], ids[i][j + 1], ids[i + 1][j + 1], ids[i + 1][j]]).unwrap();
             }
         }
-        for i in 0..=n {
-            for j in 0..=n {
+        for (i, row) in ids.iter().enumerate() {
+            for (j, &id) in row.iter().enumerate() {
                 let edge = i == 0 || j == 0 || i == n || j == n;
                 let mut s = crate::edit_model::SupportSpec::free();
                 if edge {
@@ -218,7 +218,7 @@ mod tests {
                 s.set_dof(structural_analysis::frame3d::Dof3D::Ux, Some(0.0));
                 s.set_dof(structural_analysis::frame3d::Dof3D::Uz, Some(0.0));
                 s.set_dof(structural_analysis::frame3d::Dof3D::Ry, Some(0.0));
-                m.set_support(ids[i][j], s).unwrap();
+                m.set_support(id, s).unwrap();
             }
         }
         let q = 10_000.0;

@@ -572,7 +572,7 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
     if !(2..=200).contains(&p.panels) {
         return Err(err("truss: panels must be 2–200"));
     }
-    if matches!(p.kind, TrussKind::Pratt | TrussKind::Howe | TrussKind::K) && p.panels % 2 != 0 {
+    if matches!(p.kind, TrussKind::Pratt | TrussKind::Howe | TrussKind::K) && !p.panels.is_multiple_of(2) {
         return Err(err("Pratt / Howe / K truss: the number of panels must be even (symmetric diagonals)"));
     }
     let n = p.panels as usize;
@@ -733,10 +733,10 @@ pub fn plate(p: &PlateInput) -> Result<Generated, EditError> {
             push_quad(&mut g, q, p.triangles);
         }
     }
-    for i in 0..=nx {
-        for j in 0..=nz {
+    for (i, row) in id.iter().enumerate() {
+        for (j, &n) in row.iter().enumerate() {
             if i == 0 || j == 0 || i == nx || j == nz {
-                g.support(id[i][j], p.edges);
+                g.support(n, p.edges);
             }
         }
     }

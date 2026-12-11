@@ -31,6 +31,7 @@ pub enum PlateTool {
 }
 
 impl PlateTool {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub const ALL: [PlateTool; 4] = [PlateTool::Properties, PlateTool::Pressure, PlateTool::Results, PlateTool::FreeEdge];
     pub const fn label(self) -> &'static str {
         match self {
