@@ -291,7 +291,18 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if app.p9.pin_right {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0));
     }
-    win.dockable(ctx, egui::Id::unique(("nx_p9", d.tool.label())), trs(d.tool.label())).open(&mut open).show_scrolled(ctx, |ui| {
+    let tool = d.tool;
+    let footer = |ui: &mut egui::Ui| {
+        ui.horizontal_wrapped(|ui| {
+            if tool != PscTool::Perform && ui.button(tr("Apply")).clicked() {
+                apply = true;
+            }
+            if ui.button(tr("Close")).clicked() {
+                close = true;
+            }
+        });
+    };
+    win.dockable(ctx, egui::Id::unique(("nx_p9", d.tool.label())), trs(d.tool.label())).open(&mut open).show_scrolled_footer(ctx, false, |ui| {
         ui.set_max_width(600.0);
         match d.tool {
             PscTool::Parameters => parameters_ui(ui, &mut d),
@@ -304,16 +315,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         if let Some(e) = &d.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            if d.tool != PscTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
-    });
+    }, Some(footer));
     app.p9.show_map = show_map;
     app.p9.map_group = map_group;
     if d.tool == PscTool::Position {

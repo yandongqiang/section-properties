@@ -496,37 +496,99 @@ pub trait DockableWindow: Sized {
         ctx: &egui::Context,
         read_only: bool,
         add_contents: impl FnOnce(&mut egui::Ui) -> R,
-    ) -> Option<egui::InnerResponse<Option<R>>>;
-}
+    ) -> Option<egui::InnerResponse<Option<R>>> {
+        self.show_scrolled_footer(ctx, read_only, add_contents, None::<fn(&mut egui::Ui)>)
+    }
 
-impl DockableWindow for egui::Window<'_> {
-    fn show_scrolled_with<R>(
+    /// [`show_scrolled`](Self::show_scrolled) with an optional fixed footer
+    /// (the OK / Apply / Close row) drawn *below* the scroll area, so the
+    /// buttons stay visible however long the body is (UI-leftovers round:
+    /// the PSC parameters and Section dialogs hid their buttons below the
+    /// fold).  The scroll height is budgeted against the window / docked
+    /// pane height minus the footer, and a docked dialog narrower than its
+    /// content gets a horizontal scroll bar instead of a clipped right edge.
+    fn show_scrolled_footer<R>(
         self,
         ctx: &egui::Context,
         read_only: bool,
         add_contents: impl FnOnce(&mut egui::Ui) -> R,
+        footer: Option<impl FnOnce(&mut egui::Ui)>,
+    ) -> Option<egui::InnerResponse<Option<R>>>;
+}
+
+/// Height reserved for a dialog footer row (separator + one button row).
+const FOOTER_HEIGHT: f32 = 34.0;
+
+/// Scroll-body height for a dialog: the floating budget (screen − 190:
+/// title bar + frame under the window's max height) limited by the space
+/// actually left in the window / docked pane, minus the footer.
+fn scroll_budget(screen_h: f32, avail_h: f32, footer: bool) -> f32 {
+    let mut h = (screen_h - 190.0).max(180.0);
+    if avail_h.is_finite() && avail_h > 60.0 {
+        h = h.min(avail_h);
+    }
+    if footer {
+        h -= FOOTER_HEIGHT;
+    }
+    h.max(60.0)
+}
+
+impl DockableWindow for egui::Window<'_> {
+    fn show_scrolled_footer<R>(
+        self,
+        ctx: &egui::Context,
+        read_only: bool,
+        add_contents: impl FnOnce(&mut egui::Ui) -> R,
+        footer: Option<impl FnOnce(&mut egui::Ui)>,
     ) -> Option<egui::InnerResponse<Option<R>>> {
         let locked = !read_only && super::jobs::is_locked(ctx);
-        // Title bar + frame margins ≈ 40 pt; the window's own max_height is
-        // screen − 150 (see `dockable`).
-        let max_h = (ctx.content_rect().height() - 190.0).max(180.0);
+        let host = DialogHost::load(ctx);
+        let docked = host.docked;
+        // Inner width of the docked pane (window = pane − 12, frame margin 6
+        // per side): the scroll area must not be wider than this, or egui
+        // lays it out at the content width and the window just clips it.
+        let pane_w = host.rect.filter(|_| docked).map(|(r, _)| (r.width() - 24.0).max(80.0));
+        let screen_h = ctx.content_rect().height();
         self.show(ctx, |ui| {
+            if let Some(w) = pane_w {
+                ui.set_max_width(w);
+                // Solid (non-floating) bars in a docked pane so the
+                // horizontal one is obvious when the dialog is wider.
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+            }
             if locked {
                 super::jobs::lock_banner(ui);
             }
-            egui::ScrollArea::vertical()
-                .max_height(max_h)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    let r = super::jobs::locked_scope(ui, locked, add_contents);
-                    // Dialog sweep probe: body content cut at the right edge.
-                    #[cfg(debug_assertions)]
-                    if super::sweep::active() {
-                        super::sweep::note_overflow(ui.min_rect().right() - ui.clip_rect().right());
-                    }
-                    r
-                })
-                .inner
+            let max_h = scroll_budget(screen_h, ui.available_height(), footer.is_some());
+            // Docked: the pane fixes the width, so content wider than the
+            // pane scrolls horizontally instead of being clipped.  Floating
+            // dialogs size to their content (capped at DIALOG_MAX_WIDTH).
+            let area = if docked {
+                // Bars always shown: egui's floating bars only appear on
+                // hover, so the horizontal one went unnoticed in a pane.
+                egui::ScrollArea::both().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            } else {
+                egui::ScrollArea::vertical()
+            };
+            let out = area.max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                let r = super::jobs::locked_scope(ui, locked, add_contents);
+                // Dialog sweep probe: body content cut at the right edge.
+                #[cfg(debug_assertions)]
+                if super::sweep::active() {
+                    super::sweep::note_overflow(ui.min_rect().right() - ui.clip_rect().right());
+                }
+                r
+            });
+            // Sweep probe (floating): content wider than the visible body.
+            #[cfg(debug_assertions)]
+            if super::sweep::active() && !docked {
+                super::sweep::note_overflow(out.content_size.x - out.inner_rect.width());
+            }
+            if let Some(footer) = footer {
+                ui.separator();
+                super::jobs::locked_scope(ui, locked, footer);
+            }
+            out.inner
         })
     }
 

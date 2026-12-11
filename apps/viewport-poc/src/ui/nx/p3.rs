@@ -919,7 +919,7 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .default_pos(egui::pos2(280.0, 120.0))
         .dockable(ctx, egui::Id::unique("nx_p3_section"), title)
         .open(&mut open)
-        .show_scrolled(ctx, |ui| {
+        .show_scrolled_footer(ctx, false, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (t, l) in [
                     (SectionTab::DbUser, "DB/User"),
@@ -1037,46 +1037,52 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                         values_grid(ui, "p3_sec_vals", u, &v);
                         shear_area_row(ui, u, &shape, &v, &mut d.shear);
-                        let can_refine = !matches!(shape, SectionShape::Value(_) | SectionShape::Tapered { .. });
-                        ui.horizontal_wrapped(|ui| {
-                            match fem_running {
-                                Some((sid, secs)) => {
-                                    ui.spinner();
-                                    ui.label(theme::small(trf!("Refine J running for section {} ({secs} s)", "精化 J 正在运行，截面 {}（{secs} s）", sid.0)));
-                                }
-                                None => {
-                                    refine = ui
-                                        .add_enabled(can_refine && d.editing.is_some(), egui::Button::new(tr("Refine J / Iw / shear (FEM)")))
-                                        .on_hover_text(tr("Warping FEM in the background (typically under a second in release builds): J, Iw, shear centre and effective shear areas. Save the section first."))
-                                        .on_disabled_hover_text(tr("Available for saved geometric sections"))
-                                        .clicked();
-                                }
-                            }
-                        });
-                        ui.horizontal_wrapped(|ui| {
-                            let mut auto = fem_auto;
-                            ui.checkbox(&mut auto, tr("Compute J / Iw / shear areas by FEM after OK"));
-                            if ui.add_enabled(!auto, egui::Button::new(tr("Reset")).small()).clicked() {
-                                auto = true;
-                            }
-                            if auto != fem_auto {
-                                set_auto = Some(auto);
-                            }
-                            ui.label(theme::small(tr("default on: release timings 0.002–0.08 s for the library shapes; off = closed-form J and estimated shear areas")));
-                        });
                     }
                     Err(e) => {
                         ui.colored_label(ui.visuals().error_fg_color, e);
                     }
                 }
             });
-            ui.separator();
+            // FEM refine / automatic-FEM rows span the full dialog width
+            // (UI-leftovers round: in the right column the checkbox text ran
+            // past the dialog edge).
+            let shape = d.shape();
+            if props::compute(&shape).is_ok() {
+                let can_refine = !matches!(shape, SectionShape::Value(_) | SectionShape::Tapered { .. });
+                ui.horizontal_wrapped(|ui| {
+                    match fem_running {
+                        Some((sid, secs)) => {
+                            ui.spinner();
+                            ui.label(theme::small(trf!("Refine J running for section {} ({secs} s)", "精化 J 正在运行，截面 {}（{secs} s）", sid.0)));
+                        }
+                        None => {
+                            refine = ui
+                                .add_enabled(can_refine && d.editing.is_some(), egui::Button::new(tr("Refine J / Iw / shear (FEM)")))
+                                .on_hover_text(tr("Warping FEM in the background (typically under a second in release builds): J, Iw, shear centre and effective shear areas. Save the section first."))
+                                .on_disabled_hover_text(tr("Available for saved geometric sections"))
+                                .clicked();
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    let mut auto = fem_auto;
+                    ui.checkbox(&mut auto, tr("Compute J / Iw / shear areas by FEM after OK"));
+                    if ui.add_enabled(!auto, egui::Button::new(tr("Reset")).small()).clicked() {
+                        auto = true;
+                    }
+                    if auto != fem_auto {
+                        set_auto = Some(auto);
+                    }
+                });
+                ui.label(theme::small(tr("default on: release timings 0.002–0.08 s for the library shapes; off = closed-form J and estimated shear areas")));
+            }
+        }, Some(|ui: &mut egui::Ui| {
             ui.horizontal_wrapped(|ui| {
                 ok = ui.button(tr("OK")).clicked();
                 apply = ui.button(tr("Apply")).clicked();
                 cancel = ui.button(tr("Cancel")).clicked();
             });
-        });
+        }));
     let mut keep = open && !cancel;
     if ok || apply {
         let shape = d.shape();
