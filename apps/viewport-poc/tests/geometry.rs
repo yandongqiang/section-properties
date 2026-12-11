@@ -88,9 +88,10 @@ fn inclined_frame_scene_consistency() {
     assert_eq!(scene.n_members(), 4);
 
     let rv = scene.member_ref_vecs[3];
+    // Z-up: the former Y-up reference (0.3, 0.7, 0.5) rotated.
     assert!((rv[0] - 0.3).abs() < 1e-15);
-    assert!((rv[1] - 0.7).abs() < 1e-15);
-    assert!((rv[2] - 0.5).abs() < 1e-15);
+    assert!((rv[1] + 0.5).abs() < 1e-15);
+    assert!((rv[2] - 0.7).abs() < 1e-15);
 }
 
 #[test]

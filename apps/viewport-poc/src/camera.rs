@@ -21,13 +21,13 @@ pub struct ScreenPos {
 pub enum StandardView {
     /// Isometric: azimuth 45°, elevation 30°.
     Iso,
-    /// Front: eye on +Z looking towards −Z (the XZ plane, `+Y` up).
+    /// Front: eye on −Y looking towards +Y (the XZ plane, `+Z` up, X right).
     Front,
-    /// Top: eye (almost) directly above, looking down `−Y`.
+    /// Top: eye (almost) directly above, looking down `−Z`.
     Top,
-    /// Right: eye on +X looking towards −X (the YZ plane, `+Y` up).
+    /// Right: eye on +X looking towards −X (the YZ plane, `+Z` up).
     Right,
-    /// Back: eye on −Z looking towards +Z.
+    /// Back: eye on +Y looking towards −Y.
     Back,
     /// Left: eye on −X looking towards +X.
     Left,
@@ -182,7 +182,7 @@ impl StandardView {
     pub fn eye_dir(self) -> Vec3 {
         let (az, el) = self.angles();
         let ce = el.cos();
-        [ce * az.cos(), el.sin(), ce * az.sin()]
+        [ce * az.cos(), -ce * az.sin(), el.sin()]
     }
 }
 
@@ -191,9 +191,10 @@ impl StandardView {
 pub struct Camera3D {
     /// Look-at target.
     pub target: Vec3,
-    /// Horizontal angle (radians, 0 = +X).
+    /// Horizontal angle (radians, 0 = +X, π/2 = −Y, i.e. the Front view
+    /// looks along +Y with X to the right and Z up, as Civil NX).
     pub azimuth: f64,
-    /// Vertical angle (radians, 0 = XZ plane, +π/2 = +Y).
+    /// Vertical angle (radians, 0 = XY plane, +π/2 = +Z, looking down).
     pub elevation: f64,
     /// Distance from target to eye.
     pub distance: f64,
@@ -266,8 +267,8 @@ impl Camera3D {
         let ce = self.elevation.cos();
         [
             self.target[0] + self.distance * ce * self.azimuth.cos(),
-            self.target[1] + self.distance * self.elevation.sin(),
-            self.target[2] + self.distance * ce * self.azimuth.sin(),
+            self.target[1] - self.distance * ce * self.azimuth.sin(),
+            self.target[2] + self.distance * self.elevation.sin(),
         ]
     }
 
@@ -275,7 +276,7 @@ impl Camera3D {
     pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
         let eye = self.eye();
         let forward = project::normalize(project::sub(self.target, eye));
-        let world_up = [0.0, 1.0, 0.0];
+        let world_up = [0.0, 0.0, 1.0]; // Z up (Civil NX)
         let right = project::normalize(project::cross(forward, world_up));
         let up = project::cross(right, forward);
         (forward, right, up)
@@ -554,14 +555,14 @@ mod tests {
 
     /// Both drag axes must follow the cursor (grab metaphor): a positive
     /// azimuth drift moves geometry to the right on screen, a positive
-    /// elevation drift moves it down (`+Y` probe; screen y grows downward).
+    /// elevation drift moves it down (`+Z` probe; screen y grows downward).
     #[test]
     fn orbit_moves_screen_with_the_cursor() {
         let (w, h) = (800.0, 600.0);
         let mut cam = Camera3D::default();
-        let fx = cam.project([0.0, 0.0, 1.0], w, h).unwrap();
+        let fx = cam.project([0.0, -1.0, 0.0], w, h).unwrap();
         cam.orbit(0.05, 0.0);
-        let after_az = cam.project([0.0, 0.0, 1.0], w, h).unwrap();
+        let after_az = cam.project([0.0, -1.0, 0.0], w, h).unwrap();
         assert!(
             after_az.x > fx.x,
             "rightward orbit must move the model right: {} -> {}",
@@ -570,9 +571,9 @@ mod tests {
         );
 
         let mut cam = Camera3D::default();
-        let fy = cam.project([0.0, 1.0, 0.0], w, h).unwrap();
+        let fy = cam.project([0.0, 0.0, 1.0], w, h).unwrap();
         cam.orbit(0.0, 0.05);
-        let after_el = cam.project([0.0, 1.0, 0.0], w, h).unwrap();
+        let after_el = cam.project([0.0, 0.0, 1.0], w, h).unwrap();
         assert!(
             after_el.y > fy.y,
             "downward orbit must move the model down: {} -> {}",
@@ -688,8 +689,8 @@ mod tests {
         bottom.set_view(StandardView::Bottom);
         let (ft, _, _) = top.basis();
         let (fb, _, _) = bottom.basis();
-        assert!(ft[1] < -0.9, "Top should look down, got {ft:?}");
-        assert!(fb[1] > 0.9, "Bottom should look up, got {fb:?}");
+        assert!(ft[2] < -0.9, "Top should look down (−Z), got {ft:?}");
+        assert!(fb[2] > 0.9, "Bottom should look up (+Z), got {fb:?}");
     }
 
     #[test]
@@ -697,8 +698,24 @@ mod tests {
         let mut cam = Camera3D::default();
         cam.set_view(StandardView::Top);
         let (forward, _, _) = cam.basis();
-        // Looking downward: forward points towards −Y.
-        assert!(forward[1] < -0.9);
+        // Looking downward: forward points towards −Z (Z up).
+        assert!(forward[2] < -0.9);
+    }
+
+    /// Z up (Civil NX): Front looks along +Y with X to the right and Z up;
+    /// Top looks down −Z with X to the right and Y up the screen.
+    #[test]
+    fn front_and_top_views_follow_civil_nx_z_up() {
+        let mut cam = Camera3D::default();
+        cam.set_view(StandardView::Front);
+        let (f, r, u) = cam.basis();
+        assert!(f[1] > 0.999 && r[0] > 0.999 && u[2] > 0.999, "{f:?} {r:?} {u:?}");
+        cam.set_view(StandardView::Top);
+        let (f, r, u) = cam.basis();
+        assert!(f[2] < -0.99 && r[0] > 0.999 && u[1] > 0.99, "{f:?} {r:?} {u:?}");
+        // Iso: eye at +X, −Y, +Z.
+        let e = StandardView::Iso.eye_dir();
+        assert!(e[0] > 0.0 && e[1] < 0.0 && e[2] > 0.0, "{e:?}");
     }
 
     // ── Mid-edge view snaps (Phase P7-2) ─────────────────────────────────

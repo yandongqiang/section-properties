@@ -428,7 +428,10 @@ fn golden_v1_loads_successfully() {
     let loads = model.nodal_loads();
     assert_eq!(loads.len(), 1);
     assert_eq!(loads[0].0, NodeId(1));
-    assert!((loads[0].1.fy - (-1000.0)).abs() < 1e-12);
+    // The v1 file is Y-up: opened, it is rotated to Z-up, so its downward
+    // load (old fy = −1000) is now fz.
+    assert!((loads[0].1.fz - (-1000.0)).abs() < 1e-12);
+    assert!(loads[0].1.fy.abs() < 1e-12);
 }
 
 #[test]
@@ -442,7 +445,7 @@ fn golden_v1_solves_and_produces_expected_tip_displacement() {
 
     assert_eq!(result.displacements.len(), 12);
 
-    let tip_vy = result.displacements[7];
+    let tip_vy = result.displacements[8]; // uz (Z up) of node 1
     assert!(
         tip_vy.abs() > 1e-6,
         "tip vertical displacement should be nonzero, got {}",

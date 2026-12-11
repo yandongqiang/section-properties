@@ -141,8 +141,9 @@ fn scene_reflects_member_point_loads() {
 fn scene_reflects_ref_vecs() {
     let m = cantilever();
     let scene = ViewportScene::from_edit_model(&m);
-    // Civil NX β = 0 default on a horizontal +X member (local z up).
-    assert_eq!(scene.member_ref_vecs[0], [0.0, 0.0, -1.0]);
+    // Civil NX β = 0 default on a horizontal +X member (local z = +Z up,
+    // local y = +Y).
+    assert_eq!(scene.member_ref_vecs[0], [0.0, 1.0, 0.0]);
 }
 
 #[test]

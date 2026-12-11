@@ -1248,8 +1248,8 @@ fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 /// In-plane orthonormal basis `(u, v)` for a plane with unit normal `n`.
 fn plane_basis(n: [f64; 3]) -> ([f64; 3], [f64; 3]) {
-    let reference = if n[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
+    let reference = if n[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
     } else {
         [1.0, 0.0, 0.0]
     };
@@ -1773,11 +1773,20 @@ const CUBE_EDGES: [CubeEdge; 12] = [
 /// Corner `i` of the unit cube (`[-1, 1]³`); bit layout documented on
 /// [`CubeEdge`].
 fn cube_corner(i: usize) -> [f64; 3] {
-    [
+    let c = [
         if i & 1 == 0 { -1.0 } else { 1.0 },
         if i & 2 == 0 { -1.0 } else { 1.0 },
         if i & 4 == 0 { -1.0 } else { 1.0 },
-    ]
+    ];
+    cube_zup(c)
+}
+
+/// The cube tables are written in the former Y-up frame (`F` = +Z, `T` =
+/// +Y); this rotation (x, y, z) → (x, −z, y) places them in the Z-up world:
+/// Front faces −Y, Top faces +Z (Civil NX).  The camera presets use the same
+/// rotation, so every face still snaps to its own view.
+const fn cube_zup(v: [f64; 3]) -> [f64; 3] {
+    [v[0], -v[2], v[1]]
 }
 
 /// Draw the view cube and handle its interactions.
@@ -1806,7 +1815,7 @@ fn show_view_cube(
 
     let (forward, right, up) = app.camera.basis();
     let eye_dir = [-forward[0], -forward[1], -forward[2]];
-    let light = project::normalize([0.35, 0.85, 0.45]);
+    let light = project::normalize([0.35, -0.45, 0.85]);
     let center = region.center();
     let scale = VIEW_CUBE_SIZE as f64 * 0.24;
     let project_dir = |w: [f64; 3]| -> egui::Pos2 {
@@ -1817,16 +1826,17 @@ fn show_view_cube(
 
     let mut face_polys: Vec<(StandardView, [egui::Pos2; 4])> = Vec::new();
     for face in &CUBE_FACES {
-        if project::dot(face.normal, eye_dir) <= 1e-6 {
+        let normal = cube_zup(face.normal);
+        if project::dot(normal, eye_dir) <= 1e-6 {
             continue; // back-facing
         }
         let pts = [
-            project_dir(face.corners[0]),
-            project_dir(face.corners[1]),
-            project_dir(face.corners[2]),
-            project_dir(face.corners[3]),
+            project_dir(cube_zup(face.corners[0])),
+            project_dir(cube_zup(face.corners[1])),
+            project_dir(cube_zup(face.corners[2])),
+            project_dir(cube_zup(face.corners[3])),
         ];
-        let lit = 0.45 + 0.55 * project::dot(face.normal, light).max(0.0);
+        let lit = 0.45 + 0.55 * project::dot(normal, light).max(0.0);
         let shade = |c: u8| (c as f64 * lit).clamp(0.0, 255.0) as u8;
         let fill = egui::Color32::from_rgb(
             shade(pal.cube_face.r()),

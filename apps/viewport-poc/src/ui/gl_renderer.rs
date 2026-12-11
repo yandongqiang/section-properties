@@ -89,7 +89,8 @@ const SPHERE_VERTS: usize = 20 * 3;
 /// World-space direction the directional light comes *from* (normalised in the
 /// fragment shader).  Fixed in world space, so faces brighten/darken as the
 /// camera orbits — which is exactly what makes the solids read as 3-D.
-pub(super) const LIGHT_DIR: [f32; 3] = [0.35, 0.85, 0.45];
+/// Key light (Z up: from +X, −Y, high above).
+pub(super) const LIGHT_DIR: [f32; 3] = [0.35, -0.45, 0.85];
 
 
 /// Floats per node marker: position(3) + colour(4) + size px(1; negative =
@@ -1403,7 +1404,7 @@ impl GlGeometry {
             None
         };
 
-        // ── Ground grid (y = 0) with distance fade ──
+        // ── Ground grid (z = 0, the X–Y plan) with distance fade ──
         if display.show_grid {
             let eye = camera.eye();
             let near = camera.distance.max(1e-6);
@@ -1420,11 +1421,11 @@ impl GlGeometry {
             grid.verts.reserve(22 * 2 * FLOATS_PER_VERTEX);
             let mut i = gmin;
             while i <= gmax {
-                let a = [gmin, 0.0, i];
-                let b = [gmax, 0.0, i];
+                let a = [gmin, -i, 0.0];
+                let b = [gmax, -i, 0.0];
                 push_line_fade(&mut grid.verts, a, b, col, fade_alpha(a), fade_alpha(b));
-                let c = [i, 0.0, gmin];
-                let d = [i, 0.0, gmax];
+                let c = [i, -gmin, 0.0];
+                let d = [i, -gmax, 0.0];
                 push_line_fade(&mut grid.verts, c, d, col, fade_alpha(c), fade_alpha(d));
                 i += step;
             }
@@ -1867,8 +1868,8 @@ fn tri_normal(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> [f64; 3] {
 /// axis.  Used to lay out round cross-sections (cones, tubes, moment arcs).
 fn frame_for_axis(t: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let t = normalize3(t);
-    let reference = if t[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
+    let reference = if t[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
     } else {
         [1.0, 0.0, 0.0]
     };
@@ -2140,34 +2141,34 @@ fn push_support(
     let s = s.max(1e-9);
     if spec.is_fixed() {
         let half_y = (s * 0.35).max(1e-9);
-        // A thin slab aligned to the world axes (x–z plane, thin along y).
+        // A thin slab aligned to the world axes (x–y plane, thin along z).
         push_prism(
             solids,
-            [pos[0], pos[1] - half_y, pos[2]],
-            [pos[0], pos[1] + half_y, pos[2]],
-            [0.0, 1.0, 0.0],
+            [pos[0], pos[1], pos[2] - half_y],
+            [pos[0], pos[1], pos[2] + half_y],
+            [0.0, 0.0, 1.0],
             [1.0, 0.0, 0.0],
-            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
             s,
             s,
             colour,
         );
         // Diagonal hatch lines across the underside.
-        let y = pos[1] - half_y;
+        let z = pos[2] - half_y;
         let n = 4;
         let step = 2.0 * s / n as f64;
         for k in 0..=n {
             let off = -s + step * k as f64;
             push_line(
                 lines,
-                [pos[0] + off, y, pos[2] - s],
-                [pos[0] - s, y, pos[2] + off],
+                [pos[0] + off, pos[1] + s, z],
+                [pos[0] - s, pos[1] - off, z],
                 colour,
             );
         }
     } else if spec.is_pinned() {
         let apex = pos;
-        let base = [pos[0], pos[1] - 2.0 * s, pos[2]];
+        let base = [pos[0], pos[1], pos[2] - 2.0 * s];
         push_cone(solids, apex, base, s, CONE_SIDES, colour);
     } else {
         push_sphere(solids, pos, (s * 0.8).max(1e-9), colour);
@@ -2264,9 +2265,9 @@ fn fallback_local_axes(pi: [f64; 3], pj: [f64; 3]) -> Option<([f64; 3], [f64; 3]
         return None;
     }
     let x = [d[0] / l, d[1] / l, d[2] / l];
-    // Reference not parallel to the axis (y unless the axis is near-vertical).
-    let up = if x[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
+    // Reference not parallel to the axis (z unless the axis is near-vertical).
+    let up = if x[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
     } else {
         [1.0, 0.0, 0.0]
     };

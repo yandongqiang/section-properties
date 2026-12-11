@@ -123,16 +123,16 @@ impl Default for ToolDraft {
             plate_kind: viewport_poc::plate::PlateKind::Thin,
             to_plane: true,
             plane_point: [0.0; 3],
-            plane_normal: [0.0, 1.0, 0.0],
+            plane_normal: [0.0, 0.0, 1.0],
             use_dir: false,
-            dir: [0.0, -1.0, 0.0],
+            dir: [0.0, 0.0, -1.0],
             line_a: [0.0; 3],
             line_b: [1.0, 0.0, 0.0],
             parts_text: "1, 2, 1".into(),
             curve_a: [0.0; 3],
             curve_b: [20.0, 0.0, 0.0],
             rise: 4.0,
-            up: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
             kind: viewport_poc::edit_model::CurveKind::CircularArc,
             n: 8,
             material: None,
@@ -461,10 +461,10 @@ fn inputs_ui(ui: &mut egui::Ui, d: &mut GenDraft, units: UnitSystem) {
         GenTool::Frame => {
             let def = wz::FrameInput::default();
             list_row(ui, "Bays along X", &mut d.x_text, &wz::format_lengths(&def.x_bays, l), units);
-            list_row(ui, "Storey heights (Y)", &mut d.y_text, &wz::format_lengths(&def.stories, l), units);
-            check_row(ui, "Space frame (bays along Z)", &mut d.space_frame, false);
+            list_row(ui, "Storey heights (Z)", &mut d.y_text, &wz::format_lengths(&def.stories, l), units);
+            check_row(ui, "Space frame (bays along Y)", &mut d.space_frame, false);
             if d.space_frame {
-                list_row(ui, "Bays along Z", &mut d.z_text, "2@6", units);
+                list_row(ui, "Bays along Y", &mut d.z_text, "2@6", units);
             }
             int_row(ui, "Beam divisions", &mut d.frame.div_beam, def.div_beam, 1..=500);
             int_row(ui, "Column divisions", &mut d.frame.div_column, def.div_column, 1..=500);
@@ -497,9 +497,9 @@ fn inputs_ui(ui: &mut egui::Ui, d: &mut GenDraft, units: UnitSystem) {
         GenTool::Plate => {
             let def = wz::PlateInput::default();
             len_row(ui, "Length along X", &mut d.plate.lx, def.lx, units);
-            len_row(ui, "Length along Z", &mut d.plate.lz, def.lz, units);
+            len_row(ui, "Length along Y", &mut d.plate.lz, def.lz, units);
             int_row(ui, "Divisions along X", &mut d.plate.nx, def.nx, 1..=200);
-            int_row(ui, "Divisions along Z", &mut d.plate.nz, def.nz, 1..=200);
+            int_row(ui, "Divisions along Y", &mut d.plate.nz, def.nz, 1..=200);
             len_row(ui, "Thickness", &mut d.plate.thickness, def.thickness, units);
             kind_row(ui, "gen_pk", &mut d.plate.kind, def.kind);
             check_row(ui, "Triangular elements", &mut d.plate.triangles, def.triangles);
@@ -741,14 +741,15 @@ fn place_ui(ui: &mut egui::Ui, d: &mut GenDraft, g: Option<&Generated>, model: O
     });
 }
 
-/// 2-D preview of the generated structure (oblique projection for Z).
+/// 2-D preview of the generated structure (Z up: X right, Z up, Y as an
+/// oblique depth axis).
 fn preview(ui: &mut egui::Ui, g: &Generated) {
     let size = egui::vec2(ui.available_width().clamp(260.0, 420.0), 190.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
     p.rect_filled(rect, 4.0, vis.extreme_bg_color);
-    let proj = |q: [f64; 3]| -> (f64, f64) { (q[0] + 0.45 * q[2], q[1] + 0.3 * q[2]) };
+    let proj = |q: [f64; 3]| -> (f64, f64) { (q[0] + 0.45 * q[1], q[2] + 0.3 * q[1]) };
     let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
     for q in &g.nodes {
         let (u, v) = proj(*q);
@@ -904,7 +905,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.colored_label(ui.visuals().error_fg_color, trs(e.as_str()));
             }
             ui.label(theme::small(tr(
-                "Wizard axes: span along X, height along Y (gravity −Y), third direction Z — relative to the insertion point / active UCS.",
+                "Wizard axes: span along X, height along Z (gravity −Z), third direction Y — relative to the insertion point / active UCS.",
             )));
             ui.separator();
             ui.horizontal(|ui| {
@@ -1078,7 +1079,7 @@ mod tests {
         }
         extra.extend(["Span lengths", "Divisions per span", "Start support", "Intermediate supports", "End support",
             "Segment heights", "Divisions per segment", "Base support", "Span", "Rise", "Divisions", "Springing supports",
-            "Bays along X", "Storey heights (Y)", "Space frame (bays along Z)", "Bays along Z", "Beam divisions",
+            "Bays along X", "Storey heights (Z)", "Space frame (bays along Y)", "Bays along Y", "Beam divisions",
             "Column divisions", "Base supports", "Height", "Panels", "Verticals", "Pin-jointed web members",
             "Left support", "Right support", "Place in the active UCS", "Replace the current model", "Merge coincident nodes",
             "Step (dx, dy, dz)", "Number of times", "Project onto a plane (off: onto a line)", "Point on the plane", "Plane normal",
@@ -1088,7 +1089,7 @@ mod tests {
             "Moves the selected nodes; connected elements follow.",
             "Each selected element is split into parts proportional to the list (loads and releases carried over).",
             "End nodes merge with existing nodes. Negative rise bends the curve the other way.",
-            "Length along X", "Length along Z", "Divisions along X", "Divisions along Z", "Thickness", "Triangular elements",
+            "Length along X", "Length along Y", "Divisions along X", "Divisions along Y", "Thickness", "Triangular elements",
             "Edge supports", "Radius", "Length (X)", "Opening angle", "Divisions along the arc", "Plate type",
             "End supports (Roller = diaphragm)", "Side edge supports", "Line elements → plates (off: nodes → lines)",
             "Thin (DKQ / DKT)", "Thick (MITC4 / MITC3)"]);

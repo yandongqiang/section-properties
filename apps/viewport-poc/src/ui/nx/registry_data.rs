@@ -91,7 +91,7 @@ pub const TABS: &[NxTab] = &[
                         "Settings",
                         &[
                             done("Unit System", C::UnitSystem).note("force / length / heat / temperature; display + input only, model stays SI; live in the status bar"),
-                            part("Structure Type", C::Dynamics(Dt::StructureType), 9, "3-D / X-Y / Z-Y plane frame / X-Z plane (out-of-plane DOFs restrained), editable gravity acceleration, self weight → masses, consistent / lumped mass; gravity direction fixed −Y (Y-up); no Constraint RZ / align-top-of-beam options"),
+                            part("Structure Type", C::Dynamics(Dt::StructureType), 9, "3-D / X-Z / Y-Z plane frame / X-Y plane (out-of-plane DOFs restrained), editable gravity acceleration, self weight → masses, consistent / lumped mass; gravity direction fixed −Z (Z up, as Civil NX); no Constraint RZ / align-top-of-beam options"),
                         ],
                     ),
                     panel(
@@ -238,7 +238,7 @@ pub const TABS: &[NxTab] = &[
                             done("Arch", C::General(G::Arch)).note("parabolic / circular arch wizard: span, rise, divisions, fixed / pinned springings"),
                             done("Frame", C::General(G::Frame)).note("plane / space frame wizard: bay and storey spacing lists, Z bays"),
                             done("Truss", C::General(G::Truss)).note("Pratt / Howe / Warren / K truss wizard: panels, height, pin-jointed webs"),
-                            done("Plate", C::General(G::Plate)).note("rectangular plate mesh wizard (X–Z plane): size, divisions, thickness, thin / thick, quads or triangles, edge supports"),
+                            done("Plate", C::General(G::Plate)).note("rectangular plate mesh wizard (X–Y plane): size, divisions, thickness, thin / thick, quads or triangles, edge supports"),
                             done("Shell", C::General(G::Shell)).note("cylindrical shell wizard: radius, length, opening angle (up to a closed tube), divisions, thickness, end diaphragms / side supports"),
                         ],
                     ),
@@ -512,7 +512,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Static Loads",
                         &[
-                            part("Self Weight", C::SwitchModule(M::Load), 5, "per-case toggle, global -Y; no factor / direction"),
+                            part("Self Weight", C::SwitchModule(M::Load), 5, "per-case toggle, global -Z; no factor / direction"),
                             done("Nodal Loads", C::AddNodeLoad).note("at the selected node, active load case"),
                             part("Element Beam Loads", C::Loads(Lt::Trapezoid), 5, "uniform / concentrated (Load panel) + trapezoidal / partial-span in local or global direction; no projected / moment loads"),
                             todo("Line Beam Loads", 5),
@@ -524,7 +524,7 @@ pub const TABS: &[NxTab] = &[
                         "Masses",
                         &[
                             done("Nodal Masses", C::Loads(Lt::NodalMass)).note("translational + rotational, global axes; used by the eigenvalue / RS analysis"),
-                            done("Loads to Masses", C::Dynamics(Dt::LoadsToMasses)).note("−Y (gravity) part of nodal + member equivalent loads → nodal mass F/g × factor, mass directions"),
+                            done("Loads to Masses", C::Dynamics(Dt::LoadsToMasses)).note("−Z (gravity) part of nodal + member equivalent loads → nodal mass F/g × factor, mass directions"),
                             todo("Nodal Body Force", 5),
                         ],
                     ),

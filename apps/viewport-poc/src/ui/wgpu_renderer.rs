@@ -216,9 +216,9 @@ fn fs_scene(i: VOut) -> @location(0) vec4<f32> {
     let n = normalize(i.normal);
     let l = normalize(u.light_dir.xyz);
     if (u.params.x > 0.5) {
-        // Hemisphere ambient (sky above +Y, ground below) + key light + a
+        // Hemisphere ambient (sky above +Z, ground below) + key light + a
         // weak opposite fill so back sides never go flat black.
-        let hemi = mix(0.30, 0.52, 0.5 + 0.5 * n.y);
+        let hemi = mix(0.30, 0.52, 0.5 + 0.5 * n.z);
         let key = 0.62 * max(dot(n, l), 0.0);
         let fill = 0.12 * max(dot(n, -vec3<f32>(l.x, 0.0, l.z)), 0.0);
         let lit = min(hemi + key + fill, 1.15);

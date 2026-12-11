@@ -1323,7 +1323,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
         return;
     };
     let ext = model_extent(model);
-    // Influence line: ordinates drawn along +Y over the lane centre.
+    // Influence line: ordinates drawn along +Z (up) over the lane centre.
     if let Some(v) = app.p7.il
         && let (Some(l), Some(rc)) = (
             mv.lanes.iter().find(|l| l.id == v.lane),
@@ -1342,7 +1342,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                 let Some(base) = lane_point(l, st.s) else {
                     continue;
                 };
-                let top = [base[0], base[1] + scale * e, base[2]];
+                let top = [base[0], base[1], base[2] + scale * e];
                 let (Some(b), Some(t)) = (proj(base), proj(top)) else {
                     continue;
                 };

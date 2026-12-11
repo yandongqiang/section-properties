@@ -323,7 +323,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                     ui.selectable_value(&mut c.structure.dim, k, trs(k.label()));
                                 }
                             });
-                        ui.label(theme::small(tr("Civil NX option (Y-up mapping)")));
+                        ui.label(theme::small(tr("Civil NX option (Z up)")));
                         if ui
                             .add_enabled(c.structure.dim != AnalysisDim::Space3D, egui::Button::new(tr("Reset")).small())
                             .clicked()
@@ -358,7 +358,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.radio_value(&mut c.structure.consistent, true, tr("Consistent"));
                         ui.radio_value(&mut c.structure.consistent, false, tr("Lumped"));
                     });
-                    ui.label(theme::small(tr("Gravity always acts along global \u{2212}Y (Y-up). Plane options restrain the out-of-plane DOFs of every node. Nodal masses (Load tab) are always included.")));
+                    ui.label(theme::small(tr("Gravity always acts along global \u{2212}Z (Z up, as Civil NX). Plane options restrain the out-of-plane DOFs of every node. Nodal masses (Load tab) are always included.")));
                 }
                 DynTool::LoadsToMasses => {
                     let mut rm = None;
@@ -1103,14 +1103,14 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
         for &n in &tops {
             m.set_nodal_load(
                 NodeId(n),
-                NodalLoadSpec::new(0.0, -400.0e3, 0.0, 0.0, 0.0, 0.0),
+                NodalLoadSpec::new(0.0, 0.0, -400.0e3, 0.0, 0.0, 0.0),
             )?;
         }
         m.edit_loads(|l| {
             for &n in &tops {
                 l.masses.push(NodalMass {
                     node: n,
-                    m: [8000.0, 0.0, 8000.0, 0.0, 0.0, 0.0],
+                    m: [8000.0, 8000.0, 0.0, 0.0, 0.0, 0.0],
                 });
             }
             let a = &mut l.analysis;

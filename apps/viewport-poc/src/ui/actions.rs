@@ -1326,6 +1326,7 @@ impl ViewportApp {
                     .unwrap_or_else(|| "Untitled".to_string());
                 let fp = loaded.model.fingerprint();
                 let axis_note = loaded.model.axis_convention_note();
+                let converted = loaded.converted_from_y_up;
                 self.project.load_model(name, loaded.model);
                 // Restore the Section module's definition, if the file has one
                 // (files written before this feature simply won't).
@@ -1335,13 +1336,18 @@ impl ViewportApp {
                 self.rebuild_scene();
                 self.clear_selection();
                 self.project_path = Some(path.clone());
-                self.saved_fingerprint = Some(fp);
+                // A Y-up file converted to Z-up shows as modified so the
+                // next save writes the new format.
+                self.saved_fingerprint = (!converted).then_some(fp);
                 self.history.clear();
                 self.remember_last_path(&path);
                 self.messages.push(AppMessage::info(trf!(
                     "Project loaded from {}", "已从 {} 加载项目",
                     path.display()
                 )));
+                if converted {
+                    self.messages.push(AppMessage::info(viewport_poc::zup::notice()));
+                }
                 if let Some(note) = axis_note {
                     self.messages.push(AppMessage::warning(note));
                 }

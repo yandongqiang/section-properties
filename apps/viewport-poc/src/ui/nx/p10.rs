@@ -745,8 +745,8 @@ const SEC: [&str; 6] = ["E (Pa)", "G (Pa)", "A (m²)", "Iy vertical (m⁴)", "Iz
 
 fn stayed_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
     ui.label(theme::small(
-        tr("Two-pylon single-plane cable-stayed bridge (Y up, deck along X). Unit pretension case per symmetric cable group (PT-S k / PT-M k, \
-         both pylons); ULF group 'Deck profile': main-span anchors dy = 0, pylon-top dx = 0, side-span anchors |dy| ≤ tol, cable forces ≥ Tmin, factors ≥ 0."),
+        tr("Two-pylon single-plane cable-stayed bridge (Z up, deck along X). Unit pretension case per symmetric cable group (PT-S k / PT-M k, \
+         both pylons); ULF group 'Deck profile': main-span anchors dz = 0, pylon-top dx = 0, side-span anchors |dz| ≤ tol, cable forces ≥ Tmin, factors ≥ 0."),
     ));
     let p = &mut d.stayed;
     let def = CableStayedInput::default();
