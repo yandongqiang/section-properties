@@ -32,9 +32,12 @@
 //! - **Solvers**: dense Gaussian, skyline LDLᵀ, sparse LU, CG, ICCG (via
 //!   `section-properties`)
 //!
-//! **Not supported** (and not claimed): plate/shell/solid elements,
-//! nonlinear analysis, dynamic analysis, buckling, design code
-//! combinations.
+//! **3-D shells**: flat 3/4-node shell elements (membrane with drilling
+//! DOF + DKQ/DKT or MITC4/MITC3 plate) share the 6-DOF nodes of
+//! [`FrameModel3D`]; see [`shell`].
+//!
+//! **Not supported** (and not claimed): solid elements, shell geometric
+//! nonlinearity, composite / orthotropic shells.
 //!
 //! ## Architecture
 //!
@@ -129,6 +132,7 @@ pub mod postprocessing;
 pub mod prestress;
 pub mod progress;
 pub mod psc_design;
+pub mod shell;
 pub mod time_dependent;
 pub mod truss;
 pub mod truss3d;
@@ -155,6 +159,11 @@ pub use crate::frame3d::{
 pub use crate::frame3d::moving;
 pub use crate::frame3d::stage;
 pub use crate::frame3d::cable;
+pub use crate::shell::{
+    ShellComponent, ShellElement3D, ShellFibreStress, ShellFormulation, ShellGeometry, ShellLoad,
+    ShellLoadDir, ShellPointResult, ShellResult, ShellStressResultants, coplanar_shell_groups,
+    nodal_averaged_shell_results, nodal_averaged_shell_results_in,
+};
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 pub use crate::postprocessing::{
     Envelope, EnvelopeSample, Extremum, NodeDisplacementSample, NodeReactionSample,

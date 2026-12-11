@@ -1420,6 +1420,10 @@ pub struct FrameModel3D {
     springs: Vec<NodeSpring3D>,
     /// Elastic and rigid links.
     links: Vec<Link3D>,
+    /// Flat shell elements (see [`crate::shell`]).
+    shells: Vec<crate::shell::ShellElement3D>,
+    /// Shell surface loads.
+    shell_loads: Vec<crate::shell::ShellLoad>,
 }
 
 impl Default for FrameModel3D {
@@ -1440,6 +1444,8 @@ impl FrameModel3D {
             node_axes: Vec::new(),
             springs: Vec::new(),
             links: Vec::new(),
+            shells: Vec::new(),
+            shell_loads: Vec::new(),
         }
     }
 
@@ -2043,6 +2049,7 @@ impl FrameSolver3D {
             m.local_axes(pi, pj)?;
         }
         model.validate_boundary()?;
+        model.validate_shells()?;
 
         // Assemble global stiffness
         let mut k_global = SparseMatrix::new(n_dof);
@@ -2075,6 +2082,7 @@ impl FrameSolver3D {
                 }
             }
         }
+        model.assemble_shells(&mut k_global, &mut max_diag)?;
         model.assemble_boundary(&mut k_global, max_diag)?;
         k_global.compress();
         let dependent = model.rigid_constraints()?;
@@ -2153,6 +2161,9 @@ impl FrameSolver3D {
                 f_global[dof_map[a]] += f_g[a];
             }
         }
+
+        // Shell surface loads / self-weight.
+        model.add_shell_loads(&mut f_global)?;
 
         // Apply boundary conditions
         let mut fixed_dofs = vec![false; n_dof];
@@ -2457,6 +2468,7 @@ impl FrameSolver3D {
             .map(|m| (m.node_i, m.node_j))
             .collect();
         let member_ref_vecs: Vec<[f64; 3]> = self.model.members.iter().map(|m| m.ref_vec).collect();
+        let shell_results = self.model.shell_results(&u_global)?;
 
         Ok(FrameAnalysisResult3D {
             displacements: u_global,
@@ -2468,6 +2480,7 @@ impl FrameSolver3D {
             constrained_dofs,
             n_nodes: self.model.nodes.len(),
             n_members: self.model.members.len(),
+            shell_results,
         })
     }
 
@@ -2579,7 +2592,7 @@ fn invert_dense(a: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
 /// coordinate system via [`member_local_axes`](Self::member_local_axes).
 /// Combined with `node_coords` and `member_nodes`, this provides complete
 /// post-processing capability without requiring the original model.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct FrameAnalysisResult3D {
     /// Full displacement vector `[ux, uy, uz, rx, ry, rz]` per node.
     pub displacements: Vec<f64>,
@@ -2599,6 +2612,9 @@ pub struct FrameAnalysisResult3D {
     pub n_nodes: usize,
     /// Number of members.
     pub n_members: usize,
+    /// Shell element results (one per shell, model order; empty without
+    /// shells).  See [`crate::shell::ShellResult`].
+    pub shell_results: Vec<crate::shell::ShellResult>,
 }
 
 impl FrameAnalysisResult3D {
@@ -3972,3 +3988,7 @@ pub mod stage;
 // nonlinear cable analysis, Unknown Load Factor, suspension form finding.
 #[path = "frame3d_cable.rs"]
 pub mod cable;
+
+// Flat shell elements: model storage, loads, assembly, recovery.
+#[path = "frame3d_shell.rs"]
+mod shell_integration;

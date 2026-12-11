@@ -417,6 +417,7 @@ impl StagedResult {
         out.displacements = r.u.clone();
         out.reactions = r.r.clone();
         out.member_end_forces = r.f.clone();
+        out.shell_results.clear();
         out
     }
 
@@ -1002,6 +1003,11 @@ impl StagedModel {
         src: &[LoadPacket; 5],
         template: &mut Option<FrameAnalysisResult3D>,
     ) -> Result<[Option<StageResponse>; 5], FemError> {
+        if self.base.n_shells() > 0 {
+            return Err(FemError::InvalidModel(
+                "construction-stage analysis does not support shell elements".into(),
+            ));
+        }
         let nm = self.base.n_members();
         let nn = self.base.n_nodes();
         let mut m = self.base.clone();
