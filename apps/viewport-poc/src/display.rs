@@ -713,6 +713,57 @@ pub fn contour_color(t: f64) -> [u8; 3] {
     quality().colormap.color(t)
 }
 
+/// Plate display options (in memory, per session).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PlateDisplay {
+    /// Draw plate elements.
+    pub show: bool,
+    /// Contour of a plate result component (nodal averaged).
+    pub contour: Option<structural_analysis::ShellComponent>,
+    /// Highlight edges used by one plate only (Civil NX *Free Edge*).
+    pub free_edges: bool,
+}
+
+impl Default for PlateDisplay {
+    fn default() -> Self {
+        Self { show: true, contour: None, free_edges: false }
+    }
+}
+
+/// Short label of a plate result component.
+pub const fn shell_component_label(c: structural_analysis::ShellComponent) -> &'static str {
+    use structural_analysis::ShellComponent as S;
+    match c {
+        S::Nx => "Nx",
+        S::Ny => "Ny",
+        S::Nxy => "Nxy",
+        S::Mx => "Mx",
+        S::My => "My",
+        S::Mxy => "Mxy",
+        S::Qx => "Qx",
+        S::Qy => "Qy",
+        S::SxTop => "Sig-xx (top)",
+        S::SyTop => "Sig-yy (top)",
+        S::TxyTop => "Sig-xy (top)",
+        S::VonMisesTop => "Von Mises (top)",
+        S::SxBottom => "Sig-xx (bottom)",
+        S::SyBottom => "Sig-yy (bottom)",
+        S::TxyBottom => "Sig-xy (bottom)",
+        S::VonMisesBottom => "Von Mises (bottom)",
+        S::VonMisesMax => "Von Mises (max)",
+    }
+}
+
+/// Display quantity of a plate result component.
+pub const fn shell_component_quantity(c: structural_analysis::ShellComponent) -> crate::units::Quantity {
+    use structural_analysis::ShellComponent as S;
+    match c {
+        S::Nx | S::Ny | S::Nxy | S::Qx | S::Qy => crate::units::Quantity::ForcePerLength,
+        S::Mx | S::My | S::Mxy => crate::units::Quantity::Force,
+        _ => crate::units::Quantity::Stress,
+    }
+}
+
 /// "Nice" tick values for a legend spanning `[0, max]` (about `n` ticks).
 pub fn legend_ticks(max: f64, n: usize) -> Vec<f64> {
     if !(max.is_finite() && max > 0.0) || n == 0 {

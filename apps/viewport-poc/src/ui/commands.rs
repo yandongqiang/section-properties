@@ -198,6 +198,8 @@ pub enum Command {
     Cable(super::nx::p10::CableTool),
     /// Open a Structure-tab general-structure wizard / tool.
     General(super::nx::general::GenTool),
+    /// Open a plate dialog / toggle the plate free-edge display.
+    Plate(super::nx::plate::PlateTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -259,7 +261,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 163] = [
+    pub const ALL: [Command; 169] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -404,6 +406,12 @@ impl Command {
         Command::General(super::nx::general::GenTool::ProjectNodes),
         Command::General(super::nx::general::GenTool::DivideUnequal),
         Command::General(super::nx::general::GenTool::CurveLine),
+        Command::General(super::nx::general::GenTool::Plate),
+        Command::General(super::nx::general::GenTool::Shell),
+        Command::Plate(super::nx::plate::PlateTool::Properties),
+        Command::Plate(super::nx::plate::PlateTool::Pressure),
+        Command::Plate(super::nx::plate::PlateTool::Results),
+        Command::Plate(super::nx::plate::PlateTool::FreeEdge),
         Command::Dynamics(super::nx::p6::DynTool::VibrationModes),
         Command::Dynamics(super::nx::p6::DynTool::BucklingModes),
         Command::OpenTable(super::nx::panes::TableKind::MaterialLib),
@@ -491,6 +499,7 @@ impl Command {
             Command::Psc(t) => format!("psc_design.{}", slug(t.label())),
             Command::Cable(t) => format!("cable.{}", slug(t.label())),
             Command::General(t) => format!("structure.{}", slug(t.label())),
+            Command::Plate(t) => format!("plate.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -568,6 +577,7 @@ impl Command {
             Command::Psc(t) => t.label().into(),
             Command::Cable(t) => t.label().into(),
             Command::General(t) => t.label().into(),
+            Command::Plate(t) => t.label().into(),
             Command::SwitchModule(m) => trf!("Switch to {} Module", "切换到{}模块", viewport_poc::i18n::trs(m.label())),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
@@ -635,7 +645,8 @@ impl Command {
             | Command::Stage(_)
             | Command::Psc(_)
             | Command::Cable(_)
-            | Command::General(_) => CommandCategory::Edit,
+            | Command::General(_)
+            | Command::Plate(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -731,6 +742,7 @@ impl ViewportApp {
             | Command::Dynamics(_)
             | Command::Moving(_) => self.project.model.is_none().then_some("No model loaded"),
             Command::General(t) if !t.is_wizard() => self.project.model.is_none().then_some("No model loaded"),
+            Command::Plate(_) => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
@@ -875,6 +887,7 @@ impl ViewportApp {
             Command::Psc(t) => self.open_psc_tool(t),
             Command::Cable(t) => self.open_cable_tool(t),
             Command::General(t) => self.open_general_tool(t),
+            Command::Plate(t) => self.open_plate_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

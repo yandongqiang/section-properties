@@ -91,6 +91,75 @@ impl EditModel {
         Ok((nodes, members))
     }
 
+    /// *Extrude Elements* (line → plate): sweep every line element `times`
+    /// times by `step` into 4-node plates (thickness `t`, formulation
+    /// `kind`, optional material).  The line elements stay.  Returns the
+    /// new nodes and plate numbers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn extrude_members_to_plates(
+        &mut self,
+        ids: &[MemberId],
+        step: Vec3,
+        times: u32,
+        t: f64,
+        kind: crate::plate::PlateKind,
+        mat: Option<MaterialId>,
+    ) -> Result<(Vec<NodeId>, Vec<u32>), EditError> {
+        if ids.is_empty() {
+            return Err(op_err("no elements selected"));
+        }
+        if !(1..=1000).contains(&times) {
+            return Err(op_err("number of times must be 1–1000"));
+        }
+        if !step.iter().all(|v| v.is_finite()) || length(step) < 1e-9 {
+            return Err(op_err("the extrusion step must be a non-zero vector"));
+        }
+        if !(t.is_finite() && t > 0.0) {
+            return Err(op_err("every length must be a positive number"));
+        }
+        let mut new_nodes = Vec::new();
+        let mut quads: Vec<[NodeId; 4]> = Vec::new();
+        for &id in ids {
+            let m = self.member(id).ok_or(EditError::MemberNotFound(id))?.clone();
+            let (pa, pb) = (self.node_pos(m.node_i)?, self.node_pos(m.node_j)?);
+            if length(crate::project::cross(sub(pb, pa), step)) < 1e-9 * length(sub(pb, pa)) * length(step) {
+                return Err(op_err("the extrusion step is parallel to an element"));
+            }
+            let (mut a, mut b) = (m.node_i, m.node_j);
+            for k in 1..=times {
+                let mut at = |p: Vec3| {
+                    let before = self.nodes.len();
+                    let n = self.node_at_or_new(add(p, scale(step, f64::from(k))));
+                    if self.nodes.len() > before {
+                        new_nodes.push(n);
+                    }
+                    n
+                };
+                let (a2, b2) = (at(pa), at(pb));
+                quads.push([a, b, b2, a2]);
+                a = a2;
+                b = b2;
+            }
+        }
+        let mut d = self.plates.clone();
+        let mut out = Vec::new();
+        for q in quads {
+            let id = d.next_id;
+            d.next_id += 1;
+            d.plates.push(crate::plate::EditPlate {
+                id,
+                nodes: q.iter().map(|n| n.0).collect(),
+                thickness: t,
+                material: mat.map(|m| m.0),
+                kind,
+            });
+            out.push(id);
+        }
+        self.set_plates(d)?;
+        self.bump_revision();
+        Ok((new_nodes, out))
+    }
+
     /// *Divide Element* with unequal parts: split element `id` into pieces
     /// proportional to `parts` (any positive lengths; normalised to the
     /// element length).  Returns all pieces (original first).
@@ -251,7 +320,8 @@ pub fn curve_points(a: Vec3, b: Vec3, rise: f64, up: Vec3, kind: CurveKind, n: u
 }
 
 /// Every error message of this module (translated by the GUI).
-pub const GEN_OP_ERRORS: [&str; 15] = [
+pub const GEN_OP_ERRORS: [&str; 16] = [
+    "the extrusion step is parallel to an element",
     "no nodes selected",
     "number of times must be 1–1000",
     "the extrusion step must be a non-zero vector",
@@ -292,6 +362,18 @@ mod tests {
         let (n2, m2) = m.extrude_nodes(&[a], [0.0, 3.0, 0.0], 2, None, None).unwrap();
         assert!(n2.is_empty() && m2.is_empty());
         assert!(m.extrude_nodes(&[a], [0.0; 3], 1, None, None).is_err());
+    }
+
+    #[test]
+    fn extrude_lines_to_plates() {
+        let (mut m, _, _, e) = line();
+        let (nodes, plates) = m
+            .extrude_members_to_plates(&[e], [0.0, 0.0, 2.0], 3, 0.1, crate::plate::PlateKind::Thin, None)
+            .unwrap();
+        assert_eq!(nodes.len(), 6);
+        assert_eq!(plates.len(), 3);
+        assert_eq!(m.plates().free_edges().len(), 8);
+        assert!(m.extrude_members_to_plates(&[e], [1.0, 0.0, 0.0], 1, 0.1, crate::plate::PlateKind::Thin, None).is_err());
     }
 
     #[test]

@@ -15,6 +15,8 @@ use crate::ucs::ProjectSettings;
 mod boundary;
 mod loads;
 mod gen_ops;
+mod plates;
+pub use plates::{DEFAULT_PLATE_E, DEFAULT_PLATE_NU};
 mod ops;
 pub use gen_ops::{CurveKind, ProjectTarget, GEN_OP_ERRORS, curve_points};
 mod props;
@@ -621,6 +623,8 @@ pub struct EditModel {
     /// Load-tab data (P5): temperatures, trapezoidal loads, per-case
     /// specified displacements, nodal masses, combination types.
     loads: crate::loads::LoadsData,
+    /// Plate / shell elements and their pressure loads.
+    plates: crate::plate::PlateData,
     revision: u64,
 }
 
@@ -653,6 +657,7 @@ impl EditModel {
             tapered_groups: Vec::new(),
             boundary: Default::default(),
             loads: Default::default(),
+            plates: Default::default(),
             revision: 0,
         }
     }
@@ -698,6 +703,7 @@ impl EditModel {
             tapered_groups: Vec::new(),
             boundary: Default::default(),
             loads: Default::default(),
+            plates: Default::default(),
             revision: 0,
         }
     }
@@ -762,6 +768,7 @@ impl EditModel {
             tapered_groups: Vec::new(),
             boundary: Default::default(),
             loads: Default::default(),
+            plates: Default::default(),
             revision: 0,
         }
     }
@@ -847,6 +854,10 @@ impl EditModel {
             .hash(&mut hasher);
         // Load-tab data (P5).
         serde_json::to_string(&self.loads)
+            .unwrap_or_default()
+            .hash(&mut hasher);
+        // Plates.
+        serde_json::to_string(&self.plates)
             .unwrap_or_default()
             .hash(&mut hasher);
         // Load cases (IDs, names, self-weight flags).
@@ -989,6 +1000,7 @@ impl EditModel {
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
+        self.plates.remove_node(id.0);
         self.boundary.remove_node(id.0);
         self.loads.remove_node(id.0);
         self.bump_revision();
@@ -1024,6 +1036,7 @@ impl EditModel {
         self.nodes.retain(|n| n.id != id);
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
+        self.plates.remove_node(id.0);
         self.boundary.remove_node(id.0);
         self.loads.remove_node(id.0);
         for m in &removed {
@@ -1499,6 +1512,7 @@ impl EditModel {
         self.member_uniform_loads.retain(|(_, _, c)| *c != id);
         self.member_point_loads.retain(|(_, _, c)| *c != id);
         self.loads.remove_case(id.0);
+        self.plates.remove_case(id.0);
         if self.active_case == id {
             self.active_case = self.load_cases[0].id;
         }
@@ -2262,6 +2276,7 @@ impl EditModel {
             }
         }
         self.apply_boundary(&mut model, &id_to_idx)?;
+        self.add_plates_to_frame_model(&mut model, &id_to_idx, case, case_def.self_weight)?;
 
         for (nid, spec) in &self.supports {
             let idx = *id_to_idx.get(nid).ok_or(EditError::NodeNotFound(*nid))?;

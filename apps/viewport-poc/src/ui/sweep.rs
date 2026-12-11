@@ -67,6 +67,11 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::Psc(_)
             | Command::Cable(_)
             | Command::General(_)
+            | Command::Plate(
+                super::nx::plate::PlateTool::Properties
+                    | super::nx::plate::PlateTool::Pressure
+                    | super::nx::plate::PlateTool::Results
+            )
             | Command::AddSupport
             | Command::AddNodeLoad
             | Command::AddMemberLoad

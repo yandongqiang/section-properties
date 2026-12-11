@@ -94,8 +94,19 @@ pub struct Generated {
     pub members: Vec<GenMember>,
     pub plates: Vec<GenPlate>,
     pub supports: Vec<(usize, SupportKind)>,
-    /// Member group names (English; translated by the GUI).
+    /// Member group names (English; translated by the GUI).  Plates use
+    /// the group index [`Generated::plate_group`].
     pub groups: Vec<&'static str>,
+    /// Plate thickness (m) and bending formulation of generated plates.
+    pub plate_thickness: f64,
+    pub plate_kind: crate::plate::PlateKind,
+}
+
+impl Generated {
+    /// Group index of the plates (the last group), if any plates.
+    pub fn plate_group(&self) -> Option<usize> {
+        (!self.plates.is_empty()).then(|| self.groups.len().saturating_sub(1))
+    }
 }
 
 impl Generated {
@@ -158,7 +169,9 @@ fn lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
 
 /// Every error message the generators produce (static English; the GUI
 /// translates them).
-pub const ERROR_MESSAGES: [&str; 7] = [
+pub const ERROR_MESSAGES: [&str; 9] = [
+    "plate divisions must be 1–200",
+    "shell angle must be in (0°, 360°]",
     "every length must be a positive number",
     "divisions must be 1–500",
     "arch: divisions must be 2–500",
@@ -657,6 +670,168 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
     Ok(g)
 }
 
+// ── Plate ─────────────────────────────────────────────────────────────────
+
+/// Rectangular plate mesh in the horizontal X–Z plane (normal +Y).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlateInput {
+    pub lx: f64,
+    pub lz: f64,
+    pub nx: u32,
+    pub nz: u32,
+    pub thickness: f64,
+    pub kind: crate::plate::PlateKind,
+    /// Split every quad into two triangles.
+    pub triangles: bool,
+    /// Support of the edge nodes.
+    pub edges: SupportKind,
+}
+
+impl Default for PlateInput {
+    fn default() -> Self {
+        Self {
+            lx: 6.0,
+            lz: 6.0,
+            nx: 8,
+            nz: 8,
+            thickness: 0.2,
+            kind: crate::plate::PlateKind::Thin,
+            triangles: false,
+            edges: SupportKind::Pinned,
+        }
+    }
+}
+
+fn check_plate(t: f64, n1: u32, n2: u32) -> Result<(), EditError> {
+    check_lengths("thickness", &[t])?;
+    if !(1..=200).contains(&n1) || !(1..=200).contains(&n2) {
+        return Err(err("plate divisions must be 1–200"));
+    }
+    Ok(())
+}
+
+pub fn plate(p: &PlateInput) -> Result<Generated, EditError> {
+    check_lengths("plate size", &[p.lx, p.lz])?;
+    check_plate(p.thickness, p.nx, p.nz)?;
+    let (nx, nz) = (p.nx as usize, p.nz as usize);
+    let mut g = Generated {
+        groups: vec!["Plate"],
+        plate_thickness: p.thickness,
+        plate_kind: p.kind,
+        ..Default::default()
+    };
+    let mut id = vec![vec![0usize; nz + 1]; nx + 1];
+    for (i, row) in id.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v = g.node([p.lx * i as f64 / nx as f64, 0.0, p.lz * j as f64 / nz as f64]);
+        }
+    }
+    for i in 0..nx {
+        for j in 0..nz {
+            // Counter-clockwise seen from +Y (local z up).
+            let q = [id[i][j], id[i][j + 1], id[i + 1][j + 1], id[i + 1][j]];
+            push_quad(&mut g, q, p.triangles);
+        }
+    }
+    for i in 0..=nx {
+        for j in 0..=nz {
+            if i == 0 || j == 0 || i == nx || j == nz {
+                g.support(id[i][j], p.edges);
+            }
+        }
+    }
+    Ok(g)
+}
+
+fn push_quad(g: &mut Generated, q: [usize; 4], tri: bool) {
+    if tri {
+        g.plates.push(GenPlate { nodes: [q[0], q[1], q[2], q[2]], tri: true });
+        g.plates.push(GenPlate { nodes: [q[0], q[2], q[3], q[3]], tri: true });
+    } else {
+        g.plates.push(GenPlate { nodes: q, tri: false });
+    }
+}
+
+// ── Cylindrical shell ─────────────────────────────────────────────────────
+
+/// Open cylindrical shell (barrel vault): axis along +X through the
+/// insertion point, crown on +Y, total opening angle `angle_deg`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShellInput {
+    pub radius: f64,
+    pub length: f64,
+    pub angle_deg: f64,
+    pub n_len: u32,
+    pub n_arc: u32,
+    pub thickness: f64,
+    pub kind: crate::plate::PlateKind,
+    /// Support of the curved end edges (x = 0, L).  [`SupportKind::Roller`]
+    /// restrains Y and Z = a rigid diaphragm.
+    pub ends: SupportKind,
+    /// Support of the straight longitudinal edges.
+    pub sides: SupportKind,
+}
+
+impl Default for ShellInput {
+    fn default() -> Self {
+        // Scordelis–Lo roof geometry (R 25, L 50, 80°, t 0.25).
+        Self {
+            radius: 25.0,
+            length: 50.0,
+            angle_deg: 80.0,
+            n_len: 16,
+            n_arc: 16,
+            thickness: 0.25,
+            kind: crate::plate::PlateKind::Thin,
+            ends: SupportKind::Roller,
+            sides: SupportKind::Free,
+        }
+    }
+}
+
+pub fn shell(p: &ShellInput) -> Result<Generated, EditError> {
+    check_lengths("radius / length", &[p.radius, p.length])?;
+    check_plate(p.thickness, p.n_len, p.n_arc)?;
+    if !(p.angle_deg > 0.0 && p.angle_deg <= 360.0) {
+        return Err(err("shell angle must be in (0°, 360°]"));
+    }
+    let closed = (p.angle_deg - 360.0).abs() < 1e-9;
+    let (nl, na) = (p.n_len as usize, p.n_arc as usize);
+    let half = p.angle_deg.to_radians() / 2.0;
+    let mut g = Generated {
+        groups: vec!["Shell"],
+        plate_thickness: p.thickness,
+        plate_kind: p.kind,
+        ..Default::default()
+    };
+    let na_nodes = if closed { na } else { na + 1 };
+    let mut id = vec![vec![0usize; na_nodes]; nl + 1];
+    for (i, row) in id.iter_mut().enumerate() {
+        let x = p.length * i as f64 / nl as f64;
+        for (j, v) in row.iter_mut().enumerate() {
+            let th = -half + 2.0 * half * j as f64 / na as f64;
+            *v = g.node([x, p.radius * th.cos(), p.radius * th.sin()]);
+        }
+    }
+    for i in 0..nl {
+        for j in 0..na {
+            let j1 = if closed { (j + 1) % na } else { j + 1 };
+            // Counter-clockwise seen from outside (local z outward).
+            push_quad(&mut g, [id[i][j], id[i][j1], id[i + 1][j1], id[i + 1][j]], false);
+        }
+    }
+    for (i, row) in id.iter().enumerate() {
+        for (j, &n) in row.iter().enumerate() {
+            if i == 0 || i == nl {
+                g.support(n, p.ends);
+            } else if !closed && (j == 0 || j == na) {
+                g.support(n, p.sides);
+            }
+        }
+    }
+    Ok(g)
+}
+
 // ── Placement ─────────────────────────────────────────────────────────────
 
 /// How a generated structure is inserted.
@@ -729,6 +904,23 @@ pub fn place(model: &EditModel, g: &Generated, opts: &PlaceOptions, ucs: Ucs) ->
             m.set_member_releases(id, [false, gm.pin_i, gm.pin_i, false, gm.pin_j, gm.pin_j])?;
         }
         members.push((id, gm.group));
+    }
+    if !g.plates.is_empty() {
+        let mat = g.plate_group().and_then(|k| opts.material.get(k).copied().flatten());
+        let mut plate_ids = Vec::new();
+        for gp in &g.plates {
+            let n = gp.nodes.map(|k| ids[k]);
+            let id = if gp.tri { m.add_plate(&n[..3])? } else { m.add_plate(&n)? };
+            plate_ids.push(id);
+        }
+        let (t, kind) = (g.plate_thickness, g.plate_kind);
+        m.edit_plates(|d| {
+            for p in d.plates.iter_mut().filter(|p| plate_ids.contains(&p.id)) {
+                p.thickness = t;
+                p.kind = kind;
+                p.material = mat.map(|x| x.0);
+            }
+        })?;
     }
     for &(n, k) in &g.supports {
         if let Some(spec) = k.spec() {
@@ -1047,5 +1239,69 @@ mod tests {
             let rel = m.member(rep.members[k]).unwrap().releases;
             assert_eq!(rel == [false, true, true, false, true, true], gm.group >= TRUSS_VERTICAL);
         }
+    }
+
+    #[test]
+    fn plate_wizard_ss_plate_matches_timoshenko() {
+        let p = PlateInput::default();
+        let g = plate(&p).unwrap();
+        assert_eq!(g.plates.len(), 64);
+        assert_eq!(g.supports.len(), 32);
+        let (mut m, _) = place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
+        let q = 10_000.0;
+        let case = m.active_case().0;
+        m.edit_plates(|d| {
+            for pl in d.plates.clone() {
+                d.pressures.push(crate::plate::PlatePressure { plate: pl.id, case, p: -q, dir: crate::plate::PressureDir::GlobalY });
+            }
+        })
+        .unwrap();
+        let r = m.to_frame_model().unwrap().solve().unwrap();
+        let c = m.nodes().iter().position(|n| (n.x - 3.0).abs() < 1e-9 && (n.z - 3.0).abs() < 1e-9).unwrap();
+        let w = -r.displacements[c * 6 + 1];
+        let d = crate::edit_model::DEFAULT_PLATE_E * 0.2f64.powi(3) / (12.0 * (1.0 - 0.25f64.powi(2)));
+        let w_ref = 0.00406 * q * 6.0f64.powi(4) / d;
+        println!("plate wizard SS 8x8 DKQ: w = {w:.6e}, ref {w_ref:.6e}, err {:+.3} %", 100.0 * (w / w_ref - 1.0));
+        assert!((w - w_ref).abs() / w_ref < 0.01, "w {w} ref {w_ref}");
+        // Triangles: same order of accuracy (DKT, 8×8×2).
+        let gt = plate(&PlateInput { triangles: true, ..Default::default() }).unwrap();
+        assert_eq!(gt.plates.len(), 128);
+        assert!(plate(&PlateInput { nx: 0, ..Default::default() }).is_err());
+    }
+
+    /// Scordelis–Lo roof built by the shell wizard (full model, 16 × 16):
+    /// midside free-edge vertical displacement vs the reference 0.3024.
+    #[test]
+    fn shell_wizard_scordelis_lo_roof() {
+        let p = ShellInput::default();
+        let g = shell(&p).unwrap();
+        let mut lib = EditModel::new();
+        let rho = 90.0 / (0.25 * crate::edit_model::GRAVITY);
+        let mat = lib
+            .add_material(crate::properties::MaterialProp::user(crate::properties::MaterialId(1), "SL", 4.32e8, 0.0, rho))
+            .unwrap();
+        let (mut m, rep) = place(
+            &lib,
+            &g,
+            &PlaceOptions { material: vec![Some(mat)], ..Default::default() },
+            Ucs::GLOBAL,
+        )
+        .unwrap();
+        // Axial rigid-body mode: Ux = 0 at the midspan crown (symmetry).
+        let crown = rep.nodes.iter().copied().find(|n| {
+            let q = m.node(*n).unwrap();
+            (q.x - 25.0).abs() < 1e-9 && q.z.abs() < 1e-9
+        }).unwrap();
+        let mut s = SupportSpec::free();
+        s.set_dof(Dof3D::Ux, Some(0.0));
+        m.set_support(crown, s).unwrap();
+        let case = m.active_case();
+        m.set_case_self_weight(case, true).unwrap();
+        let r = m.to_frame_model().unwrap().solve().unwrap();
+        let edge = m.nodes().iter().position(|n| (n.x - 25.0).abs() < 1e-9 && (n.z - 25.0 * 40f64.to_radians().sin()).abs() < 1e-9).unwrap();
+        let uy = -r.displacements[edge * 6 + 1];
+        println!("Scordelis-Lo full 16x16 DKQ: uy = {uy:.5}, ref 0.3024, err {:+.3} %", 100.0 * (uy / 0.3024 - 1.0));
+        assert!((uy - 0.3024).abs() / 0.3024 < 0.02, "uy {uy}");
+        assert_eq!(r.shell_results.len(), 256);
     }
 }

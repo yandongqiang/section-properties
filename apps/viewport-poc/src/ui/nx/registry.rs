@@ -344,6 +344,7 @@ use super::p8::StageTool as St;
 use super::p9::PscTool as Ps;
 use super::p10::CableTool as Cb;
 use super::general::GenTool as G;
+use super::plate::PlateTool as Pl;
 use super::panes::TableKind;
 use Command as C;
 use WorkModule as M;

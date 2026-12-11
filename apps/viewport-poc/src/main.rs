@@ -44,6 +44,10 @@ const WINDOW_TITLE: &str = "Section Properties & Frame Analysis";
 struct ViewportApp {
     project: Project,
     scene: Option<ViewportScene>,
+    /// Plate elements of the scene (rebuilt with it).
+    plate_scene: std::sync::Arc<viewport_poc::scene::PlateScene>,
+    /// Plate display options (contour component, free edges).
+    plate_display: viewport_poc::display::PlateDisplay,
     /// Bumped every time `scene` is replaced (edit, undo, load, clear): part
     /// of the viewport geometry-cache key.
     scene_gen: u64,
@@ -184,6 +188,8 @@ struct ViewportApp {
     p10b: ui::nx::p10b::P10bState,
     /// Structure tab: general-structure wizards.
     general: ui::nx::general::GenState,
+    /// Plate dialogs.
+    plates_ui: ui::nx::plate::PlateState,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -418,6 +424,7 @@ impl eframe::App for ViewportApp {
         ui::nx::p10::show_windows(self, ctx);
         ui::nx::p10b::show_windows(self, ctx);
         ui::nx::general::show_windows(self, ctx);
+        ui::nx::plate::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
 
         // ── Docked workspace (GUI optimisation round, item 3) ───────────
@@ -663,6 +670,8 @@ fn main() -> eframe::Result {
             ui::nx::p10::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::general::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::plate::apply_demo(&mut app);
             // Debug-only screenshot hooks for the Chinese UI round:
             // NX_TAB=<ribbon tab name> selects a tab after the demos ran;
             // NX_OPEN=moving_code opens the moving-load code dialog.

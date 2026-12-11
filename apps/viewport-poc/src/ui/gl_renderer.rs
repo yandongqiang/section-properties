@@ -467,6 +467,9 @@ pub struct SceneMesh {
     /// The sampled internal-force diagrams this mesh drew (their labels and
     /// legend are painted per frame from this instead of re-sampling).
     pub(super) diagrams: Option<Arc<super::diagrams::Diagrams>>,
+    /// Value range `(min, max)` of the plate contour this mesh drew (for
+    /// the legend), SI units.
+    pub(super) plate_range: Option<(f64, f64)>,
 }
 
 impl SceneMesh {
@@ -482,6 +485,7 @@ impl SceneMesh {
             solids: Vec::new(),
             points: Vec::new(),
             diagrams: None,
+            plate_range: None,
         }
     }
 
@@ -490,6 +494,87 @@ impl SceneMesh {
     pub(super) fn is_empty(&self) -> bool {
         self.lines.verts.is_empty() && self.solids.is_empty() && self.points.is_empty()
     }
+}
+
+static EMPTY_PLATES: std::sync::LazyLock<viewport_poc::scene::PlateScene> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Plate elements: shaded (two-sided) facets, optionally coloured by a
+/// nodal-averaged result component; free edges as overlay lines.  Returns
+/// the contour range.
+fn push_plates(
+    solids: &mut Vec<f32>,
+    overlay: &mut Vec<f32>,
+    inp: &GeomInputs<'_>,
+    positions: &[[f64; 3]],
+) -> Option<(f64, f64)> {
+    let ps = inp.plates;
+    let pd = inp.plate_display;
+    if ps.is_empty() || !pd.show {
+        return None;
+    }
+    let values = pd.contour.and_then(|c| {
+        let r = inp.result?;
+        if r.shell_results.len() != ps.plates.len() {
+            return None;
+        }
+        let v = structural_analysis::nodal_averaged_shell_results(r, c);
+        let (lo, hi) = v
+            .iter()
+            .filter(|x| x.is_finite())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+        (lo.is_finite() && hi.is_finite()).then_some((v, lo, hi))
+    });
+    let base = [0.62, 0.72, 0.80, 1.0];
+    let loaded = [0.85, 0.62, 0.45, 1.0];
+    let colour = |n: usize, k: usize| -> [f32; 4] {
+        match &values {
+            Some((v, lo, hi)) => {
+                let x = v.get(n).copied().unwrap_or(f64::NAN);
+                let t = if hi > lo { (x - lo) / (hi - lo) } else { 0.5 };
+                contour_colour(if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 })
+            }
+            None => {
+                if ps.loaded.get(k).copied().unwrap_or(false) {
+                    loaded
+                } else {
+                    base
+                }
+            }
+        }
+    };
+    let edge = rgba(inp.pal.member);
+    for (k, p) in ps.plates.iter().enumerate() {
+        let Some(pts) = p.iter().map(|&n| positions.get(n).copied()).collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        let tris: &[[usize; 3]] = if pts.len() == 4 { &[[0, 1, 2], [0, 2, 3]] } else { &[[0, 1, 2]] };
+        for t in tris {
+            let (a, b, c) = (pts[t[0]], pts[t[1]], pts[t[2]]);
+            let n = cross3(sub3(b, a), sub3(c, a));
+            let ln = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if ln < 1e-18 {
+                continue;
+            }
+            let n = scale3(n, 1.0 / ln);
+            let (ca, cb, cc) = (colour(p[t[0]], k), colour(p[t[1]], k), colour(p[t[2]], k));
+            push_tri_c(solids, a, b, c, n, ca, cb, cc);
+            push_tri_c(solids, a, c, b, scale3(n, -1.0), ca, cc, cb);
+        }
+        // Element outline (mesh lines).
+        for i in 0..pts.len() {
+            push_line(overlay, pts[i], pts[(i + 1) % pts.len()], [edge[0], edge[1], edge[2], 0.55]);
+        }
+    }
+    if pd.free_edges {
+        let col = [1.0, 0.85, 0.1, 1.0];
+        for &(a, b) in &ps.free_edges {
+            if let (Some(&pa), Some(&pb)) = (positions.get(a), positions.get(b)) {
+                push_line(overlay, pa, pb, col);
+            }
+        }
+    }
+    values.map(|(_, lo, hi)| (lo, hi))
 }
 
 fn next_mesh_id() -> u64 {
@@ -513,6 +598,9 @@ pub struct GeomInputs<'a> {
     pub pixels_per_point: f32,
     pub pal: ViewportPalette,
     pub quality: viewport_poc::display::RenderQuality,
+    /// Plate elements and their display options.
+    pub plates: &'a viewport_poc::scene::PlateScene,
+    pub plate_display: viewport_poc::display::PlateDisplay,
 }
 
 /// The viewport geometry cache.
@@ -556,6 +644,11 @@ impl GeomCache {
         let mesh = self.mesh.clone().unwrap_or_else(|| Arc::new(SceneMesh::new(1.0)));
         let overlay = self.overlay.clone().unwrap_or_else(|| Arc::new(SceneMesh::new(1.0)));
         GlGeometry::frame(camera, inp.display, aspect, inp.pixels_per_point, inp.pal, mesh, overlay)
+    }
+
+    /// Range of the plate contour drawn by the last scene-mesh build.
+    pub fn plate_range(&self) -> Option<(f64, f64)> {
+        self.mesh.as_ref().and_then(|m| m.plate_range)
     }
 
     /// The diagrams sampled by the last build (scene mesh for all-member
@@ -631,6 +724,14 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
     h.id_set(d.hidden_members.iter().map(|m| m.0));
     h.bool(inp.show_base);
     h.f32(inp.pixels_per_point);
+    h.u64(inp.plates as *const viewport_poc::scene::PlateScene as usize as u64);
+    h.u64(inp.plates.plates.len() as u64);
+    {
+        use std::hash::{Hash, Hasher};
+        let mut dh = std::collections::hash_map::DefaultHasher::new();
+        inp.plate_display.hash(&mut dh);
+        h.u64(dh.finish());
+    }
     match inp.result {
         Some(r) => {
             // O(1): identity + generation (+ sizes as a cheap guard)
@@ -889,6 +990,18 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
         }
     }
 
+    // ── Plates ──
+    let plate_range = if inp.show_base {
+        push_plates(solids, overlay, inp, &scene.node_positions)
+    } else if display.mode == ResultViewMode::Deformed
+        && let Some(r) = inp.result
+    {
+        let def = scene.deformed_positions(&r.displacements, display.effective_deformation_scale());
+        push_plates(solids, overlay, inp, &def)
+    } else {
+        None
+    };
+
     // ── Support glyphs ──
     if inp.show_base {
         for (i, &pos) in scene.node_positions.iter().enumerate() {
@@ -1142,6 +1255,7 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
         }
         mesh.diagrams = Some(Arc::new(d));
     }
+    mesh.plate_range = plate_range;
     mesh
 }
 
@@ -1367,6 +1481,8 @@ impl GlGeometry {
             pixels_per_point,
             pal,
             quality: viewport_poc::display::quality(),
+            plates: &EMPTY_PLATES,
+            plate_display: Default::default(),
         };
         GeomCache::default().geometry(&inp, camera, aspect)
     }

@@ -152,6 +152,46 @@ pub fn equivalent_rectangle(area: f64, iy: f64, iz: f64, length: f64) -> (f64, f
     if iz_is_strong { (h, b) } else { (b, h) }
 }
 
+/// Plate display geometry (node indices into the scene's node arrays).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlateScene {
+    /// Node indices of each plate (3 or 4).
+    pub plates: Vec<Vec<usize>>,
+    /// Stable plate number of each entry.
+    pub ids: Vec<u32>,
+    /// Free edges (used by one plate only), as node index pairs.
+    pub free_edges: Vec<(usize, usize)>,
+    /// Plates carrying a pressure load in the active case.
+    pub loaded: Vec<bool>,
+}
+
+impl PlateScene {
+    pub fn from_edit_model(model: &EditModel) -> Self {
+        let idx = |n: u32| model.node_index(NodeId(n));
+        let mut out = PlateScene::default();
+        let case = model.active_case().0;
+        for p in &model.plates().plates {
+            let v: Option<Vec<usize>> = p.nodes.iter().map(|n| idx(*n)).collect();
+            if let Some(v) = v {
+                out.plates.push(v);
+                out.ids.push(p.id);
+                out.loaded.push(model.plates().pressures.iter().any(|l| l.plate == p.id && l.case == case));
+            }
+        }
+        out.free_edges = model
+            .plates()
+            .free_edges()
+            .into_iter()
+            .filter_map(|(a, b)| Some((idx(a)?, idx(b)?)))
+            .collect();
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.plates.is_empty()
+    }
+}
+
 /// Stable display geometry.
 #[derive(Debug, Clone)]
 pub struct ViewportScene {

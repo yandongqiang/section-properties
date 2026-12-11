@@ -150,6 +150,8 @@ pub(crate) fn frame_geometry(
         pixels_per_point,
         pal,
         quality: viewport_poc::display::quality(),
+        plates: &app.plate_scene,
+        plate_display: app.plate_display,
     };
     cache.geometry(&inputs, &app.camera, aspect)
 }
@@ -448,6 +450,22 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 frame_geometry(&mut cache, app, scene, w / h, ctx.pixels_per_point(), pal)
             });
             app.geom_cache = cache;
+            if let (Some(c), Some((lo, hi))) = (app.plate_display.contour, app.geom_cache.plate_range()) {
+                let units = app.display_units();
+                let q = viewport_poc::display::shell_component_quantity(c);
+                draw_range_legend(
+                    &painter,
+                    rect,
+                    &format!(
+                        "{} ({})",
+                        viewport_poc::i18n::trs(viewport_poc::display::shell_component_label(c)),
+                        units.label(q)
+                    ),
+                    units.to_display(q, lo),
+                    units.to_display(q, hi),
+                    pal,
+                );
+            }
             if gl_renderer::backend() == Some(gl_renderer::GpuBackend::Wgpu) {
                 let ppp = ctx.pixels_per_point();
                 painter.add(eframe::egui_wgpu::Callback::new_paint_callback(
@@ -2364,6 +2382,47 @@ pub(crate) fn draw_contour_legend(
         egui::FontId::proportional(9.0),
         pal.label,
     );
+}
+
+/// Signed colour-map legend `[min, max]` (plate contours), values already in
+/// display units; drawn below the displacement legend slot.
+pub(crate) fn draw_range_legend(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    title: &str,
+    min: f64,
+    max: f64,
+    pal: ViewportPalette,
+) {
+    let w = 200.0;
+    let bar_h = 10.0;
+    let origin = egui::pos2(rect.max.x - w - 24.0, rect.min.y + 16.0);
+    let frame = egui::Rect::from_min_size(origin - egui::vec2(8.0, 6.0), egui::vec2(w + 16.0, 56.0));
+    painter.rect_filled(frame, 4.0, pal.legend_bg);
+    painter.rect_stroke(frame, 4.0, egui::Stroke::new(1.0_f32, pal.legend_border), egui::StrokeKind::Inside);
+    painter.text(origin, egui::Align2::LEFT_TOP, title, egui::FontId::proportional(11.0), pal.label);
+    let bar = egui::Rect::from_min_size(origin + egui::vec2(0.0, 17.0), egui::vec2(w, bar_h));
+    let n = 64;
+    for j in 0..n {
+        let t = (j as f64 + 0.5) / n as f64;
+        let [r, g, b] = viewport_poc::display::contour_color(t);
+        let x0 = bar.min.x + w * j as f32 / n as f32;
+        let x1 = bar.min.x + w * (j + 1) as f32 / n as f32 + 0.5;
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(x0, bar.min.y), egui::pos2(x1, bar.max.y)),
+            0.0,
+            egui::Color32::from_rgb(r, g, b),
+        );
+    }
+    for (k, v) in [min, 0.5 * (min + max), max].into_iter().enumerate() {
+        let x = bar.min.x + w * k as f32 / 2.0;
+        painter.line_segment(
+            [egui::pos2(x, bar.max.y), egui::pos2(x, bar.max.y + 4.0)],
+            egui::Stroke::new(1.0_f32, pal.label),
+        );
+        let align = [egui::Align2::LEFT_TOP, egui::Align2::CENTER_TOP, egui::Align2::RIGHT_TOP][k];
+        painter.text(egui::pos2(x, bar.max.y + 5.0), align, fmt_eng(v), egui::FontId::proportional(9.0), pal.label);
+    }
 }
 
 /// Compact tick label (`0`, `2.5`, `0.004`, `1.2e-5`).

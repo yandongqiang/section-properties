@@ -23,6 +23,7 @@ pub mod moving;
 pub mod prestress_data;
 pub mod progress;
 pub mod persistence;
+pub mod plate;
 pub mod project;
 pub mod properties;
 pub mod psc_design;

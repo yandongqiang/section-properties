@@ -563,6 +563,7 @@ impl EditModel {
     /// Re-point everything from `remap` keys to values and drop the keys.
     fn apply_node_merge(&mut self, remap: &HashMap<NodeId, NodeId>) {
         let r = |n: NodeId| *remap.get(&n).unwrap_or(&n);
+        self.plates.remap_nodes(|n| r(NodeId(n)).0);
         for m in &mut self.members {
             m.node_i = r(m.node_i);
             m.node_j = r(m.node_j);
@@ -1068,6 +1069,7 @@ impl EditModel {
     /// Apply a node ID permutation everywhere.
     fn remap_node_ids(&mut self, map: &HashMap<NodeId, NodeId>) {
         let r = |n: NodeId| *map.get(&n).unwrap_or(&n);
+        self.plates.remap_nodes(|n| r(NodeId(n)).0);
         for n in &mut self.nodes {
             n.id = r(n.id);
         }

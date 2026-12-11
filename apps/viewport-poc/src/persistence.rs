@@ -158,6 +158,9 @@ pub struct ModelFileV4 {
     /// Load-tab data (P5, additive: older files load with none).
     #[serde(default, skip_serializing_if = "crate::loads::LoadsData::is_empty")]
     pub loads: crate::loads::LoadsData,
+    /// Plate elements + pressure loads (absent in older files).
+    #[serde(default, skip_serializing_if = "crate::plate::PlateData::is_empty")]
+    pub plates: crate::plate::PlateData,
 }
 
 /// Nodal load DTO (version 4): the version-1 fields plus its case tag.
@@ -513,6 +516,7 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         tapered_groups: model.tapered_groups().to_vec(),
         boundary: model.boundary().clone(),
         loads: model.loads().clone(),
+        plates: model.plates().clone(),
     }
 }
 // ── DTO conversion: DTO → EditModel (with validation) ────────────────
@@ -1222,6 +1226,10 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         .validate_loads(&dto.loads)
         .map_err(|e| PersistenceError::Validation(format!("loads: {}", e.message())))?;
     model.set_loads_parts(dto.loads.clone());
+    model
+        .validate_plates(&dto.plates)
+        .map_err(|e| PersistenceError::Validation(format!("plates: {}", e.message())))?;
+    model.set_plates_parts(dto.plates.clone());
     Ok(model)
 }
 

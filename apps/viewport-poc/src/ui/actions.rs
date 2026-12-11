@@ -44,6 +44,8 @@ impl ViewportApp {
         Self {
             project: Project::empty(),
             scene: None,
+            plate_scene: Default::default(),
+            plate_display: Default::default(),
             scene_gen: 0,
             geom_cache: Default::default(),
             camera: Camera3D::default(),
@@ -121,6 +123,7 @@ impl ViewportApp {
             p10: Default::default(),
             p10b: Default::default(),
             general: Default::default(),
+            plates_ui: Default::default(),
         }
     }
 
@@ -273,6 +276,7 @@ impl ViewportApp {
         self.scene_gen = self.scene_gen.wrapping_add(1);
         if let Some(ref model) = self.project.model {
             self.scene = Some(ViewportScene::from_edit_model(model));
+            self.plate_scene = std::sync::Arc::new(viewport_poc::scene::PlateScene::from_edit_model(model));
             if let Some(ref s) = self.scene {
                 let (min, max) = s.bounding_box();
                 self.camera = Camera3D::fit(min, max);
@@ -281,6 +285,7 @@ impl ViewportApp {
             self.sync_section_cut();
         } else {
             self.scene = None;
+            self.plate_scene = Default::default();
         }
     }
 

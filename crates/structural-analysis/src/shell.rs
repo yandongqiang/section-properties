@@ -313,6 +313,50 @@ impl ShellPointResult {
     }
 }
 
+/// Linear combination `Σ fᵢ·rᵢ` of shell results of the same model
+/// (load-case superposition).  Resultants are combined linearly; the face
+/// stresses (including von Mises, which is not linear) are recomputed from
+/// the combined resultants.  Returns an empty vector when the inputs do not
+/// describe the same elements.
+pub fn combine_shell_results(items: &[(&[ShellResult], f64)]) -> Vec<ShellResult> {
+    let Some((first, _)) = items.first() else {
+        return Vec::new();
+    };
+    if items.iter().any(|(r, _)| r.len() != first.len()) {
+        return Vec::new();
+    }
+    let add = |a: &mut ShellStressResultants, b: &ShellStressResultants, f: f64| {
+        a.nx += f * b.nx;
+        a.ny += f * b.ny;
+        a.nxy += f * b.nxy;
+        a.mx += f * b.mx;
+        a.my += f * b.my;
+        a.mxy += f * b.mxy;
+        a.qx += f * b.qx;
+        a.qy += f * b.qy;
+    };
+    let mut out: Vec<ShellResult> = first.to_vec();
+    for (e, o) in out.iter_mut().enumerate() {
+        let mut c = ShellStressResultants::default();
+        let mut nodal = vec![ShellStressResultants::default(); o.at_nodes.len()];
+        for (r, f) in items {
+            let src = &r[e];
+            if src.nodes != o.nodes || src.at_nodes.len() != nodal.len() {
+                return Vec::new();
+            }
+            add(&mut c, &src.at_centroid.resultants, *f);
+            for (n, p) in nodal.iter_mut().zip(&src.at_nodes) {
+                add(n, &p.resultants, *f);
+            }
+        }
+        o.at_centroid = ShellPointResult::from_resultants(c, o.thickness);
+        for (p, n) in o.at_nodes.iter_mut().zip(nodal) {
+            *p = ShellPointResult::from_resultants(n, o.thickness);
+        }
+    }
+    out
+}
+
 /// Results of one shell element.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShellResult {

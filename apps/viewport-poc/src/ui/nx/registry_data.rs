@@ -238,8 +238,8 @@ pub const TABS: &[NxTab] = &[
                             done("Arch", C::General(G::Arch)).note("parabolic / circular arch wizard: span, rise, divisions, fixed / pinned springings"),
                             done("Frame", C::General(G::Frame)).note("plane / space frame wizard: bay and storey spacing lists, Z bays"),
                             done("Truss", C::General(G::Truss)).note("Pratt / Howe / Warren / K truss wizard: panels, height, pin-jointed webs"),
-                            todo("Plate", 2).note("needs plate elements"),
-                            todo("Shell", 2).note("needs plate elements"),
+                            done("Plate", C::General(G::Plate)).note("rectangular plate mesh wizard (X–Z plane): size, divisions, thickness, thin / thick, quads or triangles, edge supports"),
+                            done("Shell", C::General(G::Shell)).note("cylindrical shell wizard: radius, length, opening angle (up to a closed tube), divisions, thickness, end diaphragms / side supports"),
                         ],
                     ),
                 ],
@@ -356,9 +356,9 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Element Detail",
                         &[
-                            part("Edit Elements", C::ModelTool(Op::IntersectElements), 9, "Intersect Elements; Extrude Elements node → line (step, times, material / section); line → plate needs plate elements").sub(&["Extrude Elements", "Intersect Elements"]),
+                            part("Edit Elements", C::ModelTool(Op::IntersectElements), 9, "Intersect Elements; Extrude Elements node → line and line → plate (step, times, thickness, material); no plate → solid").sub(&["Extrude Elements", "Intersect Elements"]),
                             part("Advanced Create", C::General(G::CurveLine), 9, "Create Line Elements on Curve (circular arc / parabola between two points, rise, divisions); no eccentric elements").sub(&["Create Line Elements on Curve", "Create Eccentric Elements"]),
-                            todo("Display Free Edge / Face", 9).note("needs plate / solid elements").sub(&["Display Free Edge", "Display Free Face"]),
+                            part("Display Free Edge / Face", C::Plate(Pl::FreeEdge), 9, "Free Edge of plate meshes (toggle, highlighted in the viewport); Free Face needs solid elements").sub(&["Display Free Edge", "Display Free Face"]),
                             done("Element Table", C::OpenTable(TableKind::Element)).note("editable node i / j, add / delete rows, undoable").sub(&["Elements Table", "Element Detail Table", "Element Weight Table"]),
                             done("Check Element Local Axis", C::ToggleLocalAxes).note("for the selected element"),
                             part("Change Element Parameters", C::ModelTool(Op::ChangeElementParams), 3, "reverse direction, reference vector, density, releases, copy section; element type / material in P3"),
@@ -368,8 +368,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Mesh",
                         &[
-                            todo("Auto-Mesh Planar Area", 9).note("needs plate elements"),
-                            todo("Map-Mesh 4-Node Area", 9).note("needs plate elements"),
+                            todo("Auto-Mesh Planar Area", 9).note("plate elements exist; no area mesher yet (use the Plate / Shell wizards or Extrude)"),
+                            todo("Map-Mesh 4-Node Area", 9).note("plate elements exist; no area mesher yet (use the Plate / Shell wizards or Extrude)"),
                             todo("Define Domain", 9),
                             todo("Define Sub-Domain", 9),
                         ],
@@ -407,7 +407,7 @@ pub const TABS: &[NxTab] = &[
                         &[
                             part("Section Data", C::Properties(Pt::Section), 3, "DB (crate tables) / User (8 shapes) / Value / PSC 1Cell-2Cell-nCell-T-I / Tapered, preview + crate properties, J estimate + FEM refine; no SRC / Combined / Composite / Steel Girder").sub(&["Section Properties - Common", "Section Properties - DB/User", "Section Properties - Value", "Section Properties - SRC", "Section Properties - Combined", "Section Properties - PSC", "Section Properties - Tapered", "Section Properties - Composite", "Section Properties - Steel Girder"]),
                             todo("Section Manager", 8).note("library listing is in the Section Table; stiffness factors / reinforcement / stress points later").sub(&["Element Stiffness Scale Factor", "Section Manager - Stiffness", "Section Manager - Reinforcements", "Section Manager - Stress Points", "Plate Stiffness Scale Factor", "Virtual Section Definition"]),
-                            todo("Thickness", 9).note("needs plate elements"),
+                            part("Thickness", C::Plate(Pl::Properties), 9, "thickness, material and thin / thick type per plate (ID list); no Thickness ID table, in / out-of-plane thickness or offset"),
                             part("Tapered Section Group", C::Properties(Pt::TaperedGroup), 3, "element chain, d(t) = di + (dj - di) t^n, symmetric option; each element is a true non-prismatic solver element (P4)"),
                             todo("Effective Width Scale Factor", 8),
                         ],
@@ -532,7 +532,7 @@ pub const TABS: &[NxTab] = &[
                         "Pressure Load",
                         &[
                             todo("Define Pressure Load Type", 5),
-                            todo("Assign Pressure Loads", 5),
+                            part("Assign Pressure Loads", C::Plate(Pl::Pressure), 9, "uniform pressure per plate and case: local z or global X / Y / Z; plate self weight with the case option; no load types / variable pressure"),
                             todo("Hydrostatic Pressure", 5),
                             todo("Define Plane Load Type", 5),
                             todo("Assign Plane Loads", 5),
@@ -813,8 +813,8 @@ pub const TABS: &[NxTab] = &[
                         &[
                             part("Reactions", C::ResultMode(ResultViewMode::Reaction), 5, "reaction indicators; no search / soil pressure").sub(&["Reaction Forces/Moments", "Search Reaction Forces/Moments", "Soil Pressure"]),
                             part("Deformations", C::ResultMode(ResultViewMode::Deformed), 5, "deformed shape; contour via Displacement Contour").sub(&["Deformed Shape", "Displacement Contour", "Search Displacements"]),
-                            part("Forces", C::ToggleDiagrams, 5, "beam M / V / N diagrams; no truss / plate").sub(&["Truss Forces", "Beam Forces/Moments", "Beam Diagrams", "Plate Forces/Moments", "Plate Cutting Line Diagram", "Resultant Force Diagram"]),
-                            todo("Stresses", 5).sub(&["Truss Stresses", "Beam Stresses", "Beam Stress Diagrams", "Beam Stresses (Equivalent)", "Beam Stresses (PSC)", "Plane-Stress/Plate Stresses", "Plane-Strain Stresses", "Axisymmetric Stresses", "Solid Stresses"]),
+                            part("Forces", C::ToggleDiagrams, 5, "beam M / V / N diagrams; plate forces / moments (contour + table) via the sub-entry; no truss forces / cutting line").sub(&["Truss Forces", "Beam Forces/Moments", "Beam Diagrams", "Plate Forces/Moments", "Plate Cutting Line Diagram", "Resultant Force Diagram"]),
+                            part("Stresses", C::Plate(Pl::Results), 9, "plate top / bottom σx σy τxy and von Mises (contour + table); no beam / truss / solid stresses").sub(&["Truss Stresses", "Beam Stresses", "Beam Stress Diagrams", "Beam Stresses (Equivalent)", "Beam Stresses (PSC)", "Plane-Stress/Plate Stresses", "Plane-Strain Stresses", "Axisymmetric Stresses", "Solid Stresses"]),
                             todo("Diagram", 5).sub(&["Define Diagrams", "Plot Diagrams"]),
                             done("Displacement Contour", C::ResultMode(ResultViewMode::Displacement)).note("extra (not a Civil NX command)"),
                             done("Member End Forces", C::ResultMode(ResultViewMode::MemberEndForces)).note("extra (not a Civil NX command)"),
@@ -1253,4 +1253,10 @@ pub const SUB_COMMANDS: &[(&str, &str, Command)] = &[
     ("Edit Elements", "Extrude Elements", C::General(G::Extrude)),
     ("Edit Elements", "Intersect Elements", C::ModelTool(Op::IntersectElements)),
     ("Advanced Create", "Create Line Elements on Curve", C::General(G::CurveLine)),
+    ("Display Free Edge / Face", "Display Free Edge", C::Plate(Pl::FreeEdge)),
+    ("Forces", "Plate Forces/Moments", C::Plate(Pl::Results)),
+    ("Stresses", "Plane-Stress/Plate Stresses", C::Plate(Pl::Results)),
+    ("Result Tables", "Plate Force & Stress Result Table", C::Plate(Pl::Results)),
+    ("Property Tables", "Thickness Table", C::Plate(Pl::Properties)),
+    ("Static Load Tables", "Pressure Loads Table", C::Plate(Pl::Pressure)),
 ];

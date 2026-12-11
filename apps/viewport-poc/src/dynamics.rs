@@ -981,6 +981,8 @@ pub fn combine_directions(
             out.member_end_forces[m][k] = comb(&buf);
         }
     }
+    // Plate results are not combined over directions (SRSS / 100-30).
+    out.shell_results.clear();
     out
 }
 

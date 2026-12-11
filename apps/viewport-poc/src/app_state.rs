@@ -382,7 +382,10 @@ impl AnalysisResult {
                 }
             });
         }
-        let iv = Interval::fold(&items, kind)?;
+        let mut iv = Interval::fold(&items, kind)?;
+        // Plate results are not enveloped (would be stale copies).
+        iv.hi.shell_results.clear();
+        iv.lo.shell_results.clear();
         Some((iv.hi, iv.lo))
     }
 
@@ -440,6 +443,15 @@ impl AnalysisResult {
             }
             kind.fold(&buf)
         };
+        // Plate results of a non-linear fold (envelope / SRSS) are not
+        // available; a linear sum is combined exactly.
+        out.shell_results = if kind == crate::loads::ComboKind::Add {
+            let v: Vec<(&[structural_analysis::ShellResult], f64)> =
+                items.iter().map(|(r, f)| (r.shell_results.as_slice(), *f)).collect();
+            structural_analysis::combine_shell_results(&v)
+        } else {
+            Vec::new()
+        };
         for i in 0..out.displacements.len() {
             out.displacements[i] = fold(&|r| r.displacements.get(i).copied().unwrap_or(0.0));
         }
@@ -477,6 +489,13 @@ impl AnalysisResult {
                 *x *= first.factor;
             }
         }
+        let mut shell_items: Vec<(&[structural_analysis::ShellResult], f64)> =
+            vec![(base.result.shell_results.as_slice(), first.factor)];
+        for term in terms.iter().skip(1) {
+            let src = cases.iter().find(|c| c.case == term.case)?;
+            shell_items.push((src.result.shell_results.as_slice(), term.factor));
+        }
+        out.shell_results = structural_analysis::combine_shell_results(&shell_items);
         for term in iter {
             let src = cases.iter().find(|c| c.case == term.case)?;
             for (o, &s) in out

@@ -27,7 +27,9 @@ pub enum GenTool {
     Arch,
     Frame,
     Truss,
-    /// Extrude Elements (node → line).
+    Plate,
+    Shell,
+    /// Extrude Elements (node → line, line → plate).
     Extrude,
     ProjectNodes,
     DivideUnequal,
@@ -35,18 +37,28 @@ pub enum GenTool {
 }
 
 impl GenTool {
-    pub const ALL: [GenTool; 9] = [
+    pub const ALL: [GenTool; 11] = [
         GenTool::Beam,
         GenTool::Column,
         GenTool::Arch,
         GenTool::Frame,
         GenTool::Truss,
+        GenTool::Plate,
+        GenTool::Shell,
         GenTool::Extrude,
         GenTool::ProjectNodes,
         GenTool::DivideUnequal,
         GenTool::CurveLine,
     ];
-    pub const WIZARDS: [GenTool; 5] = [GenTool::Beam, GenTool::Column, GenTool::Arch, GenTool::Frame, GenTool::Truss];
+    pub const WIZARDS: [GenTool; 7] = [
+        GenTool::Beam,
+        GenTool::Column,
+        GenTool::Arch,
+        GenTool::Frame,
+        GenTool::Truss,
+        GenTool::Plate,
+        GenTool::Shell,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -55,6 +67,8 @@ impl GenTool {
             GenTool::Arch => "Arch Wizard",
             GenTool::Frame => "Frame Wizard",
             GenTool::Truss => "Truss Wizard",
+            GenTool::Plate => "Plate Wizard",
+            GenTool::Shell => "Shell Wizard",
             GenTool::Extrude => "Extrude Elements",
             GenTool::ProjectNodes => "Project Nodes",
             GenTool::DivideUnequal => "Divide Element (Unequal)",
@@ -63,7 +77,10 @@ impl GenTool {
     }
 
     pub const fn is_wizard(self) -> bool {
-        matches!(self, GenTool::Beam | GenTool::Column | GenTool::Arch | GenTool::Frame | GenTool::Truss)
+        matches!(
+            self,
+            GenTool::Beam | GenTool::Column | GenTool::Arch | GenTool::Frame | GenTool::Truss | GenTool::Plate | GenTool::Shell
+        )
     }
 }
 
@@ -72,6 +89,10 @@ impl GenTool {
 pub struct ToolDraft {
     pub step: [f64; 3],
     pub times: u32,
+    /// Extrude line elements into plates (off: nodes into lines).
+    pub to_plates: bool,
+    pub plate_t: f64,
+    pub plate_kind: viewport_poc::plate::PlateKind,
     /// Project onto a plane (true) or a line.
     pub to_plane: bool,
     pub plane_point: [f64; 3],
@@ -96,6 +117,9 @@ impl Default for ToolDraft {
         Self {
             step: [0.0, 3.0, 0.0],
             times: 1,
+            to_plates: false,
+            plate_t: viewport_poc::plate::DEFAULT_THICKNESS,
+            plate_kind: viewport_poc::plate::PlateKind::Thin,
             to_plane: true,
             plane_point: [0.0; 3],
             plane_normal: [0.0, 1.0, 0.0],
@@ -125,6 +149,8 @@ pub struct GenDraft {
     pub arch: wz::ArchInput,
     pub frame: wz::FrameInput,
     pub truss: wz::TrussInput,
+    pub plate: wz::PlateInput,
+    pub shell: wz::ShellInput,
     /// Length lists as typed (display units).
     pub spans_text: String,
     pub heights_text: String,
@@ -160,6 +186,8 @@ impl GenDraft {
             arch: wz::ArchInput::default(),
             frame,
             truss: wz::TrussInput::default(),
+            plate: wz::PlateInput::default(),
+            shell: wz::ShellInput::default(),
             space_frame: false,
             place: PlaceOptions::default(),
             tool_data: ToolDraft::default(),
@@ -192,6 +220,8 @@ impl GenDraft {
                 wz::frame(&self.frame)
             }
             GenTool::Truss => wz::truss(&self.truss),
+            GenTool::Plate => wz::plate(&self.plate),
+            GenTool::Shell => wz::shell(&self.shell),
             _ => return Err("not a wizard".into()),
         };
         r.map_err(|e| e.message())
@@ -268,6 +298,12 @@ impl ViewportApp {
         let members: Vec<_> = self.selected.members().to_vec();
         let err = |e: viewport_poc::edit_model::EditError| trs(e.message().as_str()).to_string();
         let msg = match tool {
+            GenTool::Extrude if t.to_plates => {
+                let (n, p) = m
+                    .extrude_members_to_plates(&members, dirv(t.step), t.times, t.plate_t, t.plate_kind, t.material)
+                    .map_err(err)?;
+                trf!("Extrude: {} nodes, {} plates created", "扩展：已创建 {} 个节点，{} 个板单元", n.len(), p.len())
+            }
             GenTool::Extrude => {
                 let (n, e) = m.extrude_nodes(&nodes, dirv(t.step), t.times, t.material, t.section).map_err(err)?;
                 trf!("Extrude: {} nodes, {} elements created", "扩展：已创建 {} 个节点，{} 个单元", n.len(), e.len())
@@ -359,6 +395,19 @@ fn support_row(ui: &mut egui::Ui, id: &str, label: &str, v: &mut SupportKind, de
     ui.end_row();
 }
 
+fn kind_row(ui: &mut egui::Ui, id: &str, v: &mut viewport_poc::plate::PlateKind, def: viewport_poc::plate::PlateKind) {
+    ui.label(tr("Plate type"));
+    egui::ComboBox::from_id_salt(id).selected_text(trs(v.label())).show_ui(ui, |ui| {
+        for k in viewport_poc::plate::PlateKind::ALL {
+            ui.selectable_value(v, k, trs(k.label()));
+        }
+    });
+    if reset_btn(ui, *v != def) {
+        *v = def;
+    }
+    ui.end_row();
+}
+
 fn check_row(ui: &mut egui::Ui, label: &str, v: &mut bool, def: bool) {
     ui.label(trs(label));
     ui.checkbox(v, "");
@@ -440,6 +489,34 @@ fn inputs_ui(ui: &mut egui::Ui, d: &mut GenDraft, units: UnitSystem) {
             support_row(ui, "tl", "Left support", &mut d.truss.support_left, def.support_left);
             support_row(ui, "tr", "Right support", &mut d.truss.support_right, def.support_right);
         }
+        GenTool::Plate => {
+            let def = wz::PlateInput::default();
+            len_row(ui, "Length along X", &mut d.plate.lx, def.lx, units);
+            len_row(ui, "Length along Z", &mut d.plate.lz, def.lz, units);
+            int_row(ui, "Divisions along X", &mut d.plate.nx, def.nx, 1..=200);
+            int_row(ui, "Divisions along Z", &mut d.plate.nz, def.nz, 1..=200);
+            len_row(ui, "Thickness", &mut d.plate.thickness, def.thickness, units);
+            kind_row(ui, "gen_pk", &mut d.plate.kind, def.kind);
+            check_row(ui, "Triangular elements", &mut d.plate.triangles, def.triangles);
+            support_row(ui, "pe", "Edge supports", &mut d.plate.edges, def.edges);
+        }
+        GenTool::Shell => {
+            let def = wz::ShellInput::default();
+            len_row(ui, "Radius", &mut d.shell.radius, def.radius, units);
+            len_row(ui, "Length (X)", &mut d.shell.length, def.length, units);
+            ui.label(tr("Opening angle"));
+            ui.add(egui::DragValue::new(&mut d.shell.angle_deg).range(1.0..=360.0).speed(0.5).suffix("°"));
+            if reset_btn(ui, d.shell.angle_deg != def.angle_deg) {
+                d.shell.angle_deg = def.angle_deg;
+            }
+            ui.end_row();
+            int_row(ui, "Divisions along X", &mut d.shell.n_len, def.n_len, 1..=200);
+            int_row(ui, "Divisions along the arc", &mut d.shell.n_arc, def.n_arc, 1..=200);
+            len_row(ui, "Thickness", &mut d.shell.thickness, def.thickness, units);
+            kind_row(ui, "gen_sk", &mut d.shell.kind, def.kind);
+            support_row(ui, "se", "End supports (Roller = diaphragm)", &mut d.shell.ends, def.ends);
+            support_row(ui, "ss", "Side edge supports", &mut d.shell.sides, def.sides);
+        }
         _ => {}
     });
 }
@@ -503,8 +580,19 @@ fn tools_ui(ui: &mut egui::Ui, tool: GenTool, t: &mut ToolDraft, model: Option<&
             ui.label(sel.0.to_string());
             ui.label("");
             ui.end_row();
+            check_row(ui, "Line elements → plates (off: nodes → lines)", &mut t.to_plates, def.to_plates);
+            if t.to_plates {
+                ui.label(tr("Selected elements"));
+                ui.label(sel.1.to_string());
+                ui.label("");
+                ui.end_row();
+            }
             vec_row(ui, "Step (dx, dy, dz)", &mut t.step, def.step, l);
             int_row(ui, "Number of times", &mut t.times, def.times, 1..=1000);
+            if t.to_plates {
+                len_row(ui, "Thickness", &mut t.plate_t, def.plate_t, units);
+                kind_row(ui, "gen_ek", &mut t.plate_kind, def.plate_kind);
+            }
             prop_pickers(ui, t, model);
         }
         GenTool::ProjectNodes => {
@@ -690,6 +778,17 @@ fn preview(ui: &mut egui::Ui, g: &Generated) {
             p.circle_stroke(b - dir, 2.2, egui::Stroke::new(1.0, vis.text_color()));
         }
     }
+    if let Some(k) = g.plate_group() {
+        let col = palette[k % palette.len()];
+        for pl in &g.plates {
+            let n = if pl.tri { 3 } else { 4 };
+            let pts: Vec<egui::Pos2> = pl.nodes[..n].iter().map(|&i| to(g.nodes[i])).collect();
+            p.add(egui::Shape::convex_polygon(pts.clone(), col.gamma_multiply(0.18), egui::Stroke::NONE));
+            let mut closed = pts;
+            closed.push(closed[0]);
+            p.add(egui::Shape::line(closed, egui::Stroke::new(1.0, col)));
+        }
+    }
     for &(n, k) in &g.supports {
         let at = to(g.nodes[n]);
         let st = egui::Stroke::new(1.2, vis.warn_fg_color);
@@ -844,6 +943,8 @@ pub fn apply_demo(app: &mut ViewportApp) {
         "arch" => GenTool::Arch,
         "frame" | "frame3d" => GenTool::Frame,
         "truss" => GenTool::Truss,
+        "plate" => GenTool::Plate,
+        "shell" => GenTool::Shell,
         _ => return,
     };
     app.open_general_tool(tool);
@@ -962,7 +1063,11 @@ mod tests {
             "Creates line elements from each selected node; existing nodes on the path are reused.",
             "Moves the selected nodes; connected elements follow.",
             "Each selected element is split into parts proportional to the list (loads and releases carried over).",
-            "End nodes merge with existing nodes. Negative rise bends the curve the other way."]);
+            "End nodes merge with existing nodes. Negative rise bends the curve the other way.",
+            "Length along X", "Length along Z", "Divisions along X", "Divisions along Z", "Thickness", "Triangular elements",
+            "Edge supports", "Radius", "Length (X)", "Opening angle", "Divisions along the arc", "Plate type",
+            "End supports (Roller = diaphragm)", "Side edge supports", "Line elements → plates (off: nodes → lines)",
+            "Thin (DKQ / DKT)", "Thick (MITC4 / MITC3)"]);
         extra.extend(viewport_poc::edit_model::CurveKind::ALL.iter().map(|k| k.label()));
         for s in extra {
             if viewport_poc::i18n::zh(s).is_none() {

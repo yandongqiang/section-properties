@@ -161,7 +161,7 @@ pub use crate::frame3d::stage;
 pub use crate::frame3d::cable;
 pub use crate::shell::{
     ShellComponent, ShellElement3D, ShellFibreStress, ShellFormulation, ShellGeometry, ShellLoad,
-    ShellLoadDir, ShellPointResult, ShellResult, ShellStressResultants, coplanar_shell_groups,
+    ShellLoadDir, ShellPointResult, ShellResult, ShellStressResultants, combine_shell_results, coplanar_shell_groups,
     nodal_averaged_shell_results, nodal_averaged_shell_results_in,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
