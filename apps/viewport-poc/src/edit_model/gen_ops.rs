@@ -144,8 +144,7 @@ impl EditModel {
         let mut d = self.plates.clone();
         let mut out = Vec::new();
         for q in quads {
-            let id = d.next_id;
-            d.next_id += 1;
+            let id = d.alloc_id();
             d.plates.push(crate::plate::EditPlate {
                 id,
                 nodes: q.iter().map(|n| n.0).collect(),

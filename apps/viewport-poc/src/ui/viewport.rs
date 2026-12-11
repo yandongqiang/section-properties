@@ -450,22 +450,6 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 frame_geometry(&mut cache, app, scene, w / h, ctx.pixels_per_point(), pal)
             });
             app.geom_cache = cache;
-            if let (Some(c), Some((lo, hi))) = (app.plate_display.contour, app.geom_cache.plate_range()) {
-                let units = app.display_units();
-                let q = viewport_poc::display::shell_component_quantity(c);
-                draw_range_legend(
-                    &painter,
-                    rect,
-                    &format!(
-                        "{} ({})",
-                        viewport_poc::i18n::trs(viewport_poc::display::shell_component_label(c)),
-                        units.label(q)
-                    ),
-                    units.to_display(q, lo),
-                    units.to_display(q, hi),
-                    pal,
-                );
-            }
             if gl_renderer::backend() == Some(gl_renderer::GpuBackend::Wgpu) {
                 let ppp = ctx.pixels_per_point();
                 painter.add(eframe::egui_wgpu::Callback::new_paint_callback(
@@ -487,6 +471,23 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     rect,
                     callback: std::sync::Arc::new(callback),
                 });
+            }
+            // Legend after the 3-D paint callback so it is drawn on top.
+            if let (Some(c), Some((lo, hi))) = (app.plate_display.contour, app.geom_cache.plate_range()) {
+                let units = app.display_units();
+                let q = viewport_poc::display::shell_component_quantity(c);
+                draw_range_legend(
+                    &painter,
+                    rect,
+                    &format!(
+                        "{} ({})",
+                        viewport_poc::i18n::trs(viewport_poc::display::shell_component_label(c)),
+                        units.label(q)
+                    ),
+                    units.to_display(q, lo),
+                    units.to_display(q, hi),
+                    pal,
+                );
             }
         } else if app.display.show_grid {
             // ── Draw grid (software) ──
@@ -2385,7 +2386,7 @@ pub(crate) fn draw_contour_legend(
 }
 
 /// Signed colour-map legend `[min, max]` (plate contours), values already in
-/// display units; drawn below the displacement legend slot.
+/// display units; drawn top-left (the displacement legend is top-right).
 pub(crate) fn draw_range_legend(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -2396,7 +2397,7 @@ pub(crate) fn draw_range_legend(
 ) {
     let w = 200.0;
     let bar_h = 10.0;
-    let origin = egui::pos2(rect.max.x - w - 24.0, rect.min.y + 16.0);
+    let origin = egui::pos2(rect.min.x + 24.0, rect.min.y + 16.0);
     let frame = egui::Rect::from_min_size(origin - egui::vec2(8.0, 6.0), egui::vec2(w + 16.0, 56.0));
     painter.rect_filled(frame, 4.0, pal.legend_bg);
     painter.rect_stroke(frame, 4.0, egui::Stroke::new(1.0_f32, pal.legend_border), egui::StrokeKind::Inside);

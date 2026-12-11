@@ -300,7 +300,7 @@ fn results_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, contour:
         ShellComponent::VonMisesBottom,
     ];
     ui.label(egui::RichText::new(tr("Plate Force & Stress Result Table (element centre)")).strong());
-    egui::ScrollArea::both().max_height(260.0).id_salt("plate_res").show(ui, |ui| {
+    egui::ScrollArea::both().max_height(220.0).id_salt("plate_res").show(ui, |ui| {
         egui::Grid::new("plate_res_g").striped(true).show(ui, |ui| {
             ui.strong(tr("No."));
             for c in comps {
@@ -333,7 +333,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .id(id)
         .collapsible(true)
         .resizable(false)
-        .default_pos(egui::pos2(820.0, 110.0))
+        .default_pos(egui::pos2(760.0, 300.0))
+        .default_width(500.0)
         .dockable(ctx, id, trs(d.tool.label()))
         .open(&mut open)
         .show_scrolled_with(ctx, read_only, |ui| {
@@ -374,7 +375,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
 /// Debug screenshot hook: `NX_PLATE_DEMO=1` builds a pressure-loaded
 /// simply supported plate with the wizard, solves it and shows the `Mx`
 /// contour; `NX_PLATE_DEMO=shell` does the Scordelis–Lo roof under self
-/// weight (`NX_PLATE_COMP=<label>` picks the component).
+/// weight (`NX_PLATE_COMP=<label or variant, e.g. VonMisesMax>` picks the component).
 #[cfg(debug_assertions)]
 pub fn apply_demo(app: &mut ViewportApp) {
     let Ok(v) = std::env::var("NX_PLATE_DEMO") else {
@@ -412,10 +413,12 @@ pub fn apply_demo(app: &mut ViewportApp) {
     app.run_solve();
     let comp = std::env::var("NX_PLATE_COMP")
         .ok()
-        .and_then(|s| ShellComponent::ALL.into_iter().find(|c| shell_component_label(*c) == s))
+        .and_then(|s| ShellComponent::ALL.into_iter().find(|c| shell_component_label(*c) == s || format!("{c:?}") == s))
         .unwrap_or(if shell { ShellComponent::My } else { ShellComponent::Mx });
     app.plate_display.contour = Some(comp);
     app.plate_display.free_edges = std::env::var("NX_PLATE_EDGES").is_ok();
+    app.camera.set_view(viewport_poc::camera::StandardView::Iso);
+    app.demo_frame_left();
     app.open_plate_tool(PlateTool::Results);
     if let Some(d) = app.plates_ui.draft.as_mut() {
         d.component = comp;
@@ -482,7 +485,7 @@ mod tests {
         let mut d = app.plates_ui.draft.clone().unwrap();
         d.thickness = 0.3;
         d.kind = PlateKind::Thick;
-        d.ids_text = "0 1".into();
+        d.ids_text = "1 2".into();
         app.apply_plate_draft(&d, false).unwrap();
         let pl = &app.project.model.as_ref().unwrap().plates().plates;
         assert_eq!(pl.iter().filter(|p| p.thickness == 0.3 && p.kind == PlateKind::Thick).count(), 2);

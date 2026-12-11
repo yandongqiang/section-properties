@@ -100,6 +100,13 @@ impl PlateData {
         self.plates.is_empty() && self.pressures.is_empty()
     }
 
+    /// Next free plate number (plates are numbered from 1, like elements).
+    pub fn alloc_id(&mut self) -> u32 {
+        let id = self.next_id.max(1);
+        self.next_id = id + 1;
+        id
+    }
+
     pub fn plate(&self, id: u32) -> Option<&EditPlate> {
         self.plates.iter().find(|p| p.id == id)
     }

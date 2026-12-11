@@ -341,6 +341,17 @@ impl ViewportApp {
         }
     }
 
+    /// Debug screenshot framing: fit, zoom in and shift the model into the
+    /// left part of the viewport (dialogs open on the right).
+    #[cfg(debug_assertions)]
+    pub(crate) fn demo_frame_left(&mut self) {
+        self.display.show_node_labels = false;
+        self.fit_view();
+        let d = self.scene_diag();
+        self.camera.zoom(0.62);
+        self.camera.pan(-0.42 * d, 0.0);
+    }
+
     /// Apply a standard preset camera orientation (keeps target / distance).
     pub(crate) fn set_standard_view(&mut self, view: StandardView) {
         self.camera.set_view(view);

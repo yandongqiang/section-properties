@@ -496,6 +496,7 @@ impl SceneMesh {
     }
 }
 
+#[cfg(test)]
 static EMPTY_PLATES: std::sync::LazyLock<viewport_poc::scene::PlateScene> =
     std::sync::LazyLock::new(Default::default);
 

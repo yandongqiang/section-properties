@@ -339,6 +339,9 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
             if let Some(m) = &app.project.model {
                 ui.label(theme::body(trf!("Nodes: {}", "节点：{}", m.n_nodes())));
                 ui.label(theme::body(trf!("Members: {}", "构件：{}", m.n_members())));
+                if !m.plates().plates.is_empty() {
+                    ui.label(theme::body(trf!("Plates: {}", "板单元：{}", m.plates().plates.len())));
+                }
             }
             match app.project.analysis_status() {
                 AnalysisStatus::Current => {

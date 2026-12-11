@@ -90,9 +90,8 @@ impl EditModel {
 
     /// Add a plate on 3 or 4 existing nodes (default thickness / material).
     pub fn add_plate(&mut self, nodes: &[NodeId]) -> Result<u32, EditError> {
-        let id = self.plates.next_id;
         let mut d = self.plates.clone();
-        d.next_id += 1;
+        let id = d.alloc_id();
         d.plates.push(EditPlate {
             id,
             nodes: nodes.iter().map(|n| n.0).collect(),

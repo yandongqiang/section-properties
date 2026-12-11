@@ -255,13 +255,17 @@ impl ViewportApp {
                 if let Some(old) = self.project.model.as_ref() {
                     m.ensure_revision_at_least(old.revision() + 1);
                 }
-                let label = trf!(
-                    "{}: {} nodes, {} elements",
-                    "{}：{} 个节点，{} 个单元",
-                    trs(d.tool.label()),
-                    rep.nodes.len(),
-                    rep.members.len()
-                );
+                let label = if g.plates.is_empty() {
+                    trf!(
+                        "{}: {} nodes, {} elements",
+                        "{}：{} 个节点，{} 个单元",
+                        trs(d.tool.label()),
+                        rep.nodes.len(),
+                        rep.members.len()
+                    )
+                } else {
+                    trf!("{}: {} nodes, {} plates", "{}：{} 个节点，{} 个板单元", trs(d.tool.label()), rep.nodes.len(), g.plates.len())
+                };
                 if self.commit_edit(m, label.clone()) {
                     self.selected.clear();
                     let msg = if rep.merged > 0 {
@@ -871,13 +875,23 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             match &res {
                 Ok(g) => {
                     preview(ui, g);
-                    ui.label(theme::small(trf!(
-                        "{} nodes, {} elements, {} supports",
-                        "{} 个节点，{} 个单元，{} 个支承",
-                        g.nodes.len(),
-                        g.members.len(),
-                        g.supports.len()
-                    )));
+                    ui.label(theme::small(if g.plates.is_empty() {
+                        trf!(
+                            "{} nodes, {} elements, {} supports",
+                            "{} 个节点，{} 个单元，{} 个支承",
+                            g.nodes.len(),
+                            g.members.len(),
+                            g.supports.len()
+                        )
+                    } else {
+                        trf!(
+                            "{} nodes, {} plates, {} supports (plates use the material only; the section picker does not apply)",
+                            "{} 个节点，{} 个板单元，{} 个支承（板单元只用材料，截面不适用）",
+                            g.nodes.len(),
+                            g.plates.len(),
+                            g.supports.len()
+                        )
+                    }));
                 }
                 Err(e) => {
                     ui.colored_label(ui.visuals().error_fg_color, trs(e.as_str()));
@@ -962,6 +976,15 @@ pub fn apply_demo(app: &mut ViewportApp) {
             d.place.replace = true;
             app.apply_general_wizard(&mut d);
             d.place.replace = false;
+            if let Ok(v) = std::env::var("NX_VIEW") {
+                let view = match v.as_str() {
+                    "front" => viewport_poc::camera::StandardView::Front,
+                    "top" => viewport_poc::camera::StandardView::Top,
+                    _ => viewport_poc::camera::StandardView::Iso,
+                };
+                app.camera.set_view(view);
+            }
+            app.demo_frame_left();
         }
         app.general.draft = Some(d);
     }
