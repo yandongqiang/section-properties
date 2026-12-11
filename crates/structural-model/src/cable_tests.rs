@@ -135,8 +135,8 @@ fn suspension_wizard_dead_load_state_matches_form_finding() {
         .nodes()
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.y.abs() < 1e-9 && n.x > 0.0 && n.x < input.main_span)
-        .map(|(i, _)| c.result.displacements[i * 6 + 1].abs())
+        .filter(|(_, n)| n.z.abs() < 1e-9 && n.x > 0.0 && n.x < input.main_span)
+        .map(|(i, _)| c.result.displacements[i * 6 + 2].abs())
         .fold(0.0, f64::max);
     eprintln!("suspension: H form {h:.4e}, H NL {hmax:.4e}, max deck |dy| {deck_dy:.4} m");
     assert!(deck_dy < input.main_span / 500.0, "deck moves {deck_dy} m");

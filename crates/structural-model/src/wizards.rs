@@ -6,9 +6,11 @@
 //! model, supports, end releases, material / section per member group).  The
 //! GUI (`ui/nx/general.rs`) commits the returned model as one undo step.
 //!
-//! Coordinate convention of the generators (this application is **Y-up**,
-//! gravity −Y): the main span runs along +X, height along +Y, the third
-//! direction of 3-D frames along +Z.
+//! Coordinate convention of the generators (this application is **Z-up**,
+//! gravity −Z, as Civil NX): the main span runs along +X, height along +Z,
+//! the third direction of 3-D frames (and the plate's second side) along +Y.
+//! Plane structures lie in the X–Z plane (Civil NX *Structure Type › X-Z
+//! Plane*).
 
 use serde::{Deserialize, Serialize};
 
@@ -28,7 +30,7 @@ pub enum SupportKind {
     Pinned,
     /// All six DOFs restrained.
     Fixed,
-    /// Vertical (Y) and out-of-plane (Z) translations restrained.
+    /// Vertical (Z) and out-of-plane (Y) translations restrained.
     Roller,
 }
 
@@ -299,7 +301,7 @@ pub fn beam(p: &BeamInput) -> Result<Generated, EditError> {
 
 // ── Column ────────────────────────────────────────────────────────────────
 
-/// Column along +Y (segments = storey heights).
+/// Column along +Z (segments = storey heights).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ColumnInput {
     pub heights: Vec<f64>,
@@ -324,12 +326,12 @@ pub fn column(p: &ColumnInput) -> Result<Generated, EditError> {
         groups: vec!["Column"],
         ..Default::default()
     };
-    let mut y = 0.0;
+    let mut z = 0.0;
     let mut prev = g.node([0.0, 0.0, 0.0]);
     g.support(prev, p.base);
     for &h in &p.heights {
-        y += h;
-        let next = g.node([0.0, y, 0.0]);
+        z += h;
+        let next = g.node([0.0, 0.0, z]);
         g.run(prev, next, p.div_per_segment, 0, false);
         prev = next;
     }
@@ -340,7 +342,7 @@ pub fn column(p: &ColumnInput) -> Result<Generated, EditError> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ArchShape {
-    /// y = 4 f x (L − x) / L², nodes at equal x spacing.
+    /// z = 4 f x (L − x) / L², nodes at equal x spacing.
     #[default]
     Parabolic,
     /// Circular segment through both springings and the crown, nodes at
@@ -358,7 +360,7 @@ impl ArchShape {
     }
 }
 
-/// Arch in the X–Y plane.
+/// Arch in the X–Z plane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArchInput {
     pub span: f64,
@@ -389,7 +391,7 @@ pub fn arch_points(p: &ArchInput) -> Vec<[f64; 3]> {
             match p.shape {
                 ArchShape::Parabolic => {
                     let x = t * l;
-                    [x, 4.0 * f * x * (l - x) / (l * l), 0.0]
+                    [x, 0.0, 4.0 * f * x * (l - x) / (l * l)]
                 }
                 ArchShape::Circular => {
                     let r = (l * l / 4.0 + f * f) / (2.0 * f);
@@ -397,7 +399,7 @@ pub fn arch_points(p: &ArchInput) -> Vec<[f64; 3]> {
                         + if f > r { std::f64::consts::PI - 2.0 * (l / 2.0 / r).asin() } else { 0.0 };
                     let th = -half + 2.0 * half * t;
                     let yc = f - r;
-                    [l / 2.0 + r * th.sin(), yc + r * th.cos(), 0.0]
+                    [l / 2.0 + r * th.sin(), 0.0, yc + r * th.cos()]
                 }
             }
         })
@@ -427,8 +429,8 @@ pub fn arch(p: &ArchInput) -> Result<Generated, EditError> {
 
 // ── Frame ─────────────────────────────────────────────────────────────────
 
-/// Plane (X–Y) or space frame: bays along X, storeys along Y, optional bays
-/// along Z.
+/// Plane (X–Z) or space frame: bays along X, storeys along Z, optional bays
+/// along Y (the `z_bays` field keeps its file name).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FrameInput {
     pub x_bays: Vec<f64>,
@@ -468,7 +470,7 @@ pub fn frame(p: &FrameInput) -> Result<Generated, EditError> {
     };
     let (xs, ys, zs) = (cum(&p.x_bays), cum(&p.stories), cum(&p.z_bays));
     let mut g = Generated {
-        groups: vec!["Column", "Beam (X)", "Beam (Z)"],
+        groups: vec!["Column", "Beam (X)", "Beam (Y)"],
         ..Default::default()
     };
     // grid[iz][iy][ix]
@@ -476,7 +478,7 @@ pub fn frame(p: &FrameInput) -> Result<Generated, EditError> {
     for (iz, &z) in zs.iter().enumerate() {
         for (iy, &y) in ys.iter().enumerate() {
             for (ix, &x) in xs.iter().enumerate() {
-                grid[iz][iy][ix] = g.node([x, y, z]);
+                grid[iz][iy][ix] = g.node([x, z, y]);
             }
         }
     }
@@ -531,7 +533,7 @@ impl TrussKind {
     }
 }
 
-/// Parallel-chord plane truss in the X–Y plane.
+/// Parallel-chord plane truss in the X–Z plane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrussInput {
     pub kind: TrussKind,
@@ -591,7 +593,7 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
             // chord directly below by splitting the panel.
             if p.warren_verticals {
                 // Top chord nodes at even panel points, diagonals between.
-                let top: Vec<usize> = (0..=n).map(|i| g.node([i as f64 * dx, p.height, 0.0])).collect();
+                let top: Vec<usize> = (0..=n).map(|i| g.node([i as f64 * dx, 0.0, p.height])).collect();
                 for i in 0..n {
                     g.member(bot[i], bot[i + 1], TRUSS_BOTTOM, false);
                     g.member(top[i], top[i + 1], TRUSS_TOP, false);
@@ -608,7 +610,7 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
                 }
             } else {
                 let top: Vec<usize> = (0..n)
-                    .map(|i| g.node([(i as f64 + 0.5) * dx, p.height, 0.0]))
+                    .map(|i| g.node([(i as f64 + 0.5) * dx, 0.0, p.height]))
                     .collect();
                 for i in 0..n {
                     g.member(bot[i], bot[i + 1], TRUSS_BOTTOM, false);
@@ -621,7 +623,7 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
             }
         }
         TrussKind::Pratt | TrussKind::Howe => {
-            let top: Vec<usize> = (0..=n).map(|i| g.node([i as f64 * dx, p.height, 0.0])).collect();
+            let top: Vec<usize> = (0..=n).map(|i| g.node([i as f64 * dx, 0.0, p.height])).collect();
             for i in 0..n {
                 g.member(bot[i], bot[i + 1], TRUSS_BOTTOM, false);
                 g.member(top[i], top[i + 1], TRUSS_TOP, false);
@@ -642,9 +644,9 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
             }
         }
         TrussKind::K => {
-            let top: Vec<usize> = (0..=n).map(|i| g.node([i as f64 * dx, p.height, 0.0])).collect();
+            let top: Vec<usize> = (0..=n).map(|i| g.node([i as f64 * dx, 0.0, p.height])).collect();
             let mid: Vec<usize> = (0..=n)
-                .map(|i| g.node([i as f64 * dx, p.height / 2.0, 0.0]))
+                .map(|i| g.node([i as f64 * dx, 0.0, p.height / 2.0]))
                 .collect();
             for i in 0..n {
                 g.member(bot[i], bot[i + 1], TRUSS_BOTTOM, false);
@@ -672,7 +674,8 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
 
 // ── Plate ─────────────────────────────────────────────────────────────────
 
-/// Rectangular plate mesh in the horizontal X–Z plane (normal +Y).
+/// Rectangular plate mesh in the horizontal X–Y plane (normal +Z).  The
+/// `lz` / `nz` fields (second side, along +Y) keep their file names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlateInput {
     pub lx: f64,
@@ -723,13 +726,13 @@ pub fn plate(p: &PlateInput) -> Result<Generated, EditError> {
     let mut id = vec![vec![0usize; nz + 1]; nx + 1];
     for (i, row) in id.iter_mut().enumerate() {
         for (j, v) in row.iter_mut().enumerate() {
-            *v = g.node([p.lx * i as f64 / nx as f64, 0.0, p.lz * j as f64 / nz as f64]);
+            *v = g.node([p.lx * i as f64 / nx as f64, p.lz * j as f64 / nz as f64, 0.0]);
         }
     }
     for i in 0..nx {
         for j in 0..nz {
-            // Counter-clockwise seen from +Y (local z up).
-            let q = [id[i][j], id[i][j + 1], id[i + 1][j + 1], id[i + 1][j]];
+            // Counter-clockwise seen from +Z (local z up).
+            let q = [id[i][j], id[i + 1][j], id[i + 1][j + 1], id[i][j + 1]];
             push_quad(&mut g, q, p.triangles);
         }
     }
@@ -755,7 +758,7 @@ fn push_quad(g: &mut Generated, q: [usize; 4], tri: bool) {
 // ── Cylindrical shell ─────────────────────────────────────────────────────
 
 /// Open cylindrical shell (barrel vault): axis along +X through the
-/// insertion point, crown on +Y, total opening angle `angle_deg`.
+/// insertion point, crown on +Z, total opening angle `angle_deg`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShellInput {
     pub radius: f64,
@@ -766,7 +769,7 @@ pub struct ShellInput {
     pub thickness: f64,
     pub kind: crate::plate::PlateKind,
     /// Support of the curved end edges (x = 0, L).  [`SupportKind::Roller`]
-    /// restrains Y and Z = a rigid diaphragm.
+    /// restrains Y and Z = a rigid diaphragm (in-plane of the end section).
     pub ends: SupportKind,
     /// Support of the straight longitudinal edges.
     pub sides: SupportKind,
@@ -810,7 +813,7 @@ pub fn shell(p: &ShellInput) -> Result<Generated, EditError> {
         let x = p.length * i as f64 / nl as f64;
         for (j, v) in row.iter_mut().enumerate() {
             let th = -half + 2.0 * half * j as f64 / na as f64;
-            *v = g.node([x, p.radius * th.cos(), p.radius * th.sin()]);
+            *v = g.node([x, -p.radius * th.sin(), p.radius * th.cos()]);
         }
     }
     for i in 0..nl {
@@ -969,15 +972,15 @@ mod tests {
     use super::*;
     use structural_analysis::frame3d::Dof3D;
 
-    /// Solve a plane (X–Y) structure: out-of-plane DOFs restrained.
+    /// Solve a plane (X–Z) structure: out-of-plane DOFs restrained.
     fn solve(m: &EditModel) -> structural_analysis::frame3d::FrameAnalysisResult3D {
         let mut m = m.clone();
         let ids: Vec<NodeId> = m.nodes().iter().map(|n| n.id).collect();
         for id in ids {
             let mut s = m.support(id).copied().unwrap_or_else(SupportSpec::free);
-            s.set_dof(Dof3D::Uz, Some(0.0));
+            s.set_dof(Dof3D::Uy, Some(0.0));
             s.set_dof(Dof3D::Rx, Some(0.0));
-            s.set_dof(Dof3D::Ry, Some(0.0));
+            s.set_dof(Dof3D::Rz, Some(0.0));
             m.set_support(id, s).unwrap();
         }
         m.to_frame_model().expect("frame model").solve().expect("solve")
@@ -1022,7 +1025,7 @@ mod tests {
         let r = solve(&m);
         let ry = |node: NodeId| {
             let idx = m.nodes().iter().position(|n| n.id == node).unwrap();
-            r.reactions[idx * 6 + 1]
+            r.reactions[idx * 6 + 2]
         };
         let ql = 1000.0 * 10.0;
         assert!((ry(rep.nodes[0]) - 0.375 * ql).abs() < 1e-6 * ql, "{}", ry(rep.nodes[0]));
@@ -1034,7 +1037,7 @@ mod tests {
     fn column_and_arch_geometry() {
         let g = column(&ColumnInput::default()).unwrap();
         assert_eq!(g.nodes.len(), 7);
-        assert!((g.bounds().1[1] - 11.0).abs() < 1e-12);
+        assert!((g.bounds().1[2] - 11.0).abs() < 1e-12);
         for shape in ArchShape::ALL {
             let p = ArchInput {
                 shape,
@@ -1042,9 +1045,9 @@ mod tests {
             };
             let pts = arch_points(&p);
             assert_eq!(pts.len(), 17);
-            assert!(pts[0][1].abs() < 1e-9 && (pts[0][0]).abs() < 1e-9, "{shape:?} {:?}", pts[0]);
-            assert!(pts[16][1].abs() < 1e-9 && (pts[16][0] - 40.0).abs() < 1e-9, "{shape:?} {:?}", pts[16]);
-            assert!((pts[8][1] - 8.0).abs() < 1e-9 && (pts[8][0] - 20.0).abs() < 1e-9, "{shape:?}");
+            assert!(pts[0][2].abs() < 1e-9 && (pts[0][0]).abs() < 1e-9, "{shape:?} {:?}", pts[0]);
+            assert!(pts[16][2].abs() < 1e-9 && (pts[16][0] - 40.0).abs() < 1e-9, "{shape:?} {:?}", pts[16]);
+            assert!((pts[8][2] - 8.0).abs() < 1e-9 && (pts[8][0] - 20.0).abs() < 1e-9, "{shape:?}");
         }
         // Circular: all points on one circle.
         let p = ArchInput {
@@ -1053,7 +1056,7 @@ mod tests {
         };
         let r = (40.0f64 * 40.0 / 4.0 + 64.0) / 16.0;
         for q in arch_points(&p) {
-            let d = (q[0] - 20.0).hypot(q[1] - (8.0 - r));
+            let d = (q[0] - 20.0).hypot(q[2] - (8.0 - r));
             assert!((d - r).abs() < 1e-9);
         }
         assert!(arch(&ArchInput { shape: ArchShape::Circular, rise: 30.0, ..Default::default() }).is_err());
@@ -1077,7 +1080,7 @@ mod tests {
         let dx = 40.0 / 40.0;
         for (k, id) in rep.nodes.iter().enumerate() {
             let share = if k == 0 || k == 40 { 0.5 } else { 1.0 };
-            m.set_nodal_load(*id, crate::edit_model::NodalLoadSpec::new(0.0, -w * dx * share, 0.0, 0.0, 0.0, 0.0)).unwrap();
+            m.set_nodal_load(*id, crate::edit_model::NodalLoadSpec::new(0.0, 0.0, -w * dx * share, 0.0, 0.0, 0.0)).unwrap();
         }
         let r = solve(&m);
         let idx0 = m.nodes().iter().position(|n| n.id == rep.nodes[0]).unwrap();
@@ -1118,7 +1121,7 @@ mod tests {
         let (mut m, rep) = place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
         let top = rep.nodes.iter().copied().find(|n| {
             let p = m.node(*n).unwrap();
-            p.y > 3.9 && p.x < 0.1
+            p.z > 3.9 && p.x < 0.1
         }).unwrap();
         m.set_nodal_load(top, crate::edit_model::NodalLoadSpec::new(10_000.0, 0.0, 0.0, 0.0, 0.0, 0.0)).unwrap();
         let r = solve(&m);
@@ -1136,8 +1139,8 @@ mod tests {
         // Gravity point loads on the bottom chord interior nodes.
         for id in &rep.nodes {
             let n = m.node(*id).unwrap();
-            if n.y.abs() < 1e-9 && n.x > 1e-6 && n.x < 24.0 - 1e-6 {
-                m.set_nodal_load(*id, crate::edit_model::NodalLoadSpec::new(0.0, -10_000.0, 0.0, 0.0, 0.0, 0.0)).unwrap();
+            if n.z.abs() < 1e-9 && n.x > 1e-6 && n.x < 24.0 - 1e-6 {
+                m.set_nodal_load(*id, crate::edit_model::NodalLoadSpec::new(0.0, 0.0, -10_000.0, 0.0, 0.0, 0.0)).unwrap();
             }
         }
         let r = solve(&m);
@@ -1252,13 +1255,13 @@ mod tests {
         let case = m.active_case().0;
         m.edit_plates(|d| {
             for pl in d.plates.clone() {
-                d.pressures.push(crate::plate::PlatePressure { plate: pl.id, case, p: -q, dir: crate::plate::PressureDir::GlobalY });
+                d.pressures.push(crate::plate::PlatePressure { plate: pl.id, case, p: -q, dir: crate::plate::PressureDir::GlobalZ });
             }
         })
         .unwrap();
         let r = m.to_frame_model().unwrap().solve().unwrap();
-        let c = m.nodes().iter().position(|n| (n.x - 3.0).abs() < 1e-9 && (n.z - 3.0).abs() < 1e-9).unwrap();
-        let w = -r.displacements[c * 6 + 1];
+        let c = m.nodes().iter().position(|n| (n.x - 3.0).abs() < 1e-9 && (n.y - 3.0).abs() < 1e-9).unwrap();
+        let w = -r.displacements[c * 6 + 2];
         let d = crate::edit_model::DEFAULT_PLATE_E * 0.2f64.powi(3) / (12.0 * (1.0 - 0.25f64.powi(2)));
         let w_ref = 0.00406 * q * 6.0f64.powi(4) / d;
         println!("plate wizard SS 8x8 DKQ: w = {w:.6e}, ref {w_ref:.6e}, err {:+.3} %", 100.0 * (w / w_ref - 1.0));
@@ -1290,7 +1293,7 @@ mod tests {
         // Axial rigid-body mode: Ux = 0 at the midspan crown (symmetry).
         let crown = rep.nodes.iter().copied().find(|n| {
             let q = m.node(*n).unwrap();
-            (q.x - 25.0).abs() < 1e-9 && q.z.abs() < 1e-9
+            (q.x - 25.0).abs() < 1e-9 && q.y.abs() < 1e-9
         }).unwrap();
         let mut s = SupportSpec::free();
         s.set_dof(Dof3D::Ux, Some(0.0));
@@ -1298,8 +1301,8 @@ mod tests {
         let case = m.active_case();
         m.set_case_self_weight(case, true).unwrap();
         let r = m.to_frame_model().unwrap().solve().unwrap();
-        let edge = m.nodes().iter().position(|n| (n.x - 25.0).abs() < 1e-9 && (n.z - 25.0 * 40f64.to_radians().sin()).abs() < 1e-9).unwrap();
-        let uy = -r.displacements[edge * 6 + 1];
+        let edge = m.nodes().iter().position(|n| (n.x - 25.0).abs() < 1e-9 && (n.y + 25.0 * 40f64.to_radians().sin()).abs() < 1e-9).unwrap();
+        let uy = -r.displacements[edge * 6 + 2];
         println!("Scordelis-Lo full 16x16 DKQ: uy = {uy:.5}, ref 0.3024, err {:+.3} %", 100.0 * (uy / 0.3024 - 1.0));
         assert!((uy - 0.3024).abs() / 0.3024 < 0.02, "uy {uy}");
         assert_eq!(r.shell_results.len(), 256);

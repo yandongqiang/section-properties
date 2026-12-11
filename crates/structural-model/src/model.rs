@@ -74,7 +74,7 @@ fn steel_section() -> FrameSection3D {
 ///   N0          N1
 /// ```
 ///
-/// - Columns: 3 m tall, along Y.
+/// - Columns: 3 m tall, along Z (up).
 /// - Beam: 4 m wide, along X.
 /// - Bases (N0, N1) fully fixed.
 /// - Horizontal load at N2.
@@ -82,13 +82,13 @@ pub fn build_portal_frame() -> FrameModel3D {
     let mut m = FrameModel3D::new();
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(4.0, 0.0, 0.0).unwrap();
-    let n2 = m.add_node(0.0, 3.0, 0.0).unwrap();
-    let n3 = m.add_node(4.0, 3.0, 0.0).unwrap();
+    let n2 = m.add_node(0.0, 0.0, 3.0).unwrap();
+    let n3 = m.add_node(4.0, 0.0, 3.0).unwrap();
 
     let sec = steel_section();
-    m.add_member(n0, n2, sec, [0.0, 0.0, 1.0]).unwrap();
-    m.add_member(n2, n3, sec, [0.0, 0.0, 1.0]).unwrap();
-    m.add_member(n1, n3, sec, [0.0, 0.0, 1.0]).unwrap();
+    m.add_member(n0, n2, sec, [0.0, -1.0, 0.0]).unwrap();
+    m.add_member(n2, n3, sec, [0.0, -1.0, 0.0]).unwrap();
+    m.add_member(n1, n3, sec, [0.0, -1.0, 0.0]).unwrap();
 
     m.fix_node(n0).unwrap();
     m.fix_node(n1).unwrap();
@@ -106,21 +106,21 @@ pub fn build_portal_frame() -> FrameModel3D {
 ///   │      │
 ///   N0     N1
 ///         /
-///        N4 (offset in Z)
+///        N4 (offset in −Y)
 /// ```
 pub fn build_inclined_frame() -> FrameModel3D {
     let mut m = FrameModel3D::new();
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(4.0, 0.0, 0.0).unwrap();
-    let n2 = m.add_node(0.0, 3.0, 0.0).unwrap();
-    let n3 = m.add_node(4.0, 3.0, 0.0).unwrap();
-    let n4 = m.add_node(5.0, 0.0, 1.0).unwrap();
+    let n2 = m.add_node(0.0, 0.0, 3.0).unwrap();
+    let n3 = m.add_node(4.0, 0.0, 3.0).unwrap();
+    let n4 = m.add_node(5.0, -1.0, 0.0).unwrap();
 
     let sec = steel_section();
-    m.add_member(n0, n2, sec, [0.0, 0.0, 1.0]).unwrap();
-    m.add_member(n2, n3, sec, [0.0, 0.0, 1.0]).unwrap();
-    m.add_member(n1, n3, sec, [0.0, 0.0, 1.0]).unwrap();
-    m.add_member(n1, n4, sec, [0.3, 0.7, 0.5]).unwrap();
+    m.add_member(n0, n2, sec, [0.0, -1.0, 0.0]).unwrap();
+    m.add_member(n2, n3, sec, [0.0, -1.0, 0.0]).unwrap();
+    m.add_member(n1, n3, sec, [0.0, -1.0, 0.0]).unwrap();
+    m.add_member(n1, n4, sec, [0.3, -0.5, 0.7]).unwrap();
 
     m.fix_node(n0).unwrap();
     m.fix_node(n1).unwrap();
@@ -128,7 +128,7 @@ pub fn build_inclined_frame() -> FrameModel3D {
     m.fix_dof(n4, Dof3D::Uy, 0.0).unwrap();
     m.fix_dof(n4, Dof3D::Uz, 0.0).unwrap();
 
-    m.add_nodal_load(n2, 3e3, -2e3, 0.0, 0.0, 0.0, 0.0).unwrap();
+    m.add_nodal_load(n2, 3e3, 0.0, -2e3, 0.0, 0.0, 0.0).unwrap();
 
     m
 }
@@ -149,15 +149,15 @@ pub fn build_grid_frame(nx: usize, nz: usize) -> FrameModel3D {
     for i in 0..=nx {
         for k in 0..=nz {
             let x = i as f64 * bay;
-            let z = k as f64 * bay;
-            bottom[i][k] = m.add_node(x, 0.0, z).unwrap();
-            top[i][k] = m.add_node(x, height, z).unwrap();
+            let y = k as f64 * bay;
+            bottom[i][k] = m.add_node(x, y, 0.0).unwrap();
+            top[i][k] = m.add_node(x, y, height).unwrap();
         }
     }
 
     for i in 0..=nx {
         for k in 0..=nz {
-            m.add_member(bottom[i][k], top[i][k], sec, [0.0, 0.0, 1.0])
+            m.add_member(bottom[i][k], top[i][k], sec, [1.0, 0.0, 0.0])
                 .unwrap();
         }
     }
@@ -169,7 +169,7 @@ pub fn build_grid_frame(nx: usize, nz: usize) -> FrameModel3D {
     }
     for i in 0..=nx {
         for k in 0..nz {
-            m.add_member(top[i][k], top[i][k + 1], sec, [1.0, 0.0, 0.0])
+            m.add_member(top[i][k], top[i][k + 1], sec, [0.0, 0.0, 1.0])
                 .unwrap();
         }
     }
@@ -193,8 +193,8 @@ pub fn build_portal_edit() -> EditModel {
     let mut m = EditModel::new();
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(4.0, 0.0, 0.0).unwrap();
-    let n2 = m.add_node(0.0, 3.0, 0.0).unwrap();
-    let n3 = m.add_node(4.0, 3.0, 0.0).unwrap();
+    let n2 = m.add_node(0.0, 0.0, 3.0).unwrap();
+    let n3 = m.add_node(4.0, 0.0, 3.0).unwrap();
 
     m.add_member(n0, n2).unwrap();
     m.add_member(n2, n3).unwrap();
@@ -214,15 +214,15 @@ pub fn build_inclined_edit() -> EditModel {
     let mut m = EditModel::new();
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(4.0, 0.0, 0.0).unwrap();
-    let n2 = m.add_node(0.0, 3.0, 0.0).unwrap();
-    let n3 = m.add_node(4.0, 3.0, 0.0).unwrap();
-    let n4 = m.add_node(5.0, 0.0, 1.0).unwrap();
+    let n2 = m.add_node(0.0, 0.0, 3.0).unwrap();
+    let n3 = m.add_node(4.0, 0.0, 3.0).unwrap();
+    let n4 = m.add_node(5.0, -1.0, 0.0).unwrap();
 
     m.add_member(n0, n2).unwrap();
     m.add_member(n2, n3).unwrap();
     m.add_member(n1, n3).unwrap();
     let m4 = m.add_member(n1, n4).unwrap();
-    m.set_member_ref_vec(m4, [0.3, 0.7, 0.5]).unwrap();
+    m.set_member_ref_vec(m4, [0.3, -0.5, 0.7]).unwrap();
 
     m.fix_node(n0).unwrap();
     m.fix_node(n1).unwrap();
@@ -230,7 +230,7 @@ pub fn build_inclined_edit() -> EditModel {
     m.fix_dof(n4, Dof3D::Uy).unwrap();
     m.fix_dof(n4, Dof3D::Uz).unwrap();
 
-    m.set_nodal_load(n2, NodalLoadSpec::new(3e3, -2e3, 0.0, 0.0, 0.0, 0.0))
+    m.set_nodal_load(n2, NodalLoadSpec::new(3e3, 0.0, -2e3, 0.0, 0.0, 0.0))
         .unwrap();
 
     m
@@ -250,9 +250,9 @@ pub fn build_grid_edit(nx: usize, nz: usize) -> EditModel {
     for i in 0..=nx {
         for k in 0..=nz {
             let x = i as f64 * bay;
-            let z = k as f64 * bay;
-            bottom[i][k] = m.add_node(x, 0.0, z).unwrap();
-            top[i][k] = m.add_node(x, height, z).unwrap();
+            let y = k as f64 * bay;
+            bottom[i][k] = m.add_node(x, y, 0.0).unwrap();
+            top[i][k] = m.add_node(x, y, height).unwrap();
         }
     }
 

@@ -24,15 +24,17 @@ use nx_i18n::trf;
 // ---------------------------------------------------------------------------
 
 /// Translational directions a converted mass acts in.  Gravity is global
-/// −Y in this application, so "horizontal" = X, Z and "vertical" = Y.
+/// −Z (Civil NX convention), so "horizontal" = X, Y and "vertical" = Z
+/// (Civil NX *Convert to X, Y, Z* / *X, Y* / *Z*).  The variants are
+/// semantic, so files of format ≤ 4 (Y-up) need no conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MassDirs {
     /// X, Y, Z.
     #[default]
     Xyz,
-    /// X, Z (horizontal only).
+    /// X, Y (horizontal only).
     Horizontal,
-    /// Y (vertical only).
+    /// Z (vertical only).
     Vertical,
 }
 
@@ -42,47 +44,53 @@ impl MassDirs {
     pub const fn label(self) -> &'static str {
         match self {
             MassDirs::Xyz => "X, Y, Z",
-            MassDirs::Horizontal => "X, Z (horizontal)",
-            MassDirs::Vertical => "Y (vertical)",
+            MassDirs::Horizontal => "X, Y (horizontal)",
+            MassDirs::Vertical => "Z (vertical)",
         }
     }
 
     pub const fn mask(self) -> [bool; 3] {
         match self {
             MassDirs::Xyz => [true, true, true],
-            MassDirs::Horizontal => [true, false, true],
-            MassDirs::Vertical => [false, true, false],
+            MassDirs::Horizontal => [true, true, false],
+            MassDirs::Vertical => [false, false, true],
         }
     }
 }
 
 /// Civil NX *Structure Type › Structure Type*: which DOFs take part in the
 /// analysis.  The plane options restrain the out-of-plane DOFs of every node
-/// (on top of the user supports).  Civil NX is Z-up; this application is
-/// **Y-up**, so Civil NX's vertical "X-Z Plane" frame is the X–Y plane here
-/// and Civil NX's horizontal "X-Y Plane" is the X–Z plane here.
+/// (on top of the user supports).  Global Z is vertical (Civil NX), so the
+/// vertical plane frames are X–Z (Civil NX "X-Z Plane", the plane of the
+/// 2-D wizards) and Y–Z; X–Y is the horizontal plane.  The default stays
+/// 3-D, as in Civil NX.
+///
+/// Files of format ≤ 4 were Y-up: their `PlaneXY` (vertical) becomes
+/// `PlaneXZ`, `PlaneXZ` (horizontal) becomes `PlaneXY`, and `PlaneZY` loads
+/// as `PlaneYZ` (see [`crate::zup`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum AnalysisDim {
     /// All six DOFs per node.
     #[default]
     Space3D,
-    /// Vertical plane frame in global X–Y: Ux, Uy, Rz active.
-    PlaneXY,
-    /// Vertical plane frame in global Z–Y: Uz, Uy, Rx active.
-    PlaneZY,
-    /// Horizontal plane in global X–Z (no gravity effect): Ux, Uz, Ry active.
+    /// Vertical plane frame in global X–Z: Ux, Uz, Ry active.
     PlaneXZ,
+    /// Vertical plane frame in global Y–Z: Uy, Uz, Rx active.
+    #[serde(alias = "PlaneZY")]
+    PlaneYZ,
+    /// Horizontal plane in global X–Y (no gravity effect): Ux, Uy, Rz active.
+    PlaneXY,
 }
 
 impl AnalysisDim {
-    pub const ALL: [AnalysisDim; 4] = [AnalysisDim::Space3D, AnalysisDim::PlaneXY, AnalysisDim::PlaneZY, AnalysisDim::PlaneXZ];
+    pub const ALL: [AnalysisDim; 4] = [AnalysisDim::Space3D, AnalysisDim::PlaneXZ, AnalysisDim::PlaneYZ, AnalysisDim::PlaneXY];
 
     pub const fn label(self) -> &'static str {
         match self {
             AnalysisDim::Space3D => "3-D",
-            AnalysisDim::PlaneXY => "X-Y plane frame (vertical)",
-            AnalysisDim::PlaneZY => "Z-Y plane frame (vertical)",
-            AnalysisDim::PlaneXZ => "X-Z plane (horizontal)",
+            AnalysisDim::PlaneXZ => "X-Z plane frame (vertical)",
+            AnalysisDim::PlaneYZ => "Y-Z plane frame (vertical)",
+            AnalysisDim::PlaneXY => "X-Y plane (horizontal)",
         }
     }
 
@@ -90,9 +98,9 @@ impl AnalysisDim {
     pub const fn restrained(self) -> [bool; 6] {
         match self {
             AnalysisDim::Space3D => [false; 6],
-            AnalysisDim::PlaneXY => [false, false, true, true, true, false],
-            AnalysisDim::PlaneZY => [true, false, false, false, true, true],
             AnalysisDim::PlaneXZ => [false, true, false, true, false, true],
+            AnalysisDim::PlaneYZ => [true, false, false, false, true, true],
+            AnalysisDim::PlaneXY => [false, false, true, true, true, false],
         }
     }
 }
@@ -112,7 +120,7 @@ pub struct StructureType {
     #[serde(default)]
     pub dim: AnalysisDim,
     /// Gravity acceleration (m/s²) used for self weight, loads → masses and
-    /// spectra in g.  Direction is always global −Y.
+    /// spectra in g.  Direction is always global −Z.
     #[serde(default = "default_gravity")]
     pub gravity: f64,
     /// Convert member self weight (`ρ·A`) into masses.
@@ -136,7 +144,7 @@ impl Default for StructureType {
     }
 }
 
-/// Civil NX *Loads to Masses*: the gravity-direction (−Y) component of a
+/// Civil NX *Loads to Masses*: the gravity-direction (−Z) component of a
 /// load case's nodal and member loads becomes nodal mass `F/g · factor`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LoadsToMass {
@@ -732,7 +740,7 @@ impl EditModel {
                 .load_vector_global();
             let mask = l.dirs.mask();
             for ni in 0..self.nodes().len() {
-                let w = -f[6 * ni + 1];
+                let w = -f[6 * ni + crate::edit_model::VERTICAL_AXIS];
                 if w > 0.0 {
                     let m = w / st.gravity * l.factor;
                     let mut v = [0.0; 6];
@@ -991,7 +999,7 @@ mod tests {
     use super::*;
 
     /// Plane truss (pin-jointed webs) — singular in 3-D without extra
-    /// supports, solvable as an X-Y plane frame; gravity scales self weight.
+    /// supports, solvable as an X-Z plane frame; gravity scales self weight.
     #[test]
     fn structure_type_plane_option_and_gravity() {
         use crate::wizards::{self, PlaceOptions, TrussInput};
@@ -1000,16 +1008,16 @@ mod tests {
         let case = m.active_case();
         m.set_case_self_weight(case, true).unwrap();
         assert!(m.to_frame_model().unwrap().solve().is_err(), "3-D plane truss must be singular");
-        m.edit_loads(|l| l.analysis.structure.dim = AnalysisDim::PlaneXY).unwrap();
+        m.edit_loads(|l| l.analysis.structure.dim = AnalysisDim::PlaneXZ).unwrap();
         let r1 = m.to_frame_model().unwrap().solve().unwrap();
-        let ry1: f64 = (0..m.nodes().len()).map(|i| r1.reactions[i * 6 + 1]).sum();
+        let ry1: f64 = (0..m.nodes().len()).map(|i| r1.reactions[i * 6 + 2]).sum();
         let weight: f64 = m.members().iter().map(|mm| m.member_self_weight(mm.id).unwrap()).sum();
         assert!((ry1 - weight).abs() < 1e-6 * weight, "{ry1} vs {weight}");
         // Out-of-plane displacement is zero everywhere.
-        assert!((0..m.nodes().len()).all(|i| r1.displacements[i * 6 + 2] == 0.0));
+        assert!((0..m.nodes().len()).all(|i| r1.displacements[i * 6 + 1] == 0.0));
         m.edit_loads(|l| l.analysis.structure.gravity = 9.81).unwrap();
         let r2 = m.to_frame_model().unwrap().solve().unwrap();
-        let ry2: f64 = (0..m.nodes().len()).map(|i| r2.reactions[i * 6 + 1]).sum();
+        let ry2: f64 = (0..m.nodes().len()).map(|i| r2.reactions[i * 6 + 2]).sum();
         assert!((ry2 / ry1 - 9.81 / DEFAULT_GRAVITY).abs() < 1e-9);
         // Old files (no new fields) load as 3-D with standard gravity.
         let st: StructureType = serde_json::from_str(r#"{"self_weight_mass":true,"consistent":true}"#).unwrap();
@@ -1137,7 +1145,9 @@ pub fn p6_demo_frame() -> (EditModel, Vec<u32>) {
     for (k, gk) in grid.iter_mut().enumerate() {
         for (i, gi) in gk.iter_mut().enumerate() {
             for (j, g) in gi.iter_mut().enumerate() {
-                *g = m.add_node(i as f64 * bx, k as f64 * h, j as f64 * bz).unwrap();
+                // Z-up: storeys along +Z; the second frame line at y = −bz
+                // (the exact rotation of the former Y-up demo).
+                *g = m.add_node(i as f64 * bx, -(j as f64) * bz, k as f64 * h).unwrap();
             }
         }
     }
@@ -1146,10 +1156,10 @@ pub fn p6_demo_frame() -> (EditModel, Vec<u32>) {
         let mid = m
             .add_node((pa.x + pb.x) / 2.0, (pa.y + pb.y) / 2.0, (pa.z + pb.z) / 2.0)
             .unwrap();
-        let along_z = (pb.z - pa.z).abs() > 1e-9;
+        let along_y = (pb.y - pa.y).abs() > 1e-9;
         for (p, q) in [(a, mid), (mid, b)] {
             let id = m.add_member(p, q).unwrap();
-            if along_z {
+            if along_y {
                 m.set_member_ref_vec(id, [1.0, 0.0, 0.0]).unwrap();
             }
         }
@@ -1194,7 +1204,7 @@ mod demo_frame_tests {
         let (mut m, tops) = p6_demo_frame();
         m.set_case_self_weight(LoadCaseId(0), true).unwrap();
         for &n in &tops {
-            m.set_nodal_load(NodeId(n), NodalLoadSpec::new(0.0, -400.0e3, 0.0, 0.0, 0.0, 0.0))
+            m.set_nodal_load(NodeId(n), NodalLoadSpec::new(0.0, 0.0, -400.0e3, 0.0, 0.0, 0.0))
                 .unwrap();
         }
         let gb = Gb50011Params::default();
@@ -1202,7 +1212,7 @@ mod demo_frame_tests {
             for &n in &tops {
                 l.masses.push(NodalMass {
                     node: n,
-                    m: [8000.0, 0.0, 8000.0, 0.0, 0.0, 0.0],
+                    m: [8000.0, 8000.0, 0.0, 0.0, 0.0, 0.0],
                 });
             }
             let a = &mut l.analysis;

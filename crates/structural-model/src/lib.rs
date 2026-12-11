@@ -46,6 +46,7 @@ pub mod stage;
 pub mod ucs;
 pub mod units;
 pub mod wizards;
+pub mod zup;
 
 /// UI language and string table (crate `nx-i18n`).
 pub use nx_i18n as i18n;

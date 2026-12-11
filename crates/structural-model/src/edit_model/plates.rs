@@ -176,7 +176,7 @@ impl EditModel {
             }
         }
         if self_weight && !self.plates.plates.is_empty() {
-            model.add_shell_self_weight([0.0, -self.gravity(), 0.0]).map_err(build)?;
+            model.add_shell_self_weight(crate::edit_model::GRAVITY_DIR.map(|c| c * self.gravity())).map_err(build)?;
         }
         Ok(())
     }
@@ -198,8 +198,8 @@ mod tests {
         let mut ids = vec![vec![NodeId(0); n + 1]; n + 1];
         for (i, row) in ids.iter_mut().enumerate() {
             for (j, id) in row.iter_mut().enumerate() {
-                // Plate in the X–Z plane (horizontal), normal +Y.
-                *id = m.add_node(a * j as f64 / n as f64, 0.0, -a * i as f64 / n as f64).unwrap();
+                // Plate in the X–Y plane (horizontal), normal +Z.
+                *id = m.add_node(a * j as f64 / n as f64, a * i as f64 / n as f64, 0.0).unwrap();
             }
         }
         for i in 0..n {
@@ -212,12 +212,12 @@ mod tests {
                 let edge = i == 0 || j == 0 || i == n || j == n;
                 let mut s = crate::edit_model::SupportSpec::free();
                 if edge {
-                    s.set_dof(structural_analysis::frame3d::Dof3D::Uy, Some(0.0));
+                    s.set_dof(structural_analysis::frame3d::Dof3D::Uz, Some(0.0));
                 }
                 // In-plane / drilling restraints (membrane not loaded).
                 s.set_dof(structural_analysis::frame3d::Dof3D::Ux, Some(0.0));
-                s.set_dof(structural_analysis::frame3d::Dof3D::Uz, Some(0.0));
-                s.set_dof(structural_analysis::frame3d::Dof3D::Ry, Some(0.0));
+                s.set_dof(structural_analysis::frame3d::Dof3D::Uy, Some(0.0));
+                s.set_dof(structural_analysis::frame3d::Dof3D::Rz, Some(0.0));
                 m.set_support(id, s).unwrap();
             }
         }
@@ -225,27 +225,27 @@ mod tests {
         let case = m.active_case().0;
         m.edit_plates(|d| {
             for p in d.plates.clone() {
-                d.pressures.push(PlatePressure { plate: p.id, case, p: -q, dir: PressureDir::GlobalY });
+                d.pressures.push(PlatePressure { plate: p.id, case, p: -q, dir: PressureDir::GlobalZ });
             }
         })
         .unwrap();
         let r = m.to_frame_model().unwrap().solve().unwrap();
         let centre = m.nodes().iter().position(|nd| nd.id == ids[n / 2][n / 2]).unwrap();
-        let w = -r.displacements[centre * 6 + 1];
+        let w = -r.displacements[centre * 6 + 2];
         let d = DEFAULT_PLATE_E * t.powi(3) / (12.0 * (1.0 - DEFAULT_PLATE_NU * DEFAULT_PLATE_NU));
         let w_ref = 0.00406 * q * a.powi(4) / d;
         println!("edit-model SS plate 8x8 DKQ: err {:+.3} %", 100.0 * (w / w_ref - 1.0));
         assert!((w - w_ref).abs() / w_ref < 0.01, "w = {w}, ref {w_ref}");
         assert_eq!(r.shell_results.len(), n * n);
         // Total reaction = load.
-        let sum: f64 = (0..m.nodes().len()).map(|i| r.reactions[i * 6 + 1]).sum();
+        let sum: f64 = (0..m.nodes().len()).map(|i| r.reactions[i * 6 + 2]).sum();
         assert!((sum - q * a * a).abs() < 1e-6 * q * a * a);
     }
 
     #[test]
     fn plate_self_weight_and_validation() {
         let mut m = EditModel::new();
-        let n: Vec<NodeId> = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, -1.0], [0.0, 0.0, -1.0]]
+        let n: Vec<NodeId> = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]]
             .iter()
             .map(|p| m.add_node(p[0], p[1], p[2]).unwrap())
             .collect();
@@ -256,7 +256,7 @@ mod tests {
         let case = m.active_case();
         m.set_case_self_weight(case, true).unwrap();
         let r = m.to_frame_model().unwrap().solve().unwrap();
-        let sum: f64 = (0..4).map(|i| r.reactions[i * 6 + 1]).sum();
+        let sum: f64 = (0..4).map(|i| r.reactions[i * 6 + 2]).sum();
         let w = DEFAULT_DENSITY * m.gravity() * DEFAULT_THICKNESS * 2.0;
         assert!((sum - w).abs() < 1e-6 * w, "{sum} vs {w}");
         // Project file round trip (plates + pressures) and old files.

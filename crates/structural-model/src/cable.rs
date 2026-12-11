@@ -631,7 +631,7 @@ impl EditModel {
         let Some((a, b)) = self.member_geometry(m) else { return 0.0 };
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        let lh = (d[0] * d[0] + d[2] * d[2]).sqrt();
+        let lh = (d[0] * d[0] + d[1] * d[1]).sqrt(); // horizontal (X–Y) projection
         let ea = m.section.E() * m.section.area();
         match def.kind {
             0 => def.value,
@@ -647,7 +647,7 @@ impl EditModel {
             return e;
         }
         let Some((a, b)) = self.member_geometry(m) else { return e };
-        let lh = ((b[0] - a[0]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+        let lh = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
         let t = self.cable_reference_tension(m, def);
         ernst_modulus(e, m.density * self.gravity(), lh, t / m.section.area())
     }
@@ -741,7 +741,7 @@ impl EditModel {
         let (a, b) = self.member_geometry(m).ok_or("cable nodes missing")?;
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        let lh = (d[0] * d[0] + d[2] * d[2]).sqrt();
+        let lh = (d[0] * d[0] + d[1] * d[1]).sqrt(); // horizontal (X–Y) projection
         let ea = m.section.E() * m.section.area();
         let w = m.density * self.gravity() * m.section.area();
         if def.kind == 2 {
@@ -750,9 +750,9 @@ impl EditModel {
         let cat = catenary && w > 0.0 && lh > 1e-3 * l;
         if cat {
             let r = if def.kind == 1 {
-                Catenary::l0_for_horizontal(ea, w, lh, d[1], def.value)
+                Catenary::l0_for_horizontal(ea, w, lh, d[2], def.value)
             } else {
-                Catenary::l0_for_tension_i(ea, w, lh, d[1], def.value)
+                Catenary::l0_for_tension_i(ea, w, lh, d[2], def.value)
             };
             return r.map_err(|e| trf!("cable element {}: {e}", "索单元 {}：{e}", m.id.0));
         }
@@ -807,6 +807,7 @@ impl EditModel {
                 max_iterations: ctl.max_iterations,
                 tolerance: ctl.tolerance,
                 beam_geometric: ctl.beam_geometric,
+                vertical_axis: crate::edit_model::VERTICAL_AXIS,
             };
             let r = solve_cable_nonlinear(&fm, &cables, &opts).map_err(|e| trf!("nonlinear case '{name}': {e}", "非线性工况“{name}”：{e}"))?;
             // Full-model result in model member order.
@@ -969,9 +970,9 @@ fn set_section(m: &mut EditModel, id: MemberId, s: &[f64; 6], density: f64) -> R
     m.set_member_density(id, density)
 }
 
-/// Build a two-pylon cable-stayed bridge (single cable plane z = 0).
+/// Build a two-pylon cable-stayed bridge (single cable plane y = 0, Z up).
 ///
-/// Deck along +X at y = 0 from 0 to `2·side + main`; pylons at `side` and
+/// Deck along +X at z = 0 from 0 to `2·side + main`; pylons at `side` and
 /// `side + main`; cable anchors on the deck every `side / n` (side span)
 /// and `main / (2n)` (main span).  Load cases: `DL` (self weight), `SIDL`,
 /// and one unit-pretension case per symmetric cable group (`PT-S1…n` side
@@ -1019,7 +1020,7 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
     let mut cable_groups: Vec<Vec<MemberId>> = vec![Vec::new(); 2 * n];
     let mut stage_cables: Vec<Vec<MemberId>> = vec![Vec::new(); n];
     for (pi, &px) in [px1, px2].iter().enumerate() {
-        let base = m.add_node(px, -p.pylon_below, 0.0)?;
+        let base = m.add_node(px, 0.0, -p.pylon_below)?;
         m.set_support(base, SupportSpec::fixed())?;
         let mut hs: Vec<f64> = anchor_h.clone();
         hs.sort_by(f64::total_cmp);
@@ -1027,7 +1028,7 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
         let mut prev = base;
         let mut at: Vec<(f64, NodeId)> = Vec::new();
         for &h in &hs {
-            let nd = m.add_node(px, h, 0.0)?;
+            let nd = m.add_node(px, 0.0, h)?;
             let e = m.add_member(prev, nd)?;
             set_section(&mut m, e, &p.pylon, p.pylon_density)?;
             at.push((h, nd));
@@ -1041,7 +1042,8 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
         // of a stage would rotate about the common anchor of its first
         // cable pair (mechanism).
         let di = xs.iter().position(|x| (x - px).abs() < 1e-9).unwrap_or(0);
-        m.set_support(deck[di], SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(0.0), p.deck_pylon_fixed.then_some(0.0)]))?;
+        // Free (bearing) rotation: Ry = in-plane bending of the deck.
+        m.set_support(deck[di], SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), p.deck_pylon_fixed.then_some(0.0), Some(0.0)]))?;
         for k in 0..n {
             let anchor = at.iter().find(|(h, _)| (h - anchor_h[k]).abs() < 1e-6).map(|x| x.1).unwrap_or(prev);
             // Outward k: deck index offset (k + 1) from the pylon.
@@ -1080,17 +1082,17 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
     // Left-half anchors: side-span anchors of pylon 1 and main-span anchors
     // up to midspan.
     let di1 = n + 1;
-    // "Zero displacement" targets: main-span anchors dy = 0, pylon-top
-    // dx = 0 (backstays balance the pylon), side-span anchors |dy| ≤ tol;
+    // "Zero displacement" targets: main-span anchors dz = 0, pylon-top
+    // dx = 0 (backstays balance the pylon), side-span anchors |dz| ≤ tol;
     // factors ≥ 0.  Square objective Σx².
     let tol = p.ulf_side_tolerance;
     let mut cons = Vec::new();
     for k in 0..n {
-        cons.push(UlfConstraintDef { name: format!("dy main {}", k + 1), kind: 0, id: deck[di1 + k + 1].0, comp: 1, bound: 0, ..Default::default() });
+        cons.push(UlfConstraintDef { name: format!("dz main {}", k + 1), kind: 0, id: deck[di1 + k + 1].0, comp: 2, bound: 0, ..Default::default() });
     }
     cons.push(UlfConstraintDef { name: "dx pylon top".into(), kind: 0, id: pylon_tops[0].0, comp: 0, bound: 0, ..Default::default() });
     for k in 0..n {
-        cons.push(UlfConstraintDef { name: format!("dy side {}", k + 1), kind: 0, id: deck[di1 - (k + 1)].0, comp: 1, bound: 3, v1: -tol, v2: tol, ..Default::default() });
+        cons.push(UlfConstraintDef { name: format!("dz side {}", k + 1), kind: 0, id: deck[di1 - (k + 1)].0, comp: 2, bound: 3, v1: -tol, v2: tol, ..Default::default() });
     }
     for e in cable_groups.iter().flatten() {
         cons.push(UlfConstraintDef { name: format!("T cable {}", e.0), kind: 3, id: e.0, bound: 2, v1: p.ulf_min_cable_force, ..Default::default() });
@@ -1296,10 +1298,10 @@ pub fn suspension_wizard(p: &SuspensionInput) -> Result<EditModel, EditError> {
     // Towers.
     let mut tops = Vec::new();
     for (k, &tx) in [0.0, p.main_span].iter().enumerate() {
-        let b = m.add_node(tx, -p.tower_below, 0.0)?;
+        let b = m.add_node(tx, 0.0, -p.tower_below)?;
         m.set_support(b, SupportSpec::fixed())?;
-        let mid = m.add_node(tx, top * 0.5, 0.0)?;
-        let t = m.add_node(tx, top, 0.0)?;
+        let mid = m.add_node(tx, 0.0, top * 0.5)?;
+        let t = m.add_node(tx, 0.0, top)?;
         for (a, c) in [(b, mid), (mid, t)] {
             let e = m.add_member(a, c)?;
             set_section(&mut m, e, &p.tower, 2600.0)?;
@@ -1314,7 +1316,7 @@ pub fn suspension_wizard(p: &SuspensionInput) -> Result<EditModel, EditError> {
     // Main cable nodes at the hanger stations.
     let mut cab_nodes = vec![tops[0]];
     for i in 1..nh {
-        cab_nodes.push(m.add_node(xs[i], top + ys[i], 0.0)?);
+        cab_nodes.push(m.add_node(xs[i], 0.0, top + ys[i])?);
     }
     cab_nodes.push(tops[1]);
     let ea = p.cable_e * p.cable_area;

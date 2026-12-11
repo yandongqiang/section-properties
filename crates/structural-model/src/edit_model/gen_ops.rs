@@ -314,7 +314,8 @@ pub fn curve_points(a: Vec3, b: Vec3, rise: f64, up: Vec3, kind: CurveKind, n: u
     let s = rise.signum();
     Ok(crate::wizards::arch_points(&p)
         .into_iter()
-        .map(|q| add(a, add(scale(ex, q[0]), scale(ey, s * q[1]))))
+        // Arch points: span along x, rise along z (Z-up wizard frame).
+        .map(|q| add(a, add(scale(ex, q[0]), scale(ey, s * q[2]))))
         .collect())
 }
 

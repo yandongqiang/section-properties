@@ -91,8 +91,10 @@ pub struct TrafficLane {
     pub name: String,
     /// Element ids in travel order (continuous chain).
     pub members: Vec<u32>,
-    /// Eccentricity of the lane centre (m), positive to the `+Z` side of a
-    /// lane along `+X` (`t × up`, gravity −Y).
+    /// Eccentricity of the lane centre (m), positive to the `t × up` side
+    /// (`up` = +Z; for a lane along `+X` that is the `−Y` side).  Files of
+    /// format version ≤ 4 (Y-up, `+Z` side) keep their physical side when
+    /// rotated to Z-up on load.
     #[serde(default)]
     pub eccentricity: f64,
     /// Lane width (m) — display and lateral-distribution placeholder.
@@ -912,24 +914,24 @@ pub fn lane_point(lane: &LaneInfluence, s: f64) -> Option<[f64; 3]> {
         a.point[1] + t * (b.point[1] - a.point[1]),
         a.point[2] + t * (b.point[2] - a.point[2]),
     ];
-    // Offset: e·unit(t × up), up = +Y.
+    // Offset: e·unit(t × up), up = +Z.
     let first = &st[0];
     let last = &st[st.len() - 1];
     let mut dir = [
         last.point[0] - first.point[0],
+        last.point[1] - first.point[1],
         0.0,
-        last.point[2] - first.point[2],
     ];
     if (b.s - a.s) > 0.0 {
-        dir = [b.point[0] - a.point[0], 0.0, b.point[2] - a.point[2]];
+        dir = [b.point[0] - a.point[0], b.point[1] - a.point[1], 0.0];
     }
-    let n = [-dir[2], 0.0, dir[0]]; // dir × (0,1,0) = (−dz, 0, dx)
-    let nn = (n[0] * n[0] + n[2] * n[2]).sqrt();
+    let n = [dir[1], -dir[0], 0.0]; // dir × (0,0,1) = (dy, −dx, 0)
+    let nn = (n[0] * n[0] + n[1] * n[1]).sqrt();
     if nn > 1e-12 {
         Some([
             p[0] + lane.eccentricity * n[0] / nn,
-            p[1],
-            p[2] + lane.eccentricity * n[2] / nn,
+            p[1] + lane.eccentricity * n[1] / nn,
+            p[2],
         ])
     } else {
         Some(p)
@@ -943,7 +945,7 @@ impl EditModel {
     }
 
     /// Automatic span L0: the longest distance between consecutive nodes
-    /// with a vertical (Dy) restraint along the lanes; the lane length when
+    /// with a vertical (Dz) restraint along the lanes; the lane length when
     /// a lane has fewer than two.
     fn auto_span(&self, tables: &[&LaneInfluence]) -> f64 {
         let mut best = 0.0f64;
@@ -962,7 +964,7 @@ impl EditModel {
                 if let Some(n) = node
                     && self
                         .support(n)
-                        .is_some_and(|sp| sp.dof(structural_analysis::Dof3D::Uy).is_some())
+                        .is_some_and(|sp| sp.dof(structural_analysis::Dof3D::Uz).is_some())
                     && sup.last().is_none_or(|x| (x - s.s).abs() > 1e-9)
                 {
                     sup.push(s.s);
@@ -1028,7 +1030,7 @@ impl EditModel {
                 .lane_stations(&geo)
                 .map_err(|e| trf!("lane '{}': {e}", "车道“{}”：{e}", lane.name))?;
             let table = solver
-                .influence_table(&st, [0.0, -1.0, 0.0], lane.eccentricity)
+                .influence_table(&st, crate::edit_model::GRAVITY_DIR, lane.eccentricity)
                 .map_err(|e| trf!("lane '{}' influence lines: {e}", "车道“{}”影响线：{e}", lane.name))?;
             out.lanes.push(LaneInfluence {
                 id: lane.id,

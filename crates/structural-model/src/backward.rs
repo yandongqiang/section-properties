@@ -593,7 +593,7 @@ impl EditModel {
             let (apply_stage, remove_stage) = (site.stage - 1, site.stage);
             if s.counterweight {
                 for &t in &site.tips {
-                    let d = [0.0, -1.0, 0.0];
+                    let d = crate::edit_model::GRAVITY_DIR;
                     out.push((
                         ClosureAdjustment {
                             name: format!("counterweight node {}", nodes[t].id.0),
@@ -611,11 +611,12 @@ impl EditModel {
             if s.jacking && site.tips.len() == 2 {
                 let (a, b) = (site.tips[0], site.tips[1]);
                 let (na, nb) = (&nodes[a], &nodes[b]);
-                let (dx, dz) = (nb.x - na.x, nb.z - na.z);
-                let l = dx.hypot(dz);
+                // Horizontal (X–Y) jacking direction between the two tips.
+                let (dx, dy) = (nb.x - na.x, nb.y - na.y);
+                let l = dx.hypot(dy);
                 if l > 1e-9 {
-                    let d = [dx / l, 0.0, dz / l];
-                    let m = [-d[0], 0.0, -d[2]];
+                    let d = [dx / l, dy / l, 0.0];
+                    let m = [-d[0], -d[1], 0.0];
                     out.push((
                         ClosureAdjustment {
                             name: format!("jacking nodes {}–{}", na.id.0, nb.id.0),

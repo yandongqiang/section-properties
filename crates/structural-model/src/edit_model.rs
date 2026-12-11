@@ -20,6 +20,7 @@ pub use plates::{DEFAULT_PLATE_E, DEFAULT_PLATE_NU};
 mod ops;
 pub use gen_ops::{CurveKind, ProjectTarget, GEN_OP_ERRORS, curve_points};
 mod props;
+mod zup;
 
 pub use crate::properties::{MaterialId, SectionId};
 
@@ -40,16 +41,17 @@ const PARALLEL_TOL: f64 = 1e-8;
 
 // ── Element local-axis convention (Civil NX ECS) ───────────────────────
 //
-// The app's global vertical is **+Y** (self weight acts along −Y).  Element
-// local axes follow the Midas Civil NX element coordinate system with that
-// vertical:
+// The app's global vertical is **+Z** (self weight acts along −Z), as in
+// Midas Civil NX (format version 5; files of versions 1–4 were Y-up and are
+// rotated on load, see [`crate::zup`]).  Element local axes follow the Civil
+// NX element coordinate system:
 //
 // * local x runs from node i to node j;
 // * local z is parallel to the section depth (H), local y to its width, so
 //   the section strong axis is local y and `Iy` (= crate `Ixx`) is the
 //   strong-axis second moment;
 // * β = 0 for a non-vertical element puts local z in the vertical plane
-//   through local x, pointing up; for a vertical element (x ∥ Y) local z is
+//   through local x, pointing up; for a vertical element (x ∥ Z) local z is
 //   global +X.  β rotates local z about local x (right-hand rule);
 // * local y = z × x.
 //
@@ -57,8 +59,14 @@ const PARALLEL_TOL: f64 = 1e-8;
 // local x-y plane (z = x × ref).  The stored `ref_vec` is that solver
 // vector, so [`civil_nx_ref_vec`] returns the Civil NX local y.
 
-/// Global vertical (unit) of the app's world.
-pub const GLOBAL_UP: [f64; 3] = [0.0, 1.0, 0.0];
+/// Global vertical (unit) of the app's world: +Z (Civil NX convention).
+pub const GLOBAL_UP: [f64; 3] = [0.0, 0.0, 1.0];
+
+/// Index of the vertical global axis / translational DOF (`2` = Z).
+pub const VERTICAL_AXIS: usize = 2;
+
+/// Unit gravity direction (−Z).
+pub const GRAVITY_DIR: [f64; 3] = [0.0, 0.0, -1.0];
 
 fn v_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -184,13 +192,13 @@ pub struct EditMember {
 /// Loads are stored *in* the case they were created in, so the model can
 /// hold any number of mutually-exclusive patterns (dead, live, wind, …)
 /// exactly like MIDAS Gen's static load cases.  A case optionally carries
-/// the members' **self weight** (converted to global `-Y` line loads), the
+/// the members' **self weight** (converted to global `-Z` line loads), the
 /// usual home for which is the dead-load case.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditLoadCase {
     pub id: LoadCaseId,
     pub name: String,
-    /// Include member self weight (`density × g × A`) as global `-Y` loads.
+    /// Include member self weight (`density × g × A`) as global `-Z` loads.
     pub self_weight: bool,
 }
 
@@ -1527,7 +1535,7 @@ impl EditModel {
 
     /// Toggle the self-weight option on a load case.
     ///
-    /// When enabled, solving that case adds `density × g × A` global `-Y`
+    /// When enabled, solving that case adds `density × g × A` global `-Z`
     /// line loads on every member (converted exactly into the member's local
     /// qx/qy/qz components).
     pub fn set_case_self_weight(&mut self, id: LoadCaseId, on: bool) -> Result<(), EditError> {
@@ -2407,7 +2415,7 @@ impl EditModel {
             }
         }
 
-        // Self weight: a global −Y line load of `w = ρ·g·A` per member length,
+        // Self weight: a global −Z line load of `w = ρ·g·A` per member length,
         // resolved into the member's (constant) local axes.  For a vertical
         // member this degenerates to a pure axial load, which is correct.
         if case_def.self_weight {
@@ -2418,15 +2426,14 @@ impl EditModel {
                 let idx = *member_id_to_idx
                     .get(&member.id)
                     .ok_or(EditError::MemberNotFound(member.id))?;
-                let gravity = [0.0, -1.0, 0.0];
-                self.add_self_weight(&mut model, idx, member, node_i, gravity)?;
+                self.add_self_weight(&mut model, idx, member, node_i, GRAVITY_DIR)?;
             }
         }
 
         Ok(model)
     }
 
-    /// P8: self-weight member loads (global −Y) of every member, in model
+    /// P8: self-weight member loads (global −Z) of every member, in model
     /// member order (indices of the frame model).
     pub fn self_weight_member_loads(
         &self,
@@ -2443,7 +2450,7 @@ impl EditModel {
                 .node(member.node_i)
                 .ok_or(EditError::NodeNotFound(member.node_i))?;
             let before = model.member_loads().len();
-            self.add_self_weight(&mut model, idx, member, node_i, [0.0, -1.0, 0.0])?;
+            self.add_self_weight(&mut model, idx, member, node_i, GRAVITY_DIR)?;
             out.push(model.member_loads()[before..].to_vec());
         }
         Ok(out)
@@ -2452,7 +2459,7 @@ impl EditModel {
     /// Append one member's self-weight line load to a `FrameModel3D`.
     ///
     /// Private helper for [`to_frame_model_for_case`](Self::to_frame_model_for_case):
-    /// mirrors `FrameElement3D::local_axes` to resolve the global `−Y` load
+    /// mirrors `FrameElement3D::local_axes` to resolve the global gravity load
     /// into local `q` components, so the magnitude a solver sees is exactly
     /// `ρ·g·A` per unit length.  Returns silently when the member's local
     /// axes are degenerate (mirrored ref vec); the analysis itself would
@@ -3885,22 +3892,22 @@ mod tests {
         sw.set_support(a, SupportSpec::fixed()).unwrap();
         sw.set_case_self_weight(LoadCaseId(0), true).unwrap();
 
-        // Self weight of the member: ρ·g·A·L (N) pointing −Y.
+        // Self weight of the member: ρ·g·A·L (N) pointing −Z.
         let weight = DEFAULT_DENSITY * GRAVITY * sw.member(mem).unwrap().section.area() * 2.0;
         let sw_res = sw.to_frame_model().unwrap().solve().unwrap();
-        let fy_reaction = sw_res.reactions[1];
+        let fy_reaction = sw_res.reactions[2];
         assert!(
             (fy_reaction - weight).abs() / weight < 1e-12,
             "vertical reaction {fy_reaction} should equal the weight {weight}"
         );
 
         // The same deflected shape results from the equivalent explicit
-        // load: a uniform −Y line load of w = ρ·g·A (N/m).
+        // load: a uniform −Z line load of w = ρ·g·A (N/m).
         let w = DEFAULT_DENSITY * GRAVITY * sw.member(mem).unwrap().section.area();
         let mut manual = sw.clone();
         manual.set_case_self_weight(LoadCaseId(0), false).unwrap();
         manual
-            // Civil NX β = 0: local z = +Y (up), so downward is −qz.
+            // Civil NX β = 0: local z = +Z (up), so downward is −qz.
             .set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, 0.0, -w))
             .unwrap();
         let manual_res = manual.to_frame_model().unwrap().solve().unwrap();
@@ -3913,14 +3920,14 @@ mod tests {
         }
 
         // Analytic tip deflection: δ = w·L⁴ / (8·E·I) — the load resolves
-        // onto the strong axis (local z = +Y up, local y = −Z) so the
+        // onto the strong axis (local z = +Z up, local y = +Y) so the
         // governing inertia is `iy`.
         let iy = sw.member(mem).unwrap().section.iy();
         let e = sw.member(mem).unwrap().section.E();
         let analytic = w * (2.0_f64).powi(4) / (8.0 * e * iy);
-        // Node B (index 1) is the free tip; its global-Y displacement sits
-        // at DOF index 6·1 + 1.
-        let tip_uy = sw_res.displacements[7];
+        // Node B (index 1) is the free tip; its global-Z displacement sits
+        // at DOF index 6·1 + 2.
+        let tip_uy = sw_res.displacements[8];
         assert!(
             (tip_uy.abs() - analytic).abs() / analytic < 1e-9,
             "tip deflection {tip_uy} vs analytic {analytic}"
@@ -3931,11 +3938,11 @@ mod tests {
 
     #[test]
     fn self_weight_of_inclined_member_balances() {
-        // A 45° rafter: self weight is still global −Y, so the vertical
+        // A 45° rafter: self weight is still global −Z, so the vertical
         // components of the two support reactions must add up to the weight.
         let mut m = EditModel::new();
         let a = m.add_node(0.0, 0.0, 0.0).unwrap();
-        let b = m.add_node(3.0, 3.0, 0.0).unwrap();
+        let b = m.add_node(3.0, 0.0, 3.0).unwrap();
         let mem = m.add_member(a, b).unwrap();
         m.set_support(a, SupportSpec::fixed()).unwrap();
         m.set_support(b, SupportSpec::fixed()).unwrap();
@@ -3943,7 +3950,7 @@ mod tests {
 
         let weight = m.member_self_weight(mem).unwrap();
         let res = m.to_frame_model().unwrap().solve().unwrap();
-        let ry = res.reactions[1] + res.reactions[6 + 1];
+        let ry = res.reactions[2] + res.reactions[6 + 2];
         assert!(
             (ry - weight).abs() / weight < 1e-12,
             "ΣRy {ry} should equal weight {weight}"
@@ -4183,8 +4190,8 @@ mod tests {
         // qL³/(24 E I) at the free support.
         let mut m = EditModel::new();
         let a = m.add_node(0.0, 0.0, 0.0).unwrap();
-        let b = m.add_node(0.0, 4.0, 0.0).unwrap();
-        let c = m.add_node(6.0, 4.0, 0.0).unwrap();
+        let b = m.add_node(0.0, 0.0, 4.0).unwrap();
+        let c = m.add_node(6.0, 0.0, 4.0).unwrap();
         m.add_member(a, b).unwrap(); // column
         let beam = m.add_member(b, c).unwrap();
         // Pin the beam at the joint B (all three rotations released); the
@@ -4208,7 +4215,8 @@ mod tests {
         let e = m.member(beam).unwrap().section.E();
         let theta = 800.0 * 6.0_f64.powi(3) / (24.0 * e * iy);
         // Node C is the second node (index 2).
-        let rz_c = res.displacements[2 * 6 + Dof3D::Rz.index()];
+        // In-plane (X–Z) rotation: about −Y (Z-up), i.e. θ = −Ry.
+        let rz_c = -res.displacements[2 * 6 + Dof3D::Ry.index()];
         assert!(
             (rz_c - theta).abs() / theta < 5e-4,
             "theta_C = {rz_c} vs {theta}"

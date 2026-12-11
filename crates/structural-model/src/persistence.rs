@@ -34,7 +34,15 @@ use structural_analysis::FrameSection3D;
 /// Version 4 adds load cases, load combinations, per-member density and
 /// case-tagged loads.  Versions 1–3 remain loadable: every legacy load is
 /// migrated into load case 0 (`DL`) and members default to steel density.
-pub const CURRENT_FORMAT_VERSION: u32 = 4;
+///
+/// Version 5 (2026-12-11) has the same layout as version 4 but a **Z-up**
+/// global system (gravity −Z, as Civil NX).  Files of versions 1–4 were
+/// Y-up and are rotated on load (see [`crate::zup`]);
+/// [`LoadedProject::converted_from_y_up`] tells the GUI to show a notice.
+pub const CURRENT_FORMAT_VERSION: u32 = 5;
+
+/// Last format version written with the old Y-up global system.
+pub const LAST_Y_UP_FORMAT_VERSION: u32 = 4;
 
 // ── DTO types ────────────────────────────────────────────────────────
 
@@ -1487,6 +1495,8 @@ fn validate_dto(dto: &ModelFileV1) -> Result<(), PersistenceError> {
 pub struct LoadedProject {
     pub model: EditModel,
     pub section: Option<SectionDef>,
+    /// The file was Y-up (format ≤ 4) and the model has been rotated to Z-up.
+    pub converted_from_y_up: bool,
 }
 
 /// Serialize an EditModel to a JSON string (no section state).
@@ -1525,6 +1535,17 @@ pub fn deserialize_project(json: &str) -> Result<EditModel, PersistenceError> {
 /// Version 1 and 2 files carry no section state; version 3 files may or may
 /// not (the field is optional), so both old-style and new-style payloads load.
 pub fn deserialize_loaded_project(json: &str) -> Result<LoadedProject, PersistenceError> {
+    let (mut loaded, version) = deserialize_raw(json)?;
+    if version <= LAST_Y_UP_FORMAT_VERSION {
+        crate::zup::convert_y_up_model(&mut loaded.model);
+        loaded.converted_from_y_up = true;
+    }
+    Ok(loaded)
+}
+
+/// Parse without the Y-up → Z-up conversion: `(project, format version)`.
+/// Test and migration helper; the model is in the file's own convention.
+pub fn deserialize_raw(json: &str) -> Result<(LoadedProject, u32), PersistenceError> {
     #[derive(Deserialize)]
     struct VersionProbe {
         format_version: u32,
@@ -1537,34 +1558,38 @@ pub fn deserialize_loaded_project(json: &str) -> Result<LoadedProject, Persisten
         1 => {
             let file: ProjectFileV1 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
-            Ok(LoadedProject {
+            Ok((LoadedProject {
                 model: dto_to_model(&file.model)?,
                 section: None,
-            })
+                converted_from_y_up: false,
+            }, 1))
         }
         2 => {
             let file: ProjectFileV2 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
-            Ok(LoadedProject {
+            Ok((LoadedProject {
                 model: dto_v2_to_model(&file.model)?,
                 section: None,
-            })
+                converted_from_y_up: false,
+            }, 2))
         }
         3 => {
             let file: ProjectFileV3 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
-            Ok(LoadedProject {
+            Ok((LoadedProject {
                 model: dto_v3_to_model(&file.model)?,
                 section: file.section,
-            })
+                converted_from_y_up: false,
+            }, 3))
         }
-        4 => {
+        4 | 5 => {
             let file: ProjectFileV4 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
-            Ok(LoadedProject {
+            Ok((LoadedProject {
                 model: dto_v4_to_model(&file.model)?,
                 section: file.section,
-            })
+                converted_from_y_up: false,
+            }, probe.format_version))
         }
         found => Err(PersistenceError::UnsupportedVersion {
             found,
@@ -2018,7 +2043,7 @@ mod tests {
         .unwrap();
 
         let json = serialize_project(&m).unwrap();
-        assert!(json.contains("\"format_version\": 4"));
+        assert!(json.contains("\"format_version\": 5"));
         let back = deserialize_project(&json).unwrap();
 
         // Cases, loads, self-weight and combinations survive.

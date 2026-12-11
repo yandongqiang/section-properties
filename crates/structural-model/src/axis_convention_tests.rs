@@ -1,7 +1,7 @@
-//! Element local-axis convention (Civil NX ECS, global vertical +Y).
+//! Element local-axis convention (Civil NX ECS, global vertical +Z).
 //!
 //! * β helpers round-trip and reproduce the Civil NX rules;
-//! * a simply supported beam under self weight (gravity −Y) deflects by
+//! * a simply supported beam under self weight (gravity −Z) deflects by
 //!   5qL⁴/(384·E·I) with I = the section's horizontal-axis inertia (`Iy`,
 //!   crate `Ixx`) for every section source — DB, User, Value, PSC,
 //!   Tapered (prismatic limit) — through EditModel → FrameModel3D;
@@ -35,25 +35,25 @@ fn axes(dir: [f64; 3], r: [f64; 3]) -> ([f64; 3], [f64; 3], [f64; 3]) {
 
 #[test]
 fn beta_zero_puts_local_z_up_on_horizontal_and_inclined_members() {
-    for dir in [[1.0, 0.0, 0.0], [0.0, 0.0, -3.0], [2.0, 1.0, 0.5], [-1.0, -0.4, 2.0]] {
+    for dir in [[1.0, 0.0, 0.0], [0.0, 3.0, 0.0], [2.0, -0.5, 1.0], [-1.0, -2.0, -0.4]] {
         let r = civil_nx_ref_vec(dir, 0.0).unwrap();
         let (x, y, z) = axes(dir, r);
         // z lies in the vertical plane through x (z ⊥ horizontal normal)…
         let h = unit(cross(GLOBAL_UP, x));
         assert!(z.iter().zip(h).map(|(a, b)| a * b).sum::<f64>().abs() < 1e-12, "{dir:?}");
         // … and points up; y is horizontal.
-        assert!(z[1] > 0.0, "{dir:?}: z = {z:?}");
-        assert!(y[1].abs() < 1e-12, "{dir:?}: y = {y:?}");
+        assert!(z[2] > 0.0, "{dir:?}: z = {z:?}");
+        assert!(y[2].abs() < 1e-12, "{dir:?}: y = {y:?}");
         assert!(civil_nx_beta(dir, r).unwrap().abs() < 1e-9);
     }
-    // Horizontal member along +X: z = +Y, y = −Z.
+    // Horizontal member along +X: z = +Z, y = +Y.
     let (_, y, z) = axes([1.0, 0.0, 0.0], civil_nx_ref_vec([1.0, 0.0, 0.0], 0.0).unwrap());
-    assert!(close3(z, [0.0, 1.0, 0.0]) && close3(y, [0.0, 0.0, -1.0]));
+    assert!(close3(z, [0.0, 0.0, 1.0]) && close3(y, [0.0, 1.0, 0.0]));
 }
 
 #[test]
 fn beta_zero_on_vertical_members_puts_local_z_on_global_x() {
-    for dir in [[0.0, 4.0, 0.0], [0.0, -2.0, 0.0]] {
+    for dir in [[0.0, 0.0, 4.0], [0.0, 0.0, -2.0]] {
         let (_, _, z) = axes(dir, civil_nx_ref_vec(dir, 0.0).unwrap());
         assert!(close3(z, [1.0, 0.0, 0.0]), "{dir:?}: z = {z:?}");
     }
@@ -61,7 +61,7 @@ fn beta_zero_on_vertical_members_puts_local_z_on_global_x() {
 
 #[test]
 fn beta_rotates_about_local_x_and_round_trips() {
-    let dir = [3.0, 0.5, -1.0];
+    let dir = [3.0, 1.0, 0.5];
     let (x, _, z0) = axes(dir, civil_nx_ref_vec(dir, 0.0).unwrap());
     for b in [-170.0, -90.0, -30.0, 15.0, 90.0, 135.0, 180.0] {
         let r = civil_nx_ref_vec(dir, b).unwrap();
@@ -73,12 +73,13 @@ fn beta_rotates_about_local_x_and_round_trips() {
         let s: f64 = cross(z0, z).iter().zip(x).map(|(a, b)| a * b).sum();
         assert!((c - b.to_radians().cos()).abs() < 1e-12 && (s - b.to_radians().sin()).abs() < 1e-12);
     }
-    // The pre-Civil-NX default +Z on a +X member is β = 180° (z down).
-    assert!((civil_nx_beta([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]).unwrap() - 180.0).abs() < 1e-9);
+    // The pre-Civil-NX default (Y-up ref +Z, rotated to Z-up: −Y) on a +X
+    // member is β = 180° (z down).
+    assert!((civil_nx_beta([1.0, 0.0, 0.0], [0.0, -1.0, 0.0]).unwrap() - 180.0).abs() < 1e-9);
 }
 
 /// Simply supported beam (two elements, L = 8 m along +X) under self weight
-/// only; returns (midspan uy, analytic −5wL⁴/(384EI_y), Iy, Iz).
+/// only; returns (midspan uz, analytic −5wL⁴/(384EI_y), Iy, Iz).
 fn simply_supported_gravity(shape: SectionShape) -> (f64, f64, f64, f64) {
     let l = 8.0;
     let mut m = EditModel::new();
@@ -89,7 +90,7 @@ fn simply_supported_gravity(shape: SectionShape) -> (f64, f64, f64, f64) {
     let e2 = m.add_member(c, b).unwrap();
     let sid = m.add_section("S", shape).unwrap();
     m.assign_properties(&[e1, e2], None, Some(sid)).unwrap();
-    // Pin + roller in the vertical (X-Y) plane; out-of-plane and twist held.
+    // Pin + roller in the vertical (X-Z) plane; out-of-plane and twist held.
     m.set_support(a, SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), None, None]))
         .unwrap();
     m.set_support(b, SupportSpec::custom([None, Some(0.0), Some(0.0), Some(0.0), None, None]))
@@ -100,7 +101,7 @@ fn simply_supported_gravity(shape: SectionShape) -> (f64, f64, f64, f64) {
     let (e, area, iy, iz) = (mem.section.E(), mem.section.area(), mem.section.iy(), mem.section.iz());
     let w = mem.density * G * area;
     let analytic = -5.0 * w * l.powi(4) / (384.0 * e * iy);
-    (res.displacements[6 + 1], analytic, iy, iz)
+    (res.displacements[6 + 2], analytic, iy, iz)
 }
 
 fn check(name: &str, shape: SectionShape, strong_is_iy: bool) {
@@ -172,8 +173,10 @@ fn change_element_parameters_sets_beta_and_flips_local_loads_direction() {
 fn legacy_plus_z_reference_vector_is_kept_and_noted() {
     // A pre-convention file: horizontal member with ref_vec +Z.
     let json = r#"{"format_version":3,"model":{"next_node_id":2,"next_member_id":1,"nodes":[{"id":0,"x":0.0,"y":0.0,"z":0.0},{"id":1,"x":3.0,"y":0.0,"z":0.0}],"members":[{"id":0,"node_i":0,"node_j":1,"ref_vec":[0.0,0.0,1.0],"e":200e9,"g":80e9,"area":1e-3,"iy":2e-6,"iz":1e-6,"j":3e-6}],"supports":[],"nodal_loads":[],"member_uniform_loads":[],"member_point_loads":[]}}"#;
+    // Y-up file: rotated to Z-up on load, the old +Z reference becomes −Y
+    // (same physical local axes, still β = 180°).
     let m = crate::persistence::deserialize_project(json).unwrap();
-    assert_eq!(m.member_ref_vec(MemberId(0)).unwrap(), [0.0, 0.0, 1.0]);
+    assert_eq!(m.member_ref_vec(MemberId(0)).unwrap(), [0.0, -1.0, 0.0]);
     assert!((m.member_beta(MemberId(0)).unwrap() - 180.0).abs() < 1e-9);
     let note = m.axis_convention_note().expect("note");
     assert!(note.contains("β = 180°") && note.contains("unchanged"), "{note}");

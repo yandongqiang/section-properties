@@ -1157,7 +1157,7 @@ pub fn shear_positions(
         .filter(|(n, _, _)| {
             model
                 .support(crate::edit_model::NodeId(*n))
-                .is_some_and(|s| s.dof(Dof3D::Uy).is_some())
+                .is_some_and(|s| s.dof(Dof3D::Uz).is_some())
         })
         .map(|(_, x, _)| *x)
         .collect();

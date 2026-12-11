@@ -1567,11 +1567,11 @@ mod tests {
             .nodes()
             .iter()
             .rev()
-            .find(|n| n.y > 0.0)
+            .find(|n| n.z > 0.0)
             .map(|n| n.id)
             .expect("portal has elevated nodes");
         m.set_active_case(ll).unwrap();
-        m.set_nodal_load(top_right, NodalLoadSpec::new(0.0, -3e3, 0.0, 0.0, 0.0, 0.0))
+        m.set_nodal_load(top_right, NodalLoadSpec::new(0.0, 0.0, -3e3, 0.0, 0.0, 0.0))
             .unwrap();
         // Leave the model viewing its default case (the active case is view
         // state, not data).
