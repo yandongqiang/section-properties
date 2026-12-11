@@ -67,6 +67,68 @@ pub fn solve_ulf(
     if objective == UlfObjective::Square {
         return solve_unknown_load_factors(weights, bounds, constraints);
     }
+    match solve_ulf_simplex(objective, weights, bounds, constraints) {
+        // The dense simplex can break down numerically on badly scaled
+        // data (the cable-stayed wizard's displacement rows ~1e-6 against
+        // force rows ~1e10); `MaxAbs` then falls back to a bisection on
+        // the bound t with the (robust) LDP/NNLS feasibility check.
+        Err(e) if objective == UlfObjective::MaxAbs => max_abs_by_bisection(weights, bounds, constraints).ok_or(e),
+        r => r,
+    }
+}
+
+/// `min max wᵢ·|xᵢ|` by bisection on `t`: feasible iff the QP with the
+/// extra bounds `|xᵢ| ≤ t / wᵢ` is feasible.  Starts from the `Square`
+/// optimum (feasible, gives the upper bound); relative accuracy 1e-12.
+fn max_abs_by_bisection(
+    weights: &[f64],
+    bounds: &[(Option<f64>, Option<f64>)],
+    constraints: &[UlfConstraint],
+) -> Option<UlfSolution> {
+    let start = solve_unknown_load_factors(weights, bounds, constraints).ok()?;
+    if violated(constraints, &start.factors) {
+        return None;
+    }
+    let tmax = |x: &[f64]| weights.iter().zip(x).map(|(w, x)| w * x.abs()).fold(0.0, f64::max);
+    let try_t = |t: f64| -> Option<Vec<f64>> {
+        let b: Vec<(Option<f64>, Option<f64>)> = bounds
+            .iter()
+            .zip(weights)
+            .map(|(&(lo, hi), w)| {
+                let c = t / w;
+                (Some(lo.map_or(-c, |l| l.max(-c))), Some(hi.map_or(c, |h| h.min(c))))
+            })
+            .collect();
+        if b.iter().any(|(l, h)| l.unwrap() > h.unwrap()) {
+            return None;
+        }
+        let r = solve_unknown_load_factors(weights, &b, constraints).ok()?;
+        (!violated(constraints, &r.factors)).then_some(r.factors)
+    };
+    let (mut lo, mut hi) = (0.0f64, tmax(&start.factors));
+    let mut best = start.factors;
+    let mut iterations = 0;
+    while hi - lo > 1e-12 * hi && iterations < 200 {
+        iterations += 1;
+        let mid = 0.5 * (lo + hi);
+        match try_t(mid) {
+            Some(x) => {
+                hi = tmax(&x).min(mid);
+                best = x;
+            }
+            None => lo = mid,
+        }
+    }
+    let responses = constraints.iter().map(|c| c.base + c.coeffs.iter().zip(&best).map(|(a, x)| a * x).sum::<f64>()).collect();
+    Some(UlfSolution { objective: tmax(&best), factors: best, responses, iterations })
+}
+
+fn solve_ulf_simplex(
+    objective: UlfObjective,
+    weights: &[f64],
+    bounds: &[(Option<f64>, Option<f64>)],
+    constraints: &[UlfConstraint],
+) -> Result<UlfSolution, FemError> {
     if bounds.len() != weights.len() || constraints.iter().any(|c| c.coeffs.len() != weights.len()) {
         return Err(FemError::InvalidInput("unknown load factor: inconsistent sizes".into()));
     }
