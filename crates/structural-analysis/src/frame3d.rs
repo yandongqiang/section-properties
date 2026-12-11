@@ -178,6 +178,10 @@ pub struct FrameSection3D {
     iy: f64,
     iz: f64,
     j: f64,
+    /// Effective shear areas `(Asy, Asz)` for shear along local y / z
+    /// (Civil NX *Effective Shear Area*).  `0` = shear-rigid in that
+    /// direction (Euler–Bernoulli), the default.
+    shear: [f64; 2],
 }
 
 impl FrameSection3D {
@@ -196,7 +200,36 @@ impl FrameSection3D {
             iy,
             iz,
             j,
+            shear: [0.0; 2],
         })
+    }
+
+    /// The same section with effective shear areas `asy` (shear along local
+    /// y, bending about z) and `asz` (shear along local z, bending about
+    /// y): Timoshenko beam in those directions.  `0` keeps a direction
+    /// shear-rigid (Euler–Bernoulli), as Civil NX does for omitted areas.
+    ///
+    /// # Errors
+    ///
+    /// [`FemError::InvalidInput`] for a negative or non-finite area.
+    pub fn with_shear_areas(mut self, asy: f64, asz: f64) -> Result<Self, FemError> {
+        for (label, v) in [("shear area Asy", asy), ("shear area Asz", asz)] {
+            if !v.is_finite() || v < 0.0 {
+                return Err(FemError::InvalidInput(format!("{label} must be finite and ≥ 0, got {v}")));
+            }
+        }
+        self.shear = [asy, asz];
+        Ok(self)
+    }
+
+    /// Effective shear areas `(Asy, Asz)` (`0` = shear-rigid).
+    pub fn shear_areas(&self) -> [f64; 2] {
+        self.shear
+    }
+
+    /// Does the section carry shear flexibility in any direction?
+    pub fn shear_flexible(&self) -> bool {
+        self.shear.iter().any(|a| *a > 0.0)
     }
 
     fn validate_params(
@@ -677,6 +710,11 @@ impl FrameElement3D {
 
         if let Some(taper) = self.taper {
             return tapered_local_stiffness(&self.section, &taper, L);
+        }
+        if self.section.shear_flexible() {
+            // Timoshenko: exact stiffness from the integrated cantilever
+            // flexibility (bending + shear), as for tapered members.
+            return tapered_local_stiffness(&self.section, &Taper3D::prismatic(self.section), L);
         }
 
         let E = self.section.E;
@@ -2832,6 +2870,28 @@ pub struct Taper3D {
     pub var_z: TaperVariation,
 }
 
+impl Taper3D {
+    /// A "taper" with identical end sections (used to route shear-flexible
+    /// prismatic members through the exact flexibility formulation).
+    pub fn prismatic(section: FrameSection3D) -> Self {
+        Self { section_j: section, var_y: TaperVariation::Linear, var_z: TaperVariation::Linear }
+    }
+}
+
+/// Shear rigidities `(G·Asy, G·Asz)` at `ξ` (areas linear between the
+/// ends); `None` for a direction that is shear-rigid at either end.
+fn taper_shear_rigidities(si: &FrameSection3D, t: &Taper3D, xi: f64) -> [Option<f64>; 2] {
+    let sj = &t.section_j;
+    let mut out = [None; 2];
+    for (k, o) in out.iter_mut().enumerate() {
+        let (a, b) = (si.shear[k], sj.shear[k]);
+        if a > 0.0 && b > 0.0 {
+            *o = Some(si.G * (a + (b - a) * xi));
+        }
+    }
+    out
+}
+
 /// Section rigidities `(EA, GJ, EIz, EIy)` at `ξ ∈ [0, 1]`.
 fn taper_rigidities(si: &FrameSection3D, t: &Taper3D, xi: f64) -> [f64; 4] {
     let sj = &t.section_j;
@@ -2911,6 +2971,13 @@ fn tapered_flexibility(si: &FrameSection3D, t: &Taper3D, L: f64) -> [[f64; 6]; 6
                 for c in 0..6 {
                     v[a * 6 + c] += b[r][a] * b[r][c] / d[r];
                 }
+            }
+        }
+        // Timoshenko shear flexibility: Vy = Fy, Vz = Fz along the
+        // cantilever.
+        for (k, gas) in taper_shear_rigidities(si, t, x / L).into_iter().enumerate() {
+            if let Some(gas) = gas {
+                v[(k + 1) * 6 + k + 1] += 1.0 / gas;
             }
         }
         v
@@ -3116,6 +3183,11 @@ fn tapered_equivalent_loads(
                 v[a] += b[r][a] * s0[r] / d[r];
             }
         }
+        for (k, gas) in taper_shear_rigidities(si, t, x / L).into_iter().enumerate() {
+            if let Some(gas) = gas {
+                v[k + 1] += ll.tail(k + 1, L, x).0 / gas;
+            }
+        }
         v
     });
     let Ok(kjj) = invert6(&tapered_flexibility(si, t, L)) else {
@@ -3315,6 +3387,9 @@ impl FrameElement3D {
     pub fn equivalent_loads_local(&self, load: &FrameMemberLoad, L: f64) -> [f64; 12] {
         match &self.taper {
             Some(t) => tapered_equivalent_loads(&self.section, t, load, L),
+            None if self.section.shear_flexible() => {
+                tapered_equivalent_loads(&self.section, &Taper3D::prismatic(self.section), load, L)
+            }
             None => {
                 let s = &self.section;
                 let mut f = load.equivalent_nodal_loads_local(L);
