@@ -3475,4 +3475,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Shear centre y (from centroid)", "剪心 y（距形心）"),
     ("Shear centre z (from centroid)", "剪心 z（距形心）"),
     ("Iw (warping, m⁶)", "Iw（翘曲，m⁶）"),
+    ("Stress section (6.1.5)", "应力计算截面（6.1.5）"),
+    ("gross section (§6.1.5-3)", "毛截面（§6.1.5-3）"),
+    ("net section", "净截面"),
+    ("transformed section", "换算截面"),
+    ("§6.1.5: prestress on net, actions on transformed", "§6.1.5：预加力用净截面，作用用换算截面"),
+    ("verified: clause text — prestress and construction-stage actions on the net section (ducts deducted, rebar ×αEs), service actions after grouting on the transformed section (+ tendons ×αEp); shear stress uses the gross outline's static moment (partial)", "verified：条文原文 — 预加力及施工阶段作用采用净截面（扣除孔道，普通钢筋 ×αEs），压浆后使用阶段作用采用换算截面（+ 预应力钢筋 ×αEp）；剪应力采用毛截面轮廓的面积矩（partial）"),
+    ("user choice; files from before this option open with the gross section", "用户选择；此选项之前的文件打开时采用毛截面"),
 ];

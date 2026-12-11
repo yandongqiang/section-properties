@@ -428,6 +428,24 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
             "partial: textbook practice for post-tensioned members — CS Load source at the end of the tendon's stressing stage removed"
         }));
     });
+    theme::form_row(ui, lw, tr("Stress section (6.1.5)"), |ui| {
+        use design_codes::stage_section::{SECTION_BASIS, SECTION_BASIS_DEFAULT};
+        egui::ComboBox::from_id_salt("psc_section_basis")
+            .selected_text(trs(SECTION_BASIS[(p.section_basis as usize).min(3)]))
+            .show_ui(ui, |ui| {
+                for (k, l) in SECTION_BASIS.iter().enumerate() {
+                    ui.selectable_value(&mut p.section_basis, k as u8, trs(*l));
+                }
+            });
+        if reset(ui, p.section_basis != SECTION_BASIS_DEFAULT) {
+            p.section_basis = SECTION_BASIS_DEFAULT;
+        }
+        ui.label(theme::small(tr(if p.section_basis == 3 {
+            "verified: clause text — prestress and construction-stage actions on the net section (ducts deducted, rebar ×αEs), service actions after grouting on the transformed section (+ tendons ×αEp); shear stress uses the gross outline's static moment (partial)"
+        } else {
+            "user choice; files from before this option open with the gross section"
+        })));
+    });
     theme::form_row(ui, lw, tr("Shear positions (5.2.8)"), |ui| {
         ui.radio_value(&mut p.shear_positions, 0, tr("auto (clause positions)"));
         ui.radio_value(&mut p.shear_positions, 1, tr("every element end"));
