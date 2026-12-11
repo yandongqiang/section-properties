@@ -358,6 +358,12 @@ pub struct ValueSection {
     /// Overall depth / width, for drawing a placeholder outline only.
     pub depth: f64,
     pub width: f64,
+    /// Effective shear areas along member local y / z (m²); `0` = not
+    /// given (shear deformation neglected in that direction, as Civil NX).
+    #[serde(default)]
+    pub asy: f64,
+    #[serde(default)]
+    pub asz: f64,
 }
 
 impl Default for ValueSection {
@@ -369,6 +375,8 @@ impl Default for ValueSection {
             j: 2.0e-5,
             depth: 0.3,
             width: 0.2,
+            asy: 0.0,
+            asz: 0.0,
         }
     }
 }
@@ -727,6 +735,34 @@ pub struct SectionValues {
     pub cz: f64,
     pub depth: f64,
     pub width: f64,
+    /// Effective shear area for shear along member local y (m²): estimate
+    /// from [`shear_area_estimate`], or the warping FEM after *Refine*.
+    #[serde(default)]
+    pub asy: f64,
+    /// Effective shear area for shear along member local z (m²).
+    #[serde(default)]
+    pub asz: f64,
+    /// Warping constant `Iw` (m⁶); `0` until the warping FEM ran.
+    #[serde(default)]
+    pub iw: f64,
+    /// Shear centre relative to the centroid along member y / z (m); only
+    /// meaningful after the warping FEM ([`JMethod::Fem`]).
+    #[serde(default)]
+    pub sc_y: f64,
+    #[serde(default)]
+    pub sc_z: f64,
+}
+
+/// Results of the warping FEM (*Refine*): exact-in-the-limit torsion,
+/// warping and shear properties in member axes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FemSectionProps {
+    pub j: f64,
+    pub iw: f64,
+    pub sc_y: f64,
+    pub sc_z: f64,
+    pub asy: f64,
+    pub asz: f64,
 }
 
 // ── Geometry ────────────────────────────────────────────────────────────
@@ -1006,6 +1042,7 @@ fn integrate(section: &Section) -> Result<SectionValues, String> {
         cz: ymax - c.y,
         depth: ymax - ymin,
         width: xmax - xmin,
+        ..Default::default()
     })
 }
 
@@ -1024,6 +1061,9 @@ pub fn compute(shape: &SectionShape) -> Result<SectionValues, String> {
                 cz: v.depth / 2.0,
                 depth: v.depth,
                 width: v.width,
+                asy: v.asy.max(0.0),
+                asz: v.asz.max(0.0),
+                ..Default::default()
             })
         }
         SectionShape::Tapered { i, j, y_var, z_var } => {
@@ -1049,9 +1089,82 @@ pub fn compute(shape: &SectionShape) -> Result<SectionValues, String> {
             }
             v.j = j;
             v.j_method = m;
+            if let Some((asy, asz)) = shear_area_estimate(shape) {
+                v.asy = asy;
+                v.asz = asz;
+            }
             Ok(v)
         }
     }
+}
+
+/// Effective shear areas `(Asy, Asz)` (shear along member local y = section
+/// width, local z = section depth) by the usual engineering estimates:
+/// solid rectangle κ = 5/6, solid circle 0.9 A, thin tube A/2, webs carry
+/// the shear along the depth (`Σ h·tw`), flanges the shear along the width
+/// (`5/6 Σ b·tf`; box walls `2·b·tf`).  The warping FEM (*Refine*) replaces
+/// them with the exact energy-equivalent areas.  `None` for tapered.
+pub fn shear_area_estimate(shape: &SectionShape) -> Option<(f64, f64)> {
+    let k = 5.0 / 6.0;
+    let i_like = |h: f64, b: f64, tw: f64, tf: f64| (k * 2.0 * b * tf, h * tw);
+    match shape {
+        SectionShape::User(u) => Some(match *u {
+            UserShape::SolidRect { b, h } => (k * b * h, k * b * h),
+            UserShape::SolidCircle { d } => {
+                let a = std::f64::consts::PI * d * d / 4.0;
+                (0.9 * a, 0.9 * a)
+            }
+            UserShape::Pipe { d, t } => {
+                let a = std::f64::consts::PI * (d * d - (d - 2.0 * t).powi(2)) / 4.0;
+                (0.5 * a, 0.5 * a)
+            }
+            UserShape::Box { b, h, tw, tf } => (2.0 * b * tf, 2.0 * h * tw),
+            UserShape::I { h, b, tw, tf } | UserShape::Channel { h, b, tw, tf } => i_like(h, b, tw, tf),
+            UserShape::Angle { h, b, t } => (b * t, h * t),
+            UserShape::Tee { h, b, tw, tf } => (k * b * tf, h * tw),
+        }),
+        SectionShape::Db { family, designation } => {
+            let d = designation.as_str();
+            match family {
+                DbFamily::EnI | DbFamily::UkI | DbFamily::GbI | DbFamily::GbH => {
+                    let s = ISection::from_designation(d)?;
+                    Some(i_like(s.height, s.flange_width, s.web_thickness, s.flange_thickness))
+                }
+                DbFamily::EnChannel | DbFamily::GbChannel => {
+                    let s = ChannelSection::from_designation(d)?;
+                    Some(i_like(s.height, s.flange_width, s.web_thickness, s.flange_thickness))
+                }
+                DbFamily::Angle | DbFamily::GbAngle => {
+                    let s = AngleSection::from_designation(d)?;
+                    Some((s.leg_b * s.thickness, s.leg_a * s.thickness))
+                }
+            }
+        }
+        SectionShape::Psc(p) => Some(match p.kind {
+            PscKind::T => (k * p.b_top * p.t_top, p.h * p.t_web),
+            PscKind::I => (k * (p.b_top * p.t_top + p.b_bot * p.t_bot), p.h * p.t_web),
+            _ => {
+                let webs = p.n_cells() as f64 + 1.0;
+                (k * (p.b_top * p.t_top + p.b_bot * p.t_bot), webs * p.h * p.t_web)
+            }
+        }),
+        SectionShape::Value(v) => Some((v.asy.max(0.0), v.asz.max(0.0))),
+        SectionShape::Tapered { .. } => None,
+    }
+}
+
+/// Warping FEM of a geometric section: `J`, `Iw`, shear centre and shear
+/// areas (member axes: crate x → local y, crate y → local z).
+pub fn refine_fem(shape: &SectionShape, nu: f64) -> Result<FemSectionProps, String> {
+    let section = match shape {
+        SectionShape::Value(_) | SectionShape::Tapered { .. } => {
+            return Err("Refine needs a geometric (non-tapered) section".into());
+        }
+        _ => shape_section(shape)?.ok_or("no geometry")?,
+    };
+    let w = WarpingProperties::try_from_section(&section, nu)
+        .map_err(|e| trf!("warping FEM failed: {e}", "翘曲有限元计算失败：{e}"))?;
+    Ok(FemSectionProps { j: w.j, iw: w.iw, sc_y: w.shear_center.x, sc_z: w.shear_center.y, asy: w.ay, asz: w.az })
 }
 
 /// Slow, exact-in-the-limit torsion constant by the crate's warping FEM.
@@ -1093,6 +1206,8 @@ pub fn interpolate_shape(i: &SectionShape, j: &SectionShape, t: f64) -> Result<S
             j: a.j + (b.j - a.j) * t,
             depth: a.depth + (b.depth - a.depth) * t,
             width: a.width + (b.width - a.width) * t,
+            asy: a.asy + (b.asy - a.asy) * t,
+            asz: a.asz + (b.asz - a.asz) * t,
         })),
         _ => Err("i and j shapes must be the same User / PSC / Value kind".into()),
     }
