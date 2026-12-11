@@ -410,7 +410,7 @@ fn section_basis_and_shear_flag_persist_and_old_data_defaults() {
     assert_eq!(old.section_basis, 0);
     // Project round trip keeps both options (format 5).
     let mut m = p9_demo_bridge();
-    m.edit_loads(|l| l.psc.section_basis = 1);
+    m.edit_loads(|l| l.psc.section_basis = 1).unwrap();
     m.set_shear_deformation(false);
     let back = crate::persistence::deserialize_project(&crate::persistence::serialize_project(&m).unwrap()).unwrap();
     assert_eq!(back.loads().psc.section_basis, 1);

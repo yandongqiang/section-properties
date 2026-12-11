@@ -104,7 +104,7 @@ fn frame_ipe() -> EditModel {
     m.assign_properties(&ids, None, Some(sid)).unwrap();
     let c = m.active_case();
     m.set_case_self_weight(c, true).unwrap();
-    m.edit_loads(|l| l.analysis.eigen = Some(structural_model::dynamics::EigenControl { n_modes: 3, ..Default::default() }));
+    m.edit_loads(|l| l.analysis.eigen = Some(structural_model::dynamics::EigenControl { n_modes: 3, ..Default::default() })).unwrap();
     m
 }
 
@@ -120,6 +120,6 @@ fn deep_beam() -> EditModel {
     m.set_support(n[6], SupportSpec::custom([None, Some(0.0), Some(0.0), Some(0.0), None, None])).unwrap();
     let c = m.active_case();
     m.set_case_self_weight(c, true).unwrap();
-    m.edit_loads(|l| l.analysis.eigen = Some(structural_model::dynamics::EigenControl { n_modes: 3, ..Default::default() }));
+    m.edit_loads(|l| l.analysis.eigen = Some(structural_model::dynamics::EigenControl { n_modes: 3, ..Default::default() })).unwrap();
     m
 }

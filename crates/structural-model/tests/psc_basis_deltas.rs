@@ -16,7 +16,7 @@ fn psc_section_basis_ng_counts() {
         for basis in 0..4u8 {
             let mut m = structural_model::psc_design::p9_demo_bridge();
             m.set_shear_deformation(shear);
-            m.edit_loads(|l| l.psc.section_basis = basis);
+            m.edit_loads(|l| l.psc.section_basis = basis).unwrap();
             let p = zup_common::solve("p9", m);
             let r = structural_model::psc_design::run(p.model.as_ref().unwrap(), p.analysis.as_ref().unwrap()).unwrap();
             let mut by: BTreeMap<String, usize> = BTreeMap::new();
