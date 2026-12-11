@@ -23,7 +23,7 @@ use structural_analysis::moving::{
 use structural_analysis::{FrameAnalysisResult3D, FrameSolver3D, ModalResult};
 
 use crate::edit_model::EditModel;
-use crate::trf;
+use nx_i18n::trf;
 
 /// Moving load code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

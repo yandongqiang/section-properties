@@ -10,7 +10,7 @@ use structural_analysis::{FrameAnalysisResult3D, FrameSolver3D};
 
 use crate::display;
 use crate::edit_model::{ComboTerm, EditModel, LoadCaseId};
-use crate::trf;
+use nx_i18n::trf;
 
 // ── Messages ───────────────────────────────────────────────────────────
 

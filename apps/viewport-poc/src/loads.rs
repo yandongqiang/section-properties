@@ -11,7 +11,7 @@
 //! member references are the stable ids (`u32`).  Units are SI.
 
 use serde::{Deserialize, Serialize};
-use crate::trf;
+use nx_i18n::trf;
 
 /// Default thermal expansion coefficient when a member has no material
 /// (structural steel, 1/K).

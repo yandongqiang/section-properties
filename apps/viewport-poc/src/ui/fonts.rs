@@ -61,6 +61,10 @@ pub fn install(ctx: &egui::Context) {
 mod tests {
     use super::*;
 
+    /// Source trees (relative to the workspace root) of the GUI-free crates
+    /// whose strings reach the screen.
+    const SCANNED_CRATE_DIRS: &[&str] = &["crates/nx-i18n/src"];
+
     #[test]
     fn cjk_font_is_a_fallback_in_both_families() {
         let defs = definitions();
@@ -147,7 +151,17 @@ mod tests {
             }
         }
         let mut files = Vec::new();
-        rs_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        // The GUI's own sources plus the GUI-free crates whose strings it
+        // displays (crate-restructure round: model / codes / i18n / the
+        // section layer moved out of the app).
+        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        rs_files(&app.join("src"), &mut files);
+        for dir in SCANNED_CRATE_DIRS {
+            let d = app.join("../..").join(dir);
+            if d.exists() {
+                rs_files(&d, &mut files);
+            }
+        }
         let mut chars = std::collections::BTreeMap::<char, String>::new();
         for f in &files {
             for (n, line) in std::fs::read_to_string(f).unwrap().lines().enumerate() {

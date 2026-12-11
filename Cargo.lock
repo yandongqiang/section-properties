@@ -2054,6 +2054,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nx-i18n"
+version = "0.1.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
 name = "objc-sys"
 version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3531,6 +3538,7 @@ dependencies = [
  "egui_dock",
  "egui_extras",
  "naga",
+ "nx-i18n",
  "pollster 1.0.3",
  "rfd",
  "section-properties",

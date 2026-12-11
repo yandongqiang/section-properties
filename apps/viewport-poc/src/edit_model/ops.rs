@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{EditError, EditMember, EditModel, EditNode, MemberId, MemberPointLoad3D, NodeId};
 use crate::project::{Vec3, add, cross, dot, length, normalize, scale, sub};
-use crate::trf;
+use nx_i18n::trf;
 
 /// Default coincidence tolerance (m) for merging / reusing nodes.
 pub const MERGE_TOL: f64 = 1e-6;

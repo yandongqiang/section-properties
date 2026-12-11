@@ -16,7 +16,6 @@ pub mod display;
 pub mod dynamics;
 pub mod edit_history;
 pub mod edit_model;
-pub mod i18n;
 pub mod loads;
 pub mod model;
 pub mod moving;
@@ -35,6 +34,10 @@ pub mod stage;
 pub mod ucs;
 pub mod units;
 pub mod wizards;
+
+/// UI language and string table (crate `nx-i18n`; path kept for the GUI).
+pub use nx_i18n as i18n;
+pub use nx_i18n::trf;
 
 pub use app_state::{AppMessage, MessageLevel, Project};
 pub use camera::Camera3D;

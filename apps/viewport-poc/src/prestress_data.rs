@@ -23,7 +23,7 @@ use structural_analysis::time_dependent::{
 
 use crate::edit_model::{EditModel, MemberId};
 use crate::stage::ConstructionData;
-use crate::trf;
+use nx_i18n::trf;
 
 macro_rules! mirror {
     ($name:ident, $crate_ty:ty, [$($f:ident),* $(,)?]) => {

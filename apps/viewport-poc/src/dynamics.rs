@@ -17,7 +17,7 @@ use structural_analysis::{
 };
 
 use crate::edit_model::{EditModel, LoadCaseId};
-use crate::trf;
+use nx_i18n::trf;
 
 // ---------------------------------------------------------------------------
 // Control data

@@ -11,7 +11,7 @@
 //! Units are SI: N/m, N·m/rad, m.
 
 use serde::{Deserialize, Serialize};
-use crate::trf;
+use nx_i18n::trf;
 
 /// Direction restriction of a spring / link (Civil NX *Type*).  The solver
 /// is linear: `CompressionOnly` / `TensionOnly` are stored and shown but

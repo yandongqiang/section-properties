@@ -31,7 +31,7 @@ use structural_analysis::stage::{
 
 use crate::edit_model::{EditModel, LoadCaseId};
 use crate::prestress_data::{TdMaterial, TendonData, TendonLossRow};
-use crate::trf;
+use nx_i18n::trf;
 
 /// A named group of elements (Structure Group) or nodes (Boundary Group).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

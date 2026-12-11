@@ -25,7 +25,7 @@ pub use crate::properties::{MaterialId, SectionId};
 pub use ops::{CopyMode, ElementParamChange, NumberingOrder};
 
 use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};
-use crate::trf;
+use nx_i18n::trf;
 
 /// Tolerance for detecting near-parallel reference vectors.
 ///

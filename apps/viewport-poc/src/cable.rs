@@ -41,7 +41,7 @@ use crate::edit_model::{
     ComboTerm, EditError, EditMember, EditModel, LoadCaseId, MemberId, MemberUniformLoad3D, NodeId,
     SupportSpec,
 };
-use crate::trf;
+use nx_i18n::trf;
 
 /// Standard gravity used for the cable weight (m/s²) — same as self weight.
 pub const G: f64 = 9.80665;

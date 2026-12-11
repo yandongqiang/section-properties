@@ -29,7 +29,7 @@ use crate::app_state::AnalysisResult;
 use crate::edit_model::{EditMember, EditModel, MemberId};
 use crate::moving::DynSource;
 use crate::properties::{SectionId, SectionShape, shape_section};
-use crate::trf;
+use nx_i18n::trf;
 
 // ── Coefficient mirror (serde) ──────────────────────────────────────────
 

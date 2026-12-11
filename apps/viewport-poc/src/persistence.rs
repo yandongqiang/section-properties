@@ -26,7 +26,7 @@ use crate::edit_model::{
 };
 use crate::section_def::SectionDef;
 use structural_analysis::FrameSection3D;
-use crate::trf;
+use nx_i18n::trf;
 
 // ── File format version ───────────────────────────────────────────────
 

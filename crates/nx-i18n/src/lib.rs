@@ -6,7 +6,7 @@
 //!
 //! * [`tr`] — a plain UI string.  Unknown keys fall back to the English
 //!   text, so a missing translation never hides a label.
-//! * [`trf!`](crate::trf) — a `format!` template with its Chinese twin
+//! * [`trf!`] — a `format!` template with its Chinese twin
 //!   written inline: `trf!("Mode {} T = {:.4} s", "振型 {} T = {:.4} s", m, t)`.
 //!   Both templates are checked by the compiler against the same arguments.
 //!
@@ -155,6 +155,7 @@ impl Tr for String {
 
 /// Already-styled text passes through unchanged (its string was translated
 /// where it was built, e.g. by `theme::small`).
+#[cfg(feature = "egui")]
 impl Tr for egui::RichText {
     type Out = egui::RichText;
     fn translated(self) -> egui::RichText {
@@ -162,6 +163,7 @@ impl Tr for egui::RichText {
     }
 }
 
+#[cfg(feature = "egui")]
 impl Tr for egui::WidgetText {
     type Out = egui::WidgetText;
     fn translated(self) -> egui::WidgetText {
@@ -189,10 +191,10 @@ pub fn table_len() -> usize {
 #[macro_export]
 macro_rules! trf {
     ($en:literal, $zh:literal $(,)?) => {
-        if $crate::i18n::is_zh() { format!($zh) } else { format!($en) }
+        if $crate::is_zh() { format!($zh) } else { format!($en) }
     };
     ($en:literal, $zh:literal, $($arg:tt)+) => {
-        if $crate::i18n::is_zh() { format!($zh, $($arg)+) } else { format!($en, $($arg)+) }
+        if $crate::is_zh() { format!($zh, $($arg)+) } else { format!($en, $($arg)+) }
     };
 }
 

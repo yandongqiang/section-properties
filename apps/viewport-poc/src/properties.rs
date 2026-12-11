@@ -38,7 +38,7 @@ use section_properties::section_library::primitive::{
     CircularHollowSection, CircularSection, RectangularSection,
 };
 use section_properties::{Point, Polygon, Section, SectionProperties, WarpingProperties};
-use crate::trf;
+use nx_i18n::trf;
 
 // ── IDs ─────────────────────────────────────────────────────────────────
 

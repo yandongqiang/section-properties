@@ -59,7 +59,7 @@ use section_properties::section_library::primitive::{
 };
 use section_properties::section_library::steel::{ISection, RectangularHollowSection};
 use section_properties::{Section, SectionProperties, WarpingProperties};
-use crate::trf;
+use nx_i18n::trf;
 
 /// Millimetre → metre conversion factor.
 const MM: f64 = 1.0e-3;
