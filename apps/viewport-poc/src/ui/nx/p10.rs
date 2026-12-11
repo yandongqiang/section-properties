@@ -928,7 +928,7 @@ pub(crate) fn model_rows(model: &EditModel, kind: super::panes::TableKind) -> (V
                         fmt_num(model.cable_reference_tension(m, d)),
                         fmt_num(model.cable_linear_modulus(m, d)),
                         fmt_num(m.section.area()),
-                        fmt_num(m.density * viewport_poc::cable::G * m.section.area()),
+                        fmt_num(m.density * model.gravity() * m.section.area()),
                         model.cable_unstressed_length(m, d, true).map_or_else(|e| e, |v| format!("{v:.6}")),
                     ]
                 })

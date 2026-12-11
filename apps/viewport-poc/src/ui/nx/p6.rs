@@ -313,6 +313,41 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             let c = &mut d.ctl;
             match d.tool {
                 DynTool::StructureType => {
+                    use viewport_poc::dynamics::{AnalysisDim, DEFAULT_GRAVITY};
+                    egui::Grid::new("p6_st_grid").num_columns(4).show(ui, |ui| {
+                        ui.label(tr("Structure type"));
+                        egui::ComboBox::from_id_salt("p6_st_dim")
+                            .selected_text(trs(c.structure.dim.label()))
+                            .show_ui(ui, |ui| {
+                                for k in AnalysisDim::ALL {
+                                    ui.selectable_value(&mut c.structure.dim, k, trs(k.label()));
+                                }
+                            });
+                        ui.label(theme::small(tr("Civil NX option (Y-up mapping)")));
+                        if ui
+                            .add_enabled(c.structure.dim != AnalysisDim::Space3D, egui::Button::new(tr("Reset")).small())
+                            .clicked()
+                        {
+                            c.structure.dim = AnalysisDim::Space3D;
+                        }
+                        ui.end_row();
+                        ui.label(tr("Gravity acceleration"));
+                        ui.add(
+                            egui::DragValue::new(&mut c.structure.gravity)
+                                .speed(0.001)
+                                .range(0.1..=100.0)
+                                .max_decimals(5)
+                                .suffix(" m/s²"),
+                        );
+                        ui.label(theme::small(tr("verified: standard gravity 9.80665 (CGPM 1901)")));
+                        if ui
+                            .add_enabled(c.structure.gravity != DEFAULT_GRAVITY, egui::Button::new(tr("Reset")).small())
+                            .clicked()
+                        {
+                            c.structure.gravity = DEFAULT_GRAVITY;
+                        }
+                        ui.end_row();
+                    });
                     ui.checkbox(&mut c.structure.self_weight_mass, tr("Convert self weight into masses (\u{3c1}\u{b7}A)"));
                     ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Mass directions"));
@@ -323,7 +358,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.radio_value(&mut c.structure.consistent, true, tr("Consistent"));
                         ui.radio_value(&mut c.structure.consistent, false, tr("Lumped"));
                     });
-                    ui.label(theme::small(tr("Structure type is always 3-D; gravity is global \u{2212}Y. Nodal masses (Load tab) are always included.")));
+                    ui.label(theme::small(tr("Gravity always acts along global \u{2212}Y (Y-up). Plane options restrain the out-of-plane DOFs of every node. Nodal masses (Load tab) are always included.")));
                 }
                 DynTool::LoadsToMasses => {
                     let mut rm = None;

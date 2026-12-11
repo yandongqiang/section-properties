@@ -66,6 +66,7 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::Stage(_)
             | Command::Psc(_)
             | Command::Cable(_)
+            | Command::General(_)
             | Command::AddSupport
             | Command::AddNodeLoad
             | Command::AddMemberLoad

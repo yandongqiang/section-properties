@@ -1547,11 +1547,17 @@ impl EditModel {
         self.member(id).map(|m| m.density)
     }
 
+    /// Gravity acceleration (m/s², Structure Type; default 9.80665).
+    pub fn gravity(&self) -> f64 {
+        let g = self.loads().analysis.structure.gravity;
+        if g.is_finite() && g > 0.0 { g } else { GRAVITY }
+    }
+
     /// Member self weight (N, `density × g × A × L`), or `None` if missing.
     pub fn member_self_weight(&self, id: MemberId) -> Option<f64> {
         let len = self.member_length(id)?;
         let m = self.member(id)?;
-        Some(m.density * GRAVITY * m.section.area() * len)
+        Some(m.density * self.gravity() * m.section.area() * len)
     }
 
     // ── Member end releases (pins) ────────────────────────────────────
@@ -2280,6 +2286,23 @@ impl EditModel {
             }
         }
 
+        // Structure Type: plane analysis restrains the out-of-plane DOFs of
+        // every node that the user supports leave free.
+        let plane = self.loads().analysis.structure.dim.restrained();
+        if plane.iter().any(|r| *r) {
+            for node in &self.nodes {
+                let idx = id_to_idx[&node.id];
+                let spec = self.supports.iter().find(|(n, _)| *n == node.id).map(|(_, s)| *s);
+                for (k, dof) in Dof3D::ALL.into_iter().enumerate() {
+                    if plane[k] && spec.is_none_or(|s| s.dof(dof).is_none()) {
+                        model
+                            .fix_dof(idx, dof, 0.0)
+                            .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+                    }
+                }
+            }
+        }
+
         // P10: rotations of nodes connected only to cable elements.
         for nid in self.cable_only_nodes() {
             let idx = *id_to_idx.get(&nid).ok_or(EditError::NodeNotFound(nid))?;
@@ -2466,7 +2489,7 @@ impl EditModel {
             Some(t) => 0.5 * (member.section.area() + t.section_j.area()),
             None => member.section.area(),
         };
-        let w = member.density * GRAVITY * area;
+        let w = member.density * self.gravity() * area;
         let q = [gravity_dir[0] * w, gravity_dir[1] * w, gravity_dir[2] * w];
         let qx = q[0] * x_hat[0] + q[1] * x_hat[1] + q[2] * x_hat[2];
         let qy = q[0] * y_hat[0] + q[1] * y_hat[1] + q[2] * y_hat[2];

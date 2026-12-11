@@ -16,7 +16,7 @@ use structural_analysis::{
     modal_analysis_with, p_delta_iterate, response_spectrum,
 };
 
-use crate::edit_model::{EditModel, GRAVITY, LoadCaseId};
+use crate::edit_model::{EditModel, LoadCaseId};
 use crate::trf;
 
 // ---------------------------------------------------------------------------
@@ -56,10 +56,65 @@ impl MassDirs {
     }
 }
 
-/// Civil NX *Structure Type* (mass part): convert self weight into masses
-/// and the mass matrix type.
+/// Civil NX *Structure Type › Structure Type*: which DOFs take part in the
+/// analysis.  The plane options restrain the out-of-plane DOFs of every node
+/// (on top of the user supports).  Civil NX is Z-up; this application is
+/// **Y-up**, so Civil NX's vertical "X-Z Plane" frame is the X–Y plane here
+/// and Civil NX's horizontal "X-Y Plane" is the X–Z plane here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AnalysisDim {
+    /// All six DOFs per node.
+    #[default]
+    Space3D,
+    /// Vertical plane frame in global X–Y: Ux, Uy, Rz active.
+    PlaneXY,
+    /// Vertical plane frame in global Z–Y: Uz, Uy, Rx active.
+    PlaneZY,
+    /// Horizontal plane in global X–Z (no gravity effect): Ux, Uz, Ry active.
+    PlaneXZ,
+}
+
+impl AnalysisDim {
+    pub const ALL: [AnalysisDim; 4] = [AnalysisDim::Space3D, AnalysisDim::PlaneXY, AnalysisDim::PlaneZY, AnalysisDim::PlaneXZ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            AnalysisDim::Space3D => "3-D",
+            AnalysisDim::PlaneXY => "X-Y plane frame (vertical)",
+            AnalysisDim::PlaneZY => "Z-Y plane frame (vertical)",
+            AnalysisDim::PlaneXZ => "X-Z plane (horizontal)",
+        }
+    }
+
+    /// DOFs (Ux Uy Uz Rx Ry Rz) restrained at every node.
+    pub const fn restrained(self) -> [bool; 6] {
+        match self {
+            AnalysisDim::Space3D => [false; 6],
+            AnalysisDim::PlaneXY => [false, false, true, true, true, false],
+            AnalysisDim::PlaneZY => [true, false, false, false, true, true],
+            AnalysisDim::PlaneXZ => [false, true, false, true, false, true],
+        }
+    }
+}
+
+/// Standard gravity (m/s²), the default of [`StructureType::gravity`].
+pub const DEFAULT_GRAVITY: f64 = crate::edit_model::GRAVITY;
+
+fn default_gravity() -> f64 {
+    DEFAULT_GRAVITY
+}
+
+/// Civil NX *Structure Type*: analysis DOFs, gravity acceleration, self
+/// weight → masses and the mass matrix type.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct StructureType {
+    /// Analysis DOFs (3-D or a plane); old files load as 3-D.
+    #[serde(default)]
+    pub dim: AnalysisDim,
+    /// Gravity acceleration (m/s²) used for self weight, loads → masses and
+    /// spectra in g.  Direction is always global −Y.
+    #[serde(default = "default_gravity")]
+    pub gravity: f64,
     /// Convert member self weight (`ρ·A`) into masses.
     pub self_weight_mass: bool,
     /// Directions of the converted self-weight mass.
@@ -72,6 +127,8 @@ pub struct StructureType {
 impl Default for StructureType {
     fn default() -> Self {
         Self {
+            dim: AnalysisDim::Space3D,
+            gravity: DEFAULT_GRAVITY,
             self_weight_mass: true,
             mass_dirs: MassDirs::Xyz,
             consistent: true,
@@ -677,7 +734,7 @@ impl EditModel {
             for ni in 0..self.nodes().len() {
                 let w = -f[6 * ni + 1];
                 if w > 0.0 {
-                    let m = w / GRAVITY * l.factor;
+                    let m = w / st.gravity * l.factor;
                     let mut v = [0.0; 6];
                     for d in 0..3 {
                         if mask[d] {
@@ -818,7 +875,7 @@ impl EditModel {
                     let sa: Vec<f64> = modal
                         .period
                         .iter()
-                        .map(|t| func.value(*t) * GRAVITY * r.scale * r.dirs[d])
+                        .map(|t| func.value(*t) * ctl.structure.gravity * r.scale * r.dirs[d])
                         .collect();
                     let mut dir = [0.0; 3];
                     dir[d] = 1.0;
@@ -930,6 +987,36 @@ pub fn combine_directions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Plane truss (pin-jointed webs) — singular in 3-D without extra
+    /// supports, solvable as an X-Y plane frame; gravity scales self weight.
+    #[test]
+    fn structure_type_plane_option_and_gravity() {
+        use crate::wizards::{self, PlaceOptions, TrussInput};
+        let g = wizards::truss(&TrussInput::default()).unwrap();
+        let (mut m, _) = wizards::place(&EditModel::new(), &g, &PlaceOptions::default(), crate::ucs::Ucs::GLOBAL).unwrap();
+        let case = m.active_case();
+        m.set_case_self_weight(case, true).unwrap();
+        assert!(m.to_frame_model().unwrap().solve().is_err(), "3-D plane truss must be singular");
+        m.edit_loads(|l| l.analysis.structure.dim = AnalysisDim::PlaneXY).unwrap();
+        let r1 = m.to_frame_model().unwrap().solve().unwrap();
+        let ry1: f64 = (0..m.nodes().len()).map(|i| r1.reactions[i * 6 + 1]).sum();
+        let weight: f64 = m.members().iter().map(|mm| m.member_self_weight(mm.id).unwrap()).sum();
+        assert!((ry1 - weight).abs() < 1e-6 * weight, "{ry1} vs {weight}");
+        // Out-of-plane displacement is zero everywhere.
+        assert!((0..m.nodes().len()).all(|i| r1.displacements[i * 6 + 2] == 0.0));
+        m.edit_loads(|l| l.analysis.structure.gravity = 9.81).unwrap();
+        let r2 = m.to_frame_model().unwrap().solve().unwrap();
+        let ry2: f64 = (0..m.nodes().len()).map(|i| r2.reactions[i * 6 + 1]).sum();
+        assert!((ry2 / ry1 - 9.81 / DEFAULT_GRAVITY).abs() < 1e-9);
+        // Old files (no new fields) load as 3-D with standard gravity.
+        let st: StructureType = serde_json::from_str(r#"{"self_weight_mass":true,"consistent":true}"#).unwrap();
+        assert_eq!(st.dim, AnalysisDim::Space3D);
+        assert_eq!(st.gravity, DEFAULT_GRAVITY);
+        for k in AnalysisDim::ALL {
+            assert!(crate::i18n::zh(k.label()).is_some(), "{}", k.label());
+        }
+    }
 
     #[test]
     fn gb50011_curve_matches_code_formulas() {

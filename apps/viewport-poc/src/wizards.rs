@@ -156,20 +156,32 @@ fn lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     ]
 }
 
+/// Every error message the generators produce (static English; the GUI
+/// translates them).
+pub const ERROR_MESSAGES: [&str; 7] = [
+    "every length must be a positive number",
+    "divisions must be 1–500",
+    "arch: divisions must be 2–500",
+    "circular arch: rise must not exceed half the span",
+    "truss: panels must be 2–200",
+    "Pratt / Howe / K truss: the number of panels must be even (symmetric diagonals)",
+    "nothing to generate",
+];
+
 fn err(msg: impl Into<String>) -> EditError {
     EditError::InvalidOperation(msg.into())
 }
 
-fn check_lengths(name: &str, v: &[f64]) -> Result<(), EditError> {
+fn check_lengths(_name: &str, v: &[f64]) -> Result<(), EditError> {
     if v.iter().any(|x| !(x.is_finite() && *x > 0.0)) {
-        return Err(err(format!("{name}: every length must be a positive number")));
+        return Err(err("every length must be a positive number"));
     }
     Ok(())
 }
 
-fn check_div(name: &str, d: u32) -> Result<(), EditError> {
+fn check_div(_name: &str, d: u32) -> Result<(), EditError> {
     if !(1..=500).contains(&d) {
-        return Err(err(format!("{name}: divisions must be 1–500")));
+        return Err(err("divisions must be 1–500"));
     }
     Ok(())
 }

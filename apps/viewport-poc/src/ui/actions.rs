@@ -120,6 +120,7 @@ impl ViewportApp {
             p9: Default::default(),
             p10: Default::default(),
             p10b: Default::default(),
+            general: Default::default(),
         }
     }
 

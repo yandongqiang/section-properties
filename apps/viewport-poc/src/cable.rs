@@ -649,7 +649,7 @@ impl EditModel {
         let Some((a, b)) = self.member_geometry(m) else { return e };
         let lh = ((b[0] - a[0]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
         let t = self.cable_reference_tension(m, def);
-        ernst_modulus(e, m.density * G, lh, t / m.section.area())
+        ernst_modulus(e, m.density * self.gravity(), lh, t / m.section.area())
     }
 
     /// Solver section, releases and initial strain hooks for the frame
@@ -743,7 +743,7 @@ impl EditModel {
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let lh = (d[0] * d[0] + d[2] * d[2]).sqrt();
         let ea = m.section.E() * m.section.area();
-        let w = m.density * G * m.section.area();
+        let w = m.density * self.gravity() * m.section.area();
         if def.kind == 2 {
             return Ok(def.value);
         }
@@ -790,7 +790,7 @@ impl EditModel {
                     node_i: node_index(m.node_i).ok_or("node")?,
                     node_j: node_index(m.node_j).ok_or("node")?,
                     ea,
-                    w: if self_weight { m.density * G * m.section.area() } else { 0.0 },
+                    w: if self_weight { m.density * self.gravity() * m.section.area() } else { 0.0 },
                     l0,
                     formulation: if ctl.catenary { CableFormulation::Catenary } else { CableFormulation::Truss },
                 });

@@ -1,0 +1,656 @@
+//! Structure tab — general-structure wizards (dialogs only).
+//!
+//! The geometry comes from the GUI-free generators in
+//! [`viewport_poc::wizards`]; this module only holds the dialogs (inputs in
+//! display units, preview, material / section pickers, placement options)
+//! and commits the result as one undoable edit.
+
+use crate::ui::dock::DockableWindow;
+use crate::ViewportApp;
+use egui;
+use viewport_poc::app_state::AppMessage;
+use viewport_poc::edit_model::EditModel;
+use viewport_poc::i18n::{tr, trs};
+use viewport_poc::properties::{MaterialId, SectionId};
+use viewport_poc::trf;
+use viewport_poc::units::{Quantity, UnitSystem};
+use viewport_poc::wizards::{self as wz, Generated, PlaceOptions, SupportKind};
+
+use super::super::theme;
+use super::p2::unit_drag;
+
+/// Structure-tab tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GenTool {
+    Beam,
+    Column,
+    Arch,
+    Frame,
+    Truss,
+}
+
+impl GenTool {
+    pub const ALL: [GenTool; 5] = [GenTool::Beam, GenTool::Column, GenTool::Arch, GenTool::Frame, GenTool::Truss];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            GenTool::Beam => "Beam Wizard",
+            GenTool::Column => "Column Wizard",
+            GenTool::Arch => "Arch Wizard",
+            GenTool::Frame => "Frame Wizard",
+            GenTool::Truss => "Truss Wizard",
+        }
+    }
+}
+
+/// Dialog draft (in-memory only; the wizard inputs are not project data).
+#[derive(Debug, Clone)]
+pub struct GenDraft {
+    pub tool: GenTool,
+    pub beam: wz::BeamInput,
+    pub column: wz::ColumnInput,
+    pub arch: wz::ArchInput,
+    pub frame: wz::FrameInput,
+    pub truss: wz::TrussInput,
+    /// Length lists as typed (display units).
+    pub spans_text: String,
+    pub heights_text: String,
+    pub x_text: String,
+    pub y_text: String,
+    pub z_text: String,
+    pub space_frame: bool,
+    pub place: PlaceOptions,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct GenState {
+    pub draft: Option<GenDraft>,
+}
+
+impl GenDraft {
+    fn new(tool: GenTool, units: UnitSystem) -> Self {
+        let l = units.factor(Quantity::Length);
+        let beam = wz::BeamInput::default();
+        let column = wz::ColumnInput::default();
+        let frame = wz::FrameInput::default();
+        Self {
+            tool,
+            spans_text: wz::format_lengths(&beam.spans, l),
+            heights_text: wz::format_lengths(&column.heights, l),
+            x_text: wz::format_lengths(&frame.x_bays, l),
+            y_text: wz::format_lengths(&frame.stories, l),
+            z_text: "2@6".to_string(),
+            beam,
+            column,
+            arch: wz::ArchInput::default(),
+            frame,
+            truss: wz::TrussInput::default(),
+            space_frame: false,
+            place: PlaceOptions::default(),
+            error: None,
+        }
+    }
+
+    /// Parse the typed lists and run the generator.
+    pub fn generate(&mut self, units: UnitSystem) -> Result<Generated, String> {
+        let l = units.factor(Quantity::Length);
+        let list = |s: &str| -> Result<Vec<f64>, String> {
+            wz::parse_lengths(s)
+                .map(|v| v.into_iter().map(|x| x * l).collect())
+                .map_err(|e| trf!("Invalid length list ({})", "长度列表无效（{}）", e))
+        };
+        let r = match self.tool {
+            GenTool::Beam => {
+                self.beam.spans = list(&self.spans_text)?;
+                wz::beam(&self.beam)
+            }
+            GenTool::Column => {
+                self.column.heights = list(&self.heights_text)?;
+                wz::column(&self.column)
+            }
+            GenTool::Arch => wz::arch(&self.arch),
+            GenTool::Frame => {
+                self.frame.x_bays = list(&self.x_text)?;
+                self.frame.stories = list(&self.y_text)?;
+                self.frame.z_bays = if self.space_frame { list(&self.z_text)? } else { Vec::new() };
+                wz::frame(&self.frame)
+            }
+            GenTool::Truss => wz::truss(&self.truss),
+        };
+        r.map_err(|e| e.message())
+    }
+}
+
+impl ViewportApp {
+    pub(crate) fn open_general_tool(&mut self, tool: GenTool) {
+        let units = self.display_units();
+        // Keep the previous inputs when switching between wizards.
+        match self.general.draft.as_mut() {
+            Some(d) => d.tool = tool,
+            None => self.general.draft = Some(GenDraft::new(tool, units)),
+        }
+    }
+
+    /// Generate and insert (one undo step).
+    pub(crate) fn apply_general_wizard(&mut self, d: &mut GenDraft) -> bool {
+        let units = self.display_units();
+        let g = match d.generate(units) {
+            Ok(g) => g,
+            Err(e) => {
+                d.error = Some(e);
+                return false;
+            }
+        };
+        let base = self.project.model.clone().unwrap_or_else(EditModel::new);
+        let ucs = base.settings().active_ucs();
+        match wz::place(&base, &g, &d.place, ucs) {
+            Ok((mut m, rep)) => {
+                if let Some(old) = self.project.model.as_ref() {
+                    m.ensure_revision_at_least(old.revision() + 1);
+                }
+                let label = trf!(
+                    "{}: {} nodes, {} elements",
+                    "{}：{} 个节点，{} 个单元",
+                    trs(d.tool.label()),
+                    rep.nodes.len(),
+                    rep.members.len()
+                );
+                if self.commit_edit(m, label.clone()) {
+                    self.selected.clear();
+                    let msg = if rep.merged > 0 {
+                        trf!("{} ({} merged with existing nodes)", "{}（{} 个与已有节点合并）", label, rep.merged)
+                    } else {
+                        label
+                    };
+                    self.messages.push(AppMessage::info(msg));
+                    d.error = None;
+                    if self.scene.is_some() {
+                        self.fit_view();
+                    }
+                    return true;
+                }
+                false
+            }
+            Err(e) => {
+                d.error = Some(e.message());
+                false
+            }
+        }
+    }
+}
+
+fn reset_btn(ui: &mut egui::Ui, differs: bool) -> bool {
+    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
+        .on_hover_text(tr("Reset to the default"))
+        .clicked()
+}
+
+fn len_row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, units: UnitSystem) {
+    ui.label(trs(label));
+    ui.add(unit_drag(v, units, Quantity::Length).speed(0.05 * units.factor(Quantity::Length)).range(1e-6..=1e6));
+    if reset_btn(ui, *v != def) {
+        *v = def;
+    }
+    ui.end_row();
+}
+
+fn int_row(ui: &mut egui::Ui, label: &str, v: &mut u32, def: u32, range: std::ops::RangeInclusive<u32>) {
+    ui.label(trs(label));
+    ui.add(egui::DragValue::new(v).range(range));
+    if reset_btn(ui, *v != def) {
+        *v = def;
+    }
+    ui.end_row();
+}
+
+fn list_row(ui: &mut egui::Ui, label: &str, text: &mut String, def: &str, units: UnitSystem) {
+    ui.label(format!("{} ({})", trs(label), units.label(Quantity::Length)));
+    ui.add(egui::TextEdit::singleline(text).desired_width(200.0).hint_text(tr("e.g. 3@6, 8")));
+    if reset_btn(ui, text != def) {
+        *text = def.to_string();
+    }
+    ui.end_row();
+}
+
+fn support_row(ui: &mut egui::Ui, id: &str, label: &str, v: &mut SupportKind, def: SupportKind) {
+    ui.label(trs(label));
+    egui::ComboBox::from_id_salt(("gen_sup", id))
+        .selected_text(trs(v.label()))
+        .show_ui(ui, |ui| {
+            for k in SupportKind::ALL {
+                ui.selectable_value(v, k, trs(k.label()));
+            }
+        });
+    if reset_btn(ui, *v != def) {
+        *v = def;
+    }
+    ui.end_row();
+}
+
+fn check_row(ui: &mut egui::Ui, label: &str, v: &mut bool, def: bool) {
+    ui.label(trs(label));
+    ui.checkbox(v, "");
+    if reset_btn(ui, *v != def) {
+        *v = def;
+    }
+    ui.end_row();
+}
+
+fn inputs_ui(ui: &mut egui::Ui, d: &mut GenDraft, units: UnitSystem) {
+    let l = units.factor(Quantity::Length);
+    egui::Grid::new(("gen_inputs", d.tool.label())).num_columns(3).striped(true).show(ui, |ui| match d.tool {
+        GenTool::Beam => {
+            let def = wz::BeamInput::default();
+            list_row(ui, "Span lengths", &mut d.spans_text, &wz::format_lengths(&def.spans, l), units);
+            int_row(ui, "Divisions per span", &mut d.beam.div_per_span, def.div_per_span, 1..=500);
+            support_row(ui, "bs", "Start support", &mut d.beam.support_start, def.support_start);
+            support_row(ui, "bm", "Intermediate supports", &mut d.beam.support_mid, def.support_mid);
+            support_row(ui, "be", "End support", &mut d.beam.support_end, def.support_end);
+        }
+        GenTool::Column => {
+            let def = wz::ColumnInput::default();
+            list_row(ui, "Segment heights", &mut d.heights_text, &wz::format_lengths(&def.heights, l), units);
+            int_row(ui, "Divisions per segment", &mut d.column.div_per_segment, def.div_per_segment, 1..=500);
+            support_row(ui, "cb", "Base support", &mut d.column.base, def.base);
+        }
+        GenTool::Arch => {
+            let def = wz::ArchInput::default();
+            ui.label(tr("Shape"));
+            egui::ComboBox::from_id_salt("gen_arch_shape")
+                .selected_text(trs(d.arch.shape.label()))
+                .show_ui(ui, |ui| {
+                    for s in wz::ArchShape::ALL {
+                        ui.selectable_value(&mut d.arch.shape, s, trs(s.label()));
+                    }
+                });
+            if reset_btn(ui, d.arch.shape != def.shape) {
+                d.arch.shape = def.shape;
+            }
+            ui.end_row();
+            len_row(ui, "Span", &mut d.arch.span, def.span, units);
+            len_row(ui, "Rise", &mut d.arch.rise, def.rise, units);
+            int_row(ui, "Divisions", &mut d.arch.divisions, def.divisions, 2..=500);
+            support_row(ui, "as", "Springing supports", &mut d.arch.springing, def.springing);
+        }
+        GenTool::Frame => {
+            let def = wz::FrameInput::default();
+            list_row(ui, "Bays along X", &mut d.x_text, &wz::format_lengths(&def.x_bays, l), units);
+            list_row(ui, "Storey heights (Y)", &mut d.y_text, &wz::format_lengths(&def.stories, l), units);
+            check_row(ui, "Space frame (bays along Z)", &mut d.space_frame, false);
+            if d.space_frame {
+                list_row(ui, "Bays along Z", &mut d.z_text, "2@6", units);
+            }
+            int_row(ui, "Beam divisions", &mut d.frame.div_beam, def.div_beam, 1..=500);
+            int_row(ui, "Column divisions", &mut d.frame.div_column, def.div_column, 1..=500);
+            support_row(ui, "fb", "Base supports", &mut d.frame.base, def.base);
+        }
+        GenTool::Truss => {
+            let def = wz::TrussInput::default();
+            ui.label(tr("Type"));
+            egui::ComboBox::from_id_salt("gen_truss_kind")
+                .selected_text(trs(d.truss.kind.label()))
+                .show_ui(ui, |ui| {
+                    for k in wz::TrussKind::ALL {
+                        ui.selectable_value(&mut d.truss.kind, k, trs(k.label()));
+                    }
+                });
+            if reset_btn(ui, d.truss.kind != def.kind) {
+                d.truss.kind = def.kind;
+            }
+            ui.end_row();
+            len_row(ui, "Span", &mut d.truss.span, def.span, units);
+            len_row(ui, "Height", &mut d.truss.height, def.height, units);
+            int_row(ui, "Panels", &mut d.truss.panels, def.panels, 2..=200);
+            if d.truss.kind == wz::TrussKind::Warren {
+                check_row(ui, "Verticals", &mut d.truss.warren_verticals, def.warren_verticals);
+            }
+            check_row(ui, "Pin-jointed web members", &mut d.truss.pin_webs, def.pin_webs);
+            support_row(ui, "tl", "Left support", &mut d.truss.support_left, def.support_left);
+            support_row(ui, "tr", "Right support", &mut d.truss.support_right, def.support_right);
+        }
+    });
+}
+
+/// Material / section per group and placement options.
+fn place_ui(ui: &mut egui::Ui, d: &mut GenDraft, g: Option<&Generated>, model: Option<&EditModel>, units: UnitSystem) {
+    let groups: Vec<&'static str> = g.map(|g| g.groups.clone()).unwrap_or_default();
+    d.place.material.resize(groups.len(), None);
+    d.place.section.resize(groups.len(), None);
+    let mats: Vec<(MaterialId, String)> = model
+        .map(|m| m.materials().iter().map(|x| (x.id, x.name.clone())).collect())
+        .unwrap_or_default();
+    let secs: Vec<(SectionId, String)> = model
+        .map(|m| m.sections().iter().map(|x| (x.id, x.name.clone())).collect())
+        .unwrap_or_default();
+    ui.label(egui::RichText::new(tr("Properties")).strong());
+    if mats.is_empty() && secs.is_empty() {
+        ui.label(theme::small(tr("No materials / sections defined yet — default values are used (assign later in Properties).")));
+    }
+    egui::Grid::new(("gen_props", d.tool.label())).num_columns(3).striped(true).show(ui, |ui| {
+        ui.label(theme::small(tr("Group")));
+        ui.label(theme::small(tr("Material")));
+        ui.label(theme::small(tr("Section")));
+        ui.end_row();
+        for (k, name) in groups.iter().enumerate() {
+            ui.label(trs(*name));
+            let cur = d.place.material[k].and_then(|id| mats.iter().find(|(m, _)| *m == id)).map(|(_, n)| n.clone());
+            egui::ComboBox::from_id_salt(("gen_mat", k))
+                .selected_text(cur.unwrap_or_else(|| tr("(default)").to_string()))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut d.place.material[k], None, tr("(default)"));
+                    for (id, n) in &mats {
+                        ui.selectable_value(&mut d.place.material[k], Some(*id), n);
+                    }
+                });
+            let cur = d.place.section[k].and_then(|id| secs.iter().find(|(s, _)| *s == id)).map(|(_, n)| n.clone());
+            egui::ComboBox::from_id_salt(("gen_sec", k))
+                .selected_text(cur.unwrap_or_else(|| tr("(default)").to_string()))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut d.place.section[k], None, tr("(default)"));
+                    for (id, n) in &secs {
+                        ui.selectable_value(&mut d.place.section[k], Some(*id), n);
+                    }
+                });
+            ui.end_row();
+        }
+    });
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(tr("Insertion")).strong());
+    let def = PlaceOptions::default();
+    egui::Grid::new(("gen_place", d.tool.label())).num_columns(3).show(ui, |ui| {
+        ui.label(tr("Insertion point"));
+        ui.horizontal(|ui| {
+            for (k, ax) in ["X", "Y", "Z"].iter().enumerate() {
+                ui.label(*ax);
+                ui.add(unit_drag(&mut d.place.origin[k], units, Quantity::Length).speed(0.05 * units.factor(Quantity::Length)));
+            }
+        });
+        if reset_btn(ui, d.place.origin != def.origin) {
+            d.place.origin = def.origin;
+        }
+        ui.end_row();
+        check_row(ui, "Place in the active UCS", &mut d.place.use_ucs, def.use_ucs);
+        check_row(ui, "Replace the current model", &mut d.place.replace, def.replace);
+        if !d.place.replace {
+            check_row(ui, "Merge coincident nodes", &mut d.place.merge, def.merge);
+            if d.place.merge {
+                ui.label(tr("Merge tolerance"));
+                ui.add(unit_drag(&mut d.place.merge_tol, units, Quantity::Length).speed(1e-4).range(0.0..=1.0));
+                if reset_btn(ui, d.place.merge_tol != def.merge_tol) {
+                    d.place.merge_tol = def.merge_tol;
+                }
+                ui.end_row();
+            }
+        }
+    });
+}
+
+/// 2-D preview of the generated structure (oblique projection for Z).
+fn preview(ui: &mut egui::Ui, g: &Generated) {
+    let size = egui::vec2(ui.available_width().clamp(260.0, 420.0), 190.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    let vis = ui.visuals();
+    p.rect_filled(rect, 4.0, vis.extreme_bg_color);
+    let proj = |q: [f64; 3]| -> (f64, f64) { (q[0] + 0.45 * q[2], q[1] + 0.3 * q[2]) };
+    let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for q in &g.nodes {
+        let (u, v) = proj(*q);
+        lo = (lo.0.min(u), lo.1.min(v));
+        hi = (hi.0.max(u), hi.1.max(v));
+    }
+    let w = (hi.0 - lo.0).max(1e-9);
+    let h = (hi.1 - lo.1).max(1e-9);
+    let inner = rect.shrink(18.0);
+    let s = (inner.width() as f64 / w).min(inner.height() as f64 / h);
+    let c = inner.center();
+    let mid = ((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0);
+    let to = |q: [f64; 3]| {
+        let (u, v) = proj(q);
+        egui::pos2(c.x + ((u - mid.0) * s) as f32, c.y - ((v - mid.1) * s) as f32)
+    };
+    let palette = [
+        egui::Color32::from_rgb(70, 130, 220),
+        egui::Color32::from_rgb(220, 120, 40),
+        egui::Color32::from_rgb(60, 170, 90),
+        egui::Color32::from_rgb(190, 70, 160),
+    ];
+    for m in &g.members {
+        let col = palette[m.group % palette.len()];
+        let (a, b) = (to(g.nodes[m.i]), to(g.nodes[m.j]));
+        p.line_segment([a, b], egui::Stroke::new(1.6, col));
+        let dir = (b - a).normalized() * 4.0;
+        if m.pin_i {
+            p.circle_stroke(a + dir, 2.2, egui::Stroke::new(1.0, vis.text_color()));
+        }
+        if m.pin_j {
+            p.circle_stroke(b - dir, 2.2, egui::Stroke::new(1.0, vis.text_color()));
+        }
+    }
+    for &(n, k) in &g.supports {
+        let at = to(g.nodes[n]);
+        let st = egui::Stroke::new(1.2, vis.warn_fg_color);
+        match k {
+            SupportKind::Fixed => {
+                p.rect_stroke(egui::Rect::from_center_size(at + egui::vec2(0.0, 5.0), egui::vec2(12.0, 6.0)), 0.0, st, egui::StrokeKind::Middle);
+            }
+            _ => {
+                let pts = vec![at, at + egui::vec2(-6.0, 9.0), at + egui::vec2(6.0, 9.0), at];
+                p.add(egui::Shape::line(pts, st));
+                if k == SupportKind::Roller {
+                    p.circle_stroke(at + egui::vec2(0.0, 12.0), 2.5, st);
+                }
+            }
+        }
+    }
+    // Group legend.
+    let mut y = rect.top() + 6.0;
+    for (k, name) in g.groups.iter().enumerate() {
+        p.text(
+            egui::pos2(rect.left() + 8.0, y),
+            egui::Align2::LEFT_TOP,
+            trs(*name),
+            egui::FontId::proportional(11.0),
+            palette[k % palette.len()],
+        );
+        y += 13.0;
+    }
+}
+
+pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some(mut d) = app.general.draft.take() else {
+        return;
+    };
+    let units = app.display_units();
+    let mut open = true;
+    let mut apply = false;
+    let mut close = false;
+    let title = trs(d.tool.label());
+    let id = egui::Id::unique(("nx_general", d.tool.label()));
+    let model = app.project.model.as_ref();
+    egui::Window::new(title)
+        .id(id)
+        .collapsible(true)
+        .resizable(false)
+        .default_pos(egui::pos2(820.0, 110.0))
+        .dockable(ctx, id, trs(d.tool.label()))
+        .open(&mut open)
+        .show_scrolled(ctx, |ui| {
+            ui.set_max_width(560.0);
+            ui.horizontal_wrapped(|ui| {
+                for t in GenTool::ALL {
+                    ui.selectable_value(&mut d.tool, t, trs(t.label()));
+                }
+            });
+            ui.separator();
+            inputs_ui(ui, &mut d, units);
+            let res = d.generate(units);
+            ui.add_space(4.0);
+            match &res {
+                Ok(g) => {
+                    preview(ui, g);
+                    ui.label(theme::small(trf!(
+                        "{} nodes, {} elements, {} supports",
+                        "{} 个节点，{} 个单元，{} 个支承",
+                        g.nodes.len(),
+                        g.members.len(),
+                        g.supports.len()
+                    )));
+                }
+                Err(e) => {
+                    ui.colored_label(ui.visuals().error_fg_color, trs(e.as_str()));
+                }
+            }
+            ui.separator();
+            place_ui(ui, &mut d, res.as_ref().ok(), model, units);
+            if let Some(e) = &d.error {
+                ui.colored_label(ui.visuals().error_fg_color, trs(e.as_str()));
+            }
+            ui.label(theme::small(tr(
+                "Wizard axes: span along X, height along Y (gravity −Y), third direction Z — relative to the insertion point / active UCS.",
+            )));
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(res.is_ok(), egui::Button::new(tr("Apply")))
+                    .on_hover_text(tr("Generates the structure as one undoable step"))
+                    .clicked()
+                {
+                    apply = true;
+                }
+                if ui.button(tr("Reset all")).clicked() {
+                    let tool = d.tool;
+                    d = GenDraft::new(tool, units);
+                }
+                if ui.button(tr("Close")).clicked() {
+                    close = true;
+                }
+            });
+        });
+    if apply {
+        app.apply_general_wizard(&mut d);
+    }
+    if open && !close {
+        app.general.draft = Some(d);
+    }
+}
+
+/// Debug screenshot hook: `NX_GEN=<beam|column|arch|frame|frame3d|truss>[,apply]`
+/// opens the wizard (`apply` also generates the model, replacing any
+/// loaded one); `NX_GEN_TRUSS=pratt|howe|warren|k` picks the truss type.
+#[cfg(debug_assertions)]
+pub fn apply_demo(app: &mut ViewportApp) {
+    let Ok(v) = std::env::var("NX_GEN") else {
+        return;
+    };
+    let (name, apply) = match v.split_once(',') {
+        Some((n, a)) => (n.to_string(), a == "apply"),
+        None => (v.clone(), false),
+    };
+    let tool = match name.as_str() {
+        "beam" => GenTool::Beam,
+        "column" => GenTool::Column,
+        "arch" => GenTool::Arch,
+        "frame" | "frame3d" => GenTool::Frame,
+        "truss" => GenTool::Truss,
+        _ => return,
+    };
+    app.open_general_tool(tool);
+    if let Some(mut d) = app.general.draft.take() {
+        d.space_frame = name == "frame3d";
+        if let Ok(k) = std::env::var("NX_GEN_TRUSS") {
+            d.truss.kind = match k.as_str() {
+                "howe" => wz::TrussKind::Howe,
+                "warren" => wz::TrussKind::Warren,
+                "k" => wz::TrussKind::K,
+                _ => wz::TrussKind::Pratt,
+            };
+        }
+        if apply {
+            d.place.replace = true;
+            app.apply_general_wizard(&mut d);
+            d.place.replace = false;
+        }
+        app.general.draft = Some(d);
+    }
+    if let Some(t) = crate::ui::nx::registry::tab_named("Structure") {
+        app.nx_tab = t;
+        app.module = crate::ui::module::WorkModule::Model;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_labels_are_unique_and_translated() {
+        let mut ids = std::collections::HashSet::new();
+        for t in GenTool::ALL {
+            assert!(ids.insert(crate::ui::commands::Command::General(t).id()));
+            assert!(viewport_poc::i18n::zh(t.label()).is_some(), "{}", t.label());
+        }
+    }
+
+    #[test]
+    fn draft_lists_follow_display_units() {
+        let units = UnitSystem::new(viewport_poc::units::ForceUnit::KN, viewport_poc::units::LengthUnit::Mm);
+        let mut d = GenDraft::new(GenTool::Beam, units);
+        assert_eq!(d.spans_text, "20000, 30000, 20000");
+        d.spans_text = "2@5000".into();
+        let g = d.generate(units).unwrap();
+        assert!((g.bounds().1[0] - 10.0).abs() < 1e-9);
+        for t in GenTool::ALL {
+            d.tool = t;
+            assert!(d.generate(units).is_ok(), "{t:?}");
+        }
+    }
+
+    /// Every literal passed to `tr` / `trs` in this file has a Chinese entry.
+    #[test]
+    fn general_dialog_strings_have_zh_entries() {
+        let src = include_str!("general.rs");
+        let mut missing = Vec::new();
+        for pat in ["tr(\"", "trs(\""] {
+            let mut from = 0;
+            while let Some(p) = src[from..].find(pat) {
+                let s = from + p + pat.len();
+                let e = s + src[s..].find('"').unwrap();
+                let lit = &src[s..e];
+                if lit.chars().any(|c| c.is_ascii_alphabetic()) && viewport_poc::i18n::zh(lit).is_none() {
+                    missing.push(lit.to_string());
+                }
+                from = e;
+            }
+        }
+        // Labels produced by the generators / enums.
+        let mut extra: Vec<&str> = Vec::new();
+        extra.extend(SupportKind::ALL.iter().map(|k| k.label()));
+        extra.extend(wz::ArchShape::ALL.iter().map(|k| k.label()));
+        extra.extend(wz::TrussKind::ALL.iter().map(|k| k.label()));
+        for t in GenTool::ALL {
+            let mut d = GenDraft::new(t, UnitSystem::SI);
+            d.space_frame = true;
+            extra.extend(d.generate(UnitSystem::SI).unwrap().groups);
+        }
+        extra.extend(["Span lengths", "Divisions per span", "Start support", "Intermediate supports", "End support",
+            "Segment heights", "Divisions per segment", "Base support", "Span", "Rise", "Divisions", "Springing supports",
+            "Bays along X", "Storey heights (Y)", "Space frame (bays along Z)", "Bays along Z", "Beam divisions",
+            "Column divisions", "Base supports", "Height", "Panels", "Verticals", "Pin-jointed web members",
+            "Left support", "Right support", "Place in the active UCS", "Replace the current model", "Merge coincident nodes"]);
+        for s in extra {
+            if viewport_poc::i18n::zh(s).is_none() {
+                missing.push(s.to_string());
+            }
+        }
+        for msg in wz::ERROR_MESSAGES {
+            if viewport_poc::i18n::zh(msg).is_none() {
+                missing.push(msg.to_string());
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "missing zh: {missing:?}");
+    }
+}

@@ -182,6 +182,8 @@ struct ViewportApp {
     /// Civil NX P10 cable / cable-bridge windows and the cable force overlay.
     p10: ui::nx::p10::P10State,
     p10b: ui::nx::p10b::P10bState,
+    /// Structure tab: general-structure wizards.
+    general: ui::nx::general::GenState,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -415,6 +417,7 @@ impl eframe::App for ViewportApp {
         ui::nx::p9::show_windows(self, ctx);
         ui::nx::p10::show_windows(self, ctx);
         ui::nx::p10b::show_windows(self, ctx);
+        ui::nx::general::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
 
         // ── Docked workspace (GUI optimisation round, item 3) ───────────
@@ -658,6 +661,8 @@ fn main() -> eframe::Result {
             ui::nx::p9::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::p10::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::general::apply_demo(&mut app);
             // Debug-only screenshot hooks for the Chinese UI round:
             // NX_TAB=<ribbon tab name> selects a tab after the demos ran;
             // NX_OPEN=moving_code opens the moving-load code dialog.

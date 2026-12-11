@@ -91,7 +91,7 @@ pub const TABS: &[NxTab] = &[
                         "Settings",
                         &[
                             done("Unit System", C::UnitSystem).note("force / length / heat / temperature; display + input only, model stays SI; live in the status bar"),
-                            part("Structure Type", C::Dynamics(Dt::StructureType), 9, "mass options only: self weight → masses (directions), consistent / lumped mass; always 3-D, gravity −Y"),
+                            part("Structure Type", C::Dynamics(Dt::StructureType), 9, "3-D / X-Y / Z-Y plane frame / X-Z plane (out-of-plane DOFs restrained), editable gravity acceleration, self weight → masses, consistent / lumped mass; gravity direction fixed −Y (Y-up); no Constraint RZ / align-top-of-beam options"),
                         ],
                     ),
                     panel(
@@ -233,7 +233,13 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Base Model",
                         &[
-                            part("Base Structures", C::LoadPreset(PresetModel::Grid3x3), 2, "sample models only (File › Sample models)").sub(&["Beam", "Column", "Arch", "Frame", "Truss", "Plate", "Shell"]),
+                            done("Beam", C::General(G::Beam)).note("continuous beam wizard: span list, divisions, supports"),
+                            done("Column", C::General(G::Column)).note("column wizard: segment heights, divisions, base support"),
+                            done("Arch", C::General(G::Arch)).note("parabolic / circular arch wizard: span, rise, divisions, fixed / pinned springings"),
+                            done("Frame", C::General(G::Frame)).note("plane / space frame wizard: bay and storey spacing lists, Z bays"),
+                            done("Truss", C::General(G::Truss)).note("Pratt / Howe / Warren / K truss wizard: panels, height, pin-jointed webs"),
+                            todo("Plate", 2).note("needs plate elements"),
+                            todo("Shell", 2).note("needs plate elements"),
                         ],
                     ),
                 ],
