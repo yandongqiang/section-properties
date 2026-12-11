@@ -125,7 +125,7 @@ fn probe_dump() {
             .copied()
             .find(|n| {
                 let q = m.node(*n).unwrap();
-                (q.x - 25.0).abs() < 1e-9 && q.z.abs() < 1e-9
+                (q.x - 25.0).abs() < 1e-9 && q.y.abs() < 1e-9
             })
             .unwrap();
         let mut s = SupportSpec::free();
@@ -137,9 +137,10 @@ fn probe_dump() {
         let edge = m
             .nodes()
             .iter()
-            .position(|n| (n.x - 25.0).abs() < 1e-9 && (n.z - 25.0 * 40f64.to_radians().sin()).abs() < 1e-9)
+            .position(|n| (n.x - 25.0).abs() < 1e-9 && (n.y.abs() - 25.0 * 40f64.to_radians().sin()).abs() < 1e-9)
             .unwrap();
-        let uy = -r.displacements[edge * 6 + 1];
+        // Z up (format v5): vertical = Uz (was Uy before Part 1.5).
+        let uy = -r.displacements[edge * 6 + 2];
         std::fs::write(dir.join("scordelis.txt"), format!("{r:?}")).unwrap();
         writeln!(summary, "Scordelis-Lo uy {uy:?}").unwrap();
     }
