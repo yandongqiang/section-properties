@@ -421,18 +421,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 egui::FontId::proportional(16.0),
                 pal.label,
             );
-            let help_lift = if app.view_prefs.corner_triad {
-                CORNER_TRIAD_SIZE_PX + 12.0
-            } else {
-                0.0
-            };
-            painter.text(
-                rect.min + egui::vec2(10.0, rect.height() - 10.0 - help_lift),
-                egui::Align2::LEFT_BOTTOM,
-                viewport_poc::i18n::tr(HELP_BINDINGS_EMPTY),
-                egui::FontId::proportional(11.0),
-                pal.help,
-            );
+            draw_help_text(&app.view_prefs, viewport_poc::i18n::tr(HELP_BINDINGS_EMPTY), rect, &painter, pal);
             {
                 let prefs = app.view_prefs;
                 draw_corner_triad(&prefs, &app.camera, rect, &painter, pal);
@@ -1237,18 +1226,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
 
         // ── Help text ── (lifted above the corner triad when it is on)
-        let help_lift = if app.view_prefs.corner_triad {
-            CORNER_TRIAD_SIZE_PX + 12.0
-        } else {
-            0.0
-        };
-        painter.text(
-            rect.min + egui::vec2(10.0, rect.height() - 10.0 - help_lift),
-            egui::Align2::LEFT_BOTTOM,
-            viewport_poc::i18n::tr(HELP_BINDINGS),
-            egui::FontId::proportional(11.0),
-            pal.help,
-        );
+        draw_help_text(&app.view_prefs, viewport_poc::i18n::tr(HELP_BINDINGS), rect, &painter, pal);
 
         // ── Box-select rubber band (drawn over the scene) ──
         if let Some(start) = app.box_select_start
@@ -1480,6 +1458,75 @@ fn draw_corner_triad(
     }
 }
 
+/// English tokens of the view tabs (translated by the table).
+const VIEW_TAB_NAMES: [&str; 7] = ["Iso", "Front", "Back", "Left", "Right", "Top", "Bottom"];
+
+/// Total width of the view-tab strip in the current language.
+fn view_tabs_width(painter: &egui::Painter) -> f32 {
+    let font = egui::FontId::proportional(12.0);
+    let mut width = 4.0f32;
+    for en in VIEW_TAB_NAMES {
+        width += painter
+            .layout_no_wrap(trs(en).to_string(), font.clone(), egui::Color32::WHITE)
+            .size()
+            .x
+            + 14.0;
+    }
+    width
+}
+
+/// Right edge (x) the bottom-left help text may reach: left of the view
+/// cube / view tabs when they are shown, minus a gap (UI-leftovers round:
+/// the English line ran under the cube at 1280 px).
+fn help_right_limit(prefs: &viewport_poc::display::ViewPrefs, rect: egui::Rect, painter: &egui::Painter) -> f32 {
+    let mut right = rect.max.x - 10.0;
+    if prefs.view_cube {
+        right = right.min(view_cube_rect(rect).min.x - 12.0);
+    }
+    if prefs.view_tabs {
+        let strip = view_tabs_rect(rect, view_tabs_width(painter));
+        if rect.contains_rect(strip) {
+            right = right.min(strip.min.x - 12.0);
+        }
+    }
+    right
+}
+
+/// Draw the mouse-binding reminder bottom-left, wrapped to the width left of
+/// the cube / tabs (at most two rows, then elided with "…") so it never runs
+/// under the gizmos in any language or window width.
+fn draw_help_text(
+    prefs: &viewport_poc::display::ViewPrefs,
+    text: &str,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    pal: ViewportPalette,
+) -> egui::Rect {
+    let lift = if prefs.corner_triad { CORNER_TRIAD_SIZE_PX + 12.0 } else { 0.0 };
+    let left = rect.min.x + 10.0;
+    let max_w = (help_right_limit(prefs, rect, painter) - left).max(40.0);
+    let galley = painter.layout_job(help_layout_job(text, max_w, pal.help));
+    let pos = egui::pos2(left, rect.max.y - 10.0 - lift - galley.size().y);
+    let r = egui::Rect::from_min_size(pos, galley.size());
+    painter.galley(pos, galley, pal.help);
+    r
+}
+
+/// Layout job for the help text: wrap at `max_w`, two rows max, elide.
+fn help_layout_job(text: &str, max_w: f32, color: egui::Color32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(egui::FontId::proportional(11.0), color),
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: max_w,
+        max_rows: 2,
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    job
+}
+
 /// Rect of the view-tab strip: right-aligned, one row above the cube.
 fn view_tabs_rect(rect: egui::Rect, width: f32) -> egui::Rect {
     let cube = view_cube_rect(rect);
@@ -1511,18 +1558,9 @@ fn show_view_tabs(
     }
     // Short tab captions: English tokens translated by the table
     // ("Iso" → 轴测, "Front" → 前视, …).
-    let names = ["Iso", "Front", "Back", "Left", "Right", "Top", "Bottom"];
+    let names = VIEW_TAB_NAMES;
     let font = egui::FontId::proportional(12.0);
-    let mut width = 0.0f32;
-    for en in names {
-        let lbl = trs(en);
-        width += painter
-            .layout_no_wrap(lbl.to_string(), font.clone(), pal.label)
-            .size()
-            .x
-            + 14.0;
-    }
-    width += 4.0;
+    let width = view_tabs_width(painter);
     let strip = view_tabs_rect(rect, width);
     if !rect.contains_rect(strip) {
         return;
@@ -2624,6 +2662,43 @@ fn fmt_tick(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UI-leftovers round: the bottom-left help text stays left of the view
+    /// cube and the view tabs (wraps to ≤ 2 rows, then elides) in EN and ZH
+    /// at 1280 / 1600 px viewports.
+    #[test]
+    fn help_text_never_reaches_cube_or_tabs() {
+        let ctx = egui::Context::default();
+        crate::ui::fonts::install(&ctx);
+        let zh = viewport_poc::i18n::zh(HELP_BINDINGS).expect("help text translated");
+        for vw in [1280.0f32, 1600.0, 900.0] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(vw, 800.0))),
+                ..Default::default()
+            };
+            crate::ui::discard_output(ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    let painter = ui.painter().clone();
+                    let rect = egui::Rect::from_min_size(egui::pos2(0.0, 150.0), egui::vec2(vw, 420.0));
+                    let pal = ViewportPalette::for_theme(true);
+                    for prefs in [
+                        viewport_poc::display::ViewPrefs::default(),
+                        viewport_poc::display::ViewPrefs { view_tabs: false, ..Default::default() },
+                    ] {
+                        let cube = view_cube_rect(rect);
+                        let limit = help_right_limit(&prefs, rect, &painter);
+                        assert!(limit <= cube.min.x - 12.0 + 1e-3);
+                        for text in [HELP_BINDINGS, zh] {
+                            let r = draw_help_text(&prefs, text, rect, &painter, pal);
+                            assert!(r.right() <= limit + 0.5, "{vw}: help right {} > limit {limit}", r.right());
+                            assert!(r.height() < 2.0 * 11.0 * 1.6, "{vw}: more than two rows");
+                            assert!(r.bottom() < rect.bottom());
+                        }
+                    }
+                });
+            }));
+        }
+    }
 
     /// The edge table is well formed: twelve distinct mid-edge views, each
     /// joining two cube corners that differ in exactly one coordinate.
