@@ -175,7 +175,9 @@ fn z_up_builders_match_old_y_up_results() {
         ("cs", cable_stayed_wizard(&CableStayedInput { stages: true, ..Default::default() }).unwrap()),
         ("susp", suspension_wizard(&SuspensionInput::default()).unwrap()),
     ];
-    for (name, m) in models {
+    for (name, mut m) in models {
+        // Geometry equivalence only: the old Y-up results are Euler-Bernoulli.
+        m.set_shear_deformation(false);
         let old_res = std::fs::read_to_string(dir.join(format!("{name}.res"))).unwrap();
         let json = structural_model::persistence::serialize_project(&m).unwrap();
         let back = structural_model::persistence::deserialize_project(&json).unwrap();
