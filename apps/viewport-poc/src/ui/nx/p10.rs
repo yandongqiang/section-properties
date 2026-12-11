@@ -1039,7 +1039,7 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     app.left_panel_collapsed = true;
     app.inspector_collapsed = true;
     app.p10.pin_right = true;
-    if let Some(t) = crate::ui::nx::registry::tab_named("Structure") {
+    if let Some(t) = crate::ui::nx::registry::tab_named("Bridge") {
         app.nx_tab = t;
     }
     // NX_ASYNC=1: the `backward` scenario runs through the background job

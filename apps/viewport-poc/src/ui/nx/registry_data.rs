@@ -236,6 +236,17 @@ pub const TABS: &[NxTab] = &[
                             part("Base Structures", C::LoadPreset(PresetModel::Grid3x3), 2, "sample models only (File › Sample models)").sub(&["Beam", "Column", "Arch", "Frame", "Truss", "Plate", "Shell"]),
                         ],
                     ),
+                ],
+            ),
+        ],
+    ),
+    tab(
+        "Bridge",
+        Some(M::Model),
+        &[
+            mode(
+                "",
+                &[
                     panel(
                         "RC Structure",
                         &[
@@ -271,6 +282,20 @@ pub const TABS: &[NxTab] = &[
                         &[
                             todo("Rail Track Analysis Model", 9),
                             todo("Rail Track Analysis Report", 9),
+                        ],
+                    ),
+                    panel(
+                        "Bridge Analysis",
+                        &[
+                            shortcut("Moving Load Code", C::Moving(Mv::Code)),
+                            shortcut("Traffic Line Lanes", C::Moving(Mv::Lanes)),
+                            shortcut("Vehicles", C::Moving(Mv::Vehicles)),
+                            shortcut("Moving Load Cases", C::Moving(Mv::Cases)),
+                            shortcut("Define Construction Stage", C::Stage(St::Stages)),
+                            shortcut("Tendon Profile", C::Stage(St::TendonProfile)),
+                            shortcut("Backward Construction Stage Analysis", C::Cable(Cb::Backward)),
+                            shortcut("Cable Force Tuning", C::Cable(Cb::Tuning)),
+                            shortcut("Perform Design", C::Psc(Ps::Perform)),
                         ],
                     ),
                 ],

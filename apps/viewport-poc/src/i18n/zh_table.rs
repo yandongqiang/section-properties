@@ -341,6 +341,8 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Box (RHS)", "箱形 (RHS)"),
     ("Box 2.5 m", "箱梁 2.5 m"),
     ("Box: top of deck at 0; webs vertical; haunch = 45° chamfer at the cell's top corners", "箱形：桥面顶面位于 0；腹板竖直；承托 = 箱室顶角 45° 倒角"),
+    ("Bridge", "桥梁"),
+    ("Bridge Analysis", "桥梁分析"),
     ("Bridge Girder / Tendon", "桥梁主梁 / 钢束"),
     ("Bridge Girder Diagrams", "桥梁主梁内力图"),
     ("Bridge Specialization", "桥梁专用"),

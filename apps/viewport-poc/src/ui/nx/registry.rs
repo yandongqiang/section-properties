@@ -69,6 +69,10 @@ pub struct NxItem {
     /// Civil NX drop-down entries under this command (placeholders unless
     /// listed as separate items).
     pub sub: &'static [&'static str],
+    /// Shortcut to a command registered elsewhere (the Bridge tab's
+    /// *Bridge Analysis* panel).  Shortcuts are not counted in the status
+    /// statistics and not listed as separate rows of the feature map.
+    pub shortcut: bool,
 }
 
 /// Implemented command.
@@ -80,6 +84,7 @@ pub const fn done(label: &'static str, command: Command) -> NxItem {
         phase: 0,
         note: "",
         sub: &[],
+        shortcut: false,
     }
 }
 
@@ -92,6 +97,7 @@ pub const fn part(label: &'static str, command: Command, phase: u8, note: &'stat
         phase,
         note,
         sub: &[],
+        shortcut: false,
     }
 }
 
@@ -105,6 +111,7 @@ pub const fn builtin(label: &'static str, phase: u8, note: &'static str) -> NxIt
         phase,
         note,
         sub: &[],
+        shortcut: false,
     }
 }
 
@@ -117,6 +124,21 @@ pub const fn todo(label: &'static str, phase: u8) -> NxItem {
         phase,
         note: "",
         sub: &[],
+        shortcut: false,
+    }
+}
+
+/// Shortcut to a command whose registry entry lives in another tab.  The
+/// status shown is that of the referenced command; it is not counted twice.
+pub const fn shortcut(label: &'static str, command: Command) -> NxItem {
+    NxItem {
+        label,
+        command: Some(command),
+        status: Status::Done,
+        phase: 0,
+        note: "",
+        sub: &[],
+        shortcut: true,
     }
 }
 
@@ -217,7 +239,7 @@ pub fn tab_named(name: &str) -> Option<usize> {
 pub fn status_counts() -> (usize, usize, usize) {
     let mut c = (0, 0, 0);
     for t in TABS.iter().chain(std::iter::once(&FILE_MENU)) {
-        for (_, _, i) in t.items() {
+        for (_, _, i) in t.items().filter(|(_, _, i)| !i.shortcut) {
             match i.status {
                 Status::Done => c.0 += 1,
                 Status::Partial => c.1 += 1,
@@ -243,7 +265,18 @@ pub fn to_markdown() -> String {
         out.push_str(
             "| 面板 | 命令 | 中文名 | 状态 | 阶段 | 现有实现 / 说明 |\n|---|---|---|---|---|---|\n",
         );
-        for (m, p, i) in tab.items() {
+        let shortcuts: Vec<&str> = tab
+            .items()
+            .filter(|(_, _, i)| i.shortcut)
+            .map(|(_, _, i)| i.label)
+            .collect();
+        if !shortcuts.is_empty() {
+            out.push_str(&format!(
+                "> 快捷按钮（指向其他选项卡中已登记的命令，不重复计数）：{}\n\n",
+                shortcuts.join(" / ")
+            ));
+        }
+        for (m, p, i) in tab.items().filter(|(_, _, i)| !i.shortcut) {
             {
                 let panel = if m.name.is_empty() {
                     p.name.to_string()
@@ -328,6 +361,7 @@ mod tests {
                 "Project",
                 "View",
                 "Structure",
+                "Bridge",
                 "Node / Element",
                 "Properties",
                 "Boundary",
