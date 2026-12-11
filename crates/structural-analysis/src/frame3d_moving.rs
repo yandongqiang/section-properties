@@ -137,7 +137,8 @@ impl InfluenceTable {
     }
 
     /// Unpack a response vector into a [`FrameAnalysisResult3D`] shaped
-    /// like `template` (geometry fields are copied).
+    /// like `template` (geometry fields are copied; `shell_results` is
+    /// left empty).
     pub fn to_result(&self, r: &[f64], template: &FrameAnalysisResult3D) -> FrameAnalysisResult3D {
         let n6 = 6 * self.n_nodes;
         let mut out = template.clone();
@@ -150,6 +151,9 @@ impl InfluenceTable {
                 f
             })
             .collect();
+        // Influence rows carry no shell values; recompute them from the
+        // displacements with `FrameModel3D::shell_results` if needed.
+        out.shell_results.clear();
         out
     }
 }
