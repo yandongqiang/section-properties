@@ -535,7 +535,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     tr("Steps are log-uniform from min(1 d, D/n) to the stage duration D, plus each stage's additional steps. \
                      Method: Bažant step-by-step (midpoint rule), J(t,τ) = 1/E(τ) + φ(t,τ)/E28; first-order in the step size."),
                 ));
-                ui.label(theme::small("Final-stage results enter load combinations as CS cases: ".to_string() + &CS_CASES.join(", ")));
+                ui.label(theme::small(tr("Final-stage results enter load combinations as CS cases: ").to_string() + &CS_CASES.join(", ")));
                 ui.label(theme::small(tr("Not implemented: nonlinear / large-displacement CS, tangential installation of new nodes, initial forces of geometric stiffness, re-tensioning.")));
             }
             StageTool::TdMaterial => td_material_ui(ui, &mut d, model),
@@ -1717,7 +1717,7 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                 painter,
                 pts[pts.len() / 2] + egui::vec2(0.0, 6.0),
                 egui::Align2::CENTER_TOP,
-                &t.name,
+                t.name.as_str(),
                 font.clone(),
                 col,
                 crate::ui::labels::PRIO_NAME,

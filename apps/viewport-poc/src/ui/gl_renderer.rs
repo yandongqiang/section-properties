@@ -506,6 +506,9 @@ pub struct GeomInputs<'a> {
     pub display: &'a ResultDisplayState,
     pub selected: &'a SelectionSet,
     pub result: Option<&'a FrameAnalysisResult3D>,
+    /// [`Project::result_gen`](viewport_poc::app_state::Project::result_gen):
+    /// bumped on every result change, so the key needs no content hash.
+    pub result_gen: u64,
     pub show_base: bool,
     pub pixels_per_point: f32,
     pub pal: ViewportPalette,
@@ -589,12 +592,6 @@ impl KeyHasher {
     fn colour(&mut self, c: egui::Color32) {
         self.u64(u32::from_le_bytes(c.to_array()) as u64);
     }
-    fn f64s(&mut self, v: &[f64]) {
-        self.u64(v.len() as u64);
-        for &x in v {
-            self.f64(x);
-        }
-    }
     /// Order-independent hash of an id set.
     fn id_set(&mut self, ids: impl Iterator<Item = u32>) {
         let (mut n, mut sum, mut xor) = (0_u64, 0_u64, 0_u64);
@@ -636,15 +633,12 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
     h.f32(inp.pixels_per_point);
     match inp.result {
         Some(r) => {
+            // O(1): identity + generation (+ sizes as a cheap guard)
+            // instead of hashing every displacement / force each frame.
             h.u64(r as *const FrameAnalysisResult3D as usize as u64);
-            h.f64s(&r.displacements);
-            h.f64s(&r.reactions);
+            h.u64(inp.result_gen);
+            h.u64(r.displacements.len() as u64);
             h.u64(r.member_end_forces.len() as u64);
-            for f in &r.member_end_forces {
-                for &x in f {
-                    h.f64(x);
-                }
-            }
         }
         None => h.u64(0),
     }
@@ -1368,6 +1362,7 @@ impl GlGeometry {
             display,
             selected,
             result,
+            result_gen: 0,
             show_base,
             pixels_per_point,
             pal,

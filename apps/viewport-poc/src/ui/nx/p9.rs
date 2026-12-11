@@ -374,105 +374,91 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
 
 fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
     let p = &mut d.data;
-    egui::Grid::new("p9_par").num_columns(2).show(ui, |ui| {
-        ui.label(tr("Member class (6.1.2)"));
+    // Polish round (item 1): form rows instead of an egui::Grid — the long
+    // wrapping notes in the right column clipped at the dialog edge and the
+    // reset buttons overlapped the next row in Chinese.
+    let lw = theme::form_label_width(ui);
+    theme::form_row(ui, lw, tr("Member class (6.1.2)"), |ui| {
         let labels: Vec<&str> = MemberClass::ALL.iter().map(|c| c.label()).collect();
         combo_u8(ui, "p9_class", &mut p.class, &labels);
-        ui.end_row();
-        ui.label(tr("Construction"));
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut p.precast, true, tr("Precast"));
-            ui.radio_value(&mut p.precast, false, tr("Cast-in-place / segmental"));
-        });
-        ui.end_row();
-        ui.label(tr("Bending plane"));
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut p.axis, 1, tr("local y (Mz, Vy)"));
-            ui.radio_value(&mut p.axis, 2, tr("local z (My, Vz)"));
-        });
-        ui.end_row();
-        ui.label(tr("Environment (Table 6.4.2)"));
+    });
+    theme::form_row(ui, lw, tr("Construction"), |ui| {
+        ui.radio_value(&mut p.precast, true, tr("Precast"));
+        ui.radio_value(&mut p.precast, false, tr("Cast-in-place / segmental"));
+    });
+    theme::form_row(ui, lw, tr("Bending plane"), |ui| {
+        ui.radio_value(&mut p.axis, 1, tr("local y (Mz, Vy)"));
+        ui.radio_value(&mut p.axis, 2, tr("local z (My, Vz)"));
+    });
+    theme::form_row(ui, lw, tr("Environment (Table 6.4.2)"), |ui| {
         let mut e = p.env.saturating_sub(1);
         combo_u8(ui, "p9_env", &mut e, &ENV);
         p.env = e + 1;
-        ui.end_row();
-        ui.label(tr("Member type"));
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut p.slab, tr("slab-type"));
-            ui.checkbox(&mut p.external, tr("external tendons"));
-        });
-        ui.end_row();
-        ui.label(tr("f'cu in construction"));
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut p.strength_by_age, tr("by concrete age: f'cu = βcc(t)·fcu,k"));
-            ui.label(tr("cap βcc ≤"));
-            ui.add(egui::DragValue::new(&mut p.strength_age_cap).speed(0.01).range(0.1..=1.5));
-            ui.label(theme::small(tr("partial (MC90 βcc of the P8 TD material; JTG 3362 gives no development)")));
-            if reset(ui, !p.strength_by_age || p.strength_age_cap != 1.0) {
-                p.strength_by_age = true;
-                p.strength_age_cap = 1.0;
-            }
-        });
-        ui.end_row();
-        ui.label(tr("f'cu fixed / fcu,k (fallback)"));
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::DragValue::new(&mut p.construction_strength).speed(0.01).range(0.1..=1.5));
-            ui.label(theme::small(tr("7.2.3: ≥ 0.8 at stressing — used when 'by age' is off or no TD material / stage age")));
-            if reset(ui, p.construction_strength != 0.8) {
-                p.construction_strength = 0.8;
-            }
-        });
-        ui.end_row();
-        ui.label(tr("Tendon stress σp (7.1.5)"));
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut p.tendon_sigma_p, 0, trs(viewport_poc::psc_design::TENDON_SIGMA_P[0]));
-            ui.radio_value(&mut p.tendon_sigma_p, 1, trs(viewport_poc::psc_design::TENDON_SIGMA_P[1]));
-            ui.label(theme::small(if p.tendon_sigma_p == 0 {
-                "verified: clause text, characteristic combination"
-            } else {
-                "partial: textbook practice for post-tensioned members — CS Load source at the end of the tendon's stressing stage removed"
-            }));
-            if reset(ui, p.tendon_sigma_p != 0) {
-                p.tendon_sigma_p = 0;
-            }
-        });
-        ui.end_row();
-        ui.label(tr("Shear positions (5.2.8)"));
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut p.shear_positions, 0, tr("auto (clause positions)"));
-            ui.radio_value(&mut p.shear_positions, 1, tr("every element end"));
-            ui.label(tr("diaphragm half-width"));
-            ui.add(egui::DragValue::new(&mut p.diaphragm_half).speed(0.05).range(0.0..=20.0).suffix(" m"));
-            ui.label(theme::small(tr("verified clause text; snapped to element ends; 1-2 bent-up bars / 1-3 anchorage ends not modelled (partial)")));
-            if reset(ui, p.shear_positions != 0 || p.diaphragm_half != 0.0) {
-                p.shear_positions = 0;
-                p.diaphragm_half = 0.0;
-            }
-        });
-        ui.end_row();
-        ui.label(tr("Extra shear positions"));
-        ui.horizontal_wrapped(|ui| {
-            let mut txt: String = p
-                .shear_extra
-                .iter()
-                .map(|(e, j)| format!("{e}{}", if *j { "J" } else { "I" }))
-                .collect::<Vec<_>>()
-                .join(" ");
-            if ui
-                .add(egui::TextEdit::singleline(&mut txt).desired_width(180.0).hint_text("e.g. 12I 15J"))
-                .changed()
-            {
-                p.shear_extra = txt
-                    .split_whitespace()
-                    .filter_map(|t| {
-                        let (n, end) = t.split_at(t.len().saturating_sub(1));
-                        let j = match end { "J" | "j" => true, "I" | "i" => false, _ => return None };
-                        n.parse().ok().map(|n| (n, j))
-                    })
-                    .collect();
-            }
-        });
-        ui.end_row();
+    });
+    theme::form_row(ui, lw, tr("Member type"), |ui| {
+        ui.checkbox(&mut p.slab, tr("slab-type"));
+        ui.checkbox(&mut p.external, tr("external tendons"));
+    });
+    theme::form_row(ui, lw, tr("f'cu in construction"), |ui| {
+        ui.checkbox(&mut p.strength_by_age, tr("by concrete age: f'cu = βcc(t)·fcu,k"));
+        ui.label(tr("cap βcc ≤"));
+        ui.add(egui::DragValue::new(&mut p.strength_age_cap).speed(0.01).range(0.1..=1.5));
+        if reset(ui, !p.strength_by_age || p.strength_age_cap != 1.0) {
+            p.strength_by_age = true;
+            p.strength_age_cap = 1.0;
+        }
+        ui.label(theme::small(tr("partial (MC90 βcc of the P8 TD material; JTG 3362 gives no development)")));
+    });
+    theme::form_row(ui, lw, tr("f'cu fixed / fcu,k (fallback)"), |ui| {
+        ui.add(egui::DragValue::new(&mut p.construction_strength).speed(0.01).range(0.1..=1.5));
+        if reset(ui, p.construction_strength != 0.8) {
+            p.construction_strength = 0.8;
+        }
+        ui.label(theme::small(tr("7.2.3: ≥ 0.8 at stressing — used when 'by age' is off or no TD material / stage age")));
+    });
+    theme::form_row(ui, lw, tr("Tendon stress σp (7.1.5)"), |ui| {
+        ui.radio_value(&mut p.tendon_sigma_p, 0, trs(viewport_poc::psc_design::TENDON_SIGMA_P[0]));
+        ui.radio_value(&mut p.tendon_sigma_p, 1, trs(viewport_poc::psc_design::TENDON_SIGMA_P[1]));
+        if reset(ui, p.tendon_sigma_p != 0) {
+            p.tendon_sigma_p = 0;
+        }
+        ui.label(theme::small(if p.tendon_sigma_p == 0 {
+            "verified: clause text, characteristic combination"
+        } else {
+            "partial: textbook practice for post-tensioned members — CS Load source at the end of the tendon's stressing stage removed"
+        }));
+    });
+    theme::form_row(ui, lw, tr("Shear positions (5.2.8)"), |ui| {
+        ui.radio_value(&mut p.shear_positions, 0, tr("auto (clause positions)"));
+        ui.radio_value(&mut p.shear_positions, 1, tr("every element end"));
+        ui.label(tr("diaphragm half-width"));
+        ui.add(egui::DragValue::new(&mut p.diaphragm_half).speed(0.05).range(0.0..=20.0).suffix(" m"));
+        if reset(ui, p.shear_positions != 0 || p.diaphragm_half != 0.0) {
+            p.shear_positions = 0;
+            p.diaphragm_half = 0.0;
+        }
+        ui.label(theme::small(tr("verified clause text; snapped to element ends; 1-2 bent-up bars / 1-3 anchorage ends not modelled (partial)")));
+    });
+    theme::form_row(ui, lw, tr("Extra shear positions"), |ui| {
+        let mut txt: String = p
+            .shear_extra
+            .iter()
+            .map(|(e, j)| format!("{e}{}", if *j { "J" } else { "I" }))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if ui
+            .add(egui::TextEdit::singleline(&mut txt).desired_width(180.0).hint_text("e.g. 12I 15J"))
+            .changed()
+        {
+            p.shear_extra = txt
+                .split_whitespace()
+                .filter_map(|t| {
+                    let (n, end) = t.split_at(t.len().saturating_sub(1));
+                    let j = match end { "J" | "j" => true, "I" | "i" => false, _ => return None };
+                    n.parse().ok().map(|n| (n, j))
+                })
+                .collect();
+        }
     });
     ui.label(tr("Checks:"));
     ui.horizontal_wrapped(|ui| {
@@ -801,7 +787,7 @@ fn perform_ui(
                 }
             });
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {w}")));
+                ui.label(theme::small(format!("⚠ {}", tr(w))));
             }
         }
     }

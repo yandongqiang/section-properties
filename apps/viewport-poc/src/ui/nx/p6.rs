@@ -663,7 +663,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             for (i, t) in b.terms.iter_mut().enumerate() {
                                 case_combo(ui, ("p6_bk_c", i), &cases, &mut t.case);
                                 ui.add(egui::DragValue::new(&mut t.factor).speed(0.05));
-                                ui.horizontal_wrapped(|ui| {
+                                // Not wrapped: in the 4-column grid the
+                                // cell was so narrow the labels broke per
+                                // letter (polish-round dialog sweep).
+                                ui.horizontal(|ui| {
                                     ui.radio_value(&mut t.constant, false, tr("Variable"));
                                     ui.radio_value(&mut t.constant, true, tr("Constant"));
                                 });

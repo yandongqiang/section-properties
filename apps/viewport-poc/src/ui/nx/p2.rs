@@ -1034,7 +1034,9 @@ fn unit_radio<T: Copy + PartialEq>(
     all: &[T],
     sym: impl Fn(T) -> &'static str,
 ) {
-    ui.horizontal_wrapped(|ui| {
+    // One line, no wrapping: a wrapping cell inside the Grid overlapped the
+    // next row ("kips" over the Heat row; polish-round dialog sweep).
+    ui.horizontal(|ui| {
         for &u in all {
             ui.radio_value(value, u, trs(sym(u)));
         }
@@ -1295,7 +1297,9 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             ui.checkbox(&mut st.reverse, tr("Reverse (swap i / j)"));
             ui.end_row();
             ui.checkbox(&mut st.set_beta, tr("Beta angle β (°)"));
-            ui.horizontal_wrapped(|ui| {
+            // Grid cells stay single-line: wrapped cells overlapped the next
+            // row in Chinese (polish-round dialog sweep).
+            ui.horizontal(|ui| {
                 ui.add_enabled(st.set_beta, egui::DragValue::new(&mut st.beta).speed(1.0).range(-180.0..=180.0));
                 ui.label(theme::small(tr("Civil NX: β = 0 → local z up (section depth vertical)")));
             });
@@ -1314,7 +1318,7 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             );
             ui.end_row();
             ui.checkbox(&mut st.set_releases, tr("End releases"));
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 ui.add_enabled_ui(st.set_releases, |ui| {
                     for (k, name) in ["i-Rx", "i-Ry", "i-Rz"].iter().enumerate() {
                         ui.checkbox(&mut st.releases[k], trs(*name));
@@ -1351,7 +1355,9 @@ fn copy_attrs_row(ui: &mut egui::Ui, st: &mut ModelOpState) {
 
 fn axis_row(ui: &mut egui::Ui, label: &str, axis: &mut Axis, plane: bool) {
     ui.label(trs(label));
-    ui.horizontal_wrapped(|ui| {
+    // Not wrapped (see `unit_radio`): "x-y plane (normal z)" wrapped onto
+    // the Plane offset row.
+    ui.horizontal(|ui| {
         for a in Axis::ALL {
             ui.radio_value(axis, a, trs(if plane { a.plane_label() } else { a.label() }));
         }

@@ -411,6 +411,63 @@ impl Camera3D {
             depth: z,
         })
     }
+
+    /// [`project`](Self::project) with the camera basis / eye / focal
+    /// factor computed once — for loops over thousands of points (viewport
+    /// ID labels; polish round, item 4).  Bit-identical results.
+    pub fn projector(&self, width: f64, height: f64) -> Projector {
+        let (forward, right, up) = self.basis();
+        Projector {
+            eye: self.eye(),
+            forward,
+            right,
+            up,
+            near: self.near,
+            far: self.far,
+            f: 1.0 / (self.fov * 0.5).tan(),
+            width,
+            height,
+        }
+    }
+}
+
+/// Pre-computed [`Camera3D::project`] (see [`Camera3D::projector`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Projector {
+    eye: Vec3,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    near: f64,
+    far: f64,
+    f: f64,
+    width: f64,
+    height: f64,
+}
+
+impl Projector {
+    /// Same as [`Camera3D::project`] for the captured camera and size.
+    #[inline]
+    pub fn project(&self, point: Vec3) -> Option<ScreenPos> {
+        if !point[0].is_finite() || !point[1].is_finite() || !point[2].is_finite() {
+            return None;
+        }
+        let rel = project::sub(point, self.eye);
+        let z = project::dot(rel, self.forward);
+        if z < self.near || z > self.far {
+            return None;
+        }
+        let x = project::dot(rel, self.right);
+        let y = project::dot(rel, self.up);
+        let aspect = self.width / self.height;
+        let x_ndc = self.f * x / (z * aspect);
+        let y_ndc = self.f * y / z;
+        Some(ScreenPos {
+            x: (x_ndc + 1.0) * 0.5 * self.width,
+            y: (1.0 - y_ndc) * 0.5 * self.height,
+            depth: z,
+        })
+    }
 }
 
 /// Multiply two column-major `4×4` matrices: `a * b` (`a` applied after `b`).
@@ -443,6 +500,19 @@ fn apply4(m: &[f32; 16], p: Vec3) -> [f64; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projector_matches_project_bit_for_bit() {
+        let mut c = Camera3D::default();
+        c.orbit(0.7, 0.3);
+        c.zoom(0.8);
+        let pr = c.projector(1280.0, 720.0);
+        for p in [[0.0, 0.0, 0.0], [3.5, -2.0, 7.25], [100.0, 40.0, -3.0], [1e9, 0.0, 0.0], [f64::NAN, 0.0, 0.0]] {
+            let a = c.project(p, 1280.0, 720.0).map(|s| (s.x.to_bits(), s.y.to_bits(), s.depth.to_bits()));
+            let b = pr.project(p).map(|s| (s.x.to_bits(), s.y.to_bits(), s.depth.to_bits()));
+            assert_eq!(a, b, "{p:?}");
+        }
+    }
 
     #[test]
     fn center_projects_to_screen_center() {

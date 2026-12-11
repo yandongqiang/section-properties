@@ -303,7 +303,7 @@ impl ViewportApp {
             ));
             return;
         };
-        let Some(a) = self.project.analysis.as_mut() else {
+        let Some(a) = self.project.analysis_mut() else {
             self.messages
                 .push(AppMessage::error(tr("Moving tracer: run the analysis first")));
             return;
@@ -689,43 +689,52 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     });
                     if let Some(l) = data.lanes.get_mut(d.sel) {
-                        egui::Grid::new("p7_lane").num_columns(2).show(ui, |ui| {
-                            ui.label(tr("Name"));
-                            ui.text_edit_singleline(&mut l.name);
-                            ui.end_row();
-                            ui.label(tr("Elements (travel order)"));
-                            ui.horizontal_wrapped(|ui| {
-                                if ui.text_edit_singleline(&mut d.members_text).changed() {
-                                    match parse_ids(&d.members_text) {
-                                        Ok(v) => {
-                                            l.members = v;
-                                            d.error = None;
-                                        }
-                                        Err(e) => d.error = Some(e),
+                        // Polish round (item 2): form rows — in a Grid the
+                        // wrapped "From selection" button overlapped the
+                        // eccentricity row; the element field now leaves room
+                        // for the button on the same line.
+                        let lw = theme::form_label_width(ui);
+                        theme::form_row(ui, lw, tr("Name"), |ui| {
+                            ui.add(egui::TextEdit::singleline(&mut l.name).desired_width(f32::INFINITY));
+                        });
+                        theme::form_row(ui, lw, tr("Elements (travel order)"), |ui| {
+                            let btn = egui::Button::new(tr("From selection"));
+                            let btn_w = ui
+                                .painter()
+                                .layout_no_wrap(tr("From selection").to_string(), egui::TextStyle::Button.resolve(ui.style()), egui::Color32::WHITE)
+                                .size()
+                                .x
+                                + 2.0 * ui.spacing().button_padding.x;
+                            let field_w = (ui.available_width() - btn_w - ui.spacing().item_spacing.x - 4.0).max(80.0);
+                            if ui.add(egui::TextEdit::singleline(&mut d.members_text).desired_width(field_w)).changed() {
+                                match parse_ids(&d.members_text) {
+                                    Ok(v) => {
+                                        l.members = v;
+                                        d.error = None;
                                     }
+                                    Err(e) => d.error = Some(e),
                                 }
-                                if ui.add_enabled(!selected_members.is_empty(), egui::Button::new(tr("From selection"))).clicked() {
-                                    l.members = selected_members.clone();
-                                    d.members_text = ids_to_text(&l.members);
-                                }
-                            });
-                            ui.end_row();
-                            ui.label(tr("Eccentricity (m)"));
+                            }
+                            if ui.add_enabled(!selected_members.is_empty(), btn).clicked() {
+                                l.members = selected_members.clone();
+                                d.members_text = ids_to_text(&l.members);
+                            }
+                        });
+                        theme::form_row(ui, lw, tr("Eccentricity (m)"), |ui| {
                             ui.add(egui::DragValue::new(&mut l.eccentricity).speed(0.05));
-                            ui.end_row();
-                            ui.label(tr("Lane width (m)"));
+                        });
+                        theme::form_row(ui, lw, tr("Lane width (m)"), |ui| {
                             ui.add(egui::DragValue::new(&mut l.width).speed(0.05).range(0.1..=20.0));
-                            ui.end_row();
-                            ui.label(tr("Direction"));
+                        });
+                        theme::form_row(ui, lw, tr("Direction"), |ui| {
                             egui::ComboBox::from_id_salt("p7_dir").selected_text(trs(l.direction.label())).show_ui(ui, |ui| {
                                 for k in LaneDirection::ALL {
                                     ui.selectable_value(&mut l.direction, k, trs(k.label()));
                                 }
                             });
-                            ui.end_row();
-                            ui.label(tr("Stations per element"));
+                        });
+                        theme::form_row(ui, lw, tr("Stations per element"), |ui| {
                             ui.add(egui::DragValue::new(&mut l.subdivisions).range(1..=50));
-                            ui.end_row();
                         });
                     }
                     ui.checkbox(&mut show_lanes, tr("Show lanes in the viewport"));

@@ -145,12 +145,48 @@ pub(crate) fn frame_geometry(
         display: &app.display,
         selected: &app.selected,
         result: app.analysis_result(),
+        result_gen: app.project.result_gen(),
         show_base,
         pixels_per_point,
         pal,
         quality: viewport_poc::display::quality(),
     };
     cache.geometry(&inputs, &app.camera, aspect)
+}
+
+/// `N<id>` / `M<id>` label strings of a scene, rebuilt only when the scene
+/// generation changes (polish round, item 4).
+struct IdLabels {
+    scene_gen: u64,
+    n_nodes: usize,
+    n_members: usize,
+    nodes: Vec<std::sync::Arc<str>>,
+    members: Vec<std::sync::Arc<str>>,
+}
+
+fn id_label_strings(scene_gen: u64, scene: &ViewportScene) -> std::rc::Rc<IdLabels> {
+    thread_local! {
+        static IDS: std::cell::RefCell<Option<std::rc::Rc<IdLabels>>> = const { std::cell::RefCell::new(None) };
+    }
+    IDS.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(l) = c.as_ref()
+            && l.scene_gen == scene_gen
+            && l.n_nodes == scene.node_ids.len()
+            && l.n_members == scene.member_ids.len()
+        {
+            return l.clone();
+        }
+        let l = std::rc::Rc::new(IdLabels {
+            scene_gen,
+            n_nodes: scene.node_ids.len(),
+            n_members: scene.member_ids.len(),
+            nodes: scene.node_ids.iter().map(|n| format!("N{}", n.0).into()).collect(),
+            members: scene.member_ids.iter().map(|m| format!("M{}", m.0).into()).collect(),
+        });
+        *c = Some(l.clone());
+        l
+    })
 }
 
 pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
@@ -1070,57 +1106,70 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                                     );
                                 }
 
-        // ── Node labels ──
-        if app.display.show_node_labels {
-            for (i, &pos) in scene.node_positions.iter().enumerate() {
-                if app.display.is_node_hidden(scene.node_ids[i]) {
-                    continue;
+        // ── Node / element ID labels ──
+        // Polish round, item 4: the ID strings are built once per scene
+        // (shared `Arc<str>`, no per-frame `format!`), and anchors outside
+        // the label reach are dropped before anything is queued.
+        if app.display.show_node_labels || app.display.show_element_labels {
+            let ids = id_label_strings(app.scene_gen, scene);
+            let reach = painter.clip_rect().expand(super::labels::REACH);
+            let font = egui::FontId::proportional(10.0);
+            let proj = app.camera.projector(w, h);
+            if app.display.show_node_labels {
+                for (i, &pos) in scene.node_positions.iter().enumerate() {
+                    if app.display.is_node_hidden(scene.node_ids[i]) || !cut.keeps(pos) {
+                        continue;
+                    }
+                    let Some(p) = proj.project(pos) else {
+                        continue;
+                    };
+                    let at = scr(&p, rect) + egui::vec2(8.0, 0.0);
+                    if !reach.contains(at) {
+                        continue;
+                    }
+                    super::labels::text(
+                        &painter,
+                        at,
+                        egui::Align2::LEFT_CENTER,
+                        ids.nodes[i].clone(),
+                        font.clone(),
+                        pal.label,
+                        super::labels::PRIO_ID,
+                    );
                 }
-                if !cut.keeps(pos) {
-                    continue;
-                }
-                let Some(p) = app.camera.project(pos, w, h) else {
-                    continue;
-                };
-                super::labels::text(
-                    &painter,
-                    scr(&p, rect) + egui::vec2(8.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    format!("N{}", scene.node_ids[i].0),
-                    egui::FontId::proportional(10.0),
-                    pal.label,
-                    super::labels::PRIO_ID,
-                );
             }
-        }
-
-        // ── Element labels (Civil NX Element Numbering) ──
-        if app.display.show_element_labels {
-            for (mi, &mid) in scene.member_ids.iter().enumerate() {
-                if app.display.is_member_hidden(mid) {
-                    continue;
+            // Civil NX Element Numbering.
+            if app.display.show_element_labels {
+                for (mi, &mid) in scene.member_ids.iter().enumerate() {
+                    if app.display.is_member_hidden(mid) {
+                        continue;
+                    }
+                    let (ni, nj) = scene.member_nodes[mi];
+                    let mpos = viewport_poc::project::lerp(
+                        scene.node_positions[ni],
+                        scene.node_positions[nj],
+                        0.5,
+                    );
+                    if !cut.keeps(mpos) {
+                        continue;
+                    }
+                    let Some(p) = proj.project(mpos) else {
+                        continue;
+                    };
+                    let at = scr(&p, rect) + egui::vec2(0.0, -8.0);
+                    if !reach.contains(at) {
+                        continue;
+                    }
+                    super::labels::text(
+                        &painter,
+                        at,
+                        egui::Align2::CENTER_BOTTOM,
+                        ids.members[mi].clone(),
+                        font.clone(),
+                        pal.label,
+                        super::labels::PRIO_ID,
+                    );
                 }
-                let (ni, nj) = scene.member_nodes[mi];
-                let mpos = viewport_poc::project::lerp(
-                    scene.node_positions[ni],
-                    scene.node_positions[nj],
-                    0.5,
-                );
-                if !cut.keeps(mpos) {
-                    continue;
-                }
-                let Some(p) = app.camera.project(mpos, w, h) else {
-                    continue;
-                };
-                super::labels::text(
-                    &painter,
-                    scr(&p, rect) + egui::vec2(0.0, -8.0),
-                    egui::Align2::CENTER_BOTTOM,
-                    format!("M{}", mid.0),
-                    egui::FontId::proportional(10.0),
-                    pal.label,
-                    super::labels::PRIO_ID,
-                );
             }
         }
 
@@ -2624,6 +2673,50 @@ mod geom_cache_tests {
         viewport_poc::i18n::set_lang(prev);
         assert_eq!(builds(&app), before);
         assert!(std::sync::Arc::ptr_eq(&g1.mesh, &g2.mesh));
+    }
+
+    #[test]
+    fn result_change_rebuilds_via_the_generation_counter() {
+        // Polish round, item 5: the cache keys on Project::result_gen, not
+        // on a per-frame content hash — every result change must bump it.
+        let mut app = app();
+        let mut m = app.project.model.clone().unwrap();
+        m.set_nodal_load(NodeId(2), viewport_poc::edit_model::NodalLoadSpec::new(5e3, 0.0, 0.0, 0.0, 0.0, 0.0))
+            .unwrap();
+        app.project.load_model("t".into(), m);
+        app.rebuild_scene();
+        app.display.mode = ResultViewMode::Deformed;
+        frame(&mut app);
+        let b0 = app.geom_cache.mesh_builds;
+        // 1. A solve installs a result → rebuild.
+        let g0 = app.project.result_gen();
+        app.project.solve().expect("solve");
+        assert_ne!(app.project.result_gen(), g0);
+        let g1 = frame(&mut app);
+        assert_eq!(app.geom_cache.mesh_builds, b0 + 1, "new result rebuilds");
+        // 2. Unchanged result: no rebuild on later frames.
+        frame(&mut app);
+        frame(&mut app);
+        assert_eq!(app.geom_cache.mesh_builds, b0 + 1, "same result, no rebuild");
+        // 3. In-place change of the *same* result object (same address,
+        //    same sizes — invisible to identity checks) through
+        //    analysis_mut → generation bump → rebuild with the new data.
+        let gen_before = app.project.result_gen();
+        for c in &mut app.project.analysis_mut().unwrap().cases {
+            // Non-uniform, so an auto-normalised deformation scale still
+            // changes the drawn shape.
+            for (i, v) in c.result.displacements.iter_mut().enumerate() {
+                *v = *v * (1.0 + (i % 3) as f64) + 1e-3 * (i % 2) as f64;
+            }
+        }
+        assert_ne!(app.project.result_gen(), gen_before);
+        let g2 = frame(&mut app);
+        assert_eq!(app.geom_cache.mesh_builds, b0 + 2, "in-place result change rebuilds");
+        assert_ne!(g1.mesh.points, g2.mesh.points, "deformed markers follow the new result");
+        // 4. A failed solve hides the result → rebuild (base geometry only).
+        app.project.mark_solve_failed("x".into());
+        frame(&mut app);
+        assert_eq!(app.geom_cache.mesh_builds, b0 + 3);
     }
 
     #[test]

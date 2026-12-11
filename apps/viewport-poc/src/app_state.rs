@@ -524,6 +524,11 @@ pub struct Project {
     /// Whether [`active_result_id`](Self::active_result_id) names a load
     /// case or a load combination.
     active_result_kind: ActiveResult,
+    /// Result generation (polish round, item 5): bumped on every change of
+    /// the stored analysis, its status or the displayed result selection,
+    /// so the viewport geometry cache keys on this counter instead of
+    /// hashing the result content every frame.
+    result_gen: u64,
 }
 
 impl Default for Project {
@@ -544,7 +549,25 @@ impl Project {
             last_solve_error: None,
             active_result_id: LoadCaseId(0),
             active_result_kind: ActiveResult::Case,
+            result_gen: 0,
         }
+    }
+
+    /// Generation of the displayed result: changes whenever
+    /// [`analysis_result`](Self::analysis_result) may return different data.
+    pub fn result_gen(&self) -> u64 {
+        self.result_gen
+    }
+
+    fn touch_result(&mut self) {
+        self.result_gen = self.result_gen.wrapping_add(1);
+    }
+
+    /// Mutable access to the stored analysis; bumps the result generation
+    /// (use this instead of `analysis.as_mut()` for in-place updates).
+    pub fn analysis_mut(&mut self) -> Option<&mut AnalysisResult> {
+        self.touch_result();
+        self.analysis.as_mut()
     }
 
     /// `true` if no model is loaded.
@@ -648,6 +671,7 @@ impl Project {
         }
         self.active_result_kind = ActiveResult::Case;
         self.active_result_id = case;
+        self.touch_result();
     }
 
     /// Select which **load combination**'s results to display.
@@ -664,6 +688,7 @@ impl Project {
         }
         self.active_result_kind = ActiveResult::Combination;
         self.active_result_id = combination;
+        self.touch_result();
     }
 
     /// Select a P6 result (mode / buckling mode index, or RS case id).
@@ -671,7 +696,7 @@ impl Project {
     pub fn set_active_dynamic(&mut self, kind: ActiveResult, id: u32) {
         if kind == ActiveResult::Stage {
             // P8: materialise the step's cumulative result for display.
-            if let Some(a) = self.analysis.as_mut() {
+            if let Some(a) = self.analysis_mut() {
                 let r = a.stages.as_ref().and_then(|s| s.step_result(id as usize));
                 a.stage_display = r.map(|r| (id, r));
             }
@@ -686,6 +711,7 @@ impl Project {
         }
         self.active_result_kind = kind;
         self.active_result_id = LoadCaseId(id);
+        self.touch_result();
     }
 
     /// Short label of the displayed result (e.g. `Case DL`, `Combo 1.35DL+1.4LL`).
@@ -806,6 +832,7 @@ impl Project {
         self.analysis = None;
         self.last_solve_failed = false;
         self.last_solve_error = None;
+        self.touch_result();
     }
 
     /// Run the FEM analysis on the current model.
@@ -835,6 +862,7 @@ impl Project {
 
     /// Record a failed solve (background job) like [`Project::solve`] does.
     pub fn mark_solve_failed(&mut self, error: String) {
+        self.touch_result();
         self.last_solve_failed = true;
         self.last_solve_error = Some(error);
     }
@@ -845,6 +873,7 @@ impl Project {
         self.analysis = Some(result);
         self.last_solve_failed = false;
         self.last_solve_error = None;
+        self.touch_result();
 
 
         // Keep the display selection valid: if the previously selected case
@@ -878,6 +907,7 @@ impl Project {
         self.analysis = None;
         self.last_solve_failed = false;
         self.last_solve_error = None;
+        self.touch_result();
     }
 
     /// Replace the current model as the result of an **in-place edit** (the
@@ -900,6 +930,7 @@ impl Project {
         self.model = Some(model);
         self.last_solve_failed = false;
         self.last_solve_error = None;
+        self.touch_result();
     }
 
     /// Clear the project to the empty state.
@@ -909,6 +940,7 @@ impl Project {
         self.analysis = None;
         self.last_solve_failed = false;
         self.last_solve_error = None;
+        self.touch_result();
         self.select_active_case(LoadCaseId(0));
     }
 
@@ -917,6 +949,7 @@ impl Project {
     fn select_active_case(&mut self, case: LoadCaseId) {
         self.active_result_kind = ActiveResult::Case;
         self.active_result_id = case;
+        self.touch_result();
     }
 }
 

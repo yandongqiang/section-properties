@@ -280,6 +280,46 @@ pub fn mono(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text).monospace().size(TEXT_MONO)
 }
 
+/// Label-column width for [`form_row`]: a share of the dialog width.
+pub fn form_label_width(ui: &egui::Ui) -> f32 {
+    (ui.available_width() * 0.3).clamp(110.0, 180.0)
+}
+
+/// One "label | controls" row of a dialog form (polish round, item 1/8).
+///
+/// Replaces `egui::Grid` for rows whose right-hand cell wraps: a grid sizes
+/// its columns from the previous frame, so a wrapping cell could run past
+/// the window edge (clipped) or grow taller than the row it was given and
+/// overlap the next one.  Here the label wraps inside a fixed column and the
+/// controls wrap inside exactly the remaining width, so the row is as tall
+/// as its content.
+pub fn form_row<R>(
+    ui: &mut egui::Ui,
+    label_w: f32,
+    label: impl Into<egui::WidgetText>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.horizontal_top(|ui| {
+        let h = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_w, h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(label_w);
+                // Vertically centre a one-line label on the first control row.
+                ui.add_space(((h - ui.text_style_height(&egui::TextStyle::Body)) * 0.5).max(0.0));
+                ui.add(egui::Label::new(label).wrap());
+            },
+        );
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width());
+            ui.horizontal_wrapped(add_contents).inner
+        })
+        .inner
+    })
+    .inner
+}
+
 /// The single, restrained chrome accent for the current theme: selection,
 /// focus and the segmented-control highlight.  Kept deliberately muted so the
 /// viewport stays the visual priority.
