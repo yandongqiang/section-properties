@@ -33,6 +33,7 @@ pub mod selection;
 pub mod stage;
 pub mod ucs;
 pub mod units;
+pub mod wizards;
 
 pub use app_state::{AppMessage, MessageLevel, Project};
 pub use camera::Camera3D;
