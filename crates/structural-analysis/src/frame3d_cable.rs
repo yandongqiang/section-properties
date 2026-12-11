@@ -298,7 +298,8 @@ pub struct CableElement3D {
     pub node_j: usize,
     /// Axial rigidity E·A (N).
     pub ea: f64,
-    /// Weight per unstressed length (N/m), acting −Y.
+    /// Weight per unstressed length (N/m), acting along the negative
+    /// vertical axis ([`CableNlOptions::vertical_axis`]).
     pub w: f64,
     /// Unstressed length (m).
     pub l0: f64,
@@ -315,6 +316,13 @@ pub struct CableNlOptions {
     /// Add the geometric stiffness of the beam axial forces (P-Δ outer
     /// iterations).
     pub beam_geometric: bool,
+    /// Global vertical axis (cable weight acts along its negative
+    /// direction): `1` = Y (default of this solver, Y-up models) or `2` = Z
+    /// (Z-up models, e.g. the Civil NX app).  Z-up is evaluated by an exact
+    /// signed axis permutation of the Y-up formulation, so a model rotated
+    /// from Y-up to Z-up gives the same cable state (to round-off of the
+    /// global solve, whose DOF order differs).
+    pub vertical_axis: usize,
 }
 
 impl Default for CableNlOptions {
@@ -324,6 +332,7 @@ impl Default for CableNlOptions {
             max_iterations: 50,
             tolerance: 1e-8,
             beam_geometric: true,
+            vertical_axis: 1,
         }
     }
 }
@@ -362,6 +371,55 @@ struct CableEval {
     k: [[f64; 3]; 3],
     force: CableForce,
     state: Option<(f64, f64)>,
+}
+
+/// Signed permutation between a model frame with vertical axis `v` and the
+/// Y-up reference frame of the cable formulation: `to_ref` maps model →
+/// reference, `from_ref` reference → model.  For `v = 2` (Z-up) this is the
+/// rotation (x, y, z)_Z-up → (x, z, −y)_Y-up and its inverse; exact (only
+/// sign changes and swaps).
+fn to_ref(v: usize, p: [f64; 3]) -> [f64; 3] {
+    if v == 2 { [p[0], p[2], -p[1]] } else { p }
+}
+fn from_ref(v: usize, p: [f64; 3]) -> [f64; 3] {
+    if v == 2 { [p[0], -p[2], p[1]] } else { p }
+}
+
+/// [`eval_cable`] in a model frame with vertical axis `v`.
+fn eval_cable_v(
+    v: usize,
+    c: &CableElement3D,
+    catenary: bool,
+    xi: [f64; 3],
+    xj: [f64; 3],
+    wscale: f64,
+    guess: Option<(f64, f64)>,
+) -> Result<CableEval, FemError> {
+    let mut ev = eval_cable(c, catenary, to_ref(v, xi), to_ref(v, xj), wscale, guess)?;
+    if v == 2 {
+        ev.g = [from_ref(v, ev.g[0]), from_ref(v, ev.g[1])];
+        // k_model = P · k_ref · Pᵀ, P[:, j] = from_ref(e_j) (signed
+        // permutation, so every entry is a copy or a negation).
+        let e = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let pc = [from_ref(v, e[0]), from_ref(v, e[1]), from_ref(v, e[2])];
+        let p = |a: usize, i: usize| pc[i][a];
+        let kr = ev.k;
+        let mut km = [[0.0; 3]; 3];
+        for (a, row) in km.iter_mut().enumerate() {
+            for (b, val) in row.iter_mut().enumerate() {
+                for i in 0..3 {
+                    for j in 0..3 {
+                        let f = p(a, i) * p(b, j);
+                        if f != 0.0 {
+                            *val += f * kr[i][j];
+                        }
+                    }
+                }
+            }
+        }
+        ev.k = km;
+    }
+    Ok(ev)
 }
 
 /// Whether a cable uses the catenary formulation: decided once from the
@@ -510,13 +568,17 @@ pub fn solve_cable_nonlinear(
             g2f[i] = k;
         }
         let coords: Vec<[f64; 3]> = model.nodes.iter().map(|p| [p.x, p.y, p.z]).collect();
-        // Lumped weight of truss-formulated cables (external, −Y).
+        // Lumped weight of truss-formulated cables (external, −vertical).
         let mut f_cw = vec![0.0; n];
-        let cat_of: Vec<bool> = cables.iter().map(|c| uses_catenary(c, coords[c.node_i], coords[c.node_j])).collect();
+        let vax = if opts.vertical_axis == 2 { 2 } else { 1 };
+        let cat_of: Vec<bool> = cables
+            .iter()
+            .map(|c| uses_catenary(c, to_ref(vax, coords[c.node_i]), to_ref(vax, coords[c.node_j])))
+            .collect();
         for (c, &cat) in cables.iter().zip(&cat_of) {
             if !cat {
-                f_cw[c.node_i * 6 + 1] -= 0.5 * c.w * c.l0;
-                f_cw[c.node_j * 6 + 1] -= 0.5 * c.w * c.l0;
+                f_cw[c.node_i * 6 + vax] -= 0.5 * c.w * c.l0;
+                f_cw[c.node_j * 6 + vax] -= 0.5 * c.w * c.l0;
             }
         }
         let registry = SolverRegistry::default();
@@ -551,7 +613,7 @@ pub fn solve_cable_nonlinear(
                 evals.clear();
                 for (k, c) in cables.iter().enumerate() {
                     let pos = |nd: usize| [coords[nd][0] + u[nd * 6], coords[nd][1] + u[nd * 6 + 1], coords[nd][2] + u[nd * 6 + 2]];
-                    let ev = eval_cable(c, cat_of[k], pos(c.node_i), pos(c.node_j), lam, states[k])?;
+                    let ev = eval_cable_v(vax, c, cat_of[k], pos(c.node_i), pos(c.node_j), lam, states[k])?;
                     states[k] = ev.state;
                     evals.push(ev);
                 }

@@ -252,3 +252,53 @@ fn taut_catenary_converges_without_round_off_floor() {
     let t_mean = 0.5 * (st.t_i + st.t_j);
     assert!((l0 - chord / (1.0 + t_mean / ea)).abs() < 1e-5, "L0 {l0}");
 }
+
+/// Z-up option (`vertical_axis = 2`): the same structure rotated by
+/// (x, y, z) → (x, −z, y) gives the rotated displacements / reactions and
+/// the same cable forces to round-off (the cable formulation itself is an
+/// exact signed permutation; the global solve sees the DOFs of a node in a
+/// different order, so only round-off-level differences remain).
+#[test]
+fn z_up_vertical_axis_matches_rotated_y_up_model() {
+    let rot = |p: [f64; 3]| [p[0], -p[2], p[1]];
+    let build = |zup: bool| {
+        let r = |p: [f64; 3]| if zup { rot(p) } else { p };
+        let mut m = FrameModel3D::new();
+        let pts = [[0.0, 0.0, 0.0], [60.0, 25.0, 4.0], [120.0, 5.0, -3.0], [60.0, -30.0, 4.0]];
+        let n: Vec<usize> = pts.iter().map(|p| { let q = r(*p); m.add_node(q[0], q[1], q[2]).unwrap() }).collect();
+        m.fix_node(n[0]).unwrap();
+        m.fix_node(n[2]).unwrap();
+        m.fix_node(n[3]).unwrap();
+        // Rotational DOFs of the cable-only node.
+        for d in [Dof3D::Rx, Dof3D::Ry, Dof3D::Rz] {
+            m.fix_dof(n[1], d, 0.0).unwrap();
+        }
+        let f = r([2.0e3, -8.0e3, 1.0e3]);
+        m.add_nodal_load(n[1], f[0], f[1], f[2], 0.0, 0.0, 0.0).unwrap();
+        let cab = |i: usize, j: usize, l0: f64, formulation| CableElement3D { node_i: n[i], node_j: n[j], ea: 2.0e9, w: 400.0, l0, formulation };
+        let cables = [
+            cab(0, 1, 64.0, CableFormulation::Catenary),
+            cab(1, 2, 63.0, CableFormulation::Catenary),
+            cab(3, 1, 54.9, CableFormulation::Truss),
+        ];
+        let opts = CableNlOptions { vertical_axis: if zup { 2 } else { 1 }, ..Default::default() };
+        solve_cable_nonlinear(&m, &cables, &opts).unwrap()
+    };
+    let (a, b) = (build(false), build(true));
+    assert!(a.converged && b.converged);
+    for (ca, cb) in a.cables.iter().zip(&b.cables) {
+        for (x, y) in [(ca.t_i, cb.t_i), (ca.t_j, cb.t_j), (ca.h, cb.h), (ca.chord, cb.chord)] {
+            assert!((x - y).abs() <= 1e-11 * x.abs(), "{ca:?} vs {cb:?}");
+        }
+        assert_eq!(ca.slack, cb.slack);
+    }
+    for k in 0..a.result.displacements.len() / 6 {
+        let d = |v: &[f64], o: usize| [v[k * 6 + o], v[k * 6 + o + 1], v[k * 6 + o + 2]];
+        for o in [0, 3] {
+            let (ra, rb) = (rot(d(&a.result.displacements, o)), d(&b.result.displacements, o));
+            assert!((0..3).all(|i| (ra[i] - rb[i]).abs() < 1e-11 * (1.0 + ra[i].abs())), "u {k}: {ra:?} vs {rb:?}");
+            let (ra, rb) = (rot(d(&a.result.reactions, o)), d(&b.result.reactions, o));
+            assert!((0..3).all(|i| (ra[i] - rb[i]).abs() <= 1e-9 * (1.0 + ra[i].abs())), "R {k}: {ra:?} vs {rb:?}");
+        }
+    }
+}
