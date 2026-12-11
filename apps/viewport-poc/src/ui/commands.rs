@@ -776,8 +776,9 @@ impl ViewportApp {
     pub(crate) fn execute_command(&mut self, cmd: Command, ctx: &egui::Context) {
         if let Some(reason) = self.command_disabled_reason(cmd) {
             self.messages.push(AppMessage::warning(trf!(
-                "{} \u{2014} unavailable: {reason}", "{} — 不可用：{reason}",
-                viewport_poc::i18n::trs(cmd.label())
+                "{} \u{2014} unavailable: {}", "{} — 不可用：{}",
+                viewport_poc::i18n::trs(cmd.label()),
+                viewport_poc::i18n::tr(reason)
             )));
             return;
         }

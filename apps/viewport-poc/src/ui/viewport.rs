@@ -404,7 +404,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "No model loaded",
+                viewport_poc::i18n::tr("No model loaded"),
                 egui::FontId::proportional(16.0),
                 pal.label,
             );

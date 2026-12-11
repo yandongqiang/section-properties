@@ -1380,7 +1380,7 @@ fn query_window(app: &mut ViewportApp, ctx: &egui::Context) {
         .model
         .as_ref()
         .map(|m| query_text(m, &app.selected))
-        .unwrap_or_else(|| "No model loaded".into());
+        .unwrap_or_else(|| tr("No model loaded").to_string());
     let mut open = true;
     egui::Window::new(tr("Query"))
         .id(egui::Id::unique("nx_query_window"))
