@@ -157,19 +157,21 @@ pub fn build_grid_frame(nx: usize, nz: usize) -> FrameModel3D {
 
     for i in 0..=nx {
         for k in 0..=nz {
-            m.add_member(bottom[i][k], top[i][k], sec, [1.0, 0.0, 0.0])
+            // Reference vector = local y at Civil NX β = 0 (Z up):
+            // columns z = X ⇒ y = −Y; X beams y = +Y; Y beams y = −X.
+            m.add_member(bottom[i][k], top[i][k], sec, [0.0, -1.0, 0.0])
                 .unwrap();
         }
     }
     for i in 0..nx {
         for k in 0..=nz {
-            m.add_member(top[i][k], top[i + 1][k], sec, [0.0, 0.0, 1.0])
+            m.add_member(top[i][k], top[i + 1][k], sec, [0.0, 1.0, 0.0])
                 .unwrap();
         }
     }
     for i in 0..=nx {
         for k in 0..nz {
-            m.add_member(top[i][k], top[i][k + 1], sec, [0.0, 0.0, 1.0])
+            m.add_member(top[i][k], top[i][k + 1], sec, [-1.0, 0.0, 0.0])
                 .unwrap();
         }
     }
@@ -269,7 +271,8 @@ pub fn build_grid_edit(nx: usize, nz: usize) -> EditModel {
     for i in 0..=nx {
         for k in 0..nz {
             let mid = m.add_member(top[i][k], top[i][k + 1]).unwrap();
-            m.set_member_ref_vec(mid, [1.0, 0.0, 0.0]).unwrap();
+            // Along +Y with local z up (+Z): Civil NX β = 0 ⇒ local y = −X.
+            m.set_member_ref_vec(mid, [-1.0, 0.0, 0.0]).unwrap();
         }
     }
 
