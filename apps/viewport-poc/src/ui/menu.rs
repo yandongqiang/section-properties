@@ -171,8 +171,28 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ToggleGrid, ctx);
         }
         let mut show_axes = app.display.show_global_axes;
-        if ui.checkbox(&mut show_axes, tr("Global axes")).changed() {
+        if ui.checkbox(&mut show_axes, tr("Global axes (origin)")).changed() {
             app.execute_command(Command::ToggleGlobalAxes, ctx);
+        }
+        let mut corner = app.view_prefs.corner_triad;
+        if ui.checkbox(&mut corner, tr("Global axes (corner)")).changed() {
+            app.execute_command(Command::ToggleCornerTriad, ctx);
+        }
+        let mut cube = app.view_prefs.view_cube;
+        if ui.checkbox(&mut cube, tr("View cube")).changed() {
+            app.execute_command(Command::ToggleViewCube, ctx);
+        }
+        let mut tabs = app.view_prefs.view_tabs;
+        if ui.checkbox(&mut tabs, tr("View tabs")).changed() {
+            app.execute_command(Command::ToggleViewTabs, ctx);
+        }
+        let mut persp = app.view_prefs.perspective;
+        if ui.checkbox(&mut persp, tr("Perspective projection")).changed() {
+            app.execute_command(Command::TogglePerspective, ctx);
+        }
+        if ui.button(tr("View Options\u{2026}")).clicked() {
+            app.execute_command(Command::ViewOptions, ctx);
+            ui.close();
         }
         let mut show_node_labels = app.display.show_node_labels;
         if ui.checkbox(&mut show_node_labels, tr("Node labels")).changed() {

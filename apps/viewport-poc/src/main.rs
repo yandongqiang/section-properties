@@ -130,6 +130,11 @@ struct ViewportApp {
     exit_confirmed: bool,
     /// View ▸ Render Quality dialog open.
     render_quality_open: bool,
+    /// View ▸ View Options dialog open (view-options round).
+    view_options_open: bool,
+    /// Persisted view options (corner triad, origin axes, view cube / tabs,
+    /// perspective + perspective FOV).
+    view_prefs: viewport_poc::display::ViewPrefs,
     /// Last observed window size (points), captured each frame for persistence.
     window_size: Option<[f32; 2]>,
     /// Entity that was under the cursor when the viewport context menu opened
@@ -426,6 +431,7 @@ impl eframe::App for ViewportApp {
         ui::nx::general::show_windows(self, ctx);
         ui::nx::plate::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
+        ui::view_options::show_window(self, ctx);
 
         // ── Docked workspace (GUI optimisation round, item 3) ───────────
         // Tree / workspace / inspector / output / table (and docked dialogs)
@@ -690,6 +696,13 @@ fn main() -> eframe::Result {
                 // NX_ORBIT=<daz>,<del> (deg), NX_ZOOM=<factor>, NX_PAN=<dx>,<dy>,
                 // NX_MODE=model|deformed|displacement, NX_PLAIN=1 (no result
                 // overlays), NX_NODOCK=1 (hide the output dock).
+                // View-options round: NX_PROJ=persp|ortho and the remaining
+                // NX_VIEW values (back|left|bottom).
+                match std::env::var("NX_PROJ").as_deref() {
+                    Ok("persp") => app.camera.ortho = false,
+                    Ok("ortho") => app.camera.ortho = true,
+                    _ => {}
+                }
                 if let Ok(v) = std::env::var("NX_VIEW") {
                     use viewport_poc::camera::StandardView as SV;
                     let view = match v.as_str() {
@@ -697,6 +710,9 @@ fn main() -> eframe::Result {
                         "top" => Some(SV::Top),
                         "right" => Some(SV::Right),
                         "iso" => Some(SV::Iso),
+                        "back" => Some(SV::Back),
+                        "left" => Some(SV::Left),
+                        "bottom" => Some(SV::Bottom),
                         _ => None,
                     };
                     if let Some(view) = view {
@@ -708,6 +724,21 @@ fn main() -> eframe::Result {
                     let (a, b) = v.split_once(',')?;
                     Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
                 };
+                // NX_FIT=1: orientation-aware tight fit on the loaded scene
+                // (same fit a view-tab click applies) — screenshot framing.
+                // Runs after NX_VIEW/NX_PROJ (fit is orientation-aware) but
+                // before NX_ZOOM/NX_PAN so those still adjust the fit.
+                // NX_FIT_ASPECT overrides the aspect (default 3.35 = the
+                // 1280×800 screenshot window's viewport: ribbon + dock
+                // leave ≈380 px of height).
+                if std::env::var("NX_FIT").as_deref() == Ok("1") {
+                    let aspect = std::env::var("NX_FIT_ASPECT")
+                        .ok()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|a| a.is_finite() && *a > 0.0)
+                        .unwrap_or(3.35);
+                    app.fit_view_tight(aspect);
+                }
                 if let Some((a, e)) = pair("NX_ORBIT") {
                     app.camera.orbit(a.to_radians(), e.to_radians());
                 }
@@ -742,6 +773,24 @@ fn main() -> eframe::Result {
                 }
                 if std::env::var("NX_OPEN").as_deref() == Ok("moving_code") {
                     app.open_moving_tool(ui::nx::p7::MovingTool::Code);
+                }
+                // Dialog screenshot hooks: NX_OPEN=structure_type opens
+                // Structure Type (shear-deformation checkbox), section
+                // opens the Section Properties dialog (FEM-after-OK note),
+                // psc_parameters opens PSC Design Parameters (§6.1.5
+                // stress-section option).  They need a loaded model, so
+                // they run after the demos.
+                match std::env::var("NX_OPEN").as_deref() {
+                    Ok("structure_type") => {
+                        app.open_dyn_tool(ui::nx::p6::DynTool::StructureType);
+                    }
+                    Ok("section") => {
+                        app.open_prop_tool(ui::nx::p3::PropTool::Section);
+                    }
+                    Ok("psc_parameters") => {
+                        app.open_psc_tool(ui::nx::p9::PscTool::Parameters);
+                    }
+                    _ => {}
                 }
                 if std::env::var("NX_OPEN").as_deref() == Ok("render_quality") {
                     app.render_quality_open = true;

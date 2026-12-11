@@ -69,12 +69,16 @@ struct U {
     mvp: mat4x4<f32>,
     clip_plane: vec4<f32>,
     light_dir: vec4<f32>,
-    // x = target width px, y = target height px, z = line width px
+    // x = target width px, y = target height px, z = line width px,
+    // w = ortho depth offset `b` (`depth = z_clip * a + b`)
     viewport: vec4<f32>,
-    // x = shade, y = clip enabled, z = cap mode
+    // x = shade, y = clip enabled, z = cap mode, w = 1 in orthographic
+    // projection (depth linearised from clip z; marker bias along -forward)
     flags: vec4<f32>,
     // x = enhanced lighting, y = round caps
     params: vec4<f32>,
+    // xyz = eye (perspective) or view forward (orthographic, for the marker
+    // bias), w = ortho depth scale `a` (`depth = clip_z * a + b`)
     misc: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
@@ -115,7 +119,14 @@ fn vs_solid(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>,
     o.color = color;
     o.normal = normal;
     o.world = pos;
-    o.depth_w = c.w;
+    // Perspective: clip-space w is the camera depth.  Orthographic: w is 1,
+    // so the prepass / edge / SSAO depth is linearised from clip z
+    // (`depth = z_clip * a + b`, `a` in misc.w, `b` in viewport.w).
+    if (u.flags.w > 0.5) {
+        o.depth_w = c.z * u.misc.w + u.viewport.w;
+    } else {
+        o.depth_w = c.w;
+    }
     return o;
 }
 
@@ -246,11 +257,17 @@ fn vs_point(@builtin(vertex_index) vi: u32,
     var o: POut;
     // Pull the marker toward the eye by its depth bias (the attached section
     // half-size): visible through its own member, hidden by members in front.
-    let to_eye = u.misc.xyz - p;
-    let d = length(to_eye);
+    // Orthographic: pull straight back along the view direction instead, so
+    // the marker never shifts on screen (misc.xyz is the view forward there).
     var w = p;
-    if (d > 1e-6) {
-        w = p + to_eye / d * min(bias, d * 0.5);
+    if (u.flags.w > 0.5) {
+        w = p - normalize(u.misc.xyz) * bias;
+    } else {
+        let to_eye = u.misc.xyz - p;
+        let d = length(to_eye);
+        if (d > 1e-6) {
+            w = p + to_eye / d * min(bias, d * 0.5);
+        }
     }
     var c = u.mvp * vec4<f32>(w, 1.0);
     if (c.w <= 1e-6) {
@@ -1324,11 +1341,18 @@ impl CallbackTrait for SceneCallback {
         let post_on = q.edges || q.ssao;
 
         let geom = &*self.geom;
+        // Orthographic (view-options round): linear depth from clip z
+        // (`depth = z_clip * a + b`) in misc.w / viewport.w, and the marker
+        // bias pulls along -forward (misc.xyz = view forward).
+        let (ortho_flag, depth_a, depth_b, misc_xyz) = match geom.ortho_depth_map() {
+            Some((a, b)) => (1.0_f32, a as f32, b as f32, geom.forward),
+            None => (0.0, 0.0, 0.0, geom.eye),
+        };
         let base = Uniforms {
             mvp: geom.mvp,
             clip_plane: geom.clip_plane.unwrap_or([0.0, 1.0, 0.0, 0.0]),
             light_dir: [LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2], 0.0],
-            viewport: [size[0] as f32, size[1] as f32, 1.0, 0.0],
+            viewport: [size[0] as f32, size[1] as f32, 1.0, depth_b],
             flags: [0.0; 4],
             params: [
                 if q.enhanced_lighting { 1.0 } else { 0.0 },
@@ -1336,8 +1360,11 @@ impl CallbackTrait for SceneCallback {
                 geom.focal,
                 MIN_MARKER_PX,
             ],
-            misc: [geom.eye[0], geom.eye[1], geom.eye[2], 0.0],
+            misc: [misc_xyz[0], misc_xyz[1], misc_xyz[2], depth_a],
         };
+        let mut base = base;
+        base.viewport[3] = depth_b;
+        base.flags[3] = ortho_flag;
         let cut_on = geom.clip_plane.is_some();
 
         // ── Cached meshes: upload only when their id changed ──
@@ -1352,7 +1379,7 @@ impl CallbackTrait for SceneCallback {
         let line_uniform = |batch: &super::gl_renderer::LineBatch| {
             let mut u = base;
             u.viewport[2] = line_width_px(batch.width, batch.blend, &q);
-            u.flags = [0.0, if cut_on && batch.clip { 1.0 } else { 0.0 }, 0.0, 0.0];
+            u.flags = [0.0, if cut_on && batch.clip { 1.0 } else { 0.0 }, 0.0, ortho_flag];
             // The faded grid stays a plain quad (no caps).
             if batch.blend {
                 u.params[1] = 0.0;
@@ -1413,7 +1440,7 @@ impl CallbackTrait for SceneCallback {
             if self.shade { 1.0 } else { 0.0 },
             if cut_on { 1.0 } else { 0.0 },
             0.0,
-            0.0,
+            ortho_flag,
         ];
         let (s_off, s_bytes) = res.mesh_gpu.solids;
         if s_bytes > 0 {
@@ -1431,7 +1458,7 @@ impl CallbackTrait for SceneCallback {
             if let Some(cap) = geom.cap_plane {
                 let mut u = base;
                 u.clip_plane = cap;
-                u.flags = [0.0, 1.0, 1.0, 0.0];
+                u.flags = [0.0, 1.0, 1.0, ortho_flag];
                 uniforms.push(u);
                 draws.push(Draw::Solids {
                     buf: Buf::Mesh,
@@ -1463,7 +1490,7 @@ impl CallbackTrait for SceneCallback {
             let (offset, bytes) = gpu.points;
             if bytes > 0 {
                 let mut u = base;
-                u.flags = [0.0, if cut_on { 1.0 } else { 0.0 }, 0.0, 0.0];
+                u.flags = [0.0, if cut_on { 1.0 } else { 0.0 }, 0.0, ortho_flag];
                 uniforms.push(u);
                 draws.push(Draw::Points {
                     buf: which,

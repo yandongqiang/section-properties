@@ -33,6 +33,11 @@ const DEFORM_SAMPLES: usize = 12;
 
 /// Side length of the view-cube gizmo (points).
 const VIEW_CUBE_SIZE: f32 = 90.0;
+/// Screen-corner global-axes triad (view-options round): size in physical
+/// pixels (× pixels-per-point in points), bottom-left, like Civil NX.
+const CORNER_TRIAD_SIZE_PX: f32 = 62.0;
+/// Height (points) of the view-tab strip.
+const VIEW_TAB_HEIGHT: f32 = 26.0;
 /// Margin between the view cube and the viewport corner (points).
 const VIEW_CUBE_MARGIN: f32 = 12.0;
 /// Click radius (points) around a projected cube corner that snaps to `Iso`.
@@ -46,14 +51,13 @@ const CUBE_EDGE_SNAP_PX: f32 = 8.0;
 /// Kept as a constant (not built from the input handler) so the help text and
 /// the actual bindings — the pure [`drag_action`] table — are edited together.
 const HELP_BINDINGS: &str = "L-click: select | L-drag: box select | Shift/Ctrl-click: add | \
-M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | Alt+L-drag: cut | \
-R: reset | F: fit | 1-4: views | Ctrl+A: all | Del: delete | Dbl-click: edit | \
-R-click: menu | Esc: clear";
+M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | \
+R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear";
 
 /// Shorter reminder shown before any model is loaded.
 const HELP_BINDINGS_EMPTY: &str = "L-click: select | L-drag: box select | M-drag: pan | \
-Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | R: reset | F: fit | 1-4: views | \
-Dbl-click: edit | R-click: menu | Esc: clear";
+Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | R: reset | F: fit | 1-7: views | \
+R-click: menu | Esc: clear";
 
 /// A camera / selection gesture, resolved purely from a pointer button and the
 /// active modifier keys (the viewport's binding table).
@@ -233,6 +237,15 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
     {
         app.validate_selection();
+        // Refresh the model size the orthographic depth range uses (view
+        // options round): edits change it without re-framing.
+        if let Some(scene) = &app.scene {
+            let (min, max) = scene.bounding_box();
+            let diag = (max[0] - min[0]).hypot(max[1] - min[1]).hypot(max[2] - min[2]);
+            if diag.is_finite() && diag > 0.0 {
+                app.camera.depth_extent = diag;
+            }
+        }
 
         let (rect, response) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
@@ -408,14 +421,24 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 egui::FontId::proportional(16.0),
                 pal.label,
             );
+            let help_lift = if app.view_prefs.corner_triad {
+                CORNER_TRIAD_SIZE_PX + 12.0
+            } else {
+                0.0
+            };
             painter.text(
-                rect.min + egui::vec2(10.0, rect.height() - 10.0),
+                rect.min + egui::vec2(10.0, rect.height() - 10.0 - help_lift),
                 egui::Align2::LEFT_BOTTOM,
                 viewport_poc::i18n::tr(HELP_BINDINGS_EMPTY),
                 egui::FontId::proportional(11.0),
                 pal.help,
             );
-            show_view_cube(app, ui, rect, &painter, pal);
+            {
+                let prefs = app.view_prefs;
+                draw_corner_triad(&prefs, &app.camera, rect, &painter, pal);
+                show_view_cube(&prefs, &mut app.camera, ui, rect, &painter, pal);
+                show_view_tabs(&prefs, &mut app.camera, None, ui, rect, &painter, pal);
+            }
             return;
         };
 
@@ -522,11 +545,16 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // The axis letters stay on the painter in both modes; the coloured
         // lines are drawn by GL only in GPU mode.
         if app.display.show_global_axes {
+            let len = viewport_poc::display::origin_axis_length(app.camera.depth_extent);
             if use_gpu {
-                draw_axis_labels(&app.camera, w, h, rect, &painter, 1.0, pal);
+                draw_axis_labels(&app.camera, w, h, rect, &painter, len, pal);
             } else {
-                draw_axes(&app.camera, w, h, rect, &painter, 1.0, pal);
+                draw_axes(&app.camera, w, h, rect, &painter, len, pal);
             }
+        }
+        {
+            let prefs = app.view_prefs;
+            draw_corner_triad(&prefs, &app.camera, rect, &painter, pal);
         }
 
         lap("vp_gpu");
@@ -1197,9 +1225,25 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         super::labels::flush(&painter, pal.legend_bg, pal.legend_border);
 
         lap("vp_label_flush");
-        // ── Help text ──
+
+        // ── View cube + view-tab strip (view-options round) ──
+        // Borrowed out of `app` (scene is borrowed too): the gizmos only
+        // need the camera + prefs.
+        {
+            let prefs = app.view_prefs;
+            let bbox = scene.bounding_box();
+            show_view_cube(&prefs, &mut app.camera, ui, rect, &painter, pal);
+            show_view_tabs(&prefs, &mut app.camera, Some(bbox), ui, rect, &painter, pal);
+        }
+
+        // ── Help text ── (lifted above the corner triad when it is on)
+        let help_lift = if app.view_prefs.corner_triad {
+            CORNER_TRIAD_SIZE_PX + 12.0
+        } else {
+            0.0
+        };
         painter.text(
-            rect.min + egui::vec2(10.0, rect.height() - 10.0),
+            rect.min + egui::vec2(10.0, rect.height() - 10.0 - help_lift),
             egui::Align2::LEFT_BOTTOM,
             viewport_poc::i18n::tr(HELP_BINDINGS),
             egui::FontId::proportional(11.0),
@@ -1218,8 +1262,6 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── Section-cut plane indicator (both renderers) ──
         draw_section_cut_plane(app, scene, rect, &painter, w, h, pal);
 
-        // ── View cube (bottom-right) ──
-        show_view_cube(app, ui, rect, &painter, pal);
     }
 }
 
@@ -1388,6 +1430,133 @@ fn view_cube_rect(rect: egui::Rect) -> egui::Rect {
         ),
         egui::vec2(VIEW_CUBE_SIZE, VIEW_CUBE_SIZE),
     )
+}
+
+/// Screen-corner global-axes triad (view-options round): fixed pixel size,
+/// bottom-left, above the help text; rotates with the camera, drawn on top
+/// (painter, so it works in the wgpu, glow and software paths).  X red, Y
+/// green, Z blue, with letters.
+fn draw_corner_triad(
+    prefs: &viewport_poc::display::ViewPrefs,
+    cam: &Camera3D,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    pal: ViewportPalette,
+) {
+    if !prefs.corner_triad {
+        return;
+    }
+    let ppp = painter.ctx().pixels_per_point();
+    let size = CORNER_TRIAD_SIZE_PX * ppp;
+    let margin = 10.0 * ppp;
+    let centre = egui::pos2(rect.min.x + margin + size * 0.5, rect.max.y - margin - size * 0.5);
+    let len = size * 0.38;
+    let (_, right, up) = cam.basis();
+    for (axis, col, lbl) in [
+        ([1.0, 0.0, 0.0], pal.axis_x, "X"),
+        ([0.0, 1.0, 0.0], pal.axis_y, "Y"),
+        ([0.0, 0.0, 1.0], pal.axis_z, "Z"),
+    ] {
+        let sx = project::dot(axis, right);
+        let sy = project::dot(axis, up);
+        let end = egui::pos2(
+            centre.x + (sx * len as f64) as f32,
+            centre.y - (sy * len as f64) as f32,
+        );
+        painter.line_segment([centre, end], egui::Stroke::new(2.0 * ppp, col));
+        painter.circle_filled(centre, 2.5 * ppp, pal.label);
+        let lbl_len = len as f64 + 9.0 * ppp as f64;
+        let lbl_pos = egui::pos2(
+            centre.x + (sx * lbl_len) as f32,
+            centre.y - (sy * lbl_len) as f32,
+        );
+        painter.text(
+            lbl_pos,
+            egui::Align2::CENTER_CENTER,
+            lbl,
+            egui::FontId::proportional(12.0 * ppp),
+            col,
+        );
+    }
+}
+
+/// Rect of the view-tab strip: right-aligned, one row above the cube.
+fn view_tabs_rect(rect: egui::Rect, width: f32) -> egui::Rect {
+    let cube = view_cube_rect(rect);
+    egui::Rect::from_min_size(
+        egui::pos2(
+            cube.max.x - width,
+            cube.min.y - VIEW_TAB_HEIGHT - 6.0,
+        ),
+        egui::vec2(width, VIEW_TAB_HEIGHT),
+    )
+}
+
+/// Standard-view tab strip (view-options round): 轴测 Iso, 前 Front,
+/// 后 Back, 左 Left, 右 Right, 顶 Top, 底 Bottom, in the language's own
+/// short names.  The active tab is highlighted when the camera exactly
+/// matches the preset; clicking a tab sets the view **and re-fits** the
+/// model so it fills the view.
+fn show_view_tabs(
+    prefs: &viewport_poc::display::ViewPrefs,
+    cam: &mut Camera3D,
+    bbox: Option<([f64; 3], [f64; 3])>,
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    pal: ViewportPalette,
+) {
+    if !prefs.view_tabs {
+        return;
+    }
+    // Short tab captions: English tokens translated by the table
+    // ("Iso" → 轴测, "Front" → 前视, …).
+    let names = ["Iso", "Front", "Back", "Left", "Right", "Top", "Bottom"];
+    let font = egui::FontId::proportional(12.0);
+    let mut width = 0.0f32;
+    for en in names {
+        let lbl = trs(en);
+        width += painter
+            .layout_no_wrap(lbl.to_string(), font.clone(), pal.label)
+            .size()
+            .x
+            + 14.0;
+    }
+    width += 4.0;
+    let strip = view_tabs_rect(rect, width);
+    if !rect.contains_rect(strip) {
+        return;
+    }
+    let mut x = strip.min.x;
+    for (i, en) in names.iter().enumerate() {
+        let view = StandardView::ALL_SEVEN[i];
+        let lbl = trs(*en);
+        let tw = painter.layout_no_wrap(lbl.to_string(), font.clone(), pal.label).size().x + 14.0;
+        let r = egui::Rect::from_min_size(egui::pos2(x, strip.min.y), egui::vec2(tw, strip.height()));
+        let active = cam.is_view(view);
+        painter.rect_filled(
+            r,
+            3.0,
+            if active { pal.cube_face } else { pal.cube_panel },
+        );
+        painter.rect_stroke(r, 3.0, egui::Stroke::new(1.0, pal.cube_border), egui::StrokeKind::Inside);
+        painter.text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            lbl,
+            font.clone(),
+            if active { pal.cube_text } else { pal.label },
+        );
+        let resp = ui.interact(r, ui.scope_id().with(("view_tab", i)), egui::Sense::click());
+        if resp.clicked() {
+            cam.set_view(view);
+            if let Some((min, max)) = bbox {
+                cam.frame_tight(min, max, (rect.width() / rect.height()) as f64);
+            }
+        }
+        resp.on_hover_text(trs(view.label()));
+        x += tw;
+    }
 }
 
 /// Right-click context menu, with items depending on `target`.
@@ -1799,12 +1968,16 @@ const fn cube_zup(v: [f64; 3]) -> [f64; 3] {
 /// [`Camera3D::set_view`] / [`ViewportApp::set_standard_view`], so it never
 /// bypasses the existing view machinery.
 fn show_view_cube(
-    app: &mut ViewportApp,
+    prefs: &viewport_poc::display::ViewPrefs,
+    cam: &mut Camera3D,
     ui: &mut egui::Ui,
     rect: egui::Rect,
     painter: &egui::Painter,
     pal: ViewportPalette,
 ) {
+    if !prefs.view_cube {
+        return;
+    }
     let region = view_cube_rect(rect);
     if !rect.contains_rect(region) {
         return;
@@ -1813,7 +1986,7 @@ fn show_view_cube(
     painter.rect_filled(region, 4.0, pal.cube_panel);
     painter.rect_stroke(region, 4.0, egui::Stroke::new(1.0_f32, pal.cube_border), egui::StrokeKind::Inside);
 
-    let (forward, right, up) = app.camera.basis();
+    let (forward, right, up) = cam.basis();
     let eye_dir = [-forward[0], -forward[1], -forward[2]];
     let light = project::normalize([0.35, -0.45, 0.85]);
     let center = region.center();
@@ -1890,11 +2063,11 @@ fn show_view_cube(
     );
     if response.dragged() {
         let d = response.drag_delta();
-        app.camera.orbit(d.x as f64 * 0.02, d.y as f64 * 0.02);
+        cam.orbit(d.x as f64 * 0.02, d.y as f64 * 0.02);
     } else if response.clicked()
         && let Some(pos) = response.interact_pointer_pos()
             && let Some(view) = cube_pick(pos, &corners, &edge_segments, &face_polys) {
-                app.set_standard_view(view);
+                cam.set_view(view);
             }
     // Hover names the snap target under the cursor.
     if response.hovered()

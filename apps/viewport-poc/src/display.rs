@@ -634,6 +634,7 @@ impl RenderQuality {
         *self == Self::default()
     }
 
+
     /// Valid MSAA choices.
     pub const MSAA_CHOICES: [u32; 3] = [1, 4, 8];
     /// Default node marker diameter (logical px).
@@ -676,6 +677,85 @@ pub fn set_quality(q: RenderQuality) {
 /// Contour colour of `t` with the active colour map.
 pub fn contour_color(t: f64) -> [u8; 3] {
     quality().colormap.color(t)
+}
+
+/// Viewport view options (view-options round, View menu / ribbon View tab),
+/// persisted in the settings file under `"view"`.  `#[serde(default)]`:
+/// settings files written before this round load with these defaults.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ViewPrefs {
+    /// Screen-corner global-axes triad (bottom-left, Civil NX style).
+    pub corner_triad: bool,
+    /// Global axes at the model origin (`ResultDisplayState::show_global_axes`).
+    pub origin_axes: bool,
+    /// Clickable view cube (bottom-right).
+    pub view_cube: bool,
+    /// Standard-view tab strip next to the view cube.
+    pub view_tabs: bool,
+    /// Perspective projection (`false` = orthographic / parallel).
+    pub perspective: bool,
+    /// Perspective field-of-view in degrees (Civil NX's Display Option
+    /// "Perspective" size; no documented default).  Applies only while
+    /// [`perspective`](Self::perspective) is on; 60° is the camera's
+    /// previous fixed value.  Range in the dialog: 10–120°.
+    pub fov_degrees: f32,
+}
+
+impl ViewPrefs {
+    /// Default of "Perspective": **off** (orthographic).  Civil NX ships
+    /// *Perspective* as an on/off display toggle (View ▸ Display ▸
+    /// Perspective, Alt+P; perspective ratio in Display Option) that
+    /// starts in the normal parallel view.  Status: verified-secondary
+    /// (midas help describes the toggle and the Display Option ratio; no
+    /// page states the default in words).
+    pub const DEFAULT_PERSPECTIVE: bool = false;
+    /// Status note of [`DEFAULT_PERSPECTIVE`](Self::DEFAULT_PERSPECTIVE) for
+    /// the GUI.
+    pub const PERSPECTIVE_STATUS: &'static str = "verified-secondary";
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Default field-of-view (degrees).
+    pub const DEFAULT_FOV_DEGREES: f32 = 60.0;
+    /// Allowed field-of-view range in the GUI.
+    pub const FOV_RANGE: std::ops::RangeInclusive<f32> = 10.0..=120.0;
+
+    /// Clamp out-of-range values from a hand-edited settings file.
+    pub fn sanitized(self) -> Self {
+        let mut v = self;
+        if !(v.fov_degrees.is_finite() && Self::FOV_RANGE.contains(&v.fov_degrees)) {
+            v.fov_degrees = Self::DEFAULT_FOV_DEGREES;
+        }
+        v
+    }
+}
+
+impl Default for ViewPrefs {
+    fn default() -> Self {
+        Self {
+            corner_triad: true,
+            origin_axes: true,
+            view_cube: true,
+            view_tabs: true,
+            perspective: Self::DEFAULT_PERSPECTIVE,
+            fov_degrees: Self::DEFAULT_FOV_DEGREES,
+        }
+    }
+}
+
+/// Length (model units) of the global axes drawn at the origin for a model
+/// whose bounding-box diagonal is `diag`: 8 % of the diagonal, at least
+/// 0.25, so they are readable on a 400 m bridge (≈ 32 m) and on a 2 m frame
+/// alike.  `diag ≤ 0` (unknown / empty) → 1.
+pub fn origin_axis_length(diag: f64) -> f64 {
+    if diag.is_finite() && diag > 0.0 {
+        (0.08 * diag).max(0.25)
+    } else {
+        1.0
+    }
 }
 
 /// Plate display options (in memory, per session).

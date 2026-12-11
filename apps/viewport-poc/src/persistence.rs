@@ -67,9 +67,20 @@ pub struct AppSettings {
     /// → defaults; written only when they differ from the defaults.
     #[serde(default, skip_serializing_if = "crate::display::RenderQuality::is_default")]
     pub render: crate::display::RenderQuality,
+    /// Viewport view options (corner axes, origin axes, view cube / tabs,
+    /// perspective).  Additive (view-options round): absent → defaults;
+    /// written only when they differ from the defaults.
+    #[serde(default, skip_serializing_if = "crate::display::ViewPrefs::is_default")]
+    pub view: crate::display::ViewPrefs,
 }
 
 impl AppSettings {
+    /// Clamp out-of-range values from a hand-edited settings file.
+    pub fn sanitized(mut self) -> Self {
+        self.view = self.view.sanitized();
+        self
+    }
+
     /// The UI language these settings select (absent / unknown → 中文).
     pub fn ui_language(&self) -> crate::i18n::Lang {
         self.language
@@ -93,6 +104,7 @@ impl Default for AppSettings {
             language: None,
             gpu_backend: None,
             render: Default::default(),
+            view: Default::default(),
         }
     }
 }
@@ -183,7 +195,7 @@ pub fn load_settings_or_default(path: &Path) -> (AppSettings, Option<String>) {
             Some(trf!("could not read {} ({e})", "无法读取 {}（{e}）", path.display())),
         ),
         Ok(text) => match serde_json::from_str::<AppSettings>(&text) {
-            Ok(settings) => (settings, None),
+            Ok(settings) => (settings.sanitized(), None),
             Err(e) => (
                 AppSettings::default(),
                 Some(trf!("settings file {} is corrupt ({e})", "设置文件 {} 已损坏（{e}）", path.display())),
@@ -322,6 +334,7 @@ mod tests {
             language: None,
             gpu_backend: None,
             render: Default::default(),
+            view: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -383,6 +396,7 @@ mod tests {
             language: Some("en".to_string()),
             gpu_backend: None,
             render: Default::default(),
+            view: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -407,10 +421,47 @@ mod tests {
             language: Some("xx".into()),
             gpu_backend: None,
             render: Default::default(),
+            view: Default::default(),
             ..AppSettings::default()
         };
         assert_eq!(odd.ui_language(), crate::i18n::Lang::Zh);
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// View options (view-options round): old files load with defaults,
+    /// partial objects fill the rest with defaults, changes round-trip and
+    /// default values are not written.
+    #[test]
+    fn view_prefs_load_with_defaults_and_round_trip() {
+        use crate::display::ViewPrefs;
+        let path = std::env::temp_dir().join("test_view_prefs_round_trip.json");
+        std::fs::write(&path, br#"{"dark_mode":true}"#).unwrap();
+        let (old, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(old.view, ViewPrefs::default());
+        assert!(!old.view.perspective, "Civil NX default: parallel view");
+        assert!(old.view.corner_triad && old.view.origin_axes && old.view.view_cube && old.view.view_tabs);
+
+        std::fs::write(&path, br#"{"dark_mode":true,"view":{"perspective":true}}"#).unwrap();
+        let (partial, _) = load_settings_or_default(&path);
+        assert!(partial.view.perspective && partial.view.corner_triad && partial.view.view_tabs);
+
+        // Out-of-range perspective FOV from a hand-edited file clamps back.
+        std::fs::write(&path, br#"{"view":{"fov_degrees":999.0}}"#).unwrap();
+        let (clamped, _) = load_settings_or_default(&path);
+        assert_eq!(clamped.view.fov_degrees, ViewPrefs::DEFAULT_FOV_DEGREES);
+
+        save_settings(&path, &AppSettings::default()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("\"view\""), "default view prefs are not written: {text}");
+        let changed = AppSettings {
+            view: ViewPrefs { corner_triad: false, view_tabs: false, perspective: true, ..ViewPrefs::default() },
+            ..AppSettings::default()
+        };
+        save_settings(&path, &changed).unwrap();
+        let (loaded, _) = load_settings_or_default(&path);
+        assert_eq!(loaded.view, changed.view);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -479,6 +530,7 @@ mod tests {
                 language: None,
                 gpu_backend: None,
                 render: Default::default(),
+                view: Default::default(),
             },
         )
         .unwrap();
@@ -636,6 +688,7 @@ mod tests {
                 language: None,
                 gpu_backend: None,
                 render: Default::default(),
+                view: Default::default(),
             },
         )
         .unwrap();

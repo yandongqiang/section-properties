@@ -185,6 +185,12 @@ pub struct GlGeometry {
     pub(super) eye: [f32; 3],
     pub(super) forward: [f32; 3],
     pub(super) focal: f32,
+    /// Orthographic projection (view-options round): `focal` is then
+    /// `1 / half_height` and world-per-pixel is depth-independent.
+    pub(super) ortho: bool,
+    /// Orthographic linear-depth map `depth = z_clip * a + b` (see
+    /// [`Self::ortho_depth_map`]); `None` in perspective.
+    pub(super) ortho_ab: Option<(f64, f64)>,
 }
 
 /// Which GPU API drives [`RenderMode::Gpu`] (chosen at startup; see
@@ -1434,14 +1440,17 @@ impl GlGeometry {
         // ── Global axes ── (drawn before the blended grid so they win the
         // depth test where they overlap a grid line)
         if display.show_global_axes {
+            // Length scales with the model (view-options round), see
+            // `display::origin_axis_length`.
+            let l = viewport_poc::display::origin_axis_length(camera.depth_extent);
             let o = [0.0, 0.0, 0.0];
-            push_line(&mut axes.verts, o, [1.0, 0.0, 0.0], rgba(pal.axis_x));
-            push_line(&mut axes.verts, o, [0.0, 1.0, 0.0], rgba(pal.axis_y));
-            push_line(&mut axes.verts, o, [0.0, 0.0, 1.0], rgba(pal.axis_z));
+            push_line(&mut axes.verts, o, [l, 0.0, 0.0], rgba(pal.axis_x));
+            push_line(&mut axes.verts, o, [0.0, l, 0.0], rgba(pal.axis_y));
+            push_line(&mut axes.verts, o, [0.0, 0.0, l], rgba(pal.axis_z));
         }
 
         let (forward, _, _) = camera.basis();
-        let eye = camera.eye();
+        let eye = camera.render_eye();
         Self {
             mvp: camera.view_projection(aspect),
             axes,
@@ -1453,7 +1462,9 @@ impl GlGeometry {
             cap_plane,
             eye: [eye[0] as f32, eye[1] as f32, eye[2] as f32],
             forward: [forward[0] as f32, forward[1] as f32, forward[2] as f32],
-            focal: (1.0 / (camera.fov * 0.5).tan()) as f32,
+            focal: camera.focal_factor() as f32,
+            ortho: camera.ortho,
+            ortho_ab: camera.ortho_depth_map(),
         }
     }
 
@@ -1498,12 +1509,24 @@ impl GlGeometry {
             .filter(|b| !b.verts.is_empty())
     }
 
+    /// Orthographic linear-depth mapping `depth = z_clip * a + b`
+    /// (view-options round), `None` in perspective (clip-space `w` is the
+    /// depth there).  Stored from the camera in [`GlGeometry::frame`].
+    pub(super) fn ortho_depth_map(&self) -> Option<(f64, f64)> {
+        self.ortho_ab
+    }
+
     /// World size of one pixel at the depth of `p` for a viewport `h_px`
     /// pixels high (for the GL fallback's marker spheres).
     pub(super) fn world_per_px(&self, p: [f32; 3], h_px: f32) -> f32 {
-        let d = (p[0] - self.eye[0]) * self.forward[0]
-            + (p[1] - self.eye[1]) * self.forward[1]
-            + (p[2] - self.eye[2]) * self.forward[2];
+        // Ortho: `focal = 1 / half_height` and the clip-space w is 1.
+        let d = if self.ortho {
+            1.0
+        } else {
+            (p[0] - self.eye[0]) * self.forward[0]
+                + (p[1] - self.eye[1]) * self.forward[1]
+                + (p[2] - self.eye[2]) * self.forward[2]
+        };
         d.max(1e-6) * 2.0 / (self.focal.max(1e-6) * h_px.max(1.0))
     }
 }
@@ -1527,7 +1550,15 @@ pub(super) fn marker_spheres(geom: &GlGeometry, h_px: f32) -> (Vec<f32>, Vec<f32
             }
             let r = (px.max(MIN_MARKER_PX) * 0.5 * wpp) as f64;
             // Pull toward the eye by the depth bias.
-            let to_eye = [geom.eye[0] - pos[0], geom.eye[1] - pos[1], geom.eye[2] - pos[2]];
+            // (Ortho: straight back along the view direction, so the bias
+            // never shifts the marker on screen.)
+            let to_eye = if geom.ortho {
+                let f = geom.forward;
+                let s = 1.0e6_f32;
+                [-f[0] * s, -f[1] * s, -f[2] * s]
+            } else {
+                [geom.eye[0] - pos[0], geom.eye[1] - pos[1], geom.eye[2] - pos[2]]
+            };
             let d = (to_eye[0] * to_eye[0] + to_eye[1] * to_eye[1] + to_eye[2] * to_eye[2]).sqrt();
             let k = if d > 1e-6 { bias.min(d * 0.5) / d } else { 0.0 };
             let c = [

@@ -1963,6 +1963,10 @@ fn show_camera_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 "Elevation: {:.1}\u{00b0}", "仰角：{:.1}°",
                 app.camera.elevation.to_degrees()
             ));
+            ui.label(trf!(
+                "Projection: {}", "投影：{}",
+                trs(if app.camera.ortho { "Orthographic" } else { "Perspective" })
+            ));
             ui.label(trf!("FOV: {:.1}\u{00b0}", "视场角：{:.1}°", app.camera.fov.to_degrees()));
             if ui.button(tr("Reset view")).clicked() {
                 app.camera.reset();

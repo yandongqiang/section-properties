@@ -20,6 +20,7 @@ pub mod gl_renderer;
 pub mod jobs;
 pub mod labels;
 pub mod quality;
+pub mod view_options;
 pub mod wgpu_renderer;
 pub mod icons;
 pub mod inspector;

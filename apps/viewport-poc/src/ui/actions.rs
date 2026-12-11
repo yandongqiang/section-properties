@@ -30,6 +30,17 @@ use viewport_poc::trf;
 impl ViewportApp {
     /// Build the application, threading in settings loaded from disk (and an
     /// optional warning if that file was present but unreadable/corrupt).
+    /// Apply the persisted view preferences to the camera and the
+    /// in-session display state (view-options round).  Orthographic is the
+    /// default: Civil NX treats *Perspective* as an opt-in toggle
+    /// (verified-secondary — see `ViewPrefs::DEFAULT_PERSPECTIVE`).
+    pub(crate) fn apply_view_prefs(&mut self) {
+        let v = self.view_prefs;
+        self.camera.ortho = !v.perspective;
+        self.camera.fov = (v.fov_degrees as f64).to_radians();
+        self.display.show_global_axes = v.origin_axes;
+    }
+
     pub(crate) fn new(
         settings: persistence::AppSettings,
         settings_path: std::path::PathBuf,
@@ -48,10 +59,18 @@ impl ViewportApp {
             plate_display: Default::default(),
             scene_gen: 0,
             geom_cache: Default::default(),
-            camera: Camera3D::default(),
+            camera: Camera3D {
+                ortho: !settings.view.perspective,
+                fov: (settings.view.fov_degrees as f64).to_radians(),
+                ..Camera3D::default()
+            },
+            view_prefs: settings.view,
             selected: SelectionSet::default(),
             selection: SelectionState::None,
-            display: ResultDisplayState::default(),
+            display: ResultDisplayState {
+                show_global_axes: settings.view.origin_axes,
+                ..ResultDisplayState::default()
+            },
             messages,
             new_node_x: String::new(),
             new_node_y: String::new(),
@@ -96,6 +115,7 @@ impl ViewportApp {
             exit_job_dialog: false,
             exit_confirmed: false,
             render_quality_open: false,
+            view_options_open: false,
             window_size: settings.window.map(|w| [w.width, w.height]),
             ctx_menu_target: SelectionState::None,
             quick_edit: None,
@@ -144,6 +164,7 @@ impl ViewportApp {
             language: self.language_setting.clone(),
             gpu_backend: self.gpu_backend_setting.clone(),
             render: viewport_poc::display::quality(),
+            view: self.view_prefs,
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages
@@ -279,7 +300,10 @@ impl ViewportApp {
             self.plate_scene = std::sync::Arc::new(viewport_poc::scene::PlateScene::from_edit_model(model));
             if let Some(ref s) = self.scene {
                 let (min, max) = s.bounding_box();
-                self.camera = Camera3D::fit(min, max);
+                // Refit, keeping the user's projection (ortho/perspective)
+                // and orientation: a plain `Camera3D::fit` would reset
+                // both to the defaults.
+                self.camera.refit(min, max);
             }
             // Keep the section-cut offset valid for the new model bounds.
             self.sync_section_cut();
@@ -341,6 +365,16 @@ impl ViewportApp {
         }
     }
 
+    /// Orientation-aware tight fit (same as a view-tab click): the model
+    /// fills the viewport at the given aspect ratio. No-op without a scene.
+    #[cfg(debug_assertions)]
+    pub(crate) fn fit_view_tight(&mut self, aspect: f64) {
+        if let Some(ref scene) = self.scene {
+            let (min, max) = scene.bounding_box();
+            self.camera.frame_tight(min, max, aspect);
+        }
+    }
+
     /// Debug screenshot framing: fit, zoom in and shift the model into the
     /// left part of the viewport (dialogs open on the right).
     #[cfg(debug_assertions)]
@@ -356,6 +390,7 @@ impl ViewportApp {
     pub(crate) fn set_standard_view(&mut self, view: StandardView) {
         self.camera.set_view(view);
     }
+
 
     // ── Phase P4: viewport interaction commands ────────────────────────
 
@@ -1745,6 +1780,16 @@ impl ViewportApp {
             }
             if ctx.input(|i| i.key_pressed(egui::Key::Num4)) {
                 self.set_standard_view(StandardView::Right);
+            }
+            // View-options round: remaining tab views (7 = Bottom).
+            if ctx.input(|i| i.key_pressed(egui::Key::Num5)) {
+                self.set_standard_view(StandardView::Back);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Num6)) {
+                self.set_standard_view(StandardView::Left);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Num7)) {
+                self.set_standard_view(StandardView::Bottom);
             }
         }
     }

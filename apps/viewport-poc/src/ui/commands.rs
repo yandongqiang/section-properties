@@ -121,6 +121,16 @@ pub enum Command {
     ToggleGrid,
     /// Toggle the global axes overlay.
     ToggleGlobalAxes,
+    /// Toggle the corner triad (view-options round).
+    ToggleCornerTriad,
+    /// Toggle the clickable view cube (view-options round).
+    ToggleViewCube,
+    /// Toggle the standard-view tab strip (view-options round).
+    ToggleViewTabs,
+    /// Toggle perspective / orthographic projection (view-options round).
+    TogglePerspective,
+    /// Open the View Options dialog (view-options round).
+    ViewOptions,
     /// Toggle node labels.
     ToggleNodeLabels,
     /// Toggle local axes for the selected member.
@@ -261,7 +271,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 169] = [
+    pub const ALL: [Command; 177] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -286,8 +296,16 @@ impl Command {
         Command::StandardView(StandardView::Front),
         Command::StandardView(StandardView::Top),
         Command::StandardView(StandardView::Right),
+        Command::StandardView(StandardView::Back),
+        Command::StandardView(StandardView::Left),
+        Command::StandardView(StandardView::Bottom),
         Command::ToggleGrid,
         Command::ToggleGlobalAxes,
+        Command::ToggleCornerTriad,
+        Command::ToggleViewCube,
+        Command::ToggleViewTabs,
+        Command::TogglePerspective,
+        Command::ViewOptions,
         Command::ToggleNodeLabels,
         Command::ToggleLocalAxes,
         Command::ToggleDeformed,
@@ -464,6 +482,11 @@ impl Command {
             Command::StandardView(v) => format!("view.standard.{}", slug(v.label())),
             Command::ToggleGrid => "view.grid".into(),
             Command::ToggleGlobalAxes => "view.global_axes".into(),
+            Command::ToggleCornerTriad => "view.corner_triad".into(),
+            Command::ToggleViewCube => "view.view_cube".into(),
+            Command::ToggleViewTabs => "view.view_tabs".into(),
+            Command::TogglePerspective => "view.perspective".into(),
+            Command::ViewOptions => "view.options".into(),
             Command::ToggleNodeLabels => "view.node_labels".into(),
             Command::ToggleLocalAxes => "view.local_axes".into(),
             Command::ToggleDeformed => "view.deformed".into(),
@@ -542,6 +565,11 @@ impl Command {
             Command::StandardView(v) => trf!("Standard View: {}", "标准视图：{}", viewport_poc::i18n::trs(v.label())),
             Command::ToggleGrid => "Toggle Ground Grid".into(),
             Command::ToggleGlobalAxes => "Toggle Global Axes".into(),
+            Command::ToggleCornerTriad => "Toggle Global Axes (Corner)".into(),
+            Command::ToggleViewCube => "Toggle View Cube".into(),
+            Command::ToggleViewTabs => "Toggle View Tabs".into(),
+            Command::TogglePerspective => "Toggle Perspective Projection".into(),
+            Command::ViewOptions => "View Options\u{2026}".into(),
             Command::ToggleNodeLabels => "Toggle Node Labels".into(),
             Command::ToggleLocalAxes => "Toggle Local Axes".into(),
             Command::ToggleDeformed => "Toggle Deformed Shape".into(),
@@ -611,6 +639,11 @@ impl Command {
             | Command::StandardView(_)
             | Command::ToggleGrid
             | Command::ToggleGlobalAxes
+            | Command::ToggleCornerTriad
+            | Command::ToggleViewCube
+            | Command::ToggleViewTabs
+            | Command::TogglePerspective
+            | Command::ViewOptions
             | Command::ToggleNodeLabels
             | Command::ToggleLocalAxes
             | Command::ToggleDeformed
@@ -677,6 +710,9 @@ impl Command {
             Command::StandardView(StandardView::Front) => Some("2"),
             Command::StandardView(StandardView::Top) => Some("3"),
             Command::StandardView(StandardView::Right) => Some("4"),
+            Command::StandardView(StandardView::Back) => Some("5"),
+            Command::StandardView(StandardView::Left) => Some("6"),
+            Command::StandardView(StandardView::Bottom) => Some("7"),
             Command::SelectAll => Some("Ctrl+A"),
             Command::ToggleBottomDock => Some("Ctrl+M"),
             Command::ToggleRightPanel => Some("Ctrl+I"),
@@ -808,8 +844,28 @@ impl ViewportApp {
             Command::StandardView(view) => self.set_standard_view(view),
             Command::ToggleGrid => self.display.show_grid = !self.display.show_grid,
             Command::ToggleGlobalAxes => {
-                self.display.show_global_axes = !self.display.show_global_axes
+                self.view_prefs.origin_axes = !self.view_prefs.origin_axes;
+                self.apply_view_prefs();
+                self.persist_settings();
             }
+            Command::ToggleCornerTriad => {
+                self.view_prefs.corner_triad = !self.view_prefs.corner_triad;
+                self.persist_settings();
+            }
+            Command::ToggleViewCube => {
+                self.view_prefs.view_cube = !self.view_prefs.view_cube;
+                self.persist_settings();
+            }
+            Command::ToggleViewTabs => {
+                self.view_prefs.view_tabs = !self.view_prefs.view_tabs;
+                self.persist_settings();
+            }
+            Command::TogglePerspective => {
+                self.view_prefs.perspective = !self.view_prefs.perspective;
+                self.apply_view_prefs();
+                self.persist_settings();
+            }
+            Command::ViewOptions => self.view_options_open = true,
             Command::ToggleNodeLabels => {
                 self.display.show_node_labels = !self.display.show_node_labels
             }
