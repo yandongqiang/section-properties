@@ -10,7 +10,7 @@
 //!
 //! A second tiny fallback, **DejaVu Sans Symbols** (2.8 kB, DejaVu licence —
 //! see `assets/fonts/DejaVu-LICENSE.txt`), covers the handful of glyphs
-//! that neither egui's fonts nor Noto Sans SC carry: ✓ ✗ ✕ ▸ ∘ ⁶ ₁₂₃₄ ₒ ⱼ.
+//! that neither egui's fonts nor Noto Sans SC carry: ✓ ✗ ✕ ✖ ▸ ∘ ↷ ⁶ ᵀ ₁₂₃₄ ₒ.
 //! Without it, "Current ✓" in the Analysis panel rendered as a tofu box
 //! (screenshot ZH-06, 2026-12-10).
 //!
@@ -31,7 +31,7 @@ pub const SYMBOL_FONT: &str = "dejavu-sans-symbols";
 /// The subset font bytes.
 pub static CJK_FONT_BYTES: &[u8] = include_bytes!("../../assets/fonts/NotoSansSC-Subset.otf");
 
-/// The symbol font bytes (DejaVu Sans subset: ✓ ✗ ✕ ▸ ∘ ⁶ ₁₂₃₄ ₒ ⱼ).
+/// The symbol font bytes (DejaVu Sans subset: ✓ ✗ ✕ ✖ ▸ ∘ ↷ ⁶ ᵀ ₁₂₃₄ ₒ).
 pub static SYMBOL_FONT_BYTES: &[u8] =
     include_bytes!("../../assets/fonts/DejaVuSans-Symbols.ttf");
 
@@ -78,7 +78,7 @@ mod tests {
         let ctx = egui::Context::default();
         install(&ctx);
         crate::ui::discard_output(ctx.run_ui(Default::default(), |_| {}));
-        let text = "工字钢 工20a 槽20a ∠100×10 σcon ≤ 0.75fpk ≥ φ ξ μ ° ² ³ · — … 施工阶段 倒拆分析 索力调整 荷载组合 徐变收缩 钢束特性值 ✓ ✗ ⁶ m⁶";
+        let text = "工字钢 工20a 槽20a ∠100×10 σcon ≤ 0.75fpk ≥ φ ξ μ ° ² ³ · — … 施工阶段 倒拆分析 索力调整 荷载组合 徐变收缩 钢束特性值 ✓ ✗ ✕ ✖ ⁶ m⁶ LDLᵀ";
         ctx.fonts_mut(|f| {
             for ch in text.chars() {
                 if ch == ' ' {
@@ -90,5 +90,91 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// Every non-ASCII character in any string literal of the app (UI
+    /// text, translation table, `\u{…}` escapes) has a glyph in the
+    /// installed fonts — the dialog sweep found ✖ and ᵀ drawn as tofu boxes
+    /// (polish round, item 8).  Naive literal scan: good enough for this
+    /// code base (no raw strings with non-ASCII text).
+    #[test]
+    fn every_string_literal_character_has_a_glyph() {
+        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    rs_files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        fn literal_chars(line: &str, out: &mut Vec<char>) {
+            let mut it = line.chars().peekable();
+            let mut inside = false;
+            while let Some(c) = it.next() {
+                if !inside {
+                    if c == '"' {
+                        inside = true;
+                    } else if c == '\'' {
+                        // Skip char literals ('"', '\'' …).
+                        let mut k = 0;
+                        while let Some(&n) = it.peek() {
+                            it.next();
+                            k += 1;
+                            if (n == '\'' && k > 1) || k > 12 {
+                                break;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                match c {
+                    '"' => inside = false,
+                    '\\' => {
+                        if it.peek() == Some(&'u') {
+                            it.next();
+                            let hex: String = it.by_ref().skip(1).take_while(|&h| h != '}').collect();
+                            if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                                out.push(ch);
+                            }
+                        } else {
+                            it.next();
+                        }
+                    }
+                    _ => out.push(c),
+                }
+            }
+        }
+        let mut files = Vec::new();
+        rs_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut chars = std::collections::BTreeMap::<char, String>::new();
+        for f in &files {
+            for (n, line) in std::fs::read_to_string(f).unwrap().lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                let mut cs = Vec::new();
+                literal_chars(line, &mut cs);
+                for c in cs {
+                    if !c.is_ascii() && !matches!(c, '\u{200b}' | '\u{fe0f}') {
+                        chars.entry(c).or_insert_with(|| format!("{}:{}", f.display(), n + 1));
+                    }
+                }
+            }
+        }
+        assert!(chars.len() > 500, "scan found {} characters", chars.len());
+        let ctx = egui::Context::default();
+        install(&ctx);
+        crate::ui::discard_output(ctx.run_ui(Default::default(), |_| {}));
+        let missing: Vec<String> = ctx.fonts_mut(|f| {
+            let id = egui::FontId::proportional(14.0);
+            chars
+                .iter()
+                .filter(|(c, _)| !f.has_glyph(&id, **c))
+                .map(|(c, at)| format!("{c:?} U+{:04X} ({at})", *c as u32))
+                .collect()
+        });
+        assert!(missing.is_empty(), "no glyph (tofu) for: {missing:#?}");
     }
 }
