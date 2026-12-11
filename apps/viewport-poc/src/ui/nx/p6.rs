@@ -348,13 +348,16 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                         ui.end_row();
                     });
-                    ui.horizontal_wrapped(|ui| {
+                    // Checkbox + Reset on one row, the status note on its own
+                    // compact row (UI-leftovers round: the note wrapped
+                    // mid-phrase beside the checkbox).
+                    ui.horizontal(|ui| {
                         ui.checkbox(&mut c.structure.shear_deformation, tr("Consider shear deformation (Timoshenko beam)"));
-                        ui.label(theme::small(tr("verified-secondary: Civil NX section option, on by default")));
                         if ui.add_enabled(!c.structure.shear_deformation, egui::Button::new(tr("Reset")).small()).clicked() {
                             c.structure.shear_deformation = true;
                         }
                     });
+                    ui.label(theme::small(tr("verified-secondary: Civil NX section option, on by default")));
                     ui.label(theme::small(tr("Uses each section's effective shear areas (Auto: warping FEM after Refine, otherwise estimate; per-section override in the Section dialog). Files from before format 5 open with it off.")));
                     ui.checkbox(&mut c.structure.self_weight_mass, tr("Convert self weight into masses (\u{3c1}\u{b7}A)"));
                     ui.horizontal_wrapped(|ui| {
