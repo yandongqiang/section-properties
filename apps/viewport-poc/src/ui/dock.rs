@@ -264,7 +264,9 @@ impl DockUi {
             Pane::Inspector => !app_flags.inspector_collapsed,
             Pane::Output => !app_flags.dock_collapsed,
             Pane::Table => !app_flags.dock_collapsed && !table_closed,
-            Pane::Dialogs => dock_dialogs && !host.seen_prev.is_empty(),
+            // Every dockable dialog is drawn before the dock area, so this
+            // pass's list is already complete here.
+            Pane::Dialogs => dock_dialogs && !host.seen_now.is_empty(),
         };
         for p in [
             Pane::Workspace,
@@ -422,9 +424,16 @@ struct DialogHost {
     rect: Option<(Rect, u64)>,
     /// Selected dialog.
     active: Option<Id>,
-    /// Dialogs that called `dockable` on the previous / current frame.
+    /// Dialogs that called `dockable` on the previous / current pass.
     seen_prev: Vec<(Id, String)>,
     seen_now: Vec<(Id, String)>,
+    /// Where each docked dialog drew itself this pass (`Some(rect)` for the
+    /// selected one, `None` when parked) — the pane compares this with the
+    /// rect / selection it settles on and discards the pass on a mismatch,
+    /// so a docked dialog never shows one frame late (polish round, item 6).
+    placed: Vec<(Id, Option<Rect>)>,
+    /// egui pass number (not frame number: a discarded pass re-runs within
+    /// the same frame and must see the pane's fresh rect).
     frame: u64,
 }
 
@@ -435,9 +444,10 @@ impl DialogHost {
 
     fn load(ctx: &egui::Context) -> Self {
         let mut h: Self = ctx.data(|d| d.get_temp(Self::key())).unwrap_or_default();
-        let frame = ctx.cumulative_frame_nr();
+        let frame = ctx.cumulative_pass_nr();
         if h.frame != frame {
             h.seen_prev = std::mem::take(&mut h.seen_now);
+            h.placed.clear();
             h.frame = frame;
         }
         h
@@ -507,7 +517,15 @@ impl DockableWindow for egui::Window<'_> {
             egui::ScrollArea::vertical()
                 .max_height(max_h)
                 .auto_shrink([false, true])
-                .show(ui, |ui| super::jobs::locked_scope(ui, locked, add_contents))
+                .show(ui, |ui| {
+                    let r = super::jobs::locked_scope(ui, locked, add_contents);
+                    // Dialog sweep probe: body content cut at the right edge.
+                    #[cfg(debug_assertions)]
+                    if super::sweep::active() {
+                        super::sweep::note_overflow(ui.min_rect().right() - ui.clip_rect().right());
+                    }
+                    r
+                })
                 .inner
         })
     }
@@ -525,6 +543,10 @@ impl DockableWindow for egui::Window<'_> {
             .or_else(|| host.seen_prev.first().map(|(i, _)| *i))
             .unwrap_or(id);
         let rect = host.rect.filter(|(_, f)| *f + 1 >= frame).map(|(r, _)| r);
+        if docked {
+            let used = if active == id { rect } else { None };
+            host.placed.push((id, used));
+        }
         host.store(ctx);
         if !docked {
             // Item 5 (dialog layout pass): a floating tool dialog never
@@ -566,10 +588,11 @@ impl DockableWindow for egui::Window<'_> {
 fn dialogs_pane(ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let mut host = DialogHost::load(&ctx);
-    let list = if host.seen_prev.is_empty() {
-        host.seen_now.clone()
-    } else {
+    // This pass's dialogs (all drawn before the dock area).
+    let list = if host.seen_now.is_empty() {
         host.seen_prev.clone()
+    } else {
+        host.seen_now.clone()
     };
     ui.horizontal_wrapped(|ui| {
         for (id, title) in &list {
@@ -584,9 +607,33 @@ fn dialogs_pane(ui: &mut egui::Ui) {
         ui.label(super::theme::small(tr("(no open dialog)")));
     }
     let rect = ui.available_rect_before_wrap();
+    // Settle the selection explicitly so the dialogs agree with the pane.
+    let active = host
+        .active
+        .filter(|a| list.iter().any(|(i, _)| i == a))
+        .or_else(|| list.first().map(|(i, _)| *i));
+    host.active = active;
     host.rect = Some((rect, host.frame));
+    let stale = docked_layout_stale(&host.placed, active, rect);
     host.store(&ctx);
+    if stale {
+        // The dialogs were drawn before this pane (they live outside the
+        // dock area) with last pass's rect / selection: re-run the pass
+        // instead of painting them one frame late.
+        ctx.request_discard("docked dialog layout");
+    }
     ui.allocate_rect(rect, egui::Sense::hover());
+}
+
+/// Whether any docked dialog drew itself this pass somewhere other than
+/// where the pane now wants it (selected one at `rect`, others parked).
+fn docked_layout_stale(placed: &[(Id, Option<Rect>)], active: Option<Id>, rect: Rect) -> bool {
+    placed.iter().any(|(id, used)| match (Some(*id) == active, used) {
+        (true, None) => true,
+        (true, Some(u)) => (u.min - rect.min).length() > 0.5 || (u.max - rect.max).length() > 0.5,
+        (false, Some(_)) => true,
+        (false, None) => false,
+    })
 }
 
 #[cfg(test)]
@@ -671,6 +718,69 @@ mod tests {
         let (_, warn) = DockUi::load(&path);
         assert!(warn.is_none());
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod docked_dialog_tests {
+    use super::*;
+
+    /// One app frame: dialogs first (as in `main.rs`), then the dock area
+    /// with the Dialogs pane; returns the window rect of the last pass.
+    fn frame(ctx: &egui::Context, open: &[&str], pane_w: f32) -> Vec<Rect> {
+        let mut rects = Vec::new();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        crate::ui::discard_output(ctx.run_ui(input, |root| {
+            rects.clear();
+            let ctx = root.ctx().clone();
+            let mut h = DialogHost::load(&ctx);
+            h.docked = true;
+            h.store(&ctx);
+            for name in open {
+                let id = Id::unique(("dock_test", *name));
+                let r = egui::Window::new(*name)
+                    .id(id)
+                    .dockable(&ctx, id, name)
+                    .show(&ctx, |ui| ui.label("body"));
+                rects.push(r.map(|r| r.response.rect).unwrap_or(Rect::NOTHING));
+            }
+            egui::Panel::right(Id::unique("dock_test_pane"))
+                .exact_size(pane_w)
+                .resizable(false)
+                .show(root, dialogs_pane);
+        }));
+        rects
+    }
+
+    fn pane_rect(ctx: &egui::Context) -> Rect {
+        DialogHost::load(ctx).rect.expect("pane drew").0
+    }
+
+    /// Polish round, item 6: a docked dialog lands in the pane on the very
+    /// frame it opens, and follows a pane resize on the same frame — no
+    /// one-frame lag (the pass is discarded and re-run instead).
+    #[test]
+    fn docked_dialog_follows_the_pane_without_a_frame_of_lag() {
+        let ctx = egui::Context::default();
+        let r = frame(&ctx, &["A"], 400.0);
+        let p = pane_rect(&ctx);
+        assert!((r[0].min - p.min).length() < 1.0, "opens in place: {:?} vs {:?}", r[0], p);
+        // Pane resized: the dialog follows within the same frame.
+        let r = frame(&ctx, &["A"], 300.0);
+        let p2 = pane_rect(&ctx);
+        assert!((p2.min.x - p.min.x).abs() > 50.0, "pane moved");
+        assert!((r[0].min - p2.min).length() < 1.0, "follows resize: {:?} vs {:?}", r[0], p2);
+        // A second dialog opens: the first stays selected, the second parks.
+        let r = frame(&ctx, &["A", "B"], 300.0);
+        assert!((r[0].min - p2.min).length() < 1.0);
+        assert!(r[1].min.x < -1000.0, "unselected dialog parked: {:?}", r[1]);
+        // Steady state: no discard requested.
+        frame(&ctx, &["A", "B"], 300.0);
+        let host = DialogHost::load(&ctx);
+        assert!(!docked_layout_stale(&host.placed, host.active, pane_rect(&ctx)));
     }
 }
 

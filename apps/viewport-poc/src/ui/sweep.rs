@@ -1,0 +1,237 @@
+//! Debug-only dialog sweep (polish round, item 8).
+//!
+//! `NX_SWEEP=<dir>` walks every wired ribbon command that opens a tool
+//! dialog (each tab / mode, de-duplicated), opens it on its own, waits a few
+//! frames for the layout to settle, saves a window screenshot
+//! `<dir>/NNN-<tab>-<label>.bmp` and logs one line per dialog:
+//!
+//! ```text
+//! SWEEP 012 Properties/Section  overflow=0.0
+//! SWEEP-OVERFLOW 031 Load/Moving Load Code  overflow=14.5
+//! ```
+//!
+//! `overflow` is how far (px) a scrolled dialog body reached past its clip
+//! rect on the last settled frames (measured in
+//! `DockableWindow::show_scrolled_with`) — content cut at the right edge.
+//! Overlaps are judged on the screenshots.  The app closes when done.
+
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
+
+use super::commands::Command;
+use crate::ViewportApp;
+
+fn out_dir() -> Option<&'static str> {
+    static DIR: OnceLock<Option<String>> = OnceLock::new();
+    DIR.get_or_init(|| std::env::var("NX_SWEEP").ok().filter(|s| !s.is_empty()))
+        .as_deref()
+}
+
+/// Whether a sweep is running (overflow probes are no-ops otherwise).
+pub fn active() -> bool {
+    out_dir().is_some()
+}
+
+/// Largest overflow (px, f32 bits) seen since the last reset.
+static OVERFLOW: AtomicU32 = AtomicU32::new(0);
+
+/// Record a dialog body overflowing its clip rect by `px`.
+pub fn note_overflow(px: f32) {
+    if px > OVERFLOW_TOL {
+        let cur = f32::from_bits(OVERFLOW.load(Ordering::Relaxed));
+        if px > cur {
+            OVERFLOW.store(px.to_bits(), Ordering::Relaxed);
+        }
+    }
+}
+
+const OVERFLOW_TOL: f32 = 0.5;
+
+/// Commands that open a tool dialog (no file dialogs, no destructive or
+/// global toggles).
+fn opens_dialog(cmd: Command) -> bool {
+    matches!(
+        cmd,
+        Command::UnitSystem
+            | Command::DefineUcs
+            | Command::RenderQuality
+            | Command::ModelTool(_)
+            | Command::Query
+            | Command::Properties(_)
+            | Command::Boundary(_)
+            | Command::Loads(_)
+            | Command::Dynamics(_)
+            | Command::Moving(_)
+            | Command::Stage(_)
+            | Command::Psc(_)
+            | Command::Cable(_)
+            | Command::AddSupport
+            | Command::AddNodeLoad
+            | Command::AddMemberLoad
+    )
+}
+
+struct Item {
+    tab: usize,
+    mode: usize,
+    name: String,
+    cmd: Command,
+}
+
+enum Phase {
+    Start,
+    Wait(u32),
+    Await(u32),
+}
+
+struct Sweep {
+    items: Vec<Item>,
+    idx: usize,
+    phase: Phase,
+    overflows: usize,
+}
+
+thread_local! {
+    static SWEEP: RefCell<Option<Sweep>> = const { RefCell::new(None) };
+}
+
+fn build() -> Sweep {
+    let mut items: Vec<Item> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for (ti, tab) in super::nx::registry::TABS.iter().enumerate() {
+        for (mi, mode) in tab.modes.iter().enumerate() {
+            for panel in mode.panels {
+                for it in panel.items {
+                    let Some(cmd) = it.command else { continue };
+                    if !opens_dialog(cmd) {
+                        continue;
+                    }
+                    let key = format!("{cmd:?}");
+                    if seen.contains(&key) {
+                        continue;
+                    }
+                    seen.push(key);
+                    items.push(Item {
+                        tab: ti,
+                        mode: mi,
+                        name: format!("{}/{}", tab.name, it.label),
+                        cmd,
+                    });
+                }
+            }
+        }
+    }
+    eprintln!("SWEEP-START {} dialogs", items.len());
+    Sweep {
+        items,
+        idx: 0,
+        phase: Phase::Start,
+        overflows: 0,
+    }
+}
+
+/// Close every tool dialog (keeps results / model data).
+fn close_dialogs(app: &mut ViewportApp) {
+    app.p2.unit_dialog = None;
+    app.p2.ucs_dialog = None;
+    app.p2.op_window = None;
+    app.p2.query_open = false;
+    app.p2.cell = None;
+    app.p3.material = None;
+    app.p3.section = None;
+    app.p3.taper_group = None;
+    app.p3.assign = None;
+    app.p3.cell = None;
+    app.p4.draft = None;
+    app.p5.draft = None;
+    app.p6.draft = None;
+    app.p7.draft = None;
+    app.p7.il = None;
+    app.p8.draft = None;
+    app.p9.draft = None;
+    app.p9.report = None;
+    app.p10.draft = None;
+    app.p10b.backward_open = false;
+    app.p10b.tuning = None;
+    app.render_quality_open = false;
+    app.nx_placeholder = None;
+    app.quick_edit = None;
+    app.boundary_popup = None;
+}
+
+fn file_name(idx: usize, name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("{idx:03}-{clean}.bmp")
+}
+
+/// Drive the sweep; call once per frame before the dialogs are drawn.
+pub fn step(app: &mut ViewportApp, ctx: &egui::Context) {
+    let Some(dir) = out_dir() else { return };
+    SWEEP.with(|s| {
+        let mut s = s.borrow_mut();
+        let sw = s.get_or_insert_with(build);
+        ctx.request_repaint();
+        loop {
+            match sw.phase {
+                Phase::Start => {
+                    if app.job_running() {
+                        return;
+                    }
+                    let Some(it) = sw.items.get(sw.idx) else {
+                        eprintln!("SWEEP-DONE {} dialogs, {} overflowing", sw.items.len(), sw.overflows);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        return;
+                    };
+                    close_dialogs(app);
+                    app.nx_tab = it.tab;
+                    app.nx_mode = it.mode;
+                    if let Some(m) = super::nx::registry::TABS[it.tab].module {
+                        app.module = m;
+                    }
+                    app.execute_command(it.cmd, ctx);
+                    sw.phase = Phase::Wait(10);
+                    return;
+                }
+                Phase::Wait(n) => {
+                    if n == 3 {
+                        OVERFLOW.store(0, Ordering::Relaxed);
+                    }
+                    if n > 0 {
+                        sw.phase = Phase::Wait(n - 1);
+                        return;
+                    }
+                    super::screenshot::request(ctx);
+                    sw.phase = Phase::Await(0);
+                    return;
+                }
+                Phase::Await(k) => {
+                    let shots = super::screenshot::take_pending();
+                    let Some(img) = shots.last() else {
+                        // Give up on a lost reply after a while.
+                        sw.phase = if k > 120 { Phase::Wait(0) } else { Phase::Await(k + 1) };
+                        return;
+                    };
+                    let it = &sw.items[sw.idx];
+                    let ov = f32::from_bits(OVERFLOW.load(Ordering::Relaxed));
+                    let path = std::path::Path::new(dir).join(file_name(sw.idx, &it.name));
+                    let _ = std::fs::create_dir_all(dir);
+                    let _ = std::fs::write(&path, super::screenshot::encode_bmp(img));
+                    let tag = if ov > OVERFLOW_TOL {
+                        sw.overflows += 1;
+                        "SWEEP-OVERFLOW"
+                    } else {
+                        "SWEEP"
+                    };
+                    eprintln!("{tag} {:03} {}  overflow={ov:.1}", sw.idx, it.name);
+                    sw.idx += 1;
+                    sw.phase = Phase::Start;
+                    continue;
+                }
+            }
+        }
+    });
+}

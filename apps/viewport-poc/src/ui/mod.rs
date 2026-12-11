@@ -29,6 +29,8 @@ pub mod module;
 pub mod nx;
 pub mod palette;
 pub mod screenshot;
+#[cfg(debug_assertions)]
+pub mod sweep;
 pub mod section;
 pub mod status;
 pub mod theme;

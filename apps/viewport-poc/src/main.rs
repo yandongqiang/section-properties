@@ -397,6 +397,10 @@ impl eframe::App for ViewportApp {
         // the main workspace (left + centre + right) is laid out above it.
         ui::status::show_status_line(self, root);
 
+        // Debug-only dialog sweep (NX_SWEEP=<dir>; polish round, item 8).
+        #[cfg(debug_assertions)]
+        ui::sweep::step(self, ctx);
+
         // ── Modal dialogs ───────────────────────────────────────────────
         ui::dialogs::show_unsaved_dialog(self, ctx);
         ui::dialogs::show_exit_while_running_dialog(self, ctx);
