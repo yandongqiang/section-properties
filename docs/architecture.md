@@ -1,0 +1,63 @@
+# Architecture: workspace crates
+
+This document describes the crate layout after the 2026-12 crate-restructure round. The decision was to stay in one repository and split it into several crates.
+
+## Dependency graph
+
+```text
+                 nx-i18n  (language switch, string table, trf!)
+                    │
+                    ▼
+            section-properties  (cross-section FEM + civil:: Civil NX section layer)
+               │            │
+               ▼            ▼
+   structural-analysis   design-codes
+   (frame / shell /      (JTG 3362 PSC checks, creep, prestress losses,
+    dynamics / moving /   JTG D60 moving-load values, material DB)
+    stages / cables)        │
+               │            │
+               └─────┬──────┘
+                     ▼
+             structural-model  (editable model, wizards, units/UCS,
+                     │          .saproject format, analysis assembly)
+                     ▼
+               viewport-poc  (egui GUI: ribbon, dock, dialogs, viewport,
+                              GUI settings file)
+```
+
+There are no cycles. `structural-analysis` has a **dev-only** dependency on `design-codes`, used by the JTG D60 values in its P7 moving-load integration test. `design-codes` does not depend on `structural-analysis`, so no cycle exists.
+
+## Crates
+
+| Crate | Responsibility | Depends on | egui |
+|---|---|---|---|
+| `crates/nx-i18n` | `Lang` / `set_lang` / `is_zh`, the Chinese table keyed by English text (`tr`), and the bilingual `trf!` macro. The egui `Tr` impls sit behind the optional `egui` feature. | none | optional; GUI only |
+| `crates/section-properties` | General cross-section analysis: geometric and warping FEM, plastic, cold-formed, fire, and the section library. **`civil`**, new: Civil NX section shapes (DB/User/Value/PSC/tapered), torsion estimates, the *Section* module definitions, and extrusion outlines. | nx-i18n | no |
+| `crates/structural-analysis` | Solvers only: 2-D/3-D frame, shell (DKQ/DKT/MITC4/MITC3), modal, response spectrum, buckling, moving-load influence, construction stages, cables, backward analysis kernels. | section-properties | no |
+| `crates/design-codes` | Code data and checks: `psc_design`, `time_dependent`, `prestress`, `jtg_d60`, `materials`. Every value has a default and a verification status. | section-properties | no |
+| `crates/structural-model` | Model layer: `edit_model` (+ ops, gen_ops, plates, props, loads, boundary), `edit_history`, `units`, `ucs`, `wizards`, `plate`, `properties` (IDs, materials, `SectionProp`, `TaperedGroup`), `persistence` (project format V1–V4), and the analysis assembly (`app_state::Project`, `stage`, `moving`, `dynamics`, `cable`, `backward`, `psc_design`, `prestress_data`, `loads`, `model`, `progress`, `result_stats`). | nx-i18n, section-properties, structural-analysis, design-codes | no |
+| `apps/viewport-poc` | The GUI. `main.rs` and `ui/` (egui/eframe/egui_dock/wgpu), plus GUI-free viewport helpers: `camera`, `scene`, `selection`, `display`, `commands`. `persistence` = model `persistence::*` plus GUI settings and layout. | all above | yes |
+
+## Compatibility
+
+* The app re-exports every moved module under its old name (`viewport_poc::edit_model`, `viewport_poc::properties`, `viewport_poc::i18n`, `viewport_poc::trf!`, …), so the GUI code and the app's integration tests are unchanged.
+* `properties` in structural-model re-exports `section_properties::civil::shapes::*` and `design_codes::materials::*`, so `properties::SectionShape`, `properties::MATERIAL_DB` and similar paths still work.
+* No serde type, field or variant name changed. Project files of every format version load as before.
+
+## Guards
+
+* `scripts/check-no-egui.sh` runs `cargo tree -p <crate> -e normal` for every GUI-free crate. The check fails on egui/eframe/epaint/winit/wgpu/glow.
+* `crates/structural-model/tests/no_gui_dependency.rs` checks the same rule from the manifests. It runs as part of `cargo test`.
+* The CJK font-glyph test (`apps/viewport-poc/src/ui/fonts.rs`) scans the app sources and the source trees of the GUI-free crates whose strings reach the screen.
+
+## Running the tests
+
+```sh
+cargo test -p viewport-poc                                # GUI + integration tests (debug)
+cargo test -p structural-model -- --skip backward::       # model layer (debug)
+cargo test -p structural-model --release backward::       # backward CS (slow in debug)
+cargo test -p design-codes -p nx-i18n
+cargo test -p structural-analysis --release
+cargo test -p section-properties --release
+scripts/check-no-egui.sh
+```
