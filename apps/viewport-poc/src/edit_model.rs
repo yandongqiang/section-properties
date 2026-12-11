@@ -14,7 +14,9 @@ use crate::ucs::ProjectSettings;
 
 mod boundary;
 mod loads;
+mod gen_ops;
 mod ops;
+pub use gen_ops::{CurveKind, ProjectTarget, GEN_OP_ERRORS, curve_points};
 mod props;
 
 pub use crate::properties::{MaterialId, SectionId};

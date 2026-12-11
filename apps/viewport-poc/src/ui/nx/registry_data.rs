@@ -323,7 +323,7 @@ pub const TABS: &[NxTab] = &[
                             done("Translate Nodes", C::ModelTool(Op::TranslateNodes)).note("move or n copies at equal spacing"),
                             done("Translate Elements", C::ModelTool(Op::TranslateElements)).note("move or n copies; copies keep section / releases, not loads"),
                             done("Divide Nodes", C::ModelTool(Op::DivideNodes)).note("equal divisions between two selected nodes"),
-                            part("Divide Element", C::ModelTool(Op::DivideElements), 9, "equal divisions only; loads and releases carried over"),
+                            done("Divide Element", C::ModelTool(Op::DivideElements)).note("equal divisions, or unequal parts from a length list (sub-entry); loads and releases carried over").sub(&["Divide Element (Unequal)"]),
                             done("Merge Nodes", C::ModelTool(Op::MergeNodes)).note("all / selected within tolerance; lowest number kept"),
                             part("Merge Elements", C::ModelTool(Op::MergeElements), 9, "collinear, same-direction elements with matching properties"),
                             done("Delete Nodes", C::DeleteSelection).note("deletes the selection; attached elements cascade"),
@@ -348,7 +348,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Node Detail",
                         &[
-                            part("Edit Nodes", C::ModelTool(Op::ScaleNodes), 9, "Scale Nodes + quick edit / Node Table; Project Nodes planned").sub(&["Project Nodes", "Scale Nodes"]),
+                            done("Edit Nodes", C::ModelTool(Op::ScaleNodes)).note("Scale Nodes, Project Nodes (onto a plane along its normal / a direction, or onto a line) + quick edit / Node Table").sub(&["Project Nodes", "Scale Nodes"]),
                             done("Node Table", C::OpenTable(TableKind::Node)).note("editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window").sub(&["Node Local Axis Table"]),
                             done("Node Local Axis", C::Boundary(Bt::NodeAxes)).note("angles about X / Y / Z; supports, springs and nodal loads act in node axes"),
                         ],
@@ -356,8 +356,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Element Detail",
                         &[
-                            part("Edit Elements", C::ModelTool(Op::IntersectElements), 9, "Intersect Elements implemented; Extrude planned").sub(&["Extrude Elements", "Intersect Elements"]),
-                            todo("Advanced Create", 2).sub(&["Create Line Elements on Curve", "Create Eccentric Elements"]),
+                            part("Edit Elements", C::ModelTool(Op::IntersectElements), 9, "Intersect Elements; Extrude Elements node → line (step, times, material / section); line → plate needs plate elements").sub(&["Extrude Elements", "Intersect Elements"]),
+                            part("Advanced Create", C::General(G::CurveLine), 9, "Create Line Elements on Curve (circular arc / parabola between two points, rise, divisions); no eccentric elements").sub(&["Create Line Elements on Curve", "Create Eccentric Elements"]),
                             todo("Display Free Edge / Face", 9).note("needs plate / solid elements").sub(&["Display Free Edge", "Display Free Face"]),
                             done("Element Table", C::OpenTable(TableKind::Element)).note("editable node i / j, add / delete rows, undoable").sub(&["Elements Table", "Element Detail Table", "Element Weight Table"]),
                             done("Check Element Local Axis", C::ToggleLocalAxes).note("for the selected element"),
@@ -1242,4 +1242,15 @@ pub const TABS: &[NxTab] = &[
             ),
         ],
     ),
+];
+
+/// Drop-down sub-entries that run a command: `(parent item, sub label,
+/// command)`.  Other sub-entries are placeholders.
+pub const SUB_COMMANDS: &[(&str, &str, Command)] = &[
+    ("Divide Element", "Divide Element (Unequal)", C::General(G::DivideUnequal)),
+    ("Edit Nodes", "Project Nodes", C::General(G::ProjectNodes)),
+    ("Edit Nodes", "Scale Nodes", C::ModelTool(Op::ScaleNodes)),
+    ("Edit Elements", "Extrude Elements", C::General(G::Extrude)),
+    ("Edit Elements", "Intersect Elements", C::ModelTool(Op::IntersectElements)),
+    ("Advanced Create", "Create Line Elements on Curve", C::General(G::CurveLine)),
 ];

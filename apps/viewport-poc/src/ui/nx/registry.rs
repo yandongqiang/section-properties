@@ -229,6 +229,15 @@ pub fn tab_for_module(module: WorkModule) -> Option<usize> {
     TABS.iter().position(|t| t.module == Some(module))
 }
 
+/// The registry item a drop-down sub-entry stands for: an implemented
+/// command from [`SUB_COMMANDS`], otherwise a placeholder.
+pub fn sub_item(parent: &NxItem, sub: &'static str) -> NxItem {
+    match SUB_COMMANDS.iter().find(|(p, s, _)| *p == parent.label && *s == sub) {
+        Some((_, _, c)) => done(sub, *c),
+        None => todo(sub, parent.phase.max(1)),
+    }
+}
+
 /// Index of the tab named `name`.
 #[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub fn tab_named(name: &str) -> Option<usize> {
@@ -342,7 +351,7 @@ use viewport_poc::model::PresetModel;
 
 #[path = "registry_data.rs"]
 mod data;
-pub use data::{FILE_MENU, TABS};
+pub use data::{FILE_MENU, SUB_COMMANDS, TABS};
 
 #[cfg(test)]
 mod tests {

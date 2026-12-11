@@ -27,10 +27,26 @@ pub enum GenTool {
     Arch,
     Frame,
     Truss,
+    /// Extrude Elements (node → line).
+    Extrude,
+    ProjectNodes,
+    DivideUnequal,
+    CurveLine,
 }
 
 impl GenTool {
-    pub const ALL: [GenTool; 5] = [GenTool::Beam, GenTool::Column, GenTool::Arch, GenTool::Frame, GenTool::Truss];
+    pub const ALL: [GenTool; 9] = [
+        GenTool::Beam,
+        GenTool::Column,
+        GenTool::Arch,
+        GenTool::Frame,
+        GenTool::Truss,
+        GenTool::Extrude,
+        GenTool::ProjectNodes,
+        GenTool::DivideUnequal,
+        GenTool::CurveLine,
+    ];
+    pub const WIZARDS: [GenTool; 5] = [GenTool::Beam, GenTool::Column, GenTool::Arch, GenTool::Frame, GenTool::Truss];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -39,6 +55,63 @@ impl GenTool {
             GenTool::Arch => "Arch Wizard",
             GenTool::Frame => "Frame Wizard",
             GenTool::Truss => "Truss Wizard",
+            GenTool::Extrude => "Extrude Elements",
+            GenTool::ProjectNodes => "Project Nodes",
+            GenTool::DivideUnequal => "Divide Element (Unequal)",
+            GenTool::CurveLine => "Create Line Elements on Curve",
+        }
+    }
+
+    pub const fn is_wizard(self) -> bool {
+        matches!(self, GenTool::Beam | GenTool::Column | GenTool::Arch | GenTool::Frame | GenTool::Truss)
+    }
+}
+
+/// Draft of the Node/Element modeling tools (SI values).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolDraft {
+    pub step: [f64; 3],
+    pub times: u32,
+    /// Project onto a plane (true) or a line.
+    pub to_plane: bool,
+    pub plane_point: [f64; 3],
+    pub plane_normal: [f64; 3],
+    pub use_dir: bool,
+    pub dir: [f64; 3],
+    pub line_a: [f64; 3],
+    pub line_b: [f64; 3],
+    pub parts_text: String,
+    pub curve_a: [f64; 3],
+    pub curve_b: [f64; 3],
+    pub rise: f64,
+    pub up: [f64; 3],
+    pub kind: viewport_poc::edit_model::CurveKind,
+    pub n: u32,
+    pub material: Option<MaterialId>,
+    pub section: Option<SectionId>,
+}
+
+impl Default for ToolDraft {
+    fn default() -> Self {
+        Self {
+            step: [0.0, 3.0, 0.0],
+            times: 1,
+            to_plane: true,
+            plane_point: [0.0; 3],
+            plane_normal: [0.0, 1.0, 0.0],
+            use_dir: false,
+            dir: [0.0, -1.0, 0.0],
+            line_a: [0.0; 3],
+            line_b: [1.0, 0.0, 0.0],
+            parts_text: "1, 2, 1".into(),
+            curve_a: [0.0; 3],
+            curve_b: [20.0, 0.0, 0.0],
+            rise: 4.0,
+            up: [0.0, 1.0, 0.0],
+            kind: viewport_poc::edit_model::CurveKind::CircularArc,
+            n: 8,
+            material: None,
+            section: None,
         }
     }
 }
@@ -60,6 +133,7 @@ pub struct GenDraft {
     pub z_text: String,
     pub space_frame: bool,
     pub place: PlaceOptions,
+    pub tool_data: ToolDraft,
     pub error: Option<String>,
 }
 
@@ -88,6 +162,7 @@ impl GenDraft {
             truss: wz::TrussInput::default(),
             space_frame: false,
             place: PlaceOptions::default(),
+            tool_data: ToolDraft::default(),
             error: None,
         }
     }
@@ -117,6 +192,7 @@ impl GenDraft {
                 wz::frame(&self.frame)
             }
             GenTool::Truss => wz::truss(&self.truss),
+            _ => return Err("not a wizard".into()),
         };
         r.map_err(|e| e.message())
     }
@@ -177,6 +253,61 @@ impl ViewportApp {
                 false
             }
         }
+    }
+}
+
+impl ViewportApp {
+    /// Run a Node/Element modeling tool on the selection (one undo step).
+    pub(crate) fn apply_general_tool(&mut self, tool: GenTool, t: &ToolDraft) -> Result<String, String> {
+        use viewport_poc::edit_model::ProjectTarget;
+        let mut m = self.project.model.clone().ok_or_else(|| tr("No model loaded").to_string())?;
+        let ucs = m.settings().active_ucs();
+        let pt = |p: [f64; 3]| ucs.to_global(p);
+        let dirv = |v: [f64; 3]| ucs.dir_to_global(v);
+        let nodes: Vec<_> = self.selected.nodes().to_vec();
+        let members: Vec<_> = self.selected.members().to_vec();
+        let err = |e: viewport_poc::edit_model::EditError| trs(e.message().as_str()).to_string();
+        let msg = match tool {
+            GenTool::Extrude => {
+                let (n, e) = m.extrude_nodes(&nodes, dirv(t.step), t.times, t.material, t.section).map_err(err)?;
+                trf!("Extrude: {} nodes, {} elements created", "扩展：已创建 {} 个节点，{} 个单元", n.len(), e.len())
+            }
+            GenTool::ProjectNodes => {
+                let target = if t.to_plane {
+                    ProjectTarget::Plane { point: pt(t.plane_point), normal: dirv(t.plane_normal) }
+                } else {
+                    ProjectTarget::Line { a: pt(t.line_a), b: pt(t.line_b) }
+                };
+                let k = m.project_nodes(&nodes, target, t.use_dir.then(|| dirv(t.dir))).map_err(err)?;
+                trf!("Project Nodes: {} nodes moved", "投影节点：已移动 {} 个节点", k)
+            }
+            GenTool::DivideUnequal => {
+                if members.is_empty() {
+                    return Err(tr("no elements selected").to_string());
+                }
+                let parts = wz::parse_lengths(&t.parts_text)
+                    .map_err(|e| trf!("Invalid length list ({})", "长度列表无效（{}）", e))?;
+                let mut total = 0;
+                for id in &members {
+                    total += m.divide_member_unequal(*id, &parts).map_err(err)?.len();
+                }
+                trf!("Divide Element: {} pieces", "分割单元：共 {} 段", total)
+            }
+            GenTool::CurveLine => {
+                let (n, e) = m
+                    .create_line_on_curve(pt(t.curve_a), pt(t.curve_b), t.rise, dirv(t.up), t.kind, t.n, t.material, t.section)
+                    .map_err(err)?;
+                trf!("Line elements on curve: {} nodes, {} elements", "曲线上建立线单元：{} 个节点，{} 个单元", n.len(), e.len())
+            }
+            _ => return Err("not a tool".into()),
+        };
+        if let Some(old) = self.project.model.as_ref() {
+            m.ensure_revision_at_least(old.revision() + 1);
+        }
+        if self.commit_edit(m, msg.clone()) {
+            self.messages.push(AppMessage::info(msg.clone()));
+        }
+        Ok(msg)
     }
 }
 
@@ -309,7 +440,138 @@ fn inputs_ui(ui: &mut egui::Ui, d: &mut GenDraft, units: UnitSystem) {
             support_row(ui, "tl", "Left support", &mut d.truss.support_left, def.support_left);
             support_row(ui, "tr", "Right support", &mut d.truss.support_right, def.support_right);
         }
+        _ => {}
     });
+}
+
+fn vec_row(ui: &mut egui::Ui, label: &str, v: &mut [f64; 3], def: [f64; 3], q: Option<UnitSystem>) {
+    ui.label(trs(label));
+    ui.horizontal(|ui| {
+        for (k, ax) in ["X", "Y", "Z"].iter().enumerate() {
+            ui.label(*ax);
+            match q {
+                Some(units) => {
+                    ui.add(unit_drag(&mut v[k], units, Quantity::Length).speed(0.05 * units.factor(Quantity::Length)));
+                }
+                None => {
+                    ui.add(egui::DragValue::new(&mut v[k]).speed(0.05).max_decimals(4));
+                }
+            }
+        }
+    });
+    if reset_btn(ui, *v != def) {
+        *v = def;
+    }
+    ui.end_row();
+}
+
+fn prop_pickers(ui: &mut egui::Ui, t: &mut ToolDraft, model: Option<&EditModel>) {
+    let Some(m) = model else { return };
+    ui.label(tr("Material"));
+    let cur = t.material.and_then(|id| m.materials().iter().find(|x| x.id == id)).map(|x| x.name.clone());
+    egui::ComboBox::from_id_salt("gen_tool_mat")
+        .selected_text(cur.unwrap_or_else(|| tr("(default)").to_string()))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut t.material, None, tr("(default)"));
+            for x in m.materials() {
+                ui.selectable_value(&mut t.material, Some(x.id), &x.name);
+            }
+        });
+    ui.label("");
+    ui.end_row();
+    ui.label(tr("Section"));
+    let cur = t.section.and_then(|id| m.sections().iter().find(|x| x.id == id)).map(|x| x.name.clone());
+    egui::ComboBox::from_id_salt("gen_tool_sec")
+        .selected_text(cur.unwrap_or_else(|| tr("(default)").to_string()))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut t.section, None, tr("(default)"));
+            for x in m.sections() {
+                ui.selectable_value(&mut t.section, Some(x.id), &x.name);
+            }
+        });
+    ui.label("");
+    ui.end_row();
+}
+
+/// Node/Element modeling tools (act on the selection).
+fn tools_ui(ui: &mut egui::Ui, tool: GenTool, t: &mut ToolDraft, model: Option<&EditModel>, units: UnitSystem, sel: (usize, usize)) {
+    let def = ToolDraft::default();
+    let l = Some(units);
+    egui::Grid::new(("gen_tool", tool.label())).num_columns(3).striped(true).show(ui, |ui| match tool {
+        GenTool::Extrude => {
+            ui.label(tr("Selected nodes"));
+            ui.label(sel.0.to_string());
+            ui.label("");
+            ui.end_row();
+            vec_row(ui, "Step (dx, dy, dz)", &mut t.step, def.step, l);
+            int_row(ui, "Number of times", &mut t.times, def.times, 1..=1000);
+            prop_pickers(ui, t, model);
+        }
+        GenTool::ProjectNodes => {
+            ui.label(tr("Selected nodes"));
+            ui.label(sel.0.to_string());
+            ui.label("");
+            ui.end_row();
+            check_row(ui, "Project onto a plane (off: onto a line)", &mut t.to_plane, def.to_plane);
+            if t.to_plane {
+                vec_row(ui, "Point on the plane", &mut t.plane_point, def.plane_point, l);
+                vec_row(ui, "Plane normal", &mut t.plane_normal, def.plane_normal, None);
+                check_row(ui, "Project along a direction (off: along the normal)", &mut t.use_dir, def.use_dir);
+                if t.use_dir {
+                    vec_row(ui, "Projection direction", &mut t.dir, def.dir, None);
+                }
+            } else {
+                vec_row(ui, "Line point 1", &mut t.line_a, def.line_a, l);
+                vec_row(ui, "Line point 2", &mut t.line_b, def.line_b, l);
+            }
+        }
+        GenTool::DivideUnequal => {
+            ui.label(tr("Selected elements"));
+            ui.label(sel.1.to_string());
+            ui.label("");
+            ui.end_row();
+            ui.label(tr("Part lengths (relative)"));
+            ui.add(egui::TextEdit::singleline(&mut t.parts_text).desired_width(200.0).hint_text(tr("e.g. 3@6, 8")));
+            if reset_btn(ui, t.parts_text != def.parts_text) {
+                t.parts_text = def.parts_text.clone();
+            }
+            ui.end_row();
+        }
+        GenTool::CurveLine => {
+            ui.label(tr("Shape"));
+            egui::ComboBox::from_id_salt("gen_curve_kind")
+                .selected_text(trs(t.kind.label()))
+                .show_ui(ui, |ui| {
+                    for k in viewport_poc::edit_model::CurveKind::ALL {
+                        ui.selectable_value(&mut t.kind, k, trs(k.label()));
+                    }
+                });
+            if reset_btn(ui, t.kind != def.kind) {
+                t.kind = def.kind;
+            }
+            ui.end_row();
+            vec_row(ui, "Start point", &mut t.curve_a, def.curve_a, l);
+            vec_row(ui, "End point", &mut t.curve_b, def.curve_b, l);
+            ui.label(tr("Rise"));
+            ui.add(unit_drag(&mut t.rise, units, Quantity::Length).speed(0.05 * units.factor(Quantity::Length)));
+            if reset_btn(ui, t.rise != def.rise) {
+                t.rise = def.rise;
+            }
+            ui.end_row();
+            vec_row(ui, "Rise direction", &mut t.up, def.up, None);
+            int_row(ui, "Number of elements", &mut t.n, def.n, 1..=1000);
+            prop_pickers(ui, t, model);
+        }
+        _ => {}
+    });
+    let hint = match tool {
+        GenTool::Extrude => "Creates line elements from each selected node; existing nodes on the path are reused.",
+        GenTool::ProjectNodes => "Moves the selected nodes; connected elements follow.",
+        GenTool::DivideUnequal => "Each selected element is split into parts proportional to the list (loads and releases carried over).",
+        GenTool::CurveLine => "End nodes merge with existing nodes. Negative rise bends the curve the other way.",
+        _ => "",
+    };
+    ui.label(theme::small(trs(hint)));
 }
 
 /// Material / section per group and placement options.
@@ -469,6 +731,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let title = trs(d.tool.label());
     let id = egui::Id::unique(("nx_general", d.tool.label()));
     let model = app.project.model.as_ref();
+    let sel = (app.selected.nodes().len(), app.selected.members().len());
     egui::Window::new(title)
         .id(id)
         .collapsible(true)
@@ -478,8 +741,27 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .open(&mut open)
         .show_scrolled(ctx, |ui| {
             ui.set_max_width(560.0);
+            if !d.tool.is_wizard() {
+                tools_ui(ui, d.tool, &mut d.tool_data, model, units, sel);
+                if let Some(e) = &d.error {
+                    ui.colored_label(ui.visuals().error_fg_color, e.as_str());
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Apply")).clicked() {
+                        apply = true;
+                    }
+                    if ui.button(tr("Reset all")).clicked() {
+                        d.tool_data = ToolDraft::default();
+                    }
+                    if ui.button(tr("Close")).clicked() {
+                        close = true;
+                    }
+                });
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
-                for t in GenTool::ALL {
+                for t in GenTool::WIZARDS {
                     ui.selectable_value(&mut d.tool, t, trs(t.label()));
                 }
             });
@@ -529,7 +811,15 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             });
         });
     if apply {
-        app.apply_general_wizard(&mut d);
+        if d.tool.is_wizard() {
+            app.apply_general_wizard(&mut d);
+        } else {
+            let t = d.tool_data.clone();
+            match app.apply_general_tool(d.tool, &t) {
+                Ok(_) => d.error = None,
+                Err(e) => d.error = Some(e),
+            }
+        }
     }
     if open && !close {
         app.general.draft = Some(d);
@@ -594,6 +884,33 @@ mod tests {
     }
 
     #[test]
+    fn modeling_tools_apply_in_one_undo_step() {
+        let mut app = ViewportApp::new(
+            viewport_poc::persistence::AppSettings::default(),
+            std::env::temp_dir().join("sp-general-test-settings.json"),
+            None,
+        );
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(10.0, 0.0, 0.0).unwrap();
+        let e = m.add_member(a, b).unwrap();
+        app.project.load_model("t".into(), m);
+        app.selected.add_node(a);
+        app.selected.add_node(b);
+        let t = ToolDraft { times: 2, ..Default::default() };
+        app.apply_general_tool(GenTool::Extrude, &t).unwrap();
+        assert_eq!(app.project.model.as_ref().unwrap().members().len(), 5);
+        app.do_undo();
+        assert_eq!(app.project.model.as_ref().unwrap().members().len(), 1);
+        app.selected.clear();
+        app.selected.add_member(e);
+        app.apply_general_tool(GenTool::DivideUnequal, &ToolDraft::default()).unwrap();
+        assert_eq!(app.project.model.as_ref().unwrap().members().len(), 3);
+        app.apply_general_tool(GenTool::CurveLine, &ToolDraft::default()).unwrap();
+        assert_eq!(app.project.model.as_ref().unwrap().members().len(), 3 + 8);
+    }
+
+    #[test]
     fn draft_lists_follow_display_units() {
         let units = UnitSystem::new(viewport_poc::units::ForceUnit::KN, viewport_poc::units::LengthUnit::Mm);
         let mut d = GenDraft::new(GenTool::Beam, units);
@@ -601,7 +918,7 @@ mod tests {
         d.spans_text = "2@5000".into();
         let g = d.generate(units).unwrap();
         assert!((g.bounds().1[0] - 10.0).abs() < 1e-9);
-        for t in GenTool::ALL {
+        for t in GenTool::WIZARDS {
             d.tool = t;
             assert!(d.generate(units).is_ok(), "{t:?}");
         }
@@ -629,7 +946,7 @@ mod tests {
         extra.extend(SupportKind::ALL.iter().map(|k| k.label()));
         extra.extend(wz::ArchShape::ALL.iter().map(|k| k.label()));
         extra.extend(wz::TrussKind::ALL.iter().map(|k| k.label()));
-        for t in GenTool::ALL {
+        for t in GenTool::WIZARDS {
             let mut d = GenDraft::new(t, UnitSystem::SI);
             d.space_frame = true;
             extra.extend(d.generate(UnitSystem::SI).unwrap().groups);
@@ -638,13 +955,21 @@ mod tests {
             "Segment heights", "Divisions per segment", "Base support", "Span", "Rise", "Divisions", "Springing supports",
             "Bays along X", "Storey heights (Y)", "Space frame (bays along Z)", "Bays along Z", "Beam divisions",
             "Column divisions", "Base supports", "Height", "Panels", "Verticals", "Pin-jointed web members",
-            "Left support", "Right support", "Place in the active UCS", "Replace the current model", "Merge coincident nodes"]);
+            "Left support", "Right support", "Place in the active UCS", "Replace the current model", "Merge coincident nodes",
+            "Step (dx, dy, dz)", "Number of times", "Project onto a plane (off: onto a line)", "Point on the plane", "Plane normal",
+            "Project along a direction (off: along the normal)", "Projection direction", "Line point 1", "Line point 2",
+            "Start point", "End point", "Rise direction", "Number of elements", "Divide Element (Unequal)",
+            "Creates line elements from each selected node; existing nodes on the path are reused.",
+            "Moves the selected nodes; connected elements follow.",
+            "Each selected element is split into parts proportional to the list (loads and releases carried over).",
+            "End nodes merge with existing nodes. Negative rise bends the curve the other way."]);
+        extra.extend(viewport_poc::edit_model::CurveKind::ALL.iter().map(|k| k.label()));
         for s in extra {
             if viewport_poc::i18n::zh(s).is_none() {
                 missing.push(s.to_string());
             }
         }
-        for msg in wz::ERROR_MESSAGES {
+        for msg in wz::ERROR_MESSAGES.iter().chain(viewport_poc::edit_model::GEN_OP_ERRORS.iter()) {
             if viewport_poc::i18n::zh(msg).is_none() {
                 missing.push(msg.to_string());
             }

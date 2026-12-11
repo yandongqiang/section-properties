@@ -259,7 +259,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 159] = [
+    pub const ALL: [Command; 163] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -400,6 +400,10 @@ impl Command {
         Command::General(super::nx::general::GenTool::Arch),
         Command::General(super::nx::general::GenTool::Frame),
         Command::General(super::nx::general::GenTool::Truss),
+        Command::General(super::nx::general::GenTool::Extrude),
+        Command::General(super::nx::general::GenTool::ProjectNodes),
+        Command::General(super::nx::general::GenTool::DivideUnequal),
+        Command::General(super::nx::general::GenTool::CurveLine),
         Command::Dynamics(super::nx::p6::DynTool::VibrationModes),
         Command::Dynamics(super::nx::p6::DynTool::BucklingModes),
         Command::OpenTable(super::nx::panes::TableKind::MaterialLib),
@@ -726,6 +730,7 @@ impl ViewportApp {
             | Command::Loads(_)
             | Command::Dynamics(_)
             | Command::Moving(_) => self.project.model.is_none().then_some("No model loaded"),
+            Command::General(t) if !t.is_wizard() => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")

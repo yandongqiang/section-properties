@@ -247,7 +247,7 @@ fn collapsed_group(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, p: &NxPa
                             }
                             ui.separator();
                             for sub in item.sub {
-                                let sub_item = registry::todo(sub, item.phase.max(1));
+                                let sub_item = registry::sub_item(item, sub);
                                 if menu_entry(app, ui, &sub_item, tr(sub)).clicked() {
                                     activate(app, ui.ctx(), format!("{path} \u{203a} {}", tr(sub)), sub_item);
                                 }
@@ -393,7 +393,7 @@ fn item_button(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, panel: &str,
             }
             ui.separator();
             for sub in item.sub {
-                let sub_item = registry::todo(sub, item.phase.max(1));
+                let sub_item = registry::sub_item(item, sub);
                 if menu_entry(app, ui, &sub_item, tr(sub)).clicked() {
                     activate(app, ui.ctx(), format!("{path} \u{203a} {}", tr(sub)), sub_item);
                 }

@@ -209,7 +209,7 @@ fn check_times(mode: CopyMode) -> Result<(), EditError> {
 impl EditModel {
     // ── helpers ───────────────────────────────────────────────────────
 
-    fn node_pos(&self, id: NodeId) -> Result<Vec3, EditError> {
+    pub(super) fn node_pos(&self, id: NodeId) -> Result<Vec3, EditError> {
         self.node(id).map(pos).ok_or(EditError::NodeNotFound(id))
     }
 
@@ -233,7 +233,7 @@ impl EditModel {
     }
 
     /// Existing node within [`MERGE_TOL`] or a new one.
-    fn node_at_or_new(&mut self, p: Vec3) -> NodeId {
+    pub(super) fn node_at_or_new(&mut self, p: Vec3) -> NodeId {
         self.find_node_at(p, MERGE_TOL)
             .unwrap_or_else(|| self.push_node(p))
     }
@@ -244,7 +244,7 @@ impl EditModel {
             .any(|m| (m.node_i == a && m.node_j == b) || (m.node_i == b && m.node_j == a))
     }
 
-    fn push_member_like(
+    pub(super) fn push_member_like(
         &mut self,
         proto: &EditMember,
         i: NodeId,
@@ -757,7 +757,7 @@ impl EditModel {
     /// using `nodes[k]` as the node at `ts[k]`.  The first piece keeps the
     /// original ID; end releases go to the outer ends; uniform loads are
     /// copied to every piece; point loads move to the piece containing them.
-    fn split_member_at(&mut self, id: MemberId, ts: &[f64], nodes: &[NodeId]) -> Vec<MemberId> {
+    pub(super) fn split_member_at(&mut self, id: MemberId, ts: &[f64], nodes: &[NodeId]) -> Vec<MemberId> {
         let proto = self.member(id).unwrap().clone();
         let mut ends: Vec<NodeId> = vec![proto.node_i];
         ends.extend_from_slice(nodes);
