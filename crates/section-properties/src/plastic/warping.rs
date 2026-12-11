@@ -16,7 +16,8 @@ pub struct WarpingProperties {
     pub j: f64,
     /// Warping constant [m^6]
     pub iw: f64,
-    /// Shear center coordinates relative to centroid `m`
+    /// Shear center coordinates in the section's own coordinates `m`
+    /// (sectionproperties convention — subtract the centroid for the offset)
     pub shear_center: Point,
     /// Torsional radius of gyration `m`
     pub r_t: f64,

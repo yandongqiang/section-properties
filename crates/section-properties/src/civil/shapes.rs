@@ -1164,7 +1164,19 @@ pub fn refine_fem(shape: &SectionShape, nu: f64) -> Result<FemSectionProps, Stri
     };
     let w = WarpingProperties::try_from_section(&section, nu)
         .map_err(|e| trf!("warping FEM failed: {e}", "翘曲有限元计算失败：{e}"))?;
-    Ok(FemSectionProps { j: w.j, iw: w.iw, sc_y: w.shear_center.x, sc_z: w.shear_center.y, asy: w.ay, asz: w.az })
+    // `shear_center` is in section coordinates (sectionproperties
+    // convention); report it from the centroid (crate x → local y, y → z).
+    let c = crate::section_properties::SectionProperties::try_from_section(&section)
+        .map_err(|e| trf!("section properties failed: {e}", "截面特性计算失败：{e}"))?
+        .centroid;
+    Ok(FemSectionProps {
+        j: w.j,
+        iw: w.iw,
+        sc_y: w.shear_center.x - c.x,
+        sc_z: w.shear_center.y - c.y,
+        asy: w.ay,
+        asz: w.az,
+    })
 }
 
 /// Slow, exact-in-the-limit torsion constant by the crate's warping FEM.
