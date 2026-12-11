@@ -51,6 +51,13 @@ There are no cycles. `structural-analysis` has a **dev-only** dependency on `des
 * `structural-analysis` keeps its solvers frame-agnostic; the only vertical-axis-aware piece, the nonlinear cable, takes `CableNlOptions::vertical_axis` (1 = Y, default for the solver crate; 2 = Z, used by the model layer).
 * Evidence: `crates/structural-model/tests/zup_conversion.rs` (fixtures under `tests/fixtures/zup`, written by the last Y-up build with `tests/zup_old_dump.rs`).
 
+## Section-library extras (Part 2)
+
+* **Timoshenko beam** (`structural_analysis::frame3d`): `FrameSection3D::with_shear_areas(asy, asz)`; shear-flexible members are assembled by exact flexibility inversion (the tapered path with constant or linearly varying G·As), members without shear areas are bit-identical Euler-Bernoulli. Mass and geometric stiffness stay EB (no shear / rotary inertia).
+* **Shear areas** (`section_properties::civil::shapes`): `shear_area_estimate` (closed-form per shape), `refine_fem` (warping FEM: J, Iw, shear centre from the centroid, FEM shear areas; crate x → local y, crate y → local z). The model stores them per section (`SectionProp.shear`: Auto / Off / User) and applies them when Structure Type *Consider shear deformation* is on (default; files < v5 load off) — `EditModel::member_shear_areas`.
+* **Automatic section FEM**: `StructureType::section_fem_auto` (default on, files < v5 off); the GUI runs `refine_fem` on a worker after Section OK / Apply.
+* **PSC net / transformed section** (`design_codes::stage_section`): `ElasticComposite` with ducts as holes and steel as `(α − 1)·Ec` components; `PscDesignData::section_basis` 0 gross / 1 net / 2 transformed / 3 JTG 3362 §6.1.5 (prestress and construction-stage actions on net, service actions on transformed; new data default, old data 0). Ultimate checks keep the gross outline.
+
 ## Guards
 
 * `scripts/check-no-egui.sh` runs `cargo tree -p <crate> -e normal` for every GUI-free crate. The check fails on egui/eframe/epaint/winit/wgpu/glow.
@@ -68,5 +75,9 @@ cargo test -p structural-analysis --release
 # Y-up → Z-up evidence over every demo (needs old dumps, see zup_conversion.rs):
 # NX_ZUP_DIR=<dir> cargo test -p structural-model --release --test zup_conversion -- --include-ignored
 cargo test -p section-properties --release
+# Evidence (ignored, release): Timoshenko demo deltas / PSC section basis / FEM timing
+# cargo test -p structural-model --release --test shear_demo_deltas -- --ignored --nocapture
+# cargo test -p structural-model --release --test psc_basis_deltas -- --ignored --nocapture
+# cargo run -p section-properties --release --example refine_fem_timing
 scripts/check-no-egui.sh
 ```
