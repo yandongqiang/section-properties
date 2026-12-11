@@ -21,4 +21,5 @@ pub mod jtg_d60;
 pub mod materials;
 pub mod prestress;
 pub mod psc_design;
+pub mod stage_section;
 pub mod time_dependent;
