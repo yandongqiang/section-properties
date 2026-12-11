@@ -1,0 +1,66 @@
+//! # structural-model
+//!
+//! The Civil NX model layer, GUI-free (crate-restructure round, 2026-12):
+//! the editable model ([`edit_model`]: nodes, elements, plates, properties,
+//! boundaries, loads, groups, construction / moving-load / cable data), its
+//! undo history, units and UCS, the structure wizards, the project file
+//! format ([`persistence`]) and the *analysis assembly* that turns a model
+//! into solver input and solver output back into result records
+//! ([`app_state::Project`]: linear static, combinations, dynamics, moving
+//! load, construction stages incl. creep and tendons, cables, backward CS,
+//! PSC design).
+//!
+//! Layering (no cycles):
+//!
+//! ```text
+//! nx-i18n ─┬─> section-properties ─┬─> structural-analysis ─┐
+//!          │                       └─> design-codes ────────┼─> structural-model ─> viewport-poc (GUI)
+//!          └────────────────────────────────────────────────┘
+//! ```
+//!
+//! This crate must not depend on egui / eframe; `scripts/check-no-egui.sh`
+//! and the `no_gui_dependency` test enforce it.  User-facing messages are
+//! bilingual through `nx-i18n`; numbers never depend on the language.
+
+#[cfg(test)]
+mod axis_convention_tests;
+pub mod app_state;
+pub mod backward;
+pub mod boundary;
+pub mod cable;
+pub mod dynamics;
+pub mod edit_history;
+pub mod edit_model;
+pub mod loads;
+pub mod model;
+pub mod moving;
+pub mod persistence;
+pub mod plate;
+pub mod prestress_data;
+pub mod progress;
+pub mod project;
+pub mod properties;
+pub mod psc_design;
+pub mod result_stats;
+pub mod stage;
+pub mod ucs;
+pub mod units;
+pub mod wizards;
+
+/// UI language and string table (crate `nx-i18n`).
+pub use nx_i18n as i18n;
+pub use nx_i18n::trf;
+/// Section layer (crate `section-properties`, module `civil`).
+pub use section_properties::civil::section_def;
+pub use section_properties::civil::solid as section_solid;
+
+pub use app_state::{AppMessage, MessageLevel, Project};
+pub use edit_history::EditHistory;
+pub use edit_model::{
+    EditError, EditMember, EditModel, EditNode, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
+    NodalLoadSpec, NodeId, SupportSpec,
+};
+pub use section_def::{
+    GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial, SectionParams,
+    SectionResult, TorsionProperties,
+};

@@ -8,7 +8,7 @@
 use section_properties::SolverSelection;
 use structural_analysis::{FrameAnalysisResult3D, FrameSolver3D};
 
-use crate::display;
+use crate::result_stats as display;
 use crate::edit_model::{ComboTerm, EditModel, LoadCaseId};
 use nx_i18n::trf;
 

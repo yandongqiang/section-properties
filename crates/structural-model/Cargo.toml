@@ -1,0 +1,19 @@
+[package]
+name = "structural-model"
+version = "0.1.0"
+authors = ["yandongqiang <yandongqiang@gmail.com>"]
+edition = "2024"
+rust-version = "1.85"
+description = "Civil NX model layer: editable model, wizards, units / UCS, project file format and the analysis assembly (model -> solvers -> results). GUI-free."
+license = "MIT"
+repository = "https://github.com/yandongqiang/section-properties"
+readme = "README.md"
+publish = false
+
+[dependencies]
+nx-i18n = { path = "../nx-i18n" }
+section-properties = { path = "../section-properties", version = "0.4" }
+structural-analysis = { path = "../structural-analysis" }
+design-codes = { path = "../design-codes" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

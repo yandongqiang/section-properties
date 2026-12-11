@@ -160,7 +160,7 @@ impl EditModel {
         &self,
         member: MemberId,
         case: LoadCaseId,
-    ) -> Vec<crate::scene::LocalTrapezoid> {
+    ) -> Vec<crate::edit_model::LocalTrapezoid> {
         let Some(m) = self.member(member) else {
             return Vec::new();
         };

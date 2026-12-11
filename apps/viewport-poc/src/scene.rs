@@ -13,7 +13,7 @@ use structural_analysis::FrameAnalysisResult3D;
 
 /// Local partial-span / trapezoidal member load
 /// `(dir 0/1/2, xi1, xi2, q1, q2)` (fractions of the member length).
-pub type LocalTrapezoid = (usize, f64, f64, f64, f64);
+pub use structural_model::edit_model::LocalTrapezoid;
 
 /// Internal section forces along a 3D frame member, in the member's **local**
 /// axes (SI units: N and N·m).

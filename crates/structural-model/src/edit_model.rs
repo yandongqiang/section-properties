@@ -22,6 +22,11 @@ pub use gen_ops::{CurveKind, ProjectTarget, GEN_OP_ERRORS, curve_points};
 mod props;
 
 pub use crate::properties::{MaterialId, SectionId};
+
+/// Local partial-span / trapezoidal member load
+/// `(dir 0/1/2, xi1, xi2, q1, q2)` (fractions of the member length);
+/// also the scene's member-load glyph input.
+pub type LocalTrapezoid = (usize, f64, f64, f64, f64);
 pub use ops::{CopyMode, ElementParamChange, NumberingOrder};
 
 use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};

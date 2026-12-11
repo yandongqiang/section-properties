@@ -61,9 +61,15 @@ pub fn install(ctx: &egui::Context) {
 mod tests {
     use super::*;
 
-    /// Source trees (relative to the workspace root) of the GUI-free crates
-    /// whose strings reach the screen.
-    const SCANNED_CRATE_DIRS: &[&str] = &["crates/nx-i18n/src", "crates/section-properties/src/civil"];
+    /// Source trees / files (relative to the workspace root) that lived in
+    /// the app before the crate-restructure round — the same set of strings
+    /// this test covered before the split.
+    const SCANNED_CRATE_DIRS: &[&str] = &[
+        "crates/nx-i18n/src",
+        "crates/section-properties/src/civil",
+        "crates/design-codes/src/materials.rs",
+        "crates/structural-model/src",
+    ];
 
     #[test]
     fn cjk_font_is_a_fallback_in_both_families() {
@@ -158,8 +164,10 @@ mod tests {
         rs_files(&app.join("src"), &mut files);
         for dir in SCANNED_CRATE_DIRS {
             let d = app.join("../..").join(dir);
-            if d.exists() {
+            if d.is_dir() {
                 rs_files(&d, &mut files);
+            } else if d.is_file() {
+                files.push(d);
             }
         }
         let mut chars = std::collections::BTreeMap::<char, String>::new();

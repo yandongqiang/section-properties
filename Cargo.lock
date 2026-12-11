@@ -3217,6 +3217,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "structural-model"
+version = "0.1.0"
+dependencies = [
+ "design-codes",
+ "nx-i18n",
+ "section-properties",
+ "serde",
+ "serde_json",
+ "structural-analysis",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3556,6 +3568,7 @@ dependencies = [
  "serde",
  "serde_json",
  "structural-analysis",
+ "structural-model",
  "windows-sys 0.59.0",
 ]
 

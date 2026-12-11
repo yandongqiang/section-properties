@@ -1,37 +1,27 @@
-//! Testable viewport modules — no GUI dependencies.
+//! The Civil NX GUI (`viewport-poc`): the GUI-free viewport helpers kept
+//! with the app ([`camera`], [`scene`], [`selection`], [`display`],
+//! [`commands`]) plus the GUI settings file ([`persistence`] = the project
+//! file format of `structural-model` + settings / layout).  The binary
+//! (`main.rs`, `ui/`) wires these into an `eframe` app.
 //!
-//! The [`camera`], [`scene`], [`selection`], [`display`], [`model`], and
-//! [`project`] modules contain all logic that can be unit-tested without a
-//! display.  The binary (`main.rs`) wires these into an `eframe` app.
+//! Crate-restructure round (2026-12): the model, analysis assembly and
+//! project format moved to `structural-model`, code data / checks to
+//! `design-codes`, the section layer to `section-properties::civil` and the
+//! string table to `nx-i18n`.  They are re-exported here under their old
+//! module names, so `viewport_poc::edit_model::…` etc. keep working.
 
-#[cfg(test)]
-mod axis_convention_tests;
-pub mod app_state;
-pub mod backward;
-pub mod boundary;
-pub mod cable;
 pub mod camera;
 pub mod commands;
 pub mod display;
-pub mod dynamics;
-pub mod edit_history;
-pub mod edit_model;
-pub mod loads;
-pub mod model;
-pub mod moving;
-pub mod prestress_data;
-pub mod progress;
 pub mod persistence;
-pub mod plate;
-pub mod project;
-pub mod properties;
-pub mod psc_design;
 pub mod scene;
 pub mod selection;
-pub mod stage;
-pub mod ucs;
-pub mod units;
-pub mod wizards;
+
+pub use structural_model::{
+    app_state, backward, boundary, cable, dynamics, edit_history, edit_model, loads, model, moving,
+    plate, prestress_data, progress, project, properties, psc_design, result_stats, stage, ucs, units,
+    wizards,
+};
 
 /// UI language and string table (crate `nx-i18n`; path kept for the GUI).
 pub use nx_i18n as i18n;

@@ -4,6 +4,7 @@ members = [
     "crates/section-properties",
     "crates/structural-analysis",
     "crates/design-codes",
+    "crates/structural-model",
     "apps/viewport-poc",
 ]
 resolver = "2"
