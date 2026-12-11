@@ -27,6 +27,21 @@ impl EditModel {
         &self.loads
     }
 
+    /// Loader helper: set *Consider shear deformation* without validation
+    /// or a revision bump (old files load with it off).
+    pub(crate) fn set_shear_deformation_raw(&mut self, on: bool) {
+        self.loads.analysis.structure.shear_deformation = on;
+    }
+
+    /// Switch *Consider shear deformation* (Structure Type; undoable via
+    /// the caller's snapshot).
+    pub fn set_shear_deformation(&mut self, on: bool) {
+        if self.loads.analysis.structure.shear_deformation != on {
+            self.loads.analysis.structure.shear_deformation = on;
+            self.bump_revision();
+        }
+    }
+
     /// Replace the P5 load data (validated; one revision bump).
     pub fn set_loads(&mut self, mut data: LoadsData) -> Result<(), EditError> {
         data.prune_dyn_terms();

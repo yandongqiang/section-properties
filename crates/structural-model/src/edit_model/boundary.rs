@@ -91,8 +91,22 @@ impl EditModel {
         };
         let vj = properties::compute(j).map_err(EditError::InvalidSection)?;
         let s = member.section;
-        let section_j = FrameSection3D::new(s.E(), s.G(), vj.area, vj.iy, vj.iz, vj.j)
+        let mut section_j = FrameSection3D::new(s.E(), s.G(), vj.area, vj.iy, vj.iz, vj.j)
             .map_err(|e| EditError::InvalidSection(format!("{e:?}")))?;
+        // Timoshenko: j-end shear areas (Auto: estimate of the j shape;
+        // User: the same areas at both ends; Off / option off: none).
+        let ai = self.member_shear_areas(member);
+        if ai.iter().any(|a| *a > 0.0) {
+            let aj = match sec.shear {
+                properties::ShearAreaMode::Auto => {
+                    properties::shear_area_estimate(j).map_or([0.0; 2], |(a, b)| [a, b])
+                }
+                _ => ai,
+            };
+            section_j = section_j
+                .with_shear_areas(aj[0], aj[1])
+                .map_err(|e| EditError::InvalidSection(format!("{e:?}")))?;
+        }
         Ok(Some(Taper3D { section_j, var_y: variation(*y_var), var_z: variation(*z_var) }))
     }
 

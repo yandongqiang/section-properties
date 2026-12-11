@@ -147,9 +147,48 @@ pub struct SectionProp {
     /// Cached computed values (recomputed on every edit; `J` may have been
     /// refined by the FEM, which is kept until the shape changes).
     pub values: SectionValues,
+    /// Shear areas used when *Consider shear deformation* is on.
+    #[serde(default, skip_serializing_if = "ShearAreaMode::is_auto")]
+    pub shear: ShearAreaMode,
+}
+
+/// Per-section effective shear areas for the Timoshenko beam (Civil NX
+/// *Effective Shear Area* / *Consider Shear Deformation* per section).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub enum ShearAreaMode {
+    /// Computed: the warping FEM areas after *Refine*, otherwise the
+    /// engineering estimate ([`crate::properties::shear_area_estimate`]).
+    #[default]
+    Auto,
+    /// Shear deformation neglected for this section (Euler–Bernoulli).
+    Off,
+    /// User areas `(Asy, Asz)` in m² (`0` = rigid in that direction).
+    User { asy: f64, asz: f64 },
+}
+
+impl ShearAreaMode {
+    pub fn is_auto(&self) -> bool {
+        *self == ShearAreaMode::Auto
+    }
 }
 
 impl SectionProp {
+    /// Effective shear areas `(Asy, Asz)` of this section in `Auto` /
+    /// `User` / `Off` mode (the global option is applied by the caller).
+    pub fn shear_areas(&self) -> [f64; 2] {
+        match self.shear {
+            ShearAreaMode::Off => [0.0; 2],
+            ShearAreaMode::User { asy, asz } => [asy.max(0.0), asz.max(0.0)],
+            ShearAreaMode::Auto => {
+                if self.values.asy > 0.0 || self.values.asz > 0.0 {
+                    [self.values.asy, self.values.asz]
+                } else {
+                    shear_area_estimate(&self.shape).map_or([0.0; 2], |(a, b)| [a, b])
+                }
+            }
+        }
+    }
+
     /// Build a section and compute its values.
     pub fn new(id: SectionId, name: &str, shape: SectionShape) -> Result<Self, String> {
         let values = compute(&shape)?;
@@ -158,6 +197,7 @@ impl SectionProp {
             name: name.into(),
             shape,
             values,
+            shear: ShearAreaMode::Auto,
         })
     }
 }

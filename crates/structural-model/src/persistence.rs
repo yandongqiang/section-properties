@@ -1539,6 +1539,9 @@ pub fn deserialize_loaded_project(json: &str) -> Result<LoadedProject, Persisten
     if version <= LAST_Y_UP_FORMAT_VERSION {
         crate::zup::convert_y_up_model(&mut loaded.model);
         loaded.converted_from_y_up = true;
+        // Older files were analysed without shear deformation: keep their
+        // results (the option can be switched on in Structure Type).
+        loaded.model.set_shear_deformation_raw(false);
     }
     Ok(loaded)
 }

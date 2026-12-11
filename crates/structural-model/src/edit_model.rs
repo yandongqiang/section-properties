@@ -2273,9 +2273,18 @@ impl EditModel {
                 .ok_or(EditError::NodeNotFound(member.node_j))?;
             // P10: cable elements → equivalent truss (Ernst modulus,
             // moments released).
-            let (section, releases) = self
-                .cable_frame_section(member)
-                .unwrap_or((member.section, member.releases));
+            let (section, releases) = match self.cable_frame_section(member) {
+                Some(c) => c,
+                None => {
+                    // Timoshenko beam when *Consider shear deformation* is on.
+                    let [asy, asz] = self.member_shear_areas(member);
+                    let s = member
+                        .section
+                        .with_shear_areas(asy, asz)
+                        .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;
+                    (s, member.releases)
+                }
+            };
             let idx = model
                 .add_member(ni, nj, section, member.ref_vec)
                 .map_err(|e| EditError::FrameModelBuild(format!("{e}")))?;

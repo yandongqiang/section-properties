@@ -246,18 +246,78 @@ impl EditModel {
         let keep_fem = slot.shape == shape && slot.values.j_method == JMethod::Fem;
         let mut values = properties::compute(&shape).map_err(op)?;
         if keep_fem {
-            values.j = slot.values.j;
+            let o = slot.values;
+            values.j = o.j;
             values.j_method = JMethod::Fem;
+            (values.iw, values.sc_y, values.sc_z) = (o.iw, o.sc_y, o.sc_z);
+            if o.asy > 0.0 || o.asz > 0.0 {
+                (values.asy, values.asz) = (o.asy, o.asz);
+            }
         }
+        let shear = slot.shear;
         *slot = SectionProp {
             id,
             name: name.to_string(),
             shape,
             values,
+            shear,
         };
         self.sync_all()?;
         self.bump_revision();
         Ok(())
+    }
+
+    /// Store the warping-FEM results (*Refine*): `J`, `Iw`, shear centre and
+    /// the energy-equivalent shear areas.
+    pub fn set_section_fem(&mut self, id: SectionId, f: &crate::properties::FemSectionProps) -> Result<(), EditError> {
+        let vals = [f.j, f.iw, f.sc_y, f.sc_z, f.asy, f.asz];
+        if vals.iter().any(|v| !v.is_finite()) || f.j <= 0.0 || f.iw < 0.0 || f.asy < 0.0 || f.asz < 0.0 {
+            return Err(EditError::InvalidSection("warping FEM returned invalid properties".into()));
+        }
+        let slot = self
+            .sections
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| op(format!("section {} not found", id.0)))?;
+        let v = &mut slot.values;
+        (v.j, v.iw, v.sc_y, v.sc_z, v.asy, v.asz) = (f.j, f.iw, f.sc_y, f.sc_z, f.asy, f.asz);
+        v.j_method = JMethod::Fem;
+        self.sync_all()?;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Set a section's effective-shear-area mode (Timoshenko beam).
+    pub fn set_section_shear(&mut self, id: SectionId, mode: crate::properties::ShearAreaMode) -> Result<(), EditError> {
+        if let crate::properties::ShearAreaMode::User { asy, asz } = mode
+            && !(asy.is_finite() && asz.is_finite() && asy >= 0.0 && asz >= 0.0)
+        {
+            return Err(EditError::InvalidSection("shear areas must be finite and ≥ 0".into()));
+        }
+        let slot = self
+            .sections
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| op(format!("section {} not found", id.0)))?;
+        if slot.shear == mode {
+            return Ok(());
+        }
+        slot.shear = mode;
+        self.bump_revision();
+        Ok(())
+    }
+
+    /// Effective shear areas `(Asy, Asz)` of a member for the analysis:
+    /// zero unless *Consider shear deformation* is on and the member is
+    /// linked to a library section (direct value sections have none).
+    pub fn member_shear_areas(&self, member: &EditMember) -> [f64; 2] {
+        if !self.loads().analysis.structure.shear_deformation {
+            return [0.0; 2];
+        }
+        let Some(sec) = member.section_id.and_then(|sid| self.sections.iter().find(|s| s.id == sid)) else {
+            return [0.0; 2];
+        };
+        sec.shear_areas()
     }
 
     /// Store a refined torsion constant (from the warping FEM).

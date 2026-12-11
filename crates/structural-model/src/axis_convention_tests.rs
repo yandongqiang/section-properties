@@ -100,7 +100,11 @@ fn simply_supported_gravity(shape: SectionShape) -> (f64, f64, f64, f64) {
     let mem = m.member(e1).unwrap();
     let (e, area, iy, iz) = (mem.section.E(), mem.section.area(), mem.section.iy(), mem.section.iz());
     let w = mem.density * G * area;
-    let analytic = -5.0 * w * l.powi(4) / (384.0 * e * iy);
+    // Shear deformation is on by default (Timoshenko): midspan adds
+    // w L² / (8 G Asz); Value sections without shear areas stay EB.
+    let asz = m.member_shear_areas(mem)[1];
+    let shear = if asz > 0.0 { w * l * l / (8.0 * mem.section.G() * asz) } else { 0.0 };
+    let analytic = -(5.0 * w * l.powi(4) / (384.0 * e * iy) + shear);
     (res.displacements[6 + 2], analytic, iy, iz)
 }
 
@@ -129,7 +133,7 @@ fn gravity_bends_user_sections_about_their_strong_axis() {
 
 #[test]
 fn gravity_uses_value_section_iy() {
-    let v = ValueSection { area: 0.02, iy: 4.0e-4, iz: 3.0e-5, j: 1.0e-5, depth: 0.6, width: 0.3 };
+    let v = ValueSection { area: 0.02, iy: 4.0e-4, iz: 3.0e-5, j: 1.0e-5, depth: 0.6, width: 0.3, ..Default::default() };
     check("Value", SectionShape::Value(v), true);
 }
 

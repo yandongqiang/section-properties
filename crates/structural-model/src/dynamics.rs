@@ -130,6 +130,11 @@ pub struct StructureType {
     pub mass_dirs: MassDirs,
     /// Consistent (true) or lumped (false) element mass matrix.
     pub consistent: bool,
+    /// Consider shear deformation of beam elements (Timoshenko, with the
+    /// sections' effective shear areas).  Default on; files written before
+    /// format version 5 load with it off so their results do not change.
+    #[serde(default = "yes")]
+    pub shear_deformation: bool,
 }
 
 impl Default for StructureType {
@@ -140,6 +145,7 @@ impl Default for StructureType {
             self_weight_mass: true,
             mass_dirs: MassDirs::Xyz,
             consistent: true,
+            shear_deformation: true,
         }
     }
 }
