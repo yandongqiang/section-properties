@@ -407,11 +407,11 @@ fn eval_cable_v(
         let mut km = [[0.0; 3]; 3];
         for (a, row) in km.iter_mut().enumerate() {
             for (b, val) in row.iter_mut().enumerate() {
-                for i in 0..3 {
-                    for j in 0..3 {
+                for (i, kri) in kr.iter().enumerate() {
+                    for (j, k) in kri.iter().enumerate() {
                         let f = p(a, i) * p(b, j);
                         if f != 0.0 {
-                            *val += f * kr[i][j];
+                            *val += f * k;
                         }
                     }
                 }
