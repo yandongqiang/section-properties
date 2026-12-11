@@ -464,8 +464,15 @@ pub fn triangulate_section(
     section: &Section,
     params: crate::mesh::MeshParams,
 ) -> crate::mesh::Mesh {
-    let outer = &section.outer;
-    let holes = &section.holes;
+    // Merge consecutive vertices that coincide to round-off (e.g. 1-ulp
+    // duplicates where a fillet arc meets a straight edge). Such zero-length
+    // edges make every candidate ear fail the convexity / diagonal tests, the
+    // ear clipper then falls back to a fan over the convex hull, and the
+    // "outside section" filter in the FE analysis throws away a large part of
+    // the real material (RHS 200×100×8 lost 21 % of its area).
+    let (outer_clean, holes_clean) = clean_section_rings(section);
+    let outer = &outer_clean;
+    let holes = &holes_clean;
 
     // Prefer bridged triangulation: hole boundaries become exact mesh edges.
     let (mut nodes, mut elements) = triangulate_section_bridged(outer, holes);
@@ -507,6 +514,43 @@ pub fn triangulate_section(
     mesh.element_materials = vec![0; mesh.elements.len()];
 
     mesh
+}
+
+/// Remove consecutive near-coincident vertices (distance ≤ 1e-9 × section
+/// size, far below any real edge) from the outer boundary and the holes.
+/// Rings that are already clean are returned unchanged.
+fn clean_section_rings(section: &Section) -> (Polygon, Vec<Polygon>) {
+    let (x0, x1, y0, y1) = section.bounds();
+    let size = (x1 - x0).hypot(y1 - y0);
+    let tol = 1e-9 * size;
+    let clean = |poly: &Polygon| -> Polygon {
+        let v = &poly.vertices;
+        let mut out: Vec<Point> = Vec::with_capacity(v.len());
+        for &p in v {
+            if out
+                .last()
+                .is_none_or(|q: &Point| (p.x - q.x).hypot(p.y - q.y) > tol)
+            {
+                out.push(p);
+            }
+        }
+        while out.len() > 3 {
+            let (f, l) = (out[0], out[out.len() - 1]);
+            if (f.x - l.x).hypot(f.y - l.y) > tol {
+                break;
+            }
+            out.pop();
+        }
+        if out.len() == v.len() || out.len() < 3 {
+            poly.clone()
+        } else {
+            Polygon::new(out)
+        }
+    };
+    (
+        clean(&section.outer),
+        section.holes.iter().map(clean).collect(),
+    )
 }
 
 /// Uniform (red) refinement by edge midpoint subdivision until all edges are
