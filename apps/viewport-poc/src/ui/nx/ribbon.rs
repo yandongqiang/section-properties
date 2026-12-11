@@ -76,23 +76,187 @@ pub fn show_ribbon(app: &mut ViewportApp, root: &mut egui::Ui) {
         ui.add_space(1.0);
         // ── Panel row ──
         let tab = TABS[app.nx_tab.min(TABS.len() - 1)];
+        let panels = tab.panels(app.nx_mode);
+        // Panels that do not fit the window collapse — rightmost first — to
+        // a single drop-down button (like an Office ribbon), so every group
+        // stays reachable instead of being cut off at the window edge.  The
+        // scroll area only remains as a last resort for extremely narrow
+        // windows where even the collapsed row does not fit.
+        let collapsed = collapse_plan(ui, &tab, panels, ui.available_width());
         egui::ScrollArea::horizontal()
             .id_salt("nx_ribbon_panels")
             .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    if tab.has_modes() {
-                        mode_selector(app, ui, &tab);
-                        ui.separator();
-                    }
-                    for (pi, p) in tab.panels(app.nx_mode).iter().enumerate() {
-                        if pi > 0 {
-                            ui.separator();
+            .show(ui, |ui| panel_row(app, ui, &tab, panels, &collapsed));
+    });
+}
+
+/// The panel row of `tab` (mode selector + panels, `collapsed` ones as
+/// drop-down buttons).
+fn panel_row(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &registry::NxTab, panels: &[NxPanel], collapsed: &[bool]) -> egui::Rect {
+    ui.horizontal_top(|ui| {
+        if tab.has_modes() {
+            mode_selector(app, ui, tab);
+            ui.separator();
+        }
+        for (pi, p) in panels.iter().enumerate() {
+            if pi > 0 {
+                ui.separator();
+            }
+            if collapsed.get(pi).copied().unwrap_or(false) {
+                collapsed_group(app, ui, tab.name, p);
+            } else {
+                panel_group(app, ui, tab.name, p);
+            }
+        }
+    })
+    .response
+    .rect
+}
+
+/// Display label of a ribbon command (drop-downs get a trailing ellipsis).
+fn item_label(item: &NxItem) -> String {
+    if item.sub.is_empty() {
+        tr(item.label).to_string()
+    } else {
+        format!("{} \u{2026}", tr(item.label))
+    }
+}
+
+/// Text width of `s` at `size` (points).
+fn text_w(ui: &egui::Ui, s: &str, size: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(s.to_owned(), egui::FontId::proportional(size), egui::Color32::WHITE)
+        .size()
+        .x
+}
+
+/// Width of one command button (see [`paint_item`]).
+fn item_w(ui: &egui::Ui, item: &NxItem) -> f32 {
+    text_w(ui, &item_label(item), ITEM_SIZE) + 10.0 + 8.0
+}
+
+/// Width a panel needs fully expanded ([`panel_group`]).
+pub(crate) fn panel_width(ui: &egui::Ui, p: &NxPanel) -> f32 {
+    let cols: Vec<f32> = p
+        .items
+        .chunks(ROWS)
+        .map(|c| c.iter().map(|i| item_w(ui, i)).fold(0.0, f32::max))
+        .collect();
+    cols.iter().sum::<f32>() + 2.0 * cols.len().saturating_sub(1) as f32
+}
+
+/// Width of a panel collapsed to one drop-down button ([`collapsed_group`]).
+pub(crate) fn collapsed_width(ui: &egui::Ui, p: &NxPanel) -> f32 {
+    (text_w(ui, trs(p.name), ITEM_SIZE) + 16.0).max(46.0)
+}
+
+/// Which panels to collapse so the row fits `avail` points: widest first
+/// until the row fits, then any collapsed group that fits again is
+/// re-expanded (left to right), so no space is wasted.
+pub(crate) fn collapse_plan(ui: &egui::Ui, tab: &registry::NxTab, panels: &[NxPanel], avail: f32) -> Vec<bool> {
+    let sep = ui.spacing().item_spacing.x * 2.0 + 6.0;
+    let full: Vec<f32> = panels.iter().map(|p| panel_width(ui, p)).collect();
+    let small: Vec<f32> = panels.iter().map(|p| collapsed_width(ui, p)).collect();
+    // Row = panels separated by `gap | separator | gap`.
+    let mut total = full.iter().sum::<f32>() + sep * panels.len().saturating_sub(1) as f32;
+    if tab.has_modes() {
+        // Mode combo (150 + frame / arrow) + its separator.
+        total += 150.0 + 2.0 * ui.spacing().button_padding.x + ui.spacing().icon_width + sep;
+    }
+    // Margin for the scroll area / panel frame.
+    let avail = avail - 12.0;
+    let mut out = vec![false; panels.len()];
+    if total <= avail {
+        return out;
+    }
+    // Collapse the widest groups first (fewest buttons hidden for the
+    // space won; ties: rightmost first)…
+    let mut order: Vec<usize> = (0..panels.len()).filter(|&i| small[i] < full[i]).collect();
+    order.sort_by(|&a, &b| (full[b] - small[b]).total_cmp(&(full[a] - small[a])).then(b.cmp(&a)));
+    for &i in &order {
+        if total <= avail {
+            break;
+        }
+        out[i] = true;
+        total -= full[i] - small[i];
+    }
+    // …then re-expand, left to right, any collapsed group that fits again
+    // in the space the others freed.
+    for i in 0..panels.len() {
+        if out[i] && total + full[i] - small[i] <= avail {
+            out[i] = false;
+            total += full[i] - small[i];
+        }
+    }
+    out
+}
+
+/// A panel collapsed to one drop-down button with its caption; the menu
+/// lists the panel's commands (drop-down commands as sub-menus).
+fn collapsed_group(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, p: &NxPanel) {
+    ui.vertical(|ui| {
+        let w = collapsed_width(ui, p);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ROW_H * ROWS as f32 + 2.0), egui::Sense::click());
+        let visuals = ui.visuals().clone();
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            let fill = if resp.hovered() {
+                visuals.widgets.hovered.weak_bg_fill
+            } else {
+                visuals.widgets.inactive.weak_bg_fill
+            };
+            painter.rect_filled(rect.shrink(1.0), 3.0, fill);
+            let galley = painter.layout_no_wrap(
+                trs(p.name).to_string(),
+                egui::FontId::proportional(ITEM_SIZE),
+                visuals.text_color(),
+            );
+            let pos = egui::pos2(rect.center().x - galley.size().x * 0.5, rect.top() + 9.0);
+            painter.galley(pos, galley, visuals.text_color());
+            // Down-pointing triangle (drawn, not a glyph: not every bundled
+            // font has U+25BE).
+            let c = egui::pos2(rect.center().x, rect.bottom() - 13.0);
+            painter.add(egui::Shape::convex_polygon(
+                vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)],
+                visuals.text_color(),
+                egui::Stroke::NONE,
+            ));
+        }
+        let resp = resp.on_hover_text(trf!(
+            "{} — collapsed to fit the window; click for its commands",
+            "{}——窗口较窄已折叠，单击展开命令",
+            trs(p.name)
+        ));
+        let id = ui.make_persistent_id(("nx_collapsed", tab, p.name));
+        egui::Popup::menu(&resp)
+            .id(id)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+            .show(|ui| {
+                ui.set_min_width(200.0);
+                for item in p.items {
+                    let path = format!("{} \u{203a} {} \u{203a} {}", tr(tab), tr(p.name), tr(item.label));
+                    if item.sub.is_empty() {
+                        if menu_entry(app, ui, item, tr(item.label)).clicked() {
+                            activate(app, ui.ctx(), path, *item);
                         }
-                        panel_group(app, ui, tab.name, p);
+                    } else {
+                        ui.menu_button(item_label(item), |ui| {
+                            ui.set_min_width(180.0);
+                            if menu_entry(app, ui, item, tr(item.label)).clicked() {
+                                activate(app, ui.ctx(), path.clone(), *item);
+                            }
+                            ui.separator();
+                            for sub in item.sub {
+                                let sub_item = registry::todo(sub, item.phase.max(1));
+                                if menu_entry(app, ui, &sub_item, tr(sub)).clicked() {
+                                    activate(app, ui.ctx(), format!("{path} \u{203a} {}", tr(sub)), sub_item);
+                                }
+                            }
+                        });
                     }
-                });
+                }
             });
+        caption_under(ui, p.name, w);
     });
 }
 
@@ -208,11 +372,7 @@ fn caption_under(ui: &mut egui::Ui, caption: &str, width: f32) {
 /// Draw one ribbon command and run / explain it on click.
 fn item_button(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, panel: &str, item: &NxItem) {
     let path = format!("{} \u{203a} {} \u{203a} {}", tr(tab), tr(panel), tr(item.label));
-    let label = if item.sub.is_empty() {
-        tr(item.label).to_string()
-    } else {
-        format!("{} \u{2026}", tr(item.label))
-    };
+    let label = item_label(item);
     let resp = paint_item(app, ui, item, &label);
     if item.sub.is_empty() {
         if resp.clicked() {
@@ -396,5 +556,120 @@ pub fn show_placeholder_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         });
     if !open || close {
         app.nx_placeholder = None;
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+    use viewport_poc::i18n::{Lang, lang, set_lang};
+    use viewport_poc::persistence;
+
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn app() -> ViewportApp {
+        ViewportApp::new(
+            persistence::AppSettings::default(),
+            std::env::temp_dir().join("sp-ribbon-fit-test-settings.json"),
+            None,
+        )
+    }
+
+    /// Lay out every tab / mode's panel row at `width` and return
+    /// `(tab, mode, row width, all collapsed)` for each.
+    fn rows(width: f32) -> Vec<(String, usize, f32, f32, bool, bool)> {
+        let ctx = egui::Context::default();
+        crate::ui::fonts::install(&ctx);
+        let mut app = app();
+        let mut out = Vec::new();
+        for _ in 0..2 {
+            out.clear();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))),
+                ..Default::default()
+            };
+            crate::ui::discard_output(ctx.run_ui(input, |root| {
+                crate::ui::theme::apply_theme(root.ctx(), true);
+                egui::CentralPanel::default().show(root, |ui| {
+                    let avail = ui.available_width();
+                    for tab in TABS.iter() {
+                        for mode in 0..tab.modes.len().max(1) {
+                            let panels = tab.panels(mode);
+                            let plan = collapse_plan(ui, tab, panels, avail);
+                            let r = ui
+                                .scope(|ui| {
+                                    egui::ScrollArea::horizontal()
+                                        .id_salt((tab.name, mode))
+                                        .show(ui, |ui| panel_row(&mut app, ui, tab, panels, &plan))
+                                        .inner
+                                })
+                                .inner;
+                            // No wasted space: re-expanding any collapsed
+                            // group would overflow the row.
+                            let tight = panels.iter().zip(&plan).filter(|(_, c)| **c).all(|(p, _)| {
+                                r.width() + panel_width(ui, p) - collapsed_width(ui, p) > avail - 12.0
+                            });
+                            out.push((tab.name.to_string(), mode, r.width(), avail, plan.iter().all(|c| *c), tight));
+                        }
+                    }
+                });
+            }));
+        }
+        out
+    }
+
+    /// Item 3 (polish round): no ribbon tab overflows the window at 1280 or
+    /// 1600 px in either language — groups that do not fit collapse to
+    /// drop-down buttons instead of being cut off.
+    #[test]
+    fn every_ribbon_tab_fits_at_1280_and_1600_in_both_languages() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = lang();
+        let mut bad = Vec::new();
+        for l in [Lang::En, Lang::Zh] {
+            set_lang(l);
+            for w in [1280.0, 1600.0] {
+                for (tab, mode, rw, avail, all, tight) in rows(w) {
+                    if rw > avail + 0.5 && !all {
+                        bad.push(format!("{l:?} {w}: {tab}[{mode}] {rw:.0} > {avail:.0}"));
+                    }
+                    if !tight {
+                        bad.push(format!("{l:?} {w}: {tab}[{mode}] collapses a group that would fit"));
+                    }
+                }
+            }
+        }
+        set_lang(prev);
+        assert!(bad.is_empty(), "overflowing ribbon rows: {bad:#?}");
+    }
+
+    /// The width estimate used for the collapse plan matches the real
+    /// layout of an expanded panel.
+    #[test]
+    fn panel_width_estimate_matches_layout() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = egui::Context::default();
+        crate::ui::fonts::install(&ctx);
+        let mut app = app();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(4000.0, 800.0))),
+            ..Default::default()
+        };
+        crate::ui::discard_output(ctx.run_ui(input, |root| {
+            crate::ui::theme::apply_theme(root.ctx(), true);
+            egui::CentralPanel::default().show(root, |ui| {
+                for tab in TABS.iter() {
+                    for p in tab.panels(0) {
+                        let est = panel_width(ui, p);
+                        let real = ui
+                            .horizontal_top(|ui| panel_group(&mut app, ui, tab.name, p))
+                            .response
+                            .rect
+                            .width();
+                        assert!((est - real).abs() < 1.0, "{} › {}: est {est} real {real}", tab.name, p.name);
+                    }
+                }
+            });
+        }));
     }
 }
