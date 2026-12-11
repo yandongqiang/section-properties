@@ -1346,7 +1346,10 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
             }
         }
     }
-    for &eid in &data.members {
+    let n_design = data.members.len().max(1);
+    for (k_design, &eid) in data.members.iter().enumerate() {
+        // Cancel checkpoint per design element (polish round, item 7).
+        crate::progress::step(0.1 + 0.85 * k_design as f32 / n_design as f32, "PSC design")?;
         let Some(mi) = model.member_index(MemberId(eid)) else {
             res.warnings.push(trf!("design element {eid} does not exist", "设计单元 {eid} 不存在"));
             continue;

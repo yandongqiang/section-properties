@@ -742,6 +742,7 @@ impl StagedModel {
             let t0 = time;
             let mut prev = time;
             for (k, dt) in self.step_times(si).into_iter().enumerate() {
+                crate::progress::check()?;
                 let tn = t0 + dt;
                 let mut src: [LoadPacket; 5] = Default::default();
                 let mut mods = vec![1.0; nm];
@@ -966,6 +967,7 @@ impl StagedModel {
         let unit = 1e-3;
         let mut mat = vec![vec![0.0; n + 1]; n];
         for (j, &m) in ms.iter().enumerate() {
+            crate::progress::check()?;
             let mut sj: [LoadPacket; 5] = src.clone();
             sj[1].member.push(FrameMemberLoad::Thermal {
                 member_idx: m,

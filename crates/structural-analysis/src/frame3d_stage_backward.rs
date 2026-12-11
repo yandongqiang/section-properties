@@ -510,6 +510,7 @@ impl StagedModel {
             .fold(1.0f64, f64::max);
         let mut a: Vec<Vec<f64>> = vec![vec![0.0; n + 1]; n];
         for j in 0..n {
+            crate::progress::check()?;
             let mut t = vec![0.0; n];
             t[j] = scale;
             let nj = run(&t)?;
@@ -852,12 +853,14 @@ impl StagedModel {
         // then normalised to unit length.
         let mut cols: Vec<Vec<f64>> = Vec::with_capacity(nx);
         for j in 0..n {
+            crate::progress::check()?;
             let mut t = vec![0.0; n];
             t[j] = sc;
             let r = resp(&run(&t, &vec![0.0; na])?);
             cols.push(r.iter().zip(&r0).map(|(a, z)| a - z).collect());
         }
         for k in 0..na {
+            crate::progress::check()?;
             let mut a = vec![0.0; na];
             a[k] = 1.0;
             let r = resp(&run(&vec![0.0; n], &a)?);

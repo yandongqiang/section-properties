@@ -15,6 +15,8 @@ type Hook = Box<dyn Fn(f32, &str) -> bool>;
 
 thread_local! {
     static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    /// Last reported `(fraction, label)` — re-sent by [`check`].
+    static LAST: RefCell<(f32, &'static str)> = const { RefCell::new((0.0, "")) };
 }
 
 /// Message carried by the cancellation error.
@@ -23,19 +25,34 @@ pub const CANCELLED: &str = "cancelled";
 /// Run `f` with `hook` installed on this thread.
 pub fn with_hook<R>(hook: impl Fn(f32, &str) -> bool + 'static, f: impl FnOnce() -> R) -> R {
     HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    LAST.with(|l| *l.borrow_mut() = (0.0, ""));
     let r = f();
     HOOK.with(|h| *h.borrow_mut() = None);
     r
 }
 
 /// Report progress of the current loop (`fraction` in 0..=1).
-pub fn report(fraction: f32, label: &str) -> Result<(), FemError> {
+pub fn report(fraction: f32, label: &'static str) -> Result<(), FemError> {
+    LAST.with(|l| *l.borrow_mut() = (fraction, label));
     HOOK.with(|h| match h.borrow().as_ref() {
         Some(hook) if !hook(fraction.clamp(0.0, 1.0), label) => {
             Err(FemError::InvalidInput(CANCELLED.to_string()))
         }
         _ => Ok(()),
     })
+}
+
+/// Cancellation checkpoint for inner loops that have no meaningful
+/// fraction of their own (polish round, item 7): re-sends the last
+/// [`report`]ed progress and fails with the cancel error when the hook asks
+/// to stop.  A no-op without a hook.
+pub fn check() -> Result<(), FemError> {
+    let has = HOOK.with(|h| h.borrow().is_some());
+    if !has {
+        return Ok(());
+    }
+    let (f, l) = LAST.with(|l| *l.borrow());
+    report(f, l)
 }
 
 #[cfg(test)]

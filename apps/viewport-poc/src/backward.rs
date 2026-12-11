@@ -677,3 +677,7 @@ mod tests;
 #[cfg(test)]
 #[path = "p10c_tests.rs"]
 mod p10c_tests;
+
+#[cfg(test)]
+#[path = "cancel_latency_tests.rs"]
+mod cancel_latency;

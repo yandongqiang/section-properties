@@ -274,6 +274,7 @@ fn solve_lp(
             LpError::Infeasible => INFEASIBLE_MSG.into(),
             LpError::Unbounded => "unknown load factor: the objective is unbounded".into(),
             LpError::IterationLimit => "unknown load factor: simplex did not terminate".into(),
+            LpError::Cancelled => crate::progress::CANCELLED.into(),
         })
     })?;
     let x: Vec<f64> = (0..n).map(|i| y[i] - y[n + i]).collect();
@@ -313,6 +314,8 @@ enum LpError {
     Infeasible,
     Unbounded,
     IterationLimit,
+    /// The job's cancel checkpoint fired (every 64 pivots).
+    Cancelled,
 }
 
 struct Tableau {
@@ -363,6 +366,9 @@ impl Tableau {
             };
             if self.pivots >= MAX_PIVOTS {
                 return Err(LpError::IterationLimit);
+            }
+            if self.pivots % 64 == 63 && crate::progress::check().is_err() {
+                return Err(LpError::Cancelled);
             }
             let mut best: Option<(usize, f64)> = None;
             for (r, row) in self.t.iter().enumerate() {
