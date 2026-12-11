@@ -67,7 +67,7 @@ mod tests {
     const SCANNED_CRATE_DIRS: &[&str] = &[
         "crates/nx-i18n/src",
         "crates/section-properties/src/civil",
-        "crates/design-codes/src/materials.rs",
+        "crates/design-codes/src",
         "crates/structural-model/src",
     ];
 
