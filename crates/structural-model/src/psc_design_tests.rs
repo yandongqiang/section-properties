@@ -399,3 +399,24 @@ fn demo_tendon_stress_under_both_sigma_p_options() {
     let (r1, n1) = ng75(1);
     eprintln!("P9 demo σcon 0.75fpk: literal max ratio {r0:.4} NG {n0}; excl. max ratio {r1:.4} NG {n1}");
 }
+
+#[test]
+fn section_basis_and_shear_flag_persist_and_old_data_defaults() {
+    // PSC data saved before the §6.1.5 option: gross section.
+    let mut v = serde_json::to_value(&p9_demo_bridge().loads().psc).unwrap();
+    assert_eq!(v["section_basis"], 3);
+    v.as_object_mut().unwrap().remove("section_basis");
+    let old: PscDesignData = serde_json::from_value(v).unwrap();
+    assert_eq!(old.section_basis, 0);
+    // Project round trip keeps both options (format 5).
+    let mut m = p9_demo_bridge();
+    m.edit_loads(|l| l.psc.section_basis = 1);
+    m.set_shear_deformation(false);
+    let back = crate::persistence::deserialize_project(&crate::persistence::serialize_project(&m).unwrap()).unwrap();
+    assert_eq!(back.loads().psc.section_basis, 1);
+    assert!(!back.loads().analysis.structure.shear_deformation);
+    let mut m2 = p9_demo_bridge();
+    m2.set_shear_deformation(true);
+    let back2 = crate::persistence::deserialize_project(&crate::persistence::serialize_project(&m2).unwrap()).unwrap();
+    assert!(back2.loads().analysis.structure.shear_deformation);
+}

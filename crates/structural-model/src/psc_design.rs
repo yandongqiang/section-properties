@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 
+use design_codes::stage_section as sst;
 use serde::{Deserialize, Serialize};
 use structural_analysis::FrameAnalysisResult3D;
 use design_codes::psc_design::{
@@ -319,6 +320,15 @@ pub struct PscDesignData {
     /// stressing stage) — textbook practice, partial.  Pretensioned
     /// tendons are not modelled (all P8 tendons are post-tensioned).
     pub tendon_sigma_p: u8,
+    /// Section basis of the elastic stresses (index into
+    /// `design_codes::stage_section::SECTION_BASIS`): 0 = gross (P9
+    /// behaviour, §6.1.5-3), 1 = net, 2 = transformed, 3 = JTG 3362 §6.1.5
+    /// (prestress and construction-stage actions on the net section,
+    /// service actions after grouting on the transformed section; verified
+    /// against the clause text).  New data defaults to 3; files without the
+    /// field load as 0 so old results are unchanged.
+    #[serde(default)]
+    pub section_basis: u8,
 }
 
 /// §7.1.5 tendon stress increment `σp = αEp·σkt` (MPa) with `σkt` the
@@ -363,6 +373,7 @@ impl Default for PscDesignData {
             shear_extra: Vec::new(),
             checks: CheckSwitches::default(),
             tendon_sigma_p: 0,
+            section_basis: design_codes::stage_section::SECTION_BASIS_DEFAULT,
             d60: D60Factors::default(),
         }
     }
@@ -964,6 +975,8 @@ struct TendonAt {
     sigma_pe: f64,
     fpk: f64,
     ep: f64,
+    /// Duct diameter (mm).
+    duct_d: f64,
     /// Stage in which the tendon is stressed (P10b, §7.1.5 option).
     stage: Option<usize>,
 }
@@ -1020,9 +1033,62 @@ fn combo_sets(
     out
 }
 
-/// Fibre stress (MPa, compression positive) at height `y` (mm).
-fn fibre(g: &pd::GrossProps, nc: f64, m: f64, y: f64) -> f64 {
-    nc / g.area + m * (y - g.yc) / g.inertia
+/// Elastic section properties `(prestress, service actions,
+/// construction actions)` for the §6.1.5 basis (see
+/// [`PscDesignData::section_basis`]).  Falls back to gross with a warning.
+#[allow(clippy::too_many_arguments)]
+fn stage_bases(
+    basis: u8,
+    ds: &pd::DesignSection,
+    g: &pd::GrossProps,
+    tendons: &[TendonAt],
+    rb: &SectionRebar,
+    dm: &DesignMaterial,
+    eid: u32,
+    warn: &mut Vec<String>,
+) -> (pd::GrossProps, pd::GrossProps, pd::GrossProps) {
+    if basis == 0 {
+        return (*g, *g, *g);
+    }
+    let ducts: Vec<sst::DuctAt> = tendons
+        .iter()
+        .map(|t| sst::DuctAt { y: g.yc + t.e, d: t.duct_d, ap: t.ap, alpha_ep: t.ep / dm.ec })
+        .collect();
+    let aes = dm.rebar_grade().es() / dm.ec;
+    let rebar = [
+        sst::RebarAt { y: g.y_top - rb.top_a, area: rb.top_as, alpha_es: aes },
+        sst::RebarAt { y: g.y_bot + rb.bottom_a, area: rb.bottom_as, alpha_es: aes },
+    ];
+    let get = |transformed: bool, warn: &mut Vec<String>| match sst::stage_props(ds, &ducts, &rebar, transformed) {
+        Ok(p) => {
+            if p.ducts_algebraic > 0 {
+                let w = trf!("element {eid}: {} duct(s) deducted algebraically (no room in the outline at their height)", "单元 {eid}：{} 个孔道按代数扣除（其高度处轮廓内放不下）", p.ducts_algebraic);
+                if !warn.contains(&w) {
+                    warn.push(w);
+                }
+            }
+            p.props
+        }
+        Err(e) => {
+            warn.push(trf!("element {eid}: net/transformed section failed ({e}) — gross used", "单元 {eid}：净/换算截面计算失败（{e}）— 采用毛截面"));
+            *g
+        }
+    };
+    match basis {
+        1 => {
+            let n = get(false, warn);
+            (n, n, n)
+        }
+        2 => {
+            let t = get(true, warn);
+            (t, t, t)
+        }
+        _ => {
+            let n = get(false, warn);
+            let t = get(true, warn);
+            (n, t, n)
+        }
+    }
 }
 
 /// Steel for a moment sign (`sag` = bottom in tension).
@@ -1324,6 +1390,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         sigma_pe: sig_at(x) / 1e6,
                         fpk: prop.fpk,
                         ep: prop.ep,
+                        duct_d: prop.duct_d * 1e3,
                         stage: stress_stage,
                     });
                 }
@@ -1386,7 +1453,12 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
             let (mp2, vp2) = if tendon_cs.is_some() { (tp.1 - m_prim, tp.2 - v_prim) } else { (0.0, 0.0) };
             // Prestress stress field: Tendon (CS) or, without it, primary.
             let (pnc, pm) = if tendon_cs.is_some() { (tp.0, tp.1) } else { (np, m_prim) };
-            let sigma_p = |y: f64| fibre(&g, pnc, pm, y);
+            // §6.1.5 section basis: gp = internal prestress, ga = service
+            // actions, gc = construction-stage actions (before grouting).
+            let (gp, ga, gc) = stage_bases(data.section_basis, &ds, &g, &tendons, &rb, &dm, eid, &mut res.warnings);
+            let sigma_p = |y: f64| sst::fibre_on(&gp, &g, pnc, pm, y);
+            let fa = |nc: f64, m: f64, y: f64| sst::fibre_on(&ga, &g, nc, m, y);
+            let fc = |nc: f64, m: f64, y: f64| sst::fibre_on(&gc, &g, nc, m, y);
             let sets = |ids: &[u32], warn: &mut Vec<String>| combo_sets(model, an, ids, tendon_cs, mi, j_end, axis, warn);
             let mut warn = Vec::new();
             let uls = sets(&data.uls, &mut warn);
@@ -1532,7 +1604,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
             if data.checks.crack && class != MemberClass::Rc {
                 for f in &freq {
                     for (tag, y) in edges {
-                        let sst = -fibre(&g, f.nc, f.m, y);
+                        let sst = -fa(f.nc, f.m, y);
                         let spc = sigma_p(y);
                         if class == MemberClass::TypeB {
                             continue;
@@ -1546,7 +1618,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                 if class == MemberClass::TypeA {
                     for f in &quasi {
                         for (tag, y) in edges {
-                            let slt = -fibre(&g, f.nc, f.m, y);
+                            let slt = -fa(f.nc, f.m, y);
                             let spc = sigma_p(y);
                             cand.push(row(PscCheck::CrackNormalLong, tag, &f.label, slt, spc, "MPa", format!("σlt = {slt:.3}, σpc = {spc:.3} MPa")));
                         }
@@ -1556,7 +1628,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     match dead_cs.and_then(|d| end_forces(d, mi, j_end, axis)) {
                         Some((nc, mm, _)) => {
                             for (tag, y) in edges {
-                                let s = -fibre(&g, nc, mm, y);
+                                let s = -fa(nc, mm, y);
                                 let spc = sigma_p(y);
                                 cand.push(row(PscCheck::Decompression, tag, "Dead Load (CS)", s, spc, "MPa", format!("σ(self weight) = {s:.3}, σpc = {spc:.3} MPa")));
                             }
@@ -1578,8 +1650,8 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     if b <= 1e-6 {
                         continue;
                     }
-                    let sx = fibre(&g, f.nc, f.m, y) + sigma_p(y);
-                    let tau = v * ds.static_moment_above(y, g.yc) / (b * g.inertia);
+                    let sx = fa(f.nc, f.m, y) + sigma_p(y);
+                    let tau = v * ds.static_moment_above(y, ga.yc) / (b * ga.inertia);
                     let (t, cc) = pd::principal(sx, sigma_cy(b), tau);
                     if t > tp_max {
                         tp_max = t;
@@ -1603,7 +1675,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
             if data.checks.stress {
                 for f in &chr {
                     for (tag, y) in edges {
-                        let s = fibre(&g, f.nc, f.m, y) + sigma_p(y);
+                        let s = fa(f.nc, f.m, y) + sigma_p(y);
                         cand.push(row(PscCheck::Compression, tag, &f.label, s, c.conc_service * dm.fck, "MPa", format!("σkc + σpt = {s:.3} MPa")));
                     }
                     if class != MemberClass::Rc {
@@ -1617,12 +1689,12 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         let (excl, opt) = match (data.tendon_sigma_p, t.stage.and_then(|k| at_tension.get(&k))) {
                             (1, Some(r)) => {
                                 let (nc0, m0, _) = end_forces(r, mi, j_end, axis).unwrap_or((0.0, 0.0, 0.0));
-                                (fibre(&g, nc0, m0, y), "σkt excl. effects at tensioning (partial)")
+                                (fc(nc0, m0, y), "σkt excl. effects at tensioning (partial)")
                             }
                             (1, None) => (0.0, "σkt literal (no stressing-stage result)"),
                             _ => (0.0, "σkt literal (7.1.5)"),
                         };
-                        let sp_ = sigma_p_715(t.ep / dm.ec, fibre(&g, f.nc, f.m, y), excl);
+                        let sp_ = sigma_p_715(t.ep / dm.ec, fa(f.nc, f.m, y), excl);
                         let k = match dm.tendon_steel() {
                             TendonSteel::ThreadedBar => c.tendon_bar_service,
                             _ if data.external => c.tendon_external_service,
@@ -1736,7 +1808,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     };
                     let (fck_c, ftk_c) = ConcreteDesign::construction(fcu_c);
                     for (tag, y) in edges {
-                        let s = fibre(&g, nc, mm, y);
+                        let s = fc(nc, mm, y);
                         let rho = if tag == "top" { rb.top_as } else { rb.bottom_as } / g.area;
                         let kc = if class == MemberClass::Rc { c.cs_comp_rc } else { c.cs_comp };
                         cand.push(row(PscCheck::ConstructionCompression, tag, &label, s, kc * fck_c, "MPa", format!("f'cu = {fcu_c:.1} ({how}), f'ck = {fck_c:.2} MPa")));

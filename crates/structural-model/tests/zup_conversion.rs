@@ -178,6 +178,8 @@ fn z_up_builders_match_old_y_up_results() {
     for (name, mut m) in models {
         // Geometry equivalence only: the old Y-up results are Euler-Bernoulli.
         m.set_shear_deformation(false);
+        // …and gross-section PSC stresses (the old default).
+        m.edit_loads(|l| l.psc.section_basis = 0);
         let old_res = std::fs::read_to_string(dir.join(format!("{name}.res"))).unwrap();
         let json = structural_model::persistence::serialize_project(&m).unwrap();
         let back = structural_model::persistence::deserialize_project(&json).unwrap();
