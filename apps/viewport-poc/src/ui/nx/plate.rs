@@ -84,7 +84,7 @@ impl ViewportApp {
                     kind: PlateKind::Thin,
                     case,
                     p: -10_000.0,
-                    dir: PressureDir::GlobalY,
+                    dir: PressureDir::GlobalZ,
                     component,
                     error: None,
                 })
@@ -249,13 +249,13 @@ fn pressure_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, units: 
                 ui.selectable_value(&mut d.dir, k, trs(k.label()));
             }
         });
-        if reset_btn(ui, d.dir != PressureDir::GlobalY) {
-            d.dir = PressureDir::GlobalY;
+        if reset_btn(ui, d.dir != PressureDir::GlobalZ) {
+            d.dir = PressureDir::GlobalZ;
         }
         ui.end_row();
     });
     ui.label(theme::small(tr(
-        "Uniform pressure per true area; positive along the chosen axis (gravity loads: negative Global Y). Plate self weight follows the load case's self-weight option.",
+        "Uniform pressure per true area; positive along the chosen axis (gravity loads: negative Global Z). Plate self weight follows the load case's self-weight option.",
     )));
     let n = m.plates().pressures.iter().filter(|l| l.case == d.case).count();
     ui.label(theme::small(trf!("{} pressure loads in this case", "该工况中共 {} 个压力荷载", n)));
@@ -398,7 +398,7 @@ pub fn apply_demo(app: &mut ViewportApp) {
             let _ = m.edit_plates(|d| d.plates.iter_mut().for_each(|p| p.material = Some(id.0)));
         }
         let _ = m.set_case_self_weight(case, true);
-        if let Some(c) = m.nodes().iter().find(|n| (n.x - 25.0).abs() < 1e-9 && n.z.abs() < 1e-9).map(|n| n.id) {
+        if let Some(c) = m.nodes().iter().find(|n| (n.x - 25.0).abs() < 1e-9 && n.y.abs() < 1e-9).map(|n| n.id) {
             let mut s = viewport_poc::edit_model::SupportSpec::free();
             s.set_dof(structural_analysis::frame3d::Dof3D::Ux, Some(0.0));
             let _ = m.set_support(c, s);
@@ -406,7 +406,7 @@ pub fn apply_demo(app: &mut ViewportApp) {
     } else {
         let _ = m.edit_plates(|d| {
             for p in d.plates.clone() {
-                d.pressures.push(PlatePressure { plate: p.id, case: case.0, p: -10_000.0, dir: PressureDir::GlobalY });
+                d.pressures.push(PlatePressure { plate: p.id, case: case.0, p: -10_000.0, dir: PressureDir::GlobalZ });
             }
         });
     }
