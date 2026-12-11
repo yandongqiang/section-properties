@@ -31,6 +31,16 @@ impl EditModel {
     /// or a revision bump (old files load with it off).
     pub(crate) fn set_shear_deformation_raw(&mut self, on: bool) {
         self.loads.analysis.structure.shear_deformation = on;
+        self.loads.analysis.structure.section_fem_auto = on;
+    }
+
+    /// Switch the automatic section FEM (Section dialog; undoable via the
+    /// caller's snapshot).
+    pub fn set_section_fem_auto(&mut self, on: bool) {
+        if self.loads.analysis.structure.section_fem_auto != on {
+            self.loads.analysis.structure.section_fem_auto = on;
+            self.bump_revision();
+        }
     }
 
     /// Switch *Consider shear deformation* (Structure Type; undoable via

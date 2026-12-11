@@ -905,6 +905,9 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut open = true;
     let (mut ok, mut apply, mut cancel, mut refine) = (false, false, false, false);
     let fem_running = app.p3.fem.as_ref().map(|j| (j.section, j.started.elapsed().as_secs()));
+    let fem_auto = app.project.model.as_ref().is_some_and(|m| m.loads().analysis.structure.section_fem_auto);
+    let mut set_auto: Option<bool> = None;
+    let mut auto_created: Option<SectionId> = None;
     let title = match d.editing {
         Some(id) => trf!("Section Data — {}", "截面数据 — {}", id.0),
         None => tr("Section Data — new").to_string(),
@@ -1050,6 +1053,17 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                                 }
                             }
                         });
+                        ui.horizontal_wrapped(|ui| {
+                            let mut auto = fem_auto;
+                            ui.checkbox(&mut auto, tr("Compute J / Iw / shear areas by FEM after OK"));
+                            if ui.add_enabled(!auto, egui::Button::new(tr("Reset")).small()).clicked() {
+                                auto = true;
+                            }
+                            if auto != fem_auto {
+                                set_auto = Some(auto);
+                            }
+                            ui.label(theme::small(tr("default on: release timings 0.002–0.08 s for the library shapes; off = closed-form J and estimated shear areas")));
+                        });
                     }
                     Err(e) => {
                         ui.colored_label(ui.visuals().error_fg_color, e);
@@ -1087,9 +1101,29 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
             } else if let Some(id) = created {
                 d.editing = Some(id);
             }
+            auto_created = created;
         }
     }
-    if refine && let Some(id) = d.editing {
+    if let Some(on) = set_auto {
+        app.commit_prop(
+            if on { tr("Automatic section FEM on").to_string() } else { tr("Automatic section FEM off").to_string() },
+            |m| {
+                m.set_section_fem_auto(on);
+                Ok(())
+            },
+        );
+    }
+    // Automatic FEM after OK / Apply (geometric, non-tapered sections whose
+    // values are not already from the FEM).
+    let auto_id = (ok || apply).then(|| d.editing.or(auto_created)).flatten().filter(|&id| {
+        app.project.model.as_ref().is_some_and(|m| {
+            m.loads().analysis.structure.section_fem_auto
+                && m.section_prop(id).is_some_and(|s| {
+                    !matches!(s.shape, SectionShape::Value(_) | SectionShape::Tapered { .. }) && s.values.j_method != JMethod::Fem
+                })
+        })
+    });
+    if let Some(id) = (refine.then_some(d.editing).flatten()).or(auto_id) {
         app.start_refine_j(id);
     }
     app.p3.section = keep.then_some(d);

@@ -3482,4 +3482,8 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("§6.1.5: prestress on net, actions on transformed", "§6.1.5：预加力用净截面，作用用换算截面"),
     ("verified: clause text — prestress and construction-stage actions on the net section (ducts deducted, rebar ×αEs), service actions after grouting on the transformed section (+ tendons ×αEp); shear stress uses the gross outline's static moment (partial)", "verified：条文原文 — 预加力及施工阶段作用采用净截面（扣除孔道，普通钢筋 ×αEs），压浆后使用阶段作用采用换算截面（+ 预应力钢筋 ×αEp）；剪应力采用毛截面轮廓的面积矩（partial）"),
     ("user choice; files from before this option open with the gross section", "用户选择；此选项之前的文件打开时采用毛截面"),
+    ("Compute J / Iw / shear areas by FEM after OK", "确定后自动用 FEM 计算 J / Iw / 剪切面积"),
+    ("default on: release timings 0.002–0.08 s for the library shapes; off = closed-form J and estimated shear areas", "默认开启：库截面 release 版耗时 0.002–0.08 s；关闭 = 闭合式 J 与估算剪切面积"),
+    ("Automatic section FEM on", "开启截面自动 FEM"),
+    ("Automatic section FEM off", "关闭截面自动 FEM"),
 ];

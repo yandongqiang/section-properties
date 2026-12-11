@@ -135,6 +135,12 @@ pub struct StructureType {
     /// format version 5 load with it off so their results do not change.
     #[serde(default = "yes")]
     pub shear_deformation: bool,
+    /// Section dialog: compute J, Iw, shear centre and effective shear
+    /// areas by the warping FEM automatically after OK / Apply (geometric,
+    /// non-tapered sections; background, ~0.01–0.1 s in release builds).
+    /// Default on; files before format 5 load with it off.
+    #[serde(default = "yes")]
+    pub section_fem_auto: bool,
 }
 
 impl Default for StructureType {
@@ -146,6 +152,7 @@ impl Default for StructureType {
             mass_dirs: MassDirs::Xyz,
             consistent: true,
             shear_deformation: true,
+            section_fem_auto: true,
         }
     }
 }

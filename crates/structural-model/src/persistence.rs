@@ -1540,7 +1540,8 @@ pub fn deserialize_loaded_project(json: &str) -> Result<LoadedProject, Persisten
         crate::zup::convert_y_up_model(&mut loaded.model);
         loaded.converted_from_y_up = true;
         // Older files were analysed without shear deformation: keep their
-        // results (the option can be switched on in Structure Type).
+        // results (the option can be switched on in Structure Type); the
+        // automatic section FEM is off too, so edited sections keep J.
         loaded.model.set_shear_deformation_raw(false);
     }
     Ok(loaded)
