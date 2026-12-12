@@ -47,6 +47,7 @@ pub enum SelectTool {
 }
 
 impl SelectTool {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub const ALL: [SelectTool; 5] =
         [SelectTool::Polygon, SelectTool::ById, SelectTool::ByProperty, SelectTool::ByPlane, SelectTool::Invert];
     pub const fn label(self) -> &'static str {
@@ -777,6 +778,58 @@ pub(crate) fn selection_menu_items(app: &mut ViewportApp, ui: &mut egui::Ui) {
             app.open_select_tool(t);
             ui.close();
         }
+    }
+}
+
+/// Debug screenshot hook (interaction & selection round):
+/// `NX_SELECT_DEMO=plate[:k]` selects plate index `k` (default: middle) and
+/// shows the inspector; `byid` / `prop` / `plane` open and apply the
+/// dialogs (`NX_SELECT_IDS=<plates list>`, `NX_SELECT_PLANE=XY|XZ|YZ:<offset>`);
+/// `polygon` enters polygon mode.
+#[cfg(debug_assertions)]
+pub fn apply_demo(app: &mut ViewportApp) {
+    let Ok(v) = std::env::var("NX_SELECT_DEMO") else { return };
+    app.rebuild_scene();
+    let (what, arg) = v.split_once(':').unwrap_or((v.as_str(), ""));
+    match what {
+        "plate" => {
+            let n = app.plate_scene.ids.len();
+            let k = arg.parse::<usize>().unwrap_or(n / 2);
+            if let Some(&id) = app.plate_scene.ids.get(k) {
+                app.select_only(SelectionState::Plate(PlateId(id)));
+                app.inspector_collapsed = false;
+                app.module = super::super::module::WorkModule::Model;
+            }
+        }
+        "byid" => {
+            app.open_select_tool(SelectTool::ById);
+            if let Some(mut d) = app.select_ui.by_id.take() {
+                d.plates = std::env::var("NX_SELECT_IDS").unwrap_or_else(|_| "1-12, 40, 99".into());
+                d.nodes = std::env::var("NX_SELECT_NODES").unwrap_or_default();
+                d.report = app.apply_by_id(&d).ok();
+                app.select_ui.by_id = Some(d);
+            }
+        }
+        "prop" => {
+            app.open_select_tool(SelectTool::ByProperty);
+        }
+        "plane" => {
+            app.open_select_tool(SelectTool::ByPlane);
+            if let Some(mut d) = app.select_ui.by_plane.take() {
+                let spec = std::env::var("NX_SELECT_PLANE").unwrap_or_else(|_| "XZ:0".into());
+                let (pl, off) = spec.split_once(':').unwrap_or((spec.as_str(), "0"));
+                d.plane = match pl {
+                    "XY" => CoordPlane::XY,
+                    "YZ" => CoordPlane::YZ,
+                    _ => CoordPlane::XZ,
+                };
+                d.offset = off.parse().unwrap_or(0.0);
+                d.report = app.apply_by_plane(&d).ok();
+                app.select_ui.by_plane = Some(d);
+            }
+        }
+        "polygon" => app.open_select_tool(SelectTool::Polygon),
+        _ => {}
     }
 }
 

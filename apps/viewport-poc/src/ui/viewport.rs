@@ -3106,6 +3106,7 @@ mod geom_cache_tests {
         // Language switch: the geometry has no text, so nothing is rebuilt
         // (restore the language immediately; it is process-global).
         let before = builds(&app);
+        let _g = crate::ui::LANG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = viewport_poc::i18n::lang();
         viewport_poc::i18n::set_lang(prev.other());
         let g2 = frame(&mut app);

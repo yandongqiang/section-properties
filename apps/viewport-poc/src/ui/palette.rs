@@ -371,6 +371,7 @@ mod tests {
 
     #[test]
     fn palette_typing_narrows_results_and_enter_executes() {
+        let _g = crate::ui::LANG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut app = beam_app();
         let ctx = egui::Context::default();
         app.execute_command(Command::TogglePalette, &ctx);

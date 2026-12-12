@@ -565,7 +565,7 @@ mod fit_tests {
     use viewport_poc::i18n::{Lang, lang, set_lang};
     use viewport_poc::persistence;
 
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use crate::ui::LANG_TEST_LOCK as LOCK;
 
     fn app() -> ViewportApp {
         ViewportApp::new(

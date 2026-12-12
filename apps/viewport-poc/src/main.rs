@@ -800,6 +800,8 @@ fn main() -> eframe::Result {
                     app.render_quality_open = true;
                 }
             }
+            #[cfg(debug_assertions)]
+            ui::nx::select::apply_demo(&mut app);
             // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and
             // opens the node table — large-table / virtualisation checks and the
             // frame-time probe (`SP_FRAMETIME=1`); also in release builds.

@@ -8,6 +8,12 @@
 use viewport_poc::i18n::tr;
 use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+/// Tests that flip or depend on the process-global UI language hold this
+/// lock (the palette test asserts English labels while the ribbon / geometry
+/// cache tests switch to Chinese briefly).
+#[cfg(test)]
+pub(crate) static LANG_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub mod actions;
 pub mod commands;
 pub mod diagrams;
