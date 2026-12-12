@@ -86,7 +86,7 @@ impl EditModel {
     // ── application to members ─────────────────────────────────────────
 
     /// Re-derive one member's solver values from its links.
-    fn sync_member(m: &mut EditMember, mats: &[MaterialProp], secs: &[SectionProp]) -> Result<(), EditError> {
+    pub(super) fn sync_member(m: &mut EditMember, mats: &[MaterialProp], secs: &[SectionProp]) -> Result<(), EditError> {
         let s = m.section;
         let (mut e, mut g, mut a, mut iy, mut iz, mut j) = (s.E(), s.G(), s.area(), s.iy(), s.iz(), s.j());
         if let Some(mid) = m.material {

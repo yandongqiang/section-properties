@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use crate::ucs::ProjectSettings;
 
+pub mod batch;
 mod boundary;
 mod loads;
 mod gen_ops;
