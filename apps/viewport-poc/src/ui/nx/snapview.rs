@@ -1033,7 +1033,7 @@ mod tests {
         assert!(matches!(r.kind, SnapKind::Node(_)));
         assert_eq!(r.point, [1.0, 1.0, 0.0]);
         app.apply_pick(PickTarget::OpVec, r).unwrap();
-        let s = app.project.model.as_ref().unwrap().settings().clone();
+        let s = *app.project.model.as_ref().unwrap().settings();
         let want = s.coord_to_display([1.0, 1.0, 0.0]);
         assert_eq!(app.p2.op_window.as_ref().unwrap().vec, want);
         // Away from nodes: point grid (0.25 m) on the UCS x-y plane.

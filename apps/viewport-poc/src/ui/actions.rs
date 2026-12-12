@@ -571,7 +571,8 @@ impl ViewportApp {
     ) -> Vec<SelectionState> {
         use structural_model::select::{self as sel, RegionRule};
         let crossing = rule == RegionRule::Crossing;
-        let (rect, poly): (Option<([f64; 2], [f64; 2])>, &[[f64; 2]]) = match region {
+        type Corners = Option<([f64; 2], [f64; 2])>;
+        let (rect, poly): (Corners, &[[f64; 2]]) = match region {
             ScreenRegion::Rect(r) => (Some((r.min, r.max)), &[]),
             ScreenRegion::Polygon { pts, .. } => (None, pts.as_slice()),
         };
