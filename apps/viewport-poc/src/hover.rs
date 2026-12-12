@@ -43,7 +43,7 @@ pub fn member_xi_from_ray(pi: V3, pj: V3, origin: V3, dir: V3) -> Option<f64> {
     let (a, b, c) = (dot(u, u), dot(u, dir), dot(dir, dir));
     let (d, e) = (dot(u, w0), dot(dir, w0));
     let den = a * c - b * b;
-    if !(a > 1e-24) || !den.is_finite() {
+    if a.is_nan() || a <= 1e-24 || !den.is_finite() {
         return None;
     }
     let s = if den.abs() < 1e-14 * a * c { 0.5 } else { (b * e - c * d) / den };

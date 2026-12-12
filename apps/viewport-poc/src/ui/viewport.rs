@@ -2891,10 +2891,10 @@ fn draw_legend_bar(
     let mut shown = vec![false; ticks.len()];
     let mut right = f32::NEG_INFINITY;
     let last_left = if ticks.is_empty() { f32::INFINITY } else { span_of(last).0 };
-    for k in 0..ticks.len() {
+    for (k, sh) in shown.iter_mut().enumerate() {
         let (l, r) = span_of(k);
         if k == last || (l > right + 4.0 && r + 4.0 < last_left) {
-            shown[k] = true;
+            *sh = true;
             right = r;
         }
     }

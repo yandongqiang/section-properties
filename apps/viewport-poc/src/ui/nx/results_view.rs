@@ -758,7 +758,7 @@ fn legend_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.label(tr("Max"));
                     ui.add(unit_drag(&mut l.max, units, qty).speed(0.01));
                 });
-                if l.manual && !(l.max > l.min) {
+                if l.manual && (l.max <= l.min || l.max.is_nan() || l.min.is_nan()) {
                     ui.colored_label(ui.visuals().warn_fg_color, tr("Max must exceed min — the automatic range is used"));
                 }
             });
