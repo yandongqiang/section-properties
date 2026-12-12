@@ -536,6 +536,9 @@ fn by_plane_ui(ui: &mut egui::Ui, d: &mut ByPlaneDraft, app: &ViewportApp, units
                     for t in d.nodes.iter_mut() {
                         ui.add(egui::TextEdit::singleline(t).desired_width(56.0));
                     }
+                    // Snap & views round: pick the three nodes in the
+                    // viewport (node snap, one after another).
+                    super::snapview::pick_button(ui, super::snapview::PickTarget::PlaneNode(0));
                 });
                 let sel_nodes = app.selected.nodes();
                 if ui
@@ -775,6 +778,14 @@ pub(crate) fn selection_menu_items(app: &mut ViewportApp, ui: &mut egui::Ui) {
     if ui.add_enabled(app.scene.is_some(), egui::Button::new(trs(SelectTool::Invert.label()))).clicked() {
         app.invert_selection();
         ui.close();
+    }
+    {
+        use super::snapview::SvCmd;
+        let c = SvCmd::SelectPrevious;
+        if ui.add_enabled(app.sv_command_enabled(c).is_ok(), egui::Button::new(trs(c.label()))).clicked() {
+            app.execute_sv(c);
+            ui.close();
+        }
     }
     for t in [SelectTool::Polygon, SelectTool::ById, SelectTool::ByProperty, SelectTool::ByPlane] {
         let label = if t == SelectTool::Polygon { trs(t.label()).to_string() } else { format!("{}\u{2026}", trs(t.label())) };

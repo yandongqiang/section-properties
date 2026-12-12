@@ -1044,16 +1044,26 @@ fn unit_radio<T: Copy + PartialEq>(
 }
 
 fn vec_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3) {
+    vec_row_pick(ui, label, v, None);
+}
+
+/// [`vec_row`] with an optional viewport “Pick” button (snap & views
+/// round): the picked, snapped point is written into `v`.
+fn vec_row_pick(ui: &mut egui::Ui, label: &str, v: &mut Vec3, pick: Option<super::snapview::PickTarget>) {
     ui.label(trs(label));
     ui.horizontal_wrapped(|ui| {
         for c in v.iter_mut() {
             ui.add(egui::DragValue::new(c).speed(0.1).max_decimals(6));
+        }
+        if let Some(t) = pick {
+            super::snapview::pick_button(ui, t);
         }
     });
     ui.end_row();
 }
 
 fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
+    use super::snapview::PickTarget as Pk;
     let Some(mut d) = app.p2.ucs_dialog.clone() else {
         return;
     };
@@ -1080,10 +1090,10 @@ fn ucs_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                 .num_columns(2)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
-                    vec_row(ui, "Origin", &mut d.origin);
+                    vec_row_pick(ui, "Origin", &mut d.origin, Some(Pk::UcsOrigin));
                     if d.three_points {
-                        vec_row(ui, "Point on +x", &mut d.on_x);
-                        vec_row(ui, "Point in x-y (+y side)", &mut d.in_xy);
+                        vec_row_pick(ui, "Point on +x", &mut d.on_x, Some(Pk::UcsOnX));
+                        vec_row_pick(ui, "Point in x-y (+y side)", &mut d.in_xy, Some(Pk::UcsInXy));
                     } else {
                         ui.label(tr("Angle about Z (°)"));
                         ui.add(egui::DragValue::new(&mut d.angle_deg).speed(1.0));
@@ -1198,9 +1208,10 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
 }
 
 fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
+    use super::snapview::PickTarget as Pk;
     match st.op {
         ModelOp::CreateNodes => {
-            vec_row(ui, &trf!("Coordinates ({lu})", "坐标（{lu}）"), &mut st.vec);
+            vec_row_pick(ui, &trf!("Coordinates ({lu})", "坐标（{lu}）"), &mut st.vec, Some(Pk::OpVec));
             ui.label(tr("Copies"));
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut st.copy, "");
@@ -1212,8 +1223,8 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             }
         }
         ModelOp::CreateElements => {
-            vec_row(ui, &trf!("Node i point ({lu})", "节点 i 坐标（{lu}）"), &mut st.vec);
-            vec_row(ui, &trf!("Node j point ({lu})", "节点 j 坐标（{lu}）"), &mut st.point);
+            vec_row_pick(ui, &trf!("Node i point ({lu})", "节点 i 坐标（{lu}）"), &mut st.vec, Some(Pk::OpVecThenPoint));
+            vec_row_pick(ui, &trf!("Node j point ({lu})", "节点 j 坐标（{lu}）"), &mut st.point, Some(Pk::OpPoint));
             ui.label(tr("Divisions"));
             ui.add(egui::DragValue::new(&mut st.divisions).range(1..=1000));
             ui.end_row();
@@ -1223,7 +1234,7 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             copy_attrs_row(ui, st);
         }
         ModelOp::RotateNodes | ModelOp::RotateElements => {
-            vec_row(ui, &trf!("Axis point ({lu})", "轴上一点（{lu}）"), &mut st.point);
+            vec_row_pick(ui, &trf!("Axis point ({lu})", "轴上一点（{lu}）"), &mut st.point, Some(Pk::OpPoint));
             axis_row(ui, "Axis", &mut st.axis, false);
             ui.label(tr("Angle (°)"));
             ui.add(egui::DragValue::new(&mut st.angle_deg).speed(1.0));
@@ -1237,7 +1248,7 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             ui.end_row();
         }
         ModelOp::ScaleNodes => {
-            vec_row(ui, &trf!("Centre ({lu})", "中心（{lu}）"), &mut st.point);
+            vec_row_pick(ui, &trf!("Centre ({lu})", "中心（{lu}）"), &mut st.point, Some(Pk::OpPoint));
             vec_row(ui, "Factors x, y, z", &mut st.factors);
         }
         ModelOp::DivideNodes | ModelOp::DivideElements => {

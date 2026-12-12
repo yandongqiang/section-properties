@@ -50,9 +50,9 @@ const CUBE_EDGE_SNAP_PX: f32 = 8.0;
 ///
 /// Kept as a constant (not built from the input handler) so the help text and
 /// the actual bindings — the pure [`drag_action`] table — are edited together.
-const HELP_BINDINGS: &str = "L-click: select | L-drag: box select | Shift/Ctrl: add | \
+const HELP_BINDINGS: &str = "L-click: select | L-drag: box select (right-to-left: crossing) | Shift/Ctrl: add | \
 Ctrl+Shift: remove | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | \
-R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear";
+Z: zoom window | R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear";
 
 /// Help line while a polygon selection is being drawn.
 const HELP_POLYGON: &str = "Polygon select: L-click: add vertex | click first vertex / double-click / Enter / \
@@ -290,6 +290,12 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // orbits itself), never to the viewport camera / box select.
         let mods = ctx.input(|i| i.modifiers);
         let primary_action = drag_action(egui::PointerButton::Primary, mods);
+        // Snap & views round: point picking / Zoom Window own the left
+        // button while active; the view history is fed here.
+        let sv_was_modal = app.snapview.modal();
+        super::nx::snapview::viewport_input(app, &ctx, &response, rect, gizmo_rect);
+        // A click that ends a pick / zoom window must not also select.
+        let sv_modal = sv_was_modal || app.snapview.modal();
 
         if response.drag_started_by(egui::PointerButton::Primary) {
             let over_gizmo = response
@@ -298,7 +304,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             // Only a plain (non-Alt) left drag is a box select.  The band
             // origin is the press origin, so the rubber band starts exactly
             // where the button went down (not where the drag was detected).
-            let polygon_mode = app.select_ui.polygon.is_some();
+            let polygon_mode = app.select_ui.polygon.is_some() || sv_modal;
             app.box_select_start = if primary_action == Some(DragAction::BoxSelect) && !over_gizmo && !polygon_mode {
                 ctx.input(|i| i.pointer.press_origin())
                     .or_else(|| response.interact_pointer_pos())
@@ -343,10 +349,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         // select replaces it.
                         let m = ctx.input(|i| i.modifiers);
                         let t0 = std::time::Instant::now();
-                        app.region_select(
+                        app.region_select_rule(
                             &ScreenRegion::Rect(sr),
                             [w, h],
                             CombineMode::from_modifiers(m.shift, m.command),
+                            box_rule(app.view_prefs.crossing_by_direction, start.x, end.x),
                         );
                         log_select_time("box", t0);
                         app.quick_edit = None;
@@ -381,6 +388,10 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if ctx.input(|i| i.key_pressed(egui::Key::R)) {
             app.camera.reset();
         }
+        // While picking / zooming, the viewport's own click handling (select,
+        // quick edit, context menu, Esc-clears-selection) is suspended; the
+        // polygon branch below is unaffected (the modes are exclusive).
+        let sv_block = sv_modal || app.snapview.modal();
         // ── Polygon select mode (interaction & selection round) ──
         // While a polygon is being drawn, clicks add vertices instead of
         // picking; Esc cancels it before anything else.
@@ -416,7 +427,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
         // Escape closes the quick-edit / boundary popups first; only clears the
         // selection when nothing else is open.
-        if !polygon_mode
+        if !polygon_mode && !sv_block
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && app.quick_edit.is_none()
             && app.boundary_popup.is_none()
@@ -429,7 +440,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // also dismisses the quick-edit popup ("click away to close").
         //
         // Phase P6 modifiers: plain = replace, Shift = toggle, Ctrl/Cmd = add.
-        if !polygon_mode
+        if !polygon_mode && !sv_block
             && response.clicked()
             && let Some(pos) = response.interact_pointer_pos()
                 && !gizmo_rect.contains(pos) {
@@ -452,7 +463,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // Double-click opens the quick-edit popup for the entity under the
         // cursor (Ctrl is not needed; a plain double-click).
-        if !polygon_mode
+        if !polygon_mode && !sv_block
             && response.double_clicked()
             && let Some(pos) = response.interact_pointer_pos()
                 && !gizmo_rect.contains(pos) {
@@ -462,14 +473,14 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // Remember what was under the cursor when the context menu opens, so
         // its items stay stable while the menu is up, then draw the menu.
-        if !polygon_mode
+        if !polygon_mode && !sv_block
             && response.secondary_clicked()
             && let Some(pos) = response.interact_pointer_pos() {
                 let hit = pick_at(app, pos, rect, w, h);
                 app.ctx_menu_target = hit;
             }
         let menu_target = app.ctx_menu_target;
-        if !polygon_mode {
+        if !polygon_mode && !sv_block {
             response.context_menu(|ui| {
                 viewport_context_menu(app, ui, menu_target);
             });
@@ -565,15 +576,16 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 );
             }
         } else if app.display.show_grid {
-            // ── Draw grid (software) ──
+            // ── Draw grid (software) ── on the Z = 0 plan, the same lines as
+            // the GPU grid (it was still drawn in the old Y-up X–Z plane).
             let gmin = -2.0;
             let gmax = 8.0;
             let step = 1.0;
             let mut i = gmin;
             while i <= gmax {
                 if let (Some(a), Some(b)) = (
-                    app.camera.project([gmin, 0.0, i], w, h),
-                    app.camera.project([gmax, 0.0, i], w, h),
+                    app.camera.project([gmin, -i, 0.0], w, h),
+                    app.camera.project([gmax, -i, 0.0], w, h),
                 ) {
                     painter.line_segment(
                         [scr(&a, rect), scr(&b, rect)],
@@ -581,8 +593,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     );
                 }
                 if let (Some(a), Some(b)) = (
-                    app.camera.project([i, 0.0, gmin], w, h),
-                    app.camera.project([i, 0.0, gmax], w, h),
+                    app.camera.project([i, -gmin, 0.0], w, h),
+                    app.camera.project([i, -gmax, 0.0], w, h),
                 ) {
                     painter.line_segment(
                         [scr(&a, rect), scr(&b, rect)],
@@ -1289,8 +1301,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
 
         // ── Help text ── (lifted above the corner triad when it is on)
-        let help = if app.select_ui.polygon.is_some() { HELP_POLYGON } else { HELP_BINDINGS };
-        draw_help_text(&app.view_prefs, viewport_poc::i18n::tr(help), rect, &painter, pal);
+        let help = super::nx::snapview::help_text(app).unwrap_or_else(|| {
+            let h = if app.select_ui.polygon.is_some() { HELP_POLYGON } else { HELP_BINDINGS };
+            viewport_poc::i18n::tr(h).to_string()
+        });
+        draw_help_text(&app.view_prefs, &help, rect, &painter, pal);
 
         // ── Polygon being drawn ──
         if let Some(poly) = &app.select_ui.polygon {
@@ -1302,9 +1317,23 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             && response.dragged_by(egui::PointerButton::Primary)
                 && let Some(cur) = response.interact_pointer_pos() {
                     let band = egui::Rect::from_two_pos(start, cur);
-                    painter.rect_filled(band, 0.0, pal.band_fill);
-                    painter.rect_stroke(band, 0.0, egui::Stroke::new(1.0_f32, pal.band_stroke), egui::StrokeKind::Inside);
+                    let crossing = box_rule(app.view_prefs.crossing_by_direction, start.x, cur.x)
+                        == structural_model::select::RegionRule::Crossing;
+                    if crossing {
+                        // Crossing (right-to-left): green dashed band, as in
+                        // CAD / Civil.
+                        let fill = egui::Color32::from_rgba_unmultiplied(60, 200, 90, 40);
+                        let stroke = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(40, 170, 70));
+                        painter.rect_filled(band, 0.0, fill);
+                        let c = [band.left_top(), band.right_top(), band.right_bottom(), band.left_bottom(), band.left_top()];
+                        painter.extend(egui::Shape::dashed_line(&c, stroke, 6.0, 4.0));
+                    } else {
+                        painter.rect_filled(band, 0.0, pal.band_fill);
+                        painter.rect_stroke(band, 0.0, egui::Stroke::new(1.0_f32, pal.band_stroke), egui::StrokeKind::Inside);
+                    }
                 }
+        // ── Snap marker / zoom-window rectangle (snap & views round) ──
+        super::nx::snapview::viewport_overlay(app, &response, rect, &painter, &pal);
 
         // ── Section-cut plane indicator (both renderers) ──
         draw_section_cut_plane(app, scene, rect, &painter, w, h, pal);
@@ -1313,6 +1342,15 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+/// Box-select rule from the drag direction (snap & views round): with the
+/// option on, a right-to-left drag is a **crossing** box (midas Civil:
+/// “dragging from right to left also selects elements intersecting the
+/// borders”), left-to-right a **window** box; with it off always window.
+pub(crate) fn box_rule(by_direction: bool, start_x: f32, end_x: f32) -> structural_model::select::RegionRule {
+    use structural_model::select::RegionRule;
+    if by_direction && end_x < start_x { RegionRule::Crossing } else { RegionRule::Window }
+}
 
 /// `NX_SELECT_TIMING=1`: log the CPU time of a pick / box / polygon select
 /// (interaction & selection round measurement hook; silent otherwise).
@@ -1820,6 +1858,19 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             if ui.button(tr("Show all")).clicked() {
                 app.show_all_hidden();
                 ui.close();
+            }
+            // Snap & views round: Zoom Window / Previous View / Named View.
+            {
+                use super::nx::snapview::SvCmd as Sv;
+                for c in [Sv::ZoomWindow, Sv::PreviousView, Sv::NamedViews] {
+                    if ui
+                        .add_enabled(app.sv_command_enabled(c).is_ok(), egui::Button::new(viewport_poc::i18n::trs(c.label())))
+                        .clicked()
+                    {
+                        app.execute_sv(c);
+                        ui.close();
+                    }
+                }
             }
             ui.separator();
             let mut grid = app.display.show_grid;

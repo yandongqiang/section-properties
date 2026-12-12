@@ -728,9 +728,18 @@ pub struct ViewPrefs {
     /// [`perspective`](Self::perspective) is on; 60° is the camera's
     /// previous fixed value.  Range in the dialog: 10–120°.
     pub fov_degrees: f32,
+    /// Box select by drag direction (snap & views round): right-to-left =
+    /// **crossing** (also elements intersecting the box border),
+    /// left-to-right = **window** (only elements completely inside), as in
+    /// midas Civil (View › Select help: verified).  Off → every box is a
+    /// window.
+    pub crossing_by_direction: bool,
 }
 
 impl ViewPrefs {
+    /// Default of [`crossing_by_direction`](Self::crossing_by_direction):
+    /// on (Civil behaviour).
+    pub const DEFAULT_CROSSING: bool = true;
     /// Default of "Perspective": **off** (orthographic).  Civil NX ships
     /// *Perspective* as an on/off display toggle (View ▸ Display ▸
     /// Perspective, Alt+P; perspective ratio in Display Option) that
@@ -770,6 +779,7 @@ impl Default for ViewPrefs {
             view_tabs: true,
             perspective: Self::DEFAULT_PERSPECTIVE,
             fov_degrees: Self::DEFAULT_FOV_DEGREES,
+            crossing_by_direction: Self::DEFAULT_CROSSING,
         }
     }
 }

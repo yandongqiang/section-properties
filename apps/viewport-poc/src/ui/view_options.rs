@@ -52,6 +52,23 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
     ui.label(super::theme::small(tr(
         "Axis views stay in the chosen projection: the toggle is not forced by the view.",
     )));
+    ui.separator();
+    // Snap & views round: crossing box select by drag direction.
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut v.crossing_by_direction, tr("Crossing select by drag direction"))
+            .on_hover_text(tr(
+                "Right-to-left drag = crossing (also elements that intersect the box), left-to-right = window (only elements completely inside), as in midas Civil (verified). Off: every box is a window.",
+            ));
+        if ui
+            .add_enabled(
+                v.crossing_by_direction != viewport_poc::display::ViewPrefs::DEFAULT_CROSSING,
+                egui::Button::new(tr("Reset")).small(),
+            )
+            .clicked()
+        {
+            v.crossing_by_direction = viewport_poc::display::ViewPrefs::DEFAULT_CROSSING;
+        }
+    });
     if ui
         .add_enabled(!v.is_default(), egui::Button::new(tr("Defaults")))
         .clicked()

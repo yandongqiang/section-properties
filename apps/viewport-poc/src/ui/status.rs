@@ -401,6 +401,9 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
             // Unit / UCS switches are project edits (saved + undoable): locked during a run.
             let locked = app.edit_locked();
             super::jobs::locked_scope(ui, locked, |ui| super::nx::p2::status_units(app, ui));
+            ui.separator();
+            // Snap toggles (snap & views round).
+            super::nx::snapview::status_buttons(app, ui);
         });
     });
 }

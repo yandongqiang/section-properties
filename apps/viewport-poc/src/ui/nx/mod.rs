@@ -34,6 +34,7 @@ pub mod general;
 pub mod p10;
 pub mod plate;
 pub mod select;
+pub mod snapview;
 pub mod p10b;
 pub mod panes;
 pub mod registry;

@@ -234,6 +234,9 @@ pub enum Command {
     SelectAll,
     /// Polygon / by number / by property / by plane / invert.
     Select(super::nx::select::SelectTool),
+    /// Snap, Zoom Window, Previous / Named View, Select Previous, crossing
+    /// option (snap & views round).
+    SnapView(super::nx::snapview::SvCmd),
 
     // ── Boundary ──
     /// Quick-add a support at the primary selected node.
@@ -273,7 +276,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 182] = [
+    pub const ALL: [Command; 189] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -461,6 +464,13 @@ impl Command {
         Command::Select(super::nx::select::SelectTool::ByProperty),
         Command::Select(super::nx::select::SelectTool::ByPlane),
         Command::Select(super::nx::select::SelectTool::Invert),
+        Command::SnapView(super::nx::snapview::SvCmd::ToggleSnap),
+        Command::SnapView(super::nx::snapview::SvCmd::SnapSettings),
+        Command::SnapView(super::nx::snapview::SvCmd::ZoomWindow),
+        Command::SnapView(super::nx::snapview::SvCmd::PreviousView),
+        Command::SnapView(super::nx::snapview::SvCmd::NamedViews),
+        Command::SnapView(super::nx::snapview::SvCmd::SelectPrevious),
+        Command::SnapView(super::nx::snapview::SvCmd::ToggleCrossing),
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
@@ -540,6 +550,7 @@ impl Command {
             }
             Command::SelectAll => "selection.all".into(),
             Command::Select(t) => format!("selection.{}", slug(t.label())),
+            Command::SnapView(c) => c.slug().into(),
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
@@ -622,6 +633,7 @@ impl Command {
             Command::SolverBackend(b) => trf!("Solver Backend: {}", "求解器后端：{}", viewport_poc::i18n::trs(b.label())),
             Command::SelectAll => "Select All Visible".into(),
             Command::Select(t) => t.label().into(),
+            Command::SnapView(c) => c.label().into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
@@ -695,6 +707,10 @@ impl Command {
             }
             Command::RunAnalysis | Command::SolverBackend(_) => CommandCategory::Analysis,
             Command::SelectAll | Command::Select(_) => CommandCategory::Selection,
+            Command::SnapView(
+                super::nx::snapview::SvCmd::SelectPrevious | super::nx::snapview::SvCmd::ToggleCrossing,
+            ) => CommandCategory::Selection,
+            Command::SnapView(_) => CommandCategory::View,
             Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
                 CommandCategory::Boundary
             }
@@ -723,6 +739,9 @@ impl Command {
             Command::StandardView(StandardView::Left) => Some("6"),
             Command::StandardView(StandardView::Bottom) => Some("7"),
             Command::SelectAll => Some("Ctrl+A"),
+            Command::SnapView(super::nx::snapview::SvCmd::ToggleSnap) => Some("F9"),
+            Command::SnapView(super::nx::snapview::SvCmd::ZoomWindow) => Some("Z"),
+            Command::SnapView(super::nx::snapview::SvCmd::PreviousView) => Some("Shift+Z"),
             Command::ToggleBottomDock => Some("Ctrl+M"),
             Command::ToggleRightPanel => Some("Ctrl+I"),
             Command::Screenshot => Some("Ctrl+Shift+S"),
@@ -790,6 +809,7 @@ impl ViewportApp {
             Command::General(t) if !t.is_wizard() => self.project.model.is_none().then_some("No model loaded"),
             Command::Plate(_) => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
+            Command::SnapView(c) => self.sv_command_enabled(c).err(),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
             }
@@ -970,6 +990,7 @@ impl ViewportApp {
             // ── Selection ──
             Command::SelectAll => self.select_all_visible(),
             Command::Select(t) => self.open_select_tool(t),
+            Command::SnapView(c) => self.execute_sv(c),
             // ── Boundary ──
             Command::AddSupport => self.open_support_popup(ctx),
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),

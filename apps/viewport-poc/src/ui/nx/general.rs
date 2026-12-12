@@ -720,6 +720,8 @@ fn place_ui(ui: &mut egui::Ui, d: &mut GenDraft, g: Option<&Generated>, model: O
                 ui.label(*ax);
                 ui.add(unit_drag(&mut d.place.origin[k], units, Quantity::Length).speed(0.05 * units.factor(Quantity::Length)));
             }
+            // Snap & views round: pick the insertion point in the viewport.
+            super::snapview::pick_button(ui, super::snapview::PickTarget::WizardOrigin);
         });
         if reset_btn(ui, d.place.origin != def.origin) {
             d.place.origin = def.origin;

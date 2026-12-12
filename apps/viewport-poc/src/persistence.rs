@@ -72,12 +72,17 @@ pub struct AppSettings {
     /// written only when they differ from the defaults.
     #[serde(default, skip_serializing_if = "crate::display::ViewPrefs::is_default")]
     pub view: crate::display::ViewPrefs,
+    /// Snap settings (snap & views round).  Additive: absent → defaults;
+    /// written only when they differ from the defaults.
+    #[serde(default, skip_serializing_if = "structural_model::snap::SnapPrefs::is_default")]
+    pub snap: structural_model::snap::SnapPrefs,
 }
 
 impl AppSettings {
     /// Clamp out-of-range values from a hand-edited settings file.
     pub fn sanitized(mut self) -> Self {
         self.view = self.view.sanitized();
+        self.snap = self.snap.sanitized();
         self
     }
 
@@ -105,6 +110,7 @@ impl Default for AppSettings {
             gpu_backend: None,
             render: Default::default(),
             view: Default::default(),
+            snap: Default::default(),
         }
     }
 }
@@ -335,6 +341,7 @@ mod tests {
             gpu_backend: None,
             render: Default::default(),
             view: Default::default(),
+            snap: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -397,6 +404,7 @@ mod tests {
             gpu_backend: None,
             render: Default::default(),
             view: Default::default(),
+            snap: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -531,6 +539,7 @@ mod tests {
                 gpu_backend: None,
                 render: Default::default(),
                 view: Default::default(),
+                snap: Default::default(),
             },
         )
         .unwrap();
@@ -689,6 +698,7 @@ mod tests {
                 gpu_backend: None,
                 render: Default::default(),
                 view: Default::default(),
+                snap: Default::default(),
             },
         )
         .unwrap();

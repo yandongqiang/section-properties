@@ -156,6 +156,10 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             let items = [
                 (Command::SelectAll, tr("Select all").to_string()),
                 (Command::Select(Sl::Invert), trs(Sl::Invert.label()).to_string()),
+                (
+                    Command::SnapView(super::nx::snapview::SvCmd::SelectPrevious),
+                    trs(super::nx::snapview::SvCmd::SelectPrevious.label()).to_string(),
+                ),
                 (Command::Select(Sl::Polygon), trs(Sl::Polygon.label()).to_string()),
                 (Command::Select(Sl::ById), format!("{}\u{2026}", trs(Sl::ById.label()))),
                 (Command::Select(Sl::ByProperty), format!("{}\u{2026}", trs(Sl::ByProperty.label()))),
@@ -211,6 +215,27 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         if ui.button(tr("View Options\u{2026}")).clicked() {
             app.execute_command(Command::ViewOptions, ctx);
             ui.close();
+        }
+        // Snap & views round.
+        {
+            use super::nx::snapview::SvCmd as Sv;
+            ui.separator();
+            for (c, dots) in [(Sv::ZoomWindow, false), (Sv::PreviousView, false), (Sv::NamedViews, true), (Sv::SnapSettings, true)] {
+                let mut label = trs(c.label()).to_string();
+                if dots {
+                    label.push('\u{2026}');
+                }
+                let cmd = Command::SnapView(c);
+                if ui.add_enabled(app.command_is_enabled(cmd), egui::Button::new(label)).clicked() {
+                    app.execute_command(cmd, ctx);
+                    ui.close();
+                }
+            }
+            let mut snap_on = app.snap_prefs.enabled;
+            if ui.checkbox(&mut snap_on, trs(Sv::ToggleSnap.label())).changed() {
+                app.execute_command(Command::SnapView(Sv::ToggleSnap), ctx);
+            }
+            ui.separator();
         }
         let mut show_node_labels = app.display.show_node_labels;
         if ui.checkbox(&mut show_node_labels, tr("Node labels")).changed() {

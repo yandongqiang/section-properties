@@ -72,6 +72,9 @@ fn opens_dialog(cmd: Command) -> bool {
                     | super::nx::plate::PlateTool::Pressure
                     | super::nx::plate::PlateTool::Results
             )
+            | Command::SnapView(
+                super::nx::snapview::SvCmd::SnapSettings | super::nx::snapview::SvCmd::NamedViews
+            )
             | Command::Select(
                 super::nx::select::SelectTool::ById
                     | super::nx::select::SelectTool::ByProperty
@@ -174,6 +177,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.general.draft = None;
     app.plates_ui.draft = None;
     app.select_ui.close_dialogs();
+    app.snapview.close_dialogs();
 }
 
 /// Set up what a dialog needs before it can open (UI-leftovers round: the
@@ -218,6 +222,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.general.draft.is_some()
         || app.plates_ui.draft.is_some()
         || app.select_ui.any_dialog_open()
+        || app.snapview.any_dialog_open()
 }
 
 fn file_name(idx: usize, name: &str) -> String {

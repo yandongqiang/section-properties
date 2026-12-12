@@ -126,13 +126,13 @@ pub const TABS: &[NxTab] = &[
                         "View",
                         &[
                             done("Initial View", C::ResetView),
-                            todo("Previous View", 2),
+                            done("Previous View", C::SnapView(Sv::PreviousView)).note("history of the last 20 camera states incl. projection (depth is a GUI choice); Shift+Z"),
                             todo("Redraw", 2),
                             part("View Point", C::StandardView(StandardView::Iso), 2, "Iso here; Front/Top/Right/Back/Left/Bottom via the view cube, view tabs and palette"),
                             builtin("Pan", 2, "middle-drag / Shift-drag in the viewport"),
-                            part("Zoom", C::Fit, 2, "Zoom Fit + mouse wheel; no zoom window"),
+                            part("Zoom", C::SnapView(Sv::ZoomWindow), 2, "Zoom Window (drag a rectangle or click two corners, Z; ortho + perspective) + Zoom Fit (F) + mouse wheel; no Zoom Dynamic / Zoom In-Out buttons"),
                             builtin("Rotate", 2, "right-drag orbit in the viewport"),
-                            todo("Named View", 2),
+                            done("Named View", C::SnapView(Sv::NamedViews)).note("save / restore / rename / delete; stored in the project file (optional field, older files load)"),
                             todo("Named Plane", 2),
                             part("Capture", C::Screenshot, 2, "BMP to Pictures\\section-properties"),
                             todo("Capture Option", 2),
@@ -179,7 +179,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Select",
                         &[
-                            done("Select", C::SelectAll).note("Select All (visible nodes, elements, plates) + click / window select in the viewport; Shift/Ctrl add, Ctrl+Shift remove; window rule: all nodes inside"),
+                            done("Select", C::SelectAll).note("Select All (visible nodes, elements, plates) + click / box select in the viewport; Shift/Ctrl add, Ctrl+Shift remove; left-to-right box = window (all nodes inside), right-to-left = crossing (also intersecting the border, as Civil; option in View Options)"),
                             done("Select Polygon", C::Select(Sl::Polygon)).note("polygon in the viewport; same window rule and modifiers as the box"),
                             done("Select by Number", C::Select(Sl::ById)).note("node / element / plate number lists, 1,3,5-9 · 10to20 · 1to9by2; replace / add / remove"),
                             done("Select Identity", C::Select(Sl::ByProperty)).note("by material (elements + plates), section, structure group, boundary group, plate thickness"),
@@ -187,7 +187,7 @@ pub const TABS: &[NxTab] = &[
                             done("Invert Selection", C::Select(Sl::Invert)).note("among the visible entities"),
                             todo("Select Intersect", 9).note("crossing-line select; the region code keeps a crossing rule for it"),
                             todo("Select Volume", 9),
-                            todo("Select Previous", 9),
+                            done("Select Previous", C::SnapView(Sv::SelectPrevious)).note("re-selects the set replaced last; again swaps back"),
                             done("Unselect", C::ClearSelection),
                         ],
                     ),
@@ -196,7 +196,7 @@ pub const TABS: &[NxTab] = &[
                         &[
                             done("Grids", C::ToggleGrid).note("ground grid"),
                             todo("Define Grid", 2),
-                            todo("Snap", 2),
+                            done("Snap", C::SnapView(Sv::SnapSettings)).note("node / element mid-point / point-grid snap for viewport point picking (create nodes / elements, rotate / scale points, UCS points, plane-select nodes, wizard insertion point); status-bar toggles, F9; Line Grid Snap not implemented; defaults partial"),
                         ],
                     ),
                     panel(
@@ -330,8 +330,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "General",
                         &[
-                            done("Create Nodes", C::ModelTool(Op::CreateNodes)).note("coordinates + copies; also Node Table / Properties panel"),
-                            part("Create Element", C::ModelTool(Op::CreateElements), 4, "BEAM (3-D frame); by two points with divisions, or node i / j in the Element Table; cable type via Cable Control › Cable Elements (P10)"),
+                            done("Create Nodes", C::ModelTool(Op::CreateNodes)).note("coordinates + copies, or Pick a snapped point in the viewport; also Node Table / Properties panel"),
+                            part("Create Element", C::ModelTool(Op::CreateElements), 4, "BEAM (3-D frame); by two points with divisions (both pickable in the viewport with snap), or node i / j in the Element Table; cable type via Cable Control › Cable Elements (P10)"),
                             done("Translate Nodes", C::ModelTool(Op::TranslateNodes)).note("move or n copies at equal spacing"),
                             done("Translate Elements", C::ModelTool(Op::TranslateElements)).note("move or n copies; copies keep section / releases, not loads"),
                             done("Divide Nodes", C::ModelTool(Op::DivideNodes)).note("equal divisions between two selected nodes"),

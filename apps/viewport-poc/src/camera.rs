@@ -641,6 +641,64 @@ impl Camera3D {
         }
     }
 
+    /// The persistent camera state (Previous View / Named View; snap &
+    /// views round).
+    pub fn state(&self) -> structural_model::views::ViewState {
+        structural_model::views::ViewState {
+            target: self.target,
+            azimuth: self.azimuth,
+            elevation: self.elevation,
+            distance: self.distance,
+            fov: self.fov,
+            ortho: self.ortho,
+        }
+    }
+
+    /// Restore a saved state (projection and FOV included).  Invalid
+    /// states are ignored; returns whether it was applied.
+    pub fn apply_state(&mut self, s: &structural_model::views::ViewState) -> bool {
+        if !s.is_valid() {
+            return false;
+        }
+        self.target = s.target;
+        self.azimuth = s.azimuth;
+        self.elevation = s.elevation.clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+        self.distance = s.distance.clamp(0.1, 1e5);
+        self.fov = s.fov;
+        self.ortho = s.ortho;
+        true
+    }
+
+    /// Zoom Window: make the screen rectangle `(x0, y0)–(x1, y1)` (pixels
+    /// of a `width × height` viewport) fill the view, keeping the
+    /// orientation and projection.  The new target is where the ray
+    /// through the rectangle centre meets the plane through the current
+    /// target perpendicular to the view direction; the distance shrinks
+    /// by the larger of the width / height ratios so the whole rectangle
+    /// stays visible.  Rectangles smaller than 4 px are ignored (`false`).
+    pub fn zoom_window(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, width: f64, height: f64) -> bool {
+        let (rw, rh) = ((x1 - x0).abs(), (y1 - y0).abs());
+        if !(rw >= 4.0 || rh >= 4.0) || width < 1.0 || height < 1.0 {
+            return false;
+        }
+        let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        let (forward, _, _) = self.basis();
+        let (o, d) = self.screen_ray(cx, cy, width, height);
+        let denom = project::dot(d, forward);
+        if denom.abs() < 1e-12 {
+            return false;
+        }
+        let t = project::dot(project::sub(self.target, o), forward) / denom;
+        let hit = project::add(o, project::scale(d, t));
+        if !hit.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let factor = (rw / width).max(rh / height).max(1e-6);
+        self.target = hit;
+        self.distance = (self.distance * factor).clamp(0.1, 1e5);
+        true
+    }
+
     /// [`project`](Self::project) with the camera basis / eye / focal
     /// factor computed once — for loops over thousands of points (viewport
     /// ID labels; polish round, item 4).  Bit-identical results.
@@ -746,6 +804,48 @@ mod tests {
             let b = pr.project(p).map(|s| (s.x.to_bits(), s.y.to_bits(), s.depth.to_bits()));
             assert_eq!(a, b, "{p:?}");
         }
+    }
+
+    #[test]
+    fn zoom_window_fills_view_in_both_projections() {
+        for ortho in [true, false] {
+            let mut c = Camera3D { ortho, ..Camera3D::default() };
+            c.orbit(0.4, 0.2);
+            let (w, h) = (1000.0, 600.0);
+            // A point visible at (700, 200) and a rectangle around it.
+            let (o, d) = c.screen_ray(700.0, 200.0, w, h);
+            let (f, _, _) = c.basis();
+            let t = project::dot(project::sub(c.target, o), f) / project::dot(d, f);
+            let p = project::add(o, project::scale(d, t));
+            let before = c.distance;
+            assert!(c.zoom_window(650.0, 170.0, 750.0, 230.0, w, h));
+            // The rectangle centre is now the screen centre …
+            let s = c.project(p, w, h).unwrap();
+            assert!((s.x - 500.0).abs() < 1e-6 && (s.y - 300.0).abs() < 1e-6, "{ortho} {s:?}");
+            // … and the 100 px wide rectangle now spans the full width.
+            assert!((c.distance / before - 0.1).abs() < 1e-12);
+            assert_eq!(c.ortho, ortho);
+            // Tiny rectangles are ignored.
+            let st = c.state();
+            assert!(!c.zoom_window(10.0, 10.0, 12.0, 11.0, w, h));
+            assert_eq!(c.state(), st);
+        }
+    }
+
+    #[test]
+    fn state_round_trip_includes_projection() {
+        let mut c = Camera3D::default();
+        c.orbit(1.0, 0.5);
+        c.pan(2.0, -1.0);
+        c.ortho = true;
+        c.fov = 0.9;
+        let s = c.state();
+        let mut d = Camera3D::default();
+        assert!(d.apply_state(&s));
+        assert_eq!(d.state(), s);
+        let bad = structural_model::views::ViewState { distance: f64::NAN, ..s };
+        assert!(!d.apply_state(&bad));
+        assert_eq!(d.state(), s);
     }
 
     #[test]

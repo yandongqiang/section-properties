@@ -145,6 +145,8 @@ impl ViewportApp {
             general: Default::default(),
             plates_ui: Default::default(),
             select_ui: Default::default(),
+            snapview: Default::default(),
+            snap_prefs: settings.snap.sanitized(),
         }
     }
 
@@ -166,6 +168,7 @@ impl ViewportApp {
             gpu_backend: self.gpu_backend_setting.clone(),
             render: viewport_poc::display::quality(),
             view: self.view_prefs,
+            snap: self.snap_prefs,
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages
@@ -289,6 +292,7 @@ impl ViewportApp {
         self.project_path = None;
         self.saved_fingerprint = None;
         self.history.clear();
+        self.snapview.reset_project(Default::default());
         self.rebuild_scene();
         self.run_solve();
     }
@@ -445,6 +449,11 @@ impl ViewportApp {
     /// authoritative [`selected`](crate::ViewportApp::selected) set and its
     /// primary projection can never drift apart.
     pub(crate) fn set_selection(&mut self, set: SelectionSet) {
+        // Select Previous (snap & views round): remember the set being
+        // replaced when the selection actually changes.
+        if set != self.selected && !self.selected.is_empty() {
+            self.snapview.prev_selection = Some(self.selected.clone());
+        }
         self.selected = set;
         self.selection = self.selected.primary();
     }
@@ -546,8 +555,27 @@ impl ViewportApp {
     /// inside, and every visible plate whose **all** projected corners fall
     /// inside.  Nodes are projected once and reused for members and plates.
     pub(crate) fn region_hits(&self, region: &ScreenRegion, screen: [f64; 2]) -> Vec<SelectionState> {
-        use structural_model::select::RegionRule;
-        let rule = RegionRule::Window;
+        self.region_hits_rule(region, screen, structural_model::select::RegionRule::Window)
+    }
+
+    /// [`region_hits`](Self::region_hits) with an explicit rule.  Crossing
+    /// (snap & views round; Civil NX right-to-left drag) also selects
+    /// members / plates that **intersect the region border** or contain
+    /// it, not only those with a corner inside.  Elements with an
+    /// unprojectable corner fall back to the corner test.
+    pub(crate) fn region_hits_rule(
+        &self,
+        region: &ScreenRegion,
+        screen: [f64; 2],
+        rule: structural_model::select::RegionRule,
+    ) -> Vec<SelectionState> {
+        use structural_model::select::{self as sel, RegionRule};
+        let crossing = rule == RegionRule::Crossing;
+        let (rect, poly): (Option<([f64; 2], [f64; 2])>, &[[f64; 2]]) = match region {
+            ScreenRegion::Rect(r) => (Some((r.min, r.max)), &[]),
+            ScreenRegion::Polygon { pts, .. } => (None, pts.as_slice()),
+        };
+        let contains = |p: [f64; 2]| region.contains(p);
         let (w, h) = (screen[0], screen[1]);
         let mut hits = Vec::new();
         let Some(scene) = self.scene.as_ref() else {
@@ -555,11 +583,9 @@ impl ViewportApp {
         };
         let pr = self.camera.projector(w, h);
         // Per node: Some(inside) when projectable, None otherwise.
-        let inside: Vec<Option<bool>> = scene
-            .node_positions
-            .iter()
-            .map(|&pos| pr.project(pos).map(|p| region.contains([p.x, p.y])))
-            .collect();
+        let proj: Vec<Option<[f64; 2]>> =
+            scene.node_positions.iter().map(|&pos| pr.project(pos).map(|p| [p.x, p.y])).collect();
+        let inside: Vec<Option<bool>> = proj.iter().map(|p| p.map(contains)).collect();
         for (i, &pos) in scene.node_positions.iter().enumerate() {
             let Some(&id) = scene.node_ids.get(i) else {
                 continue;
@@ -583,7 +609,10 @@ impl ViewportApp {
                 continue;
             };
             let hit = if !cut_active {
-                rule.matches([inside.get(ni).copied().flatten(), inside.get(nj).copied().flatten()])
+                match (crossing, proj.get(ni).copied().flatten(), proj.get(nj).copied().flatten()) {
+                    (true, Some(a), Some(b)) => sel::segment_hits_region(a, b, rect, poly, contains),
+                    _ => rule.matches([inside.get(ni).copied().flatten(), inside.get(nj).copied().flatten()]),
+                }
             } else {
                 let (Some(&pi), Some(&pj)) = (scene.node_positions.get(ni), scene.node_positions.get(nj)) else {
                     continue;
@@ -591,10 +620,10 @@ impl ViewportApp {
                 let Some((ca, cb)) = self.display.section_cut.clip_segment(pi, pj) else {
                     continue;
                 };
-                rule.matches([
-                    pr.project(ca).map(|p| region.contains([p.x, p.y])),
-                    pr.project(cb).map(|p| region.contains([p.x, p.y])),
-                ])
+                match (crossing, pr.project(ca), pr.project(cb)) {
+                    (true, Some(a), Some(b)) => sel::segment_hits_region([a.x, a.y], [b.x, b.y], rect, poly, contains),
+                    (_, a, b) => rule.matches([a.map(|p| contains([p.x, p.y])), b.map(|p| contains([p.x, p.y]))]),
+                }
             };
             if hit {
                 hits.push(SelectionState::Member(id));
@@ -613,7 +642,16 @@ impl ViewportApp {
             {
                 continue;
             }
-            if rule.matches(corners.iter().map(|&n| inside.get(n).copied().flatten())) {
+            let screen_corners: Option<Vec<[f64; 2]>> = if crossing {
+                corners.iter().map(|&n| proj.get(n).copied().flatten()).collect()
+            } else {
+                None
+            };
+            let hit = match screen_corners {
+                Some(c) => sel::polygon_hits_region(&c, rect, poly, contains),
+                None => rule.matches(corners.iter().map(|&n| inside.get(n).copied().flatten())),
+            };
+            if hit {
                 hits.push(SelectionState::Plate(PlateId(id)));
             }
         }
@@ -623,6 +661,18 @@ impl ViewportApp {
     /// Box / polygon selection combined by `mode`.
     pub(crate) fn region_select(&mut self, region: &ScreenRegion, screen: [f64; 2], mode: CombineMode) {
         let hits = self.region_hits(region, screen);
+        self.apply_selection_hits(mode, hits);
+    }
+
+    /// Box / polygon selection with an explicit window / crossing rule.
+    pub(crate) fn region_select_rule(
+        &mut self,
+        region: &ScreenRegion,
+        screen: [f64; 2],
+        mode: CombineMode,
+        rule: structural_model::select::RegionRule,
+    ) {
+        let hits = self.region_hits_rule(region, screen, rule);
         self.apply_selection_hits(mode, hits);
     }
 
@@ -1367,6 +1417,7 @@ impl ViewportApp {
         self.project_path = None;
         self.saved_fingerprint = None;
         self.history.clear();
+        self.snapview.reset_project(Default::default());
         self.messages.push(AppMessage::info(tr("Project cleared.")));
     }
 
@@ -1380,7 +1431,9 @@ impl ViewportApp {
         self.project
             .model
             .as_ref()
-            .map_or(false, |m| self.saved_fingerprint != Some(m.fingerprint()))
+            .map_or(false, |m| {
+                self.saved_fingerprint != Some(m.fingerprint()) || self.snapview.views_dirty()
+            })
     }
 
     /// Create a new empty model.
@@ -1394,6 +1447,7 @@ impl ViewportApp {
         self.project_path = None;
         self.saved_fingerprint = None;
         self.history.clear();
+        self.snapview.reset_project(Default::default());
         self.messages.push(AppMessage::info(tr("Created empty model.")));
     }
 
@@ -1485,6 +1539,9 @@ impl ViewportApp {
                 // next save writes the new format.
                 self.saved_fingerprint = (!converted).then_some(fp);
                 self.history.clear();
+                // Named views of the file (snap & views round; absent in
+                // older files → none); the view history starts afresh.
+                self.snapview.reset_project(loaded.views.clone());
                 self.remember_last_path(&path);
                 self.messages.push(AppMessage::info(trf!(
                     "Project loaded from {}", "已从 {} 加载项目",
@@ -1604,9 +1661,10 @@ impl ViewportApp {
         let fp = model.fingerprint();
         // Capture the Section module's current definition alongside the model.
         let section = self.section_editor.def.clone();
-        let result = persistence::save_project_with_section(path, model, Some(&section));
+        let result = persistence::save_project_full(path, model, Some(&section), &self.snapview.named);
         match result {
             Ok(()) => {
+                self.snapview.mark_views_saved();
                 self.project_path = Some(path.to_path_buf());
                 self.saved_fingerprint = Some(fp);
                 self.file_path_input = path.to_string_lossy().to_string();
@@ -1950,6 +2008,15 @@ impl ViewportApp {
             }
             if ctx.input(|i| i.key_pressed(egui::Key::Num7)) {
                 self.set_standard_view(StandardView::Bottom);
+            }
+            // Snap & views round: Z = Zoom Window, Shift+Z = Previous View
+            // (F9 = snap is handled with the snap dialogs).
+            if ctx.input(|i| i.key_pressed(egui::Key::Z) && !i.modifiers.command && !i.modifiers.alt) {
+                if ctx.input(|i| i.modifiers.shift) {
+                    self.previous_view();
+                } else if self.scene.is_some() {
+                    self.execute_sv(super::nx::snapview::SvCmd::ZoomWindow);
+                }
             }
         }
     }
