@@ -198,6 +198,7 @@ struct ViewportApp {
     /// Selection tools (polygon / by number / property / plane) and the
     /// plate inspector buffer (interaction & selection round).
     select_ui: ui::nx::select::SelectUi,
+    batch: ui::nx::batch::BatchUi,
     /// Snap, point picking, zoom window, view history, named views and
     /// Select Previous (snap & views round).
     snapview: ui::nx::snapview::SnapViewUi,
@@ -439,6 +440,7 @@ impl eframe::App for ViewportApp {
         ui::nx::general::show_windows(self, ctx);
         ui::nx::plate::show_windows(self, ctx);
         ui::nx::select::show_windows(self, ctx);
+        ui::nx::batch::show_windows(self, ctx);
         ui::nx::snapview::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
         ui::view_options::show_window(self, ctx);
@@ -810,6 +812,8 @@ fn main() -> eframe::Result {
             ui::nx::select::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::snapview::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::batch::apply_demo(&mut app);
             // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and
             // opens the node table — large-table / virtualisation checks and the
             // frame-time probe (`SP_FRAMETIME=1`); also in release builds.

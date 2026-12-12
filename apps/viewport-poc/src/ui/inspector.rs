@@ -805,6 +805,14 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
             app.hide_selected();
         }
     });
+    ui.separator();
+    // Batch-edit round: common properties of the selection (one undo step).
+    let locked = app.edit_locked();
+    if locked {
+        super::jobs::lock_banner(ui);
+    }
+    super::jobs::locked_scope(ui, locked, |ui| super::nx::batch::show_multi_panel(app, ui, set));
+    ui.separator();
     if set.member_count() > 0 && ui.button(tr("Assign section\u{2026}")).clicked() {
         app.module = WorkModule::Section;
     }

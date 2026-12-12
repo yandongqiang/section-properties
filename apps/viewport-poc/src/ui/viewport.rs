@@ -1792,6 +1792,7 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
                 app.select_and_open(SelectionState::Node(id), WorkModule::Load);
                 ui.close();
             }
+            super::nx::batch::context_menu_item(app, ui, target);
             ui.separator();
             if ui.button(tr("Zoom to node")).clicked() {
                 app.zoom_to_node(id);
@@ -1843,6 +1844,7 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
                 app.show_member_end_forces(id);
                 ui.close();
             }
+            super::nx::batch::context_menu_item(app, ui, SelectionState::Member(id));
             ui.separator();
             if ui.button(tr("Zoom to member")).clicked() {
                 app.zoom_to_member(id);
@@ -1885,6 +1887,7 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             if ui.checkbox(&mut axes, tr("Local axes")).changed() {
                 app.display.show_local_axes = axes;
             }
+            super::nx::batch::context_menu_item(app, ui, SelectionState::None);
             ui.separator();
             super::nx::select::selection_menu_items(app, ui);
         }

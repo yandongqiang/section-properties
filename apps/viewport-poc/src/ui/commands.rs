@@ -237,6 +237,8 @@ pub enum Command {
     /// Snap, Zoom Window, Previous / Named View, Select Previous, crossing
     /// option (snap & views round).
     SnapView(super::nx::snapview::SvCmd),
+    /// Batch Modify dialog for the current selection (batch-edit round).
+    BatchModify,
 
     // ── Boundary ──
     /// Quick-add a support at the primary selected node.
@@ -276,7 +278,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 189] = [
+    pub const ALL: [Command; 190] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -471,6 +473,7 @@ impl Command {
         Command::SnapView(super::nx::snapview::SvCmd::NamedViews),
         Command::SnapView(super::nx::snapview::SvCmd::SelectPrevious),
         Command::SnapView(super::nx::snapview::SvCmd::ToggleCrossing),
+        Command::BatchModify,
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
@@ -551,6 +554,7 @@ impl Command {
             Command::SelectAll => "selection.all".into(),
             Command::Select(t) => format!("selection.{}", slug(t.label())),
             Command::SnapView(c) => c.slug().into(),
+            Command::BatchModify => "selection.batch_modify".into(),
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
@@ -634,6 +638,7 @@ impl Command {
             Command::SelectAll => "Select All Visible".into(),
             Command::Select(t) => t.label().into(),
             Command::SnapView(c) => c.label().into(),
+            Command::BatchModify => "Batch Modify".into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
@@ -706,7 +711,7 @@ impl Command {
                 CommandCategory::Panel
             }
             Command::RunAnalysis | Command::SolverBackend(_) => CommandCategory::Analysis,
-            Command::SelectAll | Command::Select(_) => CommandCategory::Selection,
+            Command::SelectAll | Command::Select(_) | Command::BatchModify => CommandCategory::Selection,
             Command::SnapView(
                 super::nx::snapview::SvCmd::SelectPrevious | super::nx::snapview::SvCmd::ToggleCrossing,
             ) => CommandCategory::Selection,
@@ -793,6 +798,13 @@ impl ViewportApp {
             Command::Redo => (!self.history.can_redo()).then_some("Nothing to redo"),
             Command::DeleteSelection | Command::ClearSelection => {
                 self.selected.is_empty().then_some("Nothing is selected")
+            }
+            Command::BatchModify => {
+                if self.project.model.is_none() {
+                    Some("No model loaded")
+                } else {
+                    self.selected.is_empty().then_some("Nothing is selected")
+                }
             }
             Command::SelectAll
             | Command::Select(_)
@@ -991,6 +1003,7 @@ impl ViewportApp {
             Command::SelectAll => self.select_all_visible(),
             Command::Select(t) => self.open_select_tool(t),
             Command::SnapView(c) => self.execute_sv(c),
+            Command::BatchModify => self.open_batch_dialog(),
             // ── Boundary ──
             Command::AddSupport => self.open_support_popup(ctx),
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),

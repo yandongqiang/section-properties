@@ -80,6 +80,7 @@ fn opens_dialog(cmd: Command) -> bool {
                     | super::nx::select::SelectTool::ByProperty
                     | super::nx::select::SelectTool::ByPlane
             )
+            | Command::BatchModify
             | Command::AddSupport
             | Command::AddNodeLoad
             | Command::AddMemberLoad
@@ -177,6 +178,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.general.draft = None;
     app.plates_ui.draft = None;
     app.select_ui.close_dialogs();
+    app.batch.close_dialogs();
     app.snapview.close_dialogs();
 }
 
@@ -185,6 +187,19 @@ fn close_dialogs(app: &mut ViewportApp) {
 /// Force Tuning needs an Unknown Load Factor group, present in the
 /// cable-stayed demo — run the sweep with `NX_P10_DEMO=stayed` for it).
 fn prepare(app: &mut ViewportApp, cmd: Command) {
+    if cmd == Command::BatchModify {
+        // A mixed selection so every per-kind section of the dialog shows.
+        if let Some(m) = app.project.model.as_ref() {
+            let mut st: Vec<viewport_poc::selection::SelectionState> =
+                m.nodes().iter().take(4).map(|n| viewport_poc::selection::SelectionState::Node(n.id)).collect();
+            st.extend(m.members().iter().take(4).map(|e| viewport_poc::selection::SelectionState::Member(e.id)));
+            st.extend(
+                m.plates().plates.iter().take(4).map(|p| viewport_poc::selection::SelectionState::Plate(viewport_poc::selection::PlateId(p.id))),
+            );
+            app.selected.clear();
+            app.selected.extend_states(st);
+        }
+    }
     if matches!(cmd, Command::AddSupport | Command::AddNodeLoad) {
         let first = app.project.model.as_ref().and_then(|m| m.nodes().first().map(|n| n.id));
         if let Some(id) = first {
@@ -222,6 +237,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.general.draft.is_some()
         || app.plates_ui.draft.is_some()
         || app.select_ui.any_dialog_open()
+        || app.batch.any_dialog_open()
         || app.snapview.any_dialog_open()
 }
 

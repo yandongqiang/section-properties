@@ -746,6 +746,7 @@ pub(crate) fn plate_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, id: P
         app.show_all_hidden();
         ui.close();
     }
+    super::batch::context_menu_item(app, ui, target);
     ui.separator();
     if ui.button(tr("Plate thickness / type…")).clicked() {
         let ids = app.plate_targets_of(id);

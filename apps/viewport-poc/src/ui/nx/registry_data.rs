@@ -373,7 +373,7 @@ pub const TABS: &[NxTab] = &[
                             part("Display Free Edge / Face", C::Plate(Pl::FreeEdge), 9, "Free Edge of plate meshes (toggle, highlighted in the viewport); Free Face needs solid elements").sub(&["Display Free Edge", "Display Free Face"]),
                             done("Element Table", C::OpenTable(TableKind::Element)).note("editable node i / j, add / delete rows, undoable").sub(&["Elements Table", "Element Detail Table", "Element Weight Table"]),
                             done("Check Element Local Axis", C::ToggleLocalAxes).note("for the selected element"),
-                            part("Change Element Parameters", C::ModelTool(Op::ChangeElementParams), 3, "reverse direction, reference vector, density, releases, copy section; element type / material in P3"),
+                            part("Change Element Parameters", C::ModelTool(Op::ChangeElementParams), 3, "reverse direction, reference vector, density, releases, copy section; element type / material in P3; β / releases / material / section for many elements at once via Batch Modify"),
                             done("Check and Remove Duplicate Elements", C::ModelTool(Op::RemoveDuplicates)),
                         ],
                     ),
@@ -394,6 +394,7 @@ pub const TABS: &[NxTab] = &[
                             shortcut("Select Identity", C::Select(Sl::ByProperty)),
                             shortcut("Select Plane", C::Select(Sl::ByPlane)),
                             shortcut("Invert Selection", C::Select(Sl::Invert)),
+                            done("Batch Modify", C::BatchModify).note("extra (not a Civil NX command): common properties of a multiple selection — members material / section / β / releases, nodes offset / support, plates thickness / material / type; filter within the selection, preview, one undo step"),
                         ],
                     ),
                     panel(

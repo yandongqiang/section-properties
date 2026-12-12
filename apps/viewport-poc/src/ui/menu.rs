@@ -164,6 +164,7 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 (Command::Select(Sl::ById), format!("{}\u{2026}", trs(Sl::ById.label()))),
                 (Command::Select(Sl::ByProperty), format!("{}\u{2026}", trs(Sl::ByProperty.label()))),
                 (Command::Select(Sl::ByPlane), format!("{}\u{2026}", trs(Sl::ByPlane.label()))),
+                (Command::BatchModify, format!("{}\u{2026}", trs("Batch Modify"))),
             ];
             for (cmd, label) in items {
                 if ui.add_enabled(app.command_is_enabled(cmd), egui::Button::new(label)).clicked() {
