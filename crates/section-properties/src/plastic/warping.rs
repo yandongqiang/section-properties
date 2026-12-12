@@ -4,8 +4,8 @@
 //! shear center coordinates, and torsional-warping section properties.
 
 use super::warping_fem::compute_fem_warping_solution;
-use crate::mesh::MeshControl;
 use crate::geometry::Point;
+use crate::mesh::MeshControl;
 use crate::section::Section;
 use crate::section_properties::SectionProperties;
 

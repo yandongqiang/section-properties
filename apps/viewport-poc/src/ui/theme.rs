@@ -265,7 +265,9 @@ pub fn body_font() -> egui::FontId {
 
 /// Header [`egui::RichText`] (strong, sized to the scale).
 pub fn header(text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(trs(text.into())).size(TEXT_HEADER).strong()
+    egui::RichText::new(trs(text.into()))
+        .size(TEXT_HEADER)
+        .strong()
 }
 /// Body [`egui::RichText`] (sized to the scale).
 pub fn body(text: impl Into<String>) -> egui::RichText {
@@ -505,7 +507,10 @@ mod tests {
             apply_theme(&ctx, dark);
             let a = ctx.global_style().visuals.disabled_alpha;
             assert_eq!(a, disabled_alpha(dark));
-            assert!(a < 0.45, "dark={dark}: disabled alpha {a} too close to enabled");
+            assert!(
+                a < 0.45,
+                "dark={dark}: disabled alpha {a} too close to enabled"
+            );
             assert!(a > 0.2, "dark={dark}: disabled text must stay readable");
         }
     }

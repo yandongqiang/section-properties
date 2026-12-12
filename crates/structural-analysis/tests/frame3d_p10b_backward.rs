@@ -539,7 +539,10 @@ fn twin_cantilevers(q: f64) -> (StagedModel, StageResponse, Vec<usize>) {
     let e1 = m.add_member(n[2], n[3], deck(), [0.0, 0.0, 1.0]).unwrap();
     let ec = m.add_member(n[1], n[2], deck(), [0.0, 0.0, 1.0]).unwrap();
     let mut bnd = boundaries(4);
-    bnd.push(StageBoundary::Fix { node: 3, dofs: [true; 6] });
+    bnd.push(StageBoundary::Fix {
+        node: 3,
+        dofs: [true; 6],
+    });
     let sm = StagedModel {
         base: m.clone(),
         member_law: vec![None; 3],
@@ -562,7 +565,11 @@ fn twin_cantilevers(q: f64) -> (StagedModel, StageResponse, Vec<usize>) {
                 ..Default::default()
             },
         ],
-        control: structural_analysis::stage::StageControl { creep: false, shrinkage: false, auto_steps: 1 },
+        control: structural_analysis::stage::StageControl {
+            creep: false,
+            shrinkage: false,
+            auto_steps: 1,
+        },
         ..Default::default()
     };
     let mut one = m;
@@ -577,7 +584,11 @@ fn twin_cantilevers(q: f64) -> (StagedModel, StageResponse, Vec<usize>) {
         one.add_uniform_y(e, q).unwrap();
     }
     let r = one.solve().unwrap();
-    let target = StageResponse { u: r.displacements, r: r.reactions, f: r.member_end_forces };
+    let target = StageResponse {
+        u: r.displacements,
+        r: r.reactions,
+        f: r.member_end_forces,
+    };
     (sm, target, vec![e0, e1, ec])
 }
 
@@ -605,13 +616,28 @@ fn closure_vertical_force_cancels_the_lock_in_hand_check() {
     let (sm, target, mem) = twin_cantilevers(q);
     let fwd = final_state(&sm);
     let lock = forces_diff(&fwd, &target);
-    assert!((lock - 80.0 * 1000.0 / 6.0 / 11.0).abs() < 1e-6 * lock, "lock-in {lock}");
+    assert!(
+        (lock - 80.0 * 1000.0 / 6.0 / 11.0).abs() < 1e-6 * lock,
+        "lock-in {lock}"
+    );
     // Unit load in the direction of q at both tips: the load direction of
     // `UniformY` here is global Z (bending in XZ, Uy restrained).
     let dir = if target.r[2] > 0.0 { -1.0 } else { 1.0 }; // reaction opposes the load
-    let unit = LoadPacket { nodal: vec![(1, [0.0, 0.0, dir, 0.0, 0.0, 0.0]), (2, [0.0, 0.0, dir, 0.0, 0.0, 0.0])], member: vec![] };
+    let unit = LoadPacket {
+        nodal: vec![
+            (1, [0.0, 0.0, dir, 0.0, 0.0, 0.0]),
+            (2, [0.0, 0.0, dir, 0.0, 0.0, 0.0]),
+        ],
+        member: vec![],
+    };
     let opts = ClosureSolveOptions {
-        adjustments: vec![ClosureAdjustment { name: "V".into(), apply_stage: 0, remove_stage: 1, load: unit, lower: None }],
+        adjustments: vec![ClosureAdjustment {
+            name: "V".into(),
+            apply_stage: 0,
+            remove_stage: 1,
+            load: unit,
+            lower: None,
+        }],
         w_cable: 1.0,
         w_member: 1.0,
         w_reaction: 1.0,
@@ -620,7 +646,10 @@ fn closure_vertical_force_cancels_the_lock_in_hand_check() {
     };
     let sol = sm.solve_closure(&target, &opts).unwrap();
     let v = sol.factors[0];
-    eprintln!("P10c twin cantilevers: lock-in {lock:.4} kN·m, V = {v:.6} kN (hand −qL/3 = {:.6})", -80.0 * 10.0 / 3.0);
+    eprintln!(
+        "P10c twin cantilevers: lock-in {lock:.4} kN·m, V = {v:.6} kN (hand −qL/3 = {:.6})",
+        -80.0 * 10.0 / 3.0
+    );
     assert!((v + 80.0 * 10.0 / 3.0).abs() < 1e-6 * 266.67, "V = {v}");
     let after = final_state(&sm.with_closure_adjustments(&opts.adjustments, &sol.factors));
     let d = forces_diff(&after, &target);
@@ -639,8 +668,15 @@ fn closure_solve_with_install_force_bounds() {
     let f = fan();
     let sm = staged(&f, &[0.0; 3]);
     let target = one_shot(&f, &[-4e-4, -5e-4, -6e-4]);
-    let free = sm.solve_closure(&target, &ClosureSolveOptions::default()).unwrap();
-    let exact: Vec<f64> = sm.match_cable_forces(&target).unwrap().iter().map(|x| x.2).collect();
+    let free = sm
+        .solve_closure(&target, &ClosureSolveOptions::default())
+        .unwrap();
+    let exact: Vec<f64> = sm
+        .match_cable_forces(&target)
+        .unwrap()
+        .iter()
+        .map(|x| x.2)
+        .collect();
     for (a, b) in free.tensions.iter().zip(&exact) {
         assert!((a.2 - b).abs() < 1e-9 * b.abs(), "{} vs {b}", a.2);
     }
@@ -650,12 +686,24 @@ fn closure_solve_with_install_force_bounds() {
     // optimum with t₂ fixed (checked against an independent 2×2 normal
     // solve built from forward runs).
     let loose = sm
-        .solve_closure(&target, &ClosureSolveOptions { upper: vec![Some(1e9); 3], ..Default::default() })
+        .solve_closure(
+            &target,
+            &ClosureSolveOptions {
+                upper: vec![Some(1e9); 3],
+                ..Default::default()
+            },
+        )
         .unwrap();
     assert_eq!(loose.tensions, free.tensions);
     let u = 0.8 * exact[1];
     let sol = sm
-        .solve_closure(&target, &ClosureSolveOptions { upper: vec![None, Some(u), None], ..Default::default() })
+        .solve_closure(
+            &target,
+            &ClosureSolveOptions {
+                upper: vec![None, Some(u), None],
+                ..Default::default()
+            },
+        )
         .unwrap();
     assert_eq!(sol.active_upper, vec![1]);
     assert!((sol.tensions[1].2 - u).abs() < 1e-7 * u);
@@ -666,11 +714,25 @@ fn closure_solve_with_install_force_bounds() {
     let tc: Vec<f64> = f.cables.iter().map(|&c| axial(&target.f[c])).collect();
     let sc = tc.iter().fold(1.0f64, |a, v| a.max(v.abs()));
     let base = nf(&[0.0, u, 0.0]);
-    let g0: Vec<f64> = nf(&[1.0, u, 0.0]).iter().zip(&base).map(|(a, b)| (a - b) / sc).collect();
-    let g2: Vec<f64> = nf(&[0.0, u, 1.0]).iter().zip(&base).map(|(a, b)| (a - b) / sc).collect();
+    let g0: Vec<f64> = nf(&[1.0, u, 0.0])
+        .iter()
+        .zip(&base)
+        .map(|(a, b)| (a - b) / sc)
+        .collect();
+    let g2: Vec<f64> = nf(&[0.0, u, 1.0])
+        .iter()
+        .zip(&base)
+        .map(|(a, b)| (a - b) / sc)
+        .collect();
     let r: Vec<f64> = tc.iter().zip(&base).map(|(a, b)| (a - b) / sc).collect();
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
-    let (a11, a12, a22, b1, b2) = (dot(&g0, &g0), dot(&g0, &g2), dot(&g2, &g2), dot(&g0, &r), dot(&g2, &r));
+    let (a11, a12, a22, b1, b2) = (
+        dot(&g0, &g0),
+        dot(&g0, &g2),
+        dot(&g2, &g2),
+        dot(&g0, &r),
+        dot(&g2, &r),
+    );
     let det = a11 * a22 - a12 * a12;
     let (x0, x2) = ((b1 * a22 - b2 * a12) / det, (a11 * b2 - a12 * b1) / det);
     eprintln!(

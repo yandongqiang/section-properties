@@ -24,8 +24,8 @@ use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// P6 tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,12 +106,21 @@ pub(crate) fn parse_points(t: &str) -> Result<Vec<[f64; 2]>, String> {
             .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
             .filter(|s| !s.is_empty())
             .map(|s| {
-                s.parse::<f64>()
-                    .map_err(|_| trf!("line {}: '{s}' is not a number", "第 {} 行：'{s}' 不是数字", i + 1))
+                s.parse::<f64>().map_err(|_| {
+                    trf!(
+                        "line {}: '{s}' is not a number",
+                        "第 {} 行：'{s}' 不是数字",
+                        i + 1
+                    )
+                })
             })
             .collect::<Result<_, _>>()?;
         if v.len() != 2 {
-            return Err(trf!("line {}: expected 'T, Sa'", "第 {} 行：应为 'T, Sa'", i + 1));
+            return Err(trf!(
+                "line {}: expected 'T, Sa'",
+                "第 {} 行：应为 'T, Sa'",
+                i + 1
+            ));
         }
         out.push([v[0], v[1]]);
     }
@@ -177,7 +186,12 @@ impl ViewportApp {
     }
 }
 
-fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, cases: &[(u32, String)], v: &mut u32) {
+fn case_combo(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    cases: &[(u32, String)],
+    v: &mut u32,
+) {
     let name = cases
         .iter()
         .find(|c| c.0 == *v)
@@ -211,7 +225,12 @@ fn spectrum_plot(ui: &mut egui::Ui, pts: &[[f64; 2]]) {
     );
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
-    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        rect,
+        2.0,
+        egui::Stroke::new(1.0_f32, vis.weak_text_color()),
+        egui::StrokeKind::Inside,
+    );
     if pts.len() < 2 {
         return;
     }
@@ -275,7 +294,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 (0..m.omega.len())
                     .map(|i| {
                         trf!(
-                            "Mode {:>2}   T = {:.4} s   f = {:.4} Hz", "振型 {:>2}   T = {:.4} s   f = {:.4} Hz",
+                            "Mode {:>2}   T = {:.4} s   f = {:.4} Hz",
+                            "振型 {:>2}   T = {:.4} s   f = {:.4} Hz",
                             i + 1,
                             m.period[i],
                             m.frequency[i]
@@ -290,7 +310,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 b.factors
                     .iter()
                     .enumerate()
-                    .map(|(i, f)| trf!("Mode {:>2}   \u{3bb} = {f:.5}", "模态 {:>2}   λ = {f:.5}", i + 1))
+                    .map(|(i, f)| {
+                        trf!(
+                            "Mode {:>2}   \u{3bb} = {f:.5}",
+                            "模态 {:>2}   λ = {f:.5}",
+                            i + 1
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -811,8 +837,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     if apply {
         if let Some(e) = &d.points_error {
-            app.messages
-                .push(AppMessage::error(trf!("Spectrum points: {e}", "反应谱数据点：{e}")));
+            app.messages.push(AppMessage::error(trf!(
+                "Spectrum points: {e}",
+                "反应谱数据点：{e}"
+            )));
         } else {
             let ctl = d.ctl.clone();
             app.commit_prop(d.tool.label().to_string(), move |m| {
@@ -936,7 +964,12 @@ pub(crate) fn result_rows(
                     e(st.shift),
                     if st.passed() {
                         if st.retries > 0 {
-                            trf!("passed ({:?}, {} re-run(s))", "通过（{:?}，重新运行 {} 次）", st.method, st.retries)
+                            trf!(
+                                "passed ({:?}, {} re-run(s))",
+                                "通过（{:?}，重新运行 {} 次）",
+                                st.method,
+                                st.retries
+                            )
                         } else {
                             s("passed")
                         }
@@ -1050,7 +1083,11 @@ pub(crate) fn result_rows(
                 }
             }
             if let Some((id, r)) = &an.stage_display {
-                let label = an.stages.as_ref().and_then(|st| st.step_label(*id as usize)).unwrap_or_default();
+                let label = an
+                    .stages
+                    .as_ref()
+                    .and_then(|st| st.step_label(*id as usize))
+                    .unwrap_or_default();
                 sets.push((label, s("CS step"), r));
             }
             let mut rows = Vec::new();
@@ -1074,7 +1111,9 @@ pub(crate) fn result_rows(
         T::InfluenceLine | T::MovingTracer => super::p7::result_rows(app, kind),
         T::TendonLoss | T::CsHistory => super::p8::result_rows(app, kind),
         T::CableForce | T::UlfResult => super::p10::result_rows(app, kind),
-        T::BackwardCable | T::BackwardCamber | T::BackwardResidual | T::CableTuning => super::p10b::result_rows(app, kind),
+        T::BackwardCable | T::BackwardCamber | T::BackwardResidual | T::CableTuning => {
+            super::p10b::result_rows(app, kind)
+        }
         _ => (Vec::new(), Vec::new()),
     }
 }

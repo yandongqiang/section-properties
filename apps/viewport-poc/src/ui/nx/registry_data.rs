@@ -1273,16 +1273,48 @@ pub const TABS: &[NxTab] = &[
 /// Drop-down sub-entries that run a command: `(parent item, sub label,
 /// command)`.  Other sub-entries are placeholders.
 pub const SUB_COMMANDS: &[(&str, &str, Command)] = &[
-    ("Divide Element", "Divide Element (Unequal)", C::General(G::DivideUnequal)),
+    (
+        "Divide Element",
+        "Divide Element (Unequal)",
+        C::General(G::DivideUnequal),
+    ),
     ("Edit Nodes", "Project Nodes", C::General(G::ProjectNodes)),
     ("Edit Nodes", "Scale Nodes", C::ModelTool(Op::ScaleNodes)),
     ("Edit Elements", "Extrude Elements", C::General(G::Extrude)),
-    ("Edit Elements", "Intersect Elements", C::ModelTool(Op::IntersectElements)),
-    ("Advanced Create", "Create Line Elements on Curve", C::General(G::CurveLine)),
-    ("Display Free Edge / Face", "Display Free Edge", C::Plate(Pl::FreeEdge)),
+    (
+        "Edit Elements",
+        "Intersect Elements",
+        C::ModelTool(Op::IntersectElements),
+    ),
+    (
+        "Advanced Create",
+        "Create Line Elements on Curve",
+        C::General(G::CurveLine),
+    ),
+    (
+        "Display Free Edge / Face",
+        "Display Free Edge",
+        C::Plate(Pl::FreeEdge),
+    ),
     ("Forces", "Plate Forces/Moments", C::Plate(Pl::Results)),
-    ("Stresses", "Plane-Stress/Plate Stresses", C::Plate(Pl::Results)),
-    ("Result Tables", "Plate Force & Stress Result Table", C::Plate(Pl::Results)),
-    ("Property Tables", "Thickness Table", C::Plate(Pl::Properties)),
-    ("Static Load Tables", "Pressure Loads Table", C::Plate(Pl::Pressure)),
+    (
+        "Stresses",
+        "Plane-Stress/Plate Stresses",
+        C::Plate(Pl::Results),
+    ),
+    (
+        "Result Tables",
+        "Plate Force & Stress Result Table",
+        C::Plate(Pl::Results),
+    ),
+    (
+        "Property Tables",
+        "Thickness Table",
+        C::Plate(Pl::Properties),
+    ),
+    (
+        "Static Load Tables",
+        "Pressure Loads Table",
+        C::Plate(Pl::Pressure),
+    ),
 ];

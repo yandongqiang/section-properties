@@ -3,8 +3,8 @@
 
 use std::f64::consts::PI;
 use structural_analysis::{
-    Dof3D, EigenOptions, FrameModel3D, FrameSection3D, MassInput, Taper3D,
-    TaperVariation, modal_analysis,
+    Dof3D, EigenOptions, FrameModel3D, FrameSection3D, MassInput, Taper3D, TaperVariation,
+    modal_analysis,
 };
 
 const E: f64 = 3.0e10;
@@ -50,7 +50,10 @@ fn deep_cantilever_tip_deflection_matches_timoshenko_closed_form() {
         let mut m = cantilever(n, l, s);
         m.add_nodal_load(n, 0.0, p, p, 0.0, 0.0, 0.0).unwrap();
         let r = m.solve().unwrap();
-        let (uy, uz) = (r.displacement(n, Dof3D::Uy).unwrap(), r.displacement(n, Dof3D::Uz).unwrap());
+        let (uy, uz) = (
+            r.displacement(n, Dof3D::Uy).unwrap(),
+            r.displacement(n, Dof3D::Uz).unwrap(),
+        );
         assert!(rel(uy, dy) < 1e-10, "n={n} uy {uy} vs {dy}");
         assert!(rel(uz, dz) < 1e-10, "n={n} uz {uz} vs {dz}");
         // Shear part is significant for this deep member.
@@ -82,14 +85,23 @@ fn slender_limit_tends_to_euler_bernoulli() {
         let ut = ti.solve().unwrap().displacement(4, Dof3D::Uz).unwrap();
         let ratio = ut / ue;
         let expect = 1.0 + 3.0 * E * iy / (G * k * a * l * l);
-        assert!(rel(ratio, expect) < 1e-9, "L/h {slender}: {ratio} vs {expect}");
+        assert!(
+            rel(ratio, expect) < 1e-9,
+            "L/h {slender}: {ratio} vs {expect}"
+        );
         assert!(ratio < prev);
         prev = ratio;
     }
     assert!(prev - 1.0 < 1e-5);
     // Zero shear areas: identical matrices.
-    let k0 = cantilever(1, 3.0, s0).member(0).unwrap().local_stiffness((0.0, 0.0, 0.0), (3.0, 0.0, 0.0)).unwrap();
-    let k1 = cantilever(1, 3.0, s0.with_shear_areas(0.0, 0.0).unwrap()).member(0).unwrap()
+    let k0 = cantilever(1, 3.0, s0)
+        .member(0)
+        .unwrap()
+        .local_stiffness((0.0, 0.0, 0.0), (3.0, 0.0, 0.0))
+        .unwrap();
+    let k1 = cantilever(1, 3.0, s0.with_shear_areas(0.0, 0.0).unwrap())
+        .member(0)
+        .unwrap()
         .local_stiffness((0.0, 0.0, 0.0), (3.0, 0.0, 0.0))
         .unwrap();
     assert_eq!(k0, k1);
@@ -119,7 +131,11 @@ fn fixed_fixed_uniform_load_midspan() {
     let expect = q * l.powi(4) / (384.0 * E * iy) + q * l * l / (8.0 * G * k * a);
     assert!(rel(w, expect) < 1e-10, "w {w} vs {expect}");
     let f = r.member_end_forces(0).unwrap();
-    assert!(rel(f[4].abs(), q.abs() * l * l / 12.0) < 1e-10, "M_end {}", f[4]);
+    assert!(
+        rel(f[4].abs(), q.abs() * l * l / 12.0) < 1e-10,
+        "M_end {}",
+        f[4]
+    );
 }
 
 /// A point load inside one element gives the same nodal results as the
@@ -149,11 +165,24 @@ fn point_load_inside_element_matches_split_element() {
     two.fix_node(2).unwrap();
     let r2 = two.solve().unwrap();
     let f1 = r1.member_end_forces(0).unwrap();
-    let (fa, fb) = (r2.member_end_forces(0).unwrap(), r2.member_end_forces(1).unwrap());
+    let (fa, fb) = (
+        r2.member_end_forces(0).unwrap(),
+        r2.member_end_forces(1).unwrap(),
+    );
     for k in 0..6 {
         let scale = p.abs() * l;
-        assert!((f1[k] - fa[k]).abs() < 1e-8 * scale, "i-end {k}: {} vs {}", f1[k], fa[k]);
-        assert!((f1[6 + k] - fb[6 + k]).abs() < 1e-8 * scale, "j-end {k}: {} vs {}", f1[6 + k], fb[6 + k]);
+        assert!(
+            (f1[k] - fa[k]).abs() < 1e-8 * scale,
+            "i-end {k}: {} vs {}",
+            f1[k],
+            fa[k]
+        );
+        assert!(
+            (f1[6 + k] - fb[6 + k]).abs() < 1e-8 * scale,
+            "j-end {k}: {} vs {}",
+            f1[6 + k],
+            fb[6 + k]
+        );
     }
 }
 
@@ -211,8 +240,16 @@ fn deep_simply_supported_beam_frequencies() {
         let kn = mode as f64 * PI / l;
         let w_eb = kn * kn * (E * iz / (rho * a)).sqrt();
         let w_ti = w_eb / (1.0 + kn * kn * E * iz / (k * G * a)).sqrt();
-        assert!(rel(we[mode - 1], w_eb) < 2e-3, "EB mode {mode}: {} vs {w_eb}", we[mode - 1]);
-        assert!(rel(wt[mode - 1], w_ti) < 2e-3, "Timoshenko mode {mode}: {} vs {w_ti}", wt[mode - 1]);
+        assert!(
+            rel(we[mode - 1], w_eb) < 2e-3,
+            "EB mode {mode}: {} vs {w_eb}",
+            we[mode - 1]
+        );
+        assert!(
+            rel(wt[mode - 1], w_ti) < 2e-3,
+            "Timoshenko mode {mode}: {} vs {w_ti}",
+            wt[mode - 1]
+        );
         assert!(wt[mode - 1] < we[mode - 1]);
     }
 }
@@ -230,8 +267,15 @@ fn tapered_shear_area_cantilever_closed_form() {
     m.add_node(0.0, 0.0, 0.0).unwrap();
     m.add_node(l, 0.0, 0.0).unwrap();
     let e = m.add_member(0, 1, si, [0.0, 1.0, 0.0]).unwrap();
-    m.set_member_taper(e, Some(Taper3D { section_j: sj, var_y: TaperVariation::Linear, var_z: TaperVariation::Linear }))
-        .unwrap();
+    m.set_member_taper(
+        e,
+        Some(Taper3D {
+            section_j: sj,
+            var_y: TaperVariation::Linear,
+            var_z: TaperVariation::Linear,
+        }),
+    )
+    .unwrap();
     m.fix_node(0).unwrap();
     m.add_nodal_load(1, 0.0, 0.0, p, 0.0, 0.0, 0.0).unwrap();
     let w = m.solve().unwrap().displacement(1, Dof3D::Uz).unwrap();

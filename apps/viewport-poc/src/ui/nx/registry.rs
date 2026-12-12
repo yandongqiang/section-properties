@@ -232,7 +232,10 @@ pub fn tab_for_module(module: WorkModule) -> Option<usize> {
 /// The registry item a drop-down sub-entry stands for: an implemented
 /// command from [`SUB_COMMANDS`], otherwise a placeholder.
 pub fn sub_item(parent: &NxItem, sub: &'static str) -> NxItem {
-    match SUB_COMMANDS.iter().find(|(p, s, _)| *p == parent.label && *s == sub) {
+    match SUB_COMMANDS
+        .iter()
+        .find(|(p, s, _)| *p == parent.label && *s == sub)
+    {
         Some((_, _, c)) => done(sub, *c),
         None => todo(sub, parent.phase.max(1)),
     }
@@ -334,6 +337,7 @@ pub fn to_markdown() -> String {
 // Registry data
 // ════════════════════════════════════════════════════════════════════════
 
+use super::general::GenTool as G;
 use super::p2::ModelOp as Op;
 use super::p3::PropTool as Pt;
 use super::p4::BoundaryTool as Bt;
@@ -343,12 +347,11 @@ use super::p7::MovingTool as Mv;
 use super::p8::StageTool as St;
 use super::p9::PscTool as Ps;
 use super::p10::CableTool as Cb;
-use super::general::GenTool as G;
+use super::panes::TableKind;
 use super::plate::PlateTool as Pl;
+use super::results_view::RvCmd as Rv;
 use super::select::SelectTool as Sl;
 use super::snapview::SvCmd as Sv;
-use super::results_view::RvCmd as Rv;
-use super::panes::TableKind;
 use Command as C;
 use WorkModule as M;
 use viewport_poc::model::PresetModel;
@@ -499,16 +502,33 @@ mod tests {
                 .chain(tab.modes.iter().map(|m| m.name).filter(|m| !m.is_empty()))
             {
                 n += 1;
-                if zh(name) { ok += 1 } else { missing.push(name.to_string()) }
+                if zh(name) {
+                    ok += 1
+                } else {
+                    missing.push(name.to_string())
+                }
             }
             for (_, p, i) in tab.items() {
                 for t in [p.name, i.label] {
                     n += 1;
-                    if zh(t) { ok += 1 } else { missing.push(t.to_string()) }
+                    if zh(t) {
+                        ok += 1
+                    } else {
+                        missing.push(t.to_string())
+                    }
                 }
-                for t in i.sub.iter().copied().chain((!i.note.is_empty()).then_some(i.note)) {
+                for t in i
+                    .sub
+                    .iter()
+                    .copied()
+                    .chain((!i.note.is_empty()).then_some(i.note))
+                {
                     ns += 1;
-                    if zh(t) { oks += 1 } else { missing.push(format!("(sub/note) {t}")) }
+                    if zh(t) {
+                        oks += 1
+                    } else {
+                        missing.push(format!("(sub/note) {t}"))
+                    }
                 }
             }
         }
@@ -528,7 +548,10 @@ mod tests {
         );
         // Results round: sub-items and notes are complete too (the select /
         // snap round notes were the last gaps) — keep them complete.
-        assert!(missing.is_empty(), "untranslated ribbon sub-items / notes: {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "untranslated ribbon sub-items / notes: {missing:?}"
+        );
     }
 
     /// Regenerate the feature map table:
@@ -590,18 +613,37 @@ mod tests {
             None
         }
         let mut bad: Vec<String> = Vec::new();
-        for (name, src) in [("p10.rs", include_str!("p10.rs")), ("p10b.rs", include_str!("p10b.rs"))] {
+        for (name, src) in [
+            ("p10.rs", include_str!("p10.rs")),
+            ("p10b.rs", include_str!("p10b.rs")),
+        ] {
             // call name -> text argument index
             let calls: &[(&str, usize)] = &[
-                ("ui.label", 0), ("ui.button", 0), ("ui.small_button", 0), ("ui.heading", 0),
-                ("ui.weak", 0), ("ui.strong", 0), ("ui.menu_button", 0), ("ui.collapsing", 0),
-                ("ui.checkbox", 1), ("ui.radio_value", 2), ("ui.selectable_value", 2),
-                ("ui.selectable_label", 1), ("ui.colored_label", 1),
-                ("egui::Button::new", 0), ("egui::Label::new", 0), ("egui::RichText::new", 0),
-                ("egui::Window::new", 0), ("egui::CollapsingHeader::new", 0),
-                ("ComboBox::from_label", 0), (".selected_text", 0), (".hint_text", 0),
+                ("ui.label", 0),
+                ("ui.button", 0),
+                ("ui.small_button", 0),
+                ("ui.heading", 0),
+                ("ui.weak", 0),
+                ("ui.strong", 0),
+                ("ui.menu_button", 0),
+                ("ui.collapsing", 0),
+                ("ui.checkbox", 1),
+                ("ui.radio_value", 2),
+                ("ui.selectable_value", 2),
+                ("ui.selectable_label", 1),
+                ("ui.colored_label", 1),
+                ("egui::Button::new", 0),
+                ("egui::Label::new", 0),
+                ("egui::RichText::new", 0),
+                ("egui::Window::new", 0),
+                ("egui::CollapsingHeader::new", 0),
+                ("ComboBox::from_label", 0),
+                (".selected_text", 0),
+                (".hint_text", 0),
                 (".on_hover_text", 0),
-                ("AppMessage::error", 0), ("AppMessage::warning", 0), ("AppMessage::info", 0),
+                ("AppMessage::error", 0),
+                ("AppMessage::warning", 0),
+                ("AppMessage::info", 0),
             ];
             for (call, idx) in calls {
                 let mut from = 0;
@@ -636,7 +678,11 @@ mod tests {
                         if i == 0 {
                             part.chars().collect::<Vec<_>>()
                         } else {
-                            part.split('}').nth(1).unwrap_or("").chars().collect::<Vec<_>>()
+                            part.split('}')
+                                .nth(1)
+                                .unwrap_or("")
+                                .chars()
+                                .collect::<Vec<_>>()
                         }
                     })
                     .collect();
@@ -649,7 +695,11 @@ mod tests {
         }
         bad.sort();
         bad.dedup();
-        assert!(bad.is_empty(), "untranslated P10/P10b dialog strings:\n{}", bad.join("\n"));
+        assert!(
+            bad.is_empty(),
+            "untranslated P10/P10b dialog strings:\n{}",
+            bad.join("\n")
+        );
     }
 
     #[test]

@@ -22,9 +22,9 @@
 //! and the `no_gui_dependency` test enforce it.  User-facing messages are
 //! bilingual through `nx-i18n`; numbers never depend on the language.
 
+pub mod app_state;
 #[cfg(test)]
 mod axis_convention_tests;
-pub mod app_state;
 pub mod backward;
 pub mod boundary;
 pub mod cable;

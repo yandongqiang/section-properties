@@ -32,10 +32,12 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use structural_analysis::FrameAnalysisResult3D;
-use structural_analysis::stage::{ClosureAdjustment, ClosureSolveOptions, LoadPacket, StageResponse, StagedModel};
+use structural_analysis::stage::{
+    ClosureAdjustment, ClosureSolveOptions, LoadPacket, StageResponse, StagedModel,
+};
 
 use crate::app_state::CaseResult;
-use crate::edit_model::{EditModel, EditError, MemberId};
+use crate::edit_model::{EditError, EditModel, MemberId};
 use nx_i18n::trf;
 
 /// Cable installation methods of the forward CS analysis.
@@ -78,7 +80,13 @@ pub struct CableForceCheck {
 
 impl Default for CableForceCheck {
     fn default() -> Self {
-        Self { enabled: true, fpk: FPK_DEFAULT, k_service: K_SERVICE_DEFAULT, k_construction: K_CONSTRUCTION_DEFAULT, bound_in_solve: false }
+        Self {
+            enabled: true,
+            fpk: FPK_DEFAULT,
+            k_service: K_SERVICE_DEFAULT,
+            k_construction: K_CONSTRUCTION_DEFAULT,
+            bound_in_solve: false,
+        }
     }
 }
 
@@ -91,7 +99,8 @@ pub const FPK_DEFAULT: f64 = 1770.0e6;
 pub const K_SERVICE_DEFAULT: f64 = 2.5;
 pub const K_CONSTRUCTION_DEFAULT: f64 = 2.0;
 /// Verification status labels.
-pub const FPK_STATUS: &str = "JTG/T 3365-01-2020 §3.3.2 strand minimum 1770 MPa (wire 1670 MPa) — verified";
+pub const FPK_STATUS: &str =
+    "JTG/T 3365-01-2020 §3.3.2 strand minimum 1770 MPa (wire 1670 MPa) — verified";
 pub const K_STATUS: &str = "K service 2.5 / K construction 2.0 — JTG/T 3365-01-2020 (construction stage), verified-secondary (DB32/T 1367-2009 §9.5.2 corroborates)";
 
 impl CableForceCheck {
@@ -99,7 +108,11 @@ impl CableForceCheck {
         if !(self.fpk.is_finite() && self.fpk > 0.0) {
             return Err(crate::i18n::tr("cable force check: fpk must be > 0").into());
         }
-        if !(self.k_service.is_finite() && self.k_service > 0.0 && self.k_construction.is_finite() && self.k_construction > 0.0) {
+        if !(self.k_service.is_finite()
+            && self.k_service > 0.0
+            && self.k_construction.is_finite()
+            && self.k_construction > 0.0)
+        {
             return Err(crate::i18n::tr("cable force check: safety factors must be > 0").into());
         }
         Ok(())
@@ -107,7 +120,10 @@ impl CableForceCheck {
 
     /// `(T_allow construction, T_allow service)` for area `a` (N).
     pub fn allow(&self, a: f64) -> (f64, f64) {
-        (self.fpk * a / self.k_construction, self.fpk * a / self.k_service)
+        (
+            self.fpk * a / self.k_construction,
+            self.fpk * a / self.k_service,
+        )
     }
 }
 
@@ -134,7 +150,14 @@ pub struct ClosureAdjustSettings {
 
 impl Default for ClosureAdjustSettings {
     fn default() -> Self {
-        Self { counterweight: false, jacking: false, downward_only: false, w_cable: 1.0, w_girder: 1.0, w_reaction: 1.0 }
+        Self {
+            counterweight: false,
+            jacking: false,
+            downward_only: false,
+            w_cable: 1.0,
+            w_girder: 1.0,
+            w_reaction: 1.0,
+        }
     }
 }
 
@@ -146,7 +169,9 @@ impl ClosureAdjustSettings {
     pub fn validate(&self) -> Result<(), String> {
         let w = [self.w_cable, self.w_girder, self.w_reaction];
         if w.iter().any(|v| !(v.is_finite() && *v >= 0.0)) || w.iter().all(|v| *v == 0.0) {
-            return Err(crate::i18n::tr("closure adjustment: weights must be ≥ 0, not all 0").into());
+            return Err(
+                crate::i18n::tr("closure adjustment: weights must be ≥ 0, not all 0").into(),
+            );
         }
         Ok(())
     }
@@ -219,10 +244,18 @@ impl CableInstall {
         if !(self.closure_tol.is_finite() && self.closure_tol > 0.0) {
             return Err("backward analysis: closure tolerance must be > 0".into());
         }
-        if self.cables.iter().any(|c| !(c.force.is_finite() && c.l0.is_finite() && c.l0 >= 0.0)) {
+        if self
+            .cables
+            .iter()
+            .any(|c| !(c.force.is_finite() && c.l0.is_finite() && c.l0 >= 0.0))
+        {
             return Err("cable installation: values must be finite, L0 ≥ 0".into());
         }
-        if self.adjust_loads.iter().any(|a| a.force.iter().any(|v| !v.is_finite())) {
+        if self
+            .adjust_loads
+            .iter()
+            .any(|a| a.force.iter().any(|v| !v.is_finite()))
+        {
             return Err(crate::i18n::tr("closure adjustment loads must be finite").into());
         }
         self.adjust.validate()?;
@@ -363,7 +396,10 @@ impl BackwardOutput {
     /// P10c: `(checked rows, NG rows)`.
     pub fn check_counts(&self) -> Option<(usize, usize)> {
         let c = self.check?;
-        Some((self.cables.len(), self.cables.iter().filter(|r| !r.check(&c).ok()).count()))
+        Some((
+            self.cables.len(),
+            self.cables.iter().filter(|r| !r.check(&c).ok()).count(),
+        ))
     }
 
     /// P10c: adjustment loads to persist.
@@ -371,13 +407,16 @@ impl BackwardOutput {
         self.adjust
             .iter()
             .flat_map(|a| {
-                a.nodes.iter().zip(&a.dirs).map(move |(&n, d)| ClosureLoadValue {
-                    kind: a.kind.into(),
-                    node: n,
-                    apply_stage: a.apply_stage.clone(),
-                    remove_stage: a.remove_stage.clone(),
-                    force: d.map(|v| v * a.factor),
-                })
+                a.nodes
+                    .iter()
+                    .zip(&a.dirs)
+                    .map(move |(&n, d)| ClosureLoadValue {
+                        kind: a.kind.into(),
+                        node: n,
+                        apply_stage: a.apply_stage.clone(),
+                        remove_stage: a.remove_stage.clone(),
+                        force: d.map(|v| v * a.factor),
+                    })
             })
             .collect()
     }
@@ -386,7 +425,11 @@ impl BackwardOutput {
     pub fn install_values(&self) -> Vec<CableInstallValue> {
         self.cables
             .iter()
-            .map(|r| CableInstallValue { member: r.member, force: r.install, l0: r.l0 })
+            .map(|r| CableInstallValue {
+                member: r.member,
+                force: r.install,
+                l0: r.l0,
+            })
             .collect()
     }
 }
@@ -407,11 +450,27 @@ impl EditModel {
     /// Target completed state of a ULF group: `base + Σ x·unknown`.
     pub fn ulf_target(&self, ulf: &str, cases: &[CaseResult]) -> Result<UlfTarget, String> {
         let defs = &self.cable().ulf;
-        let def = if ulf.trim().is_empty() { defs.first() } else { defs.iter().find(|d| d.name == ulf) }
-            .ok_or_else(|| trf!("backward analysis: no Unknown Load Factor group '{ulf}' (target)", "倒拆分析：不存在未知荷载系数组“{ulf}”（目标）"))?;
+        let def = if ulf.trim().is_empty() {
+            defs.first()
+        } else {
+            defs.iter().find(|d| d.name == ulf)
+        }
+        .ok_or_else(|| {
+            trf!(
+                "backward analysis: no Unknown Load Factor group '{ulf}' (target)",
+                "倒拆分析：不存在未知荷载系数组“{ulf}”（目标）"
+            )
+        })?;
         let out = self.run_ulf(def, cases)?;
         let res = |c: u32| {
-            cases.iter().find(|r| r.case.0 == c).map(|r| &r.result).ok_or(trf!("load case #{c} has no result", "荷载工况 #{c} 没有结果"))
+            cases
+                .iter()
+                .find(|r| r.case.0 == c)
+                .map(|r| &r.result)
+                .ok_or(trf!(
+                    "load case #{c} has no result",
+                    "荷载工况 #{c} 没有结果"
+                ))
         };
         let mut terms: Vec<(u32, f64)> = def.base.clone();
         terms.extend(out.factors.iter().copied());
@@ -443,16 +502,24 @@ impl EditModel {
         let ci = self.cable_install().clone();
         ci.validate()?;
         let (name, factors, target) = self.ulf_target(&ci.target_ulf, cases)?;
-        let (sm, _) = self.staged_model_with(1, &[])?.ok_or("backward analysis: no construction stages")?;
+        let (sm, _) = self
+            .staged_model_with(1, &[])?
+            .ok_or("backward analysis: no construction stages")?;
         if !sm.stages.iter().any(|s| !s.tension_members.is_empty()) {
             return Err("backward analysis: no cable is activated by a construction stage".into());
         }
-        let b = sm.analyze_backward(&target).map_err(|e| trf!("backward analysis: {e}", "倒拆分析：{e}"))?;
+        let b = sm
+            .analyze_backward(&target)
+            .map_err(|e| trf!("backward analysis: {e}", "倒拆分析：{e}"))?;
         let plain = b.installation_forces();
         let members = self.members();
         let bounded = ci.closure_iteration && ci.check.enabled && ci.check.bound_in_solve;
         let adj_on = ci.closure_iteration && ci.adjust.enabled();
-        let adj = if adj_on { self.closure_adjustments(&sm, &ci.adjust) } else { Vec::new() };
+        let adj = if adj_on {
+            self.closure_adjustments(&sm, &ci.adjust)
+        } else {
+            Vec::new()
+        };
         if adj_on && adj.is_empty() {
             return Err(crate::i18n::tr("closure adjustment: no closure (stage joining two erected parts) found in the stage sequence").into());
         }
@@ -463,35 +530,66 @@ impl EditModel {
             let slots = sm.tension_slots();
             let upper = slots
                 .iter()
-                .map(|&(_, m)| Some(ci.check.allow(sm.base.member(m).map_or(0.0, |e| e.section().area())).0))
+                .map(|&(_, m)| {
+                    Some(
+                        ci.check
+                            .allow(sm.base.member(m).map_or(0.0, |e| e.section().area()))
+                            .0,
+                    )
+                })
                 .collect();
             let opts = ClosureSolveOptions {
                 adjustments: adj.iter().map(|a| a.0.clone()).collect(),
                 w_cable: ci.adjust.w_cable,
                 w_member: ci.adjust.w_girder,
                 w_reaction: ci.adjust.w_reaction,
-                members: (0..members.len()).filter(|&m| !sm.cable_members.get(m).copied().unwrap_or(false)).collect(),
+                members: (0..members.len())
+                    .filter(|&m| !sm.cable_members.get(m).copied().unwrap_or(false))
+                    .collect(),
                 upper: if bounded { upper } else { Vec::new() },
             };
-            let sol = sm.solve_closure(&target, &opts).map_err(|e| trf!("cable force closure: {e}", "索力合龙：{e}"))?;
-            at_bound = sol.active_upper.iter().map(|&k| members[slots[k].1].id.0).collect();
+            let sol = sm
+                .solve_closure(&target, &opts)
+                .map_err(|e| trf!("cable force closure: {e}", "索力合龙：{e}"))?;
+            at_bound = sol
+                .active_upper
+                .iter()
+                .map(|&k| members[slots[k].1].id.0)
+                .collect();
             factors_adj = sol.factors;
             at_lower = sol.active_lower;
             (sol.tensions, !sol.well_conditioned)
         } else if ci.closure_iteration {
-            let (t, exact) = sm.match_cable_forces_info(&target).map_err(|e| trf!("cable force closure: {e}", "索力合龙：{e}"))?;
+            let (t, exact) = sm
+                .match_cable_forces_info(&target)
+                .map_err(|e| trf!("cable force closure: {e}", "索力合龙：{e}"))?;
             (t, !exact)
         } else {
             (plain.clone(), false)
         };
         let unit: Vec<_> = adj.iter().map(|a| a.0.clone()).collect();
         let fwd = set_tensions(&sm.with_closure_adjustments(&unit, &factors_adj), &used);
-        let r = fwd.analyze().map_err(|e| trf!("forward check: {e}", "正装校核：{e}"))?;
-        let fin = r.steps.last().ok_or("forward check: no step")?.total.clone();
+        let r = fwd
+            .analyze()
+            .map_err(|e| trf!("forward check: {e}", "正装校核：{e}"))?;
+        let fin = r
+            .steps
+            .last()
+            .ok_or("forward check: no step")?
+            .total
+            .clone();
         let closure_before = if adj_on {
-            let (t0, _) = sm.match_cable_forces_info(&target).map_err(|e| trf!("cable force closure: {e}", "索力合龙：{e}"))?;
-            let r0 = set_tensions(&sm, &t0).analyze().map_err(|e| trf!("forward check: {e}", "正装校核：{e}"))?;
-            Some(closure_of(&target, &r0.steps.last().ok_or("forward check: no step")?.total, &t0))
+            let (t0, _) = sm
+                .match_cable_forces_info(&target)
+                .map_err(|e| trf!("cable force closure: {e}", "索力合龙：{e}"))?;
+            let r0 = set_tensions(&sm, &t0)
+                .analyze()
+                .map_err(|e| trf!("forward check: {e}", "正装校核：{e}"))?;
+            Some(closure_of(
+                &target,
+                &r0.steps.last().ok_or("forward check: no step")?.total,
+                &t0,
+            ))
         } else {
             None
         };
@@ -508,7 +606,12 @@ impl EditModel {
                 forward: fw,
                 l0: fwd.unstressed_length(m, &fin).map_err(|e| format!("{e}"))?,
                 area: sm.base.member(m).map_or(0.0, |e| e.section().area()),
-                max_erection: r.steps.iter().filter(|s| s.stage >= si).map(|s| mean_n(&s.total.f[m])).fold(f64::NEG_INFINITY, f64::max),
+                max_erection: r
+                    .steps
+                    .iter()
+                    .filter(|s| s.stage >= si)
+                    .map(|s| mean_n(&s.total.f[m]))
+                    .fold(f64::NEG_INFINITY, f64::max),
             });
         }
         let closure = closure_of(&target, &fin, &used);
@@ -534,19 +637,34 @@ impl EditModel {
             .enumerate()
             .filter_map(|(i, n)| {
                 let s = first[i]?;
-                Some((n.id.0, stage_names[s].clone(), [camber_v[i * 6], camber_v[i * 6 + 1], camber_v[i * 6 + 2]]))
+                Some((
+                    n.id.0,
+                    stage_names[s].clone(),
+                    [camber_v[i * 6], camber_v[i * 6 + 1], camber_v[i * 6 + 2]],
+                ))
             })
             .collect();
         let residuals = b
             .stages
             .iter()
             .map(|s| {
-                let mf = s.member_residual.iter().flat_map(|(_, f)| f.iter()).fold(0.0f64, |a, v| a.max(v.abs()));
-                let mr = s.reaction_residual.iter().fold(0.0f64, |a, x| a.max(x.2.abs()));
+                let mf = s
+                    .member_residual
+                    .iter()
+                    .flat_map(|(_, f)| f.iter())
+                    .fold(0.0f64, |a, v| a.max(v.abs()));
+                let mr = s
+                    .reaction_residual
+                    .iter()
+                    .fold(0.0f64, |a, x| a.max(x.2.abs()));
                 (stage_names[s.stage].clone(), mf, mr)
             })
             .collect();
-        let states = b.stages.iter().map(|s| (stage_names[s.stage].clone(), r.to_result(&s.state))).collect();
+        let states = b
+            .stages
+            .iter()
+            .map(|s| (stage_names[s.stage].clone(), r.to_result(&s.state)))
+            .collect();
         Ok(BackwardOutput {
             ulf: name,
             factors,
@@ -582,11 +700,23 @@ impl EditModel {
     /// Cable installation values of the forward analysis by member index.
     /// P10c: unit closure adjustments `(adjustment, kind, node indices,
     /// unit global directions)` at the closures of the stage sequence.
-    fn closure_adjustments(&self, sm: &StagedModel, s: &ClosureAdjustSettings) -> Vec<UnitAdjustment> {
+    fn closure_adjustments(
+        &self,
+        sm: &StagedModel,
+        s: &ClosureAdjustSettings,
+    ) -> Vec<UnitAdjustment> {
         let nodes = self.nodes();
         let mut out = Vec::new();
         let packet = |dirs: &[(usize, [f64; 3])]| LoadPacket {
-            nodal: dirs.iter().map(|&(i, d)| (i, sm.nodal_in_node_frame(i, [d[0], d[1], d[2], 0.0, 0.0, 0.0]))).collect(),
+            nodal: dirs
+                .iter()
+                .map(|&(i, d)| {
+                    (
+                        i,
+                        sm.nodal_in_node_frame(i, [d[0], d[1], d[2], 0.0, 0.0, 0.0]),
+                    )
+                })
+                .collect(),
             member: Vec::new(),
         };
         for site in sm.closure_sites() {
@@ -648,16 +778,34 @@ impl EditModel {
 type UnitAdjustment = (ClosureAdjustment, &'static str, Vec<usize>, Vec<[f64; 3]>);
 
 /// Closure `(cable, end force, reaction)` of `fin` vs `target`.
-fn closure_of(target: &StageResponse, fin: &StageResponse, used: &[(usize, usize, f64)]) -> (f64, f64, f64) {
+fn closure_of(
+    target: &StageResponse,
+    fin: &StageResponse,
+    used: &[(usize, usize, f64)],
+) -> (f64, f64, f64) {
     let (mut nmax, mut dn) = (0.0f64, 0.0f64);
     for &(_, m, _) in used {
         let t = mean_n(&target.f[m]);
         nmax = nmax.max(t.abs());
         dn = dn.max((mean_n(&fin.f[m]) - t).abs());
     }
-    let scale = target.f.iter().flat_map(|f| f.iter()).fold(1e-300f64, |a, v| a.max(v.abs()));
-    let df = fin.f.iter().zip(&target.f).flat_map(|(a, b)| a.iter().zip(b).map(|(x, y)| (x - y).abs())).fold(0.0, f64::max);
-    let dr = fin.r.iter().zip(&target.r).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+    let scale = target
+        .f
+        .iter()
+        .flat_map(|f| f.iter())
+        .fold(1e-300f64, |a, v| a.max(v.abs()));
+    let df = fin
+        .f
+        .iter()
+        .zip(&target.f)
+        .flat_map(|(a, b)| a.iter().zip(b).map(|(x, y)| (x - y).abs()))
+        .fold(0.0, f64::max);
+    let dr = fin
+        .r
+        .iter()
+        .zip(&target.r)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max);
     (dn / nmax.max(1e-300), df / scale, dr / scale)
 }
 

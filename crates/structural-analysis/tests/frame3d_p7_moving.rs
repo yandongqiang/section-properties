@@ -1,6 +1,7 @@
 //! Civil NX P7: influence lines, lane / vehicle moving load envelopes
 //! (JTG D60-2015) and the Sturm sequence check of the eigen solver.
 
+use design_codes::jtg_d60;
 use structural_analysis::moving::{
     AxleTrain, InfluenceTable, LaneGeometry, MovingCase, MovingLoadModel, ResponseComponent,
     TravelDirection,
@@ -9,7 +10,6 @@ use structural_analysis::{
     Dof3D, EigenOptions, FrameModel3D, FrameSection3D, FrameSolver3D, MassInput, modal_analysis,
     negative_pivot_count, sturm_count,
 };
-use design_codes::jtg_d60;
 
 const E: f64 = 3.45e7; // kN/m² (C50)
 const G: f64 = 1.44e7;

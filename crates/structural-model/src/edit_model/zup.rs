@@ -4,7 +4,7 @@ use super::{EditModel, SupportSpec};
 use crate::dynamics::AnalysisDim;
 use crate::loads::LoadDir;
 use crate::plate::PressureDir;
-use crate::zup::{perm6, rot, rot6, rot6_opt, rot66, rot_comp, rot_node_angles};
+use crate::zup::{perm6, rot, rot_comp, rot_node_angles, rot6, rot6_opt, rot66};
 
 impl EditModel {
     /// Rotate a model read from a Y-up file (format ≤ 4) into the Z-up
@@ -12,7 +12,8 @@ impl EditModel {
     /// coordinates.  Results of the rotated model are the old results
     /// rotated (displacements / reactions) or identical (element forces).
     pub(crate) fn rotate_y_up_to_z_up(&mut self) {
-        let framed: std::collections::HashSet<u32> = self.boundary.node_axes.iter().map(|a| a.node).collect();
+        let framed: std::collections::HashSet<u32> =
+            self.boundary.node_axes.iter().map(|a| a.node).collect();
         for n in &mut self.nodes {
             let [x, y, z] = rot([n.x, n.y, n.z]);
             (n.x, n.y, n.z) = (x, y, z);

@@ -9,17 +9,17 @@
 
 use std::hash::{Hash, Hasher};
 
-use crate::ui::dock::DockableWindow;
 use crate::ViewportApp;
+use crate::ui::dock::DockableWindow;
 use egui;
 use structural_model::edit_model::batch::{
-    self as bt, BatchEdit, BatchFilter, BatchSummary, Common, SupportChange, DEFAULT_THICKNESS_TOL,
+    self as bt, BatchEdit, BatchFilter, BatchSummary, Common, DEFAULT_THICKNESS_TOL, SupportChange,
 };
 use structural_model::select::Matched;
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::edit_model::{EditModel, SupportSpec};
 use viewport_poc::i18n::{tr, trs};
-use viewport_poc::plate::{PlateKind, DEFAULT_THICKNESS};
+use viewport_poc::plate::{DEFAULT_THICKNESS, PlateKind};
 use viewport_poc::properties::{MaterialId, SectionId};
 use viewport_poc::selection::{SelectionSet, SelectionState};
 use viewport_poc::trf;
@@ -41,8 +41,13 @@ pub enum SupportPick {
 }
 
 impl SupportPick {
-    pub const ALL: [SupportPick; 5] =
-        [SupportPick::Unchanged, SupportPick::Fixed, SupportPick::Pinned, SupportPick::Custom, SupportPick::Clear];
+    pub const ALL: [SupportPick; 5] = [
+        SupportPick::Unchanged,
+        SupportPick::Fixed,
+        SupportPick::Pinned,
+        SupportPick::Custom,
+        SupportPick::Clear,
+    ];
     pub const fn label(self) -> &'static str {
         match self {
             SupportPick::Unchanged => "(keep)",
@@ -80,7 +85,9 @@ impl BatchDraft {
         let spec = match self.support {
             SupportPick::Fixed => Some(SupportSpec::fixed()),
             SupportPick::Pinned => Some(SupportSpec::pinned()),
-            SupportPick::Custom => Some(SupportSpec::custom(self.support_dofs.map(|on| on.then_some(0.0)))),
+            SupportPick::Custom => Some(SupportSpec::custom(
+                self.support_dofs.map(|on| on.then_some(0.0)),
+            )),
             SupportPick::Unchanged | SupportPick::Clear => None,
         };
         let node_support = match (self.support, spec) {
@@ -95,7 +102,10 @@ impl BatchDraft {
             member_beta: self.beta,
             member_releases: self.releases,
             override_tapered: self.override_tapered,
-            node_offset: self.offset.filter(|d| d.iter().any(|c| *c != 0.0)).map(|d| st.active_ucs().dir_to_global(d)),
+            node_offset: self
+                .offset
+                .filter(|d| d.iter().any(|c| *c != 0.0))
+                .map(|d| st.active_ucs().dir_to_global(d)),
             node_support,
             plate_thickness: self.thickness,
             plate_material: self.plate_material,
@@ -157,7 +167,11 @@ impl BatchDialog {
             members: self.want_members,
             plates: self.want_plates,
             material: self.use_material.then_some(self.material),
-            section: if self.use_section { self.section.or(Some(SectionId(u32::MAX))) } else { None },
+            section: if self.use_section {
+                self.section.or(Some(SectionId(u32::MAX)))
+            } else {
+                None
+            },
             structure_group: self.use_group.then(|| self.group.clone()),
             thickness: self.use_thickness.then_some(self.thickness),
             thickness_tol: self.thickness_tol,
@@ -212,15 +226,19 @@ fn common_text<T: Copy>(c: Common<T>, f: impl Fn(T) -> String) -> String {
 
 fn changed_label(ui: &mut egui::Ui, text: &str, changed: bool) {
     if changed {
-        ui.label(egui::RichText::new(format!("{} *", trs(text))).color(ui.visuals().hyperlink_color))
-            .on_hover_text(tr("Changed — written to every object on Apply"));
+        ui.label(
+            egui::RichText::new(format!("{} *", trs(text))).color(ui.visuals().hyperlink_color),
+        )
+        .on_hover_text(tr("Changed — written to every object on Apply"));
     } else {
         ui.label(trs(text));
     }
 }
 
 fn keep_btn(ui: &mut egui::Ui) -> bool {
-    ui.small_button("✕").on_hover_text(tr("Keep unchanged")).clicked()
+    ui.small_button("✕")
+        .on_hover_text(tr("Keep unchanged"))
+        .clicked()
 }
 
 /// A numeric field: shows the common value / “Multiple” until *Edit* is
@@ -258,21 +276,30 @@ fn num_field(
 fn name_of_mat(m: &EditModel, id: Option<MaterialId>) -> String {
     match id {
         None => tr("(none assigned)").to_string(),
-        Some(id) => m.material(id).map(|x| x.name.clone()).unwrap_or_else(|| format!("#{}", id.0)),
+        Some(id) => m
+            .material(id)
+            .map(|x| x.name.clone())
+            .unwrap_or_else(|| format!("#{}", id.0)),
     }
 }
 
 fn name_of_sec(m: &EditModel, id: Option<SectionId>) -> String {
     match id {
         None => tr("(none assigned)").to_string(),
-        Some(id) => m.section_prop(id).map(|x| x.name.clone()).unwrap_or_else(|| format!("#{}", id.0)),
+        Some(id) => m
+            .section_prop(id)
+            .map(|x| x.name.clone())
+            .unwrap_or_else(|| format!("#{}", id.0)),
     }
 }
 
 fn name_of_plate_mat(m: &EditModel, id: Option<u32>) -> String {
     match id {
         None => tr("(default)").to_string(),
-        Some(id) => m.material(MaterialId(id)).map(|x| x.name.clone()).unwrap_or_else(|| format!("#{id}")),
+        Some(id) => m
+            .material(MaterialId(id))
+            .map(|x| x.name.clone())
+            .unwrap_or_else(|| format!("#{id}")),
     }
 }
 
@@ -288,7 +315,14 @@ const DOF_NAMES: [&str; 6] = ["Dx", "Dy", "Dz", "Rx", "Ry", "Rz"];
 
 /// The editable common-property fields (shared by the inspector and the
 /// dialog).  `salt` keeps widget IDs distinct.
-fn fields(ui: &mut egui::Ui, d: &mut BatchDraft, s: &BatchSummary, m: &EditModel, units: UnitSystem, salt: &str) {
+fn fields(
+    ui: &mut egui::Ui,
+    d: &mut BatchDraft,
+    s: &BatchSummary,
+    m: &EditModel,
+    units: UnitSystem,
+    salt: &str,
+) {
     let st = *m.settings();
     if s.members > 0 {
         egui::CollapsingHeader::new(trf!("Members ({})", "构件（{}）", s.members))
@@ -388,57 +422,78 @@ fn fields(ui: &mut egui::Ui, d: &mut BatchDraft, s: &BatchSummary, m: &EditModel
             .id_salt((salt, "nodes"))
             .default_open(true)
             .show(ui, |ui| {
-                egui::Grid::new((salt, "ngrid")).num_columns(2).striped(true).show(ui, |ui| {
-                    changed_label(ui, "Move by", d.offset.is_some());
-                    match d.offset.as_mut() {
-                        None => {
-                            if ui.small_button(tr("Edit")).clicked() {
-                                d.offset = Some([0.0; 3]);
-                            }
-                        }
-                        Some(v) => {
-                            let mut clear = false;
-                            ui.horizontal_wrapped(|ui| {
-                                for (k, c) in v.iter_mut().enumerate() {
-                                    ui.label(st.coord_header(k).split(' ').next().unwrap_or("").to_string());
-                                    ui.add(unit_drag(c, units, Quantity::Length).speed(0.01 * units.factor(Quantity::Length)));
+                egui::Grid::new((salt, "ngrid"))
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        changed_label(ui, "Move by", d.offset.is_some());
+                        match d.offset.as_mut() {
+                            None => {
+                                if ui.small_button(tr("Edit")).clicked() {
+                                    d.offset = Some([0.0; 3]);
                                 }
-                                clear = keep_btn(ui);
-                            });
-                            if clear {
-                                d.offset = None;
+                            }
+                            Some(v) => {
+                                let mut clear = false;
+                                ui.horizontal_wrapped(|ui| {
+                                    for (k, c) in v.iter_mut().enumerate() {
+                                        ui.label(
+                                            st.coord_header(k)
+                                                .split(' ')
+                                                .next()
+                                                .unwrap_or("")
+                                                .to_string(),
+                                        );
+                                        ui.add(
+                                            unit_drag(c, units, Quantity::Length)
+                                                .speed(0.01 * units.factor(Quantity::Length)),
+                                        );
+                                    }
+                                    clear = keep_btn(ui);
+                                });
+                                if clear {
+                                    d.offset = None;
+                                }
                             }
                         }
-                    }
-                    ui.end_row();
-                    changed_label(ui, "Support", d.support != SupportPick::Unchanged);
-                    ui.vertical(|ui| {
-                        ui.label(theme::small(trf!(
-                            "Current: {}",
-                            "当前：{}",
-                            common_text(s.node_support, support_text)
-                        )));
-                        egui::ComboBox::from_id_salt((salt, "nsup")).selected_text(trs(d.support.label())).show_ui(ui, |ui| {
-                            for p in SupportPick::ALL {
-                                ui.selectable_value(&mut d.support, p, trs(p.label()));
+                        ui.end_row();
+                        changed_label(ui, "Support", d.support != SupportPick::Unchanged);
+                        ui.vertical(|ui| {
+                            ui.label(theme::small(trf!(
+                                "Current: {}",
+                                "当前：{}",
+                                common_text(s.node_support, support_text)
+                            )));
+                            egui::ComboBox::from_id_salt((salt, "nsup"))
+                                .selected_text(trs(d.support.label()))
+                                .show_ui(ui, |ui| {
+                                    for p in SupportPick::ALL {
+                                        ui.selectable_value(&mut d.support, p, trs(p.label()));
+                                    }
+                                });
+                            if d.support == SupportPick::Custom {
+                                ui.horizontal_wrapped(|ui| {
+                                    for (k, on) in d.support_dofs.iter_mut().enumerate() {
+                                        ui.checkbox(on, DOF_NAMES[k]);
+                                    }
+                                });
+                            }
+                            if matches!(
+                                d.support,
+                                SupportPick::Fixed | SupportPick::Pinned | SupportPick::Custom
+                            ) {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.radio_value(&mut d.support_merge, false, tr("Replace"));
+                                    ui.radio_value(
+                                        &mut d.support_merge,
+                                        true,
+                                        tr("Add to existing"),
+                                    );
+                                });
                             }
                         });
-                        if d.support == SupportPick::Custom {
-                            ui.horizontal_wrapped(|ui| {
-                                for (k, on) in d.support_dofs.iter_mut().enumerate() {
-                                    ui.checkbox(on, DOF_NAMES[k]);
-                                }
-                            });
-                        }
-                        if matches!(d.support, SupportPick::Fixed | SupportPick::Pinned | SupportPick::Custom) {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.radio_value(&mut d.support_merge, false, tr("Replace"));
-                                ui.radio_value(&mut d.support_merge, true, tr("Add to existing"));
-                            });
-                        }
+                        ui.end_row();
                     });
-                    ui.end_row();
-                });
                 if d.offset.is_some() {
                     ui.label(theme::small(trf!(
                         "Offset along the {} axes, in {}.",
@@ -454,57 +509,92 @@ fn fields(ui: &mut egui::Ui, d: &mut BatchDraft, s: &BatchSummary, m: &EditModel
             .id_salt((salt, "plates"))
             .default_open(true)
             .show(ui, |ui| {
-                egui::Grid::new((salt, "pgrid")).num_columns(2).striped(true).show(ui, |ui| {
-                    changed_label(ui, "Thickness", d.thickness.is_some());
-                    num_field(
-                        ui,
-                        &mut d.thickness,
-                        s.plate_thickness,
-                        DEFAULT_THICKNESS,
-                        |v| format!("{} {}", fmt_num(units.to_display(Quantity::Length, v)), units.label(Quantity::Length)),
-                        |v| unit_drag(v, units, Quantity::Length).speed(0.001 * units.factor(Quantity::Length)).range(1e-6..=100.0),
-                    );
-                    ui.end_row();
-                    changed_label(ui, "Material", d.plate_material.is_some());
-                    let text = match d.plate_material {
-                        Some(v) => name_of_plate_mat(m, v),
-                        None => common_text(s.plate_material, |v| name_of_plate_mat(m, v)),
-                    };
-                    ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt((salt, "pmat")).selected_text(text).show_ui(ui, |ui| {
-                            if ui.selectable_label(d.plate_material == Some(None), tr("(default)")).clicked() {
-                                d.plate_material = Some(None);
-                            }
-                            for x in m.materials() {
-                                if ui.selectable_label(d.plate_material == Some(Some(x.id.0)), &x.name).clicked() {
-                                    d.plate_material = Some(Some(x.id.0));
-                                }
+                egui::Grid::new((salt, "pgrid"))
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        changed_label(ui, "Thickness", d.thickness.is_some());
+                        num_field(
+                            ui,
+                            &mut d.thickness,
+                            s.plate_thickness,
+                            DEFAULT_THICKNESS,
+                            |v| {
+                                format!(
+                                    "{} {}",
+                                    fmt_num(units.to_display(Quantity::Length, v)),
+                                    units.label(Quantity::Length)
+                                )
+                            },
+                            |v| {
+                                unit_drag(v, units, Quantity::Length)
+                                    .speed(0.001 * units.factor(Quantity::Length))
+                                    .range(1e-6..=100.0)
+                            },
+                        );
+                        ui.end_row();
+                        changed_label(ui, "Material", d.plate_material.is_some());
+                        let text = match d.plate_material {
+                            Some(v) => name_of_plate_mat(m, v),
+                            None => common_text(s.plate_material, |v| name_of_plate_mat(m, v)),
+                        };
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt((salt, "pmat"))
+                                .selected_text(text)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(
+                                            d.plate_material == Some(None),
+                                            tr("(default)"),
+                                        )
+                                        .clicked()
+                                    {
+                                        d.plate_material = Some(None);
+                                    }
+                                    for x in m.materials() {
+                                        if ui
+                                            .selectable_label(
+                                                d.plate_material == Some(Some(x.id.0)),
+                                                &x.name,
+                                            )
+                                            .clicked()
+                                        {
+                                            d.plate_material = Some(Some(x.id.0));
+                                        }
+                                    }
+                                });
+                            if d.plate_material.is_some() && keep_btn(ui) {
+                                d.plate_material = None;
                             }
                         });
-                        if d.plate_material.is_some() && keep_btn(ui) {
-                            d.plate_material = None;
-                        }
-                    });
-                    ui.end_row();
-                    changed_label(ui, "Plate type", d.plate_kind.is_some());
-                    let text = match d.plate_kind {
-                        Some(k) => trs(k.label()).to_string(),
-                        None => common_text(s.plate_kind, |k| trs(k.label()).to_string()),
-                    };
-                    ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt((salt, "pkind")).selected_text(text).show_ui(ui, |ui| {
-                            for k in PlateKind::ALL {
-                                if ui.selectable_label(d.plate_kind == Some(k), trs(k.label())).clicked() {
-                                    d.plate_kind = Some(k);
-                                }
+                        ui.end_row();
+                        changed_label(ui, "Plate type", d.plate_kind.is_some());
+                        let text = match d.plate_kind {
+                            Some(k) => trs(k.label()).to_string(),
+                            None => common_text(s.plate_kind, |k| trs(k.label()).to_string()),
+                        };
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt((salt, "pkind"))
+                                .selected_text(text)
+                                .show_ui(ui, |ui| {
+                                    for k in PlateKind::ALL {
+                                        if ui
+                                            .selectable_label(
+                                                d.plate_kind == Some(k),
+                                                trs(k.label()),
+                                            )
+                                            .clicked()
+                                        {
+                                            d.plate_kind = Some(k);
+                                        }
+                                    }
+                                });
+                            if d.plate_kind.is_some() && keep_btn(ui) {
+                                d.plate_kind = None;
                             }
                         });
-                        if d.plate_kind.is_some() && keep_btn(ui) {
-                            d.plate_kind = None;
-                        }
+                        ui.end_row();
                     });
-                    ui.end_row();
-                });
             });
     }
 }
@@ -525,8 +615,16 @@ impl ViewportApp {
     }
 
     /// Apply a batch to `t` as one undo step.  `Ok(message)`.
-    pub(crate) fn apply_batch_edit(&mut self, t: &Matched, d: &BatchDraft) -> Result<String, String> {
-        let model = self.project.model.as_ref().ok_or_else(|| tr("No model loaded").to_string())?;
+    pub(crate) fn apply_batch_edit(
+        &mut self,
+        t: &Matched,
+        d: &BatchDraft,
+    ) -> Result<String, String> {
+        let model = self
+            .project
+            .model
+            .as_ref()
+            .ok_or_else(|| tr("No model loaded").to_string())?;
         let e = d.to_edit(model.settings());
         if e.is_empty() {
             return Err(tr("Nothing to change — edit a field first").to_string());
@@ -546,7 +644,9 @@ impl ViewportApp {
             rep.changed_plates
         );
         if !self.commit_edit(m, label.clone()) {
-            return Err(tr("Computation running — editing is locked (cancel to unlock)").to_string());
+            return Err(
+                tr("Computation running — editing is locked (cancel to unlock)").to_string(),
+            );
         }
         let mut msg = label.clone();
         if !rep.skipped_tapered.is_empty() {
@@ -575,7 +675,9 @@ impl ViewportApp {
 /// Inspector panel for a multiple selection: common properties.
 pub(crate) fn show_multi_panel(app: &mut ViewportApp, ui: &mut egui::Ui, set: &SelectionSet) {
     let t = matched_of(set);
-    let Some(s) = app.batch_summary(&t) else { return };
+    let Some(s) = app.batch_summary(&t) else {
+        return;
+    };
     let key = key_of(&t, 0);
     if app.batch.insp_key != key {
         app.batch.insp_key = key;
@@ -591,16 +693,28 @@ pub(crate) fn show_multi_panel(app: &mut ViewportApp, ui: &mut egui::Ui, set: &S
     let mut apply = false;
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(dirty, egui::Button::new(trf!("Apply to {} object(s)", "应用到 {} 个对象", set.len())))
-            .on_hover_text(tr("Write the edited fields to the whole selection (single undo step)"))
+            .add_enabled(
+                dirty,
+                egui::Button::new(trf!("Apply to {} object(s)", "应用到 {} 个对象", set.len())),
+            )
+            .on_hover_text(tr(
+                "Write the edited fields to the whole selection (single undo step)",
+            ))
             .clicked()
         {
             apply = true;
         }
-        if ui.add_enabled(dirty, egui::Button::new(tr("Discard changes"))).clicked() {
+        if ui
+            .add_enabled(dirty, egui::Button::new(tr("Discard changes")))
+            .clicked()
+        {
             d = BatchDraft::default();
         }
-        if ui.button(tr("Batch Modify…")).on_hover_text(tr("Filter within the selection, preview and apply")).clicked() {
+        if ui
+            .button(tr("Batch Modify…"))
+            .on_hover_text(tr("Filter within the selection, preview and apply"))
+            .clicked()
+        {
             app.open_batch_dialog();
         }
     });
@@ -613,62 +727,97 @@ pub(crate) fn show_multi_panel(app: &mut ViewportApp, ui: &mut egui::Ui, set: &S
     app.batch.insp = d;
 }
 
-fn dialog_body(ui: &mut egui::Ui, dl: &mut BatchDialog, app: &ViewportApp, sel: &Matched, units: UnitSystem) -> Matched {
-    let Some(m) = app.project.model.as_ref() else { return Matched::default() };
+fn dialog_body(
+    ui: &mut egui::Ui,
+    dl: &mut BatchDialog,
+    app: &ViewportApp,
+    sel: &Matched,
+    units: UnitSystem,
+) -> Matched {
+    let Some(m) = app.project.model.as_ref() else {
+        return Matched::default();
+    };
     ui.strong(tr("Filter within the selection"));
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut dl.want_nodes, tr("Nodes"));
         ui.checkbox(&mut dl.want_members, tr("Elements"));
         ui.checkbox(&mut dl.want_plates, tr("Plates"));
     });
-    egui::Grid::new("batch_filter").num_columns(2).striped(true).show(ui, |ui| {
-        ui.checkbox(&mut dl.use_material, tr("Material"));
-        ui.add_enabled_ui(dl.use_material, |ui| {
-            egui::ComboBox::from_id_salt("batch_f_mat").selected_text(name_of_mat(m, dl.material)).show_ui(ui, |ui| {
-                ui.selectable_value(&mut dl.material, None, tr("(none assigned)"));
-                for x in m.materials() {
-                    ui.selectable_value(&mut dl.material, Some(x.id), &x.name);
-                }
+    egui::Grid::new("batch_filter")
+        .num_columns(2)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.checkbox(&mut dl.use_material, tr("Material"));
+            ui.add_enabled_ui(dl.use_material, |ui| {
+                egui::ComboBox::from_id_salt("batch_f_mat")
+                    .selected_text(name_of_mat(m, dl.material))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut dl.material, None, tr("(none assigned)"));
+                        for x in m.materials() {
+                            ui.selectable_value(&mut dl.material, Some(x.id), &x.name);
+                        }
+                    });
             });
-        });
-        ui.end_row();
-        ui.checkbox(&mut dl.use_section, tr("Section"));
-        ui.add_enabled_ui(dl.use_section, |ui| {
-            let text = dl.section.map(|s| name_of_sec(m, Some(s))).unwrap_or_else(|| tr("(choose)").to_string());
-            egui::ComboBox::from_id_salt("batch_f_sec").selected_text(text).show_ui(ui, |ui| {
-                for x in m.sections() {
-                    ui.selectable_value(&mut dl.section, Some(x.id), &x.name);
-                }
+            ui.end_row();
+            ui.checkbox(&mut dl.use_section, tr("Section"));
+            ui.add_enabled_ui(dl.use_section, |ui| {
+                let text = dl
+                    .section
+                    .map(|s| name_of_sec(m, Some(s)))
+                    .unwrap_or_else(|| tr("(choose)").to_string());
+                egui::ComboBox::from_id_salt("batch_f_sec")
+                    .selected_text(text)
+                    .show_ui(ui, |ui| {
+                        for x in m.sections() {
+                            ui.selectable_value(&mut dl.section, Some(x.id), &x.name);
+                        }
+                    });
             });
-        });
-        ui.end_row();
-        ui.checkbox(&mut dl.use_group, tr("Structure group"));
-        ui.add_enabled_ui(dl.use_group, |ui| {
-            let text = if dl.group.is_empty() { tr("(choose)").to_string() } else { dl.group.clone() };
-            egui::ComboBox::from_id_salt("batch_f_grp").selected_text(text).show_ui(ui, |ui| {
-                for g in &m.construction().structure_groups {
-                    ui.selectable_value(&mut dl.group, g.name.clone(), &g.name);
-                }
+            ui.end_row();
+            ui.checkbox(&mut dl.use_group, tr("Structure group"));
+            ui.add_enabled_ui(dl.use_group, |ui| {
+                let text = if dl.group.is_empty() {
+                    tr("(choose)").to_string()
+                } else {
+                    dl.group.clone()
+                };
+                egui::ComboBox::from_id_salt("batch_f_grp")
+                    .selected_text(text)
+                    .show_ui(ui, |ui| {
+                        for g in &m.construction().structure_groups {
+                            ui.selectable_value(&mut dl.group, g.name.clone(), &g.name);
+                        }
+                    });
             });
-        });
-        ui.end_row();
-        ui.checkbox(&mut dl.use_thickness, tr("Plate thickness"));
-        ui.add_enabled_ui(dl.use_thickness, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(unit_drag(&mut dl.thickness, units, Quantity::Length).speed(0.001 * units.factor(Quantity::Length)).range(0.0..=100.0));
-                ui.label(tr("±"));
-                ui.add(unit_drag(&mut dl.thickness_tol, units, Quantity::Length).speed(1e-6 * units.factor(Quantity::Length)).range(0.0..=1.0));
-                if ui
-                    .add_enabled(dl.thickness_tol != DEFAULT_THICKNESS_TOL, egui::Button::new(tr("Reset")).small())
-                    .on_hover_text(tr("Reset to the default"))
-                    .clicked()
-                {
-                    dl.thickness_tol = DEFAULT_THICKNESS_TOL;
-                }
+            ui.end_row();
+            ui.checkbox(&mut dl.use_thickness, tr("Plate thickness"));
+            ui.add_enabled_ui(dl.use_thickness, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        unit_drag(&mut dl.thickness, units, Quantity::Length)
+                            .speed(0.001 * units.factor(Quantity::Length))
+                            .range(0.0..=100.0),
+                    );
+                    ui.label(tr("±"));
+                    ui.add(
+                        unit_drag(&mut dl.thickness_tol, units, Quantity::Length)
+                            .speed(1e-6 * units.factor(Quantity::Length))
+                            .range(0.0..=1.0),
+                    );
+                    if ui
+                        .add_enabled(
+                            dl.thickness_tol != DEFAULT_THICKNESS_TOL,
+                            egui::Button::new(tr("Reset")).small(),
+                        )
+                        .on_hover_text(tr("Reset to the default"))
+                        .clicked()
+                    {
+                        dl.thickness_tol = DEFAULT_THICKNESS_TOL;
+                    }
+                });
             });
+            ui.end_row();
         });
-        ui.end_row();
-    });
     ui.label(theme::small(tr(
         "Every ticked criterion must hold; a criterion that does not apply to a kind excludes it (e.g. Section keeps only members).",
     )));
@@ -706,7 +855,9 @@ fn dialog_body(ui: &mut egui::Ui, dl: &mut BatchDialog, app: &ViewportApp, sel: 
 }
 
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
-    let Some(mut dl) = app.batch.dialog.take() else { return };
+    let Some(mut dl) = app.batch.dialog.take() else {
+        return;
+    };
     let units = app.display_units();
     let sel = matched_of(&app.selected);
     let locked = app.edit_locked();
@@ -739,11 +890,18 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 let can = !locked && !targets.is_empty() && dl.draft != BatchDraft::default();
-                if ui.add_enabled(can, egui::Button::new(tr("Apply"))).on_hover_text(tr("Single undo step")).clicked() {
+                if ui
+                    .add_enabled(can, egui::Button::new(tr("Apply")))
+                    .on_hover_text(tr("Single undo step"))
+                    .clicked()
+                {
                     apply = true;
                 }
                 if ui
-                    .add_enabled(!targets.is_empty(), egui::Button::new(tr("Select filtered")))
+                    .add_enabled(
+                        !targets.is_empty(),
+                        egui::Button::new(tr("Select filtered")),
+                    )
                     .on_hover_text(tr("Make the filtered objects the selection"))
                     .clicked()
                 {
@@ -765,9 +923,18 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }
     }
     if select_only {
-        let mut states: Vec<SelectionState> = targets.nodes.iter().map(|&n| SelectionState::Node(n)).collect();
+        let mut states: Vec<SelectionState> = targets
+            .nodes
+            .iter()
+            .map(|&n| SelectionState::Node(n))
+            .collect();
         states.extend(targets.members.iter().map(|&e| SelectionState::Member(e)));
-        states.extend(targets.plates.iter().map(|&p| SelectionState::Plate(viewport_poc::selection::PlateId(p))));
+        states.extend(
+            targets
+                .plates
+                .iter()
+                .map(|&p| SelectionState::Plate(viewport_poc::selection::PlateId(p))),
+        );
         app.selected.clear();
         app.selected.extend_states(states);
     }
@@ -787,7 +954,14 @@ pub(crate) fn context_menu_item(app: &mut ViewportApp, ui: &mut egui::Ui, target
         return;
     }
     ui.separator();
-    if ui.button(trf!("Batch Modify ({})…", "批量修改（{}）…", app.selected.len())).clicked() {
+    if ui
+        .button(trf!(
+            "Batch Modify ({})…",
+            "批量修改（{}）…",
+            app.selected.len()
+        ))
+        .clicked()
+    {
         app.open_batch_dialog();
         ui.close();
     }
@@ -807,14 +981,40 @@ fn demo_model() -> Option<EditModel> {
     for k in 0..nz {
         for j in 0..ny {
             for i in 0..nx {
-                id.push(m.add_node(i as f64 * sx, j as f64 * sy, k as f64 * sz).ok()?);
+                id.push(
+                    m.add_node(i as f64 * sx, j as f64 * sy, k as f64 * sz)
+                        .ok()?,
+                );
             }
         }
     }
     let at = |i: usize, j: usize, k: usize| id[(k * ny + j) * nx + i];
-    let q345 = m.add_material(MaterialProp::user(MaterialId(1), "Q345", 2.06e11, 0.3, 7850.0)).ok()?;
-    let c40 = m.add_material(MaterialProp::user(MaterialId(2), "C40", 3.25e10, 0.2, 2500.0)).ok()?;
-    let h = |h: f64, b: f64| SectionShape::User(UserShape::I { h, b, tw: 0.012, tf: 0.02 });
+    let q345 = m
+        .add_material(MaterialProp::user(
+            MaterialId(1),
+            "Q345",
+            2.06e11,
+            0.3,
+            7850.0,
+        ))
+        .ok()?;
+    let c40 = m
+        .add_material(MaterialProp::user(
+            MaterialId(2),
+            "C40",
+            3.25e10,
+            0.2,
+            2500.0,
+        ))
+        .ok()?;
+    let h = |h: f64, b: f64| {
+        SectionShape::User(UserShape::I {
+            h,
+            b,
+            tw: 0.012,
+            tf: 0.02,
+        })
+    };
     let col = m.add_section("H400x300", h(0.4, 0.3)).ok()?;
     let b1 = m.add_section("H500x250", h(0.5, 0.25)).ok()?;
     let b2 = m.add_section("H600x300", h(0.6, 0.3)).ok()?;
@@ -841,14 +1041,36 @@ fn demo_model() -> Option<EditModel> {
     m.assign_properties(&cols, Some(q345), Some(col)).ok()?;
     m.assign_properties(&bx, Some(q345), Some(b1)).ok()?;
     m.assign_properties(&by, Some(q345), Some(b2)).ok()?;
-    m.change_member_params(&by, &ElementParamChange { beta: Some(90.0), ..Default::default() }).ok()?;
+    m.change_member_params(
+        &by,
+        &ElementParamChange {
+            beta: Some(90.0),
+            ..Default::default()
+        },
+    )
+    .ok()?;
     // Pinned (Rz) beam ends on the first-floor X beams → releases differ.
     let pin = [false, false, true, false, false, true];
-    m.change_member_params(&bx[..9], &ElementParamChange { releases: Some(pin), ..Default::default() }).ok()?;
+    m.change_member_params(
+        &bx[..9],
+        &ElementParamChange {
+            releases: Some(pin),
+            ..Default::default()
+        },
+    )
+    .ok()?;
     let mut plates = vec![];
     for j in 0..ny - 1 {
         for i in 0..nx - 1 {
-            plates.push(m.add_plate(&[at(i, j, 1), at(i + 1, j, 1), at(i + 1, j + 1, 1), at(i, j + 1, 1)]).ok()?);
+            plates.push(
+                m.add_plate(&[
+                    at(i, j, 1),
+                    at(i + 1, j, 1),
+                    at(i + 1, j + 1, 1),
+                    at(i, j + 1, 1),
+                ])
+                .ok()?,
+            );
         }
     }
     m.edit_plates(|d| {
@@ -860,7 +1082,11 @@ fn demo_model() -> Option<EditModel> {
     .ok()?;
     for j in 0..ny {
         for i in 0..nx {
-            let spec = if i == 0 || i == nx - 1 { SupportSpec::fixed() } else { SupportSpec::pinned() };
+            let spec = if i == 0 || i == nx - 1 {
+                SupportSpec::fixed()
+            } else {
+                SupportSpec::pinned()
+            };
             m.set_support(at(i, j, 0), spec).ok()?;
         }
     }
@@ -873,7 +1099,9 @@ fn demo_model() -> Option<EditModel> {
 /// filter and a β edit), `after` (the dialog applied).
 #[cfg(debug_assertions)]
 pub fn apply_demo(app: &mut ViewportApp) {
-    let Ok(v) = std::env::var("NX_BATCH_DEMO") else { return };
+    let Ok(v) = std::env::var("NX_BATCH_DEMO") else {
+        return;
+    };
     let Some(m) = demo_model() else { return };
     app.project.load_model("batch-demo".into(), m);
     app.rebuild_scene();
@@ -882,26 +1110,58 @@ pub fn apply_demo(app: &mut ViewportApp) {
     app.inspector_collapsed = false;
     app.module = super::super::module::WorkModule::Model;
     let m = app.project.model.as_ref().expect("loaded");
-    let members: Vec<SelectionState> = m.members().iter().map(|e| SelectionState::Member(e.id)).collect();
+    let members: Vec<SelectionState> = m
+        .members()
+        .iter()
+        .map(|e| SelectionState::Member(e.id))
+        .collect();
     let mut states = members.clone();
     match v.as_str() {
         "members" => {}
         _ => {
-            states = m.nodes().iter().filter(|n| n.z == 0.0).take(6).map(|n| SelectionState::Node(n.id)).collect();
+            states = m
+                .nodes()
+                .iter()
+                .filter(|n| n.z == 0.0)
+                .take(6)
+                .map(|n| SelectionState::Node(n.id))
+                .collect();
             states.extend(members.iter().take(16).copied());
-            states.extend(m.plates().plates.iter().map(|p| SelectionState::Plate(viewport_poc::selection::PlateId(p.id))));
+            states.extend(
+                m.plates()
+                    .plates
+                    .iter()
+                    .map(|p| SelectionState::Plate(viewport_poc::selection::PlateId(p.id))),
+            );
         }
     }
     if v == "dialog" || v == "after" {
-        states = m.members().iter().map(|e| SelectionState::Member(e.id)).collect();
-        states.extend(m.plates().plates.iter().map(|p| SelectionState::Plate(viewport_poc::selection::PlateId(p.id))));
+        states = m
+            .members()
+            .iter()
+            .map(|e| SelectionState::Member(e.id))
+            .collect();
+        states.extend(
+            m.plates()
+                .plates
+                .iter()
+                .map(|p| SelectionState::Plate(viewport_poc::selection::PlateId(p.id))),
+        );
     }
-    let b2 = m.sections().iter().find(|s| s.name == "H600x300").map(|s| s.id);
+    let b2 = m
+        .sections()
+        .iter()
+        .find(|s| s.name == "H600x300")
+        .map(|s| s.id);
     app.selected.clear();
     app.selected.extend_states(states);
     if v == "mixed" {
         app.batch.insp_key = key_of(&matched_of(&app.selected), 0);
-        app.batch.insp = BatchDraft { beta: Some(0.0), thickness: Some(0.22), ..Default::default() };
+        app.batch.insp = BatchDraft {
+            beta: Some(0.0),
+            thickness: Some(0.22),
+            ..Default::default()
+        };
     }
     if v == "dialog" || v == "after" {
         let mut dl = BatchDialog {
@@ -914,7 +1174,11 @@ pub fn apply_demo(app: &mut ViewportApp) {
         dl.draft.releases[5] = Some(true);
         if v == "after" {
             let sel = matched_of(&app.selected);
-            let t = bt::filter_targets(app.project.model.as_ref().expect("loaded"), &sel, &dl.filter());
+            let t = bt::filter_targets(
+                app.project.model.as_ref().expect("loaded"),
+                &sel,
+                &dl.filter(),
+            );
             match app.apply_batch_edit(&t, &dl.draft) {
                 Ok(r) => {
                     dl.report = Some(r);
@@ -944,14 +1208,28 @@ mod tests {
                 let rest = &src[i + pat.len()..];
                 let end = rest.find('"').unwrap();
                 let lit = &rest[..end];
-                if lit.chars().any(|c| c.is_ascii_alphabetic()) && viewport_poc::i18n::zh(lit).is_none() {
+                if lit.chars().any(|c| c.is_ascii_alphabetic())
+                    && viewport_poc::i18n::zh(lit).is_none()
+                {
                     missing.push(lit.to_string());
                 }
             }
         }
         let mut extra: Vec<&str> = vec![
-            "Material", "Section", "β angle", "Releases i", "Releases j", "Move by", "Support", "Thickness", "Plate type",
-            "Batch Modify", "Fixed", "Pinned", "Free", "Custom",
+            "Material",
+            "Section",
+            "β angle",
+            "Releases i",
+            "Releases j",
+            "Move by",
+            "Support",
+            "Thickness",
+            "Plate type",
+            "Batch Modify",
+            "Fixed",
+            "Pinned",
+            "Free",
+            "Custom",
         ];
         extra.extend(SupportPick::ALL.iter().map(|p| p.label()));
         for s in extra {
@@ -969,13 +1247,28 @@ mod tests {
             coord_mode: viewport_poc::ucs::CoordMode::Ucs,
             ..Default::default()
         };
-        let d = BatchDraft { offset: Some([1.0, 0.0, 0.0]), support: SupportPick::Pinned, support_merge: true, ..Default::default() };
+        let d = BatchDraft {
+            offset: Some([1.0, 0.0, 0.0]),
+            support: SupportPick::Pinned,
+            support_merge: true,
+            ..Default::default()
+        };
         let e = d.to_edit(&st);
         let g = e.node_offset.unwrap();
         // UCS x rotated 90° about Z → global +Y; no origin shift for vectors.
-        assert!(g[0].abs() < 1e-12 && (g[1] - 1.0).abs() < 1e-12 && g[2].abs() < 1e-12, "{g:?}");
-        assert_eq!(e.node_support, Some(SupportChange::Merge(SupportSpec::pinned())));
-        let d = BatchDraft { offset: Some([0.0; 3]), support: SupportPick::Clear, ..Default::default() };
+        assert!(
+            g[0].abs() < 1e-12 && (g[1] - 1.0).abs() < 1e-12 && g[2].abs() < 1e-12,
+            "{g:?}"
+        );
+        assert_eq!(
+            e.node_support,
+            Some(SupportChange::Merge(SupportSpec::pinned()))
+        );
+        let d = BatchDraft {
+            offset: Some([0.0; 3]),
+            support: SupportPick::Clear,
+            ..Default::default()
+        };
         let e = d.to_edit(&st);
         assert_eq!(e.node_offset, None, "a zero offset is no change");
         assert_eq!(e.node_support, Some(SupportChange::Clear));
@@ -1003,11 +1296,34 @@ mod tests {
     #[test]
     fn apply_is_one_undo_step_and_undo_restores_bit_identical_model() {
         let mut app = app_grid();
-        let before = viewport_poc::persistence::serialize_project(app.project.model.as_ref().unwrap()).unwrap();
+        let before =
+            viewport_poc::persistence::serialize_project(app.project.model.as_ref().unwrap())
+                .unwrap();
         let fp = app.project.model.as_ref().unwrap().fingerprint();
-        let members: Vec<MemberId> = app.project.model.as_ref().unwrap().members().iter().map(|e| e.id).collect();
-        let nodes: Vec<NodeId> = app.project.model.as_ref().unwrap().nodes().iter().take(10).map(|n| n.id).collect();
-        let t = Matched { members, nodes, plates: vec![] };
+        let members: Vec<MemberId> = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .members()
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        let nodes: Vec<NodeId> = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .nodes()
+            .iter()
+            .take(10)
+            .map(|n| n.id)
+            .collect();
+        let t = Matched {
+            members,
+            nodes,
+            plates: vec![],
+        };
         let d = BatchDraft {
             beta: Some(45.0),
             releases: [None, None, Some(true), None, None, None],
@@ -1022,14 +1338,21 @@ mod tests {
         app.do_undo();
         let m = app.project.model.as_ref().unwrap();
         assert_eq!(m.fingerprint(), fp);
-        assert_eq!(viewport_poc::persistence::serialize_project(m).unwrap(), before);
+        assert_eq!(
+            viewport_poc::persistence::serialize_project(m).unwrap(),
+            before
+        );
         // A no-change batch records nothing.
         app.do_redo();
         let fp2 = app.project.model.as_ref().unwrap().fingerprint();
         app.apply_batch_edit(&t, &d).unwrap();
         assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp2);
         app.do_undo();
-        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp, "the no-op batch added no undo step");
+        assert_eq!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            fp,
+            "the no-op batch added no undo step"
+        );
     }
 
     #[test]
@@ -1039,8 +1362,14 @@ mod tests {
         assert!(app.edit_locked());
         let fp = app.project.model.as_ref().unwrap().fingerprint();
         let depth = app.history.undo_depth();
-        let t = Matched { members: vec![app.project.model.as_ref().unwrap().members()[0].id], ..Default::default() };
-        let d = BatchDraft { beta: Some(90.0), ..Default::default() };
+        let t = Matched {
+            members: vec![app.project.model.as_ref().unwrap().members()[0].id],
+            ..Default::default()
+        };
+        let d = BatchDraft {
+            beta: Some(90.0),
+            ..Default::default()
+        };
         assert!(app.apply_batch_edit(&t, &d).is_err());
         assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp);
         assert_eq!(app.history.undo_depth(), depth);
@@ -1077,7 +1406,12 @@ mod tests {
         let t0 = std::time::Instant::now();
         let _ = app.batch_summary(&t).unwrap();
         let t_cached = t0.elapsed();
-        let d = BatchDraft { beta: Some(30.0), releases: [None, None, Some(true), None, None, None], offset: Some([0.0, 0.0, 0.1]), ..Default::default() };
+        let d = BatchDraft {
+            beta: Some(30.0),
+            releases: [None, None, Some(true), None, None, None],
+            offset: Some([0.0, 0.0, 0.1]),
+            ..Default::default()
+        };
         // Breakdown: clone + batch (this round) vs the shared commit path
         // (undo record + result invalidation + scene rebuild, as for every edit).
         let e = d.to_edit(app.project.model.as_ref().unwrap().settings());
@@ -1096,19 +1430,48 @@ mod tests {
         let t_apply = t0.elapsed();
         println!(
             "BATCH-TIME objects={} summary={:?} cached={:?} clone={:?} batch={:?} commit(scene rebuild)={:?} total apply={:?}",
-            s.members + s.nodes, t_sum, t_cached, t_clone, t_batch, t_commit, t_apply
+            s.members + s.nodes,
+            t_sum,
+            t_cached,
+            t_clone,
+            t_batch,
+            t_commit,
+            t_apply
         );
     }
 
     #[test]
     fn summary_cache_follows_model_revision() {
         let mut app = app_grid();
-        let ids: Vec<MemberId> = app.project.model.as_ref().unwrap().members().iter().take(3).map(|e| e.id).collect();
-        let t = Matched { members: ids, ..Default::default() };
+        let ids: Vec<MemberId> = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .members()
+            .iter()
+            .take(3)
+            .map(|e| e.id)
+            .collect();
+        let t = Matched {
+            members: ids,
+            ..Default::default()
+        };
         let s = app.batch_summary(&t).unwrap();
         assert_eq!(s.member_beta, Common::Same(0.0));
-        app.apply_batch_edit(&t, &BatchDraft { beta: Some(30.0), ..Default::default() }).unwrap();
+        app.apply_batch_edit(
+            &t,
+            &BatchDraft {
+                beta: Some(30.0),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let s = app.batch_summary(&t).unwrap();
-        assert!(matches!(s.member_beta, Common::Same(b) if (b - 30.0).abs() < 1e-6), "{:?}", s.member_beta);
+        assert!(
+            matches!(s.member_beta, Common::Same(b) if (b - 30.0).abs() < 1e-6),
+            "{:?}",
+            s.member_beta
+        );
     }
 }

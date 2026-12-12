@@ -278,7 +278,10 @@ pub fn gb706_i_designations() -> Vec<String> {
 
 /// Standard short names of every GB/T 706 channel (`[5` … `[40c`).
 pub fn gb706_channel_designations() -> Vec<String> {
-    GB_CHANNEL_ROWS.iter().map(|r| format!("[{}", r.name)).collect()
+    GB_CHANNEL_ROWS
+        .iter()
+        .map(|r| format!("[{}", r.name))
+        .collect()
 }
 
 /// Standard names of every GB/T 706 equal angle (`∠20×3` …).
@@ -304,7 +307,15 @@ fn shift(section: Section, dx: f64, dy: f64) -> Section {
 }
 
 /// Tapered (1:6) I-beam outline centred on the origin.  Inputs in metres.
-pub fn gb_tapered_i_outline(h: f64, b: f64, d: f64, t: f64, r: f64, r1: f64, slope_deg: f64) -> Section {
+pub fn gb_tapered_i_outline(
+    h: f64,
+    b: f64,
+    d: f64,
+    t: f64,
+    r: f64,
+    r1: f64,
+    slope_deg: f64,
+) -> Section {
     let s = TaperedFlangeISection::new(h, b, t, d, r, r1, slope_deg, 12).build();
     shift(s, -b / 2.0, -h / 2.0)
 }
@@ -404,7 +415,12 @@ mod tests {
     }
 
     fn report(errs: Vec<String>) {
-        assert!(errs.is_empty(), "{} deviations:\n{}", errs.len(), errs.join("\n"));
+        assert!(
+            errs.is_empty(),
+            "{} deviations:\n{}",
+            errs.len(),
+            errs.join("\n")
+        );
     }
 
     fn rel(a: f64, b: f64) -> f64 {
@@ -421,21 +437,61 @@ mod tests {
             let p = props(&s.build());
             let a_formula =
                 (r.h * r.d + 2.0 * r.t * (r.b - r.d) + 0.577 * (r.r * r.r - r.r1 * r.r1)) / 100.0;
-            check!(errs, rel(r.a, a_formula) < 0.002, "I{} table A vs Table 4 formula", r.name);
+            check!(
+                errs,
+                rel(r.a, a_formula) < 0.002,
+                "I{} table A vs Table 4 formula",
+                r.name
+            );
             let e_a = rel(p.a, r.a);
             check!(errs, e_a < 0.01, "I{} A {:.3} vs {}", r.name, p.a, r.a);
             let wx = p.ix / (r.h / 20.0);
             let rx = (p.ix / p.a).sqrt();
             if !r.dagger_x {
-                check!(errs, rel(p.ix, r.ix) < 0.015, "I{} Ix {:.1} vs {}", r.name, p.ix, r.ix);
-                check!(errs, rel(wx, r.wx) < 0.015, "I{} Wx {:.1} vs {}", r.name, wx, r.wx);
-                check!(errs, rel(rx, r.rx) < 0.015, "I{} ix {:.3} vs {}", r.name, rx, r.rx);
+                check!(
+                    errs,
+                    rel(p.ix, r.ix) < 0.015,
+                    "I{} Ix {:.1} vs {}",
+                    r.name,
+                    p.ix,
+                    r.ix
+                );
+                check!(
+                    errs,
+                    rel(wx, r.wx) < 0.015,
+                    "I{} Wx {:.1} vs {}",
+                    r.name,
+                    wx,
+                    r.wx
+                );
+                check!(
+                    errs,
+                    rel(rx, r.rx) < 0.015,
+                    "I{} ix {:.3} vs {}",
+                    r.name,
+                    rx,
+                    r.rx
+                );
                 worst = worst.max(rel(p.ix, r.ix));
             }
             if !r.dagger_y {
-                check!(errs, rel(p.iy, r.iy) < 0.02, "I{} Iy {:.1} vs {}", r.name, p.iy, r.iy);
+                check!(
+                    errs,
+                    rel(p.iy, r.iy) < 0.02,
+                    "I{} Iy {:.1} vs {}",
+                    r.name,
+                    p.iy,
+                    r.iy
+                );
                 let wy = p.iy / (r.b / 20.0);
-                check!(errs, rel(wy, r.wy) < 0.02, "I{} Wy {:.2} vs {}", r.name, wy, r.wy);
+                check!(
+                    errs,
+                    rel(wy, r.wy) < 0.02,
+                    "I{} Wy {:.2} vs {}",
+                    r.name,
+                    wy,
+                    r.wy
+                );
             }
         }
         check!(errs, worst < 0.015, "worst Ix deviation {worst}");
@@ -451,17 +507,62 @@ mod tests {
             let p = props(&s.build());
             let a_formula =
                 (r.h * r.d + 2.0 * r.t * (r.b - r.d) + 0.339 * (r.r * r.r - r.r1 * r.r1)) / 100.0;
-            check!(errs, rel(r.a, a_formula) < 0.002, "[{} table A vs formula", r.name);
-            check!(errs, rel(p.a, r.a) < 0.01, "[{} A {:.3} vs {}", r.name, p.a, r.a);
+            check!(
+                errs,
+                rel(r.a, a_formula) < 0.002,
+                "[{} table A vs formula",
+                r.name
+            );
+            check!(
+                errs,
+                rel(p.a, r.a) < 0.01,
+                "[{} A {:.3} vs {}",
+                r.name,
+                p.a,
+                r.a
+            );
             if !r.dagger_x {
                 let wx = p.ix / (r.h / 20.0);
-                check!(errs, rel(p.ix, r.ix) < 0.015, "[{} Ix {:.1} vs {}", r.name, p.ix, r.ix);
-                check!(errs, rel(wx, r.wx) < 0.015, "[{} Wx {:.1} vs {}", r.name, wx, r.wx);
-                check!(errs, rel((p.ix / p.a).sqrt(), r.rx) < 0.015, "[{} ix", r.name);
+                check!(
+                    errs,
+                    rel(p.ix, r.ix) < 0.015,
+                    "[{} Ix {:.1} vs {}",
+                    r.name,
+                    p.ix,
+                    r.ix
+                );
+                check!(
+                    errs,
+                    rel(wx, r.wx) < 0.015,
+                    "[{} Wx {:.1} vs {}",
+                    r.name,
+                    wx,
+                    r.wx
+                );
+                check!(
+                    errs,
+                    rel((p.ix / p.a).sqrt(), r.rx) < 0.015,
+                    "[{} ix",
+                    r.name
+                );
             }
             if !r.dagger_y {
-                check!(errs, rel(p.iy, r.iy) < 0.025, "[{} Iy {:.2} vs {}", r.name, p.iy, r.iy);
-                check!(errs, (p.cx - r.z0).abs() < 0.03, "[{} Z0 {:.3} vs {}", r.name, p.cx, r.z0);
+                check!(
+                    errs,
+                    rel(p.iy, r.iy) < 0.025,
+                    "[{} Iy {:.2} vs {}",
+                    r.name,
+                    p.iy,
+                    r.iy
+                );
+                check!(
+                    errs,
+                    (p.cx - r.z0).abs() < 0.03,
+                    "[{} Z0 {:.3} vs {}",
+                    r.name,
+                    p.cx,
+                    r.z0
+                );
             }
         }
         report(errs);
@@ -476,15 +577,34 @@ mod tests {
             let p = props(&s.build());
             let a_formula =
                 (r.d * (2.0 * r.b - r.d) + 0.215 * (r.r * r.r - 2.0 * r.r1() * r.r1())) / 100.0;
-            check!(errs, rel(r.a, a_formula) < 0.003, "{key} table A vs formula");
+            check!(
+                errs,
+                rel(r.a, a_formula) < 0.003,
+                "{key} table A vs formula"
+            );
             check!(errs, rel(p.a, r.a) < 0.006, "{key} A {:.3} vs {}", p.a, r.a);
-            check!(errs, rel(p.ix, r.ix) < 0.02, "{key} Ix {:.2} vs {}", p.ix, r.ix);
+            check!(
+                errs,
+                rel(p.ix, r.ix) < 0.02,
+                "{key} Ix {:.2} vs {}",
+                p.ix,
+                r.ix
+            );
             // Centroid distance from the heel (section is centred on the legs).
             let z0 = p.cx + r.b / 20.0;
             // ∠200×24: printed Z0 5.87 breaks the table's own 0.08 cm / 2 mm
             // progression (geometry 5.84); treated as a printed deviation.
-            let z0_tol = if r.b == 200.0 && r.d == 24.0 { 0.035 } else { 0.015 };
-            check!(errs, (z0 - r.z0).abs() < z0_tol, "{key} Z0 {z0:.3} vs {}", r.z0);
+            let z0_tol = if r.b == 200.0 && r.d == 24.0 {
+                0.035
+            } else {
+                0.015
+            };
+            check!(
+                errs,
+                (z0 - r.z0).abs() < z0_tol,
+                "{key} Z0 {z0:.3} vs {}",
+                r.z0
+            );
             let _ = p.cy;
         }
         report(errs);
@@ -494,15 +614,51 @@ mod tests {
     fn gb11263_h_beams_match_table_1() {
         let mut errs: Vec<String> = Vec::new();
         for r in GB_H_ROWS {
-            let s = ISection::from_designation(&r.name()).unwrap_or_else(|| panic!("{} missing", r.name()));
+            let s = ISection::from_designation(&r.name())
+                .unwrap_or_else(|| panic!("{} missing", r.name()));
             let p = props(&s.build());
-            let a_formula = (r.t1 * (r.h - 2.0 * r.t2) + 2.0 * r.b * r.t2 + 0.858 * r.r * r.r) / 100.0;
-            check!(errs, rel(r.a, a_formula) < 0.003, "{} table A {} vs formula {a_formula}", r.name(), r.a);
-            check!(errs, rel(p.a, r.a) < 0.005, "{} A {:.3} vs {}", r.name(), p.a, r.a);
-            check!(errs, rel(p.ix, r.ix) < 0.012, "{} Ix {:.0} vs {}", r.name(), p.ix, r.ix);
-            check!(errs, rel(p.iy, r.iy) < 0.012, "{} Iy {:.1} vs {}", r.name(), p.iy, r.iy);
+            let a_formula =
+                (r.t1 * (r.h - 2.0 * r.t2) + 2.0 * r.b * r.t2 + 0.858 * r.r * r.r) / 100.0;
+            check!(
+                errs,
+                rel(r.a, a_formula) < 0.003,
+                "{} table A {} vs formula {a_formula}",
+                r.name(),
+                r.a
+            );
+            check!(
+                errs,
+                rel(p.a, r.a) < 0.005,
+                "{} A {:.3} vs {}",
+                r.name(),
+                p.a,
+                r.a
+            );
+            check!(
+                errs,
+                rel(p.ix, r.ix) < 0.012,
+                "{} Ix {:.0} vs {}",
+                r.name(),
+                p.ix,
+                r.ix
+            );
+            check!(
+                errs,
+                rel(p.iy, r.iy) < 0.012,
+                "{} Iy {:.1} vs {}",
+                r.name(),
+                p.iy,
+                r.iy
+            );
             let wx = p.ix / (r.h / 20.0);
-            check!(errs, rel(wx, r.wx) < 0.012, "{} Wx {:.0} vs {}", r.name(), wx, r.wx);
+            check!(
+                errs,
+                rel(wx, r.wx) < 0.012,
+                "{} Wx {:.0} vs {}",
+                r.name(),
+                wx,
+                r.wx
+            );
         }
         report(errs);
     }

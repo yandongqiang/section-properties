@@ -106,7 +106,11 @@ pub fn tr(en: &str) -> &str {
 /// `yes`, enum labels or `BEAM` are translated; cells containing an ASCII
 /// digit (numbers, IDs, "CS1 …", user names with numbers) pass through.
 pub fn tr_cell(cell: &str) -> &str {
-    if cell.bytes().any(|b| b.is_ascii_digit()) { cell } else { tr(cell) }
+    if cell.bytes().any(|b| b.is_ascii_digit()) {
+        cell
+    } else {
+        tr(cell)
+    }
 }
 
 /// Owned variant of [`tr`] for `String` labels.
@@ -229,8 +233,23 @@ mod tests {
         let _g = LANG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         set_lang(Lang::Zh);
         for v in [
-            "linear", "estimate", "exact", "Both", "Forward", "Backward", "Del", "BEAM", "taut", "slack",
-            "yes", "no", "auto", "OK", "sym.", "converged", "not converged",
+            "linear",
+            "estimate",
+            "exact",
+            "Both",
+            "Forward",
+            "Backward",
+            "Del",
+            "BEAM",
+            "taut",
+            "slack",
+            "yes",
+            "no",
+            "auto",
+            "OK",
+            "sym.",
+            "converged",
+            "not converged",
         ] {
             assert_ne!(tr(v), v, "{v} has no Chinese entry");
             assert_eq!(tr_cell(v), tr(v));

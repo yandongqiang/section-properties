@@ -472,9 +472,18 @@ mod tests {
         ]);
         let s = Section::new(outer, vec![hole]);
         assert!(s.contains_point(Point::new(4.0, 100.0)), "wall interior");
-        assert!(s.contains_point(Point::new(8.0, 100.0)), "hole edge is material");
-        assert!(s.contains_point(Point::new(8.0, 8.0)), "hole corner is material");
-        assert!(s.contains_point(Point::new(0.0, 100.0)), "outer edge is material");
+        assert!(
+            s.contains_point(Point::new(8.0, 100.0)),
+            "hole edge is material"
+        );
+        assert!(
+            s.contains_point(Point::new(8.0, 8.0)),
+            "hole corner is material"
+        );
+        assert!(
+            s.contains_point(Point::new(0.0, 100.0)),
+            "outer edge is material"
+        );
         assert!(!s.contains_point(Point::new(50.0, 100.0)), "hole interior");
         assert!(!s.contains_point(Point::new(-1.0, 100.0)), "outside");
     }

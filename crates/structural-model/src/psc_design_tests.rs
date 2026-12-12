@@ -18,7 +18,11 @@ fn demo_bridge_design_runs_every_check() {
     let model = p.model.as_ref().unwrap();
     assert!(!r.rows.is_empty());
     for t in 0..=6u8 {
-        assert!(r.rows.iter().any(|x| x.check.table() == t) || t == 5, "table {t} empty; warnings {:?}", r.warnings);
+        assert!(
+            r.rows.iter().any(|x| x.check.table() == t) || t == 5,
+            "table {t} empty; warnings {:?}",
+            r.warnings
+        );
     }
     for k in [
         PscCheck::Flexure,
@@ -34,16 +38,30 @@ fn demo_bridge_design_runs_every_check() {
         PscCheck::ConstructionTension,
         PscCheck::Deflection,
     ] {
-        assert!(r.rows.iter().any(|x| x.check == k), "{k:?} missing; warnings {:?}", r.warnings);
+        assert!(
+            r.rows.iter().any(|x| x.check == k),
+            "{k:?} missing; warnings {:?}",
+            r.warnings
+        );
     }
     // Every element end has a flexure row; ratios finite or flagged.
     let n = model.members().len();
-    assert!(r.rows.iter().filter(|x| x.check == PscCheck::Flexure).count() >= 2 * n);
+    assert!(
+        r.rows
+            .iter()
+            .filter(|x| x.check == PscCheck::Flexure)
+            .count()
+            >= 2 * n
+    );
     for x in &r.rows {
         assert!(x.demand.is_finite() && x.capacity.is_finite(), "{x:?}");
     }
     // Three spans → three deflection rows with L/600 limits 50, 66.7, 50 mm.
-    let d: Vec<&PscRow> = r.rows.iter().filter(|x| x.check == PscCheck::Deflection).collect();
+    let d: Vec<&PscRow> = r
+        .rows
+        .iter()
+        .filter(|x| x.check == PscCheck::Deflection)
+        .collect();
     assert_eq!(d.len(), 3, "{d:?}");
     assert!((d[1].capacity - 40_000.0 / 600.0).abs() < 1e-6);
     // Tendon stress: σpe ≤ 0.75 fpk at least, reported against 0.65 fpk.
@@ -55,7 +73,12 @@ fn demo_bridge_design_runs_every_check() {
     assert!(md.contains("## Flexural strength") && md.contains("| Elem |"));
     let ratios = r.member_ratios();
     assert_eq!(ratios.len(), n);
-    eprintln!("rows {} NG {} warnings {:?}", r.rows.len(), r.n_ng(), r.warnings);
+    eprintln!(
+        "rows {} NG {} warnings {:?}",
+        r.rows.len(),
+        r.n_ng(),
+        r.warnings
+    );
 }
 
 #[test]
@@ -71,7 +94,9 @@ fn flexure_row_matches_a_hand_calculation_of_the_same_section() {
         .filter(|x| x.check == PscCheck::Flexure && x.tag == "+M")
         .max_by(|a, b| a.demand.total_cmp(&b.demand))
         .unwrap();
-    let sec = model.section_prop(SectionId(data.design_sections[0].1)).unwrap();
+    let sec = model
+        .section_prop(SectionId(data.design_sections[0].1))
+        .unwrap();
     let ds = design_section(&sec.shape, false).unwrap();
     let g = ds.gross();
     // The box: ~2.5 m deep, A of the default 1-cell PSC box.
@@ -90,11 +115,23 @@ fn psc_data_round_trips_and_old_files_default() {
     assert_eq!(&back, &m.loads().psc);
     let old: crate::loads::LoadsData = serde_json::from_str("{}").unwrap();
     assert!(old.psc.is_default());
-    assert_eq!(CoeffMirror::default().to_crate(), DesignCoefficients::default());
-    assert_eq!(CoeffMirror::default().fields_mut().len(), DesignCoefficients::provenance().len());
-    assert_eq!(D60Factors::default().clone().fields_mut().len(), D60Factors::provenance().len());
+    assert_eq!(
+        CoeffMirror::default().to_crate(),
+        DesignCoefficients::default()
+    );
+    assert_eq!(
+        CoeffMirror::default().fields_mut().len(),
+        DesignCoefficients::provenance().len()
+    );
+    assert_eq!(
+        D60Factors::default().clone().fields_mut().len(),
+        D60Factors::provenance().len()
+    );
     assert_eq!(grade_fcu("C50"), Some(50.0));
-    assert_eq!(grade_fcu("S355"), None.or(Some(355.0)).filter(|v| *v <= 120.0));
+    assert_eq!(
+        grade_fcu("S355"),
+        None.or(Some(355.0)).filter(|v| *v <= 120.0)
+    );
 }
 
 #[test]
@@ -104,7 +141,10 @@ fn d60_generator_is_idempotent() {
     generate_d60(&mut m).unwrap();
     assert_eq!(m.combinations().len(), n0);
     let p = &m.loads().psc;
-    assert_eq!((p.uls.len(), p.frequent.len(), p.deflection.len()), (2, 2, 2));
+    assert_eq!(
+        (p.uls.len(), p.frequent.len(), p.deflection.len()),
+        (2, 2, 2)
+    );
 }
 
 #[test]
@@ -118,16 +158,19 @@ fn auto_notional_size_from_the_section() {
     assert!(td.h_auto && from.is_none() && td.h_mm == 400.0);
     // Give the members the box section: h = 2A/u (inner factor 1.0 / 0.5).
     let ids: Vec<MemberId> = m.members().iter().map(|x| x.id).collect();
-    m.assign_properties(&ids, None, Some(SectionId(sid))).unwrap();
+    m.assign_properties(&ids, None, Some(SectionId(sid)))
+        .unwrap();
     let mem = m.members()[0].clone();
     let (td, from) = m.construction().member_td(&m, &mem).unwrap();
     assert_eq!(from, Some(sid));
     assert!((td.h_mm - ds.notional_thickness(1.0)).abs() < 1e-9);
-    m.edit_loads(|l| l.stage.td_materials[0].inner_perimeter_factor = 0.5).unwrap();
+    m.edit_loads(|l| l.stage.td_materials[0].inner_perimeter_factor = 0.5)
+        .unwrap();
     let (td2, _) = m.construction().member_td(&m, &mem).unwrap();
     assert!((td2.h_mm - ds.notional_thickness(0.5)).abs() < 1e-9 && td2.h_mm > td.h_mm);
     // Manual override.
-    m.edit_loads(|l| l.stage.td_materials[0].h_auto = false).unwrap();
+    m.edit_loads(|l| l.stage.td_materials[0].h_auto = false)
+        .unwrap();
     assert_eq!(m.construction().member_td(&m, &mem).unwrap().0.h_mm, 400.0);
     // Old files: h_auto absent → off.
     let t: crate::prestress_data::TdMaterial = serde_json::from_str("{\"name\":\"x\"}").unwrap();
@@ -153,7 +196,11 @@ fn sigma_pc_with_permanent_loads_changes_sigma_l6() {
     // Tendons sag below the centroid in the spans: the dead load relieves
     // the pre-compression at the tendon level → smaller σl6.
     assert!(with < base, "σl6 base {base} with permanent {with}");
-    eprintln!("mean σl6: prestress only {:.2} MPa, + permanent {:.2} MPa", base / 1e6, with / 1e6);
+    eprintln!(
+        "mean σl6: prestress only {:.2} MPa, + permanent {:.2} MPa",
+        base / 1e6,
+        with / 1e6
+    );
 }
 
 /// Debug dump of the demo design (run with `-- --ignored --nocapture`).
@@ -163,15 +210,33 @@ fn dump_demo() {
     let (p, r) = solved();
     let an = p.analysis.as_ref().unwrap();
     for c in &an.combinations {
-        let mx = c.result.displacements.iter().fold(0.0f64, |a, b| a.max(b.abs()));
-        let mn = c.min.as_ref().map_or(0.0, |m| m.displacements.iter().fold(0.0f64, |a, b| a.max(b.abs())));
-        eprintln!("combo {} {} maxdisp {mx:.5} min {mn:.5}", c.combination.0, c.name);
+        let mx = c
+            .result
+            .displacements
+            .iter()
+            .fold(0.0f64, |a, b| a.max(b.abs()));
+        let mn = c.min.as_ref().map_or(0.0, |m| {
+            m.displacements.iter().fold(0.0f64, |a, b| a.max(b.abs()))
+        });
+        eprintln!(
+            "combo {} {} maxdisp {mx:.5} min {mn:.5}",
+            c.combination.0, c.name
+        );
     }
     if let Some(mv) = &an.moving {
         let m = p.model.as_ref().unwrap();
-        let ni = m.nodes().iter().position(|n| (n.x - 50.0).abs() < 1e-6).unwrap();
+        let ni = m
+            .nodes()
+            .iter()
+            .position(|n| (n.x - 50.0).abs() < 1e-6)
+            .unwrap();
         for c in &mv.cases {
-            eprintln!("MV {} uy max {:.6} min {:.6} | node50", c.name, c.max.displacements[6 * ni + 1], c.min.displacements[6 * ni + 1]);
+            eprintln!(
+                "MV {} uy max {:.6} min {:.6} | node50",
+                c.name,
+                c.max.displacements[6 * ni + 1],
+                c.min.displacements[6 * ni + 1]
+            );
         }
         let dl = &an.cases[0].result;
         eprintln!("DL case uy {:.6}", dl.displacements[6 * ni + 1]);
@@ -180,10 +245,26 @@ fn dump_demo() {
         let fm = m.to_frame_model().unwrap();
         let mm = &m.members()[0];
         let (a, b) = (m.node(mm.node_i).unwrap(), m.node(mm.node_j).unwrap());
-        eprintln!("ref {:?} axes {:?} sec iy {} iz {}", mm.ref_vec, fm.member(0).unwrap().local_axes((a.x, a.y, a.z), (b.x, b.y, b.z)).unwrap(), mm.section.iy(), mm.section.iz());
-        eprintln!("case0 sw {} name {}", m.load_cases()[0].self_weight, m.load_cases()[0].name);
+        eprintln!(
+            "ref {:?} axes {:?} sec iy {} iz {}",
+            mm.ref_vec,
+            fm.member(0)
+                .unwrap()
+                .local_axes((a.x, a.y, a.z), (b.x, b.y, b.z))
+                .unwrap(),
+            mm.section.iy(),
+            mm.section.iz()
+        );
+        eprintln!(
+            "case0 sw {} name {}",
+            m.load_cases()[0].self_weight,
+            m.load_cases()[0].name
+        );
     }
-    eprintln!("defl ids {:?}", p.model.as_ref().unwrap().loads().psc.deflection);
+    eprintln!(
+        "defl ids {:?}",
+        p.model.as_ref().unwrap().loads().psc.deflection
+    );
     let mut kinds: Vec<PscCheck> = Vec::new();
     for x in &r.rows {
         if !kinds.contains(&x.check) {
@@ -192,12 +273,31 @@ fn dump_demo() {
     }
     for k in kinds {
         let rows: Vec<&PscRow> = r.rows.iter().filter(|x| x.check == k).collect();
-        let g = rows.iter().max_by(|a, b| a.ratio().total_cmp(&b.ratio())).unwrap();
+        let g = rows
+            .iter()
+            .max_by(|a, b| a.ratio().total_cmp(&b.ratio()))
+            .unwrap();
         let ng = rows.iter().filter(|x| !x.ok()).count();
-        eprintln!("{:?}: n {} NG {} gov e{} {} {} {} d {:.3} c {:.3} {} | {}", k, rows.len(), ng, g.member, g.part, g.tag, g.load, g.demand, g.capacity, g.unit, g.detail);
+        eprintln!(
+            "{:?}: n {} NG {} gov e{} {} {} {} d {:.3} c {:.3} {} | {}",
+            k,
+            rows.len(),
+            ng,
+            g.member,
+            g.part,
+            g.tag,
+            g.load,
+            g.demand,
+            g.capacity,
+            g.unit,
+            g.detail
+        );
     }
     for x in r.rows.iter().filter(|x| x.member == 10 && x.part == "I") {
-        eprintln!("  e10 I {:?} {} {} d {:.3} c {:.3} | {}", x.check, x.tag, x.load, x.demand, x.capacity, x.detail);
+        eprintln!(
+            "  e10 I {:?} {} {} d {:.3} c {:.3} | {}",
+            x.check, x.tag, x.load, x.demand, x.capacity, x.detail
+        );
     }
 }
 
@@ -212,7 +312,11 @@ fn run_model(m: EditModel) -> (Project, PscResults) {
 fn ng_by_check(r: &PscResults) -> Vec<(PscCheck, usize, f64)> {
     let mut out: Vec<(PscCheck, usize, f64)> = Vec::new();
     for x in &r.rows {
-        let ratio = if x.capacity > 0.0 { x.demand / x.capacity } else { 0.0 };
+        let ratio = if x.capacity > 0.0 {
+            x.demand / x.capacity
+        } else {
+            0.0
+        };
         let ng = !x.ok();
         match out.iter_mut().find(|o| o.0 == x.check) {
             Some(o) => {
@@ -229,10 +333,23 @@ fn ng_by_check(r: &PscResults) -> Vec<(PscCheck, usize, f64)> {
 fn continuity_tendons_change_the_ng_count() {
     let (_, without) = run_model(p9_demo_bridge_with(false));
     let (_, with) = run_model(p9_demo_bridge_with(true));
-    eprintln!("NG without continuity: {} {:?}", without.n_ng(), ng_by_check(&without));
-    eprintln!("NG with continuity:    {} {:?}", with.n_ng(), ng_by_check(&with));
+    eprintln!(
+        "NG without continuity: {} {:?}",
+        without.n_ng(),
+        ng_by_check(&without)
+    );
+    eprintln!(
+        "NG with continuity:    {} {:?}",
+        with.n_ng(),
+        ng_by_check(&with)
+    );
     // Hogging over the piers is relieved: fewer flexure / top-fibre NGs.
-    assert!(with.n_ng() < without.n_ng(), "{} vs {}", with.n_ng(), without.n_ng());
+    assert!(
+        with.n_ng() < without.n_ng(),
+        "{} vs {}",
+        with.n_ng(),
+        without.n_ng()
+    );
 }
 
 #[test]
@@ -245,10 +362,20 @@ fn shear_positions_follow_clause_5_2_8() {
     // support node itself).
     let ends: Vec<&ShearPosition> = pos.iter().filter(|p| p.kind.starts_with("1-1")).collect();
     assert_eq!(ends.len(), 2, "{pos:?}");
-    assert!((ends[0].target - 1.25).abs() < 1e-9 && ends[0].station.abs() < 1e-9, "{ends:?}");
-    assert!((ends[1].target - 98.75).abs() < 1e-9 && (ends[1].station - 100.0).abs() < 1e-9, "{ends:?}");
+    assert!(
+        (ends[0].target - 1.25).abs() < 1e-9 && ends[0].station.abs() < 1e-9,
+        "{ends:?}"
+    );
+    assert!(
+        (ends[1].target - 98.75).abs() < 1e-9 && (ends[1].station - 100.0).abs() < 1e-9,
+        "{ends:?}"
+    );
     // Interior supports (30, 70 m): 2-3 h/2 on both sides.
-    assert_eq!(pos.iter().filter(|p| p.kind.starts_with("2-3")).count(), 4, "{pos:?}");
+    assert_eq!(
+        pos.iter().filter(|p| p.kind.starts_with("2-3")).count(),
+        4,
+        "{pos:?}"
+    );
     // Nothing lies strictly inside h/2 = 1.25 m except the support nodes,
     // which are the snapped positions themselves.
     assert!(skip.is_empty(), "{skip:?}");
@@ -269,18 +396,27 @@ fn shear_positions_follow_clause_5_2_8() {
 #[test]
 fn construction_strength_follows_concrete_age() {
     let (_, r) = run_model(p9_demo_bridge());
-    let rows: Vec<&PscRow> = r.rows.iter().filter(|x| x.check == PscCheck::ConstructionCompression).collect();
+    let rows: Vec<&PscRow> = r
+        .rows
+        .iter()
+        .filter(|x| x.check == PscCheck::ConstructionCompression)
+        .collect();
     assert!(!rows.is_empty());
-    assert!(rows.iter().all(|x| x.detail.contains("βcc")), "{:?}", rows[0].detail);
+    assert!(
+        rows.iter().all(|x| x.detail.contains("βcc")),
+        "{:?}",
+        rows[0].detail
+    );
     // Fixed ratio when switched off.
     let mut m = p9_demo_bridge();
     m.edit_loads(|l| l.psc.strength_by_age = false).unwrap();
     let (_, r2) = run_model(m);
-    assert!(r2
-        .rows
-        .iter()
-        .filter(|x| x.check == PscCheck::ConstructionCompression)
-        .all(|x| x.detail.contains("fixed 0.80")));
+    assert!(
+        r2.rows
+            .iter()
+            .filter(|x| x.check == PscCheck::ConstructionCompression)
+            .all(|x| x.detail.contains("fixed 0.80"))
+    );
     // MC90 βcc(7 d), s = 0.25 (N cement): exp(0.25·(1 − √(28/7))) = 0.7788.
     let td = crate::prestress_data::TdMaterial::default();
     assert!((td.mc90().beta_cc(7.0) - (0.25f64 * (1.0 - 2.0)).exp()).abs() < 1e-12);
@@ -294,19 +430,32 @@ fn construction_strength_follows_concrete_age() {
 #[test]
 fn construction_tension_is_a_reinforcement_ratio_check() {
     let mut m = p9_demo_bridge_with(true);
-    m.edit_loads(|l| l.psc.rebar[0].bottom_as = 12_000.0).unwrap();
+    m.edit_loads(|l| l.psc.rebar[0].bottom_as = 12_000.0)
+        .unwrap();
     let (_, old) = run_model(m);
-    let ng: Vec<&PscRow> = old.rows.iter().filter(|x| x.check == PscCheck::ConstructionTension && !x.ok()).collect();
+    let ng: Vec<&PscRow> = old
+        .rows
+        .iter()
+        .filter(|x| x.check == PscCheck::ConstructionTension && !x.ok())
+        .collect();
     assert_eq!(ng.len(), 8, "{ng:?}");
     for x in &ng {
         assert_eq!(x.unit, "%");
         assert!((x.demand - 0.2).abs() < 1e-12, "{x:?}");
         assert!(x.capacity > 0.17 && x.capacity < 0.19, "{x:?}");
         assert!(x.ratio().is_finite() && x.ratio() < 1.2, "{x:?}");
-        assert!(x.tag == "bottom" && x.load.contains("CS2") && x.detail.contains("A's ≥"), "{x:?}");
+        assert!(
+            x.tag == "bottom" && x.load.contains("CS2") && x.detail.contains("A's ≥"),
+            "{x:?}"
+        );
     }
     let (_, now) = run_model(p9_demo_bridge_with(true));
-    assert!(now.rows.iter().filter(|x| x.check == PscCheck::ConstructionTension).all(|x| x.ok()));
+    assert!(
+        now.rows
+            .iter()
+            .filter(|x| x.check == PscCheck::ConstructionTension)
+            .all(|x| x.ok())
+    );
 }
 
 /// P10 follow-up, item 1: with σcon = 0.75fpk and ~14 % losses σpe is
@@ -317,9 +466,13 @@ fn construction_tension_is_a_reinforcement_ratio_check() {
 fn demo_tendon_stress_follows_the_jacking_stress() {
     let at = |cont: bool, con: f64| {
         let mut m = p9_demo_bridge_with(cont);
-        m.edit_loads(|l| l.stage.tendons.properties[0].con_ratio = con).unwrap();
+        m.edit_loads(|l| l.stage.tendons.properties[0].con_ratio = con)
+            .unwrap();
         let (_, r) = run_model(m);
-        r.rows.iter().filter(|x| x.check == PscCheck::TendonStress && !x.ok()).count()
+        r.rows
+            .iter()
+            .filter(|x| x.check == PscCheck::TendonStress && !x.ok())
+            .count()
     };
     assert_eq!(at(false, 0.75), 14);
     assert_eq!(at(true, 0.75), 18);
@@ -362,7 +515,10 @@ fn demo_tendon_stress_under_both_sigma_p_options() {
         let mut m = p9_demo_bridge();
         m.edit_loads(|l| l.psc.tendon_sigma_p = opt).unwrap();
         let (_, r) = run_model(m);
-        r.rows.into_iter().filter(|x| x.check == PscCheck::TendonStress).collect::<Vec<_>>()
+        r.rows
+            .into_iter()
+            .filter(|x| x.check == PscCheck::TendonStress)
+            .collect::<Vec<_>>()
     };
     let (a, b) = (at(0), at(1));
     assert_eq!(a.len(), b.len());
@@ -375,13 +531,21 @@ fn demo_tendon_stress_under_both_sigma_p_options() {
     let mut dmin: f64 = 0.0;
     for (x, y) in a.iter().zip(&b) {
         assert!(x.detail.contains("literal (7.1.5)"), "{}", x.detail);
-        assert!(y.detail.contains("excl. effects at tensioning"), "{}", y.detail);
+        assert!(
+            y.detail.contains("excl. effects at tensioning"),
+            "{}",
+            y.detail
+        );
         dmax = dmax.max(x.demand - y.demand);
         dmin = dmin.min(x.demand - y.demand);
     }
     let (ra, na) = stat(&a);
     let (rb, nb) = stat(&b);
-    eprintln!("P9 demo §7.1.5 tendon stress: {} rows; literal max ratio {ra:.4}, NG {na}; excl. at tensioning max ratio {rb:.4}, NG {nb}; σ change −{dmax:.2} … +{:.2} MPa", a.len(), -dmin);
+    eprintln!(
+        "P9 demo §7.1.5 tendon stress: {} rows; literal max ratio {ra:.4}, NG {na}; excl. at tensioning max ratio {rb:.4}, NG {nb}; σ change −{dmax:.2} … +{:.2} MPa",
+        a.len(),
+        -dmin
+    );
     assert!(dmax > 0.0);
     // σcon 0.72fpk demo passes; at 0.75fpk compare the NG counts.
     let ng75 = |opt: u8| {
@@ -392,12 +556,18 @@ fn demo_tendon_stress_under_both_sigma_p_options() {
         })
         .unwrap();
         let (_, r) = run_model(m);
-        let v: Vec<PscRow> = r.rows.into_iter().filter(|x| x.check == PscCheck::TendonStress).collect();
+        let v: Vec<PscRow> = r
+            .rows
+            .into_iter()
+            .filter(|x| x.check == PscCheck::TendonStress)
+            .collect();
         stat(&v)
     };
     let (r0, n0) = ng75(0);
     let (r1, n1) = ng75(1);
-    eprintln!("P9 demo σcon 0.75fpk: literal max ratio {r0:.4} NG {n0}; excl. max ratio {r1:.4} NG {n1}");
+    eprintln!(
+        "P9 demo σcon 0.75fpk: literal max ratio {r0:.4} NG {n0}; excl. max ratio {r1:.4} NG {n1}"
+    );
 }
 
 #[test]
@@ -412,11 +582,17 @@ fn section_basis_and_shear_flag_persist_and_old_data_defaults() {
     let mut m = p9_demo_bridge();
     m.edit_loads(|l| l.psc.section_basis = 1).unwrap();
     m.set_shear_deformation(false);
-    let back = crate::persistence::deserialize_project(&crate::persistence::serialize_project(&m).unwrap()).unwrap();
+    let back = crate::persistence::deserialize_project(
+        &crate::persistence::serialize_project(&m).unwrap(),
+    )
+    .unwrap();
     assert_eq!(back.loads().psc.section_basis, 1);
     assert!(!back.loads().analysis.structure.shear_deformation);
     let mut m2 = p9_demo_bridge();
     m2.set_shear_deformation(true);
-    let back2 = crate::persistence::deserialize_project(&crate::persistence::serialize_project(&m2).unwrap()).unwrap();
+    let back2 = crate::persistence::deserialize_project(
+        &crate::persistence::serialize_project(&m2).unwrap(),
+    )
+    .unwrap();
     assert!(back2.loads().analysis.structure.shear_deformation);
 }

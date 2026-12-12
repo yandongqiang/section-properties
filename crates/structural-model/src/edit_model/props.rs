@@ -86,9 +86,14 @@ impl EditModel {
     // ── application to members ─────────────────────────────────────────
 
     /// Re-derive one member's solver values from its links.
-    pub(super) fn sync_member(m: &mut EditMember, mats: &[MaterialProp], secs: &[SectionProp]) -> Result<(), EditError> {
+    pub(super) fn sync_member(
+        m: &mut EditMember,
+        mats: &[MaterialProp],
+        secs: &[SectionProp],
+    ) -> Result<(), EditError> {
         let s = m.section;
-        let (mut e, mut g, mut a, mut iy, mut iz, mut j) = (s.E(), s.G(), s.area(), s.iy(), s.iz(), s.j());
+        let (mut e, mut g, mut a, mut iy, mut iz, mut j) =
+            (s.E(), s.G(), s.area(), s.iy(), s.iz(), s.j());
         if let Some(mid) = m.material {
             let mat = mats
                 .iter()
@@ -116,7 +121,11 @@ impl EditModel {
     /// Re-apply the library to every linked member.
     fn sync_all(&mut self) -> Result<(), EditError> {
         let (mats, secs) = (&self.materials, &self.sections);
-        for m in self.members.iter_mut().filter(|m| m.material.is_some() || m.section_id.is_some()) {
+        for m in self
+            .members
+            .iter_mut()
+            .filter(|m| m.material.is_some() || m.section_id.is_some())
+        {
             Self::sync_member(m, mats, secs)?;
         }
         Ok(())
@@ -137,10 +146,12 @@ impl EditModel {
             return Err(op("choose a material or a section to assign"));
         }
         if let Some(mid) = material {
-            self.material(mid).ok_or_else(|| op(format!("material {} not found", mid.0)))?;
+            self.material(mid)
+                .ok_or_else(|| op(format!("material {} not found", mid.0)))?;
         }
         if let Some(sid) = section {
-            self.section_prop(sid).ok_or_else(|| op(format!("section {} not found", sid.0)))?;
+            self.section_prop(sid)
+                .ok_or_else(|| op(format!("section {} not found", sid.0)))?;
         }
         for &id in ids {
             self.member(id).ok_or(EditError::MemberNotFound(id))?;
@@ -160,9 +171,18 @@ impl EditModel {
     }
 
     /// Clear the material / section links of elements (values stay).
-    pub fn detach_properties(&mut self, ids: &[MemberId], material: bool, section: bool) -> Result<(), EditError> {
+    pub fn detach_properties(
+        &mut self,
+        ids: &[MemberId],
+        material: bool,
+        section: bool,
+    ) -> Result<(), EditError> {
         for &id in ids {
-            let m = self.members.iter_mut().find(|m| m.id == id).ok_or(EditError::MemberNotFound(id))?;
+            let m = self
+                .members
+                .iter_mut()
+                .find(|m| m.id == id)
+                .ok_or(EditError::MemberNotFound(id))?;
             if material {
                 m.material = None;
             }
@@ -208,7 +228,8 @@ impl EditModel {
 
     /// Delete an unused material (refused while elements use it).
     pub fn delete_material(&mut self, id: MaterialId) -> Result<(), EditError> {
-        self.material(id).ok_or_else(|| op(format!("material {} not found", id.0)))?;
+        self.material(id)
+            .ok_or_else(|| op(format!("material {} not found", id.0)))?;
         let used = self.members_with_material(id);
         if !used.is_empty() {
             return Err(op(format!(
@@ -234,7 +255,12 @@ impl EditModel {
     }
 
     /// Replace a section's name / shape; recomputes and re-applies.
-    pub fn update_section(&mut self, id: SectionId, name: &str, shape: SectionShape) -> Result<(), EditError> {
+    pub fn update_section(
+        &mut self,
+        id: SectionId,
+        name: &str,
+        shape: SectionShape,
+    ) -> Result<(), EditError> {
         let slot = self
             .sections
             .iter_mut()
@@ -269,10 +295,21 @@ impl EditModel {
 
     /// Store the warping-FEM results (*Refine*): `J`, `Iw`, shear centre and
     /// the energy-equivalent shear areas.
-    pub fn set_section_fem(&mut self, id: SectionId, f: &crate::properties::FemSectionProps) -> Result<(), EditError> {
+    pub fn set_section_fem(
+        &mut self,
+        id: SectionId,
+        f: &crate::properties::FemSectionProps,
+    ) -> Result<(), EditError> {
         let vals = [f.j, f.iw, f.sc_y, f.sc_z, f.asy, f.asz];
-        if vals.iter().any(|v| !v.is_finite()) || f.j <= 0.0 || f.iw < 0.0 || f.asy < 0.0 || f.asz < 0.0 {
-            return Err(EditError::InvalidSection("warping FEM returned invalid properties".into()));
+        if vals.iter().any(|v| !v.is_finite())
+            || f.j <= 0.0
+            || f.iw < 0.0
+            || f.asy < 0.0
+            || f.asz < 0.0
+        {
+            return Err(EditError::InvalidSection(
+                "warping FEM returned invalid properties".into(),
+            ));
         }
         let slot = self
             .sections
@@ -288,11 +325,17 @@ impl EditModel {
     }
 
     /// Set a section's effective-shear-area mode (Timoshenko beam).
-    pub fn set_section_shear(&mut self, id: SectionId, mode: crate::properties::ShearAreaMode) -> Result<(), EditError> {
+    pub fn set_section_shear(
+        &mut self,
+        id: SectionId,
+        mode: crate::properties::ShearAreaMode,
+    ) -> Result<(), EditError> {
         if let crate::properties::ShearAreaMode::User { asy, asz } = mode
             && !(asy.is_finite() && asz.is_finite() && asy >= 0.0 && asz >= 0.0)
         {
-            return Err(EditError::InvalidSection("shear areas must be finite and ≥ 0".into()));
+            return Err(EditError::InvalidSection(
+                "shear areas must be finite and ≥ 0".into(),
+            ));
         }
         let slot = self
             .sections
@@ -314,14 +357,22 @@ impl EditModel {
         if !self.loads().analysis.structure.shear_deformation {
             return [0.0; 2];
         }
-        let Some(sec) = member.section_id.and_then(|sid| self.sections.iter().find(|s| s.id == sid)) else {
+        let Some(sec) = member
+            .section_id
+            .and_then(|sid| self.sections.iter().find(|s| s.id == sid))
+        else {
             return [0.0; 2];
         };
         sec.shear_areas()
     }
 
     /// Store a refined torsion constant (from the warping FEM).
-    pub fn set_section_j(&mut self, id: SectionId, j: f64, method: JMethod) -> Result<(), EditError> {
+    pub fn set_section_j(
+        &mut self,
+        id: SectionId,
+        j: f64,
+        method: JMethod,
+    ) -> Result<(), EditError> {
         if !j.is_finite() || j <= 0.0 {
             return Err(EditError::InvalidSection("J must be positive".into()));
         }
@@ -340,7 +391,8 @@ impl EditModel {
     /// Delete an unused section (refused while elements or a tapered group
     /// use it).
     pub fn delete_section(&mut self, id: SectionId) -> Result<(), EditError> {
-        self.section_prop(id).ok_or_else(|| op(format!("section {} not found", id.0)))?;
+        self.section_prop(id)
+            .ok_or_else(|| op(format!("section {} not found", id.0)))?;
         let used = self.members_with_section(id);
         if !used.is_empty() {
             return Err(op(format!(
@@ -349,8 +401,15 @@ impl EditModel {
                 used.len()
             )));
         }
-        if let Some(g) = self.tapered_groups.iter().find(|g| g.sections.contains(&id)) {
-            return Err(op(format!("section {} belongs to tapered group '{}'", id.0, g.name)));
+        if let Some(g) = self
+            .tapered_groups
+            .iter()
+            .find(|g| g.sections.contains(&id))
+        {
+            return Err(op(format!(
+                "section {} belongs to tapered group '{}'",
+                id.0, g.name
+            )));
         }
         self.sections.retain(|s| s.id != id);
         self.bump_revision();
@@ -375,7 +434,11 @@ impl EditModel {
         if deg.values().any(|&d| d > 2) {
             return Err(op("elements branch: a tapered group must be one chain"));
         }
-        let mut ends: Vec<u32> = deg.iter().filter(|(_, d)| **d == 1).map(|(n, _)| *n).collect();
+        let mut ends: Vec<u32> = deg
+            .iter()
+            .filter(|(_, d)| **d == 1)
+            .map(|(n, _)| *n)
+            .collect();
         ends.sort_unstable();
         if ends.len() != 2 {
             return Err(op("elements do not form an open chain"));
@@ -384,7 +447,10 @@ impl EditModel {
         let start = ends
             .iter()
             .copied()
-            .find(|n| ids.iter().any(|&id| self.member(id).unwrap().node_i.0 == *n))
+            .find(|n| {
+                ids.iter()
+                    .any(|&id| self.member(id).unwrap().node_i.0 == *n)
+            })
             .unwrap_or(ends[0]);
         let mut chain = Vec::new();
         let mut used = vec![false; ids.len()];
@@ -510,7 +576,9 @@ mod tests {
 
     fn frame() -> EditModel {
         let mut m = EditModel::new();
-        let n: Vec<_> = (0..4).map(|k| m.add_node(k as f64 * 5.0, 0.0, 0.0).unwrap()).collect();
+        let n: Vec<_> = (0..4)
+            .map(|k| m.add_node(k as f64 * 5.0, 0.0, 0.0).unwrap())
+            .collect();
         for w in n.windows(2) {
             m.add_member(w[0], w[1]).unwrap();
         }
@@ -527,10 +595,16 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(mat, MaterialId(1));
-        let sec = m.add_section("Box", SectionShape::Psc(PscParams::default_of(PscKind::OneCell))).unwrap();
+        let sec = m
+            .add_section(
+                "Box",
+                SectionShape::Psc(PscParams::default_of(PscKind::OneCell)),
+            )
+            .unwrap();
         assert_eq!(sec, SectionId(1));
         let ids: Vec<MemberId> = m.members().iter().map(|x| x.id).collect();
-        m.assign_properties(&ids[..2], Some(mat), Some(sec)).unwrap();
+        m.assign_properties(&ids[..2], Some(mat), Some(sec))
+            .unwrap();
         let v = m.section_prop(sec).unwrap().values;
         let mm = m.member(ids[0]).unwrap();
         assert_eq!(mm.section.E(), 3.45e10);
@@ -551,7 +625,8 @@ mod tests {
         assert_eq!(m.member(ids[0]).unwrap().section.E(), 3.0e10);
 
         // A direct edit detaches.
-        m.set_member_section(ids[0], 2e11, 8e10, 0.01, 1e-4, 1e-4, 1e-5).unwrap();
+        m.set_member_section(ids[0], 2e11, 8e10, 0.01, 1e-4, 1e-4, 1e-5)
+            .unwrap();
         assert_eq!(m.member(ids[0]).unwrap().section_id, None);
         assert_eq!(m.members_with_section(sec), vec![ids[1]]);
     }
@@ -559,7 +634,9 @@ mod tests {
     #[test]
     fn copies_and_divisions_keep_links() {
         let mut m = frame();
-        let sec = m.add_section("I", SectionShape::User(UserShape::default_of(4))).unwrap();
+        let sec = m
+            .add_section("I", SectionShape::User(UserShape::default_of(4)))
+            .unwrap();
         let id = m.members()[0].id;
         m.assign_properties(&[id], None, Some(sec)).unwrap();
         m.divide_members(&[id], 2).unwrap();
@@ -570,16 +647,50 @@ mod tests {
     fn tapered_group_over_a_chain() {
         let mut m = frame();
         let ids: Vec<MemberId> = m.members().iter().map(|x| x.id).collect();
-        let i = SectionShape::User(UserShape::I { h: 0.9, b: 0.3, tw: 0.012, tf: 0.02 });
-        let j = SectionShape::User(UserShape::I { h: 0.5, b: 0.3, tw: 0.012, tf: 0.02 });
+        let i = SectionShape::User(UserShape::I {
+            h: 0.9,
+            b: 0.3,
+            tw: 0.012,
+            tf: 0.02,
+        });
+        let j = SectionShape::User(UserShape::I {
+            h: 0.5,
+            b: 0.3,
+            tw: 0.012,
+            tf: 0.02,
+        });
         let secs = m
-            .create_tapered_group("TG1", &[ids[2], ids[0], ids[1]], i, j, 1.0, false, Variation::Cubic, Variation::Linear)
+            .create_tapered_group(
+                "TG1",
+                &[ids[2], ids[0], ids[1]],
+                i,
+                j,
+                1.0,
+                false,
+                Variation::Cubic,
+                Variation::Linear,
+            )
             .unwrap();
         assert_eq!(secs.len(), 3);
         // Stiffness decreases monotonically along the chain.
-        let iy: Vec<f64> = ids.iter().map(|id| m.member(*id).unwrap().section.iy()).collect();
+        let iy: Vec<f64> = ids
+            .iter()
+            .map(|id| m.member(*id).unwrap().section.iy())
+            .collect();
         assert!(iy[0] > iy[1] && iy[1] > iy[2], "{iy:?}");
-        assert!(m.create_tapered_group("TG1", &ids, SectionShape::User(UserShape::default_of(4)), SectionShape::User(UserShape::default_of(4)), 1.0, false, Variation::Linear, Variation::Linear).is_err());
+        assert!(
+            m.create_tapered_group(
+                "TG1",
+                &ids,
+                SectionShape::User(UserShape::default_of(4)),
+                SectionShape::User(UserShape::default_of(4)),
+                1.0,
+                false,
+                Variation::Linear,
+                Variation::Linear
+            )
+            .is_err()
+        );
         m.delete_tapered_group("TG1").unwrap();
         assert!(m.sections().is_empty());
         assert!(m.members().iter().all(|x| x.section_id.is_none()));
@@ -603,16 +714,30 @@ mod tests {
         use crate::persistence::{deserialize_project, serialize_project};
         let mut m = frame();
         let mat = m
-            .add_material(MaterialProp::from_db(MaterialId(0), material_db_lookup("EN 1993-1-1", "S355").unwrap()))
+            .add_material(MaterialProp::from_db(
+                MaterialId(0),
+                material_db_lookup("EN 1993-1-1", "S355").unwrap(),
+            ))
             .unwrap();
-        let sec = m.add_section("HEB300", SectionShape::Db { family: crate::properties::DbFamily::EnI, designation: "HEB300".into() }).unwrap();
+        let sec = m
+            .add_section(
+                "HEB300",
+                SectionShape::Db {
+                    family: crate::properties::DbFamily::EnI,
+                    designation: "HEB300".into(),
+                },
+            )
+            .unwrap();
         let ids: Vec<MemberId> = m.members().iter().map(|x| x.id).collect();
         m.assign_properties(&ids, Some(mat), Some(sec)).unwrap();
         m.create_tapered_group(
             "H",
             &ids[1..],
             SectionShape::Psc(PscParams::default_of(PscKind::TwoCell)),
-            SectionShape::Psc(PscParams { h: 4.0, ..PscParams::default_of(PscKind::TwoCell) }),
+            SectionShape::Psc(PscParams {
+                h: 4.0,
+                ..PscParams::default_of(PscKind::TwoCell)
+            }),
             2.0,
             true,
             Variation::Parabolic,
@@ -625,7 +750,10 @@ mod tests {
         assert_eq!(back.sections(), m.sections());
         assert_eq!(back.tapered_groups(), m.tapered_groups());
         for (a, b) in back.members().iter().zip(m.members()) {
-            assert_eq!((a.material, a.section_id, a.density), (b.material, b.section_id, b.density));
+            assert_eq!(
+                (a.material, a.section_id, a.density),
+                (b.material, b.section_id, b.density)
+            );
         }
         assert_eq!(back.fingerprint(), m.fingerprint());
         assert_eq!(back.member(ids[0]).unwrap().section_id, Some(sec));
@@ -637,8 +765,7 @@ mod tests {
         assert!(loaded.materials().is_empty() && loaded.sections().is_empty());
 
         // A dangling link is rejected.
-        let bad = text
-            .replacen("\"section_id\": 1\n", "\"section_id\": 99\n", 1);
+        let bad = text.replacen("\"section_id\": 1\n", "\"section_id\": 99\n", 1);
         assert!(bad != text, "replacement did not apply");
         assert!(deserialize_project(&bad).is_err());
     }

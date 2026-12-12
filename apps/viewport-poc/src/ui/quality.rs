@@ -22,21 +22,39 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
         ui.label(tr("Line width (px)"));
         ui.add_enabled(
             q.thick_lines,
-            egui::DragValue::new(&mut q.line_width).range(0.5..=8.0).speed(0.05).max_decimals(1),
+            egui::DragValue::new(&mut q.line_width)
+                .range(0.5..=8.0)
+                .speed(0.05)
+                .max_decimals(1),
         );
-        if ui.add_enabled(q.line_width != 2.0, egui::Button::new(tr("Reset")).small()).clicked() {
+        if ui
+            .add_enabled(q.line_width != 2.0, egui::Button::new(tr("Reset")).small())
+            .clicked()
+        {
             q.line_width = 2.0;
         }
     });
-    ui.checkbox(&mut q.enhanced_lighting, tr("Enhanced lighting (smooth normals, hemisphere + key light)"));
-    ui.checkbox(&mut q.section_solids, tr("Real section shapes (PSC box, I, tube…)"));
-    ui.checkbox(&mut q.edges, tr("Solid + feature edges")).on_hover_text(wgpu_only);
-    ui.checkbox(&mut q.ssao, tr("Ambient occlusion (SSAO)")).on_hover_text(wgpu_only);
+    ui.checkbox(
+        &mut q.enhanced_lighting,
+        tr("Enhanced lighting (smooth normals, hemisphere + key light)"),
+    );
+    ui.checkbox(
+        &mut q.section_solids,
+        tr("Real section shapes (PSC box, I, tube…)"),
+    );
+    ui.checkbox(&mut q.edges, tr("Solid + feature edges"))
+        .on_hover_text(wgpu_only);
+    ui.checkbox(&mut q.ssao, tr("Ambient occlusion (SSAO)"))
+        .on_hover_text(wgpu_only);
     ui.checkbox(&mut q.label_plates, tr("Label plates + overlap avoidance"));
     ui.horizontal(|ui| {
         ui.label(tr("MSAA"));
         for n in RenderQuality::MSAA_CHOICES {
-            let text = if n == 1 { tr("off").to_string() } else { format!("{n}\u{d7}") };
+            let text = if n == 1 {
+                tr("off").to_string()
+            } else {
+                format!("{n}\u{d7}")
+            };
             ui.selectable_value(&mut q.msaa, n, text);
         }
     });
@@ -61,8 +79,17 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
     });
     ui.horizontal(|ui| {
         ui.label(tr("Symbol size (supports / loads)"));
-        ui.add(egui::Slider::new(&mut q.symbol_scale, RenderQuality::SYMBOL_SCALE_RANGE).fixed_decimals(1));
-        if ui.add_enabled(q.symbol_scale != 1.0, egui::Button::new(tr("Reset")).small()).clicked() {
+        ui.add(
+            egui::Slider::new(&mut q.symbol_scale, RenderQuality::SYMBOL_SCALE_RANGE)
+                .fixed_decimals(1),
+        );
+        if ui
+            .add_enabled(
+                q.symbol_scale != 1.0,
+                egui::Button::new(tr("Reset")).small(),
+            )
+            .clicked()
+        {
             q.symbol_scale = 1.0;
         }
     });
@@ -83,7 +110,11 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
         {
             q = RenderQuality::default();
         }
-        if ui.button(tr("Classic look")).on_hover_text(tr("The look before the render-quality step")).clicked() {
+        if ui
+            .button(tr("Classic look"))
+            .on_hover_text(tr("The look before the render-quality step"))
+            .clicked()
+        {
             q = RenderQuality::legacy();
         }
     });

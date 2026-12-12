@@ -3,9 +3,9 @@
 
 use std::f64::consts::PI;
 use structural_analysis::{
-    Dof3D, EigenOptions, FrameModel3D, FrameSection3D, FrameSolver3D, MassInput,
-    ModalCombination, buckling_analysis, combine_modal_values, cqc_coefficient,
-    member_axial_forces, modal_analysis, p_delta_iterate, response_spectrum,
+    Dof3D, EigenOptions, FrameModel3D, FrameSection3D, FrameSolver3D, MassInput, ModalCombination,
+    buckling_analysis, combine_modal_values, cqc_coefficient, member_axial_forces, modal_analysis,
+    p_delta_iterate, response_spectrum,
 };
 
 const E: f64 = 2.0e11;
@@ -80,8 +80,14 @@ fn cantilever_frequencies_converge_from_above_with_consistent_mass() {
         assert!(r.converged, "n={n} it {}", r.iterations);
         let w = bending_omegas(&r);
         let e1 = rel(w[0], exact[0]);
-        eprintln!("cantilever consistent n={n}: ω1={:.6} exact {:.6} err {:.2e}", w[0], exact[0], e1);
-        assert!(w[0] >= exact[0] * (1.0 - 1e-9), "consistent mass is an upper bound");
+        eprintln!(
+            "cantilever consistent n={n}: ω1={:.6} exact {:.6} err {:.2e}",
+            w[0], exact[0], e1
+        );
+        assert!(
+            w[0] >= exact[0] * (1.0 - 1e-9),
+            "consistent mass is an upper bound"
+        );
         assert!(w[0] <= prev * (1.0 + 1e-12), "monotone convergence");
         prev = w[0];
         if n >= 8 {
@@ -136,7 +142,11 @@ fn effective_mass_sums_to_total_with_all_modes() {
     let r = modal_analysis(&m, &mass, 40, EigenOptions::default()).unwrap();
     assert_eq!(r.omega.len(), 40);
     let tot_y = RHO_A * L * (1.0 - 0.5 / n as f64); // support half-element mass excluded
-    assert!(rel(r.total_mass[1], tot_y) < 1e-12, "mobilised mass {}", r.total_mass[1]);
+    assert!(
+        rel(r.total_mass[1], tot_y) < 1e-12,
+        "mobilised mass {}",
+        r.total_mass[1]
+    );
     let sum_x = r.cumulative_ratio(39, 0);
     let sum_y = r.cumulative_ratio(39, 1);
     eprintln!("Σ ratio X {sum_x:.12} Y {sum_y:.12}");
@@ -167,7 +177,8 @@ fn modal_is_invariant_to_orientation_and_node_axes() {
     m.fix_node(0).unwrap();
     let c = 0.6;
     let s = 0.8;
-    m.set_node_axes(n, [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]]).unwrap();
+    m.set_node_axes(n, [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
+        .unwrap();
     let r = modal_analysis(&m, &line_mass(&m, true), 4, EigenOptions::default()).unwrap();
     let wz = ebw(1.875_104_07);
     let wy = wz * (IY / IZ).sqrt();
@@ -207,7 +218,12 @@ fn euler_buckling_loads() {
         bc(&mut m, n);
         let r = buckling_analysis(&m, &unit, None, 3, true, EigenOptions::default()).unwrap();
         let ex = coef * pe;
-        eprintln!("{name}: λ1 = {:.3} exact {:.3} err {:.2e}", r.factors[0], ex, rel(r.factors[0], ex));
+        eprintln!(
+            "{name}: λ1 = {:.3} exact {:.3} err {:.2e}",
+            r.factors[0],
+            ex,
+            rel(r.factors[0], ex)
+        );
         assert!(rel(r.factors[0], ex) < 1e-4, "{name}");
         assert!(r.factors[0] > 0.0 && r.factors[1] > r.factors[0]);
     }
@@ -275,7 +291,11 @@ fn p_delta_cantilever_tip_deflection() {
         assert!(rel(v / d0, amp) < 0.06);
         // Equilibrium in the deformed state: base moment = H·L + P·δ.
         let mz = r.reaction(0, Dof3D::Rz).unwrap();
-        assert!(rel(mz.abs(), h * L + p * v) < 1e-3, "{mz} vs {}", h * L + p * v);
+        assert!(
+            rel(mz.abs(), h * L + p * v) < 1e-3,
+            "{mz} vs {}",
+            h * L + p * v
+        );
     }
 }
 
@@ -299,9 +319,15 @@ fn response_spectrum_sdof_base_shear() {
     assert!(rel(modal.mass_ratio(0, 1), 1.0) < 1e-12);
     let sa = 3.0;
     let solver = FrameSolver3D::from_model(&m).unwrap();
-    let (res, _) =
-        response_spectrum(&solver, &modal, &[sa], [0.0, 1.0, 0.0], 0.05, ModalCombination::Cqc)
-            .unwrap();
+    let (res, _) = response_spectrum(
+        &solver,
+        &modal,
+        &[sa],
+        [0.0, 1.0, 0.0],
+        0.05,
+        ModalCombination::Cqc,
+    )
+    .unwrap();
     let vb = res.reaction(0, Dof3D::Uy).unwrap();
     assert!(rel(vb, mass * sa) < 1e-9, "{vb}");
     let u = res.displacement(4, Dof3D::Uy).unwrap();
@@ -362,7 +388,10 @@ fn response_spectrum_two_dof_srss_cqc_hand_check() {
         member_line_mass: Vec::new(),
         consistent: true,
         directions: [true; 3],
-        nodal: vec![(1, [0.0, m1, 0.0, 0.0, 0.0, 0.0]), (2, [0.0, m2, 0.0, 0.0, 0.0, 0.0])],
+        nodal: vec![
+            (1, [0.0, m1, 0.0, 0.0, 0.0, 0.0]),
+            (2, [0.0, m2, 0.0, 0.0, 0.0, 0.0]),
+        ],
     };
     let modal = modal_analysis(&mdl, &mi, 4, EigenOptions::default()).unwrap();
     assert_eq!(modal.omega.len(), 2);
@@ -371,7 +400,10 @@ fn response_spectrum_two_dof_srss_cqc_hand_check() {
     }
     let sa: Vec<f64> = modal.omega.iter().map(|w| sa_fn(*w)).collect();
     let solver = FrameSolver3D::from_model(&mdl).unwrap();
-    for (rule, expect_v) in [(ModalCombination::Srss, srss_v), (ModalCombination::Cqc, cqc_v)] {
+    for (rule, expect_v) in [
+        (ModalCombination::Srss, srss_v),
+        (ModalCombination::Cqc, cqc_v),
+    ] {
         let (res, per) =
             response_spectrum(&solver, &modal, &sa, [0.0, 1.0, 0.0], zeta, rule).unwrap();
         let v = res.reaction(0, Dof3D::Uy).unwrap();
@@ -397,7 +429,12 @@ fn modal_with_rigid_link_mass() {
     let mut m = planar_beam(4, L);
     m.fix_node(0).unwrap();
     let s = m.add_node(L, 0.0, 0.0).unwrap(); // coincident slave
-    m.add_link(Link3D::Rigid { master: 4, slave: s, dofs: [true; 6] }).unwrap();
+    m.add_link(Link3D::Rigid {
+        master: 4,
+        slave: s,
+        dofs: [true; 6],
+    })
+    .unwrap();
     let mass = 1000.0;
     let mi = MassInput {
         member_line_mass: Vec::new(),
@@ -422,7 +459,8 @@ fn modal_performance_space_frame() {
     for k in 0..=nz {
         for j in 0..=ny {
             for i in 0..=nx {
-                m.add_node(i as f64 * 6.0, k as f64 * h, j as f64 * 6.0).unwrap();
+                m.add_node(i as f64 * 6.0, k as f64 * h, j as f64 * 6.0)
+                    .unwrap();
             }
         }
     }
@@ -433,18 +471,31 @@ fn modal_performance_space_frame() {
                     m.fix_node(id(i, j, k)).unwrap();
                     continue;
                 }
-                m.add_member(id(i, j, k - 1), id(i, j, k), sec(), [1.0, 0.0, 0.0]).unwrap();
+                m.add_member(id(i, j, k - 1), id(i, j, k), sec(), [1.0, 0.0, 0.0])
+                    .unwrap();
                 if i > 0 {
-                    m.add_member(id(i - 1, j, k), id(i, j, k), sec(), [0.0, 1.0, 0.0]).unwrap();
+                    m.add_member(id(i - 1, j, k), id(i, j, k), sec(), [0.0, 1.0, 0.0])
+                        .unwrap();
                 }
                 if j > 0 {
-                    m.add_member(id(i, j - 1, k), id(i, j, k), sec(), [0.0, 1.0, 0.0]).unwrap();
+                    m.add_member(id(i, j - 1, k), id(i, j, k), sec(), [0.0, 1.0, 0.0])
+                        .unwrap();
                 }
             }
         }
     }
     let t = std::time::Instant::now();
-    let r = modal_analysis(&m, &line_mass(&m, true), 12, EigenOptions { tolerance: 1e-8, max_iterations: 100, ..Default::default() }).unwrap();
+    let r = modal_analysis(
+        &m,
+        &line_mass(&m, true),
+        12,
+        EigenOptions {
+            tolerance: 1e-8,
+            max_iterations: 100,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     eprintln!(
         "space frame {} nodes / {} members / {} DOF: 12 modes in {:.2?}, {} iterations, T1 = {:.4} s",
         m.n_nodes(),
@@ -457,6 +508,9 @@ fn modal_performance_space_frame() {
     assert!(r.converged);
     // P7: Sturm sequence check on the 5k-DOF space frame.
     let st = r.sturm.expect("sturm check");
-    eprintln!("sturm: shift {:.4e}, count {}, found {}", st.shift, st.count, st.found);
+    eprintln!(
+        "sturm: shift {:.4e}, count {}, found {}",
+        st.shift, st.count, st.found
+    );
     assert!(st.passed());
 }

@@ -589,7 +589,10 @@ impl StagedModel {
         let mut template: Option<FrameAnalysisResult3D> = None;
         let mut time = 0.0;
         for (si, s) in self.stages.iter().enumerate() {
-            crate::progress::report(si as f32 / self.stages.len().max(1) as f32, "construction stage")?;
+            crate::progress::report(
+                si as f32 / self.stages.len().max(1) as f32,
+                "construction stage",
+            )?;
             // ---- instantaneous step --------------------------------------
             let mut src: [LoadPacket; 5] = Default::default();
             for &m in &s.deactivate_members {
@@ -719,7 +722,15 @@ impl StagedModel {
                 let ms: Vec<usize> = tensioned.iter().map(|x| x.0).collect();
                 let target: Vec<f64> = tensioned.iter().map(|x| x.1).collect();
                 let eps = self.lack_of_fit_for(
-                    &st, &bnd_active, &mods, &taus, &src, &total, &by_src, &ms, &target,
+                    &st,
+                    &bnd_active,
+                    &mods,
+                    &taus,
+                    &src,
+                    &total,
+                    &by_src,
+                    &ms,
+                    &target,
                     &mut template,
                 )?;
                 for (k, &m) in ms.iter().enumerate() {
@@ -955,13 +966,18 @@ impl StagedModel {
         target: &[f64],
         template: &mut Option<FrameAnalysisResult3D>,
     ) -> Result<Vec<f64>, FemError> {
-        let forces = |src: &[LoadPacket; 5], template: &mut Option<FrameAnalysisResult3D>| -> Result<Vec<f64>, FemError> {
+        let forces = |src: &[LoadPacket; 5],
+                      template: &mut Option<FrameAnalysisResult3D>|
+         -> Result<Vec<f64>, FemError> {
             let inc = self.solve_step(st, bnd, mods, src, template)?;
             let mut st2: Vec<MemberState> = st.to_vec();
             let mut tot = total.clone();
             let mut bs: Vec<StageResponse> = by_src.to_vec();
             self.record(&mut st2, taus, &inc, src, &mut tot, &mut bs);
-            Ok(ms.iter().map(|&m| 0.5 * (tot.f[m][6] - tot.f[m][0])).collect())
+            Ok(ms
+                .iter()
+                .map(|&m| 0.5 * (tot.f[m][6] - tot.f[m][0]))
+                .collect())
         };
         let a = forces(src, template)?;
         let n = ms.len();
@@ -988,7 +1004,8 @@ impl StagedModel {
         // statically fixed by a mechanism-free but determinate part, e.g. a
         // freely rotating deck carried by two stays) the least-squares
         // minimum-norm lack of fit (the forces then follow equilibrium).
-        Ok(backward::gauss(mat.clone()).filter(|x| x.iter().all(|v| v.is_finite()))
+        Ok(backward::gauss(mat.clone())
+            .filter(|x| x.iter().all(|v| v.is_finite()))
             .filter(|_| backward::well_conditioned(&mat))
             .unwrap_or_else(|| backward::min_norm(&mat)))
     }
@@ -1327,4 +1344,7 @@ pub fn tendon_packet(base: &FrameModel3D, path: &[TendonSpan]) -> Result<LoadPac
 // P10b: backward (dismantling) analysis.
 #[path = "frame3d_stage_backward.rs"]
 mod backward;
-pub use backward::{BackwardResult, BackwardStage, ClosureAdjustment, ClosureSite, ClosureSolution, ClosureSolveOptions};
+pub use backward::{
+    BackwardResult, BackwardStage, ClosureAdjustment, ClosureSite, ClosureSolution,
+    ClosureSolveOptions,
+};

@@ -10,9 +10,7 @@ use structural_analysis::Dof3D;
 
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::camera::{Camera3D, ScreenPos, StandardView};
-use viewport_poc::display::{
-    ResultViewMode, displacement_magnitudes, fmt_eng, max_abs, normalize,
-};
+use viewport_poc::display::{ResultViewMode, displacement_magnitudes, fmt_eng, max_abs, normalize};
 use viewport_poc::edit_model::{MemberPointLoad3D, SupportSpec};
 use viewport_poc::project;
 use viewport_poc::scene::ViewportScene;
@@ -25,8 +23,8 @@ use super::nx::p2::unit_drag;
 use super::theme::{TextPalette, ViewportPalette};
 use crate::{BoundaryPopup, ViewportApp};
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// Samples per member for the deformed-shape curve.
 const DEFORM_SAMPLES: usize = 12;
@@ -202,8 +200,16 @@ fn id_label_strings(scene_gen: u64, scene: &ViewportScene) -> std::rc::Rc<IdLabe
             scene_gen,
             n_nodes: scene.node_ids.len(),
             n_members: scene.member_ids.len(),
-            nodes: scene.node_ids.iter().map(|n| format!("N{}", n.0).into()).collect(),
-            members: scene.member_ids.iter().map(|m| format!("M{}", m.0).into()).collect(),
+            nodes: scene
+                .node_ids
+                .iter()
+                .map(|n| format!("N{}", n.0).into())
+                .collect(),
+            members: scene
+                .member_ids
+                .iter()
+                .map(|m| format!("M{}", m.0).into())
+                .collect(),
         });
         *c = Some(l.clone());
         l
@@ -259,7 +265,9 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // options round): edits change it without re-framing.
         if let Some(scene) = &app.scene {
             let (min, max) = scene.bounding_box();
-            let diag = (max[0] - min[0]).hypot(max[1] - min[1]).hypot(max[2] - min[2]);
+            let diag = (max[0] - min[0])
+                .hypot(max[1] - min[1])
+                .hypot(max[2] - min[2]);
             if diag.is_finite() && diag > 0.0 {
                 app.camera.depth_extent = diag;
             }
@@ -314,12 +322,13 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             // origin is the press origin, so the rubber band starts exactly
             // where the button went down (not where the drag was detected).
             let polygon_mode = app.select_ui.polygon.is_some() || sv_modal;
-            app.box_select_start = if primary_action == Some(DragAction::BoxSelect) && !over_gizmo && !polygon_mode {
-                ctx.input(|i| i.pointer.press_origin())
-                    .or_else(|| response.interact_pointer_pos())
-            } else {
-                None
-            };
+            app.box_select_start =
+                if primary_action == Some(DragAction::BoxSelect) && !over_gizmo && !polygon_mode {
+                    ctx.input(|i| i.pointer.press_origin())
+                        .or_else(|| response.interact_pointer_pos())
+                } else {
+                    None
+                };
         }
         if response.dragged_by(egui::PointerButton::Primary) {
             let over_gizmo = response
@@ -340,36 +349,37 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
         if response.drag_stopped_by(egui::PointerButton::Primary)
-            && let Some(start) = app.box_select_start.take() {
-                let end = response
-                    .interact_pointer_pos()
-                    .or_else(|| ctx.input(|i| i.pointer.interact_pos()));
-                if let Some(end) = end {
-                    let local = |p: egui::Pos2| {
-                        [
-                            p.x as f64 - rect.min.x as f64,
-                            p.y as f64 - rect.min.y as f64,
-                        ]
-                    };
-                    let sr = ScreenRect::from_corners(local(start), local(end));
-                    if !sr.is_click() {
-                        // Shift or Ctrl/Cmd held ⇒ add to the existing
-                        // selection, Ctrl+Shift ⇒ remove; a plain box
-                        // select replaces it.
-                        let m = ctx.input(|i| i.modifiers);
-                        let t0 = std::time::Instant::now();
-                        app.region_select_rule(
-                            &ScreenRegion::Rect(sr),
-                            [w, h],
-                            CombineMode::from_modifiers(m.shift, m.command),
-                            box_rule(app.view_prefs.crossing_by_direction, start.x, end.x),
-                        );
-                        log_select_time("box", t0);
-                        app.quick_edit = None;
-                        app.boundary_popup = None;
-                    }
+            && let Some(start) = app.box_select_start.take()
+        {
+            let end = response
+                .interact_pointer_pos()
+                .or_else(|| ctx.input(|i| i.pointer.interact_pos()));
+            if let Some(end) = end {
+                let local = |p: egui::Pos2| {
+                    [
+                        p.x as f64 - rect.min.x as f64,
+                        p.y as f64 - rect.min.y as f64,
+                    ]
+                };
+                let sr = ScreenRect::from_corners(local(start), local(end));
+                if !sr.is_click() {
+                    // Shift or Ctrl/Cmd held ⇒ add to the existing
+                    // selection, Ctrl+Shift ⇒ remove; a plain box
+                    // select replaces it.
+                    let m = ctx.input(|i| i.modifiers);
+                    let t0 = std::time::Instant::now();
+                    app.region_select_rule(
+                        &ScreenRegion::Rect(sr),
+                        [w, h],
+                        CombineMode::from_modifiers(m.shift, m.command),
+                        box_rule(app.view_prefs.crossing_by_direction, start.x, end.x),
+                    );
+                    log_select_time("box", t0);
+                    app.quick_edit = None;
+                    app.boundary_popup = None;
                 }
             }
+        }
         // Middle drag: pan, or orbit with Shift held.
         if response.dragged_by(egui::PointerButton::Middle) {
             let d = response.drag_delta();
@@ -406,11 +416,20 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // picking; Esc cancels it before anything else.
         let polygon_mode = app.select_ui.polygon.is_some();
         if polygon_mode {
-            let local = |p: egui::Pos2| [p.x as f64 - rect.min.x as f64, p.y as f64 - rect.min.y as f64];
+            let local = |p: egui::Pos2| {
+                [
+                    p.x as f64 - rect.min.x as f64,
+                    p.y as f64 - rect.min.y as f64,
+                ]
+            };
             let m = ctx.input(|i| i.modifiers);
             let mode = CombineMode::from_modifiers(m.shift, m.command);
             let (esc, enter, back) = ctx.input(|i| {
-                (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Backspace))
+                (
+                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::Enter),
+                    i.key_pressed(egui::Key::Backspace),
+                )
             });
             let mut finish = enter || response.secondary_clicked() || response.double_clicked();
             if esc {
@@ -436,7 +455,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
         // Escape closes the quick-edit / boundary popups first; only clears the
         // selection when nothing else is open.
-        if !polygon_mode && !sv_block
+        if !polygon_mode
+            && !sv_block
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && app.quick_edit.is_none()
             && app.boundary_popup.is_none()
@@ -449,45 +469,51 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // also dismisses the quick-edit popup ("click away to close").
         //
         // Phase P6 modifiers: plain = replace, Shift = toggle, Ctrl/Cmd = add.
-        if !polygon_mode && !sv_block
+        if !polygon_mode
+            && !sv_block
             && response.clicked()
             && let Some(pos) = response.interact_pointer_pos()
-                && !gizmo_rect.contains(pos) {
-                    let t0 = std::time::Instant::now();
-                    let hit = pick_at(app, pos, rect, w, h);
-                    log_select_time("pick", t0);
-                    match click_select(mods) {
-                        ClickSelect::Toggle => app.select_toggle(hit),
-                        ClickSelect::Add => app.select_add(hit),
-                        ClickSelect::Remove => {
-                            let mut set = app.selected.clone();
-                            set.remove_state(hit);
-                            app.set_selection(set);
-                        }
-                        ClickSelect::Replace => app.select_only(hit),
-                    }
-                    app.quick_edit = None;
-                    app.boundary_popup = None;
+            && !gizmo_rect.contains(pos)
+        {
+            let t0 = std::time::Instant::now();
+            let hit = pick_at(app, pos, rect, w, h);
+            log_select_time("pick", t0);
+            match click_select(mods) {
+                ClickSelect::Toggle => app.select_toggle(hit),
+                ClickSelect::Add => app.select_add(hit),
+                ClickSelect::Remove => {
+                    let mut set = app.selected.clone();
+                    set.remove_state(hit);
+                    app.set_selection(set);
                 }
+                ClickSelect::Replace => app.select_only(hit),
+            }
+            app.quick_edit = None;
+            app.boundary_popup = None;
+        }
 
         // Double-click opens the quick-edit popup for the entity under the
         // cursor (Ctrl is not needed; a plain double-click).
-        if !polygon_mode && !sv_block
+        if !polygon_mode
+            && !sv_block
             && response.double_clicked()
             && let Some(pos) = response.interact_pointer_pos()
-                && !gizmo_rect.contains(pos) {
-                    let hit = pick_at(app, pos, rect, w, h);
-                    app.open_quick_edit(hit, pos);
-                }
+            && !gizmo_rect.contains(pos)
+        {
+            let hit = pick_at(app, pos, rect, w, h);
+            app.open_quick_edit(hit, pos);
+        }
 
         // Remember what was under the cursor when the context menu opens, so
         // its items stay stable while the menu is up, then draw the menu.
-        if !polygon_mode && !sv_block
+        if !polygon_mode
+            && !sv_block
             && response.secondary_clicked()
-            && let Some(pos) = response.interact_pointer_pos() {
-                let hit = pick_at(app, pos, rect, w, h);
-                app.ctx_menu_target = hit;
-            }
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let hit = pick_at(app, pos, rect, w, h);
+            app.ctx_menu_target = hit;
+        }
         let menu_target = app.ctx_menu_target;
         if !polygon_mode && !sv_block {
             response.context_menu(|ui| {
@@ -504,7 +530,13 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 egui::FontId::proportional(16.0),
                 pal.label,
             );
-            draw_help_text(&app.view_prefs, viewport_poc::i18n::tr(HELP_BINDINGS_EMPTY), rect, &painter, pal);
+            draw_help_text(
+                &app.view_prefs,
+                viewport_poc::i18n::tr(HELP_BINDINGS_EMPTY),
+                rect,
+                &painter,
+                pal,
+            );
             {
                 let prefs = app.view_prefs;
                 draw_corner_triad(&prefs, &app.camera, rect, &painter, pal);
@@ -568,11 +600,17 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 });
             }
             // Legend after the 3-D paint callback so it is drawn on top.
-            if let (Some(c), Some((lo, hi))) = (app.plate_display.contour, app.geom_cache.plate_range()) {
+            if let (Some(c), Some((lo, hi))) =
+                (app.plate_display.contour, app.geom_cache.plate_range())
+            {
                 let units = app.display_units();
                 let q = viewport_poc::display::shell_component_quantity(c);
                 let leg = app.legend_for(&super::nx::results_view::plate_key(c));
-                let ticks: Vec<f64> = leg.ticks(lo, hi).into_iter().map(|v| units.to_display(q, v)).collect();
+                let ticks: Vec<f64> = leg
+                    .ticks(lo, hi)
+                    .into_iter()
+                    .map(|v| units.to_display(q, v))
+                    .collect();
                 draw_range_legend(
                     &painter,
                     rect,
@@ -580,7 +618,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         "{} ({}){}",
                         viewport_poc::i18n::trs(viewport_poc::display::shell_component_label(c)),
                         units.label(q),
-                        if leg.manual { format!(" {}", tr("(locked)")) } else { String::new() }
+                        if leg.manual {
+                            format!(" {}", tr("(locked)"))
+                        } else {
+                            String::new()
+                        }
                     ),
                     units.to_display(q, lo),
                     units.to_display(q, hi),
@@ -663,7 +705,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 let (wd, col) = if is_sel {
                     (4.0, pal.selected)
                 } else if let Some(st) = stage {
-                    let wd = if st == viewport_poc::result_view::InactiveStyle::Wireframe { 1.0 } else { 2.5 };
+                    let wd = if st == viewport_poc::result_view::InactiveStyle::Wireframe {
+                        1.0
+                    } else {
+                        2.5
+                    };
                     (wd, egui::Color32::from_rgb(143, 148, 153))
                 } else {
                     (2.5, pal.member)
@@ -692,7 +738,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 if !is_sel && !node_q.show_nodes {
                     continue;
                 }
-                let r = if is_sel { node_q.node_px * 0.8 + 1.0 } else { node_q.node_px * 0.5 };
+                let r = if is_sel {
+                    node_q.node_px * 0.8 + 1.0
+                } else {
+                    node_q.node_px * 0.5
+                };
                 let col = if is_sel { pal.selected } else { pal.node };
                 painter.circle_filled(scr(&p, rect), r, col);
             }
@@ -976,233 +1026,246 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── Draw deformed shape (cubic Hermite beam curve) ──
         // Software only; in GPU mode the renderer sweeps the sampled curve as
         // depth-tested solids (see `GlGeometry::build`).
-        if !use_gpu && app.display.mode == ResultViewMode::Deformed
-            && let Some(result) = app.analysis_result() {
-                let scale = app.display.effective_deformation_scale();
-                let deformed = scene.deformed_positions(&result.displacements, scale);
-                let stroke = egui::Stroke::new(1.5_f32, pal.def_member);
-                for &mi in &order {
-                    if app.display.is_member_hidden(scene.member_ids[mi]) {
-                        continue;
-                    }
-                    // Sample the true beam curve (Hermite) member by member.
-                    let mut prev: Option<[f64; 3]> = None;
-                    let mut drawn = false;
-                    for s in 0..DEFORM_SAMPLES {
-                        let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
-                        let Some(pos) =
-                            scene.member_deformed_point(mi, xi, &result.displacements, scale)
-                        else {
-                            break;
-                        };
-                        if let Some(q) = prev {
-                            // Clip each curve segment at the section-cut plane.
-                            if let Some((ca, cb)) = cut.clip_segment(q, pos)
-                                && let (Some(pa), Some(pb)) =
-                                    (app.camera.project(ca, w, h), app.camera.project(cb, w, h))
-                                {
-                                    painter.line_segment([scr(&pa, rect), scr(&pb, rect)], stroke);
-                                    drawn = true;
-                                }
-                        }
-                        prev = Some(pos);
-                    }
-                    if !drawn {
-                        // Degenerate local axes: fall back to the straight chord.
-                        let (ni, nj) = scene.member_nodes[mi];
-                        if let Some((ca, cb)) = cut.clip_segment(deformed[ni], deformed[nj])
+        if !use_gpu
+            && app.display.mode == ResultViewMode::Deformed
+            && let Some(result) = app.analysis_result()
+        {
+            let scale = app.display.effective_deformation_scale();
+            let deformed = scene.deformed_positions(&result.displacements, scale);
+            let stroke = egui::Stroke::new(1.5_f32, pal.def_member);
+            for &mi in &order {
+                if app.display.is_member_hidden(scene.member_ids[mi]) {
+                    continue;
+                }
+                // Sample the true beam curve (Hermite) member by member.
+                let mut prev: Option<[f64; 3]> = None;
+                let mut drawn = false;
+                for s in 0..DEFORM_SAMPLES {
+                    let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
+                    let Some(pos) =
+                        scene.member_deformed_point(mi, xi, &result.displacements, scale)
+                    else {
+                        break;
+                    };
+                    if let Some(q) = prev {
+                        // Clip each curve segment at the section-cut plane.
+                        if let Some((ca, cb)) = cut.clip_segment(q, pos)
                             && let (Some(pa), Some(pb)) =
                                 (app.camera.project(ca, w, h), app.camera.project(cb, w, h))
-                            {
-                                painter.line_segment([scr(&pa, rect), scr(&pb, rect)], stroke);
-                            }
+                        {
+                            painter.line_segment([scr(&pa, rect), scr(&pb, rect)], stroke);
+                            drawn = true;
+                        }
                     }
+                    prev = Some(pos);
                 }
-                for (i, &pos) in deformed.iter().enumerate() {
-                    if scene
-                        .node_ids
-                        .get(i)
-                        .is_some_and(|&id| app.display.is_node_hidden(id))
+                if !drawn {
+                    // Degenerate local axes: fall back to the straight chord.
+                    let (ni, nj) = scene.member_nodes[mi];
+                    if let Some((ca, cb)) = cut.clip_segment(deformed[ni], deformed[nj])
+                        && let (Some(pa), Some(pb)) =
+                            (app.camera.project(ca, w, h), app.camera.project(cb, w, h))
                     {
-                        continue;
+                        painter.line_segment([scr(&pa, rect), scr(&pb, rect)], stroke);
                     }
-                    if !cut.keeps(pos) {
-                        continue;
-                    }
-                    let Some(p) = app.camera.project(pos, w, h) else {
-                        continue;
-                    };
-                    painter.circle_filled(scr(&p, rect), 3.5, pal.def_node);
                 }
             }
+            for (i, &pos) in deformed.iter().enumerate() {
+                if scene
+                    .node_ids
+                    .get(i)
+                    .is_some_and(|&id| app.display.is_node_hidden(id))
+                {
+                    continue;
+                }
+                if !cut.keeps(pos) {
+                    continue;
+                }
+                let Some(p) = app.camera.project(pos, w, h) else {
+                    continue;
+                };
+                painter.circle_filled(scr(&p, rect), 3.5, pal.def_node);
+            }
+        }
 
         // ── Draw displacement color-coding ──
         // In GPU mode the member prisms are contoured by the renderer; only the
         // node markers (software) and the legend stay on the painter.
         if app.display.mode == ResultViewMode::Displacement
-            && let Some(result) = app.analysis_result() {
-                let mags = displacement_magnitudes(&result.displacements, scene.n_nodes());
-                let max_mag = max_abs(&mags);
-                let leg = app.legend_for(viewport_poc::result_view::LEGEND_DISPLACEMENT);
-                let (lo, hi) = leg.range(0.0, max_mag);
-                if !use_gpu {
-                    for (i, &mag) in mags.iter().enumerate() {
-                        if app.display.is_node_hidden(scene.node_ids[i]) {
-                            continue;
-                        }
-                        let &pos = &scene.node_positions[i];
-                        if !cut.keeps(pos) {
-                            continue;
-                        }
-                        let Some(p) = app.camera.project(pos, w, h) else {
-                            continue;
-                        };
-                        let (t, [r, g, b]) = match leg.colour_t(mag, lo, hi) {
-                            Ok(t) => (t, viewport_poc::display::contour_color(t)),
-                            Err(c) => (normalize(mag, max_mag), c),
-                        };
-                        let col = egui::Color32::from_rgb(r, g, b);
-                        let radius = (5.0 + t * 4.0) as f32;
-                        painter.circle_filled(scr(&p, rect), radius, col);
-                    }
-                }
-                // Legend (render-quality step: active colour map, ticked
-                // scale in display units).
-                if max_mag > 0.0 && hi > lo {
-                    let units = app
-                        .project
-                        .model
-                        .as_ref()
-                        .map(|m| m.settings().units)
-                        .unwrap_or_default();
-                    let ticks: Vec<f64> =
-                        leg.ticks(lo, hi).into_iter().map(|v| units.to_display(Quantity::Length, v)).collect();
-                    draw_contour_legend(
-                        &painter,
-                        rect,
-                        &format!(
-                            "{}{}",
-                            trf!("Displacement |u| ({})", "位移 |u|（{}）", units.label(Quantity::Length)),
-                            if leg.manual { format!(" {}", tr("(locked)")) } else { String::new() }
-                        ),
-                        units.to_display(Quantity::Length, lo),
-                        units.to_display(Quantity::Length, hi),
-                        units.to_display(Quantity::Length, max_mag),
-                        &ticks,
-                        &leg,
-                        pal,
-                    );
-                }
-            }
-
-        // ── Draw reaction indicators (Software only; GPU draws 3-D arrows) ──
-        if !use_gpu && app.display.mode == ResultViewMode::Reaction
-            && let Some(result) = app.analysis_result() {
-                for (i, &pos) in scene.node_positions.iter().enumerate() {
+            && let Some(result) = app.analysis_result()
+        {
+            let mags = displacement_magnitudes(&result.displacements, scene.n_nodes());
+            let max_mag = max_abs(&mags);
+            let leg = app.legend_for(viewport_poc::result_view::LEGEND_DISPLACEMENT);
+            let (lo, hi) = leg.range(0.0, max_mag);
+            if !use_gpu {
+                for (i, &mag) in mags.iter().enumerate() {
                     if app.display.is_node_hidden(scene.node_ids[i]) {
                         continue;
                     }
-                    let Some(_) = scene.node_supports.get(i).copied().flatten() else {
-                        continue;
-                    };
-                    // Reaction symbols are anchored on the node.
+                    let &pos = &scene.node_positions[i];
                     if !cut.keeps(pos) {
                         continue;
                     }
-                    let fx = result.reactions.get(i * 6).copied().unwrap_or(0.0);
-                    let fy = result.reactions.get(i * 6 + 1).copied().unwrap_or(0.0);
-                    let fz = result.reactions.get(i * 6 + 2).copied().unwrap_or(0.0);
-                    let mx = result.reactions.get(i * 6 + 3).copied().unwrap_or(0.0);
-                    let my = result.reactions.get(i * 6 + 4).copied().unwrap_or(0.0);
-                    let mz = result.reactions.get(i * 6 + 5).copied().unwrap_or(0.0);
-
                     let Some(p) = app.camera.project(pos, w, h) else {
                         continue;
                     };
-                    let center = scr(&p, rect);
-
-                    let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
-                    if fmag > 1e-9 {
-                        let dir = [fx / fmag, fy / fmag, fz / fmag];
-                        let scale = 0.3_f64.min(fmag * 1e-3);
-                        let tip_world = [
-                            pos[0] + dir[0] * scale,
-                            pos[1] + dir[1] * scale,
-                            pos[2] + dir[2] * scale,
-                        ];
-                        if let Some(p_tip) = app.camera.project(tip_world, w, h) {
-                            let tip = scr(&p_tip, rect);
-                            painter.line_segment(
-                                [center, tip],
-                                egui::Stroke::new(3.0_f32, pal.support),
-                            );
-                            painter.circle_filled(tip, 5.0, pal.support);
-                        }
-                    }
-
-                    let mmag = (mx * mx + my * my + mz * mz).sqrt();
-                    if mmag > 1e-9 {
-                        painter.circle_stroke(
-                            center + egui::vec2(14.0, -14.0),
-                            7.0,
-                            egui::Stroke::new(2.5_f32, pal.load_m),
-                        );
-                        painter.text(
-                            center + egui::vec2(14.0, -14.0),
-                            egui::Align2::CENTER_CENTER,
-                            "R",
-                            egui::FontId::proportional(8.0),
-                            pal.load_m,
-                        );
-                    }
+                    let (t, [r, g, b]) = match leg.colour_t(mag, lo, hi) {
+                        Ok(t) => (t, viewport_poc::display::contour_color(t)),
+                        Err(c) => (normalize(mag, max_mag), c),
+                    };
+                    let col = egui::Color32::from_rgb(r, g, b);
+                    let radius = (5.0 + t * 4.0) as f32;
+                    painter.circle_filled(scr(&p, rect), radius, col);
                 }
             }
+            // Legend (render-quality step: active colour map, ticked
+            // scale in display units).
+            if max_mag > 0.0 && hi > lo {
+                let units = app
+                    .project
+                    .model
+                    .as_ref()
+                    .map(|m| m.settings().units)
+                    .unwrap_or_default();
+                let ticks: Vec<f64> = leg
+                    .ticks(lo, hi)
+                    .into_iter()
+                    .map(|v| units.to_display(Quantity::Length, v))
+                    .collect();
+                draw_contour_legend(
+                    &painter,
+                    rect,
+                    &format!(
+                        "{}{}",
+                        trf!(
+                            "Displacement |u| ({})",
+                            "位移 |u|（{}）",
+                            units.label(Quantity::Length)
+                        ),
+                        if leg.manual {
+                            format!(" {}", tr("(locked)"))
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    units.to_display(Quantity::Length, lo),
+                    units.to_display(Quantity::Length, hi),
+                    units.to_display(Quantity::Length, max_mag),
+                    &ticks,
+                    &leg,
+                    pal,
+                );
+            }
+        }
+
+        // ── Draw reaction indicators (Software only; GPU draws 3-D arrows) ──
+        if !use_gpu
+            && app.display.mode == ResultViewMode::Reaction
+            && let Some(result) = app.analysis_result()
+        {
+            for (i, &pos) in scene.node_positions.iter().enumerate() {
+                if app.display.is_node_hidden(scene.node_ids[i]) {
+                    continue;
+                }
+                let Some(_) = scene.node_supports.get(i).copied().flatten() else {
+                    continue;
+                };
+                // Reaction symbols are anchored on the node.
+                if !cut.keeps(pos) {
+                    continue;
+                }
+                let fx = result.reactions.get(i * 6).copied().unwrap_or(0.0);
+                let fy = result.reactions.get(i * 6 + 1).copied().unwrap_or(0.0);
+                let fz = result.reactions.get(i * 6 + 2).copied().unwrap_or(0.0);
+                let mx = result.reactions.get(i * 6 + 3).copied().unwrap_or(0.0);
+                let my = result.reactions.get(i * 6 + 4).copied().unwrap_or(0.0);
+                let mz = result.reactions.get(i * 6 + 5).copied().unwrap_or(0.0);
+
+                let Some(p) = app.camera.project(pos, w, h) else {
+                    continue;
+                };
+                let center = scr(&p, rect);
+
+                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
+                if fmag > 1e-9 {
+                    let dir = [fx / fmag, fy / fmag, fz / fmag];
+                    let scale = 0.3_f64.min(fmag * 1e-3);
+                    let tip_world = [
+                        pos[0] + dir[0] * scale,
+                        pos[1] + dir[1] * scale,
+                        pos[2] + dir[2] * scale,
+                    ];
+                    if let Some(p_tip) = app.camera.project(tip_world, w, h) {
+                        let tip = scr(&p_tip, rect);
+                        painter
+                            .line_segment([center, tip], egui::Stroke::new(3.0_f32, pal.support));
+                        painter.circle_filled(tip, 5.0, pal.support);
+                    }
+                }
+
+                let mmag = (mx * mx + my * my + mz * mz).sqrt();
+                if mmag > 1e-9 {
+                    painter.circle_stroke(
+                        center + egui::vec2(14.0, -14.0),
+                        7.0,
+                        egui::Stroke::new(2.5_f32, pal.load_m),
+                    );
+                    painter.text(
+                        center + egui::vec2(14.0, -14.0),
+                        egui::Align2::CENTER_CENTER,
+                        "R",
+                        egui::FontId::proportional(8.0),
+                        pal.load_m,
+                    );
+                }
+            }
+        }
 
         // ── Draw member end-force indicators (Software only; GPU 3-D arrows) ──
-        if !use_gpu && app.display.mode == ResultViewMode::MemberEndForces
+        if !use_gpu
+            && app.display.mode == ResultViewMode::MemberEndForces
             && let (Some(mid), Some(result)) =
                 (app.selected.primary().member_id(), app.analysis_result())
-                && let Some(mi) = scene.member_index(mid)
-                    && !app.display.is_member_hidden(mid)
-                        && let Ok(f_global) = result.member_end_forces_global(mi) {
-                            let (ni, nj) = scene.member_nodes[mi];
-                            let pi = scene.node_positions[ni];
-                            let pj = scene.node_positions[nj];
+            && let Some(mi) = scene.member_index(mid)
+            && !app.display.is_member_hidden(mid)
+            && let Ok(f_global) = result.member_end_forces_global(mi)
+        {
+            let (ni, nj) = scene.member_nodes[mi];
+            let pi = scene.node_positions[ni];
+            let pj = scene.node_positions[nj];
 
-                            for (end, f) in [(pi, &f_global[0..3]), (pj, &f_global[6..9])] {
-                                let fx = f[0];
-                                let fy = f[1];
-                                let fz = f[2];
-                                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
-                                if fmag <= 1e-9 {
-                                    continue;
-                                }
-                                // End-force arrow is anchored at the member end.
-                                if !cut.keeps(end) {
-                                    continue;
-                                }
-                                let dir = [fx / fmag, fy / fmag, fz / fmag];
-                                let scale = 0.3_f64.min(fmag * 1e-3);
-                                let tip_world = [
-                                    end[0] + dir[0] * scale,
-                                    end[1] + dir[1] * scale,
-                                    end[2] + dir[2] * scale,
-                                ];
-                                let Some(p0) = app.camera.project(end, w, h) else {
-                                    continue;
-                                };
-                                let Some(p1) = app.camera.project(tip_world, w, h) else {
-                                    continue;
-                                };
-                                let c0 = scr(&p0, rect);
-                                let c1 = scr(&p1, rect);
-                                painter.line_segment(
-                                    [c0, c1],
-                                    egui::Stroke::new(3.0_f32, pal.selected),
-                                );
-                                painter.circle_filled(c1, 5.0, pal.selected);
-                            }
-                        }
+            for (end, f) in [(pi, &f_global[0..3]), (pj, &f_global[6..9])] {
+                let fx = f[0];
+                let fy = f[1];
+                let fz = f[2];
+                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
+                if fmag <= 1e-9 {
+                    continue;
+                }
+                // End-force arrow is anchored at the member end.
+                if !cut.keeps(end) {
+                    continue;
+                }
+                let dir = [fx / fmag, fy / fmag, fz / fmag];
+                let scale = 0.3_f64.min(fmag * 1e-3);
+                let tip_world = [
+                    end[0] + dir[0] * scale,
+                    end[1] + dir[1] * scale,
+                    end[2] + dir[2] * scale,
+                ];
+                let Some(p0) = app.camera.project(end, w, h) else {
+                    continue;
+                };
+                let Some(p1) = app.camera.project(tip_world, w, h) else {
+                    continue;
+                };
+                let c0 = scr(&p0, rect);
+                let c1 = scr(&p1, rect);
+                painter.line_segment([c0, c1], egui::Stroke::new(3.0_f32, pal.selected));
+                painter.circle_filled(c1, 5.0, pal.selected);
+            }
+        }
 
         lap("vp_soft");
         // ── Internal-force diagrams (N / V / M) ──
@@ -1231,23 +1294,25 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if !use_gpu
             && let (Some(mid), Some(result)) =
                 (app.selected.primary().member_id(), app.analysis_result())
-                && app.display.show_local_axes && !app.display.is_member_hidden(mid)
-                    && let Some(mi) = scene.member_index(mid)
-                        && let Ok((xh, yh, zh)) = result.member_local_axes(mi)
-                            && let Some(mpos) = scene.member_midpoint(mi)
-                                && cut.keeps(mpos) {
-                                    draw_local_axes(
-                                        &app.camera,
-                                        w,
-                                        h,
-                                        rect,
-                                        &painter,
-                                        mpos,
-                                        [xh, yh, zh],
-                                        0.5,
-                                        pal,
-                                    );
-                                }
+            && app.display.show_local_axes
+            && !app.display.is_member_hidden(mid)
+            && let Some(mi) = scene.member_index(mid)
+            && let Ok((xh, yh, zh)) = result.member_local_axes(mi)
+            && let Some(mpos) = scene.member_midpoint(mi)
+            && cut.keeps(mpos)
+        {
+            draw_local_axes(
+                &app.camera,
+                w,
+                h,
+                rect,
+                &painter,
+                mpos,
+                [xh, yh, zh],
+                0.5,
+                pal,
+            );
+        }
 
         // ── Node / element ID labels ──
         // Polish round, item 4: the ID strings are built once per scene
@@ -1334,7 +1399,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // ── Help text ── (lifted above the corner triad when it is on)
         let help = super::nx::snapview::help_text(app).unwrap_or_else(|| {
-            let h = if app.select_ui.polygon.is_some() { HELP_POLYGON } else { HELP_BINDINGS };
+            let h = if app.select_ui.polygon.is_some() {
+                HELP_POLYGON
+            } else {
+                HELP_BINDINGS
+            };
             viewport_poc::i18n::tr(h).to_string()
         });
         let help_rect = draw_help_text(&app.view_prefs, &help, rect, &painter, pal);
@@ -1347,23 +1416,35 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── Box-select rubber band (drawn over the scene) ──
         if let Some(start) = app.box_select_start
             && response.dragged_by(egui::PointerButton::Primary)
-                && let Some(cur) = response.interact_pointer_pos() {
-                    let band = egui::Rect::from_two_pos(start, cur);
-                    let crossing = box_rule(app.view_prefs.crossing_by_direction, start.x, cur.x)
-                        == structural_model::select::RegionRule::Crossing;
-                    if crossing {
-                        // Crossing (right-to-left): green dashed band, as in
-                        // CAD / Civil.
-                        let fill = egui::Color32::from_rgba_unmultiplied(60, 200, 90, 40);
-                        let stroke = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(40, 170, 70));
-                        painter.rect_filled(band, 0.0, fill);
-                        let c = [band.left_top(), band.right_top(), band.right_bottom(), band.left_bottom(), band.left_top()];
-                        painter.extend(egui::Shape::dashed_line(&c, stroke, 6.0, 4.0));
-                    } else {
-                        painter.rect_filled(band, 0.0, pal.band_fill);
-                        painter.rect_stroke(band, 0.0, egui::Stroke::new(1.0_f32, pal.band_stroke), egui::StrokeKind::Inside);
-                    }
-                }
+            && let Some(cur) = response.interact_pointer_pos()
+        {
+            let band = egui::Rect::from_two_pos(start, cur);
+            let crossing = box_rule(app.view_prefs.crossing_by_direction, start.x, cur.x)
+                == structural_model::select::RegionRule::Crossing;
+            if crossing {
+                // Crossing (right-to-left): green dashed band, as in
+                // CAD / Civil.
+                let fill = egui::Color32::from_rgba_unmultiplied(60, 200, 90, 40);
+                let stroke = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(40, 170, 70));
+                painter.rect_filled(band, 0.0, fill);
+                let c = [
+                    band.left_top(),
+                    band.right_top(),
+                    band.right_bottom(),
+                    band.left_bottom(),
+                    band.left_top(),
+                ];
+                painter.extend(egui::Shape::dashed_line(&c, stroke, 6.0, 4.0));
+            } else {
+                painter.rect_filled(band, 0.0, pal.band_fill);
+                painter.rect_stroke(
+                    band,
+                    0.0,
+                    egui::Stroke::new(1.0_f32, pal.band_stroke),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
         // ── Snap marker / zoom-window rectangle (snap & views round) ──
         super::nx::snapview::viewport_overlay(app, &response, rect, &painter, &pal);
 
@@ -1380,7 +1461,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             let over_overlay = response.hover_pos().is_some_and(|p| {
                 gizmo_rect.contains(p)
                     || strip.is_some_and(|s| s.contains(p))
-                    || (app.view_prefs.view_tabs && view_tabs_rect(rect, view_tabs_width(&painter)).contains(p))
+                    || (app.view_prefs.view_tabs
+                        && view_tabs_rect(rect, view_tabs_width(&painter)).contains(p))
             });
             let blocked = over_overlay
                 || sv_block
@@ -1398,16 +1480,27 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 /// option on, a right-to-left drag is a **crossing** box (midas Civil:
 /// “dragging from right to left also selects elements intersecting the
 /// borders”), left-to-right a **window** box; with it off always window.
-pub(crate) fn box_rule(by_direction: bool, start_x: f32, end_x: f32) -> structural_model::select::RegionRule {
+pub(crate) fn box_rule(
+    by_direction: bool,
+    start_x: f32,
+    end_x: f32,
+) -> structural_model::select::RegionRule {
     use structural_model::select::RegionRule;
-    if by_direction && end_x < start_x { RegionRule::Crossing } else { RegionRule::Window }
+    if by_direction && end_x < start_x {
+        RegionRule::Crossing
+    } else {
+        RegionRule::Window
+    }
 }
 
 /// `NX_SELECT_TIMING=1`: log the CPU time of a pick / box / polygon select
 /// (interaction & selection round measurement hook; silent otherwise).
 fn log_select_time(what: &str, t0: std::time::Instant) {
     if std::env::var_os("NX_SELECT_TIMING").is_some() {
-        eprintln!("SELECT-TIME {what} {:.3} ms", t0.elapsed().as_secs_f64() * 1e3);
+        eprintln!(
+            "SELECT-TIME {what} {:.3} ms",
+            t0.elapsed().as_secs_f64() * 1e3
+        );
     }
 }
 
@@ -1442,7 +1535,12 @@ fn draw_polygon_pick(
     if let (Some(last), Some(h)) = (screen.last(), hover.filter(|h| rect.contains(*h))) {
         painter.add(egui::Shape::dashed_line(&[*last, h], stroke, 5.0, 4.0));
         if screen.len() >= 2 {
-            painter.add(egui::Shape::dashed_line(&[h, screen[0]], egui::Stroke::new(1.0_f32, pal.band_stroke), 3.0, 5.0));
+            painter.add(egui::Shape::dashed_line(
+                &[h, screen[0]],
+                egui::Stroke::new(1.0_f32, pal.band_stroke),
+                3.0,
+                5.0,
+            ));
         }
     }
     for (k, p) in screen.iter().enumerate() {
@@ -1633,7 +1731,10 @@ fn draw_corner_triad(
     let ppp = painter.ctx().pixels_per_point();
     let size = CORNER_TRIAD_SIZE_PX * ppp;
     let margin = 10.0 * ppp;
-    let centre = egui::pos2(rect.min.x + margin + size * 0.5, rect.max.y - margin - size * 0.5);
+    let centre = egui::pos2(
+        rect.min.x + margin + size * 0.5,
+        rect.max.y - margin - size * 0.5,
+    );
     let len = size * 0.38;
     let (_, right, up) = cam.basis();
     for (axis, col, lbl) in [
@@ -1684,7 +1785,11 @@ fn view_tabs_width(painter: &egui::Painter) -> f32 {
 /// Right edge (x) the bottom-left help text may reach: left of the view
 /// cube / view tabs when they are shown, minus a gap (UI-leftovers round:
 /// the English line ran under the cube at 1280 px).
-fn help_right_limit(prefs: &viewport_poc::display::ViewPrefs, rect: egui::Rect, painter: &egui::Painter) -> f32 {
+fn help_right_limit(
+    prefs: &viewport_poc::display::ViewPrefs,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+) -> f32 {
     let mut right = rect.max.x - 10.0;
     if prefs.view_cube {
         right = right.min(view_cube_rect(rect).min.x - 12.0);
@@ -1708,7 +1813,11 @@ fn draw_help_text(
     painter: &egui::Painter,
     pal: ViewportPalette,
 ) -> egui::Rect {
-    let lift = if prefs.corner_triad { CORNER_TRIAD_SIZE_PX + 12.0 } else { 0.0 };
+    let lift = if prefs.corner_triad {
+        CORNER_TRIAD_SIZE_PX + 12.0
+    } else {
+        0.0
+    };
     let left = rect.min.x + 10.0;
     let max_w = (help_right_limit(prefs, rect, painter) - left).max(40.0);
     let galley = painter.layout_job(help_layout_job(text, max_w, pal.help));
@@ -1737,10 +1846,7 @@ fn help_layout_job(text: &str, max_w: f32, color: egui::Color32) -> egui::text::
 fn view_tabs_rect(rect: egui::Rect, width: f32) -> egui::Rect {
     let cube = view_cube_rect(rect);
     egui::Rect::from_min_size(
-        egui::pos2(
-            cube.max.x - width,
-            cube.min.y - VIEW_TAB_HEIGHT - 6.0,
-        ),
+        egui::pos2(cube.max.x - width, cube.min.y - VIEW_TAB_HEIGHT - 6.0),
         egui::vec2(width, VIEW_TAB_HEIGHT),
     )
 }
@@ -1775,15 +1881,29 @@ fn show_view_tabs(
     for (i, en) in names.iter().enumerate() {
         let view = StandardView::ALL_SEVEN[i];
         let lbl = trs(*en);
-        let tw = painter.layout_no_wrap(lbl.to_string(), font.clone(), pal.label).size().x + 14.0;
-        let r = egui::Rect::from_min_size(egui::pos2(x, strip.min.y), egui::vec2(tw, strip.height()));
+        let tw = painter
+            .layout_no_wrap(lbl.to_string(), font.clone(), pal.label)
+            .size()
+            .x
+            + 14.0;
+        let r =
+            egui::Rect::from_min_size(egui::pos2(x, strip.min.y), egui::vec2(tw, strip.height()));
         let active = cam.is_view(view);
         painter.rect_filled(
             r,
             3.0,
-            if active { pal.cube_face } else { pal.cube_panel },
+            if active {
+                pal.cube_face
+            } else {
+                pal.cube_panel
+            },
         );
-        painter.rect_stroke(r, 3.0, egui::Stroke::new(1.0, pal.cube_border), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            r,
+            3.0,
+            egui::Stroke::new(1.0, pal.cube_border),
+            egui::StrokeKind::Inside,
+        );
         painter.text(
             r.center(),
             egui::Align2::CENTER_CENTER,
@@ -1812,7 +1932,11 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             let target = SelectionState::Node(id);
             let multi = app.selected.contains_state(target) && app.selected.len() > 1;
             let del_label = if multi {
-                trf!("Delete selection ({})", "删除选择（{}）", app.selected.len())
+                trf!(
+                    "Delete selection ({})",
+                    "删除选择（{}）",
+                    app.selected.len()
+                )
             } else {
                 "Delete node".to_string()
             };
@@ -1856,7 +1980,11 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             let target = SelectionState::Member(id);
             let multi = app.selected.contains_state(target) && app.selected.len() > 1;
             let del_label = if multi {
-                trf!("Delete selection ({})", "删除选择（{}）", app.selected.len())
+                trf!(
+                    "Delete selection ({})",
+                    "删除选择（{}）",
+                    app.selected.len()
+                )
             } else {
                 "Delete member".to_string()
             };
@@ -1917,7 +2045,10 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
                 use super::nx::snapview::SvCmd as Sv;
                 for c in [Sv::ZoomWindow, Sv::PreviousView, Sv::NamedViews] {
                     if ui
-                        .add_enabled(app.sv_command_enabled(c).is_ok(), egui::Button::new(viewport_poc::i18n::trs(c.label())))
+                        .add_enabled(
+                            app.sv_command_enabled(c).is_ok(),
+                            egui::Button::new(viewport_poc::i18n::trs(c.label())),
+                        )
                         .clicked()
                     {
                         app.execute_sv(c);
@@ -2247,7 +2378,12 @@ fn show_view_cube(
     }
 
     painter.rect_filled(region, 4.0, pal.cube_panel);
-    painter.rect_stroke(region, 4.0, egui::Stroke::new(1.0_f32, pal.cube_border), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        region,
+        4.0,
+        egui::Stroke::new(1.0_f32, pal.cube_border),
+        egui::StrokeKind::Inside,
+    );
 
     let (forward, right, up) = cam.basis();
     let eye_dir = [-forward[0], -forward[1], -forward[2]];
@@ -2329,17 +2465,22 @@ fn show_view_cube(
         cam.orbit(d.x as f64 * 0.02, d.y as f64 * 0.02);
     } else if response.clicked()
         && let Some(pos) = response.interact_pointer_pos()
-            && let Some(view) = cube_pick(pos, &corners, &edge_segments, &face_polys) {
-                cam.set_view(view);
-            }
+        && let Some(view) = cube_pick(pos, &corners, &edge_segments, &face_polys)
+    {
+        cam.set_view(view);
+    }
     // Hover names the snap target under the cursor.
     if response.hovered()
         && let Some(view) = response
             .interact_pointer_pos()
             .and_then(|pos| cube_pick(pos, &corners, &edge_segments, &face_polys))
-        {
-            response.on_hover_text(trf!("{} view — click to snap", "{} 视图 — 单击切换", viewport_poc::i18n::trs(view.label())));
-        }
+    {
+        response.on_hover_text(trf!(
+            "{} view — click to snap",
+            "{} 视图 — 单击切换",
+            viewport_poc::i18n::trs(view.label())
+        ));
+    }
 }
 
 /// Resolve a position on the view cube to the view it snaps to.
@@ -2437,7 +2578,14 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             match target {
                 SelectionState::Node(id) => {
-                    ui.label(egui::RichText::new(trf!("Node N{}  {coord_hint}", "节点 N{}  {coord_hint}", id.0)).strong());
+                    ui.label(
+                        egui::RichText::new(trf!(
+                            "Node N{}  {coord_hint}",
+                            "节点 N{}  {coord_hint}",
+                            id.0
+                        ))
+                        .strong(),
+                    );
                     egui::Grid::new("quick_node_grid")
                         .num_columns(2)
                         .spacing([8.0, 4.0])
@@ -2616,12 +2764,24 @@ pub fn show_boundary_popup(app: &mut ViewportApp, ctx: &egui::Context) {
 /// Popup window title naming the target entity.
 fn boundary_title(pop: &BoundaryPopup) -> String {
     match pop {
-        BoundaryPopup::Support { node, .. } => trf!("Add support \u{2014} Node N{}", "添加支承 — 节点 N{}", node.0),
+        BoundaryPopup::Support { node, .. } => trf!(
+            "Add support \u{2014} Node N{}",
+            "添加支承 — 节点 N{}",
+            node.0
+        ),
         BoundaryPopup::NodeLoad { node, .. } => {
-            trf!("Add nodal load \u{2014} Node N{}", "添加节点荷载 — 节点 N{}", node.0)
+            trf!(
+                "Add nodal load \u{2014} Node N{}",
+                "添加节点荷载 — 节点 N{}",
+                node.0
+            )
         }
         BoundaryPopup::MemLoad { member, .. } => {
-            trf!("Add member load \u{2014} Member M{}", "添加构件荷载 — 构件 M{}", member.0)
+            trf!(
+                "Add member load \u{2014} Member M{}",
+                "添加构件荷载 — 构件 M{}",
+                member.0
+            )
         }
     }
 }
@@ -2647,7 +2807,10 @@ fn boundary_body(
                     ("Pinned", SupportSpec::pinned),
                     ("Custom", SupportSpec::free),
                 ] {
-                    if ui.selectable_label(spec.label() == label, trs(label)).clicked() {
+                    if ui
+                        .selectable_label(spec.label() == label, trs(label))
+                        .clicked()
+                    {
                         *spec = preset();
                     }
                 }
@@ -2704,7 +2867,8 @@ fn boundary_body(
         } => {
             let units = app.display_units();
             ui.label(trf!(
-                "Uniform load (local coords, {}):", "均布荷载（局部坐标，{}）：",
+                "Uniform load (local coords, {}):",
+                "均布荷载（局部坐标，{}）：",
                 units.label(Quantity::ForcePerLength)
             ));
             egui::Grid::new("boundary_member_load_grid")
@@ -2728,7 +2892,8 @@ fn boundary_body(
             ui.checkbox(add_point, tr("Add a point load"));
             if *add_point {
                 ui.label(trf!(
-                    "Point load (local coords, {}):", "集中荷载（局部坐标，{}）：",
+                    "Point load (local coords, {}):",
+                    "集中荷载（局部坐标，{}）：",
                     units.label(Quantity::Force)
                 ));
                 egui::Grid::new("boundary_point_load_grid")
@@ -2840,10 +3005,22 @@ fn draw_legend_bar(
 ) -> egui::Rect {
     let w = LEGEND_W;
     let bar_h = 10.0;
-    let frame = egui::Rect::from_min_size(origin - egui::vec2(10.0, 6.0), egui::vec2(w + 20.0, 56.0));
+    let frame =
+        egui::Rect::from_min_size(origin - egui::vec2(10.0, 6.0), egui::vec2(w + 20.0, 56.0));
     painter.rect_filled(frame, 4.0, pal.legend_bg);
-    painter.rect_stroke(frame, 4.0, egui::Stroke::new(1.0_f32, pal.legend_border), egui::StrokeKind::Inside);
-    painter.text(origin, egui::Align2::LEFT_TOP, title, egui::FontId::proportional(11.0), pal.label);
+    painter.rect_stroke(
+        frame,
+        4.0,
+        egui::Stroke::new(1.0_f32, pal.legend_border),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        origin,
+        egui::Align2::LEFT_TOP,
+        title,
+        egui::FontId::proportional(11.0),
+        pal.label,
+    );
     let bar = egui::Rect::from_min_size(origin + egui::vec2(0.0, 17.0), egui::vec2(w, bar_h));
     let n = 64;
     for j in 0..n {
@@ -2875,9 +3052,19 @@ fn draw_legend_bar(
     // overlap (the end labels win; every tick keeps its mark).
     let xs: Vec<f32> = ticks
         .iter()
-        .map(|&v| bar.min.x + w * (if span.abs() > 0.0 { ((v - lo) / span).clamp(0.0, 1.0) } else { 0.5 }) as f32)
+        .map(|&v| {
+            bar.min.x
+                + w * (if span.abs() > 0.0 {
+                    ((v - lo) / span).clamp(0.0, 1.0)
+                } else {
+                    0.5
+                }) as f32
+        })
         .collect();
-    let galleys: Vec<_> = ticks.iter().map(|&v| painter.layout_no_wrap(fmt_tick(v), font.clone(), pal.label)).collect();
+    let galleys: Vec<_> = ticks
+        .iter()
+        .map(|&v| painter.layout_no_wrap(fmt_tick(v), font.clone(), pal.label))
+        .collect();
     let span_of = |k: usize| -> (f32, f32) {
         let gw = galleys[k].size().x;
         if k == 0 && xs[k] - gw * 0.5 < bar.min.x - 8.0 {
@@ -2890,7 +3077,11 @@ fn draw_legend_bar(
     };
     let mut shown = vec![false; ticks.len()];
     let mut right = f32::NEG_INFINITY;
-    let last_left = if ticks.is_empty() { f32::INFINITY } else { span_of(last).0 };
+    let last_left = if ticks.is_empty() {
+        f32::INFINITY
+    } else {
+        span_of(last).0
+    };
     for (k, sh) in shown.iter_mut().enumerate() {
         let (l, r) = span_of(k);
         if k == last || (l > right + 4.0 && r + 4.0 < last_left) {
@@ -2905,7 +3096,11 @@ fn draw_legend_bar(
         );
         if shown[k] {
             let (l, _) = span_of(k);
-            painter.galley(egui::pos2(l, bar.max.y + 5.0), galleys[k].clone(), pal.label);
+            painter.galley(
+                egui::pos2(l, bar.max.y + 5.0),
+                galleys[k].clone(),
+                pal.label,
+            );
         }
     }
     bar
@@ -2920,11 +3115,19 @@ fn fmt_tick(v: f64) -> String {
     if (1e-3..1e4).contains(&a) {
         let dec = (3 - a.log10().floor() as i32).clamp(0, 6) as usize;
         let s = format!("{v:.dec$}");
-        if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s
+        }
     } else {
         let s = format!("{v:.3e}");
         let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
-        let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+        let m = if m.contains('.') {
+            m.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            m
+        };
         format!("{m}e{e}")
     }
 }
@@ -2943,24 +3146,35 @@ mod tests {
         let zh = viewport_poc::i18n::zh(HELP_BINDINGS).expect("help text translated");
         for vw in [1280.0f32, 1600.0, 900.0] {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(vw, 800.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(vw, 800.0),
+                )),
                 ..Default::default()
             };
             crate::ui::discard_output(ctx.run_ui(input, |root| {
                 egui::CentralPanel::default().show(root, |ui| {
                     let painter = ui.painter().clone();
-                    let rect = egui::Rect::from_min_size(egui::pos2(0.0, 150.0), egui::vec2(vw, 420.0));
+                    let rect =
+                        egui::Rect::from_min_size(egui::pos2(0.0, 150.0), egui::vec2(vw, 420.0));
                     let pal = ViewportPalette::for_theme(true);
                     for prefs in [
                         viewport_poc::display::ViewPrefs::default(),
-                        viewport_poc::display::ViewPrefs { view_tabs: false, ..Default::default() },
+                        viewport_poc::display::ViewPrefs {
+                            view_tabs: false,
+                            ..Default::default()
+                        },
                     ] {
                         let cube = view_cube_rect(rect);
                         let limit = help_right_limit(&prefs, rect, &painter);
                         assert!(limit <= cube.min.x - 12.0 + 1e-3);
                         for text in [HELP_BINDINGS, zh] {
                             let r = draw_help_text(&prefs, text, rect, &painter, pal);
-                            assert!(r.right() <= limit + 0.5, "{vw}: help right {} > limit {limit}", r.right());
+                            assert!(
+                                r.right() <= limit + 0.5,
+                                "{vw}: help right {} > limit {limit}",
+                                r.right()
+                            );
                             assert!(r.height() < 2.0 * 11.0 * 1.6, "{vw}: more than two rows");
                             assert!(r.bottom() < rect.bottom());
                         }
@@ -3187,7 +3401,11 @@ mod geom_cache_tests {
             assert!(std::sync::Arc::ptr_eq(&g.mesh, &g0.mesh));
             assert!(std::sync::Arc::ptr_eq(&g.overlay, &g0.overlay));
         }
-        assert_eq!(builds(&app), (1, 1), "camera moves must not rebuild geometry");
+        assert_eq!(
+            builds(&app),
+            (1, 1),
+            "camera moves must not rebuild geometry"
+        );
     }
 
     #[test]
@@ -3198,11 +3416,20 @@ mod geom_cache_tests {
         let g1 = frame(&mut app);
         assert_eq!(builds(&app), (1, 2));
         assert!(std::sync::Arc::ptr_eq(&g0.mesh, &g1.mesh));
-        assert_eq!(g1.overlay.points.len(), gl_renderer::FLOATS_PER_POINT, "one selected node");
-        app.select_only(SelectionState::Member(viewport_poc::edit_model::MemberId(0)));
+        assert_eq!(
+            g1.overlay.points.len(),
+            gl_renderer::FLOATS_PER_POINT,
+            "one selected node"
+        );
+        app.select_only(SelectionState::Member(viewport_poc::edit_model::MemberId(
+            0,
+        )));
         let g2 = frame(&mut app);
         assert_eq!(builds(&app), (1, 3));
-        assert!(!g2.overlay.solids.is_empty(), "selected member re-drawn in the overlay");
+        assert!(
+            !g2.overlay.solids.is_empty(),
+            "selected member re-drawn in the overlay"
+        );
         assert!(g2.overlay.points.is_empty());
         // Same selection again: nothing rebuilt.
         frame(&mut app);
@@ -3225,8 +3452,14 @@ mod geom_cache_tests {
         app.do_undo();
         let g2 = frame(&mut app);
         assert_eq!(app.geom_cache.mesh_builds, 3, "undo rebuilds the mesh");
-        assert_eq!(g0.mesh.points, g2.mesh.points, "undo restores the node marker");
-        assert_eq!(g0.mesh.solids, g2.mesh.solids, "undo restores the member solids");
+        assert_eq!(
+            g0.mesh.points, g2.mesh.points,
+            "undo restores the node marker"
+        );
+        assert_eq!(
+            g0.mesh.solids, g2.mesh.solids,
+            "undo restores the member solids"
+        );
     }
 
     #[test]
@@ -3236,7 +3469,11 @@ mod geom_cache_tests {
         app.display.hide_node(NodeId(2));
         let g = frame(&mut app);
         assert_eq!(app.geom_cache.mesh_builds, 2);
-        assert_eq!(g.mesh.points.len(), 2 * gl_renderer::FLOATS_PER_POINT, "hidden node dropped");
+        assert_eq!(
+            g.mesh.points.len(),
+            2 * gl_renderer::FLOATS_PER_POINT,
+            "hidden node dropped"
+        );
         frame(&mut app);
         assert_eq!(app.geom_cache.mesh_builds, 2);
     }
@@ -3256,7 +3493,9 @@ mod geom_cache_tests {
         // Language switch: the geometry has no text, so nothing is rebuilt
         // (restore the language immediately; it is process-global).
         let before = builds(&app);
-        let _g = crate::ui::LANG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::ui::LANG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let prev = viewport_poc::i18n::lang();
         viewport_poc::i18n::set_lang(prev.other());
         let g2 = frame(&mut app);
@@ -3271,8 +3510,11 @@ mod geom_cache_tests {
         // on a per-frame content hash — every result change must bump it.
         let mut app = app();
         let mut m = app.project.model.clone().unwrap();
-        m.set_nodal_load(NodeId(2), viewport_poc::edit_model::NodalLoadSpec::new(5e3, 0.0, 0.0, 0.0, 0.0, 0.0))
-            .unwrap();
+        m.set_nodal_load(
+            NodeId(2),
+            viewport_poc::edit_model::NodalLoadSpec::new(5e3, 0.0, 0.0, 0.0, 0.0, 0.0),
+        )
+        .unwrap();
         app.project.load_model("t".into(), m);
         app.rebuild_scene();
         app.display.mode = ResultViewMode::Deformed;
@@ -3287,7 +3529,11 @@ mod geom_cache_tests {
         // 2. Unchanged result: no rebuild on later frames.
         frame(&mut app);
         frame(&mut app);
-        assert_eq!(app.geom_cache.mesh_builds, b0 + 1, "same result, no rebuild");
+        assert_eq!(
+            app.geom_cache.mesh_builds,
+            b0 + 1,
+            "same result, no rebuild"
+        );
         // 3. In-place change of the *same* result object (same address,
         //    same sizes — invisible to identity checks) through
         //    analysis_mut → generation bump → rebuild with the new data.
@@ -3301,8 +3547,15 @@ mod geom_cache_tests {
         }
         assert_ne!(app.project.result_gen(), gen_before);
         let g2 = frame(&mut app);
-        assert_eq!(app.geom_cache.mesh_builds, b0 + 2, "in-place result change rebuilds");
-        assert_ne!(g1.mesh.points, g2.mesh.points, "deformed markers follow the new result");
+        assert_eq!(
+            app.geom_cache.mesh_builds,
+            b0 + 2,
+            "in-place result change rebuilds"
+        );
+        assert_ne!(
+            g1.mesh.points, g2.mesh.points,
+            "deformed markers follow the new result"
+        );
         // 4. A failed solve hides the result → rebuild (base geometry only).
         app.project.mark_solve_failed("x".into());
         frame(&mut app);
@@ -3325,6 +3578,9 @@ mod geom_cache_tests {
         let gb = frame(&mut big);
         let px = |g: &gl_renderer::GlGeometry| g.mesh.points[7];
         assert_eq!(px(&gs), px(&gb));
-        assert_eq!(px(&gs), viewport_poc::display::RenderQuality::DEFAULT_NODE_PX);
+        assert_eq!(
+            px(&gs),
+            viewport_poc::display::RenderQuality::DEFAULT_NODE_PX
+        );
     }
 }

@@ -26,9 +26,9 @@ use egui;
 use structural_analysis::FrameAnalysisResult3D;
 use viewport_poc::camera::Camera3D;
 use viewport_poc::display::{ResultDisplayState, fmt_eng};
-use viewport_poc::units::{Quantity, UnitSystem};
 use viewport_poc::scene::{SectionForces3D, ViewportScene};
 use viewport_poc::selection::SelectionState;
+use viewport_poc::units::{Quantity, UnitSystem};
 
 use super::theme::ViewportPalette;
 use crate::ViewportApp;
@@ -430,7 +430,13 @@ pub fn show_diagrams(
     }
     let units = app.display_units();
     paint_labels(&app.camera, &d, w, h, rect, painter, units);
-    draw_legend(painter, rect, &d, ViewportPalette::for_theme(app.dark_mode), units);
+    draw_legend(
+        painter,
+        rect,
+        &d,
+        ViewportPalette::for_theme(app.dark_mode),
+        units,
+    );
 }
 
 /// Painter-only companion used in GPU mode: the 3-D strips are drawn by the
@@ -468,7 +474,13 @@ pub fn show_diagram_labels(
     }
     let units = app.display_units();
     paint_labels(&app.camera, d, w, h, rect, painter, units);
-    draw_legend(painter, rect, d, ViewportPalette::for_theme(app.dark_mode), units);
+    draw_legend(
+        painter,
+        rect,
+        d,
+        ViewportPalette::for_theme(app.dark_mode),
+        units,
+    );
 }
 
 /// Most peak-value labels queued per frame (largest |value| first).
@@ -491,10 +503,16 @@ fn paint_labels(
     let mut visible: Vec<(egui::Pos2, &DiagramLabel)> = d
         .labels
         .iter()
-        .filter_map(|lb| project(cam, lb.pos, w, h, rect).filter(|p| rect.contains(*p)).map(|p| (p, lb)))
+        .filter_map(|lb| {
+            project(cam, lb.pos, w, h, rect)
+                .filter(|p| rect.contains(*p))
+                .map(|p| (p, lb))
+        })
         .collect();
     if visible.len() > MAX_PEAK_LABELS {
-        visible.select_nth_unstable_by(MAX_PEAK_LABELS, |a, b| b.1.value.abs().total_cmp(&a.1.value.abs()));
+        visible.select_nth_unstable_by(MAX_PEAK_LABELS, |a, b| {
+            b.1.value.abs().total_cmp(&a.1.value.abs())
+        });
         visible.truncate(MAX_PEAK_LABELS);
     }
     for (p, lb) in visible {
@@ -502,7 +520,11 @@ fn paint_labels(
             painter,
             p + egui::vec2(4.0, -4.0),
             egui::Align2::LEFT_BOTTOM,
-            format!("{}={}", lb.name, fmt_eng(units.to_display(quantity(lb.moment), lb.value))),
+            format!(
+                "{}={}",
+                lb.name,
+                fmt_eng(units.to_display(quantity(lb.moment), lb.value))
+            ),
             egui::FontId::proportional(10.0),
             egui::Color32::from_rgb(lb.color[0], lb.color[1], lb.color[2]),
             super::labels::PRIO_NAME,
@@ -539,7 +561,8 @@ fn draw_legend(
     painter.rect_stroke(
         egui::Rect::from_min_size(origin, egui::vec2(width, height)),
         4.0,
-        egui::Stroke::new(1.0_f32, pal.legend_border), egui::StrokeKind::Inside
+        egui::Stroke::new(1.0_f32, pal.legend_border),
+        egui::StrokeKind::Inside,
     );
 
     let mut y = origin.y + pad * 0.5;
@@ -565,7 +588,8 @@ fn draw_legend(
             egui::pos2(origin.x + pad + swatch + 6.0, y),
             egui::Align2::LEFT_TOP,
             trf!(
-                "{}  peak {}", "{}  峰值 {}",
+                "{}  peak {}",
+                "{}  峰值 {}",
                 row.label,
                 fmt_eng(units.to_display(quantity(row.moment), row.peak))
             ),
@@ -578,7 +602,8 @@ fn draw_legend(
         egui::pos2(origin.x + pad, y),
         egui::Align2::LEFT_TOP,
         trf!(
-            "local axes; {}, {}", "局部坐标轴；{}，{}",
+            "local axes; {}, {}",
+            "局部坐标轴；{}，{}",
             units.label(Quantity::Force),
             units.label(Quantity::Moment)
         ),
@@ -589,7 +614,11 @@ fn draw_legend(
 
 /// Display quantity of a force-diagram value.
 fn quantity(moment: bool) -> Quantity {
-    if moment { Quantity::Moment } else { Quantity::Force }
+    if moment {
+        Quantity::Moment
+    } else {
+        Quantity::Force
+    }
 }
 
 /// Project a world point to screen space, or `None` if not visible.

@@ -18,12 +18,20 @@ fn psc_section_basis_ng_counts() {
             m.set_shear_deformation(shear);
             m.edit_loads(|l| l.psc.section_basis = basis).unwrap();
             let p = zup_common::solve("p9", m);
-            let r = structural_model::psc_design::run(p.model.as_ref().unwrap(), p.analysis.as_ref().unwrap()).unwrap();
+            let r = structural_model::psc_design::run(
+                p.model.as_ref().unwrap(),
+                p.analysis.as_ref().unwrap(),
+            )
+            .unwrap();
             let mut by: BTreeMap<String, usize> = BTreeMap::new();
             for row in r.rows.iter().filter(|x| !x.ok()) {
                 *by.entry(format!("{:?}", row.check)).or_default() += 1;
             }
-            let cur: Vec<(String, f64)> = r.rows.iter().map(|x| (format!("{:?}", x.check), x.demand)).collect();
+            let cur: Vec<(String, f64)> = r
+                .rows
+                .iter()
+                .map(|x| (format!("{:?}", x.check), x.demand))
+                .collect();
             if basis == 0 {
                 base = cur.clone();
                 if !shear {
@@ -37,7 +45,11 @@ fn psc_section_basis_ng_counts() {
                     *e = ((b - a).abs(), *a, *b);
                 }
             }
-            let worst: Vec<String> = worst.iter().filter(|w| w.1.0 > 0.0).map(|(k, w)| format!("{k}: max|Δ| {:.3} ({:.3}→{:.3})", w.0, w.1, w.2)).collect();
+            let worst: Vec<String> = worst
+                .iter()
+                .filter(|w| w.1.0 > 0.0)
+                .map(|(k, w)| format!("{k}: max|Δ| {:.3} ({:.3}→{:.3})", w.0, w.1, w.2))
+                .collect();
             writeln!(
                 out,
                 "shear {shear} basis {basis} ({}): rows {} NG {} {:?}; warnings {}",

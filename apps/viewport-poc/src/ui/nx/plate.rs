@@ -2,14 +2,14 @@
 //! loads, result contours + table, free-edge display.  Dialogs only; the
 //! data and the element live in `viewport_poc::plate` / `structural_analysis`.
 
-use crate::ui::dock::DockableWindow;
 use crate::ViewportApp;
+use crate::ui::dock::DockableWindow;
 use egui;
 use structural_analysis::ShellComponent;
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
 use viewport_poc::display::{shell_component_label, shell_component_quantity};
 use viewport_poc::i18n::{tr, trs};
-use viewport_poc::plate::{PlateKind, PlatePressure, PressureDir, DEFAULT_THICKNESS};
+use viewport_poc::plate::{DEFAULT_THICKNESS, PlateKind, PlatePressure, PressureDir};
 use viewport_poc::properties::MaterialId;
 use viewport_poc::trf;
 use viewport_poc::units::{Quantity, UnitSystem};
@@ -32,7 +32,12 @@ pub enum PlateTool {
 
 impl PlateTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [PlateTool; 4] = [PlateTool::Properties, PlateTool::Pressure, PlateTool::Results, PlateTool::FreeEdge];
+    pub const ALL: [PlateTool; 4] = [
+        PlateTool::Properties,
+        PlateTool::Pressure,
+        PlateTool::Results,
+        PlateTool::FreeEdge,
+    ];
     pub const fn label(self) -> &'static str {
         match self {
             PlateTool::Properties => "Plate Thickness / Type",
@@ -94,7 +99,11 @@ impl ViewportApp {
 
     /// Plate numbers addressed by an ID list (empty = all plates).
     fn plate_targets(&self, text: &str) -> Result<Vec<u32>, String> {
-        let m = self.project.model.as_ref().ok_or_else(|| tr("No model loaded").to_string())?;
+        let m = self
+            .project
+            .model
+            .as_ref()
+            .ok_or_else(|| tr("No model loaded").to_string())?;
         let all: Vec<u32> = m.plates().plates.iter().map(|p| p.id).collect();
         if text.trim().is_empty() {
             return Ok(all);
@@ -113,9 +122,21 @@ impl ViewportApp {
         }
         let d2 = d.clone();
         let label = match d.tool {
-            PlateTool::Properties => trf!("Plate thickness / type: {} plates", "板厚度 / 类型：{} 个板单元", ids.len()),
-            PlateTool::Pressure if delete => trf!("Pressure loads deleted: {} plates", "已删除压力荷载：{} 个板单元", ids.len()),
-            _ => trf!("Pressure loads: {} plates", "压力荷载：{} 个板单元", ids.len()),
+            PlateTool::Properties => trf!(
+                "Plate thickness / type: {} plates",
+                "板厚度 / 类型：{} 个板单元",
+                ids.len()
+            ),
+            PlateTool::Pressure if delete => trf!(
+                "Pressure loads deleted: {} plates",
+                "已删除压力荷载：{} 个板单元",
+                ids.len()
+            ),
+            _ => trf!(
+                "Pressure loads: {} plates",
+                "压力荷载：{} 个板单元",
+                ids.len()
+            ),
         };
         let ok = self.commit_prop(label.clone(), |m| {
             m.edit_plates(|pd| match d2.tool {
@@ -127,10 +148,16 @@ impl ViewportApp {
                     }
                 }
                 _ => {
-                    pd.pressures.retain(|l| !(l.case == d2.case && ids.contains(&l.plate)));
+                    pd.pressures
+                        .retain(|l| !(l.case == d2.case && ids.contains(&l.plate)));
                     if !delete {
                         for id in &ids {
-                            pd.pressures.push(PlatePressure { plate: *id, case: d2.case, p: d2.p, dir: d2.dir });
+                            pd.pressures.push(PlatePressure {
+                                plate: *id,
+                                case: d2.case,
+                                p: d2.p,
+                                dir: d2.dir,
+                            });
                         }
                     }
                 }
@@ -153,46 +180,68 @@ fn reset_btn(ui: &mut egui::Ui, differs: bool) -> bool {
 
 fn ids_row(ui: &mut egui::Ui, d: &mut PlateDraft, n: usize) {
     ui.label(tr("Plates"));
-    ui.add(egui::TextEdit::singleline(&mut d.ids_text).desired_width(180.0).hint_text(tr("empty = all plates")));
-    ui.label(theme::small(trf!("{} plates in the model", "模型中共 {} 个板单元", n)));
+    ui.add(
+        egui::TextEdit::singleline(&mut d.ids_text)
+            .desired_width(180.0)
+            .hint_text(tr("empty = all plates")),
+    );
+    ui.label(theme::small(trf!(
+        "{} plates in the model",
+        "模型中共 {} 个板单元",
+        n
+    )));
     ui.end_row();
 }
 
 fn props_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, units: UnitSystem) {
-    let Some(m) = app.project.model.as_ref() else { return };
-    egui::Grid::new("plate_props").num_columns(3).striped(true).show(ui, |ui| {
-        ids_row(ui, d, m.plates().plates.len());
-        ui.label(tr("Thickness"));
-        ui.add(unit_drag(&mut d.thickness, units, Quantity::Length).speed(0.001 * units.factor(Quantity::Length)).range(1e-6..=100.0));
-        if reset_btn(ui, d.thickness != DEFAULT_THICKNESS) {
-            d.thickness = DEFAULT_THICKNESS;
-        }
-        ui.end_row();
-        ui.label(tr("Material"));
-        let cur = d.material.and_then(|id| m.materials().iter().find(|x| x.id == id)).map(|x| x.name.clone());
-        egui::ComboBox::from_id_salt("plate_mat")
-            .selected_text(cur.unwrap_or_else(|| tr("(default)").to_string()))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut d.material, None, tr("(default)"));
-                for x in m.materials() {
-                    ui.selectable_value(&mut d.material, Some(x.id), &x.name);
-                }
-            });
-        if reset_btn(ui, d.material.is_some()) {
-            d.material = None;
-        }
-        ui.end_row();
-        ui.label(tr("Plate type"));
-        egui::ComboBox::from_id_salt("plate_kind").selected_text(trs(d.kind.label())).show_ui(ui, |ui| {
-            for k in PlateKind::ALL {
-                ui.selectable_value(&mut d.kind, k, trs(k.label()));
+    let Some(m) = app.project.model.as_ref() else {
+        return;
+    };
+    egui::Grid::new("plate_props")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            ids_row(ui, d, m.plates().plates.len());
+            ui.label(tr("Thickness"));
+            ui.add(
+                unit_drag(&mut d.thickness, units, Quantity::Length)
+                    .speed(0.001 * units.factor(Quantity::Length))
+                    .range(1e-6..=100.0),
+            );
+            if reset_btn(ui, d.thickness != DEFAULT_THICKNESS) {
+                d.thickness = DEFAULT_THICKNESS;
             }
+            ui.end_row();
+            ui.label(tr("Material"));
+            let cur = d
+                .material
+                .and_then(|id| m.materials().iter().find(|x| x.id == id))
+                .map(|x| x.name.clone());
+            egui::ComboBox::from_id_salt("plate_mat")
+                .selected_text(cur.unwrap_or_else(|| tr("(default)").to_string()))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut d.material, None, tr("(default)"));
+                    for x in m.materials() {
+                        ui.selectable_value(&mut d.material, Some(x.id), &x.name);
+                    }
+                });
+            if reset_btn(ui, d.material.is_some()) {
+                d.material = None;
+            }
+            ui.end_row();
+            ui.label(tr("Plate type"));
+            egui::ComboBox::from_id_salt("plate_kind")
+                .selected_text(trs(d.kind.label()))
+                .show_ui(ui, |ui| {
+                    for k in PlateKind::ALL {
+                        ui.selectable_value(&mut d.kind, k, trs(k.label()));
+                    }
+                });
+            if reset_btn(ui, d.kind != PlateKind::Thin) {
+                d.kind = PlateKind::Thin;
+            }
+            ui.end_row();
         });
-        if reset_btn(ui, d.kind != PlateKind::Thin) {
-            d.kind = PlateKind::Thin;
-        }
-        ui.end_row();
-    });
     ui.label(theme::small(tr(
         "Default material (none assigned): E = 200 GPa, ν = 0.25, ρ = 7850 kg/m³. Thin = Kirchhoff (DKQ / DKT), Thick = Mindlin (MITC4 / MITC3, shear factor 5/6).",
     )));
@@ -204,64 +253,116 @@ fn plate_list(ui: &mut egui::Ui, m: &viewport_poc::edit_model::EditModel, units:
     if plates.is_empty() {
         return;
     }
-    egui::CollapsingHeader::new(tr("Plate table")).default_open(false).show(ui, |ui| {
-        egui::ScrollArea::vertical().max_height(180.0).id_salt("plate_list").show(ui, |ui| {
-            egui::Grid::new("plate_list_g").striped(true).show(ui, |ui| {
-                for h in ["No.", "Nodes", "Thickness", "Material", "Plate type"] {
-                    ui.strong(trs(h));
-                }
-                ui.end_row();
-                for p in plates.iter().take(500) {
-                    ui.label(p.id.to_string());
-                    ui.label(p.nodes.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" "));
-                    ui.label(format!("{} {}", fmt_num(units.to_display(Quantity::Length, p.thickness)), units.label(Quantity::Length)));
-                    ui.label(p.material.map_or_else(|| tr("(default)").to_string(), |x| x.to_string()));
-                    ui.label(trs(p.kind.label()));
-                    ui.end_row();
-                }
-            });
+    egui::CollapsingHeader::new(tr("Plate table"))
+        .default_open(false)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .id_salt("plate_list")
+                .show(ui, |ui| {
+                    egui::Grid::new("plate_list_g")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for h in ["No.", "Nodes", "Thickness", "Material", "Plate type"] {
+                                ui.strong(trs(h));
+                            }
+                            ui.end_row();
+                            for p in plates.iter().take(500) {
+                                ui.label(p.id.to_string());
+                                ui.label(
+                                    p.nodes
+                                        .iter()
+                                        .map(|n| n.to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(" "),
+                                );
+                                ui.label(format!(
+                                    "{} {}",
+                                    fmt_num(units.to_display(Quantity::Length, p.thickness)),
+                                    units.label(Quantity::Length)
+                                ));
+                                ui.label(p.material.map_or_else(
+                                    || tr("(default)").to_string(),
+                                    |x| x.to_string(),
+                                ));
+                                ui.label(trs(p.kind.label()));
+                                ui.end_row();
+                            }
+                        });
+                });
         });
-    });
 }
 
 fn pressure_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, units: UnitSystem) {
-    let Some(m) = app.project.model.as_ref() else { return };
-    egui::Grid::new("plate_press").num_columns(3).striped(true).show(ui, |ui| {
-        ids_row(ui, d, m.plates().plates.len());
-        ui.label(tr("Load case"));
-        let name = m.load_cases().iter().find(|c| c.id.0 == d.case).map(|c| c.name.clone()).unwrap_or_default();
-        egui::ComboBox::from_id_salt("plate_case").selected_text(name).show_ui(ui, |ui| {
-            for c in m.load_cases() {
-                ui.selectable_value(&mut d.case, c.id.0, &c.name);
+    let Some(m) = app.project.model.as_ref() else {
+        return;
+    };
+    egui::Grid::new("plate_press")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            ids_row(ui, d, m.plates().plates.len());
+            ui.label(tr("Load case"));
+            let name = m
+                .load_cases()
+                .iter()
+                .find(|c| c.id.0 == d.case)
+                .map(|c| c.name.clone())
+                .unwrap_or_default();
+            egui::ComboBox::from_id_salt("plate_case")
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for c in m.load_cases() {
+                        ui.selectable_value(&mut d.case, c.id.0, &c.name);
+                    }
+                });
+            ui.label("");
+            ui.end_row();
+            ui.label(tr("Pressure"));
+            ui.add(
+                unit_drag(&mut d.p, units, Quantity::Stress)
+                    .speed(10.0 * units.factor(Quantity::Stress)),
+            );
+            if reset_btn(ui, d.p != -10_000.0) {
+                d.p = -10_000.0;
             }
-        });
-        ui.label("");
-        ui.end_row();
-        ui.label(tr("Pressure"));
-        ui.add(unit_drag(&mut d.p, units, Quantity::Stress).speed(10.0 * units.factor(Quantity::Stress)));
-        if reset_btn(ui, d.p != -10_000.0) {
-            d.p = -10_000.0;
-        }
-        ui.end_row();
-        ui.label(tr("Direction"));
-        egui::ComboBox::from_id_salt("plate_dir").selected_text(trs(d.dir.label())).show_ui(ui, |ui| {
-            for k in PressureDir::ALL {
-                ui.selectable_value(&mut d.dir, k, trs(k.label()));
+            ui.end_row();
+            ui.label(tr("Direction"));
+            egui::ComboBox::from_id_salt("plate_dir")
+                .selected_text(trs(d.dir.label()))
+                .show_ui(ui, |ui| {
+                    for k in PressureDir::ALL {
+                        ui.selectable_value(&mut d.dir, k, trs(k.label()));
+                    }
+                });
+            if reset_btn(ui, d.dir != PressureDir::GlobalZ) {
+                d.dir = PressureDir::GlobalZ;
             }
+            ui.end_row();
         });
-        if reset_btn(ui, d.dir != PressureDir::GlobalZ) {
-            d.dir = PressureDir::GlobalZ;
-        }
-        ui.end_row();
-    });
     ui.label(theme::small(tr(
         "Uniform pressure per true area; positive along the chosen axis (gravity loads: negative Global Z). Plate self weight follows the load case's self-weight option.",
     )));
-    let n = m.plates().pressures.iter().filter(|l| l.case == d.case).count();
-    ui.label(theme::small(trf!("{} pressure loads in this case", "该工况中共 {} 个压力荷载", n)));
+    let n = m
+        .plates()
+        .pressures
+        .iter()
+        .filter(|l| l.case == d.case)
+        .count();
+    ui.label(theme::small(trf!(
+        "{} pressure loads in this case",
+        "该工况中共 {} 个压力荷载",
+        n
+    )));
 }
 
-fn results_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, contour: &mut bool, units: UnitSystem) {
+fn results_ui(
+    ui: &mut egui::Ui,
+    d: &mut PlateDraft,
+    app: &ViewportApp,
+    contour: &mut bool,
+    units: UnitSystem,
+) {
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(contour, tr("Show contour"));
         egui::ComboBox::from_id_salt("plate_comp")
@@ -276,11 +377,18 @@ fn results_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, contour:
         "Element local axes: x = global X projected on the plate (global Z for plates normal to X), z = plate normal. Moments per unit width; positive Mx puts the top face in tension. Contours are nodal averages.",
     )));
     if app.project.analysis_status() != AnalysisStatus::Current {
-        ui.colored_label(ui.visuals().warn_fg_color, tr("Run the analysis to see plate results."));
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            tr("Run the analysis to see plate results."),
+        );
         return;
     }
-    let Some(r) = app.analysis_result() else { return };
-    let Some(m) = app.project.model.as_ref() else { return };
+    let Some(r) = app.analysis_result() else {
+        return;
+    };
+    let Some(m) = app.project.model.as_ref() else {
+        return;
+    };
     if r.shell_results.len() != m.plates().plates.len() || r.shell_results.is_empty() {
         ui.colored_label(
             ui.visuals().warn_fg_color,
@@ -300,24 +408,33 @@ fn results_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, contour:
         ShellComponent::VonMisesTop,
         ShellComponent::VonMisesBottom,
     ];
-    ui.label(egui::RichText::new(tr("Plate Force & Stress Result Table (element centre)")).strong());
-    egui::ScrollArea::both().max_height(220.0).id_salt("plate_res").show(ui, |ui| {
-        egui::Grid::new("plate_res_g").striped(true).show(ui, |ui| {
-            ui.strong(tr("No."));
-            for c in comps {
-                ui.strong(format!("{} ({})", trs(shell_component_label(c)), units.label(shell_component_quantity(c))));
-            }
-            ui.end_row();
-            for (p, sr) in m.plates().plates.iter().zip(&r.shell_results).take(1000) {
-                ui.label(p.id.to_string());
+    ui.label(
+        egui::RichText::new(tr("Plate Force & Stress Result Table (element centre)")).strong(),
+    );
+    egui::ScrollArea::both()
+        .max_height(220.0)
+        .id_salt("plate_res")
+        .show(ui, |ui| {
+            egui::Grid::new("plate_res_g").striped(true).show(ui, |ui| {
+                ui.strong(tr("No."));
                 for c in comps {
-                    let q = shell_component_quantity(c);
-                    ui.label(fmt_num(units.to_display(q, sr.at_centroid.value(c))));
+                    ui.strong(format!(
+                        "{} ({})",
+                        trs(shell_component_label(c)),
+                        units.label(shell_component_quantity(c))
+                    ));
                 }
                 ui.end_row();
-            }
+                for (p, sr) in m.plates().plates.iter().zip(&r.shell_results).take(1000) {
+                    ui.label(p.id.to_string());
+                    for c in comps {
+                        let q = shell_component_quantity(c);
+                        ui.label(fmt_num(units.to_display(q, sr.at_centroid.value(c))));
+                    }
+                    ui.end_row();
+                }
+            });
         });
-    });
 }
 
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -383,22 +500,39 @@ pub fn apply_demo(app: &mut ViewportApp) {
         return;
     };
     let shell = v == "shell";
-    app.open_general_tool(if shell { super::general::GenTool::Shell } else { super::general::GenTool::Plate });
+    app.open_general_tool(if shell {
+        super::general::GenTool::Shell
+    } else {
+        super::general::GenTool::Plate
+    });
     if let Some(mut gd) = app.general.draft.take() {
         gd.place.replace = true;
         app.apply_general_wizard(&mut gd);
     }
     app.general.draft = None;
-    let Some(mut m) = app.project.model.clone() else { return };
+    let Some(mut m) = app.project.model.clone() else {
+        return;
+    };
     let case = m.active_case();
     if shell {
         let rho = 90.0 / (0.25 * m.gravity());
-        let mat = viewport_poc::properties::MaterialProp::user(viewport_poc::properties::MaterialId(1), "SL", 4.32e8, 0.0, rho);
+        let mat = viewport_poc::properties::MaterialProp::user(
+            viewport_poc::properties::MaterialId(1),
+            "SL",
+            4.32e8,
+            0.0,
+            rho,
+        );
         if let Ok(id) = m.add_material(mat) {
             let _ = m.edit_plates(|d| d.plates.iter_mut().for_each(|p| p.material = Some(id.0)));
         }
         let _ = m.set_case_self_weight(case, true);
-        if let Some(c) = m.nodes().iter().find(|n| (n.x - 25.0).abs() < 1e-9 && n.y.abs() < 1e-9).map(|n| n.id) {
+        if let Some(c) = m
+            .nodes()
+            .iter()
+            .find(|n| (n.x - 25.0).abs() < 1e-9 && n.y.abs() < 1e-9)
+            .map(|n| n.id)
+        {
             let mut s = viewport_poc::edit_model::SupportSpec::free();
             s.set_dof(structural_analysis::frame3d::Dof3D::Ux, Some(0.0));
             let _ = m.set_support(c, s);
@@ -406,7 +540,12 @@ pub fn apply_demo(app: &mut ViewportApp) {
     } else {
         let _ = m.edit_plates(|d| {
             for p in d.plates.clone() {
-                d.pressures.push(PlatePressure { plate: p.id, case: case.0, p: -10_000.0, dir: PressureDir::GlobalZ });
+                d.pressures.push(PlatePressure {
+                    plate: p.id,
+                    case: case.0,
+                    p: -10_000.0,
+                    dir: PressureDir::GlobalZ,
+                });
             }
         });
     }
@@ -414,8 +553,16 @@ pub fn apply_demo(app: &mut ViewportApp) {
     app.run_solve();
     let comp = std::env::var("NX_PLATE_COMP")
         .ok()
-        .and_then(|s| ShellComponent::ALL.into_iter().find(|c| shell_component_label(*c) == s || format!("{c:?}") == s))
-        .unwrap_or(if shell { ShellComponent::My } else { ShellComponent::Mx });
+        .and_then(|s| {
+            ShellComponent::ALL
+                .into_iter()
+                .find(|c| shell_component_label(*c) == s || format!("{c:?}") == s)
+        })
+        .unwrap_or(if shell {
+            ShellComponent::My
+        } else {
+            ShellComponent::Mx
+        });
     app.plate_display.contour = Some(comp);
     app.plate_display.free_edges = std::env::var("NX_PLATE_EDGES").is_ok();
     app.camera.set_view(viewport_poc::camera::StandardView::Iso);
@@ -425,7 +572,8 @@ pub fn apply_demo(app: &mut ViewportApp) {
         d.component = comp;
     }
     app.module = crate::ui::module::WorkModule::Results;
-    if let Some(t) = crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Results) {
+    if let Some(t) = crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Results)
+    {
         app.nx_tab = t;
     }
 }
@@ -445,7 +593,9 @@ mod tests {
                 let s = from + p + pat.len();
                 let e = s + src[s..].find('"').unwrap();
                 let lit = &src[s..e];
-                if lit.chars().any(|c| c.is_ascii_alphabetic()) && viewport_poc::i18n::zh(lit).is_none() {
+                if lit.chars().any(|c| c.is_ascii_alphabetic())
+                    && viewport_poc::i18n::zh(lit).is_none()
+                {
                     missing.push(lit.to_string());
                 }
                 from = e;
@@ -455,7 +605,11 @@ mod tests {
         extra.extend(PlateTool::ALL.iter().map(|t| t.label()));
         extra.extend(PressureDir::ALL.iter().map(|t| t.label()));
         extra.extend(PlateKind::ALL.iter().map(|t| t.label()));
-        extra.extend(ShellComponent::ALL.iter().map(|c| shell_component_label(*c)));
+        extra.extend(
+            ShellComponent::ALL
+                .iter()
+                .map(|c| shell_component_label(*c)),
+        );
         for s in extra {
             if viewport_poc::i18n::zh(s).is_none() {
                 missing.push(s.to_string());
@@ -473,7 +627,12 @@ mod tests {
             std::env::temp_dir().join("sp-plate-test-settings.json"),
             None,
         );
-        let g = viewport_poc::wizards::plate(&viewport_poc::wizards::PlateInput { nx: 2, nz: 2, ..Default::default() }).unwrap();
+        let g = viewport_poc::wizards::plate(&viewport_poc::wizards::PlateInput {
+            nx: 2,
+            nz: 2,
+            ..Default::default()
+        })
+        .unwrap();
         let (m, _) = viewport_poc::wizards::place(
             &viewport_poc::edit_model::EditModel::new(),
             &g,
@@ -489,13 +648,29 @@ mod tests {
         d.ids_text = "1 2".into();
         app.apply_plate_draft(&d, false).unwrap();
         let pl = &app.project.model.as_ref().unwrap().plates().plates;
-        assert_eq!(pl.iter().filter(|p| p.thickness == 0.3 && p.kind == PlateKind::Thick).count(), 2);
+        assert_eq!(
+            pl.iter()
+                .filter(|p| p.thickness == 0.3 && p.kind == PlateKind::Thick)
+                .count(),
+            2
+        );
         d.tool = PlateTool::Pressure;
         d.ids_text.clear();
         app.apply_plate_draft(&d, false).unwrap();
-        assert_eq!(app.project.model.as_ref().unwrap().plates().pressures.len(), 4);
+        assert_eq!(
+            app.project.model.as_ref().unwrap().plates().pressures.len(),
+            4
+        );
         app.do_undo();
-        assert!(app.project.model.as_ref().unwrap().plates().pressures.is_empty());
+        assert!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .plates()
+                .pressures
+                .is_empty()
+        );
         d.ids_text = "99".into();
         assert!(app.apply_plate_draft(&d, false).is_err());
     }

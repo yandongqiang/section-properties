@@ -83,7 +83,12 @@ pub enum AnalysisDim {
 }
 
 impl AnalysisDim {
-    pub const ALL: [AnalysisDim; 4] = [AnalysisDim::Space3D, AnalysisDim::PlaneXZ, AnalysisDim::PlaneYZ, AnalysisDim::PlaneXY];
+    pub const ALL: [AnalysisDim; 4] = [
+        AnalysisDim::Space3D,
+        AnalysisDim::PlaneXZ,
+        AnalysisDim::PlaneYZ,
+        AnalysisDim::PlaneXY,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -487,7 +492,10 @@ impl AnalysisControl {
             if cases.contains(&c) {
                 Ok(())
             } else {
-                Err(trf!("load case #{c} does not exist", "荷载工况 #{c} 不存在"))
+                Err(trf!(
+                    "load case #{c} does not exist",
+                    "荷载工况 #{c} 不存在"
+                ))
             }
         };
         for l in &self.loads_to_masses {
@@ -535,39 +543,68 @@ impl AnalysisControl {
         let mut ids = std::collections::HashSet::new();
         for s in &self.spectra {
             if !ids.insert(s.id) {
-                return Err(trf!("duplicate spectrum function id {}", "反应谱函数编号 {} 重复", s.id));
+                return Err(trf!(
+                    "duplicate spectrum function id {}",
+                    "反应谱函数编号 {} 重复",
+                    s.id
+                ));
             }
             if s.points.len() < 2 {
-                return Err(trf!("spectrum function '{}': at least 2 points", "反应谱函数“{}”：至少 2 个点", s.name));
+                return Err(trf!(
+                    "spectrum function '{}': at least 2 points",
+                    "反应谱函数“{}”：至少 2 个点",
+                    s.name
+                ));
             }
             if s.points.windows(2).any(|w| w[1][0] <= w[0][0])
-                || s.points.iter().any(|p| !p[0].is_finite() || !p[1].is_finite() || p[0] < 0.0 || p[1] < 0.0)
+                || s.points
+                    .iter()
+                    .any(|p| !p[0].is_finite() || !p[1].is_finite() || p[0] < 0.0 || p[1] < 0.0)
             {
                 return Err(trf!(
-                    "spectrum function '{}': periods must increase, values ≥ 0", "反应谱函数“{}”：周期必须递增，数值 ≥ 0",
+                    "spectrum function '{}': periods must increase, values ≥ 0",
+                    "反应谱函数“{}”：周期必须递增，数值 ≥ 0",
                     s.name
                 ));
             }
             if !(s.damping > 0.0 && s.damping < 1.0) {
-                return Err(trf!("spectrum function '{}': damping in (0, 1)", "反应谱函数“{}”：阻尼比在 (0, 1) 内", s.name));
+                return Err(trf!(
+                    "spectrum function '{}': damping in (0, 1)",
+                    "反应谱函数“{}”：阻尼比在 (0, 1) 内",
+                    s.name
+                ));
             }
         }
         let mut rs_ids = std::collections::HashSet::new();
         for r in &self.rs_cases {
             if !rs_ids.insert(r.id) {
-                return Err(trf!("duplicate RS load case id {}", "RS 荷载工况编号 {} 重复", r.id));
+                return Err(trf!(
+                    "duplicate RS load case id {}",
+                    "RS 荷载工况编号 {} 重复",
+                    r.id
+                ));
             }
             if self.spectrum(r.function).is_none() {
                 return Err(trf!(
-                    "RS load case '{}': spectrum function #{} does not exist", "RS 荷载工况“{}”：反应谱函数 #{} 不存在",
-                    r.name, r.function
+                    "RS load case '{}': spectrum function #{} does not exist",
+                    "RS 荷载工况“{}”：反应谱函数 #{} 不存在",
+                    r.name,
+                    r.function
                 ));
             }
             if r.dirs.iter().all(|d| *d == 0.0) || r.dirs.iter().any(|d| !d.is_finite()) {
-                return Err(trf!("RS load case '{}': set an excitation direction", "RS 荷载工况“{}”：请设置激励方向", r.name));
+                return Err(trf!(
+                    "RS load case '{}': set an excitation direction",
+                    "RS 荷载工况“{}”：请设置激励方向",
+                    r.name
+                ));
             }
             if !r.scale.is_finite() || r.scale <= 0.0 {
-                return Err(trf!("RS load case '{}': scale factor > 0", "RS 荷载工况“{}”：比例系数 > 0", r.name));
+                return Err(trf!(
+                    "RS load case '{}': scale factor > 0",
+                    "RS 荷载工况“{}”：比例系数 > 0",
+                    r.name
+                ));
             }
         }
         Ok(())
@@ -619,7 +656,11 @@ pub fn gb50011_tg(site: u8, group: u8, level: GbLevel) -> f64 {
     ];
     let g = usize::from(group.clamp(1, 3) - 1);
     let tg = T[g][usize::from(site.min(4))];
-    if level == GbLevel::Rare { tg + 0.05 } else { tg }
+    if level == GbLevel::Rare {
+        tg + 0.05
+    } else {
+        tg
+    }
 }
 
 /// GB 50011-2010 §5.1.5 seismic influence coefficient α(T) (in g).
@@ -732,7 +773,11 @@ impl EditModel {
                 Some(t) => 0.5 * (m.section.area() + t.section_j.area()),
                 None => m.section.area(),
             };
-            line.push(if st.self_weight_mass { m.density * area } else { 0.0 });
+            line.push(if st.self_weight_mass {
+                m.density * area
+            } else {
+                0.0
+            });
         }
         let idx = |id: u32| {
             self.nodes()
@@ -886,7 +931,9 @@ impl EditModel {
             .map_err(|e| trf!("eigenvalue analysis: {e}", "特征值分析：{e}"))?;
             out.mode_display = modal.mode_results.iter().map(disp_scale).collect();
             for r in &ctl.rs_cases {
-                let func = ctl.spectrum(r.function).ok_or("missing spectrum function")?;
+                let func = ctl
+                    .spectrum(r.function)
+                    .ok_or("missing spectrum function")?;
                 let mut dir_res: Vec<FrameAnalysisResult3D> = Vec::new();
                 let mut sa_all = Vec::new();
                 for d in 0..3 {
@@ -931,7 +978,9 @@ impl EditModel {
                 let fm = self
                     .to_frame_model_for_case(LoadCaseId(t.case))
                     .map_err(|e| e.message())?;
-                let r = fm.solve().map_err(|e| trf!("buckling reference case: {e}", "屈曲参考工况：{e}"))?;
+                let r = fm
+                    .solve()
+                    .map_err(|e| trf!("buckling reference case: {e}", "屈曲参考工况：{e}"))?;
                 let ax = member_axial_forces(&r);
                 let tgt = if t.constant {
                     any_const = true;
@@ -1017,23 +1066,39 @@ mod tests {
     fn structure_type_plane_option_and_gravity() {
         use crate::wizards::{self, PlaceOptions, TrussInput};
         let g = wizards::truss(&TrussInput::default()).unwrap();
-        let (mut m, _) = wizards::place(&EditModel::new(), &g, &PlaceOptions::default(), crate::ucs::Ucs::GLOBAL).unwrap();
+        let (mut m, _) = wizards::place(
+            &EditModel::new(),
+            &g,
+            &PlaceOptions::default(),
+            crate::ucs::Ucs::GLOBAL,
+        )
+        .unwrap();
         let case = m.active_case();
         m.set_case_self_weight(case, true).unwrap();
-        assert!(m.to_frame_model().unwrap().solve().is_err(), "3-D plane truss must be singular");
-        m.edit_loads(|l| l.analysis.structure.dim = AnalysisDim::PlaneXZ).unwrap();
+        assert!(
+            m.to_frame_model().unwrap().solve().is_err(),
+            "3-D plane truss must be singular"
+        );
+        m.edit_loads(|l| l.analysis.structure.dim = AnalysisDim::PlaneXZ)
+            .unwrap();
         let r1 = m.to_frame_model().unwrap().solve().unwrap();
         let ry1: f64 = (0..m.nodes().len()).map(|i| r1.reactions[i * 6 + 2]).sum();
-        let weight: f64 = m.members().iter().map(|mm| m.member_self_weight(mm.id).unwrap()).sum();
+        let weight: f64 = m
+            .members()
+            .iter()
+            .map(|mm| m.member_self_weight(mm.id).unwrap())
+            .sum();
         assert!((ry1 - weight).abs() < 1e-6 * weight, "{ry1} vs {weight}");
         // Out-of-plane displacement is zero everywhere.
         assert!((0..m.nodes().len()).all(|i| r1.displacements[i * 6 + 1] == 0.0));
-        m.edit_loads(|l| l.analysis.structure.gravity = 9.81).unwrap();
+        m.edit_loads(|l| l.analysis.structure.gravity = 9.81)
+            .unwrap();
         let r2 = m.to_frame_model().unwrap().solve().unwrap();
         let ry2: f64 = (0..m.nodes().len()).map(|i| r2.reactions[i * 6 + 2]).sum();
         assert!((ry2 / ry1 - 9.81 / DEFAULT_GRAVITY).abs() < 1e-9);
         // Old files (no new fields) load as 3-D with standard gravity.
-        let st: StructureType = serde_json::from_str(r#"{"self_weight_mass":true,"consistent":true}"#).unwrap();
+        let st: StructureType =
+            serde_json::from_str(r#"{"self_weight_mass":true,"consistent":true}"#).unwrap();
         assert_eq!(st.dim, AnalysisDim::Space3D);
         assert_eq!(st.gravity, DEFAULT_GRAVITY);
         for k in AnalysisDim::ALL {
@@ -1061,10 +1126,7 @@ mod tests {
         let a5 = gb50011_alpha(&p, 1.75);
         assert!((a5 - gb50011_alpha(&p, 1.75 + 1e-12)).abs() < 1e-9);
         // ζ = 0.02: η2 = 1 + 0.03/0.112 = 1.268, γ = 0.9 + 0.03/0.42.
-        let q = Gb50011Params {
-            damping: 0.02,
-            ..p
-        };
+        let q = Gb50011Params { damping: 0.02, ..p };
         assert!((gb50011_alpha(&q, 0.2) - 0.16 * (1.0 + 0.03 / 0.112)).abs() < 1e-12);
         let c = gb50011_curve(&p);
         assert!(c.iter().any(|pt| (pt[0] - 0.35).abs() < 1e-12));
@@ -1160,14 +1222,20 @@ pub fn p6_demo_frame() -> (EditModel, Vec<u32>) {
             for (j, g) in gi.iter_mut().enumerate() {
                 // Z-up: storeys along +Z; the second frame line at y = −bz
                 // (the exact rotation of the former Y-up demo).
-                *g = m.add_node(i as f64 * bx, -(j as f64) * bz, k as f64 * h).unwrap();
+                *g = m
+                    .add_node(i as f64 * bx, -(j as f64) * bz, k as f64 * h)
+                    .unwrap();
             }
         }
     }
     let split = |m: &mut EditModel, a: crate::edit_model::NodeId, b: crate::edit_model::NodeId| {
         let (pa, pb) = (m.node(a).unwrap().clone(), m.node(b).unwrap().clone());
         let mid = m
-            .add_node((pa.x + pb.x) / 2.0, (pa.y + pb.y) / 2.0, (pa.z + pb.z) / 2.0)
+            .add_node(
+                (pa.x + pb.x) / 2.0,
+                (pa.y + pb.y) / 2.0,
+                (pa.z + pb.z) / 2.0,
+            )
             .unwrap();
         let along_y = (pb.y - pa.y).abs() > 1e-9;
         for (p, q) in [(a, mid), (mid, b)] {
@@ -1195,7 +1263,8 @@ pub fn p6_demo_frame() -> (EditModel, Vec<u32>) {
         }
     }
     for &n in grid[0].iter().flatten() {
-        m.set_support(n, crate::edit_model::SupportSpec::fixed()).unwrap();
+        m.set_support(n, crate::edit_model::SupportSpec::fixed())
+            .unwrap();
     }
     let ids: Vec<_> = m.members().iter().map(|x| x.id).collect();
     for id in ids {
@@ -1217,8 +1286,11 @@ mod demo_frame_tests {
         let (mut m, tops) = p6_demo_frame();
         m.set_case_self_weight(LoadCaseId(0), true).unwrap();
         for &n in &tops {
-            m.set_nodal_load(NodeId(n), NodalLoadSpec::new(0.0, 0.0, -400.0e3, 0.0, 0.0, 0.0))
-                .unwrap();
+            m.set_nodal_load(
+                NodeId(n),
+                NodalLoadSpec::new(0.0, 0.0, -400.0e3, 0.0, 0.0, 0.0),
+            )
+            .unwrap();
         }
         let gb = Gb50011Params::default();
         m.edit_loads(|l| {

@@ -147,7 +147,9 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
         return;
     };
     let Some(result) = app.analysis_result() else {
-        ui.label(egui::RichText::new(tr("(no current result \u{2014} solve first)")).color(text.stale));
+        ui.label(
+            egui::RichText::new(tr("(no current result \u{2014} solve first)")).color(text.stale),
+        );
         return;
     };
 
@@ -155,7 +157,8 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let summary = ModelSummary::from_model(model);
     ui.label(
         theme::small(trf!(
-            "{} node(s) \u{b7} {} member(s) \u{b7} {}", "{} 个节点 · {} 个构件 · {}",
+            "{} node(s) \u{b7} {} member(s) \u{b7} {}",
+            "{} 个节点 · {} 个构件 · {}",
             summary.n_nodes,
             summary.n_members,
             match app.project.analysis_status() {
@@ -170,7 +173,8 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
     ui.separator();
 
     egui::CollapsingHeader::new(trf!(
-        "Nodal displacements / reactions ({})", "节点位移 / 反力（{}）",
+        "Nodal displacements / reactions ({})",
+        "节点位移 / 反力（{}）",
         model.n_nodes()
     ))
     .default_open(true)
@@ -210,31 +214,35 @@ fn results_view(app: &ViewportApp, ui: &mut egui::Ui) {
                     ui.label(theme::mono(l(uy)));
                     ui.label(theme::mono(l(uz)));
                     ui.label(theme::mono(fmt(
-                        un.to_display(viewport_poc::units::Quantity::Force, fmax),
+                        un.to_display(viewport_poc::units::Quantity::Force, fmax)
                     )));
                     ui.label(theme::mono(fmt(
-                        un.to_display(viewport_poc::units::Quantity::Moment, mmax),
+                        un.to_display(viewport_poc::units::Quantity::Moment, mmax)
                     )));
                     ui.end_row();
                 }
             });
     });
 
-    egui::CollapsingHeader::new(trf!("Member end forces ({})", "构件端部内力（{}）", model.n_members()))
-        .default_open(false)
-        .show(ui, |ui| {
-            for (i, member) in model.members().iter().enumerate() {
-                if let Ok(f) = result.member_end_forces_global(i) {
-                    ui.label(trf!("M{} (global):", "M{}（整体）：", member.id.0));
-                    forces_grid(
-                        ui,
-                        &format!("workspace_{}", member.id.0),
-                        &f,
-                        app.display_units(),
-                    );
-                }
+    egui::CollapsingHeader::new(trf!(
+        "Member end forces ({})",
+        "构件端部内力（{}）",
+        model.n_members()
+    ))
+    .default_open(false)
+    .show(ui, |ui| {
+        for (i, member) in model.members().iter().enumerate() {
+            if let Ok(f) = result.member_end_forces_global(i) {
+                ui.label(trf!("M{} (global):", "M{}（整体）：", member.id.0));
+                forces_grid(
+                    ui,
+                    &format!("workspace_{}", member.id.0),
+                    &f,
+                    app.display_units(),
+                );
             }
-        });
+        }
+    });
 }
 
 #[cfg(test)]
@@ -289,9 +297,20 @@ mod tests {
             CentreContent::for_app(WorkModule::Results, true),
             CentreContent::Results
         );
-        for m in [WorkModule::Model, WorkModule::Section, WorkModule::Load, WorkModule::Analysis] {
-            assert_eq!(CentreContent::for_app(m, false), CentreContent::for_module(m));
-            assert_eq!(CentreContent::for_app(m, true), CentreContent::for_module(m));
+        for m in [
+            WorkModule::Model,
+            WorkModule::Section,
+            WorkModule::Load,
+            WorkModule::Analysis,
+        ] {
+            assert_eq!(
+                CentreContent::for_app(m, false),
+                CentreContent::for_module(m)
+            );
+            assert_eq!(
+                CentreContent::for_app(m, true),
+                CentreContent::for_module(m)
+            );
         }
     }
 

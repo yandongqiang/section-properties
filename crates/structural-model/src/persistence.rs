@@ -160,7 +160,10 @@ pub struct ModelFileV4 {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tapered_groups: Vec<crate::properties::TaperedGroup>,
     /// Boundary-tab data (P4, additive: older files load with none).
-    #[serde(default, skip_serializing_if = "crate::boundary::BoundaryData::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "crate::boundary::BoundaryData::is_empty"
+    )]
     pub boundary: crate::boundary::BoundaryData,
     /// Load-tab data (P5, additive: older files load with none).
     #[serde(default, skip_serializing_if = "crate::loads::LoadsData::is_empty")]
@@ -968,12 +971,13 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         }
     }
     if let Some(max_combo_id) = dto.combinations.iter().map(|c| c.id).max()
-        && dto.next_combination_id <= max_combo_id {
-            return Err(V(format!(
-                "next_combination_id {} must exceed the largest combination ID {}",
-                dto.next_combination_id, max_combo_id
-            )));
-        }
+        && dto.next_combination_id <= max_combo_id
+    {
+        return Err(V(format!(
+            "next_combination_id {} must exceed the largest combination ID {}",
+            dto.next_combination_id, max_combo_id
+        )));
+    }
 
     // ── Nodal / member loads: existing owners, existing cases, finite values ──
     let case_exists = |id: u32| dto.load_cases.iter().any(|c| c.id == id);
@@ -1261,7 +1265,10 @@ fn validate_properties(dto: &ModelFileV4) -> Result<(), PersistenceError> {
         if s.id.0 == 0 || !secs.insert(s.id.0) {
             return Err(V(format!("duplicate or zero section number {}", s.id.0)));
         }
-        if ![v.area, v.iy, v.iz, v.j].iter().all(|x| x.is_finite() && *x > 0.0) {
+        if ![v.area, v.iy, v.iz, v.j]
+            .iter()
+            .all(|x| x.is_finite() && *x > 0.0)
+        {
             return Err(V(format!("section {}: non-positive properties", s.id.0)));
         }
     }
@@ -1269,7 +1276,10 @@ fn validate_properties(dto: &ModelFileV4) -> Result<(), PersistenceError> {
         if let Some(x) = m.material
             && !mats.contains(&x)
         {
-            return Err(V(format!("member {} references unknown material {x}", m.id)));
+            return Err(V(format!(
+                "member {} references unknown material {x}",
+                m.id
+            )));
         }
         if let Some(x) = m.section_id
             && !secs.contains(&x)
@@ -1279,7 +1289,10 @@ fn validate_properties(dto: &ModelFileV4) -> Result<(), PersistenceError> {
     }
     for g in &dto.tapered_groups {
         if let Some(x) = g.sections.iter().find(|x| !secs.contains(&x.0)) {
-            return Err(V(format!("tapered group '{}' references unknown section {}", g.name, x.0)));
+            return Err(V(format!(
+                "tapered group '{}' references unknown section {}",
+                g.name, x.0
+            )));
         }
     }
     Ok(())
@@ -1579,42 +1592,54 @@ pub fn deserialize_raw(json: &str) -> Result<(LoadedProject, u32), PersistenceEr
         1 => {
             let file: ProjectFileV1 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
-            Ok((LoadedProject {
-                model: dto_to_model(&file.model)?,
-                section: None,
-                converted_from_y_up: false,
-                views: Default::default(),
-            }, 1))
+            Ok((
+                LoadedProject {
+                    model: dto_to_model(&file.model)?,
+                    section: None,
+                    converted_from_y_up: false,
+                    views: Default::default(),
+                },
+                1,
+            ))
         }
         2 => {
             let file: ProjectFileV2 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
-            Ok((LoadedProject {
-                model: dto_v2_to_model(&file.model)?,
-                section: None,
-                converted_from_y_up: false,
-                views: Default::default(),
-            }, 2))
+            Ok((
+                LoadedProject {
+                    model: dto_v2_to_model(&file.model)?,
+                    section: None,
+                    converted_from_y_up: false,
+                    views: Default::default(),
+                },
+                2,
+            ))
         }
         3 => {
             let file: ProjectFileV3 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
-            Ok((LoadedProject {
-                model: dto_v3_to_model(&file.model)?,
-                section: file.section,
-                converted_from_y_up: false,
-                views: Default::default(),
-            }, 3))
+            Ok((
+                LoadedProject {
+                    model: dto_v3_to_model(&file.model)?,
+                    section: file.section,
+                    converted_from_y_up: false,
+                    views: Default::default(),
+                },
+                3,
+            ))
         }
         4 | 5 => {
             let file: ProjectFileV4 = serde_json::from_str(json)
                 .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
-            Ok((LoadedProject {
-                model: dto_v4_to_model(&file.model)?,
-                section: file.section,
-                converted_from_y_up: false,
-                views: file.views.sanitized(),
-            }, probe.format_version))
+            Ok((
+                LoadedProject {
+                    model: dto_v4_to_model(&file.model)?,
+                    section: file.section,
+                    converted_from_y_up: false,
+                    views: file.views.sanitized(),
+                },
+                probe.format_version,
+            ))
         }
         found => Err(PersistenceError::UnsupportedVersion {
             found,
@@ -1991,11 +2016,21 @@ mod tests {
         use crate::views::{ProjectViews, ViewState};
         let model = sample_model();
         let plain = serialize_project_with_section(&model, None).unwrap();
-        assert_eq!(serialize_project_full(&model, None, &ProjectViews::default()).unwrap(), plain);
+        assert_eq!(
+            serialize_project_full(&model, None, &ProjectViews::default()).unwrap(),
+            plain
+        );
         assert!(!plain.contains("\"views\""));
         assert!(deserialize_loaded_project(&plain).unwrap().views.is_empty());
         let mut views = ProjectViews::default();
-        let v = ViewState { target: [1.5, -2.0, 3.25], azimuth: 0.7, elevation: -0.2, distance: 42.0, fov: 0.9, ortho: false };
+        let v = ViewState {
+            target: [1.5, -2.0, 3.25],
+            azimuth: 0.7,
+            elevation: -0.2,
+            distance: 42.0,
+            fov: 0.9,
+            ortho: false,
+        };
         views.save("Pier 2", v).unwrap();
         views.save("Deck", ViewState { ortho: true, ..v }).unwrap();
         let json = serialize_project_full(&model, None, &views).unwrap();
@@ -2009,7 +2044,9 @@ mod tests {
 
     #[test]
     fn cs_view_options_and_legends_round_trip_and_defaults_are_not_written() {
-        use crate::result_view::{CsViewOptions, InactiveStyle, LegendSettings, OutOfRange, StageResultSource};
+        use crate::result_view::{
+            CsViewOptions, InactiveStyle, LegendSettings, OutOfRange, StageResultSource,
+        };
         use crate::views::ProjectViews;
         let model = sample_model();
         let plain = serialize_project_with_section(&model, None).unwrap();
@@ -2025,7 +2062,15 @@ mod tests {
         };
         views.set_legend(
             "plate:Mx",
-            LegendSettings { manual: true, min: -12.5, max: 30.0, auto_divisions: false, divisions: 6, symmetric: false, out_of_range: OutOfRange::Magenta },
+            LegendSettings {
+                manual: true,
+                min: -12.5,
+                max: 30.0,
+                auto_divisions: false,
+                divisions: 6,
+                symmetric: false,
+                out_of_range: OutOfRange::Magenta,
+            },
         );
         let json = serialize_project_full(&model, None, &views).unwrap();
         assert!(json.contains("\"views\""));

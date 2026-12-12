@@ -47,7 +47,10 @@ static PENDING: std::sync::Mutex<Vec<std::sync::Arc<egui::ColorImage>>> =
 
 /// Take every screenshot reply delivered since the last call.
 pub fn take_pending() -> Vec<std::sync::Arc<egui::ColorImage>> {
-    PENDING.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+    PENDING
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default()
 }
 
 /// Encode an [`egui::ColorImage`] as an uncompressed 24-bit BMP.
@@ -139,12 +142,22 @@ fn next_capture_index(dir: &Path) -> u32 {
 
 /// Save `image` into `dir` as `capture-<n>.bmp`, returning the full path.
 pub fn save_to(dir: &Path, image: &egui::ColorImage) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir)
-        .map_err(|e| trf!("could not create {} ({e})", "无法创建 {}（{e}）", dir.display()))?;
+    std::fs::create_dir_all(dir).map_err(|e| {
+        trf!(
+            "could not create {} ({e})",
+            "无法创建 {}（{e}）",
+            dir.display()
+        )
+    })?;
     let path = dir.join(format!("capture-{}.bmp", next_capture_index(dir)));
     let bytes = encode_bmp(image);
-    std::fs::write(&path, &bytes)
-        .map_err(|e| trf!("could not write {} ({e})", "无法写入 {}（{e}）", path.display()))?;
+    std::fs::write(&path, &bytes).map_err(|e| {
+        trf!(
+            "could not write {} ({e})",
+            "无法写入 {}（{e}）",
+            path.display()
+        )
+    })?;
     Ok(path)
 }
 
@@ -158,7 +171,8 @@ pub fn save(image: &egui::ColorImage) -> Result<PathBuf, String> {
             let fallback = PathBuf::from(".");
             save_to(&fallback, image).map_err(|second| {
                 trf!(
-                    "could not write to {} ({first}) or the current directory ({second})", "无法写入 {}（{first}）或当前目录（{second}）",
+                    "could not write to {} ({first}) or the current directory ({second})",
+                    "无法写入 {}（{first}）或当前目录（{second}）",
                     preferred.display()
                 )
             })

@@ -32,18 +32,19 @@ pub const SYMBOL_FONT: &str = "dejavu-sans-symbols";
 pub static CJK_FONT_BYTES: &[u8] = include_bytes!("../../assets/fonts/NotoSansSC-Subset.otf");
 
 /// The symbol font bytes (DejaVu Sans subset: ✓ ✗ ✕ ✖ ▸ ∘ ↷ ⁶ ᵀ ₁₂₃₄ ₒ).
-pub static SYMBOL_FONT_BYTES: &[u8] =
-    include_bytes!("../../assets/fonts/DejaVuSans-Symbols.ttf");
+pub static SYMBOL_FONT_BYTES: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans-Symbols.ttf");
 
 /// egui's default fonts with the CJK and symbol fallbacks appended.
 pub fn definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    fonts
-        .font_data
-        .insert(CJK_FONT.to_owned(), std::sync::Arc::new(FontData::from_static(CJK_FONT_BYTES)));
-    fonts
-        .font_data
-        .insert(SYMBOL_FONT.to_owned(), std::sync::Arc::new(FontData::from_static(SYMBOL_FONT_BYTES)));
+    fonts.font_data.insert(
+        CJK_FONT.to_owned(),
+        std::sync::Arc::new(FontData::from_static(CJK_FONT_BYTES)),
+    );
+    fonts.font_data.insert(
+        SYMBOL_FONT.to_owned(),
+        std::sync::Arc::new(FontData::from_static(SYMBOL_FONT_BYTES)),
+    );
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         let list = fonts.families.entry(family).or_default();
         list.push(CJK_FONT.to_owned());
@@ -144,8 +145,11 @@ mod tests {
                     '\\' => {
                         if it.peek() == Some(&'u') {
                             it.next();
-                            let hex: String = it.by_ref().skip(1).take_while(|&h| h != '}').collect();
-                            if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                            let hex: String =
+                                it.by_ref().skip(1).take_while(|&h| h != '}').collect();
+                            if let Some(ch) =
+                                u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                            {
                                 out.push(ch);
                             }
                         } else {
@@ -180,7 +184,9 @@ mod tests {
                 literal_chars(line, &mut cs);
                 for c in cs {
                     if !c.is_ascii() && !matches!(c, '\u{200b}' | '\u{fe0f}') {
-                        chars.entry(c).or_insert_with(|| format!("{}:{}", f.display(), n + 1));
+                        chars
+                            .entry(c)
+                            .or_insert_with(|| format!("{}:{}", f.display(), n + 1));
                     }
                 }
             }

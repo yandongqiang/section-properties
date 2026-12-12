@@ -18,13 +18,13 @@
 
 use std::collections::HashMap;
 
-use design_codes::stage_section as sst;
-use serde::{Deserialize, Serialize};
-use structural_analysis::FrameAnalysisResult3D;
 use design_codes::psc_design::{
     self as pd, ConcreteDesign, DesignCoefficients, DesignSection, MemberClass, RebarGrade,
     SectionSteel, TendonSteel,
 };
+use design_codes::stage_section as sst;
+use serde::{Deserialize, Serialize};
+use structural_analysis::FrameAnalysisResult3D;
 
 use crate::app_state::AnalysisResult;
 use crate::edit_model::{EditMember, EditModel, MemberId};
@@ -164,7 +164,14 @@ impl DesignMaterial {
     }
     /// The code values for this entry's class and steel choice.
     pub fn code_default(&self) -> Self {
-        Self::code(self.material, self.fcu_k, self.rebar, self.stirrup, self.tendon, self.fpk)
+        Self::code(
+            self.material,
+            self.fcu_k,
+            self.rebar,
+            self.stirrup,
+            self.tendon,
+            self.fpk,
+        )
     }
     pub fn rebar_grade(&self) -> RebarGrade {
         RebarGrade::ALL[self.rebar.min(2) as usize]
@@ -432,16 +439,47 @@ impl PscDesignData {
             return Err("shear position mode must be 0 (auto) or 1 (all ends)".into());
         }
         for m in &self.materials {
-            for (n, v) in [("fcu,k", m.fcu_k), ("fck", m.fck), ("ftk", m.ftk), ("fcd", m.fcd), ("ftd", m.ftd), ("Ec", m.ec), ("fpk", m.fpk), ("fpd", m.fpd), ("Ep", m.ep)] {
+            for (n, v) in [
+                ("fcu,k", m.fcu_k),
+                ("fck", m.fck),
+                ("ftk", m.ftk),
+                ("fcd", m.fcd),
+                ("ftd", m.ftd),
+                ("Ec", m.ec),
+                ("fpk", m.fpk),
+                ("fpd", m.fpd),
+                ("Ep", m.ep),
+            ] {
                 if !(v.is_finite() && v > 0.0) {
-                    return Err(trf!("design material {}: {n} must be > 0", "设计材料 {}：{n} 必须 > 0", m.material));
+                    return Err(trf!(
+                        "design material {}: {n} must be > 0",
+                        "设计材料 {}：{n} 必须 > 0",
+                        m.material
+                    ));
                 }
             }
         }
         for r in &self.rebar {
-            for v in [r.top_as, r.top_a, r.bottom_as, r.bottom_a, r.asv, r.sv, r.top_d, r.bottom_d, r.top_c, r.bottom_c, r.apv, r.sp] {
+            for v in [
+                r.top_as,
+                r.top_a,
+                r.bottom_as,
+                r.bottom_a,
+                r.asv,
+                r.sv,
+                r.top_d,
+                r.bottom_d,
+                r.top_c,
+                r.bottom_c,
+                r.apv,
+                r.sp,
+            ] {
                 if !(v.is_finite() && v >= 0.0) {
-                    return Err(trf!("rebar of section {}: values must be ≥ 0", "截面 {} 的钢筋：数值必须 ≥ 0", r.section));
+                    return Err(trf!(
+                        "rebar of section {}: values must be ≥ 0",
+                        "截面 {} 的钢筋：数值必须 ≥ 0",
+                        r.section
+                    ));
                 }
             }
         }
@@ -452,13 +490,20 @@ impl PscDesignData {
 /// Provenance rows of the design material dialog: `[concrete, ftk,
 /// prestressing steel]` — verified for table classes / fpk values,
 /// partial when interpolated or user-defined.
-pub fn material_info(table_grade: bool, fpk_in_table: bool) -> Vec<design_codes::time_dependent::ParamInfo> {
+pub fn material_info(
+    table_grade: bool,
+    fpk_in_table: bool,
+) -> Vec<design_codes::time_dependent::ParamInfo> {
     use design_codes::time_dependent::{ParamInfo, VerificationStatus as V};
     let st = |ok: bool| if ok { V::Verified } else { V::Partial };
     vec![
         ParamInfo {
             key: "concrete",
-            label: if table_grade { "JTG 3362 Table 3.1.3 / 3.1.4 / 3.1.5" } else { "between table classes: linear interpolation" },
+            label: if table_grade {
+                "JTG 3362 Table 3.1.3 / 3.1.4 / 3.1.5"
+            } else {
+                "between table classes: linear interpolation"
+            },
             unit: "MPa",
             default: 0.0,
             status: st(table_grade),
@@ -469,12 +514,20 @@ pub fn material_info(table_grade: bool, fpk_in_table: bool) -> Vec<design_codes:
             label: "ftk (C40 = 2.40: the English edition prints 2.51, the Chinese original 2.40)",
             unit: "MPa",
             default: 0.0,
-            status: if table_grade { V::VerifiedSecondary } else { V::Partial },
+            status: if table_grade {
+                V::VerifiedSecondary
+            } else {
+                V::Partial
+            },
             source: "JTG 3362-2018 Table 3.1.3; C40 value from the Chinese original (English edition typesetting slip)",
         },
         ParamInfo {
             key: "steel",
-            label: if fpk_in_table { "Table 3.2.3-2 / 3.2.4" } else { "fpk not in Table 3.2.3-2: fpd = fpk·1260/1860 (user value)" },
+            label: if fpk_in_table {
+                "Table 3.2.3-2 / 3.2.4"
+            } else {
+                "fpk not in Table 3.2.3-2: fpd = fpk·1260/1860 (user value)"
+            },
             unit: "MPa",
             default: 0.0,
             status: st(fpk_in_table),
@@ -485,7 +538,10 @@ pub fn material_info(table_grade: bool, fpk_in_table: bool) -> Vec<design_codes:
 
 /// `"C50"` → 50.
 pub fn grade_fcu(grade: &str) -> Option<f64> {
-    let d: String = grade.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+    let d: String = grade
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     d.parse::<f64>().ok().filter(|v| (15.0..=120.0).contains(v))
 }
 
@@ -503,7 +559,9 @@ pub fn design_section(shape: &SectionShape, j_end: bool) -> Option<DesignSection
         s => s,
     };
     let sec = shape_section(shape).ok().flatten()?;
-    let mm = |l: &[section_properties::Point]| l.iter().map(|p| [p.x * 1e3, p.y * 1e3]).collect::<Vec<_>>();
+    let mm = |l: &[section_properties::Point]| {
+        l.iter().map(|p| [p.x * 1e3, p.y * 1e3]).collect::<Vec<_>>()
+    };
     Some(DesignSection {
         outer: mm(&sec.outer.vertices),
         holes: sec.holes.iter().map(|h| mm(&h.vertices)).collect(),
@@ -549,7 +607,14 @@ pub struct D60Factors {
 
 impl Default for D60Factors {
     fn default() -> Self {
-        Self { gamma_g: 1.2, gamma_cs: 1.0, gamma_p: 1.0, gamma_q1: 1.4, psi_f: 0.7, psi_q: 0.4 }
+        Self {
+            gamma_g: 1.2,
+            gamma_cs: 1.0,
+            gamma_p: 1.0,
+            gamma_q1: 1.4,
+            psi_f: 0.7,
+            psi_q: 0.4,
+        }
     }
 }
 
@@ -569,7 +634,14 @@ impl D60Factors {
     pub fn provenance() -> Vec<design_codes::time_dependent::ParamInfo> {
         use design_codes::time_dependent::{ParamInfo, VerificationStatus as V};
         let d = Self::default();
-        let p = |key, label, default| ParamInfo { key, label, unit: "", default, status: V::Unverified, source: SRC_D60_41 };
+        let p = |key, label, default| ParamInfo {
+            key,
+            label,
+            unit: "",
+            default,
+            status: V::Unverified,
+            source: SRC_D60_41,
+        };
         vec![
             p("gamma_g", "γG 永久作用（不利）", d.gamma_g),
             p("gamma_cs", "收缩徐变作用分项系数", d.gamma_cs),
@@ -595,13 +667,31 @@ pub fn generate_d60(model: &mut EditModel) -> Result<usize, String> {
     let perm_static: Vec<LoadCaseId> = if staged {
         Vec::new()
     } else {
-        model.load_cases().iter().filter(|c| c.self_weight).map(|c| c.id).collect()
+        model
+            .load_cases()
+            .iter()
+            .filter(|c| c.self_weight)
+            .map(|c| c.id)
+            .collect()
     };
     if !staged && perm_static.is_empty() {
-        return Err("No permanent action: define construction stages or a load case with self weight".into());
+        return Err(
+            "No permanent action: define construction stages or a load case with self weight"
+                .into(),
+        );
     }
-    let mv: Vec<(u32, String)> = model.loads().moving.cases.iter().map(|c| (c.id, c.name.clone())).collect();
-    let cs = |id: u32, factor: f64| DynTerm { source: DynSource::Cs, id, factor };
+    let mv: Vec<(u32, String)> = model
+        .loads()
+        .moving
+        .cases
+        .iter()
+        .map(|c| (c.id, c.name.clone()))
+        .collect();
+    let cs = |id: u32, factor: f64| DynTerm {
+        source: DynSource::Cs,
+        id,
+        factor,
+    };
     let perm_dyn = |g: f64, with_p: bool, gp: f64| -> Vec<DynTerm> {
         if !staged {
             return Vec::new();
@@ -615,16 +705,50 @@ pub fn generate_d60(model: &mut EditModel) -> Result<usize, String> {
     // (name, static factor, dyn terms, vehicle factor, role)
     type Spec = (String, f64, Vec<DynTerm>, Option<(u32, f64)>, u8);
     let mut specs: Vec<Spec> = Vec::new();
-    let vehicles: Vec<Option<(u32, String)>> = if mv.is_empty() { vec![None] } else { mv.into_iter().map(Some).collect() };
+    let vehicles: Vec<Option<(u32, String)>> = if mv.is_empty() {
+        vec![None]
+    } else {
+        mv.into_iter().map(Some).collect()
+    };
     for v in &vehicles {
         let tag = v.as_ref().map_or(String::new(), |(_, n)| format!(" {n}"));
         let id = v.as_ref().map(|(i, _)| *i);
-        specs.push((format!("D60 ULS{tag}"), f.gamma_g, perm_dyn(f.gamma_g, true, f.gamma_p), id.map(|i| (i, f.gamma_q1)), 0));
-        specs.push((format!("D60 FRQ{tag}"), 1.0, perm_dyn(1.0, true, 1.0), id.map(|i| (i, f.psi_f)), 1));
-        specs.push((format!("D60 QP{tag}"), 1.0, perm_dyn(1.0, true, 1.0), id.map(|i| (i, f.psi_q)), 2));
-        specs.push((format!("D60 CHR{tag}"), 1.0, perm_dyn(1.0, true, 1.0), id.map(|i| (i, 1.0)), 3));
+        specs.push((
+            format!("D60 ULS{tag}"),
+            f.gamma_g,
+            perm_dyn(f.gamma_g, true, f.gamma_p),
+            id.map(|i| (i, f.gamma_q1)),
+            0,
+        ));
+        specs.push((
+            format!("D60 FRQ{tag}"),
+            1.0,
+            perm_dyn(1.0, true, 1.0),
+            id.map(|i| (i, f.psi_f)),
+            1,
+        ));
+        specs.push((
+            format!("D60 QP{tag}"),
+            1.0,
+            perm_dyn(1.0, true, 1.0),
+            id.map(|i| (i, f.psi_q)),
+            2,
+        ));
+        specs.push((
+            format!("D60 CHR{tag}"),
+            1.0,
+            perm_dyn(1.0, true, 1.0),
+            id.map(|i| (i, 1.0)),
+            3,
+        ));
         if let Some(i) = id {
-            specs.push((format!("D60 DEF{tag}"), 0.0, Vec::new(), Some((i, f.psi_f)), 4));
+            specs.push((
+                format!("D60 DEF{tag}"),
+                0.0,
+                Vec::new(),
+                Some((i, f.psi_f)),
+                4,
+            ));
         }
     }
     let mut roles: [Vec<u32>; 5] = Default::default();
@@ -635,18 +759,32 @@ pub fn generate_d60(model: &mut EditModel) -> Result<usize, String> {
             None => model.add_load_combination(&name).map_err(|e| e.message())?,
         };
         let terms: Vec<ComboTerm> = if sf > 0.0 {
-            perm_static.iter().map(|&case| ComboTerm { case, factor: sf }).collect()
+            perm_static
+                .iter()
+                .map(|&case| ComboTerm { case, factor: sf })
+                .collect()
         } else {
             Vec::new()
         };
-        model.set_combination_terms(id, terms).map_err(|e| e.message())?;
+        model
+            .set_combination_terms(id, terms)
+            .map_err(|e| e.message())?;
         if let Some((i, k)) = veh {
-            dyn_terms.push(DynTerm { source: DynSource::Moving, id: i, factor: k });
+            dyn_terms.push(DynTerm {
+                source: DynSource::Moving,
+                id: i,
+                factor: k,
+            });
         }
         model
             .edit_loads(|l| {
                 l.combos.retain(|c| c.combo != id.0);
-                l.combos.push(crate::loads::ComboExt { combo: id.0, kind: crate::loads::ComboKind::Add, sub: Vec::new(), dyn_terms });
+                l.combos.push(crate::loads::ComboExt {
+                    combo: id.0,
+                    kind: crate::loads::ComboKind::Add,
+                    sub: Vec::new(),
+                    dyn_terms,
+                });
             })
             .map_err(|e| e.message())?;
         roles[role as usize].push(id.0);
@@ -692,15 +830,17 @@ pub fn p9_demo_bridge_with(continuity: bool) -> EditModel {
         m.edit_loads(|l| {
             let c = &mut l.stage;
             for (n, ids) in [("C1", c1), ("C2", c2)] {
-                c.tendons.profiles.push(crate::prestress_data::TendonProfileDef {
-                    name: n.into(),
-                    property: "15.2-19 x4".into(),
-                    members: ids,
-                    axis: 2,
-                    points: vec![[0.0, 0.0], [10.0, 0.85], [20.0, 0.0]],
-                    jacking: 2,
-                    ..Default::default()
-                });
+                c.tendons
+                    .profiles
+                    .push(crate::prestress_data::TendonProfileDef {
+                        name: n.into(),
+                        property: "15.2-19 x4".into(),
+                        members: ids,
+                        axis: 2,
+                        points: vec![[0.0, 0.0], [10.0, 0.85], [20.0, 0.0]],
+                        jacking: 2,
+                        ..Default::default()
+                    });
             }
             let at = c.stages.len() - 1;
             c.stages.insert(
@@ -718,7 +858,10 @@ pub fn p9_demo_bridge_with(continuity: bool) -> EditModel {
     // The P7/P8 demo members already use the Civil NX axes (β = 0, local z
     // up): vertical bending is My / Vz, so the design axis is local z.
     let sid = m
-        .add_section("Box 2.5 m", SectionShape::Psc(PscParams::default_of(PscKind::OneCell)))
+        .add_section(
+            "Box 2.5 m",
+            SectionShape::Psc(PscParams::default_of(PscKind::OneCell)),
+        )
         .expect("box section");
     let mid = m.materials()[0].id.0;
     let members: Vec<u32> = m.members().iter().map(|x| x.id.0).collect();
@@ -736,7 +879,8 @@ pub fn p9_demo_bridge_with(continuity: bool) -> EditModel {
         p.members = members.clone();
         p.class = 1; // Type A
         p.design_sections = members.iter().map(|&e| (e, sid.0)).collect();
-        p.materials.push(DesignMaterial::code(mid, 50.0, 1, 1, 0, 1860.0));
+        p.materials
+            .push(DesignMaterial::code(mid, 50.0, 1, 1, 0, 1860.0));
         p.rebar.push(SectionRebar {
             section: sid.0,
             top_as: 24_000.0,
@@ -869,7 +1013,11 @@ impl PscResults {
     /// Governing ratio per element over one table group (`None` = all).
     pub fn member_ratios_for(&self, group: Option<u8>) -> HashMap<u32, f64> {
         let mut m: HashMap<u32, f64> = HashMap::new();
-        for r in self.rows.iter().filter(|r| r.check != PscCheck::Torsion && group.is_none_or(|g| r.check.table() == g)) {
+        for r in self
+            .rows
+            .iter()
+            .filter(|r| r.check != PscCheck::Torsion && group.is_none_or(|g| r.check.table() == g))
+        {
             let mut q = r.ratio();
             if !r.ok() {
                 q = q.max(1.0 + 1e-9);
@@ -912,7 +1060,11 @@ impl PscResults {
             "Deflection",
         ];
         for (t, title) in titles.iter().enumerate() {
-            let rows: Vec<&PscRow> = self.rows.iter().filter(|r| r.check.table() == t as u8).collect();
+            let rows: Vec<&PscRow> = self
+                .rows
+                .iter()
+                .filter(|r| r.check.table() == t as u8)
+                .collect();
             if rows.is_empty() {
                 continue;
             }
@@ -942,7 +1094,12 @@ impl PscResults {
 
 /// Section forces at an element end in design units: `(Nc` compression
 /// positive N, `M` sagging positive N·mm, `V` with dM/dx = V, N).
-fn end_forces(r: &FrameAnalysisResult3D, mi: usize, j_end: bool, axis: u8) -> Option<(f64, f64, f64)> {
+fn end_forces(
+    r: &FrameAnalysisResult3D,
+    mi: usize,
+    j_end: bool,
+    axis: u8,
+) -> Option<(f64, f64, f64)> {
     let g = r.member_end_forces.get(mi)?;
     let (n, vy, vz, my, mz) = if j_end {
         (g[6], -g[7], -g[8], g[10], g[11])
@@ -997,7 +1154,10 @@ fn combo_sets(
     let mut out = Vec::new();
     for &id in ids {
         let Some(c) = an.combinations.iter().find(|c| c.combination.0 == id) else {
-            warn.push(trf!("combination {id} has no result", "荷载组合 {id} 没有结果"));
+            warn.push(trf!(
+                "combination {id} has no result",
+                "荷载组合 {id} 没有结果"
+            ));
             continue;
         };
         let f_tendon: f64 = model
@@ -1011,7 +1171,9 @@ fn combo_sets(
                     .sum()
             })
             .unwrap_or(0.0);
-        let tp = tendon.and_then(|t| end_forces(t, mi, j_end, axis)).unwrap_or((0.0, 0.0, 0.0));
+        let tp = tendon
+            .and_then(|t| end_forces(t, mi, j_end, axis))
+            .unwrap_or((0.0, 0.0, 0.0));
         let mut push = |r: &FrameAnalysisResult3D, side: &str| {
             if let Some((nc, m, v)) = end_forces(r, mi, j_end, axis) {
                 out.push(ForceSet {
@@ -1052,17 +1214,39 @@ fn stage_bases(
     }
     let ducts: Vec<sst::DuctAt> = tendons
         .iter()
-        .map(|t| sst::DuctAt { y: g.yc + t.e, d: t.duct_d, ap: t.ap, alpha_ep: t.ep / dm.ec })
+        .map(|t| sst::DuctAt {
+            y: g.yc + t.e,
+            d: t.duct_d,
+            ap: t.ap,
+            alpha_ep: t.ep / dm.ec,
+        })
         .collect();
     let aes = dm.rebar_grade().es() / dm.ec;
     let rebar = [
-        sst::RebarAt { y: g.y_top - rb.top_a, area: rb.top_as, alpha_es: aes },
-        sst::RebarAt { y: g.y_bot + rb.bottom_a, area: rb.bottom_as, alpha_es: aes },
+        sst::RebarAt {
+            y: g.y_top - rb.top_a,
+            area: rb.top_as,
+            alpha_es: aes,
+        },
+        sst::RebarAt {
+            y: g.y_bot + rb.bottom_a,
+            area: rb.bottom_as,
+            alpha_es: aes,
+        },
     ];
-    let get = |transformed: bool, warn: &mut Vec<String>| match sst::stage_props(ds, &ducts, &rebar, transformed) {
+    let get = |transformed: bool, warn: &mut Vec<String>| match sst::stage_props(
+        ds,
+        &ducts,
+        &rebar,
+        transformed,
+    ) {
         Ok(p) => {
             if p.ducts_algebraic > 0 {
-                let w = trf!("element {eid}: {} duct(s) deducted algebraically (no room in the outline at their height)", "单元 {eid}：{} 个孔道按代数扣除（其高度处轮廓内放不下）", p.ducts_algebraic);
+                let w = trf!(
+                    "element {eid}: {} duct(s) deducted algebraically (no room in the outline at their height)",
+                    "单元 {eid}：{} 个孔道按代数扣除（其高度处轮廓内放不下）",
+                    p.ducts_algebraic
+                );
                 if !warn.contains(&w) {
                     warn.push(w);
                 }
@@ -1070,7 +1254,10 @@ fn stage_bases(
             p.props
         }
         Err(e) => {
-            warn.push(trf!("element {eid}: net/transformed section failed ({e}) — gross used", "单元 {eid}：净/换算截面计算失败（{e}）— 采用毛截面"));
+            warn.push(trf!(
+                "element {eid}: net/transformed section failed ({e}) — gross used",
+                "单元 {eid}：净/换算截面计算失败（{e}）— 采用毛截面"
+            ));
             *g
         }
     };
@@ -1141,7 +1328,10 @@ fn steel_for(
 fn keep_max(rows: &mut Vec<PscRow>, cand: Vec<PscRow>) {
     let mut best: Vec<PscRow> = Vec::new();
     for r in cand {
-        match best.iter_mut().find(|b| b.tag == r.tag && b.check == r.check) {
+        match best
+            .iter_mut()
+            .find(|b| b.tag == r.tag && b.check == r.check)
+        {
             Some(b) => {
                 let worse = (!r.ok() && b.ok()) || (r.ok() == b.ok() && r.ratio() > b.ratio());
                 if worse {
@@ -1200,7 +1390,11 @@ pub fn shear_positions(
         let mi = model.member_index(id).ok_or("chain element missing")?;
         let m = &model.members()[mi];
         let l = model.member_length(id).unwrap_or(0.0);
-        let (n0, n1) = if rev { (m.node_j.0, m.node_i.0) } else { (m.node_i.0, m.node_j.0) };
+        let (n0, n1) = if rev {
+            (m.node_j.0, m.node_i.0)
+        } else {
+            (m.node_i.0, m.node_j.0)
+        };
         ends.push((mi, rev, x, x + l / 2.0));
         ends.push((mi, !rev, x + l, x + l / 2.0));
         if k == 0 {
@@ -1238,7 +1432,9 @@ pub fn shear_positions(
     // (between the support centreline and the target: conservative).
     let nearest = |target: f64, ends: &[(usize, bool, f64, f64)], side: f64, s: f64| {
         ends.iter()
-            .filter(|e| (e.2 - s) * side >= -tol && (e.2 - target) * side <= tol && (e.3 - s) * side > 0.0)
+            .filter(|e| {
+                (e.2 - s) * side >= -tol && (e.2 - target) * side <= tol && (e.3 - s) * side > 0.0
+            })
             .min_by(|a, b| (a.2 - target).abs().total_cmp(&(b.2 - target).abs()))
             .copied()
     };
@@ -1250,14 +1446,25 @@ pub fn shear_positions(
             .map(|e| e.0)
             .unwrap_or(0);
         let h = depth_at(mi);
-        let zone = if end_support { h / 2.0 } else { (h / 2.0).max(data.diaphragm_half) };
+        let zone = if end_support {
+            h / 2.0
+        } else {
+            (h / 2.0).max(data.diaphragm_half)
+        };
         for side in [-1.0f64, 1.0] {
             // End supports: only the side into the span.
-            if end_support && ((side < 0.0 && (s - xmin).abs() < tol) || (side > 0.0 && (s - xmax).abs() < tol)) {
+            if end_support
+                && ((side < 0.0 && (s - xmin).abs() < tol)
+                    || (side > 0.0 && (s - xmax).abs() < tol))
+            {
                 continue;
             }
             let mut items = vec![(
-                if end_support { "1-1) h/2 from end support" } else { "2-3) h/2 from interior support" },
+                if end_support {
+                    "1-1) h/2 from end support"
+                } else {
+                    "2-3) h/2 from interior support"
+                },
                 h / 2.0,
             )];
             if !end_support && data.diaphragm_half > 0.0 {
@@ -1299,7 +1506,8 @@ pub fn shear_positions(
     // Snapped positions are never skipped; manual additions neither.
     skip.retain(|(mi, j)| {
         let id = model.members()[*mi].id.0;
-        !pos.iter().any(|p| p.member == id && p.j_end == *j) && !data.shear_extra.contains(&(id, *j))
+        !pos.iter().any(|p| p.member == id && p.j_end == *j)
+            && !data.shear_extra.contains(&(id, *j))
     });
     skip.sort_unstable();
     skip.dedup();
@@ -1325,9 +1533,17 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
     if class != MemberClass::Rc && tendon_cs.is_none() {
         res.warnings.push("No construction-stage result: prestress (σpc, Mp2, tendons) is taken as zero — define stages and tendons (P8) for a PSC design".into());
     }
-    for (role, ids) in [("ULS", &data.uls), ("frequent", &data.frequent), ("quasi-permanent", &data.quasi), ("characteristic", &data.characteristic)] {
+    for (role, ids) in [
+        ("ULS", &data.uls),
+        ("frequent", &data.frequent),
+        ("quasi-permanent", &data.quasi),
+        ("characteristic", &data.characteristic),
+    ] {
         if ids.is_empty() {
-            res.warnings.push(trf!("No {role} combination assigned: those checks are skipped", "未指定{role}组合：跳过相关验算"));
+            res.warnings.push(trf!(
+                "No {role} combination assigned: those checks are skipped",
+                "未指定{role}组合：跳过相关验算"
+            ));
         }
     }
     // §5.2.8 positions.
@@ -1335,7 +1551,10 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
         match shear_positions(model, data) {
             Ok(v) => v,
             Err(e) => {
-                res.warnings.push(trf!("§5.2.8 positions not generated ({e}): shear checked at every element end", "§5.2.8 验算位置未生成 ({e})：在每个单元端部验算抗剪"));
+                res.warnings.push(trf!(
+                    "§5.2.8 positions not generated ({e}): shear checked at every element end",
+                    "§5.2.8 验算位置未生成 ({e})：在每个单元端部验算抗剪"
+                ));
                 (Vec::new(), Vec::new())
             }
         }
@@ -1360,7 +1579,11 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
             ) else {
                 continue;
             };
-            let rows: Vec<_> = st.tendon_losses.iter().filter(|r| r.tendon == p.name).collect();
+            let rows: Vec<_> = st
+                .tendon_losses
+                .iter()
+                .filter(|r| r.tendon == p.name)
+                .collect();
             let sig_at = |x: f64| -> f64 {
                 if rows.is_empty() {
                     return 0.0;
@@ -1370,11 +1593,18 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     return rows[0].final_stress;
                 }
                 let (a, b) = (rows[k - 1], rows[k]);
-                let w = if b.x > a.x { (x - a.x) / (b.x - a.x) } else { 0.0 };
+                let w = if b.x > a.x {
+                    (x - a.x) / (b.x - a.x)
+                } else {
+                    0.0
+                };
                 a.final_stress + w * (b.final_stress - a.final_stress)
             };
             let (x0, x1) = (prof.x_start(), prof.x_end());
-            let stress_stage = cs.stages.iter().position(|s| s.tendons_on.contains(&p.name));
+            let stress_stage = cs
+                .stages
+                .iter()
+                .position(|s| s.tendons_on.contains(&p.name));
             for &(mi, xs, l) in &geo {
                 for (j_end, x) in [(false, xs), (true, xs + l)] {
                     if x < x0 - 1e-9 || x > x1 + 1e-9 {
@@ -1418,48 +1648,88 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
         // Cancel checkpoint per design element (polish round, item 7).
         crate::progress::step(0.1 + 0.85 * k_design as f32 / n_design as f32, "PSC design")?;
         let Some(mi) = model.member_index(MemberId(eid)) else {
-            res.warnings.push(trf!("design element {eid} does not exist", "设计单元 {eid} 不存在"));
+            res.warnings.push(trf!(
+                "design element {eid} does not exist",
+                "设计单元 {eid} 不存在"
+            ));
             continue;
         };
         let m = &model.members()[mi];
         let Some(sid) = data.section_of(m) else {
-            res.warnings.push(trf!("element {eid}: no section assigned (Properties → Section or a design section)", "单元 {eid}：未指定截面（特性 → 截面 或设计截面）"));
+            res.warnings.push(trf!(
+                "element {eid}: no section assigned (Properties → Section or a design section)",
+                "单元 {eid}：未指定截面（特性 → 截面 或设计截面）"
+            ));
             continue;
         };
         let Some(sp) = model.section_prop(SectionId(sid)) else {
-            res.warnings.push(trf!("element {eid}: section {sid} not found", "单元 {eid}：未找到截面 {sid}"));
+            res.warnings.push(trf!(
+                "element {eid}: section {sid} not found",
+                "单元 {eid}：未找到截面 {sid}"
+            ));
             continue;
         };
         let dm = data.material_for(model, m.material.map(|x| x.0));
         if m.material.is_none() {
-            res.warnings.push(trf!("element {eid}: no material — C50 design values assumed", "单元 {eid}：无材料 — 按 C50 设计值考虑"));
+            res.warnings.push(trf!(
+                "element {eid}: no material — C50 design values assumed",
+                "单元 {eid}：无材料 — 按 C50 设计值考虑"
+            ));
         }
-        let rb = data.rebar_for(sid).cloned().unwrap_or_else(|| SectionRebar {
-            section: sid,
-            ..Default::default()
-        });
+        let rb = data
+            .rebar_for(sid)
+            .cloned()
+            .unwrap_or_else(|| SectionRebar {
+                section: sid,
+                ..Default::default()
+            });
         for j_end in [false, true] {
             let part = if j_end { "J" } else { "I" };
             let Some(ds) = design_section(&sp.shape, j_end) else {
-                res.warnings.push(trf!("element {eid}: section '{}' has no geometry (Value section) — not designed", "单元 {eid}：截面 '{}' 无几何形状（数值型截面）— 不进行设计", sp.name));
+                res.warnings.push(trf!(
+                    "element {eid}: section '{}' has no geometry (Value section) — not designed",
+                    "单元 {eid}：截面 '{}' 无几何形状（数值型截面）— 不进行设计",
+                    sp.name
+                ));
                 break;
             };
             let g = ds.gross();
             let tendons = tendons_at.get(&(mi, j_end)).cloned().unwrap_or_default();
-            let tp = tendon_cs.and_then(|t| end_forces(t, mi, j_end, axis)).unwrap_or((0.0, 0.0, 0.0));
+            let tp = tendon_cs
+                .and_then(|t| end_forces(t, mi, j_end, axis))
+                .unwrap_or((0.0, 0.0, 0.0));
             let np: f64 = tendons.iter().map(|t| t.sigma_pe * t.ap).sum();
             let m_prim: f64 = tendons.iter().map(|t| t.sigma_pe * t.ap * t.e).sum();
             let v_prim: f64 = tendons.iter().map(|t| t.sigma_pe * t.ap * t.slope).sum();
-            let (mp2, vp2) = if tendon_cs.is_some() { (tp.1 - m_prim, tp.2 - v_prim) } else { (0.0, 0.0) };
+            let (mp2, vp2) = if tendon_cs.is_some() {
+                (tp.1 - m_prim, tp.2 - v_prim)
+            } else {
+                (0.0, 0.0)
+            };
             // Prestress stress field: Tendon (CS) or, without it, primary.
-            let (pnc, pm) = if tendon_cs.is_some() { (tp.0, tp.1) } else { (np, m_prim) };
+            let (pnc, pm) = if tendon_cs.is_some() {
+                (tp.0, tp.1)
+            } else {
+                (np, m_prim)
+            };
             // §6.1.5 section basis: gp = internal prestress, ga = service
             // actions, gc = construction-stage actions (before grouting).
-            let (gp, ga, gc) = stage_bases(data.section_basis, &ds, &g, &tendons, &rb, &dm, eid, &mut res.warnings);
+            let (gp, ga, gc) = stage_bases(
+                data.section_basis,
+                &ds,
+                &g,
+                &tendons,
+                &rb,
+                &dm,
+                eid,
+                &mut res.warnings,
+            );
             let sigma_p = |y: f64| sst::fibre_on(&gp, &g, pnc, pm, y);
             let fa = |nc: f64, m: f64, y: f64| sst::fibre_on(&ga, &g, nc, m, y);
             let fc = |nc: f64, m: f64, y: f64| sst::fibre_on(&gc, &g, nc, m, y);
-            let sets = |ids: &[u32], warn: &mut Vec<String>| combo_sets(model, an, ids, tendon_cs, mi, j_end, axis, warn);
+            let sets = |ids: &[u32], warn: &mut Vec<String>| {
+                combo_sets(model, an, ids, tendon_cs, mi, j_end, axis, warn)
+            };
             let mut warn = Vec::new();
             let uls = sets(&data.uls, &mut warn);
             let freq = sets(&data.frequent, &mut warn);
@@ -1470,18 +1740,19 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     res.warnings.push(w);
                 }
             }
-            let row = |check, tag: &str, load: &str, demand, capacity, unit, detail: String| PscRow {
-                member: eid,
-                part,
-                check,
-                tag: tag.into(),
-                load: load.into(),
-                demand,
-                capacity,
-                unit,
-                extra_ng: None,
-                detail,
-            };
+            let row =
+                |check, tag: &str, load: &str, demand, capacity, unit, detail: String| PscRow {
+                    member: eid,
+                    part,
+                    check,
+                    tag: tag.into(),
+                    load: load.into(),
+                    demand,
+                    capacity,
+                    unit,
+                    extra_ng: None,
+                    detail,
+                };
             let mut cand: Vec<PscRow> = Vec::new();
             let fcu = dm.fcu_k;
 
@@ -1505,7 +1776,11 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                             fr.x,
                             fr.xi_b * fr.h0,
                             fr.h0,
-                            if fr.web_in_compression { ", block in web (5.2.3-2)" } else { "" },
+                            if fr.web_in_compression {
+                                ", block in web (5.2.3-2)"
+                            } else {
+                                ""
+                            },
                             if fr.small_x { ", x < 2a' (5.2.4)" } else { "" },
                             mp2 / 1e6
                         ),
@@ -1522,17 +1797,32 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     let pos_note: String = positions
                         .iter()
                         .filter(|p| p.member == eid && p.j_end == j_end)
-                        .map(|p| format!("; §5.2.8 {} (target {:.3} m, at {:.3} m)", p.kind, p.target, p.station))
+                        .map(|p| {
+                            format!(
+                                "; §5.2.8 {} (target {:.3} m, at {:.3} m)",
+                                p.kind, p.target, p.station
+                            )
+                        })
                         .collect();
                     let vd = c.gamma0 * (f.v + c.gamma_p2 * vp2);
-                    let alpha1 = if sag { c.alpha1_simple } else { c.alpha1_continuous };
+                    let alpha1 = if sag {
+                        c.alpha1_simple
+                    } else {
+                        c.alpha1_continuous
+                    };
                     let same_dir = m_prim != 0.0 && m_prim.signum() == f.m.signum();
                     let alpha2 = match class {
                         MemberClass::Full | MemberClass::TypeA if !same_dir => c.alpha2_psc,
                         _ => 1.0,
                     };
-                    let w_max = ds.width_at(g.y_top - 1e-3 * g.h()).max(ds.width_at(g.y_bot + 1e-3 * g.h()));
-                    let alpha3 = if g.b_centroid >= 0.98 * w_max { 1.0 } else { c.alpha3_flanged };
+                    let w_max = ds
+                        .width_at(g.y_top - 1e-3 * g.h())
+                        .max(ds.width_at(g.y_bot + 1e-3 * g.h()));
+                    let alpha3 = if g.b_centroid >= 0.98 * w_max {
+                        1.0
+                    } else {
+                        c.alpha3_flanged
+                    };
                     let apb_sin: f64 = tendons
                         .iter()
                         .filter(|t| t.slope * vd < 0.0)
@@ -1594,7 +1884,10 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         vd.abs() / 1e3,
                         sr.v_upper / 1e3,
                         "kN",
-                        format!("0.51e-3·√fcu,k·b·h0, b = {:.0}, h0 = {:.0} mm", g.b_centroid, fr.h0),
+                        format!(
+                            "0.51e-3·√fcu,k·b·h0, b = {:.0}, h0 = {:.0} mm",
+                            g.b_centroid, fr.h0
+                        ),
                     ));
                 }
             }
@@ -1609,9 +1902,18 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         if class == MemberClass::TypeB {
                             continue;
                         }
-                        let (fr, _) = pd::normal_crack(class, data.precast, sst, 0.0, spc, dm.ftk, &c);
+                        let (fr, _) =
+                            pd::normal_crack(class, data.precast, sst, 0.0, spc, dm.ftk, &c);
                         if let Some(k) = fr {
-                            cand.push(row(PscCheck::CrackNormal, tag, &f.label, k.demand, k.capacity, "MPa", format!("σst = {sst:.3}, σpc = {spc:.3} MPa")));
+                            cand.push(row(
+                                PscCheck::CrackNormal,
+                                tag,
+                                &f.label,
+                                k.demand,
+                                k.capacity,
+                                "MPa",
+                                format!("σst = {sst:.3}, σpc = {spc:.3} MPa"),
+                            ));
                         }
                     }
                 }
@@ -1620,7 +1922,15 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         for (tag, y) in edges {
                             let slt = -fa(f.nc, f.m, y);
                             let spc = sigma_p(y);
-                            cand.push(row(PscCheck::CrackNormalLong, tag, &f.label, slt, spc, "MPa", format!("σlt = {slt:.3}, σpc = {spc:.3} MPa")));
+                            cand.push(row(
+                                PscCheck::CrackNormalLong,
+                                tag,
+                                &f.label,
+                                slt,
+                                spc,
+                                "MPa",
+                                format!("σlt = {slt:.3}, σpc = {spc:.3} MPa"),
+                            ));
                         }
                     }
                 }
@@ -1630,10 +1940,20 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                             for (tag, y) in edges {
                                 let s = -fa(nc, mm, y);
                                 let spc = sigma_p(y);
-                                cand.push(row(PscCheck::Decompression, tag, "Dead Load (CS)", s, spc, "MPa", format!("σ(self weight) = {s:.3}, σpc = {spc:.3} MPa")));
+                                cand.push(row(
+                                    PscCheck::Decompression,
+                                    tag,
+                                    "Dead Load (CS)",
+                                    s,
+                                    spc,
+                                    "MPa",
+                                    format!("σ(self weight) = {s:.3}, σpc = {spc:.3} MPa"),
+                                ));
                             }
                         }
-                        None => res.warnings.push("Type B decompression check needs the Dead Load (CS) case".into()),
+                        None => res.warnings.push(
+                            "Type B decompression check needs the Dead Load (CS) case".into(),
+                        ),
                     }
                 }
             }
@@ -1641,9 +1961,16 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
             let levels: Vec<f64> = std::iter::once(g.yc)
                 .chain((1..10).map(|k| g.y_bot + g.h() * k as f64 / 10.0))
                 .collect();
-            let sigma_cy = |b: f64| if rb.sp > 0.0 && b > 0.0 { 0.6 * rb.sigma_pv * rb.apv / (b * rb.sp) } else { 0.0 };
+            let sigma_cy = |b: f64| {
+                if rb.sp > 0.0 && b > 0.0 {
+                    0.6 * rb.sigma_pv * rb.apv / (b * rb.sp)
+                } else {
+                    0.0
+                }
+            };
             let principal_max = |f: &ForceSet| -> (f64, f64, f64, f64) {
-                let (mut tp_max, mut cp_max, mut y_tp, mut y_cp) = (f64::NEG_INFINITY, f64::NEG_INFINITY, g.yc, g.yc);
+                let (mut tp_max, mut cp_max, mut y_tp, mut y_cp) =
+                    (f64::NEG_INFINITY, f64::NEG_INFINITY, g.yc, g.yc);
                 let v = f.v + tp.2;
                 for &y in &levels {
                     let b = ds.width_at(y);
@@ -1668,7 +1995,22 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                 let lim = pd::tp_limit(class, data.precast, dm.ftk, &c);
                 for f in &freq {
                     let (t, y, _, _) = principal_max(f);
-                    cand.push(row(PscCheck::PrincipalTension, "", &f.label, t, lim, "MPa", format!("at {y:.0} mm above the bottom; stirrups: {}", if t <= c.stirrup_tp_ftk * dm.ftk { "detailing only (7.1.6)" } else { "sv = fsk·Asv/(σtp·b) (7.1.6)" })));
+                    cand.push(row(
+                        PscCheck::PrincipalTension,
+                        "",
+                        &f.label,
+                        t,
+                        lim,
+                        "MPa",
+                        format!(
+                            "at {y:.0} mm above the bottom; stirrups: {}",
+                            if t <= c.stirrup_tp_ftk * dm.ftk {
+                                "detailing only (7.1.6)"
+                            } else {
+                                "sv = fsk·Asv/(σtp·b) (7.1.6)"
+                            }
+                        ),
+                    ));
                 }
             }
             // ── §7.1.5 / 7.1.6 service stresses (characteristic). ─────
@@ -1676,19 +2018,39 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                 for f in &chr {
                     for (tag, y) in edges {
                         let s = fa(f.nc, f.m, y) + sigma_p(y);
-                        cand.push(row(PscCheck::Compression, tag, &f.label, s, c.conc_service * dm.fck, "MPa", format!("σkc + σpt = {s:.3} MPa")));
+                        cand.push(row(
+                            PscCheck::Compression,
+                            tag,
+                            &f.label,
+                            s,
+                            c.conc_service * dm.fck,
+                            "MPa",
+                            format!("σkc + σpt = {s:.3} MPa"),
+                        ));
                     }
                     if class != MemberClass::Rc {
                         let (_, _, cp, y) = principal_max(f);
-                        cand.push(row(PscCheck::PrincipalCompression, "", &f.label, cp, c.principal_comp * dm.fck, "MPa", format!("at {y:.0} mm above the bottom")));
+                        cand.push(row(
+                            PscCheck::PrincipalCompression,
+                            "",
+                            &f.label,
+                            cp,
+                            c.principal_comp * dm.fck,
+                            "MPa",
+                            format!("at {y:.0} mm above the bottom"),
+                        ));
                     }
                     for t in &tendons {
                         let y = g.yc + t.e;
                         // P10b option: σkt of the loads applied after
                         // stressing only (post-tensioned).
-                        let (excl, opt) = match (data.tendon_sigma_p, t.stage.and_then(|k| at_tension.get(&k))) {
+                        let (excl, opt) = match (
+                            data.tendon_sigma_p,
+                            t.stage.and_then(|k| at_tension.get(&k)),
+                        ) {
                             (1, Some(r)) => {
-                                let (nc0, m0, _) = end_forces(r, mi, j_end, axis).unwrap_or((0.0, 0.0, 0.0));
+                                let (nc0, m0, _) =
+                                    end_forces(r, mi, j_end, axis).unwrap_or((0.0, 0.0, 0.0));
                                 (fc(nc0, m0, y), "σkt excl. effects at tensioning (partial)")
                             }
                             (1, None) => (0.0, "σkt literal (no stressing-stage result)"),
@@ -1700,34 +2062,64 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                             _ if data.external => c.tendon_external_service,
                             _ => c.tendon_strand_service,
                         };
-                        cand.push(row(PscCheck::TendonStress, "", &f.label, t.sigma_pe + sp_, k * t.fpk, "MPa", format!("σpe = {:.1}, σp = αEp·σkt = {:.2} MPa (e = {:.0} mm); {opt}", t.sigma_pe, sp_, t.e)));
+                        cand.push(row(
+                            PscCheck::TendonStress,
+                            "",
+                            &f.label,
+                            t.sigma_pe + sp_,
+                            k * t.fpk,
+                            "MPa",
+                            format!(
+                                "σpe = {:.1}, σp = αEp·σkt = {:.2} MPa (e = {:.0} mm); {opt}",
+                                t.sigma_pe, sp_, t.e
+                            ),
+                        ));
                     }
                 }
             }
             // ── §6.4 crack width (RC / Type B). ──────────────────────
             if data.checks.crack_width && matches!(class, MemberClass::Rc | MemberClass::TypeB) {
                 let (lim_rc, lim_b) = pd::crack_limit(data.env);
-                let lim = if class == MemberClass::Rc || dm.tendon_steel() == TendonSteel::ThreadedBar {
-                    lim_rc
-                } else {
-                    lim_b.unwrap_or(0.0)
-                };
+                let lim =
+                    if class == MemberClass::Rc || dm.tendon_steel() == TendonSteel::ThreadedBar {
+                        lim_rc
+                    } else {
+                        lim_b.unwrap_or(0.0)
+                    };
                 for f in &freq {
-                    let ms = if class == MemberClass::TypeB { f.m + mp2 } else { f.m };
+                    let ms = if class == MemberClass::TypeB {
+                        f.m + mp2
+                    } else {
+                        f.m
+                    };
                     let sag = ms >= 0.0;
                     let st = steel_for(&g, &rb, &dm, &tendons, &sigma_p, sag);
-                    let (d, cover) = if sag { (rb.bottom_d, rb.bottom_c) } else { (rb.top_d, rb.top_c) };
+                    let (d, cover) = if sag {
+                        (rb.bottom_d, rb.bottom_c)
+                    } else {
+                        (rb.top_d, rb.top_c)
+                    };
                     let ft = st.as_t + st.ap_t;
                     if ft <= 0.0 {
                         continue;
                     }
                     let a = (st.as_t * st.a_s + st.ap_t * st.a_p) / ft;
                     let h0 = g.h() - a;
-                    let edge_y = if sag { g.y_bot + 1e-3 * g.h() } else { g.y_top - 1e-3 * g.h() };
+                    let edge_y = if sag {
+                        g.y_bot + 1e-3 * g.h()
+                    } else {
+                        g.y_top - 1e-3 * g.h()
+                    };
                     let b_edge = ds.width_at(edge_y);
                     let ml = quasi
                         .iter()
-                        .map(|q| if class == MemberClass::TypeB { q.m + mp2 } else { q.m })
+                        .map(|q| {
+                            if class == MemberClass::TypeB {
+                                q.m + mp2
+                            } else {
+                                q.m
+                            }
+                        })
                         .filter(|q| q.signum() == ms.signum())
                         .map(f64::abs)
                         .fold(0.0, f64::max);
@@ -1738,10 +2130,19 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         pd::sigma_ss_rc(ms.abs(), st.as_t, h0, &c)
                     } else {
                         let alpha = dm.ep / dm.ec;
-                        let np0: f64 = tendons.iter().map(|t| t.ap * (t.sigma_pe + alpha * sigma_p(g.yc + t.e))).sum();
+                        let np0: f64 = tendons
+                            .iter()
+                            .map(|t| t.ap * (t.sigma_pe + alpha * sigma_p(g.yc + t.e)))
+                            .sum();
                         // Np0 position (from the tension edge) vs tension steel centroid.
                         let y_np = if np0 > 0.0 {
-                            tendons.iter().map(|t| t.ap * (t.sigma_pe + alpha * sigma_p(g.yc + t.e)) * (g.yc + t.e)).sum::<f64>() / np0
+                            tendons
+                                .iter()
+                                .map(|t| {
+                                    t.ap * (t.sigma_pe + alpha * sigma_p(g.yc + t.e)) * (g.yc + t.e)
+                                })
+                                .sum::<f64>()
+                                / np0
                         } else {
                             g.yc
                         };
@@ -1766,8 +2167,16 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                     let rho_te = ft / (2.0 * a * b_edge.max(1.0));
                     let w = pd::crack_width(
                         &pd::CrackInput {
-                            c1: if dm.rebar_grade() == RebarGrade::Hpb300 { c.c1_plain } else { c.c1_deformed },
-                            c3: if data.slab && class == MemberClass::Rc { c.c3_slab } else { c.c3_flexure },
+                            c1: if dm.rebar_grade() == RebarGrade::Hpb300 {
+                                c.c1_plain
+                            } else {
+                                c.c1_deformed
+                            },
+                            c3: if data.slab && class == MemberClass::Rc {
+                                c.c3_slab
+                            } else {
+                                c.c3_flexure
+                            },
                             ml_over_ms: if ms.abs() > 0.0 { ml / ms.abs() } else { 0.0 },
                             sigma_ss,
                             es,
@@ -1786,32 +2195,67 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
             if data.checks.construction
                 && let Some(st) = stages
             {
-                let td = if data.strength_by_age { model.construction().member_td(model, m).map(|t| t.0) } else { None };
+                let td = if data.strength_by_age {
+                    model.construction().member_td(model, m).map(|t| t.0)
+                } else {
+                    None
+                };
                 let mut cand = Vec::new();
                 for (k, step) in st.result.steps.iter().enumerate() {
-                    let last = st.result.steps.get(k + 1).is_none_or(|n| n.stage != step.stage);
+                    let last = st
+                        .result
+                        .steps
+                        .get(k + 1)
+                        .is_none_or(|n| n.stage != step.stage);
                     if step.step != 0 && !last {
                         continue;
                     }
-                    if !st.active.get(step.stage).and_then(|a| a.get(mi)).copied().unwrap_or(false) {
+                    if !st
+                        .active
+                        .get(step.stage)
+                        .and_then(|a| a.get(mi))
+                        .copied()
+                        .unwrap_or(false)
+                    {
                         continue;
                     }
                     let r = st.result.to_result(&step.total);
-                    let Some((nc, mm, _)) = end_forces(&r, mi, j_end, axis) else { continue };
+                    let Some((nc, mm, _)) = end_forces(&r, mi, j_end, axis) else {
+                        continue;
+                    };
                     let label = st.step_label(k).unwrap_or_default();
                     let (fcu_c, how) = match (&td, st.concrete_age(mi, step.time)) {
                         (Some(td), Some(age)) => {
                             let b = td.mc90().beta_cc(age).min(data.strength_age_cap);
                             (b * fcu, format!("age {age:.1} d, βcc = {b:.3}"))
                         }
-                        _ => (data.construction_strength * fcu, format!("fixed {:.2}·fcu,k", data.construction_strength)),
+                        _ => (
+                            data.construction_strength * fcu,
+                            format!("fixed {:.2}·fcu,k", data.construction_strength),
+                        ),
                     };
                     let (fck_c, ftk_c) = ConcreteDesign::construction(fcu_c);
                     for (tag, y) in edges {
                         let s = fc(nc, mm, y);
-                        let rho = if tag == "top" { rb.top_as } else { rb.bottom_as } / g.area;
-                        let kc = if class == MemberClass::Rc { c.cs_comp_rc } else { c.cs_comp };
-                        cand.push(row(PscCheck::ConstructionCompression, tag, &label, s, kc * fck_c, "MPa", format!("f'cu = {fcu_c:.1} ({how}), f'ck = {fck_c:.2} MPa")));
+                        let rho = if tag == "top" {
+                            rb.top_as
+                        } else {
+                            rb.bottom_as
+                        } / g.area;
+                        let kc = if class == MemberClass::Rc {
+                            c.cs_comp_rc
+                        } else {
+                            c.cs_comp
+                        };
+                        cand.push(row(
+                            PscCheck::ConstructionCompression,
+                            tag,
+                            &label,
+                            s,
+                            kc * fck_c,
+                            "MPa",
+                            format!("f'cu = {fcu_c:.1} ({how}), f'ck = {fck_c:.2} MPa"),
+                        ));
                         if class != MemberClass::Rc {
                             // §7.2.8 is a reinforcement requirement: demand =
                             // required ρ for σtct, capacity = provided ρ (%).
@@ -1835,7 +2279,11 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                                 ),
                             );
                             if req.is_none() {
-                                r.extra_ng = Some(trf!("σtct = {sig:.3} MPa > 1.15f'tk = {:.3} MPa (not permitted)", "σtct = {sig:.3} MPa > 1.15f'tk = {:.3} MPa（不允许）", c.cs_tens_high * ftk_c));
+                                r.extra_ng = Some(trf!(
+                                    "σtct = {sig:.3} MPa > 1.15f'tk = {:.3} MPa (not permitted)",
+                                    "σtct = {sig:.3} MPa > 1.15f'tk = {:.3} MPa（不允许）",
+                                    c.cs_tens_high * ftk_c
+                                ));
                             }
                             cand.push(r);
                         }
@@ -1879,23 +2327,44 @@ fn deflection(
     }
     let ids: Vec<MemberId> = data.members.iter().map(|&m| MemberId(m)).collect();
     let Ok(chain) = model.member_chain(&ids) else {
-        res.warnings.push("Deflection check needs the design elements to form one chain".into());
+        res.warnings
+            .push("Deflection check needs the design elements to form one chain".into());
         return;
     };
-    let Ok(fm) = model.to_frame_model_for_case(model.load_cases().first().map_or(crate::edit_model::LoadCaseId(0), |c| c.id)) else {
+    let Ok(fm) = model.to_frame_model_for_case(
+        model
+            .load_cases()
+            .first()
+            .map_or(crate::edit_model::LoadCaseId(0), |c| c.id),
+    ) else {
         return;
     };
-    let idx: HashMap<u32, usize> = model.nodes().iter().enumerate().map(|(i, n)| (n.id.0, i)).collect();
+    let idx: HashMap<u32, usize> = model
+        .nodes()
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id.0, i))
+        .collect();
     // Chain nodes: (node index, chain x, axis vector, member index).
     let mut pts: Vec<(usize, f64, [f64; 3], usize)> = Vec::new();
     let mut x = 0.0;
     for (k, (mid, fwd)) in chain.iter().enumerate() {
-        let Some(mi) = model.member_index(*mid) else { return };
+        let Some(mi) = model.member_index(*mid) else {
+            return;
+        };
         let mm = &model.members()[mi];
-        let (ni, nj) = if *fwd { (mm.node_i, mm.node_j) } else { (mm.node_j, mm.node_i) };
-        let (Some(a), Some(b)) = (model.node(mm.node_i), model.node(mm.node_j)) else { return };
+        let (ni, nj) = if *fwd {
+            (mm.node_i, mm.node_j)
+        } else {
+            (mm.node_j, mm.node_i)
+        };
+        let (Some(a), Some(b)) = (model.node(mm.node_i), model.node(mm.node_j)) else {
+            return;
+        };
         let Some(el) = fm.member(mi) else { return };
-        let Ok((_, y, z)) = el.local_axes((a.x, a.y, a.z), (b.x, b.y, b.z)) else { return };
+        let Ok((_, y, z)) = el.local_axes((a.x, a.y, a.z), (b.x, b.y, b.z)) else {
+            return;
+        };
         let ax = if data.axis == 2 { z } else { y };
         let l = (b.x - a.x).hypot(b.y - a.y).hypot(b.z - a.z);
         if k == 0 {
@@ -1910,7 +2379,9 @@ fn deflection(
         .collect();
     let disp = |r: &FrameAnalysisResult3D, p: &(usize, f64, [f64; 3], usize)| -> f64 {
         let u = &r.displacements;
-        (0..3).map(|k| u.get(6 * p.0 + k).copied().unwrap_or(0.0) * p.2[k]).sum::<f64>()
+        (0..3)
+            .map(|k| u.get(6 * p.0 + k).copied().unwrap_or(0.0) * p.2[k])
+            .sum::<f64>()
     };
     // Deflection along the chain (relative to the support chord).
     let rel = |r: &FrameAnalysisResult3D, a: usize, b: usize| -> Vec<f64> {
@@ -1918,7 +2389,11 @@ fn deflection(
         let (xa, xb) = (pts[a].1, pts[b].1);
         (a..=b)
             .map(|k| {
-                let w = if xb > xa { (pts[k].1 - xa) / (xb - xa) } else { 0.0 };
+                let w = if xb > xa {
+                    (pts[k].1 - xa) / (xb - xa)
+                } else {
+                    0.0
+                };
                 disp(r, &pts[k]) - (da + w * (db - da))
             })
             .collect()
@@ -1926,17 +2401,21 @@ fn deflection(
     // Spans: between supports; cantilevers at unsupported chain ends.
     let sup: Vec<usize> = (0..pts.len()).filter(|&k| supported[k]).collect();
     if sup.is_empty() {
-        res.warnings.push("Deflection: no supports on the design chain".into());
+        res.warnings
+            .push("Deflection: no supports on the design chain".into());
         return;
     }
-    let mut spans: Vec<(usize, usize, bool)> = sup.windows(2).map(|w| (w[0], w[1], false)).collect();
+    let mut spans: Vec<(usize, usize, bool)> =
+        sup.windows(2).map(|w| (w[0], w[1], false)).collect();
     if sup[0] > 0 {
         spans.insert(0, (0, sup[0], true));
     }
     if *sup.last().unwrap() < pts.len() - 1 {
         spans.push((*sup.last().unwrap(), pts.len() - 1, true));
     }
-    let fcu = data.material_for(model, model.members()[pts[0].3].material.map(|m| m.0)).fcu_k;
+    let fcu = data
+        .material_for(model, model.members()[pts[0].3].material.map(|m| m.0))
+        .fcu_k;
     let eta = pd::eta_theta(fcu);
     let combos: Vec<&crate::app_state::ComboResult> = data
         .deflection
@@ -1968,7 +2447,9 @@ fn deflection(
         let mut worst = (0.0f64, String::new());
         for cr in &combos {
             for r in std::iter::once(&cr.result).chain(cr.min.as_ref()) {
-                let d = rel_c(r).into_iter().fold(0.0f64, |m, v| if v.abs() > m.abs() { v } else { m });
+                let d = rel_c(r)
+                    .into_iter()
+                    .fold(0.0f64, |m, v| if v.abs() > m.abs() { v } else { m });
                 if d.abs() > worst.0.abs() {
                     worst = (d, cr.name.clone());
                 }
@@ -1995,24 +2476,32 @@ fn deflection(
             }
             if let Some((mi, j_end, sag)) = at {
                 let mm = &model.members()[mi];
-                if let Some(sp) = data.section_of(mm).and_then(|s| model.section_prop(SectionId(s)))
+                if let Some(sp) = data
+                    .section_of(mm)
+                    .and_then(|s| model.section_prop(SectionId(s)))
                     && let Some(ds) = design_section(&sp.shape, j_end)
                 {
                     let ds = if sag { ds } else { ds.flipped() };
                     let g = ds.gross();
                     let dm = data.material_for(model, mm.material.map(|x| x.0));
                     let rb = data.rebar_for(sp.id.0).cloned().unwrap_or_default();
-                    let (as_t, a_s) = if sag { (rb.bottom_as, rb.bottom_a) } else { (rb.top_as, rb.top_a) };
+                    let (as_t, a_s) = if sag {
+                        (rb.bottom_as, rb.bottom_a)
+                    } else {
+                        (rb.top_as, rb.top_a)
+                    };
                     let n = dm.rebar_grade().es() / dm.ec;
                     if as_t > 0.0 {
                         let (_, icr) = pd::cracked_section(&ds, &[(as_t, g.h() - a_s, n)]);
                         let w0 = g.inertia / g.yb();
                         let gam = 2.0 * g.s0 / w0;
                         let sigma_pc = if class == MemberClass::TypeB {
-                            tendon_cs.and_then(|t| end_forces(t, mi, j_end, data.axis)).map_or(0.0, |(nc, m, _)| {
-                                let m = if sag { m } else { -m };
-                                nc / g.area - m * g.yb() / g.inertia
-                            })
+                            tendon_cs
+                                .and_then(|t| end_forces(t, mi, j_end, data.axis))
+                                .map_or(0.0, |(nc, m, _)| {
+                                    let m = if sag { m } else { -m };
+                                    nc / g.area - m * g.yb() / g.inertia
+                                })
                         } else {
                             0.0
                         };
@@ -2030,21 +2519,36 @@ fn deflection(
             }
         }
         let long = eta * worst.0.abs() * factor * 1e3; // mm
-        let limit = len * 1e3 / if cant { c.cantilever_limit } else { c.span_limit };
+        let limit = len * 1e3
+            / if cant {
+                c.cantilever_limit
+            } else {
+                c.span_limit
+            };
         // Camber (§6.5.4) and pre-camber (§6.5.5).
         let camber = tendon_cs.map_or(0.0, |t| {
-            rel_c(t).into_iter().fold(0.0f64, |m, v| if v > m { v } else { m })
+            rel_c(t)
+                .into_iter()
+                .fold(0.0f64, |m, v| if v > m { v } else { m })
         }) * c.camber_factor
             * 1e3;
         let long_freq = freq
             .first()
-            .map_or(0.0, |f| rel_c(&f.result).into_iter().fold(0.0f64, |m, v| if v.abs() > m.abs() { v } else { m }))
+            .map_or(0.0, |f| {
+                rel_c(&f.result)
+                    .into_iter()
+                    .fold(0.0f64, |m, v| if v.abs() > m.abs() { v } else { m })
+            })
             .abs()
             * eta
             * factor
             * 1e3;
         let pre = if class == MemberClass::Rc {
-            if long_freq <= len * 1e3 / c.rc_no_precamber { 0.0 } else { long_freq }
+            if long_freq <= len * 1e3 / c.rc_no_precamber {
+                0.0
+            } else {
+                long_freq
+            }
         } else {
             pd::precamber_psc(long_freq, camber)
         };

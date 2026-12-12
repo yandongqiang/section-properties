@@ -100,7 +100,11 @@ pub fn summarize(model: &EditModel, t: &Matched) -> BatchSummary {
     let pos: HashMap<NodeId, Vec3> = if mset.is_empty() {
         HashMap::new()
     } else {
-        model.nodes.iter().map(|n| (n.id, [n.x, n.y, n.z])).collect()
+        model
+            .nodes
+            .iter()
+            .map(|n| (n.id, [n.x, n.y, n.z]))
+            .collect()
     };
     for m in model.members.iter().filter(|m| mset.contains(&m.id)) {
         s.members += 1;
@@ -126,7 +130,8 @@ pub fn summarize(model: &EditModel, t: &Matched) -> BatchSummary {
     let nset: HashSet<NodeId> = t.nodes.iter().copied().collect();
     for n in model.nodes.iter().filter(|n| nset.contains(&n.id)) {
         s.nodes += 1;
-        s.node_support.push(sup.get(&n.id).copied().filter(|sp| !sp.is_free()));
+        s.node_support
+            .push(sup.get(&n.id).copied().filter(|sp| !sp.is_free()));
     }
     let pset: HashSet<u32> = t.plates.iter().copied().collect();
     for p in model.plates.plates.iter().filter(|p| pset.contains(&p.id)) {
@@ -139,7 +144,11 @@ pub fn summarize(model: &EditModel, t: &Matched) -> BatchSummary {
 }
 
 fn tapered_member_set(model: &EditModel) -> HashSet<u32> {
-    model.tapered_groups.iter().flat_map(|g| g.members.iter().copied()).collect()
+    model
+        .tapered_groups
+        .iter()
+        .flat_map(|g| g.members.iter().copied())
+        .collect()
 }
 
 /// How a batch changes node supports.
@@ -233,15 +242,20 @@ impl EditModel {
         }
         // ── validate references and values first ──
         if let Some(mid) = edit.member_material {
-            self.material(mid).ok_or_else(|| op(trf!("material {} not found", "未找到材料 {}", mid.0)))?;
+            self.material(mid)
+                .ok_or_else(|| op(trf!("material {} not found", "未找到材料 {}", mid.0)))?;
         }
         if let Some(sid) = edit.member_section {
-            self.section_prop(sid).ok_or_else(|| op(trf!("section {} not found", "未找到截面 {}", sid.0)))?;
+            self.section_prop(sid)
+                .ok_or_else(|| op(trf!("section {} not found", "未找到截面 {}", sid.0)))?;
         }
         if let Some(b) = edit.member_beta
             && !b.is_finite()
         {
-            return Err(EditError::InvalidRefVec(trf!("β must be finite", "β 必须为有限数")));
+            return Err(EditError::InvalidRefVec(trf!(
+                "β must be finite",
+                "β 必须为有限数"
+            )));
         }
         if let Some(d) = edit.node_offset
             && !d.iter().all(|c| c.is_finite())
@@ -251,12 +265,21 @@ impl EditModel {
         if let Some(h) = edit.plate_thickness
             && !(h.is_finite() && h > 0.0)
         {
-            return Err(op(trf!("plate thickness must be positive", "板厚必须为正数")));
+            return Err(op(trf!(
+                "plate thickness must be positive",
+                "板厚必须为正数"
+            )));
         }
         if let Some(Some(mid)) = edit.plate_material {
-            self.material(MaterialId(mid)).ok_or_else(|| op(trf!("material {} not found", "未找到材料 {}", mid)))?;
+            self.material(MaterialId(mid))
+                .ok_or_else(|| op(trf!("material {} not found", "未找到材料 {}", mid)))?;
         }
-        let node_idx: HashMap<NodeId, usize> = self.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+        let node_idx: HashMap<NodeId, usize> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id, i))
+            .collect();
         for id in &t.nodes {
             if !node_idx.contains_key(id) {
                 return Err(EditError::NodeNotFound(*id));
@@ -265,13 +288,30 @@ impl EditModel {
         let mset: HashSet<MemberId> = t.members.iter().copied().collect();
         if mset.len() != self.members.iter().filter(|m| mset.contains(&m.id)).count() {
             let have: HashSet<MemberId> = self.members.iter().map(|m| m.id).collect();
-            let missing = t.members.iter().find(|m| !have.contains(m)).copied().unwrap_or(MemberId(0));
+            let missing = t
+                .members
+                .iter()
+                .find(|m| !have.contains(m))
+                .copied()
+                .unwrap_or(MemberId(0));
             return Err(EditError::MemberNotFound(missing));
         }
         let pset: HashSet<u32> = t.plates.iter().copied().collect();
-        if pset.len() != self.plates.plates.iter().filter(|p| pset.contains(&p.id)).count() {
+        if pset.len()
+            != self
+                .plates
+                .plates
+                .iter()
+                .filter(|p| pset.contains(&p.id))
+                .count()
+        {
             let have: HashSet<u32> = self.plates.plates.iter().map(|p| p.id).collect();
-            let missing = t.plates.iter().find(|p| !have.contains(p)).copied().unwrap_or(0);
+            let missing = t
+                .plates
+                .iter()
+                .find(|p| !have.contains(p))
+                .copied()
+                .unwrap_or(0);
             return Err(op(trf!("plate {} not found", "未找到板单元 {}", missing)));
         }
 
@@ -291,7 +331,8 @@ impl EditModel {
                     n.y += d[1];
                     n.z += d[2];
                 }
-                let pos: HashMap<NodeId, Vec3> = w.nodes.iter().map(|n| (n.id, [n.x, n.y, n.z])).collect();
+                let pos: HashMap<NodeId, Vec3> =
+                    w.nodes.iter().map(|n| (n.id, [n.x, n.y, n.z])).collect();
                 for m in w.members.iter_mut() {
                     let (a, b) = (pos[&m.node_i], pos[&m.node_j]);
                     let axis = sub(b, a);
@@ -305,8 +346,12 @@ impl EditModel {
                 rep.changed_nodes = moved.len();
             }
             if let Some(ch) = edit.node_support {
-                let mut sup: HashMap<NodeId, usize> =
-                    w.supports.iter().enumerate().map(|(i, (n, _))| (*n, i)).collect();
+                let mut sup: HashMap<NodeId, usize> = w
+                    .supports
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (n, _))| (*n, i))
+                    .collect();
                 let mut n_changed: HashSet<NodeId> = HashSet::new();
                 let mut remove: HashSet<NodeId> = HashSet::new();
                 for &id in &t.nodes {
@@ -354,10 +399,18 @@ impl EditModel {
 
         if !mset.is_empty() && edit.touches_members() {
             let tapered = tapered_member_set(&w);
-            let pos: HashMap<NodeId, Vec3> = w.nodes.iter().map(|n| (n.id, [n.x, n.y, n.z])).collect();
+            let pos: HashMap<NodeId, Vec3> =
+                w.nodes.iter().map(|n| (n.id, [n.x, n.y, n.z])).collect();
             let (mats, secs) = (w.materials.clone(), w.sections.clone());
             for m in w.members.iter_mut().filter(|m| mset.contains(&m.id)) {
-                let before = (m.material, m.section_id, m.ref_vec, m.releases, sec_key(&m.section), m.density);
+                let before = (
+                    m.material,
+                    m.section_id,
+                    m.ref_vec,
+                    m.releases,
+                    sec_key(&m.section),
+                    m.density,
+                );
                 let mut relink = false;
                 if let Some(mid) = edit.member_material {
                     m.material = Some(mid);
@@ -385,7 +438,14 @@ impl EditModel {
                         m.releases[k] = *on;
                     }
                 }
-                let after = (m.material, m.section_id, m.ref_vec, m.releases, sec_key(&m.section), m.density);
+                let after = (
+                    m.material,
+                    m.section_id,
+                    m.ref_vec,
+                    m.releases,
+                    sec_key(&m.section),
+                    m.density,
+                );
                 if before != after {
                     changed_m.insert(m.id);
                 }
@@ -430,7 +490,11 @@ fn fix_ref_vec(axis: Vec3, rv: Vec3) -> Vec3 {
     let a = normalize(axis);
     let r = normalize(rv);
     if length(r) == 0.0 || length(cross(a, r)) < 1e-6 {
-        if length(cross(a, [0.0, 0.0, 1.0])) < 1e-6 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] }
+        if length(cross(a, [0.0, 0.0, 1.0])) < 1e-6 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        }
     } else {
         rv
     }
@@ -478,10 +542,18 @@ impl Default for BatchFilter {
 /// Apply a [`BatchFilter`] to a selection (result sorted ascending).
 pub fn filter_targets(model: &EditModel, sel: &Matched, f: &BatchFilter) -> Matched {
     let mut out = Matched::default();
-    let node_crit = f.material.is_some() || f.section.is_some() || f.structure_group.is_some() || f.thickness.is_some();
+    let node_crit = f.material.is_some()
+        || f.section.is_some()
+        || f.structure_group.is_some()
+        || f.thickness.is_some();
     if f.nodes && !node_crit {
         let have: HashSet<NodeId> = model.nodes.iter().map(|n| n.id).collect();
-        out.nodes = sel.nodes.iter().copied().filter(|n| have.contains(n)).collect();
+        out.nodes = sel
+            .nodes
+            .iter()
+            .copied()
+            .filter(|n| have.contains(n))
+            .collect();
     }
     if f.members && f.thickness.is_none() {
         let group: Option<HashSet<u32>> = f.structure_group.as_ref().map(|name| {
@@ -531,12 +603,24 @@ mod tests {
     use crate::properties::{MaterialProp, SectionShape, UserShape, Variation};
 
     fn rect(h: f64, b: f64) -> SectionShape {
-        SectionShape::User(UserShape::I { h, b, tw: 0.012, tf: 0.02 })
+        SectionShape::User(UserShape::I {
+            h,
+            b,
+            tw: 0.012,
+            tf: 0.02,
+        })
     }
 
     /// A 10×10 grid of nodes with 100+ members, two materials / sections and
     /// a row of plates.
-    fn grid() -> (EditModel, Vec<MemberId>, MaterialId, MaterialId, SectionId, SectionId) {
+    fn grid() -> (
+        EditModel,
+        Vec<MemberId>,
+        MaterialId,
+        MaterialId,
+        SectionId,
+        SectionId,
+    ) {
         let mut m = EditModel::new();
         let mut ids = vec![];
         for j in 0..11 {
@@ -555,18 +639,26 @@ mod tests {
             let up = m.add_node(0.0, j as f64, 3.0).unwrap();
             mem.push(m.add_member(at(0, j), up).unwrap());
         }
-        let ma = m.add_material(MaterialProp::user(MaterialId(1), "A", 2.0e11, 0.3, 7850.0)).unwrap();
-        let mb = m.add_material(MaterialProp::user(MaterialId(2), "B", 3.0e10, 0.2, 2500.0)).unwrap();
+        let ma = m
+            .add_material(MaterialProp::user(MaterialId(1), "A", 2.0e11, 0.3, 7850.0))
+            .unwrap();
+        let mb = m
+            .add_material(MaterialProp::user(MaterialId(2), "B", 3.0e10, 0.2, 2500.0))
+            .unwrap();
         let sa = m.add_section("S1", rect(0.5, 0.2)).unwrap();
         let sb = m.add_section("S2", rect(0.6, 0.3)).unwrap();
         for j in 0..3 {
-            m.add_plate(&[at(0, j), at(1, j), at(1, j + 1), at(0, j + 1)]).unwrap();
+            m.add_plate(&[at(0, j), at(1, j), at(1, j + 1), at(0, j + 1)])
+                .unwrap();
         }
         (m, mem, ma, mb, sa, sb)
     }
 
     fn targets(members: &[MemberId]) -> Matched {
-        Matched { members: members.to_vec(), ..Default::default() }
+        Matched {
+            members: members.to_vec(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -594,11 +686,21 @@ mod tests {
             let mut r = seq.member_releases(id).unwrap();
             r[1] = true;
             r[5] = true;
-            seq.change_member_params(&[id], &ElementParamChange { beta: Some(30.0), releases: Some(r), ..Default::default() })
-                .unwrap();
+            seq.change_member_params(
+                &[id],
+                &ElementParamChange {
+                    beta: Some(30.0),
+                    releases: Some(r),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         }
         assert_eq!(batch.fingerprint(), seq.fingerprint());
-        assert_eq!(serialize_project(&batch).unwrap(), serialize_project(&seq).unwrap());
+        assert_eq!(
+            serialize_project(&batch).unwrap(),
+            serialize_project(&seq).unwrap()
+        );
         // And identical analysis results.
         let fb = batch.to_frame_model().unwrap();
         let fs = seq.to_frame_model().unwrap();
@@ -610,7 +712,10 @@ mod tests {
         let (m0, _, _, _, _, _) = grid();
         let nodes: Vec<NodeId> = m0.nodes().iter().take(30).map(|n| n.id).collect();
         let mut batch = m0.clone();
-        let t = Matched { nodes: nodes.clone(), ..Default::default() };
+        let t = Matched {
+            nodes: nodes.clone(),
+            ..Default::default()
+        };
         let rep = batch
             .apply_batch(
                 &t,
@@ -623,28 +728,64 @@ mod tests {
             .unwrap();
         assert_eq!(rep.changed_nodes, 30);
         let mut seq = m0.clone();
-        seq.translate_nodes(&nodes, [0.25, -0.5, 1.0], CopyMode::Move).unwrap();
+        seq.translate_nodes(&nodes, [0.25, -0.5, 1.0], CopyMode::Move)
+            .unwrap();
         for &n in &nodes {
             seq.set_support(n, SupportSpec::pinned()).unwrap();
         }
-        assert_eq!(serialize_project(&batch).unwrap(), serialize_project(&seq).unwrap());
+        assert_eq!(
+            serialize_project(&batch).unwrap(),
+            serialize_project(&seq).unwrap()
+        );
     }
 
     #[test]
     fn support_merge_and_clear() {
         let (mut m, _, _, _, _, _) = grid();
         let n = m.nodes()[0].id;
-        m.set_support(n, SupportSpec::custom([Some(0.01), None, None, None, None, None])).unwrap();
-        let t = Matched { nodes: vec![n], ..Default::default() };
-        m.apply_batch(&t, &BatchEdit { node_support: Some(SupportChange::Merge(SupportSpec::pinned())), ..Default::default() })
-            .unwrap();
+        m.set_support(
+            n,
+            SupportSpec::custom([Some(0.01), None, None, None, None, None]),
+        )
+        .unwrap();
+        let t = Matched {
+            nodes: vec![n],
+            ..Default::default()
+        };
+        m.apply_batch(
+            &t,
+            &BatchEdit {
+                node_support: Some(SupportChange::Merge(SupportSpec::pinned())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         // Existing prescribed value kept, others added.
-        assert_eq!(m.support(n).unwrap().dofs(), [Some(0.01), Some(0.0), Some(0.0), None, None, None]);
-        let r = m.apply_batch(&t, &BatchEdit { node_support: Some(SupportChange::Clear), ..Default::default() }).unwrap();
+        assert_eq!(
+            m.support(n).unwrap().dofs(),
+            [Some(0.01), Some(0.0), Some(0.0), None, None, None]
+        );
+        let r = m
+            .apply_batch(
+                &t,
+                &BatchEdit {
+                    node_support: Some(SupportChange::Clear),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(r.changed_nodes, 1);
         assert!(m.support(n).is_none());
         // Clearing again changes nothing.
-        let r = m.apply_batch(&t, &BatchEdit { node_support: Some(SupportChange::Clear), ..Default::default() }).unwrap();
+        let r = m
+            .apply_batch(
+                &t,
+                &BatchEdit {
+                    node_support: Some(SupportChange::Clear),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(r.changed(), 0);
     }
 
@@ -652,17 +793,35 @@ mod tests {
     fn plates_batch_and_noop_and_atomic_error() {
         let (mut m, mem, _, mb, _, _) = grid();
         let plates: Vec<u32> = m.plates().plates.iter().map(|p| p.id).collect();
-        let t = Matched { plates: plates.clone(), members: vec![mem[0]], ..Default::default() };
+        let t = Matched {
+            plates: plates.clone(),
+            members: vec![mem[0]],
+            ..Default::default()
+        };
         let before = serialize_project(&m).unwrap();
         // Invalid thickness: nothing changes.
-        assert!(m.apply_batch(&t, &BatchEdit { plate_thickness: Some(-1.0), ..Default::default() }).is_err());
-        // Missing section: nothing changes even though plates are valid.
-        assert!(m
-            .apply_batch(
+        assert!(
+            m.apply_batch(
                 &t,
-                &BatchEdit { plate_thickness: Some(0.3), member_section: Some(SectionId(999)), ..Default::default() }
+                &BatchEdit {
+                    plate_thickness: Some(-1.0),
+                    ..Default::default()
+                }
             )
-            .is_err());
+            .is_err()
+        );
+        // Missing section: nothing changes even though plates are valid.
+        assert!(
+            m.apply_batch(
+                &t,
+                &BatchEdit {
+                    plate_thickness: Some(0.3),
+                    member_section: Some(SectionId(999)),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
         assert_eq!(serialize_project(&m).unwrap(), before);
         let rev = m.revision();
         let r = m
@@ -679,11 +838,20 @@ mod tests {
         assert_eq!((r.changed_plates, r.changed_members), (3, 0));
         assert_eq!(m.revision(), rev + 1, "one revision bump");
         for p in &m.plates().plates {
-            assert_eq!((p.thickness, p.material, p.kind), (0.35, Some(mb.0), PlateKind::Thick));
+            assert_eq!(
+                (p.thickness, p.material, p.kind),
+                (0.35, Some(mb.0), PlateKind::Thick)
+            );
         }
         // Same edit again: no change, no revision bump.
         let r = m
-            .apply_batch(&t, &BatchEdit { plate_thickness: Some(0.35), ..Default::default() })
+            .apply_batch(
+                &t,
+                &BatchEdit {
+                    plate_thickness: Some(0.35),
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert_eq!(r.changed(), 0);
         assert_eq!(m.revision(), rev + 1);
@@ -731,11 +899,26 @@ mod tests {
         let sel = targets(&mem[..5]);
         assert_eq!(summarize(&m, &sel).tapered_members, 3);
         let mut a = m.clone();
-        let r = a.apply_batch(&sel, &BatchEdit { member_section: Some(sb), ..Default::default() }).unwrap();
+        let r = a
+            .apply_batch(
+                &sel,
+                &BatchEdit {
+                    member_section: Some(sb),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(r.skipped_tapered, mem[..3].to_vec());
         assert_eq!(r.changed_members, 2);
         let r = m
-            .apply_batch(&sel, &BatchEdit { member_section: Some(sb), override_tapered: true, ..Default::default() })
+            .apply_batch(
+                &sel,
+                &BatchEdit {
+                    member_section: Some(sb),
+                    override_tapered: true,
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert!(r.skipped_tapered.is_empty());
         assert_eq!(r.changed_members, 5);
@@ -748,8 +931,17 @@ mod tests {
         let b = m.add_node(1.0, 0.0, 0.0).unwrap();
         m.add_member(a, b).unwrap();
         let before = serialize_project(&m).unwrap();
-        let t = Matched { nodes: vec![b], ..Default::default() };
-        let e = m.apply_batch(&t, &BatchEdit { node_offset: Some([-1.0, 0.0, 0.0]), ..Default::default() });
+        let t = Matched {
+            nodes: vec![b],
+            ..Default::default()
+        };
+        let e = m.apply_batch(
+            &t,
+            &BatchEdit {
+                node_offset: Some([-1.0, 0.0, 0.0]),
+                ..Default::default()
+            },
+        );
         assert_eq!(e, Err(EditError::ZeroLengthMember));
         assert_eq!(serialize_project(&m).unwrap(), before);
     }
@@ -766,17 +958,30 @@ mod tests {
         };
         let all = filter_targets(&m, &sel, &BatchFilter::default());
         assert_eq!(all.len(), sel.len());
-        let f = BatchFilter { material: Some(Some(mb)), ..Default::default() };
+        let f = BatchFilter {
+            material: Some(Some(mb)),
+            ..Default::default()
+        };
         let r = filter_targets(&m, &sel, &f);
         assert!(r.nodes.is_empty(), "material criterion excludes nodes");
         assert_eq!(r.members, mem[4..8].to_vec());
         assert!(r.plates.is_empty());
-        let f = BatchFilter { section: Some(sa), ..Default::default() };
+        let f = BatchFilter {
+            section: Some(sa),
+            ..Default::default()
+        };
         assert_eq!(filter_targets(&m, &sel, &f).members, mem[..4].to_vec());
-        let f = BatchFilter { thickness: Some(crate::plate::DEFAULT_THICKNESS), ..Default::default() };
+        let f = BatchFilter {
+            thickness: Some(crate::plate::DEFAULT_THICKNESS),
+            ..Default::default()
+        };
         let r = filter_targets(&m, &sel, &f);
         assert_eq!((r.members.len(), r.plates.len()), (0, 3));
-        let f = BatchFilter { members: false, plates: false, ..Default::default() };
+        let f = BatchFilter {
+            members: false,
+            plates: false,
+            ..Default::default()
+        };
         assert_eq!(filter_targets(&m, &sel, &f).nodes.len(), 5);
     }
 
@@ -797,8 +1002,14 @@ mod tests {
             }
         }
         let sec = m.add_section("S", rect(0.6, 0.3)).unwrap();
-        let mat = m.add_material(MaterialProp::user(MaterialId(1), "A", 2.0e11, 0.3, 7850.0)).unwrap();
-        let t = Matched { members: mem.clone(), nodes: ids.clone(), ..Default::default() };
+        let mat = m
+            .add_material(MaterialProp::user(MaterialId(1), "A", 2.0e11, 0.3, 7850.0))
+            .unwrap();
+        let t = Matched {
+            members: mem.clone(),
+            nodes: ids.clone(),
+            ..Default::default()
+        };
         assert!(t.len() >= 5000);
         let t0 = std::time::Instant::now();
         let r = m

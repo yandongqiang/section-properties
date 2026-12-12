@@ -47,7 +47,9 @@ use std::sync::Arc;
 
 use eframe::egui_wgpu::{self, CallbackTrait, wgpu};
 
-use super::gl_renderer::{FLOATS_PER_POINT, FLOATS_PER_VERTEX, GlGeometry, LIGHT_DIR, MIN_MARKER_PX, SceneMesh};
+use super::gl_renderer::{
+    FLOATS_PER_POINT, FLOATS_PER_VERTEX, GlGeometry, LIGHT_DIR, MIN_MARKER_PX, SceneMesh,
+};
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -589,8 +591,15 @@ pub const MSAA8_FEATURE: wgpu::Features = wgpu::Features::TEXTURE_ADAPTER_SPECIF
 fn max_msaa(rs: &egui_wgpu::RenderState) -> u32 {
     if rs.device.features().contains(MSAA8_FEATURE) {
         let ok = |n| {
-            rs.adapter.get_texture_format_features(COLOR_FORMAT).flags.sample_count_supported(n)
-                && rs.adapter.get_texture_format_features(DEPTH_FORMAT).flags.sample_count_supported(n)
+            rs.adapter
+                .get_texture_format_features(COLOR_FORMAT)
+                .flags
+                .sample_count_supported(n)
+                && rs
+                    .adapter
+                    .get_texture_format_features(DEPTH_FORMAT)
+                    .flags
+                    .sample_count_supported(n)
         };
         if ok(8) {
             return 8;
@@ -691,7 +700,17 @@ fn scene_pipeline(
     samples: u32,
 ) -> wgpu::RenderPipeline {
     scene_pipeline_depth(
-        device, shader, layout, label, vs, fs, buffer, cull, blend, format, samples,
+        device,
+        shader,
+        layout,
+        label,
+        vs,
+        fs,
+        buffer,
+        cull,
+        blend,
+        format,
+        samples,
         wgpu::CompareFunction::Less,
     )
 }
@@ -796,10 +815,30 @@ pub fn init(rs: &egui_wgpu::RenderState) -> Result<String, String> {
         bind_group_layouts: &[Some(&uniform_bgl)],
         immediate_size: 0,
     });
-    let blit_pipeline =
-        fullscreen_pipeline(device, &shader, "viewport blit", &blit_bgl, "fs_blit", rs.target_format);
-    let ssao_pipeline = fullscreen_pipeline(device, &shader, "viewport ssao", &tex_post_bgl, "fs_ssao", AO_FORMAT);
-    let blur_pipeline = fullscreen_pipeline(device, &shader, "viewport ao blur", &tex_post_bgl, "fs_blur", AO_FORMAT);
+    let blit_pipeline = fullscreen_pipeline(
+        device,
+        &shader,
+        "viewport blit",
+        &blit_bgl,
+        "fs_blit",
+        rs.target_format,
+    );
+    let ssao_pipeline = fullscreen_pipeline(
+        device,
+        &shader,
+        "viewport ssao",
+        &tex_post_bgl,
+        "fs_ssao",
+        AO_FORMAT,
+    );
+    let blur_pipeline = fullscreen_pipeline(
+        device,
+        &shader,
+        "viewport ao blur",
+        &tex_post_bgl,
+        "fs_blur",
+        AO_FORMAT,
+    );
     let attrs = solid_attrs();
     let solid_layout = || wgpu::VertexBufferLayout {
         array_stride: VERTEX_BYTES,
@@ -875,7 +914,10 @@ pub fn init(rs: &egui_wgpu::RenderState) -> Result<String, String> {
         ready: false,
     };
     rs.renderer.write().callback_resources.insert(res);
-    Ok(format!("{} \u{b7} MSAA \u{2264} {max_samples}\u{d7}", adapter_summary(rs)))
+    Ok(format!(
+        "{} \u{b7} MSAA \u{2264} {max_samples}\u{d7}",
+        adapter_summary(rs)
+    ))
 }
 
 fn make_uniform_buf(device: &wgpu::Device, slots: u64) -> wgpu::Buffer {
@@ -974,7 +1016,11 @@ fn make_vertex_buf_labeled(device: &wgpu::Device, size: u64, label: &str) -> wgp
 
 impl WgpuResources {
     fn ensure_pipelines(&mut self, device: &wgpu::Device, samples: u32) {
-        if self.pipelines.as_ref().is_some_and(|p| p.samples == samples) {
+        if self
+            .pipelines
+            .as_ref()
+            .is_some_and(|p| p.samples == samples)
+        {
             return;
         }
         let attrs = solid_attrs();
@@ -1022,8 +1068,17 @@ impl WgpuResources {
         self.pipelines = Some(ScenePipelines {
             samples,
             line_opaque: scene_pipeline(
-                device, sh, lay, "viewport lines", "vs_line", "fs_line", line_layout(), None, None,
-                COLOR_FORMAT, samples,
+                device,
+                sh,
+                lay,
+                "viewport lines",
+                "vs_line",
+                "fs_line",
+                line_layout(),
+                None,
+                None,
+                COLOR_FORMAT,
+                samples,
             ),
             line_blend: scene_pipeline(
                 device,
@@ -1094,7 +1149,13 @@ impl WgpuResources {
         });
     }
 
-    fn ensure_targets(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2], samples: u32) {
+    fn ensure_targets(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: [u32; 2],
+        samples: u32,
+    ) {
         if self
             .targets
             .as_ref()
@@ -1131,15 +1192,29 @@ impl WgpuResources {
                 wgpu::TextureUsages::RENDER_ATTACHMENT,
             )
         });
-        let depth_view = tex("viewport depth", size, DEPTH_FORMAT, samples, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let depth_view = tex(
+            "viewport depth",
+            size,
+            DEPTH_FORMAT,
+            samples,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
         let normal_view = tex("viewport normal+w", size, NORMAL_FORMAT, 1, rt_tex);
-        let pre_depth_view = tex("viewport prepass depth", size, DEPTH_FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let pre_depth_view = tex(
+            "viewport prepass depth",
+            size,
+            DEPTH_FORMAT,
+            1,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
         let half = [size[0].div_ceil(2).max(1), size[1].div_ceil(2).max(1)];
         let ao_raw_view = tex("viewport ao raw", half, AO_FORMAT, 1, rt_tex);
         let ao_view = tex("viewport ao", half, AO_FORMAT, 1, rt_tex);
         // AO starts white (unused when SSAO is off, but sampled by the blit).
         {
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ao clear") });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ao clear"),
+            });
             for v in [&ao_raw_view, &ao_view] {
                 let _p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("ao clear"),
@@ -1294,13 +1369,29 @@ enum SolidKind {
 
 /// Clamp a requested sample count to 1 / 4 / 8 within `max`.
 pub fn effective_samples(requested: u32, max: u32) -> u32 {
-    let r = if requested >= 8 { 8 } else if requested >= 4 { 4 } else { 1 };
-    if r <= max { r } else if max >= 4 { 4 } else { 1 }
+    let r = if requested >= 8 {
+        8
+    } else if requested >= 4 {
+        4
+    } else {
+        1
+    };
+    if r <= max {
+        r
+    } else if max >= 4 {
+        4
+    } else {
+        1
+    }
 }
 
 /// Width (px) of a line batch under the render-quality settings: the faded
 /// grid keeps its width; entity lines scale with the configured width.
-pub fn line_width_px(batch_width: f32, blend: bool, q: &viewport_poc::display::RenderQuality) -> f32 {
+pub fn line_width_px(
+    batch_width: f32,
+    blend: bool,
+    q: &viewport_poc::display::RenderQuality,
+) -> f32 {
     if q.thick_lines && !blend {
         (batch_width * q.line_width / 2.0).max(1.0)
     } else {
@@ -1379,7 +1470,12 @@ impl CallbackTrait for SceneCallback {
         let line_uniform = |batch: &super::gl_renderer::LineBatch| {
             let mut u = base;
             u.viewport[2] = line_width_px(batch.width, batch.blend, &q);
-            u.flags = [0.0, if cut_on && batch.clip { 1.0 } else { 0.0 }, 0.0, ortho_flag];
+            u.flags = [
+                0.0,
+                if cut_on && batch.clip { 1.0 } else { 0.0 },
+                0.0,
+                ortho_flag,
+            ];
             // The faded grid stays a plain quad (no caps).
             if batch.blend {
                 u.params[1] = 0.0;
@@ -1389,9 +1485,9 @@ impl CallbackTrait for SceneCallback {
         // Draw order: axes, scene lines, overlay lines, grid (as before).
         let mut frame_chunks: Vec<(u64, &[f32])> = Vec::with_capacity(2);
         let push_frame_lines = |batch: &'_ super::gl_renderer::LineBatch,
-                                    uniforms: &mut Vec<Uniforms>,
-                                    draws: &mut Vec<Draw>,
-                                    cursor: &mut u64| {
+                                uniforms: &mut Vec<Uniforms>,
+                                draws: &mut Vec<Draw>,
+                                cursor: &mut u64| {
             let segs = batch.verts.len() / seg_floats;
             if segs == 0 {
                 return;
@@ -1410,7 +1506,10 @@ impl CallbackTrait for SceneCallback {
         };
         push_frame_lines(&geom.axes, &mut uniforms, &mut draws, &mut cursor);
         if !geom.axes.verts.is_empty() {
-            frame_chunks.push((0, &geom.axes.verts[..geom.axes.verts.len() / seg_floats * seg_floats]));
+            frame_chunks.push((
+                0,
+                &geom.axes.verts[..geom.axes.verts.len() / seg_floats * seg_floats],
+            ));
         }
         for (which, gpu, mesh) in [
             (Buf::Mesh, &res.mesh_gpu, &*geom.mesh),
@@ -1432,7 +1531,10 @@ impl CallbackTrait for SceneCallback {
         let grid_at = cursor;
         push_frame_lines(&geom.grid, &mut uniforms, &mut draws, &mut cursor);
         if !geom.grid.verts.is_empty() {
-            frame_chunks.push((grid_at, &geom.grid.verts[..geom.grid.verts.len() / seg_floats * seg_floats]));
+            frame_chunks.push((
+                grid_at,
+                &geom.grid.verts[..geom.grid.verts.len() / seg_floats * seg_floats],
+            ));
         }
 
         // Solids: scene mesh (+ cap pass), then the selection overlay.
@@ -1591,7 +1693,11 @@ impl CallbackTrait for SceneCallback {
                         bytes,
                         instances,
                     } => {
-                        pass.set_pipeline(if blend { &pipes.line_blend } else { &pipes.line_opaque });
+                        pass.set_pipeline(if blend {
+                            &pipes.line_blend
+                        } else {
+                            &pipes.line_opaque
+                        });
                         pass.set_bind_group(0, &res.uniform_bg, &[(slot * UNIFORM_STRIDE) as u32]);
                         pass.set_vertex_buffer(0, buf_of(buf).slice(offset..offset + bytes));
                         pass.draw(0..6, 0..instances);
@@ -1668,7 +1774,11 @@ impl CallbackTrait for SceneCallback {
                         if kind == SolidKind::Overlay {
                             continue;
                         }
-                        pass.set_pipeline(if kind == SolidKind::Cap { &res.pre_cap } else { &res.pre_solid });
+                        pass.set_pipeline(if kind == SolidKind::Cap {
+                            &res.pre_cap
+                        } else {
+                            &res.pre_solid
+                        });
                         pass.set_bind_group(0, &res.uniform_bg, &[(slot * UNIFORM_STRIDE) as u32]);
                         pass.set_vertex_buffer(0, buf_of(buf).slice(offset..offset + bytes));
                         pass.draw(0..vertices, 0..1);
@@ -1677,8 +1787,18 @@ impl CallbackTrait for SceneCallback {
             }
             if q.ssao {
                 for (label, pipe, bg, out) in [
-                    ("viewport ssao", &res.ssao_pipeline, &targets.ssao_bind_group, &targets.ao_raw_view),
-                    ("viewport ao blur", &res.blur_pipeline, &targets.blur_bind_group, &targets.ao_view),
+                    (
+                        "viewport ssao",
+                        &res.ssao_pipeline,
+                        &targets.ssao_bind_group,
+                        &targets.ao_raw_view,
+                    ),
+                    (
+                        "viewport ao blur",
+                        &res.blur_pipeline,
+                        &targets.blur_bind_group,
+                        &targets.ao_view,
+                    ),
                 ] {
                     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some(label),
@@ -1748,7 +1868,17 @@ mod tests {
         );
         v.validate(&module).expect("WGSL validates");
         for ep in [
-            "vs_solid", "vs_line", "fs_line", "fs_scene", "fs_prepass", "vs_point", "fs_point", "vs_blit", "fs_blit", "fs_ssao", "fs_blur",
+            "vs_solid",
+            "vs_line",
+            "fs_line",
+            "fs_scene",
+            "fs_prepass",
+            "vs_point",
+            "fs_point",
+            "vs_blit",
+            "fs_blit",
+            "fs_ssao",
+            "fs_blur",
         ] {
             assert!(
                 module.entry_points.iter().any(|e| e.name == ep),
@@ -1776,7 +1906,10 @@ mod tests {
     #[test]
     fn size_px_matches_rounded_edges() {
         let r = egui::Rect::from_min_max(egui::pos2(10.3, 20.0), egui::pos2(110.6, 70.0));
-        assert_eq!(size_px(r, 1.5), [(165.9_f32.round() - 15.45_f32.round()) as u32, 75]);
+        assert_eq!(
+            size_px(r, 1.5),
+            [(165.9_f32.round() - 15.45_f32.round()) as u32, 75]
+        );
     }
 
     #[test]

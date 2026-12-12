@@ -61,7 +61,8 @@ pub(crate) fn publish_lock(ctx: &egui::Context, locked: bool) {
 
 /// Whether model editing is locked (as published this frame).
 pub(crate) fn is_locked(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(lock_key())).unwrap_or(false)
+    ctx.data(|d| d.get_temp::<bool>(lock_key()))
+        .unwrap_or(false)
 }
 
 /// One-line banner telling the user why a panel is greyed out.
@@ -81,7 +82,8 @@ pub(crate) fn locked_scope<R>(
         return f(ui);
     }
     let r = ui.add_enabled_ui(false, f);
-    r.response.on_disabled_hover_text(viewport_poc::i18n::tr(LOCK_REASON));
+    r.response
+        .on_disabled_hover_text(viewport_poc::i18n::tr(LOCK_REASON));
     r.inner
 }
 
@@ -147,7 +149,12 @@ impl ViewportApp {
         if !self.edit_locked() {
             return false;
         }
-        let text = trf!("{}: {}", "{}：{}", viewport_poc::i18n::trs(what), viewport_poc::i18n::tr(LOCK_REASON));
+        let text = trf!(
+            "{}: {}",
+            "{}：{}",
+            viewport_poc::i18n::trs(what),
+            viewport_poc::i18n::tr(LOCK_REASON)
+        );
         if self.messages.last().map(|m| m.text.as_str()) != Some(text.as_str()) {
             self.messages.push(AppMessage::warning(text));
         }
@@ -166,7 +173,8 @@ impl ViewportApp {
             return false;
         }
         let Some(model) = self.project.model.clone() else {
-            self.messages.push(AppMessage::error(viewport_poc::i18n::tr("No model loaded")));
+            self.messages
+                .push(AppMessage::error(viewport_poc::i18n::tr("No model loaded")));
             return false;
         };
         let backend = self.project.solver_backend();
@@ -184,7 +192,9 @@ impl ViewportApp {
                 let payload: Payload = progress::run_job(worker, || {
                     let fresh = match reuse {
                         Some(_) => None,
-                        None => Some(Box::new(viewport_poc::app_state::compute_analysis(&model, backend)?)),
+                        None => Some(Box::new(viewport_poc::app_state::compute_analysis(
+                            &model, backend,
+                        )?)),
                     };
                     let an: &AnalysisResult = match (&fresh, &reuse) {
                         (Some(a), _) => a,
@@ -308,11 +318,18 @@ impl ViewportApp {
                         self.open_table(super::nx::panes::TableKind::PscFlexure);
                     }
                 }
-                self.messages.push(AppMessage::info(if job.kind == JobKind::Analysis {
-                    trf!("Analysis complete ({secs:.1} s).", "分析完成（用时 {secs:.1} 秒）。")
-                } else {
-                    trf!("{label} finished in {secs:.1} s.", "{label}完成，用时 {secs:.1} 秒。")
-                }));
+                self.messages
+                    .push(AppMessage::info(if job.kind == JobKind::Analysis {
+                        trf!(
+                            "Analysis complete ({secs:.1} s).",
+                            "分析完成（用时 {secs:.1} 秒）。"
+                        )
+                    } else {
+                        trf!(
+                            "{label} finished in {secs:.1} s.",
+                            "{label}完成，用时 {secs:.1} 秒。"
+                        )
+                    }));
                 if let Some(f) = self.job_followup.take() {
                     self.run_followup(f);
                 }
@@ -384,9 +401,10 @@ pub fn status_widget(app: &mut ViewportApp, ui: &mut egui::Ui) {
         text.push_str(&format!(" \u{b7} {} {pct}%", viewport_poc::i18n::tr(inner)));
     }
     text.push_str(&format!(" \u{b7} {secs} s"));
-    ui.label(super::theme::small(text)).on_hover_text(viewport_poc::i18n::tr(
-        "Runs in the background; model editing is locked until it finishes or is cancelled.",
-    ));
+    ui.label(super::theme::small(text))
+        .on_hover_text(viewport_poc::i18n::tr(
+            "Runs in the background; model editing is locked until it finishes or is cancelled.",
+        ));
     ui.label(
         super::theme::small(viewport_poc::i18n::tr("Editing locked"))
             .color(ui.visuals().warn_fg_color),
@@ -427,13 +445,18 @@ mod tests {
     fn background_analysis_matches_the_synchronous_solve() {
         let mut a = app_with_preset();
         a.run_solve();
-        let sync = a.project.analysis.as_ref().unwrap().cases[0].result.displacements.clone();
+        let sync = a.project.analysis.as_ref().unwrap().cases[0]
+            .result
+            .displacements
+            .clone();
         let mut b = app_with_preset();
         assert!(b.start_job(JobKind::Analysis));
         assert!(!b.start_job(JobKind::Analysis), "only one job at a time");
         wait(&mut b);
         assert_eq!(b.project.analysis_status(), AnalysisStatus::Current);
-        let bg = &b.project.analysis.as_ref().unwrap().cases[0].result.displacements;
+        let bg = &b.project.analysis.as_ref().unwrap().cases[0]
+            .result
+            .displacements;
         assert_eq!(&sync, bg);
     }
 
@@ -441,14 +464,22 @@ mod tests {
     fn cancel_leaves_model_and_results_unchanged() {
         let mut app = app_with_preset();
         let fp = app.project.model.as_ref().unwrap().fingerprint();
-        let before = app.project.analysis.as_ref().unwrap().cases[0].result.displacements.clone();
+        let before = app.project.analysis.as_ref().unwrap().cases[0]
+            .result
+            .displacements
+            .clone();
         assert!(app.start_job(JobKind::Analysis));
         app.cancel_job();
         assert!(!app.job_running());
         // Give a late worker the chance to finish: nothing may be applied.
         std::thread::sleep(std::time::Duration::from_millis(200));
         app.poll_job(&egui::Context::default());
-        assert_eq!(app.project.analysis.as_ref().unwrap().cases[0].result.displacements, before);
+        assert_eq!(
+            app.project.analysis.as_ref().unwrap().cases[0]
+                .result
+                .displacements,
+            before
+        );
         assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp);
     }
 
@@ -461,7 +492,10 @@ mod tests {
         assert!(app.edit_locked());
         let mut m = app.project.model.clone().unwrap();
         m.add_node(9.0, 9.0, 9.0).unwrap();
-        assert!(!app.commit_edit(m, "test edit"), "commit must be refused while locked");
+        assert!(
+            !app.commit_edit(m, "test edit"),
+            "commit must be refused while locked"
+        );
         assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp);
         assert_eq!(app.history.undo_depth(), depth);
         assert!(app.messages.iter().any(|m| m.text.contains("locked")));
@@ -479,7 +513,10 @@ mod tests {
     fn locked_run_result_equals_the_synchronous_solve() {
         let mut a = app_with_preset();
         a.run_solve();
-        let sync = a.project.analysis.as_ref().unwrap().cases[0].result.displacements.clone();
+        let sync = a.project.analysis.as_ref().unwrap().cases[0]
+            .result
+            .displacements
+            .clone();
         let mut b = app_with_preset();
         assert!(b.start_job(JobKind::Analysis));
         // Attempted edits / undo during the run change nothing.
@@ -488,7 +525,9 @@ mod tests {
         b.commit_edit(m, "x");
         b.do_undo();
         wait(&mut b);
-        let bg = &b.project.analysis.as_ref().unwrap().cases[0].result.displacements;
+        let bg = &b.project.analysis.as_ref().unwrap().cases[0]
+            .result
+            .displacements;
         assert_eq!(&sync, bg);
     }
 
@@ -502,7 +541,11 @@ mod tests {
         let fp_edit = app.project.model.as_ref().unwrap().fingerprint();
         assert!(app.start_job(JobKind::Analysis));
         app.do_undo();
-        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp_edit, "undo blocked");
+        assert_eq!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            fp_edit,
+            "undo blocked"
+        );
         app.cancel_job();
         assert!(!app.edit_locked(), "cancel unlocks immediately");
         app.do_undo();
@@ -510,7 +553,11 @@ mod tests {
         assert_ne!(fp_undone, fp_edit);
         assert!(app.start_job(JobKind::Analysis));
         app.do_redo();
-        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp_undone, "redo blocked");
+        assert_eq!(
+            app.project.model.as_ref().unwrap().fingerprint(),
+            fp_undone,
+            "redo blocked"
+        );
         wait(&mut app);
         app.do_redo();
         assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp_edit);
@@ -535,7 +582,12 @@ mod tests {
             }
         }
         let fp = app.project.model.as_ref().unwrap().fingerprint();
-        for cmd in [Command::Undo, Command::New, Command::ClearProject, Command::ToggleCoordSystem] {
+        for cmd in [
+            Command::Undo,
+            Command::New,
+            Command::ClearProject,
+            Command::ToggleCoordSystem,
+        ] {
             app.execute_command(cmd, &ctx);
         }
         assert!(app.project.model.is_some());

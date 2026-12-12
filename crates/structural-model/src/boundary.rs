@@ -10,8 +10,8 @@
 //!
 //! Units are SI: N/m, N·m/rad, m.
 
-use serde::{Deserialize, Serialize};
 use nx_i18n::trf;
+use serde::{Deserialize, Serialize};
 
 /// Direction restriction of a spring / link (Civil NX *Type*).  The solver
 /// is linear: `CompressionOnly` / `TensionOnly` are stored and shown but
@@ -25,7 +25,11 @@ pub enum SpringKind {
 }
 
 impl SpringKind {
-    pub const ALL: [SpringKind; 3] = [SpringKind::Linear, SpringKind::CompressionOnly, SpringKind::TensionOnly];
+    pub const ALL: [SpringKind; 3] = [
+        SpringKind::Linear,
+        SpringKind::CompressionOnly,
+        SpringKind::TensionOnly,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -151,9 +155,21 @@ impl NodeAxes {
     /// Rows = local x, y, z axes in global coordinates.
     pub fn matrix(&self) -> [[f64; 3]; 3] {
         let [a, b, c] = self.angles_deg.map(f64::to_radians);
-        let rx = [[1.0, 0.0, 0.0], [0.0, a.cos(), -a.sin()], [0.0, a.sin(), a.cos()]];
-        let ry = [[b.cos(), 0.0, b.sin()], [0.0, 1.0, 0.0], [-b.sin(), 0.0, b.cos()]];
-        let rz = [[c.cos(), -c.sin(), 0.0], [c.sin(), c.cos(), 0.0], [0.0, 0.0, 1.0]];
+        let rx = [
+            [1.0, 0.0, 0.0],
+            [0.0, a.cos(), -a.sin()],
+            [0.0, a.sin(), a.cos()],
+        ];
+        let ry = [
+            [b.cos(), 0.0, b.sin()],
+            [0.0, 1.0, 0.0],
+            [-b.sin(), 0.0, b.cos()],
+        ];
+        let rz = [
+            [c.cos(), -c.sin(), 0.0],
+            [c.sin(), c.cos(), 0.0],
+            [0.0, 0.0, 1.0],
+        ];
         let mul = |p: [[f64; 3]; 3], q: [[f64; 3]; 3]| {
             let mut o = [[0.0; 3]; 3];
             for i in 0..3 {
@@ -165,7 +181,11 @@ impl NodeAxes {
         };
         // Rotation of the axes: columns of Rz·Ry·Rx are the local axes.
         let r = mul(rz, mul(ry, rx));
-        [[r[0][0], r[1][0], r[2][0]], [r[0][1], r[1][1], r[2][1]], [r[0][2], r[1][2], r[2][2]]]
+        [
+            [r[0][0], r[1][0], r[2][0]],
+            [r[0][1], r[1][1], r[2][1]],
+            [r[0][2], r[1][2], r[2][2]],
+        ]
     }
 }
 
@@ -200,11 +220,13 @@ impl BoundaryData {
     pub fn remove_node(&mut self, n: u32) {
         self.point_springs.retain(|s| s.node != n);
         self.general_springs.retain(|s| s.node != n);
-        self.elastic_links.retain(|l| l.node_i != n && l.node_j != n);
+        self.elastic_links
+            .retain(|l| l.node_i != n && l.node_j != n);
         for r in &mut self.rigid_links {
             r.slaves.retain(|s| *s != n);
         }
-        self.rigid_links.retain(|r| r.master != n && !r.slaves.is_empty());
+        self.rigid_links
+            .retain(|r| r.master != n && !r.slaves.is_empty());
         self.node_axes.retain(|a| a.node != n);
     }
 
@@ -217,13 +239,20 @@ impl BoundaryData {
     /// that exist).
     pub fn validate(&self, nodes: &[u32], members: &[u32]) -> Result<(), String> {
         let node = |n: u32| {
-            if nodes.contains(&n) { Ok(()) } else { Err(trf!("node {n} does not exist", "节点 {n} 不存在")) }
+            if nodes.contains(&n) {
+                Ok(())
+            } else {
+                Err(trf!("node {n} does not exist", "节点 {n} 不存在"))
+            }
         };
         let fin = |v: &[f64], what: &str| {
             if v.iter().all(|x| x.is_finite() && *x >= 0.0) {
                 Ok(())
             } else {
-                Err(trf!("{what}: stiffnesses must be finite and ≥ 0", "{what}：刚度必须为有限值且 ≥ 0"))
+                Err(trf!(
+                    "{what}: stiffnesses must be finite and ≥ 0",
+                    "{what}：刚度必须为有限值且 ≥ 0"
+                ))
             }
         };
         for s in &self.point_springs {
@@ -237,7 +266,9 @@ impl BoundaryData {
                     return Err("general spring: diagonal must be ≥ 0".into());
                 }
                 for b in 0..6 {
-                    if !s.k[a][b].is_finite() || (s.k[a][b] - s.k[b][a]).abs() > 1e-9 * (s.k[a][b].abs() + 1.0) {
+                    if !s.k[a][b].is_finite()
+                        || (s.k[a][b] - s.k[b][a]).abs() > 1e-9 * (s.k[a][b].abs() + 1.0)
+                    {
                         return Err("general spring matrix must be finite and symmetric".into());
                     }
                 }
@@ -248,17 +279,29 @@ impl BoundaryData {
             node(l.node_i)?;
             node(l.node_j)?;
             if l.node_i == l.node_j {
-                return Err(trf!("elastic link {}: i and j must differ", "弹性连接 {}：i 端和 j 端节点必须不同", l.id));
+                return Err(trf!(
+                    "elastic link {}: i and j must differ",
+                    "弹性连接 {}：i 端和 j 端节点必须不同",
+                    l.id
+                ));
             }
             if !ids.insert(l.id) {
-                return Err(trf!("duplicate elastic link number {}", "弹性连接编号 {} 重复", l.id));
+                return Err(trf!(
+                    "duplicate elastic link number {}",
+                    "弹性连接编号 {} 重复",
+                    l.id
+                ));
             }
             fin(&l.k, "elastic link")?;
         }
         for r in &self.rigid_links {
             node(r.master)?;
             if r.slaves.is_empty() {
-                return Err(trf!("rigid link at master {} has no slave", "主节点 {} 处的刚性连接没有从属节点", r.master));
+                return Err(trf!(
+                    "rigid link at master {} has no slave",
+                    "主节点 {} 处的刚性连接没有从属节点",
+                    r.master
+                ));
             }
             for &s in &r.slaves {
                 node(s)?;
@@ -269,7 +312,11 @@ impl BoundaryData {
         }
         for o in &self.end_offsets {
             if !members.contains(&o.member) {
-                return Err(trf!("element {} does not exist", "单元 {} 不存在", o.member));
+                return Err(trf!(
+                    "element {} does not exist",
+                    "单元 {} 不存在",
+                    o.member
+                ));
             }
             if o.i.iter().chain(&o.j).any(|v| !v.is_finite()) {
                 return Err("end offsets must be finite".into());
@@ -294,11 +341,18 @@ mod tests {
 
     #[test]
     fn node_axes_matrix_is_orthonormal_and_rotates_about_z() {
-        let a = NodeAxes { node: 1, angles_deg: [0.0, 0.0, 90.0] };
+        let a = NodeAxes {
+            node: 1,
+            angles_deg: [0.0, 0.0, 90.0],
+        };
         let r = a.matrix();
         let close = |x: f64, y: f64| (x - y).abs() < 1e-12;
         assert!(close(r[0][1], 1.0) && close(r[1][0], -1.0) && close(r[2][2], 1.0));
-        let b = NodeAxes { node: 1, angles_deg: [30.0, -20.0, 45.0] }.matrix();
+        let b = NodeAxes {
+            node: 1,
+            angles_deg: [30.0, -20.0, 45.0],
+        }
+        .matrix();
         for i in 0..3 {
             for j in 0..3 {
                 let d: f64 = (0..3).map(|k| b[i][k] * b[j][k]).sum();
@@ -309,7 +363,12 @@ mod tests {
 
     #[test]
     fn element_offsets_follow_the_axis() {
-        let o = EndOffset { member: 1, coord: OffsetCoord::Element, i: [0.5, 0.0, 0.0], j: [0.25, 0.0, 0.0] };
+        let o = EndOffset {
+            member: 1,
+            coord: OffsetCoord::Element,
+            i: [0.5, 0.0, 0.0],
+            j: [0.25, 0.0, 0.0],
+        };
         let [a, b] = o.global_vectors([0.0, 0.0, 0.0], [0.0, 4.0, 0.0]);
         assert_eq!(a, [0.0, 0.5, 0.0]);
         assert_eq!(b, [0.0, -0.25, 0.0]);
@@ -318,9 +377,24 @@ mod tests {
     #[test]
     fn remove_node_cleans_references() {
         let mut d = BoundaryData {
-            point_springs: vec![PointSpring { node: 1, k: [1.0; 6], kind: SpringKind::Linear }],
-            rigid_links: vec![RigidLink { master: 2, slaves: vec![1, 3], dofs: [true; 6] }],
-            elastic_links: vec![ElasticLink { id: 1, node_i: 1, node_j: 4, k: [1.0; 6], ref_vec: default_ref(), kind: SpringKind::Linear }],
+            point_springs: vec![PointSpring {
+                node: 1,
+                k: [1.0; 6],
+                kind: SpringKind::Linear,
+            }],
+            rigid_links: vec![RigidLink {
+                master: 2,
+                slaves: vec![1, 3],
+                dofs: [true; 6],
+            }],
+            elastic_links: vec![ElasticLink {
+                id: 1,
+                node_i: 1,
+                node_j: 4,
+                k: [1.0; 6],
+                ref_vec: default_ref(),
+                kind: SpringKind::Linear,
+            }],
             ..Default::default()
         };
         d.remove_node(1);

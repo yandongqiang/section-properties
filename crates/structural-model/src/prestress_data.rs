@@ -7,19 +7,19 @@
 //! carry the formulas and the provenance (status / source) shown next to
 //! each value.
 
-use serde::{Deserialize, Serialize};
-use structural_analysis::FrameModel3D;
 use design_codes::prestress::{
     AnchorSetMethod, AnchorType, CreepShrinkageLossParams, DuctFrictionTable, DuctType,
     ElasticShorteningParams, FrictionCoefficients, JackingEnds, JackingProcedure, QuadSegment,
     RangePick, RelaxationClass, RelaxationParams, StrandProperties, TendonLossInput,
     TendonProfile as CrateProfile, tendon_instant_losses,
 };
-use structural_analysis::stage::{StageTendon, TendonSpan, tendon_packet};
 use design_codes::time_dependent::{
     CebFip1990CreepShrinkage, CementClass, CreepShrinkageCoefficients, Jtg3362CreepShrinkage,
     JtgMethod, ProductCreepModel,
 };
+use serde::{Deserialize, Serialize};
+use structural_analysis::FrameModel3D;
+use structural_analysis::stage::{StageTendon, TendonSpan, tendon_packet};
 
 use crate::edit_model::{EditModel, MemberId};
 use crate::stage::ConstructionData;
@@ -507,7 +507,10 @@ impl TendonProperty {
             ("σcon/fpk", self.con_ratio),
         ] {
             if !(v.is_finite() && v > 0.0) {
-                return Err(trf!("Tendon property '{n}': {k} must be > 0", "钢束特性值“{n}”：{k} 必须 > 0"));
+                return Err(trf!(
+                    "Tendon property '{n}': {k} must be > 0",
+                    "钢束特性值“{n}”：{k} 必须 > 0"
+                ));
             }
         }
         for (k, v) in [
@@ -517,13 +520,17 @@ impl TendonProperty {
             ("slip", self.slip_end),
         ] {
             if !(v.is_finite() && v >= 0.0) {
-                return Err(trf!("Tendon property '{n}': {k} must be ≥ 0", "钢束特性值“{n}”：{k} 必须 ≥ 0"));
+                return Err(trf!(
+                    "Tendon property '{n}': {k} must be ≥ 0",
+                    "钢束特性值“{n}”：{k} 必须 ≥ 0"
+                ));
             }
         }
         let lim = StrandProperties::default();
         if self.con_ratio > lim.con_ratio_internal + lim.overstress_allowance + 1e-12 {
             return Err(trf!(
-                "Tendon property '{n}': σcon = {:.3}·fpk exceeds 0.75 + 0.05 (§6.1.4)", "钢束特性值“{n}”：σcon = {:.3}·fpk 超过 0.75 + 0.05（§6.1.4）",
+                "Tendon property '{n}': σcon = {:.3}·fpk exceeds 0.75 + 0.05 (§6.1.4)",
+                "钢束特性值“{n}”：σcon = {:.3}·fpk 超过 0.75 + 0.05（§6.1.4）",
                 self.con_ratio
             ));
         }
@@ -614,8 +621,10 @@ pub fn chain_geometry(
     for (mid, forward) in chain {
         if !forward {
             return Err(trf!(
-                "Tendon '{}': element {} points against the chain direction", "钢束“{}”：单元 {} 与链方向相反",
-                p.name, mid.0
+                "Tendon '{}': element {} points against the chain direction",
+                "钢束“{}”：单元 {} 与链方向相反",
+                p.name,
+                mid.0
             ));
         }
         let i = model.member_index(mid).ok_or("element vanished")?;
@@ -636,10 +645,18 @@ impl TendonProfileDef {
     pub fn crate_profile(&self) -> Result<CrateProfile, String> {
         let p = &self.points;
         if p.len() < 2 {
-            return Err(trf!("Tendon '{}': at least 2 profile points", "钢束“{}”：至少 2 个布置形状点", self.name));
+            return Err(trf!(
+                "Tendon '{}': at least 2 profile points",
+                "钢束“{}”：至少 2 个布置形状点",
+                self.name
+            ));
         }
         if p.windows(2).any(|w| w[1][0] <= w[0][0]) {
-            return Err(trf!("Tendon '{}': profile x must increase", "钢束“{}”：布置形状 x 必须递增", self.name));
+            return Err(trf!(
+                "Tendon '{}': profile x must increase",
+                "钢束“{}”：布置形状 x 必须递增",
+                self.name
+            ));
         }
         Ok(match self.curve {
             ProfileCurve::Straight => {
@@ -648,7 +665,8 @@ impl TendonProfileDef {
             ProfileCurve::Parabolic => {
                 if p.len().is_multiple_of(2) {
                     return Err(trf!(
-                        "Tendon '{}': parabolic profile needs an odd number of points (triples)", "钢束“{}”：抛物线布置形状需要奇数个点（三点一组）",
+                        "Tendon '{}': parabolic profile needs an odd number of points (triples)",
+                        "钢束“{}”：抛物线布置形状需要奇数个点（三点一组）",
                         self.name
                     ));
                 }
@@ -683,19 +701,26 @@ impl TendonData {
         for t in &self.profiles {
             if self.property(&t.property).is_none() {
                 return Err(trf!(
-                    "Tendon '{}': property '{}' does not exist", "钢束“{}”：钢束特性值“{}”不存在",
-                    t.name, t.property
+                    "Tendon '{}': property '{}' does not exist",
+                    "钢束“{}”：钢束特性值“{}”不存在",
+                    t.name,
+                    t.property
                 ));
             }
             if !(t.axis == 1 || t.axis == 2) {
-                return Err(trf!("Tendon '{}': axis must be local y or z", "钢束“{}”：轴必须为局部 y 或 z", t.name));
+                return Err(trf!(
+                    "Tendon '{}': axis must be local y or z",
+                    "钢束“{}”：轴必须为局部 y 或 z",
+                    t.name
+                ));
             }
             let geo = chain_geometry(model, t)?;
             let len: f64 = geo.iter().map(|g| g.2).sum();
             let prof = t.crate_profile()?;
             if prof.x_start() < -1e-9 || prof.x_end() > len + 1e-6 {
                 return Err(trf!(
-                    "Tendon '{}': profile x ∈ [{:.3}, {:.3}] m lies outside the chain (0 … {len:.3} m)", "钢束“{}”：布置形状 x ∈ [{:.3}, {:.3}] m 超出单元链范围（0 … {len:.3} m）",
+                    "Tendon '{}': profile x ∈ [{:.3}, {:.3}] m lies outside the chain (0 … {len:.3} m)",
+                    "钢束“{}”：布置形状 x ∈ [{:.3}, {:.3}] m 超出单元链范围（0 … {len:.3} m）",
                     t.name,
                     prof.x_start(),
                     prof.x_end()
@@ -937,7 +962,8 @@ impl TendonData {
                 }
                 if (a - xs).abs() > 1e-6 || (b - xs - l).abs() > 1e-6 {
                     return Err(trf!(
-                        "Tendon '{}': the profile must start and end at element nodes (element {})", "钢束“{}”：布置形状必须起止于单元节点（单元 {}）",
+                        "Tendon '{}': the profile must start and end at element nodes (element {})",
+                        "钢束“{}”：布置形状必须起止于单元节点（单元 {}）",
                         p.name,
                         model.members()[mi].id.0
                     ));
@@ -951,8 +977,8 @@ impl TendonData {
                     p: pw,
                 });
             }
-            let loads =
-                tendon_packet(base, &spans).map_err(|e| trf!("Tendon '{}': {e}", "钢束“{}”：{e}", p.name))?;
+            let loads = tendon_packet(base, &spans)
+                .map_err(|e| trf!("Tendon '{}': {e}", "钢束“{}”：{e}", p.name))?;
             out.push(StageTendon { loads, remaining });
             names.push(p.name.clone());
         }
@@ -963,7 +989,11 @@ impl TendonData {
 /// P9: summed member end forces (local, 12 per member) of the static load
 /// cases used by the stage load groups, solved on the complete structure.
 fn permanent_forces(model: &EditModel, cs: &ConstructionData) -> Result<Vec<[f64; 12]>, String> {
-    let mut cases: Vec<u32> = cs.load_groups.iter().flat_map(|g| g.cases.clone()).collect();
+    let mut cases: Vec<u32> = cs
+        .load_groups
+        .iter()
+        .flat_map(|g| g.cases.clone())
+        .collect();
     cases.sort_unstable();
     cases.dedup();
     let mut sum = vec![[0.0; 12]; model.members().len()];
@@ -971,7 +1001,9 @@ fn permanent_forces(model: &EditModel, cs: &ConstructionData) -> Result<Vec<[f64
         let fm = model
             .to_frame_model_for_case(crate::edit_model::LoadCaseId(c))
             .map_err(|e| e.message())?;
-        let r = fm.solve().map_err(|e| trf!("σpc permanent loads: {e}", "σpc 永久荷载：{e}"))?;
+        let r = fm
+            .solve()
+            .map_err(|e| trf!("σpc permanent loads: {e}", "σpc 永久荷载：{e}"))?;
         for (s, f) in sum.iter_mut().zip(&r.member_end_forces) {
             for k in 0..12 {
                 s[k] += f[k];

@@ -11,7 +11,9 @@ use crate::edit_model::{MemberId, NodeId};
 
 /// Result statistics shared with the model layer (moved to
 /// `structural_model::result_stats`; re-exported so paths are unchanged).
-pub use structural_model::result_stats::{displacement_magnitude, displacement_magnitudes, max_abs};
+pub use structural_model::result_stats::{
+    displacement_magnitude, displacement_magnitudes, max_abs,
+};
 
 // ── Display mode ──────────────────────────────────────────────────────
 
@@ -411,7 +413,10 @@ impl ResultDisplayState {
 
     /// Construction-stage style of a visible member: `Some(style)` if it is
     /// inactive in the displayed stage and drawn grey / as wireframe.
-    pub fn stage_member_style(&self, id: MemberId) -> Option<structural_model::result_view::InactiveStyle> {
+    pub fn stage_member_style(
+        &self,
+        id: MemberId,
+    ) -> Option<structural_model::result_view::InactiveStyle> {
         self.stage_styled.contains(&id).then_some(self.stage_style)
     }
 
@@ -456,7 +461,9 @@ impl ResultDisplayState {
 
     /// `true` if anything is currently hidden.
     pub fn has_hidden(&self) -> bool {
-        !self.hidden_nodes.is_empty() || !self.hidden_members.is_empty() || !self.hidden_plates.is_empty()
+        !self.hidden_nodes.is_empty()
+            || !self.hidden_members.is_empty()
+            || !self.hidden_plates.is_empty()
     }
 
     /// Isolate a node: hide every other node, plus every member not attached to
@@ -486,9 +493,24 @@ impl ResultDisplayState {
         keep_members: &HashSet<MemberId>,
         keep_plates: &HashSet<u32>,
     ) {
-        self.hidden_nodes = all.0.iter().copied().filter(|n| !keep_nodes.contains(n)).collect();
-        self.hidden_members = all.1.iter().copied().filter(|m| !keep_members.contains(m)).collect();
-        self.hidden_plates = all.2.iter().copied().filter(|p| !keep_plates.contains(p)).collect();
+        self.hidden_nodes = all
+            .0
+            .iter()
+            .copied()
+            .filter(|n| !keep_nodes.contains(n))
+            .collect();
+        self.hidden_members = all
+            .1
+            .iter()
+            .copied()
+            .filter(|m| !keep_members.contains(m))
+            .collect();
+        self.hidden_plates = all
+            .2
+            .iter()
+            .copied()
+            .filter(|p| !keep_plates.contains(p))
+            .collect();
     }
 
     /// Isolate a member: hide every other member, plus every node not on the
@@ -510,9 +532,6 @@ impl ResultDisplayState {
 }
 
 // ── Displacement magnitude ────────────────────────────────────────────
-
-
-
 
 /// Normalize a value to `[0, 1]` relative to `max_val`.
 ///
@@ -578,7 +597,11 @@ impl ColorMap {
 
     /// Colour of the normalised value `t` (clamped to `[0, 1]`).
     pub fn color(self, t: f64) -> [u8; 3] {
-        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let to8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         match self {
             ColorMap::Rainbow => magnitude_color(t),
@@ -588,13 +611,41 @@ impl ColorMap {
                 let t = 0.22 + 0.78 * t;
                 // Polynomial fit of matplotlib's viridis (within a few 1/255).
                 const C: [[f64; 3]; 7] = [
-                    [0.277_727_327_223_417_7, 0.005_407_344_544_966_578, 0.334_099_805_335_306_1],
-                    [0.105_093_043_108_577_4, 1.404_613_529_898_575, 1.384_590_162_594_685],
-                    [-0.330_861_828_725_556_3, 0.214_847_559_468_213, 0.095_095_163_028_236_59],
-                    [-4.634_230_498_983_486, -5.799_100_973_351_585, -19.332_440_956_279_87],
-                    [6.228_269_936_347_081, 14.179_933_366_805_09, 56.690_552_600_681_05],
-                    [4.776_384_997_670_288, -13.745_145_377_746_01, -65.353_032_633_372_34],
-                    [-5.435_455_855_934_631, 4.645_852_612_178_535, 26.312_435_249_583_2],
+                    [
+                        0.277_727_327_223_417_7,
+                        0.005_407_344_544_966_578,
+                        0.334_099_805_335_306_1,
+                    ],
+                    [
+                        0.105_093_043_108_577_4,
+                        1.404_613_529_898_575,
+                        1.384_590_162_594_685,
+                    ],
+                    [
+                        -0.330_861_828_725_556_3,
+                        0.214_847_559_468_213,
+                        0.095_095_163_028_236_59,
+                    ],
+                    [
+                        -4.634_230_498_983_486,
+                        -5.799_100_973_351_585,
+                        -19.332_440_956_279_87,
+                    ],
+                    [
+                        6.228_269_936_347_081,
+                        14.179_933_366_805_09,
+                        56.690_552_600_681_05,
+                    ],
+                    [
+                        4.776_384_997_670_288,
+                        -13.745_145_377_746_01,
+                        -65.353_032_633_372_34,
+                    ],
+                    [
+                        -5.435_455_855_934_631,
+                        4.645_852_612_178_535,
+                        26.312_435_249_583_2,
+                    ],
                 ];
                 let mut out = [0u8; 3];
                 for (k, o) in out.iter_mut().enumerate() {
@@ -609,11 +660,17 @@ impl ColorMap {
             ColorMap::Turbo => {
                 // Google's polynomial approximation of Turbo.
                 let r = 0.135_721_38
-                    + t * (4.615_392_60 + t * (-42.660_322_58 + t * (132.131_082_34 + t * (-152.942_393_96 + t * 59.286_379_43))));
+                    + t * (4.615_392_60
+                        + t * (-42.660_322_58
+                            + t * (132.131_082_34 + t * (-152.942_393_96 + t * 59.286_379_43))));
                 let g = 0.091_402_61
-                    + t * (2.194_188_39 + t * (4.842_966_58 + t * (-14.185_033_33 + t * (4.277_298_57 + t * 2.829_566_04))));
+                    + t * (2.194_188_39
+                        + t * (4.842_966_58
+                            + t * (-14.185_033_33 + t * (4.277_298_57 + t * 2.829_566_04))));
                 let b = 0.106_673_30
-                    + t * (12.641_946_08 + t * (-60.582_048_36 + t * (110.362_767_71 + t * (-89.903_109_12 + t * 27.348_249_73))));
+                    + t * (12.641_946_08
+                        + t * (-60.582_048_36
+                            + t * (110.362_767_71 + t * (-89.903_109_12 + t * 27.348_249_73))));
                 [to8(r), to8(g), to8(b)]
             }
         }
@@ -700,7 +757,6 @@ impl RenderQuality {
         *self == Self::default()
     }
 
-
     /// Valid MSAA choices.
     pub const MSAA_CHOICES: [u32; 3] = [1, 4, 8];
     /// Default node marker diameter (logical px).
@@ -718,7 +774,8 @@ impl RenderQuality {
         if !(self.line_width.is_finite() && (0.5..=8.0).contains(&self.line_width)) {
             self.line_width = 2.0;
         }
-        if !(self.symbol_scale.is_finite() && Self::SYMBOL_SCALE_RANGE.contains(&self.symbol_scale)) {
+        if !(self.symbol_scale.is_finite() && Self::SYMBOL_SCALE_RANGE.contains(&self.symbol_scale))
+        {
             self.symbol_scale = 1.0;
         }
         if !(self.node_px.is_finite() && Self::NODE_PX_RANGE.contains(&self.node_px)) {
@@ -732,7 +789,10 @@ static QUALITY: std::sync::RwLock<Option<RenderQuality>> = std::sync::RwLock::ne
 
 /// Current render-quality settings (process-wide; defaults until set).
 pub fn quality() -> RenderQuality {
-    QUALITY.read().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
+    QUALITY
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_default()
 }
 
 /// Replace the process-wide render-quality settings.
@@ -855,7 +915,11 @@ pub struct PlateDisplay {
 
 impl Default for PlateDisplay {
     fn default() -> Self {
-        Self { show: true, contour: None, free_edges: false }
+        Self {
+            show: true,
+            contour: None,
+            free_edges: false,
+        }
     }
 }
 
@@ -884,7 +948,9 @@ pub const fn shell_component_label(c: structural_analysis::ShellComponent) -> &'
 }
 
 /// Display quantity of a plate result component.
-pub const fn shell_component_quantity(c: structural_analysis::ShellComponent) -> crate::units::Quantity {
+pub const fn shell_component_quantity(
+    c: structural_analysis::ShellComponent,
+) -> crate::units::Quantity {
     use structural_analysis::ShellComponent as S;
     match c {
         S::Nx | S::Ny | S::Nxy | S::Qx | S::Qy => crate::units::Quantity::ForcePerLength,
@@ -943,10 +1009,22 @@ mod quality_tests {
             assert!(l > prev, "viridis luminance not increasing at {i}");
             prev = l;
         }
-        let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(x, y)| (*x as i32 - y as i32).abs() <= 6);
+        let near = |a: [u8; 3], b: [u8; 3]| {
+            a.iter()
+                .zip(b)
+                .all(|(x, y)| (*x as i32 - y as i32).abs() <= 6)
+        };
         // Ramp starts at viridis(0.22) (dark-background readability).
-        assert!(near(ColorMap::Viridis.color(0.0), [64, 74, 138]), "{:?}", ColorMap::Viridis.color(0.0));
-        assert!(near(ColorMap::Viridis.color(1.0), [253, 231, 37]), "{:?}", ColorMap::Viridis.color(1.0));
+        assert!(
+            near(ColorMap::Viridis.color(0.0), [64, 74, 138]),
+            "{:?}",
+            ColorMap::Viridis.color(0.0)
+        );
+        assert!(
+            near(ColorMap::Viridis.color(1.0), [253, 231, 37]),
+            "{:?}",
+            ColorMap::Viridis.color(1.0)
+        );
         assert_eq!(ColorMap::Rainbow.color(0.3), magnitude_color(0.3));
         assert_eq!(ColorMap::Turbo.color(f64::NAN), ColorMap::Turbo.color(0.0));
     }
@@ -967,9 +1045,18 @@ mod quality_tests {
         assert_eq!(d.colormap, ColorMap::Viridis);
         let l = RenderQuality::legacy();
         assert!(!l.thick_lines && !l.edges && l.colormap == ColorMap::Rainbow);
-        let bad = RenderQuality { msaa: 3, line_width: 99.0, symbol_scale: -1.0, node_px: 99.0, ..d }
-            .sanitized();
-        assert_eq!((bad.msaa, bad.line_width, bad.symbol_scale, bad.node_px), (4, 2.0, 1.0, 6.0));
+        let bad = RenderQuality {
+            msaa: 3,
+            line_width: 99.0,
+            symbol_scale: -1.0,
+            node_px: 99.0,
+            ..d
+        }
+        .sanitized();
+        assert_eq!(
+            (bad.msaa, bad.line_width, bad.symbol_scale, bad.node_px),
+            (4, 2.0, 1.0, 6.0)
+        );
         // Old settings files (no field / partial object) load with defaults;
         // the retired `node_scale` key is ignored.
         let p: RenderQuality =

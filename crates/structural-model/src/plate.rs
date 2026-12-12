@@ -54,7 +54,12 @@ pub enum PressureDir {
 }
 
 impl PressureDir {
-    pub const ALL: [PressureDir; 4] = [PressureDir::LocalZ, PressureDir::GlobalX, PressureDir::GlobalY, PressureDir::GlobalZ];
+    pub const ALL: [PressureDir; 4] = [
+        PressureDir::LocalZ,
+        PressureDir::GlobalX,
+        PressureDir::GlobalY,
+        PressureDir::GlobalZ,
+    ];
     pub const fn label(self) -> &'static str {
         match self {
             PressureDir::LocalZ => "Local z (normal)",
@@ -113,7 +118,12 @@ impl PlateData {
 
     /// Remove plates using node `n` (and their loads).
     pub fn remove_node(&mut self, n: u32) {
-        let gone: Vec<u32> = self.plates.iter().filter(|p| p.nodes.contains(&n)).map(|p| p.id).collect();
+        let gone: Vec<u32> = self
+            .plates
+            .iter()
+            .filter(|p| p.nodes.contains(&n))
+            .map(|p| p.id)
+            .collect();
         self.remove_plates(&gone);
     }
 
@@ -150,7 +160,8 @@ impl PlateData {
     /// Edges used by exactly one plate (Civil NX *Free Edge*), as node-ID
     /// pairs.
     pub fn free_edges(&self) -> Vec<(u32, u32)> {
-        let mut count: std::collections::BTreeMap<(u32, u32), (usize, (u32, u32))> = Default::default();
+        let mut count: std::collections::BTreeMap<(u32, u32), (usize, (u32, u32))> =
+            Default::default();
         for p in &self.plates {
             let n = p.nodes.len();
             for k in 0..n {
@@ -159,7 +170,11 @@ impl PlateData {
                 e.0 += 1;
             }
         }
-        count.into_values().filter(|(c, _)| *c == 1).map(|(_, e)| e).collect()
+        count
+            .into_values()
+            .filter(|(c, _)| *c == 1)
+            .map(|(_, e)| e)
+            .collect()
     }
 }
 
@@ -170,8 +185,20 @@ mod tests {
     #[test]
     fn free_edges_of_a_2x1_patch() {
         let mut d = PlateData::default();
-        d.plates.push(EditPlate { id: 0, nodes: vec![0, 1, 4, 3], thickness: 0.2, material: None, kind: PlateKind::Thin });
-        d.plates.push(EditPlate { id: 1, nodes: vec![1, 2, 5, 4], thickness: 0.2, material: None, kind: PlateKind::Thin });
+        d.plates.push(EditPlate {
+            id: 0,
+            nodes: vec![0, 1, 4, 3],
+            thickness: 0.2,
+            material: None,
+            kind: PlateKind::Thin,
+        });
+        d.plates.push(EditPlate {
+            id: 1,
+            nodes: vec![1, 2, 5, 4],
+            thickness: 0.2,
+            material: None,
+            kind: PlateKind::Thin,
+        });
         // 2×1 quads: 7 boundary edges, the shared 1–4 edge is interior.
         let e = d.free_edges();
         assert_eq!(e.len(), 6);
@@ -184,7 +211,8 @@ mod tests {
     fn old_files_without_plates_deserialize() {
         let d: PlateData = serde_json::from_str("{}").unwrap();
         assert!(d.is_empty());
-        let p: EditPlate = serde_json::from_str(r#"{"id":3,"nodes":[1,2,3],"thickness":0.1}"#).unwrap();
+        let p: EditPlate =
+            serde_json::from_str(r#"{"id":3,"nodes":[1,2,3],"thickness":0.1}"#).unwrap();
         assert_eq!(p.kind, PlateKind::Thin);
     }
 }

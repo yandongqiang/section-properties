@@ -248,7 +248,11 @@ pub fn flush(painter: &egui::Painter, plate: Color32, border: Color32) {
                         return g.clone();
                     }
                     c.layouts += 1;
-                    let g = painter.layout_no_wrap(l.text.to_string(), FontId::proportional(l.size), l.color);
+                    let g = painter.layout_no_wrap(
+                        l.text.to_string(),
+                        FontId::proportional(l.size),
+                        l.color,
+                    );
                     c.galleys.insert(k, g.clone());
                     g
                 })
@@ -271,7 +275,12 @@ pub fn flush(painter: &egui::Painter, plate: Color32, border: Color32) {
         for (r, g, color) in &c.last {
             let pr = r.expand2(Vec2::new(3.0, 1.5));
             painter.rect_filled(pr, 3.0, plate);
-            painter.rect_stroke(pr, 3.0, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                pr,
+                3.0,
+                egui::Stroke::new(1.0_f32, border),
+                egui::StrokeKind::Inside,
+            );
             painter.galley(r.min, g.clone(), *color);
         }
     });
@@ -280,7 +289,11 @@ pub fn flush(painter: &egui::Painter, plate: Color32, border: Color32) {
 /// `(text layouts, placements)` performed so far on this thread (tests).
 #[cfg(test)]
 fn counters() -> (u64, u64) {
-    CACHE.with(|c| c.borrow().as_ref().map_or((0, 0), |c| (c.layouts, c.placements)))
+    CACHE.with(|c| {
+        c.borrow()
+            .as_ref()
+            .map_or((0, 0), |c| (c.layouts, c.placements))
+    })
 }
 
 #[cfg(test)]
@@ -326,23 +339,50 @@ mod tests {
             crate::ui::discard_output(ctx.run_ui(input, |root| {
                 let painter = root.painter().clone();
                 for i in 0..400 {
-                    let p = Pos2::new(20.0 + (i % 20) as f32 * 38.0 + shift, 20.0 + (i / 20) as f32 * 28.0);
-                    text(&painter, p, Align2::LEFT_CENTER, format!("N{i}"), FontId::proportional(10.0), Color32::WHITE, PRIO_ID);
+                    let p = Pos2::new(
+                        20.0 + (i % 20) as f32 * 38.0 + shift,
+                        20.0 + (i / 20) as f32 * 28.0,
+                    );
+                    text(
+                        &painter,
+                        p,
+                        Align2::LEFT_CENTER,
+                        format!("N{i}"),
+                        FontId::proportional(10.0),
+                        Color32::WHITE,
+                        PRIO_ID,
+                    );
                 }
                 // Far off-screen: dropped before any layout.
-                text(&painter, Pos2::new(-5000.0, 0.0), Align2::LEFT_CENTER, "far", FontId::proportional(10.0), Color32::WHITE, PRIO_ID);
+                text(
+                    &painter,
+                    Pos2::new(-5000.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    "far",
+                    FontId::proportional(10.0),
+                    Color32::WHITE,
+                    PRIO_ID,
+                );
                 flush(&painter, Color32::BLACK, Color32::GRAY);
             }));
         };
         let (l0, p0) = counters();
         run(0.0);
         let (l1, p1) = counters();
-        assert_eq!((l1 - l0, p1 - p0), (400, 1), "first frame lays out every label once");
+        assert_eq!(
+            (l1 - l0, p1 - p0),
+            (400, 1),
+            "first frame lays out every label once"
+        );
         run(0.0);
         run(0.0);
         assert_eq!(counters(), (l1, p1), "still frames reuse the placement");
         run(3.0);
         let (l2, p2) = counters();
-        assert_eq!((l2 - l1, p2 - p1), (0, 1), "moved labels: re-placed, no new layout");
+        assert_eq!(
+            (l2 - l1, p2 - p1),
+            (0, 1),
+            "moved labels: re-placed, no new layout"
+        );
     }
 }

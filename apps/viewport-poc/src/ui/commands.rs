@@ -583,7 +583,9 @@ impl Command {
     pub fn label_en(&self) -> String {
         match self {
             Command::New => "New Empty Model".into(),
-            Command::LoadPreset(p) => trf!("New: {}", "新建：{}", viewport_poc::i18n::trs(p.name())),
+            Command::LoadPreset(p) => {
+                trf!("New: {}", "新建：{}", viewport_poc::i18n::trs(p.name()))
+            }
             Command::Open => "Open Project\u{2026}".into(),
             Command::Save => "Save".into(),
             Command::SaveAs => "Save Project As\u{2026}".into(),
@@ -595,7 +597,11 @@ impl Command {
             Command::ClearSelection => "Clear Selection".into(),
             Command::Fit => "Fit / Zoom Extents".into(),
             Command::ResetView => "Reset View".into(),
-            Command::StandardView(v) => trf!("Standard View: {}", "标准视图：{}", viewport_poc::i18n::trs(v.label())),
+            Command::StandardView(v) => trf!(
+                "Standard View: {}",
+                "标准视图：{}",
+                viewport_poc::i18n::trs(v.label())
+            ),
             Command::ToggleGrid => "Toggle Ground Grid".into(),
             Command::ToggleGlobalAxes => "Toggle Global Axes".into(),
             Command::ToggleCornerTriad => "Toggle Global Axes (Corner)".into(),
@@ -614,11 +620,17 @@ impl Command {
             Command::RendererGpu => "Renderer: GPU".into(),
             Command::ToggleShading => "Toggle Shading / Lighting".into(),
             Command::ToggleMsaa => "Toggle MSAA (4\u{d7})".into(),
-            Command::ResultMode(m) => trf!("Result View: {}", "结果视图：{}", viewport_poc::i18n::trs(m.label())),
+            Command::ResultMode(m) => trf!(
+                "Result View: {}",
+                "结果视图：{}",
+                viewport_poc::i18n::trs(m.label())
+            ),
             Command::ToggleTheme => "Toggle Light / Dark Theme".into(),
             Command::ToggleLanguage => "Language: 中文 / English".into(),
             Command::ToggleClassicChrome => "Civil NX Ribbon / Classic Menu".into(),
-            Command::OpenTable(kind) => trf!("Open {}", "打开{}", viewport_poc::i18n::trs(kind.label())),
+            Command::OpenTable(kind) => {
+                trf!("Open {}", "打开{}", viewport_poc::i18n::trs(kind.label()))
+            }
             Command::ToggleElementLabels => "Element Numbering".into(),
             Command::ToggleFullScreen => "Full Screen".into(),
             Command::ResetLayout => "Reset Layout".into(),
@@ -639,12 +651,20 @@ impl Command {
             Command::Cable(t) => t.label().into(),
             Command::General(t) => t.label().into(),
             Command::Plate(t) => t.label().into(),
-            Command::SwitchModule(m) => trf!("Switch to {} Module", "切换到{}模块", viewport_poc::i18n::trs(m.label())),
+            Command::SwitchModule(m) => trf!(
+                "Switch to {} Module",
+                "切换到{}模块",
+                viewport_poc::i18n::trs(m.label())
+            ),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
             Command::ToggleBottomDock => "Toggle Output Dock".into(),
             Command::RunAnalysis => "Run Analysis".into(),
-            Command::SolverBackend(b) => trf!("Solver Backend: {}", "求解器后端：{}", viewport_poc::i18n::trs(b.label())),
+            Command::SolverBackend(b) => trf!(
+                "Solver Backend: {}",
+                "求解器后端：{}",
+                viewport_poc::i18n::trs(b.label())
+            ),
             Command::SelectAll => "Select All Visible".into(),
             Command::Select(t) => t.label().into(),
             Command::SnapView(c) => c.label().into(),
@@ -722,9 +742,12 @@ impl Command {
                 CommandCategory::Panel
             }
             Command::RunAnalysis | Command::SolverBackend(_) => CommandCategory::Analysis,
-            Command::SelectAll | Command::Select(_) | Command::BatchModify => CommandCategory::Selection,
+            Command::SelectAll | Command::Select(_) | Command::BatchModify => {
+                CommandCategory::Selection
+            }
             Command::SnapView(
-                super::nx::snapview::SvCmd::SelectPrevious | super::nx::snapview::SvCmd::ToggleCrossing,
+                super::nx::snapview::SvCmd::SelectPrevious
+                | super::nx::snapview::SvCmd::ToggleCrossing,
             ) => CommandCategory::Selection,
             Command::SnapView(_) => CommandCategory::View,
             Command::Results(_) => CommandCategory::View,
@@ -832,7 +855,9 @@ impl ViewportApp {
             | Command::Loads(_)
             | Command::Dynamics(_)
             | Command::Moving(_) => self.project.model.is_none().then_some("No model loaded"),
-            Command::General(t) if !t.is_wizard() => self.project.model.is_none().then_some("No model loaded"),
+            Command::General(t) if !t.is_wizard() => {
+                self.project.model.is_none().then_some("No model loaded")
+            }
             Command::Plate(_) => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::SnapView(c) => self.sv_command_enabled(c).err(),
@@ -869,7 +894,8 @@ impl ViewportApp {
     pub(crate) fn execute_command(&mut self, cmd: Command, ctx: &egui::Context) {
         if let Some(reason) = self.command_disabled_reason(cmd) {
             self.messages.push(AppMessage::warning(trf!(
-                "{} \u{2014} unavailable: {}", "{} — 不可用：{}",
+                "{} \u{2014} unavailable: {}",
+                "{} — 不可用：{}",
                 viewport_poc::i18n::trs(cmd.label()),
                 viewport_poc::i18n::tr(reason)
             )));
@@ -948,9 +974,9 @@ impl ViewportApp {
             }
             Command::RendererGpu => {
                 if !gl_renderer::set_mode(RenderMode::Gpu) {
-                    self.messages.push(AppMessage::error(
-                        tr("GPU renderer unavailable \u{2014} see Messages"),
-                    ));
+                    self.messages.push(AppMessage::error(tr(
+                        "GPU renderer unavailable \u{2014} see Messages",
+                    )));
                 }
             }
             Command::ToggleShading => {

@@ -35,8 +35,8 @@ use super::module::WorkModule;
 use super::theme::{self, TextPalette};
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// Tabs available in the bottom output dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -142,78 +142,83 @@ pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     // GUI optimisation round: drawn inside an egui_dock tab (`ui::dock`).
     (|ui: &mut egui::Ui| {
-            ui.horizontal(|ui| {
-                ui.set_min_height(theme::ROW_HEIGHT);
-                // The Table is its own dock tab now (`ui::dock::Pane::Table`).
-                for tab in BottomTab::ALL.into_iter().filter(|t| *t != BottomTab::Table) {
-                    let label = match tab {
-                        BottomTab::Problems => trf!("Problems ({})", "问题（{}）", problem_count(app)),
-                        BottomTab::History => trf!("History ({})", "历史（{}）", app.history.undo_depth()),
-                        _ => viewport_poc::i18n::tr(tab.label()).to_string(),
-                    };
-                    let selected = app.bottom_tab == tab
-                        || (tab == BottomTab::Problems && app.bottom_tab == BottomTab::Table);
-                    let response = icons::icon_text_button(ui, tab.icon(), &label, selected, true);
-                    if response.clicked() {
-                        app.bottom_tab = tab;
+        ui.horizontal(|ui| {
+            ui.set_min_height(theme::ROW_HEIGHT);
+            // The Table is its own dock tab now (`ui::dock::Pane::Table`).
+            for tab in BottomTab::ALL
+                .into_iter()
+                .filter(|t| *t != BottomTab::Table)
+            {
+                let label = match tab {
+                    BottomTab::Problems => trf!("Problems ({})", "问题（{}）", problem_count(app)),
+                    BottomTab::History => {
+                        trf!("History ({})", "历史（{}）", app.history.undo_depth())
                     }
-                    if response.hovered() {
-                        response.on_hover_text(trs(tab_hint(tab)));
-                    }
+                    _ => viewport_poc::i18n::tr(tab.label()).to_string(),
+                };
+                let selected = app.bottom_tab == tab
+                    || (tab == BottomTab::Problems && app.bottom_tab == BottomTab::Table);
+                let response = icons::icon_text_button(ui, tab.icon(), &label, selected, true);
+                if response.clicked() {
+                    app.bottom_tab = tab;
                 }
-                // Per-tab clear action (Problems / Solver Log only).
-                match app.bottom_tab {
-                    BottomTab::Problems if problem_count(app) > 0 => {
-                        ui.separator();
-                        if ui
-                            .button(tr("Clear"))
-                            .on_hover_text(tr("Clear warning / error messages"))
-                            .clicked()
-                        {
-                            app.messages.retain(|m| !is_problem(m));
-                        }
-                    }
-                    BottomTab::SolverLog => {
-                        ui.separator();
-                        if ui
-                            .button(tr("Clear"))
-                            .on_hover_text(tr("Clear informational messages"))
-                            .clicked()
-                        {
-                            app.messages.retain(|m| is_problem(m));
-                        }
-                    }
-                    _ => {}
+                if response.hovered() {
+                    response.on_hover_text(trs(tab_hint(tab)));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            }
+            // Per-tab clear action (Problems / Solver Log only).
+            match app.bottom_tab {
+                BottomTab::Problems if problem_count(app) > 0 => {
+                    ui.separator();
                     if ui
-                        .button(tr("\u{25bc} Hide"))
-                        .on_hover_text(tr("Hide the Output dock (Ctrl+M)"))
+                        .button(tr("Clear"))
+                        .on_hover_text(tr("Clear warning / error messages"))
                         .clicked()
                     {
-                        app.bottom_dock_collapsed = true;
+                        app.messages.retain(|m| !is_problem(m));
                     }
-                });
+                }
+                BottomTab::SolverLog => {
+                    ui.separator();
+                    if ui
+                        .button(tr("Clear"))
+                        .on_hover_text(tr("Clear informational messages"))
+                        .clicked()
+                    {
+                        app.messages.retain(|m| is_problem(m));
+                    }
+                }
+                _ => {}
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button(tr("\u{25bc} Hide"))
+                    .on_hover_text(tr("Hide the Output dock (Ctrl+M)"))
+                    .clicked()
+                {
+                    app.bottom_dock_collapsed = true;
+                }
             });
-            ui.separator();
+        });
+        ui.separator();
 
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| match app.bottom_tab {
-                    BottomTab::Problems | BottomTab::Table => problems_view(app, ui),
-                    BottomTab::SolverLog => solver_log_view(app, ui),
-                    BottomTab::History => history_view(app, ui),
-                });
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| match app.bottom_tab {
+                BottomTab::Problems | BottomTab::Table => problems_view(app, ui),
+                BottomTab::SolverLog => solver_log_view(app, ui),
+                BottomTab::History => history_view(app, ui),
+            });
 
-            // Publish the live dock height for layout-preset persistence
-            // (Phase P7-3 C2).  `ui.max_rect()` is the dock's *inner* rect;
-            // add the frame's inner margin back to recover the outer height.
-            let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
-            layout::publish_dock_height(
-                &ctx,
-                ui.max_rect().height() + (margin.top + margin.bottom) as f32,
-            );
-        })(ui);
+        // Publish the live dock height for layout-preset persistence
+        // (Phase P7-3 C2).  `ui.max_rect()` is the dock's *inner* rect;
+        // add the frame's inner margin back to recover the outer height.
+        let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
+        layout::publish_dock_height(
+            &ctx,
+            ui.max_rect().height() + (margin.top + margin.bottom) as f32,
+        );
+    })(ui);
 }
 
 /// Tooltip for a dock tab button.
@@ -299,7 +304,8 @@ fn history_view(app: &ViewportApp, ui: &mut egui::Ui) {
 
     ui.label(
         theme::small(trf!(
-            "{} committed edit(s) \u{b7} {} undo available \u{b7} Ctrl+Z / Ctrl+Y", "已提交 {} 次编辑 · 可撤销 {} 次 · Ctrl+Z / Ctrl+Y",
+            "{} committed edit(s) \u{b7} {} undo available \u{b7} Ctrl+Z / Ctrl+Y",
+            "已提交 {} 次编辑 · 可撤销 {} 次 · Ctrl+Z / Ctrl+Y",
             undo.len(),
             app.history.undo_depth()
         ))
@@ -340,7 +346,11 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ui.label(theme::body(trf!("Nodes: {}", "节点：{}", m.n_nodes())));
                 ui.label(theme::body(trf!("Members: {}", "构件：{}", m.n_members())));
                 if !m.plates().plates.is_empty() {
-                    ui.label(theme::body(trf!("Plates: {}", "板单元：{}", m.plates().plates.len())));
+                    ui.label(theme::body(trf!(
+                        "Plates: {}",
+                        "板单元：{}",
+                        m.plates().plates.len()
+                    )));
                 }
             }
             match app.project.analysis_status() {
@@ -392,7 +402,8 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
         ui.separator();
         ui.label(theme::body(trf!(
-            "Module: {}", "模块：{}",
+            "Module: {}",
+            "模块：{}",
             viewport_poc::i18n::tr(WorkModule::label(app.module))
         )));
         ui.separator();
@@ -422,15 +433,39 @@ fn selection_summary(selection: &SelectionSet) -> String {
             let mut parts = Vec::new();
             let n = selection.node_count();
             if n > 0 {
-                parts.push(trf!("{n} node{}", "{n} 个节点{}", if n == 1 || viewport_poc::i18n::is_zh() { "" } else { "s" }));
+                parts.push(trf!(
+                    "{n} node{}",
+                    "{n} 个节点{}",
+                    if n == 1 || viewport_poc::i18n::is_zh() {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ));
             }
             let m = selection.member_count();
             if m > 0 {
-                parts.push(trf!("{m} member{}", "{m} 个构件{}", if m == 1 || viewport_poc::i18n::is_zh() { "" } else { "s" }));
+                parts.push(trf!(
+                    "{m} member{}",
+                    "{m} 个构件{}",
+                    if m == 1 || viewport_poc::i18n::is_zh() {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ));
             }
             let p = selection.plate_count();
             if p > 0 {
-                parts.push(trf!("{p} plate{}", "{p} 个板单元{}", if p == 1 || viewport_poc::i18n::is_zh() { "" } else { "s" }));
+                parts.push(trf!(
+                    "{p} plate{}",
+                    "{p} 个板单元{}",
+                    if p == 1 || viewport_poc::i18n::is_zh() {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ));
             }
             trf!("Selection: {}", "选择：{}", parts.join(", "))
         }
@@ -534,5 +569,4 @@ mod tests {
             assert_eq!(app.bottom_tab, tab);
         }
     }
-
 }

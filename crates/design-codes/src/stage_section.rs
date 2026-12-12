@@ -90,7 +90,11 @@ fn ngon(cx: f64, cy: f64, d: f64) -> Polygon {
     const N: usize = 24;
     let t = std::f64::consts::TAU / N as f64;
     let r = d / 2.0 * (std::f64::consts::PI / (0.5 * N as f64 * t.sin())).sqrt();
-    Polygon::new((0..N).map(|k| Point::new(cx + r * (k as f64 * t).cos(), cy + r * (k as f64 * t).sin())).collect())
+    Polygon::new(
+        (0..N)
+            .map(|k| Point::new(cx + r * (k as f64 * t).cos(), cy + r * (k as f64 * t).sin()))
+            .collect(),
+    )
 }
 
 fn square(cx: f64, cy: f64, area: f64) -> Polygon {
@@ -177,7 +181,13 @@ pub fn stage_props(
     let mut steel = |y: f64, area: f64, alpha: f64| -> Result<(), String> {
         if area > 0.0 && alpha > 1.0 {
             let m = Material::new(alpha - 1.0, 0.3, 7850.0, "steel");
-            comps.push(CompositeComponent::new(Section::new(square(inside_x(sec, y), y, area), Vec::new()), m).map_err(|e| format!("{e:?}"))?);
+            comps.push(
+                CompositeComponent::new(
+                    Section::new(square(inside_x(sec, y), y, area), Vec::new()),
+                    m,
+                )
+                .map_err(|e| format!("{e:?}"))?,
+            );
         }
         Ok(())
     };
@@ -189,8 +199,15 @@ pub fn stage_props(
             steel(d.y, d.ap, d.alpha_ep)?;
         }
     }
-    let res = ElasticComposite::new(comps).map_err(|e| format!("{e:?}"))?.analyze(&concrete).map_err(|e| format!("{e:?}"))?;
-    let (mut a, mut sy, mut iyy) = (res.area, res.area * res.centroid.y, res.ix + res.area * res.centroid.y * res.centroid.y);
+    let res = ElasticComposite::new(comps)
+        .map_err(|e| format!("{e:?}"))?
+        .analyze(&concrete)
+        .map_err(|e| format!("{e:?}"))?;
+    let (mut a, mut sy, mut iyy) = (
+        res.area,
+        res.area * res.centroid.y,
+        res.ix + res.area * res.centroid.y * res.centroid.y,
+    );
     for d in &algebraic {
         let ad = std::f64::consts::PI * d.d * d.d / 4.0;
         a -= ad;
@@ -202,7 +219,10 @@ pub fn stage_props(
     props.area = a;
     props.yc = yc;
     props.inertia = iyy - a * yc * yc;
-    Ok(StageProps { props, ducts_algebraic: algebraic.len() })
+    Ok(StageProps {
+        props,
+        ducts_algebraic: algebraic.len(),
+    })
 }
 
 /// Fibre stress (compression +) at height `y` of the axial force `nc`
@@ -225,7 +245,12 @@ mod tests {
     fn rectangle_one_duct_one_tendon_matches_hand_calc() {
         let sec = DesignSection::rectangle(400.0, 800.0);
         let alpha = 195_000.0 / 34_500.0;
-        let duct = DuctAt { y: 100.0, d: 80.0, ap: 1000.0, alpha_ep: alpha };
+        let duct = DuctAt {
+            y: 100.0,
+            d: 80.0,
+            ap: 1000.0,
+            alpha_ep: alpha,
+        };
         let (b, h) = (400.0_f64, 800.0_f64);
         let (ag, yg, ig) = (b * h, h / 2.0, b * h.powi(3) / 12.0);
         // Net: deduct the 24-gon of circle area (its own I ≈ A d²/16 + tiny
@@ -240,32 +265,56 @@ mod tests {
         let i_n = ig + ag * (yg - yn).powi(2) - (i_poly + ad * (100.0 - yn).powi(2));
         let net = stage_props(&sec, &[duct], &[], false).unwrap();
         assert_eq!(net.ducts_algebraic, 0);
-        assert!((net.props.area - an).abs() / an < 1e-12, "{} {an}", net.props.area);
+        assert!(
+            (net.props.area - an).abs() / an < 1e-12,
+            "{} {an}",
+            net.props.area
+        );
         assert!((net.props.yc - yn).abs() < 1e-9, "{} {yn}", net.props.yc);
-        assert!((net.props.inertia - i_n).abs() / i_n < 1e-12, "{} {i_n}", net.props.inertia);
+        assert!(
+            (net.props.inertia - i_n).abs() / i_n < 1e-12,
+            "{} {i_n}",
+            net.props.inertia
+        );
         // Transformed: gross + (αEp − 1)·Ap at y = 100 (square of side √Ap).
         let at = (alpha - 1.0) * 1000.0;
         let a0 = ag + at;
         let y0 = (ag * yg + at * 100.0) / a0;
-        let i0 = ig + ag * (yg - y0).powi(2) + at * (100.0 - y0).powi(2) + (alpha - 1.0) * 1000.0 * 1000.0 / 12.0;
+        let i0 = ig
+            + ag * (yg - y0).powi(2)
+            + at * (100.0 - y0).powi(2)
+            + (alpha - 1.0) * 1000.0 * 1000.0 / 12.0;
         let tr = stage_props(&sec, &[duct], &[], true).unwrap();
         assert!((tr.props.area - a0).abs() / a0 < 1e-12);
         assert!((tr.props.yc - y0).abs() < 1e-9);
-        assert!((tr.props.inertia - i0).abs() / i0 < 1e-12, "{} {i0}", tr.props.inertia);
+        assert!(
+            (tr.props.inertia - i0).abs() / i0 < 1e-12,
+            "{} {i0}",
+            tr.props.inertia
+        );
         // Readable magnitudes (report): An, yn, In, A0, y0, I0.
-        eprintln!("An {an:.1} yn {yn:.4} In {i_n:.6e} | A0 {a0:.1} y0 {y0:.4} I0 {i0:.6e} | Ig {ig:.6e}");
+        eprintln!(
+            "An {an:.1} yn {yn:.4} In {i_n:.6e} | A0 {a0:.1} y0 {y0:.4} I0 {i0:.6e} | Ig {ig:.6e}"
+        );
     }
 
     #[test]
     fn rebar_is_transformed_in_both_and_fibre_on_gross_is_exact() {
         let sec = DesignSection::rectangle(300.0, 600.0);
         let g = sec.gross();
-        let r = [RebarAt { y: 50.0, area: 1500.0, alpha_es: 2.0e5 / 3.45e4 }];
+        let r = [RebarAt {
+            y: 50.0,
+            area: 1500.0,
+            alpha_es: 2.0e5 / 3.45e4,
+        }];
         let n = stage_props(&sec, &[], &r, false).unwrap().props;
         let t = stage_props(&sec, &[], &r, true).unwrap().props;
         assert!((n.area - t.area).abs() < 1e-9 && n.area > g.area);
         for &(nc, m, y) in &[(1.0e6, 2.0e8, 600.0), (-3.0e5, -1.0e8, 0.0)] {
-            assert_eq!(fibre_on(&g, &g, nc, m, y), nc / g.area + m * (y - g.yc) / g.inertia);
+            assert_eq!(
+                fibre_on(&g, &g, nc, m, y),
+                nc / g.area + m * (y - g.yc) / g.inertia
+            );
         }
     }
 
@@ -273,8 +322,18 @@ mod tests {
     fn box_ducts_are_cut_in_the_webs() {
         // 2000 × 1200 box, 200 walls; four ducts at y = 600 (two per web).
         let mut sec = DesignSection::rectangle(2000.0, 1200.0);
-        sec.holes.push(vec![[200.0, 200.0], [1800.0, 200.0], [1800.0, 1000.0], [200.0, 1000.0]]);
-        let d = DuctAt { y: 600.0, d: 70.0, ap: 1260.0, alpha_ep: 5.65 };
+        sec.holes.push(vec![
+            [200.0, 200.0],
+            [1800.0, 200.0],
+            [1800.0, 1000.0],
+            [200.0, 1000.0],
+        ]);
+        let d = DuctAt {
+            y: 600.0,
+            d: 70.0,
+            ap: 1260.0,
+            alpha_ep: 5.65,
+        };
         let net = stage_props(&sec, &[d, d, d, d], &[], false).unwrap();
         assert_eq!(net.ducts_algebraic, 0);
         let g = sec.gross();

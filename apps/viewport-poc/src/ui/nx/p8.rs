@@ -28,8 +28,8 @@ use super::p2::fmt_num;
 use super::p7::{CompSel, comp_editor, ids_to_text, parse_ids};
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// P8 tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,7 +189,12 @@ pub(crate) fn xy_plot(
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
-    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        rect,
+        2.0,
+        egui::Stroke::new(1.0_f32, vis.weak_text_color()),
+        egui::StrokeKind::Inside,
+    );
     let pts: Vec<&[f64; 2]> = series.iter().flat_map(|s| s.2.iter()).collect();
     if pts.len() < 2 {
         return;
@@ -291,9 +296,9 @@ impl ViewportApp {
         };
         d.load_selection();
         if tool == StageTool::History && self.project.analysis_status() != AnalysisStatus::Current {
-            self.messages.push(AppMessage::info(
-                tr("Run the analysis to see construction-stage results."),
-            ));
+            self.messages.push(AppMessage::info(tr(
+                "Run the analysis to see construction-stage results.",
+            )));
         }
         self.p8.draft = Some(d);
     }
@@ -602,9 +607,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }) {
             Ok(()) => {
                 let data = d.data.clone();
-                if app.commit_prop(trf!("{}: applied", "{}：已应用", viewport_poc::i18n::trs(d.tool.label())), |m| {
-                    m.edit_loads(|l| l.stage = data)
-                }) {
+                if app.commit_prop(
+                    trf!(
+                        "{}: applied",
+                        "{}：已应用",
+                        viewport_poc::i18n::trs(d.tool.label())
+                    ),
+                    |m| m.edit_loads(|l| l.stage = data),
+                ) {
                     d.error = None;
                 }
             }
@@ -646,7 +656,10 @@ fn stages_ui(
             d.sel = d.sel.saturating_sub(1);
             d.load_selection();
         }
-        if ui.add_enabled(d.sel > 0, egui::Button::new(tr("Up"))).clicked() {
+        if ui
+            .add_enabled(d.sel > 0, egui::Button::new(tr("Up")))
+            .clicked()
+        {
             let _ = d.store_text();
             d.data.stages.swap(d.sel, d.sel - 1);
             d.sel -= 1;
@@ -808,7 +821,8 @@ fn stages_ui(
         if let Some(&step) = lasts.get(sel)
             && ui
                 .button(trf!(
-                    "Show results at the end of {}", "在 {} 结束时显示结果",
+                    "Show results at the end of {}",
+                    "在 {} 结束时显示结果",
                     r.stage_names.get(sel).cloned().unwrap_or_default()
                 ))
                 .clicked()
@@ -866,7 +880,11 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
             .selected_text(trs(t.code.label()))
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut t.code, TdCode::Jtg3362, trs(TdCode::Jtg3362.label()));
-                ui.selectable_value(&mut t.code, TdCode::CebFip1990, trs(TdCode::CebFip1990.label()));
+                ui.selectable_value(
+                    &mut t.code,
+                    TdCode::CebFip1990,
+                    trs(TdCode::CebFip1990.label()),
+                );
             });
     });
     egui::Grid::new("p8_td_main")
@@ -954,12 +972,18 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
             .map(|(m, _)| *m)
             .collect();
         let mut seen: Vec<(String, f64)> = Vec::new();
-        for m in model.members().iter().filter(|m| m.material.is_some_and(|x| linked.contains(&x.0))) {
+        for m in model
+            .members()
+            .iter()
+            .filter(|m| m.material.is_some_and(|x| linked.contains(&x.0)))
+        {
             let name = m
                 .section_id
                 .and_then(|s| model.section_prop(s))
                 .map_or("(no section)".to_string(), |s| s.name.clone());
-            let h = viewport_poc::psc_design::member_notional_size(model, m, t.inner_perimeter_factor).unwrap_or(t.h_mm);
+            let h =
+                viewport_poc::psc_design::member_notional_size(model, m, t.inner_perimeter_factor)
+                    .unwrap_or(t.h_mm);
             if !seen.iter().any(|(n, _)| *n == name) {
                 seen.push((name, h));
             }
@@ -1258,7 +1282,10 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
                     ui,
                     &prov,
                     "time_ratio",
-                    &trf!("σl5 development at {dd} d (Table C.3.1)", "{dd} d 时 σl5 发展系数（表 C.3.1）"),
+                    &trf!(
+                        "σl5 development at {dd} d (Table C.3.1)",
+                        "{dd} d 时 σl5 发展系数（表 C.3.1）"
+                    ),
                     &mut t.relax_time_ratio[k],
                     def.relax_time_ratio[k],
                 );
@@ -1309,7 +1336,8 @@ fn tendon_property_ui(ui: &mut egui::Ui, d: &mut CsDraft) {
         ui.add(egui::DragValue::new(&mut t.batches).range(1..=50));
     });
     ui.label(theme::small(trf!(
-        "σcon = {:.1} MPa (limit 0.75·fpk = {:.1}, +0.05·fpk with overstress, §6.1.4)", "σcon = {:.1} MPa（限值 0.75·fpk = {:.1}，超张拉时 +0.05·fpk，§6.1.4）",
+        "σcon = {:.1} MPa (limit 0.75·fpk = {:.1}, +0.05·fpk with overstress, §6.1.4)",
+        "σcon = {:.1} MPa（限值 0.75·fpk = {:.1}，超张拉时 +0.05·fpk，§6.1.4）",
         t.sigma_con(),
         0.75 * t.fpk
     )));
@@ -1417,14 +1445,20 @@ fn tendon_profile_ui(
         if ui
             .add_enabled(
                 !sel_members.is_empty(),
-                egui::Button::new(trf!("Use selection ({})", "使用选择集（{}）", sel_members.len())),
+                egui::Button::new(trf!(
+                    "Use selection ({})",
+                    "使用选择集（{}）",
+                    sel_members.len()
+                )),
             )
             .clicked()
         {
             d.ids_text = ids_to_text(sel_members);
         }
     });
-    ui.label(tr("Profile points: x along the chain (m), eccentricity e (m) per line"));
+    ui.label(tr(
+        "Profile points: x along the chain (m), eccentricity e (m) per line",
+    ));
     ui.add(egui::TextEdit::multiline(&mut d.points_text).desired_rows(4));
     // Live preview of the profile.
     let mut preview = t.clone();
@@ -1479,9 +1513,9 @@ fn tendon_profile_ui(
             .filter(|q| q.tendon == t.name)
             .collect();
         if !rows.is_empty() {
-            ui.label(theme::small(
-                tr("Tendon loss table (MPa) — see also Tables → Tendon Loss:"),
-            ));
+            ui.label(theme::small(tr(
+                "Tendon loss table (MPa) — see also Tables → Tendon Loss:",
+            )));
             egui::ScrollArea::vertical()
                 .id_salt("p8_loss")
                 .max_height(140.0)
@@ -1549,9 +1583,9 @@ fn history_ui(
 ) {
     comp_editor(ui, "p8_hist", &mut d.comp);
     let Some(r) = res else {
-        ui.label(theme::small(
-            tr("No construction-stage result: define stages and run the analysis."),
-        ));
+        ui.label(theme::small(tr(
+            "No construction-stage result: define stages and run the analysis.",
+        )));
         return;
     };
     let Some(rc) = d.comp.resolve(model) else {
@@ -1585,7 +1619,11 @@ fn history_ui(
                     r.stage_names.get(k).cloned().unwrap_or_default(),
                     fmt_num(v)
                 ))
-                .on_hover_text(trf!("t = {:.1} d — click to display", "t = {:.1} d — 点击显示", steps[i].time))
+                .on_hover_text(trf!(
+                    "t = {:.1} d — click to display",
+                    "t = {:.1} d — 点击显示",
+                    steps[i].time
+                ))
                 .clicked()
             {
                 *select = Some((ActiveResult::Stage, i as u32));
@@ -1611,7 +1649,9 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
     // Active elements of the shown stage (or of the displayed stage step);
     // the slider and this overlay share `shown_stage` (results round).
     // The green / yellow outline is the C.S. option "highlight".
-    let shown = app.shown_stage().filter(|_| app.cs_view_options().highlight_new);
+    let shown = app
+        .shown_stage()
+        .filter(|_| app.cs_view_options().highlight_new);
     if let Some(si) = shown.filter(|s| *s < cs.stages.len()) {
         let active = stage_active_members(cs, model, si);
         let on = egui::Stroke::new(
@@ -1642,7 +1682,8 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             rect.left_top() + egui::vec2(12.0, 12.0),
             egui::Align2::LEFT_TOP,
             trf!(
-                "Stage {} (green: active, yellow: activated in this stage)", "施工阶段 {}（绿：已激活，黄：本阶段新激活）",
+                "Stage {} (green: active, yellow: activated in this stage)",
+                "施工阶段 {}（绿：已激活，黄：本阶段新激活）",
                 cs.stages[si].name
             ),
             font.clone(),
@@ -1672,7 +1713,9 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             let (Some(a), Some(b)) = (model.node(m.node_i), model.node(m.node_j)) else {
                 continue;
             };
-            let Some((_, y, z)) = scene.member_index(m.id).and_then(|si| scene.member_local_axes(si))
+            let Some((_, y, z)) = scene
+                .member_index(m.id)
+                .and_then(|si| scene.member_local_axes(si))
             else {
                 continue;
             };

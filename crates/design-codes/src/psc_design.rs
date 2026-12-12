@@ -26,17 +26,22 @@ use crate::time_dependent::{ParamInfo, VerificationStatus};
 
 const SRC_EN: &str = "JTG 3362-2018 (MoT English edition JTG 3362-2018(EN), xxgk.mot.gov.cn P020250113407723394396.pdf)";
 const SRC_313: &str = "JTG 3362-2018 Table 3.1.3 (fck, ftk) / 3.1.4 (fcd, ftd) / 3.1.5 (Ec)";
-const SRC_323: &str = "JTG 3362-2018 Table 3.2.2-1, 3.2.3-1 (fsk, fsd, f'sd), 3.2.3-2 (fpd, f'pd), 3.2.4 (Es, Ep)";
+const SRC_323: &str =
+    "JTG 3362-2018 Table 3.2.2-1, 3.2.3-1 (fsk, fsd, f'sd), 3.2.3-2 (fpd, f'pd), 3.2.4 (Es, Ep)";
 const SRC_512: &str = "JTG 3362-2018 §5.1.2 (γ0 = 1.1 / 1.0 / 0.9 for safety levels 1 / 2 / 3)";
 const SRC_514: &str = "JTG 3362-2018 Table 5.1.4 (β), §5.1.5 (εcu), Table 5.2.1 (ξb)";
 const SRC_529: &str = "JTG 3362-2018 §5.2.9 Eq.(5.2.9-1..3) (page image checked for the radicals)";
 const SRC_5211: &str = "JTG 3362-2018 §5.2.11 / §5.2.12 Eq.(5.2.11), (5.2.12) (page image checked)";
-const SRC_631: &str = "JTG 3362-2018 §6.3.1 Eq.(6.3.1-1..6) (normal / inclined section crack resistance)";
+const SRC_631: &str =
+    "JTG 3362-2018 §6.3.1 Eq.(6.3.1-1..6) (normal / inclined section crack resistance)";
 const SRC_642: &str = "JTG 3362-2018 Table 6.4.2 (crack width limits), §6.4.3 Eq.(6.4.3) C1/C2/C3";
 const SRC_652: &str = "JTG 3362-2018 §6.5.2 (B0 = 0.95EcI0, γ = 2S0/W0), §6.5.3 (ηθ, L/600, L/300), §6.5.4 (2.0), §6.5.5 (L/1600)";
-const SRC_715: &str = "JTG 3362-2018 §7.1.5 (0.5fck, 0.65fpk / 0.60fpk ext. / 0.75fpk bars), §7.1.6 (0.6fck, 0.5ftk)";
-const SRC_728: &str = "JTG 3362-2018 §7.2.8 (σtcc ≤ 0.70f'ck; σtct ≤ 0.70f'tk / 1.15f'tk), §7.2.4 (RC 0.80f'ck)";
-const SRC_D60: &str = "JTG D60-2015 §4.1.5 (secondary prestress effect factor) — not verified against the code text";
+const SRC_715: &str =
+    "JTG 3362-2018 §7.1.5 (0.5fck, 0.65fpk / 0.60fpk ext. / 0.75fpk bars), §7.1.6 (0.6fck, 0.5ftk)";
+const SRC_728: &str =
+    "JTG 3362-2018 §7.2.8 (σtcc ≤ 0.70f'ck; σtct ≤ 0.70f'tk / 1.15f'tk), §7.2.4 (RC 0.80f'ck)";
+const SRC_D60: &str =
+    "JTG D60-2015 §4.1.5 (secondary prestress effect factor) — not verified against the code text";
 
 // ── Materials ───────────────────────────────────────────────────────────
 
@@ -44,12 +49,20 @@ const SRC_D60: &str = "JTG D60-2015 §4.1.5 (secondary prestress effect factor) 
 pub const CONCRETE_GRADES: [f64; 12] = [
     25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0,
 ];
-const FCK: [f64; 12] = [16.7, 20.1, 23.4, 26.8, 29.6, 32.4, 35.5, 38.5, 41.5, 44.5, 47.4, 50.2];
+const FCK: [f64; 12] = [
+    16.7, 20.1, 23.4, 26.8, 29.6, 32.4, 35.5, 38.5, 41.5, 44.5, 47.4, 50.2,
+];
 // C40 ftk: the English edition prints 2.51 (same as C45, a typesetting
 // slip); the Chinese original Table 3.1.3 has 2.40.
-const FTK: [f64; 12] = [1.78, 2.01, 2.20, 2.40, 2.51, 2.65, 2.74, 2.85, 2.93, 3.00, 3.05, 3.10];
-const FCD: [f64; 12] = [11.5, 13.8, 16.1, 18.4, 20.5, 22.4, 24.4, 26.5, 28.5, 30.5, 32.4, 34.6];
-const FTD: [f64; 12] = [1.23, 1.39, 1.52, 1.65, 1.74, 1.83, 1.89, 1.96, 2.02, 2.07, 2.10, 2.14];
+const FTK: [f64; 12] = [
+    1.78, 2.01, 2.20, 2.40, 2.51, 2.65, 2.74, 2.85, 2.93, 3.00, 3.05, 3.10,
+];
+const FCD: [f64; 12] = [
+    11.5, 13.8, 16.1, 18.4, 20.5, 22.4, 24.4, 26.5, 28.5, 30.5, 32.4, 34.6,
+];
+const FTD: [f64; 12] = [
+    1.23, 1.39, 1.52, 1.65, 1.74, 1.83, 1.89, 1.96, 2.02, 2.07, 2.10, 2.14,
+];
 const EC: [f64; 12] = [
     2.80e4, 3.00e4, 3.15e4, 3.25e4, 3.35e4, 3.45e4, 3.55e4, 3.60e4, 3.65e4, 3.70e4, 3.75e4, 3.80e4,
 ];
@@ -180,7 +193,11 @@ pub enum TendonSteel {
 }
 
 impl TendonSteel {
-    pub const ALL: [TendonSteel; 3] = [TendonSteel::Strand, TendonSteel::Wire, TendonSteel::ThreadedBar];
+    pub const ALL: [TendonSteel; 3] = [
+        TendonSteel::Strand,
+        TendonSteel::Wire,
+        TendonSteel::ThreadedBar,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -193,10 +210,17 @@ impl TendonSteel {
     pub fn fpd(self, fpk: f64) -> Option<f64> {
         let rows: &[(f64, f64)] = match self {
             TendonSteel::Strand => &[(1720.0, 1170.0), (1860.0, 1260.0), (1960.0, 1330.0)],
-            TendonSteel::Wire => &[(1470.0, 1000.0), (1570.0, 1070.0), (1770.0, 1200.0), (1860.0, 1260.0)],
+            TendonSteel::Wire => &[
+                (1470.0, 1000.0),
+                (1570.0, 1070.0),
+                (1770.0, 1200.0),
+                (1860.0, 1260.0),
+            ],
             TendonSteel::ThreadedBar => &[(785.0, 650.0), (930.0, 770.0), (1080.0, 900.0)],
         };
-        rows.iter().find(|(k, _)| (k - fpk).abs() < 1e-6).map(|r| r.1)
+        rows.iter()
+            .find(|(k, _)| (k - fpk).abs() < 1e-6)
+            .map(|r| r.1)
     }
     /// f'pd (MPa).
     pub const fn fpd_c(self) -> f64 {
@@ -394,53 +418,312 @@ impl DesignCoefficients {
             source,
         };
         vec![
-            p("gamma0", "γ0 重要性系数（安全等级二级）", "", d.gamma0, v, SRC_512),
-            p("gamma_p2", "预加力次效应分项系数（承载能力）", "", d.gamma_p2, VerificationStatus::Unverified, SRC_D60),
-            p("alpha1_simple", "α1 简支 / 连续梁端支点", "", d.alpha1_simple, v, SRC_529),
-            p("alpha1_continuous", "α1 连续梁中间支点 / 悬臂", "", d.alpha1_continuous, v, SRC_529),
-            p("alpha2_psc", "α2 预应力混凝土", "", d.alpha2_psc, v, SRC_529),
-            p("alpha3_flanged", "α3 T/I 形（矩形 1.0）", "", d.alpha3_flanged, v, SRC_529),
-            p("vcs_coef", "Vcs 系数 0.45×10^-3", "", d.vcs_coef, v, SRC_529),
-            p("vcs_p_factor", "(2+0.6P) 中 0.6", "", d.vcs_p_factor, v, SRC_529),
-            p("vcs_rho_pv_factor", "0.6ρpv·fpv 中 0.6", "", d.vcs_rho_pv_factor, v, SRC_529),
+            p(
+                "gamma0",
+                "γ0 重要性系数（安全等级二级）",
+                "",
+                d.gamma0,
+                v,
+                SRC_512,
+            ),
+            p(
+                "gamma_p2",
+                "预加力次效应分项系数（承载能力）",
+                "",
+                d.gamma_p2,
+                VerificationStatus::Unverified,
+                SRC_D60,
+            ),
+            p(
+                "alpha1_simple",
+                "α1 简支 / 连续梁端支点",
+                "",
+                d.alpha1_simple,
+                v,
+                SRC_529,
+            ),
+            p(
+                "alpha1_continuous",
+                "α1 连续梁中间支点 / 悬臂",
+                "",
+                d.alpha1_continuous,
+                v,
+                SRC_529,
+            ),
+            p(
+                "alpha2_psc",
+                "α2 预应力混凝土",
+                "",
+                d.alpha2_psc,
+                v,
+                SRC_529,
+            ),
+            p(
+                "alpha3_flanged",
+                "α3 T/I 形（矩形 1.0）",
+                "",
+                d.alpha3_flanged,
+                v,
+                SRC_529,
+            ),
+            p(
+                "vcs_coef",
+                "Vcs 系数 0.45×10^-3",
+                "",
+                d.vcs_coef,
+                v,
+                SRC_529,
+            ),
+            p(
+                "vcs_p_factor",
+                "(2+0.6P) 中 0.6",
+                "",
+                d.vcs_p_factor,
+                v,
+                SRC_529,
+            ),
+            p(
+                "vcs_rho_pv_factor",
+                "0.6ρpv·fpv 中 0.6",
+                "",
+                d.vcs_rho_pv_factor,
+                v,
+                SRC_529,
+            ),
             p("p_max", "P 上限 2.5", "", d.p_max, v, SRC_529),
-            p("vsb_coef", "Vsb / Vpb 系数 0.75×10^-3", "", d.vsb_coef, v, SRC_529),
-            p("upper_coef", "截面上限 0.51×10^-3√fcu,k·b·h0", "", d.upper_coef, v, SRC_5211),
-            p("lower_coef", "免算下限 0.50×10^-3α2·ftd·b·h0", "", d.lower_coef, v, SRC_5211),
-            p("lower_slab_factor", "板式受弯构件下限放大 1.25", "", d.lower_slab_factor, v, SRC_5211),
-            p("full_precast", "全预应力 预制 σst−0.85σpc≤0", "", d.full_precast, v, SRC_631),
-            p("full_cip", "全预应力 现浇/分段 σst−0.80σpc≤0", "", d.full_cip, v, SRC_631),
-            p("type_a_ftk", "A 类 σst−σpc≤0.7ftk", "", d.type_a_ftk, v, SRC_631),
-            p("tp_full_precast", "全预应力 预制 σtp≤0.6ftk", "", d.tp_full_precast, v, SRC_631),
-            p("tp_full_cip", "全预应力 现浇 σtp≤0.4ftk", "", d.tp_full_cip, v, SRC_631),
-            p("tp_ab_precast", "A/B 类 预制 σtp≤0.7ftk", "", d.tp_ab_precast, v, SRC_631),
-            p("tp_ab_cip", "A/B 类 现浇 σtp≤0.5ftk", "", d.tp_ab_cip, v, SRC_631),
+            p(
+                "vsb_coef",
+                "Vsb / Vpb 系数 0.75×10^-3",
+                "",
+                d.vsb_coef,
+                v,
+                SRC_529,
+            ),
+            p(
+                "upper_coef",
+                "截面上限 0.51×10^-3√fcu,k·b·h0",
+                "",
+                d.upper_coef,
+                v,
+                SRC_5211,
+            ),
+            p(
+                "lower_coef",
+                "免算下限 0.50×10^-3α2·ftd·b·h0",
+                "",
+                d.lower_coef,
+                v,
+                SRC_5211,
+            ),
+            p(
+                "lower_slab_factor",
+                "板式受弯构件下限放大 1.25",
+                "",
+                d.lower_slab_factor,
+                v,
+                SRC_5211,
+            ),
+            p(
+                "full_precast",
+                "全预应力 预制 σst−0.85σpc≤0",
+                "",
+                d.full_precast,
+                v,
+                SRC_631,
+            ),
+            p(
+                "full_cip",
+                "全预应力 现浇/分段 σst−0.80σpc≤0",
+                "",
+                d.full_cip,
+                v,
+                SRC_631,
+            ),
+            p(
+                "type_a_ftk",
+                "A 类 σst−σpc≤0.7ftk",
+                "",
+                d.type_a_ftk,
+                v,
+                SRC_631,
+            ),
+            p(
+                "tp_full_precast",
+                "全预应力 预制 σtp≤0.6ftk",
+                "",
+                d.tp_full_precast,
+                v,
+                SRC_631,
+            ),
+            p(
+                "tp_full_cip",
+                "全预应力 现浇 σtp≤0.4ftk",
+                "",
+                d.tp_full_cip,
+                v,
+                SRC_631,
+            ),
+            p(
+                "tp_ab_precast",
+                "A/B 类 预制 σtp≤0.7ftk",
+                "",
+                d.tp_ab_precast,
+                v,
+                SRC_631,
+            ),
+            p(
+                "tp_ab_cip",
+                "A/B 类 现浇 σtp≤0.5ftk",
+                "",
+                d.tp_ab_cip,
+                v,
+                SRC_631,
+            ),
             p("c1_deformed", "C1 带肋钢筋", "", d.c1_deformed, v, SRC_642),
             p("c1_plain", "C1 光圆钢筋", "", d.c1_plain, v, SRC_642),
-            p("c2_coef", "C2 = 1 + 0.5Ml/Ms 中 0.5", "", d.c2_coef, v, SRC_642),
+            p(
+                "c2_coef",
+                "C2 = 1 + 0.5Ml/Ms 中 0.5",
+                "",
+                d.c2_coef,
+                v,
+                SRC_642,
+            ),
             p("c3_flexure", "C3 受弯构件", "", d.c3_flexure, v, SRC_642),
-            p("c3_slab", "C3 钢筋混凝土板式受弯", "", d.c3_slab, v, SRC_642),
+            p(
+                "c3_slab",
+                "C3 钢筋混凝土板式受弯",
+                "",
+                d.c3_slab,
+                v,
+                SRC_642,
+            ),
             p("cover_max", "c ≤ 50 mm", "mm", d.cover_max, v, SRC_642),
             p("rho_te_min", "ρte 下限 0.01", "", d.rho_te_min, v, SRC_642),
             p("z_coef", "z = 0.87h0（RC σss）", "", d.z_coef, v, SRC_642),
             p("b0_factor", "B0 = 0.95EcI0", "", d.b0_factor, v, SRC_652),
-            p("camber_factor", "预加力反拱长期系数 2.0", "", d.camber_factor, v, SRC_652),
+            p(
+                "camber_factor",
+                "预加力反拱长期系数 2.0",
+                "",
+                d.camber_factor,
+                v,
+                SRC_652,
+            ),
             p("span_limit", "挠度限值 L/600", "", d.span_limit, v, SRC_652),
-            p("cantilever_limit", "悬臂端 L/300", "", d.cantilever_limit, v, SRC_652),
-            p("rc_no_precamber", "RC 免设预拱 L/1600", "", d.rc_no_precamber, v, SRC_652),
-            p("conc_service", "σkc+σpt ≤ 0.5fck", "", d.conc_service, v, SRC_715),
-            p("tendon_strand_service", "钢绞线/钢丝 σpe+σp ≤ 0.65fpk", "", d.tendon_strand_service, v, SRC_715),
-            p("tendon_external_service", "体外束 ≤ 0.60fpk", "", d.tendon_external_service, v, SRC_715),
-            p("tendon_bar_service", "螺纹钢筋 ≤ 0.75fpk", "", d.tendon_bar_service, v, SRC_715),
-            p("principal_comp", "σcp ≤ 0.6fck", "", d.principal_comp, v, SRC_715),
-            p("stirrup_tp_ftk", "σtp ≤ 0.5ftk 仅构造箍筋", "", d.stirrup_tp_ftk, v, SRC_715),
+            p(
+                "cantilever_limit",
+                "悬臂端 L/300",
+                "",
+                d.cantilever_limit,
+                v,
+                SRC_652,
+            ),
+            p(
+                "rc_no_precamber",
+                "RC 免设预拱 L/1600",
+                "",
+                d.rc_no_precamber,
+                v,
+                SRC_652,
+            ),
+            p(
+                "conc_service",
+                "σkc+σpt ≤ 0.5fck",
+                "",
+                d.conc_service,
+                v,
+                SRC_715,
+            ),
+            p(
+                "tendon_strand_service",
+                "钢绞线/钢丝 σpe+σp ≤ 0.65fpk",
+                "",
+                d.tendon_strand_service,
+                v,
+                SRC_715,
+            ),
+            p(
+                "tendon_external_service",
+                "体外束 ≤ 0.60fpk",
+                "",
+                d.tendon_external_service,
+                v,
+                SRC_715,
+            ),
+            p(
+                "tendon_bar_service",
+                "螺纹钢筋 ≤ 0.75fpk",
+                "",
+                d.tendon_bar_service,
+                v,
+                SRC_715,
+            ),
+            p(
+                "principal_comp",
+                "σcp ≤ 0.6fck",
+                "",
+                d.principal_comp,
+                v,
+                SRC_715,
+            ),
+            p(
+                "stirrup_tp_ftk",
+                "σtp ≤ 0.5ftk 仅构造箍筋",
+                "",
+                d.stirrup_tp_ftk,
+                v,
+                SRC_715,
+            ),
             p("cs_comp", "施工 σtcc ≤ 0.70f'ck", "", d.cs_comp, v, SRC_728),
-            p("cs_comp_rc", "RC 施工 σtcc ≤ 0.80f'ck", "", d.cs_comp_rc, v, SRC_728),
-            p("cs_tens_low", "施工 σtct ≤ 0.70f'tk（配筋率 0.2%）", "", d.cs_tens_low, v, SRC_728),
-            p("cs_tens_high", "施工 σtct ≤ 1.15f'tk（配筋率 0.4%）", "", d.cs_tens_high, v, SRC_728),
-            p("cs_rho_low", "施工拉应力区配筋率 0.2%", "", d.cs_rho_low, v, SRC_728),
-            p("cs_rho_high", "施工拉应力区配筋率 0.4%", "", d.cs_rho_high, v, SRC_728),
-            p("cs_rebar", "RC 施工 σsi ≤ 0.75fsk", "", d.cs_rebar, v, SRC_728),
+            p(
+                "cs_comp_rc",
+                "RC 施工 σtcc ≤ 0.80f'ck",
+                "",
+                d.cs_comp_rc,
+                v,
+                SRC_728,
+            ),
+            p(
+                "cs_tens_low",
+                "施工 σtct ≤ 0.70f'tk（配筋率 0.2%）",
+                "",
+                d.cs_tens_low,
+                v,
+                SRC_728,
+            ),
+            p(
+                "cs_tens_high",
+                "施工 σtct ≤ 1.15f'tk（配筋率 0.4%）",
+                "",
+                d.cs_tens_high,
+                v,
+                SRC_728,
+            ),
+            p(
+                "cs_rho_low",
+                "施工拉应力区配筋率 0.2%",
+                "",
+                d.cs_rho_low,
+                v,
+                SRC_728,
+            ),
+            p(
+                "cs_rho_high",
+                "施工拉应力区配筋率 0.4%",
+                "",
+                d.cs_rho_high,
+                v,
+                SRC_728,
+            ),
+            p(
+                "cs_rebar",
+                "RC 施工 σsi ≤ 0.75fsk",
+                "",
+                d.cs_rebar,
+                v,
+                SRC_728,
+            ),
         ]
     }
 }
@@ -449,10 +732,38 @@ impl DesignCoefficients {
 pub fn material_provenance() -> Vec<ParamInfo> {
     let v = VerificationStatus::Verified;
     vec![
-        ParamInfo { key: "concrete", label: "fck/ftk/fcd/ftd/Ec C25…C80", unit: "MPa", default: 0.0, status: v, source: SRC_313 },
-        ParamInfo { key: "steel", label: "fsk/fsd/f'sd, fpd/f'pd, Es/Ep", unit: "MPa", default: 0.0, status: v, source: SRC_323 },
-        ParamInfo { key: "block", label: "β, εcu, ξb", unit: "", default: 0.0, status: v, source: SRC_514 },
-        ParamInfo { key: "source", label: "JTG 3362-2018", unit: "", default: 0.0, status: v, source: SRC_EN },
+        ParamInfo {
+            key: "concrete",
+            label: "fck/ftk/fcd/ftd/Ec C25…C80",
+            unit: "MPa",
+            default: 0.0,
+            status: v,
+            source: SRC_313,
+        },
+        ParamInfo {
+            key: "steel",
+            label: "fsk/fsd/f'sd, fpd/f'pd, Es/Ep",
+            unit: "MPa",
+            default: 0.0,
+            status: v,
+            source: SRC_323,
+        },
+        ParamInfo {
+            key: "block",
+            label: "β, εcu, ξb",
+            unit: "",
+            default: 0.0,
+            status: v,
+            source: SRC_514,
+        },
+        ParamInfo {
+            key: "source",
+            label: "JTG 3362-2018",
+            unit: "",
+            default: 0.0,
+            status: v,
+            source: SRC_EN,
+        },
     ]
 }
 
@@ -704,7 +1015,12 @@ pub struct FlexureResult {
 
 /// Normal-section flexural capacity (§5.2.2 – §5.2.4) of a polygon
 /// section; `fcd` design compressive strength, `fcu` the class (for ξb).
-pub fn flexural_capacity(sec: &DesignSection, st: &SectionSteel, fcd: f64, fcu: f64) -> FlexureResult {
+pub fn flexural_capacity(
+    sec: &DesignSection,
+    st: &SectionSteel,
+    fcd: f64,
+    fcu: f64,
+) -> FlexureResult {
     let g = sec.gross();
     let h = g.h();
     let ft = st.rebar.fsd() * st.as_t + st.fpd * st.ap_t;
@@ -753,13 +1069,18 @@ pub fn flexural_capacity(sec: &DesignSection, st: &SectionSteel, fcd: f64, fcu: 
             0.0
         }
     };
-    let x_min = if comp_p > 0.0 { 2.0 * a_c } else { 2.0 * st.a_s_c };
+    let x_min = if comp_p > 0.0 {
+        2.0 * a_c
+    } else {
+        2.0 * st.a_s_c
+    };
     let small_x = has_comp && x < x_min;
     let mu = if small_x {
         if comp_p > 0.0 {
             st.fpd * st.ap_t * (h - st.a_p - a_c) + st.rebar.fsd() * st.as_t * (h - st.a_s - a_c)
         } else {
-            st.fpd * st.ap_t * (h - st.a_p - st.a_s_c) + st.rebar.fsd() * st.as_t * (h - st.a_s - st.a_s_c)
+            st.fpd * st.ap_t * (h - st.a_p - st.a_s_c)
+                + st.rebar.fsd() * st.as_t * (h - st.a_s - st.a_s_c)
                 - comp_p * (st.a_p_c - st.a_s_c)
         }
     } else {
@@ -786,7 +1107,10 @@ pub fn flexural_capacity(sec: &DesignSection, st: &SectionSteel, fcd: f64, fcu: 
         };
         let r2 = flexural_capacity(sec, &plain, fcd, fcu);
         if r2.mu > res.mu && r2.x_ok {
-            return FlexureResult { small_x: false, ..r2 };
+            return FlexureResult {
+                small_x: false,
+                ..r2
+            };
         }
     }
     res
@@ -843,8 +1167,16 @@ pub struct ShearResult {
 pub fn shear_capacity(s: &ShearInput, c: &DesignCoefficients) -> ShearResult {
     let bh0 = s.b * s.h0;
     let p = (100.0 * s.a_long / bh0).min(c.p_max);
-    let rho_sv = if s.sv > 0.0 { s.asv / (s.sv * s.b) } else { 0.0 };
-    let rho_pv = if s.sp > 0.0 { s.apv / (s.sp * s.b) } else { 0.0 };
+    let rho_sv = if s.sv > 0.0 {
+        s.asv / (s.sv * s.b)
+    } else {
+        0.0
+    };
+    let rho_pv = if s.sp > 0.0 {
+        s.apv / (s.sp * s.b)
+    } else {
+        0.0
+    };
     let inner = (2.0 + c.vcs_p_factor * p)
         * s.fcu_k.sqrt()
         * (rho_sv * s.fsv + c.vcs_rho_pv_factor * rho_pv * s.fpv);
@@ -852,7 +1184,12 @@ pub fn shear_capacity(s: &ShearInput, c: &DesignCoefficients) -> ShearResult {
     let vsb = c.vsb_coef * s.fsd * s.asb_sin * 1e3;
     let vpb = c.vsb_coef * s.fpd * s.apb_sin * 1e3;
     let v_upper = c.upper_coef * s.fcu_k.sqrt() * bh0 * 1e3;
-    let v_lower = c.lower_coef * s.alpha2 * s.ftd * bh0 * 1e3 * if s.slab { c.lower_slab_factor } else { 1.0 };
+    let v_lower = c.lower_coef
+        * s.alpha2
+        * s.ftd
+        * bh0
+        * 1e3
+        * if s.slab { c.lower_slab_factor } else { 1.0 };
     ShearResult {
         p,
         rho_sv,
@@ -878,7 +1215,12 @@ pub enum MemberClass {
 }
 
 impl MemberClass {
-    pub const ALL: [MemberClass; 4] = [MemberClass::Full, MemberClass::TypeA, MemberClass::TypeB, MemberClass::Rc];
+    pub const ALL: [MemberClass; 4] = [
+        MemberClass::Full,
+        MemberClass::TypeA,
+        MemberClass::TypeB,
+        MemberClass::Rc,
+    ];
     pub const fn label(self) -> &'static str {
         match self {
             MemberClass::Full => "Full prestress",
@@ -903,7 +1245,11 @@ impl Check {
     /// demand / capacity (`∞` for capacity ≤ 0 with positive demand).
     pub fn ratio(&self) -> f64 {
         if self.capacity.abs() < 1e-12 {
-            if self.demand <= 1e-12 { 0.0 } else { f64::INFINITY }
+            if self.demand <= 1e-12 {
+                0.0
+            } else {
+                f64::INFINITY
+            }
         } else {
             self.demand / self.capacity
         }
@@ -930,13 +1276,31 @@ pub fn normal_crack(
     match class {
         MemberClass::Full => {
             let k = if precast { c.full_precast } else { c.full_cip };
-            (Some(Check { demand: sigma_st, capacity: k * sigma_pc }), None)
+            (
+                Some(Check {
+                    demand: sigma_st,
+                    capacity: k * sigma_pc,
+                }),
+                None,
+            )
         }
         MemberClass::TypeA => (
-            Some(Check { demand: sigma_st, capacity: sigma_pc + c.type_a_ftk * ftk }),
-            Some(Check { demand: sigma_lt, capacity: sigma_pc }),
+            Some(Check {
+                demand: sigma_st,
+                capacity: sigma_pc + c.type_a_ftk * ftk,
+            }),
+            Some(Check {
+                demand: sigma_lt,
+                capacity: sigma_pc,
+            }),
         ),
-        MemberClass::TypeB => (Some(Check { demand: sigma_st, capacity: sigma_pc }), None),
+        MemberClass::TypeB => (
+            Some(Check {
+                demand: sigma_st,
+                capacity: sigma_pc,
+            }),
+            None,
+        ),
         MemberClass::Rc => (None, None),
     }
 }
@@ -1004,7 +1368,14 @@ pub fn sigma_ss_rc(ms: f64, as_t: f64, h0: f64, c: &DesignCoefficients) -> f64 {
 
 /// Type B σss (Eq. 6.4.4-3..6): `ms_total = Ms ± Mp2`, `np0` (N), `ep`
 /// distance of Np0 from the centroid of (Ap + As) (mm), `gamma_f` = γ'f.
-pub fn sigma_ss_type_b(ms_total: f64, np0: f64, ep: f64, a_steel: f64, h0: f64, gamma_f: f64) -> f64 {
+pub fn sigma_ss_type_b(
+    ms_total: f64,
+    np0: f64,
+    ep: f64,
+    a_steel: f64,
+    h0: f64,
+    gamma_f: f64,
+) -> f64 {
     if np0 <= 0.0 {
         return ms_total / (0.87 * a_steel * h0);
     }
@@ -1041,7 +1412,10 @@ pub fn cracked_section(sec: &DesignSection, layers: &[(f64, f64, f64)]) -> (f64,
     let y_na = g.y_top - xn;
     let (a, s, i) = sec.part(y_na, true);
     let ic = i - 2.0 * y_na * s + y_na * y_na * a;
-    let isteel: f64 = layers.iter().map(|(a, d, n)| n * a * (d - xn).powi(2)).sum();
+    let isteel: f64 = layers
+        .iter()
+        .map(|(a, d, n)| n * a * (d - xn).powi(2))
+        .sum();
     (xn, ic + isteel)
 }
 
@@ -1087,7 +1461,11 @@ pub fn construction_tension_limit(rho: f64, ftk_c: f64, c: &DesignCoefficients) 
 /// ρlow (0.2 %) up to 0.70f'tk, linear to ρhigh (0.4 %) at 1.15f'tk;
 /// `None` above 1.15f'tk (not permitted).  ρ = A's / A (A'p counts for
 /// pretensioned members only).
-pub fn construction_tension_required_rho(sigma: f64, ftk_c: f64, c: &DesignCoefficients) -> Option<f64> {
+pub fn construction_tension_required_rho(
+    sigma: f64,
+    ftk_c: f64,
+    c: &DesignCoefficients,
+) -> Option<f64> {
     if sigma <= 0.0 {
         return Some(0.0);
     }

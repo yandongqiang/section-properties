@@ -73,13 +73,22 @@ impl ResponseComponent {
     /// Inverse of [`index`](Self::index).
     pub fn from_index(i: usize, n_nodes: usize) -> Self {
         if i < 6 * n_nodes {
-            Self::Displacement { node: i / 6, dof: i % 6 }
+            Self::Displacement {
+                node: i / 6,
+                dof: i % 6,
+            }
         } else if i < 12 * n_nodes {
             let k = i - 6 * n_nodes;
-            Self::Reaction { node: k / 6, dof: k % 6 }
+            Self::Reaction {
+                node: k / 6,
+                dof: k % 6,
+            }
         } else {
             let k = i - 12 * n_nodes;
-            Self::MemberForce { member: k / 12, index: k % 12 }
+            Self::MemberForce {
+                member: k / 12,
+                index: k % 12,
+            }
         }
     }
 
@@ -190,7 +199,9 @@ impl FrameModel3D {
         }
         for &m in &lane.members {
             if m >= self.members.len() {
-                return Err(FemError::InvalidInput(format!("lane element {m} out of range")));
+                return Err(FemError::InvalidInput(format!(
+                    "lane element {m} out of range"
+                )));
             }
         }
         let ends = |m: usize| (self.members[m].node_i, self.members[m].node_j);
@@ -239,7 +250,12 @@ impl FrameModel3D {
                     pa.1 + xi * (pb.1 - pa.1),
                     pa.2 + xi * (pb.2 - pa.2),
                 ];
-                out.push(LaneStation { member: m, xi, s: s0 + t * len, point });
+                out.push(LaneStation {
+                    member: m,
+                    xi,
+                    s: s0 + t * len,
+                    point,
+                });
             }
             s0 += len;
             cur = if reversed { a } else { b };
@@ -266,7 +282,9 @@ impl FrameSolver3D {
     ) -> Result<InfluenceTable, FemError> {
         let dn = norm3(load_dir);
         if dn.is_nan() || dn <= 0.0 || !dn.is_finite() || !eccentricity.is_finite() {
-            return Err(FemError::InvalidInput("invalid moving-load direction".into()));
+            return Err(FemError::InvalidInput(
+                "invalid moving-load direction".into(),
+            ));
         }
         let dir = [load_dir[0] / dn, load_dir[1] / dn, load_dir[2] / dn];
         let up = [-dir[0], -dir[1], -dir[2]];
@@ -424,15 +442,31 @@ fn locate(s: &[f64], x: f64, right: bool) -> Locate {
         let k = s.partition_point(|&v| v <= x + tol);
         if k > 0 && (s[k - 1] - x).abs() <= tol {
             // right limit at the lane end is off the lane
-            return if k == n { Locate::Outside } else { Locate::Exact(k - 1) };
+            return if k == n {
+                Locate::Outside
+            } else {
+                Locate::Exact(k - 1)
+            };
         }
-        if k == 0 || k >= n { Locate::Outside } else { Locate::Between(k) }
+        if k == 0 || k >= n {
+            Locate::Outside
+        } else {
+            Locate::Between(k)
+        }
     } else {
         let k = s.partition_point(|&v| v < x - tol);
         if k < n && (s[k] - x).abs() <= tol {
-            return if k == 0 { Locate::Outside } else { Locate::Exact(k) };
+            return if k == 0 {
+                Locate::Outside
+            } else {
+                Locate::Exact(k)
+            };
         }
-        if k == 0 || k >= n { Locate::Outside } else { Locate::Between(k) }
+        if k == 0 || k >= n {
+            Locate::Outside
+        } else {
+            Locate::Between(k)
+        }
     }
 }
 
@@ -507,7 +541,13 @@ pub struct LanePattern {
 /// Extreme of a lane load (`q` on the adverse part, `p` at the extreme
 /// ordinate).  `maximize = false` gives the minimum (most negative).
 /// Returns `(value, pattern)`; value is `0` when nothing is adverse.
-pub fn lane_load_extreme(s: &[f64], eta: &[f64], q: f64, p: f64, maximize: bool) -> (f64, LanePattern) {
+pub fn lane_load_extreme(
+    s: &[f64],
+    eta: &[f64],
+    q: f64,
+    p: f64,
+    maximize: bool,
+) -> (f64, LanePattern) {
     let sg = if maximize { 1.0 } else { -1.0 };
     let mut value = 0.0;
     let mut intervals: Vec<(f64, f64)> = Vec::new();
@@ -548,7 +588,16 @@ pub fn lane_load_extreme(s: &[f64], eta: &[f64], q: f64, p: f64, maximize: bool)
         }
     }
     value += p * best;
-    (sg * value, LanePattern { intervals, point, point_station, q, p })
+    (
+        sg * value,
+        LanePattern {
+            intervals,
+            point,
+            point_station,
+            q,
+            p,
+        },
+    )
 }
 
 impl LanePattern {
@@ -620,7 +669,14 @@ impl AxleTrain {
     }
 
     /// One-sided response (all axles take the same side limit).
-    pub fn response_side(&self, s: &[f64], eta: &[f64], front: f64, backward: bool, right: bool) -> f64 {
+    pub fn response_side(
+        &self,
+        s: &[f64],
+        eta: &[f64],
+        front: f64,
+        backward: bool,
+        right: bool,
+    ) -> f64 {
         self.positions(front, backward)
             .iter()
             .map(|&(x, p)| p * ordinate_side(s, eta, x, right))
@@ -654,7 +710,11 @@ impl AxleTrain {
                         let v = sg * self.response_side(s, eta, front, backward, right);
                         if v > best + 1e-15 * best.abs().max(1.0) {
                             best = v;
-                            pat = Some(VehiclePattern { front, backward, right });
+                            pat = Some(VehiclePattern {
+                                front,
+                                backward,
+                                right,
+                            });
                         }
                     }
                 }
@@ -680,7 +740,10 @@ pub enum MovingLoadModel {
     /// components).
     Lane { q: f64, p: f64, p_shear: f64 },
     /// Axle train.
-    Vehicle { train: AxleTrain, dirs: TravelDirection },
+    Vehicle {
+        train: AxleTrain,
+        dirs: TravelDirection,
+    },
 }
 
 /// Critical arrangement on one lane.
@@ -757,9 +820,17 @@ impl MovingCase<'_> {
     ) -> (f64, Option<LaneArrangement>) {
         match &self.model {
             MovingLoadModel::Lane { q, p, p_shear } => {
-                let pk = if ResponseComponent::from_index(c, n_nodes).is_shear() { *p_shear } else { *p };
+                let pk = if ResponseComponent::from_index(c, n_nodes).is_shear() {
+                    *p_shear
+                } else {
+                    *p
+                };
                 let (v, pat) = lane_load_extreme(s, eta, *q, pk, maximize);
-                if v == 0.0 { (0.0, None) } else { (v, Some(LaneArrangement::Lane(pat))) }
+                if v == 0.0 {
+                    (0.0, None)
+                } else {
+                    (v, Some(LaneArrangement::Lane(pat)))
+                }
             }
             MovingLoadModel::Vehicle { train, dirs } => {
                 let (v, pat) = train.extreme(s, eta, *dirs, maximize);
@@ -770,7 +841,11 @@ impl MovingCase<'_> {
 
     fn combine(&self, per_lane: &mut [(usize, f64)], maximize: bool) -> (f64, usize, f64) {
         let sg = if maximize { 1.0 } else { -1.0 };
-        per_lane.sort_by(|a, b| (sg * b.1).partial_cmp(&(sg * a.1)).unwrap_or(std::cmp::Ordering::Equal));
+        per_lane.sort_by(|a, b| {
+            (sg * b.1)
+                .partial_cmp(&(sg * a.1))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         let n = per_lane.len();
         let kmin = self.min_lanes.max(1).min(n);
         let kmax = self.max_lanes.max(kmin).min(n);
@@ -805,7 +880,10 @@ impl MovingCase<'_> {
                 let mut per: Vec<(usize, f64)> = (0..self.lanes.len())
                     .map(|l| {
                         let eta = self.lanes[l].line(c);
-                        (l, self.lane_extreme_line(&ss[l], &eta, c, n_nodes, maximize).0)
+                        (
+                            l,
+                            self.lane_extreme_line(&ss[l], &eta, c, n_nodes, maximize).0,
+                        )
                     })
                     .collect();
                 let (v, _, _) = self.combine(&mut per, maximize);
@@ -830,7 +908,11 @@ impl MovingCase<'_> {
             .take(k)
             .filter_map(|&(l, _)| arr[l].clone().map(|a| (l, a)))
             .collect();
-        CriticalArrangement { lanes, lane_factor: f, value: v * self.multiplier }
+        CriticalArrangement {
+            lanes,
+            lane_factor: f,
+            value: v * self.multiplier,
+        }
     }
 
     /// Concurrent response vector (all components) of an arrangement.
@@ -842,7 +924,9 @@ impl MovingCase<'_> {
             let s = t.s();
             let w = match (a, &self.model) {
                 (LaneArrangement::Lane(p), _) => p.weights(&s),
-                (LaneArrangement::Vehicle(p), MovingLoadModel::Vehicle { train, .. }) => train.weights(&s, *p),
+                (LaneArrangement::Vehicle(p), MovingLoadModel::Vehicle { train, .. }) => {
+                    train.weights(&s, *p)
+                }
                 _ => continue,
             };
             for (o, v) in out.iter_mut().zip(t.apply(&w)) {

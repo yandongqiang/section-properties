@@ -215,7 +215,9 @@ impl FrameSection3D {
     pub fn with_shear_areas(mut self, asy: f64, asz: f64) -> Result<Self, FemError> {
         for (label, v) in [("shear area Asy", asy), ("shear area Asz", asz)] {
             if !v.is_finite() || v < 0.0 {
-                return Err(FemError::InvalidInput(format!("{label} must be finite and ≥ 0, got {v}")));
+                return Err(FemError::InvalidInput(format!(
+                    "{label} must be finite and ≥ 0, got {v}"
+                )));
             }
         }
         self.shear = [asy, asz];
@@ -871,11 +873,7 @@ impl FrameElement3D {
     /// the released positions.  `k_local` is the **un-condensed** local
     /// stiffness (needed for `K_cr` / `K_rr`); `f` is the consistent load
     /// vector from [`FrameMemberLoad::equivalent_nodal_loads_local`].
-    pub fn condense_equivalent_loads(
-        &self,
-        f: [f64; 12],
-        k_local: &[[f64; 12]; 12],
-    ) -> [f64; 12] {
+    pub fn condense_equivalent_loads(&self, f: [f64; 12], k_local: &[[f64; 12]; 12]) -> [f64; 12] {
         let released = self.releases.released_dofs();
         if released.is_empty() {
             return f;
@@ -1514,7 +1512,9 @@ impl FrameModel3D {
     /// not finite and positive.
     pub fn scale_member_moduli(&mut self, idx: usize, factor: f64) -> Result<(), FemError> {
         if !(factor.is_finite() && factor > 0.0) {
-            return Err(FemError::InvalidInput(format!("modulus factor must be finite and > 0, got {factor}")));
+            return Err(FemError::InvalidInput(format!(
+                "modulus factor must be finite and > 0, got {factor}"
+            )));
         }
         let m = self
             .members
@@ -2874,7 +2874,11 @@ impl Taper3D {
     /// A "taper" with identical end sections (used to route shear-flexible
     /// prismatic members through the exact flexibility formulation).
     pub fn prismatic(section: FrameSection3D) -> Self {
-        Self { section_j: section, var_y: TaperVariation::Linear, var_z: TaperVariation::Linear }
+        Self {
+            section_j: section,
+            var_y: TaperVariation::Linear,
+            var_z: TaperVariation::Linear,
+        }
     }
 }
 
@@ -2934,8 +2938,14 @@ const GL8: [(f64, f64); 8] = [
 const TAPER_SEGMENTS: usize = 16;
 
 /// Composite Gauss quadrature of `f` over `[0, L]` with extra breakpoints.
-fn integrate_member<const N: usize>(L: f64, breaks: &[f64], f: impl Fn(f64) -> [f64; N]) -> [f64; N] {
-    let mut pts: Vec<f64> = (0..=TAPER_SEGMENTS).map(|k| L * k as f64 / TAPER_SEGMENTS as f64).collect();
+fn integrate_member<const N: usize>(
+    L: f64,
+    breaks: &[f64],
+    f: impl Fn(f64) -> [f64; N],
+) -> [f64; N] {
+    let mut pts: Vec<f64> = (0..=TAPER_SEGMENTS)
+        .map(|k| L * k as f64 / TAPER_SEGMENTS as f64)
+        .collect();
     for &b in breaks {
         if b > 0.0 && b < L {
             pts.push(b);
@@ -3019,7 +3029,11 @@ fn invert6(m: &[[f64; 6]; 6]) -> Result<[[f64; 6]; 6], FemError> {
 /// Exact Euler–Bernoulli stiffness of a non-prismatic member by inversion
 /// of the numerically integrated cantilever flexibility:
 /// `Kjj = F⁻¹`, `Kij = −Γ·Kjj`, `Kji = −Kjj·Γᵀ`, `Kii = Γ·Kjj·Γᵀ`.
-fn tapered_local_stiffness(si: &FrameSection3D, t: &Taper3D, L: f64) -> Result<[[f64; 12]; 12], FemError> {
+fn tapered_local_stiffness(
+    si: &FrameSection3D,
+    t: &Taper3D,
+    L: f64,
+) -> Result<[[f64; 12]; 12], FemError> {
     let kjj = invert6(&tapered_flexibility(si, t, L))?;
     let g = gamma(L);
     let mut k = [[0.0; 12]; 12];
@@ -3050,7 +3064,9 @@ fn tapered_local_stiffness(si: &FrameSection3D, t: &Taper3D, L: f64) -> Result<[
     for row in &k {
         for v in row {
             if !v.is_finite() {
-                return Err(FemError::InvalidInput("tapered stiffness is non-finite".into()));
+                return Err(FemError::InvalidInput(
+                    "tapered stiffness is non-finite".into(),
+                ));
             }
         }
     }
@@ -3473,11 +3489,21 @@ fn link_axes(pi: (f64, f64, f64), pj: (f64, f64, f64), ref_vec: [f64; 3]) -> [[f
         return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     }
     let x = [d[0] / l, d[1] / l, d[2] / l];
-    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
     let mut z = cross(x, ref_vec);
     let mut n = z[0].hypot(z[1]).hypot(z[2]);
     if n < 1e-9 {
-        let alt = if x[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
+        let alt = if x[2].abs() < 0.9 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
         z = cross(x, alt);
         n = z[0].hypot(z[1]).hypot(z[2]);
     }
@@ -3535,7 +3561,11 @@ impl FrameModel3D {
     }
 
     /// Make member `member_idx` non-prismatic (see [`Taper3D`]).
-    pub fn set_member_taper(&mut self, member_idx: usize, taper: Option<Taper3D>) -> Result<(), FemError> {
+    pub fn set_member_taper(
+        &mut self,
+        member_idx: usize,
+        taper: Option<Taper3D>,
+    ) -> Result<(), FemError> {
         self.check_member(member_idx)?;
         if let Some(t) = &taper {
             t.section_j.validate()?;
@@ -3545,7 +3575,11 @@ impl FrameModel3D {
     }
 
     /// Rigid end offsets of member `member_idx` (global vectors).
-    pub fn set_member_offsets(&mut self, member_idx: usize, offsets: [[f64; 3]; 2]) -> Result<(), FemError> {
+    pub fn set_member_offsets(
+        &mut self,
+        member_idx: usize,
+        offsets: [[f64; 3]; 2],
+    ) -> Result<(), FemError> {
         self.check_member(member_idx)?;
         if offsets.iter().flatten().any(|v| !v.is_finite()) {
             return Err(FemError::InvalidInput("end offsets must be finite".into()));
@@ -3561,7 +3595,9 @@ impl FrameModel3D {
         self.check_node(node_idx)?;
         let n0 = r[0][0].hypot(r[0][1]).hypot(r[0][2]);
         if !(n0.is_finite() && n0 > 0.0) {
-            return Err(FemError::InvalidInput("node axis x must be a nonzero vector".into()));
+            return Err(FemError::InvalidInput(
+                "node axis x must be a nonzero vector".into(),
+            ));
         }
         let ax = link_axes((0.0, 0.0, 0.0), (r[0][0], r[0][1], r[0][2]), r[1]);
         // link_axes builds z = x × ref; we want y close to r[1], so use
@@ -3573,11 +3609,19 @@ impl FrameModel3D {
 
     /// Node local axes, if set.
     pub fn node_axes(&self, node_idx: usize) -> Option<[[f64; 3]; 3]> {
-        self.node_axes.iter().find(|(n, _)| *n == node_idx).map(|(_, r)| *r)
+        self.node_axes
+            .iter()
+            .find(|(n, _)| *n == node_idx)
+            .map(|(_, r)| *r)
     }
 
     /// Add a point spring (diagonal stiffnesses) at a node.
-    pub fn add_point_spring(&mut self, node_idx: usize, k: [f64; 6], only: SpringDirection) -> Result<(), FemError> {
+    pub fn add_point_spring(
+        &mut self,
+        node_idx: usize,
+        k: [f64; 6],
+        only: SpringDirection,
+    ) -> Result<(), FemError> {
         let mut m = [[0.0; 6]; 6];
         for a in 0..6 {
             m[a][a] = k[a];
@@ -3586,37 +3630,58 @@ impl FrameModel3D {
     }
 
     /// Add a general (full symmetric 6×6) spring at a node.
-    pub fn add_general_spring(&mut self, node_idx: usize, k: [[f64; 6]; 6], only: SpringDirection) -> Result<(), FemError> {
+    pub fn add_general_spring(
+        &mut self,
+        node_idx: usize,
+        k: [[f64; 6]; 6],
+        only: SpringDirection,
+    ) -> Result<(), FemError> {
         self.check_node(node_idx)?;
         for a in 0..6 {
             if k[a][a] < 0.0 {
-                return Err(FemError::InvalidInput("spring stiffness must be non-negative".into()));
+                return Err(FemError::InvalidInput(
+                    "spring stiffness must be non-negative".into(),
+                ));
             }
             for c in 0..6 {
-                if !k[a][c].is_finite() || (k[a][c] - k[c][a]).abs() > 1e-9 * (k[a][c].abs() + k[c][a].abs()) {
-                    return Err(FemError::InvalidInput("spring matrix must be finite and symmetric".into()));
+                if !k[a][c].is_finite()
+                    || (k[a][c] - k[c][a]).abs() > 1e-9 * (k[a][c].abs() + k[c][a].abs())
+                {
+                    return Err(FemError::InvalidInput(
+                        "spring matrix must be finite and symmetric".into(),
+                    ));
                 }
             }
         }
-        self.springs.push(NodeSpring3D { node: node_idx, k, only });
+        self.springs.push(NodeSpring3D {
+            node: node_idx,
+            k,
+            only,
+        });
         Ok(())
     }
 
     /// Add an elastic or rigid link.
     pub fn add_link(&mut self, link: Link3D) -> Result<(), FemError> {
         match link {
-            Link3D::Elastic { node_i, node_j, k, .. } => {
+            Link3D::Elastic {
+                node_i, node_j, k, ..
+            } => {
                 self.check_node(node_i)?;
                 self.check_node(node_j)?;
                 if node_i == node_j || k.iter().any(|v| !v.is_finite() || *v < 0.0) {
-                    return Err(FemError::InvalidInput("elastic link needs two nodes and k ≥ 0".into()));
+                    return Err(FemError::InvalidInput(
+                        "elastic link needs two nodes and k ≥ 0".into(),
+                    ));
                 }
             }
             Link3D::Rigid { master, slave, .. } => {
                 self.check_node(master)?;
                 self.check_node(slave)?;
                 if master == slave {
-                    return Err(FemError::InvalidInput("rigid link master and slave must differ".into()));
+                    return Err(FemError::InvalidInput(
+                        "rigid link master and slave must differ".into(),
+                    ));
                 }
             }
         }
@@ -3694,7 +3759,9 @@ impl FrameModel3D {
         }
         let mut q = [[0.0; 12]; 12];
         for (off, n) in [(0usize, ni), (6usize, nj)] {
-            let r = self.node_axes(n).unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+            let r =
+                self.node_axes(n)
+                    .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
             for blk in 0..2 {
                 let b = off + blk * 3;
                 for a in 0..3 {
@@ -3793,12 +3860,20 @@ impl FrameModel3D {
     }
 
     /// Add springs and links to the global stiffness.
-    fn assemble_boundary(&self, k_global: &mut SparseMatrix, max_diag: f64) -> Result<(), FemError> {
+    fn assemble_boundary(
+        &self,
+        k_global: &mut SparseMatrix,
+        max_diag: f64,
+    ) -> Result<(), FemError> {
         for s in &self.springs {
             for a in 0..6 {
                 for c in 0..6 {
                     if s.k[a][c] != 0.0 {
-                        k_global.add(self.dof_index(s.node, a), self.dof_index(s.node, c), s.k[a][c]);
+                        k_global.add(
+                            self.dof_index(s.node, a),
+                            self.dof_index(s.node, c),
+                            s.k[a][c],
+                        );
                     }
                 }
             }

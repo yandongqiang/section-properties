@@ -16,16 +16,16 @@ use structural_analysis::moving::ResponseComponent;
 use viewport_poc::app_state::{ActiveResult, AnalysisStatus, AppMessage};
 use viewport_poc::edit_model::{EditModel, MemberId};
 use viewport_poc::moving::{
-    ImpactMode, JtgClass, LaneDirection, MovingLoadCase, JtgD60Settings, MovingLoadData, TracerLoad, TrafficLane,
-    Vehicle, VehicleKind, lane_point,
+    ImpactMode, JtgClass, JtgD60Settings, LaneDirection, MovingLoadCase, MovingLoadData,
+    TracerLoad, TrafficLane, Vehicle, VehicleKind, lane_point,
 };
 
 use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// P7 tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,10 +119,21 @@ impl CompSel {
 
     pub fn label(&self) -> String {
         match self.kind {
-            0 => trf!("Reaction N{} {}", "反力 N{} {}", self.id, FORCE_LABELS[self.dof]),
-            1 => trf!("Displacement N{} {}", "位移 N{} {}", self.id, DISP_LABELS[self.dof]),
+            0 => trf!(
+                "Reaction N{} {}",
+                "反力 N{} {}",
+                self.id,
+                FORCE_LABELS[self.dof]
+            ),
+            1 => trf!(
+                "Displacement N{} {}",
+                "位移 N{} {}",
+                self.id,
+                DISP_LABELS[self.dof]
+            ),
             _ => trf!(
-                "Beam E{} {} ({})", "梁单元 E{} {}（{}）",
+                "Beam E{} {} ({})",
+                "梁单元 E{} {}（{}）",
                 self.id,
                 BEAM_LABELS[self.dof],
                 if self.end_j { "J" } else { "I" }
@@ -274,9 +285,9 @@ impl ViewportApp {
         });
         let tr_case = data.cases.first().map_or(0, |c| c.id);
         if tool.is_result() && self.project.analysis_status() != AnalysisStatus::Current {
-            self.messages.push(AppMessage::info(
-                tr("Run the analysis to see moving-load results."),
-            ));
+            self.messages.push(AppMessage::info(tr(
+                "Run the analysis to see moving-load results.",
+            )));
         }
         self.p7.draft = Some(MvDraft {
             tool,
@@ -298,29 +309,31 @@ impl ViewportApp {
             return;
         };
         let Some(rc) = comp.resolve(model) else {
-            self.messages.push(AppMessage::error(
-                tr("Moving tracer: the node / element does not exist"),
-            ));
+            self.messages.push(AppMessage::error(tr(
+                "Moving tracer: the node / element does not exist",
+            )));
             return;
         };
         let Some(a) = self.project.analysis_mut() else {
-            self.messages
-                .push(AppMessage::error(tr("Moving tracer: run the analysis first")));
+            self.messages.push(AppMessage::error(tr(
+                "Moving tracer: run the analysis first",
+            )));
             return;
         };
         let Some(tpl) = a.cases.first().map(|c| c.result.clone()) else {
             return;
         };
         let Some(mv) = a.moving.as_mut() else {
-            self.messages.push(AppMessage::error(
-                tr("Moving tracer: no moving load case was analysed"),
-            ));
+            self.messages.push(AppMessage::error(tr(
+                "Moving tracer: no moving load case was analysed",
+            )));
             return;
         };
         match mv.trace(case, rc, maximize, &tpl) {
             Ok(t) => {
                 self.messages.push(AppMessage::info(trf!(
-                    "Moving tracer: {} {} = {:.4e}", "移动荷载追踪器：{} {} = {:.4e}",
+                    "Moving tracer: {} {} = {:.4e}",
+                    "移动荷载追踪器：{} {} = {:.4e}",
                     viewport_poc::i18n::trs(comp.label()),
                     if maximize { "max" } else { "min" },
                     t.value
@@ -328,9 +341,10 @@ impl ViewportApp {
                 mv.tracer = Some(t);
                 self.project.set_active_dynamic(ActiveResult::Tracer, case);
             }
-            Err(e) => self
-                .messages
-                .push(AppMessage::error(trf!("Moving tracer: {e}", "移动荷载追踪器：{e}"))),
+            Err(e) => self.messages.push(AppMessage::error(trf!(
+                "Moving tracer: {e}",
+                "移动荷载追踪器：{e}"
+            ))),
         }
     }
 }
@@ -392,7 +406,8 @@ fn note(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
 }
 
 fn num(ui: &mut egui::Ui, v: &mut f64, speed: f64) -> bool {
-    ui.add(egui::DragValue::new(v).speed(speed).max_decimals(4)).changed()
+    ui.add(egui::DragValue::new(v).speed(speed).max_decimals(4))
+        .changed()
 }
 
 fn reset_btn(ui: &mut egui::Ui, changed: bool) -> bool {
@@ -552,11 +567,19 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         ui.end_row();
     });
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(!s.is_default(), egui::Button::new(tr("Reset all to JTG D60-2015"))).clicked() {
+        if ui
+            .add_enabled(
+                !s.is_default(),
+                egui::Button::new(tr("Reset all to JTG D60-2015")),
+            )
+            .clicked()
+        {
             *s = JtgD60Settings::default();
         }
         if !s.is_default() {
-            ui.label(theme::small(tr("Modified from the code defaults (saved with the project).")));
+            ui.label(theme::small(tr(
+                "Modified from the code defaults (saved with the project).",
+            )));
         }
     });
     for e in s.validate() {
@@ -571,7 +594,12 @@ fn il_plot(ui: &mut egui::Ui, s: &[f64], eta: &[f64]) {
     );
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
-    p.rect_stroke(rect, 2.0, egui::Stroke::new(1.0_f32, vis.weak_text_color()), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        rect,
+        2.0,
+        egui::Stroke::new(1.0_f32, vis.weak_text_color()),
+        egui::StrokeKind::Inside,
+    );
     if s.len() < 2 {
         return;
     }
@@ -1152,9 +1180,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     if apply && d.error.is_none() {
         let data = d.data.clone();
-        let ok = app.commit_prop(trf!("{} edited", "{} 已编辑", viewport_poc::i18n::trs(d.tool.label())), |m| {
-            m.edit_loads(|l| l.moving = data)
-        });
+        let ok = app.commit_prop(
+            trf!(
+                "{} edited",
+                "{} 已编辑",
+                viewport_poc::i18n::trs(d.tool.label())
+            ),
+            |m| m.edit_loads(|l| l.moving = data),
+        );
         if !ok {
             close = false;
         }
@@ -1310,7 +1343,10 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
                 } else {
                     let galley = painter.layout_no_wrap(lane.name.clone(), font.clone(), lane_col);
                     let size = galley.size();
-                    let mut r = egui::Rect::from_min_size(c + egui::vec2(-6.0 - size.x, -6.0 - size.y), size);
+                    let mut r = egui::Rect::from_min_size(
+                        c + egui::vec2(-6.0 - size.x, -6.0 - size.y),
+                        size,
+                    );
                     while placed_labels.iter().any(|q| q.expand(1.0).intersects(r)) {
                         r = r.translate(egui::vec2(0.0, -(size.y + 2.0)));
                     }
@@ -1395,7 +1431,12 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             painter.text(
                 rect.min + egui::vec2(10.0, 30.0),
                 egui::Align2::LEFT_TOP,
-                trf!("Influence line: {} on {}", "影响线：{}，位于 {}", viewport_poc::i18n::trs(v.comp.label()), l.name),
+                trf!(
+                    "Influence line: {} on {}",
+                    "影响线：{}，位于 {}",
+                    viewport_poc::i18n::trs(v.comp.label()),
+                    l.name
+                ),
                 egui::FontId::proportional(13.0),
                 pos_c,
             );
@@ -1556,7 +1597,8 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             rect.min + egui::vec2(10.0, 48.0),
             egui::Align2::LEFT_TOP,
             trf!(
-                "Moving tracer: {} {} = {:.4e}  ({} lane(s), factor {:.2})", "移动荷载追踪器：{} {} = {:.4e}（{} 个车道，系数 {:.2}）",
+                "Moving tracer: {} {} = {:.4e}  ({} lane(s), factor {:.2})",
+                "移动荷载追踪器：{} {} = {:.4e}（{} 个车道，系数 {:.2}）",
                 cname,
                 if t.maximize { "max" } else { "min" },
                 t.value,
@@ -1611,7 +1653,8 @@ pub(crate) fn model_rows(
                 .map(|v| {
                     let def = match &v.kind {
                         VehicleKind::JtgLane { class } => trf!(
-                            "qk = {} kN/m, Pk(L0) {}", "qk = {} kN/m，Pk(L0) {}",
+                            "qk = {} kN/m, Pk(L0) {}",
+                            "qk = {} kN/m，Pk(L0) {}",
                             if *class == JtgClass::I {
                                 "10.5"
                             } else {
@@ -1625,7 +1668,8 @@ pub(crate) fn model_rows(
                         ),
                         VehicleKind::JtgTruck => s("30/120/120/140/140 kN @ 3.0/1.4/7.0/1.4 m"),
                         VehicleKind::UserLane { q, p, p_shear } => trf!(
-                            "q = {} kN/m, P = {} kN, P(shear) = {} kN", "q = {} kN/m，P = {} kN，P(剪力) = {} kN",
+                            "q = {} kN/m, P = {} kN, P(shear) = {} kN",
+                            "q = {} kN/m，P = {} kN，P(剪力) = {} kN",
                             fmt_num(q / 1e3),
                             fmt_num(p / 1e3),
                             fmt_num(p_shear / 1e3)
@@ -1729,7 +1773,11 @@ pub(crate) fn result_rows(
                 s("Element"),
                 s("x/L"),
                 s("s (m)"),
-                trf!("{} (per unit load)", "{}（单位荷载）", viewport_poc::i18n::trs(v.comp.label())),
+                trf!(
+                    "{} (per unit load)",
+                    "{}（单位荷载）",
+                    viewport_poc::i18n::trs(v.comp.label())
+                ),
             ];
             let rows = l
                 .table
@@ -1794,7 +1842,8 @@ pub(crate) fn result_rows(
                 String::new(),
                 format!("{:.5e}", t.value),
                 trf!(
-                    "lane factor {:.2} (incl. scale × (1+\u{3bc}) × long.)", "车道系数 {:.2}（含 比例 × (1+μ) × 纵向折减）",
+                    "lane factor {:.2} (incl. scale × (1+\u{3bc}) × long.)",
+                    "车道系数 {:.2}（含 比例 × (1+μ) × 纵向折减）",
                     t.arrangement.lane_factor
                 ),
             ]);

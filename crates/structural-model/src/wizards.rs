@@ -118,11 +118,23 @@ impl Generated {
     }
 
     fn member(&mut self, i: usize, j: usize, group: usize, pinned: bool) {
-        self.members.push(GenMember { i, j, group, pin_i: pinned, pin_j: pinned });
+        self.members.push(GenMember {
+            i,
+            j,
+            group,
+            pin_i: pinned,
+            pin_j: pinned,
+        });
     }
 
     fn member_ends(&mut self, i: usize, j: usize, group: usize, pin_i: bool, pin_j: bool) {
-        self.members.push(GenMember { i, j, group, pin_i, pin_j });
+        self.members.push(GenMember {
+            i,
+            j,
+            group,
+            pin_i,
+            pin_j,
+        });
     }
 
     fn support(&mut self, n: usize, k: SupportKind) {
@@ -211,8 +223,14 @@ pub fn parse_lengths(s: &str) -> Result<Vec<f64>, String> {
             continue;
         }
         if let Some((n, v)) = tok.split_once('@') {
-            let n: usize = n.trim().parse().map_err(|_| format!("bad repeat count in '{tok}'"))?;
-            let v: f64 = v.trim().parse().map_err(|_| format!("bad length in '{tok}'"))?;
+            let n: usize = n
+                .trim()
+                .parse()
+                .map_err(|_| format!("bad repeat count in '{tok}'"))?;
+            let v: f64 = v
+                .trim()
+                .parse()
+                .map_err(|_| format!("bad length in '{tok}'"))?;
             if n == 0 || n > 1000 {
                 return Err(format!("repeat count out of range in '{tok}'"));
             }
@@ -396,7 +414,11 @@ pub fn arch_points(p: &ArchInput) -> Vec<[f64; 3]> {
                 ArchShape::Circular => {
                     let r = (l * l / 4.0 + f * f) / (2.0 * f);
                     let half = (l / 2.0 / r).asin()
-                        + if f > r { std::f64::consts::PI - 2.0 * (l / 2.0 / r).asin() } else { 0.0 };
+                        + if f > r {
+                            std::f64::consts::PI - 2.0 * (l / 2.0 / r).asin()
+                        } else {
+                            0.0
+                        };
                     let th = -half + 2.0 * half * t;
                     let yc = f - r;
                     [l / 2.0 + r * th.sin(), 0.0, yc + r * th.cos()]
@@ -522,7 +544,12 @@ pub enum TrussKind {
 }
 
 impl TrussKind {
-    pub const ALL: [TrussKind; 4] = [TrussKind::Pratt, TrussKind::Howe, TrussKind::Warren, TrussKind::K];
+    pub const ALL: [TrussKind; 4] = [
+        TrussKind::Pratt,
+        TrussKind::Howe,
+        TrussKind::Warren,
+        TrussKind::K,
+    ];
     pub const fn label(self) -> &'static str {
         match self {
             TrussKind::Pratt => "Pratt",
@@ -574,8 +601,12 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
     if !(2..=200).contains(&p.panels) {
         return Err(err("truss: panels must be 2–200"));
     }
-    if matches!(p.kind, TrussKind::Pratt | TrussKind::Howe | TrussKind::K) && !p.panels.is_multiple_of(2) {
-        return Err(err("Pratt / Howe / K truss: the number of panels must be even (symmetric diagonals)"));
+    if matches!(p.kind, TrussKind::Pratt | TrussKind::Howe | TrussKind::K)
+        && !p.panels.is_multiple_of(2)
+    {
+        return Err(err(
+            "Pratt / Howe / K truss: the number of panels must be even (symmetric diagonals)",
+        ));
     }
     let n = p.panels as usize;
     let dx = p.span / n as f64;
@@ -593,7 +624,9 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
             // chord directly below by splitting the panel.
             if p.warren_verticals {
                 // Top chord nodes at even panel points, diagonals between.
-                let top: Vec<usize> = (0..=n).map(|i| g.node([i as f64 * dx, 0.0, p.height])).collect();
+                let top: Vec<usize> = (0..=n)
+                    .map(|i| g.node([i as f64 * dx, 0.0, p.height]))
+                    .collect();
                 for i in 0..n {
                     g.member(bot[i], bot[i + 1], TRUSS_BOTTOM, false);
                     g.member(top[i], top[i + 1], TRUSS_TOP, false);
@@ -623,7 +656,9 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
             }
         }
         TrussKind::Pratt | TrussKind::Howe => {
-            let top: Vec<usize> = (0..=n).map(|i| g.node([i as f64 * dx, 0.0, p.height])).collect();
+            let top: Vec<usize> = (0..=n)
+                .map(|i| g.node([i as f64 * dx, 0.0, p.height]))
+                .collect();
             for i in 0..n {
                 g.member(bot[i], bot[i + 1], TRUSS_BOTTOM, false);
                 g.member(top[i], top[i + 1], TRUSS_TOP, false);
@@ -644,7 +679,9 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
             }
         }
         TrussKind::K => {
-            let top: Vec<usize> = (0..=n).map(|i| g.node([i as f64 * dx, 0.0, p.height])).collect();
+            let top: Vec<usize> = (0..=n)
+                .map(|i| g.node([i as f64 * dx, 0.0, p.height]))
+                .collect();
             let mid: Vec<usize> = (0..=n)
                 .map(|i| g.node([i as f64 * dx, 0.0, p.height / 2.0]))
                 .collect();
@@ -661,7 +698,11 @@ pub fn truss(p: &TrussInput) -> Result<Generated, EditError> {
             for i in 0..n {
                 // The K points toward midspan: diagonals start at the inner
                 // vertical's mid node and end at the outer chord nodes.
-                let (m, o) = if i < n / 2 { (mid[i + 1], i) } else { (mid[i], i + 1) };
+                let (m, o) = if i < n / 2 {
+                    (mid[i + 1], i)
+                } else {
+                    (mid[i], i + 1)
+                };
                 g.member(m, top[o], TRUSS_DIAGONAL, pin);
                 g.member(m, bot[o], TRUSS_DIAGONAL, pin);
             }
@@ -726,7 +767,11 @@ pub fn plate(p: &PlateInput) -> Result<Generated, EditError> {
     let mut id = vec![vec![0usize; nz + 1]; nx + 1];
     for (i, row) in id.iter_mut().enumerate() {
         for (j, v) in row.iter_mut().enumerate() {
-            *v = g.node([p.lx * i as f64 / nx as f64, p.lz * j as f64 / nz as f64, 0.0]);
+            *v = g.node([
+                p.lx * i as f64 / nx as f64,
+                p.lz * j as f64 / nz as f64,
+                0.0,
+            ]);
         }
     }
     for i in 0..nx {
@@ -748,10 +793,19 @@ pub fn plate(p: &PlateInput) -> Result<Generated, EditError> {
 
 fn push_quad(g: &mut Generated, q: [usize; 4], tri: bool) {
     if tri {
-        g.plates.push(GenPlate { nodes: [q[0], q[1], q[2], q[2]], tri: true });
-        g.plates.push(GenPlate { nodes: [q[0], q[2], q[3], q[3]], tri: true });
+        g.plates.push(GenPlate {
+            nodes: [q[0], q[1], q[2], q[2]],
+            tri: true,
+        });
+        g.plates.push(GenPlate {
+            nodes: [q[0], q[2], q[3], q[3]],
+            tri: true,
+        });
     } else {
-        g.plates.push(GenPlate { nodes: q, tri: false });
+        g.plates.push(GenPlate {
+            nodes: q,
+            tri: false,
+        });
     }
 }
 
@@ -820,7 +874,11 @@ pub fn shell(p: &ShellInput) -> Result<Generated, EditError> {
         for j in 0..na {
             let j1 = if closed { (j + 1) % na } else { j + 1 };
             // Counter-clockwise seen from outside (local z outward).
-            push_quad(&mut g, [id[i][j], id[i][j1], id[i + 1][j1], id[i + 1][j]], false);
+            push_quad(
+                &mut g,
+                [id[i][j], id[i][j1], id[i + 1][j1], id[i + 1][j]],
+                false,
+            );
         }
     }
     for (i, row) in id.iter().enumerate() {
@@ -877,7 +935,12 @@ pub struct PlaceReport {
 }
 
 /// Insert `g` into a copy of `model`.
-pub fn place(model: &EditModel, g: &Generated, opts: &PlaceOptions, ucs: Ucs) -> Result<(EditModel, PlaceReport), EditError> {
+pub fn place(
+    model: &EditModel,
+    g: &Generated,
+    opts: &PlaceOptions,
+    ucs: Ucs,
+) -> Result<(EditModel, PlaceReport), EditError> {
     if g.nodes.is_empty() {
         return Err(err("nothing to generate"));
     }
@@ -891,10 +954,15 @@ pub fn place(model: &EditModel, g: &Generated, opts: &PlaceOptions, ucs: Ucs) ->
         }
     }
     let to_global = |p: [f64; 3]| -> [f64; 3] {
-        let l = [p[0] + opts.origin[0], p[1] + opts.origin[1], p[2] + opts.origin[2]];
+        let l = [
+            p[0] + opts.origin[0],
+            p[1] + opts.origin[1],
+            p[2] + opts.origin[2],
+        ];
         if opts.use_ucs { ucs.to_global(l) } else { l }
     };
-    let existing: Vec<(NodeId, [f64; 3])> = m.nodes().iter().map(|n| (n.id, [n.x, n.y, n.z])).collect();
+    let existing: Vec<(NodeId, [f64; 3])> =
+        m.nodes().iter().map(|n| (n.id, [n.x, n.y, n.z])).collect();
     let mut ids = Vec::with_capacity(g.nodes.len());
     for p in &g.nodes {
         let q = to_global(*p);
@@ -909,11 +977,17 @@ pub fn place(model: &EditModel, g: &Generated, opts: &PlaceOptions, ucs: Ucs) ->
         members.push((id, gm.group));
     }
     if !g.plates.is_empty() {
-        let mat = g.plate_group().and_then(|k| opts.material.get(k).copied().flatten());
+        let mat = g
+            .plate_group()
+            .and_then(|k| opts.material.get(k).copied().flatten());
         let mut plate_ids = Vec::new();
         for gp in &g.plates {
             let n = gp.nodes.map(|k| ids[k]);
-            let id = if gp.tri { m.add_plate(&n[..3])? } else { m.add_plate(&n)? };
+            let id = if gp.tri {
+                m.add_plate(&n[..3])?
+            } else {
+                m.add_plate(&n)?
+            };
             plate_ids.push(id);
         }
         let (t, kind) = (g.plate_thickness, g.plate_kind);
@@ -931,7 +1005,11 @@ pub fn place(model: &EditModel, g: &Generated, opts: &PlaceOptions, ucs: Ucs) ->
         }
     }
     for grp in 0..g.groups.len() {
-        let mids: Vec<MemberId> = members.iter().filter(|(_, gg)| *gg == grp).map(|(id, _)| *id).collect();
+        let mids: Vec<MemberId> = members
+            .iter()
+            .filter(|(_, gg)| *gg == grp)
+            .map(|(id, _)| *id)
+            .collect();
         if mids.is_empty() {
             continue;
         }
@@ -964,7 +1042,14 @@ pub fn place(model: &EditModel, g: &Generated, opts: &PlaceOptions, ucs: Ucs) ->
         .map(|(id, _)| id)
         .filter(|id| m.member(*id).is_some())
         .collect();
-    Ok((m, PlaceReport { nodes: alive, members: mem, merged }))
+    Ok((
+        m,
+        PlaceReport {
+            nodes: alive,
+            members: mem,
+            merged,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -983,12 +1068,18 @@ mod tests {
             s.set_dof(Dof3D::Rz, Some(0.0));
             m.set_support(id, s).unwrap();
         }
-        m.to_frame_model().expect("frame model").solve().expect("solve")
+        m.to_frame_model()
+            .expect("frame model")
+            .solve()
+            .expect("solve")
     }
 
     #[test]
     fn length_lists_parse_and_format() {
-        assert_eq!(parse_lengths("3@20, 30").unwrap(), vec![20.0, 20.0, 20.0, 30.0]);
+        assert_eq!(
+            parse_lengths("3@20, 30").unwrap(),
+            vec![20.0, 20.0, 20.0, 30.0]
+        );
         assert_eq!(parse_lengths("5 6;7").unwrap(), vec![5.0, 6.0, 7.0]);
         assert!(parse_lengths("").is_err());
         assert!(parse_lengths("0").is_err());
@@ -1015,11 +1106,16 @@ mod tests {
             ..Default::default()
         };
         let g = beam(&p).unwrap();
-        let (mut m, rep) = place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
+        let (mut m, rep) =
+            place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
         let q = -1000.0;
         let case = m.active_case();
         for id in &rep.members {
-            m.set_member_uniform_load(*id, crate::edit_model::MemberUniformLoad3D::new(0.0, 0.0, q)).unwrap();
+            m.set_member_uniform_load(
+                *id,
+                crate::edit_model::MemberUniformLoad3D::new(0.0, 0.0, q),
+            )
+            .unwrap();
         }
         let _ = case;
         let r = solve(&m);
@@ -1028,8 +1124,17 @@ mod tests {
             r.reactions[idx * 6 + 2]
         };
         let ql = 1000.0 * 10.0;
-        assert!((ry(rep.nodes[0]) - 0.375 * ql).abs() < 1e-6 * ql, "{}", ry(rep.nodes[0]));
-        let mid = rep.nodes.iter().copied().find(|n| (m.node(*n).unwrap().x - 10.0).abs() < 1e-9).unwrap();
+        assert!(
+            (ry(rep.nodes[0]) - 0.375 * ql).abs() < 1e-6 * ql,
+            "{}",
+            ry(rep.nodes[0])
+        );
+        let mid = rep
+            .nodes
+            .iter()
+            .copied()
+            .find(|n| (m.node(*n).unwrap().x - 10.0).abs() < 1e-9)
+            .unwrap();
         assert!((ry(mid) - 1.25 * ql).abs() < 1e-6 * ql, "{}", ry(mid));
     }
 
@@ -1045,9 +1150,20 @@ mod tests {
             };
             let pts = arch_points(&p);
             assert_eq!(pts.len(), 17);
-            assert!(pts[0][2].abs() < 1e-9 && (pts[0][0]).abs() < 1e-9, "{shape:?} {:?}", pts[0]);
-            assert!(pts[16][2].abs() < 1e-9 && (pts[16][0] - 40.0).abs() < 1e-9, "{shape:?} {:?}", pts[16]);
-            assert!((pts[8][2] - 8.0).abs() < 1e-9 && (pts[8][0] - 20.0).abs() < 1e-9, "{shape:?}");
+            assert!(
+                pts[0][2].abs() < 1e-9 && (pts[0][0]).abs() < 1e-9,
+                "{shape:?} {:?}",
+                pts[0]
+            );
+            assert!(
+                pts[16][2].abs() < 1e-9 && (pts[16][0] - 40.0).abs() < 1e-9,
+                "{shape:?} {:?}",
+                pts[16]
+            );
+            assert!(
+                (pts[8][2] - 8.0).abs() < 1e-9 && (pts[8][0] - 20.0).abs() < 1e-9,
+                "{shape:?}"
+            );
         }
         // Circular: all points on one circle.
         let p = ArchInput {
@@ -1059,7 +1175,14 @@ mod tests {
             let d = (q[0] - 20.0).hypot(q[2] - (8.0 - r));
             assert!((d - r).abs() < 1e-9);
         }
-        assert!(arch(&ArchInput { shape: ArchShape::Circular, rise: 30.0, ..Default::default() }).is_err());
+        assert!(
+            arch(&ArchInput {
+                shape: ArchShape::Circular,
+                rise: 30.0,
+                ..Default::default()
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -1075,12 +1198,17 @@ mod tests {
             ..Default::default()
         };
         let g = arch(&p).unwrap();
-        let (mut m, rep) = place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
+        let (mut m, rep) =
+            place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
         let w = 10_000.0; // N/m horizontal
         let dx = 40.0 / 40.0;
         for (k, id) in rep.nodes.iter().enumerate() {
             let share = if k == 0 || k == 40 { 0.5 } else { 1.0 };
-            m.set_nodal_load(*id, crate::edit_model::NodalLoadSpec::new(0.0, 0.0, -w * dx * share, 0.0, 0.0, 0.0)).unwrap();
+            m.set_nodal_load(
+                *id,
+                crate::edit_model::NodalLoadSpec::new(0.0, 0.0, -w * dx * share, 0.0, 0.0, 0.0),
+            )
+            .unwrap();
         }
         let r = solve(&m);
         let idx0 = m.nodes().iter().position(|n| n.id == rep.nodes[0]).unwrap();
@@ -1118,12 +1246,22 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let (mut m, rep) = place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
-        let top = rep.nodes.iter().copied().find(|n| {
-            let p = m.node(*n).unwrap();
-            p.z > 3.9 && p.x < 0.1
-        }).unwrap();
-        m.set_nodal_load(top, crate::edit_model::NodalLoadSpec::new(10_000.0, 0.0, 0.0, 0.0, 0.0, 0.0)).unwrap();
+        let (mut m, rep) =
+            place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
+        let top = rep
+            .nodes
+            .iter()
+            .copied()
+            .find(|n| {
+                let p = m.node(*n).unwrap();
+                p.z > 3.9 && p.x < 0.1
+            })
+            .unwrap();
+        m.set_nodal_load(
+            top,
+            crate::edit_model::NodalLoadSpec::new(10_000.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        )
+        .unwrap();
         let r = solve(&m);
         let sum_rx: f64 = (0..m.nodes().len()).map(|i| r.reactions[i * 6]).sum();
         assert!((sum_rx + 10_000.0).abs() < 1e-6);
@@ -1135,19 +1273,28 @@ mod tests {
             ..Default::default()
         };
         let g = truss(&p).unwrap();
-        let (mut m, rep) = place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
+        let (mut m, rep) =
+            place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
         // Gravity point loads on the bottom chord interior nodes.
         for id in &rep.nodes {
             let n = m.node(*id).unwrap();
             if n.z.abs() < 1e-9 && n.x > 1e-6 && n.x < 24.0 - 1e-6 {
-                m.set_nodal_load(*id, crate::edit_model::NodalLoadSpec::new(0.0, 0.0, -10_000.0, 0.0, 0.0, 0.0)).unwrap();
+                m.set_nodal_load(
+                    *id,
+                    crate::edit_model::NodalLoadSpec::new(0.0, 0.0, -10_000.0, 0.0, 0.0, 0.0),
+                )
+                .unwrap();
             }
         }
         let r = solve(&m);
         let mut diag = Vec::new();
         let mut vert = Vec::new();
         for (k, gm) in g.members.iter().enumerate() {
-            let idx = m.members().iter().position(|mm| mm.id == rep.members[k]).unwrap();
+            let idx = m
+                .members()
+                .iter()
+                .position(|mm| mm.id == rep.members[k])
+                .unwrap();
             let n = -r.member_end_forces[idx][0]; // tension positive
             if gm.group == TRUSS_DIAGONAL {
                 diag.push(n);
@@ -1179,8 +1326,20 @@ mod tests {
             assert!(!d.is_empty(), "{kind:?}");
             assert!(d.iter().chain(v.iter()).all(|x| x.is_finite()), "{kind:?}");
         }
-        assert!(truss(&TrussInput { kind: TrussKind::Pratt, panels: 7, ..Default::default() }).is_err());
-        let wv = truss(&TrussInput { kind: TrussKind::Warren, warren_verticals: true, ..Default::default() }).unwrap();
+        assert!(
+            truss(&TrussInput {
+                kind: TrussKind::Pratt,
+                panels: 7,
+                ..Default::default()
+            })
+            .is_err()
+        );
+        let wv = truss(&TrussInput {
+            kind: TrussKind::Warren,
+            warren_verticals: true,
+            ..Default::default()
+        })
+        .unwrap();
         assert!(wv.members.iter().any(|m| m.group == TRUSS_VERTICAL));
     }
 
@@ -1211,13 +1370,37 @@ mod tests {
             x_axis: [0.0, 0.0, -1.0],
             y_axis: [0.0, 1.0, 0.0],
         };
-        let gb = beam(&BeamInput { spans: vec![5.0], div_per_span: 1, ..Default::default() }).unwrap();
-        let (m2, rep2) = place(&EditModel::new(), &gb, &PlaceOptions { use_ucs: true, ..Default::default() }, ucs).unwrap();
+        let gb = beam(&BeamInput {
+            spans: vec![5.0],
+            div_per_span: 1,
+            ..Default::default()
+        })
+        .unwrap();
+        let (m2, rep2) = place(
+            &EditModel::new(),
+            &gb,
+            &PlaceOptions {
+                use_ucs: true,
+                ..Default::default()
+            },
+            ucs,
+        )
+        .unwrap();
         let end = m2.node(rep2.nodes[1]).unwrap();
-        assert!((end.x - 1.0).abs() < 1e-12 && (end.y - 2.0).abs() < 1e-12 && (end.z - (3.0 - 5.0)).abs() < 1e-12);
+        assert!(
+            (end.x - 1.0).abs() < 1e-12
+                && (end.y - 2.0).abs() < 1e-12
+                && (end.z - (3.0 - 5.0)).abs() < 1e-12
+        );
         // Replace keeps materials / sections; properties assigned per group.
         let mut lib = EditModel::new();
-        let mat = crate::properties::MaterialProp::user(crate::properties::MaterialId(1), "S", 2.0e11, 0.3, 7850.0);
+        let mat = crate::properties::MaterialProp::user(
+            crate::properties::MaterialId(1),
+            "S",
+            2.0e11,
+            0.3,
+            7850.0,
+        );
         let mid = lib.add_material(mat).unwrap();
         let (m3, rep3) = place(
             &lib,
@@ -1240,7 +1423,10 @@ mod tests {
         let (m, rep) = place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
         for (k, gm) in g.members.iter().enumerate() {
             let rel = m.member(rep.members[k]).unwrap().releases;
-            assert_eq!(rel == [false, true, true, false, true, true], gm.group >= TRUSS_VERTICAL);
+            assert_eq!(
+                rel == [false, true, true, false, true, true],
+                gm.group >= TRUSS_VERTICAL
+            );
         }
     }
 
@@ -1250,26 +1436,50 @@ mod tests {
         let g = plate(&p).unwrap();
         assert_eq!(g.plates.len(), 64);
         assert_eq!(g.supports.len(), 32);
-        let (mut m, _) = place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
+        let (mut m, _) =
+            place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
         let q = 10_000.0;
         let case = m.active_case().0;
         m.edit_plates(|d| {
             for pl in d.plates.clone() {
-                d.pressures.push(crate::plate::PlatePressure { plate: pl.id, case, p: -q, dir: crate::plate::PressureDir::GlobalZ });
+                d.pressures.push(crate::plate::PlatePressure {
+                    plate: pl.id,
+                    case,
+                    p: -q,
+                    dir: crate::plate::PressureDir::GlobalZ,
+                });
             }
         })
         .unwrap();
         let r = m.to_frame_model().unwrap().solve().unwrap();
-        let c = m.nodes().iter().position(|n| (n.x - 3.0).abs() < 1e-9 && (n.y - 3.0).abs() < 1e-9).unwrap();
+        let c = m
+            .nodes()
+            .iter()
+            .position(|n| (n.x - 3.0).abs() < 1e-9 && (n.y - 3.0).abs() < 1e-9)
+            .unwrap();
         let w = -r.displacements[c * 6 + 2];
-        let d = crate::edit_model::DEFAULT_PLATE_E * 0.2f64.powi(3) / (12.0 * (1.0 - 0.25f64.powi(2)));
+        let d =
+            crate::edit_model::DEFAULT_PLATE_E * 0.2f64.powi(3) / (12.0 * (1.0 - 0.25f64.powi(2)));
         let w_ref = 0.00406 * q * 6.0f64.powi(4) / d;
-        println!("plate wizard SS 8x8 DKQ: w = {w:.6e}, ref {w_ref:.6e}, err {:+.3} %", 100.0 * (w / w_ref - 1.0));
+        println!(
+            "plate wizard SS 8x8 DKQ: w = {w:.6e}, ref {w_ref:.6e}, err {:+.3} %",
+            100.0 * (w / w_ref - 1.0)
+        );
         assert!((w - w_ref).abs() / w_ref < 0.01, "w {w} ref {w_ref}");
         // Triangles: same order of accuracy (DKT, 8×8×2).
-        let gt = plate(&PlateInput { triangles: true, ..Default::default() }).unwrap();
+        let gt = plate(&PlateInput {
+            triangles: true,
+            ..Default::default()
+        })
+        .unwrap();
         assert_eq!(gt.plates.len(), 128);
-        assert!(plate(&PlateInput { nx: 0, ..Default::default() }).is_err());
+        assert!(
+            plate(&PlateInput {
+                nx: 0,
+                ..Default::default()
+            })
+            .is_err()
+        );
     }
 
     /// Scordelis–Lo roof built by the shell wizard (full model, 16 × 16):
@@ -1281,29 +1491,52 @@ mod tests {
         let mut lib = EditModel::new();
         let rho = 90.0 / (0.25 * crate::edit_model::GRAVITY);
         let mat = lib
-            .add_material(crate::properties::MaterialProp::user(crate::properties::MaterialId(1), "SL", 4.32e8, 0.0, rho))
+            .add_material(crate::properties::MaterialProp::user(
+                crate::properties::MaterialId(1),
+                "SL",
+                4.32e8,
+                0.0,
+                rho,
+            ))
             .unwrap();
         let (mut m, rep) = place(
             &lib,
             &g,
-            &PlaceOptions { material: vec![Some(mat)], ..Default::default() },
+            &PlaceOptions {
+                material: vec![Some(mat)],
+                ..Default::default()
+            },
             Ucs::GLOBAL,
         )
         .unwrap();
         // Axial rigid-body mode: Ux = 0 at the midspan crown (symmetry).
-        let crown = rep.nodes.iter().copied().find(|n| {
-            let q = m.node(*n).unwrap();
-            (q.x - 25.0).abs() < 1e-9 && q.y.abs() < 1e-9
-        }).unwrap();
+        let crown = rep
+            .nodes
+            .iter()
+            .copied()
+            .find(|n| {
+                let q = m.node(*n).unwrap();
+                (q.x - 25.0).abs() < 1e-9 && q.y.abs() < 1e-9
+            })
+            .unwrap();
         let mut s = SupportSpec::free();
         s.set_dof(Dof3D::Ux, Some(0.0));
         m.set_support(crown, s).unwrap();
         let case = m.active_case();
         m.set_case_self_weight(case, true).unwrap();
         let r = m.to_frame_model().unwrap().solve().unwrap();
-        let edge = m.nodes().iter().position(|n| (n.x - 25.0).abs() < 1e-9 && (n.y + 25.0 * 40f64.to_radians().sin()).abs() < 1e-9).unwrap();
+        let edge = m
+            .nodes()
+            .iter()
+            .position(|n| {
+                (n.x - 25.0).abs() < 1e-9 && (n.y + 25.0 * 40f64.to_radians().sin()).abs() < 1e-9
+            })
+            .unwrap();
         let uy = -r.displacements[edge * 6 + 2];
-        println!("Scordelis-Lo full 16x16 DKQ: uy = {uy:.5}, ref 0.3024, err {:+.3} %", 100.0 * (uy / 0.3024 - 1.0));
+        println!(
+            "Scordelis-Lo full 16x16 DKQ: uy = {uy:.5}, ref 0.3024, err {:+.3} %",
+            100.0 * (uy / 0.3024 - 1.0)
+        );
         assert!((uy - 0.3024).abs() / 0.3024 < 0.02, "uy {uy}");
         assert_eq!(r.shell_results.len(), 256);
     }

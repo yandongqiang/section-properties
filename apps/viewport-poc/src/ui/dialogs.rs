@@ -28,8 +28,9 @@ pub fn show_unsaved_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     } else {
                         let p = std::path::PathBuf::from(app.file_path_input.trim());
                         if p.as_os_str().is_empty() {
-                            app.messages
-                                .push(AppMessage::error(tr("No file path. Enter a path or cancel.")));
+                            app.messages.push(AppMessage::error(tr(
+                                "No file path. Enter a path or cancel.",
+                            )));
                         } else if app.save_to_path(&p) {
                             app.execute_pending();
                         }

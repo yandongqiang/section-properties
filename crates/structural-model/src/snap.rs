@@ -136,7 +136,13 @@ pub struct Candidate {
 /// origin, on the UCS x–y plane).
 pub fn round_to_grid(p: Vec3, ucs: &Ucs, dx: f64, dy: f64) -> Vec3 {
     let l = ucs.to_local(p);
-    let r = |v: f64, s: f64| if s > 0.0 && s.is_finite() { (v / s).round() * s } else { v };
+    let r = |v: f64, s: f64| {
+        if s > 0.0 && s.is_finite() {
+            (v / s).round() * s
+        } else {
+            v
+        }
+    };
     ucs.to_global([r(l[0], dx), r(l[1], dy), 0.0])
 }
 
@@ -149,9 +155,19 @@ pub fn ray_work_plane(origin: Vec3, dir: Vec3, ucs: &Ucs) -> Option<Vec3> {
     if !denom.is_finite() || denom.abs() <= 1e-9 * len.max(1e-300) {
         return None;
     }
-    let d = [ucs.origin[0] - origin[0], ucs.origin[1] - origin[1], ucs.origin[2] - origin[2]];
+    let d = [
+        ucs.origin[0] - origin[0],
+        ucs.origin[1] - origin[1],
+        ucs.origin[2] - origin[2],
+    ];
     let t = (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]) / denom;
-    t.is_finite().then(|| [origin[0] + t * dir[0], origin[1] + t * dir[1], origin[2] + t * dir[2]])
+    t.is_finite().then(|| {
+        [
+            origin[0] + t * dir[0],
+            origin[1] + t * dir[1],
+            origin[2] + t * dir[2],
+        ]
+    })
 }
 
 fn nearest(cursor: Vec2, cands: &[Candidate], radius: f64) -> Option<Candidate> {
@@ -184,20 +200,32 @@ pub fn resolve(
         if prefs.node
             && let Some(c) = nearest(cursor, nodes, prefs.aperture_px)
         {
-            return Some(SnapResult { point: c.world, kind: SnapKind::Node(c.id) });
+            return Some(SnapResult {
+                point: c.world,
+                kind: SnapKind::Node(c.id),
+            });
         }
         if prefs.midpoint
             && let Some(c) = nearest(cursor, midpoints, prefs.aperture_px)
         {
-            return Some(SnapResult { point: c.world, kind: SnapKind::Midpoint(c.id) });
+            return Some(SnapResult {
+                point: c.world,
+                kind: SnapKind::Midpoint(c.id),
+            });
         }
         if prefs.grid
             && let Some(p) = plane_hit
         {
-            return Some(SnapResult { point: round_to_grid(p, ucs, prefs.grid_dx, prefs.grid_dy), kind: SnapKind::Grid });
+            return Some(SnapResult {
+                point: round_to_grid(p, ucs, prefs.grid_dx, prefs.grid_dy),
+                kind: SnapKind::Grid,
+            });
         }
     }
-    plane_hit.map(|p| SnapResult { point: p, kind: SnapKind::Free })
+    plane_hit.map(|p| SnapResult {
+        point: p,
+        kind: SnapKind::Free,
+    })
 }
 
 #[cfg(test)]
@@ -205,7 +233,11 @@ mod tests {
     use super::*;
 
     fn c(id: u32, s: Vec2, w: Vec3) -> Candidate {
-        Candidate { id, screen: s, world: w }
+        Candidate {
+            id,
+            screen: s,
+            world: w,
+        }
     }
 
     #[test]
@@ -237,30 +269,86 @@ mod tests {
         let r = resolve([103.0, 100.0], &nodes, &mids, hit, &u, &prefs).unwrap();
         assert_eq!(r.kind, SnapKind::Node(7));
         // Node snap off → mid-point.
-        let r = resolve([103.0, 100.0], &nodes, &mids, hit, &u, &SnapPrefs { node: false, ..prefs }).unwrap();
+        let r = resolve(
+            [103.0, 100.0],
+            &nodes,
+            &mids,
+            hit,
+            &u,
+            &SnapPrefs {
+                node: false,
+                ..prefs
+            },
+        )
+        .unwrap();
         assert_eq!(r.kind, SnapKind::Midpoint(3));
         // Far from both → grid.
         let r = resolve([300.0, 300.0], &nodes, &mids, hit, &u, &prefs).unwrap();
         assert_eq!((r.kind, r.point), (SnapKind::Grid, [1.0, 1.0, 0.0]));
         // Grid off → free; master off → free even on a node.
-        let r = resolve([300.0, 300.0], &nodes, &mids, hit, &u, &SnapPrefs { grid: false, ..prefs }).unwrap();
+        let r = resolve(
+            [300.0, 300.0],
+            &nodes,
+            &mids,
+            hit,
+            &u,
+            &SnapPrefs {
+                grid: false,
+                ..prefs
+            },
+        )
+        .unwrap();
         assert_eq!((r.kind, r.point), (SnapKind::Free, [1.43, 0.96, 0.0]));
-        let r = resolve([100.0, 100.0], &nodes, &mids, hit, &u, &SnapPrefs { enabled: false, ..prefs }).unwrap();
+        let r = resolve(
+            [100.0, 100.0],
+            &nodes,
+            &mids,
+            hit,
+            &u,
+            &SnapPrefs {
+                enabled: false,
+                ..prefs
+            },
+        )
+        .unwrap();
         assert_eq!(r.kind, SnapKind::Free);
         // Ray parallel to the work plane, nothing near → none.
         assert!(resolve([300.0, 300.0], &nodes, &mids, None, &u, &prefs).is_none());
         // Radius is respected (13 px > 12 px).
-        let r = resolve([113.0, 100.0], &nodes, &[], hit, &u, &SnapPrefs { grid: false, ..prefs }).unwrap();
+        let r = resolve(
+            [113.0, 100.0],
+            &nodes,
+            &[],
+            hit,
+            &u,
+            &SnapPrefs {
+                grid: false,
+                ..prefs
+            },
+        )
+        .unwrap();
         assert_eq!(r.kind, SnapKind::Free);
     }
 
     #[test]
     fn prefs_sanitize_and_serde_defaults() {
-        let p = SnapPrefs { grid_dx: -1.0, grid_dy: f64::NAN, aperture_px: 500.0, ..SnapPrefs::default() }.sanitized();
+        let p = SnapPrefs {
+            grid_dx: -1.0,
+            grid_dy: f64::NAN,
+            aperture_px: 500.0,
+            ..SnapPrefs::default()
+        }
+        .sanitized();
         assert_eq!(p, SnapPrefs::default());
         let p: SnapPrefs = serde_json::from_str(r#"{"grid":false}"#).unwrap();
         assert!(!p.grid && p.node && p.grid_dx == 1.0);
         assert!(SnapPrefs::default().any_active());
-        assert!(!SnapPrefs { enabled: false, ..Default::default() }.any_active());
+        assert!(
+            !SnapPrefs {
+                enabled: false,
+                ..Default::default()
+            }
+            .any_active()
+        );
     }
 }

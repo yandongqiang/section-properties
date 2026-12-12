@@ -20,8 +20,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use nx_i18n::trf;
 pub use design_codes::materials::*;
+use nx_i18n::trf;
 pub use section_properties::civil::shapes::*;
 
 // ── IDs ─────────────────────────────────────────────────────────────────
@@ -35,7 +35,6 @@ pub struct MaterialId(pub u32);
 pub struct SectionId(pub u32);
 
 // ── Materials ───────────────────────────────────────────────────────────
-
 
 /// A user material (one row of the Civil NX *Material* table).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -135,7 +134,6 @@ impl MaterialProp {
     }
 }
 
-
 // ── Section table ───────────────────────────────────────────────────────
 
 /// A section (one row of the Civil NX *Section* table).
@@ -202,7 +200,6 @@ impl SectionProp {
     }
 }
 
-
 /// A Civil NX *Tapered Section Group*: a chain of elements whose section
 /// varies from `i` to `j` with `d(t) = d_i + (d_j − d_i)·t^exponent`,
 /// optionally symmetric about mid-chain (haunches at both ends).
@@ -252,16 +249,22 @@ mod tests {
         }
     }
 
-
     #[test]
     fn serde_round_trip() {
-        let s = SectionProp::new(SectionId(3), "Box", SectionShape::Psc(PscParams::default_of(PscKind::NCell))).unwrap();
+        let s = SectionProp::new(
+            SectionId(3),
+            "Box",
+            SectionShape::Psc(PscParams::default_of(PscKind::NCell)),
+        )
+        .unwrap();
         let text = serde_json::to_string(&s).unwrap();
         let back: SectionProp = serde_json::from_str(&text).unwrap();
         assert_eq!(back, s);
-        let m = MaterialProp::from_db(MaterialId(1), material_db_lookup("JTG 3362-2018", "C50").unwrap());
+        let m = MaterialProp::from_db(
+            MaterialId(1),
+            material_db_lookup("JTG 3362-2018", "C50").unwrap(),
+        );
         let back: MaterialProp = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
         assert_eq!(back, m);
     }
-
 }

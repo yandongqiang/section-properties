@@ -11,7 +11,8 @@ use egui;
 
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::boundary::{
-    ElasticLink, EndOffset, GeneralSpring, NodeAxes, OffsetCoord, PointSpring, RigidLink, SpringKind,
+    ElasticLink, EndOffset, GeneralSpring, NodeAxes, OffsetCoord, PointSpring, RigidLink,
+    SpringKind,
 };
 use viewport_poc::edit_model::EditModel;
 use viewport_poc::units::Quantity;
@@ -20,8 +21,8 @@ use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// Boundary-tab tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,7 +136,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         return;
     };
     let u = app.display_units();
-    let (nodes, members) = (app.selected.nodes().to_vec(), app.selected.members().to_vec());
+    let (nodes, members) = (
+        app.selected.nodes().to_vec(),
+        app.selected.members().to_vec(),
+    );
     let mut open = true;
     let (mut apply, mut remove, mut close) = (false, false, false);
     egui::Window::new(trs(d.tool.label()))
@@ -290,10 +294,19 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         });
     if (apply || remove) && d.tool == BoundaryTool::Settlement {
         let dd = d.disp;
-        let label = trf!("{} support settlement", "{} 支座强制位移", if apply { "Assign" } else { "Delete" });
+        let label = trf!(
+            "{} support settlement",
+            "{} 支座强制位移",
+            if apply { "Assign" } else { "Delete" }
+        );
         app.commit_prop(label, move |m| {
             for n in &nodes {
-                let mut spec = m.supports().iter().find(|(id, _)| id == n).map(|(_, s)| *s).unwrap_or_default();
+                let mut spec = m
+                    .supports()
+                    .iter()
+                    .find(|(id, _)| id == n)
+                    .map(|(_, s)| *s)
+                    .unwrap_or_default();
                 for (a, dof) in structural_analysis::Dof3D::ALL.into_iter().enumerate() {
                     if let Some(v) = dd[a] {
                         spec.set_dof(dof, if apply { Some(v) } else { None });
@@ -308,14 +321,24 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     if apply || remove {
         let label = if apply {
-            trf!("Assign {}", "分配{}", viewport_poc::i18n::trs(d.tool.label()))
+            trf!(
+                "Assign {}",
+                "分配{}",
+                viewport_poc::i18n::trs(d.tool.label())
+            )
         } else {
-            trf!("Delete {}", "删除{}", viewport_poc::i18n::trs(d.tool.label()))
+            trf!(
+                "Delete {}",
+                "删除{}",
+                viewport_poc::i18n::trs(d.tool.label())
+            )
         };
         let dd = d.clone();
         let ns: Vec<u32> = nodes.iter().map(|n| n.0).collect();
         let ms: Vec<u32> = members.iter().map(|m| m.0).collect();
-        app.commit_prop(label, move |m| m.edit_boundary(|b| apply_draft(b, &dd, &ns, &ms, apply)));
+        app.commit_prop(label, move |m| {
+            m.edit_boundary(|b| apply_draft(b, &dd, &ns, &ms, apply))
+        });
     }
     app.p4.draft = (open && !close).then_some(d);
 }
@@ -332,30 +355,47 @@ pub(crate) fn apply_draft(
         BoundaryTool::PointSpring => {
             b.point_springs.retain(|s| !nodes.contains(&s.node));
             if add {
-                b.point_springs.extend(nodes.iter().map(|&n| PointSpring { node: n, k: d.k, kind: d.kind }));
+                b.point_springs.extend(nodes.iter().map(|&n| PointSpring {
+                    node: n,
+                    k: d.k,
+                    kind: d.kind,
+                }));
             }
         }
         BoundaryTool::GeneralSpring => {
             b.general_springs.retain(|s| !nodes.contains(&s.node));
             if add {
-                b.general_springs.extend(nodes.iter().map(|&n| GeneralSpring { node: n, k: d.kk }));
+                b.general_springs
+                    .extend(nodes.iter().map(|&n| GeneralSpring { node: n, k: d.kk }));
             }
         }
         BoundaryTool::ElasticLink => {
             if add {
                 if let [i, j, ..] = nodes {
                     let id = b.next_link_id();
-                    b.elastic_links.push(ElasticLink { id, node_i: *i, node_j: *j, k: d.k, ref_vec: d.ref_vec, kind: d.kind });
+                    b.elastic_links.push(ElasticLink {
+                        id,
+                        node_i: *i,
+                        node_j: *j,
+                        k: d.k,
+                        ref_vec: d.ref_vec,
+                        kind: d.kind,
+                    });
                 }
             } else {
-                b.elastic_links.retain(|l| !(nodes.contains(&l.node_i) && nodes.contains(&l.node_j)));
+                b.elastic_links
+                    .retain(|l| !(nodes.contains(&l.node_i) && nodes.contains(&l.node_j)));
             }
         }
         BoundaryTool::RigidLink => {
             if add {
                 if let [master, slaves @ ..] = nodes {
                     b.rigid_links.retain(|r| r.master != *master);
-                    b.rigid_links.push(RigidLink { master: *master, slaves: slaves.to_vec(), dofs: d.dofs });
+                    b.rigid_links.push(RigidLink {
+                        master: *master,
+                        slaves: slaves.to_vec(),
+                        dofs: d.dofs,
+                    });
                 }
             } else {
                 b.rigid_links.retain(|r| !nodes.contains(&r.master));
@@ -364,14 +404,22 @@ pub(crate) fn apply_draft(
         BoundaryTool::EndOffset => {
             b.end_offsets.retain(|o| !members.contains(&o.member));
             if add {
-                b.end_offsets.extend(members.iter().map(|&m| EndOffset { member: m, coord: d.coord, i: d.off_i, j: d.off_j }));
+                b.end_offsets.extend(members.iter().map(|&m| EndOffset {
+                    member: m,
+                    coord: d.coord,
+                    i: d.off_i,
+                    j: d.off_j,
+                }));
             }
         }
         BoundaryTool::Settlement => {}
         BoundaryTool::NodeAxes => {
             b.node_axes.retain(|a| !nodes.contains(&a.node));
             if add {
-                b.node_axes.extend(nodes.iter().map(|&n| NodeAxes { node: n, angles_deg: d.angles }));
+                b.node_axes.extend(nodes.iter().map(|&n| NodeAxes {
+                    node: n,
+                    angles_deg: d.angles,
+                }));
             }
         }
     }
@@ -382,7 +430,10 @@ fn kind_cell(k: SpringKind) -> String {
 }
 
 /// Table rows for the P4 tables.
-pub(crate) fn boundary_rows(model: &EditModel, kind: super::panes::TableKind) -> (Vec<String>, Vec<Vec<String>>) {
+pub(crate) fn boundary_rows(
+    model: &EditModel,
+    kind: super::panes::TableKind,
+) -> (Vec<String>, Vec<Vec<String>>) {
     use super::panes::TableKind as T;
     let b = model.boundary();
     let u = model.settings().units;
@@ -390,7 +441,18 @@ pub(crate) fn boundary_rows(model: &EditModel, kind: super::panes::TableKind) ->
     let len = |v: f64| fmt_num(u.to_display(Quantity::Length, v));
     match kind {
         T::PointSpring => (
-            ["Node", "SDx (N/m)", "SDy", "SDz", "SRx (N·m/rad)", "SRy", "SRz", "Type"].map(s).to_vec(),
+            [
+                "Node",
+                "SDx (N/m)",
+                "SDy",
+                "SDz",
+                "SRx (N·m/rad)",
+                "SRy",
+                "SRz",
+                "Type",
+            ]
+            .map(s)
+            .to_vec(),
             b.point_springs
                 .iter()
                 .map(|p| {
@@ -402,20 +464,38 @@ pub(crate) fn boundary_rows(model: &EditModel, kind: super::panes::TableKind) ->
                 .collect(),
         ),
         T::GeneralSpring => (
-            ["Node", "K11", "K22", "K33", "K44", "K55", "K66", "Off-diagonal"].map(s).to_vec(),
+            [
+                "Node",
+                "K11",
+                "K22",
+                "K33",
+                "K44",
+                "K55",
+                "K66",
+                "Off-diagonal",
+            ]
+            .map(s)
+            .to_vec(),
             b.general_springs
                 .iter()
                 .map(|g| {
                     let mut r = vec![g.node.to_string()];
                     r.extend((0..6).map(|a| fmt_num(g.k[a][a])));
-                    let off = (0..6).flat_map(|a| ((a + 1)..6).map(move |c| (a, c))).filter(|&(a, c)| g.k[a][c] != 0.0).count();
+                    let off = (0..6)
+                        .flat_map(|a| ((a + 1)..6).map(move |c| (a, c)))
+                        .filter(|&(a, c)| g.k[a][c] != 0.0)
+                        .count();
                     r.push(trf!("{off} term(s)", "{off} 项"));
                     r
                 })
                 .collect(),
         ),
         T::ElasticLink => (
-            ["Link", "Node i", "Node j", "SDx", "SDy", "SDz", "SRx", "SRy", "SRz", "Type"].map(s).to_vec(),
+            [
+                "Link", "Node i", "Node j", "SDx", "SDy", "SDz", "SRx", "SRy", "SRz", "Type",
+            ]
+            .map(s)
+            .to_vec(),
             b.elastic_links
                 .iter()
                 .map(|l| {
@@ -431,21 +511,38 @@ pub(crate) fn boundary_rows(model: &EditModel, kind: super::panes::TableKind) ->
             b.rigid_links
                 .iter()
                 .map(|r| {
-                    let dof: String = DOF.iter().zip(r.dofs).filter(|(_, on)| *on).map(|(n, _)| *n).collect::<Vec<_>>().join(" ");
+                    let dof: String = DOF
+                        .iter()
+                        .zip(r.dofs)
+                        .filter(|(_, on)| *on)
+                        .map(|(n, _)| *n)
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     vec![
                         r.master.to_string(),
-                        r.slaves.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", "),
+                        r.slaves
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", "),
                         dof,
                     ]
                 })
                 .collect(),
         ),
         T::EndOffset => (
-            vec![s("Element"), s("Coord"), u.header("i", Quantity::Length), u.header("j", Quantity::Length)],
+            vec![
+                s("Element"),
+                s("Coord"),
+                u.header("i", Quantity::Length),
+                u.header("j", Quantity::Length),
+            ],
             b.end_offsets
                 .iter()
                 .map(|o| match o.coord {
-                    OffsetCoord::Element => vec![o.member.to_string(), s("Element"), len(o.i[0]), len(o.j[0])],
+                    OffsetCoord::Element => {
+                        vec![o.member.to_string(), s("Element"), len(o.i[0]), len(o.j[0])]
+                    }
                     OffsetCoord::Global => vec![
                         o.member.to_string(),
                         s("Global"),
@@ -467,14 +564,20 @@ pub(crate) fn boundary_rows(model: &EditModel, kind: super::panes::TableKind) ->
                 .collect(),
         ),
         T::BeamRelease => (
-            ["Element", "Rx-i", "Ry-i", "Rz-i", "Rx-j", "Ry-j", "Rz-j"].map(s).to_vec(),
+            ["Element", "Rx-i", "Ry-i", "Rz-i", "Rx-j", "Ry-j", "Rz-j"]
+                .map(s)
+                .to_vec(),
             model
                 .members()
                 .iter()
                 .filter(|m| m.releases.iter().any(|r| *r))
                 .map(|m| {
                     let mut r = vec![m.id.0.to_string()];
-                    r.extend(m.releases.iter().map(|x| if *x { s("Pin") } else { s("-") }));
+                    r.extend(
+                        m.releases
+                            .iter()
+                            .map(|x| if *x { s("Pin") } else { s("-") }),
+                    );
                     r
                 })
                 .collect(),
@@ -507,10 +610,29 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             let (n2, n3) = (nodes[2], nodes[3]);
             app.commit_prop("Demo boundary".into(), |m| {
                 m.edit_boundary(|b| {
-                    b.point_springs.push(PointSpring { node: n3, k: [0.0, 5.0e6, 0.0, 0.0, 0.0, 0.0], kind: SpringKind::CompressionOnly });
-                    b.node_axes.push(NodeAxes { node: n3, angles_deg: [0.0, 0.0, 30.0] });
-                    b.elastic_links.push(ElasticLink { id: 1, node_i: n2, node_j: n3, k: [1.0e8, 1.0e7, 1.0e7, 1.0e6, 1.0e6, 1.0e6], ref_vec: [0.0, 0.0, 1.0], kind: SpringKind::Linear });
-                    b.end_offsets.push(EndOffset { member: members[1], coord: OffsetCoord::Element, i: [0.3, 0.0, 0.0], j: [0.3, 0.0, 0.0] });
+                    b.point_springs.push(PointSpring {
+                        node: n3,
+                        k: [0.0, 5.0e6, 0.0, 0.0, 0.0, 0.0],
+                        kind: SpringKind::CompressionOnly,
+                    });
+                    b.node_axes.push(NodeAxes {
+                        node: n3,
+                        angles_deg: [0.0, 0.0, 30.0],
+                    });
+                    b.elastic_links.push(ElasticLink {
+                        id: 1,
+                        node_i: n2,
+                        node_j: n3,
+                        k: [1.0e8, 1.0e7, 1.0e7, 1.0e6, 1.0e6, 1.0e6],
+                        ref_vec: [0.0, 0.0, 1.0],
+                        kind: SpringKind::Linear,
+                    });
+                    b.end_offsets.push(EndOffset {
+                        member: members[1],
+                        coord: OffsetCoord::Element,
+                        i: [0.3, 0.0, 0.0],
+                        j: [0.3, 0.0, 0.0],
+                    });
                 })
             });
             app.table_kind = match scenario.as_str() {
@@ -525,7 +647,8 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                 _ => BoundaryTool::EndOffset,
             };
             if tool == BoundaryTool::EndOffset {
-                app.selected.add_member(viewport_poc::edit_model::MemberId(members[1]));
+                app.selected
+                    .add_member(viewport_poc::edit_model::MemberId(members[1]));
             } else {
                 app.selected.add_node(viewport_poc::edit_model::NodeId(n2));
                 app.selected.add_node(viewport_poc::edit_model::NodeId(n3));
@@ -535,18 +658,32 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
         "gbsection" | "gbmaterial" | "tapered" => {
             use super::p3::PropDrag;
             use viewport_poc::properties::{
-                self as props, DbFamily, MaterialId, MaterialProp, SectionShape, UserShape, Variation,
+                self as props, DbFamily, MaterialId, MaterialProp, SectionShape, UserShape,
+                Variation,
             };
             app.commit_prop("Add material".into(), |m| {
-                m.add_material(MaterialProp::from_db(MaterialId(0), props::material_db_lookup("GB 50010-2010", "C30").unwrap()))
-                    .map(|_| ())
+                m.add_material(MaterialProp::from_db(
+                    MaterialId(0),
+                    props::material_db_lookup("GB 50010-2010", "C30").unwrap(),
+                ))
+                .map(|_| ())
             });
             app.commit_prop("Add material".into(), |m| {
-                m.add_material(MaterialProp::from_db(MaterialId(0), props::material_db_lookup("JTG D64-2015", "Q345").unwrap()))
-                    .map(|_| ())
+                m.add_material(MaterialProp::from_db(
+                    MaterialId(0),
+                    props::material_db_lookup("JTG D64-2015", "Q345").unwrap(),
+                ))
+                .map(|_| ())
             });
             app.commit_prop("Add section I20a".into(), |m| {
-                m.add_section("I20a", SectionShape::Db { family: DbFamily::GbI, designation: "I20a".into() }).map(|_| ())
+                m.add_section(
+                    "I20a",
+                    SectionShape::Db {
+                        family: DbFamily::GbI,
+                        designation: "I20a".into(),
+                    },
+                )
+                .map(|_| ())
             });
             match scenario.as_str() {
                 "gbsection" => {
@@ -561,18 +698,40 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                 }
                 _ => {
                     let beam = viewport_poc::edit_model::MemberId(members[1]);
-                    let i = SectionShape::User(UserShape::I { h: 0.6, b: 0.25, tw: 0.012, tf: 0.02 });
-                    let j = SectionShape::User(UserShape::I { h: 0.3, b: 0.25, tw: 0.012, tf: 0.02 });
+                    let i = SectionShape::User(UserShape::I {
+                        h: 0.6,
+                        b: 0.25,
+                        tw: 0.012,
+                        tf: 0.02,
+                    });
+                    let j = SectionShape::User(UserShape::I {
+                        h: 0.3,
+                        b: 0.25,
+                        tw: 0.012,
+                        tf: 0.02,
+                    });
                     app.commit_prop("Tapered beam".into(), |m| {
                         let sid = m.add_section(
                             "Haunch 600→300",
-                            SectionShape::Tapered { i: Box::new(i), j: Box::new(j), y_var: Variation::Cubic, z_var: Variation::Linear },
+                            SectionShape::Tapered {
+                                i: Box::new(i),
+                                j: Box::new(j),
+                                y_var: Variation::Cubic,
+                                z_var: Variation::Linear,
+                            },
                         )?;
                         let mid = m.materials()[1].id;
                         m.assign_properties(&[beam], Some(mid), Some(sid))
                     });
                     app.commit_prop("Beam load".into(), |m| {
-                        m.set_member_uniform_load(beam, viewport_poc::edit_model::MemberUniformLoad3D { qx: 0.0, qy: 0.0, qz: -20.0e3 })
+                        m.set_member_uniform_load(
+                            beam,
+                            viewport_poc::edit_model::MemberUniformLoad3D {
+                                qx: 0.0,
+                                qy: 0.0,
+                                qz: -20.0e3,
+                            },
+                        )
                     });
                     app.run_solve();
                     app.display.show_diagrams = true;
@@ -581,7 +740,9 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                     app.display.diagram_shear = false;
                     app.display.diagram_all_members = true;
                     app.module = crate::ui::module::WorkModule::Results;
-                    if let Some(t) = crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Results) {
+                    if let Some(t) = crate::ui::nx::registry::tab_for_module(
+                        crate::ui::module::WorkModule::Results,
+                    ) {
                         app.nx_tab = t;
                     }
                     app.table_kind = TableKind::SectionLib;
@@ -612,7 +773,10 @@ mod tests {
         d.tool = BoundaryTool::ElasticLink;
         apply_draft(&mut b, &d, &[1, 2], &[], true);
         apply_draft(&mut b, &d, &[3, 4], &[], true);
-        assert_eq!(b.elastic_links.iter().map(|l| l.id).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(
+            b.elastic_links.iter().map(|l| l.id).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
         d.tool = BoundaryTool::EndOffset;
         apply_draft(&mut b, &d, &[], &[9], true);
         assert_eq!(b.end_offsets.len(), 1);

@@ -14,12 +14,12 @@ use crate::ucs::ProjectSettings;
 
 pub mod batch;
 mod boundary;
-mod loads;
 mod gen_ops;
+mod loads;
 mod plates;
 pub use plates::{DEFAULT_PLATE_E, DEFAULT_PLATE_NU};
 mod ops;
-pub use gen_ops::{CurveKind, ProjectTarget, GEN_OP_ERRORS, curve_points};
+pub use gen_ops::{CurveKind, GEN_OP_ERRORS, ProjectTarget, curve_points};
 mod props;
 mod zup;
 
@@ -31,8 +31,8 @@ pub use crate::properties::{MaterialId, SectionId};
 pub type LocalTrapezoid = (usize, f64, f64, f64, f64);
 pub use ops::{CopyMode, ElementParamChange, NumberingOrder};
 
-use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};
 use nx_i18n::trf;
+use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};
 
 /// Tolerance for detecting near-parallel reference vectors.
 ///
@@ -70,7 +70,11 @@ pub const VERTICAL_AXIS: usize = 2;
 pub const GRAVITY_DIR: [f64; 3] = [0.0, 0.0, -1.0];
 
 fn v_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn v_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -82,7 +86,12 @@ fn v_unit(a: [f64; 3]) -> Option<[f64; 3]> {
 
 /// Is a member with unit axis `x` "vertical" in the Civil NX sense?
 fn is_vertical(x: [f64; 3]) -> bool {
-    v_cross(x, GLOBAL_UP).iter().map(|c| c * c).sum::<f64>().sqrt() < 1e-6
+    v_cross(x, GLOBAL_UP)
+        .iter()
+        .map(|c| c * c)
+        .sum::<f64>()
+        .sqrt()
+        < 1e-6
 }
 
 /// Civil NX local z at β = 0 for a member along unit vector `x`.
@@ -92,8 +101,12 @@ fn civil_nx_z0(x: [f64; 3]) -> [f64; 3] {
     } else {
         // Component of global up normal to x (points up).
         let d = v_dot(GLOBAL_UP, x);
-        v_unit([GLOBAL_UP[0] - d * x[0], GLOBAL_UP[1] - d * x[1], GLOBAL_UP[2] - d * x[2]])
-            .unwrap_or([1.0, 0.0, 0.0])
+        v_unit([
+            GLOBAL_UP[0] - d * x[0],
+            GLOBAL_UP[1] - d * x[1],
+            GLOBAL_UP[2] - d * x[2],
+        ])
+        .unwrap_or([1.0, 0.0, 0.0])
     }
 }
 
@@ -110,7 +123,11 @@ pub fn civil_nx_ref_vec(dir: [f64; 3], beta_deg: f64) -> Option<[f64; 3]> {
     let y0 = v_cross(z0, x);
     let (s, c) = beta_deg.to_radians().sin_cos();
     // Rotating (y0, z0) about x by β: y = c·y0 + s·z0.
-    let y = [c * y0[0] + s * z0[0], c * y0[1] + s * z0[1], c * y0[2] + s * z0[2]];
+    let y = [
+        c * y0[0] + s * z0[0],
+        c * y0[1] + s * z0[1],
+        c * y0[2] + s * z0[2],
+    ];
     // Snap round-off so stored vectors stay tidy (e.g. exactly [0,0,1]).
     let snap = |v: f64| if v.abs() < 1e-14 { 0.0 } else { v };
     Some([snap(y[0]), snap(y[1]), snap(y[2])])
@@ -1251,7 +1268,9 @@ impl EditModel {
         let mut flipped = Vec::new();
         let mut other = 0usize;
         for m in &self.members {
-            let (Some(pi), Some(pj)) = (self.node(m.node_i), self.node(m.node_j)) else { continue };
+            let (Some(pi), Some(pj)) = (self.node(m.node_i), self.node(m.node_j)) else {
+                continue;
+            };
             let dir = [pj.x - pi.x, pj.y - pi.y, pj.z - pi.z];
             let Some(x) = v_unit(dir) else { continue };
             if is_vertical(x) {
@@ -1267,15 +1286,24 @@ impl EditModel {
             return None;
         }
         let list: Vec<String> = flipped.iter().take(8).map(|i| format!("{i}")).collect();
-        let more = if flipped.len() > 8 { format!(" … (+{})", flipped.len() - 8) } else { String::new() };
+        let more = if flipped.len() > 8 {
+            format!(" … (+{})", flipped.len() - 8)
+        } else {
+            String::new()
+        };
         Some(trf!(
             "{} element(s) use the pre-Civil-NX local axes (β = 180°: local z down, e.g. elements {}{more}); \
              results are unchanged. To adopt the Civil NX default (local z up) use \
              Node/Element › Change Element Parameters › β = 0 — local-direction beam loads \
-             (qy, qz) then reverse their global direction and should be re-checked.{}", "{} 个单元使用 Civil NX 之前的局部坐标轴（β = 180°：局部 z 向下，例如单元 {}{more}）；结果不变。如需采用 Civil NX 默认值（局部 z 向上），请使用 节点/单元 › 修改单元参数 › β = 0 — 此后局部方向的梁单元荷载（qy, qz）的整体方向将反向，应重新检查。{}",
+             (qy, qz) then reverse their global direction and should be re-checked.{}",
+            "{} 个单元使用 Civil NX 之前的局部坐标轴（β = 180°：局部 z 向下，例如单元 {}{more}）；结果不变。如需采用 Civil NX 默认值（局部 z 向上），请使用 节点/单元 › 修改单元参数 › β = 0 — 此后局部方向的梁单元荷载（qy, qz）的整体方向将反向，应重新检查。{}",
             flipped.len(),
             list.join(", "),
-            if other > 0 { format!(" {other} other element(s) have a user-set β.") } else { String::new() }
+            if other > 0 {
+                format!(" {other} other element(s) have a user-set β.")
+            } else {
+                String::new()
+            }
         ))
     }
 
@@ -2332,7 +2360,11 @@ impl EditModel {
         if plane.iter().any(|r| *r) {
             for node in &self.nodes {
                 let idx = id_to_idx[&node.id];
-                let spec = self.supports.iter().find(|(n, _)| *n == node.id).map(|(_, s)| *s);
+                let spec = self
+                    .supports
+                    .iter()
+                    .find(|(n, _)| *n == node.id)
+                    .map(|(_, s)| *s);
                 for (k, dof) in Dof3D::ALL.into_iter().enumerate() {
                     if plane[k] && spec.is_none_or(|s| s.dof(dof).is_none()) {
                         model

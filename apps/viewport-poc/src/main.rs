@@ -484,7 +484,8 @@ impl eframe::App for ViewportApp {
             match ui::screenshot::save(image) {
                 Ok(path) => {
                     self.messages.push(AppMessage::info(trf!(
-                        "Viewport screenshot saved to {}", "视口截图已保存到 {}",
+                        "Viewport screenshot saved to {}",
+                        "视口截图已保存到 {}",
                         path.display()
                     )));
                     // Make sure the path is seen even when the dock sits on
@@ -492,7 +493,8 @@ impl eframe::App for ViewportApp {
                     self.bottom_tab = BottomTab::SolverLog;
                 }
                 Err(e) => self.messages.push(AppMessage::error(trf!(
-                    "Viewport screenshot failed: {e}", "视口截图失败：{e}"
+                    "Viewport screenshot failed: {e}",
+                    "视口截图失败：{e}"
                 ))),
             }
         }
@@ -523,8 +525,10 @@ impl eframe::App for ViewportApp {
             // the same policy as `persist_settings`.
             ui::layout::set_last_saved(ctx, layout);
             if let Err(e) = persistence::save_layout(&self.settings_path, &layout) {
-                self.messages
-                    .push(AppMessage::warning(trf!("Could not save layout: {e}", "无法保存布局：{e}")));
+                self.messages.push(AppMessage::warning(trf!(
+                    "Could not save layout: {e}",
+                    "无法保存布局：{e}"
+                )));
             }
         }
     }
@@ -534,7 +538,8 @@ impl eframe::App for ViewportApp {
 /// (`WGPU_BACKEND` env or primary + GL).
 fn wgpu_adapter_available() -> bool {
     use eframe::egui_wgpu::wgpu;
-    let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL);
+    let backends =
+        wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL);
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -579,13 +584,21 @@ fn main() -> eframe::Result {
     // SP_QUALITY=legacy | ssao (defaults + SSAO) | max (+ SSAO, 8× MSAA).
     viewport_poc::display::set_quality(match std::env::var("SP_QUALITY").as_deref() {
         Ok("legacy") => viewport_poc::display::RenderQuality::legacy(),
-        Ok("ssao") => viewport_poc::display::RenderQuality { ssao: true, ..Default::default() },
-        Ok("max") => viewport_poc::display::RenderQuality { ssao: true, msaa: 8, ..Default::default() },
+        Ok("ssao") => viewport_poc::display::RenderQuality {
+            ssao: true,
+            ..Default::default()
+        },
+        Ok("max") => viewport_poc::display::RenderQuality {
+            ssao: true,
+            msaa: 8,
+            ..Default::default()
+        },
         _ => settings.render,
     });
     let mut backend_note: Option<String> = None;
     let backend = if requested == ui::gl_renderer::GpuBackend::Wgpu && !wgpu_adapter_available() {
-        backend_note = Some(tr("No wgpu adapter found; using the OpenGL (glow) backend.").to_string());
+        backend_note =
+            Some(tr("No wgpu adapter found; using the OpenGL (glow) backend.").to_string());
         ui::gl_renderer::GpuBackend::Glow
     } else {
         requested
@@ -650,7 +663,8 @@ fn main() -> eframe::Result {
                 // warning is fully Chinese in zh mode.
                 let e = viewport_poc::i18n::trs(e.as_str());
                 app.messages.push(AppMessage::warning(trf!(
-                    "Rounded window corners unavailable ({e}); using square corners.", "圆角窗口不可用（{e}）；使用直角窗口。"
+                    "Rounded window corners unavailable ({e}); using square corners.",
+                    "圆角窗口不可用（{e}）；使用直角窗口。"
                 )));
             }
             // Phase P7-3 C2: restore the persisted layout preset.  The panel
@@ -758,7 +772,10 @@ fn main() -> eframe::Result {
                 if let Some((a, e)) = pair("NX_ORBIT") {
                     app.camera.orbit(a.to_radians(), e.to_radians());
                 }
-                if let Some(z) = std::env::var("NX_ZOOM").ok().and_then(|v| v.parse::<f64>().ok()) {
+                if let Some(z) = std::env::var("NX_ZOOM")
+                    .ok()
+                    .and_then(|v| v.parse::<f64>().ok())
+                {
                     app.camera.zoom(z);
                 }
                 if let Some((x, y)) = pair("NX_PAN") {
@@ -766,7 +783,9 @@ fn main() -> eframe::Result {
                 }
                 match std::env::var("NX_MODE").as_deref() {
                     Ok("model") => app.display.mode = viewport_poc::display::ResultViewMode::Model,
-                    Ok("deformed") => app.display.mode = viewport_poc::display::ResultViewMode::Deformed,
+                    Ok("deformed") => {
+                        app.display.mode = viewport_poc::display::ResultViewMode::Deformed
+                    }
                     Ok("displacement") => {
                         app.display.mode = viewport_poc::display::ResultViewMode::Displacement
                     }
@@ -824,7 +843,10 @@ fn main() -> eframe::Result {
             // opens the node table — large-table / virtualisation checks and the
             // frame-time probe (`SP_FRAMETIME=1`); also in release builds.
             // NX_BIG_TABLE=0 keeps the table closed (viewport-only timing).
-            if let Some(n) = std::env::var("NX_BIG").ok().and_then(|v| v.parse::<usize>().ok()) {
+            if let Some(n) = std::env::var("NX_BIG")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+            {
                 let mut m = viewport_poc::edit_model::EditModel::new();
                 let cols = (n as f64).sqrt().ceil() as usize;
                 let mut ids = Vec::with_capacity(n);
@@ -847,11 +869,15 @@ fn main() -> eframe::Result {
                 if with_result {
                     for (k, &id) in ids.iter().enumerate() {
                         if k < cols {
-                            let _ = m.set_support(id, viewport_poc::edit_model::SupportSpec::fixed());
+                            let _ =
+                                m.set_support(id, viewport_poc::edit_model::SupportSpec::fixed());
                         } else {
                             let _ = m.set_nodal_load(
                                 id,
-                                viewport_poc::edit_model::NodalLoadSpec { fy: -1000.0, ..Default::default() },
+                                viewport_poc::edit_model::NodalLoadSpec {
+                                    fy: -1000.0,
+                                    ..Default::default()
+                                },
                             );
                         }
                     }
@@ -859,7 +885,8 @@ fn main() -> eframe::Result {
                 app.project.load_model(format!("Grid {n}"), m);
                 if with_result {
                     // Large grid: conjugate gradient (no size cap, small memory).
-                    app.project.set_solver_backend(viewport_poc::app_state::SolverBackend::Cg);
+                    app.project
+                        .set_solver_backend(viewport_poc::app_state::SolverBackend::Cg);
                     if let Err(e) = app.project.solve() {
                         eprintln!("[NX_BIG] solve failed: {e}");
                     }
@@ -879,8 +906,10 @@ fn main() -> eframe::Result {
             // is driven by the work module, which is not persisted.
             app.right_panel_mode = RightPanelMode::from_index(layout.right_panel_mode);
             if let Some(warning) = layout_warning {
-                app.messages
-                    .push(AppMessage::warning(trf!("Settings: {warning}", "设置：{warning}")));
+                app.messages.push(AppMessage::warning(trf!(
+                    "Settings: {warning}",
+                    "设置：{warning}"
+                )));
             }
             ui::layout::install_restored(&cc.egui_ctx, layout);
             #[cfg(debug_assertions)]
@@ -890,11 +919,13 @@ fn main() -> eframe::Result {
             }
             match gl_status {
                 Ok(()) => app.messages.push(AppMessage::info(trf!(
-                    "GPU viewport renderer ready ({}).", "GPU 视口渲染器就绪（{}）。",
+                    "GPU viewport renderer ready ({}).",
+                    "GPU 视口渲染器就绪（{}）。",
                     ui::gl_renderer::backend_info()
                 ))),
                 Err(e) => app.messages.push(AppMessage::warning(trf!(
-                    "GPU renderer unavailable ({e}); using the Software renderer.", "GPU 渲染器不可用（{e}）；使用软件渲染器。"
+                    "GPU renderer unavailable ({e}); using the Software renderer.",
+                    "GPU 渲染器不可用（{e}）；使用软件渲染器。"
                 ))),
             }
             Ok(Box::new(app))

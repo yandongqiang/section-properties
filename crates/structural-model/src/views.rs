@@ -71,8 +71,12 @@ impl NamedViewError {
     pub fn message(&self) -> String {
         match self {
             NamedViewError::EmptyName => nx_i18n::trf!("The name is empty", "名称为空"),
-            NamedViewError::Duplicate(n) => nx_i18n::trf!("A view named '{n}' already exists", "已存在名为“{n}”的视图"),
-            NamedViewError::NotFound(n) => nx_i18n::trf!("No view named '{n}'", "没有名为“{n}”的视图"),
+            NamedViewError::Duplicate(n) => {
+                nx_i18n::trf!("A view named '{n}' already exists", "已存在名为“{n}”的视图")
+            }
+            NamedViewError::NotFound(n) => {
+                nx_i18n::trf!("No view named '{n}'", "没有名为“{n}”的视图")
+            }
             NamedViewError::InvalidView => nx_i18n::trf!("Invalid camera state", "相机状态无效"),
         }
     }
@@ -97,7 +101,9 @@ pub struct ProjectViews {
 
 impl ProjectViews {
     pub fn is_empty(&self) -> bool {
-        self.named.is_empty() && self.cs.is_default() && self.legends.values().all(|l| l.is_default())
+        self.named.is_empty()
+            && self.cs.is_default()
+            && self.legends.values().all(|l| l.is_default())
     }
 
     /// Legend of a result mode (default when never edited).
@@ -133,7 +139,10 @@ impl ProjectViews {
             v.view = view;
             return Ok(true);
         }
-        self.named.push(NamedView { name: name.to_string(), view });
+        self.named.push(NamedView {
+            name: name.to_string(),
+            view,
+        });
         Ok(false)
     }
 
@@ -145,7 +154,11 @@ impl ProjectViews {
         if new != old && self.get(new).is_some() {
             return Err(NamedViewError::Duplicate(new.to_string()));
         }
-        let v = self.named.iter_mut().find(|v| v.name == old).ok_or_else(|| NamedViewError::NotFound(old.to_string()))?;
+        let v = self
+            .named
+            .iter_mut()
+            .find(|v| v.name == old)
+            .ok_or_else(|| NamedViewError::NotFound(old.to_string()))?;
         v.name = new.to_string();
         Ok(())
     }
@@ -161,12 +174,16 @@ impl ProjectViews {
 
     /// First free name `"{prefix} 1"`, `"{prefix} 2"`, …
     pub fn next_name(&self, prefix: &str) -> String {
-        (1..).map(|k| format!("{prefix} {k}")).find(|n| self.get(n).is_none()).unwrap_or_default()
+        (1..)
+            .map(|k| format!("{prefix} {k}"))
+            .find(|n| self.get(n).is_none())
+            .unwrap_or_default()
     }
 
     /// Drop entries with invalid numbers (hand-edited files).
     pub fn sanitized(mut self) -> Self {
-        self.named.retain(|v| v.view.is_valid() && !v.name.trim().is_empty());
+        self.named
+            .retain(|v| v.view.is_valid() && !v.name.trim().is_empty());
         self
     }
 }
@@ -196,7 +213,11 @@ impl ViewHistory {
     pub const DEFAULT_LIMIT: usize = 20;
 
     pub fn new(limit: usize) -> Self {
-        Self { stack: Vec::new(), settled: None, limit: limit.max(1) }
+        Self {
+            stack: Vec::new(),
+            settled: None,
+            limit: limit.max(1),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -247,7 +268,14 @@ mod tests {
     use super::*;
 
     fn v(d: f64) -> ViewState {
-        ViewState { target: [0.0, 0.0, 0.0], azimuth: 0.5, elevation: 0.3, distance: d, fov: 1.0, ortho: true }
+        ViewState {
+            target: [0.0, 0.0, 0.0],
+            azimuth: 0.5,
+            elevation: 0.3,
+            distance: d,
+            fov: 1.0,
+            ortho: true,
+        }
     }
 
     #[test]
@@ -279,7 +307,13 @@ mod tests {
         // Projection change alone is a view change.
         let mut h = ViewHistory::default();
         h.observe(v(5.0), true);
-        h.observe(ViewState { ortho: false, ..v(5.0) }, true);
+        h.observe(
+            ViewState {
+                ortho: false,
+                ..v(5.0)
+            },
+            true,
+        );
         assert_eq!(h.previous(), Some(v(5.0)));
         h.clear();
         assert!(h.is_empty());
@@ -294,16 +328,31 @@ mod tests {
         assert_eq!(p.get("View 1").unwrap().view, v(12.0));
         assert_eq!(p.next_name("View"), "View 2");
         assert_eq!(p.save("", v(1.0)), Err(NamedViewError::EmptyName));
-        assert_eq!(p.save("bad", ViewState { distance: f64::NAN, ..v(1.0) }), Err(NamedViewError::InvalidView));
+        assert_eq!(
+            p.save(
+                "bad",
+                ViewState {
+                    distance: f64::NAN,
+                    ..v(1.0)
+                }
+            ),
+            Err(NamedViewError::InvalidView)
+        );
         p.save("Pier 2", v(3.0)).unwrap();
-        assert_eq!(p.rename("View 1", "Pier 2"), Err(NamedViewError::Duplicate("Pier 2".into())));
+        assert_eq!(
+            p.rename("View 1", "Pier 2"),
+            Err(NamedViewError::Duplicate("Pier 2".into()))
+        );
         p.rename("View 1", "Deck").unwrap();
         assert!(p.get("Deck").is_some() && p.get("View 1").is_none());
         let json = serde_json::to_string(&p).unwrap();
         let back: ProjectViews = serde_json::from_str(&json).unwrap();
         assert_eq!(back, p);
         p.remove("Deck").unwrap();
-        assert_eq!(p.remove("Deck"), Err(NamedViewError::NotFound("Deck".into())));
+        assert_eq!(
+            p.remove("Deck"),
+            Err(NamedViewError::NotFound("Deck".into()))
+        );
         assert_eq!(p.named.len(), 1);
     }
 }

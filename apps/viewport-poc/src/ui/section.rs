@@ -32,8 +32,8 @@ use viewport_poc::selection::SelectionState;
 use super::theme::{TextPalette, ViewportPalette};
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// Persistent Section-module state (shape definition + cached results).
 #[derive(Default)]
@@ -154,7 +154,10 @@ impl SectionEditorState {
             self.torsion = None;
             self.torsion_for = None;
             self.torsion_error = Some(msg.to_string());
-            return Some(AppMessage::error(trf!("Section torsion: {msg}", "截面扭转：{msg}")));
+            return Some(AppMessage::error(trf!(
+                "Section torsion: {msg}",
+                "截面扭转：{msg}"
+            )));
         };
         if generation != self.torsion_generation || def != self.def {
             return None; // stale result for a superseded definition
@@ -250,8 +253,10 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
     ui.heading(tr("Section"));
     ui.label(
-        egui::RichText::new(tr("Cross-section library \u{2014} compute and bind to a member"))
-            .color(text.help),
+        egui::RichText::new(tr(
+            "Cross-section library \u{2014} compute and bind to a member",
+        ))
+        .color(text.help),
     );
     ui.separator();
 
@@ -289,7 +294,9 @@ pub fn show_section_module(app: &mut ViewportApp, ui: &mut egui::Ui) {
         Some(cache) => draw_preview(ui, cache, pal),
         None => {
             egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.label(egui::RichText::new(tr("(no valid geometry to preview)")).color(text.error));
+                ui.label(
+                    egui::RichText::new(tr("(no valid geometry to preview)")).color(text.error),
+                );
             });
         }
     }
@@ -557,7 +564,10 @@ fn property_table(state: &mut SectionEditorState, ui: &mut egui::Ui, text: TextP
         "Compute torsion (J)"
     };
     let enabled = !computing && state.geometry.is_some();
-    if ui.add_enabled(enabled, egui::Button::new(trs(label))).clicked() {
+    if ui
+        .add_enabled(enabled, egui::Button::new(trs(label)))
+        .clicked()
+    {
         let ctx = ui.ctx().clone();
         state.start_torsion(ctx);
     }

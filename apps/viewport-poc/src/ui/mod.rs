@@ -6,8 +6,8 @@
 //! command logic, and orchestrates these panels.
 
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 /// Tests that flip or depend on the process-global UI language hold this
 /// lock (the palette test asserts English labels while the ribbon / geometry
 /// cache tests switch to Chinese briefly).
@@ -18,32 +18,32 @@ pub mod actions;
 pub mod commands;
 pub mod diagrams;
 pub mod dialogs;
-pub mod fonts;
 pub mod dock;
+pub mod fonts;
 pub mod frametime;
-pub mod vtable;
 pub mod gl_renderer;
-pub mod jobs;
-pub mod labels;
-pub mod quality;
-pub mod view_options;
-pub mod wgpu_renderer;
 pub mod icons;
 pub mod inspector;
+pub mod jobs;
+pub mod labels;
 pub mod layout;
 pub mod menu;
 pub mod module;
 pub mod nx;
 pub mod palette;
+pub mod quality;
 pub mod screenshot;
-#[cfg(debug_assertions)]
-pub mod sweep;
 pub mod section;
 pub mod status;
+#[cfg(debug_assertions)]
+pub mod sweep;
 pub mod theme;
 pub mod titlebar;
 pub mod tree;
+pub mod view_options;
 pub mod viewport;
+pub mod vtable;
+pub mod wgpu_renderer;
 pub mod workspace;
 
 pub use module::WorkModule;

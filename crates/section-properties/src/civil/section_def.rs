@@ -375,7 +375,8 @@ impl SectionDef {
         let area = section.area();
         if !area.is_finite() || area <= 0.0 {
             return Err(trf!(
-                "resulting section has non-positive area (A = {area:.3e} m²)", "所得截面面积非正 (A = {area:.3e} m²)"
+                "resulting section has non-positive area (A = {area:.3e} m²)",
+                "所得截面面积非正 (A = {area:.3e} m²)"
             ));
         }
         Ok(section)
@@ -417,7 +418,8 @@ impl SectionDef {
                 require_positive("thickness", p.thickness)?;
                 if p.thickness >= p.diameter / 2.0 {
                     return Err(trf!(
-                        "wall thickness ({:.3} mm) must be less than the radius ({:.3} mm)", "壁厚 ({:.3} mm) 必须小于半径 ({:.3} mm)",
+                        "wall thickness ({:.3} mm) must be less than the radius ({:.3} mm)",
+                        "壁厚 ({:.3} mm) 必须小于半径 ({:.3} mm)",
                         p.thickness,
                         p.diameter / 2.0
                     ));
@@ -430,21 +432,26 @@ impl SectionDef {
                 require_positive("web thickness", p.web_thickness)?;
                 if 2.0 * p.thickness >= p.height {
                     return Err(trf!(
-                        "flange thickness ({:.3} mm) too large: 2·tf must be < height ({:.3} mm)", "翼缘厚度 ({:.3} mm) 过大：2·tf 必须 < 高度 ({:.3} mm)",
-                        p.thickness, p.height
+                        "flange thickness ({:.3} mm) too large: 2·tf must be < height ({:.3} mm)",
+                        "翼缘厚度 ({:.3} mm) 过大：2·tf 必须 < 高度 ({:.3} mm)",
+                        p.thickness,
+                        p.height
                     ));
                 }
                 if p.web_thickness >= p.width {
                     return Err(trf!(
-                        "web thickness ({:.3} mm) must be less than flange width ({:.3} mm)", "腹板厚度 ({:.3} mm) 必须小于翼缘宽度 ({:.3} mm)",
-                        p.web_thickness, p.width
+                        "web thickness ({:.3} mm) must be less than flange width ({:.3} mm)",
+                        "腹板厚度 ({:.3} mm) 必须小于翼缘宽度 ({:.3} mm)",
+                        p.web_thickness,
+                        p.width
                     ));
                 }
                 let r_max_width = (p.width - p.web_thickness) / 2.0;
                 let r_max_height = (p.height - 2.0 * p.thickness) / 2.0;
                 if p.radius > r_max_width.min(r_max_height) {
                     return Err(trf!(
-                        "root radius ({:.3} mm) too large (max {:.3} mm)", "根部圆角半径 ({:.3} mm) 过大（最大 {:.3} mm）",
+                        "root radius ({:.3} mm) too large (max {:.3} mm)",
+                        "根部圆角半径 ({:.3} mm) 过大（最大 {:.3} mm）",
                         p.radius,
                         r_max_width.min(r_max_height)
                     ));
@@ -456,7 +463,8 @@ impl SectionDef {
                 require_positive("thickness", p.thickness)?;
                 if 2.0 * p.thickness >= p.width.min(p.height) {
                     return Err(trf!(
-                        "wall thickness ({:.3} mm) too large: 2·t must be < min(width, height) ({:.3} mm)", "壁厚 ({:.3} mm) 过大：2·t 必须 < min(宽度, 高度) ({:.3} mm)",
+                        "wall thickness ({:.3} mm) too large: 2·t must be < min(width, height) ({:.3} mm)",
+                        "壁厚 ({:.3} mm) 过大：2·t 必须 < min(宽度, 高度) ({:.3} mm)",
                         p.thickness,
                         p.width.min(p.height)
                     ));
@@ -477,8 +485,11 @@ impl SectionDef {
             Ok(material)
         } else {
             Err(trf!(
-                "invalid material: E = {:.4e} Pa, ν = {:.4}, G = {:.4e} Pa", "材料无效：E = {:.4e} Pa, ν = {:.4}, G = {:.4e} Pa",
-                material.youngs_modulus, material.poissons_ratio, material.shear_modulus
+                "invalid material: E = {:.4e} Pa, ν = {:.4}, G = {:.4e} Pa",
+                "材料无效：E = {:.4e} Pa, ν = {:.4}, G = {:.4e} Pa",
+                material.youngs_modulus,
+                material.poissons_ratio,
+                material.shear_modulus
             ))
         }
     }
@@ -541,7 +552,12 @@ impl SectionDef {
         let section = self.build_section()?;
         let material = self.checked_material()?;
         let warping = WarpingProperties::try_from_section(&section, material.poissons_ratio)
-            .map_err(|e| trf!("warping/torsion analysis failed: {e}", "翘曲/扭转分析失败：{e}"))?;
+            .map_err(|e| {
+                trf!(
+                    "warping/torsion analysis failed: {e}",
+                    "翘曲/扭转分析失败：{e}"
+                )
+            })?;
         Ok(TorsionProperties {
             j: warping.j,
             iw: warping.iw,
@@ -602,7 +618,10 @@ fn require_positive(label: &str, v: f64) -> Result<(), String> {
     if v > 0.0 {
         Ok(())
     } else {
-        Err(trf!("{label} must be positive, got {v:.3} mm", "{label} 必须为正值，当前为 {v:.3} mm"))
+        Err(trf!(
+            "{label} must be positive, got {v:.3} mm",
+            "{label} 必须为正值，当前为 {v:.3} mm"
+        ))
     }
 }
 

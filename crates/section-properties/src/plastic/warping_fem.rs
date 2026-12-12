@@ -1045,243 +1045,256 @@ pub fn compute_fem_warping_solution_with_params(
         solve_pinned_lagrange(&k_global, &c_global, &[&f_torsion, &f_psi, &f_phi])
     };
     lap("pinned exact factor + 3 solves");
-    let (omega_final, psi, phi, used_exact, exact_residual, regularized_residual) =
-        if let Some((mut sols, residuals)) = fast {
-            let phi = sols.pop().unwrap_or_default();
-            let psi = sols.pop().unwrap_or_default();
-            let omega = sols.pop().unwrap_or_default();
-            (omega, psi, phi, true, residuals[0], 0.0)
+    let (omega_final, psi, phi, used_exact, exact_residual, regularized_residual) = if let Some((
+        mut sols,
+        residuals,
+    )) = fast
+    {
+        let phi = sols.pop().unwrap_or_default();
+        let psi = sols.pop().unwrap_or_default();
+        let omega = sols.pop().unwrap_or_default();
+        (omega, psi, phi, true, residuals[0], 0.0)
+    } else {
+        // Diagnostic: compare exact (non-regularized) vs regularized K solutions
+        // If exact solver fails (singular), skip comparison and continue with regularized path
+        // The dense-LU comparison is O(n³); run it only on request.
+        let exact_result = if std::env::var_os("SP_WARPING_DENSE_DIAG").is_some() {
+            solve_compare_exact_vs_regularized(&k_global, &c_global, &f_torsion, ixx, iyy)
         } else {
-            // Diagnostic: compare exact (non-regularized) vs regularized K solutions
-            // If exact solver fails (singular), skip comparison and continue with regularized path
-            // The dense-LU comparison is O(n³); run it only on request.
-            let exact_result = if std::env::var_os("SP_WARPING_DENSE_DIAG").is_some() {
-                solve_compare_exact_vs_regularized(&k_global, &c_global, &f_torsion, ixx, iyy)
-            } else {
-                Ok((
-                    vec![],
-                    vec![],
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    Some(ExactSolverFailure::RegularizedFallback),
-                    true,
-                ))
-            };
-            lap("exact-vs-reg compare");
-
-            // Additional diagnostic on exact factorization failure
-            if exact_result.is_err() {
-                let diag_result = diagnose_exact_factorization(&k_global, &c_global, &f_torsion);
-                if let Err(diag_msg) = diag_result {
-                    eprintln!("[DIAG] Exact factorization diagnostic: {}", diag_msg);
-                }
-            }
-
-            let (
-                omega_exact,
-                _j_exact,
-                j_reg,
-                max_abs_diff,
-                max_rel_diff,
-                lambda_exact,
-                exact_failure_kind,
-                exact_solver_failed,
-            ) = match exact_result {
-                Ok((oe, _, je, jr, mad, mrd, lam, failure_kind, solver_failed)) => {
-                    (Some(oe), je, jr, mad, mrd, lam, failure_kind, solver_failed)
-                }
-                Err(_) => {
-                    eprintln!("[DIAG] Exact K solver failed (singular), skipping exact vs reg comparison");
-                    (None, 0.0, 0.0, 0.0, 0.0, 0.0, None, true)
-                }
-            };
-
-            if let Some(ref oe) = omega_exact {
-                if exact_solver_failed {
-                    eprintln!("[DIAG] Exact solver failed, ignoring empty solution");
-                } else {
-                    let omega_dot_f_exact: f64 =
-                        oe.iter().zip(f_torsion.iter()).map(|(&a, &b)| a * b).sum();
-                    let je = ixx + iyy - omega_dot_f_exact;
-                    eprintln!(
-                        "[DIAG] omega exact vs reg: max_abs_diff={:.2e}, max_rel_diff={:.2e}, J_exact={:.6e}, J_reg={:.6e}, J_diff_rel={:.2e}, lambda_exact={:.2e}",
-                        max_abs_diff,
-                        max_rel_diff,
-                        je,
-                        j_reg,
-                        if je.abs() > 1e-15 {
-                            (je - j_reg).abs() / je.abs()
-                        } else {
-                            0.0
-                        },
-                        lambda_exact
-                    );
-                }
-            }
-
-            // Clear omega_exact if exact solver failed (it would be empty vec)
-            let omega_exact = if exact_solver_failed {
-                None
-            } else {
-                omega_exact
-            };
-
-            // Prefer exact K if it solves stably (residual check passes), otherwise fall back to regularized
-            let k_reg = {
-                let mut m = k_global.clone();
-                m.compress();
-                let mut diag_avg = 0.0;
-                for i in 0..n {
-                    diag_avg += m.matvec_diag(i);
-                }
-                let eps = diag_avg.max(1e-300) / n as f64 * 1e-9;
-                for i in 0..n {
-                    m.add(i, i, eps);
-                }
-                m.compress();
-                m
-            };
-
-            let solver = crate::fea::DirectLagrangeSolver::with_kernel(
-                crate::fea::LagrangeKernel::Skyline,
-                &k_reg,
-                &c_global,
-                crate::fea::SolverOptions {
-                    // k_reg already has εI added explicitly, so disable automatic regularization
-                    auto_regularize_singular: false,
-                },
-            )
-            .ok();
-
-            lap(&format!("skyline factor (ok={})", solver.is_some()));
-            // Try exact solve first; if it fails residual check, use regularized
-            let omega = solve_with_fallback(&solver, &k_reg, &c_global, &f_torsion)?;
-            lap("solve_with_fallback(torsion)");
-
-            // Iterative refinement: reduce regularized residual from O(eps*omega) to
-            // O(eps^2*omega). Essential for large systems (n > MAX_DENSE_LU_N) where
-            // the exact non-regularized solver is skipped.
-            let omega = refine_omega(&solver, &k_global, &k_reg, &c_global, &f_torsion, omega, n);
-            lap("reg factor+solve+refine");
-
-            // Verify exact solution residual if available - FULL LAGRANGE RESIDUAL
-            // Compute exact_residual first so it's available for FemWarpingSolution
-            let exact_residual = if let Some(ref oe) = omega_exact {
-                // Need to compress k_global for matvec
-                let mut k_global_compressed = k_global.clone();
-                k_global_compressed.compress();
-
-                // Exact lambda from the exact solver
-                let exact_lambda = lambda_exact;
-
-                // Full Lagrange residual:
-                // r1 = K*omega + C*lambda - F
-                // r2 = C^T*omega
-                let prod = k_global_compressed.matvec(oe);
-                let mut worst = 0.0f64;
-                let mut f_norm = 0.0f64;
-                for i in 0..n {
-                    let r1 = prod[i] + c_global[i] * exact_lambda - f_torsion[i];
-                    worst = worst.max(r1.abs());
-                    f_norm = f_norm.max(f_torsion[i].abs());
-                }
-                // Constraint residual
-                let ct_omega: f64 = c_global.iter().zip(oe.iter()).map(|(&c, &w)| c * w).sum();
-                worst = worst.max(ct_omega.abs());
-                f_norm = f_norm.max(ct_omega.abs());
-
-                let exact_residual = worst / f_norm.max(1e-300);
-                eprintln!(
-                    "[DIAG] Exact K residual check: {:.2e}, lambda={:.2e}, C^T*omega={:.2e}",
-                    exact_residual, exact_lambda, ct_omega
-                );
-
-                // Print failure classification if available
-                if let Some(ref failure) = exact_failure_kind {
-                    eprintln!("[DIAG] Exact solver failure: {:?}", failure);
-                }
-                exact_residual
-            } else {
-                if let Some(ref failure) = exact_failure_kind {
-                    eprintln!("[DIAG] Exact solver failure: {:?}", failure);
-                }
-                0.0
-            };
-
-            // Use exact solution if: exact solution exists, residual is finite, and
-            // residual <= 1e-6.
-            //
-            // The threshold matches the regularized-solver acceptance criterion and
-            // the parity-test requirement.  A SparseLU factorisation of the (n+1)×(n+1)
-            // augmented Lagrange matrix has residual O(n · ε_machine · κ(K)); for
-            // n ≈ 1241 (channel section) this is ~1e-7, which is well within 1e-6 but
-            // would be rejected by a stricter 1e-8 cutoff — forcing the code to fall
-            // back to the regularised solution whose residual is actually *worse*
-            // (~1e-6, dominated by the εI perturbation).
-            let use_exact = omega_exact.is_some() && exact_residual.is_finite() && exact_residual <= 1e-6;
-
-            let (omega_final, used_exact) = if use_exact {
-                eprintln!("[DIAG] Using exact (non-regularized) K solution");
-                (omega_exact.unwrap(), true)
-            } else {
-                eprintln!("[DIAG] Exact K failed residual check or unavailable, using regularized K");
-                (omega.clone(), false)
-            };
-
-            // Compute regularized solution residual for comparison.
-            // Use original K and full Lagrange residual (including lambda and constraint).
-            let regularized_residual = if !use_exact {
-                let mut k_global_compressed = k_global.clone();
-                k_global_compressed.compress();
-
-                // Recover the Lagrange multiplier lambda from the known omega.
-                // omega satisfies the regularized system: K_reg * omega + C * lambda = F.
-                // Rearranging: C * lambda = F - K_reg * omega, and by least-squares:
-                //   lambda = C^T * (F - K_reg * omega) / (C^T * C).
-                // This avoids re-solving with DirectLagrangeSolver (which returns
-                // constrained solutions, not raw K_reg^{-1} * b, making the previous
-                // w1/w2 ratio formula incorrect).
-                let mut k_reg_compressed = k_reg.clone();
-                k_reg_compressed.compress();
-                let k_reg_omega = k_reg_compressed.matvec(&omega);
-                let mut ct_r = 0.0f64;
-                let mut ct_c = 0.0f64;
-                for i in 0..n {
-                    let residual_i = f_torsion[i] - k_reg_omega[i];
-                    ct_r += c_global[i] * residual_i;
-                    ct_c += c_global[i] * c_global[i];
-                }
-                let lambda_reg = if ct_c.abs() > 1e-30 { ct_r / ct_c } else { 0.0 };
-
-                // Full Lagrange residual with ORIGINAL K
-                let prod = k_global_compressed.matvec(&omega);
-                let mut worst = 0.0f64;
-                let mut f_norm = 0.0f64;
-                for i in 0..n {
-                    let r1 = prod[i] + c_global[i] * lambda_reg - f_torsion[i];
-                    worst = worst.max(r1.abs());
-                    f_norm = f_norm.max(f_torsion[i].abs());
-                }
-                // Constraint residual
-                let ct_omega: f64 = c_global
-                    .iter()
-                    .zip(omega.iter())
-                    .map(|(&c, &w)| c * w)
-                    .sum();
-                worst = worst.max(ct_omega.abs());
-                f_norm = f_norm.max(ct_omega.abs());
-                worst / f_norm.max(1e-300)
-            } else {
-                0.0
-            };
-
-            let psi = solve_with_fallback(&solver, &k_reg, &c_global, &f_psi)?;
-            let phi = solve_with_fallback(&solver, &k_reg, &c_global, &f_phi)?;
-            (omega_final, psi, phi, used_exact, exact_residual, regularized_residual)
+            Ok((
+                vec![],
+                vec![],
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                Some(ExactSolverFailure::RegularizedFallback),
+                true,
+            ))
         };
+        lap("exact-vs-reg compare");
+
+        // Additional diagnostic on exact factorization failure
+        if exact_result.is_err() {
+            let diag_result = diagnose_exact_factorization(&k_global, &c_global, &f_torsion);
+            if let Err(diag_msg) = diag_result {
+                eprintln!("[DIAG] Exact factorization diagnostic: {}", diag_msg);
+            }
+        }
+
+        let (
+            omega_exact,
+            _j_exact,
+            j_reg,
+            max_abs_diff,
+            max_rel_diff,
+            lambda_exact,
+            exact_failure_kind,
+            exact_solver_failed,
+        ) = match exact_result {
+            Ok((oe, _, je, jr, mad, mrd, lam, failure_kind, solver_failed)) => {
+                (Some(oe), je, jr, mad, mrd, lam, failure_kind, solver_failed)
+            }
+            Err(_) => {
+                eprintln!(
+                    "[DIAG] Exact K solver failed (singular), skipping exact vs reg comparison"
+                );
+                (None, 0.0, 0.0, 0.0, 0.0, 0.0, None, true)
+            }
+        };
+
+        if let Some(ref oe) = omega_exact {
+            if exact_solver_failed {
+                eprintln!("[DIAG] Exact solver failed, ignoring empty solution");
+            } else {
+                let omega_dot_f_exact: f64 =
+                    oe.iter().zip(f_torsion.iter()).map(|(&a, &b)| a * b).sum();
+                let je = ixx + iyy - omega_dot_f_exact;
+                eprintln!(
+                    "[DIAG] omega exact vs reg: max_abs_diff={:.2e}, max_rel_diff={:.2e}, J_exact={:.6e}, J_reg={:.6e}, J_diff_rel={:.2e}, lambda_exact={:.2e}",
+                    max_abs_diff,
+                    max_rel_diff,
+                    je,
+                    j_reg,
+                    if je.abs() > 1e-15 {
+                        (je - j_reg).abs() / je.abs()
+                    } else {
+                        0.0
+                    },
+                    lambda_exact
+                );
+            }
+        }
+
+        // Clear omega_exact if exact solver failed (it would be empty vec)
+        let omega_exact = if exact_solver_failed {
+            None
+        } else {
+            omega_exact
+        };
+
+        // Prefer exact K if it solves stably (residual check passes), otherwise fall back to regularized
+        let k_reg = {
+            let mut m = k_global.clone();
+            m.compress();
+            let mut diag_avg = 0.0;
+            for i in 0..n {
+                diag_avg += m.matvec_diag(i);
+            }
+            let eps = diag_avg.max(1e-300) / n as f64 * 1e-9;
+            for i in 0..n {
+                m.add(i, i, eps);
+            }
+            m.compress();
+            m
+        };
+
+        let solver = crate::fea::DirectLagrangeSolver::with_kernel(
+            crate::fea::LagrangeKernel::Skyline,
+            &k_reg,
+            &c_global,
+            crate::fea::SolverOptions {
+                // k_reg already has εI added explicitly, so disable automatic regularization
+                auto_regularize_singular: false,
+            },
+        )
+        .ok();
+
+        lap(&format!("skyline factor (ok={})", solver.is_some()));
+        // Try exact solve first; if it fails residual check, use regularized
+        let omega = solve_with_fallback(&solver, &k_reg, &c_global, &f_torsion)?;
+        lap("solve_with_fallback(torsion)");
+
+        // Iterative refinement: reduce regularized residual from O(eps*omega) to
+        // O(eps^2*omega). Essential for large systems (n > MAX_DENSE_LU_N) where
+        // the exact non-regularized solver is skipped.
+        let omega = refine_omega(&solver, &k_global, &k_reg, &c_global, &f_torsion, omega, n);
+        lap("reg factor+solve+refine");
+
+        // Verify exact solution residual if available - FULL LAGRANGE RESIDUAL
+        // Compute exact_residual first so it's available for FemWarpingSolution
+        let exact_residual = if let Some(ref oe) = omega_exact {
+            // Need to compress k_global for matvec
+            let mut k_global_compressed = k_global.clone();
+            k_global_compressed.compress();
+
+            // Exact lambda from the exact solver
+            let exact_lambda = lambda_exact;
+
+            // Full Lagrange residual:
+            // r1 = K*omega + C*lambda - F
+            // r2 = C^T*omega
+            let prod = k_global_compressed.matvec(oe);
+            let mut worst = 0.0f64;
+            let mut f_norm = 0.0f64;
+            for i in 0..n {
+                let r1 = prod[i] + c_global[i] * exact_lambda - f_torsion[i];
+                worst = worst.max(r1.abs());
+                f_norm = f_norm.max(f_torsion[i].abs());
+            }
+            // Constraint residual
+            let ct_omega: f64 = c_global.iter().zip(oe.iter()).map(|(&c, &w)| c * w).sum();
+            worst = worst.max(ct_omega.abs());
+            f_norm = f_norm.max(ct_omega.abs());
+
+            let exact_residual = worst / f_norm.max(1e-300);
+            eprintln!(
+                "[DIAG] Exact K residual check: {:.2e}, lambda={:.2e}, C^T*omega={:.2e}",
+                exact_residual, exact_lambda, ct_omega
+            );
+
+            // Print failure classification if available
+            if let Some(ref failure) = exact_failure_kind {
+                eprintln!("[DIAG] Exact solver failure: {:?}", failure);
+            }
+            exact_residual
+        } else {
+            if let Some(ref failure) = exact_failure_kind {
+                eprintln!("[DIAG] Exact solver failure: {:?}", failure);
+            }
+            0.0
+        };
+
+        // Use exact solution if: exact solution exists, residual is finite, and
+        // residual <= 1e-6.
+        //
+        // The threshold matches the regularized-solver acceptance criterion and
+        // the parity-test requirement.  A SparseLU factorisation of the (n+1)×(n+1)
+        // augmented Lagrange matrix has residual O(n · ε_machine · κ(K)); for
+        // n ≈ 1241 (channel section) this is ~1e-7, which is well within 1e-6 but
+        // would be rejected by a stricter 1e-8 cutoff — forcing the code to fall
+        // back to the regularised solution whose residual is actually *worse*
+        // (~1e-6, dominated by the εI perturbation).
+        let use_exact =
+            omega_exact.is_some() && exact_residual.is_finite() && exact_residual <= 1e-6;
+
+        let (omega_final, used_exact) = if use_exact {
+            eprintln!("[DIAG] Using exact (non-regularized) K solution");
+            (omega_exact.unwrap(), true)
+        } else {
+            eprintln!("[DIAG] Exact K failed residual check or unavailable, using regularized K");
+            (omega.clone(), false)
+        };
+
+        // Compute regularized solution residual for comparison.
+        // Use original K and full Lagrange residual (including lambda and constraint).
+        let regularized_residual = if !use_exact {
+            let mut k_global_compressed = k_global.clone();
+            k_global_compressed.compress();
+
+            // Recover the Lagrange multiplier lambda from the known omega.
+            // omega satisfies the regularized system: K_reg * omega + C * lambda = F.
+            // Rearranging: C * lambda = F - K_reg * omega, and by least-squares:
+            //   lambda = C^T * (F - K_reg * omega) / (C^T * C).
+            // This avoids re-solving with DirectLagrangeSolver (which returns
+            // constrained solutions, not raw K_reg^{-1} * b, making the previous
+            // w1/w2 ratio formula incorrect).
+            let mut k_reg_compressed = k_reg.clone();
+            k_reg_compressed.compress();
+            let k_reg_omega = k_reg_compressed.matvec(&omega);
+            let mut ct_r = 0.0f64;
+            let mut ct_c = 0.0f64;
+            for i in 0..n {
+                let residual_i = f_torsion[i] - k_reg_omega[i];
+                ct_r += c_global[i] * residual_i;
+                ct_c += c_global[i] * c_global[i];
+            }
+            let lambda_reg = if ct_c.abs() > 1e-30 { ct_r / ct_c } else { 0.0 };
+
+            // Full Lagrange residual with ORIGINAL K
+            let prod = k_global_compressed.matvec(&omega);
+            let mut worst = 0.0f64;
+            let mut f_norm = 0.0f64;
+            for i in 0..n {
+                let r1 = prod[i] + c_global[i] * lambda_reg - f_torsion[i];
+                worst = worst.max(r1.abs());
+                f_norm = f_norm.max(f_torsion[i].abs());
+            }
+            // Constraint residual
+            let ct_omega: f64 = c_global
+                .iter()
+                .zip(omega.iter())
+                .map(|(&c, &w)| c * w)
+                .sum();
+            worst = worst.max(ct_omega.abs());
+            f_norm = f_norm.max(ct_omega.abs());
+            worst / f_norm.max(1e-300)
+        } else {
+            0.0
+        };
+
+        let psi = solve_with_fallback(&solver, &k_reg, &c_global, &f_psi)?;
+        let phi = solve_with_fallback(&solver, &k_reg, &c_global, &f_phi)?;
+        (
+            omega_final,
+            psi,
+            phi,
+            used_exact,
+            exact_residual,
+            regularized_residual,
+        )
+    };
     let omega_dot_f: f64 = omega_final
         .iter()
         .zip(f_torsion.iter())

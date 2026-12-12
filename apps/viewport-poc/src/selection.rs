@@ -94,7 +94,11 @@ pub enum CombineMode {
 }
 
 impl CombineMode {
-    pub const ALL: [CombineMode; 3] = [CombineMode::Replace, CombineMode::Add, CombineMode::Subtract];
+    pub const ALL: [CombineMode; 3] = [
+        CombineMode::Replace,
+        CombineMode::Add,
+        CombineMode::Subtract,
+    ];
 
     /// Mode from the modifier keys of a region gesture.
     pub fn from_modifiers(shift: bool, command: bool) -> Self {
@@ -137,7 +141,10 @@ pub struct SelectionSet {
 
 impl PartialEq for SelectionSet {
     fn eq(&self, o: &Self) -> bool {
-        self.nodes == o.nodes && self.members == o.members && self.plates == o.plates && self.primary == o.primary
+        self.nodes == o.nodes
+            && self.members == o.members
+            && self.plates == o.plates
+            && self.primary == o.primary
     }
 }
 impl Eq for SelectionSet {}
@@ -469,7 +476,11 @@ impl ScreenRect {
 pub enum ScreenRegion {
     Rect(ScreenRect),
     /// Closed polygon (≥ 3 vertices), with its bounds for a quick reject.
-    Polygon { pts: Vec<[f64; 2]>, min: [f64; 2], max: [f64; 2] },
+    Polygon {
+        pts: Vec<[f64; 2]>,
+        min: [f64; 2],
+        max: [f64; 2],
+    },
 }
 
 impl ScreenRegion {
@@ -762,7 +773,10 @@ mod tests {
         let single = SelectionSet::from_single(SelectionState::Plate(PlateId(9)));
         assert_eq!(single.single(), Some(SelectionState::Plate(PlateId(9))));
         assert!(SelectionState::Plate(PlateId(9)).is_plate());
-        assert_eq!(SelectionState::Plate(PlateId(9)).plate_id(), Some(PlateId(9)));
+        assert_eq!(
+            SelectionState::Plate(PlateId(9)).plate_id(),
+            Some(PlateId(9))
+        );
     }
 
     #[test]
@@ -776,7 +790,13 @@ mod tests {
         set.retain(|_| true, |_| true, |p| p != PlateId(2));
         assert_eq!(set.plates(), &[PlateId(1)]);
         assert_eq!(set.primary(), SelectionState::Member(MemberId(3)));
-        set.combine(CombineMode::Subtract, [SelectionState::Member(MemberId(3)), SelectionState::Node(NodeId(7))]);
+        set.combine(
+            CombineMode::Subtract,
+            [
+                SelectionState::Member(MemberId(3)),
+                SelectionState::Node(NodeId(7)),
+            ],
+        );
         assert_eq!(set.len(), 1);
         assert_eq!(set.primary(), SelectionState::Plate(PlateId(1)));
         set.combine(CombineMode::Add, [SelectionState::Node(NodeId(7))]);
@@ -787,10 +807,16 @@ mod tests {
 
     #[test]
     fn combine_mode_from_modifiers() {
-        assert_eq!(CombineMode::from_modifiers(false, false), CombineMode::Replace);
+        assert_eq!(
+            CombineMode::from_modifiers(false, false),
+            CombineMode::Replace
+        );
         assert_eq!(CombineMode::from_modifiers(true, false), CombineMode::Add);
         assert_eq!(CombineMode::from_modifiers(false, true), CombineMode::Add);
-        assert_eq!(CombineMode::from_modifiers(true, true), CombineMode::Subtract);
+        assert_eq!(
+            CombineMode::from_modifiers(true, true),
+            CombineMode::Subtract
+        );
     }
 
     #[test]

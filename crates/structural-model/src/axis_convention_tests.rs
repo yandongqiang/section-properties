@@ -11,12 +11,18 @@ use crate::edit_model::{
     EditModel, ElementParamChange, GLOBAL_UP, LoadCaseId, MemberId, SupportSpec, civil_nx_beta,
     civil_nx_ref_vec,
 };
-use crate::properties::{DbFamily, PscKind, PscParams, SectionShape, UserShape, ValueSection, Variation};
+use crate::properties::{
+    DbFamily, PscKind, PscParams, SectionShape, UserShape, ValueSection, Variation,
+};
 
 const G: f64 = 9.80665;
 
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn unit(a: [f64; 3]) -> [f64; 3] {
     let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
@@ -35,19 +41,30 @@ fn axes(dir: [f64; 3], r: [f64; 3]) -> ([f64; 3], [f64; 3], [f64; 3]) {
 
 #[test]
 fn beta_zero_puts_local_z_up_on_horizontal_and_inclined_members() {
-    for dir in [[1.0, 0.0, 0.0], [0.0, 3.0, 0.0], [2.0, -0.5, 1.0], [-1.0, -2.0, -0.4]] {
+    for dir in [
+        [1.0, 0.0, 0.0],
+        [0.0, 3.0, 0.0],
+        [2.0, -0.5, 1.0],
+        [-1.0, -2.0, -0.4],
+    ] {
         let r = civil_nx_ref_vec(dir, 0.0).unwrap();
         let (x, y, z) = axes(dir, r);
         // z lies in the vertical plane through x (z ⊥ horizontal normal)…
         let h = unit(cross(GLOBAL_UP, x));
-        assert!(z.iter().zip(h).map(|(a, b)| a * b).sum::<f64>().abs() < 1e-12, "{dir:?}");
+        assert!(
+            z.iter().zip(h).map(|(a, b)| a * b).sum::<f64>().abs() < 1e-12,
+            "{dir:?}"
+        );
         // … and points up; y is horizontal.
         assert!(z[2] > 0.0, "{dir:?}: z = {z:?}");
         assert!(y[2].abs() < 1e-12, "{dir:?}: y = {y:?}");
         assert!(civil_nx_beta(dir, r).unwrap().abs() < 1e-9);
     }
     // Horizontal member along +X: z = +Z, y = +Y.
-    let (_, y, z) = axes([1.0, 0.0, 0.0], civil_nx_ref_vec([1.0, 0.0, 0.0], 0.0).unwrap());
+    let (_, y, z) = axes(
+        [1.0, 0.0, 0.0],
+        civil_nx_ref_vec([1.0, 0.0, 0.0], 0.0).unwrap(),
+    );
     assert!(close3(z, [0.0, 0.0, 1.0]) && close3(y, [0.0, 1.0, 0.0]));
 }
 
@@ -71,7 +88,9 @@ fn beta_rotates_about_local_x_and_round_trips() {
         // Right-hand rotation about x by β: cos β = z·z0, sin β = (z0 × z)·x.
         let c: f64 = z.iter().zip(z0).map(|(a, b)| a * b).sum();
         let s: f64 = cross(z0, z).iter().zip(x).map(|(a, b)| a * b).sum();
-        assert!((c - b.to_radians().cos()).abs() < 1e-12 && (s - b.to_radians().sin()).abs() < 1e-12);
+        assert!(
+            (c - b.to_radians().cos()).abs() < 1e-12 && (s - b.to_radians().sin()).abs() < 1e-12
+        );
     }
     // The pre-Civil-NX default (Y-up ref +Z, rotated to Z-up: −Y) on a +X
     // member is β = 180° (z down).
@@ -91,19 +110,34 @@ fn simply_supported_gravity(shape: SectionShape) -> (f64, f64, f64, f64) {
     let sid = m.add_section("S", shape).unwrap();
     m.assign_properties(&[e1, e2], None, Some(sid)).unwrap();
     // Pin + roller in the vertical (X-Z) plane; out-of-plane and twist held.
-    m.set_support(a, SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), None, None]))
-        .unwrap();
-    m.set_support(b, SupportSpec::custom([None, Some(0.0), Some(0.0), Some(0.0), None, None]))
-        .unwrap();
+    m.set_support(
+        a,
+        SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), None, None]),
+    )
+    .unwrap();
+    m.set_support(
+        b,
+        SupportSpec::custom([None, Some(0.0), Some(0.0), Some(0.0), None, None]),
+    )
+    .unwrap();
     m.set_case_self_weight(LoadCaseId(0), true).unwrap();
     let res = m.to_frame_model().unwrap().solve().unwrap();
     let mem = m.member(e1).unwrap();
-    let (e, area, iy, iz) = (mem.section.E(), mem.section.area(), mem.section.iy(), mem.section.iz());
+    let (e, area, iy, iz) = (
+        mem.section.E(),
+        mem.section.area(),
+        mem.section.iy(),
+        mem.section.iz(),
+    );
     let w = mem.density * G * area;
     // Shear deformation is on by default (Timoshenko): midspan adds
     // w L² / (8 G Asz); Value sections without shear areas stay EB.
     let asz = m.member_shear_areas(mem)[1];
-    let shear = if asz > 0.0 { w * l * l / (8.0 * mem.section.G() * asz) } else { 0.0 };
+    let shear = if asz > 0.0 {
+        w * l * l / (8.0 * mem.section.G() * asz)
+    } else {
+        0.0
+    };
     let analytic = -(5.0 * w * l.powi(4) / (384.0 * e * iy) + shear);
     (res.displacements[6 + 2], analytic, iy, iz)
 }
@@ -115,25 +149,63 @@ fn check(name: &str, shape: SectionShape, strong_is_iy: bool) {
         "{name}: midspan uy {uy} vs 5wL⁴/(384EIy) {analytic} (Iy {iy}, Iz {iz})"
     );
     if strong_is_iy {
-        assert!(iy > iz, "{name}: Iy {iy} should be the strong axis (Iz {iz})");
+        assert!(
+            iy > iz,
+            "{name}: Iy {iy} should be the strong axis (Iz {iz})"
+        );
     }
 }
 
 #[test]
 fn gravity_bends_db_sections_about_their_strong_axis() {
-    check("GB I20a", SectionShape::Db { family: DbFamily::GbI, designation: "I20a".into() }, true);
-    check("EN IPE300", SectionShape::Db { family: DbFamily::EnI, designation: "IPE300".into() }, true);
+    check(
+        "GB I20a",
+        SectionShape::Db {
+            family: DbFamily::GbI,
+            designation: "I20a".into(),
+        },
+        true,
+    );
+    check(
+        "EN IPE300",
+        SectionShape::Db {
+            family: DbFamily::EnI,
+            designation: "IPE300".into(),
+        },
+        true,
+    );
 }
 
 #[test]
 fn gravity_bends_user_sections_about_their_strong_axis() {
-    check("User I", SectionShape::User(UserShape::I { h: 0.5, b: 0.2, tw: 0.01, tf: 0.016 }), true);
-    check("User rect", SectionShape::User(UserShape::SolidRect { b: 0.3, h: 0.8 }), true);
+    check(
+        "User I",
+        SectionShape::User(UserShape::I {
+            h: 0.5,
+            b: 0.2,
+            tw: 0.01,
+            tf: 0.016,
+        }),
+        true,
+    );
+    check(
+        "User rect",
+        SectionShape::User(UserShape::SolidRect { b: 0.3, h: 0.8 }),
+        true,
+    );
 }
 
 #[test]
 fn gravity_uses_value_section_iy() {
-    let v = ValueSection { area: 0.02, iy: 4.0e-4, iz: 3.0e-5, j: 1.0e-5, depth: 0.6, width: 0.3, ..Default::default() };
+    let v = ValueSection {
+        area: 0.02,
+        iy: 4.0e-4,
+        iz: 3.0e-5,
+        j: 1.0e-5,
+        depth: 0.6,
+        width: 0.3,
+        ..Default::default()
+    };
     check("Value", SectionShape::Value(v), true);
 }
 
@@ -143,12 +215,20 @@ fn gravity_uses_psc_horizontal_axis_inertia() {
     let (uy, analytic, iy, iz) =
         simply_supported_gravity(SectionShape::Psc(PscParams::default_of(PscKind::OneCell)));
     assert!(iz > iy, "deck box should be laterally stiffer");
-    assert!((uy - analytic).abs() / analytic.abs() < 1e-9, "PSC {uy} vs {analytic}");
+    assert!(
+        (uy - analytic).abs() / analytic.abs() < 1e-9,
+        "PSC {uy} vs {analytic}"
+    );
 }
 
 #[test]
 fn gravity_uses_tapered_prismatic_limit_iy() {
-    let s = SectionShape::User(UserShape::I { h: 0.6, b: 0.25, tw: 0.012, tf: 0.02 });
+    let s = SectionShape::User(UserShape::I {
+        h: 0.6,
+        b: 0.25,
+        tw: 0.012,
+        tf: 0.02,
+    });
     let t = SectionShape::Tapered {
         i: Box::new(s.clone()),
         j: Box::new(s),
@@ -165,12 +245,27 @@ fn change_element_parameters_sets_beta_and_flips_local_loads_direction() {
     let b = m.add_node(5.0, 0.0, 0.0).unwrap();
     let e = m.add_member(a, b).unwrap();
     assert!(m.member_beta(e).unwrap().abs() < 1e-9);
-    m.change_member_params(&[e], &ElementParamChange { beta: Some(90.0), ..Default::default() })
-        .unwrap();
+    m.change_member_params(
+        &[e],
+        &ElementParamChange {
+            beta: Some(90.0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert!((m.member_beta(e).unwrap() - 90.0).abs() < 1e-9);
-    assert!(m.axis_convention_note().is_none(), "user β is not a legacy flip");
-    m.change_member_params(&[e], &ElementParamChange { beta: Some(f64::NAN), ..Default::default() })
-        .unwrap_err();
+    assert!(
+        m.axis_convention_note().is_none(),
+        "user β is not a legacy flip"
+    );
+    m.change_member_params(
+        &[e],
+        &ElementParamChange {
+            beta: Some(f64::NAN),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
 }
 
 #[test]
@@ -183,7 +278,10 @@ fn legacy_plus_z_reference_vector_is_kept_and_noted() {
     assert_eq!(m.member_ref_vec(MemberId(0)).unwrap(), [0.0, -1.0, 0.0]);
     assert!((m.member_beta(MemberId(0)).unwrap() - 180.0).abs() < 1e-9);
     let note = m.axis_convention_note().expect("note");
-    assert!(note.contains("β = 180°") && note.contains("unchanged"), "{note}");
+    assert!(
+        note.contains("β = 180°") && note.contains("unchanged"),
+        "{note}"
+    );
     // New members get β = 0 and no note.
     let mut fresh = EditModel::new();
     let a = fresh.add_node(0.0, 0.0, 0.0).unwrap();

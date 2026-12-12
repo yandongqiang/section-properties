@@ -135,7 +135,10 @@ impl ConstructionData {
                     return Err(trf!("{kind}: empty name", "{kind}：名称为空"));
                 }
                 if !seen.insert(n) {
-                    return Err(trf!("{kind} '{n}' is defined twice", "{kind} '{n}' 重复定义"));
+                    return Err(trf!(
+                        "{kind} '{n}' is defined twice",
+                        "{kind} '{n}' 重复定义"
+                    ));
                 }
             }
             Ok(())
@@ -172,7 +175,8 @@ impl ConstructionData {
         for g in &self.structure_groups {
             if let Some(i) = g.ids.iter().find(|i| !members.contains(i)) {
                 return Err(trf!(
-                    "Structure group '{}': element {i} does not exist", "结构组 '{}'：单元 {i} 不存在",
+                    "Structure group '{}': element {i} does not exist",
+                    "结构组 '{}'：单元 {i} 不存在",
                     g.name
                 ));
             }
@@ -180,7 +184,8 @@ impl ConstructionData {
         for g in &self.boundary_groups {
             if let Some(i) = g.ids.iter().find(|i| !nodes.contains(i)) {
                 return Err(trf!(
-                    "Boundary group '{}': node {i} does not exist", "边界组 '{}'：节点 {i} 不存在",
+                    "Boundary group '{}': node {i} does not exist",
+                    "边界组 '{}'：节点 {i} 不存在",
                     g.name
                 ));
             }
@@ -192,7 +197,8 @@ impl ConstructionData {
                 .find(|c| model.load_case(LoadCaseId(**c)).is_none())
             {
                 return Err(trf!(
-                    "Load group '{}': load case #{c} does not exist", "荷载组 '{}'：荷载工况 #{c} 不存在",
+                    "Load group '{}': load case #{c} does not exist",
+                    "荷载组 '{}'：荷载工况 #{c} 不存在",
                     g.name
                 ));
             }
@@ -200,10 +206,18 @@ impl ConstructionData {
         let has = |v: &[NamedGroup], n: &str| v.iter().any(|g| g.name == n);
         for s in &self.stages {
             let bad = |what: &str, n: &str| {
-                Err(trf!("Stage '{}': {what} '{n}' does not exist", "施工阶段 '{}'：{what} '{n}' 不存在", s.name))
+                Err(trf!(
+                    "Stage '{}': {what} '{n}' does not exist",
+                    "施工阶段 '{}'：{what} '{n}' 不存在",
+                    s.name
+                ))
             };
             if !(s.duration.is_finite() && s.duration >= 0.0) {
-                return Err(trf!("Stage '{}': duration must be ≥ 0", "施工阶段 '{}'：持续时间必须 ≥ 0", s.name));
+                return Err(trf!(
+                    "Stage '{}': duration must be ≥ 0",
+                    "施工阶段 '{}'：持续时间必须 ≥ 0",
+                    s.name
+                ));
             }
             for a in &s.elements_on {
                 if !has(&self.structure_groups, &a.group) {
@@ -211,8 +225,10 @@ impl ConstructionData {
                 }
                 if !(a.age.is_finite() && a.age > 0.0) {
                     return Err(trf!(
-                        "Stage '{}': age of '{}' must be > 0 days", "施工阶段 '{}'：'{}' 的龄期必须 > 0 天",
-                        s.name, a.group
+                        "Stage '{}': age of '{}' must be > 0 days",
+                        "施工阶段 '{}'：'{}' 的龄期必须 > 0 天",
+                        s.name,
+                        a.group
                     ));
                 }
             }
@@ -242,7 +258,8 @@ impl ConstructionData {
                 .find(|t| !(t.is_finite() && **t > 0.0 && **t <= s.duration))
             {
                 return Err(trf!(
-                    "Stage '{}': additional step {t} d is outside (0, duration]", "施工阶段 '{}'：追加步骤 {t} d 超出 (0, 持续时间] 范围",
+                    "Stage '{}': additional step {t} d is outside (0, duration]",
+                    "施工阶段 '{}'：追加步骤 {t} d 超出 (0, 持续时间] 范围",
                     s.name
                 ));
             }
@@ -250,16 +267,25 @@ impl ConstructionData {
         for (mid, td) in &self.td_links {
             if !model.materials().iter().any(|m| m.id.0 == *mid) {
                 return Err(trf!(
-                    "Time dependent link: material #{mid} does not exist", "时间依存性材料连接：材料 #{mid} 不存在"
+                    "Time dependent link: material #{mid} does not exist",
+                    "时间依存性材料连接：材料 #{mid} 不存在"
                 ));
             }
             if !self.td_materials.iter().any(|t| &t.name == td) {
-                return Err(trf!("Time dependent link: '{td}' is not defined", "时间依存性材料连接：'{td}' 未定义"));
+                return Err(trf!(
+                    "Time dependent link: '{td}' is not defined",
+                    "时间依存性材料连接：'{td}' 未定义"
+                ));
             }
         }
         for t in &self.td_materials {
-            t.validate()
-                .map_err(|e| trf!("Time dependent material '{}': {e}", "时间依存性材料 '{}'：{e}", t.name))?;
+            t.validate().map_err(|e| {
+                trf!(
+                    "Time dependent material '{}': {e}",
+                    "时间依存性材料 '{}'：{e}",
+                    t.name
+                )
+            })?;
         }
         self.tendons.validate(model)?;
         Ok(())
@@ -353,7 +379,8 @@ impl ConstructionData {
         let (_, name) = self.td_links.iter().find(|(id, _)| *id == mid)?;
         let mut td = self.td_materials.iter().find(|t| &t.name == name)?.clone();
         if td.h_auto
-            && let Some(h) = crate::psc_design::member_notional_size(model, m, td.inner_perimeter_factor)
+            && let Some(h) =
+                crate::psc_design::member_notional_size(model, m, td.inner_perimeter_factor)
         {
             td.h_mm = h;
             return Some((td, m.section_id.map(|s| s.0)));
@@ -397,14 +424,40 @@ impl EditModel {
         let Some((sm, rows)) = r else { return Ok(None) };
         let mut adj = Vec::new();
         for a in &ci.adjust_loads {
-            let node = self.nodes().iter().position(|n| n.id.0 == a.node).ok_or_else(|| trf!("closure adjustment: node {} not found", "合龙调整：节点 {} 未找到", a.node))?;
-            let stage = |name: &str| sm.stages.iter().position(|s| s.name == name).ok_or_else(|| trf!("closure adjustment: stage '{name}' not found", "合龙调整：施工阶段“{name}”未找到"));
+            let node = self
+                .nodes()
+                .iter()
+                .position(|n| n.id.0 == a.node)
+                .ok_or_else(|| {
+                    trf!(
+                        "closure adjustment: node {} not found",
+                        "合龙调整：节点 {} 未找到",
+                        a.node
+                    )
+                })?;
+            let stage = |name: &str| {
+                sm.stages
+                    .iter()
+                    .position(|s| s.name == name)
+                    .ok_or_else(|| {
+                        trf!(
+                            "closure adjustment: stage '{name}' not found",
+                            "合龙调整：施工阶段“{name}”未找到"
+                        )
+                    })
+            };
             adj.push(structural_analysis::stage::ClosureAdjustment {
                 name: a.kind.clone(),
                 apply_stage: stage(&a.apply_stage)?,
                 remove_stage: stage(&a.remove_stage)?,
                 load: structural_analysis::stage::LoadPacket {
-                    nodal: vec![(node, sm.nodal_in_node_frame(node, [a.force[0], a.force[1], a.force[2], 0.0, 0.0, 0.0]))],
+                    nodal: vec![(
+                        node,
+                        sm.nodal_in_node_frame(
+                            node,
+                            [a.force[0], a.force[1], a.force[2], 0.0, 0.0, 0.0],
+                        ),
+                    )],
                     member: Vec::new(),
                 },
                 lower: None,
@@ -713,7 +766,8 @@ impl EditModel {
                     } else {
                         if v.l0 <= 0.0 {
                             return Err(trf!(
-                                "stage '{}': cable {} has no unstressed length — run the backward analysis and apply it first", "施工阶段 '{}'：索 {} 无无应力长度 — 请先运行倒拆分析并应用结果",
+                                "stage '{}': cable {} has no unstressed length — run the backward analysis and apply it first",
+                                "施工阶段 '{}'：索 {} 无无应力长度 — 请先运行倒拆分析并应用结果",
                                 st.name,
                                 self.members()[m].id.0
                             ));

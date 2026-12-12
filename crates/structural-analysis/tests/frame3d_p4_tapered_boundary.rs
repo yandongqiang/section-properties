@@ -19,12 +19,35 @@ fn rel(a: f64, b: f64) -> f64 {
 
 fn loads(m: usize) -> Vec<FrameMemberLoad> {
     vec![
-        FrameMemberLoad::UniformAxial { member_idx: m, q_x: 3.0e3 },
-        FrameMemberLoad::UniformY { member_idx: m, q_y: -5.0e3 },
-        FrameMemberLoad::UniformZ { member_idx: m, q_z: 2.0e3 },
-        FrameMemberLoad::LinearY { member_idx: m, q_i: 1.0e3, q_j: 7.0e3 },
-        FrameMemberLoad::LinearZ { member_idx: m, q_i: -4.0e3, q_j: 2.0e3 },
-        FrameMemberLoad::PointLoad { member_idx: m, xi: 0.3, f_x: 1.0e3, f_y: -2.0e3, f_z: 3.0e3 },
+        FrameMemberLoad::UniformAxial {
+            member_idx: m,
+            q_x: 3.0e3,
+        },
+        FrameMemberLoad::UniformY {
+            member_idx: m,
+            q_y: -5.0e3,
+        },
+        FrameMemberLoad::UniformZ {
+            member_idx: m,
+            q_z: 2.0e3,
+        },
+        FrameMemberLoad::LinearY {
+            member_idx: m,
+            q_i: 1.0e3,
+            q_j: 7.0e3,
+        },
+        FrameMemberLoad::LinearZ {
+            member_idx: m,
+            q_i: -4.0e3,
+            q_j: 2.0e3,
+        },
+        FrameMemberLoad::PointLoad {
+            member_idx: m,
+            xi: 0.3,
+            f_x: 1.0e3,
+            f_y: -2.0e3,
+            f_z: 3.0e3,
+        },
     ]
 }
 
@@ -34,15 +57,28 @@ fn prismatic_limit_equals_existing_element() {
     let pi = (0.0, 0.0, 0.0);
     let pj = (3.0, 1.0, 0.5);
     let plain = FrameElement3D::new(0, 1, s, [0.0, 1.0, 0.0]).unwrap();
-    for var in [TaperVariation::Linear, TaperVariation::Parabolic, TaperVariation::Cubic] {
+    for var in [
+        TaperVariation::Linear,
+        TaperVariation::Parabolic,
+        TaperVariation::Cubic,
+    ] {
         let mut t = plain.clone();
-        t.set_taper(Some(Taper3D { section_j: s, var_y: var, var_z: var }));
+        t.set_taper(Some(Taper3D {
+            section_j: s,
+            var_y: var,
+            var_z: var,
+        }));
         let k0 = plain.local_stiffness(pi, pj).unwrap();
         let k1 = t.local_stiffness(pi, pj).unwrap();
         let scale = k0.iter().flatten().fold(0.0f64, |m, v| m.max(v.abs()));
         for a in 0..12 {
             for c in 0..12 {
-                assert!((k0[a][c] - k1[a][c]).abs() < 1e-9 * scale, "K[{a}][{c}] {} vs {}", k0[a][c], k1[a][c]);
+                assert!(
+                    (k0[a][c] - k1[a][c]).abs() < 1e-9 * scale,
+                    "K[{a}][{c}] {} vs {}",
+                    k0[a][c],
+                    k1[a][c]
+                );
             }
         }
         let l = plain.length(pi, pj);
@@ -51,7 +87,12 @@ fn prismatic_limit_equals_existing_element() {
             let f1 = t.equivalent_loads_local(&ld, l);
             let sc = f0.iter().fold(0.0f64, |m, v| m.max(v.abs()));
             for k in 0..12 {
-                assert!((f0[k] - f1[k]).abs() < 1e-9 * sc, "{ld:?} f[{k}] {} vs {}", f0[k], f1[k]);
+                assert!(
+                    (f0[k] - f1[k]).abs() < 1e-9 * sc,
+                    "{ld:?} f[{k}] {} vs {}",
+                    f0[k],
+                    f1[k]
+                );
             }
         }
     }
@@ -74,8 +115,15 @@ fn cantilever_linear_iz_closed_form() {
     let si = sec(1e-2, 1e-4, i0, 1e-6);
     let sj = sec(1e-2, 1e-4, r * i0, 1e-6);
     let e = m.add_member(n0, n1, si, [0.0, 1.0, 0.0]).unwrap();
-    m.set_member_taper(e, Some(Taper3D { section_j: sj, var_y: TaperVariation::Linear, var_z: TaperVariation::Linear }))
-        .unwrap();
+    m.set_member_taper(
+        e,
+        Some(Taper3D {
+            section_j: sj,
+            var_y: TaperVariation::Linear,
+            var_z: TaperVariation::Linear,
+        }),
+    )
+    .unwrap();
     m.fix_node(n0).unwrap();
     m.add_nodal_load(n1, 0.0, p, 0.0, 0.0, 0.0, 0.0).unwrap();
     let res = m.solve().unwrap();
@@ -92,7 +140,11 @@ fn tapered_element_matches_fine_prismatic_subdivision() {
     let l = 6.0;
     let si = sec(2.0e-2, 8.0e-4, 1.5e-4, 3.0e-6);
     let sj = sec(1.0e-2, 1.0e-4, 0.5e-4, 1.0e-6);
-    let taper = Taper3D { section_j: sj, var_y: TaperVariation::Cubic, var_z: TaperVariation::Parabolic };
+    let taper = Taper3D {
+        section_j: sj,
+        var_y: TaperVariation::Cubic,
+        var_z: TaperVariation::Parabolic,
+    };
 
     // Single tapered element, fixed–fixed, uniform loads in y and z + axial.
     let mut a = FrameModel3D::new();
@@ -101,14 +153,17 @@ fn tapered_element_matches_fine_prismatic_subdivision() {
     let e = a.add_member(a0, a1, si, [0.0, 1.0, 0.0]).unwrap();
     a.set_member_taper(e, Some(taper)).unwrap();
     a.fix_node(a0).unwrap();
-    a.add_nodal_load(a1, 5e3, -8e3, 3e3, 1e3, 2e3, -4e3).unwrap();
+    a.add_nodal_load(a1, 5e3, -8e3, 3e3, 1e3, 2e3, -4e3)
+        .unwrap();
     a.add_uniform_y(e, -6e3).unwrap();
     a.add_uniform_z(e, 2e3).unwrap();
     let ra = a.solve().unwrap();
 
     let n = 200;
     let mut b = FrameModel3D::new();
-    let nodes: Vec<usize> = (0..=n).map(|k| b.add_node(l * k as f64 / n as f64, 0.0, 0.0).unwrap()).collect();
+    let nodes: Vec<usize> = (0..=n)
+        .map(|k| b.add_node(l * k as f64 / n as f64, 0.0, 0.0).unwrap())
+        .collect();
     for k in 0..n {
         let xi = (k as f64 + 0.5) / n as f64;
         let lin = |p: f64, q: f64| p + (q - p) * xi;
@@ -118,17 +173,23 @@ fn tapered_element_matches_fine_prismatic_subdivision() {
             taper.var_z.interpolate(si.iz(), sj.iz(), xi),
             lin(si.j(), sj.j()),
         );
-        let m = b.add_member(nodes[k], nodes[k + 1], s, [0.0, 1.0, 0.0]).unwrap();
+        let m = b
+            .add_member(nodes[k], nodes[k + 1], s, [0.0, 1.0, 0.0])
+            .unwrap();
         b.add_uniform_y(m, -6e3).unwrap();
         b.add_uniform_z(m, 2e3).unwrap();
     }
     b.fix_node(nodes[0]).unwrap();
-    b.add_nodal_load(nodes[n], 5e3, -8e3, 3e3, 1e3, 2e3, -4e3).unwrap();
+    b.add_nodal_load(nodes[n], 5e3, -8e3, 3e3, 1e3, 2e3, -4e3)
+        .unwrap();
     let rb = b.solve().unwrap();
     for dof in Dof3D::ALL {
         let va = ra.displacement(a1, dof).unwrap();
         let vb = rb.displacement(nodes[n], dof).unwrap();
-        assert!(rel(va, vb) < 2e-4, "{dof:?}: tapered {va} vs subdivided {vb}");
+        assert!(
+            rel(va, vb) < 2e-4,
+            "{dof:?}: tapered {va} vs subdivided {vb}"
+        );
     }
     // Reactions balance the loads.
     let ry = ra.reaction(a0, Dof3D::Uy).unwrap();
@@ -141,10 +202,16 @@ fn fixed_fixed_tapered_beam_end_forces_balance_member_load() {
     let mut m = FrameModel3D::new();
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(l, 0.0, 0.0).unwrap();
-    let e = m.add_member(n0, n1, sec(1e-2, 4e-4, 2e-4, 1e-6), [0.0, 1.0, 0.0]).unwrap();
+    let e = m
+        .add_member(n0, n1, sec(1e-2, 4e-4, 2e-4, 1e-6), [0.0, 1.0, 0.0])
+        .unwrap();
     m.set_member_taper(
         e,
-        Some(Taper3D { section_j: sec(1e-2, 1e-4, 5e-5, 1e-6), var_y: TaperVariation::Cubic, var_z: TaperVariation::Cubic }),
+        Some(Taper3D {
+            section_j: sec(1e-2, 1e-4, 5e-5, 1e-6),
+            var_y: TaperVariation::Cubic,
+            var_z: TaperVariation::Cubic,
+        }),
     )
     .unwrap();
     m.fix_node(n0).unwrap();
@@ -168,9 +235,11 @@ fn cantilever_tip_point_spring() {
     let mut m = FrameModel3D::new();
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(l, 0.0, 0.0).unwrap();
-    m.add_member(n0, n1, sec(1e-2, 1e-5, iz, 1e-6), [0.0, 1.0, 0.0]).unwrap();
+    m.add_member(n0, n1, sec(1e-2, 1e-5, iz, 1e-6), [0.0, 1.0, 0.0])
+        .unwrap();
     m.fix_node(n0).unwrap();
-    m.add_point_spring(n1, [0.0, ks, 0.0, 0.0, 0.0, 0.0], SpringDirection::Linear).unwrap();
+    m.add_point_spring(n1, [0.0, ks, 0.0, 0.0, 0.0, 0.0], SpringDirection::Linear)
+        .unwrap();
     m.add_nodal_load(n1, 0.0, -p, 0.0, 0.0, 0.0, 0.0).unwrap();
     let v = m.solve().unwrap().displacement(n1, Dof3D::Uy).unwrap();
     assert!(rel(v, -p / (kb + ks)) < 1e-9, "{v}");
@@ -183,9 +252,16 @@ fn elastic_link_axial_spring() {
     let n1 = m.add_node(2.0, 0.0, 0.0).unwrap();
     m.fix_node(n0).unwrap();
     let k = [1.0e6, 2.0e6, 3.0e6, 4.0e5, 5.0e5, 6.0e5];
-    m.add_link(Link3D::Elastic { node_i: n0, node_j: n1, k, ref_vec: [0.0, 1.0, 0.0], only: SpringDirection::Linear })
+    m.add_link(Link3D::Elastic {
+        node_i: n0,
+        node_j: n1,
+        k,
+        ref_vec: [0.0, 1.0, 0.0],
+        only: SpringDirection::Linear,
+    })
+    .unwrap();
+    m.add_nodal_load(n1, 1.0e3, 0.0, 0.0, 2.0e2, 0.0, 0.0)
         .unwrap();
-    m.add_nodal_load(n1, 1.0e3, 0.0, 0.0, 2.0e2, 0.0, 0.0).unwrap();
     let r = m.solve().unwrap();
     assert!(rel(r.displacement(n1, Dof3D::Ux).unwrap(), 1.0e3 / 1.0e6) < 1e-9);
     assert!(rel(r.displacement(n1, Dof3D::Rx).unwrap(), 2.0e2 / 4.0e5) < 1e-9);
@@ -195,9 +271,16 @@ fn elastic_link_axial_spring() {
     let a = m2.add_node(0.0, 0.0, 0.0).unwrap();
     let b = m2.add_node(2.0, 0.0, 0.0).unwrap();
     m2.fix_node(a).unwrap();
-    m2.add_link(Link3D::Elastic { node_i: a, node_j: b, k, ref_vec: [0.0, 1.0, 0.0], only: SpringDirection::Linear })
+    m2.add_link(Link3D::Elastic {
+        node_i: a,
+        node_j: b,
+        k,
+        ref_vec: [0.0, 1.0, 0.0],
+        only: SpringDirection::Linear,
+    })
+    .unwrap();
+    m2.add_nodal_load(b, 0.0, 1.0e3, 0.0, 0.0, 0.0, 0.0)
         .unwrap();
-    m2.add_nodal_load(b, 0.0, 1.0e3, 0.0, 0.0, 0.0, 0.0).unwrap();
     let r2 = m2.solve().unwrap();
     assert!(rel(r2.reaction(a, Dof3D::Uy).unwrap(), -1.0e3) < 1e-9);
     let expect = 1.0e3 / 2.0e6 + 1.0e3 * 1.0 * 1.0 / 6.0e5;
@@ -211,10 +294,17 @@ fn rigid_link_slave_follows_master() {
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(3.0, 0.0, 0.0).unwrap();
     let n2 = m.add_node(3.0, 0.8, 0.4).unwrap();
-    m.add_member(n0, n1, sec(1e-2, 2e-5, 1e-5, 3e-6), [0.0, 1.0, 0.0]).unwrap();
+    m.add_member(n0, n1, sec(1e-2, 2e-5, 1e-5, 3e-6), [0.0, 1.0, 0.0])
+        .unwrap();
     m.fix_node(n0).unwrap();
-    m.add_link(Link3D::Rigid { master: n1, slave: n2, dofs: [true; 6] }).unwrap();
-    m.add_nodal_load(n2, 1.0e3, -2.0e3, 5.0e2, 0.0, 0.0, 0.0).unwrap();
+    m.add_link(Link3D::Rigid {
+        master: n1,
+        slave: n2,
+        dofs: [true; 6],
+    })
+    .unwrap();
+    m.add_nodal_load(n2, 1.0e3, -2.0e3, 5.0e2, 0.0, 0.0, 0.0)
+        .unwrap();
     let r = m.solve().unwrap();
     let d = |n, dof| r.displacement(n, dof).unwrap();
     let um = [d(n1, Dof3D::Ux), d(n1, Dof3D::Uy), d(n1, Dof3D::Uz)];
@@ -228,21 +318,35 @@ fn rigid_link_slave_follows_master() {
     let us = [d(n2, Dof3D::Ux), d(n2, Dof3D::Uy), d(n2, Dof3D::Uz)];
     let scale = us.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     for k in 0..3 {
-        assert!((us[k] - expect[k]).abs() < 1e-5 * scale, "slave u[{k}] {} vs {}", us[k], expect[k]);
+        assert!(
+            (us[k] - expect[k]).abs() < 1e-5 * scale,
+            "slave u[{k}] {} vs {}",
+            us[k],
+            expect[k]
+        );
     }
     // Equivalent to loading the master with the transported force + moment.
     let mut m2 = FrameModel3D::new();
     let a = m2.add_node(0.0, 0.0, 0.0).unwrap();
     let b = m2.add_node(3.0, 0.0, 0.0).unwrap();
-    m2.add_member(a, b, sec(1e-2, 2e-5, 1e-5, 3e-6), [0.0, 1.0, 0.0]).unwrap();
+    m2.add_member(a, b, sec(1e-2, 2e-5, 1e-5, 3e-6), [0.0, 1.0, 0.0])
+        .unwrap();
     m2.fix_node(a).unwrap();
     let f = [1.0e3, -2.0e3, 5.0e2];
-    let mom = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
-    m2.add_nodal_load(b, f[0], f[1], f[2], mom[0], mom[1], mom[2]).unwrap();
+    let mom = [
+        e[1] * f[2] - e[2] * f[1],
+        e[2] * f[0] - e[0] * f[2],
+        e[0] * f[1] - e[1] * f[0],
+    ];
+    m2.add_nodal_load(b, f[0], f[1], f[2], mom[0], mom[1], mom[2])
+        .unwrap();
     let r2 = m2.solve().unwrap();
     for dof in Dof3D::ALL {
         let (x, y) = (d(n1, dof), r2.displacement(b, dof).unwrap());
-        assert!((x - y).abs() < 1e-5 * y.abs().max(scale), "{dof:?} {x} vs {y}");
+        assert!(
+            (x - y).abs() < 1e-5 * y.abs().max(scale),
+            "{dof:?} {x} vs {y}"
+        );
     }
 }
 
@@ -254,8 +358,11 @@ fn rigid_end_offsets_cantilever() {
     let mut m = FrameModel3D::new();
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(l + 2.0 * a, 0.0, 0.0).unwrap();
-    let e = m.add_member(n0, n1, sec(1e-2, 1e-5, iz, 1e-6), [0.0, 1.0, 0.0]).unwrap();
-    m.set_member_offsets(e, [[a, 0.0, 0.0], [-a, 0.0, 0.0]]).unwrap();
+    let e = m
+        .add_member(n0, n1, sec(1e-2, 1e-5, iz, 1e-6), [0.0, 1.0, 0.0])
+        .unwrap();
+    m.set_member_offsets(e, [[a, 0.0, 0.0], [-a, 0.0, 0.0]])
+        .unwrap();
     m.fix_node(n0).unwrap();
     m.add_nodal_load(n1, 0.0, p, 0.0, 0.0, 0.0, 0.0).unwrap();
     let r = m.solve().unwrap();
@@ -275,11 +382,14 @@ fn node_local_axes_support_and_load() {
     let mut m = FrameModel3D::new();
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(4.0, 0.0, 0.0).unwrap();
-    m.add_member(n0, n1, sec(1e-2, 1e-5, 2e-5, 1e-6), [0.0, 1.0, 0.0]).unwrap();
+    m.add_member(n0, n1, sec(1e-2, 1e-5, 2e-5, 1e-6), [0.0, 1.0, 0.0])
+        .unwrap();
     m.fix_node(n0).unwrap();
-    m.set_node_axes(n1, [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]).unwrap();
+    m.set_node_axes(n1, [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        .unwrap();
     m.fix_dof(n1, Dof3D::Ux, 0.0).unwrap(); // local x = global Y
-    m.add_nodal_load(n1, 5.0e3, 0.0, 0.0, 0.0, 0.0, 0.0).unwrap(); // +Y
+    m.add_nodal_load(n1, 5.0e3, 0.0, 0.0, 0.0, 0.0, 0.0)
+        .unwrap(); // +Y
     let r = m.solve().unwrap();
     assert!(r.displacement(n1, Dof3D::Uy).unwrap().abs() < 1e-14);
     assert!(rel(r.reaction(n1, Dof3D::Uy).unwrap(), -5.0e3) < 1e-9);
@@ -287,14 +397,20 @@ fn node_local_axes_support_and_load() {
     let mut m2 = FrameModel3D::new();
     let a = m2.add_node(0.0, 0.0, 0.0).unwrap();
     let b = m2.add_node(4.0, 0.0, 0.0).unwrap();
-    m2.add_member(a, b, sec(1e-2, 1e-5, 2e-5, 1e-6), [0.0, 1.0, 0.0]).unwrap();
+    m2.add_member(a, b, sec(1e-2, 1e-5, 2e-5, 1e-6), [0.0, 1.0, 0.0])
+        .unwrap();
     m2.fix_node(a).unwrap();
     let c = std::f64::consts::FRAC_1_SQRT_2;
-    m2.set_node_axes(b, [[c, c, 0.0], [-c, c, 0.0], [0.0, 1.0, 0.0]]).unwrap();
+    m2.set_node_axes(b, [[c, c, 0.0], [-c, c, 0.0], [0.0, 1.0, 0.0]])
+        .unwrap();
     m2.fix_dof(b, Dof3D::Uy, 0.0).unwrap();
-    m2.add_nodal_load(b, 0.0, -1.0e3, 0.0, 0.0, 0.0, 0.0).unwrap(); // local −y
+    m2.add_nodal_load(b, 0.0, -1.0e3, 0.0, 0.0, 0.0, 0.0)
+        .unwrap(); // local −y
     let r2 = m2.solve().unwrap();
-    let (ux, uy) = (r2.displacement(b, Dof3D::Ux).unwrap(), r2.displacement(b, Dof3D::Uy).unwrap());
+    let (ux, uy) = (
+        r2.displacement(b, Dof3D::Ux).unwrap(),
+        r2.displacement(b, Dof3D::Uy).unwrap(),
+    );
     assert!((-c * ux + c * uy).abs() < 1e-12 * ux.abs().max(1e-12));
 }
 
@@ -305,12 +421,18 @@ fn support_settlement_prescribed_displacement() {
     let mut m = FrameModel3D::new();
     let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
     let n1 = m.add_node(l, 0.0, 0.0).unwrap();
-    m.add_member(n0, n1, sec(1e-2, 1e-5, iz, 1e-6), [0.0, 1.0, 0.0]).unwrap();
+    m.add_member(n0, n1, sec(1e-2, 1e-5, iz, 1e-6), [0.0, 1.0, 0.0])
+        .unwrap();
     m.fix_node(n0).unwrap();
     m.fix_dof(n1, Dof3D::Uy, d).unwrap();
     m.fix_dof(n1, Dof3D::Uz, 0.0).unwrap();
     m.fix_dof(n1, Dof3D::Ux, 0.0).unwrap();
     m.fix_dof(n1, Dof3D::Rx, 0.0).unwrap();
     let r = m.solve().unwrap();
-    assert!(rel(r.reaction(n1, Dof3D::Uy).unwrap(), 3.0 * E * iz * d / l.powi(3)) < 1e-9);
+    assert!(
+        rel(
+            r.reaction(n1, Dof3D::Uy).unwrap(),
+            3.0 * E * iz * d / l.powi(3)
+        ) < 1e-9
+    );
 }

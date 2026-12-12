@@ -5,7 +5,11 @@ use structural_analysis::{
 };
 
 fn res(mx: f64, nx: f64) -> ShellResult {
-    let r = ShellStressResultants { mx, nx, ..Default::default() };
+    let r = ShellStressResultants {
+        mx,
+        nx,
+        ..Default::default()
+    };
     let p = ShellPointResult::from_resultants(r, 0.2);
     ShellResult {
         nodes: vec![0, 1, 2],

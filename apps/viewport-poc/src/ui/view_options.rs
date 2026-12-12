@@ -14,12 +14,18 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
     let mut v = app.view_prefs;
     let before = v;
     ui.checkbox(&mut v.corner_triad, tr("Global axes (corner)"))
-        .on_hover_text(tr("Screen-corner global-axes triad (bottom-left): X red, Y green, Z blue"));
+        .on_hover_text(tr(
+            "Screen-corner global-axes triad (bottom-left): X red, Y green, Z blue",
+        ));
     ui.checkbox(&mut v.origin_axes, tr("Global axes (origin)"))
-        .on_hover_text(tr("Axes at the model origin (length scales with the model)"));
+        .on_hover_text(tr(
+            "Axes at the model origin (length scales with the model)",
+        ));
     ui.checkbox(&mut v.view_cube, tr("View cube"));
     ui.checkbox(&mut v.view_tabs, tr("View tabs"))
-        .on_hover_text(tr("Standard-view tabs next to the view cube; clicking a tab fits the model"));
+        .on_hover_text(tr(
+            "Standard-view tabs next to the view cube; clicking a tab fits the model",
+        ));
     ui.separator();
     ui.checkbox(&mut v.perspective, tr("Perspective projection"))
         .on_hover_text(trf!(
@@ -72,9 +78,13 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
     ui.separator();
     // Results round: hover values + stage slider (both default on).
     ui.checkbox(&mut v.hover_values, tr("Hover values"))
-        .on_hover_text(tr("Value tooltip under the cursor for the current result display"));
+        .on_hover_text(tr(
+            "Value tooltip under the cursor for the current result display",
+        ));
     ui.checkbox(&mut v.stage_slider, tr("Stage Slider"))
-        .on_hover_text(tr("Construction-stage slider at the viewport bottom (only with construction stages)"));
+        .on_hover_text(tr(
+            "Construction-stage slider at the viewport bottom (only with construction stages)",
+        ));
     if ui
         .add_enabled(!v.is_default(), egui::Button::new(tr("Defaults")))
         .clicked()

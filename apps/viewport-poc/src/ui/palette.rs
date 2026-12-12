@@ -205,10 +205,11 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
     // is enabled; disabled rows are inert by design.
     let mut did_run = false;
     if let Some(cmd) = enter_command.or(row_clicked)
-        && app.command_is_enabled(cmd) {
-            app.execute_command(cmd, ctx);
-            did_run = true;
-        }
+        && app.command_is_enabled(cmd)
+    {
+        app.execute_command(cmd, ctx);
+        did_run = true;
+    }
 
     if close_requested || did_run || outside_click {
         close(app, ctx);
@@ -274,7 +275,9 @@ fn row(ui: &mut egui::Ui, app: &mut ViewportApp, index: usize, cmd: Command) -> 
 
     // Explanation for disabled rows; a compact hint for enabled ones.
     resp = match reason {
-        Some(reason) => resp.on_hover_text(trf!("Unavailable \u{2014} {reason}", "不可用 — {reason}")),
+        Some(reason) => {
+            resp.on_hover_text(trf!("Unavailable \u{2014} {reason}", "不可用 — {reason}"))
+        }
         None => resp.on_hover_text(format!("{} \u{b7} {}", cmd.category().label(), cmd.id())),
     };
 
@@ -351,7 +354,7 @@ mod tests {
             ..Default::default()
         };
         crate::ui::discard_output(ctx.run_ui(input, |root| {
-                let ctx = &root.ctx().clone();
+            let ctx = &root.ctx().clone();
             show(app, ctx);
         }));
     }
@@ -371,7 +374,9 @@ mod tests {
 
     #[test]
     fn palette_typing_narrows_results_and_enter_executes() {
-        let _g = crate::ui::LANG_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::ui::LANG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut app = beam_app();
         let ctx = egui::Context::default();
         app.execute_command(Command::TogglePalette, &ctx);

@@ -25,15 +25,16 @@
 //! (grey inactive, show unactivated, highlight new, stage total) are GUI
 //! choices — **partial**.
 
-use crate::ui::dock::DockableWindow;
 use crate::ViewportApp;
+use crate::ui::dock::DockableWindow;
 use structural_analysis::ShellComponent;
 use viewport_poc::app_state::{ActiveResult, AnalysisStatus};
 use viewport_poc::display::{ResultViewMode, shell_component_label, shell_component_quantity};
 use viewport_poc::hover::{self, HoverValue};
 use viewport_poc::i18n::{tr, trs};
 use viewport_poc::result_view::{
-    self as rv, CsViewOptions, InactiveStyle, LegendSettings, OutOfRange, StageResultSource, TimelineEntry,
+    self as rv, CsViewOptions, InactiveStyle, LegendSettings, OutOfRange, StageResultSource,
+    TimelineEntry,
 };
 use viewport_poc::selection::SelectionState;
 use viewport_poc::trf;
@@ -60,8 +61,14 @@ pub enum RvCmd {
 
 impl RvCmd {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [RvCmd; 6] =
-        [RvCmd::CsViewOptions, RvCmd::Legend, RvCmd::ToggleHover, RvCmd::ToggleStageSlider, RvCmd::StagePrev, RvCmd::StageNext];
+    pub const ALL: [RvCmd; 6] = [
+        RvCmd::CsViewOptions,
+        RvCmd::Legend,
+        RvCmd::ToggleHover,
+        RvCmd::ToggleStageSlider,
+        RvCmd::StagePrev,
+        RvCmd::StageNext,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -164,13 +171,20 @@ impl ViewportApp {
 
     fn stage_results_current(&self) -> Option<&viewport_poc::stage::StageResults> {
         (self.project.analysis_status() == AnalysisStatus::Current)
-            .then(|| self.project.analysis.as_ref().and_then(|a| a.stages.as_ref()))
+            .then(|| {
+                self.project
+                    .analysis
+                    .as_ref()
+                    .and_then(|a| a.stages.as_ref())
+            })
             .flatten()
     }
 
     /// Slider positions (empty when the model has no construction stages).
     pub(crate) fn stage_timeline(&self) -> Vec<TimelineEntry> {
-        let Some(m) = self.project.model.as_ref() else { return Vec::new() };
+        let Some(m) = self.project.model.as_ref() else {
+            return Vec::new();
+        };
         let cs = m.construction();
         if cs.stages.is_empty() {
             return Vec::new();
@@ -184,7 +198,11 @@ impl ViewportApp {
         let n = self.project.model.as_ref()?.construction().stages.len();
         let s = if self.project.active_result_kind() == ActiveResult::Stage {
             self.stage_results_current()
-                .and_then(|r| r.result.steps.get(self.project.active_result_id().0 as usize))
+                .and_then(|r| {
+                    r.result
+                        .steps
+                        .get(self.project.active_result_id().0 as usize)
+                })
                 .map(|s| s.stage)
                 .or(self.p8.show_stage)
         } else {
@@ -210,7 +228,9 @@ impl ViewportApp {
     /// total).  Display only — no solve, no model edit.
     pub(crate) fn stage_go(&mut self, idx: usize) {
         let tl = self.stage_timeline();
-        let Some(e) = tl.get(idx.min(tl.len().saturating_sub(1))).cloned() else { return };
+        let Some(e) = tl.get(idx.min(tl.len().saturating_sub(1))).cloned() else {
+            return;
+        };
         self.p8.show_stage = Some(e.stage);
         if let Some(rs) = e.result_step {
             let src = self.cs_view_options().result_source;
@@ -237,7 +257,11 @@ impl ViewportApp {
     pub(crate) fn stage_exit(&mut self) {
         self.p8.show_stage = None;
         if self.project.active_result_kind() == ActiveResult::Stage
-            && let Some(c) = self.project.model.as_ref().and_then(|m| m.load_cases().first().map(|c| c.id))
+            && let Some(c) = self
+                .project
+                .model
+                .as_ref()
+                .and_then(|m| m.load_cases().first().map(|c| c.id))
         {
             self.project.set_active_case(c);
         }
@@ -254,7 +278,11 @@ impl ViewportApp {
         shown.hash(&mut h);
         (opts.inactive_style as u8, opts.show_unborn).hash(&mut h);
         self.scene_gen.hash(&mut h);
-        self.project.model.as_ref().map(|m| m.revision()).hash(&mut h);
+        self.project
+            .model
+            .as_ref()
+            .map(|m| m.revision())
+            .hash(&mut h);
         let key = h.finish();
         if self.results_view.stage_key == Some(key) {
             return;
@@ -264,7 +292,8 @@ impl ViewportApp {
             (Some(si), Some(m)) => {
                 let states = rv::member_stage_states(m.construction(), m, si);
                 let (styled, hidden) = rv::inactive_display_sets(m, &states, &opts);
-                self.display.set_stage_sets(styled, hidden, opts.inactive_style);
+                self.display
+                    .set_stage_sets(styled, hidden, opts.inactive_style);
             }
             _ => self.display.set_stage_sets([], [], opts.inactive_style),
         }
@@ -312,10 +341,14 @@ impl ViewportApp {
         let r = self.analysis_result()?;
         if key == rv::LEGEND_DISPLACEMENT {
             let n = self.scene.as_ref()?.n_nodes();
-            let m = viewport_poc::display::max_abs(&viewport_poc::display::displacement_magnitudes(&r.displacements, n));
+            let m = viewport_poc::display::max_abs(
+                &viewport_poc::display::displacement_magnitudes(&r.displacements, n),
+            );
             return (m > 0.0).then_some((0.0, m));
         }
-        let c = PLATE_COMPONENTS.into_iter().find(|c| plate_key(*c) == key)?;
+        let c = PLATE_COMPONENTS
+            .into_iter()
+            .find(|c| plate_key(*c) == key)?;
         if r.shell_results.is_empty() {
             return None;
         }
@@ -323,7 +356,9 @@ impl ViewportApp {
         let (lo, hi) = v
             .iter()
             .filter(|x| x.is_finite())
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                (a.min(x), b.max(x))
+            });
         (lo.is_finite() && hi > lo).then_some((lo, hi))
     }
 }
@@ -333,7 +368,13 @@ impl ViewportApp {
 /// Draw the stage strip just above `bottom` (the help-text top) between
 /// `left` and `right`; returns its rect (excluded from hover / picking).
 /// Hidden without construction stages or when switched off.
-pub fn stage_strip(app: &mut ViewportApp, ui: &mut egui::Ui, rect: egui::Rect, bottom: f32, right: f32) -> Option<egui::Rect> {
+pub fn stage_strip(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    bottom: f32,
+    right: f32,
+) -> Option<egui::Rect> {
     if !app.view_prefs.stage_slider {
         return None;
     }
@@ -342,7 +383,10 @@ pub fn stage_strip(app: &mut ViewportApp, ui: &mut egui::Ui, rect: egui::Rect, b
         return None;
     }
     let width = (right - rect.min.x - 20.0).clamp(160.0, 900.0);
-    let strip = egui::Rect::from_min_size(egui::pos2(rect.min.x + 10.0, bottom - STRIP_H - 4.0), egui::vec2(width, STRIP_H));
+    let strip = egui::Rect::from_min_size(
+        egui::pos2(rect.min.x + 10.0, bottom - STRIP_H - 4.0),
+        egui::vec2(width, STRIP_H),
+    );
     if strip.min.y < rect.min.y + 40.0 {
         return None;
     }
@@ -359,45 +403,86 @@ pub fn stage_strip(app: &mut ViewportApp, ui: &mut egui::Ui, rect: egui::Rect, b
     let mut opts = false;
     let fill = ui.visuals().extreme_bg_color.gamma_multiply(0.92);
     let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-    ui.painter().rect(strip, 4.0, fill, stroke, egui::StrokeKind::Inside);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(strip.shrink2(egui::vec2(6.0, 3.0))), |ui| {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let n = tl.len();
-            if ui.small_button("\u{25c0}").on_hover_text(tr("Previous step (←)")).clicked() {
-                go = Some(pos.map_or(n - 1, |i| rv::step_index(n, i, -1)));
-            }
-            if ui.small_button("\u{25b6}").on_hover_text(tr("Next step (→)")).clicked() {
-                go = Some(pos.map_or(0, |i| rv::step_index(n, i, 1)));
-            }
-            let mut v = pos.unwrap_or(0);
-            // Right-hand buttons ("Full model", "C.S. options") measured
-            // in the current language, so nothing spills past the strip.
-            let btn_w = |t: &str| {
-                ui.fonts_mut(|f| f.layout_no_wrap(t.to_string(), egui::TextStyle::Button.resolve(ui.style()), egui::Color32::WHITE).size().x)
-                    + 2.0 * ui.spacing().button_padding.x
-                    + ui.spacing().item_spacing.x
-            };
-            let reserve = btn_w(tr("C.S. options")) + if pos.is_some() { btn_w(tr("Full model")) } else { 0.0 } + 12.0;
-            let label_w = 280.0_f32.min((ui.available_width() - reserve) * 0.5).max(80.0);
-            let slider_w = (ui.available_width() - label_w - reserve - 2.0 * ui.spacing().item_spacing.x).max(40.0);
-            ui.spacing_mut().slider_width = slider_w;
-            let resp = ui.add_enabled(n > 1, egui::Slider::new(&mut v, 0..=n - 1).show_value(false));
-            if resp.changed() || (resp.drag_started() && pos.is_none()) {
-                go = Some(v);
-            }
-            ui.add_sized(
-                [label_w, 18.0],
-                egui::Label::new(egui::RichText::new(cs_label).size(12.0)).truncate(),
-            );
-            if pos.is_some() && ui.small_button(tr("Full model")).on_hover_text(tr("Leave the stage view")).clicked() {
-                exit = true;
-            }
-            if ui.small_button(tr("C.S. options")).on_hover_text(trs(RvCmd::CsViewOptions.label())).clicked() {
-                opts = true;
-            }
-        });
-    });
+    ui.painter()
+        .rect(strip, 4.0, fill, stroke, egui::StrokeKind::Inside);
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(strip.shrink2(egui::vec2(6.0, 3.0))),
+        |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let n = tl.len();
+                if ui
+                    .small_button("\u{25c0}")
+                    .on_hover_text(tr("Previous step (←)"))
+                    .clicked()
+                {
+                    go = Some(pos.map_or(n - 1, |i| rv::step_index(n, i, -1)));
+                }
+                if ui
+                    .small_button("\u{25b6}")
+                    .on_hover_text(tr("Next step (→)"))
+                    .clicked()
+                {
+                    go = Some(pos.map_or(0, |i| rv::step_index(n, i, 1)));
+                }
+                let mut v = pos.unwrap_or(0);
+                // Right-hand buttons ("Full model", "C.S. options") measured
+                // in the current language, so nothing spills past the strip.
+                let btn_w = |t: &str| {
+                    ui.fonts_mut(|f| {
+                        f.layout_no_wrap(
+                            t.to_string(),
+                            egui::TextStyle::Button.resolve(ui.style()),
+                            egui::Color32::WHITE,
+                        )
+                        .size()
+                        .x
+                    }) + 2.0 * ui.spacing().button_padding.x
+                        + ui.spacing().item_spacing.x
+                };
+                let reserve = btn_w(tr("C.S. options"))
+                    + if pos.is_some() {
+                        btn_w(tr("Full model"))
+                    } else {
+                        0.0
+                    }
+                    + 12.0;
+                let label_w = 280.0_f32
+                    .min((ui.available_width() - reserve) * 0.5)
+                    .max(80.0);
+                let slider_w =
+                    (ui.available_width() - label_w - reserve - 2.0 * ui.spacing().item_spacing.x)
+                        .max(40.0);
+                ui.spacing_mut().slider_width = slider_w;
+                let resp = ui.add_enabled(
+                    n > 1,
+                    egui::Slider::new(&mut v, 0..=n - 1).show_value(false),
+                );
+                if resp.changed() || (resp.drag_started() && pos.is_none()) {
+                    go = Some(v);
+                }
+                ui.add_sized(
+                    [label_w, 18.0],
+                    egui::Label::new(egui::RichText::new(cs_label).size(12.0)).truncate(),
+                );
+                if pos.is_some()
+                    && ui
+                        .small_button(tr("Full model"))
+                        .on_hover_text(tr("Leave the stage view"))
+                        .clicked()
+                {
+                    exit = true;
+                }
+                if ui
+                    .small_button(tr("C.S. options"))
+                    .on_hover_text(trs(RvCmd::CsViewOptions.label()))
+                    .clicked()
+                {
+                    opts = true;
+                }
+            });
+        },
+    );
     if let Some(i) = go {
         app.stage_go(i);
     }
@@ -417,7 +502,10 @@ pub fn stage_keys(app: &mut ViewportApp, ctx: &egui::Context, viewport_hovered: 
     }
     let (l, r) = ctx.input(|i| {
         let plain = !i.modifiers.any();
-        (plain && i.key_pressed(egui::Key::ArrowLeft), plain && i.key_pressed(egui::Key::ArrowRight))
+        (
+            plain && i.key_pressed(egui::Key::ArrowLeft),
+            plain && i.key_pressed(egui::Key::ArrowRight),
+        )
     });
     if l || r {
         if app.stage_timeline().is_empty() {
@@ -435,7 +523,10 @@ fn hover_kinds(app: &ViewportApp) -> Option<(bool, bool, bool)> {
         return None;
     }
     let d = &app.display;
-    let node = matches!(d.mode, ResultViewMode::Displacement | ResultViewMode::Deformed | ResultViewMode::Reaction);
+    let node = matches!(
+        d.mode,
+        ResultViewMode::Displacement | ResultViewMode::Deformed | ResultViewMode::Reaction
+    );
     let member = d.show_diagrams || d.mode == ResultViewMode::MemberEndForces;
     let plate = app.plate_display.contour.is_some();
     (node || member || plate).then_some((node, member, plate))
@@ -443,7 +534,12 @@ fn hover_kinds(app: &ViewportApp) -> Option<(bool, bool, bool)> {
 
 /// Evaluate the hover at `mouse` (viewport-local px).  Uses the selection
 /// picker (12 px, node > member > plate).
-fn evaluate(app: &ViewportApp, mouse: [f64; 2], screen: [f64; 2], kinds: (bool, bool, bool)) -> Option<HoverValue> {
+fn evaluate(
+    app: &ViewportApp,
+    mouse: [f64; 2],
+    screen: [f64; 2],
+    kinds: (bool, bool, bool),
+) -> Option<HoverValue> {
     let (k_node, k_member, k_plate) = kinds;
     let r = app.analysis_result()?;
     let scene = app.scene.as_ref()?;
@@ -457,23 +553,40 @@ fn evaluate(app: &ViewportApp, mouse: [f64; 2], screen: [f64; 2], kinds: (bool, 
         _ => true,
     };
     if !applicable && k_plate {
-        hit = app.pick_plate(mouse, screen).map_or(SelectionState::None, |id| SelectionState::Plate(viewport_poc::selection::PlateId(id)));
+        hit = app
+            .pick_plate(mouse, screen)
+            .map_or(SelectionState::None, |id| {
+                SelectionState::Plate(viewport_poc::selection::PlateId(id))
+            });
     }
     match hit {
         SelectionState::Node(id) if k_node => {
             let ni = scene.node_ids.iter().position(|n| *n == id)?;
             if app.display.mode == ResultViewMode::Reaction {
                 scene.node_supports.get(ni).copied().flatten()?;
-                Some(HoverValue::NodeReaction { id: id.0, r: hover::node_reaction(r, ni)? })
+                Some(HoverValue::NodeReaction {
+                    id: id.0,
+                    r: hover::node_reaction(r, ni)?,
+                })
             } else {
-                Some(HoverValue::NodeDisplacement { id: id.0, u: hover::node_displacement(r, ni)? })
+                Some(HoverValue::NodeDisplacement {
+                    id: id.0,
+                    u: hover::node_displacement(r, ni)?,
+                })
             }
         }
         SelectionState::Member(id) if k_member => {
             let mi = scene.member_index(id)?;
             let (ni, nj) = *scene.member_nodes.get(mi)?;
-            let (o, d) = app.camera.screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
-            let xi = hover::member_xi_from_ray(scene.node_positions[ni], scene.node_positions[nj], o, d)?;
+            let (o, d) = app
+                .camera
+                .screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
+            let xi = hover::member_xi_from_ray(
+                scene.node_positions[ni],
+                scene.node_positions[nj],
+                o,
+                d,
+            )?;
             hover::member_value(scene, r, mi, xi)
         }
         SelectionState::Plate(pid) if k_plate => {
@@ -481,8 +594,14 @@ fn evaluate(app: &ViewportApp, mouse: [f64; 2], screen: [f64; 2], kinds: (bool, 
             let m = app.project.model.as_ref()?;
             let k = m.plates().plates.iter().position(|p| p.id == pid.0)?;
             let sr = r.shell_results.get(k)?;
-            let corners: Vec<[f64; 3]> = sr.nodes.iter().map(|&n| scene.node_positions.get(n).copied()).collect::<Option<_>>()?;
-            let (o, d) = app.camera.screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
+            let corners: Vec<[f64; 3]> = sr
+                .nodes
+                .iter()
+                .map(|&n| scene.node_positions.get(n).copied())
+                .collect::<Option<_>>()?;
+            let (o, d) = app
+                .camera
+                .screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
             let t = structural_model::select::ray_plate(o, d, &corners)?;
             let p = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
             let nodal = structural_analysis::nodal_averaged_shell_results(r, c);
@@ -510,16 +629,32 @@ pub fn hover_tooltip(
             .project(p, rect.width() as f64, rect.height() as f64)
             .map(|s| egui::pos2(rect.min.x + s.x as f32, rect.min.y + s.y as f32))
     });
-    let Some(pos) = demo.or_else(|| response.hover_pos().filter(|_| !blocked && !ctx.input(|i| i.pointer.any_down())))
-    else {
+    let Some(pos) = demo.or_else(|| {
+        response
+            .hover_pos()
+            .filter(|_| !blocked && !ctx.input(|i| i.pointer.any_down()))
+    }) else {
         return;
     };
     if demo.is_some() {
         // Cursor stand-in for screenshots.
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("nx_hover_demo")));
-        p.circle_stroke(pos, 5.0, egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 80, 40)));
-        p.line_segment([pos - egui::vec2(9.0, 0.0), pos + egui::vec2(9.0, 0.0)], egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 80, 40)));
-        p.line_segment([pos - egui::vec2(0.0, 9.0), pos + egui::vec2(0.0, 9.0)], egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 80, 40)));
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("nx_hover_demo"),
+        ));
+        p.circle_stroke(
+            pos,
+            5.0,
+            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 80, 40)),
+        );
+        p.line_segment(
+            [pos - egui::vec2(9.0, 0.0), pos + egui::vec2(9.0, 0.0)],
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 80, 40)),
+        );
+        p.line_segment(
+            [pos - egui::vec2(0.0, 9.0), pos + egui::vec2(0.0, 9.0)],
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 80, 40)),
+        );
     }
     let mouse = [(pos.x - rect.min.x) as f64, (pos.y - rect.min.y) as f64];
     let screen = [rect.width() as f64, rect.height() as f64];
@@ -527,10 +662,22 @@ pub fn hover_tooltip(
     let key = HoverKey {
         pos: [pos.x - rect.min.x, pos.y - rect.min.y],
         size: [rect.width(), rect.height()],
-        camera: [c.target[0], c.target[1], c.target[2], c.azimuth, c.elevation, c.distance, c.fov, c.ortho as u8 as f64],
+        camera: [
+            c.target[0],
+            c.target[1],
+            c.target[2],
+            c.azimuth,
+            c.elevation,
+            c.distance,
+            c.fov,
+            c.ortho as u8 as f64,
+        ],
         result_gen: app.project.result_gen(),
         scene_gen: app.scene_gen,
-        mode: app.display.mode as u64 * 8 + kinds.0 as u64 + 2 * kinds.1 as u64 + 4 * kinds.2 as u64
+        mode: app.display.mode as u64 * 8
+            + kinds.0 as u64
+            + 2 * kinds.1 as u64
+            + 4 * kinds.2 as u64
             + 64 * app.plate_display.contour.map_or(0, |c| c as u64 + 1),
     };
     if app.results_view.hover.as_ref().is_none_or(|h| h.key != key) {
@@ -538,7 +685,14 @@ pub fn hover_tooltip(
         app.results_view.hover_evals += 1;
         app.results_view.hover = Some(HoverCache { key, value });
     }
-    let Some(v) = app.results_view.hover.as_ref().and_then(|h| h.value.clone()) else { return };
+    let Some(v) = app
+        .results_view
+        .hover
+        .as_ref()
+        .and_then(|h| h.value.clone())
+    else {
+        return;
+    };
     let units = app.display_units();
     let rows = tooltip_rows(&v, units);
     egui::Area::new(egui::Id::unique("nx_result_hover"))
@@ -550,20 +704,30 @@ pub fn hover_tooltip(
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_max_width(320.0);
                 ui.label(egui::RichText::new(&rows.0).strong().size(12.0));
-                egui::Grid::new("nx_hover_grid").num_columns(2).spacing([10.0, 1.0]).show(ui, |ui| {
-                    for (k, val) in &rows.1 {
-                        ui.label(egui::RichText::new(k).size(11.0));
-                        ui.label(egui::RichText::new(val).size(11.0).monospace());
-                        ui.end_row();
-                    }
-                });
+                egui::Grid::new("nx_hover_grid")
+                    .num_columns(2)
+                    .spacing([10.0, 1.0])
+                    .show(ui, |ui| {
+                        for (k, val) in &rows.1 {
+                            ui.label(egui::RichText::new(k).size(11.0));
+                            ui.label(egui::RichText::new(val).size(11.0).monospace());
+                            ui.end_row();
+                        }
+                    });
             });
         });
 }
 
 /// Title + (name, value) rows in display units.
-fn tooltip_rows(v: &HoverValue, units: viewport_poc::units::UnitSystem) -> (String, Vec<(String, String)>) {
-    let q = |qq: Quantity, x: f64| format!("{} {}", fmt_num(units.to_display(qq, x)), units.label(qq)).trim_end().to_string();
+fn tooltip_rows(
+    v: &HoverValue,
+    units: viewport_poc::units::UnitSystem,
+) -> (String, Vec<(String, String)>) {
+    let q = |qq: Quantity, x: f64| {
+        format!("{} {}", fmt_num(units.to_display(qq, x)), units.label(qq))
+            .trim_end()
+            .to_string()
+    };
     match v {
         HoverValue::NodeDisplacement { id, u } => (
             trf!("Node {} — displacement", "节点 {} — 位移", id),
@@ -588,7 +752,13 @@ fn tooltip_rows(v: &HoverValue, units: viewport_poc::units::UnitSystem) -> (Stri
             ],
         ),
         HoverValue::Member { id, x, l, f } => (
-            trf!("Element {} — x = {} / {}", "单元 {} — x = {} / {}", id, q(Quantity::Length, *x), q(Quantity::Length, *l)),
+            trf!(
+                "Element {} — x = {} / {}",
+                "单元 {} — x = {} / {}",
+                id,
+                q(Quantity::Length, *x),
+                q(Quantity::Length, *l)
+            ),
             vec![
                 (tr("N (axial)").into(), q(Quantity::Force, f.n)),
                 ("Vy".into(), q(Quantity::Force, f.vy)),
@@ -598,10 +768,20 @@ fn tooltip_rows(v: &HoverValue, units: viewport_poc::units::UnitSystem) -> (Stri
                 ("Mz".into(), q(Quantity::Moment, f.mz)),
             ],
         ),
-        HoverValue::Plate { id, component, at_point, at_centre } => {
+        HoverValue::Plate {
+            id,
+            component,
+            at_point,
+            at_centre,
+        } => {
             let qq = shell_component_quantity(*component);
             (
-                trf!("Plate {} — {}", "板 {} — {}", id, trs(shell_component_label(*component))),
+                trf!(
+                    "Plate {} — {}",
+                    "板 {} — {}",
+                    id,
+                    trs(shell_component_label(*component))
+                ),
                 vec![
                     (tr("At cursor (nodal avg.)").into(), q(qq, *at_point)),
                     (tr("Element centre").into(), q(qq, *at_centre)),
@@ -699,7 +879,11 @@ fn legend_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     if !app.results_view.legend_dialog {
         return;
     }
-    let key = app.results_view.legend_key.clone().unwrap_or_else(|| app.current_legend_key());
+    let key = app
+        .results_view
+        .legend_key
+        .clone()
+        .unwrap_or_else(|| app.current_legend_key());
     let mut sel = key.clone();
     let mut l = app.legend_for(&key);
     let before = l;
@@ -814,16 +998,23 @@ fn legend_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
 /// `legend` (locked legend, 6 divisions, magenta out-of-range + dialog).
 #[cfg(debug_assertions)]
 pub fn apply_demo(app: &mut ViewportApp) {
-    let Ok(v) = std::env::var("NX_RESULTS_DEMO") else { return };
+    let Ok(v) = std::env::var("NX_RESULTS_DEMO") else {
+        return;
+    };
     let tab_results = |app: &mut ViewportApp| {
         app.module = crate::ui::module::WorkModule::Results;
-        if let Some(t) = crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Results) {
+        if let Some(t) =
+            crate::ui::nx::registry::tab_for_module(crate::ui::module::WorkModule::Results)
+        {
             app.nx_tab = t;
         }
     };
     match v.as_str() {
         "slider" | "wire" | "csopts" | "hover_moment" => {
-            app.project.load_model("P8 demo bridge".into(), viewport_poc::stage::p8_demo_bridge());
+            app.project.load_model(
+                "P8 demo bridge".into(),
+                viewport_poc::stage::p8_demo_bridge(),
+            );
             app.history.clear();
             app.rebuild_scene();
             app.run_solve();
@@ -833,7 +1024,8 @@ pub fn apply_demo(app: &mut ViewportApp) {
             app.bottom_dock_collapsed = true;
             app.p7.show_lanes = false;
             app.p8.show_tendons = false;
-            app.camera.set_view(viewport_poc::camera::StandardView::Front);
+            app.camera
+                .set_view(viewport_poc::camera::StandardView::Front);
             app.fit_view_tight(2.7);
             tab_results(app);
             let tl = app.stage_timeline();
@@ -857,16 +1049,27 @@ pub fn apply_demo(app: &mut ViewportApp) {
                             let (pa, pb) = (scene.node_positions[a], scene.node_positions[b]);
                             let mid = 0.5 * (pa[0] + pb[0]);
                             let horiz = (pb[2] - pa[2]).abs() < 0.2 * (pb[0] - pa[0]).abs();
-                            horiz.then(|| (mi, (mid - xm).abs() - 0.5 * scene.member_length(mi).unwrap_or(0.0), pa, pb))
+                            horiz.then(|| {
+                                (
+                                    mi,
+                                    (mid - xm).abs() - 0.5 * scene.member_length(mi).unwrap_or(0.0),
+                                    pa,
+                                    pb,
+                                )
+                            })
                         })
                         .min_by(|x, y| x.1.total_cmp(&y.1));
                     if let Some((_, _, pa, pb)) = best {
-                        app.results_view.demo_hover = Some(std::array::from_fn(|k| pa[k] + 0.4 * (pb[k] - pa[k])));
+                        app.results_view.demo_hover =
+                            Some(std::array::from_fn(|k| pa[k] + 0.4 * (pb[k] - pa[k])));
                     }
                 }
             } else {
                 let i = tl.iter().position(|e| e.stage == 1).unwrap_or(tl.len() / 3);
-                let i = tl[i..].iter().position(|e| e.stage != tl[i].stage).map_or(i, |d| i + d / 2);
+                let i = tl[i..]
+                    .iter()
+                    .position(|e| e.stage != tl[i].stage)
+                    .map_or(i, |d| i + d / 2);
                 app.stage_go(i);
             }
             if v == "wire" {
@@ -881,7 +1084,9 @@ pub fn apply_demo(app: &mut ViewportApp) {
             app.bottom_dock_collapsed = true;
             app.left_panel_collapsed = true;
             tab_results(app);
-            let (Some(m), Some(scene)) = (app.project.model.as_ref(), app.scene.as_ref()) else { return };
+            let (Some(m), Some(scene)) = (app.project.model.as_ref(), app.scene.as_ref()) else {
+                return;
+            };
             let plates = &m.plates().plates;
             if plates.is_empty() {
                 return;
@@ -889,10 +1094,16 @@ pub fn apply_demo(app: &mut ViewportApp) {
             // A plate a quarter in from a corner, hovered off-centre (away
             // from its nodes so the plate wins the pick).
             let k = plates.len() / 4 + (plates.len() as f64).sqrt() as usize / 4;
-            let idx: Vec<usize> = plates[k].nodes.iter().filter_map(|n| m.node_index(viewport_poc::edit_model::NodeId(*n))).collect();
+            let idx: Vec<usize> = plates[k]
+                .nodes
+                .iter()
+                .filter_map(|n| m.node_index(viewport_poc::edit_model::NodeId(*n)))
+                .collect();
             if idx.len() == 4 {
                 let w = [0.35, 0.3, 0.15, 0.2];
-                let p: [f64; 3] = std::array::from_fn(|a| (0..4).map(|j| w[j] * scene.node_positions[idx[j]][a]).sum());
+                let p: [f64; 3] = std::array::from_fn(|a| {
+                    (0..4).map(|j| w[j] * scene.node_positions[idx[j]][a]).sum()
+                });
                 app.results_view.demo_hover = Some(p);
             }
             if v == "legend" {
@@ -900,7 +1111,12 @@ pub fn apply_demo(app: &mut ViewportApp) {
                 if let Some(c) = app.plate_display.contour {
                     let key = plate_key(c);
                     if let Some((lo, hi)) = app.auto_range(&key) {
-                        let mut l = LegendSettings { auto_divisions: false, divisions: 6, out_of_range: OutOfRange::Magenta, ..Default::default() };
+                        let mut l = LegendSettings {
+                            auto_divisions: false,
+                            divisions: 6,
+                            out_of_range: OutOfRange::Magenta,
+                            ..Default::default()
+                        };
                         l.lock_at(0.8 * lo, 0.8 * hi);
                         app.snapview.named.set_legend(&key, l);
                     }
@@ -918,12 +1134,17 @@ mod tests {
     use viewport_poc::persistence::AppSettings;
 
     fn app() -> ViewportApp {
-        ViewportApp::new(AppSettings::default(), std::env::temp_dir().join("sp-results-test.json"), None)
+        ViewportApp::new(
+            AppSettings::default(),
+            std::env::temp_dir().join("sp-results-test.json"),
+            None,
+        )
     }
 
     fn staged_app(solve: bool) -> ViewportApp {
         let mut a = app();
-        a.project.load_model("P8".into(), viewport_poc::stage::p8_demo_bridge());
+        a.project
+            .load_model("P8".into(), viewport_poc::stage::p8_demo_bridge());
         a.rebuild_scene();
         if solve {
             a.project.solve().unwrap();
@@ -946,8 +1167,18 @@ mod tests {
             let id = tl[i].result_step.unwrap() as u32;
             a.project.set_active_dynamic(ActiveResult::Stage, id); // dialog click
             let dialog = a.analysis_result().unwrap();
-            assert_eq!(slider.displacements.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
-                       dialog.displacements.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
+            assert_eq!(
+                slider
+                    .displacements
+                    .iter()
+                    .map(|x| x.to_bits())
+                    .collect::<Vec<_>>(),
+                dialog
+                    .displacements
+                    .iter()
+                    .map(|x| x.to_bits())
+                    .collect::<Vec<_>>()
+            );
             assert_eq!(slider.member_end_forces, dialog.member_end_forces);
             assert_eq!(a.stage_slider_pos(&tl), Some(i));
             assert_eq!(a.shown_stage(), Some(tl[i].stage));
@@ -959,7 +1190,10 @@ mod tests {
         a.stage_step(-5);
         assert_eq!(a.stage_slider_pos(&tl), Some(0));
         assert_eq!(a.project.analysis_status(), AnalysisStatus::Current);
-        assert_eq!(a.project.analysis.as_ref().unwrap().solved_revision(), solved);
+        assert_eq!(
+            a.project.analysis.as_ref().unwrap().solved_revision(),
+            solved
+        );
         assert_eq!(a.project.model.as_ref().unwrap().revision(), rev);
     }
 
@@ -969,7 +1203,16 @@ mod tests {
     fn stage_sets_follow_slider_and_options() {
         let mut a = staged_app(false);
         let tl = a.stage_timeline();
-        assert_eq!(tl.len(), a.project.model.as_ref().unwrap().construction().stages.len());
+        assert_eq!(
+            tl.len(),
+            a.project
+                .model
+                .as_ref()
+                .unwrap()
+                .construction()
+                .stages
+                .len()
+        );
         a.stage_go(0);
         a.sync_stage_display();
         let m = a.project.model.as_ref().unwrap();
@@ -996,7 +1239,8 @@ mod tests {
     #[test]
     fn no_stages_no_slider() {
         let mut a = app();
-        a.project.load_model("Portal".into(), viewport_poc::model::build_portal_edit());
+        a.project
+            .load_model("Portal".into(), viewport_poc::model::build_portal_edit());
         a.rebuild_scene();
         assert!(a.stage_timeline().is_empty());
         assert!(a.rv_command_enabled(RvCmd::StageNext).is_err());
@@ -1009,7 +1253,8 @@ mod tests {
     #[test]
     fn hover_node_value_equals_table() {
         let mut a = app();
-        a.project.load_model("Portal".into(), viewport_poc::model::build_portal_edit());
+        a.project
+            .load_model("Portal".into(), viewport_poc::model::build_portal_edit());
         a.rebuild_scene();
         a.project.solve().unwrap();
         a.display.mode = ResultViewMode::Displacement;
@@ -1017,20 +1262,34 @@ mod tests {
         a.fit_view();
         let scene = a.scene.clone().unwrap();
         let ni = 1;
-        let p = a.camera.project(scene.node_positions[ni], screen[0], screen[1]).unwrap();
+        let p = a
+            .camera
+            .project(scene.node_positions[ni], screen[0], screen[1])
+            .unwrap();
         let kinds = hover_kinds(&a).unwrap();
         let v = evaluate(&a, [p.x, p.y], screen, kinds).unwrap();
         let r = a.analysis_result().unwrap().clone();
         match v {
-            HoverValue::NodeDisplacement { u, .. } => assert_eq!(u.to_vec(), r.displacements[6 * ni..6 * ni + 6].to_vec()),
+            HoverValue::NodeDisplacement { u, .. } => {
+                assert_eq!(u.to_vec(), r.displacements[6 * ni..6 * ni + 6].to_vec())
+            }
             other => panic!("{other:?}"),
         }
         a.display.mode = ResultViewMode::Reaction;
         let kinds = hover_kinds(&a).unwrap();
-        let sup = scene.node_supports.iter().position(|s| s.is_some()).unwrap();
-        let p = a.camera.project(scene.node_positions[sup], screen[0], screen[1]).unwrap();
+        let sup = scene
+            .node_supports
+            .iter()
+            .position(|s| s.is_some())
+            .unwrap();
+        let p = a
+            .camera
+            .project(scene.node_positions[sup], screen[0], screen[1])
+            .unwrap();
         match evaluate(&a, [p.x, p.y], screen, kinds).unwrap() {
-            HoverValue::NodeReaction { r: rr, .. } => assert_eq!(rr.to_vec(), r.reactions[6 * sup..6 * sup + 6].to_vec()),
+            HoverValue::NodeReaction { r: rr, .. } => {
+                assert_eq!(rr.to_vec(), r.reactions[6 * sup..6 * sup + 6].to_vec())
+            }
             other => panic!("{other:?}"),
         }
         a.view_prefs.hover_values = false;
@@ -1046,7 +1305,9 @@ mod tests {
         a.snapview.named.set_legend(rv::LEGEND_DISPLACEMENT, l);
         assert!(a.snapview.views_dirty());
         assert_eq!(a.legend_for(rv::LEGEND_DISPLACEMENT), l);
-        a.snapview.named.set_legend(rv::LEGEND_DISPLACEMENT, LegendSettings::default());
+        a.snapview
+            .named
+            .set_legend(rv::LEGEND_DISPLACEMENT, LegendSettings::default());
         assert!(a.snapview.named.legends.is_empty());
     }
 
@@ -1080,11 +1341,17 @@ mod tests {
         }
         m.edit_loads(|l| {
             for (g, mem) in groups.iter().enumerate() {
-                l.stage.structure_groups.push(NamedGroup { name: format!("G{g}"), ids: mem.clone() });
+                l.stage.structure_groups.push(NamedGroup {
+                    name: format!("G{g}"),
+                    ids: mem.clone(),
+                });
                 l.stage.stages.push(StageDef {
                     name: format!("CS{}", g + 1),
                     duration: 10.0,
-                    elements_on: vec![GroupActivation { group: format!("G{g}"), age: 7.0 }],
+                    elements_on: vec![GroupActivation {
+                        group: format!("G{g}"),
+                        age: 7.0,
+                    }],
                     ..Default::default()
                 });
             }
@@ -1113,7 +1380,10 @@ mod tests {
         let t = std::time::Instant::now();
         let _ = crate::ui::viewport::frame_geometry(&mut cache, &a, &scene, 1.6, 1.0, pal);
         let t_cam = t.elapsed().as_secs_f64() * 1e3;
-        assert_eq!(cache.mesh_builds, builds, "camera-only frame must not rebuild the mesh");
+        assert_eq!(
+            cache.mesh_builds, builds,
+            "camera-only frame must not rebuild the mesh"
+        );
         eprintln!(
             "RESULTS-TIMING nodes {} members {n_members}: stage step sets {:.2} ms + mesh {:.1} ms; camera-only frame {:.2} ms",
             ids.len(),
@@ -1136,7 +1406,9 @@ mod tests {
                 let s = from + p + pat.len();
                 let e = s + src[s..].find('"').unwrap();
                 let lit = &src[s..e];
-                if lit.chars().any(|c| c.is_ascii_alphabetic()) && viewport_poc::i18n::zh(lit).is_none() {
+                if lit.chars().any(|c| c.is_ascii_alphabetic())
+                    && viewport_poc::i18n::zh(lit).is_none()
+                {
                     missing.push(lit.to_string());
                 }
                 from = e;

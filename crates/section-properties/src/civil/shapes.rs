@@ -26,11 +26,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::section_library::ParametricSection;
-use crate::section_library::steel::{
-    AngleSection, ChannelSection, ISection, RectangularHollowSection, TeeSection,
-};
 use crate::section_library::primitive::{
     CircularHollowSection, CircularSection, RectangularSection,
+};
+use crate::section_library::steel::{
+    AngleSection, ChannelSection, ISection, RectangularHollowSection, TeeSection,
 };
 use crate::{Point, Polygon, Section, SectionProperties, WarpingProperties};
 use nx_i18n::trf;
@@ -57,7 +57,6 @@ impl DbQuality {
         }
     }
 }
-
 
 /// Families of the crate's steel-shape tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,7 +114,9 @@ impl DbFamily {
     pub const fn quality(self) -> DbQuality {
         match self {
             DbFamily::EnI | DbFamily::UkI | DbFamily::EnChannel => DbQuality::Partial,
-            DbFamily::GbI | DbFamily::GbH | DbFamily::GbChannel | DbFamily::GbAngle => DbQuality::Verified,
+            DbFamily::GbI | DbFamily::GbH | DbFamily::GbChannel | DbFamily::GbAngle => {
+                DbQuality::Verified
+            }
             DbFamily::Angle => DbQuality::Unverified,
         }
     }
@@ -154,27 +155,59 @@ pub const DB_SHAPES: &[(DbFamily, &[&str])] = &[
     (
         DbFamily::EnI,
         &[
-            "IPE80", "IPE100", "IPE120", "IPE140", "IPE160", "IPE180", "IPE200", "IPE220", "IPE240",
-            "IPE270", "IPE300", "IPE330", "IPE360", "IPE400", "IPE450", "IPE500", "IPE550", "IPE600",
-            "HEA100", "HEA120", "HEA140", "HEA160", "HEA180", "HEA200", "HEA220", "HEA240", "HEA260",
-            "HEA280", "HEA300", "HEA320", "HEA340", "HEA360", "HEA400", "HEA450", "HEA500", "HEA550",
-            "HEA600", "HEB100", "HEB120", "HEB140", "HEB160", "HEB180", "HEB200", "HEB220", "HEB240",
-            "HEB260", "HEB280", "HEB300", "HEB320", "HEB340", "HEB360", "HEB400", "HEB450", "HEB500",
-            "HEB550", "HEB600", "W150X14", "W200X19", "W250X28", "W310X39", "W360X51", "W410X60",
-            "W460X74", "W530X92", "W610X113",
+            "IPE80", "IPE100", "IPE120", "IPE140", "IPE160", "IPE180", "IPE200", "IPE220",
+            "IPE240", "IPE270", "IPE300", "IPE330", "IPE360", "IPE400", "IPE450", "IPE500",
+            "IPE550", "IPE600", "HEA100", "HEA120", "HEA140", "HEA160", "HEA180", "HEA200",
+            "HEA220", "HEA240", "HEA260", "HEA280", "HEA300", "HEA320", "HEA340", "HEA360",
+            "HEA400", "HEA450", "HEA500", "HEA550", "HEA600", "HEB100", "HEB120", "HEB140",
+            "HEB160", "HEB180", "HEB200", "HEB220", "HEB240", "HEB260", "HEB280", "HEB300",
+            "HEB320", "HEB340", "HEB360", "HEB400", "HEB450", "HEB500", "HEB550", "HEB600",
+            "W150X14", "W200X19", "W250X28", "W310X39", "W360X51", "W410X60", "W460X74", "W530X92",
+            "W610X113",
         ],
     ),
     (
         DbFamily::UkI,
         &[
-            "UB152X89X16", "UB178X102X19", "UB203X102X23", "UB254X102X25", "UB254X146X31",
-            "UB305X102X28", "UB305X127X37", "UB305X165X40", "UB356X127X39", "UB406X140X39",
-            "UB406X178X54", "UB457X152X52", "UB457X191X67", "UB533X210X82", "UB610X229X101",
-            "UB686X254X125", "UB762X267X134", "UB838X292X176", "UB914X305X201", "UC152X152X23",
-            "UC152X152X30", "UC152X152X37", "UC203X203X46", "UC203X203X52", "UC203X203X60",
-            "UC203X203X71", "UC203X203X86", "UC254X254X73", "UC254X254X89", "UC254X254X107",
-            "UC254X254X132", "UC254X254X167", "UC305X305X97", "UC305X305X118", "UC305X305X137",
-            "UC305X305X158", "UC305X305X198", "UC305X305X240", "UC305X305X283",
+            "UB152X89X16",
+            "UB178X102X19",
+            "UB203X102X23",
+            "UB254X102X25",
+            "UB254X146X31",
+            "UB305X102X28",
+            "UB305X127X37",
+            "UB305X165X40",
+            "UB356X127X39",
+            "UB406X140X39",
+            "UB406X178X54",
+            "UB457X152X52",
+            "UB457X191X67",
+            "UB533X210X82",
+            "UB610X229X101",
+            "UB686X254X125",
+            "UB762X267X134",
+            "UB838X292X176",
+            "UB914X305X201",
+            "UC152X152X23",
+            "UC152X152X30",
+            "UC152X152X37",
+            "UC203X203X46",
+            "UC203X203X52",
+            "UC203X203X60",
+            "UC203X203X71",
+            "UC203X203X86",
+            "UC254X254X73",
+            "UC254X254X89",
+            "UC254X254X107",
+            "UC254X254X132",
+            "UC254X254X167",
+            "UC305X305X97",
+            "UC305X305X118",
+            "UC305X305X137",
+            "UC305X305X158",
+            "UC305X305X198",
+            "UC305X305X240",
+            "UC305X305X283",
         ],
     ),
     (
@@ -190,29 +223,99 @@ pub const DB_SHAPES: &[(DbFamily, &[&str])] = &[
     (
         DbFamily::GbH,
         &[
-            "HW100X100X6X8", "HW125X125X6.5X9", "HW150X150X7X10", "HW175X175X7.5X11",
-            "HW200X200X8X12", "HW200X204X12X12", "HW244X252X11X11", "HW250X250X9X14",
-            "HW250X255X14X14", "HW294X302X12X12", "HW300X300X10X15", "HW300X305X15X15",
-            "HW338X351X13X13", "HW344X348X10X16", "HW344X354X16X16", "HW350X350X12X19",
-            "HW350X357X19X19", "HW388X402X15X15", "HW394X398X11X18", "HW394X405X18X18",
-            "HW400X400X13X21", "HW400X408X21X21", "HW414X405X18X28", "HW428X407X20X35",
-            "HW458X417X30X50", "HW498X432X45X70", "HW492X465X15X20", "HW502X465X15X25",
-            "HW502X470X20X25", "HM148X100X6X9", "HM194X150X6X9", "HM244X175X7X11",
-            "HM294X200X8X12", "HM298X201X9X14", "HM340X250X9X14", "HM390X300X10X16",
-            "HM440X300X11X18", "HM482X300X11X15", "HM488X300X11X18", "HM544X300X11X15",
-            "HM550X300X11X18", "HM582X300X12X17", "HM588X300X12X20", "HM594X302X14X23",
-            "HN100X50X5X7", "HN125X60X6X8", "HN150X75X5X7", "HN175X90X5X8", "HN198X99X4.5X7",
-            "HN200X100X5.5X8", "HN248X124X5X8", "HN250X125X6X9", "HN298X149X5.5X8",
-            "HN300X150X6.5X9", "HN346X174X6X9", "HN350X175X7X11", "HN400X150X8X13",
-            "HN396X199X7X11", "HN400X200X8X13", "HN446X150X7X12", "HN450X151X8X14",
-            "HN446X199X8X12", "HN450X200X9X14", "HN496X199X9X14", "HN500X200X10X16",
-            "HN506X201X11X19", "HN546X199X9X14", "HN550X200X10X16", "HN596X199X10X15",
-            "HN600X200X11X17", "HN606X201X12X20", "HN646X299X10X15", "HN650X300X11X17",
-            "HN656X301X12X20", "HN692X300X13X20", "HN700X300X13X24", "HN734X299X12X16",
-            "HN742X300X13X20", "HN750X300X13X24", "HN758X303X16X28", "HN792X300X14X22",
-            "HN800X300X14X26", "HN834X298X14X19", "HN842X299X15X23", "HN850X300X16X27",
-            "HN858X301X17X31", "HN890X299X15X23", "HN900X300X16X28", "HN912X302X18X34",
-            "HN970X297X16X21", "HN980X298X17X26", "HN990X298X17X31", "HN1000X300X19X36",
+            "HW100X100X6X8",
+            "HW125X125X6.5X9",
+            "HW150X150X7X10",
+            "HW175X175X7.5X11",
+            "HW200X200X8X12",
+            "HW200X204X12X12",
+            "HW244X252X11X11",
+            "HW250X250X9X14",
+            "HW250X255X14X14",
+            "HW294X302X12X12",
+            "HW300X300X10X15",
+            "HW300X305X15X15",
+            "HW338X351X13X13",
+            "HW344X348X10X16",
+            "HW344X354X16X16",
+            "HW350X350X12X19",
+            "HW350X357X19X19",
+            "HW388X402X15X15",
+            "HW394X398X11X18",
+            "HW394X405X18X18",
+            "HW400X400X13X21",
+            "HW400X408X21X21",
+            "HW414X405X18X28",
+            "HW428X407X20X35",
+            "HW458X417X30X50",
+            "HW498X432X45X70",
+            "HW492X465X15X20",
+            "HW502X465X15X25",
+            "HW502X470X20X25",
+            "HM148X100X6X9",
+            "HM194X150X6X9",
+            "HM244X175X7X11",
+            "HM294X200X8X12",
+            "HM298X201X9X14",
+            "HM340X250X9X14",
+            "HM390X300X10X16",
+            "HM440X300X11X18",
+            "HM482X300X11X15",
+            "HM488X300X11X18",
+            "HM544X300X11X15",
+            "HM550X300X11X18",
+            "HM582X300X12X17",
+            "HM588X300X12X20",
+            "HM594X302X14X23",
+            "HN100X50X5X7",
+            "HN125X60X6X8",
+            "HN150X75X5X7",
+            "HN175X90X5X8",
+            "HN198X99X4.5X7",
+            "HN200X100X5.5X8",
+            "HN248X124X5X8",
+            "HN250X125X6X9",
+            "HN298X149X5.5X8",
+            "HN300X150X6.5X9",
+            "HN346X174X6X9",
+            "HN350X175X7X11",
+            "HN400X150X8X13",
+            "HN396X199X7X11",
+            "HN400X200X8X13",
+            "HN446X150X7X12",
+            "HN450X151X8X14",
+            "HN446X199X8X12",
+            "HN450X200X9X14",
+            "HN496X199X9X14",
+            "HN500X200X10X16",
+            "HN506X201X11X19",
+            "HN546X199X9X14",
+            "HN550X200X10X16",
+            "HN596X199X10X15",
+            "HN600X200X11X17",
+            "HN606X201X12X20",
+            "HN646X299X10X15",
+            "HN650X300X11X17",
+            "HN656X301X12X20",
+            "HN692X300X13X20",
+            "HN700X300X13X24",
+            "HN734X299X12X16",
+            "HN742X300X13X20",
+            "HN750X300X13X24",
+            "HN758X303X16X28",
+            "HN792X300X14X22",
+            "HN800X300X14X26",
+            "HN834X298X14X19",
+            "HN842X299X15X23",
+            "HN850X300X16X27",
+            "HN858X301X17X31",
+            "HN890X299X15X23",
+            "HN900X300X16X28",
+            "HN912X302X18X34",
+            "HN970X297X16X21",
+            "HN980X298X17X26",
+            "HN990X298X17X31",
+            "HN1000X300X19X36",
             "HN1008X302X21X40",
         ],
     ),
@@ -220,7 +323,8 @@ pub const DB_SHAPES: &[(DbFamily, &[&str])] = &[
         DbFamily::EnChannel,
         &[
             "UPN50", "UPN65", "UPN80", "UPN100", "UPN120", "UPN140", "UPN160", "UPN180", "UPN200",
-            "UPN220", "UPN240", "UPN260", "UPN280", "UPN300", "UPN320", "UPN350", "UPN380", "UPN400",
+            "UPN220", "UPN240", "UPN260", "UPN280", "UPN300", "UPN320", "UPN350", "UPN380",
+            "UPN400",
         ],
     ),
     (
@@ -235,28 +339,143 @@ pub const DB_SHAPES: &[(DbFamily, &[&str])] = &[
     (
         DbFamily::Angle,
         &[
-            "L50X50X5", "L60X60X6", "L70X70X7", "L80X80X8", "L90X90X9", "L100X100X10",
-            "L120X120X12", "L150X150X15", "L200X200X20", "L100X65X8", "L150X90X10", "L200X100X12",
-            "LUA63X40X6", "LUA100X63X8", "LUA125X80X10", "LUA160X100X12", "LUA200X125X16",
+            "L50X50X5",
+            "L60X60X6",
+            "L70X70X7",
+            "L80X80X8",
+            "L90X90X9",
+            "L100X100X10",
+            "L120X120X12",
+            "L150X150X15",
+            "L200X200X20",
+            "L100X65X8",
+            "L150X90X10",
+            "L200X100X12",
+            "LUA63X40X6",
+            "LUA100X63X8",
+            "LUA125X80X10",
+            "LUA160X100X12",
+            "LUA200X125X16",
         ],
     ),
     (
         DbFamily::GbAngle,
         &[
-            "∠20×3", "∠20×4", "∠25×3", "∠25×4", "∠30×3", "∠30×4", "∠36×3", "∠36×4", "∠36×5",
-            "∠40×3", "∠40×4", "∠40×5", "∠45×3", "∠45×4", "∠45×5", "∠45×6", "∠50×3", "∠50×4",
-            "∠50×5", "∠50×6", "∠56×3", "∠56×4", "∠56×5", "∠56×6", "∠56×7", "∠56×8", "∠60×5",
-            "∠60×6", "∠60×7", "∠60×8", "∠63×4", "∠63×5", "∠63×6", "∠63×7", "∠63×8", "∠63×10",
-            "∠70×4", "∠70×5", "∠70×6", "∠70×7", "∠70×8", "∠75×5", "∠75×6", "∠75×7", "∠75×8",
-            "∠75×9", "∠75×10", "∠80×5", "∠80×6", "∠80×7", "∠80×8", "∠80×9", "∠80×10", "∠90×6",
-            "∠90×7", "∠90×8", "∠90×9", "∠90×10", "∠90×12", "∠100×6", "∠100×7", "∠100×8", "∠100×9",
-            "∠100×10", "∠100×12", "∠100×14", "∠100×16", "∠110×7", "∠110×8", "∠110×10", "∠110×12",
-            "∠110×14", "∠125×8", "∠125×10", "∠125×12", "∠125×14", "∠125×16", "∠140×10", "∠140×12",
-            "∠140×14", "∠140×16", "∠150×8", "∠150×10", "∠150×12", "∠150×14", "∠150×15", "∠150×16",
-            "∠160×10", "∠160×12", "∠160×14", "∠160×16", "∠180×12", "∠180×14", "∠180×16", "∠180×18",
-            "∠200×14", "∠200×16", "∠200×18", "∠200×20", "∠200×24", "∠220×16", "∠220×18", "∠220×20",
-            "∠220×22", "∠220×24", "∠220×26", "∠250×18", "∠250×20", "∠250×22", "∠250×24", "∠250×26",
-            "∠250×28", "∠250×30", "∠250×32", "∠250×35",
+            "∠20×3",
+            "∠20×4",
+            "∠25×3",
+            "∠25×4",
+            "∠30×3",
+            "∠30×4",
+            "∠36×3",
+            "∠36×4",
+            "∠36×5",
+            "∠40×3",
+            "∠40×4",
+            "∠40×5",
+            "∠45×3",
+            "∠45×4",
+            "∠45×5",
+            "∠45×6",
+            "∠50×3",
+            "∠50×4",
+            "∠50×5",
+            "∠50×6",
+            "∠56×3",
+            "∠56×4",
+            "∠56×5",
+            "∠56×6",
+            "∠56×7",
+            "∠56×8",
+            "∠60×5",
+            "∠60×6",
+            "∠60×7",
+            "∠60×8",
+            "∠63×4",
+            "∠63×5",
+            "∠63×6",
+            "∠63×7",
+            "∠63×8",
+            "∠63×10",
+            "∠70×4",
+            "∠70×5",
+            "∠70×6",
+            "∠70×7",
+            "∠70×8",
+            "∠75×5",
+            "∠75×6",
+            "∠75×7",
+            "∠75×8",
+            "∠75×9",
+            "∠75×10",
+            "∠80×5",
+            "∠80×6",
+            "∠80×7",
+            "∠80×8",
+            "∠80×9",
+            "∠80×10",
+            "∠90×6",
+            "∠90×7",
+            "∠90×8",
+            "∠90×9",
+            "∠90×10",
+            "∠90×12",
+            "∠100×6",
+            "∠100×7",
+            "∠100×8",
+            "∠100×9",
+            "∠100×10",
+            "∠100×12",
+            "∠100×14",
+            "∠100×16",
+            "∠110×7",
+            "∠110×8",
+            "∠110×10",
+            "∠110×12",
+            "∠110×14",
+            "∠125×8",
+            "∠125×10",
+            "∠125×12",
+            "∠125×14",
+            "∠125×16",
+            "∠140×10",
+            "∠140×12",
+            "∠140×14",
+            "∠140×16",
+            "∠150×8",
+            "∠150×10",
+            "∠150×12",
+            "∠150×14",
+            "∠150×15",
+            "∠150×16",
+            "∠160×10",
+            "∠160×12",
+            "∠160×14",
+            "∠160×16",
+            "∠180×12",
+            "∠180×14",
+            "∠180×16",
+            "∠180×18",
+            "∠200×14",
+            "∠200×16",
+            "∠200×18",
+            "∠200×20",
+            "∠200×24",
+            "∠220×16",
+            "∠220×18",
+            "∠220×20",
+            "∠220×22",
+            "∠220×24",
+            "∠220×26",
+            "∠250×18",
+            "∠250×20",
+            "∠250×22",
+            "∠250×24",
+            "∠250×26",
+            "∠250×28",
+            "∠250×30",
+            "∠250×32",
+            "∠250×35",
         ],
     ),
 ];
@@ -264,18 +483,50 @@ pub const DB_SHAPES: &[(DbFamily, &[&str])] = &[
 /// Parametric (Civil NX *User*) steel / solid shapes.  Dimensions in m.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum UserShape {
-    SolidRect { b: f64, h: f64 },
-    SolidCircle { d: f64 },
-    Pipe { d: f64, t: f64 },
+    SolidRect {
+        b: f64,
+        h: f64,
+    },
+    SolidCircle {
+        d: f64,
+    },
+    Pipe {
+        d: f64,
+        t: f64,
+    },
     /// Rectangular box: width, height, web and flange thickness.
-    Box { b: f64, h: f64, tw: f64, tf: f64 },
+    Box {
+        b: f64,
+        h: f64,
+        tw: f64,
+        tf: f64,
+    },
     /// Doubly-symmetric I / H.
-    I { h: f64, b: f64, tw: f64, tf: f64 },
-    Channel { h: f64, b: f64, tw: f64, tf: f64 },
+    I {
+        h: f64,
+        b: f64,
+        tw: f64,
+        tf: f64,
+    },
+    Channel {
+        h: f64,
+        b: f64,
+        tw: f64,
+        tf: f64,
+    },
     /// Angle with legs h (vertical) and b (horizontal), thickness t.
-    Angle { h: f64, b: f64, t: f64 },
+    Angle {
+        h: f64,
+        b: f64,
+        t: f64,
+    },
     /// T: overall height, flange width, web and flange thickness.
-    Tee { h: f64, b: f64, tw: f64, tf: f64 },
+    Tee {
+        h: f64,
+        b: f64,
+        tw: f64,
+        tf: f64,
+    },
 }
 
 impl UserShape {
@@ -296,11 +547,35 @@ impl UserShape {
             0 => UserShape::SolidRect { b: 0.3, h: 0.5 },
             1 => UserShape::SolidCircle { d: 0.5 },
             2 => UserShape::Pipe { d: 0.3, t: 0.01 },
-            3 => UserShape::Box { b: 0.3, h: 0.4, tw: 0.012, tf: 0.016 },
-            4 => UserShape::I { h: 0.4, b: 0.2, tw: 0.008, tf: 0.013 },
-            5 => UserShape::Channel { h: 0.2, b: 0.075, tw: 0.007, tf: 0.011 },
-            6 => UserShape::Angle { h: 0.1, b: 0.1, t: 0.01 },
-            _ => UserShape::Tee { h: 0.2, b: 0.2, tw: 0.008, tf: 0.012 },
+            3 => UserShape::Box {
+                b: 0.3,
+                h: 0.4,
+                tw: 0.012,
+                tf: 0.016,
+            },
+            4 => UserShape::I {
+                h: 0.4,
+                b: 0.2,
+                tw: 0.008,
+                tf: 0.013,
+            },
+            5 => UserShape::Channel {
+                h: 0.2,
+                b: 0.075,
+                tw: 0.007,
+                tf: 0.011,
+            },
+            6 => UserShape::Angle {
+                h: 0.1,
+                b: 0.1,
+                t: 0.01,
+            },
+            _ => UserShape::Tee {
+                h: 0.2,
+                b: 0.2,
+                tw: 0.008,
+                tf: 0.012,
+            },
         }
     }
 
@@ -339,11 +614,35 @@ impl UserShape {
             UserShape::SolidRect { .. } => UserShape::SolidRect { b: g(0), h: g(1) },
             UserShape::SolidCircle { .. } => UserShape::SolidCircle { d: g(0) },
             UserShape::Pipe { .. } => UserShape::Pipe { d: g(0), t: g(1) },
-            UserShape::Box { .. } => UserShape::Box { b: g(0), h: g(1), tw: g(2), tf: g(3) },
-            UserShape::I { .. } => UserShape::I { h: g(0), b: g(1), tw: g(2), tf: g(3) },
-            UserShape::Channel { .. } => UserShape::Channel { h: g(0), b: g(1), tw: g(2), tf: g(3) },
-            UserShape::Tee { .. } => UserShape::Tee { h: g(0), b: g(1), tw: g(2), tf: g(3) },
-            UserShape::Angle { .. } => UserShape::Angle { h: g(0), b: g(1), t: g(2) },
+            UserShape::Box { .. } => UserShape::Box {
+                b: g(0),
+                h: g(1),
+                tw: g(2),
+                tf: g(3),
+            },
+            UserShape::I { .. } => UserShape::I {
+                h: g(0),
+                b: g(1),
+                tw: g(2),
+                tf: g(3),
+            },
+            UserShape::Channel { .. } => UserShape::Channel {
+                h: g(0),
+                b: g(1),
+                tw: g(2),
+                tf: g(3),
+            },
+            UserShape::Tee { .. } => UserShape::Tee {
+                h: g(0),
+                b: g(1),
+                tw: g(2),
+                tf: g(3),
+            },
+            UserShape::Angle { .. } => UserShape::Angle {
+                h: g(0),
+                b: g(1),
+                t: g(2),
+            },
         };
     }
 }
@@ -397,7 +696,13 @@ pub enum PscKind {
 }
 
 impl PscKind {
-    pub const ALL: [PscKind; 5] = [PscKind::OneCell, PscKind::TwoCell, PscKind::NCell, PscKind::T, PscKind::I];
+    pub const ALL: [PscKind; 5] = [
+        PscKind::OneCell,
+        PscKind::TwoCell,
+        PscKind::NCell,
+        PscKind::T,
+        PscKind::I,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -534,7 +839,9 @@ impl PscParams {
                 if clear <= 0.0 {
                     return Err("webs leave no cell width".into());
                 }
-                if self.haunch < 0.0 || 2.0 * self.haunch >= clear.min(self.h - self.t_top - self.t_bot) {
+                if self.haunch < 0.0
+                    || 2.0 * self.haunch >= clear.min(self.h - self.t_top - self.t_bot)
+                {
                     return Err("haunch too large for the cell".into());
                 }
                 if self.cells > 20 {
@@ -560,7 +867,12 @@ impl PscParams {
     /// Named dimensions for the editor (label, value).
     pub fn dims(&self) -> Vec<(&'static str, f64)> {
         match self.kind {
-            PscKind::T => vec![("H", self.h), ("B top", self.b_top), ("t top", self.t_top), ("t web", self.t_web)],
+            PscKind::T => vec![
+                ("H", self.h),
+                ("B top", self.b_top),
+                ("t top", self.t_top),
+                ("t web", self.t_web),
+            ],
             PscKind::I => vec![
                 ("H", self.h),
                 ("B top", self.b_top),
@@ -655,7 +967,10 @@ impl Variation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SectionShape {
     /// Standard steel shape from the crate tables.
-    Db { family: DbFamily, designation: String },
+    Db {
+        family: DbFamily,
+        designation: String,
+    },
     User(UserShape),
     Value(ValueSection),
     Psc(PscParams),
@@ -792,10 +1107,12 @@ pub fn db_section(family: DbFamily, designation: &str) -> Result<Section, String
         DbFamily::EnI | DbFamily::UkI | DbFamily::GbI | DbFamily::GbH => {
             ISection::from_designation(d).ok_or_else(missing)?.build()
         }
-        DbFamily::EnChannel | DbFamily::GbChannel => {
-            ChannelSection::from_designation(d).ok_or_else(missing)?.build()
-        }
-        DbFamily::Angle | DbFamily::GbAngle => AngleSection::from_designation(d).ok_or_else(missing)?.build(),
+        DbFamily::EnChannel | DbFamily::GbChannel => ChannelSection::from_designation(d)
+            .ok_or_else(missing)?
+            .build(),
+        DbFamily::Angle | DbFamily::GbAngle => AngleSection::from_designation(d)
+            .ok_or_else(missing)?
+            .build(),
     })
 }
 
@@ -825,7 +1142,12 @@ pub fn user_section(u: &UserShape) -> Result<Section, String> {
                 let (x, y) = (b / 2.0, h / 2.0);
                 Section::new(
                     poly(&[(-x, -y), (x, -y), (x, y), (-x, y)]),
-                    vec![poly(&[(-x + tw, -y + tf), (x - tw, -y + tf), (x - tw, y - tf), (-x + tw, y - tf)])],
+                    vec![poly(&[
+                        (-x + tw, -y + tf),
+                        (x - tw, -y + tf),
+                        (x - tw, y - tf),
+                        (-x + tw, y - tf),
+                    ])],
                 )
             }
         }
@@ -860,7 +1182,16 @@ pub fn psc_section(p: &PscParams) -> Result<Section, String> {
         PscKind::T => {
             let w = p.t_web / 2.0;
             Ok(Section::new(
-                poly(&[(-bt, 0.0), (bt, 0.0), (bt, -p.t_top), (w, -p.t_top), (w, -h), (-w, -h), (-w, -p.t_top), (-bt, -p.t_top)]),
+                poly(&[
+                    (-bt, 0.0),
+                    (bt, 0.0),
+                    (bt, -p.t_top),
+                    (w, -p.t_top),
+                    (w, -h),
+                    (-w, -h),
+                    (-w, -p.t_top),
+                    (-bt, -p.t_top),
+                ]),
                 vec![],
             ))
         }
@@ -869,15 +1200,32 @@ pub fn psc_section(p: &PscParams) -> Result<Section, String> {
             let yb = -h + p.t_bot;
             Ok(Section::new(
                 poly(&[
-                    (-bt, 0.0), (bt, 0.0), (bt, -p.t_top), (w, -p.t_top), (w, yb), (bb, yb), (bb, -h),
-                    (-bb, -h), (-bb, yb), (-w, yb), (-w, -p.t_top), (-bt, -p.t_top),
+                    (-bt, 0.0),
+                    (bt, 0.0),
+                    (bt, -p.t_top),
+                    (w, -p.t_top),
+                    (w, yb),
+                    (bb, yb),
+                    (bb, -h),
+                    (-bb, -h),
+                    (-bb, yb),
+                    (-w, yb),
+                    (-w, -p.t_top),
+                    (-bt, -p.t_top),
                 ]),
                 vec![],
             ))
         }
         _ => {
             let outer = poly(&[
-                (-bt, 0.0), (bt, 0.0), (bt, -p.t_cant), (bb, -p.t_top), (bb, -h), (-bb, -h), (-bb, -p.t_top), (-bt, -p.t_cant),
+                (-bt, 0.0),
+                (bt, 0.0),
+                (bt, -p.t_cant),
+                (bb, -p.t_top),
+                (bb, -h),
+                (-bb, -h),
+                (-bb, -p.t_top),
+                (-bt, -p.t_cant),
             ]);
             let n = p.n_cells();
             let clear = (p.b_bot - (n as f64 + 1.0) * p.t_web) / n as f64;
@@ -888,7 +1236,14 @@ pub fn psc_section(p: &PscParams) -> Result<Section, String> {
                 let x0 = -bb + p.t_web + k as f64 * (clear + p.t_web);
                 let x1 = x0 + clear;
                 holes.push(if c > 0.0 {
-                    poly(&[(x0, yb), (x1, yb), (x1, yt - c), (x1 - c, yt), (x0 + c, yt), (x0, yt - c)])
+                    poly(&[
+                        (x0, yb),
+                        (x1, yb),
+                        (x1, yt - c),
+                        (x1 - c, yt),
+                        (x0 + c, yt),
+                        (x0, yt - c),
+                    ])
                 } else {
                     poly(&[(x0, yb), (x1, yb), (x1, yt), (x0, yt)])
                 });
@@ -901,7 +1256,10 @@ pub fn psc_section(p: &PscParams) -> Result<Section, String> {
 /// Crate geometry of a non-tapered, non-value shape (`None` for Value).
 pub fn shape_section(shape: &SectionShape) -> Result<Option<Section>, String> {
     Ok(match shape {
-        SectionShape::Db { family, designation } => Some(db_section(*family, designation)?),
+        SectionShape::Db {
+            family,
+            designation,
+        } => Some(db_section(*family, designation)?),
         SectionShape::User(u) => Some(user_section(u)?),
         SectionShape::Psc(p) => Some(psc_section(p)?),
         SectionShape::Value(_) => None,
@@ -954,7 +1312,11 @@ pub fn j_multicell(n: usize, hm: f64, wm: f64, t_top: f64, t_bot: f64, t_web: f6
     let mut c = vec![0.0; n];
     let mut d = vec![0.0; n];
     for i in 0..n {
-        let (bi, ai, ci) = (dii, if i > 0 { -dw } else { 0.0 }, if i + 1 < n { -dw } else { 0.0 });
+        let (bi, ai, ci) = (
+            dii,
+            if i > 0 { -dw } else { 0.0 },
+            if i + 1 < n { -dw } else { 0.0 },
+        );
         let denom = bi - ai * if i > 0 { c[i - 1] } else { 0.0 };
         c[i] = ci / denom;
         d[i] = (2.0 * a - ai * if i > 0 { d[i - 1] } else { 0.0 }) / denom;
@@ -974,34 +1336,72 @@ fn j_estimate(shape: &SectionShape) -> Option<(f64, JMethod)> {
         SectionShape::User(u) => Some(match *u {
             UserShape::SolidRect { b, h } => (j_rect(b, h), JMethod::Estimate),
             UserShape::SolidCircle { d } => (PI * d.powi(4) / 32.0, JMethod::Exact),
-            UserShape::Pipe { d, t } => (PI * (d.powi(4) - (d - 2.0 * t).powi(4)) / 32.0, JMethod::Exact),
-            UserShape::Box { b, h, tw, tf } => (j_multicell(1, h - tf, b - tw, tf, tf, tw), JMethod::Estimate),
+            UserShape::Pipe { d, t } => (
+                PI * (d.powi(4) - (d - 2.0 * t).powi(4)) / 32.0,
+                JMethod::Exact,
+            ),
+            UserShape::Box { b, h, tw, tf } => (
+                j_multicell(1, h - tf, b - tw, tf, tf, tw),
+                JMethod::Estimate,
+            ),
             UserShape::I { h, b, tw, tf } => (open_i(h, b, tw, tf), JMethod::Estimate),
-            UserShape::Channel { h, b, tw, tf } => (2.0 * j_rect(b, tf) + j_rect(h - 2.0 * tf, tw), JMethod::Estimate),
+            UserShape::Channel { h, b, tw, tf } => (
+                2.0 * j_rect(b, tf) + j_rect(h - 2.0 * tf, tw),
+                JMethod::Estimate,
+            ),
             UserShape::Angle { h, b, t } => (j_rect(h, t) + j_rect(b - t, t), JMethod::Estimate),
-            UserShape::Tee { h, b, tw, tf } => (j_rect(b, tf) + j_rect(h - tf, tw), JMethod::Estimate),
+            UserShape::Tee { h, b, tw, tf } => {
+                (j_rect(b, tf) + j_rect(h - tf, tw), JMethod::Estimate)
+            }
         }),
-        SectionShape::Db { family, designation } => {
+        SectionShape::Db {
+            family,
+            designation,
+        } => {
             let d = designation.as_str();
             match family {
                 DbFamily::EnI | DbFamily::UkI | DbFamily::GbI | DbFamily::GbH => {
                     let s = ISection::from_designation(d)?;
-                    Some((open_i(s.height, s.flange_width, s.web_thickness, s.flange_thickness), JMethod::Estimate))
+                    Some((
+                        open_i(
+                            s.height,
+                            s.flange_width,
+                            s.web_thickness,
+                            s.flange_thickness,
+                        ),
+                        JMethod::Estimate,
+                    ))
                 }
                 DbFamily::EnChannel | DbFamily::GbChannel => {
                     let s = ChannelSection::from_designation(d)?;
-                    Some((open_i(s.height, s.flange_width, s.web_thickness, s.flange_thickness), JMethod::Estimate))
+                    Some((
+                        open_i(
+                            s.height,
+                            s.flange_width,
+                            s.web_thickness,
+                            s.flange_thickness,
+                        ),
+                        JMethod::Estimate,
+                    ))
                 }
                 DbFamily::Angle | DbFamily::GbAngle => {
                     let s = AngleSection::from_designation(d)?;
-                    Some((j_rect(s.leg_a, s.thickness) + j_rect(s.leg_b - s.thickness, s.thickness), JMethod::Estimate))
+                    Some((
+                        j_rect(s.leg_a, s.thickness) + j_rect(s.leg_b - s.thickness, s.thickness),
+                        JMethod::Estimate,
+                    ))
                 }
             }
         }
         SectionShape::Psc(p) => Some(match p.kind {
-            PscKind::T => (j_rect(p.b_top, p.t_top) + j_rect(p.h - p.t_top, p.t_web), JMethod::Estimate),
+            PscKind::T => (
+                j_rect(p.b_top, p.t_top) + j_rect(p.h - p.t_top, p.t_web),
+                JMethod::Estimate,
+            ),
             PscKind::I => (
-                j_rect(p.b_top, p.t_top) + j_rect(p.b_bot, p.t_bot) + j_rect(p.h - p.t_top - p.t_bot, p.t_web),
+                j_rect(p.b_top, p.t_top)
+                    + j_rect(p.b_bot, p.t_bot)
+                    + j_rect(p.h - p.t_top - p.t_bot, p.t_web),
                 JMethod::Estimate,
             ),
             _ => {
@@ -1025,7 +1425,10 @@ fn j_estimate(shape: &SectionShape) -> Option<(f64, JMethod)> {
 fn integrate(section: &Section) -> Result<SectionValues, String> {
     let area = section.area();
     if !area.is_finite() || area <= 0.0 {
-        return Err(trf!("section has non-positive area ({area:.3e} m²)", "截面面积非正（{area:.3e} m²）"));
+        return Err(trf!(
+            "section has non-positive area ({area:.3e} m²)",
+            "截面面积非正（{area:.3e} m²）"
+        ));
     }
     let g = SectionProperties::from_section(section);
     let c = section
@@ -1070,7 +1473,10 @@ pub fn compute(shape: &SectionShape) -> Result<SectionValues, String> {
             if std::mem::discriminant(&**i) != std::mem::discriminant(&**j)
                 || matches!(**i, SectionShape::Tapered { .. })
             {
-                return Err("i and j sections of a tapered section must be the same (non-tapered) type".into());
+                return Err(
+                    "i and j sections of a tapered section must be the same (non-tapered) type"
+                        .into(),
+                );
             }
             // The solver has a real non-prismatic element (P4): the section
             // row carries the i-end values; `EditModel::member_taper` adds the
@@ -1078,7 +1484,10 @@ pub fn compute(shape: &SectionShape) -> Result<SectionValues, String> {
             let vi = compute(i)?;
             compute(j)?;
             let _ = (y_var, z_var);
-            Ok(SectionValues { j_method: JMethod::Tapered, ..vi })
+            Ok(SectionValues {
+                j_method: JMethod::Tapered,
+                ..vi
+            })
         }
         _ => {
             let section = shape_section(shape)?.ok_or("no geometry")?;
@@ -1119,20 +1528,35 @@ pub fn shear_area_estimate(shape: &SectionShape) -> Option<(f64, f64)> {
                 (0.5 * a, 0.5 * a)
             }
             UserShape::Box { b, h, tw, tf } => (2.0 * b * tf, 2.0 * h * tw),
-            UserShape::I { h, b, tw, tf } | UserShape::Channel { h, b, tw, tf } => i_like(h, b, tw, tf),
+            UserShape::I { h, b, tw, tf } | UserShape::Channel { h, b, tw, tf } => {
+                i_like(h, b, tw, tf)
+            }
             UserShape::Angle { h, b, t } => (b * t, h * t),
             UserShape::Tee { h, b, tw, tf } => (k * b * tf, h * tw),
         }),
-        SectionShape::Db { family, designation } => {
+        SectionShape::Db {
+            family,
+            designation,
+        } => {
             let d = designation.as_str();
             match family {
                 DbFamily::EnI | DbFamily::UkI | DbFamily::GbI | DbFamily::GbH => {
                     let s = ISection::from_designation(d)?;
-                    Some(i_like(s.height, s.flange_width, s.web_thickness, s.flange_thickness))
+                    Some(i_like(
+                        s.height,
+                        s.flange_width,
+                        s.web_thickness,
+                        s.flange_thickness,
+                    ))
                 }
                 DbFamily::EnChannel | DbFamily::GbChannel => {
                     let s = ChannelSection::from_designation(d)?;
-                    Some(i_like(s.height, s.flange_width, s.web_thickness, s.flange_thickness))
+                    Some(i_like(
+                        s.height,
+                        s.flange_width,
+                        s.web_thickness,
+                        s.flange_thickness,
+                    ))
                 }
                 DbFamily::Angle | DbFamily::GbAngle => {
                     let s = AngleSection::from_designation(d)?;
@@ -1145,7 +1569,10 @@ pub fn shear_area_estimate(shape: &SectionShape) -> Option<(f64, f64)> {
             PscKind::I => (k * (p.b_top * p.t_top + p.b_bot * p.t_bot), p.h * p.t_web),
             _ => {
                 let webs = p.n_cells() as f64 + 1.0;
-                (k * (p.b_top * p.t_top + p.b_bot * p.t_bot), webs * p.h * p.t_web)
+                (
+                    k * (p.b_top * p.t_top + p.b_bot * p.t_bot),
+                    webs * p.h * p.t_web,
+                )
             }
         }),
         SectionShape::Value(v) => Some((v.asy.max(0.0), v.asz.max(0.0))),
@@ -1196,9 +1623,16 @@ pub fn refine_j_fem(shape: &SectionShape, nu: f64) -> Result<f64, String> {
 // ── Tapered section group ───────────────────────────────────────────────
 
 /// Interpolate every dimension of two same-kind shapes at `t ∈ [0, 1]`.
-pub fn interpolate_shape(i: &SectionShape, j: &SectionShape, t: f64) -> Result<SectionShape, String> {
+pub fn interpolate_shape(
+    i: &SectionShape,
+    j: &SectionShape,
+    t: f64,
+) -> Result<SectionShape, String> {
     let mix = |a: &[(&str, f64)], b: &[(&str, f64)]| -> Vec<f64> {
-        a.iter().zip(b).map(|((_, x), (_, y))| x + (y - x) * t).collect()
+        a.iter()
+            .zip(b)
+            .map(|((_, x), (_, y))| x + (y - x) * t)
+            .collect()
     };
     match (i, j) {
         (SectionShape::User(a), SectionShape::User(b)) if a.kind_index() == b.kind_index() => {
@@ -1238,7 +1672,11 @@ pub fn group_parameters(lengths: &[f64], exponent: f64, symmetric: bool) -> Vec<
     s.into_iter()
         .map(|u| {
             // Symmetric: i-shape at both ends, j-shape at mid-chain.
-            let u = if symmetric { 1.0 - (2.0 * u - 1.0).abs() } else { u };
+            let u = if symmetric {
+                1.0 - (2.0 * u - 1.0).abs()
+            } else {
+                u
+            };
             u.clamp(0.0, 1.0).powf(exponent.max(1e-6))
         })
         .collect()
@@ -1258,7 +1696,10 @@ mod tests {
     fn every_db_designation_resolves() {
         for (family, list) in DB_SHAPES {
             for d in *list {
-                let s = SectionShape::Db { family: *family, designation: d.to_string() };
+                let s = SectionShape::Db {
+                    family: *family,
+                    designation: d.to_string(),
+                };
                 let v = compute(&s).unwrap_or_else(|e| panic!("{d}: {e}"));
                 assert!(v.area > 0.0 && v.iy > 0.0 && v.iz > 0.0 && v.j > 0.0, "{d}");
             }
@@ -1267,8 +1708,13 @@ mod tests {
 
     #[test]
     fn db_ipe300_matches_crate_and_published_area() {
-        let v = compute(&SectionShape::Db { family: DbFamily::EnI, designation: "IPE300".into() }).unwrap();
-        let crate_p = SectionProperties::from_section(&ISection::from_designation("IPE300").unwrap().build());
+        let v = compute(&SectionShape::Db {
+            family: DbFamily::EnI,
+            designation: "IPE300".into(),
+        })
+        .unwrap();
+        let crate_p =
+            SectionProperties::from_section(&ISection::from_designation("IPE300").unwrap().build());
         assert!(close(v.area, crate_p.area, 1e-12));
         assert!(close(v.iy, crate_p.ix, 1e-12));
         // Published EN value A = 53.81 cm², Iy = 8356 cm⁴ (fillets included).
@@ -1281,7 +1727,11 @@ mod tests {
         // GB/T 706-2016 Table A.1: I20a A = 35.55 cm², Ix = 2370 cm⁴,
         // Iy = 158 cm⁴ (1:6 tapered flanges, r = 9, r1 = 4.5 mm).
         for key in ["I20a", "I200A"] {
-            let v = compute(&SectionShape::Db { family: DbFamily::GbI, designation: key.into() }).unwrap();
+            let v = compute(&SectionShape::Db {
+                family: DbFamily::GbI,
+                designation: key.into(),
+            })
+            .unwrap();
             assert!(close(v.area, 35.55e-4, 0.01), "{key} A = {}", v.area);
             assert!(close(v.iy, 2370e-8, 0.015), "{key} Iy = {}", v.iy);
             assert!(close(v.iz, 158e-8, 0.02), "{key} Iz = {}", v.iz);
@@ -1303,7 +1753,13 @@ mod tests {
         assert!(close(r.j, j_rect(0.5, 0.3), 1e-12));
         assert!(close(r.j, 0.5 * 0.027 * 0.2087, 0.01));
 
-        let i = compute(&SectionShape::User(UserShape::I { h: 0.4, b: 0.2, tw: 0.008, tf: 0.013 })).unwrap();
+        let i = compute(&SectionShape::User(UserShape::I {
+            h: 0.4,
+            b: 0.2,
+            tw: 0.008,
+            tf: 0.013,
+        }))
+        .unwrap();
         let hand_a = 2.0 * 0.2 * 0.013 + (0.4 - 0.026) * 0.008;
         assert!(close(i.area, hand_a, 1e-9));
         let hand_iy = (0.2 * 0.4f64.powi(3) - (0.2 - 0.008) * (0.4f64 - 0.026).powi(3)) / 12.0;
@@ -1315,7 +1771,13 @@ mod tests {
         assert_eq!(p.j_method, JMethod::Exact);
         assert!(close(p.j, p.iy + p.iz, 0.01));
 
-        let bx = compute(&SectionShape::User(UserShape::Box { b: 0.3, h: 0.4, tw: 0.012, tf: 0.016 })).unwrap();
+        let bx = compute(&SectionShape::User(UserShape::Box {
+            b: 0.3,
+            h: 0.4,
+            tw: 0.012,
+            tf: 0.016,
+        }))
+        .unwrap();
         let hand = (0.3 * 0.4f64.powi(3) - 0.276 * 0.368f64.powi(3)) / 12.0;
         assert!(close(bx.iy, hand, 1e-9));
         // Bredt single cell: 4 Am² / Σ s/t.
@@ -1334,25 +1796,47 @@ mod tests {
         let v = compute(&SectionShape::Value(ValueSection::default())).unwrap();
         assert_eq!(v.area, 0.01);
         assert_eq!(v.j_method, JMethod::User);
-        assert!(compute(&SectionShape::Value(ValueSection { j: 0.0, ..Default::default() })).is_err());
+        assert!(
+            compute(&SectionShape::Value(ValueSection {
+                j: 0.0,
+                ..Default::default()
+            }))
+            .is_err()
+        );
     }
 
     #[test]
     fn psc_box_geometry_matches_hand_area_and_centroid() {
-        let p = PscParams { haunch: 0.0, ..PscParams::default_of(PscKind::OneCell) };
+        let p = PscParams {
+            haunch: 0.0,
+            ..PscParams::default_of(PscKind::OneCell)
+        };
         let v = compute(&SectionShape::Psc(p.clone())).unwrap();
         // Hand area: deck incl. cantilevers + webs + bottom slab.
         let cant = (p.b_top - p.b_bot) / 2.0;
         let a_cant = 2.0 * cant * (p.t_top + p.t_cant) / 2.0;
         let a_core = p.b_bot * p.h - (p.b_bot - 2.0 * p.t_web) * (p.h - p.t_top - p.t_bot);
-        assert!(close(v.area, a_cant + a_core, 1e-9), "{} vs {}", v.area, a_cant + a_core);
+        assert!(
+            close(v.area, a_cant + a_core, 1e-9),
+            "{} vs {}",
+            v.area,
+            a_cant + a_core
+        );
         assert!(close(v.width, p.b_top, 1e-12) && close(v.depth, p.h, 1e-12));
-        assert!(v.cz > 0.0 && v.cz < p.h / 2.0, "box centroid sits high: {}", v.cz);
+        assert!(
+            v.cz > 0.0 && v.cz < p.h / 2.0,
+            "box centroid sits high: {}",
+            v.cz
+        );
         // Symmetric: centroid on the axis.
         assert!(close(v.cy, p.b_top / 2.0, 1e-9));
 
         // Two-cell: one more web than one-cell of the same outline.
-        let two = PscParams { kind: PscKind::TwoCell, cells: 2, ..p.clone() };
+        let two = PscParams {
+            kind: PscKind::TwoCell,
+            cells: 2,
+            ..p.clone()
+        };
         let v2 = compute(&SectionShape::Psc(two)).unwrap();
         let extra = p.t_web * (p.h - p.t_top - p.t_bot);
         assert!(close(v2.area - v.area, extra, 1e-6));
@@ -1362,7 +1846,10 @@ mod tests {
         for k in PscKind::ALL {
             compute(&SectionShape::Psc(PscParams::default_of(k))).unwrap();
         }
-        let bad = PscParams { b_bot: 20.0, ..PscParams::default_of(PscKind::OneCell) };
+        let bad = PscParams {
+            b_bot: 20.0,
+            ..PscParams::default_of(PscKind::OneCell)
+        };
         assert!(compute(&SectionShape::Psc(bad)).is_err());
     }
 
@@ -1378,18 +1865,44 @@ mod tests {
         let dii = wm / t1 + wm / t2 + 2.0 * hm / tw;
         let dw = hm / tw;
         let q = 2.0 * a / (dii - dw);
-        assert!(close(j_multicell(2, hm, wm, t1, t2, tw), 4.0 * q * a, 1e-12));
+        assert!(close(
+            j_multicell(2, hm, wm, t1, t2, tw),
+            4.0 * q * a,
+            1e-12
+        ));
     }
 
     #[test]
     fn tapered_interpolation() {
-        assert!(close(Variation::Linear.interpolate(1.0, 3.0, 0.5), 2.0, 1e-12));
+        assert!(close(
+            Variation::Linear.interpolate(1.0, 3.0, 0.5),
+            2.0,
+            1e-12
+        ));
         // Parabolic: sqrt varies linearly.
-        assert!(close(Variation::Parabolic.interpolate(1.0, 9.0, 0.5), 4.0, 1e-12));
-        assert!(close(Variation::Cubic.interpolate(1.0, 27.0, 0.5), 8.0, 1e-12));
+        assert!(close(
+            Variation::Parabolic.interpolate(1.0, 9.0, 0.5),
+            4.0,
+            1e-12
+        ));
+        assert!(close(
+            Variation::Cubic.interpolate(1.0, 27.0, 0.5),
+            8.0,
+            1e-12
+        ));
         let sh = SectionShape::Tapered {
-            i: Box::new(SectionShape::User(UserShape::I { h: 0.6, b: 0.2, tw: 0.01, tf: 0.015 })),
-            j: Box::new(SectionShape::User(UserShape::I { h: 0.3, b: 0.2, tw: 0.01, tf: 0.015 })),
+            i: Box::new(SectionShape::User(UserShape::I {
+                h: 0.6,
+                b: 0.2,
+                tw: 0.01,
+                tf: 0.015,
+            })),
+            j: Box::new(SectionShape::User(UserShape::I {
+                h: 0.3,
+                b: 0.2,
+                tw: 0.01,
+                tf: 0.015,
+            })),
             y_var: Variation::Cubic,
             z_var: Variation::Linear,
         };
@@ -1397,7 +1910,13 @@ mod tests {
         assert_eq!(v.j_method, JMethod::Tapered);
         // Since P4 the row carries the i-end values (the solver element is
         // genuinely non-prismatic).
-        let vi = compute(&SectionShape::User(UserShape::I { h: 0.6, b: 0.2, tw: 0.01, tf: 0.015 })).unwrap();
+        let vi = compute(&SectionShape::User(UserShape::I {
+            h: 0.6,
+            b: 0.2,
+            tw: 0.01,
+            tf: 0.015,
+        }))
+        .unwrap();
         assert!(close(v.iy, vi.iy, 1e-12) && close(v.area, vi.area, 1e-12));
         let mixed = SectionShape::Tapered {
             i: Box::new(SectionShape::User(UserShape::SolidRect { b: 0.3, h: 0.5 })),
@@ -1426,5 +1945,4 @@ mod tests {
         let other = SectionShape::Psc(PscParams::default_of(PscKind::T));
         assert!(interpolate_shape(&i, &other, 0.5).is_err());
     }
-
 }

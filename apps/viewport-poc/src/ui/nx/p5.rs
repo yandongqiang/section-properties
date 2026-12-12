@@ -23,8 +23,8 @@ use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// Load-tab tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -761,7 +761,13 @@ pub(crate) fn result_rows(
     let s = |t: &str| t.to_string();
     if matches!(
         kind,
-        T::PscFlexure | T::PscShear | T::PscCrack | T::PscStress | T::PscConstruction | T::PscCrackWidth | T::PscDeflection
+        T::PscFlexure
+            | T::PscShear
+            | T::PscCrack
+            | T::PscStress
+            | T::PscConstruction
+            | T::PscCrackWidth
+            | T::PscDeflection
     ) {
         return super::p9::result_rows(app, kind);
     }
@@ -784,8 +790,16 @@ pub(crate) fn result_rows(
         let kind = model.loads().combo_kind(c.combination.0);
         match &c.min {
             Some(mn) => {
-                sets.push((c.name.clone(), trf!("{} max", "{} 最大", viewport_poc::i18n::trs(kind.label())), &c.result));
-                sets.push((c.name.clone(), trf!("{} min", "{} 最小", viewport_poc::i18n::trs(kind.label())), mn));
+                sets.push((
+                    c.name.clone(),
+                    trf!("{} max", "{} 最大", viewport_poc::i18n::trs(kind.label())),
+                    &c.result,
+                ));
+                sets.push((
+                    c.name.clone(),
+                    trf!("{} min", "{} 最小", viewport_poc::i18n::trs(kind.label())),
+                    mn,
+                ));
             }
             None => sets.push((c.name.clone(), s(kind.label()), &c.result)),
         }
@@ -808,7 +822,11 @@ pub(crate) fn result_rows(
         }
     }
     if let Some((id, r)) = &an.stage_display {
-        let label = an.stages.as_ref().and_then(|st| st.step_label(*id as usize)).unwrap_or_default();
+        let label = an
+            .stages
+            .as_ref()
+            .and_then(|st| st.step_label(*id as usize))
+            .unwrap_or_default();
         sets.push((label, s("CS step"), r));
     }
     match kind {

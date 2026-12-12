@@ -59,20 +59,31 @@ impl EditModel {
         let members: Vec<u32> = self.members.iter().map(|m| m.id.0).collect();
         data.validate(&nodes, &members).map_err(op)?;
         for o in &data.end_offsets {
-            let m = self.members.iter().find(|m| m.id.0 == o.member).ok_or_else(|| op("element missing"))?;
+            let m = self
+                .members
+                .iter()
+                .find(|m| m.id.0 == o.member)
+                .ok_or_else(|| op("element missing"))?;
             let (pi, pj) = self.member_points(m)?;
             let len = (0..3).map(|k| (pj[k] - pi[k]).powi(2)).sum::<f64>().sqrt();
             let (a, b) = o.lengths(pi, pj);
             if a + b >= 0.99 * len {
-                return Err(op(format!("element {}: end offsets leave no flexible length", o.member)));
+                return Err(op(format!(
+                    "element {}: end offsets leave no flexible length",
+                    o.member
+                )));
             }
         }
         Ok(())
     }
 
     fn member_points(&self, m: &EditMember) -> Result<([f64; 3], [f64; 3]), EditError> {
-        let a = self.node(m.node_i).ok_or(EditError::NodeNotFound(m.node_i))?;
-        let b = self.node(m.node_j).ok_or(EditError::NodeNotFound(m.node_j))?;
+        let a = self
+            .node(m.node_i)
+            .ok_or(EditError::NodeNotFound(m.node_i))?;
+        let b = self
+            .node(m.node_j)
+            .ok_or(EditError::NodeNotFound(m.node_j))?;
         Ok(([a.x, a.y, a.z], [b.x, b.y, b.z]))
     }
 
@@ -86,7 +97,10 @@ impl EditModel {
         let Some(sec) = self.sections.iter().find(|s| s.id == sid) else {
             return Ok(None);
         };
-        let SectionShape::Tapered { j, y_var, z_var, .. } = &sec.shape else {
+        let SectionShape::Tapered {
+            j, y_var, z_var, ..
+        } = &sec.shape
+        else {
             return Ok(None);
         };
         let vj = properties::compute(j).map_err(EditError::InvalidSection)?;
@@ -107,7 +121,11 @@ impl EditModel {
                 .with_shear_areas(aj[0], aj[1])
                 .map_err(|e| EditError::InvalidSection(format!("{e:?}")))?;
         }
-        Ok(Some(Taper3D { section_j, var_y: variation(*y_var), var_z: variation(*z_var) }))
+        Ok(Some(Taper3D {
+            section_j,
+            var_y: variation(*y_var),
+            var_z: variation(*z_var),
+        }))
     }
 
     /// Hand the boundary data to a solver model.
@@ -117,16 +135,29 @@ impl EditModel {
         id_to_idx: &HashMap<NodeId, usize>,
     ) -> Result<(), EditError> {
         let b = &self.boundary;
-        let idx = |n: u32| id_to_idx.get(&NodeId(n)).copied().ok_or(EditError::NodeNotFound(NodeId(n)));
+        let idx = |n: u32| {
+            id_to_idx
+                .get(&NodeId(n))
+                .copied()
+                .ok_or(EditError::NodeNotFound(NodeId(n)))
+        };
         for a in &b.node_axes {
-            model.set_node_axes(idx(a.node)?, a.matrix()).map_err(build)?;
+            model
+                .set_node_axes(idx(a.node)?, a.matrix())
+                .map_err(build)?;
         }
         for s in &b.point_springs {
-            model.add_point_spring(idx(s.node)?, s.k, s.kind.to_solver()).map_err(build)?;
+            model
+                .add_point_spring(idx(s.node)?, s.k, s.kind.to_solver())
+                .map_err(build)?;
         }
         for s in &b.general_springs {
             model
-                .add_general_spring(idx(s.node)?, s.k, structural_analysis::SpringDirection::Linear)
+                .add_general_spring(
+                    idx(s.node)?,
+                    s.k,
+                    structural_analysis::SpringDirection::Linear,
+                )
                 .map_err(build)?;
         }
         for l in &b.elastic_links {
@@ -143,7 +174,11 @@ impl EditModel {
         for r in &b.rigid_links {
             for &s in &r.slaves {
                 model
-                    .add_link(Link3D::Rigid { master: idx(r.master)?, slave: idx(s)?, dofs: r.dofs })
+                    .add_link(Link3D::Rigid {
+                        master: idx(r.master)?,
+                        slave: idx(s)?,
+                        dofs: r.dofs,
+                    })
                     .map_err(build)?;
             }
         }
@@ -152,7 +187,9 @@ impl EditModel {
                 return Err(op(format!("element {} does not exist", o.member)));
             };
             let (pi, pj) = self.member_points(&self.members[mi])?;
-            model.set_member_offsets(mi, o.global_vectors(pi, pj)).map_err(build)?;
+            model
+                .set_member_offsets(mi, o.global_vectors(pi, pj))
+                .map_err(build)?;
         }
         Ok(())
     }
@@ -164,7 +201,11 @@ mod tests {
     use crate::edit_model::{EditModel, SupportSpec};
     use structural_analysis::Dof3D;
 
-    fn cantilever() -> (EditModel, crate::edit_model::NodeId, crate::edit_model::NodeId) {
+    fn cantilever() -> (
+        EditModel,
+        crate::edit_model::NodeId,
+        crate::edit_model::NodeId,
+    ) {
         let mut m = EditModel::new();
         let a = m.add_node(0.0, 0.0, 0.0).unwrap();
         let b = m.add_node(3.0, 0.0, 0.0).unwrap();
@@ -178,7 +219,11 @@ mod tests {
         let (mut m, _a, b) = cantilever();
         let before = m.revision();
         m.edit_boundary(|d| {
-            d.point_springs.push(PointSpring { node: b.0, k: [0.0, 0.0, 1.0e6, 0.0, 0.0, 0.0], kind: SpringKind::Linear })
+            d.point_springs.push(PointSpring {
+                node: b.0,
+                k: [0.0, 0.0, 1.0e6, 0.0, 0.0, 0.0],
+                kind: SpringKind::Linear,
+            })
         })
         .unwrap();
         assert!(m.revision() > before);
@@ -187,12 +232,22 @@ mod tests {
         // Offsets that eat the whole element are rejected.
         let mid = m.members()[0].id.0;
         let bad = m.edit_boundary(|d| {
-            d.end_offsets.push(EndOffset { member: mid, coord: OffsetCoord::Element, i: [2.0, 0.0, 0.0], j: [1.5, 0.0, 0.0] })
+            d.end_offsets.push(EndOffset {
+                member: mid,
+                coord: OffsetCoord::Element,
+                i: [2.0, 0.0, 0.0],
+                j: [1.5, 0.0, 0.0],
+            })
         });
         assert!(bad.is_err());
         assert!(m.boundary().end_offsets.is_empty(), "rolled back");
         m.edit_boundary(|d| {
-            d.end_offsets.push(EndOffset { member: mid, coord: OffsetCoord::Element, i: [0.3, 0.0, 0.0], j: [0.0; 3] })
+            d.end_offsets.push(EndOffset {
+                member: mid,
+                coord: OffsetCoord::Element,
+                i: [0.3, 0.0, 0.0],
+                j: [0.0; 3],
+            })
         })
         .unwrap();
         let fm = m.to_frame_model().unwrap();

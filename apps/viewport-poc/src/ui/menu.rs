@@ -23,10 +23,10 @@ use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
 use super::theme;
 use crate::ViewportApp;
-use viewport_poc::trf;
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// Draw the application menu bar as a top panel.
 pub fn show_menu_bar(app: &mut ViewportApp, root: &mut egui::Ui) {
@@ -155,19 +155,40 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             use super::nx::select::SelectTool as Sl;
             let items = [
                 (Command::SelectAll, tr("Select all").to_string()),
-                (Command::Select(Sl::Invert), trs(Sl::Invert.label()).to_string()),
+                (
+                    Command::Select(Sl::Invert),
+                    trs(Sl::Invert.label()).to_string(),
+                ),
                 (
                     Command::SnapView(super::nx::snapview::SvCmd::SelectPrevious),
                     trs(super::nx::snapview::SvCmd::SelectPrevious.label()).to_string(),
                 ),
-                (Command::Select(Sl::Polygon), trs(Sl::Polygon.label()).to_string()),
-                (Command::Select(Sl::ById), format!("{}\u{2026}", trs(Sl::ById.label()))),
-                (Command::Select(Sl::ByProperty), format!("{}\u{2026}", trs(Sl::ByProperty.label()))),
-                (Command::Select(Sl::ByPlane), format!("{}\u{2026}", trs(Sl::ByPlane.label()))),
-                (Command::BatchModify, format!("{}\u{2026}", trs("Batch Modify"))),
+                (
+                    Command::Select(Sl::Polygon),
+                    trs(Sl::Polygon.label()).to_string(),
+                ),
+                (
+                    Command::Select(Sl::ById),
+                    format!("{}\u{2026}", trs(Sl::ById.label())),
+                ),
+                (
+                    Command::Select(Sl::ByProperty),
+                    format!("{}\u{2026}", trs(Sl::ByProperty.label())),
+                ),
+                (
+                    Command::Select(Sl::ByPlane),
+                    format!("{}\u{2026}", trs(Sl::ByPlane.label())),
+                ),
+                (
+                    Command::BatchModify,
+                    format!("{}\u{2026}", trs("Batch Modify")),
+                ),
             ];
             for (cmd, label) in items {
-                if ui.add_enabled(app.command_is_enabled(cmd), egui::Button::new(label)).clicked() {
+                if ui
+                    .add_enabled(app.command_is_enabled(cmd), egui::Button::new(label))
+                    .clicked()
+                {
                     app.execute_command(cmd, ctx);
                     ui.close();
                 }
@@ -194,11 +215,17 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ToggleGrid, ctx);
         }
         let mut show_axes = app.display.show_global_axes;
-        if ui.checkbox(&mut show_axes, tr("Global axes (origin)")).changed() {
+        if ui
+            .checkbox(&mut show_axes, tr("Global axes (origin)"))
+            .changed()
+        {
             app.execute_command(Command::ToggleGlobalAxes, ctx);
         }
         let mut corner = app.view_prefs.corner_triad;
-        if ui.checkbox(&mut corner, tr("Global axes (corner)")).changed() {
+        if ui
+            .checkbox(&mut corner, tr("Global axes (corner)"))
+            .changed()
+        {
             app.execute_command(Command::ToggleCornerTriad, ctx);
         }
         let mut cube = app.view_prefs.view_cube;
@@ -210,7 +237,10 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ToggleViewTabs, ctx);
         }
         let mut persp = app.view_prefs.perspective;
-        if ui.checkbox(&mut persp, tr("Perspective projection")).changed() {
+        if ui
+            .checkbox(&mut persp, tr("Perspective projection"))
+            .changed()
+        {
             app.execute_command(Command::TogglePerspective, ctx);
         }
         if ui.button(tr("View Options\u{2026}")).clicked() {
@@ -221,19 +251,30 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         {
             use super::nx::snapview::SvCmd as Sv;
             ui.separator();
-            for (c, dots) in [(Sv::ZoomWindow, false), (Sv::PreviousView, false), (Sv::NamedViews, true), (Sv::SnapSettings, true)] {
+            for (c, dots) in [
+                (Sv::ZoomWindow, false),
+                (Sv::PreviousView, false),
+                (Sv::NamedViews, true),
+                (Sv::SnapSettings, true),
+            ] {
                 let mut label = trs(c.label()).to_string();
                 if dots {
                     label.push('\u{2026}');
                 }
                 let cmd = Command::SnapView(c);
-                if ui.add_enabled(app.command_is_enabled(cmd), egui::Button::new(label)).clicked() {
+                if ui
+                    .add_enabled(app.command_is_enabled(cmd), egui::Button::new(label))
+                    .clicked()
+                {
                     app.execute_command(cmd, ctx);
                     ui.close();
                 }
             }
             let mut snap_on = app.snap_prefs.enabled;
-            if ui.checkbox(&mut snap_on, trs(Sv::ToggleSnap.label())).changed() {
+            if ui
+                .checkbox(&mut snap_on, trs(Sv::ToggleSnap.label()))
+                .changed()
+            {
                 app.execute_command(Command::SnapView(Sv::ToggleSnap), ctx);
             }
             ui.separator();
@@ -248,17 +289,26 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 }
             }
             let mut slider = app.view_prefs.stage_slider;
-            if ui.checkbox(&mut slider, trs(Rv::ToggleStageSlider.label())).changed() {
+            if ui
+                .checkbox(&mut slider, trs(Rv::ToggleStageSlider.label()))
+                .changed()
+            {
                 app.execute_command(Command::Results(Rv::ToggleStageSlider), ctx);
             }
             let mut hover = app.view_prefs.hover_values;
-            if ui.checkbox(&mut hover, trs(Rv::ToggleHover.label())).changed() {
+            if ui
+                .checkbox(&mut hover, trs(Rv::ToggleHover.label()))
+                .changed()
+            {
                 app.execute_command(Command::Results(Rv::ToggleHover), ctx);
             }
             ui.separator();
         }
         let mut show_node_labels = app.display.show_node_labels;
-        if ui.checkbox(&mut show_node_labels, tr("Node labels")).changed() {
+        if ui
+            .checkbox(&mut show_node_labels, tr("Node labels"))
+            .changed()
+        {
             app.execute_command(Command::ToggleNodeLabels, ctx);
         }
         let mut show_local_axes = app.display.show_local_axes;
@@ -313,10 +363,8 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 let mut cap = app.display.section_cut.cap;
                 if ui
                     .checkbox(&mut cap, tr("Cap cut faces"))
-                    .on_hover_text(
-                        tr("Fill the hollow interior at the cut with a solid cap \
-                         (GPU renderer only; ignored in Software mode)"),
-                    )
+                    .on_hover_text(tr("Fill the hollow interior at the cut with a solid cap \
+                         (GPU renderer only; ignored in Software mode)"))
                     .changed()
                 {
                     app.execute_command(Command::ToggleCap, ctx);
@@ -363,7 +411,8 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         );
         gpu_label = gpu_label.on_hover_text(tr("GPU 3-D view with depth testing"));
         if !gpu_available {
-            gpu_label = gpu_label.on_disabled_hover_text(tr("GPU renderer unavailable — see Messages"));
+            gpu_label =
+                gpu_label.on_disabled_hover_text(tr("GPU renderer unavailable — see Messages"));
         }
         if gpu_label.clicked() {
             app.execute_command(Command::RendererGpu, ctx);
@@ -388,7 +437,8 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.gpu_backend_setting = Some(b.code().to_string());
                 app.persist_settings();
                 app.messages.push(AppMessage::info(trf!(
-                    "GPU backend set to {}; restart to apply.", "GPU 后端已设为 {}；重启后生效。",
+                    "GPU backend set to {}; restart to apply.",
+                    "GPU 后端已设为 {}；重启后生效。",
                     trs(b.label())
                 )));
                 ui.close();
@@ -431,7 +481,10 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         ui.separator();
         let mut show_project = !app.left_panel_collapsed;
-        if ui.checkbox(&mut show_project, tr("Project panel")).changed() {
+        if ui
+            .checkbox(&mut show_project, tr("Project panel"))
+            .changed()
+        {
             app.execute_command(Command::ToggleLeftPanel, ctx);
         }
         let mut show_dock = !app.bottom_dock_collapsed;
@@ -451,7 +504,9 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut dock_dialogs = app.dock.dock_dialogs;
         if ui
             .checkbox(&mut dock_dialogs, tr("Dock dialogs"))
-            .on_hover_text(tr("Show tool dialogs inside a dockable Dialogs pane instead of floating windows"))
+            .on_hover_text(tr(
+                "Show tool dialogs inside a dockable Dialogs pane instead of floating windows",
+            ))
             .changed()
         {
             app.execute_command(Command::ToggleDockDialogs, ctx);

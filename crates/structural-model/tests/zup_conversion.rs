@@ -43,7 +43,9 @@ fn expected_old(e: &Entry, new: &HashMap<String, Vec<f64>>) -> Vec<f64> {
                 s * nv[i / 6 * 6 + c]
             })
             .collect(),
-        "abs6" => (0..nv.len()).map(|i| nv[i / 6 * 6 + map6(i % 6).0].abs()).collect(),
+        "abs6" => (0..nv.len())
+            .map(|i| nv[i / 6 * 6 + map6(i % 6).0].abs())
+            .collect(),
         "vec3" => (0..nv.len())
             .map(|i| {
                 let (c, s) = map6(i % 3);
@@ -76,7 +78,8 @@ fn expected_old(e: &Entry, new: &HashMap<String, Vec<f64>>) -> Vec<f64> {
 fn compare(old: &str, new: &str, abs: bool) -> (String, f64) {
     let old = parse(old);
     let new_e = parse(new);
-    let new: HashMap<String, Vec<f64>> = new_e.iter().map(|e| (e.key.clone(), e.v.clone())).collect();
+    let new: HashMap<String, Vec<f64>> =
+        new_e.iter().map(|e| (e.key.clone(), e.v.clone())).collect();
     assert_eq!(old.len(), new_e.len(), "different result sets");
     let mut rep = String::new();
     let mut worst = 0.0f64;
@@ -95,9 +98,21 @@ fn compare(old: &str, new: &str, abs: bool) -> (String, f64) {
         n_vals += e.v.len();
         let rel = err / scale;
         worst = worst.max(rel);
-        writeln!(rep, "  {:<34} {:<7} n={:<6} max|Δ|/max|x| = {rel:.2e}", e.key, e.kind, e.v.len()).unwrap();
+        writeln!(
+            rep,
+            "  {:<34} {:<7} n={:<6} max|Δ|/max|x| = {rel:.2e}",
+            e.key,
+            e.kind,
+            e.v.len()
+        )
+        .unwrap();
     }
-    writeln!(rep, "  values {n_vals}, bit-identical {n_exact} ({:.1} %), worst {worst:.2e}", 100.0 * n_exact as f64 / n_vals.max(1) as f64).unwrap();
+    writeln!(
+        rep,
+        "  values {n_vals}, bit-identical {n_exact} ({:.1} %), worst {worst:.2e}",
+        100.0 * n_exact as f64 / n_vals.max(1) as f64
+    )
+    .unwrap();
     (rep, worst)
 }
 
@@ -109,7 +124,10 @@ fn flags(name: &str) -> (bool, bool) {
 fn check_converted(dir: &Path, name: &str, report: &mut String) -> f64 {
     let json = std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap();
     let old_res = std::fs::read_to_string(dir.join(format!("{name}.res"))).unwrap();
-    assert!(json.contains("\"format_version\": 4"), "{name}: fixture must be an old (v4) file");
+    assert!(
+        json.contains("\"format_version\": 4"),
+        "{name}: fixture must be an old (v4) file"
+    );
     let loaded = structural_model::persistence::deserialize_loaded_project(&json).unwrap();
     assert!(loaded.converted_from_y_up, "{name}: not converted");
     // Saving writes the new format; re-opening does not rotate again.
@@ -117,8 +135,18 @@ fn check_converted(dir: &Path, name: &str, report: &mut String) -> f64 {
     assert!(saved.contains("\"format_version\": 5"));
     let again = structural_model::persistence::deserialize_loaded_project(&saved).unwrap();
     assert!(!again.converted_from_y_up);
-    let n0: Vec<_> = loaded.model.nodes().iter().map(|n| (n.x, n.y, n.z)).collect();
-    let n1: Vec<_> = again.model.nodes().iter().map(|n| (n.x, n.y, n.z)).collect();
+    let n0: Vec<_> = loaded
+        .model
+        .nodes()
+        .iter()
+        .map(|n| (n.x, n.y, n.z))
+        .collect();
+    let n1: Vec<_> = again
+        .model
+        .nodes()
+        .iter()
+        .map(|n| (n.x, n.y, n.z))
+        .collect();
     assert_eq!(n0, n1, "{name}: save/re-open changed the geometry");
     let (psc, bw) = flags(name);
     let p = solve(name, loaded.model);
@@ -163,7 +191,9 @@ fn old_y_up_demo_files_convert_and_match() {
 #[test]
 #[ignore]
 fn z_up_builders_match_old_y_up_results() {
-    use structural_model::cable::{CableStayedInput, SuspensionInput, cable_stayed_wizard, suspension_wizard};
+    use structural_model::cable::{
+        CableStayedInput, SuspensionInput, cable_stayed_wizard, suspension_wizard,
+    };
     let base = std::path::PathBuf::from(std::env::var("NX_ZUP_DIR").expect("NX_ZUP_DIR"));
     let dir = base.join("old");
     let mut report = String::new();
@@ -172,8 +202,18 @@ fn z_up_builders_match_old_y_up_results() {
         ("p9", structural_model::psc_design::p9_demo_bridge()),
         ("p7", structural_model::moving::p7_demo_bridge()),
         ("p8", structural_model::stage::p8_demo_bridge()),
-        ("cs", cable_stayed_wizard(&CableStayedInput { stages: true, ..Default::default() }).unwrap()),
-        ("susp", suspension_wizard(&SuspensionInput::default()).unwrap()),
+        (
+            "cs",
+            cable_stayed_wizard(&CableStayedInput {
+                stages: true,
+                ..Default::default()
+            })
+            .unwrap(),
+        ),
+        (
+            "susp",
+            suspension_wizard(&SuspensionInput::default()).unwrap(),
+        ),
     ];
     for (name, mut m) in models {
         // Geometry equivalence only: the old Y-up results are Euler-Bernoulli.

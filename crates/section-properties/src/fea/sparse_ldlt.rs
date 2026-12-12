@@ -157,7 +157,12 @@ impl SparseLdlt {
         let mut rfill = rcount.clone();
         let mut rlist = vec![(0usize, 0usize); nnz];
         for k in 0..n {
-            for (p, &i) in row_idx.iter().enumerate().take(col_ptr[k + 1]).skip(col_ptr[k]) {
+            for (p, &i) in row_idx
+                .iter()
+                .enumerate()
+                .take(col_ptr[k + 1])
+                .skip(col_ptr[k])
+            {
                 rlist[rfill[i]] = (k, p);
                 rfill[i] += 1;
             }
@@ -276,7 +281,9 @@ mod tests {
     fn sparse_ldlt_matches_matvec() {
         let a = grid(23);
         let n = a.n;
-        let x_true: Vec<f64> = (0..n).map(|i| ((i * 7919) % 101) as f64 / 13.0 - 3.0).collect();
+        let x_true: Vec<f64> = (0..n)
+            .map(|i| ((i * 7919) % 101) as f64 / 13.0 - 3.0)
+            .collect();
         let b = a.matvec(&x_true);
         let f = SparseLdlt::factor(&a).unwrap();
         let x = f.solve(&b).unwrap();
@@ -292,7 +299,13 @@ mod tests {
     #[test]
     fn sparse_ldlt_rejects_singular() {
         let mut a = SparseMatrix::new(3);
-        for (i, j, v) in [(0, 0, 1.0), (0, 1, -1.0), (1, 0, -1.0), (1, 1, 1.0), (2, 2, 1.0)] {
+        for (i, j, v) in [
+            (0, 0, 1.0),
+            (0, 1, -1.0),
+            (1, 0, -1.0),
+            (1, 1, 1.0),
+            (2, 2, 1.0),
+        ] {
             a.add(i, j, v);
         }
         a.compress();

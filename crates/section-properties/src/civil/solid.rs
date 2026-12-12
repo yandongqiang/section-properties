@@ -61,7 +61,8 @@ pub fn from_shape(shape: &SectionShape) -> Option<SectionSolid> {
         return None;
     }
     let section = shape_section(shape).ok()??;
-    let to2 = |poly: &Polygon| -> Vec<[f64; 2]> { poly.vertices.iter().map(|p| [p.x, p.y]).collect() };
+    let to2 =
+        |poly: &Polygon| -> Vec<[f64; 2]> { poly.vertices.iter().map(|p| [p.x, p.y]).collect() };
     let mut outer = to2(&section.outer);
     if outer.len() < 3 {
         return None;
@@ -96,7 +97,8 @@ pub fn from_shape(shape: &SectionShape) -> Option<SectionSolid> {
     shift(&mut outer);
     holes.iter_mut().for_each(shift);
 
-    let poly = |l: &[[f64; 2]]| Polygon::new(l.iter().map(|p| crate::Point::new(p[0], p[1])).collect());
+    let poly =
+        |l: &[[f64; 2]]| Polygon::new(l.iter().map(|p| crate::Point::new(p[0], p[1])).collect());
     let hole_polys: Vec<Polygon> = holes.iter().map(|h| poly(h)).collect();
     let (pts, tris) = triangulate_section_bridged(&poly(&outer), &hole_polys);
     let cap_pts: Vec<[f64; 2]> = pts.iter().map(|p| [p.x, p.y]).collect();
@@ -111,7 +113,11 @@ pub fn from_shape(shape: &SectionShape) -> Option<SectionSolid> {
         .collect();
     let mut loops = vec![outer];
     loops.extend(holes);
-    Some(SectionSolid { loops, cap_pts, cap_tris })
+    Some(SectionSolid {
+        loops,
+        cap_pts,
+        cap_tris,
+    })
 }
 
 #[cfg(test)]
@@ -133,7 +139,10 @@ mod tests {
             .map(|t| signed_area(&[s.cap_pts[t[0]], s.cap_pts[t[1]], s.cap_pts[t[2]]]))
             .sum();
         let net: f64 = s.loops.iter().map(|l| signed_area(l)).sum();
-        assert!((cap - net).abs() < 1e-6 * net.abs().max(1.0), "cap {cap} vs net {net}");
+        assert!(
+            (cap - net).abs() < 1e-6 * net.abs().max(1.0),
+            "cap {cap} vs net {net}"
+        );
         // Centroid at the origin.
         let (c, _) = centroid(&s.loops[0]);
         assert!(c[0].abs() < 1e-6 * 10.0);

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use structural_analysis::{FrameModel3D, ShellElement3D, ShellFormulation};
 
-use super::{EditError, EditModel, LoadCaseId, NodeId, DEFAULT_DENSITY};
-use crate::plate::{EditPlate, PlateData, PlateKind, DEFAULT_THICKNESS};
+use super::{DEFAULT_DENSITY, EditError, EditModel, LoadCaseId, NodeId};
+use crate::plate::{DEFAULT_THICKNESS, EditPlate, PlateData, PlateKind};
 
 /// Default plate material (same as the default member: steel).
 pub const DEFAULT_PLATE_E: f64 = 200e9;
@@ -71,7 +71,10 @@ impl EditModel {
                 return bad(format!("plate {}: material {} does not exist", p.id, m));
             }
             if p.id >= d.next_id {
-                return bad(format!("plate {}: number not below the next free number", p.id));
+                return bad(format!(
+                    "plate {}: number not below the next free number",
+                    p.id
+                ));
             }
         }
         for l in &d.pressures {
@@ -105,7 +108,10 @@ impl EditModel {
 
     /// Material values `(E, ν, ρ)` of a plate.
     pub fn plate_material(&self, p: &EditPlate) -> (f64, f64, f64) {
-        match p.material.and_then(|m| self.material(crate::properties::MaterialId(m))) {
+        match p
+            .material
+            .and_then(|m| self.material(crate::properties::MaterialId(m)))
+        {
             Some(m) => (m.e, m.nu, m.density),
             None => (DEFAULT_PLATE_E, DEFAULT_PLATE_NU, DEFAULT_DENSITY),
         }
@@ -123,14 +129,30 @@ impl EditModel {
         if pts.len() < 3 {
             return None;
         }
-        let a = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1], pts[1][2] - pts[0][2]];
-        let b = [pts[2][0] - pts[0][0], pts[2][1] - pts[0][1], pts[2][2] - pts[0][2]];
-        let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let a = [
+            pts[1][0] - pts[0][0],
+            pts[1][1] - pts[0][1],
+            pts[1][2] - pts[0][2],
+        ];
+        let b = [
+            pts[2][0] - pts[0][0],
+            pts[2][1] - pts[0][1],
+            pts[2][2] - pts[0][2],
+        ];
+        let n = [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
         let ln = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         if ln < 1e-12 {
             return None;
         }
-        Some(if (n[0] / ln).abs() > 0.95 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] })
+        Some(if (n[0] / ln).abs() > 0.95 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        })
     }
 
     /// Add the plates (and their loads of `case`) to a solver model.
@@ -153,7 +175,12 @@ impl EditModel {
             let idx: Vec<usize> = p
                 .nodes
                 .iter()
-                .map(|n| id_to_idx.get(&NodeId(*n)).copied().ok_or(EditError::NodeNotFound(NodeId(*n))))
+                .map(|n| {
+                    id_to_idx
+                        .get(&NodeId(*n))
+                        .copied()
+                        .ok_or(EditError::NodeNotFound(NodeId(*n)))
+                })
                 .collect::<Result<_, _>>()?;
             let mut el = if idx.len() == 4 {
                 ShellElement3D::quad([idx[0], idx[1], idx[2], idx[3]], p.thickness, e, nu, rho, f)
@@ -165,18 +192,22 @@ impl EditModel {
                 // Falls back to edge 1→2 when x is normal to the plate.
                 el = el.clone().with_local_x(x).unwrap_or(el);
             }
-            let k = model.add_shell(el).map_err(|e| {
-                EditError::FrameModelBuild(format!("plate {}: {e}", p.id))
-            })?;
+            let k = model
+                .add_shell(el)
+                .map_err(|e| EditError::FrameModelBuild(format!("plate {}: {e}", p.id)))?;
             index.insert(p.id, k);
         }
         for l in self.plates.pressures.iter().filter(|l| l.case == case.0) {
             if let Some(&k) = index.get(&l.plate) {
-                model.add_shell_pressure(k, l.p, l.dir.solver()).map_err(build)?;
+                model
+                    .add_shell_pressure(k, l.p, l.dir.solver())
+                    .map_err(build)?;
             }
         }
         if self_weight && !self.plates.plates.is_empty() {
-            model.add_shell_self_weight(crate::edit_model::GRAVITY_DIR.map(|c| c * self.gravity())).map_err(build)?;
+            model
+                .add_shell_self_weight(crate::edit_model::GRAVITY_DIR.map(|c| c * self.gravity()))
+                .map_err(build)?;
         }
         Ok(())
     }
@@ -199,12 +230,15 @@ mod tests {
         for (i, row) in ids.iter_mut().enumerate() {
             for (j, id) in row.iter_mut().enumerate() {
                 // Plate in the X–Y plane (horizontal), normal +Z.
-                *id = m.add_node(a * j as f64 / n as f64, a * i as f64 / n as f64, 0.0).unwrap();
+                *id = m
+                    .add_node(a * j as f64 / n as f64, a * i as f64 / n as f64, 0.0)
+                    .unwrap();
             }
         }
         for i in 0..n {
             for j in 0..n {
-                m.add_plate(&[ids[i][j], ids[i][j + 1], ids[i + 1][j + 1], ids[i + 1][j]]).unwrap();
+                m.add_plate(&[ids[i][j], ids[i][j + 1], ids[i + 1][j + 1], ids[i + 1][j]])
+                    .unwrap();
             }
         }
         for (i, row) in ids.iter().enumerate() {
@@ -225,16 +259,28 @@ mod tests {
         let case = m.active_case().0;
         m.edit_plates(|d| {
             for p in d.plates.clone() {
-                d.pressures.push(PlatePressure { plate: p.id, case, p: -q, dir: PressureDir::GlobalZ });
+                d.pressures.push(PlatePressure {
+                    plate: p.id,
+                    case,
+                    p: -q,
+                    dir: PressureDir::GlobalZ,
+                });
             }
         })
         .unwrap();
         let r = m.to_frame_model().unwrap().solve().unwrap();
-        let centre = m.nodes().iter().position(|nd| nd.id == ids[n / 2][n / 2]).unwrap();
+        let centre = m
+            .nodes()
+            .iter()
+            .position(|nd| nd.id == ids[n / 2][n / 2])
+            .unwrap();
         let w = -r.displacements[centre * 6 + 2];
         let d = DEFAULT_PLATE_E * t.powi(3) / (12.0 * (1.0 - DEFAULT_PLATE_NU * DEFAULT_PLATE_NU));
         let w_ref = 0.00406 * q * a.powi(4) / d;
-        println!("edit-model SS plate 8x8 DKQ: err {:+.3} %", 100.0 * (w / w_ref - 1.0));
+        println!(
+            "edit-model SS plate 8x8 DKQ: err {:+.3} %",
+            100.0 * (w / w_ref - 1.0)
+        );
         assert!((w - w_ref).abs() / w_ref < 0.01, "w = {w}, ref {w_ref}");
         assert_eq!(r.shell_results.len(), n * n);
         // Total reaction = load.
@@ -245,13 +291,19 @@ mod tests {
     #[test]
     fn plate_self_weight_and_validation() {
         let mut m = EditModel::new();
-        let n: Vec<NodeId> = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]]
-            .iter()
-            .map(|p| m.add_node(p[0], p[1], p[2]).unwrap())
-            .collect();
+        let n: Vec<NodeId> = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ]
+        .iter()
+        .map(|p| m.add_node(p[0], p[1], p[2]).unwrap())
+        .collect();
         let pid = m.add_plate(&n).unwrap();
         for id in &n {
-            m.set_support(*id, crate::edit_model::SupportSpec::pinned()).unwrap();
+            m.set_support(*id, crate::edit_model::SupportSpec::pinned())
+                .unwrap();
         }
         let case = m.active_case();
         m.set_case_self_weight(case, true).unwrap();
@@ -261,12 +313,23 @@ mod tests {
         assert!((sum - w).abs() < 1e-6 * w, "{sum} vs {w}");
         // Project file round trip (plates + pressures) and old files.
         let pcase = m.active_case().0;
-        m.edit_plates(|d| d.pressures.push(PlatePressure { plate: pid, case: pcase, p: 5.0, dir: PressureDir::LocalZ }))
-            .unwrap();
+        m.edit_plates(|d| {
+            d.pressures.push(PlatePressure {
+                plate: pid,
+                case: pcase,
+                p: 5.0,
+                dir: PressureDir::LocalZ,
+            })
+        })
+        .unwrap();
         let json = crate::persistence::serialize_project(&m).unwrap();
         let back = crate::persistence::deserialize_project(&json).unwrap();
         assert_eq!(back.plates(), m.plates());
-        assert!(!crate::persistence::serialize_project(&EditModel::new()).unwrap().contains("plates"));
+        assert!(
+            !crate::persistence::serialize_project(&EditModel::new())
+                .unwrap()
+                .contains("plates")
+        );
         assert!(m.add_plate(&[n[0], n[0], n[1]]).is_err());
         assert!(m.edit_plates(|d| d.plates[0].thickness = 0.0).is_err());
         // Deleting a node removes its plates.

@@ -38,7 +38,11 @@ pub enum InactiveStyle {
 }
 
 impl InactiveStyle {
-    pub const ALL: [InactiveStyle; 3] = [InactiveStyle::Hide, InactiveStyle::Grey, InactiveStyle::Wireframe];
+    pub const ALL: [InactiveStyle; 3] = [
+        InactiveStyle::Hide,
+        InactiveStyle::Grey,
+        InactiveStyle::Wireframe,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             InactiveStyle::Hide => "Hide",
@@ -61,8 +65,11 @@ pub enum StageResultSource {
 }
 
 impl StageResultSource {
-    pub const ALL: [StageResultSource; 3] =
-        [StageResultSource::Total, StageResultSource::Increment, StageResultSource::Final];
+    pub const ALL: [StageResultSource; 3] = [
+        StageResultSource::Total,
+        StageResultSource::Increment,
+        StageResultSource::Final,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             StageResultSource::Total => "Cumulative (step total)",
@@ -133,9 +140,18 @@ pub fn stage_active_members(cs: &ConstructionData, model: &EditModel, si: usize)
 /// Activation after each stage `0..=last` (one pass, `O(members + group
 /// entries)` per stage; member lookup by hash map — the linear
 /// `member_index` made a 10 k-member model take ~0.5 s per slider step).
-fn walk_stages(cs: &ConstructionData, model: &EditModel, last: usize, mut f: impl FnMut(usize, &[bool])) -> Vec<bool> {
-    let index: std::collections::HashMap<u32, usize> =
-        model.members().iter().enumerate().map(|(i, m)| (m.id.0, i)).collect();
+fn walk_stages(
+    cs: &ConstructionData,
+    model: &EditModel,
+    last: usize,
+    mut f: impl FnMut(usize, &[bool]),
+) -> Vec<bool> {
+    let index: std::collections::HashMap<u32, usize> = model
+        .members()
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.id.0, i))
+        .collect();
     let mut groups: std::collections::HashMap<&str, Vec<usize>> = std::collections::HashMap::new();
     let mut on = vec![true; model.members().len()];
     for g in &cs.structure_groups {
@@ -154,7 +170,11 @@ fn walk_stages(cs: &ConstructionData, model: &EditModel, last: usize, mut f: imp
             }
         }
         for a in &s.elements_on {
-            for &i in groups.get(a.group.as_str()).map(Vec::as_slice).unwrap_or(&[]) {
+            for &i in groups
+                .get(a.group.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+            {
                 on[i] = true;
             }
         }
@@ -164,7 +184,11 @@ fn walk_stages(cs: &ConstructionData, model: &EditModel, last: usize, mut f: imp
 }
 
 /// Per-member state at stage `si` (model order).
-pub fn member_stage_states(cs: &ConstructionData, model: &EditModel, si: usize) -> Vec<MemberStageState> {
+pub fn member_stage_states(
+    cs: &ConstructionData,
+    model: &EditModel,
+    si: usize,
+) -> Vec<MemberStageState> {
     let n = model.members().len();
     let mut ever = vec![false; n];
     let mut prev = vec![false; n];
@@ -237,17 +261,31 @@ pub fn timeline(cs: &ConstructionData, results: Option<&StageResults>) -> Vec<Ti
             .steps
             .iter()
             .enumerate()
-            .map(|(i, s)| TimelineEntry { stage: s.stage, step: s.step, time: Some(s.time), result_step: Some(i) })
+            .map(|(i, s)| TimelineEntry {
+                stage: s.stage,
+                step: s.step,
+                time: Some(s.time),
+                result_step: Some(i),
+            })
             .collect();
     }
     (0..cs.stages.len())
-        .map(|si| TimelineEntry { stage: si, step: 0, time: None, result_step: None })
+        .map(|si| TimelineEntry {
+            stage: si,
+            step: 0,
+            time: None,
+            result_step: None,
+        })
         .collect()
 }
 
 /// Slider label: `"<stage>  ·  step k  ·  t = … d"`.
 pub fn timeline_label(cs: &ConstructionData, e: &TimelineEntry) -> String {
-    let name = cs.stages.get(e.stage).map(|s| s.name.as_str()).unwrap_or("?");
+    let name = cs
+        .stages
+        .get(e.stage)
+        .map(|s| s.name.as_str())
+        .unwrap_or("?");
     let step = if e.step == 0 {
         nx_i18n::trf!("first step", "首步")
     } else {
@@ -269,7 +307,11 @@ pub fn step_index(len: usize, i: usize, delta: i64) -> usize {
 
 /// Result to display at analysed step `step` for `source` (exactly the
 /// dialog's `step_result` for [`StageResultSource::Total`]).
-pub fn stage_step_display(r: &StageResults, step: usize, source: StageResultSource) -> Option<FrameAnalysisResult3D> {
+pub fn stage_step_display(
+    r: &StageResults,
+    step: usize,
+    source: StageResultSource,
+) -> Option<FrameAnalysisResult3D> {
     let n = r.n_steps();
     match source {
         StageResultSource::Total => r.step_result(step),
@@ -279,7 +321,8 @@ pub fn stage_step_display(r: &StageResults, step: usize, source: StageResultSour
             let Some(prev) = step.checked_sub(1).and_then(|p| r.result.steps.get(p)) else {
                 return r.step_result(step);
             };
-            let sub = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x - y).collect::<Vec<_>>();
+            let sub =
+                |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x - y).collect::<Vec<_>>();
             let mut inc = cur.total.clone();
             inc.u = sub(&cur.total.u, &prev.total.u);
             inc.r = sub(&cur.total.r, &prev.total.r);
@@ -376,11 +419,12 @@ impl LegendSettings {
 
     /// Effective `[lo, hi]` for the automatic range `[auto_lo, auto_hi]`.
     pub fn range(&self, auto_lo: f64, auto_hi: f64) -> (f64, f64) {
-        let (mut lo, mut hi) = if self.manual && self.min.is_finite() && self.max.is_finite() && self.max > self.min {
-            (self.min, self.max)
-        } else {
-            (auto_lo, auto_hi)
-        };
+        let (mut lo, mut hi) =
+            if self.manual && self.min.is_finite() && self.max.is_finite() && self.max > self.min {
+                (self.min, self.max)
+            } else {
+                (auto_lo, auto_hi)
+            };
         if self.symmetric {
             let a = lo.abs().max(hi.abs());
             lo = -a;
@@ -397,8 +441,12 @@ impl LegendSettings {
         if self.auto_divisions {
             return nice_ticks(lo, hi, 4);
         }
-        let n = self.divisions.clamp(*LEGEND_DIVISIONS.start(), *LEGEND_DIVISIONS.end());
-        (0..=n).map(|k| lo + (hi - lo) * k as f64 / n as f64).collect()
+        let n = self
+            .divisions
+            .clamp(*LEGEND_DIVISIONS.start(), *LEGEND_DIVISIONS.end());
+        (0..=n)
+            .map(|k| lo + (hi - lo) * k as f64 / n as f64)
+            .collect()
     }
 
     /// Colour-map parameter of `x` in `[lo, hi]`: `Ok(t ∈ [0, 1])`, or
@@ -420,7 +468,10 @@ impl LegendSettings {
         }
         let mut t = ((x - lo) / span).clamp(0.0, 1.0);
         if !self.auto_divisions {
-            let n = self.divisions.clamp(*LEGEND_DIVISIONS.start(), *LEGEND_DIVISIONS.end()) as f64;
+            let n = self
+                .divisions
+                .clamp(*LEGEND_DIVISIONS.start(), *LEGEND_DIVISIONS.end())
+                as f64;
             t = ((t * n).floor().min(n - 1.0) + 0.5) / n;
         }
         Ok(t)
@@ -435,7 +486,11 @@ pub fn nice_ticks(lo: f64, hi: f64, n: usize) -> Vec<f64> {
     }
     let raw = (hi - lo) / n as f64;
     let mag = 10f64.powf(raw.log10().floor());
-    let step = [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(10.0 * mag);
+    let step = [1.0, 2.0, 2.5, 5.0, 10.0]
+        .iter()
+        .map(|m| m * mag)
+        .find(|s| *s >= raw)
+        .unwrap_or(10.0 * mag);
     let mut v = (lo / step).ceil() * step;
     let mut out = Vec::new();
     while v <= hi * (1.0 + 1e-12) + 1e-12 * step {
@@ -474,12 +529,33 @@ mod tests {
         let m1 = m.add_member(a, b).unwrap();
         let m2 = m.add_member(b, c).unwrap();
         let mut cs = ConstructionData::default();
-        cs.structure_groups.push(NamedGroup { name: "G1".into(), ids: vec![m1.0] });
-        cs.structure_groups.push(NamedGroup { name: "G2".into(), ids: vec![m2.0] });
-        let on = |g: &str| GroupActivation { group: g.into(), age: 7.0 };
-        cs.stages.push(StageDef { name: "S1".into(), elements_on: vec![on("G1")], ..Default::default() });
-        cs.stages.push(StageDef { name: "S2".into(), elements_on: vec![on("G2")], ..Default::default() });
-        cs.stages.push(StageDef { name: "S3".into(), elements_off: vec!["G1".into()], ..Default::default() });
+        cs.structure_groups.push(NamedGroup {
+            name: "G1".into(),
+            ids: vec![m1.0],
+        });
+        cs.structure_groups.push(NamedGroup {
+            name: "G2".into(),
+            ids: vec![m2.0],
+        });
+        let on = |g: &str| GroupActivation {
+            group: g.into(),
+            age: 7.0,
+        };
+        cs.stages.push(StageDef {
+            name: "S1".into(),
+            elements_on: vec![on("G1")],
+            ..Default::default()
+        });
+        cs.stages.push(StageDef {
+            name: "S2".into(),
+            elements_on: vec![on("G2")],
+            ..Default::default()
+        });
+        cs.stages.push(StageDef {
+            name: "S3".into(),
+            elements_off: vec!["G1".into()],
+            ..Default::default()
+        });
         use MemberStageState as S;
         assert_eq!(member_stage_states(&cs, &m, 0), vec![S::Active, S::Unborn]);
         assert_eq!(member_stage_states(&cs, &m, 1), vec![S::Active, S::New]);
@@ -487,13 +563,20 @@ mod tests {
         let opts = CsViewOptions::default();
         let (styled, hidden) = inactive_display_sets(&m, &member_stage_states(&cs, &m, 0), &opts);
         assert_eq!((styled, hidden), (vec![m2], vec![]));
-        let no_unborn = CsViewOptions { show_unborn: false, ..opts };
-        let (styled, hidden) = inactive_display_sets(&m, &member_stage_states(&cs, &m, 0), &no_unborn);
+        let no_unborn = CsViewOptions {
+            show_unborn: false,
+            ..opts
+        };
+        let (styled, hidden) =
+            inactive_display_sets(&m, &member_stage_states(&cs, &m, 0), &no_unborn);
         assert_eq!((styled, hidden), (vec![], vec![m2]));
         // Removed members follow the style even without unborn display.
         let (styled, _) = inactive_display_sets(&m, &member_stage_states(&cs, &m, 2), &no_unborn);
         assert_eq!(styled, vec![m1]);
-        let hide = CsViewOptions { inactive_style: InactiveStyle::Hide, ..opts };
+        let hide = CsViewOptions {
+            inactive_style: InactiveStyle::Hide,
+            ..opts
+        };
         let (styled, hidden) = inactive_display_sets(&m, &member_stage_states(&cs, &m, 2), &hide);
         assert_eq!((styled, hidden), (vec![], vec![m1]));
     }
@@ -504,7 +587,10 @@ mod tests {
         let cs = m.construction();
         let pre = timeline(cs, None);
         assert_eq!(pre.len(), cs.stages.len());
-        assert!(pre.iter().all(|e| e.time.is_none() && e.result_step.is_none()));
+        assert!(
+            pre.iter()
+                .all(|e| e.time.is_none() && e.result_step.is_none())
+        );
         let r = m.run_stages().unwrap().unwrap();
         let t = timeline(cs, Some(&r));
         assert_eq!(t.len(), r.n_steps());
@@ -528,7 +614,10 @@ mod tests {
             assert_eq!(a.reactions, b.reactions);
         }
         let fin = stage_step_display(&r, 0, StageResultSource::Final).unwrap();
-        assert_eq!(fin.displacements, r.step_result(n - 1).unwrap().displacements);
+        assert_eq!(
+            fin.displacements,
+            r.step_result(n - 1).unwrap().displacements
+        );
         // Σ increments = total (to rounding).
         let mut sum = vec![0.0; r.step_result(0).unwrap().displacements.len()];
         for s in 0..n {
@@ -560,24 +649,48 @@ mod tests {
 
     #[test]
     fn legend_divisions_symmetry_and_out_of_range() {
-        let s = LegendSettings { auto_divisions: false, divisions: 5, ..Default::default() };
+        let s = LegendSettings {
+            auto_divisions: false,
+            divisions: 5,
+            ..Default::default()
+        };
         assert_eq!(s.ticks(0.0, 10.0), vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
         // Banded colour parameter: one colour per division.
         assert_eq!(s.colour_t(0.1, 0.0, 10.0), Ok(0.1));
         assert_eq!(s.colour_t(1.9, 0.0, 10.0), Ok(0.1));
         assert_eq!(s.colour_t(10.0, 0.0, 10.0), Ok(0.9));
-        let sym = LegendSettings { symmetric: true, ..Default::default() };
+        let sym = LegendSettings {
+            symmetric: true,
+            ..Default::default()
+        };
         assert_eq!(sym.range(-3.0, 5.0), (-5.0, 5.0));
-        let man = LegendSettings { manual: true, min: -1.0, max: 2.0, out_of_range: OutOfRange::Grey, ..Default::default() };
+        let man = LegendSettings {
+            manual: true,
+            min: -1.0,
+            max: 2.0,
+            out_of_range: OutOfRange::Grey,
+            ..Default::default()
+        };
         assert_eq!(man.range(-9.0, 9.0), (-1.0, 2.0));
         assert_eq!(man.colour_t(3.0, -1.0, 2.0), Err([128, 128, 128]));
         assert_eq!(man.colour_t(2.0, -1.0, 2.0), Ok(1.0));
-        let clamp = LegendSettings { out_of_range: OutOfRange::Clamp, ..man };
+        let clamp = LegendSettings {
+            out_of_range: OutOfRange::Clamp,
+            ..man
+        };
         assert_eq!(clamp.colour_t(3.0, -1.0, 2.0), Ok(1.0));
         // Invalid manual range falls back to automatic.
-        let bad = LegendSettings { manual: true, min: 2.0, max: 1.0, ..Default::default() };
+        let bad = LegendSettings {
+            manual: true,
+            min: 2.0,
+            max: 1.0,
+            ..Default::default()
+        };
         assert_eq!(bad.range(0.0, 4.0), (0.0, 4.0));
         assert_eq!(nice_ticks(-5.0, 5.0, 4), vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
-        assert_eq!(nice_ticks(0.0, 10.0, 5), vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+        assert_eq!(
+            nice_ticks(0.0, 10.0, 5),
+            vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0]
+        );
     }
 }

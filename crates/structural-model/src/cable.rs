@@ -33,8 +33,8 @@
 use serde::{Deserialize, Serialize};
 use structural_analysis::FrameAnalysisResult3D;
 use structural_analysis::cable::{
-    CableElement3D, CableFormulation, CableNlOptions, Catenary, UlfBound, UlfConstraint, ernst_modulus,
-    funicular_shape, solve_cable_nonlinear, solve_ulf, UlfObjective,
+    CableElement3D, CableFormulation, CableNlOptions, Catenary, UlfBound, UlfConstraint,
+    UlfObjective, ernst_modulus, funicular_shape, solve_cable_nonlinear, solve_ulf,
 };
 
 use crate::edit_model::{
@@ -48,7 +48,11 @@ pub const G: f64 = 9.80665;
 
 /// Element pretension input kind (Civil NX *Cable › Pretension / Horizontal
 /// / Lu*).
-pub const PRETENSION_KINDS: [&str; 3] = ["Tension (i-end)", "Horizontal force", "Unstressed length Lu"];
+pub const PRETENSION_KINDS: [&str; 3] = [
+    "Tension (i-end)",
+    "Horizontal force",
+    "Unstressed length Lu",
+];
 
 /// A cable element definition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,7 +68,12 @@ pub struct CableDef {
 
 impl Default for CableDef {
     fn default() -> Self {
-        Self { member: 0, kind: 0, value: 1.0e6, ernst: true }
+        Self {
+            member: 0,
+            kind: 0,
+            value: 1.0e6,
+            ernst: true,
+        }
     }
 }
 
@@ -187,8 +196,17 @@ impl UlfInfluence {
     /// superposition), at least 1e-6 relative to the bound.
     pub fn ok(&self, i: usize, x: &[f64]) -> bool {
         let v = self.eval(x)[i];
-        let scale = self.base[i].abs() + self.coeffs[i].iter().zip(x).map(|(c, x)| (c * x).abs()).sum::<f64>();
-        let tol = |r: f64| (1e-7 * scale).max(1e-6 * (1.0 + r.abs()) * if scale > 0.0 { 1.0 } else { 0.0 }).max(1e-12);
+        let scale = self.base[i].abs()
+            + self.coeffs[i]
+                .iter()
+                .zip(x)
+                .map(|(c, x)| (c * x).abs())
+                .sum::<f64>();
+        let tol = |r: f64| {
+            (1e-7 * scale)
+                .max(1e-6 * (1.0 + r.abs()) * if scale > 0.0 { 1.0 } else { 0.0 })
+                .max(1e-12)
+        };
         match self.bounds[i] {
             UlfBound::Equal(r) => (v - r).abs() <= tol(r),
             UlfBound::Upper(r) => v <= r + tol(r),
@@ -353,7 +371,12 @@ pub struct LinearCableControl {
 
 impl Default for LinearCableControl {
     fn default() -> Self {
-        Self { tension_only: false, max_iterations: 20, tolerance: 1e-6, slack_factor: 1e-6 }
+        Self {
+            tension_only: false,
+            max_iterations: 20,
+            tolerance: 1e-6,
+            slack_factor: 1e-6,
+        }
     }
 }
 
@@ -406,8 +429,16 @@ impl LinearCableReport {
                     t.name,
                     t.iterations,
                     t.slack.len(),
-                    if t.slack.is_empty() { String::new() } else { format!(" ({})", list_ids(&t.slack)) },
-                    if t.converged { "" } else { " \u{2014} NOT converged" }
+                    if t.slack.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", list_ids(&t.slack))
+                    },
+                    if t.converged {
+                        ""
+                    } else {
+                        " \u{2014} NOT converged"
+                    }
                 ),
             ));
         }
@@ -420,7 +451,11 @@ impl LinearCableReport {
             ));
         }
         if !self.compressed_pretension.is_empty() {
-            let n: usize = self.compressed_pretension.iter().map(|(_, l)| l.len()).sum();
+            let n: usize = self
+                .compressed_pretension
+                .iter()
+                .map(|(_, l)| l.len())
+                .sum();
             out.push((
                 false,
                 format!(
@@ -511,15 +546,28 @@ impl CableData {
         self.linear.validate()?;
         for c in &self.elements {
             if !members.contains(&c.member) {
-                return Err(trf!("cable element {} does not exist", "索单元 {} 不存在", c.member));
+                return Err(trf!(
+                    "cable element {} does not exist",
+                    "索单元 {} 不存在",
+                    c.member
+                ));
             }
             if c.kind > 2 || !(c.value.is_finite() && c.value > 0.0) {
-                return Err(trf!("cable element {}: pretension must be > 0", "索单元 {}：初拉力必须 > 0", c.member));
+                return Err(trf!(
+                    "cable element {}: pretension must be > 0",
+                    "索单元 {}：初拉力必须 > 0",
+                    c.member
+                ));
             }
         }
         for p in &self.pretensions {
             if !members.contains(&p.member) || !cases.contains(&p.case) {
-                return Err(trf!("pretension load on element {} / case #{} is dangling", "单元 {} / 工况 #{} 上的初拉力荷载悬空（引用无效）", p.member, p.case));
+                return Err(trf!(
+                    "pretension load on element {} / case #{} is dangling",
+                    "单元 {} / 工况 #{} 上的初拉力荷载悬空（引用无效）",
+                    p.member,
+                    p.case
+                ));
             }
             if !p.force.is_finite() {
                 return Err("pretension load must be finite".into());
@@ -529,16 +577,33 @@ impl CableData {
         if n.cases.iter().any(|c| !cases.contains(c)) {
             return Err("nonlinear analysis references a missing load case".into());
         }
-        if !(1..=1000).contains(&n.load_steps) || !(1..=1000).contains(&n.max_iterations) || !(n.tolerance > 0.0 && n.tolerance < 1.0) {
-            return Err("nonlinear control: load steps / iterations 1..1000, 0 < tolerance < 1".into());
+        if !(1..=1000).contains(&n.load_steps)
+            || !(1..=1000).contains(&n.max_iterations)
+            || !(n.tolerance > 0.0 && n.tolerance < 1.0)
+        {
+            return Err(
+                "nonlinear control: load steps / iterations 1..1000, 0 < tolerance < 1".into(),
+            );
         }
         for u in &self.ulf {
             let k = u.unknowns.len();
             if u.weights.len() != k || u.lower.len() != k || u.upper.len() != k {
-                return Err(trf!("unknown load factor '{}': inconsistent factor data", "未知荷载系数“{}”：系数数据不一致", u.name));
+                return Err(trf!(
+                    "unknown load factor '{}': inconsistent factor data",
+                    "未知荷载系数“{}”：系数数据不一致",
+                    u.name
+                ));
             }
-            if u.unknowns.iter().chain(u.base.iter().map(|(c, _)| c)).any(|c| !cases.contains(c)) {
-                return Err(trf!("unknown load factor '{}' references a missing load case", "未知荷载系数“{}”引用了不存在的荷载工况", u.name));
+            if u.unknowns
+                .iter()
+                .chain(u.base.iter().map(|(c, _)| c))
+                .any(|c| !cases.contains(c))
+            {
+                return Err(trf!(
+                    "unknown load factor '{}' references a missing load case",
+                    "未知荷载系数“{}”引用了不存在的荷载工况",
+                    u.name
+                ));
             }
             for c in &u.constraints {
                 let ok = match c.kind {
@@ -547,7 +612,12 @@ impl CableData {
                     _ => false,
                 };
                 if !ok || c.comp > 5 || c.bound > 3 {
-                    return Err(trf!("unknown load factor '{}': constraint '{}' is invalid", "未知荷载系数“{}”：约束条件“{}”无效", u.name, c.name));
+                    return Err(trf!(
+                        "unknown load factor '{}': constraint '{}' is invalid",
+                        "未知荷载系数“{}”：约束条件“{}”无效",
+                        u.name,
+                        c.name
+                    ));
                 }
             }
         }
@@ -628,14 +698,22 @@ impl EditModel {
 
     /// Reference tension of a cable for the Ernst modulus (N).
     pub fn cable_reference_tension(&self, m: &EditMember, def: &CableDef) -> f64 {
-        let Some((a, b)) = self.member_geometry(m) else { return 0.0 };
+        let Some((a, b)) = self.member_geometry(m) else {
+            return 0.0;
+        };
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let lh = (d[0] * d[0] + d[1] * d[1]).sqrt(); // horizontal (X–Y) projection
         let ea = m.section.E() * m.section.area();
         match def.kind {
             0 => def.value,
-            1 => if lh > 1e-9 { def.value * l / lh } else { def.value },
+            1 => {
+                if lh > 1e-9 {
+                    def.value * l / lh
+                } else {
+                    def.value
+                }
+            }
             _ => (ea * (l - def.value) / def.value).max(0.0),
         }
     }
@@ -646,7 +724,9 @@ impl EditModel {
         if !def.ernst {
             return e;
         }
-        let Some((a, b)) = self.member_geometry(m) else { return e };
+        let Some((a, b)) = self.member_geometry(m) else {
+            return e;
+        };
         let lh = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
         let t = self.cable_reference_tension(m, def);
         ernst_modulus(e, m.density * self.gravity(), lh, t / m.section.area())
@@ -679,7 +759,11 @@ impl EditModel {
             }
             let mut any = false;
             let mut all_cable = true;
-            for m in self.members().iter().filter(|m| m.node_i == n.id || m.node_j == n.id) {
+            for m in self
+                .members()
+                .iter()
+                .filter(|m| m.node_i == n.id || m.node_j == n.id)
+            {
                 any = true;
                 if c.element(m.id.0).is_none() {
                     all_cable = false;
@@ -700,10 +784,19 @@ impl EditModel {
     /// rotations (Civil NX singularity auto-constraint).  A nodal load along
     /// a restrained axis goes into the reaction.
     pub fn cable_only_free_axes(&self, nid: NodeId) -> Vec<usize> {
-        let pos = |id: NodeId| self.nodes().iter().find(|n| n.id == id).map(|n| [n.x, n.y, n.z]);
+        let pos = |id: NodeId| {
+            self.nodes()
+                .iter()
+                .find(|n| n.id == id)
+                .map(|n| [n.x, n.y, n.z])
+        };
         let Some(p) = pos(nid) else { return Vec::new() };
         let mut used = [false; 3];
-        for m in self.members().iter().filter(|m| m.node_i == nid || m.node_j == nid) {
+        for m in self
+            .members()
+            .iter()
+            .filter(|m| m.node_i == nid || m.node_j == nid)
+        {
             let other = if m.node_i == nid { m.node_j } else { m.node_i };
             let Some(q) = pos(other) else { continue };
             let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
@@ -737,7 +830,12 @@ impl EditModel {
     }
 
     /// Unstressed length of a cable for the nonlinear analysis.
-    pub fn cable_unstressed_length(&self, m: &EditMember, def: &CableDef, catenary: bool) -> Result<f64, String> {
+    pub fn cable_unstressed_length(
+        &self,
+        m: &EditMember,
+        def: &CableDef,
+        catenary: bool,
+    ) -> Result<f64, String> {
         let (a, b) = self.member_geometry(m).ok_or("cable nodes missing")?;
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
@@ -771,37 +869,64 @@ impl EditModel {
         let mut out = CableResults::default();
         for &case in &ctl.cases {
             let cid = LoadCaseId(case);
-            let name = self.load_case(cid).map(|x| x.name.clone()).ok_or("nonlinear case missing")?;
+            let name = self
+                .load_case(cid)
+                .map(|x| x.name.clone())
+                .ok_or("nonlinear case missing")?;
             let mut cables = Vec::new();
             let mut ids = Vec::new();
             for def in &c.elements {
-                let m = self.member(MemberId(def.member)).ok_or("cable element missing")?;
+                let m = self
+                    .member(MemberId(def.member))
+                    .ok_or("cable element missing")?;
                 let mut l0 = self.cable_unstressed_length(m, def, ctl.catenary)?;
                 let ea = m.section.E() * m.section.area();
                 let (a, b) = self.member_geometry(m).ok_or("cable nodes missing")?;
-                let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
-                let tp: f64 = c.pretensions.iter().filter(|p| p.case == case && p.member == def.member).map(|p| p.force).sum();
+                let l =
+                    ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+                let tp: f64 = c
+                    .pretensions
+                    .iter()
+                    .filter(|p| p.case == case && p.member == def.member)
+                    .map(|p| p.force)
+                    .sum();
                 l0 -= tp * l / ea;
                 if !(l0 > 0.0) {
-                    return Err(trf!("cable element {}: pretension load exceeds its length", "索单元 {}：初拉力荷载超过其长度", def.member));
+                    return Err(trf!(
+                        "cable element {}: pretension load exceeds its length",
+                        "索单元 {}：初拉力荷载超过其长度",
+                        def.member
+                    ));
                 }
                 let self_weight = self.load_case(cid).is_some_and(|x| x.self_weight);
                 cables.push(CableElement3D {
                     node_i: node_index(m.node_i).ok_or("node")?,
                     node_j: node_index(m.node_j).ok_or("node")?,
                     ea,
-                    w: if self_weight { m.density * self.gravity() * m.section.area() } else { 0.0 },
+                    w: if self_weight {
+                        m.density * self.gravity() * m.section.area()
+                    } else {
+                        0.0
+                    },
                     l0,
-                    formulation: if ctl.catenary { CableFormulation::Catenary } else { CableFormulation::Truss },
+                    formulation: if ctl.catenary {
+                        CableFormulation::Catenary
+                    } else {
+                        CableFormulation::Truss
+                    },
                 });
                 ids.push(def.member);
             }
             // Beam model: the model without its cable elements.
             let mut beams = self.clone();
             for id in &ids {
-                beams.delete_member(MemberId(*id)).map_err(|e| e.message())?;
+                beams
+                    .delete_member(MemberId(*id))
+                    .map_err(|e| e.message())?;
             }
-            let fm = beams.to_frame_model_for_case(cid).map_err(|e| e.message())?;
+            let fm = beams
+                .to_frame_model_for_case(cid)
+                .map_err(|e| e.message())?;
             let opts = CableNlOptions {
                 load_steps: ctl.load_steps,
                 max_iterations: ctl.max_iterations,
@@ -809,7 +934,8 @@ impl EditModel {
                 beam_geometric: ctl.beam_geometric,
                 vertical_axis: crate::edit_model::VERTICAL_AXIS,
             };
-            let r = solve_cable_nonlinear(&fm, &cables, &opts).map_err(|e| trf!("nonlinear case '{name}': {e}", "非线性工况“{name}”：{e}"))?;
+            let r = solve_cable_nonlinear(&fm, &cables, &opts)
+                .map_err(|e| trf!("nonlinear case '{name}': {e}", "非线性工况“{name}”：{e}"))?;
             // Full-model result in model member order.
             let mut res = r.result.clone();
             let mut forces = Vec::with_capacity(self.members().len());
@@ -827,7 +953,10 @@ impl EditModel {
                     forces.push(r.result.member_end_forces[bi]);
                     bi += 1;
                 }
-                nodes.push((node_index(m.node_i).unwrap_or(0), node_index(m.node_j).unwrap_or(0)));
+                nodes.push((
+                    node_index(m.node_i).unwrap_or(0),
+                    node_index(m.node_j).unwrap_or(0),
+                ));
                 refs.push(m.ref_vec);
             }
             res.member_end_forces = forces;
@@ -857,12 +986,18 @@ impl EditModel {
         match c.kind {
             0 | 2 => {
                 let ni = self.nodes().iter().position(|n| n.id.0 == c.id)?;
-                let v = if c.kind == 0 { &r.displacements } else { &r.reactions };
+                let v = if c.kind == 0 {
+                    &r.displacements
+                } else {
+                    &r.reactions
+                };
                 v.get(ni * 6 + comp).copied()
             }
             1 => {
                 let mi = self.member_index(MemberId(c.id))?;
-                r.member_end_forces.get(mi).map(|f| f[if c.j_end { 6 } else { 0 } + comp])
+                r.member_end_forces
+                    .get(mi)
+                    .map(|f| f[if c.j_end { 6 } else { 0 } + comp])
             }
             3 => {
                 let mi = self.member_index(MemberId(c.id))?;
@@ -873,15 +1008,33 @@ impl EditModel {
     }
 
     /// Influence matrix of a ULF group from the linear case results.
-    pub fn ulf_influence(&self, def: &UlfDef, cases: &[crate::app_state::CaseResult]) -> Result<UlfInfluence, String> {
+    pub fn ulf_influence(
+        &self,
+        def: &UlfDef,
+        cases: &[crate::app_state::CaseResult],
+    ) -> Result<UlfInfluence, String> {
         if def.unknowns.is_empty() {
             return Err("no unknown load cases".into());
         }
         if def.constraints.is_empty() {
             return Err("no constraints".into());
         }
-        let res = |c: u32| cases.iter().find(|r| r.case.0 == c).map(|r| &r.result).ok_or(trf!("load case #{c} has no result", "荷载工况 #{c} 没有结果"));
-        let mut inf = UlfInfluence { names: Vec::new(), base: Vec::new(), coeffs: Vec::new(), bounds: Vec::new() };
+        let res = |c: u32| {
+            cases
+                .iter()
+                .find(|r| r.case.0 == c)
+                .map(|r| &r.result)
+                .ok_or(trf!(
+                    "load case #{c} has no result",
+                    "荷载工况 #{c} 没有结果"
+                ))
+        };
+        let mut inf = UlfInfluence {
+            names: Vec::new(),
+            base: Vec::new(),
+            coeffs: Vec::new(),
+            bounds: Vec::new(),
+        };
         for c in &def.constraints {
             let mut base = 0.0;
             for (case, f) in &def.base {
@@ -890,7 +1043,10 @@ impl EditModel {
             let coeffs = def
                 .unknowns
                 .iter()
-                .map(|u| self.ulf_response(res(*u)?, c).ok_or_else(|| "bad constraint".to_string()))
+                .map(|u| {
+                    self.ulf_response(res(*u)?, c)
+                        .ok_or_else(|| "bad constraint".to_string())
+                })
                 .collect::<Result<Vec<f64>, String>>()?;
             inf.bounds.push(match c.bound {
                 0 => UlfBound::Equal(c.v1),
@@ -907,20 +1063,41 @@ impl EditModel {
 
     /// Solve an Unknown Load Factor group from the linear case results
     /// (objective [`UlfDef::objective`]).
-    pub fn run_ulf(&self, def: &UlfDef, cases: &[crate::app_state::CaseResult]) -> Result<UlfOutcome, String> {
+    pub fn run_ulf(
+        &self,
+        def: &UlfDef,
+        cases: &[crate::app_state::CaseResult],
+    ) -> Result<UlfOutcome, String> {
         let inf = self.ulf_influence(def, cases)?;
         let cons: Vec<UlfConstraint> = inf
             .base
             .iter()
             .zip(&inf.coeffs)
             .zip(&inf.bounds)
-            .map(|((b, c), bd)| UlfConstraint { base: *b, coeffs: c.clone(), bound: *bd })
+            .map(|((b, c), bd)| UlfConstraint {
+                base: *b,
+                coeffs: c.clone(),
+                bound: *bd,
+            })
             .collect();
-        let bounds: Vec<(Option<f64>, Option<f64>)> = def.lower.iter().copied().zip(def.upper.iter().copied()).collect();
-        let s = solve_ulf(ulf_objective(def.objective), &def.weights, &bounds, &cons).map_err(|e| format!("{e}"))?;
+        let bounds: Vec<(Option<f64>, Option<f64>)> = def
+            .lower
+            .iter()
+            .copied()
+            .zip(def.upper.iter().copied())
+            .collect();
+        let s = solve_ulf(ulf_objective(def.objective), &def.weights, &bounds, &cons)
+            .map_err(|e| format!("{e}"))?;
         Ok(UlfOutcome {
-            factors: def.unknowns.iter().copied().zip(s.factors.iter().copied()).collect(),
-            responses: (0..inf.names.len()).map(|i| (inf.names[i].clone(), s.responses[i], inf.bound_text(i))).collect(),
+            factors: def
+                .unknowns
+                .iter()
+                .copied()
+                .zip(s.factors.iter().copied())
+                .collect(),
+            responses: (0..inf.names.len())
+                .map(|i| (inf.names[i].clone(), s.responses[i], inf.bound_text(i)))
+                .collect(),
             objective: s.objective,
         })
     }
@@ -931,21 +1108,46 @@ impl EditModel {
         let w = |i: usize| def.weights.get(i).copied().unwrap_or(1.0);
         let objective = match def.objective {
             1 => x.iter().enumerate().map(|(i, x)| w(i) * x.abs()).sum(),
-            2 => x.iter().enumerate().map(|(i, x)| w(i) * x.abs()).fold(0.0, f64::max),
+            2 => x
+                .iter()
+                .enumerate()
+                .map(|(i, x)| w(i) * x.abs())
+                .fold(0.0, f64::max),
             _ => x.iter().enumerate().map(|(i, x)| w(i) * x * x).sum(),
         };
         UlfOutcome {
-            factors: def.unknowns.iter().copied().zip(x.iter().copied()).collect(),
-            responses: (0..inf.names.len()).map(|i| (inf.names[i].clone(), v[i], inf.bound_text(i))).collect(),
+            factors: def
+                .unknowns
+                .iter()
+                .copied()
+                .zip(x.iter().copied())
+                .collect(),
+            responses: (0..inf.names.len())
+                .map(|i| (inf.names[i].clone(), v[i], inf.bound_text(i)))
+                .collect(),
             objective,
         }
     }
 
     /// Create a load combination `base + Σ xᵢ·unknownᵢ` from a ULF outcome.
-    pub fn ulf_combination(&mut self, def: &UlfDef, out: &UlfOutcome) -> Result<LoadCaseId, EditError> {
+    pub fn ulf_combination(
+        &mut self,
+        def: &UlfDef,
+        out: &UlfOutcome,
+    ) -> Result<LoadCaseId, EditError> {
         let id = self.add_load_combination(&format!("{} (ULF)", def.name))?;
-        let mut terms: Vec<ComboTerm> = def.base.iter().map(|(c, f)| ComboTerm { case: LoadCaseId(*c), factor: *f }).collect();
-        terms.extend(out.factors.iter().map(|(c, f)| ComboTerm { case: LoadCaseId(*c), factor: *f }));
+        let mut terms: Vec<ComboTerm> = def
+            .base
+            .iter()
+            .map(|(c, f)| ComboTerm {
+                case: LoadCaseId(*c),
+                factor: *f,
+            })
+            .collect();
+        terms.extend(out.factors.iter().map(|(c, f)| ComboTerm {
+            case: LoadCaseId(*c),
+            factor: *f,
+        }));
         self.set_combination_terms(id, terms)?;
         Ok(id)
     }
@@ -965,7 +1167,12 @@ impl EditModel {
 
 // ── Wizards ──────────────────────────────────────────────────────────────
 
-fn set_section(m: &mut EditModel, id: MemberId, s: &[f64; 6], density: f64) -> Result<(), EditError> {
+fn set_section(
+    m: &mut EditModel,
+    id: MemberId,
+    s: &[f64; 6],
+    density: f64,
+) -> Result<(), EditError> {
     m.set_member_section(id, s[0], s[1], s[2], s[3], s[4], s[5])?;
     m.set_member_density(id, density)
 }
@@ -986,7 +1193,9 @@ fn set_section(m: &mut EditModel, id: MemberId, s: &[f64; 6], density: f64) -> R
 pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError> {
     let n = p.cables;
     if !(1..=40).contains(&n) || !(p.side_span > 0.0 && p.main_span > 0.0 && p.pylon_height > 0.0) {
-        return Err(op("cable-stayed wizard: spans, pylon height > 0 and 1–40 cables per side"));
+        return Err(op(
+            "cable-stayed wizard: spans, pylon height > 0 and 1–40 cables per side",
+        ));
     }
     let mut m = EditModel::new();
     let total = 2.0 * p.side_span + p.main_span;
@@ -997,8 +1206,15 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
     let ns = (n + 1) as f64;
     let mut xs: Vec<f64> = (0..=n + 1).map(|k| p.side_span * k as f64 / ns).collect();
     xs.extend((1..=2 * n).map(|k| px1 + p.main_span * k as f64 / (2 * n) as f64));
-    xs.extend((1..=n + 1).map(|k| px2 + p.side_span * k as f64 / ns).collect::<Vec<_>>());
-    let deck: Vec<NodeId> = xs.iter().map(|&x| m.add_node(x, 0.0, 0.0)).collect::<Result<_, _>>()?;
+    xs.extend(
+        (1..=n + 1)
+            .map(|k| px2 + p.side_span * k as f64 / ns)
+            .collect::<Vec<_>>(),
+    );
+    let deck: Vec<NodeId> = xs
+        .iter()
+        .map(|&x| m.add_node(x, 0.0, 0.0))
+        .collect::<Result<_, _>>()?;
     let mut deck_el = Vec::new();
     for w in deck.windows(2) {
         let id = m.add_member(w[0], w[1])?;
@@ -1008,7 +1224,11 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
     // Pylon anchor heights (index 0 = lowest cable, n-1 = outermost).
     let anchor_h: Vec<f64> = (0..n)
         .map(|k| {
-            let t = if n == 1 { 1.0 } else { k as f64 / (n - 1) as f64 };
+            let t = if n == 1 {
+                1.0
+            } else {
+                k as f64 / (n - 1) as f64
+            };
             if p.layout == 0 {
                 p.pylon_height - p.fan_zone * (1.0 - t)
             } else {
@@ -1043,9 +1263,23 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
         // cable pair (mechanism).
         let di = xs.iter().position(|x| (x - px).abs() < 1e-9).unwrap_or(0);
         // Free (bearing) rotation: Ry = in-plane bending of the deck.
-        m.set_support(deck[di], SupportSpec::custom([Some(0.0), Some(0.0), Some(0.0), Some(0.0), p.deck_pylon_fixed.then_some(0.0), Some(0.0)]))?;
+        m.set_support(
+            deck[di],
+            SupportSpec::custom([
+                Some(0.0),
+                Some(0.0),
+                Some(0.0),
+                Some(0.0),
+                p.deck_pylon_fixed.then_some(0.0),
+                Some(0.0),
+            ]),
+        )?;
         for k in 0..n {
-            let anchor = at.iter().find(|(h, _)| (h - anchor_h[k]).abs() < 1e-6).map(|x| x.1).unwrap_or(prev);
+            let anchor = at
+                .iter()
+                .find(|(h, _)| (h - anchor_h[k]).abs() < 1e-6)
+                .map(|x| x.1)
+                .unwrap_or(prev);
             // Outward k: deck index offset (k + 1) from the pylon.
             for (side, sgn) in [(0usize, -1i64), (1, 1)] {
                 let idx = di as i64 + sgn * (k as i64 + 1);
@@ -1062,7 +1296,10 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
         }
     }
     for end in [deck[0], *deck.last().unwrap()] {
-        m.set_support(end, SupportSpec::custom([None, Some(0.0), Some(0.0), Some(0.0), None, None]))?;
+        m.set_support(
+            end,
+            SupportSpec::custom([None, Some(0.0), Some(0.0), Some(0.0), None, None]),
+        )?;
     }
     let dl = m.load_cases()[0].id;
     m.rename_load_case(dl, "DL")?;
@@ -1074,7 +1311,11 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
     }
     let mut pt_cases = Vec::new();
     for g in 0..2 * n {
-        let name = if g < n { format!("PT-S{}", g + 1) } else { format!("PT-M{}", g - n + 1) };
+        let name = if g < n {
+            format!("PT-S{}", g + 1)
+        } else {
+            format!("PT-M{}", g - n + 1)
+        };
         pt_cases.push(m.add_load_case(&name)?);
     }
     m.set_active_case(dl)?;
@@ -1088,24 +1329,63 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
     let tol = p.ulf_side_tolerance;
     let mut cons = Vec::new();
     for k in 0..n {
-        cons.push(UlfConstraintDef { name: format!("dz main {}", k + 1), kind: 0, id: deck[di1 + k + 1].0, comp: 2, bound: 0, ..Default::default() });
+        cons.push(UlfConstraintDef {
+            name: format!("dz main {}", k + 1),
+            kind: 0,
+            id: deck[di1 + k + 1].0,
+            comp: 2,
+            bound: 0,
+            ..Default::default()
+        });
     }
-    cons.push(UlfConstraintDef { name: "dx pylon top".into(), kind: 0, id: pylon_tops[0].0, comp: 0, bound: 0, ..Default::default() });
+    cons.push(UlfConstraintDef {
+        name: "dx pylon top".into(),
+        kind: 0,
+        id: pylon_tops[0].0,
+        comp: 0,
+        bound: 0,
+        ..Default::default()
+    });
     for k in 0..n {
-        cons.push(UlfConstraintDef { name: format!("dz side {}", k + 1), kind: 0, id: deck[di1 - (k + 1)].0, comp: 2, bound: 3, v1: -tol, v2: tol, ..Default::default() });
+        cons.push(UlfConstraintDef {
+            name: format!("dz side {}", k + 1),
+            kind: 0,
+            id: deck[di1 - (k + 1)].0,
+            comp: 2,
+            bound: 3,
+            v1: -tol,
+            v2: tol,
+            ..Default::default()
+        });
     }
     for e in cable_groups.iter().flatten() {
-        cons.push(UlfConstraintDef { name: format!("T cable {}", e.0), kind: 3, id: e.0, bound: 2, v1: p.ulf_min_cable_force, ..Default::default() });
+        cons.push(UlfConstraintDef {
+            name: format!("T cable {}", e.0),
+            kind: 3,
+            id: e.0,
+            bound: 2,
+            v1: p.ulf_min_cable_force,
+            ..Default::default()
+        });
     }
     let pinput = p.clone();
     m.edit_loads(|l| {
         let c = &mut l.cable;
         for &e in &cable_ids {
-            c.elements.push(CableDef { member: e.0, kind: 0, value: 2.0e6, ernst: true });
+            c.elements.push(CableDef {
+                member: e.0,
+                kind: 0,
+                value: 2.0e6,
+                ernst: true,
+            });
         }
         for (g, ids) in cable_groups.iter().enumerate() {
             for e in ids {
-                c.pretensions.push(PretensionLoad { case: pt_cases[g].0, member: e.0, force: pinput.unit_pretension });
+                c.pretensions.push(PretensionLoad {
+                    case: pt_cases[g].0,
+                    member: e.0,
+                    force: pinput.unit_pretension,
+                });
             }
         }
         let k = pt_cases.len();
@@ -1125,19 +1405,31 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
             // with cable group k (both sides, both pylons) and its PT cases.
             let st = &mut l.stage;
             let pylon_and_root: Vec<u32> = Vec::new();
-            st.structure_groups.push(crate::stage::NamedGroup { name: "Pylons".into(), ids: pylon_and_root });
-            st.load_groups.push(crate::stage::LoadGroup { name: "DL".into(), cases: vec![dl.0] });
+            st.structure_groups.push(crate::stage::NamedGroup {
+                name: "Pylons".into(),
+                ids: pylon_and_root,
+            });
+            st.load_groups.push(crate::stage::LoadGroup {
+                name: "DL".into(),
+                cases: vec![dl.0],
+            });
             let mut stages = vec![crate::stage::StageDef {
                 name: "CS0 pylons".into(),
                 duration: 10.0,
-                elements_on: vec![crate::stage::GroupActivation { group: "Pylons".into(), age: 28.0 }],
+                elements_on: vec![crate::stage::GroupActivation {
+                    group: "Pylons".into(),
+                    age: 28.0,
+                }],
                 boundaries_on: Vec::new(),
                 loads_on: vec!["DL".into()],
                 ..Default::default()
             }];
             for k in 0..n {
                 let gname = format!("Seg{}", k + 1);
-                st.structure_groups.push(crate::stage::NamedGroup { name: gname.clone(), ids: Vec::new() });
+                st.structure_groups.push(crate::stage::NamedGroup {
+                    name: gname.clone(),
+                    ids: Vec::new(),
+                });
                 st.load_groups.push(crate::stage::LoadGroup {
                     name: format!("PT{}", k + 1),
                     cases: vec![pt_cases[k].0, pt_cases[n + k].0],
@@ -1145,13 +1437,24 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
                 stages.push(crate::stage::StageDef {
                     name: format!("CS{} segment + cables {}", k + 1, k + 1),
                     duration: 7.0,
-                    elements_on: vec![crate::stage::GroupActivation { group: gname, age: 28.0 }],
+                    elements_on: vec![crate::stage::GroupActivation {
+                        group: gname,
+                        age: 28.0,
+                    }],
                     loads_on: vec![format!("PT{}", k + 1)],
                     ..Default::default()
                 });
             }
-            st.load_groups.push(crate::stage::LoadGroup { name: "SIDL".into(), cases: vec![sidl.0] });
-            stages.push(crate::stage::StageDef { name: "CS final SIDL".into(), duration: 30.0, loads_on: vec!["SIDL".into()], ..Default::default() });
+            st.load_groups.push(crate::stage::LoadGroup {
+                name: "SIDL".into(),
+                cases: vec![sidl.0],
+            });
+            stages.push(crate::stage::StageDef {
+                name: "CS final SIDL".into(),
+                duration: 30.0,
+                loads_on: vec!["SIDL".into()],
+                ..Default::default()
+            });
             st.stages = stages;
             st.control.creep = false;
             st.control.shrinkage = false;
@@ -1166,7 +1469,9 @@ pub fn cable_stayed_wizard(p: &CableStayedInput) -> Result<EditModel, EditError>
             .iter()
             .filter(|e| {
                 let (a, b) = (m.node(e.node_i).unwrap(), m.node(e.node_j).unwrap());
-                (a.x - b.x).abs() < 1e-9 && (a.z - b.z).abs() < 1e-9 && cable_ids.iter().all(|c| *c != e.id)
+                (a.x - b.x).abs() < 1e-9
+                    && (a.z - b.z).abs() < 1e-9
+                    && cable_ids.iter().all(|c| *c != e.id)
             })
             .map(|e| e.id.0)
             .collect();
@@ -1235,20 +1540,28 @@ pub fn suspension_form(p: &SuspensionInput) -> Result<(f64, Vec<f64>, Vec<f64>, 
     let wc = p.cable_density * G * p.cable_area;
     let p_h = deck_line_load(p) * s;
     let loads: Vec<(f64, f64)> = hx.iter().map(|&x| (x, p_h)).collect();
-    let (mut h, mut ys) = funicular_shape(p.main_span, 0.0, wc, &loads, p.main_span / 2.0, p.sag, &xs).map_err(|e| e.to_string())?;
+    let (mut h, mut ys) =
+        funicular_shape(p.main_span, 0.0, wc, &loads, p.main_span / 2.0, p.sag, &xs)
+            .map_err(|e| e.to_string())?;
     for _ in 0..p.arc_weight_iterations {
         // Cable weight per arc length lumped at the hanger points.
         let mut ld = loads.clone();
         for (k, l) in ld.iter_mut().enumerate() {
             let i = k + 1;
-            let arc = |a: usize, b: usize| ((xs[b] - xs[a]).powi(2) + (ys[b] - ys[a]).powi(2)).sqrt();
+            let arc =
+                |a: usize, b: usize| ((xs[b] - xs[a]).powi(2) + (ys[b] - ys[a]).powi(2)).sqrt();
             l.1 += wc * 0.5 * (arc(i - 1, i) + arc(i, i + 1));
         }
-        let (h2, y2) = funicular_shape(p.main_span, 0.0, 0.0, &ld, p.main_span / 2.0, p.sag, &xs).map_err(|e| e.to_string())?;
+        let (h2, y2) = funicular_shape(p.main_span, 0.0, 0.0, &ld, p.main_span / 2.0, p.sag, &xs)
+            .map_err(|e| e.to_string())?;
         h = h2;
         ys = y2;
     }
-    let side_sag = if p.side_span > 0.0 { wc * p.side_span * p.side_span / (8.0 * h) } else { 0.0 };
+    let side_sag = if p.side_span > 0.0 {
+        wc * p.side_span * p.side_span / (8.0 * h)
+    } else {
+        0.0
+    };
     Ok((h, xs, ys, side_sag))
 }
 
@@ -1280,7 +1593,10 @@ pub fn suspension_wizard(p: &SuspensionInput) -> Result<EditModel, EditError> {
         let ns = (p.side_span / p.hanger_spacing).round().max(1.0) as usize;
         deck_x.extend((1..=ns).map(|k| p.main_span + p.side_span * k as f64 / ns as f64));
     }
-    let deck: Vec<NodeId> = deck_x.iter().map(|&x| m.add_node(x, 0.0, 0.0)).collect::<Result<_, _>>()?;
+    let deck: Vec<NodeId> = deck_x
+        .iter()
+        .map(|&x| m.add_node(x, 0.0, 0.0))
+        .collect::<Result<_, _>>()?;
     let mut deck_el = Vec::new();
     for w in deck.windows(2) {
         let e = m.add_member(w[0], w[1])?;
@@ -1288,7 +1604,10 @@ pub fn suspension_wizard(p: &SuspensionInput) -> Result<EditModel, EditError> {
         deck_el.push(e);
     }
     let di0 = deck_x.iter().position(|x| x.abs() < 1e-9).unwrap();
-    let di1 = deck_x.iter().position(|x| (x - p.main_span).abs() < 1e-9).unwrap();
+    let di1 = deck_x
+        .iter()
+        .position(|x| (x - p.main_span).abs() < 1e-9)
+        .unwrap();
     // Unsuspended side spans: simply supported girders (vertical-bending
     // hinge at the towers), so their hogging does not unload the hangers.
     if p.side_span > 0.0 {
@@ -1308,10 +1627,23 @@ pub fn suspension_wizard(p: &SuspensionInput) -> Result<EditModel, EditError> {
         }
         tops.push(t);
         let di = if k == 0 { di0 } else { di1 };
-        m.set_support(deck[di], SupportSpec::custom([if k == 0 { Some(0.0) } else { None }, Some(0.0), Some(0.0), Some(0.0), None, None]))?;
+        m.set_support(
+            deck[di],
+            SupportSpec::custom([
+                if k == 0 { Some(0.0) } else { None },
+                Some(0.0),
+                Some(0.0),
+                Some(0.0),
+                None,
+                None,
+            ]),
+        )?;
     }
     for end in [deck[0], *deck.last().unwrap()] {
-        m.set_support(end, SupportSpec::custom([None, Some(0.0), Some(0.0), Some(0.0), None, None]))?;
+        m.set_support(
+            end,
+            SupportSpec::custom([None, Some(0.0), Some(0.0), Some(0.0), None, None]),
+        )?;
     }
     // Main cable nodes at the hanger stations.
     let mut cab_nodes = vec![tops[0]];
@@ -1322,13 +1654,14 @@ pub fn suspension_wizard(p: &SuspensionInput) -> Result<EditModel, EditError> {
     let ea = p.cable_e * p.cable_area;
     let wc = p.cable_density * G * p.cable_area;
     let mut cables: Vec<(MemberId, u8, f64)> = Vec::new();
-    let mk_cable = |m: &mut EditModel, a: NodeId, b: NodeId, area: f64| -> Result<MemberId, EditError> {
-        let e = m.add_member(a, b)?;
-        let i = round_bar_inertia(area);
-        m.set_member_section(e, p.cable_e, p.cable_e / 2.6, area, i, i, 2.0 * i)?;
-        m.set_member_density(e, p.cable_density)?;
-        Ok(e)
-    };
+    let mk_cable =
+        |m: &mut EditModel, a: NodeId, b: NodeId, area: f64| -> Result<MemberId, EditError> {
+            let e = m.add_member(a, b)?;
+            let i = round_bar_inertia(area);
+            m.set_member_section(e, p.cable_e, p.cable_e / 2.6, area, i, i, 2.0 * i)?;
+            m.set_member_density(e, p.cable_density)?;
+            Ok(e)
+        };
     for w in cab_nodes.windows(2) {
         let e = mk_cable(&mut m, w[0], w[1], p.cable_area)?;
         cables.push((e, 1, h));
@@ -1358,7 +1691,12 @@ pub fn suspension_wizard(p: &SuspensionInput) -> Result<EditModel, EditError> {
     let _ = (ea, wc, side_sag);
     m.edit_loads(|l| {
         for (e, kind, v) in &cables {
-            l.cable.elements.push(CableDef { member: e.0, kind: *kind, value: *v, ernst: true });
+            l.cable.elements.push(CableDef {
+                member: e.0,
+                kind: *kind,
+                value: *v,
+                ernst: true,
+            });
         }
         l.cable.control.cases = vec![dl.0];
         l.cable.suspension = Some(pinput);
@@ -1376,4 +1714,3 @@ fn round_bar_inertia(a: f64) -> f64 {
 #[cfg(test)]
 #[path = "cable_tests.rs"]
 mod tests;
-

@@ -189,7 +189,8 @@ fn check_vec(v: Vec3, what: &str) -> Result<(), EditError> {
         Ok(())
     } else {
         Err(EditError::InvalidOperation(trf!(
-            "{what} must be finite", "{what} 必须为有限值"
+            "{what} must be finite",
+            "{what} 必须为有限值"
         )))
     }
 }
@@ -758,7 +759,12 @@ impl EditModel {
     /// using `nodes[k]` as the node at `ts[k]`.  The first piece keeps the
     /// original ID; end releases go to the outer ends; uniform loads are
     /// copied to every piece; point loads move to the piece containing them.
-    pub(super) fn split_member_at(&mut self, id: MemberId, ts: &[f64], nodes: &[NodeId]) -> Vec<MemberId> {
+    pub(super) fn split_member_at(
+        &mut self,
+        id: MemberId,
+        ts: &[f64],
+        nodes: &[NodeId],
+    ) -> Vec<MemberId> {
         let proto = self.member(id).unwrap().clone();
         let mut ends: Vec<NodeId> = vec![proto.node_i];
         ends.extend_from_slice(nodes);
@@ -846,7 +852,8 @@ impl EditModel {
                 .collect();
             if nodes.contains(&m.node_i) || nodes.contains(&m.node_j) {
                 return Err(EditError::InvalidOperation(trf!(
-                    "element M{} is too short to divide", "单元 M{} 太短，无法分割",
+                    "element M{} is too short to divide",
+                    "单元 M{} 太短，无法分割",
                     id.0
                 )));
             }

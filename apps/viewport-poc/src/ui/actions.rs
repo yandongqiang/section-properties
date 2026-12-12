@@ -46,11 +46,14 @@ impl ViewportApp {
         settings_path: std::path::PathBuf,
         settings_warning: Option<String>,
     ) -> Self {
-        let mut messages = vec![AppMessage::info(
-            tr("Application started. Select a model from the browser."),
-        )];
+        let mut messages = vec![AppMessage::info(tr(
+            "Application started. Select a model from the browser.",
+        ))];
         if let Some(warning) = settings_warning {
-            messages.push(AppMessage::warning(trf!("Settings: {warning}", "设置：{warning}")));
+            messages.push(AppMessage::warning(trf!(
+                "Settings: {warning}",
+                "设置：{warning}"
+            )));
         }
         Self {
             project: Project::empty(),
@@ -173,8 +176,10 @@ impl ViewportApp {
             snap: self.snap_prefs,
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
-            self.messages
-                .push(AppMessage::warning(trf!("Could not save settings: {e}", "无法保存设置：{e}")));
+            self.messages.push(AppMessage::warning(trf!(
+                "Could not save settings: {e}",
+                "无法保存设置：{e}"
+            )));
         }
         // Record the attempted value either way so a permanently failing save
         // does not retry on every subsequent frame.
@@ -289,8 +294,11 @@ impl ViewportApp {
         let name = preset.name().to_string();
         let m = preset.build_edit();
         self.project.load_model(name, m);
-        self.messages
-            .push(AppMessage::info(trf!("Loaded '{}'", "已加载 '{}'", viewport_poc::i18n::trs(preset.name()))));
+        self.messages.push(AppMessage::info(trf!(
+            "Loaded '{}'",
+            "已加载 '{}'",
+            viewport_poc::i18n::trs(preset.name())
+        )));
         self.project_path = None;
         self.saved_fingerprint = None;
         self.history.clear();
@@ -304,7 +312,8 @@ impl ViewportApp {
         self.scene_gen = self.scene_gen.wrapping_add(1);
         if let Some(ref model) = self.project.model {
             self.scene = Some(ViewportScene::from_edit_model(model));
-            self.plate_scene = std::sync::Arc::new(viewport_poc::scene::PlateScene::from_edit_model(model));
+            self.plate_scene =
+                std::sync::Arc::new(viewport_poc::scene::PlateScene::from_edit_model(model));
             if let Some(ref s) = self.scene {
                 let (min, max) = s.bounding_box();
                 // Refit, keeping the user's projection (ortho/perspective)
@@ -397,7 +406,6 @@ impl ViewportApp {
     pub(crate) fn set_standard_view(&mut self, view: StandardView) {
         self.camera.set_view(view);
     }
-
 
     // ── Phase P4: viewport interaction commands ────────────────────────
 
@@ -536,7 +544,11 @@ impl ViewportApp {
     pub(crate) fn invert_selection(&mut self) {
         let mut set = SelectionSet::default();
         let cur = &self.selected;
-        set.extend_states(self.visible_entities().into_iter().filter(|s| !cur.contains_state(*s)));
+        set.extend_states(
+            self.visible_entities()
+                .into_iter()
+                .filter(|s| !cur.contains_state(*s)),
+        );
         self.set_selection(set);
     }
 
@@ -556,7 +568,11 @@ impl ViewportApp {
     /// member whose **both** projected (section-cut clipped) endpoints fall
     /// inside, and every visible plate whose **all** projected corners fall
     /// inside.  Nodes are projected once and reused for members and plates.
-    pub(crate) fn region_hits(&self, region: &ScreenRegion, screen: [f64; 2]) -> Vec<SelectionState> {
+    pub(crate) fn region_hits(
+        &self,
+        region: &ScreenRegion,
+        screen: [f64; 2],
+    ) -> Vec<SelectionState> {
         self.region_hits_rule(region, screen, structural_model::select::RegionRule::Window)
     }
 
@@ -586,8 +602,11 @@ impl ViewportApp {
         };
         let pr = self.camera.projector(w, h);
         // Per node: Some(inside) when projectable, None otherwise.
-        let proj: Vec<Option<[f64; 2]>> =
-            scene.node_positions.iter().map(|&pos| pr.project(pos).map(|p| [p.x, p.y])).collect();
+        let proj: Vec<Option<[f64; 2]>> = scene
+            .node_positions
+            .iter()
+            .map(|&pos| pr.project(pos).map(|p| [p.x, p.y]))
+            .collect();
         let inside: Vec<Option<bool>> = proj.iter().map(|p| p.map(contains)).collect();
         for (i, &pos) in scene.node_positions.iter().enumerate() {
             let Some(&id) = scene.node_ids.get(i) else {
@@ -612,20 +631,36 @@ impl ViewportApp {
                 continue;
             };
             let hit = if !cut_active {
-                match (crossing, proj.get(ni).copied().flatten(), proj.get(nj).copied().flatten()) {
-                    (true, Some(a), Some(b)) => sel::segment_hits_region(a, b, rect, poly, contains),
-                    _ => rule.matches([inside.get(ni).copied().flatten(), inside.get(nj).copied().flatten()]),
+                match (
+                    crossing,
+                    proj.get(ni).copied().flatten(),
+                    proj.get(nj).copied().flatten(),
+                ) {
+                    (true, Some(a), Some(b)) => {
+                        sel::segment_hits_region(a, b, rect, poly, contains)
+                    }
+                    _ => rule.matches([
+                        inside.get(ni).copied().flatten(),
+                        inside.get(nj).copied().flatten(),
+                    ]),
                 }
             } else {
-                let (Some(&pi), Some(&pj)) = (scene.node_positions.get(ni), scene.node_positions.get(nj)) else {
+                let (Some(&pi), Some(&pj)) =
+                    (scene.node_positions.get(ni), scene.node_positions.get(nj))
+                else {
                     continue;
                 };
                 let Some((ca, cb)) = self.display.section_cut.clip_segment(pi, pj) else {
                     continue;
                 };
                 match (crossing, pr.project(ca), pr.project(cb)) {
-                    (true, Some(a), Some(b)) => sel::segment_hits_region([a.x, a.y], [b.x, b.y], rect, poly, contains),
-                    (_, a, b) => rule.matches([a.map(|p| contains([p.x, p.y])), b.map(|p| contains([p.x, p.y]))]),
+                    (true, Some(a), Some(b)) => {
+                        sel::segment_hits_region([a.x, a.y], [b.x, b.y], rect, poly, contains)
+                    }
+                    (_, a, b) => rule.matches([
+                        a.map(|p| contains([p.x, p.y])),
+                        b.map(|p| contains([p.x, p.y])),
+                    ]),
                 }
             };
             if hit {
@@ -639,14 +674,20 @@ impl ViewportApp {
                 continue;
             }
             if cut_active
-                && !corners
-                    .iter()
-                    .all(|&n| scene.node_positions.get(n).is_some_and(|&p| self.display.section_cut.keeps(p)))
+                && !corners.iter().all(|&n| {
+                    scene
+                        .node_positions
+                        .get(n)
+                        .is_some_and(|&p| self.display.section_cut.keeps(p))
+                })
             {
                 continue;
             }
             let screen_corners: Option<Vec<[f64; 2]>> = if crossing {
-                corners.iter().map(|&n| proj.get(n).copied().flatten()).collect()
+                corners
+                    .iter()
+                    .map(|&n| proj.get(n).copied().flatten())
+                    .collect()
             } else {
                 None
             };
@@ -662,7 +703,12 @@ impl ViewportApp {
     }
 
     /// Box / polygon selection combined by `mode`.
-    pub(crate) fn region_select(&mut self, region: &ScreenRegion, screen: [f64; 2], mode: CombineMode) {
+    pub(crate) fn region_select(
+        &mut self,
+        region: &ScreenRegion,
+        screen: [f64; 2],
+        mode: CombineMode,
+    ) {
         let hits = self.region_hits(region, screen);
         self.apply_selection_hits(mode, hits);
     }
@@ -748,22 +794,41 @@ impl ViewportApp {
         let Some(scene) = &self.scene else {
             return;
         };
-        let mut keep_nodes: std::collections::HashSet<NodeId> = self.selected.nodes().iter().copied().collect();
-        let keep_members: std::collections::HashSet<MemberId> = self.selected.members().iter().copied().collect();
-        let keep_plates: std::collections::HashSet<u32> = self.selected.plates().iter().map(|p| p.0).collect();
+        let mut keep_nodes: std::collections::HashSet<NodeId> =
+            self.selected.nodes().iter().copied().collect();
+        let keep_members: std::collections::HashSet<MemberId> =
+            self.selected.members().iter().copied().collect();
+        let keep_plates: std::collections::HashSet<u32> =
+            self.selected.plates().iter().map(|p| p.0).collect();
         for &m in &keep_members {
             if let Some(mi) = scene.member_index(m) {
                 let (a, b) = scene.member_nodes[mi];
-                keep_nodes.extend([scene.node_ids.get(a).copied(), scene.node_ids.get(b).copied()].into_iter().flatten());
+                keep_nodes.extend(
+                    [
+                        scene.node_ids.get(a).copied(),
+                        scene.node_ids.get(b).copied(),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
             }
         }
         for (k, corners) in self.plate_scene.plates.iter().enumerate() {
             if keep_plates.contains(&self.plate_scene.ids[k]) {
-                keep_nodes.extend(corners.iter().filter_map(|&n| scene.node_ids.get(n).copied()));
+                keep_nodes.extend(
+                    corners
+                        .iter()
+                        .filter_map(|&n| scene.node_ids.get(n).copied()),
+                );
             }
         }
-        let all = (scene.node_ids.as_slice(), scene.member_ids.as_slice(), self.plate_scene.ids.as_slice());
-        self.display.isolate_set(all, &keep_nodes, &keep_members, &keep_plates);
+        let all = (
+            scene.node_ids.as_slice(),
+            scene.member_ids.as_slice(),
+            self.plate_scene.ids.as_slice(),
+        );
+        self.display
+            .isolate_set(all, &keep_nodes, &keep_members, &keep_plates);
     }
 
     fn hide_others_node(&mut self, keep: NodeId) {
@@ -821,8 +886,11 @@ impl ViewportApp {
             Ok(()) => {
                 if candidate.revision() != model.revision() {
                     self.commit_edit(candidate, trf!("Move node N{}", "移动节点 N{}", id.0));
-                    self.messages
-                        .push(AppMessage::info(trf!("Updated node N{}", "已更新节点 N{}", id.0)));
+                    self.messages.push(AppMessage::info(trf!(
+                        "Updated node N{}",
+                        "已更新节点 N{}",
+                        id.0
+                    )));
                 }
             }
             Err(e) => self.messages.push(AppMessage::error(e.message())),
@@ -865,10 +933,11 @@ impl ViewportApp {
         }
         for nid in node_ids {
             if candidate.node(nid).is_some()
-                && let Ok(removed) = candidate.delete_node_cascade(nid) {
-                    n_nodes += 1;
-                    n_members += removed.len();
-                }
+                && let Ok(removed) = candidate.delete_node_cascade(nid)
+            {
+                n_nodes += 1;
+                n_members += removed.len();
+            }
         }
         let n_plates = plates_before - candidate.plates().plates.len();
         if n_nodes == 0 && n_members == 0 && n_plates == 0 {
@@ -876,8 +945,14 @@ impl ViewportApp {
         }
         let (label, msg) = if n_plates == 0 {
             (
-                trf!("Delete {n_nodes} node(s), {n_members} member(s)", "删除 {n_nodes} 个节点、{n_members} 个构件"),
-                trf!("Deleted {n_nodes} node(s) and {n_members} member(s)", "已删除 {n_nodes} 个节点和 {n_members} 个构件"),
+                trf!(
+                    "Delete {n_nodes} node(s), {n_members} member(s)",
+                    "删除 {n_nodes} 个节点、{n_members} 个构件"
+                ),
+                trf!(
+                    "Deleted {n_nodes} node(s) and {n_members} member(s)",
+                    "已删除 {n_nodes} 个节点和 {n_members} 个构件"
+                ),
             )
         } else {
             (
@@ -1103,11 +1178,17 @@ impl ViewportApp {
                     let msg = if spec.is_free() {
                         trf!("Cleared support at node N{}", "已清除节点 N{} 的支承", id.0)
                     } else {
-                        trf!("Applied {} support at node N{}", "已施加{}支承于节点 N{}", viewport_poc::i18n::trs(spec.label()), id.0)
+                        trf!(
+                            "Applied {} support at node N{}",
+                            "已施加{}支承于节点 N{}",
+                            viewport_poc::i18n::trs(spec.label()),
+                            id.0
+                        )
                     };
                     self.messages.push(AppMessage::info(msg));
                 } else {
-                    self.messages.push(AppMessage::info(tr("No changes to apply.")));
+                    self.messages
+                        .push(AppMessage::info(tr("No changes to apply.")));
                 }
                 Ok(())
             }
@@ -1150,11 +1231,16 @@ impl ViewportApp {
                     let msg = if load.is_zero() {
                         trf!("Cleared load at node N{}", "已清除节点 N{} 的荷载", id.0)
                     } else {
-                        trf!("Applied nodal load at node N{}", "已在节点 N{} 施加节点荷载", id.0)
+                        trf!(
+                            "Applied nodal load at node N{}",
+                            "已在节点 N{} 施加节点荷载",
+                            id.0
+                        )
                     };
                     self.messages.push(AppMessage::info(msg));
                 } else {
-                    self.messages.push(AppMessage::info(tr("No changes to apply.")));
+                    self.messages
+                        .push(AppMessage::info(tr("No changes to apply.")));
                 }
                 Ok(())
             }
@@ -1199,19 +1285,22 @@ impl ViewportApp {
             return Err(msg);
         }
         if let Some(pl) = point
-            && let Err(e) = candidate.add_member_point_load(id, pl) {
-                let msg = e.message();
-                self.messages.push(AppMessage::error(msg.clone()));
-                return Err(msg);
-            }
+            && let Err(e) = candidate.add_member_point_load(id, pl)
+        {
+            let msg = e.message();
+            self.messages.push(AppMessage::error(msg.clone()));
+            return Err(msg);
+        }
         if candidate.revision() != model.revision() {
             self.commit_edit(candidate, trf!("Member load M{}", "构件荷载 M{}", id.0));
             self.messages.push(AppMessage::info(trf!(
-                "Applied member load to M{}", "已对 M{} 施加构件荷载",
+                "Applied member load to M{}",
+                "已对 M{} 施加构件荷载",
                 id.0
             )));
         } else {
-            self.messages.push(AppMessage::info(tr("No changes to apply.")));
+            self.messages
+                .push(AppMessage::info(tr("No changes to apply.")));
         }
         Ok(())
     }
@@ -1236,7 +1325,10 @@ impl ViewportApp {
             Ok(()) => {
                 let changed = candidate.revision() != model.revision();
                 if changed {
-                    self.commit_edit(candidate, trf!("Reconnect member M{}", "重新连接构件 M{}", id.0));
+                    self.commit_edit(
+                        candidate,
+                        trf!("Reconnect member M{}", "重新连接构件 M{}", id.0),
+                    );
                 }
             }
             Err(e) => self.messages.push(AppMessage::error(e.message())),
@@ -1254,27 +1346,28 @@ impl ViewportApp {
     /// Reset the edit buffer to the current model values for a member.
     pub(crate) fn reset_member_edit(&mut self, id: MemberId) {
         if let Some(model) = &self.project.model
-            && let Some(member) = model.members().iter().find(|m| m.id == id) {
-                let sec = &member.section;
-                let load = model.member_uniform_load(id).copied().unwrap_or_default();
-                let point_loads = model.member_point_loads_for(id);
-                self.member_edit = MemberEditBuffer {
-                    member_id: Some(id),
-                    e: sec.E(),
-                    g: sec.G(),
-                    area: sec.area(),
-                    iy: sec.iy(),
-                    iz: sec.iz(),
-                    j: sec.j(),
-                    ref_x: member.ref_vec[0],
-                    ref_y: member.ref_vec[1],
-                    ref_z: member.ref_vec[2],
-                    load_qx: load.qx,
-                    load_qy: load.qy,
-                    load_qz: load.qz,
-                    point_loads,
-                };
-            }
+            && let Some(member) = model.members().iter().find(|m| m.id == id)
+        {
+            let sec = &member.section;
+            let load = model.member_uniform_load(id).copied().unwrap_or_default();
+            let point_loads = model.member_point_loads_for(id);
+            self.member_edit = MemberEditBuffer {
+                member_id: Some(id),
+                e: sec.E(),
+                g: sec.G(),
+                area: sec.area(),
+                iy: sec.iy(),
+                iz: sec.iz(),
+                j: sec.j(),
+                ref_x: member.ref_vec[0],
+                ref_y: member.ref_vec[1],
+                ref_z: member.ref_vec[2],
+                load_qx: load.qx,
+                load_qy: load.qy,
+                load_qz: load.qz,
+                point_loads,
+            };
+        }
     }
 
     /// Apply the edit buffer to the model for a member.
@@ -1338,10 +1431,14 @@ impl ViewportApp {
 
         if candidate.revision() != model.revision() {
             self.commit_edit(candidate, trf!("Edit member M{}", "编辑构件 M{}", id.0));
-            self.messages
-                .push(AppMessage::info(trf!("Applied changes to M{}", "已将修改应用到 M{}", id.0)));
+            self.messages.push(AppMessage::info(trf!(
+                "Applied changes to M{}",
+                "已将修改应用到 M{}",
+                id.0
+            )));
         } else {
-            self.messages.push(AppMessage::info(tr("No changes to apply.")));
+            self.messages
+                .push(AppMessage::info(tr("No changes to apply.")));
         }
     }
 
@@ -1352,12 +1449,15 @@ impl ViewportApp {
     pub(crate) fn run_solve(&mut self) {
         match self.project.solve() {
             Ok(()) => {
-                self.messages.push(AppMessage::info(tr("Analysis complete.")));
+                self.messages
+                    .push(AppMessage::info(tr("Analysis complete.")));
                 self.report_analysis_messages();
             }
             Err(e) => {
-                self.messages
-                    .push(AppMessage::error(trf!("Analysis failed: {e}", "分析失败：{e}")));
+                self.messages.push(AppMessage::error(trf!(
+                    "Analysis failed: {e}",
+                    "分析失败：{e}"
+                )));
             }
         }
     }
@@ -1368,17 +1468,27 @@ impl ViewportApp {
         if let Some(a) = self.project.analysis.as_ref() {
             // P10: compressed cables in linear analysis / tension-only log.
             for (warn, msg) in a.cable_linear.messages() {
-                self.messages.push(if warn { AppMessage::warning(msg) } else { AppMessage::info(msg) });
+                self.messages.push(if warn {
+                    AppMessage::warning(msg)
+                } else {
+                    AppMessage::info(msg)
+                });
             }
             if let Some(st) = a.dynamics.modal.as_ref().and_then(|m| m.sturm) {
                 let msg = trf!(
-                    "Sturm sequence check: {} eigenvalue(s) below {:.4e} rad\u{b2}/s\u{b2}, {} mode(s) found \u{2014} {}", "Sturm序列检查：{} 个特征值低于 {:.4e} rad²/s²，已求得 {} 阶振型 — {}",
+                    "Sturm sequence check: {} eigenvalue(s) below {:.4e} rad\u{b2}/s\u{b2}, {} mode(s) found \u{2014} {}",
+                    "Sturm序列检查：{} 个特征值低于 {:.4e} rad²/s²，已求得 {} 阶振型 — {}",
                     st.count,
                     st.shift,
                     st.found,
                     if st.passed() {
                         if st.retries > 0 {
-                            trf!("no mode missed after {} re-run(s) ({:?})", "经 {} 次重算后无遗漏振型 ({:?})", st.retries, st.method)
+                            trf!(
+                                "no mode missed after {} re-run(s) ({:?})",
+                                "经 {} 次重算后无遗漏振型 ({:?})",
+                                st.retries,
+                                st.method
+                            )
                         } else {
                             "no mode missed".to_string()
                         }
@@ -1395,7 +1505,8 @@ impl ViewportApp {
             if let Some(mv) = &a.moving {
                 for c in &mv.cases {
                     self.messages.push(AppMessage::info(trf!(
-                        "Moving load '{}': L0 = {:.2} m, \u{3bc} = {:.4}{}", "移动荷载 '{}'：L0 = {:.2} m, μ = {:.4}{}",
+                        "Moving load '{}': L0 = {:.2} m, \u{3bc} = {:.4}{}",
+                        "移动荷载 '{}'：L0 = {:.2} m, μ = {:.4}{}",
                         c.name,
                         c.l0,
                         c.mu,
@@ -1431,12 +1542,9 @@ impl ViewportApp {
     /// runtime revision counter.  This ensures that undoing back to the
     /// saved state correctly reports `dirty = false`.
     pub(crate) fn is_dirty(&self) -> bool {
-        self.project
-            .model
-            .as_ref()
-            .map_or(false, |m| {
-                self.saved_fingerprint != Some(m.fingerprint()) || self.snapview.views_dirty()
-            })
+        self.project.model.as_ref().map_or(false, |m| {
+            self.saved_fingerprint != Some(m.fingerprint()) || self.snapview.views_dirty()
+        })
     }
 
     /// Create a new empty model.
@@ -1451,7 +1559,8 @@ impl ViewportApp {
         self.saved_fingerprint = None;
         self.history.clear();
         self.snapview.reset_project(Default::default());
-        self.messages.push(AppMessage::info(tr("Created empty model.")));
+        self.messages
+            .push(AppMessage::info(tr("Created empty model.")));
     }
 
     /// The most recently known project path: the current one if set, else the
@@ -1485,7 +1594,8 @@ impl ViewportApp {
     fn no_path_message(action: &str) -> String {
         trf!(
             "No file path set \u{2014} enter a project file path in the \
-             \u{201c}Project file\u{201d} section of the left panel, then choose {action}.", "未设置文件路径 — 请在左侧面板“项目文件”区输入项目文件路径，然后选择{action}。"
+             \u{201c}Project file\u{201d} section of the left panel, then choose {action}.",
+            "未设置文件路径 — 请在左侧面板“项目文件”区输入项目文件路径，然后选择{action}。"
         )
     }
 
@@ -1547,11 +1657,13 @@ impl ViewportApp {
                 self.snapview.reset_project(loaded.views.clone());
                 self.remember_last_path(&path);
                 self.messages.push(AppMessage::info(trf!(
-                    "Project loaded from {}", "已从 {} 加载项目",
+                    "Project loaded from {}",
+                    "已从 {} 加载项目",
                     path.display()
                 )));
                 if converted {
-                    self.messages.push(AppMessage::info(viewport_poc::zup::notice()));
+                    self.messages
+                        .push(AppMessage::info(viewport_poc::zup::notice()));
                 }
                 if let Some(note) = axis_note {
                     self.messages.push(AppMessage::warning(note));
@@ -1658,13 +1770,15 @@ impl ViewportApp {
     /// Returns `true` on success.
     pub(crate) fn save_to_path(&mut self, path: &std::path::Path) -> bool {
         let Some(model) = self.project.model.as_ref() else {
-            self.messages.push(AppMessage::error(tr("No model to save.")));
+            self.messages
+                .push(AppMessage::error(tr("No model to save.")));
             return false;
         };
         let fp = model.fingerprint();
         // Capture the Section module's current definition alongside the model.
         let section = self.section_editor.def.clone();
-        let result = persistence::save_project_full(path, model, Some(&section), &self.snapview.named);
+        let result =
+            persistence::save_project_full(path, model, Some(&section), &self.snapview.named);
         match result {
             Ok(()) => {
                 self.snapview.mark_views_saved();
@@ -1672,8 +1786,11 @@ impl ViewportApp {
                 self.saved_fingerprint = Some(fp);
                 self.file_path_input = path.to_string_lossy().to_string();
                 self.remember_last_path(path);
-                self.messages
-                    .push(AppMessage::info(trf!("Saved to {}", "已保存到 {}", path.display())));
+                self.messages.push(AppMessage::info(trf!(
+                    "Saved to {}",
+                    "已保存到 {}",
+                    path.display()
+                )));
                 true
             }
             Err(e) => {
@@ -1700,7 +1817,8 @@ impl ViewportApp {
     /// Drop selected IDs that no longer exist in the model (after an edit /
     /// delete / undo), keeping the rest of the selection valid.
     pub(crate) fn validate_selection(&mut self) {
-        let plate_ids: std::collections::HashSet<u32> = self.plate_scene.ids.iter().copied().collect();
+        let plate_ids: std::collections::HashSet<u32> =
+            self.plate_scene.ids.iter().copied().collect();
         let retained: Option<SelectionSet> = self.scene.as_ref().map(|scene| {
             let mut set = self.selected.clone();
             set.retain(
@@ -1777,7 +1895,9 @@ impl ViewportApp {
             // within the 12 px pick radius.
             (None, None) => self
                 .pick_plate(mouse, screen)
-                .map_or(SelectionState::None, |id| SelectionState::Plate(PlateId(id))),
+                .map_or(SelectionState::None, |id| {
+                    SelectionState::Plate(PlateId(id))
+                }),
         }
     }
 
@@ -1865,8 +1985,12 @@ impl ViewportApp {
             Ok(id) => {
                 self.commit_edit(candidate, trf!("Add node N{}", "添加节点 N{}", id.0));
                 self.messages.push(AppMessage::info(trf!(
-                    "Added node N{} at ({}, {}, {})", "已添加节点 N{}，位于 ({}, {}, {})",
-                    id.0, x, y, z
+                    "Added node N{} at ({}, {}, {})",
+                    "已添加节点 N{}，位于 ({}, {}, {})",
+                    id.0,
+                    x,
+                    y,
+                    z
                 )));
                 self.new_node_x.clear();
                 self.new_node_y.clear();
@@ -1881,14 +2005,16 @@ impl ViewportApp {
         let ni: u32 = match self.new_member_i.trim().parse() {
             Ok(v) => v,
             Err(_) => {
-                self.messages.push(AppMessage::error(tr("Invalid node i ID")));
+                self.messages
+                    .push(AppMessage::error(tr("Invalid node i ID")));
                 return;
             }
         };
         let nj: u32 = match self.new_member_j.trim().parse() {
             Ok(v) => v,
             Err(_) => {
-                self.messages.push(AppMessage::error(tr("Invalid node j ID")));
+                self.messages
+                    .push(AppMessage::error(tr("Invalid node j ID")));
                 return;
             }
         };
@@ -1901,8 +2027,11 @@ impl ViewportApp {
             Ok(id) => {
                 self.commit_edit(candidate, trf!("Add member M{}", "添加构件 M{}", id.0));
                 self.messages.push(AppMessage::info(trf!(
-                    "Added member M{} (N{} \u{2192} N{})", "已添加构件 M{} (N{} → N{})",
-                    id.0, ni, nj
+                    "Added member M{} (N{} \u{2192} N{})",
+                    "已添加构件 M{} (N{} → N{})",
+                    id.0,
+                    ni,
+                    nj
                 )));
                 self.new_member_i.clear();
                 self.new_member_j.clear();
@@ -2014,7 +2143,9 @@ impl ViewportApp {
             }
             // Snap & views round: Z = Zoom Window, Shift+Z = Previous View
             // (F9 = snap is handled with the snap dialogs).
-            if ctx.input(|i| i.key_pressed(egui::Key::Z) && !i.modifiers.command && !i.modifiers.alt) {
+            if ctx
+                .input(|i| i.key_pressed(egui::Key::Z) && !i.modifiers.command && !i.modifiers.alt)
+            {
                 if ctx.input(|i| i.modifiers.shift) {
                     self.previous_view();
                 } else if self.scene.is_some() {

@@ -109,7 +109,11 @@ fn sanitize(v: serde_json::Value) -> serde_json::Value {
             let is_pos = map.len() == 2 && map.contains_key("x") && map.contains_key("y");
             for (_, child) in map.iter_mut() {
                 let c = std::mem::take(child);
-                *child = if is_pos && c.is_null() { Value::from(0.0) } else { sanitize(c) };
+                *child = if is_pos && c.is_null() {
+                    Value::from(0.0)
+                } else {
+                    sanitize(c)
+                };
             }
             Value::Object(map)
         }
@@ -151,7 +155,9 @@ impl DockUi {
             return (ui, None);
         };
         match serde_json::from_value::<Persisted>(sanitize(value)) {
-            Ok(p) if p.version == LAYOUT_VERSION && p.state.find_tab(&Pane::Workspace).is_some() => {
+            Ok(p)
+                if p.version == LAYOUT_VERSION && p.state.find_tab(&Pane::Workspace).is_some() =>
+            {
                 ui.state = p.state;
                 ui.dock_dialogs = p.dock_dialogs;
                 ui.table_closed = p.table_closed;
@@ -356,10 +362,10 @@ pub fn show(app: &mut ViewportApp, ui: &mut egui::Ui) {
         dock.state = default_state();
     }
     if let Some(e) = dock.save_if_changed(&app.settings_path) {
-        app.messages.push(viewport_poc::app_state::AppMessage::warning(viewport_poc::trf!(
-            "Could not save dock layout: {e}",
-            "无法保存停靠布局：{e}"
-        )));
+        app.messages
+            .push(viewport_poc::app_state::AppMessage::warning(
+                viewport_poc::trf!("Could not save dock layout: {e}", "无法保存停靠布局：{e}"),
+            ));
     }
     app.dock = dock;
 }
@@ -547,7 +553,10 @@ impl DockableWindow for egui::Window<'_> {
         // Inner width of the docked pane (window = pane − 12, frame margin 6
         // per side): the scroll area must not be wider than this, or egui
         // lays it out at the content width and the window just clips it.
-        let pane_w = host.rect.filter(|_| docked).map(|(r, _)| (r.width() - 24.0).max(80.0));
+        let pane_w = host
+            .rect
+            .filter(|_| docked)
+            .map(|(r, _)| (r.width() - 24.0).max(80.0));
         let screen_h = ctx.content_rect().height();
         self.show(ctx, |ui| {
             if let Some(w) = pane_w {
@@ -566,19 +575,23 @@ impl DockableWindow for egui::Window<'_> {
             let area = if docked {
                 // Bars always shown: egui's floating bars only appear on
                 // hover, so the horizontal one went unnoticed in a pane.
-                egui::ScrollArea::both().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                egui::ScrollArea::both()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             } else {
                 egui::ScrollArea::vertical()
             };
-            let out = area.max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
-                let r = super::jobs::locked_scope(ui, locked, add_contents);
-                // Dialog sweep probe: body content cut at the right edge.
-                #[cfg(debug_assertions)]
-                if super::sweep::active() {
-                    super::sweep::note_overflow(ui.min_rect().right() - ui.clip_rect().right());
-                }
-                r
-            });
+            let out = area
+                .max_height(max_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let r = super::jobs::locked_scope(ui, locked, add_contents);
+                    // Dialog sweep probe: body content cut at the right edge.
+                    #[cfg(debug_assertions)]
+                    if super::sweep::active() {
+                        super::sweep::note_overflow(ui.min_rect().right() - ui.clip_rect().right());
+                    }
+                    r
+                });
             // Sweep probe (floating): content wider than the visible body.
             #[cfg(debug_assertions)]
             if super::sweep::active() && !docked {
@@ -601,7 +614,12 @@ impl DockableWindow for egui::Window<'_> {
         let docked = host.docked;
         let active = host
             .active
-            .filter(|a| host.seen_prev.iter().chain(&host.seen_now).any(|(i, _)| i == a))
+            .filter(|a| {
+                host.seen_prev
+                    .iter()
+                    .chain(&host.seen_now)
+                    .any(|(i, _)| i == a)
+            })
             .or_else(|| host.seen_prev.first().map(|(i, _)| *i))
             .unwrap_or(id);
         let rect = host.rect.filter(|(_, f)| *f + 1 >= frame).map(|(r, _)| r);
@@ -658,8 +676,13 @@ fn dialogs_pane(ui: &mut egui::Ui) {
     };
     ui.horizontal_wrapped(|ui| {
         for (id, title) in &list {
-            let sel = host.active.map_or(list.first().map(|(i, _)| i) == Some(id), |a| a == *id);
-            if ui.add(egui::Button::selectable(sel, title.as_str())).clicked() {
+            let sel = host
+                .active
+                .map_or(list.first().map(|(i, _)| i) == Some(id), |a| a == *id);
+            if ui
+                .add(egui::Button::selectable(sel, title.as_str()))
+                .clicked()
+            {
                 host.active = Some(*id);
             }
         }
@@ -690,12 +713,16 @@ fn dialogs_pane(ui: &mut egui::Ui) {
 /// Whether any docked dialog drew itself this pass somewhere other than
 /// where the pane now wants it (selected one at `rect`, others parked).
 fn docked_layout_stale(placed: &[(Id, Option<Rect>)], active: Option<Id>, rect: Rect) -> bool {
-    placed.iter().any(|(id, used)| match (Some(*id) == active, used) {
-        (true, None) => true,
-        (true, Some(u)) => (u.min - rect.min).length() > 0.5 || (u.max - rect.max).length() > 0.5,
-        (false, Some(_)) => true,
-        (false, None) => false,
-    })
+    placed
+        .iter()
+        .any(|(id, used)| match (Some(*id) == active, used) {
+            (true, None) => true,
+            (true, Some(u)) => {
+                (u.min - rect.min).length() > 0.5 || (u.max - rect.max).length() > 0.5
+            }
+            (false, Some(_)) => true,
+            (false, None) => false,
+        })
 }
 
 #[cfg(test)]
@@ -705,8 +732,18 @@ mod tests {
     #[test]
     fn default_layout_has_every_main_pane_once() {
         let s = default_state();
-        for p in [Pane::Workspace, Pane::Tree, Pane::Inspector, Pane::Output, Pane::Table] {
-            assert_eq!(s.iter_all_tabs().filter(|(_, t)| **t == p).count(), 1, "{p:?}");
+        for p in [
+            Pane::Workspace,
+            Pane::Tree,
+            Pane::Inspector,
+            Pane::Output,
+            Pane::Table,
+        ] {
+            assert_eq!(
+                s.iter_all_tabs().filter(|(_, t)| **t == p).count(),
+                1,
+                "{p:?}"
+            );
         }
         assert!(s.find_tab(&Pane::Dialogs).is_none());
     }
@@ -792,7 +829,10 @@ mod docked_dialog_tests {
     fn frame(ctx: &egui::Context, open: &[&str], pane_w: f32) -> Vec<Rect> {
         let mut rects = Vec::new();
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
             ..Default::default()
         };
         crate::ui::discard_output(ctx.run_ui(input, |root| {
@@ -829,12 +869,22 @@ mod docked_dialog_tests {
         let ctx = egui::Context::default();
         let r = frame(&ctx, &["A"], 400.0);
         let p = pane_rect(&ctx);
-        assert!((r[0].min - p.min).length() < 1.0, "opens in place: {:?} vs {:?}", r[0], p);
+        assert!(
+            (r[0].min - p.min).length() < 1.0,
+            "opens in place: {:?} vs {:?}",
+            r[0],
+            p
+        );
         // Pane resized: the dialog follows within the same frame.
         let r = frame(&ctx, &["A"], 300.0);
         let p2 = pane_rect(&ctx);
         assert!((p2.min.x - p.min.x).abs() > 50.0, "pane moved");
-        assert!((r[0].min - p2.min).length() < 1.0, "follows resize: {:?} vs {:?}", r[0], p2);
+        assert!(
+            (r[0].min - p2.min).length() < 1.0,
+            "follows resize: {:?} vs {:?}",
+            r[0],
+            p2
+        );
         // A second dialog opens: the first stays selected, the second parks.
         let r = frame(&ctx, &["A", "B"], 300.0);
         assert!((r[0].min - p2.min).length() < 1.0);
@@ -842,7 +892,11 @@ mod docked_dialog_tests {
         // Steady state: no discard requested.
         frame(&ctx, &["A", "B"], 300.0);
         let host = DialogHost::load(&ctx);
-        assert!(!docked_layout_stale(&host.placed, host.active, pane_rect(&ctx)));
+        assert!(!docked_layout_stale(
+            &host.placed,
+            host.active,
+            pane_rect(&ctx)
+        ));
     }
 }
 
@@ -855,7 +909,10 @@ mod dialog_size_tests {
         let mut h = 0.0;
         for _ in 0..12 {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 900.0),
+                )),
                 ..Default::default()
             };
             crate::ui::discard_output(ctx.run_ui(input, |root| {

@@ -175,7 +175,13 @@ impl PlateScene {
             if let Some(v) = v {
                 out.plates.push(v);
                 out.ids.push(p.id);
-                out.loaded.push(model.plates().pressures.iter().any(|l| l.plate == p.id && l.case == case));
+                out.loaded.push(
+                    model
+                        .plates()
+                        .pressures
+                        .iter()
+                        .any(|l| l.plate == p.id && l.case == case),
+                );
             }
         }
         out.free_edges = model

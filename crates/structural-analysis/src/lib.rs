@@ -142,24 +142,19 @@ pub use crate::frame::{
     EquilibriumReport, FrameAnalysisResult, FrameModel, FrameSolver, MemberHandle, NodeHandle,
     PreparedFrameAnalysis, StructuralDiagnostic,
 };
+pub use crate::frame3d::cable;
+pub use crate::frame3d::moving;
+pub use crate::frame3d::stage;
+pub use crate::frame3d::{
+    BucklingResult, EigenMethod, EigenOptions, MassInput, ModalCombination, ModalResult,
+    PDeltaOutcome, SturmCheck, buckling_analysis, combine_modal_values, cqc_coefficient,
+    member_axial_forces, modal_analysis, modal_analysis_with, negative_pivot_count,
+    p_delta_iterate, response_spectrum, sturm_count,
+};
 pub use crate::frame3d::{
     Dof3D, EndReleases3D, FrameAnalysisResult3D, FrameElement3D, FrameMemberLoad, FrameModel3D,
     FrameNode3D, FrameSection3D, FrameSolver3D, Link3D, NodeSpring3D, SpringDirection, Taper3D,
     TaperVariation,
-};
-pub use crate::frame3d::{
-    BucklingResult, EigenMethod, EigenOptions, MassInput, ModalCombination, ModalResult, PDeltaOutcome,
-    buckling_analysis, combine_modal_values, cqc_coefficient, member_axial_forces,
-    modal_analysis, modal_analysis_with, negative_pivot_count, p_delta_iterate,
-    response_spectrum, sturm_count, SturmCheck,
-};
-pub use crate::frame3d::moving;
-pub use crate::frame3d::stage;
-pub use crate::frame3d::cable;
-pub use crate::shell::{
-    ShellComponent, ShellElement3D, ShellFibreStress, ShellFormulation, ShellGeometry, ShellLoad,
-    ShellLoadDir, ShellPointResult, ShellResult, ShellStressResultants, combine_shell_results, coplanar_shell_groups,
-    nodal_averaged_shell_results, nodal_averaged_shell_results_in,
 };
 pub use crate::load::{LoadCase, LoadCombination, LoadCombinationTerm, LoadSource};
 pub use crate::postprocessing::{
@@ -167,6 +162,11 @@ pub use crate::postprocessing::{
     SectionForceSources, Truss3DAxialForceSample, Truss3DEnvelope, Truss3DNodeDisplacementSample,
     Truss3DNodeReactionSample, TrussAxialForceSample, TrussEnvelope, TrussNodeDisplacementSample,
     TrussNodeReactionSample,
+};
+pub use crate::shell::{
+    ShellComponent, ShellElement3D, ShellFibreStress, ShellFormulation, ShellGeometry, ShellLoad,
+    ShellLoadDir, ShellPointResult, ShellResult, ShellStressResultants, combine_shell_results,
+    coplanar_shell_groups, nodal_averaged_shell_results, nodal_averaged_shell_results_in,
 };
 pub use crate::truss::{
     TrussAnalysisResult, TrussDof, TrussElement, TrussEquilibriumReport, TrussModel, TrussNode,

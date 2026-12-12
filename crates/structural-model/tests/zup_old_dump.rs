@@ -9,14 +9,16 @@
 mod zup_common;
 
 use structural_analysis::frame3d::Dof3D;
-use structural_model::boundary::{ElasticLink, EndOffset, GeneralSpring, NodeAxes, OffsetCoord, PointSpring, RigidLink};
+use structural_model::EditModel;
+use structural_model::boundary::{
+    ElasticLink, EndOffset, GeneralSpring, NodeAxes, OffsetCoord, PointSpring, RigidLink,
+};
 use structural_model::dynamics::{
-    BucklingControl, BucklingTerm, DirCombination, EigenControl, Gb50011Params, ModalRule, RsCase, SpectrumFunction,
-    SpectrumSource, gb50011_curve,
+    BucklingControl, BucklingTerm, DirCombination, EigenControl, Gb50011Params, ModalRule, RsCase,
+    SpectrumFunction, SpectrumSource, gb50011_curve,
 };
 use structural_model::edit_model::{LoadCaseId, NodalLoadSpec, NodeId, SupportSpec};
 use structural_model::loads::{LoadDir, NodalMass, SpecifiedDisplacement, TrapezoidLoad};
-use structural_model::EditModel;
 
 fn dynamics_controls(m: &mut EditModel, masses: &[(u32, [f64; 6])], rs_dirs: [f64; 3]) {
     let gb = Gb50011Params::default();
@@ -25,11 +27,18 @@ fn dynamics_controls(m: &mut EditModel, masses: &[(u32, [f64; 6])], rs_dirs: [f6
             l.masses.push(NodalMass { node: *n, m: *mm });
         }
         let a = &mut l.analysis;
-        a.eigen = Some(EigenControl { n_modes: 8, ..Default::default() });
+        a.eigen = Some(EigenControl {
+            n_modes: 8,
+            ..Default::default()
+        });
         a.buckling = Some(BucklingControl {
             n_modes: 3,
             positive_only: true,
-            terms: vec![BucklingTerm { case: 0, factor: 1.0, constant: false }],
+            terms: vec![BucklingTerm {
+                case: 0,
+                factor: 1.0,
+                constant: false,
+            }],
         });
         a.spectra.push(SpectrumFunction {
             id: 1,
@@ -56,9 +65,16 @@ fn p6() -> EditModel {
     let (mut m, tops) = structural_model::dynamics::p6_demo_frame();
     m.set_case_self_weight(LoadCaseId(0), true).unwrap();
     for &n in &tops {
-        m.set_nodal_load(NodeId(n), NodalLoadSpec::new(0.0, -400.0e3, 0.0, 0.0, 0.0, 0.0)).unwrap();
+        m.set_nodal_load(
+            NodeId(n),
+            NodalLoadSpec::new(0.0, -400.0e3, 0.0, 0.0, 0.0, 0.0),
+        )
+        .unwrap();
     }
-    let masses: Vec<_> = tops.iter().map(|&n| (n, [8000.0, 0.0, 8000.0, 0.0, 0.0, 0.0])).collect();
+    let masses: Vec<_> = tops
+        .iter()
+        .map(|&n| (n, [8000.0, 0.0, 8000.0, 0.0, 0.0, 0.0]))
+        .collect();
     dynamics_controls(&mut m, &masses, [1.0, 0.0, 0.0]);
     m
 }
@@ -79,7 +95,10 @@ fn misc() -> EditModel {
         [0.0, 4.0, 8.0],
         [6.5, 4.2, 0.3],
     ];
-    let n: Vec<NodeId> = p.iter().map(|q| m.add_node(q[0], q[1], q[2]).unwrap()).collect();
+    let n: Vec<NodeId> = p
+        .iter()
+        .map(|q| m.add_node(q[0], q[1], q[2]).unwrap())
+        .collect();
     let col0 = m.add_member(n[0], n[1]).unwrap();
     let beam = m.add_member(n[1], n[2]).unwrap();
     let _col3 = m.add_member(n[3], n[2]).unwrap();
@@ -89,12 +108,23 @@ fn misc() -> EditModel {
     m.set_member_ref_vec(b15, [0.2, 1.0, 0.1]).unwrap();
     m.set_member_ref_vec(col0, [0.0, 0.3, 1.0]).unwrap();
     m.set_support(n[0], SupportSpec::fixed()).unwrap();
-    m.set_support(n[3], SupportSpec::custom([Some(0.0), Some(0.0), None, Some(0.0), None, Some(0.0)])).unwrap();
+    m.set_support(
+        n[3],
+        SupportSpec::custom([Some(0.0), Some(0.0), None, Some(0.0), None, Some(0.0)]),
+    )
+    .unwrap();
     m.set_support(n[6], SupportSpec::fixed()).unwrap();
     let u = |i: usize| n[i].0;
     m.edit_boundary(|b| {
-        b.node_axes.push(NodeAxes { node: u(3), angles_deg: [10.0, 25.0, 5.0] });
-        b.point_springs.push(PointSpring { node: u(5), k: [1e7, 2e7, 3e7, 1e6, 2e6, 3e6], kind: Default::default() });
+        b.node_axes.push(NodeAxes {
+            node: u(3),
+            angles_deg: [10.0, 25.0, 5.0],
+        });
+        b.point_springs.push(PointSpring {
+            node: u(5),
+            k: [1e7, 2e7, 3e7, 1e6, 2e6, 3e6],
+            kind: Default::default(),
+        });
         let mut k = [[0.0; 6]; 6];
         for (i, row) in k.iter_mut().enumerate() {
             row[i] = 1e7 * (i + 1) as f64;
@@ -114,15 +144,34 @@ fn misc() -> EditModel {
             ref_vec: [0.0, 1.0, 0.3],
             kind: Default::default(),
         });
-        b.rigid_links.push(RigidLink { master: u(2), slaves: vec![u(7)], dofs: [true; 6] });
-        b.end_offsets.push(EndOffset { member: beam.0, coord: OffsetCoord::Global, i: [0.2, 0.0, 0.0], j: [-0.3, 0.1, 0.0] });
+        b.rigid_links.push(RigidLink {
+            master: u(2),
+            slaves: vec![u(7)],
+            dofs: [true; 6],
+        });
+        b.end_offsets.push(EndOffset {
+            member: beam.0,
+            coord: OffsetCoord::Global,
+            i: [0.2, 0.0, 0.0],
+            j: [-0.3, 0.1, 0.0],
+        });
     })
     .unwrap();
     m.set_case_self_weight(LoadCaseId(0), true).unwrap();
-    m.set_nodal_load(n[2], NodalLoadSpec::new(1e3, -5e3, 2e3, 1e2, -3e2, 4e2)).unwrap();
-    m.set_nodal_load(n[7], NodalLoadSpec::new(-2e3, 1e3, 3e3, 0.0, 0.0, 0.0)).unwrap();
+    m.set_nodal_load(n[2], NodalLoadSpec::new(1e3, -5e3, 2e3, 1e2, -3e2, 4e2))
+        .unwrap();
+    m.set_nodal_load(n[7], NodalLoadSpec::new(-2e3, 1e3, 3e3, 0.0, 0.0, 0.0))
+        .unwrap();
     m.edit_loads(|l| {
-        let tz = |member: u32, dir, q1, q2| TrapezoidLoad { case: 0, member, dir, xi1: 0.1, xi2: 0.9, q1, q2 };
+        let tz = |member: u32, dir, q1, q2| TrapezoidLoad {
+            case: 0,
+            member,
+            dir,
+            xi1: 0.1,
+            xi2: 0.9,
+            q1,
+            q2,
+        };
         l.trapezoids.push(tz(beam.0, LoadDir::GlobalY, -2e3, -4e3));
         l.trapezoids.push(tz(b45.0, LoadDir::GlobalZ, 1e3, 1.5e3));
         l.trapezoids.push(tz(b24.0, LoadDir::LocalY, 7e2, -3e2));
@@ -137,7 +186,10 @@ fn misc() -> EditModel {
     let _ = Dof3D::Ux;
     dynamics_controls(
         &mut m,
-        &[(u(2), [1000.0, 2000.0, 3000.0, 10.0, 20.0, 30.0]), (u(4), [1500.0, 1500.0, 2500.0, 5.0, 7.0, 9.0])],
+        &[
+            (u(2), [1000.0, 2000.0, 3000.0, 10.0, 20.0, 30.0]),
+            (u(4), [1500.0, 1500.0, 2500.0, 5.0, 7.0, 9.0]),
+        ],
         [0.3, 0.5, 0.8],
     );
     m
@@ -159,7 +211,16 @@ fn scordelis() -> EditModel {
             rho,
         ))
         .unwrap();
-    let (mut m, rep) = place(&lib, &g, &PlaceOptions { material: vec![Some(mat)], ..Default::default() }, Ucs::GLOBAL).unwrap();
+    let (mut m, rep) = place(
+        &lib,
+        &g,
+        &PlaceOptions {
+            material: vec![Some(mat)],
+            ..Default::default()
+        },
+        Ucs::GLOBAL,
+    )
+    .unwrap();
     let crown = rep
         .nodes
         .iter()
@@ -180,17 +241,48 @@ fn scordelis() -> EditModel {
 #[test]
 #[ignore]
 fn dump_old_y_up_models() {
-    use structural_model::cable::{CableStayedInput, SuspensionInput, cable_stayed_wizard, suspension_wizard};
+    use structural_model::cable::{
+        CableStayedInput, SuspensionInput, cable_stayed_wizard, suspension_wizard,
+    };
     let dir = std::path::PathBuf::from(std::env::var("NX_ZUP_DIR").expect("NX_ZUP_DIR"));
     std::fs::create_dir_all(&dir).unwrap();
     let models: Vec<(&str, EditModel, bool, bool)> = vec![
-        ("p9", structural_model::psc_design::p9_demo_bridge(), true, false),
-        ("p7", structural_model::moving::p7_demo_bridge(), false, false),
-        ("p8", structural_model::stage::p8_demo_bridge(), false, false),
+        (
+            "p9",
+            structural_model::psc_design::p9_demo_bridge(),
+            true,
+            false,
+        ),
+        (
+            "p7",
+            structural_model::moving::p7_demo_bridge(),
+            false,
+            false,
+        ),
+        (
+            "p8",
+            structural_model::stage::p8_demo_bridge(),
+            false,
+            false,
+        ),
         ("p6", p6(), false, false),
         ("misc", misc(), false, false),
-        ("cs", cable_stayed_wizard(&CableStayedInput { stages: true, ..Default::default() }).unwrap(), false, true),
-        ("susp", suspension_wizard(&SuspensionInput::default()).unwrap(), false, false),
+        (
+            "cs",
+            cable_stayed_wizard(&CableStayedInput {
+                stages: true,
+                ..Default::default()
+            })
+            .unwrap(),
+            false,
+            true,
+        ),
+        (
+            "susp",
+            suspension_wizard(&SuspensionInput::default()).unwrap(),
+            false,
+            false,
+        ),
         ("scordelis", scordelis(), false, false),
     ];
     for (name, m, psc, bw) in models {
@@ -199,7 +291,11 @@ fn dump_old_y_up_models() {
         // Results of the model as re-loaded from its file (what a user gets).
         let back = structural_model::persistence::deserialize_project(&json).unwrap();
         let p = zup_common::solve(name, back);
-        std::fs::write(dir.join(format!("{name}.res")), zup_common::dump(&p, psc, bw)).unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.res")),
+            zup_common::dump(&p, psc, bw),
+        )
+        .unwrap();
         eprintln!("dumped {name}");
     }
 }

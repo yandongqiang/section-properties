@@ -69,7 +69,12 @@ impl Drop for FrameTimer {
                 let parts: Vec<String> = s
                     .sections
                     .iter()
-                    .map(|(n, d)| format!("{n} {:.2} ms", d.as_secs_f64() * 1e3 / s.frames.max(1) as f64))
+                    .map(|(n, d)| {
+                        format!(
+                            "{n} {:.2} ms",
+                            d.as_secs_f64() * 1e3 / s.frames.max(1) as f64
+                        )
+                    })
                     .collect();
                 eprintln!("[frametime]   per frame: {}", parts.join(", "));
             }

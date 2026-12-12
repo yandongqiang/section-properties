@@ -16,8 +16,8 @@
 //! Overlaps are judged on the screenshots.  The app closes when done.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::commands::Command;
 use crate::ViewportApp;
@@ -82,7 +82,8 @@ fn opens_dialog(cmd: Command) -> bool {
             )
             | Command::BatchModify
             | Command::Results(
-                super::nx::results_view::RvCmd::CsViewOptions | super::nx::results_view::RvCmd::Legend
+                super::nx::results_view::RvCmd::CsViewOptions
+                    | super::nx::results_view::RvCmd::Legend
             )
             | Command::AddSupport
             | Command::AddNodeLoad
@@ -194,20 +195,36 @@ fn prepare(app: &mut ViewportApp, cmd: Command) {
     if cmd == Command::BatchModify {
         // A mixed selection so every per-kind section of the dialog shows.
         if let Some(m) = app.project.model.as_ref() {
-            let mut st: Vec<viewport_poc::selection::SelectionState> =
-                m.nodes().iter().take(4).map(|n| viewport_poc::selection::SelectionState::Node(n.id)).collect();
-            st.extend(m.members().iter().take(4).map(|e| viewport_poc::selection::SelectionState::Member(e.id)));
+            let mut st: Vec<viewport_poc::selection::SelectionState> = m
+                .nodes()
+                .iter()
+                .take(4)
+                .map(|n| viewport_poc::selection::SelectionState::Node(n.id))
+                .collect();
             st.extend(
-                m.plates().plates.iter().take(4).map(|p| viewport_poc::selection::SelectionState::Plate(viewport_poc::selection::PlateId(p.id))),
+                m.members()
+                    .iter()
+                    .take(4)
+                    .map(|e| viewport_poc::selection::SelectionState::Member(e.id)),
             );
+            st.extend(m.plates().plates.iter().take(4).map(|p| {
+                viewport_poc::selection::SelectionState::Plate(viewport_poc::selection::PlateId(
+                    p.id,
+                ))
+            }));
             app.selected.clear();
             app.selected.extend_states(st);
         }
     }
     if matches!(cmd, Command::AddSupport | Command::AddNodeLoad) {
-        let first = app.project.model.as_ref().and_then(|m| m.nodes().first().map(|n| n.id));
+        let first = app
+            .project
+            .model
+            .as_ref()
+            .and_then(|m| m.nodes().first().map(|n| n.id));
         if let Some(id) = first {
-            app.selected.set_single(viewport_poc::selection::SelectionState::Node(id));
+            app.selected
+                .set_single(viewport_poc::selection::SelectionState::Node(id));
         }
     }
 }
@@ -309,7 +326,11 @@ pub fn step(app: &mut ViewportApp, ctx: &egui::Context) {
                     let shots = super::screenshot::take_pending();
                     let Some(img) = shots.last() else {
                         // Give up on a lost reply after a while.
-                        sw.phase = if k > 120 { Phase::Wait(0) } else { Phase::Await(k + 1) };
+                        sw.phase = if k > 120 {
+                            Phase::Wait(0)
+                        } else {
+                            Phase::Await(k + 1)
+                        };
                         return;
                     };
                     let it = &sw.items[sw.idx];

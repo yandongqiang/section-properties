@@ -9,11 +9,20 @@ fn two_point_cable(kind: u8, value: f64) -> (EditModel, MemberId) {
     let a = m.add_node(0.0, 0.0, 0.0).unwrap();
     let b = m.add_node(100.0, 0.0, 0.0).unwrap();
     let e = m.add_member(a, b).unwrap();
-    m.set_member_section(e, 1.95e11, 7.5e10, 5.0e-3, 1e-9, 1e-9, 1e-9).unwrap();
+    m.set_member_section(e, 1.95e11, 7.5e10, 5.0e-3, 1e-9, 1e-9, 1e-9)
+        .unwrap();
     m.set_member_density(e, 8000.0).unwrap();
     m.set_support(a, SupportSpec::fixed()).unwrap();
     m.set_support(b, SupportSpec::fixed()).unwrap();
-    m.edit_loads(|l| l.cable.elements.push(CableDef { member: e.0, kind, value, ernst: true })).unwrap();
+    m.edit_loads(|l| {
+        l.cable.elements.push(CableDef {
+            member: e.0,
+            kind,
+            value,
+            ernst: true,
+        })
+    })
+    .unwrap();
     (m, e)
 }
 
@@ -26,14 +35,23 @@ fn cable_element_uses_ernst_modulus_and_released_moments() {
     let expect = ernst_modulus(1.95e11, w / 5.0e-3, 100.0, 1.0e6 / 5.0e-3);
     assert!((s.E() - expect).abs() < 1e-3, "{} vs {expect}", s.E());
     assert!(fm.member(0).unwrap().releases().end_ry && fm.member(0).unwrap().releases().start_rz);
-    assert!(m.cable_linear_modulus(m.member(e).unwrap(), m.cable().element(e.0).unwrap()) < 1.95e11);
+    assert!(
+        m.cable_linear_modulus(m.member(e).unwrap(), m.cable().element(e.0).unwrap()) < 1.95e11
+    );
 }
 
 #[test]
 fn pretension_load_gives_its_force_between_fixed_ends() {
     let (mut m, e) = two_point_cable(0, 1.0e6);
     let pt = m.add_load_case("PT").unwrap();
-    m.edit_loads(|l| l.cable.pretensions.push(PretensionLoad { case: pt.0, member: e.0, force: 5.0e5 })).unwrap();
+    m.edit_loads(|l| {
+        l.cable.pretensions.push(PretensionLoad {
+            case: pt.0,
+            member: e.0,
+            force: 5.0e5,
+        })
+    })
+    .unwrap();
     let mut p = Project::empty();
     p.load_model("pt".into(), m);
     p.solve().unwrap();
@@ -52,8 +70,16 @@ fn nonlinear_catenary_case_reaches_the_target_horizontal_force() {
     let r = m.run_cable_nonlinear().unwrap().unwrap();
     let c = &r.nonlinear[0];
     assert!(c.converged);
-    assert!((c.cables[0].3 - 4.0e5).abs() < 1e-6 * 4.0e5, "H {}", c.cables[0].3);
-    assert!((c.result.reactions[0] + 4.0e5).abs() < 1e-3 * 4.0e5, "Rx {}", c.result.reactions[0]);
+    assert!(
+        (c.cables[0].3 - 4.0e5).abs() < 1e-6 * 4.0e5,
+        "H {}",
+        c.cables[0].3
+    );
+    assert!(
+        (c.result.reactions[0] + 4.0e5).abs() < 1e-3 * 4.0e5,
+        "Rx {}",
+        c.result.reactions[0]
+    );
     // Full-model result layout.
     assert_eq!(c.result.member_end_forces.len(), 1);
 }
@@ -89,28 +115,45 @@ fn cable_stayed_wizard_ulf_flattens_the_deck() {
     p2.load_model("cs2".into(), m2);
     p2.solve().unwrap();
     let an2 = p2.analysis.as_ref().unwrap();
-    let cr = an2.combinations.iter().find(|c| c.combination == combo).unwrap();
+    let cr = an2
+        .combinations
+        .iter()
+        .find(|c| c.combination == combo)
+        .unwrap();
     let model2 = p2.model.as_ref().unwrap();
     for c in &def.constraints {
         let v = model2.ulf_response(&cr.result, c).unwrap();
         match c.bound {
             0 => assert!(v.abs() <= 1e-8, "{}: {v}", c.name),
             2 => assert!(v >= c.v1 * (1.0 - 1e-8), "{}: {v}", c.name),
-            _ => assert!(v.abs() <= input.ulf_side_tolerance + 1e-8, "{}: {v}", c.name),
+            _ => assert!(
+                v.abs() <= input.ulf_side_tolerance + 1e-8,
+                "{}: {v}",
+                c.name
+            ),
         }
     }
     // Cable forces: tension in every cable under the ULF combination.
     for d in &model2.cable().elements {
         let mi = model2.member_index(MemberId(d.member)).unwrap();
         let f = cr.result.member_end_forces[mi];
-        assert!(0.5 * (f[6] - f[0]) > 0.0, "cable {} in compression", d.member);
+        assert!(
+            0.5 * (f[6] - f[0]) > 0.0,
+            "cable {} in compression",
+            d.member
+        );
     }
     eprintln!("ULF factors {:?}", out.factors);
 }
 
 #[test]
 fn cable_stayed_wizard_harp_and_stages_run() {
-    let input = CableStayedInput { layout: 1, cables: 3, stages: true, ..Default::default() };
+    let input = CableStayedInput {
+        layout: 1,
+        cables: 3,
+        stages: true,
+        ..Default::default()
+    };
     let m = cable_stayed_wizard(&input).unwrap();
     assert_eq!(m.construction().stages.len(), 3 + 2);
     let st = m.run_stages().unwrap().unwrap();
@@ -127,7 +170,12 @@ fn suspension_wizard_dead_load_state_matches_form_finding() {
     let c = &r.nonlinear[0];
     assert!(c.converged, "{:?} {:?}", c.iterations, c.history);
     // Main-cable horizontal force ≈ form-finding H.
-    let main: Vec<f64> = c.cables.iter().filter(|x| x.3 > 0.5 * h).map(|x| x.3).collect();
+    let main: Vec<f64> = c
+        .cables
+        .iter()
+        .filter(|x| x.3 > 0.5 * h)
+        .map(|x| x.3)
+        .collect();
     let hmax = main.iter().copied().fold(0.0, f64::max);
     assert!((hmax - h).abs() / h < 0.03, "H {hmax} vs form {h}");
     // Deck stays close to its geometry (initial equilibrium state).
@@ -144,7 +192,11 @@ fn suspension_wizard_dead_load_state_matches_form_finding() {
 
 #[test]
 fn cable_data_round_trips_and_old_files_have_none() {
-    let m = cable_stayed_wizard(&CableStayedInput { cables: 2, ..Default::default() }).unwrap();
+    let m = cable_stayed_wizard(&CableStayedInput {
+        cables: 2,
+        ..Default::default()
+    })
+    .unwrap();
     let json = crate::persistence::serialize_project(&m).unwrap();
     let back = crate::persistence::deserialize_project(&json).unwrap();
     assert_eq!(back.cable(), m.cable());
@@ -167,9 +219,13 @@ fn wizard_models_solve_linearly_for_every_case() {
     ];
     for (k, m) in models.iter().enumerate() {
         for case in m.load_cases() {
-            let fm = m.to_frame_model_for_case(case.id).map_err(|e| e.message()).unwrap();
+            let fm = m
+                .to_frame_model_for_case(case.id)
+                .map_err(|e| e.message())
+                .unwrap();
             let s = FrameSolver3D::from_model_with_axial(&fm, None).unwrap();
-            s.solve().unwrap_or_else(|e| panic!("model {k} case {}: {e}", case.name));
+            s.solve()
+                .unwrap_or_else(|e| panic!("model {k} case {}: {e}", case.name));
         }
     }
 }
@@ -188,7 +244,8 @@ fn staged_pure_cable_node_keeps_its_auto_constraint() {
     let mut cables = Vec::new();
     for (i, j) in [(a, c), (b, c)] {
         let e = m.add_member(i, j).unwrap();
-        m.set_member_section(e, 1.95e11, 7.5e10, 5.0e-3, 1e-9, 1e-9, 1e-9).unwrap();
+        m.set_member_section(e, 1.95e11, 7.5e10, 5.0e-3, 1e-9, 1e-9, 1e-9)
+            .unwrap();
         m.set_member_density(e, 8000.0).unwrap();
         cables.push(e);
     }
@@ -197,30 +254,59 @@ fn staged_pure_cable_node_keeps_its_auto_constraint() {
     let dl = m.load_cases()[0].id;
     m.set_case_self_weight(dl, true).unwrap();
     m.set_active_case(dl).unwrap();
-    m.set_nodal_load(c, crate::edit_model::NodalLoadSpec { fy: -1.0e5, ..Default::default() }).unwrap();
+    m.set_nodal_load(
+        c,
+        crate::edit_model::NodalLoadSpec {
+            fy: -1.0e5,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     m.edit_loads(|l| {
         for e in &cables {
-            l.cable.elements.push(CableDef { member: e.0, kind: 0, value: 1.0e6, ernst: true });
+            l.cable.elements.push(CableDef {
+                member: e.0,
+                kind: 0,
+                value: 1.0e6,
+                ernst: true,
+            });
         }
-        l.stage.load_groups.push(LoadGroup { name: "DL".into(), cases: vec![dl.0] });
-        l.stage.stages.push(StageDef { name: "CS1".into(), duration: 10.0, loads_on: vec!["DL".into()], ..Default::default() });
+        l.stage.load_groups.push(LoadGroup {
+            name: "DL".into(),
+            cases: vec![dl.0],
+        });
+        l.stage.stages.push(StageDef {
+            name: "CS1".into(),
+            duration: 10.0,
+            loads_on: vec!["DL".into()],
+            ..Default::default()
+        });
     })
     .unwrap();
     // The linear case solves (auto-constraint in the frame model).
     let lin = m.to_frame_model_for_case(dl).unwrap().solve().unwrap();
     let (sm, _) = m.staged_model().unwrap().unwrap();
-    assert!(sm.cable_members.iter().all(|&x| x), "both members are cables");
+    assert!(
+        sm.cable_members.iter().all(|&x| x),
+        "both members are cables"
+    );
     // Without the flags the staged step is singular (the P10 bug).
     let mut old = sm.clone();
     old.cable_members.clear();
-    assert!(old.analyze().is_err(), "pure-cable apex must be singular without the auto-constraint");
+    assert!(
+        old.analyze().is_err(),
+        "pure-cable apex must be singular without the auto-constraint"
+    );
     // With them it solves and matches the linear case at the end of CS1.
     let r = sm.analyze().unwrap();
     let end = r.to_result(r.stage_total(0).unwrap());
     let ci = 2;
     for d in 0..3 {
         let (u, v) = (end.displacements[6 * ci + d], lin.displacements[6 * ci + d]);
-        assert!((u - v).abs() <= 1e-9 + 1e-6 * v.abs(), "dof {d}: staged {u} vs linear {v}");
+        assert!(
+            (u - v).abs() <= 1e-9 + 1e-6 * v.abs(),
+            "dof {d}: staged {u} vs linear {v}"
+        );
     }
     assert!(end.displacements[6 * ci + 1] < 0.0, "apex moves down");
     // And through the app path.
@@ -239,17 +325,30 @@ fn collinear_cables(tension_only: bool) -> Project {
     let mut cables = Vec::new();
     for (i, j) in [(a, c), (c, b)] {
         let e = m.add_member(i, j).unwrap();
-        m.set_member_section(e, 1.95e11, 7.5e10, 5.0e-3, 1e-9, 1e-9, 1e-9).unwrap();
+        m.set_member_section(e, 1.95e11, 7.5e10, 5.0e-3, 1e-9, 1e-9, 1e-9)
+            .unwrap();
         cables.push(e);
     }
     m.set_support(a, SupportSpec::fixed()).unwrap();
     m.set_support(b, SupportSpec::fixed()).unwrap();
     let dl = m.load_cases()[0].id;
     m.set_active_case(dl).unwrap();
-    m.set_nodal_load(c, crate::edit_model::NodalLoadSpec { fx: 1.0e5, ..Default::default() }).unwrap();
+    m.set_nodal_load(
+        c,
+        crate::edit_model::NodalLoadSpec {
+            fx: 1.0e5,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     m.edit_loads(|l| {
         for e in &cables {
-            l.cable.elements.push(CableDef { member: e.0, kind: 0, value: 1.0e5, ernst: false });
+            l.cable.elements.push(CableDef {
+                member: e.0,
+                kind: 0,
+                value: 1.0e5,
+                ernst: false,
+            });
         }
         l.cable.linear.tension_only = tension_only;
     })
@@ -265,13 +364,30 @@ fn linear_cable_compression_is_reported() {
     let p = collinear_cables(false);
     let an = p.analysis.as_ref().unwrap();
     let r = &an.cases[0].result;
-    let n: Vec<f64> = p.model.as_ref().unwrap().cable_axial(r).iter().map(|x| x.2).collect();
-    assert!((n[0] - 5.0e4).abs() < 1e-6 * 5.0e4 && (n[1] + 5.0e4).abs() < 1e-6 * 5.0e4, "N {n:?}");
+    let n: Vec<f64> = p
+        .model
+        .as_ref()
+        .unwrap()
+        .cable_axial(r)
+        .iter()
+        .map(|x| x.2)
+        .collect();
+    assert!(
+        (n[0] - 5.0e4).abs() < 1e-6 * 5.0e4 && (n[1] + 5.0e4).abs() < 1e-6 * 5.0e4,
+        "N {n:?}"
+    );
     assert_eq!(an.cable_linear.compressed.len(), 1);
     assert_eq!(an.cable_linear.compressed[0].1.len(), 1);
-    assert!(an.cable_linear.tension_only.is_empty(), "default off (Civil NX equivalent truss)");
+    assert!(
+        an.cable_linear.tension_only.is_empty(),
+        "default off (Civil NX equivalent truss)"
+    );
     let msgs = an.cable_linear.messages();
-    assert!(msgs.iter().any(|(w, t)| *w && t.contains("1 cable(s) in compression") && t.contains("E1")), "{msgs:?}");
+    assert!(
+        msgs.iter()
+            .any(|(w, t)| *w && t.contains("1 cable(s) in compression") && t.contains("E1")),
+        "{msgs:?}"
+    );
 }
 
 #[test]
@@ -279,14 +395,27 @@ fn tension_only_iteration_makes_compressed_cables_slack() {
     let p = collinear_cables(true);
     let an = p.analysis.as_ref().unwrap();
     let r = &an.cases[0].result;
-    let n: Vec<f64> = p.model.as_ref().unwrap().cable_axial(r).iter().map(|x| x.2).collect();
-    assert!((n[0] - 1.0e5).abs() < 1e-5 * 1.0e5, "near cable carries F: {n:?}");
+    let n: Vec<f64> = p
+        .model
+        .as_ref()
+        .unwrap()
+        .cable_axial(r)
+        .iter()
+        .map(|x| x.2)
+        .collect();
+    assert!(
+        (n[0] - 1.0e5).abs() < 1e-5 * 1.0e5,
+        "near cable carries F: {n:?}"
+    );
     assert!(n[1].abs() < 1.0, "slack cable ~0: {n:?}");
     let ux = r.displacements[6 * 2];
     let expect = 1.0e5 * 10.0 / (1.95e11 * 5.0e-3);
     assert!((ux - expect).abs() < 1e-5 * expect, "ux {ux} vs {expect}");
     let t = &an.cable_linear.tension_only[0];
-    assert!(t.converged && t.iterations == 2 && t.slack == vec![1], "{t:?}");
+    assert!(
+        t.converged && t.iterations == 2 && t.slack == vec![1],
+        "{t:?}"
+    );
     assert!(an.cable_linear.compressed.is_empty() || an.cable_linear.compressed[0].1[0].1 > -1.0);
 }
 
@@ -298,14 +427,22 @@ fn linear_cable_control_validates_and_old_files_default() {
     assert!(c.validate().is_err());
     let d: CableData = serde_json::from_str("{}").unwrap();
     assert_eq!(d.linear, LinearCableControl::default());
-    assert!(!serde_json::to_string(&CableData::default()).unwrap().contains("linear"));
+    assert!(
+        !serde_json::to_string(&CableData::default())
+            .unwrap()
+            .contains("linear")
+    );
 }
 
 #[test]
 fn stayed_wizard_unit_pt_cases_are_info_and_ulf_combo_is_all_tension() {
     // P10 configuration: tower–deck on a bearing (P10c default is fixed,
     // where DL alone compresses the short stays — see the fixed variant).
-    let m = cable_stayed_wizard(&CableStayedInput { deck_pylon_fixed: false, ..Default::default() }).unwrap();
+    let m = cable_stayed_wizard(&CableStayedInput {
+        deck_pylon_fixed: false,
+        ..Default::default()
+    })
+    .unwrap();
     let mut p = Project::empty();
     p.load_model("cs".into(), m);
     p.solve().unwrap();
@@ -321,14 +458,30 @@ fn stayed_wizard_unit_pt_cases_are_info_and_ulf_combo_is_all_tension() {
     p2.load_model("cs2".into(), m2);
     p2.solve().unwrap();
     let an2 = p2.analysis.as_ref().unwrap();
-    let cname = an2.combinations.iter().find(|c| c.combination == combo).unwrap().name.clone();
+    let cname = an2
+        .combinations
+        .iter()
+        .find(|c| c.combination == combo)
+        .unwrap()
+        .name
+        .clone();
     assert!(
-        !an2.cable_linear.compressed.iter().any(|(n, _)| n == &format!("Combo {cname}")),
+        !an2.cable_linear
+            .compressed
+            .iter()
+            .any(|(n, _)| n == &format!("Combo {cname}")),
         "ULF combination must have all cables in tension"
     );
     // Unit PT cases relieve the other cables by design: info, not warnings.
-    assert!(an2.cable_linear.compressed.is_empty(), "{:?}", an2.cable_linear.compressed);
-    assert_eq!(an2.cable_linear.compressed_pretension.len(), 2 * CableStayedInput::default().cables);
+    assert!(
+        an2.cable_linear.compressed.is_empty(),
+        "{:?}",
+        an2.cable_linear.compressed
+    );
+    assert_eq!(
+        an2.cable_linear.compressed_pretension.len(),
+        2 * CableStayedInput::default().cables
+    );
     assert!(an2.cable_linear.messages().iter().all(|(warn, _)| !warn));
 }
 
@@ -338,7 +491,11 @@ fn stayed_wizard_unit_pt_cases_are_info_and_ulf_combo_is_all_tension() {
 #[test]
 fn stayed_wizard_shortest_stay_under_dl_is_mean_tension() {
     // P10 screenshot configuration: tower–deck on a bearing.
-    let m = cable_stayed_wizard(&CableStayedInput { deck_pylon_fixed: false, ..Default::default() }).unwrap();
+    let m = cable_stayed_wizard(&CableStayedInput {
+        deck_pylon_fixed: false,
+        ..Default::default()
+    })
+    .unwrap();
     let mut p = Project::empty();
     p.load_model("cs".into(), m);
     p.solve().unwrap();
@@ -353,14 +510,28 @@ fn stayed_wizard_shortest_stay_under_dl_is_mean_tension() {
             seen = true;
             // T j − T i = axial self-weight component w·L·sinθ.
             let mem = model.member(MemberId(id)).unwrap();
-            let (a, b) = (model.node(mem.node_i).unwrap(), model.node(mem.node_j).unwrap());
+            let (a, b) = (
+                model.node(mem.node_i).unwrap(),
+                model.node(mem.node_j).unwrap(),
+            );
             let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
             let l = (dx * dx + dy * dy + dz * dz).sqrt();
-            eprintln!("cable {id}: T i {:.1} T j {:.1} mean {n:.1} N, L {l:.2} m, dy/L {:.3}", -f[0], f[6], dy / l);
+            eprintln!(
+                "cable {id}: T i {:.1} T j {:.1} mean {n:.1} N, L {l:.2} m, dy/L {:.3}",
+                -f[0],
+                f[6],
+                dy / l
+            );
         }
     }
-    assert!(seen, "shortest stays show an i-end compression from self weight");
-    assert!(an.cable_linear.compressed.iter().all(|(n, _)| n != "DL"), "DL mean forces are tensions");
+    assert!(
+        seen,
+        "shortest stays show an i-end compression from self weight"
+    );
+    assert!(
+        an.cable_linear.compressed.iter().all(|(n, _)| n != "DL"),
+        "DL mean forces are tensions"
+    );
 }
 
 /// P10c default (tower–deck fixed): DL alone (no stay pretension) puts the
@@ -383,6 +554,19 @@ fn stayed_wizard_fixed_ulf_combo_is_all_tension() {
     p2.load_model("cs2".into(), m2);
     p2.solve().unwrap();
     let an2 = p2.analysis.as_ref().unwrap();
-    let cname = an2.combinations.iter().find(|c| c.combination == combo).unwrap().name.clone();
-    assert!(!an2.cable_linear.compressed.iter().any(|(n, _)| n == &format!("Combo {cname}")), "{:?}", an2.cable_linear.compressed);
+    let cname = an2
+        .combinations
+        .iter()
+        .find(|c| c.combination == combo)
+        .unwrap()
+        .name
+        .clone();
+    assert!(
+        !an2.cable_linear
+            .compressed
+            .iter()
+            .any(|(n, _)| n == &format!("Combo {cname}")),
+        "{:?}",
+        an2.cable_linear.compressed
+    );
 }

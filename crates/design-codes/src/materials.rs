@@ -20,7 +20,11 @@ pub enum MaterialType {
 }
 
 impl MaterialType {
-    pub const ALL: [MaterialType; 3] = [MaterialType::Steel, MaterialType::Concrete, MaterialType::User];
+    pub const ALL: [MaterialType; 3] = [
+        MaterialType::Steel,
+        MaterialType::Concrete,
+        MaterialType::User,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -169,16 +173,48 @@ const JTG_D64: &str = "JTG D64-2015 Table 3.2.1 thickness bands (fd, fvd, fcd) a
 const JTG_D64_NOMINAL: &str = "JTG D64-2015 grade: E 2.06e5 MPa, G 0.79e5 MPa; strength = nominal yield only — the Table 3.2.1 design values for this grade could not be verified from a public copy (enter fd manually)";
 
 const Q235_D64: &[SteelBand] = &[
-    SteelBand { t_max_mm: 16.0, fd: 190.0, fvd: 110.0 },
-    SteelBand { t_max_mm: 40.0, fd: 180.0, fvd: 105.0 },
-    SteelBand { t_max_mm: 100.0, fd: 170.0, fvd: 100.0 },
+    SteelBand {
+        t_max_mm: 16.0,
+        fd: 190.0,
+        fvd: 110.0,
+    },
+    SteelBand {
+        t_max_mm: 40.0,
+        fd: 180.0,
+        fvd: 105.0,
+    },
+    SteelBand {
+        t_max_mm: 100.0,
+        fd: 170.0,
+        fvd: 100.0,
+    },
 ];
 const Q345_D64: &[SteelBand] = &[
-    SteelBand { t_max_mm: 16.0, fd: 275.0, fvd: 160.0 },
-    SteelBand { t_max_mm: 40.0, fd: 270.0, fvd: 155.0 },
-    SteelBand { t_max_mm: 63.0, fd: 260.0, fvd: 150.0 },
-    SteelBand { t_max_mm: 80.0, fd: 250.0, fvd: 145.0 },
-    SteelBand { t_max_mm: 100.0, fd: 245.0, fvd: 140.0 },
+    SteelBand {
+        t_max_mm: 16.0,
+        fd: 275.0,
+        fvd: 160.0,
+    },
+    SteelBand {
+        t_max_mm: 40.0,
+        fd: 270.0,
+        fvd: 155.0,
+    },
+    SteelBand {
+        t_max_mm: 63.0,
+        fd: 260.0,
+        fvd: 150.0,
+    },
+    SteelBand {
+        t_max_mm: 80.0,
+        fd: 250.0,
+        fvd: 145.0,
+    },
+    SteelBand {
+        t_max_mm: 100.0,
+        fd: 245.0,
+        fvd: 140.0,
+    },
 ];
 
 macro_rules! jtg {
@@ -228,12 +264,54 @@ const ASTM_STEEL: &str = "AISC 360 E = 29 000 ksi; ASTM minimum Fy; 490 lb/ft³;
 /// The bundled material database.
 pub const MATERIAL_DB: &[MaterialDbRow] = &[
     // GB 50017-2017 (Q345 is the GB 50017-2017 grade name; GB/T 1591-2018 renamed it Q355).
-    steel!("GB 50017-2017", "Q235", 206.0 * GPA, 235.0, DbQuality::Partial, GB_STEEL),
-    steel!("GB 50017-2017", "Q345", 206.0 * GPA, 345.0, DbQuality::Partial, GB_STEEL),
-    steel!("GB 50017-2017", "Q355", 206.0 * GPA, 355.0, DbQuality::Partial, GB_STEEL),
-    steel!("GB 50017-2017", "Q390", 206.0 * GPA, 390.0, DbQuality::Partial, GB_STEEL),
-    steel!("GB 50017-2017", "Q420", 206.0 * GPA, 420.0, DbQuality::Partial, GB_STEEL),
-    steel!("GB 50017-2017", "Q460", 206.0 * GPA, 460.0, DbQuality::Partial, GB_STEEL),
+    steel!(
+        "GB 50017-2017",
+        "Q235",
+        206.0 * GPA,
+        235.0,
+        DbQuality::Partial,
+        GB_STEEL
+    ),
+    steel!(
+        "GB 50017-2017",
+        "Q345",
+        206.0 * GPA,
+        345.0,
+        DbQuality::Partial,
+        GB_STEEL
+    ),
+    steel!(
+        "GB 50017-2017",
+        "Q355",
+        206.0 * GPA,
+        355.0,
+        DbQuality::Partial,
+        GB_STEEL
+    ),
+    steel!(
+        "GB 50017-2017",
+        "Q390",
+        206.0 * GPA,
+        390.0,
+        DbQuality::Partial,
+        GB_STEEL
+    ),
+    steel!(
+        "GB 50017-2017",
+        "Q420",
+        206.0 * GPA,
+        420.0,
+        DbQuality::Partial,
+        GB_STEEL
+    ),
+    steel!(
+        "GB 50017-2017",
+        "Q460",
+        206.0 * GPA,
+        460.0,
+        DbQuality::Partial,
+        GB_STEEL
+    ),
     // JTG 3362-2018 — checked against the Ministry of Transport English edition.
     jtg!("C25", 2.80, 16.7),
     jtg!("C30", 3.00, 20.1),
@@ -271,15 +349,61 @@ pub const MATERIAL_DB: &[MaterialDbRow] = &[
     gb50010_bar!("HRB500", 2.00, 500.0, 630.0, 435.0, 435.0),
     gb50010_bar!("HRBF500", 2.00, 500.0, 630.0, 435.0, 435.0),
     // JTG D64-2015 bridge steel (fd by thickness).
-    jtg_d64!("Q235", 235.0, DbQuality::Partial, Q235_D64, &[("fcd", 280.0)]),
-    jtg_d64!("Q345", 345.0, DbQuality::Partial, Q345_D64, &[("fcd", 355.0)]),
-    MaterialDbRow { source: JTG_D64_NOMINAL, ..jtg_d64!("Q370", 370.0, DbQuality::Partial, &[], &[]) },
-    MaterialDbRow { source: JTG_D64_NOMINAL, ..jtg_d64!("Q420", 420.0, DbQuality::Partial, &[], &[]) },
+    jtg_d64!(
+        "Q235",
+        235.0,
+        DbQuality::Partial,
+        Q235_D64,
+        &[("fcd", 280.0)]
+    ),
+    jtg_d64!(
+        "Q345",
+        345.0,
+        DbQuality::Partial,
+        Q345_D64,
+        &[("fcd", 355.0)]
+    ),
+    MaterialDbRow {
+        source: JTG_D64_NOMINAL,
+        ..jtg_d64!("Q370", 370.0, DbQuality::Partial, &[], &[])
+    },
+    MaterialDbRow {
+        source: JTG_D64_NOMINAL,
+        ..jtg_d64!("Q420", 420.0, DbQuality::Partial, &[], &[])
+    },
     // EN 1993-1-1
-    steel!("EN 1993-1-1", "S235", 210.0 * GPA, 235.0, DbQuality::Partial, EN_STEEL),
-    steel!("EN 1993-1-1", "S275", 210.0 * GPA, 275.0, DbQuality::Partial, EN_STEEL),
-    steel!("EN 1993-1-1", "S355", 210.0 * GPA, 355.0, DbQuality::Partial, EN_STEEL),
-    steel!("EN 1993-1-1", "S460", 210.0 * GPA, 460.0, DbQuality::Partial, EN_STEEL),
+    steel!(
+        "EN 1993-1-1",
+        "S235",
+        210.0 * GPA,
+        235.0,
+        DbQuality::Partial,
+        EN_STEEL
+    ),
+    steel!(
+        "EN 1993-1-1",
+        "S275",
+        210.0 * GPA,
+        275.0,
+        DbQuality::Partial,
+        EN_STEEL
+    ),
+    steel!(
+        "EN 1993-1-1",
+        "S355",
+        210.0 * GPA,
+        355.0,
+        DbQuality::Partial,
+        EN_STEEL
+    ),
+    steel!(
+        "EN 1993-1-1",
+        "S460",
+        210.0 * GPA,
+        460.0,
+        DbQuality::Partial,
+        EN_STEEL
+    ),
     // EN 1992-1-1
     en_c!("C25/30", 31.0, 25.0),
     en_c!("C30/37", 33.0, 30.0),
@@ -288,9 +412,30 @@ pub const MATERIAL_DB: &[MaterialDbRow] = &[
     en_c!("C45/55", 36.0, 45.0),
     en_c!("C50/60", 37.0, 50.0),
     // ASTM (AISC)
-    steel!("ASTM", "A36", 199.95 * GPA, 248.2, DbQuality::Partial, ASTM_STEEL),
-    steel!("ASTM", "A572-50", 199.95 * GPA, 344.7, DbQuality::Partial, ASTM_STEEL),
-    steel!("ASTM", "A992", 199.95 * GPA, 344.7, DbQuality::Partial, ASTM_STEEL),
+    steel!(
+        "ASTM",
+        "A36",
+        199.95 * GPA,
+        248.2,
+        DbQuality::Partial,
+        ASTM_STEEL
+    ),
+    steel!(
+        "ASTM",
+        "A572-50",
+        199.95 * GPA,
+        344.7,
+        DbQuality::Partial,
+        ASTM_STEEL
+    ),
+    steel!(
+        "ASTM",
+        "A992",
+        199.95 * GPA,
+        344.7,
+        DbQuality::Partial,
+        ASTM_STEEL
+    ),
 ];
 
 /// Distinct standards of [`MATERIAL_DB`] for `kind`, in table order.
@@ -306,7 +451,10 @@ pub fn material_standards(kind: MaterialType) -> Vec<&'static str> {
 
 /// Grades of one standard.
 pub fn material_grades(standard: &str) -> Vec<&'static MaterialDbRow> {
-    MATERIAL_DB.iter().filter(|r| r.standard == standard).collect()
+    MATERIAL_DB
+        .iter()
+        .filter(|r| r.standard == standard)
+        .collect()
 }
 
 /// Look up one database row.
@@ -329,7 +477,10 @@ mod tests {
         let c30 = material_db_lookup("GB 50010-2010", "C30").unwrap();
         assert!(close(c30.e, 3.0e10, 1e-12));
         assert!(close(c30.g(), 1.2e10, 1e-12));
-        assert_eq!(c30.design, &[("fck", 20.1), ("ftk", 2.01), ("fc", 14.3), ("ft", 1.43)]);
+        assert_eq!(
+            c30.design,
+            &[("fck", 20.1), ("ftk", 2.01), ("fc", 14.3), ("ft", 1.43)]
+        );
         assert_eq!(material_grades("GB 50010-2010").len(), 14);
         let bar = material_db_lookup("GB 50010-2010 rebar", "HRB400").unwrap();
         assert!(close(bar.e, 2.0e11, 1e-12));
@@ -338,6 +489,11 @@ mod tests {
         assert_eq!(q345.fd_for_thickness(50.0), Some(260.0));
         assert_eq!(q345.fd_for_thickness(120.0), None);
         assert!(close(q345.g(), 0.79e11, 1e-9));
-        assert!(material_db_lookup("JTG D64-2015", "Q420").unwrap().bands.is_empty());
+        assert!(
+            material_db_lookup("JTG D64-2015", "Q420")
+                .unwrap()
+                .bands
+                .is_empty()
+        );
     }
 }

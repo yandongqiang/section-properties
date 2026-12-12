@@ -15,7 +15,11 @@ use crate::cable::{CableStayedInput, cable_stayed_wizard};
 use crate::progress::{self, JobShared};
 
 fn run_once(cancel_after: Option<Duration>) -> (Duration, Option<Duration>, bool) {
-    let input = CableStayedInput { stages: true, deck_pylon_fixed: true, ..Default::default() };
+    let input = CableStayedInput {
+        stages: true,
+        deck_pylon_fixed: true,
+        ..Default::default()
+    };
     let model = Arc::new(cable_stayed_wizard(&input).unwrap());
     let shared = Arc::new(JobShared::default());
     let worker = shared.clone();
@@ -43,7 +47,11 @@ fn run_once(cancel_after: Option<Duration>) -> (Duration, Option<Duration>, bool
         },
         None => rx.recv().unwrap(),
     };
-    (end - t0, cancelled_at.map(|c| end.saturating_duration_since(c)), err)
+    (
+        end - t0,
+        cancelled_at.map(|c| end.saturating_duration_since(c)),
+        err,
+    )
 }
 
 #[test]
@@ -61,7 +69,10 @@ fn cancel_latency() {
         let (_, l, err) = run_once(Some(Duration::from_secs_f64(at)));
         if let Some(l) = l {
             assert!(err, "cancelled run must return the cancel error");
-            eprintln!("[cancel_latency] cancel at {at:7.2} s -> stopped after {:7.1} ms", l.as_secs_f64() * 1e3);
+            eprintln!(
+                "[cancel_latency] cancel at {at:7.2} s -> stopped after {:7.1} ms",
+                l.as_secs_f64() * 1e3
+            );
             lat.push(l.as_secs_f64() * 1e3);
         }
     }

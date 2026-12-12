@@ -39,7 +39,12 @@ fn op_err(msg: &str) -> EditError {
 }
 
 impl EditModel {
-    fn assign_opt(&mut self, ids: &[MemberId], mat: Option<MaterialId>, sec: Option<SectionId>) -> Result<(), EditError> {
+    fn assign_opt(
+        &mut self,
+        ids: &[MemberId],
+        mat: Option<MaterialId>,
+        sec: Option<SectionId>,
+    ) -> Result<(), EditError> {
         if !ids.is_empty() && (mat.is_some() || sec.is_some()) {
             self.assign_properties(ids, mat, sec)?;
         }
@@ -120,9 +125,14 @@ impl EditModel {
         let mut new_nodes = Vec::new();
         let mut quads: Vec<[NodeId; 4]> = Vec::new();
         for &id in ids {
-            let m = self.member(id).ok_or(EditError::MemberNotFound(id))?.clone();
+            let m = self
+                .member(id)
+                .ok_or(EditError::MemberNotFound(id))?
+                .clone();
             let (pa, pb) = (self.node_pos(m.node_i)?, self.node_pos(m.node_j)?);
-            if length(crate::project::cross(sub(pb, pa), step)) < 1e-9 * length(sub(pb, pa)) * length(step) {
+            if length(crate::project::cross(sub(pb, pa), step))
+                < 1e-9 * length(sub(pb, pa)) * length(step)
+            {
                 return Err(op_err("the extrusion step is parallel to an element"));
             }
             let (mut a, mut b) = (m.node_i, m.node_j);
@@ -162,14 +172,21 @@ impl EditModel {
     /// *Divide Element* with unequal parts: split element `id` into pieces
     /// proportional to `parts` (any positive lengths; normalised to the
     /// element length).  Returns all pieces (original first).
-    pub fn divide_member_unequal(&mut self, id: MemberId, parts: &[f64]) -> Result<Vec<MemberId>, EditError> {
+    pub fn divide_member_unequal(
+        &mut self,
+        id: MemberId,
+        parts: &[f64],
+    ) -> Result<Vec<MemberId>, EditError> {
         if parts.len() < 2 || parts.len() > 1000 {
             return Err(op_err("give 2–1000 part lengths"));
         }
         if parts.iter().any(|x| !(x.is_finite() && *x > 0.0)) {
             return Err(op_err("every length must be a positive number"));
         }
-        let m = self.member(id).ok_or(EditError::MemberNotFound(id))?.clone();
+        let m = self
+            .member(id)
+            .ok_or(EditError::MemberNotFound(id))?
+            .clone();
         let a = self.node_pos(m.node_i)?;
         let b = self.node_pos(m.node_j)?;
         let total: f64 = parts.iter().sum();
@@ -179,7 +196,10 @@ impl EditModel {
             acc += x;
             ts.push(acc / total);
         }
-        let nodes: Vec<NodeId> = ts.iter().map(|&t| self.node_at_or_new(crate::project::lerp(a, b, t))).collect();
+        let nodes: Vec<NodeId> = ts
+            .iter()
+            .map(|&t| self.node_at_or_new(crate::project::lerp(a, b, t)))
+            .collect();
         if nodes.contains(&m.node_i) || nodes.contains(&m.node_j) || {
             let mut s = nodes.clone();
             s.dedup();
@@ -195,7 +215,12 @@ impl EditModel {
     /// *Project Nodes*: move nodes onto a plane (along `dir`, or the plane
     /// normal when `None`) or onto a line (closest point).  Returns the
     /// number of nodes moved.
-    pub fn project_nodes(&mut self, ids: &[NodeId], target: ProjectTarget, dir: Option<Vec3>) -> Result<usize, EditError> {
+    pub fn project_nodes(
+        &mut self,
+        ids: &[NodeId],
+        target: ProjectTarget,
+        dir: Option<Vec3>,
+    ) -> Result<usize, EditError> {
         if ids.is_empty() {
             return Err(op_err("no nodes selected"));
         }
@@ -275,7 +300,14 @@ impl EditModel {
 }
 
 /// Points of [`EditModel::create_line_on_curve`] (both ends included).
-pub fn curve_points(a: Vec3, b: Vec3, rise: f64, up: Vec3, kind: CurveKind, n: u32) -> Result<Vec<Vec3>, EditError> {
+pub fn curve_points(
+    a: Vec3,
+    b: Vec3,
+    rise: f64,
+    up: Vec3,
+    kind: CurveKind,
+    n: u32,
+) -> Result<Vec<Vec3>, EditError> {
     if !(1..=1000).contains(&n) {
         return Err(op_err("number of elements must be 1–1000"));
     }
@@ -287,7 +319,9 @@ pub fn curve_points(a: Vec3, b: Vec3, rise: f64, up: Vec3, kind: CurveKind, n: u
     let ex = scale(chord, 1.0 / l);
     let upn = sub(up, scale(ex, dot(up, ex)));
     if length(upn) < 1e-9 {
-        return Err(op_err("the rise direction must not be parallel to the chord"));
+        return Err(op_err(
+            "the rise direction must not be parallel to the chord",
+        ));
     }
     let ey = normalize(upn);
     if !rise.is_finite() {
@@ -295,7 +329,9 @@ pub fn curve_points(a: Vec3, b: Vec3, rise: f64, up: Vec3, kind: CurveKind, n: u
     }
     let f = rise.abs();
     if rise == 0.0 {
-        return Ok((0..=n).map(|k| add(a, scale(chord, f64::from(k) / f64::from(n)))).collect());
+        return Ok((0..=n)
+            .map(|k| add(a, scale(chord, f64::from(k) / f64::from(n))))
+            .collect());
     }
     let shape = match kind {
         CurveKind::CircularArc => crate::wizards::ArchShape::Circular,
@@ -354,12 +390,16 @@ mod tests {
     #[test]
     fn extrude_nodes_builds_columns_and_reuses_nodes() {
         let (mut m, a, b, _) = line();
-        let (nodes, mem) = m.extrude_nodes(&[a, b], [0.0, 3.0, 0.0], 2, None, None).unwrap();
+        let (nodes, mem) = m
+            .extrude_nodes(&[a, b], [0.0, 3.0, 0.0], 2, None, None)
+            .unwrap();
         assert_eq!(nodes.len(), 4);
         assert_eq!(mem.len(), 4);
         assert!((m.node(nodes[1]).unwrap().y - 6.0).abs() < 1e-12);
         // Extruding again over the same path adds nothing new.
-        let (n2, m2) = m.extrude_nodes(&[a], [0.0, 3.0, 0.0], 2, None, None).unwrap();
+        let (n2, m2) = m
+            .extrude_nodes(&[a], [0.0, 3.0, 0.0], 2, None, None)
+            .unwrap();
         assert!(n2.is_empty() && m2.is_empty());
         assert!(m.extrude_nodes(&[a], [0.0; 3], 1, None, None).is_err());
     }
@@ -368,12 +408,29 @@ mod tests {
     fn extrude_lines_to_plates() {
         let (mut m, _, _, e) = line();
         let (nodes, plates) = m
-            .extrude_members_to_plates(&[e], [0.0, 0.0, 2.0], 3, 0.1, crate::plate::PlateKind::Thin, None)
+            .extrude_members_to_plates(
+                &[e],
+                [0.0, 0.0, 2.0],
+                3,
+                0.1,
+                crate::plate::PlateKind::Thin,
+                None,
+            )
             .unwrap();
         assert_eq!(nodes.len(), 6);
         assert_eq!(plates.len(), 3);
         assert_eq!(m.plates().free_edges().len(), 8);
-        assert!(m.extrude_members_to_plates(&[e], [1.0, 0.0, 0.0], 1, 0.1, crate::plate::PlateKind::Thin, None).is_err());
+        assert!(
+            m.extrude_members_to_plates(
+                &[e],
+                [1.0, 0.0, 0.0],
+                1,
+                0.1,
+                crate::plate::PlateKind::Thin,
+                None
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -395,24 +452,54 @@ mod tests {
         let n = m.add_node(1.0, 5.0, 2.0).unwrap();
         // Onto plane y = 0 along the normal.
         let k = m
-            .project_nodes(&[n], ProjectTarget::Plane { point: [0.0; 3], normal: [0.0, 1.0, 0.0] }, None)
+            .project_nodes(
+                &[n],
+                ProjectTarget::Plane {
+                    point: [0.0; 3],
+                    normal: [0.0, 1.0, 0.0],
+                },
+                None,
+            )
             .unwrap();
         assert_eq!(k, 1);
         let p = m.node(n).unwrap();
         assert!((p.x - 1.0).abs() < 1e-12 && p.y.abs() < 1e-12 && (p.z - 2.0).abs() < 1e-12);
         // Onto plane x + y = 4 along −Y.
         m.update_node(n, 1.0, 5.0, 2.0).unwrap();
-        m.project_nodes(&[n], ProjectTarget::Plane { point: [4.0, 0.0, 0.0], normal: [1.0, 1.0, 0.0] }, Some([0.0, -1.0, 0.0]))
-            .unwrap();
+        m.project_nodes(
+            &[n],
+            ProjectTarget::Plane {
+                point: [4.0, 0.0, 0.0],
+                normal: [1.0, 1.0, 0.0],
+            },
+            Some([0.0, -1.0, 0.0]),
+        )
+        .unwrap();
         let p = m.node(n).unwrap();
         assert!((p.x - 1.0).abs() < 1e-12 && (p.y - 3.0).abs() < 1e-12);
         // Onto the X axis.
-        m.project_nodes(&[n], ProjectTarget::Line { a: [0.0; 3], b: [1.0, 0.0, 0.0] }, None).unwrap();
+        m.project_nodes(
+            &[n],
+            ProjectTarget::Line {
+                a: [0.0; 3],
+                b: [1.0, 0.0, 0.0],
+            },
+            None,
+        )
+        .unwrap();
         let p = m.node(n).unwrap();
         assert!((p.x - 1.0).abs() < 1e-12 && p.y.abs() < 1e-12 && p.z.abs() < 1e-12);
-        assert!(m
-            .project_nodes(&[n], ProjectTarget::Plane { point: [0.0; 3], normal: [0.0, 1.0, 0.0] }, Some([1.0, 0.0, 0.0]))
-            .is_err());
+        assert!(
+            m.project_nodes(
+                &[n],
+                ProjectTarget::Plane {
+                    point: [0.0; 3],
+                    normal: [0.0, 1.0, 0.0]
+                },
+                Some([1.0, 0.0, 0.0])
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -434,11 +521,24 @@ mod tests {
         assert!(curve_points(a, b, 1.0, [0.0, 0.0, 1.0], CurveKind::Parabola, 4).is_err());
         let (mut m, x0, _, _) = line();
         let (nodes, mem) = m
-            .create_line_on_curve([0.0; 3], [10.0, 0.0, 0.0], 2.0, [0.0, 1.0, 0.0], CurveKind::Parabola, 6, None, None)
+            .create_line_on_curve(
+                [0.0; 3],
+                [10.0, 0.0, 0.0],
+                2.0,
+                [0.0, 1.0, 0.0],
+                CurveKind::Parabola,
+                6,
+                None,
+                None,
+            )
             .unwrap();
         // The end nodes merge with the existing line's nodes.
         assert_eq!(nodes.len(), 5);
         assert_eq!(mem.len(), 6);
-        assert!(m.members().iter().any(|e| e.node_i == x0 && mem.contains(&e.id)));
+        assert!(
+            m.members()
+                .iter()
+                .any(|e| e.node_i == x0 && mem.contains(&e.id))
+        );
     }
 }

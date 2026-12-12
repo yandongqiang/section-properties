@@ -15,11 +15,11 @@ use viewport_poc::display::ResultViewMode;
 use viewport_poc::edit_model::{
     ComboTerm, EditModel, LoadCaseId, MemberPointLoad3D, NodalLoadSpec, SupportSpec,
 };
-use viewport_poc::selection::{SelectionSet, SelectionState};
-use viewport_poc::units::Quantity;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::selection::{SelectionSet, SelectionState};
+use viewport_poc::trf;
+use viewport_poc::units::Quantity;
 
 /// Which of the three right-panel modes is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -101,57 +101,61 @@ pub fn show_inspector(app: &mut ViewportApp, root: &mut egui::Ui) {
     }
     // GUI optimisation round: drawn inside an egui_dock tab (`ui::dock`).
     (|ui: &mut egui::Ui| {
-            // ──── Header row: mode switcher (compact segmented control) ——————
-            ui.horizontal(|ui| {
-                ui.set_min_height(theme::ROW_HEIGHT);
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for mode in RightPanelMode::ALL {
-                    let selected = app.right_panel_mode == mode;
-                    if icons::icon_text_button(ui, mode.icon(), mode.label(), selected, true)
-                        .clicked()
-                    {
-                        app.set_right_panel_mode(mode);
-                    }
+        // ──── Header row: mode switcher (compact segmented control) ——————
+        ui.horizontal(|ui| {
+            ui.set_min_height(theme::ROW_HEIGHT);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for mode in RightPanelMode::ALL {
+                let selected = app.right_panel_mode == mode;
+                if icons::icon_text_button(ui, mode.icon(), mode.label(), selected, true).clicked()
+                {
+                    app.set_right_panel_mode(mode);
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(tr("\u{25b6} Hide"))
-                        .on_hover_text(tr("Hide the right panel (Ctrl+I)"))
-                        .clicked()
-                    {
-                        app.inspector_collapsed = true;
-                    }
-                });
-            });
-            ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                //  Make the content fill the panel's width.  A resizable
-                // side panel is only a stable fixed point at the width the user drags it to when its content is at least that wide; content narrower than the panel lets egui shrink the panel back down to its minimum every frame.
-                ui.set_min_width(ui.available_width());
-                match app.right_panel_mode {
-                    RightPanelMode::Inspector => {
-                        show_module_inspector(app, ui);
-                    }
-                    RightPanelMode::Agent => show_agent_placeholder(app, ui),
-                    RightPanelMode::Outline => show_outline(app, ui),
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button(tr("\u{25b6} Hide"))
+                    .on_hover_text(tr("Hide the right panel (Ctrl+I)"))
+                    .clicked()
+                {
+                    app.inspector_collapsed = true;
                 }
             });
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            //  Make the content fill the panel's width.  A resizable
+            // side panel is only a stable fixed point at the width the user drags it to when its content is at least that wide; content narrower than the panel lets egui shrink the panel back down to its minimum every frame.
+            ui.set_min_width(ui.available_width());
+            match app.right_panel_mode {
+                RightPanelMode::Inspector => {
+                    show_module_inspector(app, ui);
+                }
+                RightPanelMode::Agent => show_agent_placeholder(app, ui),
+                RightPanelMode::Outline => show_outline(app, ui),
+            }
+        });
 
-            //  Publish the live panel width for layout-preset persistence
-            // (Phase P7-3 C2).  `ui.max_rect()` is the panel's *inner* rect; add the frame's inner margin back to recover the outer width.
-            let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
-            layout::publish_inspector_width(
-                ctx,
-                ui.max_rect().width() + (margin.left + margin.right) as f32,
-            );
-        })(root);
+        //  Publish the live panel width for layout-preset persistence
+        // (Phase P7-3 C2).  `ui.max_rect()` is the panel's *inner* rect; add the frame's inner margin back to recover the outer width.
+        let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
+        layout::publish_inspector_width(
+            ctx,
+            ui.max_rect().width() + (margin.left + margin.right) as f32,
+        );
+    })(root);
 }
 
 ///Inspector mode: the module-dependent property editing (unchanged content).
 fn show_module_inspector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     // Editing sections are greyed out while a background job runs.
     let locked = app.edit_locked();
-    if locked && matches!(app.module, WorkModule::Model | WorkModule::Section | WorkModule::Load) {
+    if locked
+        && matches!(
+            app.module,
+            WorkModule::Model | WorkModule::Section | WorkModule::Load
+        )
+    {
         super::jobs::lock_banner(ui);
     }
     match app.module {
@@ -159,10 +163,12 @@ fn show_module_inspector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             show_add_section(app, ui);
             show_selection_geometry(app, ui);
         }),
-        WorkModule::Section => {
-            super::jobs::locked_scope(ui, locked, |ui| super::section::show_section_module(app, ui))
+        WorkModule::Section => super::jobs::locked_scope(ui, locked, |ui| {
+            super::section::show_section_module(app, ui)
+        }),
+        WorkModule::Load => {
+            super::jobs::locked_scope(ui, locked, |ui| show_selection_loads(app, ui))
         }
-        WorkModule::Load => super::jobs::locked_scope(ui, locked, |ui| show_selection_loads(app, ui)),
         WorkModule::Analysis => show_analysis_section(app, ui),
         WorkModule::Results => {
             show_display_section(app, ui);
@@ -185,8 +191,10 @@ fn show_agent_placeholder(app: &ViewportApp, ui: &mut egui::Ui) {
         );
     });
     ui.label(
-        theme::body(tr("This surface reserves the AI-assistant panel. No model is connected."))
-            .color(text.help),
+        theme::body(tr(
+            "This surface reserves the AI-assistant panel. No model is connected.",
+        ))
+        .color(text.help),
     );
     ui.separator();
 
@@ -230,7 +238,8 @@ fn show_outline(app: &ViewportApp, ui: &mut egui::Ui) {
     ui.label(trf!("Members ({})", "构件 ({})", summary.n_members));
     ui.label(trf!("Supports ({})", "支承 ({})", summary.n_supports));
     ui.label(trf!(
-        "Loads ({})", "荷载 ({})",
+        "Loads ({})",
+        "荷载 ({})",
         summary.n_nodal_loads + summary.n_member_loads
     ));
     ui.separator();
@@ -251,7 +260,12 @@ fn show_outline(app: &ViewportApp, ui: &mut egui::Ui) {
     }
     if app.selected.len() > 1 {
         ui.label(
-            theme::small(trf!("+{} more selected", "另有 {} 个已选", app.selected.len() - 1)).color(text.help),
+            theme::small(trf!(
+                "+{} more selected",
+                "另有 {} 个已选",
+                app.selected.len() - 1
+            ))
+            .color(text.help),
         );
     }
     ui.separator();
@@ -385,7 +399,8 @@ fn show_model_summary(ui: &mut egui::Ui, summary: Option<&ModelSummary>, text: T
                 ui.add_space(2.0);
                 ui.label(
                     egui::RichText::new(trf!(
-                        "\u{26a0} {} model warning(s) \u{2014} see below", "⚠ {} 条模型警告 — 见下文",
+                        "\u{26a0} {} model warning(s) \u{2014} see below",
+                        "⚠ {} 条模型警告 — 见下文",
                         s.warnings.len()
                     ))
                     .color(text.stale),
@@ -470,7 +485,8 @@ fn show_analysis_diagnostics(app: &ViewportApp, ui: &mut egui::Ui, summary: Opti
             if let Some(err) = app.project.last_solve_error() {
                 any = true;
                 ui.label(
-                    egui::RichText::new(trf!("\u{2717} Solve failed: {err}", "✗ 求解失败：{err}")).color(text.error),
+                    egui::RichText::new(trf!("\u{2717} Solve failed: {err}", "✗ 求解失败：{err}"))
+                        .color(text.error),
                 );
             }
             if let Some(s) = summary {
@@ -523,7 +539,8 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
     ui.label(theme::header(tr("Displayed result")));
     if app.project.analysis_status() != AnalysisStatus::Current {
         ui.label(
-            egui::RichText::new(tr("No current results \u{2014} run the analysis.")).color(text.help),
+            egui::RichText::new(tr("No current results \u{2014} run the analysis."))
+                .color(text.help),
         );
         return;
     }
@@ -583,12 +600,20 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     v.push((
                         ActiveResult::Buckling,
                         i as u32,
-                        trf!("Buckling {}: \u{3bb} = {f:.4}", "屈曲 {}：λ = {f:.4}", i + 1),
+                        trf!(
+                            "Buckling {}: \u{3bb} = {f:.4}",
+                            "屈曲 {}：λ = {f:.4}",
+                            i + 1
+                        ),
                     ));
                 }
             }
             for r in &d.spectrum {
-                v.push((ActiveResult::Spectrum, r.id, trf!("RS: {}", "反应谱：{}", r.name)));
+                v.push((
+                    ActiveResult::Spectrum,
+                    r.id,
+                    trf!("RS: {}", "反应谱：{}", r.name),
+                ));
             }
             // P7: moving-load envelopes, tracer, combination min sides.
             if let Some(mv) = &a.moving {
@@ -606,14 +631,22 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 }
                 if let Some(t) = &mv.tracer {
                     let n = mv.case(t.case).map(|c| c.name.clone()).unwrap_or_default();
-                    v.push((ActiveResult::Tracer, t.case, trf!("Tracer: {n}", "追踪器：{n}")));
+                    v.push((
+                        ActiveResult::Tracer,
+                        t.case,
+                        trf!("Tracer: {n}", "追踪器：{n}"),
+                    ));
                 }
             }
             // P8: construction-stage ends and the final CS cases.
             if let Some(st) = &a.stages {
                 for i in st.stage_last_steps() {
                     if let Some(l) = st.step_label(i) {
-                        v.push((ActiveResult::Stage, i as u32, trf!("CS: {l}", "施工阶段：{l}")));
+                        v.push((
+                            ActiveResult::Stage,
+                            i as u32,
+                            trf!("CS: {l}", "施工阶段：{l}"),
+                        ));
                     }
                 }
                 for (k, (n, _)) in st.cs_cases.iter().enumerate() {
@@ -623,7 +656,11 @@ pub(crate) fn show_result_selector(app: &mut ViewportApp, ui: &mut egui::Ui) {
             // P10: geometric nonlinear cable cases.
             if let Some(cr) = &a.cable {
                 for c in &cr.nonlinear {
-                    v.push((ActiveResult::Nonlinear, c.case, trf!("NL: {}", "非线性：{}", c.name)));
+                    v.push((
+                        ActiveResult::Nonlinear,
+                        c.case,
+                        trf!("NL: {}", "非线性：{}", c.name),
+                    ));
                 }
             }
             for c in &a.combinations {
@@ -700,7 +737,8 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         .logarithmic(true),
                 );
                 ui.label(trf!(
-                    "Scale: {:.1}x actual displacement", "放大：{:.1} 倍实际位移",
+                    "Scale: {:.1}x actual displacement",
+                    "放大：{:.1} 倍实际位移",
                     app.display.deformation_scale
                 ));
                 if ui.button(tr("Reset scale")).clicked() {
@@ -708,7 +746,10 @@ fn show_display_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 }
                 ui.separator();
             }
-            ui.checkbox(&mut app.display.show_local_axes, tr("Local axes (selected)"));
+            ui.checkbox(
+                &mut app.display.show_local_axes,
+                tr("Local axes (selected)"),
+            );
             ui.checkbox(&mut app.display.show_grid, tr("Ground grid"));
             ui.checkbox(&mut app.display.show_global_axes, tr("Global axes"));
             ui.checkbox(&mut app.display.show_node_labels, tr("Node labels"));
@@ -783,7 +824,8 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
     let text = TextPalette::for_theme(app.dark_mode);
     ui.strong(trf!("{} entities selected", "已选择 {} 个对象", set.len()));
     ui.label(trf!(
-        "{} node(s), {} member(s), {} plate(s)", "{} 个节点，{} 个构件，{} 个板单元",
+        "{} node(s), {} member(s), {} plate(s)",
+        "{} 个节点，{} 个构件，{} 个板单元",
         set.node_count(),
         set.member_count(),
         set.plate_count()
@@ -811,7 +853,9 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
     if locked {
         super::jobs::lock_banner(ui);
     }
-    super::jobs::locked_scope(ui, locked, |ui| super::nx::batch::show_multi_panel(app, ui, set));
+    super::jobs::locked_scope(ui, locked, |ui| {
+        super::nx::batch::show_multi_panel(app, ui, set)
+    });
     ui.separator();
     if set.member_count() > 0 && ui.button(tr("Assign section\u{2026}")).clicked() {
         app.module = WorkModule::Section;
@@ -858,95 +902,97 @@ fn show_node_geometry(
     let mut changed = false;
     let mut new_coords = (0.0, 0.0, 0.0);
     if let Some(model) = app.project.model.as_ref()
-        && let Some(node) = model.node(id) {
-            let st = *model.settings();
-            let d0 = st.coord_to_display([node.x, node.y, node.z]);
-            let [mut x, mut y, mut z] = d0;
-            ui.label(theme::small(format!(
-                "{} ({})",
-                st.coord_mode.label(),
-                st.units.label(Quantity::Length)
-            )));
-            ui.horizontal_wrapped(|ui| {
-                ui.label("x:");
-                ui.add(egui::DragValue::new(&mut x).speed(0.1).range(-1e6..=1e6));
-                ui.label("y:");
-                ui.add(egui::DragValue::new(&mut y).speed(0.1).range(-1e6..=1e6));
-                ui.label("z:");
-                ui.add(egui::DragValue::new(&mut z).speed(0.1).range(-1e6..=1e6));
-            });
-            if [x, y, z] != d0 {
-                changed = true;
-                let g = st.coord_from_display([x, y, z]);
-                new_coords = (g[0], g[1], g[2]);
-            }
+        && let Some(node) = model.node(id)
+    {
+        let st = *model.settings();
+        let d0 = st.coord_to_display([node.x, node.y, node.z]);
+        let [mut x, mut y, mut z] = d0;
+        ui.label(theme::small(format!(
+            "{} ({})",
+            st.coord_mode.label(),
+            st.units.label(Quantity::Length)
+        )));
+        ui.horizontal_wrapped(|ui| {
+            ui.label("x:");
+            ui.add(egui::DragValue::new(&mut x).speed(0.1).range(-1e6..=1e6));
+            ui.label("y:");
+            ui.add(egui::DragValue::new(&mut y).speed(0.1).range(-1e6..=1e6));
+            ui.label("z:");
+            ui.add(egui::DragValue::new(&mut z).speed(0.1).range(-1e6..=1e6));
+        });
+        if [x, y, z] != d0 {
+            changed = true;
+            let g = st.coord_from_display([x, y, z]);
+            new_coords = (g[0], g[1], g[2]);
         }
-    if changed
-        && let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            match candidate.update_node(id, new_coords.0, new_coords.1, new_coords.2) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, trf!("Edit node N{}", "编辑节点 N{}", id.0));
-                    }
+    }
+    if changed && let Some(model) = app.project.model.as_ref() {
+        let mut candidate = model.clone();
+        match candidate.update_node(id, new_coords.0, new_coords.1, new_coords.2) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, trf!("Edit node N{}", "编辑节点 N{}", id.0));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
+    }
     if let Some(s) = &app.scene
-        && let Some(idx) = s.node_index(id) {
-            if let Some(&p) = s.node_positions.get(idx) {
-                let st = app.display_settings();
-                let d = st.coord_to_display(p);
-                ui.label(trf!(
-                    "Position ({}): ({}, {}, {}) {}", "位置 ({})：({}, {}, {}) {}",
-                    viewport_poc::i18n::trs(st.coord_mode.label()),
-                    fmt_num(d[0]),
-                    fmt_num(d[1]),
-                    fmt_num(d[2]),
-                    st.units.label(Quantity::Length)
-                ));
-            }
-            if let Some(r) = app.analysis_result() {
-                let un = app.display_units();
-                let disp = Dof3D::ALL.map(|d| r.displacement(idx, d).unwrap_or(0.0));
-                let reac = Dof3D::ALL.map(|d| r.reaction(idx, d).unwrap_or(0.0));
-                let l = |v: f64| fmt(un.to_display(Quantity::Length, v));
-                let fo = |v: f64| fmt(un.to_display(Quantity::Force, v));
-                let mo = |v: f64| fmt(un.to_display(Quantity::Moment, v));
-                ui.label(tr("Displacement (GCS):"));
-                ui.label(format!(
-                    "  u = ({}, {}, {}) {}",
-                    l(disp[0]),
-                    l(disp[1]),
-                    l(disp[2]),
-                    un.label(Quantity::Length)
-                ));
-                ui.label(format!(
-                    "  \u{03b8} = ({}, {}, {}) rad",
-                    fmt(disp[3]),
-                    fmt(disp[4]),
-                    fmt(disp[5])
-                ));
-                ui.label(tr("Reaction:"));
-                ui.label(format!(
-                    "  R = ({}, {}, {}) {}",
-                    fo(reac[0]),
-                    fo(reac[1]),
-                    fo(reac[2]),
-                    un.label(Quantity::Force)
-                ));
-                ui.label(format!(
-                    "  M = ({}, {}, {}) {}",
-                    mo(reac[3]),
-                    mo(reac[4]),
-                    mo(reac[5]),
-                    un.label(Quantity::Moment)
-                ));
-            }
+        && let Some(idx) = s.node_index(id)
+    {
+        if let Some(&p) = s.node_positions.get(idx) {
+            let st = app.display_settings();
+            let d = st.coord_to_display(p);
+            ui.label(trf!(
+                "Position ({}): ({}, {}, {}) {}",
+                "位置 ({})：({}, {}, {}) {}",
+                viewport_poc::i18n::trs(st.coord_mode.label()),
+                fmt_num(d[0]),
+                fmt_num(d[1]),
+                fmt_num(d[2]),
+                st.units.label(Quantity::Length)
+            ));
         }
+        if let Some(r) = app.analysis_result() {
+            let un = app.display_units();
+            let disp = Dof3D::ALL.map(|d| r.displacement(idx, d).unwrap_or(0.0));
+            let reac = Dof3D::ALL.map(|d| r.reaction(idx, d).unwrap_or(0.0));
+            let l = |v: f64| fmt(un.to_display(Quantity::Length, v));
+            let fo = |v: f64| fmt(un.to_display(Quantity::Force, v));
+            let mo = |v: f64| fmt(un.to_display(Quantity::Moment, v));
+            ui.label(tr("Displacement (GCS):"));
+            ui.label(format!(
+                "  u = ({}, {}, {}) {}",
+                l(disp[0]),
+                l(disp[1]),
+                l(disp[2]),
+                un.label(Quantity::Length)
+            ));
+            ui.label(format!(
+                "  \u{03b8} = ({}, {}, {}) rad",
+                fmt(disp[3]),
+                fmt(disp[4]),
+                fmt(disp[5])
+            ));
+            ui.label(tr("Reaction:"));
+            ui.label(format!(
+                "  R = ({}, {}, {}) {}",
+                fo(reac[0]),
+                fo(reac[1]),
+                fo(reac[2]),
+                un.label(Quantity::Force)
+            ));
+            ui.label(format!(
+                "  M = ({}, {}, {}) {}",
+                mo(reac[3]),
+                mo(reac[4]),
+                mo(reac[5]),
+                un.label(Quantity::Moment)
+            ));
+        }
+    }
 
     // ──── Support editing ————
     ui.separator();
@@ -956,12 +1002,14 @@ fn show_node_geometry(
     let mut has_support = false;
     let mut clear_clicked = false;
     if let Some(model) = app.project.model.as_ref()
-        && let Some(spec) = model.support(id) {
-            new_spec = *spec;
-            has_support = true;
-        }
+        && let Some(spec) = model.support(id)
+    {
+        new_spec = *spec;
+        has_support = true;
+    }
     ui.label(trf!(
-        "Current: {}", "当前：{}",
+        "Current: {}",
+        "当前：{}",
         if has_support {
             viewport_poc::i18n::trs(new_spec.label())
         } else {
@@ -1010,7 +1058,8 @@ fn show_node_geometry(
                         app.commit_edit(candidate, trf!("Clear support N{}", "清除支承 N{}", id.0));
                         app.messages
                             .push(viewport_poc::app_state::AppMessage::info(trf!(
-                                "Cleared support at node N{}", "已清除节点 N{} 的支承",
+                                "Cleared support at node N{}",
+                                "已清除节点 N{} 的支承",
                                 id.0
                             )));
                     }
@@ -1020,40 +1069,41 @@ fn show_node_geometry(
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    } else if support_changed
-        && let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            match candidate.set_support(id, new_spec) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, trf!("Support N{}", "支承 N{}", id.0));
-                    }
+    } else if support_changed && let Some(model) = app.project.model.as_ref() {
+        let mut candidate = model.clone();
+        match candidate.set_support(id, new_spec) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, trf!("Support N{}", "支承 N{}", id.0));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
+    }
     if ui.button(tr("Delete node")).clicked()
-        && let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            match candidate.delete_node(id) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, trf!("Delete node N{}", "删除节点 N{}", id.0));
-                        app.clear_selection();
-                        app.messages
-                            .push(viewport_poc::app_state::AppMessage::info(trf!(
-                                "Deleted node N{}", "已删除节点 N{}",
-                                id.0
-                            )));
-                    }
+        && let Some(model) = app.project.model.as_ref()
+    {
+        let mut candidate = model.clone();
+        match candidate.delete_node(id) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, trf!("Delete node N{}", "删除节点 N{}", id.0));
+                    app.clear_selection();
+                    app.messages
+                        .push(viewport_poc::app_state::AppMessage::info(trf!(
+                            "Deleted node N{}",
+                            "已删除节点 N{}",
+                            id.0
+                        )));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
+    }
 }
 
 /// 	rue when every rotational DOF of a member is released (a pin at both ///ends: no moment, no bending stiffness anywhere).
@@ -1068,21 +1118,25 @@ fn show_member_geometry(
     ui.strong(trf!("Member M{}", "构件 M{}", id.0));
     let units = app.display_units();
     if let Some(s) = &app.scene
-        && let Some(idx) = s.member_index(id) {
-            if let Some(&(ni, nj)) = s.member_nodes.get(idx) {
-                ui.label(trf!(
-                    "Nodes: N{} \u{2192} N{}", "节点：N{} → N{}",
-                    s.node_ids[ni].0, s.node_ids[nj].0
-                ));
-            }
-            if let Some(len) = s.member_length(idx) {
-                ui.label(trf!(
-                    "Length: {} {}", "长度：{} {}",
-                    fmt_num(units.to_display(Quantity::Length, len)),
-                    units.label(Quantity::Length)
-                ));
-            }
+        && let Some(idx) = s.member_index(id)
+    {
+        if let Some(&(ni, nj)) = s.member_nodes.get(idx) {
+            ui.label(trf!(
+                "Nodes: N{} \u{2192} N{}",
+                "节点：N{} → N{}",
+                s.node_ids[ni].0,
+                s.node_ids[nj].0
+            ));
         }
+        if let Some(len) = s.member_length(idx) {
+            ui.label(trf!(
+                "Length: {} {}",
+                "长度：{} {}",
+                fmt_num(units.to_display(Quantity::Length, len)),
+                units.label(Quantity::Length)
+            ));
+        }
+    }
     app.sync_member_edit_buffer(id);
 
     // ──── Section / Material editing ————
@@ -1171,31 +1225,31 @@ fn show_member_geometry(
             None => theme::small(tr("Rigid connection at both ends."))
                 .color(TextPalette::for_theme(app.dark_mode).help),
             Some(l) => theme::small(trf!(
-                "{l} \u{2014} no moment transferred at the released end(s).", "{l} — 释放端不传递弯矩。"
+                "{l} \u{2014} no moment transferred at the released end(s).",
+                "{l} — 释放端不传递弯矩。"
             )),
         }));
         if all_released(&releases) {
             ui.label(
-                theme::small(
-                    tr("\u{26a0} Both ends released: the member gives no bending stiffness at all."),
-                )
+                theme::small(tr(
+                    "\u{26a0} Both ends released: the member gives no bending stiffness at all.",
+                ))
                 .color(TextPalette::for_theme(app.dark_mode).stale),
             );
         }
-        if changed
-            && let Some(model) = app.project.model.as_ref() {
-                let mut candidate = model.clone();
-                match candidate.set_member_releases(id, releases) {
-                    Ok(()) => {
-                        if candidate.revision() != model.revision() {
-                            app.commit_edit(candidate, trf!("Releases M{}", "释放 M{}", id.0));
-                        }
+        if changed && let Some(model) = app.project.model.as_ref() {
+            let mut candidate = model.clone();
+            match candidate.set_member_releases(id, releases) {
+                Ok(()) => {
+                    if candidate.revision() != model.revision() {
+                        app.commit_edit(candidate, trf!("Releases M{}", "释放 M{}", id.0));
                     }
-                    Err(e) => app
-                        .messages
-                        .push(viewport_poc::app_state::AppMessage::error(e.message())),
                 }
+                Err(e) => app
+                    .messages
+                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+        }
     });
 
     // ──── Reference vector editing ————
@@ -1236,25 +1290,27 @@ fn show_member_geometry(
         }
     });
     if ui.button(tr("Delete member")).clicked()
-        && let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            match candidate.delete_member(id) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, trf!("Delete member M{}", "删除构件 M{}", id.0));
-                        app.clear_selection();
-                        app.messages
-                            .push(viewport_poc::app_state::AppMessage::info(trf!(
-                                "Deleted member M{}", "已删除构件 M{}",
-                                id.0
-                            )));
-                    }
+        && let Some(model) = app.project.model.as_ref()
+    {
+        let mut candidate = model.clone();
+        match candidate.delete_member(id) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, trf!("Delete member M{}", "删除构件 M{}", id.0));
+                    app.clear_selection();
+                    app.messages
+                        .push(viewport_poc::app_state::AppMessage::info(trf!(
+                            "Deleted member M{}",
+                            "已删除构件 M{}",
+                            id.0
+                        )));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
+    }
 }
 
 // ──── Selection: loads (Load module) ————————————————————————————————————————————————————————————————————————————
@@ -1267,7 +1323,10 @@ impl ViewportApp {
         let mut candidate = model.clone();
         match candidate.add_load_case(name) {
             Ok(id) => {
-                self.commit_edit(candidate, trf!("Add load case {name}", "添加荷载工况 {name}"));
+                self.commit_edit(
+                    candidate,
+                    trf!("Add load case {name}", "添加荷载工况 {name}"),
+                );
                 Ok(id)
             }
             Err(e) => Err(e.message()),
@@ -1286,7 +1345,10 @@ impl ViewportApp {
         let mut candidate = model.clone();
         match candidate.delete_load_case(id) {
             Ok(()) => {
-                self.commit_edit(candidate, trf!("Delete load case {name}", "删除荷载工况 {name}"));
+                self.commit_edit(
+                    candidate,
+                    trf!("Delete load case {name}", "删除荷载工况 {name}"),
+                );
                 Ok(())
             }
             Err(e) => Err(e.message()),
@@ -1319,7 +1381,10 @@ impl ViewportApp {
         let mut candidate = model.clone();
         match candidate.add_load_combination(name) {
             Ok(id) => {
-                self.commit_edit(candidate, trf!("Add load combination {name}", "添加荷载组合 {name}"));
+                self.commit_edit(
+                    candidate,
+                    trf!("Add load combination {name}", "添加荷载组合 {name}"),
+                );
                 Ok(id)
             }
             Err(e) => Err(e.message()),
@@ -1436,18 +1501,21 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
     for (id, name, sw) in &cases {
         ui.horizontal(|ui| {
             let selected = active == *id;
-            if ui.selectable_label(selected, trs(name.as_str())).clicked() && !selected
-                && let Some(m) = app.project.model.as_mut() {
-                    let _ = m.set_active_case(*id);
-                    app.rebuild_scene();
-                }
+            if ui.selectable_label(selected, trs(name.as_str())).clicked()
+                && !selected
+                && let Some(m) = app.project.model.as_mut()
+            {
+                let _ = m.set_active_case(*id);
+                app.rebuild_scene();
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut on = *sw;
                 if ui.checkbox(&mut on, tr("Self weight")).changed()
-                    && let Err(e) = app.set_case_self_weight(*id, on) {
-                        app.messages
-                            .push(viewport_poc::app_state::AppMessage::error(e));
-                    }
+                    && let Err(e) = app.set_case_self_weight(*id, on)
+                {
+                    app.messages
+                        .push(viewport_poc::app_state::AppMessage::error(e));
+                }
             });
         });
     }
@@ -1537,7 +1605,11 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
             .map(|m| m.loads().combo_kind(combo_id.0))
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(theme::small(trf!("Type: {}", "类型：{}", viewport_poc::i18n::trs(kind.label()))));
+            ui.label(theme::small(trf!(
+                "Type: {}",
+                "类型：{}",
+                viewport_poc::i18n::trs(kind.label())
+            )));
             if ui
                 .small_button(tr("Type / combination terms\u{2026}"))
                 .clicked()
@@ -1586,10 +1658,11 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 })
                 .collect();
             if ui.button(tr("Apply")).clicked()
-                && let Err(e) = app.apply_combination_terms(combo_id, None, terms) {
-                    app.messages
-                        .push(viewport_poc::app_state::AppMessage::error(e));
-                }
+                && let Err(e) = app.apply_combination_terms(combo_id, None, terms)
+            {
+                app.messages
+                    .push(viewport_poc::app_state::AppMessage::error(e));
+            }
             if ui.button(tr("Delete")).clicked() {
                 if let Err(e) = app.delete_load_combination(combo_id) {
                     app.messages
@@ -1603,7 +1676,8 @@ fn show_load_cases(app: &mut ViewportApp, ui: &mut egui::Ui) {
             let ids: Vec<String> = danglers.iter().map(|d| format!("#{}", d.0)).collect();
             ui.label(
                 egui::RichText::new(trf!(
-                    "Missing load case(s): {} \u{2014} fix or remove the term(s) to solve.", "缺少荷载工况：{} — 请修正或删除相应组合项后再求解。",
+                    "Missing load case(s): {} \u{2014} fix or remove the term(s) to solve.",
+                    "缺少荷载工况：{} — 请修正或删除相应组合项后再求解。",
                     ids.join(", ")
                 ))
                 .color(text.error),
@@ -1649,7 +1723,8 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
             _ => {
                 ui.strong(trf!("{} entities selected", "已选择 {} 个对象", set.len()));
                 ui.label(trf!(
-                    "{} node(s), {} member(s), {} plate(s)", "{} 个节点，{} 个构件，{} 个板单元",
+                    "{} node(s), {} member(s), {} plate(s)",
+                    "{} 个节点，{} 个构件，{} 个板单元",
                     set.node_count(),
                     set.member_count(),
                     set.plate_count()
@@ -1670,12 +1745,14 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
     let mut has_load = false;
     let mut clear_load_clicked = false;
     if let Some(model) = app.project.model.as_ref()
-        && let Some(spec) = model.nodal_load(id) {
-            new_load = *spec;
-            has_load = true;
-        }
+        && let Some(spec) = model.nodal_load(id)
+    {
+        new_load = *spec;
+        has_load = true;
+    }
     ui.label(trf!(
-        "Current: {}", "当前：{}",
+        "Current: {}",
+        "当前：{}",
         if has_load {
             if new_load.is_zero() {
                 "zero load"
@@ -1765,7 +1842,8 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                         app.commit_edit(candidate, trf!("Clear load N{}", "清除荷载 N{}", id.0));
                         app.messages
                             .push(viewport_poc::app_state::AppMessage::info(trf!(
-                                "Cleared load at node N{}", "已清除节点 N{} 的荷载",
+                                "Cleared load at node N{}",
+                                "已清除节点 N{} 的荷载",
                                 id.0
                             )));
                     }
@@ -1775,20 +1853,19 @@ fn show_node_loads(app: &mut ViewportApp, ui: &mut egui::Ui, id: viewport_poc::e
                     .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
         }
-    } else if load_changed
-        && let Some(model) = app.project.model.as_ref() {
-            let mut candidate = model.clone();
-            match candidate.set_nodal_load(id, new_load) {
-                Ok(()) => {
-                    if candidate.revision() != model.revision() {
-                        app.commit_edit(candidate, trf!("Load N{}", "荷载 N{}", id.0));
-                    }
+    } else if load_changed && let Some(model) = app.project.model.as_ref() {
+        let mut candidate = model.clone();
+        match candidate.set_nodal_load(id, new_load) {
+            Ok(()) => {
+                if candidate.revision() != model.revision() {
+                    app.commit_edit(candidate, trf!("Load N{}", "荷载 N{}", id.0));
                 }
-                Err(e) => app
-                    .messages
-                    .push(viewport_poc::app_state::AppMessage::error(e.message())),
             }
+            Err(e) => app
+                .messages
+                .push(viewport_poc::app_state::AppMessage::error(e.message())),
         }
+    }
 }
 fn show_member_loads(
     app: &mut ViewportApp,
@@ -1801,7 +1878,8 @@ fn show_member_loads(
     // ──── Distributed load editing ————
     ui.collapsing(tr("Distributed Load (local)"), |ui| {
         ui.label(trf!(
-            "Uniform load in local coordinates ({}):", "局部坐标系下的均布荷载 ({})：",
+            "Uniform load in local coordinates ({}):",
+            "局部坐标系下的均布荷载 ({})：",
             units.label(Quantity::ForcePerLength)
         ));
         egui::Grid::new("member_load_grid")
@@ -1852,7 +1930,8 @@ fn show_member_loads(
     // ──── Point load editing ————
     ui.collapsing(tr("Point Loads (local)"), |ui| {
         ui.label(trf!(
-            "Concentrated forces in local coordinates ({}):", "局部坐标系下的集中力 ({})：",
+            "Concentrated forces in local coordinates ({}):",
+            "局部坐标系下的集中力 ({})：",
             units.label(Quantity::Force)
         ));
         let mut remove_idx = None;
@@ -1983,23 +2062,41 @@ fn show_camera_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .default_open(false)
         .show(ui, |ui| {
             ui.label(trf!(
-                "Target: ({:.2}, {:.2}, {:.2})", "目标点：({:.2}, {:.2}, {:.2})",
-                app.camera.target[0], app.camera.target[1], app.camera.target[2]
+                "Target: ({:.2}, {:.2}, {:.2})",
+                "目标点：({:.2}, {:.2}, {:.2})",
+                app.camera.target[0],
+                app.camera.target[1],
+                app.camera.target[2]
             ));
-            ui.label(trf!("Distance: {:.2} m", "距离：{:.2} m", app.camera.distance));
             ui.label(trf!(
-                "Azimuth: {:.1}\u{00b0}", "方位角：{:.1}°",
+                "Distance: {:.2} m",
+                "距离：{:.2} m",
+                app.camera.distance
+            ));
+            ui.label(trf!(
+                "Azimuth: {:.1}\u{00b0}",
+                "方位角：{:.1}°",
                 app.camera.azimuth.to_degrees()
             ));
             ui.label(trf!(
-                "Elevation: {:.1}\u{00b0}", "仰角：{:.1}°",
+                "Elevation: {:.1}\u{00b0}",
+                "仰角：{:.1}°",
                 app.camera.elevation.to_degrees()
             ));
             ui.label(trf!(
-                "Projection: {}", "投影：{}",
-                trs(if app.camera.ortho { "Orthographic" } else { "Perspective" })
+                "Projection: {}",
+                "投影：{}",
+                trs(if app.camera.ortho {
+                    "Orthographic"
+                } else {
+                    "Perspective"
+                })
             ));
-            ui.label(trf!("FOV: {:.1}\u{00b0}", "视场角：{:.1}°", app.camera.fov.to_degrees()));
+            ui.label(trf!(
+                "FOV: {:.1}\u{00b0}",
+                "视场角：{:.1}°",
+                app.camera.fov.to_degrees()
+            ));
             if ui.button(tr("Reset view")).clicked() {
                 app.camera.reset();
             }

@@ -11,9 +11,15 @@ fn close(a: f64, b: f64, rel: f64) -> bool {
 #[test]
 fn material_tables() {
     let c50 = ConcreteDesign::jtg3362(50.0);
-    assert_eq!((c50.fck, c50.ftk, c50.fcd, c50.ftd, c50.ec), (32.4, 2.65, 22.4, 1.83, 3.45e4));
+    assert_eq!(
+        (c50.fck, c50.ftk, c50.fcd, c50.ftd, c50.ec),
+        (32.4, 2.65, 22.4, 1.83, 3.45e4)
+    );
     let c40 = ConcreteDesign::jtg3362(40.0);
-    assert_eq!((c40.fck, c40.ftk, c40.fcd, c40.ftd), (26.8, 2.40, 18.4, 1.65));
+    assert_eq!(
+        (c40.fck, c40.ftk, c40.fcd, c40.ftd),
+        (26.8, 2.40, 18.4, 1.65)
+    );
     // Interpolated C42: fcd = 18.4 + 0.4·(20.5 − 18.4).
     assert!(close(ConcreteDesign::jtg3362(42.0).fcd, 19.24, 1e-12));
     assert!(ConcreteDesign::is_table_grade(55.0) && !ConcreteDesign::is_table_grade(42.0));
@@ -21,7 +27,14 @@ fn material_tables() {
     assert_eq!(TendonSteel::Wire.fpd(1770.0), Some(1200.0));
     assert_eq!(TendonSteel::ThreadedBar.fpd(930.0), Some(770.0));
     assert_eq!(TendonSteel::Strand.fpd(1800.0), None);
-    assert_eq!((RebarGrade::Hrb500.fsd(), RebarGrade::Hrb500.fsd_c(), RebarGrade::Hrb500.fsv()), (415.0, 400.0, 330.0));
+    assert_eq!(
+        (
+            RebarGrade::Hrb500.fsd(),
+            RebarGrade::Hrb500.fsd_c(),
+            RebarGrade::Hrb500.fsv()
+        ),
+        (415.0, 400.0, 330.0)
+    );
     assert_eq!(RebarGrade::Hpb300.es(), 2.1e5);
     // Table 5.2.1 / 5.1.4 / §5.1.5 / §6.5.3.
     assert_eq!(RebarGrade::Hrb400.xi_b(50.0), 0.53);
@@ -57,12 +70,29 @@ fn gross_properties_rectangle_and_tee() {
 #[test]
 fn notional_thickness() {
     // 2A/u = 2·180 000 / 1800 = 200 mm.
-    assert!(close(DesignSection::rectangle(300.0, 600.0).notional_thickness(1.0), 200.0, 1e-12));
+    assert!(close(
+        DesignSection::rectangle(300.0, 600.0).notional_thickness(1.0),
+        200.0,
+        1e-12
+    ));
     // 1000×1000 box with a 600×600 hole: A = 640 000; u = 4000 + f·2400.
     let mut b = DesignSection::rectangle(1000.0, 1000.0);
-    b.holes.push(vec![[200.0, 200.0], [800.0, 200.0], [800.0, 800.0], [200.0, 800.0]]);
-    assert!(close(b.notional_thickness(1.0), 1_280_000.0 / 6400.0, 1e-12));
-    assert!(close(b.notional_thickness(0.5), 1_280_000.0 / 5200.0, 1e-12));
+    b.holes.push(vec![
+        [200.0, 200.0],
+        [800.0, 200.0],
+        [800.0, 800.0],
+        [200.0, 800.0],
+    ]);
+    assert!(close(
+        b.notional_thickness(1.0),
+        1_280_000.0 / 6400.0,
+        1e-12
+    ));
+    assert!(close(
+        b.notional_thickness(0.5),
+        1_280_000.0 / 5200.0,
+        1e-12
+    ));
     assert!(close(b.notional_thickness(0.0), 320.0, 1e-12));
 }
 
@@ -82,7 +112,12 @@ fn flexure_rectangular_rc() {
     // 300×600, 3Φ25 (1473 mm²) HRB400, as = 40, C30 (fcd 13.8):
     // x = 330·1473/(13.8·300) = 117.413 mm; Mu = fsd·As(h0 − x/2)
     // = 243.674 kN·m; ξb·h0 = 0.53·560 = 296.8 ≥ x.
-    let r = flexural_capacity(&DesignSection::rectangle(300.0, 600.0), &rc(1473.0, 40.0), 13.8, 30.0);
+    let r = flexural_capacity(
+        &DesignSection::rectangle(300.0, 600.0),
+        &rc(1473.0, 40.0),
+        13.8,
+        30.0,
+    );
     assert!(close(r.x, 117.413_043_478, 1e-8), "{}", r.x);
     assert!(close(r.mu, 243_673_746.85, 1e-8), "{}", r.mu);
     assert!(r.x_ok && !r.small_x && !r.web_in_compression);
@@ -95,7 +130,12 @@ fn flexure_tee_web_in_compression_eq_5_2_3() {
     // fsd·As = 1.32e6 > fcd·b'f·h'f = 1.104e6 → Eq. 5.2.3-3:
     // 200x + 400·100 = 1.32e6/18.4 → x = 158.696; Mu (5.2.3-2) =
     // 18.4[200x(740 − x/2) + 400·100(740 − 50)] = 893.661 kN·m.
-    let r = flexural_capacity(&DesignSection::tee(200.0, 800.0, 600.0, 100.0), &rc(4000.0, 60.0), 18.4, 40.0);
+    let r = flexural_capacity(
+        &DesignSection::tee(200.0, 800.0, 600.0, 100.0),
+        &rc(4000.0, 60.0),
+        18.4,
+        40.0,
+    );
     assert!(close(r.x, 158.695_652, 1e-7), "{}", r.x);
     assert!(close(r.mu, 893_660_869.57, 1e-8), "{}", r.mu);
     assert!(r.web_in_compression);
@@ -114,7 +154,12 @@ fn flexure_psc_tee_flange_only() {
         tendon: TendonSteel::Strand,
         ..rc(1000.0, 50.0)
     };
-    let r = flexural_capacity(&DesignSection::tee(200.0, 1200.0, 1600.0, 150.0), &st, 22.4, 50.0);
+    let r = flexural_capacity(
+        &DesignSection::tee(200.0, 1200.0, 1600.0, 150.0),
+        &st,
+        22.4,
+        50.0,
+    );
     assert!(close(r.h0, 1_104.276_827, 1e-8));
     assert!(close(r.x, 107.645_089, 1e-7), "{}", r.x);
     assert!(close(r.mu, 4_052_652_622.8, 1e-8), "{}", r.mu);
@@ -138,9 +183,18 @@ fn flexure_small_x_eq_5_2_4() {
     // (330·1473·(1200−80)) = 544.40 kN·m is smaller than ignoring A's:
     // x = 330·1473/(13.8·2000) = 17.612, Mu = 486 090·(1160 − 8.806)
     // = 559.58 kN·m → the larger governs.
-    let r = flexural_capacity(&DesignSection::tee(300.0, 1200.0, 2000.0, 150.0), &st, 13.8, 30.0);
+    let r = flexural_capacity(
+        &DesignSection::tee(300.0, 1200.0, 2000.0, 150.0),
+        &st,
+        13.8,
+        30.0,
+    );
     assert!(!r.small_x && close(r.x, 17.611_956_5, 1e-7), "{r:?}");
-    assert!(close(r.mu, 486_090.0 * (1160.0 - 17.611_956_5 / 2.0), 1e-9), "{}", r.mu);
+    assert!(
+        close(r.mu, 486_090.0 * (1160.0 - 17.611_956_5 / 2.0), 1e-9),
+        "{}",
+        r.mu
+    );
 }
 
 #[test]
@@ -197,8 +251,16 @@ fn crack_resistance_and_principal() {
     // σcx 5, σcy 0, τ 2: σtp = −(2.5 − √10.25) = 0.70156, σcp = 5.70156.
     let (tp, cp) = principal(5.0, 0.0, 2.0);
     assert!(close(tp, 0.701_562_118_7, 1e-9) && close(cp, 5.701_562_118_7, 1e-9));
-    assert!(close(tp_limit(MemberClass::Full, false, 2.65, &c), 0.4 * 2.65, 1e-12));
-    assert!(close(tp_limit(MemberClass::TypeA, true, 2.65, &c), 0.7 * 2.65, 1e-12));
+    assert!(close(
+        tp_limit(MemberClass::Full, false, 2.65, &c),
+        0.4 * 2.65,
+        1e-12
+    ));
+    assert!(close(
+        tp_limit(MemberClass::TypeA, true, 2.65, &c),
+        0.7 * 2.65,
+        1e-12
+    ));
 }
 
 #[test]
@@ -226,11 +288,19 @@ fn crack_width_rc() {
     assert_eq!(crack_limit(1), (0.20, Some(0.10)));
     assert_eq!(crack_limit(5), (0.10, None));
     // Type B without prestress force falls back to the RC lever arm.
-    assert!(close(sigma_ss_type_b(150e6, 0.0, 0.0, 1473.0, 560.0, 0.0), s, 1e-12));
+    assert!(close(
+        sigma_ss_type_b(150e6, 0.0, 0.0, 1473.0, 560.0, 0.0),
+        s,
+        1e-12
+    ));
     // Type B: Np0 = 1e6 N at ep = 0 (centroid of steel), Ms = 500 kN·m,
     // h0 = 1000, γ'f = 0: e = 500 mm, z = (0.87 − 0.12·4)·1000 = 390;
     // σss = (5e8 − 1e6·390)/(3000·390) = 94.017 MPa.
-    assert!(close(sigma_ss_type_b(5e8, 1e6, 0.0, 3000.0, 1000.0, 0.0), 94.017_094, 1e-7));
+    assert!(close(
+        sigma_ss_type_b(5e8, 1e6, 0.0, 3000.0, 1000.0, 0.0),
+        94.017_094,
+        1e-7
+    ));
 }
 
 #[test]
@@ -244,7 +314,11 @@ fn cracked_section_and_stiffness() {
     assert!(close(icr, 1_980_666_417.6, 1e-7), "{icr}");
     // Eq. 6.5.2-1: Mcr/Ms = 0.5 → B = B0/(0.25 + 0.75·B0/Bcr).
     let (b0, bcr) = (4.0, 1.0);
-    assert!(close(stiffness_rc(b0, bcr, 50.0, 100.0), 4.0 / (0.25 + 3.0), 1e-12));
+    assert!(close(
+        stiffness_rc(b0, bcr, 50.0, 100.0),
+        4.0 / (0.25 + 3.0),
+        1e-12
+    ));
     assert_eq!(stiffness_rc(b0, bcr, 150.0, 100.0), b0);
     // Type B: Ms/(Mcr/B0 + (Ms−Mcr)/Bcr) = 100/(12.5 + 50) = 1.6.
     assert!(close(stiffness_type_b(b0, bcr, 50.0, 100.0), 1.6, 1e-12));
@@ -256,20 +330,40 @@ fn cracked_section_and_stiffness() {
 fn construction_tension() {
     let c = DesignCoefficients::default();
     assert_eq!(construction_tension_limit(0.001, 2.0, &c), 0.0);
-    assert!(close(construction_tension_limit(0.002, 2.0, &c), 1.4, 1e-12));
+    assert!(close(
+        construction_tension_limit(0.002, 2.0, &c),
+        1.4,
+        1e-12
+    ));
     // ρ = 0.3 % → (0.70 + 0.5·0.45) f'tk = 0.925·2.
-    assert!(close(construction_tension_limit(0.003, 2.0, &c), 1.85, 1e-12));
+    assert!(close(
+        construction_tension_limit(0.003, 2.0, &c),
+        1.85,
+        1e-12
+    ));
     assert!(close(construction_tension_limit(0.01, 2.0, &c), 2.3, 1e-12));
     // Inverse form (P10 follow-up): required ρ for σtct, f'tk = 2.0 MPa.
     assert_eq!(construction_tension_required_rho(-0.5, 2.0, &c), Some(0.0));
     assert_eq!(construction_tension_required_rho(1.0, 2.0, &c), Some(0.002));
-    assert!(close(construction_tension_required_rho(1.85, 2.0, &c).unwrap(), 0.003, 1e-12));
-    assert!(close(construction_tension_required_rho(2.3, 2.0, &c).unwrap(), 0.004, 1e-12));
+    assert!(close(
+        construction_tension_required_rho(1.85, 2.0, &c).unwrap(),
+        0.003,
+        1e-12
+    ));
+    assert!(close(
+        construction_tension_required_rho(2.3, 2.0, &c).unwrap(),
+        0.004,
+        1e-12
+    ));
     assert_eq!(construction_tension_required_rho(2.31, 2.0, &c), None);
     // Round trip with the limit form.
     for rho in [0.002, 0.0025, 0.0033, 0.004] {
         let s = construction_tension_limit(rho, 2.0, &c);
-        assert!(close(construction_tension_required_rho(s, 2.0, &c).unwrap(), rho, 1e-12));
+        assert!(close(
+            construction_tension_required_rho(s, 2.0, &c).unwrap(),
+            rho,
+            1e-12
+        ));
     }
     let (fck, ftk) = ConcreteDesign::construction(40.0);
     assert_eq!((fck, ftk), (26.8, 2.40));

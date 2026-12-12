@@ -74,18 +74,29 @@ fn probe_dump() {
     // P8 construction-stage demo.
     {
         let p = solve("p8", viewport_poc::stage::p8_demo_bridge());
-        std::fs::write(dir.join("p8_analysis.txt"), dump_analysis(p.analysis.as_ref().unwrap())).unwrap();
+        std::fs::write(
+            dir.join("p8_analysis.txt"),
+            dump_analysis(p.analysis.as_ref().unwrap()),
+        )
+        .unwrap();
     }
     // P6 dynamics demo.
     {
         let (m, _) = viewport_poc::dynamics::p6_demo_frame();
         let p = solve("p6", m);
-        std::fs::write(dir.join("p6_analysis.txt"), dump_analysis(p.analysis.as_ref().unwrap())).unwrap();
+        std::fs::write(
+            dir.join("p6_analysis.txt"),
+            dump_analysis(p.analysis.as_ref().unwrap()),
+        )
+        .unwrap();
     }
     // P10b backward CS of the cable-stayed wizard.
     {
         use viewport_poc::cable::{CableStayedInput, cable_stayed_wizard};
-        let input = CableStayedInput { stages: true, ..Default::default() };
+        let input = CableStayedInput {
+            stages: true,
+            ..Default::default()
+        };
         let p = solve("cs", cable_stayed_wizard(&input).unwrap());
         let model = p.model.as_ref().unwrap();
         let an = p.analysis.as_ref().unwrap();
@@ -115,7 +126,10 @@ fn probe_dump() {
         let (mut m, rep) = place(
             &lib,
             &g,
-            &PlaceOptions { material: vec![Some(mat)], ..Default::default() },
+            &PlaceOptions {
+                material: vec![Some(mat)],
+                ..Default::default()
+            },
             Ucs::GLOBAL,
         )
         .unwrap();
@@ -137,7 +151,10 @@ fn probe_dump() {
         let edge = m
             .nodes()
             .iter()
-            .position(|n| (n.x - 25.0).abs() < 1e-9 && (n.y.abs() - 25.0 * 40f64.to_radians().sin()).abs() < 1e-9)
+            .position(|n| {
+                (n.x - 25.0).abs() < 1e-9
+                    && (n.y.abs() - 25.0 * 40f64.to_radians().sin()).abs() < 1e-9
+            })
             .unwrap();
         // Z up (format v5): vertical = Uz (was Uy before Part 1.5).
         let uy = -r.displacements[edge * 6 + 2];
@@ -151,8 +168,18 @@ fn probe_dump() {
             SectionShape::Psc(PscParams::default_of(PscKind::OneCell)),
             SectionShape::Psc(PscParams::default_of(PscKind::NCell)),
             SectionShape::Psc(PscParams::default_of(PscKind::T)),
-            SectionShape::User(UserShape::I { h: 0.3, b: 0.15, tw: 0.0071, tf: 0.0107 }),
-            SectionShape::User(UserShape::Box { b: 0.2, h: 0.1, tw: 0.008, tf: 0.008 }),
+            SectionShape::User(UserShape::I {
+                h: 0.3,
+                b: 0.15,
+                tw: 0.0071,
+                tf: 0.0107,
+            }),
+            SectionShape::User(UserShape::Box {
+                b: 0.2,
+                h: 0.1,
+                tw: 0.008,
+                tf: 0.008,
+            }),
         ];
         let mut s = String::new();
         for sh in &shapes {

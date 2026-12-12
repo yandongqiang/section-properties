@@ -65,7 +65,11 @@ pub fn run_job<R>(shared: Arc<JobShared>, f: impl FnOnce() -> R) -> R {
     let hook_job = shared;
     let r = structural_analysis::progress::with_hook(
         move |frac, inner| {
-            let (lo, hi, label) = hook_job.window.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let (lo, hi, label) = hook_job
+                .window
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             *hook_job.state.lock().unwrap_or_else(|e| e.into_inner()) = Progress {
                 fraction: sub(lo, hi, frac),
                 phase: label,
@@ -101,7 +105,11 @@ pub fn step(fraction: f32, label: &str) -> Result<(), String> {
             phase: label.to_string(),
             inner: None,
         };
-        if job.is_cancelled() { Err(CANCELLED.to_string()) } else { Ok(()) }
+        if job.is_cancelled() {
+            Err(CANCELLED.to_string())
+        } else {
+            Ok(())
+        }
     })
 }
 
@@ -135,7 +143,10 @@ mod tests {
         .unwrap();
         assert_eq!(r, Err(CANCELLED.to_string()));
         let p = shared.progress();
-        assert_eq!((p.fraction, p.phase.as_str(), p.inner), (0.5, "phase b", None));
+        assert_eq!(
+            (p.fraction, p.phase.as_str(), p.inner),
+            (0.5, "phase b", None)
+        );
         // The context does not leak to the next use of the thread-local.
         assert!(step(0.9, "after").is_ok());
     }

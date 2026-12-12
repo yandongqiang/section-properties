@@ -22,6 +22,10 @@
 //! from the registry: `NX_MAP_OUT=<file> cargo test -p viewport-poc
 //! dump_nx_feature_map -- --ignored`.
 
+pub mod batch;
+pub mod general;
+pub mod p10;
+pub mod p10b;
 pub mod p2;
 pub mod p3;
 pub mod p4;
@@ -30,14 +34,10 @@ pub mod p6;
 pub mod p7;
 pub mod p8;
 pub mod p9;
-pub mod general;
-pub mod p10;
-pub mod plate;
-pub mod select;
-pub mod batch;
-pub mod snapview;
-pub mod results_view;
-pub mod p10b;
 pub mod panes;
+pub mod plate;
 pub mod registry;
+pub mod results_view;
 pub mod ribbon;
+pub mod select;
+pub mod snapview;

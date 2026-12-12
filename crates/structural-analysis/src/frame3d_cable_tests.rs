@@ -25,7 +25,10 @@ fn ernst_modulus_matches_formula_and_catenary_tangent() {
     // Agreement to σ/E (= 0.31 %: the catenary refers EA to the unstressed
     // length L0 = L/(1 + σ/E), the Ernst truss to the chord L).
     let rel = (k_cat - k_ernst) / k_ernst;
-    assert!(rel > 0.0 && rel < 1.2 * sigma / 1.95e11, "catenary {k_cat} vs Ernst {k_ernst} ({rel})");
+    assert!(
+        rel > 0.0 && rel < 1.2 * sigma / 1.95e11,
+        "catenary {k_cat} vs Ernst {k_ernst} ({rel})"
+    );
     eprintln!("Ernst check: catenary {k_cat:.1} N/m, Ernst {k_ernst:.1} N/m, rel {rel:.5}");
 }
 
@@ -45,10 +48,24 @@ fn inextensible_catenary_matches_closed_form() {
     assert!((st.t_i - (h * h + (w * l0 / 2.0).powi(2)).sqrt()).abs() < 1e-6 * st.t_i);
     let prof = cat.profile(&st, 200);
     let mid = prof[100];
-    assert!((mid.0 - l / 2.0).abs() < 1e-6 && (mid.1 + sag).abs() < 1e-6 * sag, "{mid:?} vs sag {sag}");
+    assert!(
+        (mid.0 - l / 2.0).abs() < 1e-6 && (mid.1 + sag).abs() < 1e-6 * sag,
+        "{mid:?} vs sag {sag}"
+    );
     // Inclined chord: the solved forces reproduce the chord exactly.
-    let st2 = Catenary { l0: 130.0, ea: 2.0e8, w }.solve(100.0, 40.0, None).unwrap();
-    let ([gh, gy], _) = Catenary { l0: 130.0, ea: 2.0e8, w }.geometry(st2.f1, st2.f2);
+    let st2 = Catenary {
+        l0: 130.0,
+        ea: 2.0e8,
+        w,
+    }
+    .solve(100.0, 40.0, None)
+    .unwrap();
+    let ([gh, gy], _) = Catenary {
+        l0: 130.0,
+        ea: 2.0e8,
+        w,
+    }
+    .geometry(st2.f1, st2.f2);
     assert!((gh - 100.0).abs() < 1e-9 && (gy - 40.0).abs() < 1e-9);
 }
 
@@ -62,12 +79,27 @@ fn nonlinear_single_catenary_reactions_match_closed_form() {
     let b = m.add_node(l, 0.0, 0.0).unwrap();
     m.fix_node(a).unwrap();
     m.fix_node(b).unwrap();
-    let cab = CableElement3D { node_i: a, node_j: b, ea: 1.0e18, w, l0, formulation: CableFormulation::Catenary };
+    let cab = CableElement3D {
+        node_i: a,
+        node_j: b,
+        ea: 1.0e18,
+        w,
+        l0,
+        formulation: CableFormulation::Catenary,
+    };
     let r = solve_cable_nonlinear(&m, &[cab], &CableNlOptions::default()).unwrap();
     assert!(r.converged);
     // Support at a: cable pulls toward +X (reaction −H) and down.
-    assert!((r.result.reactions[0] + h).abs() < 1e-6 * h, "Rx {}", r.result.reactions[0]);
-    assert!((r.result.reactions[1] - w * l0 / 2.0).abs() < 1e-6 * w * l0, "Ry {}", r.result.reactions[1]);
+    assert!(
+        (r.result.reactions[0] + h).abs() < 1e-6 * h,
+        "Rx {}",
+        r.result.reactions[0]
+    );
+    assert!(
+        (r.result.reactions[1] - w * l0 / 2.0).abs() < 1e-6 * w * l0,
+        "Ry {}",
+        r.result.reactions[1]
+    );
     assert!((r.cables[0].h - h).abs() < 1e-6 * h);
 }
 
@@ -90,8 +122,16 @@ fn pretensioned_string_with_point_load_matches_analytic() {
     m.fix_node(n2).unwrap();
     m.fix_dof(n1, Dof3D::Uz, 0.0).unwrap();
     m.add_nodal_load(n1, 0.0, -p, 0.0, 0.0, 0.0, 0.0).unwrap();
-    let mk = |i, j| CableElement3D { node_i: i, node_j: j, ea, w: 0.0, l0, formulation: CableFormulation::Truss };
-    let r = solve_cable_nonlinear(&m, &[mk(n0, n1), mk(n1, n2)], &CableNlOptions::default()).unwrap();
+    let mk = |i, j| CableElement3D {
+        node_i: i,
+        node_j: j,
+        ea,
+        w: 0.0,
+        l0,
+        formulation: CableFormulation::Truss,
+    };
+    let r =
+        solve_cable_nonlinear(&m, &[mk(n0, n1), mk(n1, n2)], &CableNlOptions::default()).unwrap();
     assert!(r.converged, "{:?}", r.history);
     let uy = r.result.displacements[n1 * 6 + 1];
     assert!((uy + delta).abs() < 1e-8, "δ {uy} vs {delta}");
@@ -115,8 +155,23 @@ fn tension_only_truss_goes_slack() {
     m.fix_node(c).unwrap();
     m.add_member(b, c, s, [0.0, 0.0, 1.0]).unwrap();
     m.add_nodal_load(b, 0.0, 1.0e4, 0.0, 0.0, 0.0, 0.0).unwrap();
-    let cab = CableElement3D { node_i: a, node_j: b, ea: 1.0e8, w: 0.0, l0: 5.0, formulation: CableFormulation::Truss };
-    let r = solve_cable_nonlinear(&m, &[cab], &CableNlOptions { beam_geometric: false, ..Default::default() }).unwrap();
+    let cab = CableElement3D {
+        node_i: a,
+        node_j: b,
+        ea: 1.0e8,
+        w: 0.0,
+        l0: 5.0,
+        formulation: CableFormulation::Truss,
+    };
+    let r = solve_cable_nonlinear(
+        &m,
+        &[cab],
+        &CableNlOptions {
+            beam_geometric: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert!(r.converged);
     assert!(r.cables[0].slack && r.cables[0].t_i == 0.0);
     // The beam takes the full load: δ = P·L/(EA) up (tension in the beam).
@@ -143,7 +198,10 @@ fn unknown_load_factor_two_cables_matches_hand_solution() {
     let fm = [[f_ab(x1, x1), f_ab(x1, x2)], [f_ab(x2, x1), f_ab(x2, x2)]];
     let det = fm[0][0] * fm[1][1] - fm[0][1] * fm[1][0];
     let (b1, b2) = (wq(x1), wq(x2));
-    let t_hand = [(fm[1][1] * b1 - fm[0][1] * b2) / det, (fm[0][0] * b2 - fm[1][0] * b1) / det];
+    let t_hand = [
+        (fm[1][1] * b1 - fm[0][1] * b2) / det,
+        (fm[0][0] * b2 - fm[1][0] * b1) / det,
+    ];
     let tu = 1.0e3;
 
     // FE: beam (3 elements) + 2 vertical truss cables as frame members with
@@ -153,8 +211,13 @@ fn unknown_load_factor_two_cables_matches_hand_solution() {
     let ea_c = 1.95e11 * 4.0e-3;
     let build = |case: usize| {
         let mut m = FrameModel3D::new();
-        let n: Vec<usize> = (0..4).map(|k| m.add_node(k as f64 * l / 3.0, 0.0, 0.0).unwrap()).collect();
-        let tops = [m.add_node(x1, 20.0, 0.0).unwrap(), m.add_node(x2, 20.0, 0.0).unwrap()];
+        let n: Vec<usize> = (0..4)
+            .map(|k| m.add_node(k as f64 * l / 3.0, 0.0, 0.0).unwrap())
+            .collect();
+        let tops = [
+            m.add_node(x1, 20.0, 0.0).unwrap(),
+            m.add_node(x2, 20.0, 0.0).unwrap(),
+        ];
         for k in 0..3 {
             m.add_member(n[k], n[k + 1], sec, [0.0, 0.0, -1.0]).unwrap();
             if case == 0 {
@@ -163,7 +226,11 @@ fn unknown_load_factor_two_cables_matches_hand_solution() {
         }
         for (k, t) in tops.iter().enumerate() {
             let mi = m.add_member(n[k + 1], *t, cs, [1.0, 0.0, 0.0]).unwrap();
-            m.set_member_releases(mi, crate::frame3d::EndReleases3D::from_array([false, true, true, true, true, true])).unwrap();
+            m.set_member_releases(
+                mi,
+                crate::frame3d::EndReleases3D::from_array([false, true, true, true, true, true]),
+            )
+            .unwrap();
             m.fix_node(*t).unwrap();
             if case == k + 1 {
                 m.add_thermal_load(mi, -tu / ea_c, 0.0, 0.0).unwrap();
@@ -184,20 +251,36 @@ fn unknown_load_factor_two_cables_matches_hand_solution() {
     let uy = |r: &FrameAnalysisResult3D, node: usize| r.displacements[node * 6 + 1];
     let cons: Vec<UlfConstraint> = [1usize, 2]
         .iter()
-        .map(|&nd| UlfConstraint { base: uy(&r[0], nd), coeffs: vec![uy(&r[1], nd), uy(&r[2], nd)], bound: UlfBound::Equal(0.0) })
+        .map(|&nd| UlfConstraint {
+            base: uy(&r[0], nd),
+            coeffs: vec![uy(&r[1], nd), uy(&r[2], nd)],
+            bound: UlfBound::Equal(0.0),
+        })
         .collect();
-    let sol = solve_unknown_load_factors(&[1.0, 1.0], &[(None, None), (None, None)], &cons).unwrap();
+    let sol =
+        solve_unknown_load_factors(&[1.0, 1.0], &[(None, None), (None, None)], &cons).unwrap();
     for k in 0..2 {
         let t = sol.factors[k] * tu;
-        assert!((t - t_hand[k]).abs() / t_hand[k] < 1e-6, "cable {k}: {t} vs hand {}", t_hand[k]);
+        assert!(
+            (t - t_hand[k]).abs() / t_hand[k] < 1e-6,
+            "cable {k}: {t} vs hand {}",
+            t_hand[k]
+        );
     }
     // Inequality: with an upper bound on factor 1 below the equality
     // solution the active set moves the deficit to a relaxed constraint.
     let cons2 = vec![
-        UlfConstraint { bound: UlfBound::Range(-1e-3, 1e-3), ..cons[0].clone() },
-        UlfConstraint { bound: UlfBound::Range(-1e-3, 1e-3), ..cons[1].clone() },
+        UlfConstraint {
+            bound: UlfBound::Range(-1e-3, 1e-3),
+            ..cons[0].clone()
+        },
+        UlfConstraint {
+            bound: UlfBound::Range(-1e-3, 1e-3),
+            ..cons[1].clone()
+        },
     ];
-    let sol2 = solve_unknown_load_factors(&[1.0, 1.0], &[(None, None), (None, None)], &cons2).unwrap();
+    let sol2 =
+        solve_unknown_load_factors(&[1.0, 1.0], &[(None, None), (None, None)], &cons2).unwrap();
     for v in &sol2.responses {
         assert!(v.abs() <= 1e-3 + 1e-12, "{v}");
     }
@@ -207,15 +290,37 @@ fn unknown_load_factor_two_cables_matches_hand_solution() {
 #[test]
 fn unknown_load_factor_pure_qp_cases() {
     // min x² + y² s.t. x + y = 2 → (1, 1); with x ≤ 0.5 → (0.5, 1.5).
-    let c = UlfConstraint { base: 0.0, coeffs: vec![1.0, 1.0], bound: UlfBound::Equal(2.0) };
-    let s = solve_unknown_load_factors(&[1.0, 1.0], &[(None, None), (None, None)], std::slice::from_ref(&c)).unwrap();
+    let c = UlfConstraint {
+        base: 0.0,
+        coeffs: vec![1.0, 1.0],
+        bound: UlfBound::Equal(2.0),
+    };
+    let s = solve_unknown_load_factors(
+        &[1.0, 1.0],
+        &[(None, None), (None, None)],
+        std::slice::from_ref(&c),
+    )
+    .unwrap();
     assert!((s.factors[0] - 1.0).abs() < 1e-12 && (s.factors[1] - 1.0).abs() < 1e-12);
-    let s = solve_unknown_load_factors(&[1.0, 1.0], &[(None, Some(0.5)), (None, None)], &[c]).unwrap();
-    assert!((s.factors[0] - 0.5).abs() < 1e-12 && (s.factors[1] - 1.5).abs() < 1e-12, "{:?}", s.factors);
+    let s =
+        solve_unknown_load_factors(&[1.0, 1.0], &[(None, Some(0.5)), (None, None)], &[c]).unwrap();
+    assert!(
+        (s.factors[0] - 0.5).abs() < 1e-12 && (s.factors[1] - 1.5).abs() < 1e-12,
+        "{:?}",
+        s.factors
+    );
     // Weighted: min x² + 4y² s.t. x + y ≥ 5 → x = 4, y = 1.
-    let c = UlfConstraint { base: 0.0, coeffs: vec![1.0, 1.0], bound: UlfBound::Lower(5.0) };
+    let c = UlfConstraint {
+        base: 0.0,
+        coeffs: vec![1.0, 1.0],
+        bound: UlfBound::Lower(5.0),
+    };
     let s = solve_unknown_load_factors(&[1.0, 4.0], &[(None, None), (None, None)], &[c]).unwrap();
-    assert!((s.factors[0] - 4.0).abs() < 1e-12 && (s.factors[1] - 1.0).abs() < 1e-12, "{:?}", s.factors);
+    assert!(
+        (s.factors[0] - 4.0).abs() < 1e-12 && (s.factors[1] - 1.0).abs() < 1e-12,
+        "{:?}",
+        s.factors
+    );
 }
 
 #[test]
@@ -232,7 +337,16 @@ fn funicular_shape_uniform_and_hangers() {
     let p = 2.0e6;
     let loads: Vec<(f64, f64)> = (1..20).map(|k| (l * k as f64 / 20.0, p)).collect();
     let (h2, _) = funicular_shape(l, 0.0, 0.0, &loads, l / 2.0, f, &xs).unwrap();
-    let m_mid: f64 = loads.iter().map(|&(a, p)| if a <= l / 2.0 { p * a / 2.0 } else { p * (l - a) / 2.0 }).sum();
+    let m_mid: f64 = loads
+        .iter()
+        .map(|&(a, p)| {
+            if a <= l / 2.0 {
+                p * a / 2.0
+            } else {
+                p * (l - a) / 2.0
+            }
+        })
+        .sum();
     assert!((h2 - m_mid / f).abs() < 1e-6 * h2);
     // A single hanger gives no sag at a support control point → error.
     assert!(funicular_shape(l, 0.0, 0.0, &[(100.0, p)], 0.0, f, &xs).is_err());
@@ -264,8 +378,19 @@ fn z_up_vertical_axis_matches_rotated_y_up_model() {
     let build = |zup: bool| {
         let r = |p: [f64; 3]| if zup { rot(p) } else { p };
         let mut m = FrameModel3D::new();
-        let pts = [[0.0, 0.0, 0.0], [60.0, 25.0, 4.0], [120.0, 5.0, -3.0], [60.0, -30.0, 4.0]];
-        let n: Vec<usize> = pts.iter().map(|p| { let q = r(*p); m.add_node(q[0], q[1], q[2]).unwrap() }).collect();
+        let pts = [
+            [0.0, 0.0, 0.0],
+            [60.0, 25.0, 4.0],
+            [120.0, 5.0, -3.0],
+            [60.0, -30.0, 4.0],
+        ];
+        let n: Vec<usize> = pts
+            .iter()
+            .map(|p| {
+                let q = r(*p);
+                m.add_node(q[0], q[1], q[2]).unwrap()
+            })
+            .collect();
         m.fix_node(n[0]).unwrap();
         m.fix_node(n[2]).unwrap();
         m.fix_node(n[3]).unwrap();
@@ -274,20 +399,36 @@ fn z_up_vertical_axis_matches_rotated_y_up_model() {
             m.fix_dof(n[1], d, 0.0).unwrap();
         }
         let f = r([2.0e3, -8.0e3, 1.0e3]);
-        m.add_nodal_load(n[1], f[0], f[1], f[2], 0.0, 0.0, 0.0).unwrap();
-        let cab = |i: usize, j: usize, l0: f64, formulation| CableElement3D { node_i: n[i], node_j: n[j], ea: 2.0e9, w: 400.0, l0, formulation };
+        m.add_nodal_load(n[1], f[0], f[1], f[2], 0.0, 0.0, 0.0)
+            .unwrap();
+        let cab = |i: usize, j: usize, l0: f64, formulation| CableElement3D {
+            node_i: n[i],
+            node_j: n[j],
+            ea: 2.0e9,
+            w: 400.0,
+            l0,
+            formulation,
+        };
         let cables = [
             cab(0, 1, 64.0, CableFormulation::Catenary),
             cab(1, 2, 63.0, CableFormulation::Catenary),
             cab(3, 1, 54.9, CableFormulation::Truss),
         ];
-        let opts = CableNlOptions { vertical_axis: if zup { 2 } else { 1 }, ..Default::default() };
+        let opts = CableNlOptions {
+            vertical_axis: if zup { 2 } else { 1 },
+            ..Default::default()
+        };
         solve_cable_nonlinear(&m, &cables, &opts).unwrap()
     };
     let (a, b) = (build(false), build(true));
     assert!(a.converged && b.converged);
     for (ca, cb) in a.cables.iter().zip(&b.cables) {
-        for (x, y) in [(ca.t_i, cb.t_i), (ca.t_j, cb.t_j), (ca.h, cb.h), (ca.chord, cb.chord)] {
+        for (x, y) in [
+            (ca.t_i, cb.t_i),
+            (ca.t_j, cb.t_j),
+            (ca.h, cb.h),
+            (ca.chord, cb.chord),
+        ] {
             assert!((x - y).abs() <= 1e-11 * x.abs(), "{ca:?} vs {cb:?}");
         }
         assert_eq!(ca.slack, cb.slack);
@@ -295,10 +436,19 @@ fn z_up_vertical_axis_matches_rotated_y_up_model() {
     for k in 0..a.result.displacements.len() / 6 {
         let d = |v: &[f64], o: usize| [v[k * 6 + o], v[k * 6 + o + 1], v[k * 6 + o + 2]];
         for o in [0, 3] {
-            let (ra, rb) = (rot(d(&a.result.displacements, o)), d(&b.result.displacements, o));
-            assert!((0..3).all(|i| (ra[i] - rb[i]).abs() < 1e-11 * (1.0 + ra[i].abs())), "u {k}: {ra:?} vs {rb:?}");
+            let (ra, rb) = (
+                rot(d(&a.result.displacements, o)),
+                d(&b.result.displacements, o),
+            );
+            assert!(
+                (0..3).all(|i| (ra[i] - rb[i]).abs() < 1e-11 * (1.0 + ra[i].abs())),
+                "u {k}: {ra:?} vs {rb:?}"
+            );
             let (ra, rb) = (rot(d(&a.result.reactions, o)), d(&b.result.reactions, o));
-            assert!((0..3).all(|i| (ra[i] - rb[i]).abs() <= 1e-9 * (1.0 + ra[i].abs())), "R {k}: {ra:?} vs {rb:?}");
+            assert!(
+                (0..3).all(|i| (ra[i] - rb[i]).abs() <= 1e-9 * (1.0 + ra[i].abs())),
+                "R {k}: {ra:?} vs {rb:?}"
+            );
         }
     }
 }

@@ -578,7 +578,9 @@ pub(super) fn well_conditioned(a: &[Vec<f64>]) -> bool {
         return false;
     }
     for c in 0..n {
-        let p = (c..n).max_by(|&i, &j| m[i][c].abs().total_cmp(&m[j][c].abs())).unwrap_or(c);
+        let p = (c..n)
+            .max_by(|&i, &j| m[i][c].abs().total_cmp(&m[j][c].abs()))
+            .unwrap_or(c);
         if m[p][c].abs() < 1e-9 * big {
             return false;
         }
@@ -695,15 +697,23 @@ impl StagedModel {
     }
 
     /// Copy with the closure adjustments applied with `factors`.
-    pub fn with_closure_adjustments(&self, adj: &[ClosureAdjustment], factors: &[f64]) -> StagedModel {
+    pub fn with_closure_adjustments(
+        &self,
+        adj: &[ClosureAdjustment],
+        factors: &[f64],
+    ) -> StagedModel {
         let mut sm = self.clone();
         for (a, &f) in adj.iter().zip(factors) {
             if f == 0.0 || a.apply_stage >= sm.stages.len() || a.remove_stage >= sm.stages.len() {
                 continue;
             }
-            sm.stages[a.apply_stage].activate_loads.push(sm.packets.len());
+            sm.stages[a.apply_stage]
+                .activate_loads
+                .push(sm.packets.len());
             sm.packets.push(a.load.scaled(f));
-            sm.stages[a.remove_stage].activate_loads.push(sm.packets.len());
+            sm.stages[a.remove_stage]
+                .activate_loads
+                .push(sm.packets.len());
             sm.packets.push(a.load.scaled(-f));
         }
         sm
@@ -741,9 +751,9 @@ impl StagedModel {
                         let f = &self.base.members[m];
                         // Connect through new nodes only (old nodes are the
                         // tips the component closes between).
-                        let shared = [f.node_i, f.node_j].into_iter().any(|n| {
-                            (n == a || n == b) && first[n].is_some_and(|fs| fs >= si)
-                        });
+                        let shared = [f.node_i, f.node_j]
+                            .into_iter()
+                            .any(|n| (n == a || n == b) && first[n].is_some_and(|fs| fs >= si));
                         if shared {
                             seen[j] = true;
                             comp.push(m);
@@ -763,7 +773,11 @@ impl StagedModel {
                 tips.dedup();
                 if tips.len() >= 2 {
                     comp.sort_unstable();
-                    out.push(ClosureSite { stage: si, tips, members: comp });
+                    out.push(ClosureSite {
+                        stage: si,
+                        tips,
+                        members: comp,
+                    });
                 }
             }
         }
@@ -796,11 +810,15 @@ impl StagedModel {
         }
         let slots = self.tension_slots();
         if slots.is_empty() && opts.adjustments.is_empty() {
-            return Err(FemError::InvalidInput("closure solve: no unknowns (tensioned members / adjustments)".into()));
+            return Err(FemError::InvalidInput(
+                "closure solve: no unknowns (tensioned members / adjustments)".into(),
+            ));
         }
         let mut seen = std::collections::HashSet::new();
         if !slots.iter().all(|(_, m)| seen.insert(*m)) {
-            return Err(FemError::InvalidInput("closure solve: a member is tensioned twice".into()));
+            return Err(FemError::InvalidInput(
+                "closure solve: a member is tensioned twice".into(),
+            ));
         }
         let nm = self.base.n_members();
         if target.f.len() != nm || target.r.len() != self.base.n_nodes() * 6 {
@@ -813,12 +831,26 @@ impl StagedModel {
         let (n, na) = (slots.len(), adj.len());
         let nx = n + na;
         let mean = |f: &[f64; 12]| 0.5 * (f[6] - f[0]);
-        let sc = slots.iter().map(|&(_, m)| mean(&target.f[m]).abs()).fold(1.0f64, f64::max);
-        let sf = target.f.iter().flat_map(|f| f.iter()).fold(1e-300f64, |a, v| a.max(v.abs()));
-        let (wm, wr) = if na == 0 { (0.0, 0.0) } else { (opts.w_member, opts.w_reaction) };
+        let sc = slots
+            .iter()
+            .map(|&(_, m)| mean(&target.f[m]).abs())
+            .fold(1.0f64, f64::max);
+        let sf = target
+            .f
+            .iter()
+            .flat_map(|f| f.iter())
+            .fold(1e-300f64, |a, v| a.max(v.abs()));
+        let (wm, wr) = if na == 0 {
+            (0.0, 0.0)
+        } else {
+            (opts.w_member, opts.w_reaction)
+        };
         let wc = if na == 0 { 1.0 } else { opts.w_cable };
         let resp = |s: &StageResponse| -> Vec<f64> {
-            let mut v: Vec<f64> = slots.iter().map(|&(_, m)| wc / sc * mean(&s.f[m])).collect();
+            let mut v: Vec<f64> = slots
+                .iter()
+                .map(|&(_, m)| wc / sc * mean(&s.f[m]))
+                .collect();
             if wm != 0.0 {
                 for &m in &opts.members {
                     v.extend(s.f[m].iter().map(|x| wm / sf * x));
@@ -839,8 +871,7 @@ impl StagedModel {
                 }
             }
             let r = sm.analyze()?;
-            Ok(r
-                .steps
+            Ok(r.steps
                 .last()
                 .ok_or_else(|| FemError::InvalidModel("no stage step".into()))?
                 .total
@@ -914,10 +945,13 @@ impl StagedModel {
         for (i, r) in ata.iter_mut().enumerate() {
             r[i] += lam;
         }
-        let l = cholesky(&ata)
-            .ok_or_else(|| FemError::InvalidModel("closure solve: singular normal matrix".into()))?;
+        let l = cholesky(&ata).ok_or_else(|| {
+            FemError::InvalidModel("closure solve: singular normal matrix".into())
+        })?;
         let dmax = (0..nx).map(|i| l[i][i] * l[i][i]).fold(0.0f64, f64::max);
-        let dmin = (0..nx).map(|i| l[i][i] * l[i][i]).fold(f64::INFINITY, f64::min);
+        let dmin = (0..nx)
+            .map(|i| l[i][i] * l[i][i])
+            .fold(f64::INFINITY, f64::min);
         let mut well = dmin > 1e-9 * dmax;
         // Exact square solve without adjustments (P10b path).
         let mut y: Option<Vec<f64>> = None;
@@ -984,7 +1018,11 @@ impl StagedModel {
         }
         let x: Vec<f64> = (0..nx).map(|j| y[j] / norm[j] * unit[j]).collect();
         Ok(ClosureSolution {
-            tensions: slots.iter().zip(&x).map(|(&(si, m), &v)| (si, m, v)).collect(),
+            tensions: slots
+                .iter()
+                .zip(&x)
+                .map(|(&(si, m), &v)| (si, m, v))
+                .collect(),
             factors: x[n..].to_vec(),
             well_conditioned: well,
             active_upper,

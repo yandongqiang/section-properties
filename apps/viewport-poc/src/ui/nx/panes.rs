@@ -18,8 +18,8 @@ use crate::ui::module::WorkModule;
 use crate::ui::status::BottomTab;
 use crate::ui::theme;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 // ── Tree Menu ───────────────────────────────────────────────────────────
 
@@ -86,7 +86,8 @@ fn menu_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let (d, p, t) = super::registry::status_counts();
     ui.label(
         theme::small(trf!(
-            "Civil NX commands: {d} implemented, {p} partial, {t} placeholders", "Civil NX 命令：已实现 {d}，部分实现 {p}，占位 {t}"
+            "Civil NX commands: {d} implemented, {p} partial, {t} placeholders",
+            "Civil NX 命令：已实现 {d}，部分实现 {p}，占位 {t}"
         ))
         .color(ui.visuals().weak_text_color()),
     );
@@ -177,7 +178,9 @@ fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         app.bottom_tab == BottomTab::Table && app.table_kind == kind,
                         trs(kind.label()),
                     )
-                    .on_hover_text(tr("Every load case and combination (envelopes component-wise)"))
+                    .on_hover_text(tr(
+                        "Every load case and combination (envelopes component-wise)",
+                    ))
                     .clicked()
                 {
                     app.open_table(kind);
@@ -202,10 +205,39 @@ fn group_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let cs = model.construction().clone();
     let mut open = None;
     let sections: [(&str, St, Vec<String>); 4] = [
-        ("Structure Group", St::StructureGroup, cs.structure_groups.iter().map(|g| trf!("{} ({} elements)", "{}（{} 个单元）", g.name, g.ids.len())).collect()),
-        ("Boundary Group", St::BoundaryGroup, cs.boundary_groups.iter().map(|g| trf!("{} ({} nodes)", "{}（{} 个节点）", g.name, g.ids.len())).collect()),
-        ("Load Group", St::LoadGroup, cs.load_groups.iter().map(|g| trf!("{} ({} cases)", "{}（{} 个工况）", g.name, g.cases.len())).collect()),
-        ("Tendon Group", St::TendonProfile, cs.tendons.profiles.iter().map(|t| format!("{} ({})", t.name, t.property)).collect()),
+        (
+            "Structure Group",
+            St::StructureGroup,
+            cs.structure_groups
+                .iter()
+                .map(|g| trf!("{} ({} elements)", "{}（{} 个单元）", g.name, g.ids.len()))
+                .collect(),
+        ),
+        (
+            "Boundary Group",
+            St::BoundaryGroup,
+            cs.boundary_groups
+                .iter()
+                .map(|g| trf!("{} ({} nodes)", "{}（{} 个节点）", g.name, g.ids.len()))
+                .collect(),
+        ),
+        (
+            "Load Group",
+            St::LoadGroup,
+            cs.load_groups
+                .iter()
+                .map(|g| trf!("{} ({} cases)", "{}（{} 个工况）", g.name, g.cases.len()))
+                .collect(),
+        ),
+        (
+            "Tendon Group",
+            St::TendonProfile,
+            cs.tendons
+                .profiles
+                .iter()
+                .map(|t| format!("{} ({})", t.name, t.property))
+                .collect(),
+        ),
     ];
     for (name, tool, items) in sections {
         egui::CollapsingHeader::new(format!("{name} ({})", items.len()))
@@ -223,16 +255,26 @@ fn group_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
             });
     }
     if !cs.stages.is_empty() {
-        egui::CollapsingHeader::new(trf!("Construction Stages ({})", "施工阶段 ({})", cs.stages.len()))
-            .id_salt("nx_group_cs")
-            .default_open(true)
-            .show(ui, |ui| {
-                for s in &cs.stages {
-                    if ui.selectable_label(false, format!("{} ({} d)", s.name, super::p2::fmt_num(s.duration))).clicked() {
-                        open = Some(St::Stages);
-                    }
+        egui::CollapsingHeader::new(trf!(
+            "Construction Stages ({})",
+            "施工阶段 ({})",
+            cs.stages.len()
+        ))
+        .id_salt("nx_group_cs")
+        .default_open(true)
+        .show(ui, |ui| {
+            for s in &cs.stages {
+                if ui
+                    .selectable_label(
+                        false,
+                        format!("{} ({} d)", s.name, super::p2::fmt_num(s.duration)),
+                    )
+                    .clicked()
+                {
+                    open = Some(St::Stages);
                 }
-            });
+            }
+        });
     }
     if let Some(t) = open {
         app.open_stage_tool(t);
@@ -521,7 +563,8 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
             };
             ui.label(
                 theme::small(trf!(
-                    "{n} row(s) \u{00b7} scroll or drag the dock edge for more", "{n} 行 · 滚动或拖动停靠边缘查看更多"
+                    "{n} row(s) \u{00b7} scroll or drag the dock edge for more",
+                    "{n} 行 · 滚动或拖动停靠边缘查看更多"
                 ))
                 .color(ui.visuals().weak_text_color()),
             );
@@ -540,9 +583,13 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         TableKind::MaterialLib | TableKind::SectionLib => {
             let materials = app.table_kind == TableKind::MaterialLib;
             let locked = app.edit_locked();
-            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                crate::ui::jobs::locked_scope(ui, locked, |ui| super::p3::property_table(app, ui, materials))
-            });
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    crate::ui::jobs::locked_scope(ui, locked, |ui| {
+                        super::p3::property_table(app, ui, materials)
+                    })
+                });
             return;
         }
         _ => {}
@@ -556,11 +603,17 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
     if rows.is_empty() {
         ui.label(theme::small(tr("(empty)")));
     }
-    super::super::vtable::show(ui, ("nx_table", app.table_kind.label()), &header, rows.len(), |ui, r, c| {
-        if let Some(cell) = rows[r].get(c) {
-            ui.label(theme::mono(viewport_poc::i18n::tr_cell(cell)));
-        }
-    });
+    super::super::vtable::show(
+        ui,
+        ("nx_table", app.table_kind.label()),
+        &header,
+        rows.len(),
+        |ui, r, c| {
+            if let Some(cell) = rows[r].get(c) {
+                ui.label(theme::mono(viewport_poc::i18n::tr_cell(cell)));
+            }
+        },
+    );
 }
 
 /// Number of data rows `kind` shows for `model`.

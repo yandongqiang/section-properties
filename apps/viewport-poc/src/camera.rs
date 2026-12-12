@@ -300,10 +300,16 @@ impl Camera3D {
             (min[1] + max[1]) * 0.5,
             (min[2] + max[2]) * 0.5,
         ];
-        let diag = (max[0] - min[0]).hypot(max[1] - min[1]).hypot(max[2] - min[2]);
+        let diag = (max[0] - min[0])
+            .hypot(max[1] - min[1])
+            .hypot(max[2] - min[2]);
         self.target = center;
         self.depth_extent = diag.max(1.0);
-        let aspect = if aspect.is_finite() && aspect > 1e-6 { aspect } else { 1.0 };
+        let aspect = if aspect.is_finite() && aspect > 1e-6 {
+            aspect
+        } else {
+            1.0
+        };
         let (forward, right, up) = self.basis();
         let t = (self.fov * 0.5).tan();
         let mut need: f64 = 0.0;
@@ -373,7 +379,10 @@ impl Camera3D {
             return self.eye();
         }
         let (forward, _, _) = self.basis();
-        project::sub(self.target, project::scale(forward, self.projection_distance()))
+        project::sub(
+            self.target,
+            project::scale(forward, self.projection_distance()),
+        )
     }
 
     /// Near / far planes of the projection (ortho widens far so the whole
@@ -551,22 +560,22 @@ impl Camera3D {
         } else {
             let f = 1.0 / (self.fov * 0.5).tan();
             [
-            f / aspect,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            f,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            (far + n) / (n - far),
-            -1.0,
-            0.0,
-            0.0,
-            (2.0 * far * n) / (n - far),
-            0.0,
+                f / aspect,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                f,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                (far + n) / (n - far),
+                -1.0,
+                0.0,
+                0.0,
+                (2.0 * far * n) / (n - far),
+                0.0,
             ]
         };
 
@@ -662,7 +671,9 @@ impl Camera3D {
         }
         self.target = s.target;
         self.azimuth = s.azimuth;
-        self.elevation = s.elevation.clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+        self.elevation = s
+            .elevation
+            .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
         self.distance = s.distance.clamp(0.1, 1e5);
         self.fov = s.fov;
         self.ortho = s.ortho;
@@ -676,7 +687,15 @@ impl Camera3D {
     /// target perpendicular to the view direction; the distance shrinks
     /// by the larger of the width / height ratios so the whole rectangle
     /// stays visible.  Rectangles smaller than 4 px are ignored (`false`).
-    pub fn zoom_window(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, width: f64, height: f64) -> bool {
+    pub fn zoom_window(
+        &mut self,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        width: f64,
+        height: f64,
+    ) -> bool {
         let (rw, rh) = ((x1 - x0).abs(), (y1 - y0).abs());
         if !(rw >= 4.0 || rh >= 4.0) || width < 1.0 || height < 1.0 {
             return false;
@@ -713,7 +732,11 @@ impl Camera3D {
             near,
             far,
             f: 1.0 / (self.fov * 0.5).tan(),
-            ortho_hh: if self.ortho { Some(self.half_height().max(1e-9)) } else { None },
+            ortho_hh: if self.ortho {
+                Some(self.half_height().max(1e-9))
+            } else {
+                None
+            },
             width,
             height,
         }
@@ -799,9 +822,19 @@ mod tests {
         c.orbit(0.7, 0.3);
         c.zoom(0.8);
         let pr = c.projector(1280.0, 720.0);
-        for p in [[0.0, 0.0, 0.0], [3.5, -2.0, 7.25], [100.0, 40.0, -3.0], [1e9, 0.0, 0.0], [f64::NAN, 0.0, 0.0]] {
-            let a = c.project(p, 1280.0, 720.0).map(|s| (s.x.to_bits(), s.y.to_bits(), s.depth.to_bits()));
-            let b = pr.project(p).map(|s| (s.x.to_bits(), s.y.to_bits(), s.depth.to_bits()));
+        for p in [
+            [0.0, 0.0, 0.0],
+            [3.5, -2.0, 7.25],
+            [100.0, 40.0, -3.0],
+            [1e9, 0.0, 0.0],
+            [f64::NAN, 0.0, 0.0],
+        ] {
+            let a = c
+                .project(p, 1280.0, 720.0)
+                .map(|s| (s.x.to_bits(), s.y.to_bits(), s.depth.to_bits()));
+            let b = pr
+                .project(p)
+                .map(|s| (s.x.to_bits(), s.y.to_bits(), s.depth.to_bits()));
             assert_eq!(a, b, "{p:?}");
         }
     }
@@ -809,7 +842,10 @@ mod tests {
     #[test]
     fn zoom_window_fills_view_in_both_projections() {
         for ortho in [true, false] {
-            let mut c = Camera3D { ortho, ..Camera3D::default() };
+            let mut c = Camera3D {
+                ortho,
+                ..Camera3D::default()
+            };
             c.orbit(0.4, 0.2);
             let (w, h) = (1000.0, 600.0);
             // A point visible at (700, 200) and a rectangle around it.
@@ -821,7 +857,10 @@ mod tests {
             assert!(c.zoom_window(650.0, 170.0, 750.0, 230.0, w, h));
             // The rectangle centre is now the screen centre …
             let s = c.project(p, w, h).unwrap();
-            assert!((s.x - 500.0).abs() < 1e-6 && (s.y - 300.0).abs() < 1e-6, "{ortho} {s:?}");
+            assert!(
+                (s.x - 500.0).abs() < 1e-6 && (s.y - 300.0).abs() < 1e-6,
+                "{ortho} {s:?}"
+            );
             // … and the 100 px wide rectangle now spans the full width.
             assert!((c.distance / before - 0.1).abs() < 1e-12);
             assert_eq!(c.ortho, ortho);
@@ -843,7 +882,10 @@ mod tests {
         let mut d = Camera3D::default();
         assert!(d.apply_state(&s));
         assert_eq!(d.state(), s);
-        let bad = structural_model::views::ViewState { distance: f64::NAN, ..s };
+        let bad = structural_model::views::ViewState {
+            distance: f64::NAN,
+            ..s
+        };
         assert!(!d.apply_state(&bad));
         assert_eq!(d.state(), s);
     }
@@ -1056,10 +1098,16 @@ mod tests {
         let mut cam = Camera3D::default();
         cam.set_view(StandardView::Front);
         let (f, r, u) = cam.basis();
-        assert!(f[1] > 0.999 && r[0] > 0.999 && u[2] > 0.999, "{f:?} {r:?} {u:?}");
+        assert!(
+            f[1] > 0.999 && r[0] > 0.999 && u[2] > 0.999,
+            "{f:?} {r:?} {u:?}"
+        );
         cam.set_view(StandardView::Top);
         let (f, r, u) = cam.basis();
-        assert!(f[2] < -0.99 && r[0] > 0.999 && u[1] > 0.99, "{f:?} {r:?} {u:?}");
+        assert!(
+            f[2] < -0.99 && r[0] > 0.999 && u[1] > 0.99,
+            "{f:?} {r:?} {u:?}"
+        );
         // Iso: eye at +X, −Y, +Z.
         let e = StandardView::Iso.eye_dir();
         assert!(e[0] > 0.0 && e[1] < 0.0 && e[2] > 0.0, "{e:?}");
@@ -1266,7 +1314,10 @@ mod tests {
         let y = (1.0 - (s.y / h) * 2.0) * hh;
         let eye = c.render_eye();
         project::add(
-            project::add(project::add(eye, project::scale(forward, s.depth)), project::scale(right, x)),
+            project::add(
+                project::add(eye, project::scale(forward, s.depth)),
+                project::scale(right, x),
+            ),
             project::scale(up, y),
         )
     }
@@ -1298,14 +1349,22 @@ mod tests {
         let mvp = c.view_projection(w / h);
         let pr = c.projector(w, h);
         let (a, b) = c.ortho_depth_map().unwrap();
-        for p in [[0.0, 0.0, 0.0], [20.0, 5.0, 12.0], [-20.0, -5.0, 0.0], [3.0, -4.0, 7.5]] {
+        for p in [
+            [0.0, 0.0, 0.0],
+            [20.0, 5.0, 12.0],
+            [-20.0, -5.0, 0.0],
+            [3.0, -4.0, 7.5],
+        ] {
             let s = c.project(p, w, h).expect("visible");
             let back = ortho_unproject(&c, s, w, h);
             for k in 0..3 {
                 assert!((back[k] - p[k]).abs() < 1e-9, "{p:?} -> {back:?}");
             }
             let s2 = pr.project(p).unwrap();
-            assert_eq!((s.x.to_bits(), s.y.to_bits()), (s2.x.to_bits(), s2.y.to_bits()));
+            assert_eq!(
+                (s.x.to_bits(), s.y.to_bits()),
+                (s2.x.to_bits(), s2.y.to_bits())
+            );
             let clip = apply4(&mvp, p);
             assert!((clip[3] - 1.0).abs() < 1e-12, "ortho w must be 1");
             let sx = (clip[0] + 1.0) * 0.5 * w;
@@ -1313,7 +1372,11 @@ mod tests {
             assert!((sx - s.x).abs() < 1e-2 && (sy - s.y).abs() < 1e-2);
             // Linear depth recovered from clip z (prepass / SSAO path).
             let depth = clip[2] * a + b;
-            assert!((depth - s.depth).abs() < 1e-2 * s.depth.max(1.0), "{depth} vs {}", s.depth);
+            assert!(
+                (depth - s.depth).abs() < 1e-2 * s.depth.max(1.0),
+                "{depth} vs {}",
+                s.depth
+            );
         }
     }
 
@@ -1376,7 +1439,10 @@ mod tests {
         assert!(c.project(front, 800.0, 600.0).is_some());
         assert!(c.project(back, 800.0, 600.0).is_some());
         c.ortho = false;
-        assert!(c.project(front, 800.0, 600.0).is_none(), "perspective eye is in front");
+        assert!(
+            c.project(front, 800.0, 600.0).is_none(),
+            "perspective eye is in front"
+        );
     }
 
     /// Fit (frame and tight frame) contains every bounding-box corner, in
@@ -1388,7 +1454,10 @@ mod tests {
         for ortho in [false, true] {
             for view in StandardView::ALL_SEVEN {
                 for tight in [false, true] {
-                    let mut c = Camera3D { ortho, ..Default::default() };
+                    let mut c = Camera3D {
+                        ortho,
+                        ..Default::default()
+                    };
                     c.set_view(view);
                     if tight {
                         c.frame_tight(min, max, w / h);
@@ -1401,7 +1470,9 @@ mod tests {
                             if i & 2 == 0 { min[1] } else { max[1] },
                             if i & 4 == 0 { min[2] } else { max[2] },
                         ];
-                        let s = c.project(p, w, h).unwrap_or_else(|| panic!("{view:?} ortho={ortho} corner {p:?} clipped"));
+                        let s = c.project(p, w, h).unwrap_or_else(|| {
+                            panic!("{view:?} ortho={ortho} corner {p:?} clipped")
+                        });
                         assert!(
                             (-0.5..=w + 0.5).contains(&s.x) && (-0.5..=h + 0.5).contains(&s.y),
                             "{view:?} ortho={ortho} tight={tight}: {p:?} -> ({}, {})",
@@ -1422,12 +1493,20 @@ mod tests {
                                 if i & 4 == 0 { min[2] } else { max[2] },
                             ];
                             let s = c.project(p, w, h).unwrap();
-                            ext = [ext[0].min(s.x), ext[1].max(s.x), ext[2].min(s.y), ext[3].max(s.y)];
+                            ext = [
+                                ext[0].min(s.x),
+                                ext[1].max(s.x),
+                                ext[2].min(s.y),
+                                ext[3].max(s.y),
+                            ];
                         }
                         let fill = ((ext[1] - ext[0]) / w).max((ext[3] - ext[2]) / h);
                         assert!(fill > 0.6, "{view:?} ortho={ortho}: fill {fill}");
                         // …and it is tighter than the loose `frame()` fit.
-                        let mut loose = Camera3D { ortho, ..Default::default() };
+                        let mut loose = Camera3D {
+                            ortho,
+                            ..Default::default()
+                        };
                         loose.set_view(view);
                         loose.frame(min, max);
                         let mut lext: [f64; 4] = [f64::MAX, f64::MIN, f64::MAX, f64::MIN];
@@ -1438,10 +1517,14 @@ mod tests {
                                 if i & 4 == 0 { min[2] } else { max[2] },
                             ];
                             let s = loose.project(p, w, h).unwrap();
-                            lext = [lext[0].min(s.x), lext[1].max(s.x), lext[2].min(s.y), lext[3].max(s.y)];
+                            lext = [
+                                lext[0].min(s.x),
+                                lext[1].max(s.x),
+                                lext[2].min(s.y),
+                                lext[3].max(s.y),
+                            ];
                         }
-                        let lfill =
-                            ((lext[1] - lext[0]) / w).max((lext[3] - lext[2]) / h);
+                        let lfill = ((lext[1] - lext[0]) / w).max((lext[3] - lext[2]) / h);
                         assert!(
                             fill > lfill,
                             "{view:?} ortho={ortho}: tight {fill} not > loose {lfill}"

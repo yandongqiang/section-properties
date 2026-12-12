@@ -25,8 +25,8 @@ use super::p2::fmt_num;
 use super::p7::{ids_to_text, parse_ids};
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// P10 tools reachable from the ribbon / palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +104,11 @@ fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
 /// Value row: label, value, status, reset.
 fn row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, status: &str) {
     ui.label(viewport_poc::i18n::trs(label));
-    ui.add(egui::DragValue::new(v).speed((def.abs() * 0.01).max(1e-6)).max_decimals(6));
+    ui.add(
+        egui::DragValue::new(v)
+            .speed((def.abs() * 0.01).max(1e-6))
+            .max_decimals(6),
+    );
     ui.label(theme::small(status));
     if reset(ui, *v != def) {
         *v = def;
@@ -112,7 +116,14 @@ fn row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, status: &str) {
     ui.end_row();
 }
 
-fn row_usize(ui: &mut egui::Ui, label: &str, v: &mut usize, def: usize, range: std::ops::RangeInclusive<usize>, status: &str) {
+fn row_usize(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut usize,
+    def: usize,
+    range: std::ops::RangeInclusive<usize>,
+    status: &str,
+) {
     ui.label(viewport_poc::i18n::trs(label));
     ui.add(egui::DragValue::new(v).range(range));
     ui.label(theme::small(status));
@@ -132,9 +143,16 @@ fn row_bool(ui: &mut egui::Ui, label: &str, v: &mut bool, def: bool, status: &st
     ui.end_row();
 }
 
-fn combo_u8(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, v: &mut u8, labels: &[&str]) {
+fn combo_u8(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    v: &mut u8,
+    labels: &[&str],
+) {
     egui::ComboBox::from_id_salt(id)
-        .selected_text(viewport_poc::i18n::trs(labels.get(*v as usize).copied().unwrap_or("?")))
+        .selected_text(viewport_poc::i18n::trs(
+            labels.get(*v as usize).copied().unwrap_or("?"),
+        ))
         .show_ui(ui, |ui| {
             for (k, l) in labels.iter().enumerate() {
                 ui.selectable_value(v, k as u8, viewport_poc::i18n::trs(*l));
@@ -186,7 +204,11 @@ impl ViewportApp {
         }
         let model = self.project.model.as_ref().ok_or("no model")?;
         let an = self.project.analysis.as_ref().ok_or("no analysis")?;
-        let def = model.cable().ulf.get(idx).ok_or("no unknown load factor group")?;
+        let def = model
+            .cable()
+            .ulf
+            .get(idx)
+            .ok_or("no unknown load factor group")?;
         let out = model.run_ulf(def, &an.cases)?;
         self.p10.ulf = Some((model.revision(), idx, out.clone()));
         Ok(out)
@@ -206,7 +228,11 @@ impl ViewportApp {
 /// Current (non-stale) ULF outcome.
 pub(crate) fn current_ulf(app: &ViewportApp) -> Option<(usize, &UlfOutcome)> {
     let rev = app.project.model.as_ref()?.revision();
-    app.p10.ulf.as_ref().filter(|(r, _, _)| *r == rev).map(|(_, i, o)| (*i, o))
+    app.p10
+        .ulf
+        .as_ref()
+        .filter(|(r, _, _)| *r == rev)
+        .map(|(_, i, o)| (*i, o))
 }
 
 #[derive(Default)]
@@ -240,7 +266,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if app.p10.pin_right {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0));
     }
-    win.dockable(ctx, egui::Id::unique(("nx_p10", d.tool.label())), trs(d.tool.label())).open(&mut open).show_scrolled(ctx, |ui| {
+    win.dockable(
+        ctx,
+        egui::Id::unique(("nx_p10", d.tool.label())),
+        trs(d.tool.label()),
+    )
+    .open(&mut open)
+    .show_scrolled(ctx, |ui| {
         ui.set_max_width(640.0);
         match d.tool {
             CableTool::Elements => elements_ui(ui, &mut d, model, &sel_members, &mut show_forces),
@@ -258,7 +290,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ui.horizontal_wrapped(|ui| {
             match d.tool {
                 CableTool::StayedWizard | CableTool::SuspensionWizard => {
-                    if ui.button(tr("Create model")).on_hover_text(tr("Replaces the current model (undoable)")).clicked() {
+                    if ui
+                        .button(tr("Create model"))
+                        .on_hover_text(tr("Replaces the current model (undoable)"))
+                        .clicked()
+                    {
                         act.wizard = true;
                     }
                 }
@@ -278,7 +314,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if act.apply || act.run_ulf || act.ulf_combo || act.ulf_apply {
         let data = d.data.clone();
         if data != *model.cable() {
-            let label = trf!("{}: applied", "{}：已应用", viewport_poc::i18n::trs(d.tool.label()));
+            let label = trf!(
+                "{}: applied",
+                "{}：已应用",
+                viewport_poc::i18n::trs(d.tool.label())
+            );
             if app.commit_prop(label, |m| m.edit_loads(|l| l.cable = data)) {
                 d.error = None;
             } else {
@@ -298,7 +338,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if (act.run_ulf || act.ulf_combo || act.ulf_apply)
         && app.project.analysis_status() != AnalysisStatus::Current
     {
-        app.after_analysis(crate::ui::jobs::Followup::Ulf { combo: act.ulf_combo, apply: act.ulf_apply });
+        app.after_analysis(crate::ui::jobs::Followup::Ulf {
+            combo: act.ulf_combo,
+            apply: act.ulf_apply,
+        });
         act.run_ulf = false;
         act.ulf_combo = false;
         act.ulf_apply = false;
@@ -308,22 +351,34 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             Ok(out) => {
                 d.error = None;
                 app.open_table(super::panes::TableKind::UlfResult);
-                let def = app.project.model.as_ref().and_then(|m| m.cable().ulf.get(d.ulf_sel).cloned());
+                let def = app
+                    .project
+                    .model
+                    .as_ref()
+                    .and_then(|m| m.cable().ulf.get(d.ulf_sel).cloned());
                 if let Some(def) = def {
                     if act.ulf_combo {
                         let mut id = None;
-                        app.commit_prop(trf!("ULF '{}': combination", "ULF '{}'：组合", def.name), |m| {
-                            id = Some(m.ulf_combination(&def, &out)?);
-                            Ok(())
-                        });
+                        app.commit_prop(
+                            trf!("ULF '{}': combination", "ULF '{}'：组合", def.name),
+                            |m| {
+                                id = Some(m.ulf_combination(&def, &out)?);
+                                Ok(())
+                            },
+                        );
                         if let Some(id) = id {
                             app.project.set_active_combination(id);
                         }
                     }
                     if act.ulf_apply {
-                        app.commit_prop(trf!("ULF '{}': factors applied to pretension loads", "ULF '{}'：系数已应用到初拉力荷载", def.name), |m| {
-                            m.apply_ulf_to_pretensions(&out)
-                        });
+                        app.commit_prop(
+                            trf!(
+                                "ULF '{}': factors applied to pretension loads",
+                                "ULF '{}'：系数已应用到初拉力荷载",
+                                def.name
+                            ),
+                            |m| m.apply_ulf_to_pretensions(&out),
+                        );
                         if let Some(m) = app.project.model.as_ref() {
                             d.data = m.cable().clone();
                         }
@@ -341,8 +396,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     if act.wizard {
         let r = match d.tool {
-            CableTool::StayedWizard => viewport_poc::cable::cable_stayed_wizard(&d.stayed).map(|m| (m, "Cable-stayed bridge wizard")),
-            _ => viewport_poc::cable::suspension_wizard(&d.susp).map(|m| (m, "Suspension bridge wizard")),
+            CableTool::StayedWizard => viewport_poc::cable::cable_stayed_wizard(&d.stayed)
+                .map(|m| (m, "Cable-stayed bridge wizard")),
+            _ => viewport_poc::cable::suspension_wizard(&d.susp)
+                .map(|m| (m, "Suspension bridge wizard")),
         };
         match r {
             Ok((m, label)) => {
@@ -363,10 +420,17 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
 }
 
 fn case_name(model: &EditModel, c: u32) -> String {
-    model.load_case(LoadCaseId(c)).map_or(format!("#{c}"), |x| x.name.clone())
+    model
+        .load_case(LoadCaseId(c))
+        .map_or(format!("#{c}"), |x| x.name.clone())
 }
 
-fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, model: &EditModel, v: &mut u32) {
+fn case_combo(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    model: &EditModel,
+    v: &mut u32,
+) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(trs(case_name(model, *v)))
         .show_ui(ui, |ui| {
@@ -376,36 +440,47 @@ fn case_combo(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, mod
         });
 }
 
-fn elements_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[u32], show: &mut bool) {
+fn elements_ui(
+    ui: &mut egui::Ui,
+    d: &mut CableDraft,
+    model: &EditModel,
+    sel: &[u32],
+    show: &mut bool,
+) {
     ui.label(theme::small(
         tr("Linear analysis: equivalent truss with the Ernst modulus E/(1+(γLh)²E/(12σ³)) at the element pretension, moments released. \
          Geometric nonlinear analysis: elastic catenary (Irvine) or tension-only truss, unstressed length from the pretension (Civil NX cable element)."),
     ));
     let mut remove = None;
-    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-        egui::Grid::new("p10_el").num_columns(6).striped(true).show(ui, |ui| {
-            for h in ["Elem", "Pretension input", "Value", "Ernst", "E_eq / E", ""] {
-                ui.label(theme::small(h));
-            }
-            ui.end_row();
-            for (k, c) in d.data.elements.iter_mut().enumerate() {
-                ui.label(trs(c.member.to_string()));
-                combo_u8(ui, ("p10_kind", k), &mut c.kind, &PRETENSION_KINDS);
-                let sp = c.value.abs() * 0.01 + 1.0;
-                ui.add(egui::DragValue::new(&mut c.value).speed(sp));
-                ui.checkbox(&mut c.ernst, "");
-                let ratio = model
-                    .member(MemberId(c.member))
-                    .map(|m| model.cable_linear_modulus(m, c) / m.section.E())
-                    .unwrap_or(f64::NAN);
-                ui.label(format!("{ratio:.4}"));
-                if ui.small_button(tr("Remove")).clicked() {
-                    remove = Some(k);
-                }
-                ui.end_row();
-            }
+    egui::ScrollArea::vertical()
+        .max_height(220.0)
+        .show(ui, |ui| {
+            egui::Grid::new("p10_el")
+                .num_columns(6)
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in ["Elem", "Pretension input", "Value", "Ernst", "E_eq / E", ""] {
+                        ui.label(theme::small(h));
+                    }
+                    ui.end_row();
+                    for (k, c) in d.data.elements.iter_mut().enumerate() {
+                        ui.label(trs(c.member.to_string()));
+                        combo_u8(ui, ("p10_kind", k), &mut c.kind, &PRETENSION_KINDS);
+                        let sp = c.value.abs() * 0.01 + 1.0;
+                        ui.add(egui::DragValue::new(&mut c.value).speed(sp));
+                        ui.checkbox(&mut c.ernst, "");
+                        let ratio = model
+                            .member(MemberId(c.member))
+                            .map(|m| model.cable_linear_modulus(m, c) / m.section.E())
+                            .unwrap_or(f64::NAN);
+                        ui.label(format!("{ratio:.4}"));
+                        if ui.small_button(tr("Remove")).clicked() {
+                            remove = Some(k);
+                        }
+                        ui.end_row();
+                    }
+                });
         });
-    });
     if let Some(k) = remove {
         d.data.elements.remove(k);
     }
@@ -422,7 +497,11 @@ fn elements_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[
         ui.label(tr("Pretension input"));
         combo_u8(ui, "p10_new_kind", &mut d.new_def.kind, &PRETENSION_KINDS);
         ui.end_row();
-        ui.label(trs(if d.new_def.kind == 2 { "Lu (m)" } else { "Force (N)" }));
+        ui.label(trs(if d.new_def.kind == 2 {
+            "Lu (m)"
+        } else {
+            "Force (N)"
+        }));
         ui.add(egui::DragValue::new(&mut d.new_def.value).speed(1000.0));
         ui.end_row();
         ui.label(tr("Ernst modulus (linear)"));
@@ -433,7 +512,10 @@ fn elements_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[
         match parse_ids(&d.ids_text) {
             Ok(ids) if !ids.is_empty() => {
                 for id in ids {
-                    let def = CableDef { member: id, ..d.new_def.clone() };
+                    let def = CableDef {
+                        member: id,
+                        ..d.new_def.clone()
+                    };
                     if let Some(c) = d.data.elements.iter_mut().find(|c| c.member == id) {
                         *c = def;
                     } else {
@@ -446,7 +528,10 @@ fn elements_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[
             Err(e) => d.error = Some(e),
         }
     }
-    ui.checkbox(show, tr("Show cable forces of the active result in the viewport"));
+    ui.checkbox(
+        show,
+        tr("Show cable forces of the active result in the viewport"),
+    );
 }
 
 fn pretension_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: &[u32]) {
@@ -459,22 +544,33 @@ fn pretension_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: 
         case_combo(ui, "p10_pt_case", model, &mut d.pt_case);
     });
     let mut remove = None;
-    egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
-        egui::Grid::new("p10_pt").num_columns(3).striped(true).show(ui, |ui| {
-            for h in ["Elem", "Pretension (N)", ""] {
-                ui.label(theme::small(h));
-            }
-            ui.end_row();
-            for (k, p) in d.data.pretensions.iter_mut().enumerate().filter(|(_, p)| p.case == d.pt_case) {
-                ui.label(trs(p.member.to_string()));
-                ui.add(egui::DragValue::new(&mut p.force).speed(1000.0));
-                if ui.small_button(tr("Remove")).clicked() {
-                    remove = Some(k);
-                }
-                ui.end_row();
-            }
+    egui::ScrollArea::vertical()
+        .max_height(200.0)
+        .show(ui, |ui| {
+            egui::Grid::new("p10_pt")
+                .num_columns(3)
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in ["Elem", "Pretension (N)", ""] {
+                        ui.label(theme::small(h));
+                    }
+                    ui.end_row();
+                    for (k, p) in d
+                        .data
+                        .pretensions
+                        .iter_mut()
+                        .enumerate()
+                        .filter(|(_, p)| p.case == d.pt_case)
+                    {
+                        ui.label(trs(p.member.to_string()));
+                        ui.add(egui::DragValue::new(&mut p.force).speed(1000.0));
+                        if ui.small_button(tr("Remove")).clicked() {
+                            remove = Some(k);
+                        }
+                        ui.end_row();
+                    }
+                });
         });
-    });
     if let Some(k) = remove {
         d.data.pretensions.remove(k);
     }
@@ -493,8 +589,14 @@ fn pretension_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, sel: 
             match parse_ids(&d.ids_text) {
                 Ok(ids) if !ids.is_empty() => {
                     for id in ids {
-                        d.data.pretensions.retain(|p| !(p.case == d.pt_case && p.member == id));
-                        d.data.pretensions.push(PretensionLoad { case: d.pt_case, member: id, force: d.pt_force });
+                        d.data
+                            .pretensions
+                            .retain(|p| !(p.case == d.pt_case && p.member == id));
+                        d.data.pretensions.push(PretensionLoad {
+                            case: d.pt_case,
+                            member: id,
+                            force: d.pt_force,
+                        });
                     }
                     d.error = None;
                 }
@@ -525,13 +627,48 @@ fn nonlinear_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel) {
             }
         }
     });
-    egui::Grid::new("p10_nl").num_columns(4).striped(true).show(ui, |ui| {
-        row_usize(ui, "Load steps", &mut c.load_steps, def.load_steps, 1..=1000, CODE);
-        row_usize(ui, "Max iterations / step", &mut c.max_iterations, def.max_iterations, 1..=1000, CODE);
-        row(ui, "Convergence (force norm)", &mut c.tolerance, def.tolerance, "default (tighter than Civil NX 1e-3)");
-        row_bool(ui, "Beam P-Δ (geometric stiffness)", &mut c.beam_geometric, def.beam_geometric, "partial: beams small-rotation");
-        row_bool(ui, "Elastic catenary (else truss)", &mut c.catenary, def.catenary, CODE);
-    });
+    egui::Grid::new("p10_nl")
+        .num_columns(4)
+        .striped(true)
+        .show(ui, |ui| {
+            row_usize(
+                ui,
+                "Load steps",
+                &mut c.load_steps,
+                def.load_steps,
+                1..=1000,
+                CODE,
+            );
+            row_usize(
+                ui,
+                "Max iterations / step",
+                &mut c.max_iterations,
+                def.max_iterations,
+                1..=1000,
+                CODE,
+            );
+            row(
+                ui,
+                "Convergence (force norm)",
+                &mut c.tolerance,
+                def.tolerance,
+                "default (tighter than Civil NX 1e-3)",
+            );
+            row_bool(
+                ui,
+                "Beam P-Δ (geometric stiffness)",
+                &mut c.beam_geometric,
+                def.beam_geometric,
+                "partial: beams small-rotation",
+            );
+            row_bool(
+                ui,
+                "Elastic catenary (else truss)",
+                &mut c.catenary,
+                def.catenary,
+                CODE,
+            );
+        });
     ui.separator();
     ui.label(egui::RichText::new(tr("Linear analysis of cables")).strong());
     ui.label(theme::small(
@@ -541,12 +678,40 @@ fn nonlinear_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel) {
     ));
     let l = &mut d.data.linear;
     let ld = viewport_poc::cable::LinearCableControl::default();
-    egui::Grid::new("p10_lin").num_columns(4).striped(true).show(ui, |ui| {
-        row_bool(ui, "Tension-only iteration", &mut l.tension_only, ld.tension_only, "default off = Civil NX equivalent truss");
-        row_usize(ui, "Iterations / load case", &mut l.max_iterations, ld.max_iterations, 1..=1000, "default (Civil NX: user input)");
-        row(ui, "Convergence (displacement norm)", &mut l.tolerance, ld.tolerance, "default (Civil NX: user input)");
-        row(ui, "Slack stiffness factor", &mut l.slack_factor, ld.slack_factor, "implementation choice");
-    });
+    egui::Grid::new("p10_lin")
+        .num_columns(4)
+        .striped(true)
+        .show(ui, |ui| {
+            row_bool(
+                ui,
+                "Tension-only iteration",
+                &mut l.tension_only,
+                ld.tension_only,
+                "default off = Civil NX equivalent truss",
+            );
+            row_usize(
+                ui,
+                "Iterations / load case",
+                &mut l.max_iterations,
+                ld.max_iterations,
+                1..=1000,
+                "default (Civil NX: user input)",
+            );
+            row(
+                ui,
+                "Convergence (displacement norm)",
+                &mut l.tolerance,
+                ld.tolerance,
+                "default (Civil NX: user input)",
+            );
+            row(
+                ui,
+                "Slack stiffness factor",
+                &mut l.slack_factor,
+                ld.slack_factor,
+                "implementation choice",
+            );
+        });
 }
 
 fn bound_text(v: Option<f64>) -> String {
@@ -557,7 +722,13 @@ fn parse_bound(t: &str) -> Option<f64> {
     t.trim().parse().ok()
 }
 
-fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<&(usize, UlfOutcome)>, act: &mut Actions) {
+fn ulf_ui(
+    ui: &mut egui::Ui,
+    d: &mut CableDraft,
+    model: &EditModel,
+    res: Option<&(usize, UlfOutcome)>,
+    act: &mut Actions,
+) {
     ui.label(theme::small(
         tr("Find the factors x of the unknown load cases minimising the objective (Σ w·x², Σ w·|x| or max w·|x|) subject to constraints on \
          displacements, beam forces, reactions or cable forces of base + Σ x·case (linear superposition of the linear case results)."),
@@ -566,14 +737,20 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
         ui.label(tr("Group"));
         let names: Vec<String> = d.data.ulf.iter().map(|u| u.name.clone()).collect();
         egui::ComboBox::from_id_salt("p10_ulf_sel")
-            .selected_text(trs(names.get(d.ulf_sel).cloned().unwrap_or_else(|| "(none)".into())))
+            .selected_text(trs(names
+                .get(d.ulf_sel)
+                .cloned()
+                .unwrap_or_else(|| "(none)".into())))
             .show_ui(ui, |ui| {
                 for (k, n) in names.iter().enumerate() {
                     ui.selectable_value(&mut d.ulf_sel, k, trs(n));
                 }
             });
         if ui.small_button(tr("New")).clicked() {
-            d.data.ulf.push(UlfDef { name: trf!("ULF {}", "ULF {}", d.data.ulf.len() + 1), ..Default::default() });
+            d.data.ulf.push(UlfDef {
+                name: trf!("ULF {}", "ULF {}", d.data.ulf.len() + 1),
+                ..Default::default()
+            });
             d.ulf_sel = d.data.ulf.len() - 1;
         }
         if ui.small_button(tr("Delete")).clicked() && d.ulf_sel < d.data.ulf.len() {
@@ -593,14 +770,22 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
         combo_u8(ui, "p10_ulf_obj", &mut u.objective, &ULF_OBJECTIVES);
         ui.label(theme::small(match u.objective {
             0 => "Civil NX default; Lawson–Hanson least-distance (NNLS) solver",
-            1 => "LP: two-phase dense simplex, Bland's rule (name from Civil NX recalled — partial)",
+            1 => {
+                "LP: two-phase dense simplex, Bland's rule (name from Civil NX recalled — partial)"
+            }
             _ => "LP: min t, −t ≤ w·x ≤ t; two-phase dense simplex, Bland's rule (partial)",
         }));
         if reset(ui, u.objective != 0) {
             u.objective = 0;
         }
     });
-    egui::CollapsingHeader::new(trf!("Base load cases ({})", "基本荷载工况（{}）", u.base.len())).id_salt("p10_ulf_base").show(ui, |ui| {
+    egui::CollapsingHeader::new(trf!(
+        "Base load cases ({})",
+        "基本荷载工况（{}）",
+        u.base.len()
+    ))
+    .id_salt("p10_ulf_base")
+    .show(ui, |ui| {
         let mut rm = None;
         for (k, (c, f)) in u.base.iter_mut().enumerate() {
             ui.horizontal_wrapped(|ui| {
@@ -618,32 +803,54 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
             u.base.push((model.active_case().0, 1.0));
         }
     });
-    egui::CollapsingHeader::new(trf!("Unknown load cases ({})", "未知荷载工况（{}）", u.unknowns.len())).id_salt("p10_ulf_unk").show(ui, |ui| {
+    egui::CollapsingHeader::new(trf!(
+        "Unknown load cases ({})",
+        "未知荷载工况（{}）",
+        u.unknowns.len()
+    ))
+    .id_salt("p10_ulf_unk")
+    .show(ui, |ui| {
         let mut rm = None;
-        egui::ScrollArea::vertical().id_salt("p10_ulf_unk_s").max_height(160.0).show(ui, |ui| {
-            egui::Grid::new("p10_ulf_u").num_columns(5).striped(true).show(ui, |ui| {
-                for h in ["Case", "Weight", "Lower", "Upper", ""] {
-                    ui.label(theme::small(h));
-                }
-                ui.end_row();
-                for k in 0..u.unknowns.len() {
-                    case_combo(ui, ("p10_ulf_uc", k), model, &mut u.unknowns[k]);
-                    ui.add(egui::DragValue::new(&mut u.weights[k]).speed(0.01).range(1e-9..=1e9));
-                    let mut lo = bound_text(u.lower[k]);
-                    if ui.add(egui::TextEdit::singleline(&mut lo).desired_width(60.0)).changed() {
-                        u.lower[k] = parse_bound(&lo);
-                    }
-                    let mut hi = bound_text(u.upper[k]);
-                    if ui.add(egui::TextEdit::singleline(&mut hi).desired_width(60.0)).changed() {
-                        u.upper[k] = parse_bound(&hi);
-                    }
-                    if ui.small_button(tr("Remove")).clicked() {
-                        rm = Some(k);
-                    }
-                    ui.end_row();
-                }
+        egui::ScrollArea::vertical()
+            .id_salt("p10_ulf_unk_s")
+            .max_height(160.0)
+            .show(ui, |ui| {
+                egui::Grid::new("p10_ulf_u")
+                    .num_columns(5)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for h in ["Case", "Weight", "Lower", "Upper", ""] {
+                            ui.label(theme::small(h));
+                        }
+                        ui.end_row();
+                        for k in 0..u.unknowns.len() {
+                            case_combo(ui, ("p10_ulf_uc", k), model, &mut u.unknowns[k]);
+                            ui.add(
+                                egui::DragValue::new(&mut u.weights[k])
+                                    .speed(0.01)
+                                    .range(1e-9..=1e9),
+                            );
+                            let mut lo = bound_text(u.lower[k]);
+                            if ui
+                                .add(egui::TextEdit::singleline(&mut lo).desired_width(60.0))
+                                .changed()
+                            {
+                                u.lower[k] = parse_bound(&lo);
+                            }
+                            let mut hi = bound_text(u.upper[k]);
+                            if ui
+                                .add(egui::TextEdit::singleline(&mut hi).desired_width(60.0))
+                                .changed()
+                            {
+                                u.upper[k] = parse_bound(&hi);
+                            }
+                            if ui.small_button(tr("Remove")).clicked() {
+                                rm = Some(k);
+                            }
+                            ui.end_row();
+                        }
+                    });
             });
-        });
         if let Some(k) = rm {
             u.unknowns.remove(k);
             u.weights.remove(k);
@@ -657,62 +864,97 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
             u.upper.push(None);
         }
     });
-    egui::CollapsingHeader::new(trf!("Constraints ({})", "约束条件（{}）", u.constraints.len())).id_salt("p10_ulf_con").show(ui, |ui| {
+    egui::CollapsingHeader::new(trf!(
+        "Constraints ({})",
+        "约束条件（{}）",
+        u.constraints.len()
+    ))
+    .id_salt("p10_ulf_con")
+    .show(ui, |ui| {
         let mut rm = None;
-        egui::ScrollArea::vertical().id_salt("p10_ulf_con_s").max_height(180.0).show(ui, |ui| {
-            egui::Grid::new("p10_ulf_c").num_columns(8).striped(true).show(ui, |ui| {
-                for h in ["Name", "Type", "Node / elem", "Comp", "Bound", "v1", "v2", ""] {
-                    ui.label(theme::small(h));
-                }
-                ui.end_row();
-                for (k, c) in u.constraints.iter_mut().enumerate() {
-                    ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(90.0));
-                    combo_u8(ui, ("p10_ulf_ck", k), &mut c.kind, &ULF_KINDS);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(egui::DragValue::new(&mut c.id));
-                        if c.kind == 1 {
-                            ui.checkbox(&mut c.j_end, "j");
+        egui::ScrollArea::vertical()
+            .id_salt("p10_ulf_con_s")
+            .max_height(180.0)
+            .show(ui, |ui| {
+                egui::Grid::new("p10_ulf_c")
+                    .num_columns(8)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for h in [
+                            "Name",
+                            "Type",
+                            "Node / elem",
+                            "Comp",
+                            "Bound",
+                            "v1",
+                            "v2",
+                            "",
+                        ] {
+                            ui.label(theme::small(h));
+                        }
+                        ui.end_row();
+                        for (k, c) in u.constraints.iter_mut().enumerate() {
+                            ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(90.0));
+                            combo_u8(ui, ("p10_ulf_ck", k), &mut c.kind, &ULF_KINDS);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(egui::DragValue::new(&mut c.id));
+                                if c.kind == 1 {
+                                    ui.checkbox(&mut c.j_end, "j");
+                                }
+                            });
+                            if c.kind == 3 {
+                                ui.label("T");
+                            } else {
+                                let comps: [&str; 6] = if c.kind == 1 {
+                                    ["Fx", "Fy", "Fz", "Mx", "My", "Mz"]
+                                } else {
+                                    ["Dx", "Dy", "Dz", "Rx", "Ry", "Rz"]
+                                };
+                                combo_u8(ui, ("p10_ulf_cc", k), &mut c.comp, &comps);
+                            }
+                            combo_u8(ui, ("p10_ulf_cb", k), &mut c.bound, &ULF_BOUNDS);
+                            ui.add(egui::DragValue::new(&mut c.v1).speed(0.001));
+                            if c.bound == 3 {
+                                ui.add(egui::DragValue::new(&mut c.v2).speed(0.001));
+                            } else {
+                                ui.label("");
+                            }
+                            if ui.small_button(tr("Remove")).clicked() {
+                                rm = Some(k);
+                            }
+                            ui.end_row();
                         }
                     });
-                    if c.kind == 3 {
-                        ui.label("T");
-                    } else {
-                        let comps: [&str; 6] = if c.kind == 1 {
-                            ["Fx", "Fy", "Fz", "Mx", "My", "Mz"]
-                        } else {
-                            ["Dx", "Dy", "Dz", "Rx", "Ry", "Rz"]
-                        };
-                        combo_u8(ui, ("p10_ulf_cc", k), &mut c.comp, &comps);
-                    }
-                    combo_u8(ui, ("p10_ulf_cb", k), &mut c.bound, &ULF_BOUNDS);
-                    ui.add(egui::DragValue::new(&mut c.v1).speed(0.001));
-                    if c.bound == 3 {
-                        ui.add(egui::DragValue::new(&mut c.v2).speed(0.001));
-                    } else {
-                        ui.label("");
-                    }
-                    if ui.small_button(tr("Remove")).clicked() {
-                        rm = Some(k);
-                    }
-                    ui.end_row();
-                }
             });
-        });
         if let Some(k) = rm {
             u.constraints.remove(k);
         }
         if ui.small_button(tr("Add constraint")).clicked() {
-            u.constraints.push(UlfConstraintDef { name: format!("C{}", u.constraints.len() + 1), comp: 1, ..Default::default() });
+            u.constraints.push(UlfConstraintDef {
+                name: format!("C{}", u.constraints.len() + 1),
+                comp: 1,
+                ..Default::default()
+            });
         }
     });
     ui.horizontal_wrapped(|ui| {
         if ui.button(tr("Apply + solve ULF")).clicked() {
             act.run_ulf = true;
         }
-        if ui.button(tr("Create load combination")).on_hover_text(tr("base + Σ x·unknown as a new combination (undoable)")).clicked() {
+        if ui
+            .button(tr("Create load combination"))
+            .on_hover_text(tr("base + Σ x·unknown as a new combination (undoable)"))
+            .clicked()
+        {
             act.ulf_combo = true;
         }
-        if ui.button(tr("Apply factors to pretension loads")).on_hover_text(tr("scale the pretension loads of every unknown case by its factor (undoable)")).clicked() {
+        if ui
+            .button(tr("Apply factors to pretension loads"))
+            .on_hover_text(tr(
+                "scale the pretension loads of every unknown case by its factor (undoable)",
+            ))
+            .clicked()
+        {
             act.ulf_apply = true;
         }
         if ui.button(tr("Cable Force Tuning…")).clicked() {
@@ -722,16 +964,27 @@ fn ulf_ui(ui: &mut egui::Ui, d: &mut CableDraft, model: &EditModel, res: Option<
     if let Some((i, o)) = res
         && *i == d.ulf_sel
     {
-        ui.label(trf!("Objective {} = {:.6e}", "目标函数 {} = {:.6e}", ULF_OBJECTIVES[u.objective.min(2) as usize], o.objective));
-        egui::ScrollArea::vertical().id_salt("p10_ulf_res").max_height(160.0).show(ui, |ui| {
-            egui::Grid::new("p10_ulf_r").num_columns(2).striped(true).show(ui, |ui| {
-                for (c, f) in &o.factors {
-                    ui.label(trs(case_name(model, *c)));
-                    ui.label(format!("{f:.6}"));
-                    ui.end_row();
-                }
+        ui.label(trf!(
+            "Objective {} = {:.6e}",
+            "目标函数 {} = {:.6e}",
+            ULF_OBJECTIVES[u.objective.min(2) as usize],
+            o.objective
+        ));
+        egui::ScrollArea::vertical()
+            .id_salt("p10_ulf_res")
+            .max_height(160.0)
+            .show(ui, |ui| {
+                egui::Grid::new("p10_ulf_r")
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (c, f) in &o.factors {
+                            ui.label(trs(case_name(model, *c)));
+                            ui.label(format!("{f:.6}"));
+                            ui.end_row();
+                        }
+                    });
             });
-        });
     }
 }
 
@@ -741,7 +994,14 @@ fn arr_rows(ui: &mut egui::Ui, names: [&str; 6], v: &mut [f64; 6], def: &[f64; 6
     }
 }
 
-const SEC: [&str; 6] = ["E (Pa)", "G (Pa)", "A (m²)", "Iy vertical (m⁴)", "Iz lateral (m⁴)", "J (m⁴)"];
+const SEC: [&str; 6] = [
+    "E (Pa)",
+    "G (Pa)",
+    "A (m²)",
+    "Iy vertical (m⁴)",
+    "Iz lateral (m⁴)",
+    "J (m⁴)",
+];
 
 fn stayed_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
     ui.label(theme::small(
@@ -814,33 +1074,95 @@ fn suspension_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
     let p = &mut d.susp;
     let def = SuspensionInput::default();
     if let Ok((h, _, _, ss)) = viewport_poc::cable::suspension_form(p) {
-        let w = viewport_poc::cable::deck_line_load(p) + p.cable_density * viewport_poc::cable::G * p.cable_area;
+        let w = viewport_poc::cable::deck_line_load(p)
+            + p.cable_density * viewport_poc::cable::G * p.cable_area;
         ui.label(trf!(
-            "Form finding: H = {:.4e} N (parabola wL²/(8f) = {:.4e} N), side-cable sag {:.3} m", "找形分析：H = {:.4e} N（抛物线 wL²/(8f) = {:.4e} N），边缆垂度 {:.3} m",
+            "Form finding: H = {:.4e} N (parabola wL²/(8f) = {:.4e} N), side-cable sag {:.3} m",
+            "找形分析：H = {:.4e} N（抛物线 wL²/(8f) = {:.4e} N），边缆垂度 {:.3} m",
             h,
             w * p.main_span * p.main_span / (8.0 * p.sag),
             ss
         ));
     }
-    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-        egui::Grid::new("p10_sb").num_columns(4).striped(true).show(ui, |ui| {
-            row(ui, "Main span (m)", &mut p.main_span, def.main_span, DEMO);
-            row(ui, "Side span (m)", &mut p.side_span, def.side_span, DEMO);
-            row(ui, "Sag f (m)", &mut p.sag, def.sag, DEMO);
-            row(ui, "Cable clearance above deck (m)", &mut p.clearance, def.clearance, DEMO);
-            row(ui, "Hanger spacing (m)", &mut p.hanger_spacing, def.hanger_spacing, DEMO);
-            row(ui, "Deck superimposed load (N/m)", &mut p.deck_load, def.deck_load, DEMO);
-            row(ui, "Cable E (Pa)", &mut p.cable_e, def.cable_e, DEMO);
-            row(ui, "Main cable area (m²)", &mut p.cable_area, def.cable_area, DEMO);
-            row(ui, "Cable density (kg/m³)", &mut p.cable_density, def.cable_density, DEMO);
-            row(ui, "Hanger area (m²)", &mut p.hanger_area, def.hanger_area, DEMO);
-            arr_rows(ui, SEC, &mut p.girder, &def.girder);
-            row(ui, "Girder density (kg/m³)", &mut p.girder_density, def.girder_density, DEMO);
-            arr_rows(ui, SEC, &mut p.tower, &def.tower);
-            row(ui, "Tower below deck (m)", &mut p.tower_below, def.tower_below, DEMO);
-            row_usize(ui, "Arc-weight iterations", &mut p.arc_weight_iterations, def.arc_weight_iterations, 0..=20, "partial");
+    egui::ScrollArea::vertical()
+        .max_height(420.0)
+        .show(ui, |ui| {
+            egui::Grid::new("p10_sb")
+                .num_columns(4)
+                .striped(true)
+                .show(ui, |ui| {
+                    row(ui, "Main span (m)", &mut p.main_span, def.main_span, DEMO);
+                    row(ui, "Side span (m)", &mut p.side_span, def.side_span, DEMO);
+                    row(ui, "Sag f (m)", &mut p.sag, def.sag, DEMO);
+                    row(
+                        ui,
+                        "Cable clearance above deck (m)",
+                        &mut p.clearance,
+                        def.clearance,
+                        DEMO,
+                    );
+                    row(
+                        ui,
+                        "Hanger spacing (m)",
+                        &mut p.hanger_spacing,
+                        def.hanger_spacing,
+                        DEMO,
+                    );
+                    row(
+                        ui,
+                        "Deck superimposed load (N/m)",
+                        &mut p.deck_load,
+                        def.deck_load,
+                        DEMO,
+                    );
+                    row(ui, "Cable E (Pa)", &mut p.cable_e, def.cable_e, DEMO);
+                    row(
+                        ui,
+                        "Main cable area (m²)",
+                        &mut p.cable_area,
+                        def.cable_area,
+                        DEMO,
+                    );
+                    row(
+                        ui,
+                        "Cable density (kg/m³)",
+                        &mut p.cable_density,
+                        def.cable_density,
+                        DEMO,
+                    );
+                    row(
+                        ui,
+                        "Hanger area (m²)",
+                        &mut p.hanger_area,
+                        def.hanger_area,
+                        DEMO,
+                    );
+                    arr_rows(ui, SEC, &mut p.girder, &def.girder);
+                    row(
+                        ui,
+                        "Girder density (kg/m³)",
+                        &mut p.girder_density,
+                        def.girder_density,
+                        DEMO,
+                    );
+                    arr_rows(ui, SEC, &mut p.tower, &def.tower);
+                    row(
+                        ui,
+                        "Tower below deck (m)",
+                        &mut p.tower_below,
+                        def.tower_below,
+                        DEMO,
+                    );
+                    row_usize(
+                        ui,
+                        "Arc-weight iterations",
+                        &mut p.arc_weight_iterations,
+                        def.arc_weight_iterations,
+                        0..=20,
+                        "partial",
+                    );
+                });
         });
-    });
 }
 
 // ── Viewport overlay ────────────────────────────────────────────────────
@@ -877,13 +1199,21 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
     let mut labels: Vec<egui::Pos2> = Vec::new();
     for (id, t) in &forces {
         let Some(m) = model.member(*id) else { continue };
-        let (Some(a), Some(b)) = (model.node(m.node_i), model.node(m.node_j)) else { continue };
-        let (Some(pa), Some(pb)) = (proj([a.x, a.y, a.z]), proj([b.x, b.y, b.z])) else { continue };
+        let (Some(a), Some(b)) = (model.node(m.node_i), model.node(m.node_j)) else {
+            continue;
+        };
+        let (Some(pa), Some(pb)) = (proj([a.x, a.y, a.z]), proj([b.x, b.y, b.z])) else {
+            continue;
+        };
         let q = (t.abs() / tmax) as f32;
         let col = if *t < 0.0 {
             egui::Color32::from_rgb(200, 0, 200)
         } else {
-            egui::Color32::from_rgb((40.0 + 215.0 * q) as u8, (110.0 * (1.0 - q)) as u8, (230.0 * (1.0 - q)) as u8)
+            egui::Color32::from_rgb(
+                (40.0 + 215.0 * q) as u8,
+                (110.0 * (1.0 - q)) as u8,
+                (230.0 * (1.0 - q)) as u8,
+            )
         };
         painter.line_segment([pa, pb], egui::Stroke::new(3.0_f32, col));
         let at = pa.lerp(pb, 0.5);
@@ -904,7 +1234,11 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
     painter.text(
         egui::pos2(rect.left() + 12.0, rect.top() + 12.0),
         egui::Align2::LEFT_TOP,
-        trf!("Cable force (kN), max |T| = {:.0} kN", "索力（kN），max |T| = {:.0} kN", tmax / 1e3),
+        trf!(
+            "Cable force (kN), max |T| = {:.0} kN",
+            "索力（kN），max |T| = {:.0} kN",
+            tmax / 1e3
+        ),
         egui::FontId::proportional(12.0),
         egui::Color32::LIGHT_GRAY,
     );
@@ -913,13 +1247,30 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
 // ── Tables ──────────────────────────────────────────────────────────────
 
 /// Model tables: cable elements, pretension loads.
-pub(crate) fn model_rows(model: &EditModel, kind: super::panes::TableKind) -> (Vec<String>, Vec<Vec<String>>) {
+pub(crate) fn model_rows(
+    model: &EditModel,
+    kind: super::panes::TableKind,
+) -> (Vec<String>, Vec<Vec<String>>) {
     use super::panes::TableKind as T;
     let s = |t: &str| t.to_string();
     let c = model.cable();
     match kind {
         T::CableElement => (
-            ["Elem", "Node i", "Node j", "Input", "Value", "Ernst", "T ref (N)", "E_eq (Pa)", "A (m²)", "w (N/m)", "L0 catenary (m)"].map(s).to_vec(),
+            [
+                "Elem",
+                "Node i",
+                "Node j",
+                "Input",
+                "Value",
+                "Ernst",
+                "T ref (N)",
+                "E_eq (Pa)",
+                "A (m²)",
+                "w (N/m)",
+                "L0 catenary (m)",
+            ]
+            .map(s)
+            .to_vec(),
             c.elements
                 .iter()
                 .map(|d| {
@@ -937,7 +1288,9 @@ pub(crate) fn model_rows(model: &EditModel, kind: super::panes::TableKind) -> (V
                         fmt_num(model.cable_linear_modulus(m, d)),
                         fmt_num(m.section.area()),
                         fmt_num(m.density * model.gravity() * m.section.area()),
-                        model.cable_unstressed_length(m, d, true).map_or_else(|e| e, |v| format!("{v:.6}")),
+                        model
+                            .cable_unstressed_length(m, d, true)
+                            .map_or_else(|e| e, |v| format!("{v:.6}")),
                     ]
                 })
                 .collect(),
@@ -946,7 +1299,13 @@ pub(crate) fn model_rows(model: &EditModel, kind: super::panes::TableKind) -> (V
             ["Load case", "Elem", "Pretension (N)"].map(s).to_vec(),
             c.pretensions
                 .iter()
-                .map(|p| vec![case_name(model, p.case), p.member.to_string(), fmt_num(p.force)])
+                .map(|p| {
+                    vec![
+                        case_name(model, p.case),
+                        p.member.to_string(),
+                        fmt_num(p.force),
+                    ]
+                })
                 .collect(),
         ),
         _ => (Vec::new(), Vec::new()),
@@ -954,18 +1313,27 @@ pub(crate) fn model_rows(model: &EditModel, kind: super::panes::TableKind) -> (V
 }
 
 /// Result tables: cable forces, ULF result.
-pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (Vec<String>, Vec<Vec<String>>) {
+pub(crate) fn result_rows(
+    app: &ViewportApp,
+    kind: super::panes::TableKind,
+) -> (Vec<String>, Vec<Vec<String>>) {
     use super::panes::TableKind as T;
     let s = |t: &str| t.to_string();
-    let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref()) else {
-        return (vec![s("(no analysis result — run the analysis)")], Vec::new());
+    let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref())
+    else {
+        return (
+            vec![s("(no analysis result — run the analysis)")],
+            Vec::new(),
+        );
     };
     match kind {
         T::CableForce => {
             // Linear rows: T i / T j are the end tensions of the equivalent
             // truss (they differ by the axial self-weight component of an
             // inclined cable); the state uses the mean axial force.
-            let header = ["Result", "Elem", "T i (N)", "T j (N)", "H (N)", "State"].map(s).to_vec();
+            let header = ["Result", "Elem", "T i (N)", "T j (N)", "H (N)", "State"]
+                .map(s)
+                .to_vec();
             let mut rows = Vec::new();
             for nl in an.cable.iter().flat_map(|c| c.nonlinear.iter()) {
                 for (id, ti, tj, h, slack) in &nl.cables {
@@ -975,19 +1343,29 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                         fmt_num(*ti),
                         fmt_num(*tj),
                         fmt_num(*h),
-                        if *slack { s("slack") } else if nl.converged { s("taut") } else { s("not converged") },
+                        if *slack {
+                            s("slack")
+                        } else if nl.converged {
+                            s("taut")
+                        } else {
+                            s("not converged")
+                        },
                     ]);
                 }
             }
-            let sets = an
-                .cases
-                .iter()
-                .map(|c| (c.name.clone(), &c.result))
-                .chain(an.combinations.iter().map(|c| (trf!("Combo {}", "组合 {}", c.name), &c.result)));
+            let sets = an.cases.iter().map(|c| (c.name.clone(), &c.result)).chain(
+                an.combinations
+                    .iter()
+                    .map(|c| (trf!("Combo {}", "组合 {}", c.name), &c.result)),
+            );
             for (name, r) in sets {
                 for d in &model.cable().elements {
-                    let Some(mi) = model.member_index(MemberId(d.member)) else { continue };
-                    let Some(f) = r.member_end_forces.get(mi) else { continue };
+                    let Some(mi) = model.member_index(MemberId(d.member)) else {
+                        continue;
+                    };
+                    let Some(f) = r.member_end_forces.get(mi) else {
+                        continue;
+                    };
                     let n = 0.5 * (f[6] - f[0]);
                     rows.push(vec![
                         name.clone(),
@@ -1009,18 +1387,52 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
         }
         T::UlfResult => {
             let Some((i, o)) = current_ulf(app) else {
-                return (vec![s("(no current ULF result — Unknown Load Factor › Apply + solve ULF)")], Vec::new());
+                return (
+                    vec![s(
+                        "(no current ULF result — Unknown Load Factor › Apply + solve ULF)",
+                    )],
+                    Vec::new(),
+                );
             };
-            let name = model.cable().ulf.get(i).map_or_else(String::new, |u| u.name.clone());
+            let name = model
+                .cable()
+                .ulf
+                .get(i)
+                .map_or_else(String::new, |u| u.name.clone());
             let mut rows: Vec<Vec<String>> = o
                 .factors
                 .iter()
-                .map(|(c, f)| vec![name.clone(), s("factor"), case_name(model, *c), format!("{f:.6}"), String::new()])
+                .map(|(c, f)| {
+                    vec![
+                        name.clone(),
+                        s("factor"),
+                        case_name(model, *c),
+                        format!("{f:.6}"),
+                        String::new(),
+                    ]
+                })
                 .collect();
-            rows.extend(o.responses.iter().map(|(n, v, b)| vec![name.clone(), s("constraint"), n.clone(), format!("{v:.6e}"), b.clone()]));
+            rows.extend(o.responses.iter().map(|(n, v, b)| {
+                vec![
+                    name.clone(),
+                    s("constraint"),
+                    n.clone(),
+                    format!("{v:.6e}"),
+                    b.clone(),
+                ]
+            }));
             let obj = model.cable().ulf.get(i).map_or(0, |u| u.objective.min(2)) as usize;
-            rows.push(vec![name, s("objective"), s(viewport_poc::cable::ULF_OBJECTIVES[obj]), format!("{:.6e}", o.objective), String::new()]);
-            (["Group", "Kind", "Item", "Value", "Bound"].map(s).to_vec(), rows)
+            rows.push(vec![
+                name,
+                s("objective"),
+                s(viewport_poc::cable::ULF_OBJECTIVES[obj]),
+                format!("{:.6e}", o.objective),
+                String::new(),
+            ]);
+            (
+                ["Group", "Kind", "Item", "Value", "Bound"].map(s).to_vec(),
+                rows,
+            )
         }
         _ => (Vec::new(), Vec::new()),
     }
@@ -1074,11 +1486,13 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             app.display.mode = viewport_poc::display::ResultViewMode::Deformed;
             app.table_kind = TableKind::ResultDisplacement;
             app.display.deformation_scale = 3000.0;
-            app.camera.set_view(viewport_poc::camera::StandardView::Front);
+            app.camera
+                .set_view(viewport_poc::camera::StandardView::Front);
             app.camera.zoom(0.14);
         }
         "stayed" | "ulf" => {
-            let m = viewport_poc::cable::cable_stayed_wizard(&CableStayedInput::default()).expect("wizard");
+            let m = viewport_poc::cable::cable_stayed_wizard(&CableStayedInput::default())
+                .expect("wizard");
             load(app, "Cable-stayed demo", m);
             let out = app.run_ulf(0).expect("ULF");
             let def = app.project.model.as_ref().unwrap().cable().ulf[0].clone();
@@ -1094,7 +1508,8 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                 app.project.set_active_combination(id);
             }
             app.p10.show_forces = true;
-            app.camera.set_view(viewport_poc::camera::StandardView::Front);
+            app.camera
+                .set_view(viewport_poc::camera::StandardView::Front);
             app.camera.zoom(if scenario == "ulf" { 0.2 } else { 0.16 });
             if scenario == "ulf" {
                 app.camera.pan(-250.0, 0.0);
@@ -1108,32 +1523,44 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             }
         }
         "harp" => {
-            let input = CableStayedInput { layout: 1, stages: true, ..Default::default() };
+            let input = CableStayedInput {
+                layout: 1,
+                stages: true,
+                ..Default::default()
+            };
             let m = viewport_poc::cable::cable_stayed_wizard(&input).expect("wizard");
             load(app, "Cable-stayed harp demo", m);
             app.table_kind = TableKind::CableElement;
-            app.camera.set_view(viewport_poc::camera::StandardView::Front);
+            app.camera
+                .set_view(viewport_poc::camera::StandardView::Front);
             app.camera.zoom(0.2);
             app.camera.pan(-250.0, 0.0);
             app.open_cable_tool(CableTool::StayedWizard);
         }
         "suspension" => {
-            let m = viewport_poc::cable::suspension_wizard(&SuspensionInput::default()).expect("wizard");
+            let m = viewport_poc::cable::suspension_wizard(&SuspensionInput::default())
+                .expect("wizard");
             load(app, "Suspension demo", m);
             app.project.set_active_dynamic(ActiveResult::Nonlinear, 0);
             app.display.mode = viewport_poc::display::ResultViewMode::Deformed;
             app.p10.show_forces = true;
             app.table_kind = TableKind::CableForce;
-            app.camera.set_view(viewport_poc::camera::StandardView::Front);
+            app.camera
+                .set_view(viewport_poc::camera::StandardView::Front);
             app.camera.zoom(0.22);
             app.camera.pan(-270.0, 0.0);
             app.open_cable_tool(CableTool::SuspensionWizard);
         }
         "backward" | "tuning" => {
-            let input = CableStayedInput { stages: true, deck_pylon_fixed: true, ..Default::default() };
+            let input = CableStayedInput {
+                stages: true,
+                deck_pylon_fixed: true,
+                ..Default::default()
+            };
             let m = viewport_poc::cable::cable_stayed_wizard(&input).expect("wizard");
             load(app, "Cable-stayed staged demo (P10b)", m);
-            app.camera.set_view(viewport_poc::camera::StandardView::Front);
+            app.camera
+                .set_view(viewport_poc::camera::StandardView::Front);
             app.camera.zoom(0.2);
             app.camera.pan(-250.0, 0.0);
             app.p10.show_forces = true;
@@ -1163,10 +1590,12 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             }
         }
         "elements" => {
-            let m = viewport_poc::cable::cable_stayed_wizard(&CableStayedInput::default()).expect("wizard");
+            let m = viewport_poc::cable::cable_stayed_wizard(&CableStayedInput::default())
+                .expect("wizard");
             load(app, "Cable-stayed demo", m);
             app.table_kind = TableKind::CableElement;
-            app.camera.set_view(viewport_poc::camera::StandardView::Front);
+            app.camera
+                .set_view(viewport_poc::camera::StandardView::Front);
             app.camera.zoom(0.2);
             app.camera.pan(-250.0, 0.0);
             app.open_cable_tool(CableTool::Elements);
@@ -1181,11 +1610,15 @@ mod tests {
 
     #[test]
     fn every_cable_tool_has_a_unique_command_id() {
-        let ids: std::collections::HashSet<String> =
-            CableTool::ALL.iter().map(|&t| crate::ui::commands::Command::Cable(t).id()).collect();
+        let ids: std::collections::HashSet<String> = CableTool::ALL
+            .iter()
+            .map(|&t| crate::ui::commands::Command::Cable(t).id())
+            .collect();
         assert_eq!(ids.len(), CableTool::ALL.len());
         for t in CableTool::ALL {
-            assert!(crate::ui::commands::Command::ALL.contains(&crate::ui::commands::Command::Cable(t)));
+            assert!(
+                crate::ui::commands::Command::ALL.contains(&crate::ui::commands::Command::Cable(t))
+            );
         }
     }
 }

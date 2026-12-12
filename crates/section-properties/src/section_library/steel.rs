@@ -664,7 +664,13 @@ impl AngleSection {
 
     pub fn from_designation(designation: &str) -> Option<Self> {
         if let Some(r) = super::gb_steel::gb706_equal_angle_row(designation) {
-            return Some(Self::new(r.b / 1e3, r.b / 1e3, r.d / 1e3, r.r / 1e3, r.r1() / 1e3));
+            return Some(Self::new(
+                r.b / 1e3,
+                r.b / 1e3,
+                r.d / 1e3,
+                r.r / 1e3,
+                r.r1() / 1e3,
+            ));
         }
         let dims = match designation.to_uppercase().as_str() {
             // Equal angles (L)
@@ -837,10 +843,11 @@ impl ParametricSection for AngleSection {
         let cy = b / 2.0;
 
         if self.root_radius > 0.0 || self.toe_radius > 0.0 {
-            let pts = super::gb_steel::rounded_angle_outline(a, b, t, self.root_radius, self.toe_radius)
-                .into_iter()
-                .map(|p| Point::new(p.x - cx, p.y - cy))
-                .collect();
+            let pts =
+                super::gb_steel::rounded_angle_outline(a, b, t, self.root_radius, self.toe_radius)
+                    .into_iter()
+                    .map(|p| Point::new(p.x - cx, p.y - cy))
+                    .collect();
             return Section::new(Polygon::new(pts), Vec::new());
         }
 

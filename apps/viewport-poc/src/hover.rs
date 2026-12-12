@@ -31,7 +31,11 @@ fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// Normalised position `ξ ∈ [0, 1]` on segment `pi–pj` closest to the ray
@@ -46,7 +50,11 @@ pub fn member_xi_from_ray(pi: V3, pj: V3, origin: V3, dir: V3) -> Option<f64> {
     if a.is_nan() || a <= 1e-24 || !den.is_finite() {
         return None;
     }
-    let s = if den.abs() < 1e-14 * a * c { 0.5 } else { (b * e - c * d) / den };
+    let s = if den.abs() < 1e-14 * a * c {
+        0.5
+    } else {
+        (b * e - c * d) / den
+    };
     s.is_finite().then(|| s.clamp(0.0, 1.0))
 }
 
@@ -58,9 +66,19 @@ pub enum HoverValue {
     /// Node reactions `[FX, FY, FZ, MX, MY, MZ]`.
     NodeReaction { id: u32, r: [f64; 6] },
     /// Member section forces at station `x` (m) of length `l`.
-    Member { id: u32, x: f64, l: f64, f: SectionForces3D },
+    Member {
+        id: u32,
+        x: f64,
+        l: f64,
+        f: SectionForces3D,
+    },
     /// Plate contour value at the point and element-centre table value.
-    Plate { id: u32, component: ShellComponent, at_point: f64, at_centre: f64 },
+    Plate {
+        id: u32,
+        component: ShellComponent,
+        at_point: f64,
+        at_centre: f64,
+    },
 }
 
 /// Node displacements of node index `ni`.
@@ -76,10 +94,20 @@ pub fn node_reaction(r: &FrameAnalysisResult3D, ni: usize) -> Option<[f64; 6]> {
 }
 
 /// Member hover at `xi`.
-pub fn member_value(scene: &ViewportScene, r: &FrameAnalysisResult3D, mi: usize, xi: f64) -> Option<HoverValue> {
+pub fn member_value(
+    scene: &ViewportScene,
+    r: &FrameAnalysisResult3D,
+    mi: usize,
+    xi: f64,
+) -> Option<HoverValue> {
     let l = scene.member_length(mi)?;
     let f = scene.member_section_forces_closed(mi, xi, r)?;
-    Some(HoverValue::Member { id: scene.member_ids.get(mi)?.0, x: xi.clamp(0.0, 1.0) * l, l, f })
+    Some(HoverValue::Member {
+        id: scene.member_ids.get(mi)?.0,
+        x: xi.clamp(0.0, 1.0) * l,
+        l,
+        f,
+    })
 }
 
 /// Barycentric interpolation of corner `values` at `p` over the drawn
@@ -127,7 +155,12 @@ pub fn plate_value(
     let sr = r.shell_results.get(k)?;
     let vals: Option<Vec<f64>> = sr.nodes.iter().map(|&n| nodal.get(n).copied()).collect();
     let at_point = plate_point_value(corners, &vals?, p)?;
-    Some(HoverValue::Plate { id, component, at_point, at_centre: sr.at_centroid.value(component) })
+    Some(HoverValue::Plate {
+        id,
+        component,
+        at_point,
+        at_centre: sr.at_centroid.value(component),
+    })
 }
 
 #[cfg(test)]
@@ -138,7 +171,13 @@ mod tests {
     #[test]
     fn ray_station_is_exact_in_3d() {
         // Member along X from 0 to 10; ray straight down through x = 3.
-        let xi = member_xi_from_ray([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [3.0, 5.0, 20.0], [0.0, 0.0, -1.0]).unwrap();
+        let xi = member_xi_from_ray(
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [3.0, 5.0, 20.0],
+            [0.0, 0.0, -1.0],
+        )
+        .unwrap();
         assert!((xi - 0.3).abs() < 1e-12);
         // Oblique ray (perspective-like) through x = 7.5.
         let o = [0.0, -10.0, 10.0];
@@ -146,13 +185,24 @@ mod tests {
         let xi = member_xi_from_ray([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], o, d).unwrap();
         assert!((xi - 0.75).abs() < 1e-12);
         // Beyond the end clamps.
-        let xi = member_xi_from_ray([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [15.0, 0.0, 9.0], [0.0, 0.0, -1.0]).unwrap();
+        let xi = member_xi_from_ray(
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [15.0, 0.0, 9.0],
+            [0.0, 0.0, -1.0],
+        )
+        .unwrap();
         assert_eq!(xi, 1.0);
     }
 
     #[test]
     fn plate_point_value_is_linear_and_exact_at_corners() {
-        let c = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+        let c = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
         let v = [1.0, 3.0, 5.0, 7.0];
         for (k, p) in c.iter().enumerate() {
             assert!((plate_point_value(&c, &v, *p).unwrap() - v[k]).abs() < 1e-12);
@@ -177,30 +227,67 @@ mod tests {
         use structural_model::edit_model::{NodalLoadSpec, SupportSpec};
         m.set_support(n0, SupportSpec::fixed()).unwrap();
         m.set_support(n2, SupportSpec::pinned()).unwrap();
-        m.set_nodal_load(n1, NodalLoadSpec::new(5.0e3, 2.0e3, -30.0e3, 0.0, 1.0e3, 0.0)).unwrap();
+        m.set_nodal_load(
+            n1,
+            NodalLoadSpec::new(5.0e3, 2.0e3, -30.0e3, 0.0, 1.0e3, 0.0),
+        )
+        .unwrap();
         let case = m.active_case();
         m.set_case_self_weight(case, true).unwrap();
         let scene = ViewportScene::from_edit_model(&m);
         let r = m.to_frame_model().unwrap().solve().unwrap();
         for ni in 0..3 {
-            assert_eq!(node_displacement(&r, ni).unwrap().to_vec(), r.displacements[6 * ni..6 * ni + 6].to_vec());
-            assert_eq!(node_reaction(&r, ni).unwrap().to_vec(), r.reactions[6 * ni..6 * ni + 6].to_vec());
+            assert_eq!(
+                node_displacement(&r, ni).unwrap().to_vec(),
+                r.displacements[6 * ni..6 * ni + 6].to_vec()
+            );
+            assert_eq!(
+                node_reaction(&r, ni).unwrap().to_vec(),
+                r.reactions[6 * ni..6 * ni + 6].to_vec()
+            );
         }
         for mi in 0..2 {
             let e = r.member_end_forces[mi];
-            let HoverValue::Member { f: fi, x, .. } = member_value(&scene, &r, mi, 0.0).unwrap() else { panic!() };
+            let HoverValue::Member { f: fi, x, .. } = member_value(&scene, &r, mi, 0.0).unwrap()
+            else {
+                panic!()
+            };
             assert_eq!(x, 0.0);
             // I end: N = −Fx_i, Vy = Fy_i, Vz = Fz_i, T = −Mx_i, My = −My_i, Mz = −Mz_i.
             let tol = 1e-9 * e.iter().fold(1.0f64, |a, v| a.max(v.abs()));
-            for (h, t) in [(fi.n, -e[0]), (fi.vy, e[1]), (fi.vz, e[2]), (fi.t, -e[3]), (fi.my, -e[4]), (fi.mz, -e[5])] {
+            for (h, t) in [
+                (fi.n, -e[0]),
+                (fi.vy, e[1]),
+                (fi.vz, e[2]),
+                (fi.t, -e[3]),
+                (fi.my, -e[4]),
+                (fi.mz, -e[5]),
+            ] {
                 assert!((h - t).abs() <= tol, "I end {h} vs {t}");
             }
             // J end (equilibrium of the whole member): N = Fx_j, Vy = −Fy_j,
             // Vz = −Fz_j, T = Mx_j, My = My_j, Mz = Mz_j.
-            let HoverValue::Member { f: fj, x, l, .. } = member_value(&scene, &r, mi, 1.0).unwrap() else { panic!() };
+            let HoverValue::Member { f: fj, x, l, .. } = member_value(&scene, &r, mi, 1.0).unwrap()
+            else {
+                panic!()
+            };
             assert_eq!(x, l);
-            for (h, t) in [(fj.n, e[6]), (fj.vy, -e[7]), (fj.vz, -e[8]), (fj.t, e[9]), (fj.my, e[10]), (fj.mz, e[11])] {
-                assert!((h - t).abs() <= tol, "J end comp {} mi {mi}: {h} vs {t}", [fj.n, fj.vy, fj.vz, fj.t, fj.my, fj.mz].iter().position(|v| *v == h).unwrap());
+            for (h, t) in [
+                (fj.n, e[6]),
+                (fj.vy, -e[7]),
+                (fj.vz, -e[8]),
+                (fj.t, e[9]),
+                (fj.my, e[10]),
+                (fj.mz, e[11]),
+            ] {
+                assert!(
+                    (h - t).abs() <= tol,
+                    "J end comp {} mi {mi}: {h} vs {t}",
+                    [fj.n, fj.vy, fj.vz, fj.t, fj.my, fj.mz]
+                        .iter()
+                        .position(|v| *v == h)
+                        .unwrap()
+                );
             }
         }
     }
@@ -231,7 +318,9 @@ mod tests {
         // Total vertical load = sum of the end shears (global Z, member along X).
         let w_l = (e[2] + e[8]).abs();
         assert!(w_l > 0.0);
-        let HoverValue::Member { f, .. } = member_value(&scene, &r, 0, 0.5).unwrap() else { panic!() };
+        let HoverValue::Member { f, .. } = member_value(&scene, &r, 0, 0.5).unwrap() else {
+            panic!()
+        };
         let expect = w_l * 10.0 / 8.0;
         let mmax = f.my.abs().max(f.mz.abs());
         assert!((mmax - expect).abs() <= 1e-9 * expect, "{mmax} vs {expect}");
@@ -242,7 +331,8 @@ mod tests {
         use structural_model::ucs::Ucs;
         use structural_model::wizards::{PlaceOptions, PlateInput, place, plate};
         let g = plate(&PlateInput::default()).unwrap();
-        let (mut m, _) = place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
+        let (mut m, _) =
+            place(&EditModel::new(), &g, &PlaceOptions::default(), Ucs::GLOBAL).unwrap();
         let case = m.active_case().0;
         m.edit_plates(|d| {
             for pl in d.plates.clone() {
@@ -264,8 +354,11 @@ mod tests {
         let corners: Vec<V3> = sr.nodes.iter().map(|&n| scene.node_positions[n]).collect();
         let id = m.plates().plates[k].id;
         // At a corner: the nodal average (contour value at that node).
-        let HoverValue::Plate { at_point, at_centre, .. } =
-            plate_value(&r, k, id, &corners, &nodal, c, corners[0]).unwrap()
+        let HoverValue::Plate {
+            at_point,
+            at_centre,
+            ..
+        } = plate_value(&r, k, id, &corners, &nodal, c, corners[0]).unwrap()
         else {
             panic!()
         };

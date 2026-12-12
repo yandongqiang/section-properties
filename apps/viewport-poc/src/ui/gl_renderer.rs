@@ -65,9 +65,7 @@ use eframe::glow::{self, HasContext};
 use structural_analysis::FrameAnalysisResult3D;
 
 use viewport_poc::camera::Camera3D;
-use viewport_poc::display::{
-    ResultDisplayState, ResultViewMode, displacement_magnitudes, max_abs,
-};
+use viewport_poc::display::{ResultDisplayState, ResultViewMode, displacement_magnitudes, max_abs};
 use viewport_poc::edit_model::SupportSpec;
 use viewport_poc::scene::{ViewportScene, equivalent_rectangle};
 use viewport_poc::selection::{SelectionSet, SelectionState};
@@ -90,7 +88,6 @@ const SPHERE_VERTS: usize = 20 * 3;
 /// camera orbits — which is exactly what makes the solids read as 3-D.
 /// Key light (Z up: from +X, −Y, high above).
 pub(super) const LIGHT_DIR: [f32; 3] = [0.35, -0.45, 0.85];
-
 
 /// Floats per node marker: position(3) + colour(4) + size px(1; negative =
 /// drawn on top, i.e. the selection) + world-size cap(1; 0 = none) + depth
@@ -336,7 +333,11 @@ pub fn backend() -> Option<GpuBackend> {
 
 /// Description of the live GPU backend / adapter (empty when none).
 pub fn backend_info() -> String {
-    state().lock().unwrap_or_else(|e| e.into_inner()).backend_info.clone()
+    state()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .backend_info
+        .clone()
 }
 
 /// Whether the GPU renderer initialised successfully.
@@ -438,7 +439,8 @@ pub fn paint(painter: &egui_glow::Painter, info: &egui::PaintCallbackInfo, geom:
                 "[viewport-poc] GPU renderer runtime failure: {e}; falling back to software."
             );
             inner.pending_message = Some(trf!(
-                "GPU renderer failed ({e}); switched to Software renderer.", "GPU 渲染器失败 ({e})；已切换到软件渲染器。"
+                "GPU renderer failed ({e}); switched to Software renderer.",
+                "GPU 渲染器失败 ({e})；已切换到软件渲染器。"
             ));
             inner.renderer = None;
             inner.available = false;
@@ -529,7 +531,9 @@ fn push_plates(
         let (lo, hi) = v
             .iter()
             .filter(|x| x.is_finite())
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                (a.min(x), b.max(x))
+            });
         (lo.is_finite() && hi.is_finite()).then_some((v, lo, hi))
     });
     // Legend settings (results round): effective range + colouring.
@@ -544,7 +548,11 @@ fn push_plates(
         match &values {
             Some((v, lo, hi)) => {
                 let x = v.get(n).copied().unwrap_or(f64::NAN);
-                if hi > lo { legend_colour(&leg, x, *lo, *hi) } else { contour_colour(0.5) }
+                if hi > lo {
+                    legend_colour(&leg, x, *lo, *hi)
+                } else {
+                    contour_colour(0.5)
+                }
             }
             None => {
                 if ps.loaded.get(k).copied().unwrap_or(false) {
@@ -557,13 +565,25 @@ fn push_plates(
     };
     let edge = rgba(inp.pal.member);
     for (k, p) in ps.plates.iter().enumerate() {
-        if ps.ids.get(k).is_some_and(|&id| inp.display.is_plate_hidden(id)) {
+        if ps
+            .ids
+            .get(k)
+            .is_some_and(|&id| inp.display.is_plate_hidden(id))
+        {
             continue;
         }
-        let Some(pts) = p.iter().map(|&n| positions.get(n).copied()).collect::<Option<Vec<_>>>() else {
+        let Some(pts) = p
+            .iter()
+            .map(|&n| positions.get(n).copied())
+            .collect::<Option<Vec<_>>>()
+        else {
             continue;
         };
-        let tris: &[[usize; 3]] = if pts.len() == 4 { &[[0, 1, 2], [0, 2, 3]] } else { &[[0, 1, 2]] };
+        let tris: &[[usize; 3]] = if pts.len() == 4 {
+            &[[0, 1, 2], [0, 2, 3]]
+        } else {
+            &[[0, 1, 2]]
+        };
         for t in tris {
             let (a, b, c) = (pts[t[0]], pts[t[1]], pts[t[2]]);
             let n = cross3(sub3(b, a), sub3(c, a));
@@ -578,7 +598,12 @@ fn push_plates(
         }
         // Element outline (mesh lines).
         for i in 0..pts.len() {
-            push_line(overlay, pts[i], pts[(i + 1) % pts.len()], [edge[0], edge[1], edge[2], 0.55]);
+            push_line(
+                overlay,
+                pts[i],
+                pts[(i + 1) % pts.len()],
+                [edge[0], edge[1], edge[2], 0.55],
+            );
         }
     }
     if pd.free_edges {
@@ -624,7 +649,12 @@ pub struct GeomInputs<'a> {
 }
 
 /// Colour of value `x` under legend `s` with effective range `[lo, hi]`.
-fn legend_colour(s: &viewport_poc::result_view::LegendSettings, x: f64, lo: f64, hi: f64) -> [f32; 4] {
+fn legend_colour(
+    s: &viewport_poc::result_view::LegendSettings,
+    x: f64,
+    lo: f64,
+    hi: f64,
+) -> [f32; 4] {
     match s.colour_t(x, lo, hi) {
         Ok(t) => contour_colour(t),
         Err(c) => rgb(c),
@@ -669,9 +699,23 @@ impl GeomCache {
             self.overlay_key = Some(overlay_key);
             self.overlay_builds += 1;
         }
-        let mesh = self.mesh.clone().unwrap_or_else(|| Arc::new(SceneMesh::new(1.0)));
-        let overlay = self.overlay.clone().unwrap_or_else(|| Arc::new(SceneMesh::new(1.0)));
-        GlGeometry::frame(camera, inp.display, aspect, inp.pixels_per_point, inp.pal, mesh, overlay)
+        let mesh = self
+            .mesh
+            .clone()
+            .unwrap_or_else(|| Arc::new(SceneMesh::new(1.0)));
+        let overlay = self
+            .overlay
+            .clone()
+            .unwrap_or_else(|| Arc::new(SceneMesh::new(1.0)));
+        GlGeometry::frame(
+            camera,
+            inp.display,
+            aspect,
+            inp.pixels_per_point,
+            inp.pal,
+            mesh,
+            overlay,
+        )
     }
 
     /// Range of the plate contour drawn by the last scene-mesh build.
@@ -777,7 +821,14 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
     }
     let p = inp.pal;
     for c in [
-        p.member, p.node, p.selected, p.def_member, p.def_node, p.support, p.load_f, p.load_m,
+        p.member,
+        p.node,
+        p.selected,
+        p.def_member,
+        p.def_node,
+        p.support,
+        p.load_f,
+        p.load_m,
         p.member_load,
     ] {
         h.colour(c);
@@ -841,12 +892,14 @@ struct SymbolScale {
 /// rule), capped by the typical (median) member length so long bridges with
 /// short segments don't get glyphs that dwarf the members, times the user's
 /// symbol-size factor.
-fn symbol_scale(scene: &ViewportScene, quality: &viewport_poc::display::RenderQuality) -> SymbolScale {
+fn symbol_scale(
+    scene: &ViewportScene,
+    quality: &viewport_poc::display::RenderQuality,
+) -> SymbolScale {
     let (bmin, bmax) = scene.bounding_box();
-    let diag = ((bmax[0] - bmin[0]).powi(2)
-        + (bmax[1] - bmin[1]).powi(2)
-        + (bmax[2] - bmin[2]).powi(2))
-    .sqrt();
+    let diag =
+        ((bmax[0] - bmin[0]).powi(2) + (bmax[1] - bmin[1]).powi(2) + (bmax[2] - bmin[2]).powi(2))
+            .sqrt();
     let mut lens: Vec<f64> = (0..scene.n_members())
         .filter_map(|mi| scene.member_length(mi))
         .filter(|l| l.is_finite() && *l > 1e-9)
@@ -869,10 +922,15 @@ fn symbol_scale(scene: &ViewportScene, quality: &viewport_poc::display::RenderQu
 /// shortest attached member; 0 = no cap) and the depth bias (the largest
 /// attached section half-size, so a node is not hidden inside its own
 /// member but is still hidden by members in front of it).
-fn node_marker_limits(scene: &ViewportScene, quality: &viewport_poc::display::RenderQuality) -> Vec<(f32, f32)> {
+fn node_marker_limits(
+    scene: &ViewportScene,
+    quality: &viewport_poc::display::RenderQuality,
+) -> Vec<(f32, f32)> {
     let mut out = vec![(f32::INFINITY, 0.0_f32); scene.n_nodes()];
     for mi in 0..scene.n_members() {
-        let Some(&(ni, nj)) = scene.member_nodes.get(mi) else { continue };
+        let Some(&(ni, nj)) = scene.member_nodes.get(mi) else {
+            continue;
+        };
         let len = scene.member_length(mi).unwrap_or(0.0);
         let half = member_half_size(scene, mi, quality, len) * 1.05;
         for n in [ni, nj] {
@@ -926,7 +984,8 @@ fn push_member(
     let Some(&(ni, nj)) = scene.member_nodes.get(mi) else {
         return;
     };
-    let (Some(&pi), Some(&pj)) = (scene.node_positions.get(ni), scene.node_positions.get(nj)) else {
+    let (Some(&pi), Some(&pj)) = (scene.node_positions.get(ni), scene.node_positions.get(nj))
+    else {
         return;
     };
     let Some((x_hat, y_hat, z_hat)) = scene
@@ -940,18 +999,45 @@ fn push_member(
         .then(|| scene.member_outlines.get(mi).cloned().flatten())
         .flatten();
     if let Some(o) = outline {
-        push_section_solid(solids, pi, pj, (y_hat, z_hat), &o, quality.enhanced_lighting, ci, cj);
+        push_section_solid(
+            solids,
+            pi,
+            pj,
+            (y_hat, z_hat),
+            &o,
+            quality.enhanced_lighting,
+            ci,
+            cj,
+        );
     } else {
         let len = scene.member_length(mi).unwrap_or(0.0);
         let sec = scene.member_section(mi).unwrap_or_default();
         let (dim_y, dim_z) = equivalent_rectangle(sec.area, sec.iy, sec.iz, len);
-        push_prism_grad(solids, pi, pj, x_hat, y_hat, z_hat, dim_y * 0.5, dim_z * 0.5, ci, cj);
+        push_prism_grad(
+            solids,
+            pi,
+            pj,
+            x_hat,
+            y_hat,
+            z_hat,
+            dim_y * 0.5,
+            dim_z * 0.5,
+            ci,
+            cj,
+        );
     }
 }
 
 /// Push one node marker.  `size_px` is in physical pixels; negative = drawn
 /// on top of everything (selection).
-fn push_point(buf: &mut Vec<f32>, p: [f64; 3], colour: [f32; 4], size_px: f32, cap: f32, bias: f32) {
+fn push_point(
+    buf: &mut Vec<f32>,
+    p: [f64; 3],
+    colour: [f32; 4],
+    size_px: f32,
+    cap: f32,
+    bias: f32,
+) {
     buf.extend_from_slice(&[
         p[0] as f32,
         p[1] as f32,
@@ -988,7 +1074,12 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
     let quality = &inp.quality;
     let ppp = inp.pixels_per_point.max(0.1);
     let mut mesh = SceneMesh::new(ppp);
-    let SceneMesh { lines, solids, points, .. } = &mut mesh;
+    let SceneMesh {
+        lines,
+        solids,
+        points,
+        ..
+    } = &mut mesh;
     let overlay = &mut lines.verts;
     let glyph = symbol_scale(scene, quality).glyph;
     let node_px = quality.node_px.clamp(1.0, 64.0) * ppp;
@@ -1017,20 +1108,29 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
             if member_hidden(mi) {
                 continue;
             }
-            let Some(&(ni, nj)) = scene.member_nodes.get(mi) else { continue };
+            let Some(&(ni, nj)) = scene.member_nodes.get(mi) else {
+                continue;
+            };
             // Contour mode colours the member along its length by the nodal
             // displacement magnitude; otherwise the member colour (the
             // selection highlight is the separate overlay mesh).
             let (ci, cj) = match &contour {
                 Some((mags, lo, hi)) => {
                     let leg = &inp.legend_disp;
-                    let c = |n: usize| mags.get(n).map_or(contour_colour(0.0), |&m| legend_colour(leg, m, *lo, *hi));
+                    let c = |n: usize| {
+                        mags.get(n)
+                            .map_or(contour_colour(0.0), |&m| legend_colour(leg, m, *lo, *hi))
+                    };
                     (c(ni), c(nj))
                 }
                 None => (rgba(pal.member), rgba(pal.member)),
             };
             // Construction stage: members not active in the shown stage.
-            match scene.member_ids.get(mi).and_then(|&id| display.stage_member_style(id)) {
+            match scene
+                .member_ids
+                .get(mi)
+                .and_then(|&id| display.stage_member_style(id))
+            {
                 Some(viewport_poc::result_view::InactiveStyle::Wireframe) => {
                     let (pi, pj) = (scene.node_positions[ni], scene.node_positions[nj]);
                     push_line(overlay, pi, pj, STAGE_INACTIVE);
@@ -1108,7 +1208,14 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
             let mmag = load.moment_magnitude();
             if mmag > 1e-12 {
                 let axis = [load.mx / mmag, load.my / mmag, load.mz / mmag];
-                push_moment_arc(solids, pos, axis, glyph * 3.0, glyph * 0.18, rgba(pal.load_m));
+                push_moment_arc(
+                    solids,
+                    pos,
+                    axis,
+                    glyph * 3.0,
+                    glyph * 0.18,
+                    rgba(pal.load_m),
+                );
             }
         }
     }
@@ -1303,7 +1410,14 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
             let mmag = (mx * mx + my * my + mz * mz).sqrt();
             if mmag > 1e-9 {
                 let axis = [mx / mmag, my / mmag, mz / mmag];
-                push_moment_arc(solids, pos, axis, glyph * 3.0, glyph * 0.18, rgba(pal.load_m));
+                push_moment_arc(
+                    solids,
+                    pos,
+                    axis,
+                    glyph * 3.0,
+                    glyph * 0.18,
+                    rgba(pal.load_m),
+                );
             }
         }
     }
@@ -1330,7 +1444,12 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
 /// "translucent" highlight that needs no blending pass) plus an outline in
 /// the selection colour.  With a contour shown only the outline is drawn,
 /// matching the member rule (contour colours take precedence).
-fn push_selected_plates(solids: &mut Vec<f32>, lines: &mut Vec<f32>, inp: &GeomInputs<'_>, contour: bool) {
+fn push_selected_plates(
+    solids: &mut Vec<f32>,
+    lines: &mut Vec<f32>,
+    inp: &GeomInputs<'_>,
+    contour: bool,
+) {
     let ps = inp.plates;
     let sel = inp.selected;
     if sel.plate_count() == 0 || ps.is_empty() || !inp.plate_display.show {
@@ -1348,14 +1467,24 @@ fn push_selected_plates(solids: &mut Vec<f32>, lines: &mut Vec<f32>, inp: &GeomI
     ];
     for (k, p) in ps.plates.iter().enumerate() {
         let id = ps.ids[k];
-        if !sel.contains_plate(viewport_poc::selection::PlateId(id)) || inp.display.is_plate_hidden(id) {
+        if !sel.contains_plate(viewport_poc::selection::PlateId(id))
+            || inp.display.is_plate_hidden(id)
+        {
             continue;
         }
-        let Some(pts) = p.iter().map(|&n| positions.get(n).copied()).collect::<Option<Vec<_>>>() else {
+        let Some(pts) = p
+            .iter()
+            .map(|&n| positions.get(n).copied())
+            .collect::<Option<Vec<_>>>()
+        else {
             continue;
         };
         if !contour {
-            let tris: &[[usize; 3]] = if pts.len() == 4 { &[[0, 1, 2], [0, 2, 3]] } else { &[[0, 1, 2]] };
+            let tris: &[[usize; 3]] = if pts.len() == 4 {
+                &[[0, 1, 2], [0, 2, 3]]
+            } else {
+                &[[0, 1, 2]]
+            };
             for t in tris {
                 let (a, b, c) = (pts[t[0]], pts[t[1]], pts[t[2]]);
                 let n = cross3(sub3(b, a), sub3(c, a));
@@ -1392,7 +1521,12 @@ fn build_overlay_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
     if selected.is_empty() {
         return mesh;
     }
-    let SceneMesh { lines, solids, points, .. } = &mut mesh;
+    let SceneMesh {
+        lines,
+        solids,
+        points,
+        ..
+    } = &mut mesh;
     let glyph = symbol_scale(scene, quality).glyph;
 
     if inp.show_base {
@@ -1459,7 +1593,8 @@ fn build_overlay_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
         && let Some(mid) = selected.primary().member_id()
         && let Some(mi) = scene.member_index(mid)
         && !display.is_member_hidden(mid)
-        && let (Some(mpos), Some((xh, yh, zh))) = (scene.member_midpoint(mi), scene.member_local_axes(mi))
+        && let (Some(mpos), Some((xh, yh, zh))) =
+            (scene.member_midpoint(mi), scene.member_local_axes(mi))
     {
         push_triad(&mut lines.verts, mpos, xh, yh, zh, TRIAD_LEN, pal);
     }
@@ -1618,9 +1753,14 @@ impl GlGeometry {
     /// depth-tested scene + selection overlay lines, then the blended grid.
     /// Empty batches are skipped.
     pub(super) fn line_batches(&self) -> impl Iterator<Item = &LineBatch> {
-        [&self.axes, &self.mesh.lines, &self.overlay.lines, &self.grid]
-            .into_iter()
-            .filter(|b| !b.verts.is_empty())
+        [
+            &self.axes,
+            &self.mesh.lines,
+            &self.overlay.lines,
+            &self.grid,
+        ]
+        .into_iter()
+        .filter(|b| !b.verts.is_empty())
     }
 
     /// Orthographic linear-depth mapping `depth = z_clip * a + b`
@@ -1671,7 +1811,11 @@ pub(super) fn marker_spheres(geom: &GlGeometry, h_px: f32) -> (Vec<f32>, Vec<f32
                 let s = 1.0e6_f32;
                 [-f[0] * s, -f[1] * s, -f[2] * s]
             } else {
-                [geom.eye[0] - pos[0], geom.eye[1] - pos[1], geom.eye[2] - pos[2]]
+                [
+                    geom.eye[0] - pos[0],
+                    geom.eye[1] - pos[1],
+                    geom.eye[2] - pos[2],
+                ]
             };
             let d = (to_eye[0] * to_eye[0] + to_eye[1] * to_eye[1] + to_eye[2] * to_eye[2]).sqrt();
             let k = if d > 1e-6 { bias.min(d * 0.5) / d } else { 0.0 };
@@ -1680,7 +1824,12 @@ pub(super) fn marker_spheres(geom: &GlGeometry, h_px: f32) -> (Vec<f32>, Vec<f32
                 (pos[1] + to_eye[1] * k) as f64,
                 (pos[2] + to_eye[2] * k) as f64,
             ];
-            push_sphere(if size < 0.0 { &mut top } else { &mut normal }, c, r, colour);
+            push_sphere(
+                if size < 0.0 { &mut top } else { &mut normal },
+                c,
+                r,
+                colour,
+            );
         }
     }
     (normal, top)
@@ -1878,7 +2027,8 @@ fn push_section_solid(
     ci: [f32; 4],
     cj: [f32; 4],
 ) {
-    let at = |base: [f64; 3], p: [f64; 2]| add3(base, add3(scale3(y_hat, p[0]), scale3(z_hat, p[1])));
+    let at =
+        |base: [f64; 3], p: [f64; 2]| add3(base, add3(scale3(y_hat, p[0]), scale3(z_hat, p[1])));
     let n3 = |n: [f64; 2]| normalize3(add3(scale3(y_hat, n[0]), scale3(z_hat, n[1])));
     for lp in &s.loops {
         let n = lp.len();
@@ -2605,19 +2755,28 @@ void main() {{\n\
             let color_tex = gl
                 .create_texture()
                 .map_err(|e| trf!("create colour texture failed: {e}", "创建颜色纹理失败：{e}"))?;
-            let depth_rb = gl
-                .create_renderbuffer()
-                .map_err(|e| trf!("create depth renderbuffer failed: {e}", "创建深度渲染缓冲失败：{e}"))?;
+            let depth_rb = gl.create_renderbuffer().map_err(|e| {
+                trf!(
+                    "create depth renderbuffer failed: {e}",
+                    "创建深度渲染缓冲失败：{e}"
+                )
+            })?;
 
             let msaa_fbo = gl
                 .create_framebuffer()
                 .map_err(|e| trf!("create MSAA FBO failed: {e}", "创建 MSAA FBO 失败：{e}"))?;
-            let msaa_color_rb = gl
-                .create_renderbuffer()
-                .map_err(|e| trf!("create MSAA colour renderbuffer failed: {e}", "创建 MSAA 颜色渲染缓冲失败：{e}"))?;
-            let msaa_depth_rb = gl
-                .create_renderbuffer()
-                .map_err(|e| trf!("create MSAA depth renderbuffer failed: {e}", "创建 MSAA 深度渲染缓冲失败：{e}"))?;
+            let msaa_color_rb = gl.create_renderbuffer().map_err(|e| {
+                trf!(
+                    "create MSAA colour renderbuffer failed: {e}",
+                    "创建 MSAA 颜色渲染缓冲失败：{e}"
+                )
+            })?;
+            let msaa_depth_rb = gl.create_renderbuffer().map_err(|e| {
+                trf!(
+                    "create MSAA depth renderbuffer failed: {e}",
+                    "创建 MSAA 深度渲染缓冲失败：{e}"
+                )
+            })?;
 
             let max_samples = gl.get_parameter_i32(glow::MAX_SAMPLES);
 
@@ -2682,7 +2841,9 @@ void main() {{\n\
         want_msaa: bool,
     ) -> Result<(), String> {
         let want_msaa = want_msaa && self.max_samples >= 2;
-        let want_samples = self.max_samples.min(viewport_poc::display::quality().msaa as i32);
+        let want_samples = self
+            .max_samples
+            .min(viewport_poc::display::quality().msaa as i32);
         if self.target_size == (w, h)
             && self.msaa_built == want_msaa
             && (!want_msaa || self.reported_samples == want_samples)
@@ -2749,7 +2910,10 @@ void main() {{\n\
             if status != glow::FRAMEBUFFER_COMPLETE {
                 self.broken = true;
                 self.msaa_built = false;
-                return Err(trf!("framebuffer incomplete (0x{status:x})", "帧缓冲不完整 (0x{status:x})"));
+                return Err(trf!(
+                    "framebuffer incomplete (0x{status:x})",
+                    "帧缓冲不完整 (0x{status:x})"
+                ));
             }
             self.broken = false;
             self.msaa_built = false;
@@ -2795,7 +2959,8 @@ void main() {{\n\
                 } else {
                     self.warn_once(trf!(
                         "MSAA {samples}× target incomplete (0x{ms_status:x}); \
-                         using a non-MSAA offscreen target.", "MSAA {samples}× 目标不完整 (0x{ms_status:x})；改用非 MSAA 离屏目标。"
+                         using a non-MSAA offscreen target.",
+                        "MSAA {samples}× 目标不完整 (0x{ms_status:x})；改用非 MSAA 离屏目标。"
                     ));
                 }
             }
@@ -2924,29 +3089,30 @@ void main() {{\n\
             // geometry that survived; flat "cut material" shading is selected
             // by `u_cap_mode`.
             if let Some(cap) = geom.cap_plane
-                && !geom.mesh.solids.is_empty() {
-                    gl.enable(glow::CULL_FACE);
-                    gl.cull_face(glow::FRONT);
-                    gl.front_face(glow::CCW);
-                    gl.depth_func(glow::LESS);
-                    gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 1.0);
-                    gl.uniform_4_f32(self.u_clip_plane.as_ref(), cap[0], cap[1], cap[2], cap[3]);
-                    gl.uniform_1_f32(self.u_cap_mode.as_ref(), 1.0);
-                    gl.buffer_data_u8_slice(
-                        glow::ARRAY_BUFFER,
-                        as_bytes(&geom.mesh.solids),
-                        glow::DYNAMIC_DRAW,
-                    );
-                    gl.draw_arrays(
-                        glow::TRIANGLES,
-                        0,
-                        (geom.mesh.solids.len() / FLOATS_PER_VERTEX) as i32,
-                    );
-                    gl.uniform_1_f32(self.u_cap_mode.as_ref(), 0.0);
-                    gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 0.0);
-                    gl.depth_func(glow::LESS);
-                    gl.disable(glow::CULL_FACE);
-                }
+                && !geom.mesh.solids.is_empty()
+            {
+                gl.enable(glow::CULL_FACE);
+                gl.cull_face(glow::FRONT);
+                gl.front_face(glow::CCW);
+                gl.depth_func(glow::LESS);
+                gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 1.0);
+                gl.uniform_4_f32(self.u_clip_plane.as_ref(), cap[0], cap[1], cap[2], cap[3]);
+                gl.uniform_1_f32(self.u_cap_mode.as_ref(), 1.0);
+                gl.buffer_data_u8_slice(
+                    glow::ARRAY_BUFFER,
+                    as_bytes(&geom.mesh.solids),
+                    glow::DYNAMIC_DRAW,
+                );
+                gl.draw_arrays(
+                    glow::TRIANGLES,
+                    0,
+                    (geom.mesh.solids.len() / FLOATS_PER_VERTEX) as i32,
+                );
+                gl.uniform_1_f32(self.u_cap_mode.as_ref(), 0.0);
+                gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 0.0);
+                gl.depth_func(glow::LESS);
+                gl.disable(glow::CULL_FACE);
+            }
 
             // ── Resolve the multisample target into the colour texture ──
             if use_msaa {
@@ -3103,7 +3269,10 @@ mod tests {
 
     /// Whether a point buffer holds a marker of colour `c`.
     fn has_point_colour(buf: &[f32], c: [f32; 4]) -> bool {
-        buf.as_chunks::<FLOATS_PER_POINT>().0.iter().any(|p| (0..4).all(|k| (p[3 + k] - c[k]).abs() < 1e-6))
+        buf.as_chunks::<FLOATS_PER_POINT>()
+            .0
+            .iter()
+            .any(|p| (0..4).all(|k| (p[3 + k] - c[k]).abs() < 1e-6))
     }
 
     fn contains_colour(buf: &[f32], c: [f32; 4]) -> bool {
@@ -3171,7 +3340,10 @@ mod tests {
         assert!((symbol_scale(&cs, &q).glyph - 0.018 * 4.0).abs() < 1e-12);
         // Node markers: world cap 0.3 × shortest attached member, bias ≥ 0.
         let lim = node_marker_limits(&s, &q);
-        assert!(lim.iter().all(|&(cap, bias)| (cap - 3.0).abs() < 1e-5 && bias >= 0.0));
+        assert!(
+            lim.iter()
+                .all(|&(cap, bias)| (cap - 3.0).abs() < 1e-5 && bias >= 0.0)
+        );
     }
 
     /// The GL fallback's marker spheres shrink in world space as the camera
@@ -3181,9 +3353,19 @@ mod tests {
         let s = scene();
         let d = ResultDisplayState::default();
         let radius = |dist: f64| {
-            let cam = Camera3D { distance: dist, ..Camera3D::default() };
+            let cam = Camera3D {
+                distance: dist,
+                ..Camera3D::default()
+            };
             let g = GlGeometry::build(
-                &cam, &s, &d, &SelectionSet::default(), None, true, 1.0, 1.0,
+                &cam,
+                &s,
+                &d,
+                &SelectionSet::default(),
+                None,
+                true,
+                1.0,
+                1.0,
                 ViewportPalette::dark(),
             );
             let (normal, _) = marker_spheres(&g, 600.0);
@@ -3196,12 +3378,17 @@ mod tests {
                 .iter()
                 .map(|v| v[0])
                 .collect();
-            let (lo, hi) = xs.iter().fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+            let (lo, hi) = xs
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
             (hi - lo) as f64 * 0.5
         };
         let far = radius(40.0);
         let near = radius(10.0);
-        assert!(near < far, "closer camera → smaller world radius ({near} vs {far})");
+        assert!(
+            near < far,
+            "closer camera → smaller world radius ({near} vs {far})"
+        );
     }
 
     #[test]
@@ -3512,7 +3699,11 @@ mod tests {
         // Render-quality step: the GPU contour follows the active colour map
         // (the same one the legend / software path use).
         for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            assert_eq!(contour_colour(t), rgb(viewport_poc::display::contour_color(t)), "t = {t}");
+            assert_eq!(
+                contour_colour(t),
+                rgb(viewport_poc::display::contour_color(t)),
+                "t = {t}"
+            );
         }
     }
 

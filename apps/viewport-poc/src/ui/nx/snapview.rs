@@ -19,8 +19,8 @@
 //! not documented, so our defaults are **partial**.  Line Grid Snap is not
 //! implemented (no user line grid yet).
 
-use crate::ui::dock::DockableWindow;
 use crate::ViewportApp;
+use crate::ui::dock::DockableWindow;
 use egui;
 use structural_model::snap::{self, Candidate, SnapKind, SnapPrefs, SnapResult};
 use structural_model::views::{ProjectViews, ViewHistory, ViewState};
@@ -211,7 +211,8 @@ impl SnapViewUi {
 /// Help line while picking.
 pub const HELP_PICK: &str = "Pick a point: L-click: pick | F9: snap on/off | wheel / M-drag: zoom / pan | R-click / Esc: cancel";
 /// Help line in Zoom Window mode.
-pub const HELP_ZOOM: &str = "Zoom window: L-drag a rectangle (or click two corners) | R-click / Esc: cancel";
+pub const HELP_ZOOM: &str =
+    "Zoom window: L-drag a rectangle (or click two corners) | R-click / Esc: cancel";
 
 pub fn help_text(app: &ViewportApp) -> Option<String> {
     if let Some(t) = app.snapview.pick {
@@ -232,7 +233,9 @@ fn request_id() -> egui::Id {
 /// A small “Pick” button next to a coordinate field: arms point picking in
 /// the viewport for `target`.  Highlighted while that pick is active.
 pub fn pick_button(ui: &mut egui::Ui, target: PickTarget) {
-    let cur = ui.ctx().data(|d| d.get_temp::<PickTarget>(egui::Id::unique("nx_snap_pick_active")));
+    let cur = ui
+        .ctx()
+        .data(|d| d.get_temp::<PickTarget>(egui::Id::unique("nx_snap_pick_active")));
     let same = |a: PickTarget, b: PickTarget| {
         a == b
             || matches!((a, b), (PickTarget::PlaneNode(_), PickTarget::PlaneNode(_)))
@@ -257,7 +260,9 @@ impl ViewportApp {
     pub(crate) fn sv_command_enabled(&self, c: SvCmd) -> Result<(), &'static str> {
         match c {
             SvCmd::PreviousView if self.snapview.history.is_empty() => Err("No previous view"),
-            SvCmd::SelectPrevious if self.snapview.prev_selection.is_none() => Err("No previous selection"),
+            SvCmd::SelectPrevious if self.snapview.prev_selection.is_none() => {
+                Err("No previous selection")
+            }
             SvCmd::ZoomWindow if self.scene.is_none() => Err("No model loaded"),
             _ => Ok(()),
         }
@@ -303,7 +308,9 @@ impl ViewportApp {
             *viewport_poc::display::ViewPrefs::FOV_RANGE.start(),
             *viewport_poc::display::ViewPrefs::FOV_RANGE.end(),
         );
-        if self.view_prefs.perspective != persp || (persp && (self.view_prefs.fov_degrees - fov).abs() > 1e-3) {
+        if self.view_prefs.perspective != persp
+            || (persp && (self.view_prefs.fov_degrees - fov).abs() > 1e-3)
+        {
             self.view_prefs.perspective = persp;
             if persp {
                 self.view_prefs.fov_degrees = fov;
@@ -333,7 +340,9 @@ impl ViewportApp {
                 self.snapview.prev_selection = (!cur.is_empty()).then_some(cur);
                 self.validate_selection();
             }
-            None => self.messages.push(AppMessage::info(tr("No previous selection"))),
+            None => self
+                .messages
+                .push(AppMessage::info(tr("No previous selection"))),
         }
     }
 
@@ -346,11 +355,22 @@ impl ViewportApp {
     }
 
     /// Snap candidates + work-plane hit at viewport-local `cursor`.
-    pub(crate) fn snap_at(&self, cursor: [f64; 2], screen: [f64; 2], nodes_only: bool) -> Option<SnapResult> {
+    pub(crate) fn snap_at(
+        &self,
+        cursor: [f64; 2],
+        screen: [f64; 2],
+        nodes_only: bool,
+    ) -> Option<SnapResult> {
         let (w, h) = (screen[0], screen[1]);
         let mut prefs = self.snap_prefs;
         if nodes_only {
-            prefs = SnapPrefs { enabled: true, node: true, midpoint: false, grid: false, ..prefs };
+            prefs = SnapPrefs {
+                enabled: true,
+                node: true,
+                midpoint: false,
+                grid: false,
+                ..prefs
+            };
         }
         let r = prefs.aperture_px;
         let near = |p: [f64; 2]| (p[0] - cursor[0]).abs() <= r && (p[1] - cursor[1]).abs() <= r;
@@ -360,36 +380,54 @@ impl ViewportApp {
             let pr = self.camera.projector(w, h);
             if prefs.enabled && prefs.node {
                 for (i, &pos) in scene.node_positions.iter().enumerate() {
-                    let Some(&id) = scene.node_ids.get(i) else { continue };
+                    let Some(&id) = scene.node_ids.get(i) else {
+                        continue;
+                    };
                     if self.display.is_node_hidden(id) || !self.display.section_cut.keeps(pos) {
                         continue;
                     }
                     if let Some(s) = pr.project(pos)
                         && near([s.x, s.y])
                     {
-                        nodes.push(Candidate { id: id.0, screen: [s.x, s.y], world: pos });
+                        nodes.push(Candidate {
+                            id: id.0,
+                            screen: [s.x, s.y],
+                            world: pos,
+                        });
                     }
                 }
             }
             if prefs.enabled && prefs.midpoint {
                 for mi in 0..scene.n_members() {
-                    let (Some(&id), Some(&(a, b))) = (scene.member_ids.get(mi), scene.member_nodes.get(mi)) else {
+                    let (Some(&id), Some(&(a, b))) =
+                        (scene.member_ids.get(mi), scene.member_nodes.get(mi))
+                    else {
                         continue;
                     };
                     if self.display.is_member_hidden(id) {
                         continue;
                     }
-                    let (Some(pa), Some(pb)) = (scene.node_positions.get(a), scene.node_positions.get(b)) else {
+                    let (Some(pa), Some(pb)) =
+                        (scene.node_positions.get(a), scene.node_positions.get(b))
+                    else {
                         continue;
                     };
-                    let m = [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5, (pa[2] + pb[2]) * 0.5];
+                    let m = [
+                        (pa[0] + pb[0]) * 0.5,
+                        (pa[1] + pb[1]) * 0.5,
+                        (pa[2] + pb[2]) * 0.5,
+                    ];
                     if !self.display.section_cut.keeps(m) {
                         continue;
                     }
                     if let Some(s) = pr.project(m)
                         && near([s.x, s.y])
                     {
-                        mids.push(Candidate { id: id.0, screen: [s.x, s.y], world: m });
+                        mids.push(Candidate {
+                            id: id.0,
+                            screen: [s.x, s.y],
+                            world: m,
+                        });
                     }
                 }
             }
@@ -418,7 +456,9 @@ impl ViewportApp {
             PickTarget::OpPoint => {
                 self.p2.op_window.as_mut().ok_or_else(no_dialog)?.point = disp;
             }
-            PickTarget::UcsOrigin => self.p2.ucs_dialog.as_mut().ok_or_else(no_dialog)?.origin = gdisp,
+            PickTarget::UcsOrigin => {
+                self.p2.ucs_dialog.as_mut().ok_or_else(no_dialog)?.origin = gdisp
+            }
             PickTarget::UcsOnX => self.p2.ucs_dialog.as_mut().ok_or_else(no_dialog)?.on_x = gdisp,
             PickTarget::UcsInXy => self.p2.ucs_dialog.as_mut().ok_or_else(no_dialog)?.in_xy = gdisp,
             PickTarget::PlaneNode(k) => {
@@ -432,14 +472,22 @@ impl ViewportApp {
             }
             PickTarget::WizardOrigin => {
                 let d = self.general.draft.as_mut().ok_or_else(no_dialog)?;
-                d.place.origin = if d.place.use_ucs { s.active_ucs().to_local(r.point) } else { r.point };
+                d.place.origin = if d.place.use_ucs {
+                    s.active_ucs().to_local(r.point)
+                } else {
+                    r.point
+                };
             }
         }
         Ok(())
     }
 
     fn settings_now_pub(&self) -> viewport_poc::ucs::ProjectSettings {
-        self.project.model.as_ref().map(|m| *m.settings()).unwrap_or_default()
+        self.project
+            .model
+            .as_ref()
+            .map(|m| *m.settings())
+            .unwrap_or_default()
     }
 }
 
@@ -447,7 +495,13 @@ impl ViewportApp {
 pub fn describe(app: &ViewportApp, r: &SnapResult) -> String {
     let s = app.settings_now_pub();
     let d = s.coord_to_display(r.point);
-    let xyz = format!("({}, {}, {}) {}", fmt_num(d[0]), fmt_num(d[1]), fmt_num(d[2]), s.units.label(Quantity::Length));
+    let xyz = format!(
+        "({}, {}, {}) {}",
+        fmt_num(d[0]),
+        fmt_num(d[1]),
+        fmt_num(d[2]),
+        s.units.label(Quantity::Length)
+    );
     match r.kind {
         SnapKind::Node(id) => trf!("Node N{id} {xyz}", "节点 N{id} {xyz}"),
         SnapKind::Midpoint(id) => trf!("Mid-point of M{id} {xyz}", "M{id} 中点 {xyz}"),
@@ -470,7 +524,12 @@ pub fn viewport_input(
     gizmo_rect: egui::Rect,
 ) {
     let (w, h) = (rect.width() as f64, rect.height() as f64);
-    let local = |p: egui::Pos2| [p.x as f64 - rect.min.x as f64, p.y as f64 - rect.min.y as f64];
+    let local = |p: egui::Pos2| {
+        [
+            p.x as f64 - rect.min.x as f64,
+            p.y as f64 - rect.min.y as f64,
+        ]
+    };
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     // Pick requested by a dialog's “Pick” button.
     if let Some(t) = ctx.data_mut(|d| {
@@ -516,7 +575,9 @@ pub fn viewport_input(
             app.snapview.zoom_start = None;
         } else {
             if response.drag_started_by(egui::PointerButton::Primary) {
-                app.snapview.zoom_start = ctx.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
+                app.snapview.zoom_start = ctx
+                    .input(|i| i.pointer.press_origin())
+                    .or_else(|| response.interact_pointer_pos());
             }
             let finish = |app: &mut ViewportApp, a: egui::Pos2, b: egui::Pos2| {
                 let (pa, pb) = (local(a), local(b));
@@ -528,7 +589,8 @@ pub fn viewport_input(
                 }
             };
             if response.drag_stopped_by(egui::PointerButton::Primary)
-                && let (Some(a), Some(b)) = (app.snapview.zoom_start, response.interact_pointer_pos())
+                && let (Some(a), Some(b)) =
+                    (app.snapview.zoom_start, response.interact_pointer_pos())
             {
                 finish(app, a, b);
             } else if response.clicked()
@@ -557,30 +619,53 @@ pub fn viewport_overlay(
 ) {
     let (w, h) = (rect.width() as f64, rect.height() as f64);
     let to_screen = |p: [f64; 3]| {
-        app.camera.project(p, w, h).map(|s| egui::pos2(rect.min.x + s.x as f32, rect.min.y + s.y as f32))
+        app.camera
+            .project(p, w, h)
+            .map(|s| egui::pos2(rect.min.x + s.x as f32, rect.min.y + s.y as f32))
     };
     if app.snapview.zoom_window
         && let Some(a) = app.snapview.zoom_start
-        && let Some(b) = response.hover_pos().or_else(|| response.interact_pointer_pos())
+        && let Some(b) = response
+            .hover_pos()
+            .or_else(|| response.interact_pointer_pos())
     {
         let r = egui::Rect::from_two_pos(a, b);
         painter.rect_filled(r, 0.0, pal.band_fill);
         let stroke = egui::Stroke::new(1.5_f32, pal.selected);
-        let c = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+        let c = [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+            r.left_top(),
+        ];
         painter.extend(egui::Shape::dashed_line(&c, stroke, 6.0, 4.0));
     }
-    let Some(hit) = app.snapview.hover else { return };
-    let Some(p) = to_screen(hit.point) else { return };
+    let Some(hit) = app.snapview.hover else {
+        return;
+    };
+    let Some(p) = to_screen(hit.point) else {
+        return;
+    };
     let accent = pal.selected;
     let stroke = egui::Stroke::new(2.0_f32, accent);
     match hit.kind {
         SnapKind::Node(_) => {
-            painter.rect_stroke(egui::Rect::from_center_size(p, egui::vec2(14.0, 14.0)), 0.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_stroke(
+                egui::Rect::from_center_size(p, egui::vec2(14.0, 14.0)),
+                0.0,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
         }
         SnapKind::Midpoint(_) => {
             let s = 8.0;
             painter.add(egui::Shape::closed_line(
-                vec![p + egui::vec2(0.0, -s), p + egui::vec2(s * 0.87, s * 0.5), p + egui::vec2(-s * 0.87, s * 0.5)],
+                vec![
+                    p + egui::vec2(0.0, -s),
+                    p + egui::vec2(s * 0.87, s * 0.5),
+                    p + egui::vec2(-s * 0.87, s * 0.5),
+                ],
                 stroke,
             ));
         }
@@ -592,7 +677,9 @@ pub fn viewport_overlay(
             let (dx, dy) = (app.snap_prefs.grid_dx, app.snap_prefs.grid_dy);
             for i in -3..=3 {
                 for j in -3..=3 {
-                    if let Some(q) = to_screen(ucs.to_global([l[0] + i as f64 * dx, l[1] + j as f64 * dy, 0.0])) {
+                    if let Some(q) =
+                        to_screen(ucs.to_global([l[0] + i as f64 * dx, l[1] + j as f64 * dy, 0.0]))
+                    {
                         painter.circle_filled(q, 1.6, pal.help);
                     }
                 }
@@ -617,7 +704,12 @@ pub fn viewport_overlay(
     }
     let bg = egui::Rect::from_min_size(pos, galley.size()).expand(3.0);
     painter.rect_filled(bg, 3.0, pal.legend_bg);
-    painter.rect_stroke(bg, 3.0, egui::Stroke::new(1.0_f32, pal.legend_border), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        bg,
+        3.0,
+        egui::Stroke::new(1.0_f32, pal.legend_border),
+        egui::StrokeKind::Inside,
+    );
     painter.galley(pos, galley, pal.label);
 }
 
@@ -630,18 +722,31 @@ pub fn status_buttons(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let p = &mut app.snap_prefs;
     let toggles: [(&mut bool, &str, &str); 3] = [
         (&mut p.grid, "Grid", "Point-grid snap on the UCS x-y plane"),
-        (&mut p.midpoint, "Mid", "Element snap: mid-point of a line element"),
+        (
+            &mut p.midpoint,
+            "Mid",
+            "Element snap: mid-point of a line element",
+        ),
         (&mut p.node, "Node", "Node snap"),
     ];
     let enabled = p.enabled;
     for (flag, label, hint) in toggles {
-        let r = ui.add_enabled(enabled, egui::Button::new(theme::small(tr(label))).selected(*flag).small());
+        let r = ui.add_enabled(
+            enabled,
+            egui::Button::new(theme::small(tr(label)))
+                .selected(*flag)
+                .small(),
+        );
         if r.on_hover_text(tr(hint)).clicked() {
             *flag = !*flag;
         }
     }
     let r = ui
-        .add(egui::Button::new(theme::small(tr("SNAP"))).selected(p.enabled).small())
+        .add(
+            egui::Button::new(theme::small(tr("SNAP")))
+                .selected(p.enabled)
+                .small(),
+        )
         .on_hover_text(tr("Snap on / off (F9); right-click: settings"));
     if r.clicked() {
         p.enabled = !p.enabled;
@@ -667,7 +772,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
 }
 
 fn reset_btn(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small()).clicked()
+    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
+        .clicked()
 }
 
 fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -776,8 +882,13 @@ fn named_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut remove: Option<String> = None;
     let mut rename_ok = false;
     let mut save = false;
-    let names: Vec<(String, bool)> =
-        app.snapview.named.named.iter().map(|v| (v.name.clone(), v.view.ortho)).collect();
+    let names: Vec<(String, bool)> = app
+        .snapview
+        .named
+        .named
+        .iter()
+        .map(|v| (v.name.clone(), v.view.ortho))
+        .collect();
     egui::Window::new(tr("Named View"))
         .id(egui::Id::unique("nx_named_views"))
         .default_pos(egui::pos2(280.0, 170.0))
@@ -887,31 +998,64 @@ fn named_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
 /// Snap Settings.  `NX_SNAP_GRID=<m>` sets the grid spacing.
 #[cfg(debug_assertions)]
 pub fn apply_demo(app: &mut ViewportApp) {
-    if let Some(g) = std::env::var("NX_SNAP_GRID").ok().and_then(|v| v.parse::<f64>().ok()) {
+    if let Some(g) = std::env::var("NX_SNAP_GRID")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+    {
         app.snap_prefs.grid_dx = g;
         app.snap_prefs.grid_dy = g;
     }
-    let Ok(v) = std::env::var("NX_SNAP_DEMO") else { return };
+    let Ok(v) = std::env::var("NX_SNAP_DEMO") else {
+        return;
+    };
     app.general.draft = None;
     match v.as_str() {
         "pick" | "elem" => {
-            let op = if v == "pick" { super::p2::ModelOp::CreateNodes } else { super::p2::ModelOp::CreateElements };
-            app.p2.op_window = Some(super::p2::ModelOpState { op, ..Default::default() });
-            app.start_pick(if v == "pick" { PickTarget::OpVec } else { PickTarget::OpVecThenPoint });
+            let op = if v == "pick" {
+                super::p2::ModelOp::CreateNodes
+            } else {
+                super::p2::ModelOp::CreateElements
+            };
+            app.p2.op_window = Some(super::p2::ModelOpState {
+                op,
+                ..Default::default()
+            });
+            app.start_pick(if v == "pick" {
+                PickTarget::OpVec
+            } else {
+                PickTarget::OpVecThenPoint
+            });
         }
         "zoom" => app.execute_sv(SvCmd::ZoomWindow),
         "named" => {
             let cur = app.camera.state();
             let zh = viewport_poc::i18n::is_zh();
-            let _ = app.snapview.named.save(if zh { "全桥轴测" } else { "Overall iso" }, cur);
+            let _ = app
+                .snapview
+                .named
+                .save(if zh { "全桥轴测" } else { "Overall iso" }, cur);
             let mut top = cur;
             top.elevation = std::f64::consts::FRAC_PI_2 - 1e-3;
             top.ortho = true;
-            let _ = app.snapview.named.save(if zh { "俯视（平行）" } else { "Plan (ortho)" }, top);
+            let _ = app.snapview.named.save(
+                if zh {
+                    "俯视（平行）"
+                } else {
+                    "Plan (ortho)"
+                },
+                top,
+            );
             let mut p = cur;
             p.ortho = false;
             p.distance *= 0.6;
-            let _ = app.snapview.named.save(if zh { "近景透视" } else { "Close-up perspective" }, p);
+            let _ = app.snapview.named.save(
+                if zh {
+                    "近景透视"
+                } else {
+                    "Close-up perspective"
+                },
+                p,
+            );
             app.execute_sv(SvCmd::NamedViews);
         }
         "settings" => app.execute_sv(SvCmd::SnapSettings),
@@ -935,7 +1079,9 @@ mod tests {
                 let s = from + p + pat.len();
                 let e = s + src[s..].find('"').unwrap();
                 let lit = &src[s..e];
-                if lit.chars().any(|c| c.is_ascii_alphabetic()) && viewport_poc::i18n::zh(lit).is_none() {
+                if lit.chars().any(|c| c.is_ascii_alphabetic())
+                    && viewport_poc::i18n::zh(lit).is_none()
+                {
                     missing.push(lit.to_string());
                 }
                 from = e;
@@ -1026,10 +1172,15 @@ mod tests {
     fn pick_fills_create_node_field_with_snapped_point_and_never_moves_nodes() {
         let mut app = app_with(grid_nodes());
         let fp = app.project.model.as_ref().unwrap().fingerprint();
-        app.p2.op_window = Some(ModelOpState { op: ModelOp::CreateNodes, ..Default::default() });
+        app.p2.op_window = Some(ModelOpState {
+            op: ModelOp::CreateNodes,
+            ..Default::default()
+        });
         // 5 px off node (1, 1): node snap.
         let c = screen_of(&app, [1.0, 1.0, 0.0]);
-        let r = app.snap_at([c[0] + 5.0, c[1] - 3.0], SCREEN, false).unwrap();
+        let r = app
+            .snap_at([c[0] + 5.0, c[1] - 3.0], SCREEN, false)
+            .unwrap();
         assert!(matches!(r.kind, SnapKind::Node(_)));
         assert_eq!(r.point, [1.0, 1.0, 0.0]);
         app.apply_pick(PickTarget::OpVec, r).unwrap();
@@ -1042,7 +1193,11 @@ mod tests {
         let c = screen_of(&app, [0.43, 1.62, 0.0]);
         let r = app.snap_at(c, SCREEN, false).unwrap();
         assert_eq!(r.kind, SnapKind::Grid);
-        assert!((r.point[0] - 0.5).abs() < 1e-9 && (r.point[1] - 1.5).abs() < 1e-9 && r.point[2].abs() < 1e-12);
+        assert!(
+            (r.point[0] - 0.5).abs() < 1e-9
+                && (r.point[1] - 1.5).abs() < 1e-9
+                && r.point[2].abs() < 1e-12
+        );
         // Snap off: the free work-plane point.
         app.snap_prefs.enabled = false;
         let r = app.snap_at(c, SCREEN, false).unwrap();
@@ -1060,13 +1215,21 @@ mod tests {
         assert!(app.select_ui.by_plane.is_some());
         let c = screen_of(&app, [2.0, 1.0, 0.0]);
         let r = app.snap_at([c[0] + 2.0, c[1]], SCREEN, true).unwrap();
-        let SnapKind::Node(id) = r.kind else { panic!("{r:?}") };
+        let SnapKind::Node(id) = r.kind else {
+            panic!("{r:?}")
+        };
         app.apply_pick(PickTarget::PlaneNode(1), r).unwrap();
-        assert_eq!(app.select_ui.by_plane.as_ref().unwrap().nodes[1], id.to_string());
+        assert_eq!(
+            app.select_ui.by_plane.as_ref().unwrap().nodes[1],
+            id.to_string()
+        );
         // Empty space: nodes-only snap finds nothing.
         let c = screen_of(&app, [0.5, 0.5, 0.0]);
         assert!(app.snap_at(c, SCREEN, true).is_none());
-        assert_eq!(PickTarget::PlaneNode(0).next(), Some(PickTarget::PlaneNode(1)));
+        assert_eq!(
+            PickTarget::PlaneNode(0).next(),
+            Some(PickTarget::PlaneNode(1))
+        );
         assert_eq!(PickTarget::PlaneNode(2).next(), None);
         assert_eq!(PickTarget::OpVecThenPoint.next(), Some(PickTarget::OpPoint));
     }
@@ -1082,11 +1245,18 @@ mod tests {
         app.camera.orbit(0.5, 0.2);
         app.camera.zoom(0.5);
         app.snapview.history.observe(app.camera.state(), true);
-        assert!(app.command_is_enabled(crate::ui::commands::Command::SnapView(SvCmd::PreviousView)));
+        assert!(
+            app.command_is_enabled(crate::ui::commands::Command::SnapView(SvCmd::PreviousView))
+        );
         app.execute_sv(SvCmd::PreviousView);
         assert_eq!(app.camera.state(), first);
-        assert!(!app.view_prefs.perspective, "projection toggle follows the restored view");
-        assert!(!app.command_is_enabled(crate::ui::commands::Command::SnapView(SvCmd::PreviousView)));
+        assert!(
+            !app.view_prefs.perspective,
+            "projection toggle follows the restored view"
+        );
+        assert!(
+            !app.command_is_enabled(crate::ui::commands::Command::SnapView(SvCmd::PreviousView))
+        );
     }
 
     #[test]
@@ -1100,8 +1270,14 @@ mod tests {
         // An older-style file: no "views" key at all.
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("\"views\""));
-        app.snapview.named.save("Top 1", app.camera.state()).unwrap();
-        assert!(app.is_dirty(), "a new named view marks the project modified");
+        app.snapview
+            .named
+            .save("Top 1", app.camera.state())
+            .unwrap();
+        assert!(
+            app.is_dirty(),
+            "a new named view marks the project modified"
+        );
         assert!(app.save_to_path(&path));
         assert!(!app.is_dirty());
         let mut b = app_with(EditModel::new());
@@ -1153,7 +1329,10 @@ mod tests {
         let p = screen_of(&app, [24.0, 4.0, 0.0]);
         let q = screen_of(&app, [26.0, 6.0, 0.0]);
         let r = ScreenRegion::Rect(ScreenRect::from_corners(p, q));
-        assert!(app.region_hits_rule(&r, SCREEN, RegionRule::Window).is_empty());
+        assert!(
+            app.region_hits_rule(&r, SCREEN, RegionRule::Window)
+                .is_empty()
+        );
         let cross = app.region_hits_rule(&r, SCREEN, RegionRule::Crossing);
         assert_eq!(cross.len(), 1);
         assert!(matches!(cross[0], SelectionState::Plate(_)));
@@ -1170,7 +1349,11 @@ mod tests {
     #[test]
     fn select_previous_swaps_between_last_two_sets() {
         let mut app = app_with(grid_nodes());
-        assert!(!app.command_is_enabled(crate::ui::commands::Command::SnapView(SvCmd::SelectPrevious)));
+        assert!(
+            !app.command_is_enabled(crate::ui::commands::Command::SnapView(
+                SvCmd::SelectPrevious
+            ))
+        );
         app.select_only(SelectionState::Node(NodeId(1)));
         app.select_only(SelectionState::Node(NodeId(2)));
         app.execute_sv(SvCmd::SelectPrevious);
@@ -1188,7 +1371,8 @@ mod tests {
         let d = viewport_poc::persistence::AppSettings::default();
         let txt = serde_json::to_string(&d).unwrap();
         assert!(!txt.contains("\"snap\""), "defaults are not written");
-        let old: viewport_poc::persistence::AppSettings = serde_json::from_str("{\"dark_mode\":true}").unwrap();
+        let old: viewport_poc::persistence::AppSettings =
+            serde_json::from_str("{\"dark_mode\":true}").unwrap();
         assert_eq!(old.snap, SnapPrefs::default());
         assert!(old.view.crossing_by_direction);
         let mut s = d.clone();
@@ -1200,7 +1384,11 @@ mod tests {
         assert_eq!(back.snap, s.snap);
         assert!(!back.view.crossing_by_direction);
         // The app reads them.
-        let app = ViewportApp::new(back, std::env::temp_dir().join("sp-snap-test-s2.json"), None);
+        let app = ViewportApp::new(
+            back,
+            std::env::temp_dir().join("sp-snap-test-s2.json"),
+            None,
+        );
         assert_eq!(app.snap_prefs.grid_dx, 0.5);
     }
 
@@ -1214,8 +1402,10 @@ mod tests {
         assert!(app.snapview.modal());
         app.start_pick(PickTarget::OpVec);
         assert!(!app.snapview.zoom_window, "a pick cancels zoom window");
-        let ids: std::collections::HashSet<String> =
-            SvCmd::ALL.iter().map(|c| crate::ui::commands::Command::SnapView(*c).id()).collect();
+        let ids: std::collections::HashSet<String> = SvCmd::ALL
+            .iter()
+            .map(|c| crate::ui::commands::Command::SnapView(*c).id())
+            .collect();
         assert_eq!(ids.len(), SvCmd::ALL.len());
     }
 }

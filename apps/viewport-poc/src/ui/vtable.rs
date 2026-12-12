@@ -20,7 +20,10 @@ pub fn show(
     n_rows: usize,
     mut cell: impl FnMut(&mut egui::Ui, usize, usize),
 ) {
-    let row_h = ui.text_style_height(&egui::TextStyle::Monospace).max(ui.spacing().interact_size.y) + 2.0;
+    let row_h = ui
+        .text_style_height(&egui::TextStyle::Monospace)
+        .max(ui.spacing().interact_size.y)
+        + 2.0;
     let mut tb = TableBuilder::new(ui)
         .id_salt(id_salt)
         .striped(true)
@@ -61,7 +64,10 @@ mod tests {
         let mut calls = 0usize;
         let mut max_row = 0usize;
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
             ..Default::default()
         };
         crate::ui::discard_output(ctx.run_ui(input, |root| {

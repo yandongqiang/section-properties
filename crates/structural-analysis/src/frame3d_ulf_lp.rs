@@ -72,7 +72,9 @@ pub fn solve_ulf(
         // data (the cable-stayed wizard's displacement rows ~1e-6 against
         // force rows ~1e10); `MaxAbs` then falls back to a bisection on
         // the bound t with the (robust) LDP/NNLS feasibility check.
-        Err(e) if objective == UlfObjective::MaxAbs => max_abs_by_bisection(weights, bounds, constraints).ok_or(e),
+        Err(e) if objective == UlfObjective::MaxAbs => {
+            max_abs_by_bisection(weights, bounds, constraints).ok_or(e)
+        }
         r => r,
     }
 }
@@ -89,14 +91,23 @@ fn max_abs_by_bisection(
     if violated(constraints, &start.factors) {
         return None;
     }
-    let tmax = |x: &[f64]| weights.iter().zip(x).map(|(w, x)| w * x.abs()).fold(0.0, f64::max);
+    let tmax = |x: &[f64]| {
+        weights
+            .iter()
+            .zip(x)
+            .map(|(w, x)| w * x.abs())
+            .fold(0.0, f64::max)
+    };
     let try_t = |t: f64| -> Option<Vec<f64>> {
         let b: Vec<(Option<f64>, Option<f64>)> = bounds
             .iter()
             .zip(weights)
             .map(|(&(lo, hi), w)| {
                 let c = t / w;
-                (Some(lo.map_or(-c, |l| l.max(-c))), Some(hi.map_or(c, |h| h.min(c))))
+                (
+                    Some(lo.map_or(-c, |l| l.max(-c))),
+                    Some(hi.map_or(c, |h| h.min(c))),
+                )
             })
             .collect();
         if b.iter().any(|(l, h)| l.unwrap() > h.unwrap()) {
@@ -119,8 +130,16 @@ fn max_abs_by_bisection(
             None => lo = mid,
         }
     }
-    let responses = constraints.iter().map(|c| c.base + c.coeffs.iter().zip(&best).map(|(a, x)| a * x).sum::<f64>()).collect();
-    Some(UlfSolution { objective: tmax(&best), factors: best, responses, iterations })
+    let responses = constraints
+        .iter()
+        .map(|c| c.base + c.coeffs.iter().zip(&best).map(|(a, x)| a * x).sum::<f64>())
+        .collect();
+    Some(UlfSolution {
+        objective: tmax(&best),
+        factors: best,
+        responses,
+        iterations,
+    })
 }
 
 fn solve_ulf_simplex(
@@ -129,23 +148,40 @@ fn solve_ulf_simplex(
     bounds: &[(Option<f64>, Option<f64>)],
     constraints: &[UlfConstraint],
 ) -> Result<UlfSolution, FemError> {
-    if bounds.len() != weights.len() || constraints.iter().any(|c| c.coeffs.len() != weights.len()) {
-        return Err(FemError::InvalidInput("unknown load factor: inconsistent sizes".into()));
+    if bounds.len() != weights.len() || constraints.iter().any(|c| c.coeffs.len() != weights.len())
+    {
+        return Err(FemError::InvalidInput(
+            "unknown load factor: inconsistent sizes".into(),
+        ));
     }
     // P10b: column scaling x = s·y (s = 1 / max |coefficient| of the
     // factor) — the wizard's displacement coefficients (~1e-6) against
     // factors ~1e4 otherwise defeat the absolute pivot tolerances.
     let sc: Vec<f64> = (0..weights.len())
         .map(|j| {
-            let m = constraints.iter().fold(0.0f64, |a, c| a.max(c.coeffs[j].abs()));
-            if m.is_finite() && m > 0.0 { 1.0 / m } else { 1.0 }
+            let m = constraints
+                .iter()
+                .fold(0.0f64, |a, c| a.max(c.coeffs[j].abs()));
+            if m.is_finite() && m > 0.0 {
+                1.0 / m
+            } else {
+                1.0
+            }
         })
         .collect();
     let w2: Vec<f64> = weights.iter().zip(&sc).map(|(w, s)| w * s).collect();
-    let b2: Vec<(Option<f64>, Option<f64>)> = bounds.iter().zip(&sc).map(|((l, h), s)| (l.map(|v| v / s), h.map(|v| v / s))).collect();
+    let b2: Vec<(Option<f64>, Option<f64>)> = bounds
+        .iter()
+        .zip(&sc)
+        .map(|((l, h), s)| (l.map(|v| v / s), h.map(|v| v / s)))
+        .collect();
     let c2: Vec<UlfConstraint> = constraints
         .iter()
-        .map(|c| UlfConstraint { base: c.base, coeffs: c.coeffs.iter().zip(&sc).map(|(a, s)| a * s).collect(), bound: c.bound })
+        .map(|c| UlfConstraint {
+            base: c.base,
+            coeffs: c.coeffs.iter().zip(&sc).map(|(a, s)| a * s).collect(),
+            bound: c.bound,
+        })
         .collect();
     let mut sol = solve_lp(objective, &w2, &b2, &c2)?;
     for (x, s) in sol.factors.iter_mut().zip(&sc) {
@@ -157,11 +193,19 @@ fn solve_ulf_simplex(
     // (active rows as equalities, zero / bound factors fixed).
     if violated(constraints, &sol.factors) {
         let x = sol.factors.clone();
-        let ymax = x.iter().zip(&sc).fold(0.0f64, |m, (x, s)| m.max((x / s).abs()));
+        let ymax = x
+            .iter()
+            .zip(&sc)
+            .fold(0.0f64, |m, (x, s)| m.max((x / s).abs()));
         let mut cons = Vec::new();
         for c in constraints {
             let v = c.base + c.coeffs.iter().zip(&x).map(|(a, x)| a * x).sum::<f64>();
-            let scale = c.base.abs() + c.coeffs.iter().zip(&x).map(|(a, x)| (a * x).abs()).sum::<f64>();
+            let scale = c.base.abs()
+                + c.coeffs
+                    .iter()
+                    .zip(&x)
+                    .map(|(a, x)| (a * x).abs())
+                    .sum::<f64>();
             let near = |r: f64| (v - r).abs() <= 1e-2 * scale.max(1e-300);
             let bound = match c.bound {
                 UlfBound::Upper(r) | UlfBound::Lower(r) if near(r) => UlfBound::Equal(r),
@@ -169,12 +213,18 @@ fn solve_ulf_simplex(
                 UlfBound::Range(_, hi) if near(hi) => UlfBound::Equal(hi),
                 bd => bd,
             };
-            cons.push(UlfConstraint { base: v, coeffs: c.coeffs.clone(), bound });
+            cons.push(UlfConstraint {
+                base: v,
+                coeffs: c.coeffs.clone(),
+                bound,
+            });
         }
         let fix: Vec<(Option<f64>, Option<f64>)> = (0..x.len())
             .map(|i| {
                 let y = (x[i] / sc[i]).abs();
-                let at = |b: Option<f64>| b.is_some_and(|b| (x[i] - b).abs() <= 1e-9 * ymax.max(1.0) * sc[i]);
+                let at = |b: Option<f64>| {
+                    b.is_some_and(|b| (x[i] - b).abs() <= 1e-9 * ymax.max(1.0) * sc[i])
+                };
                 if y <= 1e-9 * ymax.max(1.0) || at(bounds[i].0) || at(bounds[i].1) {
                     (Some(0.0), Some(0.0))
                 } else {
@@ -185,8 +235,9 @@ fn solve_ulf_simplex(
         let wq: Vec<f64> = vec![1.0; x.len()];
         // Fallbacks: active set + fixed factors → active set → nearest
         // feasible point of the original constraints (scaled norm).
-        let free: Vec<(Option<f64>, Option<f64>)> =
-            (0..x.len()).map(|i| (bounds[i].0.map(|l| l - x[i]), bounds[i].1.map(|h| h - x[i]))).collect();
+        let free: Vec<(Option<f64>, Option<f64>)> = (0..x.len())
+            .map(|i| (bounds[i].0.map(|l| l - x[i]), bounds[i].1.map(|h| h - x[i])))
+            .collect();
         let orig: Vec<UlfConstraint> = constraints
             .iter()
             .map(|c| UlfConstraint {
@@ -201,8 +252,14 @@ fn solve_ulf_simplex(
                 let xs: Vec<f64> = x.iter().zip(&d.factors).map(|(a, b)| a + b).collect();
                 if !violated(constraints, &xs) {
                     sol.objective = match objective {
-                        UlfObjective::Linear => weights.iter().zip(&xs).map(|(w, x)| w * x.abs()).sum(),
-                        _ => weights.iter().zip(&xs).map(|(w, x)| w * x.abs()).fold(0.0, f64::max),
+                        UlfObjective::Linear => {
+                            weights.iter().zip(&xs).map(|(w, x)| w * x.abs()).sum()
+                        }
+                        _ => weights
+                            .iter()
+                            .zip(&xs)
+                            .map(|(w, x)| w * x.abs())
+                            .fold(0.0, f64::max),
                     };
                     sol.factors = xs;
                     break;
@@ -211,11 +268,21 @@ fn solve_ulf_simplex(
         }
     }
     if violated(constraints, &sol.factors) {
-        return Err(FemError::InvalidInput("unknown load factor: simplex result violates a constraint (ill-conditioned problem)".into()));
+        return Err(FemError::InvalidInput(
+            "unknown load factor: simplex result violates a constraint (ill-conditioned problem)"
+                .into(),
+        ));
     }
     sol.responses = constraints
         .iter()
-        .map(|c| c.base + c.coeffs.iter().zip(&sol.factors).map(|(a, x)| a * x).sum::<f64>())
+        .map(|c| {
+            c.base
+                + c.coeffs
+                    .iter()
+                    .zip(&sol.factors)
+                    .map(|(a, x)| a * x)
+                    .sum::<f64>()
+        })
         .collect();
     Ok(sol)
 }
@@ -224,7 +291,12 @@ fn solve_ulf_simplex(
 fn violated(constraints: &[UlfConstraint], x: &[f64]) -> bool {
     constraints.iter().any(|c| {
         let v = c.base + c.coeffs.iter().zip(x).map(|(a, x)| a * x).sum::<f64>();
-        let scale = c.base.abs() + c.coeffs.iter().zip(x).map(|(a, x)| (a * x).abs()).sum::<f64>();
+        let scale = c.base.abs()
+            + c.coeffs
+                .iter()
+                .zip(x)
+                .map(|(a, x)| (a * x).abs())
+                .sum::<f64>();
         let tol = 1e-7 * scale + 1e-12;
         !match c.bound {
             UlfBound::Equal(r) => (v - r).abs() <= tol + 1e-9 * r.abs(),

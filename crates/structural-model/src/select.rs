@@ -36,9 +36,16 @@ impl IdListError {
     /// Bilingual message (ZH / EN by the current UI language).
     pub fn message(&self) -> String {
         match self {
-            IdListError::BadToken(t) => nx_i18n::trf!("'{t}' is not a number or range", "“{t}” 不是数字或范围"),
-            IdListError::ZeroStep(t) => nx_i18n::trf!("'{t}': step must be positive", "“{t}”：步长必须为正"),
-            IdListError::TooMany => nx_i18n::trf!("too many IDs (max {MAX_IDS})", "编号过多（最多 {MAX_IDS} 个）"),
+            IdListError::BadToken(t) => {
+                nx_i18n::trf!("'{t}' is not a number or range", "“{t}” 不是数字或范围")
+            }
+            IdListError::ZeroStep(t) => {
+                nx_i18n::trf!("'{t}': step must be positive", "“{t}”：步长必须为正")
+            }
+            IdListError::TooMany => nx_i18n::trf!(
+                "too many IDs (max {MAX_IDS})",
+                "编号过多（最多 {MAX_IDS} 个）"
+            ),
         }
     }
 }
@@ -55,7 +62,10 @@ pub fn parse_id_list(text: &str) -> Result<Vec<u32>, IdListError> {
         .replace(" to ", "to")
         .replace(" by ", "by")
         .replace(" - ", "-");
-    for tok in norm.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|s| !s.is_empty()) {
+    for tok in norm
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+    {
         let bad = || IdListError::BadToken(tok.to_string());
         let (range, step) = match tok.split_once("by") {
             Some((r, s)) => (r, Some(s.trim().parse::<u32>().map_err(|_| bad())?)),
@@ -186,7 +196,11 @@ pub fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
 pub fn point_segment_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let l2 = dx * dx + dy * dy;
-    let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    let t = if l2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let (cx, cy) = (a[0] + t * dx, a[1] + t * dy);
     (p[0] - cx).hypot(p[1] - cy)
 }
@@ -202,8 +216,15 @@ pub fn segments_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
             && r[1] >= p[1].min(q[1]) - 1e-12
             && r[1] <= p[1].max(q[1]) + 1e-12
     }
-    let (d1, d2, d3, d4) = (orient(c, d, a), orient(c, d, b), orient(a, b, c), orient(a, b, d));
-    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)) {
+    let (d1, d2, d3, d4) = (
+        orient(c, d, a),
+        orient(c, d, b),
+        orient(a, b, c),
+        orient(a, b, d),
+    );
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    {
         return true;
     }
     (d1 == 0.0 && on_seg(c, d, a))
@@ -224,7 +245,13 @@ fn region_loop(rect: Option<(Vec2, Vec2)>, poly: &[Vec2]) -> Vec<Vec2> {
 /// Crossing rule for a member: is the projected segment `a–b` inside the
 /// region (rectangle `rect` or polygon `poly`) or does it cross its border?
 /// `inside` tests a point against the region.
-pub fn segment_hits_region(a: Vec2, b: Vec2, rect: Option<(Vec2, Vec2)>, poly: &[Vec2], inside: impl Fn(Vec2) -> bool) -> bool {
+pub fn segment_hits_region(
+    a: Vec2,
+    b: Vec2,
+    rect: Option<(Vec2, Vec2)>,
+    poly: &[Vec2],
+    inside: impl Fn(Vec2) -> bool,
+) -> bool {
     if inside(a) || inside(b) {
         return true;
     }
@@ -236,7 +263,12 @@ pub fn segment_hits_region(a: Vec2, b: Vec2, rect: Option<(Vec2, Vec2)>, poly: &
 /// Crossing rule for a plate: does the projected outline `corners` lie
 /// inside the region, cross its border, or contain the region (a small box
 /// drawn inside one plate selects it)?
-pub fn polygon_hits_region(corners: &[Vec2], rect: Option<(Vec2, Vec2)>, poly: &[Vec2], inside: impl Fn(Vec2) -> bool) -> bool {
+pub fn polygon_hits_region(
+    corners: &[Vec2],
+    rect: Option<(Vec2, Vec2)>,
+    poly: &[Vec2],
+    inside: impl Fn(Vec2) -> bool,
+) -> bool {
     if corners.iter().any(|&c| inside(c)) {
         return true;
     }
@@ -256,7 +288,10 @@ pub fn polygon_hits_region(corners: &[Vec2], rect: Option<(Vec2, Vec2)>, poly: &
 pub fn polygon_bounds(poly: &[Vec2]) -> Option<(Vec2, Vec2)> {
     let first = *poly.first()?;
     Some(poly.iter().fold((first, first), |(lo, hi), p| {
-        ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
+        (
+            [lo[0].min(p[0]), lo[1].min(p[1])],
+            [hi[0].max(p[0]), hi[1].max(p[1])],
+        )
     }))
 }
 
@@ -269,7 +304,11 @@ fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn norm(a: Vec3) -> f64 {
     dot(a, a).sqrt()
@@ -369,7 +408,10 @@ pub enum PlaneError {
 impl Plane {
     /// Coordinate plane at `offset` along its normal.
     pub fn coord(p: CoordPlane, offset: f64) -> Self {
-        Plane { normal: p.normal(), d: offset }
+        Plane {
+            normal: p.normal(),
+            d: offset,
+        }
     }
 
     /// Plane through three points.
@@ -381,7 +423,10 @@ impl Plane {
             return Err(PlaneError::Collinear);
         }
         let n = [n[0] / ln, n[1] / ln, n[2] / ln];
-        Ok(Plane { normal: n, d: dot(n, a) })
+        Ok(Plane {
+            normal: n,
+            d: dot(n, a),
+        })
     }
 
     /// Unsigned distance from `p`.
@@ -427,7 +472,8 @@ pub struct ByIdResult {
 pub fn by_ids(model: &EditModel, nodes: &[u32], members: &[u32], plates: &[u32]) -> ByIdResult {
     let mut r = ByIdResult::default();
     let node_ids: std::collections::HashSet<u32> = model.nodes().iter().map(|n| n.id.0).collect();
-    let member_ids: std::collections::HashSet<u32> = model.members().iter().map(|e| e.id.0).collect();
+    let member_ids: std::collections::HashSet<u32> =
+        model.members().iter().map(|e| e.id.0).collect();
     for &n in nodes {
         if node_ids.contains(&n) {
             r.matched.nodes.push(NodeId(n));
@@ -442,7 +488,8 @@ pub fn by_ids(model: &EditModel, nodes: &[u32], members: &[u32], plates: &[u32])
             r.missing_members.push(m);
         }
     }
-    let plate_ids: std::collections::HashSet<u32> = model.plates().plates.iter().map(|p| p.id).collect();
+    let plate_ids: std::collections::HashSet<u32> =
+        model.plates().plates.iter().map(|p| p.id).collect();
     for &p in plates {
         if plate_ids.contains(&p) {
             r.matched.plates.push(p);
@@ -474,7 +521,12 @@ pub fn by_property(model: &EditModel, f: &PropertyFilter) -> Matched {
     let mut m = Matched::default();
     match f {
         PropertyFilter::Material(mat) => {
-            m.members = model.members().iter().filter(|e| e.material == *mat).map(|e| e.id).collect();
+            m.members = model
+                .members()
+                .iter()
+                .filter(|e| e.material == *mat)
+                .map(|e| e.id)
+                .collect();
             m.plates = model
                 .plates()
                 .plates
@@ -484,16 +536,41 @@ pub fn by_property(model: &EditModel, f: &PropertyFilter) -> Matched {
                 .collect();
         }
         PropertyFilter::Section(s) => {
-            m.members = model.members().iter().filter(|e| e.section_id == Some(*s)).map(|e| e.id).collect();
+            m.members = model
+                .members()
+                .iter()
+                .filter(|e| e.section_id == Some(*s))
+                .map(|e| e.id)
+                .collect();
         }
         PropertyFilter::StructureGroup(name) => {
-            if let Some(g) = model.construction().structure_groups.iter().find(|g| &g.name == name) {
-                m.members = g.ids.iter().map(|&i| MemberId(i)).filter(|&i| model.member(i).is_some()).collect();
+            if let Some(g) = model
+                .construction()
+                .structure_groups
+                .iter()
+                .find(|g| &g.name == name)
+            {
+                m.members = g
+                    .ids
+                    .iter()
+                    .map(|&i| MemberId(i))
+                    .filter(|&i| model.member(i).is_some())
+                    .collect();
             }
         }
         PropertyFilter::BoundaryGroup(name) => {
-            if let Some(g) = model.construction().boundary_groups.iter().find(|g| &g.name == name) {
-                m.nodes = g.ids.iter().map(|&i| NodeId(i)).filter(|&i| model.node(i).is_some()).collect();
+            if let Some(g) = model
+                .construction()
+                .boundary_groups
+                .iter()
+                .find(|g| &g.name == name)
+            {
+                m.nodes = g
+                    .ids
+                    .iter()
+                    .map(|&i| NodeId(i))
+                    .filter(|&i| model.node(i).is_some())
+                    .collect();
             }
         }
         PropertyFilter::PlateThickness { thickness, tol } => {
@@ -524,11 +601,20 @@ pub fn plate_thicknesses(model: &EditModel) -> Vec<f64> {
 /// both ends are on it, plates whose all corners are on it.
 pub fn on_plane(model: &EditModel, plane: &Plane, tol: f64) -> Matched {
     let mut m = Matched::default();
-    let on_set: std::collections::HashSet<u32> =
-        model.nodes().iter().filter(|n| plane.contains([n.x, n.y, n.z], tol)).map(|n| n.id.0).collect();
+    let on_set: std::collections::HashSet<u32> = model
+        .nodes()
+        .iter()
+        .filter(|n| plane.contains([n.x, n.y, n.z], tol))
+        .map(|n| n.id.0)
+        .collect();
     let on = |id: u32| on_set.contains(&id);
     m.nodes = on_set.iter().map(|&i| NodeId(i)).collect();
-    m.members = model.members().iter().filter(|e| on(e.node_i.0) && on(e.node_j.0)).map(|e| e.id).collect();
+    m.members = model
+        .members()
+        .iter()
+        .filter(|e| on(e.node_i.0) && on(e.node_j.0))
+        .map(|e| e.id)
+        .collect();
     m.plates = model
         .plates()
         .plates
@@ -562,10 +648,19 @@ mod tests {
     #[test]
     fn id_list_errors() {
         assert!(matches!(parse_id_list("a"), Err(IdListError::BadToken(_))));
-        assert!(matches!(parse_id_list("1-x"), Err(IdListError::BadToken(_))));
+        assert!(matches!(
+            parse_id_list("1-x"),
+            Err(IdListError::BadToken(_))
+        ));
         assert!(matches!(parse_id_list("-3"), Err(IdListError::BadToken(_))));
-        assert!(matches!(parse_id_list("1-9by0"), Err(IdListError::ZeroStep(_))));
-        assert!(matches!(parse_id_list("5by2"), Err(IdListError::BadToken(_))));
+        assert!(matches!(
+            parse_id_list("1-9by0"),
+            Err(IdListError::ZeroStep(_))
+        ));
+        assert!(matches!(
+            parse_id_list("5by2"),
+            Err(IdListError::BadToken(_))
+        ));
         assert_eq!(parse_id_list("1-4000000000"), Err(IdListError::TooMany));
     }
 
@@ -585,7 +680,16 @@ mod tests {
         assert!(point_in_polygon([10.0, 10.0], &sq)); // vertex
         assert!(!point_in_polygon([10.1, 5.0], &sq));
         // Concave "U": the notch is outside.
-        let u = [[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [6.0, 9.0], [6.0, 3.0], [3.0, 3.0], [3.0, 9.0], [0.0, 9.0]];
+        let u = [
+            [0.0, 0.0],
+            [9.0, 0.0],
+            [9.0, 9.0],
+            [6.0, 9.0],
+            [6.0, 3.0],
+            [3.0, 3.0],
+            [3.0, 9.0],
+            [0.0, 9.0],
+        ];
         assert!(!point_in_polygon([4.5, 6.0], &u));
         assert!(point_in_polygon([1.5, 6.0], &u));
         assert!(point_in_polygon([4.5, 1.5], &u));
@@ -619,7 +723,12 @@ mod tests {
         // Parallel.
         assert!(ray_triangle([0.2, 0.2, 5.0], [1.0, 0.0, 0.0], a, b, c).is_none());
         // Quad: point in the second triangle, nearest of two stacked plates.
-        let q = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]];
+        let q = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 2.0, 0.0],
+            [0.0, 2.0, 0.0],
+        ];
         let t = ray_plate([0.3, 1.8, 3.0], [0.0, 0.0, -1.0], &q).unwrap();
         assert!((t - 3.0).abs() < 1e-12);
         assert!(ray_plate([2.5, 1.0, 3.0], [0.0, 0.0, -1.0], &q).is_none());
@@ -634,15 +743,28 @@ mod tests {
         let p = Plane::through([0.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 1.0, 0.0]).unwrap();
         assert!(p.distance([2.0, 5.0, 2.0]) < 1e-12);
         assert!((p.distance([0.0, 0.0, 1.0]) - 1.0 / 2f64.sqrt()).abs() < 1e-12);
-        assert_eq!(Plane::through([0.0; 3], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]), Err(PlaneError::Collinear));
-        assert_eq!(Plane::through([0.0; 3], [0.0; 3], [1.0, 0.0, 0.0]), Err(PlaneError::Collinear));
+        assert_eq!(
+            Plane::through([0.0; 3], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]),
+            Err(PlaneError::Collinear)
+        );
+        assert_eq!(
+            Plane::through([0.0; 3], [0.0; 3], [1.0, 0.0, 0.0]),
+            Err(PlaneError::Collinear)
+        );
     }
 
     fn model_with_plates() -> EditModel {
         let mut m = EditModel::new();
         // 2×1 plates in the XY plane at z = 0, plus a column up to z = 3.
         let mut ids = Vec::new();
-        for (x, y) in [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.0, 1.0), (1.0, 1.0), (2.0, 1.0)] {
+        for (x, y) in [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (2.0, 0.0),
+            (0.0, 1.0),
+            (1.0, 1.0),
+            (2.0, 1.0),
+        ] {
             ids.push(m.add_node(x, y, 0.0).unwrap());
         }
         let top = m.add_node(0.0, 0.0, 3.0).unwrap();
@@ -650,7 +772,8 @@ mod tests {
         let col = m.add_member(ids[0], top).unwrap();
         let p1 = m.add_plate(&[ids[0], ids[1], ids[4], ids[3]]).unwrap();
         let p2 = m.add_plate(&[ids[1], ids[2], ids[5], ids[4]]).unwrap();
-        m.edit_plates(|d| d.plates.iter_mut().find(|p| p.id == p2).unwrap().thickness = 0.35).unwrap();
+        m.edit_plates(|d| d.plates.iter_mut().find(|p| p.id == p2).unwrap().thickness = 0.35)
+            .unwrap();
         let _ = (beam, col, p1);
         m
     }
@@ -685,7 +808,13 @@ mod tests {
         assert_eq!(r.matched.members, vec![MemberId(e1)]);
         assert_eq!(r.matched.plates, vec![p0]);
         assert_eq!(r.missing_plates, vec![777]);
-        let t = by_property(&m, &PropertyFilter::PlateThickness { thickness: 0.35, tol: 1e-6 });
+        let t = by_property(
+            &m,
+            &PropertyFilter::PlateThickness {
+                thickness: 0.35,
+                tol: 1e-6,
+            },
+        );
         assert_eq!(t.plates.len(), 1);
         assert_eq!(plate_thicknesses(&m), vec![0.2, 0.35]);
         // No material assigned anywhere: Material(None) picks all members + plates.
@@ -699,23 +828,84 @@ mod tests {
         let rect = Some(([0.0, 0.0], [10.0, 10.0]));
         let inside = |p: Vec2| (0.0..=10.0).contains(&p[0]) && (0.0..=10.0).contains(&p[1]);
         // Fully inside, one end inside, crossing through, outside.
-        assert!(segment_hits_region([1.0, 1.0], [2.0, 2.0], rect, &[], inside));
-        assert!(segment_hits_region([5.0, 5.0], [20.0, 5.0], rect, &[], inside));
-        assert!(segment_hits_region([-5.0, 5.0], [15.0, 5.0], rect, &[], inside));
-        assert!(!segment_hits_region([-5.0, -5.0], [-1.0, 20.0], rect, &[], inside));
-        assert!(segments_intersect([0.0, 0.0], [2.0, 2.0], [0.0, 2.0], [2.0, 0.0]));
-        assert!(!segments_intersect([0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]));
-        assert!(segments_intersect([0.0, 0.0], [2.0, 0.0], [1.0, 0.0], [3.0, 0.0])); // collinear overlap
+        assert!(segment_hits_region(
+            [1.0, 1.0],
+            [2.0, 2.0],
+            rect,
+            &[],
+            inside
+        ));
+        assert!(segment_hits_region(
+            [5.0, 5.0],
+            [20.0, 5.0],
+            rect,
+            &[],
+            inside
+        ));
+        assert!(segment_hits_region(
+            [-5.0, 5.0],
+            [15.0, 5.0],
+            rect,
+            &[],
+            inside
+        ));
+        assert!(!segment_hits_region(
+            [-5.0, -5.0],
+            [-1.0, 20.0],
+            rect,
+            &[],
+            inside
+        ));
+        assert!(segments_intersect(
+            [0.0, 0.0],
+            [2.0, 2.0],
+            [0.0, 2.0],
+            [2.0, 0.0]
+        ));
+        assert!(!segments_intersect(
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [1.0, 1.0]
+        ));
+        assert!(segments_intersect(
+            [0.0, 0.0],
+            [2.0, 0.0],
+            [1.0, 0.0],
+            [3.0, 0.0]
+        )); // collinear overlap
         // Plate: crossing the border; containing the box; disjoint.
         let sq = |x: f64, y: f64, s: f64| vec![[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
         assert!(polygon_hits_region(&sq(8.0, 8.0, 5.0), rect, &[], inside));
-        assert!(polygon_hits_region(&sq(-5.0, -5.0, 30.0), rect, &[], inside));
-        assert!(!polygon_hits_region(&sq(20.0, 20.0, 5.0), rect, &[], inside));
+        assert!(polygon_hits_region(
+            &sq(-5.0, -5.0, 30.0),
+            rect,
+            &[],
+            inside
+        ));
+        assert!(!polygon_hits_region(
+            &sq(20.0, 20.0, 5.0),
+            rect,
+            &[],
+            inside
+        ));
         // Polygon region (triangle): a segment crossing one edge.
         let tri = vec![[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]];
         let tin = |p: Vec2| point_in_polygon(p, &tri);
         assert!(segment_hits_region([6.0, 6.0], [2.0, 2.0], None, &tri, tin));
-        assert!(segment_hits_region([-1.0, 5.0], [8.0, 5.0], None, &tri, tin));
-        assert!(!segment_hits_region([6.0, 6.0], [9.0, 9.0], None, &tri, tin));
+        assert!(segment_hits_region(
+            [-1.0, 5.0],
+            [8.0, 5.0],
+            None,
+            &tri,
+            tin
+        ));
+        assert!(!segment_hits_region(
+            [6.0, 6.0],
+            [9.0, 9.0],
+            None,
+            &tri,
+            tin
+        ));
     }
 }

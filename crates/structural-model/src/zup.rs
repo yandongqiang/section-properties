@@ -78,7 +78,11 @@ pub const fn rot_comp(c: usize) -> (usize, f64) {
 /// Node local-axis angles `[αX, αY, αZ]` (degrees, rotation Rz·Ry·Rx, see
 /// [`crate::boundary::NodeAxes::matrix`]) of the rotated frame.
 pub fn rot_node_angles(angles_deg: [f64; 3]) -> [f64; 3] {
-    let m = crate::boundary::NodeAxes { node: 0, angles_deg }.matrix();
+    let m = crate::boundary::NodeAxes {
+        node: 0,
+        angles_deg,
+    }
+    .matrix();
     // Rows of `m` = local axes; rotated axes; columns of r = local axes.
     let a = [rot(m[0]), rot(m[1]), rot(m[2])];
     let r = |i: usize, j: usize| a[j][i];
@@ -123,7 +127,13 @@ mod tests {
         assert_eq!(rot([0.0, 0.0, 1.0]), [0.0, -1.0, 0.0]);
         // Cross product preserved (proper rotation).
         let (a, b) = ([0.3, -1.2, 0.7], [2.0, 0.5, -0.4]);
-        let cr = |u: [f64; 3], v: [f64; 3]| [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let cr = |u: [f64; 3], v: [f64; 3]| {
+            [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ]
+        };
         assert_eq!(rot(cr(a, b)), cr(rot(a), rot(b)));
         for c in 0..6 {
             let mut e = [0.0; 6];
@@ -135,13 +145,30 @@ mod tests {
 
     #[test]
     fn node_angles_round_trip_through_matrices() {
-        for ang in [[0.0, 0.0, 0.0], [30.0, 0.0, 0.0], [10.0, 20.0, 30.0], [0.0, 0.0, 45.0], [-15.0, 60.0, 5.0]] {
-            let m = crate::boundary::NodeAxes { node: 0, angles_deg: ang }.matrix();
-            let n = crate::boundary::NodeAxes { node: 0, angles_deg: rot_node_angles(ang) }.matrix();
+        for ang in [
+            [0.0, 0.0, 0.0],
+            [30.0, 0.0, 0.0],
+            [10.0, 20.0, 30.0],
+            [0.0, 0.0, 45.0],
+            [-15.0, 60.0, 5.0],
+        ] {
+            let m = crate::boundary::NodeAxes {
+                node: 0,
+                angles_deg: ang,
+            }
+            .matrix();
+            let n = crate::boundary::NodeAxes {
+                node: 0,
+                angles_deg: rot_node_angles(ang),
+            }
+            .matrix();
             for i in 0..3 {
                 let want = rot(m[i]);
                 for j in 0..3 {
-                    assert!((n[i][j] - want[j]).abs() < 1e-12, "{ang:?}: {n:?} vs rotated {m:?}");
+                    assert!(
+                        (n[i][j] - want[j]).abs() < 1e-12,
+                        "{ang:?}: {n:?} vs rotated {m:?}"
+                    );
                 }
             }
         }

@@ -32,77 +32,78 @@ pub fn show_model_tree(app: &mut ViewportApp, root: &mut egui::Ui) {
     // GUI optimisation round: the tree is an egui_dock tab now; its size
     // comes from the dock layout (`ui::dock`), not a side panel.
     (|ui: &mut egui::Ui| {
-            // Compact panel header: leading glyph + label + trailing Hide.
-            theme::panel_header(ui, icons::panel_left, "Tree Menu", |ui| {
-                if ui
-                    .button(tr("\u{25c0} Hide"))
-                    .on_hover_text(tr("Hide the Project panel"))
-                    .clicked()
-                {
-                    app.left_panel_collapsed = true;
-                }
-            });
-            ui.separator();
-            // MIDAS Civil NX Tree Menu tabs (Menu / Tables / Group / Works).
-            super::nx::panes::tree_tabs(app, ui);
-            ui.separator();
-            if app.tree_tab != super::nx::panes::TreeTab::Works {
-                super::nx::panes::tree_tab_body(app, ui);
-                return;
+        // Compact panel header: leading glyph + label + trailing Hide.
+        theme::panel_header(ui, icons::panel_left, "Tree Menu", |ui| {
+            if ui
+                .button(tr("\u{25c0} Hide"))
+                .on_hover_text(tr("Hide the Project panel"))
+                .clicked()
+            {
+                app.left_panel_collapsed = true;
             }
+        });
+        ui.separator();
+        // MIDAS Civil NX Tree Menu tabs (Menu / Tables / Group / Works).
+        super::nx::panes::tree_tabs(app, ui);
+        ui.separator();
+        if app.tree_tab != super::nx::panes::TreeTab::Works {
+            super::nx::panes::tree_tab_body(app, ui);
+            return;
+        }
 
-            // File controls are drawn *above* the scrolling tree so they are
-            // always visible: the tree's ScrollArea fills the remaining panel
-            // height (egui `auto_shrink([false, false])`), which would otherwise
-            // push this section below the fold and make it unreachable.
-            project_file_section(app, ui);
-            ui.separator();
-            ui.label(theme::header(tr("Model Explorer")));
+        // File controls are drawn *above* the scrolling tree so they are
+        // always visible: the tree's ScrollArea fills the remaining panel
+        // height (egui `auto_shrink([false, false])`), which would otherwise
+        // push this section below the fold and make it unreachable.
+        project_file_section(app, ui);
+        ui.separator();
+        ui.label(theme::header(tr("Model Explorer")));
 
-            let selection = app.selected.clone();
-            let mut clicked: Option<SelectionState> = None;
-            let mut dropped: Option<(viewport_poc::edit_model::MemberId, super::nx::p3::PropDrag)> = None;
-            let mut edit_prop: Option<super::nx::p3::PropDrag> = None;
+        let selection = app.selected.clone();
+        let mut clicked: Option<SelectionState> = None;
+        let mut dropped: Option<(viewport_poc::edit_model::MemberId, super::nx::p3::PropDrag)> =
+            None;
+        let mut edit_prop: Option<super::nx::p3::PropDrag> = None;
 
-            if let Some(model) = app.project.model.as_ref() {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        clicked = render_tree(ui, model, &selection, &mut dropped);
-                        edit_prop = super::nx::p3::works_properties_branch(ui, model);
-                    });
+        if let Some(model) = app.project.model.as_ref() {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    clicked = render_tree(ui, model, &selection, &mut dropped);
+                    edit_prop = super::nx::p3::works_properties_branch(ui, model);
+                });
+        } else {
+            ui.label(tr("No model loaded"));
+        }
+
+        if let Some((target, drag)) = dropped {
+            app.assign_dropped(target, drag);
+        }
+        if let Some(what) = edit_prop {
+            app.edit_prop(what);
+        }
+        // Phase P6: modifier-aware tree clicks, matching the viewport
+        // (plain = replace, Shift = toggle, Ctrl/Cmd = add).
+        if let Some(sel) = clicked {
+            let mods = ctx.input(|i| i.modifiers);
+            if mods.shift {
+                app.select_toggle(sel);
+            } else if mods.command {
+                app.select_add(sel);
             } else {
-                ui.label(tr("No model loaded"));
+                app.select_only(sel);
             }
+        }
 
-            if let Some((target, drag)) = dropped {
-                app.assign_dropped(target, drag);
-            }
-            if let Some(what) = edit_prop {
-                app.edit_prop(what);
-            }
-                        // Phase P6: modifier-aware tree clicks, matching the viewport
-            // (plain = replace, Shift = toggle, Ctrl/Cmd = add).
-            if let Some(sel) = clicked {
-                let mods = ctx.input(|i| i.modifiers);
-                if mods.shift {
-                    app.select_toggle(sel);
-                } else if mods.command {
-                    app.select_add(sel);
-                } else {
-                    app.select_only(sel);
-                }
-            }
-
-            // Publish the live panel width for layout-preset persistence
-            // (Phase P7-3 C2).  `ui.max_rect()` is the panel's *inner* rect;
-            // add the frame's inner margin back to recover the outer width.
-            let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
-            layout::publish_tree_width(
-                ctx,
-                ui.max_rect().width() + (margin.left + margin.right) as f32,
-            );
-        })(root);
+        // Publish the live panel width for layout-preset persistence
+        // (Phase P7-3 C2).  `ui.max_rect()` is the panel's *inner* rect;
+        // add the frame's inner margin back to recover the outer width.
+        let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
+        layout::publish_tree_width(
+            ctx,
+            ui.max_rect().width() + (margin.left + margin.right) as f32,
+        );
+    })(root);
 }
 
 /// Render the Model Explorer groups, returning any newly requested selection.

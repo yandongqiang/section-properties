@@ -8,8 +8,8 @@
 use section_properties::SolverSelection;
 use structural_analysis::{FrameAnalysisResult3D, FrameSolver3D};
 
-use crate::result_stats as display;
 use crate::edit_model::{ComboTerm, EditModel, LoadCaseId};
+use crate::result_stats as display;
 use nx_i18n::trf;
 
 // ── Messages ───────────────────────────────────────────────────────────
@@ -377,9 +377,7 @@ impl AnalysisResult {
                     let c = moving?.case(t.id)?;
                     Interval::range(&c.min, &c.max, t.factor)
                 }
-                DynSource::Cs => {
-                    Interval::value(&stages?.cs_cases.get(t.id as usize)?.1, t.factor)
-                }
+                DynSource::Cs => Interval::value(&stages?.cs_cases.get(t.id as usize)?.1, t.factor),
             });
         }
         let mut iv = Interval::fold(&items, kind)?;
@@ -446,8 +444,10 @@ impl AnalysisResult {
         // Plate results of a non-linear fold (envelope / SRSS) are not
         // available; a linear sum is combined exactly.
         out.shell_results = if kind == crate::loads::ComboKind::Add {
-            let v: Vec<(&[structural_analysis::ShellResult], f64)> =
-                items.iter().map(|(r, f)| (r.shell_results.as_slice(), *f)).collect();
+            let v: Vec<(&[structural_analysis::ShellResult], f64)> = items
+                .iter()
+                .map(|(r, f)| (r.shell_results.as_slice(), *f))
+                .collect();
             structural_analysis::combine_shell_results(&v)
         } else {
             Vec::new()
@@ -917,7 +917,6 @@ impl Project {
         self.last_solve_error = None;
         self.touch_result();
 
-
         // Keep the display selection valid: if the previously selected case
         // or combination no longer exists in the fresh result, fall back to
         // the first solved load case.
@@ -1173,12 +1172,14 @@ impl ResultsSummary {
     }
 }
 
-
 /// Compute a full analysis of `edit` (load cases, P-Δ, dynamics, moving
 /// load, construction stages, nonlinear cable cases, combinations) without
 /// touching any project state — so it can run on a worker thread.  Reports
 /// progress / honours cancellation through [`crate::progress::step`].
-pub fn compute_analysis(edit: &EditModel, backend: SolverBackend) -> Result<AnalysisResult, String> {
+pub fn compute_analysis(
+    edit: &EditModel,
+    backend: SolverBackend,
+) -> Result<AnalysisResult, String> {
     let revision = edit.revision();
     // Validate the load combinations up-front: a combination that
     // references a deleted load case can never be solved, and failing
@@ -1188,7 +1189,8 @@ pub fn compute_analysis(edit: &EditModel, backend: SolverBackend) -> Result<Anal
         if !missing.is_empty() {
             let ids: Vec<String> = missing.iter().map(|m| format!("#{}", m.0)).collect();
             return Err(trf!(
-                "load combination '{}' references missing load case(s): {}", "荷载组合“{}”引用了不存在的荷载工况：{}",
+                "load combination '{}' references missing load case(s): {}",
+                "荷载组合“{}”引用了不存在的荷载工况：{}",
                 combo.name,
                 ids.join(", ")
             ));
@@ -1199,7 +1201,8 @@ pub fn compute_analysis(edit: &EditModel, backend: SolverBackend) -> Result<Anal
             .is_some_and(|e| !e.sub.is_empty() || !e.dyn_terms.is_empty());
         if combo.terms.is_empty() && !has_sub {
             return Err(trf!(
-                "load combination '{}' has no terms defined", "荷载组合“{}”未定义任何组合项",
+                "load combination '{}' has no terms defined",
+                "荷载组合“{}”未定义任何组合项",
                 combo.name
             ));
         }
@@ -1227,12 +1230,13 @@ pub fn compute_analysis(edit: &EditModel, backend: SolverBackend) -> Result<Anal
         let frame_model = edit
             .to_frame_model_for_case(case.id)
             .map_err(|e| e.message())?;
-        let solve = |fm: &structural_analysis::FrameModel3D| -> Result<FrameAnalysisResult3D, String> {
-            let mut solver = FrameSolver3D::from_model_with_axial(fm, axial.as_deref())
-                .map_err(|e| format!("{e}"))?;
-            solver.set_solver(backend.to_selection());
-            solver.solve().map_err(|e| format!("{e}"))
-        };
+        let solve =
+            |fm: &structural_analysis::FrameModel3D| -> Result<FrameAnalysisResult3D, String> {
+                let mut solver = FrameSolver3D::from_model_with_axial(fm, axial.as_deref())
+                    .map_err(|e| format!("{e}"))?;
+                solver.set_solver(backend.to_selection());
+                solver.solve().map_err(|e| format!("{e}"))
+            };
         let mut result = solve(&frame_model)?;
         if tension_only {
             // P10: tension-only iteration of the linear analysis (Civil
@@ -1259,10 +1263,16 @@ pub fn compute_analysis(edit: &EditModel, backend: SolverBackend) -> Result<Anal
                 slack = next;
                 let mut fm = frame_model.clone();
                 for &mi in &slack {
-                    fm.scale_member_moduli(mi, lin.slack_factor).map_err(|e| format!("{e}"))?;
+                    fm.scale_member_moduli(mi, lin.slack_factor)
+                        .map_err(|e| format!("{e}"))?;
                 }
                 let r = solve(&fm)?;
-                let du: f64 = r.displacements.iter().zip(&result.displacements).map(|(a, b)| (a - b) * (a - b)).sum();
+                let du: f64 = r
+                    .displacements
+                    .iter()
+                    .zip(&result.displacements)
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum();
                 let uu: f64 = r.displacements.iter().map(|a| a * a).sum();
                 result = r;
                 // Displacement error norm (Civil NX convergence measure).
@@ -1277,13 +1287,15 @@ pub fn compute_analysis(edit: &EditModel, backend: SolverBackend) -> Result<Anal
                 .filter(|(_, mi, _)| slack.contains(mi))
                 .map(|(m, _, _)| m)
                 .collect();
-            cable_linear.tension_only.push(crate::cable::TensionOnlyCase {
-                case: case.id.0,
-                name: case.name.clone(),
-                iterations: it,
-                slack: ids,
-                converged,
-            });
+            cable_linear
+                .tension_only
+                .push(crate::cable::TensionOnlyCase {
+                    case: case.id.0,
+                    name: case.name.clone(),
+                    iterations: it,
+                    slack: ids,
+                    converged,
+                });
         }
         cases.push(CaseResult {
             case: case.id,
@@ -1341,9 +1353,8 @@ pub fn compute_analysis(edit: &EditModel, backend: SolverBackend) -> Result<Anal
             .ok_or_else(err)?;
             (hi, Some(lo))
         } else {
-            let r =
-                AnalysisResult::combine_kind(&cases, &combinations, &combo.terms, sub, kind)
-                    .ok_or_else(err)?;
+            let r = AnalysisResult::combine_kind(&cases, &combinations, &combo.terms, sub, kind)
+                .ok_or_else(err)?;
             (r, None)
         };
         combinations.push(ComboResult {
@@ -1366,7 +1377,12 @@ pub fn compute_analysis(edit: &EditModel, backend: SolverBackend) -> Result<Anal
             .cases
             .iter()
             .map(|c| (c.name.clone(), pt(c.case), &c.result))
-            .chain(result.combinations.iter().map(|c| (format!("Combo {}", c.name), false, &c.result)));
+            .chain(
+                result
+                    .combinations
+                    .iter()
+                    .map(|c| (format!("Combo {}", c.name), false, &c.result)),
+            );
         for (name, is_pt, r) in sets {
             let list = edit.compressed_cables(r);
             if list.is_empty() {
@@ -1447,7 +1463,14 @@ mod tests {
         p.solve().unwrap();
         let rev = p.model.as_ref().unwrap().revision();
         let solved = p.analysis.as_ref().unwrap().solved_revision();
-        let n = p.analysis.as_ref().unwrap().stages.as_ref().unwrap().n_steps() as u32;
+        let n = p
+            .analysis
+            .as_ref()
+            .unwrap()
+            .stages
+            .as_ref()
+            .unwrap()
+            .n_steps() as u32;
         assert!(n > 2);
         for id in [0, n / 2, n - 1] {
             p.set_active_dynamic(ActiveResult::Stage, id);
@@ -1460,7 +1483,13 @@ mod tests {
             let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
             assert_eq!(bits(&slider.displacements), bits(&dialog.displacements));
             assert_eq!(bits(&slider.reactions), bits(&dialog.reactions));
-            let ef = |r: &FrameAnalysisResult3D| r.member_end_forces.iter().flatten().map(|x| x.to_bits()).collect::<Vec<_>>();
+            let ef = |r: &FrameAnalysisResult3D| {
+                r.member_end_forces
+                    .iter()
+                    .flatten()
+                    .map(|x| x.to_bits())
+                    .collect::<Vec<_>>()
+            };
             assert_eq!(ef(slider), ef(&dialog));
         }
         // Increment / Final are display variants of the same solve.

@@ -19,8 +19,8 @@ use super::super::theme;
 use super::p2::fmt_num;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// Cable Force Tuning state.
 #[derive(Debug, Clone)]
@@ -86,12 +86,17 @@ impl ViewportApp {
     /// Install a backward-analysis output (sync run or background job) with
     /// its warnings.
     pub(crate) fn apply_backward_output(&mut self, out: viewport_poc::backward::BackwardOutput) {
-        let Some(rev) = self.project.model.as_ref().map(|m| m.revision()) else { return };
+        let Some(rev) = self.project.model.as_ref().map(|m| m.revision()) else {
+            return;
+        };
         if let Some(w) = out.lsq_warning() {
             self.messages.push(AppMessage::warning(w));
         }
         if let Some((n, ng)) = out.check_counts().filter(|c| c.1 > 0) {
-            self.messages.push(AppMessage::warning(trf!("Backward CS: cable force limit check — {ng} of {n} cables NG (T > fpk·A/K)", "倒拆：索力限值检查——{ng} 项 NG，共 {n} 根索（T > fpk·A/K）")));
+            self.messages.push(AppMessage::warning(trf!(
+                "Backward CS: cable force limit check — {ng} of {n} cables NG (T > fpk·A/K)",
+                "倒拆：索力限值检查——{ng} 项 NG，共 {n} 根索（T > fpk·A/K）"
+            )));
         }
         if out.bounded && !out.at_bound.is_empty() {
             self.messages.push(AppMessage::warning(trf!(
@@ -110,7 +115,8 @@ impl ViewportApp {
             self.after_analysis(crate::ui::jobs::Followup::OpenTuning(ulf));
             return;
         }
-        let (Some(model), Some(an)) = (self.project.model.as_ref(), self.project.analysis.as_ref()) else {
+        let (Some(model), Some(an)) = (self.project.model.as_ref(), self.project.analysis.as_ref())
+        else {
             return;
         };
         let Some(def) = model.cable().ulf.get(ulf).cloned() else {
@@ -134,7 +140,10 @@ impl ViewportApp {
                 });
                 self.p10b.error = None;
             }
-            Err(e) => self.messages.push(AppMessage::error(trf!("Cable Force Tuning: {e}", "索力调整：{e}"))),
+            Err(e) => self.messages.push(AppMessage::error(trf!(
+                "Cable Force Tuning: {e}",
+                "索力调整：{e}"
+            ))),
         }
     }
 }
@@ -146,7 +155,9 @@ fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
 }
 
 fn case_name(model: &viewport_poc::edit_model::EditModel, c: u32) -> String {
-    model.load_case(LoadCaseId(c)).map_or(format!("#{c}"), |x| x.name.clone())
+    model
+        .load_case(LoadCaseId(c))
+        .map_or(format!("#{c}"), |x| x.name.clone())
 }
 
 #[derive(Default)]
@@ -168,7 +179,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if app.p10b.backward_open {
         let mut open = true;
         let mut d = app.p10b.draft.clone();
-        let cur = app.p10b.backward.as_ref().filter(|(r, _)| *r == rev).map(|(_, o)| o);
+        let cur = app
+            .p10b
+            .backward
+            .as_ref()
+            .filter(|(r, _)| *r == rev)
+            .map(|(_, o)| o);
         let mut win = egui::Window::new(tr("Backward Construction Stage Analysis"))
             .id(egui::Id::unique("nx_p10b_backward"))
             .resizable(false)
@@ -542,8 +558,16 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             app.p10b.error = Some(e);
             return;
         }
-        let changed = app.project.model.as_ref().is_some_and(|m| *m.cable_install() != d);
-        if changed && !app.commit_prop("Backward CS settings".into(), |m| m.edit_loads(|l| l.stage.cable_install = d)) {
+        let changed = app
+            .project
+            .model
+            .as_ref()
+            .is_some_and(|m| *m.cable_install() != d);
+        if changed
+            && !app.commit_prop("Backward CS settings".into(), |m| {
+                m.edit_loads(|l| l.stage.cable_install = d)
+            })
+        {
             app.p10b.error = Some("invalid input — see messages".into());
             return;
         }
@@ -555,15 +579,28 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         app.start_job(crate::ui::jobs::JobKind::Backward);
     }
     if let Some(method) = act.apply {
-        if app.p10b.backward.as_ref().map(|b| b.0) != app.project.model.as_ref().map(|m| m.revision()) {
+        if app.p10b.backward.as_ref().map(|b| b.0)
+            != app.project.model.as_ref().map(|m| m.revision())
+        {
             // Applying needs a current backward result: compute it in the
             // background first (the user applies once it is done).
-            app.p10b.error = Some(tr("Run the backward analysis first (it runs in the background); then apply.").into());
+            app.p10b.error = Some(
+                tr("Run the backward analysis first (it runs in the background); then apply.")
+                    .into(),
+            );
             app.start_job(crate::ui::jobs::JobKind::Backward);
             return;
         }
         if let Some((_, out)) = app.p10b.backward.clone() {
-            let label = trf!("Backward CS: {} in forward CS", "倒拆施工阶段：正装施工阶段中使用{}", if method == 1 { "installation tensions" } else { "unstressed lengths" });
+            let label = trf!(
+                "Backward CS: {} in forward CS",
+                "倒拆施工阶段：正装施工阶段中使用{}",
+                if method == 1 {
+                    "installation tensions"
+                } else {
+                    "unstressed lengths"
+                }
+            );
             if app.commit_prop(label, |m| m.apply_backward(&out, method)) {
                 if let Some(m) = app.project.model.as_ref() {
                     app.p10b.draft = m.cable_install().clone();
@@ -573,28 +610,49 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         }
     }
     if act.tune_combo || act.tune_apply {
-        let Some(t) = app.p10b.tuning.clone() else { return };
-        let Some(model) = app.project.model.as_ref() else { return };
+        let Some(t) = app.p10b.tuning.clone() else {
+            return;
+        };
+        let Some(model) = app.project.model.as_ref() else {
+            return;
+        };
         let out = model.tuned_outcome(&t.def, &t.inf, &t.x);
         if act.tune_combo {
             let mut id = None;
-            app.commit_prop(trf!("Cable Force Tuning '{}': combination", "索力调整 '{}'：组合", t.def.name), |m| {
-                id = Some(m.ulf_combination(&t.def, &out)?);
-                Ok(())
-            });
+            app.commit_prop(
+                trf!(
+                    "Cable Force Tuning '{}': combination",
+                    "索力调整 '{}'：组合",
+                    t.def.name
+                ),
+                |m| {
+                    id = Some(m.ulf_combination(&t.def, &out)?);
+                    Ok(())
+                },
+            );
             app.run_solve();
             if let Some(id) = id {
                 app.project.set_active_combination(id);
             }
         } else {
-            app.commit_prop(trf!("Cable Force Tuning '{}': pretension loads", "索力调整 '{}'：初拉力荷载", t.def.name), |m| m.apply_ulf_to_pretensions(&out));
+            app.commit_prop(
+                trf!(
+                    "Cable Force Tuning '{}': pretension loads",
+                    "索力调整 '{}'：初拉力荷载",
+                    t.def.name
+                ),
+                |m| m.apply_ulf_to_pretensions(&out),
+            );
             app.p10b.tuning = None;
         }
     }
 }
 
 /// Tables: backward cable installation, pre-camber, residuals, tuning.
-pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (Vec<String>, Vec<Vec<String>>) {
+pub(crate) fn result_rows(
+    app: &ViewportApp,
+    kind: super::panes::TableKind,
+) -> (Vec<String>, Vec<Vec<String>>) {
     use super::panes::TableKind as T;
     let s = |t: &str| viewport_poc::i18n::trs(t).to_string();
     let Some(model) = app.project.model.as_ref() else {
@@ -606,7 +664,16 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
         };
         let v = t.inf.eval(&t.x);
         let mut rows: Vec<Vec<String>> = (0..t.x.len())
-            .map(|k| vec![s("factor"), case_name(model, t.def.unknowns[k]), format!("{:.6}", t.solved[k]), format!("{:.6}", t.x[k]), String::new(), String::new()])
+            .map(|k| {
+                vec![
+                    s("factor"),
+                    case_name(model, t.def.unknowns[k]),
+                    format!("{:.6}", t.solved[k]),
+                    format!("{:.6}", t.x[k]),
+                    String::new(),
+                    String::new(),
+                ]
+            })
             .collect();
         for i in 0..v.len() {
             let row: Vec<String> = t.inf.coeffs[i].iter().map(|c| format!("{c:.3e}")).collect();
@@ -616,21 +683,63 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                 format!("{:.6e}", t.inf.base[i]),
                 format!("{:.6e}", v[i]),
                 t.inf.bound_text(i),
-                trf!("{} | influence [{}]", "{} | 影响值 [{}]", if t.inf.ok(i, &t.x) { "OK" } else { "NG" }, row.join(", ")),
+                trf!(
+                    "{} | influence [{}]",
+                    "{} | 影响值 [{}]",
+                    if t.inf.ok(i, &t.x) { "OK" } else { "NG" },
+                    row.join(", ")
+                ),
             ]);
         }
-        return (["Kind", "Item", "ULF x / base", "Tuned", "Bound", "Status / influence row"].map(s).to_vec(), rows);
+        return (
+            [
+                "Kind",
+                "Item",
+                "ULF x / base",
+                "Tuned",
+                "Bound",
+                "Status / influence row",
+            ]
+            .map(s)
+            .to_vec(),
+            rows,
+        );
     }
     let rev = model.revision();
     let Some((_, o)) = app.p10b.backward.as_ref().filter(|(r, _)| *r == rev) else {
-        return (vec![s("(no current backward result — Backward Construction Stage Analysis › Run)")], Vec::new());
+        return (
+            vec![s(
+                "(no current backward result — Backward Construction Stage Analysis › Run)",
+            )],
+            Vec::new(),
+        );
     };
     match kind {
         T::BackwardCable => {
-            let mut head = ["Stage", "Elem", "Backward T (N)", "Installation T (N)", "Target final (N)", "Forward final (N)", "Rel. error", "L0 (m)"].map(s).to_vec();
+            let mut head = [
+                "Stage",
+                "Elem",
+                "Backward T (N)",
+                "Installation T (N)",
+                "Target final (N)",
+                "Forward final (N)",
+                "Rel. error",
+                "L0 (m)",
+            ]
+            .map(s)
+            .to_vec();
             if o.check.is_some() {
                 head.extend(
-                    ["Max erection T (N)", "T allow constr. (N)", "Install / allow", "Erection / allow", "T allow service (N)", "Final / allow", "Limit"].map(s),
+                    [
+                        "Max erection T (N)",
+                        "T allow constr. (N)",
+                        "Install / allow",
+                        "Erection / allow",
+                        "T allow service (N)",
+                        "Final / allow",
+                        "Limit",
+                    ]
+                    .map(s),
                 );
             }
             let rows = o
@@ -644,7 +753,10 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                         fmt_num(r.install),
                         fmt_num(r.target),
                         fmt_num(r.forward),
-                        format!("{:.2e}", (r.forward - r.target).abs() / r.target.abs().max(1e-300)),
+                        format!(
+                            "{:.2e}",
+                            (r.forward - r.target).abs() / r.target.abs().max(1e-300)
+                        ),
                         format!("{:.6}", r.l0),
                     ];
                     if let Some(c) = o.check {
@@ -656,7 +768,12 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
                             format!("{:.3}", k.r_erection),
                             fmt_num(k.allow_s),
                             format!("{:.3}", k.r_final),
-                            s(if k.ok() { "OK" } else { "NG" }) + if o.at_bound.contains(&r.member) { " (at limit)" } else { "" },
+                            s(if k.ok() { "OK" } else { "NG" })
+                                + if o.at_bound.contains(&r.member) {
+                                    " (at limit)"
+                                } else {
+                                    ""
+                                },
                         ]);
                     }
                     v
@@ -665,15 +782,34 @@ pub(crate) fn result_rows(app: &ViewportApp, kind: super::panes::TableKind) -> (
             (head, rows)
         }
         T::BackwardCamber => (
-            ["Node", "Installed in", "dx (m)", "dy (m)", "dz (m)"].map(s).to_vec(),
+            ["Node", "Installed in", "dx (m)", "dy (m)", "dz (m)"]
+                .map(s)
+                .to_vec(),
             o.camber
                 .iter()
-                .map(|(n, st, d)| vec![n.to_string(), st.clone(), format!("{:.6}", d[0]), format!("{:.6}", d[1]), format!("{:.6}", d[2])])
+                .map(|(n, st, d)| {
+                    vec![
+                        n.to_string(),
+                        st.clone(),
+                        format!("{:.6}", d[0]),
+                        format!("{:.6}", d[1]),
+                        format!("{:.6}", d[2]),
+                    ]
+                })
                 .collect(),
         ),
         T::BackwardResidual => (
-            ["Stage", "Max |member end force| (N, N·m)", "Max |reaction| (N, N·m)"].map(s).to_vec(),
-            o.residuals.iter().map(|(n, a, b)| vec![n.clone(), fmt_num(*a), fmt_num(*b)]).collect(),
+            [
+                "Stage",
+                "Max |member end force| (N, N·m)",
+                "Max |reaction| (N, N·m)",
+            ]
+            .map(s)
+            .to_vec(),
+            o.residuals
+                .iter()
+                .map(|(n, a, b)| vec![n.clone(), fmt_num(*a), fmt_num(*b)])
+                .collect(),
         ),
         _ => (Vec::new(), Vec::new()),
     }

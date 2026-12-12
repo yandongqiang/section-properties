@@ -7,14 +7,14 @@
 //! `structural_model::select`; this module only collects input and combines
 //! the hits into the selection (replace / add / remove).
 
-use crate::ui::dock::DockableWindow;
 use crate::ViewportApp;
+use crate::ui::dock::DockableWindow;
 use egui;
 use structural_model::select::{self as sel, CoordPlane, Matched, Plane, PropertyFilter};
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::edit_model::NodeId;
 use viewport_poc::i18n::{tr, trs};
-use viewport_poc::plate::{PlateKind, DEFAULT_THICKNESS};
+use viewport_poc::plate::{DEFAULT_THICKNESS, PlateKind};
 use viewport_poc::properties::{MaterialId, SectionId};
 use viewport_poc::selection::{CombineMode, PlateId, ScreenRegion, SelectionState};
 use viewport_poc::trf;
@@ -48,8 +48,13 @@ pub enum SelectTool {
 
 impl SelectTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [SelectTool; 5] =
-        [SelectTool::Polygon, SelectTool::ById, SelectTool::ByProperty, SelectTool::ByPlane, SelectTool::Invert];
+    pub const ALL: [SelectTool; 5] = [
+        SelectTool::Polygon,
+        SelectTool::ById,
+        SelectTool::ByProperty,
+        SelectTool::ByPlane,
+        SelectTool::Invert,
+    ];
     pub const fn label(self) -> &'static str {
         match self {
             SelectTool::Polygon => "Select Polygon",
@@ -95,8 +100,13 @@ pub enum PropKind {
 }
 
 impl PropKind {
-    pub const ALL: [PropKind; 5] =
-        [PropKind::Material, PropKind::Section, PropKind::StructureGroup, PropKind::BoundaryGroup, PropKind::PlateThickness];
+    pub const ALL: [PropKind; 5] = [
+        PropKind::Material,
+        PropKind::Section,
+        PropKind::StructureGroup,
+        PropKind::BoundaryGroup,
+        PropKind::PlateThickness,
+    ];
     pub const fn label(self) -> &'static str {
         match self {
             PropKind::Material => "Material (members + plates)",
@@ -185,7 +195,11 @@ impl SelectUi {
 fn matched_states(m: Matched) -> Vec<SelectionState> {
     let mut v: Vec<SelectionState> = m.nodes.into_iter().map(SelectionState::Node).collect();
     v.extend(m.members.into_iter().map(SelectionState::Member));
-    v.extend(m.plates.into_iter().map(|p| SelectionState::Plate(PlateId(p))));
+    v.extend(
+        m.plates
+            .into_iter()
+            .map(|p| SelectionState::Plate(PlateId(p))),
+    );
     v
 }
 
@@ -256,14 +270,20 @@ impl ViewportApp {
         };
         match ScreenRegion::polygon(poly.pts) {
             Some(region) => self.region_select(&region, screen, mode),
-            None => self.messages.push(AppMessage::warning(tr("Polygon select needs at least 3 vertices — cancelled."))),
+            None => self.messages.push(AppMessage::warning(tr(
+                "Polygon select needs at least 3 vertices — cancelled.",
+            ))),
         }
     }
 
     fn apply_by_id(&mut self, d: &ByIdDraft) -> Result<String, String> {
         let parse = |s: &str| sel::parse_id_list(s).map_err(|e| e.message());
         let (n, e, p) = (parse(&d.nodes)?, parse(&d.members)?, parse(&d.plates)?);
-        let m = self.project.model.as_ref().ok_or_else(|| tr("No model loaded").to_string())?;
+        let m = self
+            .project
+            .model
+            .as_ref()
+            .ok_or_else(|| tr("No model loaded").to_string())?;
         let r = sel::by_ids(m, &n, &e, &p);
         let mut msg = summary(&r.matched);
         let missing = r.missing_nodes.len() + r.missing_members.len() + r.missing_plates.len();
@@ -275,10 +295,18 @@ impl ViewportApp {
                 (&r.missing_plates, "plates", "板"),
             ] {
                 if !ids.is_empty() {
-                    parts.push(format!("{} {}", if viewport_poc::i18n::is_zh() { zh } else { en }, sel::format_id_list(ids)));
+                    parts.push(format!(
+                        "{} {}",
+                        if viewport_poc::i18n::is_zh() { zh } else { en },
+                        sel::format_id_list(ids)
+                    ));
                 }
             }
-            msg.push_str(&trf!("; not in the model: {}", "；模型中不存在：{}", parts.join(", ")));
+            msg.push_str(&trf!(
+                "; not in the model: {}",
+                "；模型中不存在：{}",
+                parts.join(", ")
+            ));
         }
         self.apply_selection_hits(d.mode, matched_states(r.matched));
         Ok(msg)
@@ -287,15 +315,25 @@ impl ViewportApp {
     fn apply_by_prop(&mut self, d: &ByPropDraft) -> Result<String, String> {
         let f = match d.kind {
             PropKind::Material => PropertyFilter::Material(d.material),
-            PropKind::Section => PropertyFilter::Section(d.section.ok_or_else(|| tr("Choose a section").to_string())?),
+            PropKind::Section => PropertyFilter::Section(
+                d.section
+                    .ok_or_else(|| tr("Choose a section").to_string())?,
+            ),
             PropKind::StructureGroup | PropKind::BoundaryGroup if d.group.is_empty() => {
                 return Err(tr("Choose a group").to_string());
             }
             PropKind::StructureGroup => PropertyFilter::StructureGroup(d.group.clone()),
             PropKind::BoundaryGroup => PropertyFilter::BoundaryGroup(d.group.clone()),
-            PropKind::PlateThickness => PropertyFilter::PlateThickness { thickness: d.thickness, tol: d.tol },
+            PropKind::PlateThickness => PropertyFilter::PlateThickness {
+                thickness: d.thickness,
+                tol: d.tol,
+            },
         };
-        let m = self.project.model.as_ref().ok_or_else(|| tr("No model loaded").to_string())?;
+        let m = self
+            .project
+            .model
+            .as_ref()
+            .ok_or_else(|| tr("No model loaded").to_string())?;
         let r = sel::by_property(m, &f);
         let msg = summary(&r);
         self.apply_selection_hits(d.mode, matched_states(r));
@@ -303,17 +341,30 @@ impl ViewportApp {
     }
 
     fn apply_by_plane(&mut self, d: &ByPlaneDraft) -> Result<String, String> {
-        let m = self.project.model.as_ref().ok_or_else(|| tr("No model loaded").to_string())?;
+        let m = self
+            .project
+            .model
+            .as_ref()
+            .ok_or_else(|| tr("No model loaded").to_string())?;
         let plane = match d.def {
             PlaneDef::Coordinate => Plane::coord(d.plane, d.offset),
             PlaneDef::ThreeNodes => {
                 let mut p = [[0.0; 3]; 3];
                 for (k, t) in d.nodes.iter().enumerate() {
-                    let id: u32 = t.trim().parse().map_err(|_| trf!("node {}: enter a node number", "节点 {}：请输入节点号", k + 1))?;
-                    let n = m.node(NodeId(id)).ok_or_else(|| trf!("node {} does not exist", "节点 {} 不存在", id))?;
+                    let id: u32 = t.trim().parse().map_err(|_| {
+                        trf!(
+                            "node {}: enter a node number",
+                            "节点 {}：请输入节点号",
+                            k + 1
+                        )
+                    })?;
+                    let n = m
+                        .node(NodeId(id))
+                        .ok_or_else(|| trf!("node {} does not exist", "节点 {} 不存在", id))?;
                     p[k] = [n.x, n.y, n.z];
                 }
-                Plane::through(p[0], p[1], p[2]).map_err(|_| tr("The three nodes are collinear — no plane").to_string())?
+                Plane::through(p[0], p[1], p[2])
+                    .map_err(|_| tr("The three nodes are collinear — no plane").to_string())?
             }
         };
         let mut r = sel::on_plane(m, &plane, d.tol);
@@ -335,7 +386,9 @@ impl ViewportApp {
     /// menu, double-click).
     pub(crate) fn open_plate_props_for(&mut self, ids: &[u32]) {
         self.open_plate_tool(super::plate::PlateTool::Properties);
-        let first = ids.first().and_then(|&id| self.project.model.as_ref()?.plates().plate(id).cloned());
+        let first = ids
+            .first()
+            .and_then(|&id| self.project.model.as_ref()?.plates().plate(id).cloned());
         if let Some(d) = self.plates_ui.draft.as_mut() {
             d.ids_text = sel::format_id_list(ids);
             if let Some(p) = first {
@@ -403,101 +456,144 @@ fn footer(ui: &mut egui::Ui) -> (bool, bool) {
 }
 
 fn by_id_ui(ui: &mut egui::Ui, d: &mut ByIdDraft, app: &ViewportApp) {
-    let Some(m) = app.project.model.as_ref() else { return };
+    let Some(m) = app.project.model.as_ref() else {
+        return;
+    };
     ui.label(theme::small(tr(
         "Numbers and ranges separated by commas or blanks, e.g. 1,3,5-9 · 10to20 · 1to9by2. Leave a field empty to skip it.",
     )));
-    egui::Grid::new("sel_by_id").num_columns(3).striped(true).show(ui, |ui| {
-        let rows: [(&str, &mut String, usize); 3] = [
-            ("Nodes", &mut d.nodes, m.nodes().len()),
-            ("Elements", &mut d.members, m.members().len()),
-            ("Plates", &mut d.plates, m.plates().plates.len()),
-        ];
-        for (label, text, n) in rows {
-            ui.label(trs(label));
-            ui.add_sized([220.0, 20.0], egui::TextEdit::singleline(text).hint_text("1,3,5-9"));
-            ui.label(theme::small(trf!("{} in the model", "模型中共 {} 个", n)));
-            ui.end_row();
-        }
-    });
+    egui::Grid::new("sel_by_id")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            let rows: [(&str, &mut String, usize); 3] = [
+                ("Nodes", &mut d.nodes, m.nodes().len()),
+                ("Elements", &mut d.members, m.members().len()),
+                ("Plates", &mut d.plates, m.plates().plates.len()),
+            ];
+            for (label, text, n) in rows {
+                ui.label(trs(label));
+                ui.add_sized(
+                    [220.0, 20.0],
+                    egui::TextEdit::singleline(text).hint_text("1,3,5-9"),
+                );
+                ui.label(theme::small(trf!("{} in the model", "模型中共 {} 个", n)));
+                ui.end_row();
+            }
+        });
     mode_row(ui, &mut d.mode);
 }
 
 fn by_prop_ui(ui: &mut egui::Ui, d: &mut ByPropDraft, app: &ViewportApp, units: UnitSystem) {
-    let Some(m) = app.project.model.as_ref() else { return };
-    egui::Grid::new("sel_by_prop").num_columns(3).striped(true).show(ui, |ui| {
-        ui.label(tr("Select by"));
-        egui::ComboBox::from_id_salt("sel_prop_kind").selected_text(trs(d.kind.label())).show_ui(ui, |ui| {
-            for k in PropKind::ALL {
-                ui.selectable_value(&mut d.kind, k, trs(k.label()));
+    let Some(m) = app.project.model.as_ref() else {
+        return;
+    };
+    egui::Grid::new("sel_by_prop")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.label(tr("Select by"));
+            egui::ComboBox::from_id_salt("sel_prop_kind")
+                .selected_text(trs(d.kind.label()))
+                .show_ui(ui, |ui| {
+                    for k in PropKind::ALL {
+                        ui.selectable_value(&mut d.kind, k, trs(k.label()));
+                    }
+                });
+            ui.label("");
+            ui.end_row();
+            match d.kind {
+                PropKind::Material => {
+                    ui.label(tr("Material"));
+                    let cur = d
+                        .material
+                        .and_then(|id| m.materials().iter().find(|x| x.id == id))
+                        .map(|x| x.name.clone());
+                    egui::ComboBox::from_id_salt("sel_prop_mat")
+                        .selected_text(cur.unwrap_or_else(|| tr("(none assigned)").to_string()))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut d.material, None, tr("(none assigned)"));
+                            for x in m.materials() {
+                                ui.selectable_value(&mut d.material, Some(x.id), &x.name);
+                            }
+                        });
+                    ui.label("");
+                    ui.end_row();
+                }
+                PropKind::Section => {
+                    ui.label(tr("Section"));
+                    let cur = d
+                        .section
+                        .and_then(|id| m.sections().iter().find(|x| x.id == id))
+                        .map(|x| x.name.clone());
+                    egui::ComboBox::from_id_salt("sel_prop_sec")
+                        .selected_text(cur.unwrap_or_else(|| tr("(choose)").to_string()))
+                        .show_ui(ui, |ui| {
+                            for x in m.sections() {
+                                ui.selectable_value(&mut d.section, Some(x.id), &x.name);
+                            }
+                        });
+                    ui.label("");
+                    ui.end_row();
+                }
+                PropKind::StructureGroup | PropKind::BoundaryGroup => {
+                    let cs = m.construction();
+                    let groups = if d.kind == PropKind::StructureGroup {
+                        &cs.structure_groups
+                    } else {
+                        &cs.boundary_groups
+                    };
+                    ui.label(tr("Group"));
+                    let text = if d.group.is_empty() {
+                        tr("(choose)").to_string()
+                    } else {
+                        d.group.clone()
+                    };
+                    egui::ComboBox::from_id_salt("sel_prop_grp")
+                        .selected_text(text)
+                        .show_ui(ui, |ui| {
+                            for g in groups {
+                                ui.selectable_value(&mut d.group, g.name.clone(), &g.name);
+                            }
+                        });
+                    ui.label(theme::small(trf!("{} group(s)", "{} 个组", groups.len())));
+                    ui.end_row();
+                }
+                PropKind::PlateThickness => {
+                    ui.label(tr("Thickness"));
+                    ui.add(
+                        unit_drag(&mut d.thickness, units, Quantity::Length)
+                            .speed(0.001 * units.factor(Quantity::Length))
+                            .range(0.0..=100.0),
+                    );
+                    let list = sel::plate_thicknesses(m);
+                    ui.menu_button(tr("From model…"), |ui| {
+                        for t in list {
+                            let l = format!(
+                                "{} {}",
+                                fmt_num(units.to_display(Quantity::Length, t)),
+                                units.label(Quantity::Length)
+                            );
+                            if ui.button(l).clicked() {
+                                d.thickness = t;
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(tr("Tolerance"));
+                    ui.add(
+                        unit_drag(&mut d.tol, units, Quantity::Length)
+                            .speed(1e-5 * units.factor(Quantity::Length))
+                            .range(0.0..=1.0),
+                    );
+                    if reset_btn(ui, d.tol != DEFAULT_THICKNESS_TOL) {
+                        d.tol = DEFAULT_THICKNESS_TOL;
+                    }
+                    ui.end_row();
+                }
             }
         });
-        ui.label("");
-        ui.end_row();
-        match d.kind {
-            PropKind::Material => {
-                ui.label(tr("Material"));
-                let cur = d.material.and_then(|id| m.materials().iter().find(|x| x.id == id)).map(|x| x.name.clone());
-                egui::ComboBox::from_id_salt("sel_prop_mat")
-                    .selected_text(cur.unwrap_or_else(|| tr("(none assigned)").to_string()))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut d.material, None, tr("(none assigned)"));
-                        for x in m.materials() {
-                            ui.selectable_value(&mut d.material, Some(x.id), &x.name);
-                        }
-                    });
-                ui.label("");
-                ui.end_row();
-            }
-            PropKind::Section => {
-                ui.label(tr("Section"));
-                let cur = d.section.and_then(|id| m.sections().iter().find(|x| x.id == id)).map(|x| x.name.clone());
-                egui::ComboBox::from_id_salt("sel_prop_sec")
-                    .selected_text(cur.unwrap_or_else(|| tr("(choose)").to_string()))
-                    .show_ui(ui, |ui| {
-                        for x in m.sections() {
-                            ui.selectable_value(&mut d.section, Some(x.id), &x.name);
-                        }
-                    });
-                ui.label("");
-                ui.end_row();
-            }
-            PropKind::StructureGroup | PropKind::BoundaryGroup => {
-                let cs = m.construction();
-                let groups = if d.kind == PropKind::StructureGroup { &cs.structure_groups } else { &cs.boundary_groups };
-                ui.label(tr("Group"));
-                let text = if d.group.is_empty() { tr("(choose)").to_string() } else { d.group.clone() };
-                egui::ComboBox::from_id_salt("sel_prop_grp").selected_text(text).show_ui(ui, |ui| {
-                    for g in groups {
-                        ui.selectable_value(&mut d.group, g.name.clone(), &g.name);
-                    }
-                });
-                ui.label(theme::small(trf!("{} group(s)", "{} 个组", groups.len())));
-                ui.end_row();
-            }
-            PropKind::PlateThickness => {
-                ui.label(tr("Thickness"));
-                ui.add(unit_drag(&mut d.thickness, units, Quantity::Length).speed(0.001 * units.factor(Quantity::Length)).range(0.0..=100.0));
-                let list = sel::plate_thicknesses(m);
-                ui.menu_button(tr("From model…"), |ui| {
-                    for t in list {
-                        let l = format!("{} {}", fmt_num(units.to_display(Quantity::Length, t)), units.label(Quantity::Length));
-                        if ui.button(l).clicked() {
-                            d.thickness = t;
-                            ui.close();
-                        }
-                    }
-                });
-                ui.end_row();
-                ui.label(tr("Tolerance"));
-                ui.add(unit_drag(&mut d.tol, units, Quantity::Length).speed(1e-5 * units.factor(Quantity::Length)).range(0.0..=1.0));
-                if reset_btn(ui, d.tol != DEFAULT_THICKNESS_TOL) {
-                    d.tol = DEFAULT_THICKNESS_TOL;
-                }
-                ui.end_row();
-            }
-        }
-    });
     if d.kind == PropKind::StructureGroup {
         ui.label(theme::small(tr("Structure groups list beam / truss / cable elements (Construction Stage › Define Groups).")));
     }
@@ -512,54 +608,69 @@ fn by_plane_ui(ui: &mut egui::Ui, d: &mut ByPlaneDraft, app: &ViewportApp, units
         ui.radio_value(&mut d.def, PlaneDef::Coordinate, tr("Coordinate plane"));
         ui.radio_value(&mut d.def, PlaneDef::ThreeNodes, tr("Through 3 nodes"));
     });
-    egui::Grid::new("sel_by_plane").num_columns(3).striped(true).show(ui, |ui| {
-        match d.def {
-            PlaneDef::Coordinate => {
-                ui.label(tr("Plane"));
-                egui::ComboBox::from_id_salt("sel_plane_kind").selected_text(trs(d.plane.label())).show_ui(ui, |ui| {
-                    for p in CoordPlane::ALL {
-                        ui.selectable_value(&mut d.plane, p, trs(p.label()));
+    egui::Grid::new("sel_by_plane")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            match d.def {
+                PlaneDef::Coordinate => {
+                    ui.label(tr("Plane"));
+                    egui::ComboBox::from_id_salt("sel_plane_kind")
+                        .selected_text(trs(d.plane.label()))
+                        .show_ui(ui, |ui| {
+                            for p in CoordPlane::ALL {
+                                ui.selectable_value(&mut d.plane, p, trs(p.label()));
+                            }
+                        });
+                    ui.label("");
+                    ui.end_row();
+                    ui.label(tr("Offset (global)"));
+                    ui.add(
+                        unit_drag(&mut d.offset, units, Quantity::Length)
+                            .speed(0.01 * units.factor(Quantity::Length)),
+                    );
+                    if reset_btn(ui, d.offset != 0.0) {
+                        d.offset = 0.0;
                     }
-                });
-                ui.label("");
-                ui.end_row();
-                ui.label(tr("Offset (global)"));
-                ui.add(unit_drag(&mut d.offset, units, Quantity::Length).speed(0.01 * units.factor(Quantity::Length)));
-                if reset_btn(ui, d.offset != 0.0) {
-                    d.offset = 0.0;
+                    ui.end_row();
                 }
-                ui.end_row();
-            }
-            PlaneDef::ThreeNodes => {
-                ui.label(tr("Nodes"));
-                ui.horizontal(|ui| {
-                    for t in d.nodes.iter_mut() {
-                        ui.add(egui::TextEdit::singleline(t).desired_width(56.0));
+                PlaneDef::ThreeNodes => {
+                    ui.label(tr("Nodes"));
+                    ui.horizontal(|ui| {
+                        for t in d.nodes.iter_mut() {
+                            ui.add(egui::TextEdit::singleline(t).desired_width(56.0));
+                        }
+                        // Snap & views round: pick the three nodes in the
+                        // viewport (node snap, one after another).
+                        super::snapview::pick_button(ui, super::snapview::PickTarget::PlaneNode(0));
+                    });
+                    let sel_nodes = app.selected.nodes();
+                    if ui
+                        .add_enabled(
+                            sel_nodes.len() >= 3,
+                            egui::Button::new(tr("From selection")).small(),
+                        )
+                        .on_hover_text(tr("Use the first three selected nodes"))
+                        .clicked()
+                    {
+                        for (k, n) in sel_nodes.iter().take(3).enumerate() {
+                            d.nodes[k] = n.0.to_string();
+                        }
                     }
-                    // Snap & views round: pick the three nodes in the
-                    // viewport (node snap, one after another).
-                    super::snapview::pick_button(ui, super::snapview::PickTarget::PlaneNode(0));
-                });
-                let sel_nodes = app.selected.nodes();
-                if ui
-                    .add_enabled(sel_nodes.len() >= 3, egui::Button::new(tr("From selection")).small())
-                    .on_hover_text(tr("Use the first three selected nodes"))
-                    .clicked()
-                {
-                    for (k, n) in sel_nodes.iter().take(3).enumerate() {
-                        d.nodes[k] = n.0.to_string();
-                    }
+                    ui.end_row();
                 }
-                ui.end_row();
             }
-        }
-        ui.label(tr("Tolerance"));
-        ui.add(unit_drag(&mut d.tol, units, Quantity::Length).speed(1e-4 * units.factor(Quantity::Length)).range(0.0..=1e3));
-        if reset_btn(ui, d.tol != DEFAULT_PLANE_TOL) {
-            d.tol = DEFAULT_PLANE_TOL;
-        }
-        ui.end_row();
-    });
+            ui.label(tr("Tolerance"));
+            ui.add(
+                unit_drag(&mut d.tol, units, Quantity::Length)
+                    .speed(1e-4 * units.factor(Quantity::Length))
+                    .range(0.0..=1e3),
+            );
+            if reset_btn(ui, d.tol != DEFAULT_PLANE_TOL) {
+                d.tol = DEFAULT_PLANE_TOL;
+            }
+            ui.end_row();
+        });
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("Select:"));
         ui.checkbox(&mut d.want_nodes, tr("Nodes"));
@@ -612,74 +723,149 @@ macro_rules! dialog {
 }
 
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
-    dialog!(app, ctx, by_id, SelectTool::ById.label(), |ui: &mut egui::Ui, d: &mut ByIdDraft, a: &ViewportApp, _u: UnitSystem| by_id_ui(ui, d, a), apply_by_id);
-    dialog!(app, ctx, by_prop, SelectTool::ByProperty.label(), |ui: &mut egui::Ui, d: &mut ByPropDraft, a: &ViewportApp, u: UnitSystem| by_prop_ui(ui, d, a, u), apply_by_prop);
-    dialog!(app, ctx, by_plane, SelectTool::ByPlane.label(), |ui: &mut egui::Ui, d: &mut ByPlaneDraft, a: &ViewportApp, u: UnitSystem| by_plane_ui(ui, d, a, u), apply_by_plane);
+    dialog!(
+        app,
+        ctx,
+        by_id,
+        SelectTool::ById.label(),
+        |ui: &mut egui::Ui, d: &mut ByIdDraft, a: &ViewportApp, _u: UnitSystem| by_id_ui(ui, d, a),
+        apply_by_id
+    );
+    dialog!(
+        app,
+        ctx,
+        by_prop,
+        SelectTool::ByProperty.label(),
+        |ui: &mut egui::Ui, d: &mut ByPropDraft, a: &ViewportApp, u: UnitSystem| by_prop_ui(
+            ui, d, a, u
+        ),
+        apply_by_prop
+    );
+    dialog!(
+        app,
+        ctx,
+        by_plane,
+        SelectTool::ByPlane.label(),
+        |ui: &mut egui::Ui, d: &mut ByPlaneDraft, a: &ViewportApp, u: UnitSystem| by_plane_ui(
+            ui, d, a, u
+        ),
+        apply_by_plane
+    );
 }
 
 // ── Plate inspector (single plate selected) ─────────────────────────────
 
 pub(crate) fn show_plate_panel(app: &mut ViewportApp, ui: &mut egui::Ui, id: PlateId) {
     let units = app.display_units();
-    let Some(model) = app.project.model.as_ref() else { return };
-    let Some(p) = model.plates().plate(id.0).cloned() else {
-        ui.label(trf!("Plate {} no longer exists", "板单元 {} 已不存在", id.0));
+    let Some(model) = app.project.model.as_ref() else {
         return;
     };
-    let n_press = model.plates().pressures.iter().filter(|l| l.plate == id.0).count();
-    let materials: Vec<(u32, String)> = model.materials().iter().map(|x| (x.id.0, x.name.clone())).collect();
-    let stored = PlateEdit { id: p.id, thickness: p.thickness, material: p.material, kind: p.kind };
-    if app.select_ui.plate_edit.as_ref().is_none_or(|e| e.id != id.0) {
+    let Some(p) = model.plates().plate(id.0).cloned() else {
+        ui.label(trf!(
+            "Plate {} no longer exists",
+            "板单元 {} 已不存在",
+            id.0
+        ));
+        return;
+    };
+    let n_press = model
+        .plates()
+        .pressures
+        .iter()
+        .filter(|l| l.plate == id.0)
+        .count();
+    let materials: Vec<(u32, String)> = model
+        .materials()
+        .iter()
+        .map(|x| (x.id.0, x.name.clone()))
+        .collect();
+    let stored = PlateEdit {
+        id: p.id,
+        thickness: p.thickness,
+        material: p.material,
+        kind: p.kind,
+    };
+    if app
+        .select_ui
+        .plate_edit
+        .as_ref()
+        .is_none_or(|e| e.id != id.0)
+    {
         app.select_ui.plate_edit = Some(stored.clone());
     }
-    let Some(mut e) = app.select_ui.plate_edit.take() else { return };
+    let Some(mut e) = app.select_ui.plate_edit.take() else {
+        return;
+    };
     ui.strong(trf!("Plate P{}", "板单元 P{}", p.id));
     ui.label(theme::small(trf!(
         "Nodes: {} · pressure loads: {}",
         "节点：{} · 压力荷载：{} 个",
-        p.nodes.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", "),
+        p.nodes
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
         n_press
     )));
-    egui::Grid::new("plate_inspector").num_columns(3).striped(true).show(ui, |ui| {
-        ui.label(tr("Thickness"));
-        ui.add(unit_drag(&mut e.thickness, units, Quantity::Length).speed(0.001 * units.factor(Quantity::Length)).range(1e-6..=100.0));
-        if reset_btn(ui, e.thickness != DEFAULT_THICKNESS) {
-            e.thickness = DEFAULT_THICKNESS;
-        }
-        ui.end_row();
-        ui.label(tr("Material"));
-        let cur = e.material.and_then(|m| materials.iter().find(|x| x.0 == m)).map(|x| x.1.clone());
-        egui::ComboBox::from_id_salt("plate_insp_mat")
-            .selected_text(cur.unwrap_or_else(|| tr("(default)").to_string()))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut e.material, None, tr("(default)"));
-                for (mid, name) in &materials {
-                    ui.selectable_value(&mut e.material, Some(*mid), name);
-                }
-            });
-        if reset_btn(ui, e.material.is_some()) {
-            e.material = None;
-        }
-        ui.end_row();
-        ui.label(tr("Plate type"));
-        egui::ComboBox::from_id_salt("plate_insp_kind").selected_text(trs(e.kind.label())).show_ui(ui, |ui| {
-            for k in PlateKind::ALL {
-                ui.selectable_value(&mut e.kind, k, trs(k.label()));
+    egui::Grid::new("plate_inspector")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.label(tr("Thickness"));
+            ui.add(
+                unit_drag(&mut e.thickness, units, Quantity::Length)
+                    .speed(0.001 * units.factor(Quantity::Length))
+                    .range(1e-6..=100.0),
+            );
+            if reset_btn(ui, e.thickness != DEFAULT_THICKNESS) {
+                e.thickness = DEFAULT_THICKNESS;
             }
+            ui.end_row();
+            ui.label(tr("Material"));
+            let cur = e
+                .material
+                .and_then(|m| materials.iter().find(|x| x.0 == m))
+                .map(|x| x.1.clone());
+            egui::ComboBox::from_id_salt("plate_insp_mat")
+                .selected_text(cur.unwrap_or_else(|| tr("(default)").to_string()))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut e.material, None, tr("(default)"));
+                    for (mid, name) in &materials {
+                        ui.selectable_value(&mut e.material, Some(*mid), name);
+                    }
+                });
+            if reset_btn(ui, e.material.is_some()) {
+                e.material = None;
+            }
+            ui.end_row();
+            ui.label(tr("Plate type"));
+            egui::ComboBox::from_id_salt("plate_insp_kind")
+                .selected_text(trs(e.kind.label()))
+                .show_ui(ui, |ui| {
+                    for k in PlateKind::ALL {
+                        ui.selectable_value(&mut e.kind, k, trs(k.label()));
+                    }
+                });
+            if reset_btn(ui, e.kind != PlateKind::Thin) {
+                e.kind = PlateKind::Thin;
+            }
+            ui.end_row();
         });
-        if reset_btn(ui, e.kind != PlateKind::Thin) {
-            e.kind = PlateKind::Thin;
-        }
-        ui.end_row();
-    });
     let dirty = e != stored;
     let mut apply = false;
     let mut revert = false;
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(dirty, egui::Button::new(tr("Apply"))).on_hover_text(tr("Apply to this plate (undoable)")).clicked() {
+        if ui
+            .add_enabled(dirty, egui::Button::new(tr("Apply")))
+            .on_hover_text(tr("Apply to this plate (undoable)"))
+            .clicked()
+        {
             apply = true;
         }
-        if ui.add_enabled(dirty, egui::Button::new(tr("Revert"))).clicked() {
+        if ui
+            .add_enabled(dirty, egui::Button::new(tr("Revert")))
+            .clicked()
+        {
             revert = true;
         }
         if ui.button(tr("Pressure loads…")).clicked() {
@@ -687,7 +873,13 @@ pub(crate) fn show_plate_panel(app: &mut ViewportApp, ui: &mut egui::Ui, id: Pla
         }
     });
     ui.horizontal_wrapped(|ui| {
-        if ui.button(tr("Delete")).on_hover_text(tr("Delete the plate and its pressure loads (single undo step)")).clicked() {
+        if ui
+            .button(tr("Delete"))
+            .on_hover_text(tr(
+                "Delete the plate and its pressure loads (single undo step)",
+            ))
+            .clicked()
+        {
             app.delete_selection();
         }
         if ui.button(tr("Hide")).clicked() {
@@ -698,7 +890,11 @@ pub(crate) fn show_plate_panel(app: &mut ViewportApp, ui: &mut egui::Ui, id: Pla
         e = stored;
     } else if apply {
         let e2 = e.clone();
-        let label = trf!("Plate P{}: thickness / material / type", "板单元 P{}：厚度 / 材料 / 类型", e2.id);
+        let label = trf!(
+            "Plate P{}: thickness / material / type",
+            "板单元 P{}：厚度 / 材料 / 类型",
+            e2.id
+        );
         let ok = app.commit_prop(label, |m| {
             m.edit_plates(|pd| {
                 if let Some(q) = pd.plates.iter_mut().find(|q| q.id == e2.id) {
@@ -723,7 +919,11 @@ pub(crate) fn plate_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, id: P
     let target = SelectionState::Plate(id);
     let multi = app.selected.contains_state(target) && app.selected.len() > 1;
     let del = if multi {
-        trf!("Delete selection ({})", "删除选择（{}）", app.selected.len())
+        trf!(
+            "Delete selection ({})",
+            "删除选择（{}）",
+            app.selected.len()
+        )
     } else {
         tr("Delete plate (with its pressure loads)").to_string()
     };
@@ -731,7 +931,14 @@ pub(crate) fn plate_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, id: P
         app.delete_target_or_selection(target);
         ui.close();
     }
-    if ui.button(trs(if multi { "Hide selection" } else { "Hide plate" })).clicked() {
+    if ui
+        .button(trs(if multi {
+            "Hide selection"
+        } else {
+            "Hide plate"
+        }))
+        .clicked()
+    {
         app.hide_target_or_selection(target);
         ui.close();
     }
@@ -759,11 +966,21 @@ pub(crate) fn plate_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, id: P
         ui.close();
     }
     if ui.button(tr("Select plates with this thickness")).clicked() {
-        let t = app.project.model.as_ref().and_then(|m| m.plates().plate(id.0).map(|p| p.thickness));
+        let t = app
+            .project
+            .model
+            .as_ref()
+            .and_then(|m| m.plates().plate(id.0).map(|p| p.thickness));
         if let Some(t) = t
             && let Some(m) = app.project.model.as_ref()
         {
-            let r = sel::by_property(m, &PropertyFilter::PlateThickness { thickness: t, tol: DEFAULT_THICKNESS_TOL });
+            let r = sel::by_property(
+                m,
+                &PropertyFilter::PlateThickness {
+                    thickness: t,
+                    tol: DEFAULT_THICKNESS_TOL,
+                },
+            );
             app.apply_selection_hits(CombineMode::Replace, matched_states(r));
         }
         ui.close();
@@ -776,20 +993,41 @@ pub(crate) fn selection_menu_items(app: &mut ViewportApp, ui: &mut egui::Ui) {
         app.select_all_visible();
         ui.close();
     }
-    if ui.add_enabled(app.scene.is_some(), egui::Button::new(trs(SelectTool::Invert.label()))).clicked() {
+    if ui
+        .add_enabled(
+            app.scene.is_some(),
+            egui::Button::new(trs(SelectTool::Invert.label())),
+        )
+        .clicked()
+    {
         app.invert_selection();
         ui.close();
     }
     {
         use super::snapview::SvCmd;
         let c = SvCmd::SelectPrevious;
-        if ui.add_enabled(app.sv_command_enabled(c).is_ok(), egui::Button::new(trs(c.label()))).clicked() {
+        if ui
+            .add_enabled(
+                app.sv_command_enabled(c).is_ok(),
+                egui::Button::new(trs(c.label())),
+            )
+            .clicked()
+        {
             app.execute_sv(c);
             ui.close();
         }
     }
-    for t in [SelectTool::Polygon, SelectTool::ById, SelectTool::ByProperty, SelectTool::ByPlane] {
-        let label = if t == SelectTool::Polygon { trs(t.label()).to_string() } else { format!("{}\u{2026}", trs(t.label())) };
+    for t in [
+        SelectTool::Polygon,
+        SelectTool::ById,
+        SelectTool::ByProperty,
+        SelectTool::ByPlane,
+    ] {
+        let label = if t == SelectTool::Polygon {
+            trs(t.label()).to_string()
+        } else {
+            format!("{}\u{2026}", trs(t.label()))
+        };
         if ui.button(label).clicked() {
             app.open_select_tool(t);
             ui.close();
@@ -808,7 +1046,9 @@ pub fn apply_demo(app: &mut ViewportApp) {
         app.plate_display.contour = None;
         app.plates_ui.draft = None;
     }
-    let Ok(v) = std::env::var("NX_SELECT_DEMO") else { return };
+    let Ok(v) = std::env::var("NX_SELECT_DEMO") else {
+        return;
+    };
     if app.scene.is_none() {
         app.rebuild_scene();
         app.fit_view();
@@ -885,13 +1125,21 @@ mod tests {
                 let s = from + p + pat.len();
                 let e = s + src[s..].find('"').unwrap();
                 let lit = &src[s..e];
-                if lit.chars().any(|c| c.is_ascii_alphabetic()) && viewport_poc::i18n::zh(lit).is_none() {
+                if lit.chars().any(|c| c.is_ascii_alphabetic())
+                    && viewport_poc::i18n::zh(lit).is_none()
+                {
                     missing.push(lit.to_string());
                 }
                 from = e;
             }
         }
-        let mut extra: Vec<&str> = vec!["Nodes", "Elements", "Plates", "Hide selection", "Hide plate"];
+        let mut extra: Vec<&str> = vec![
+            "Nodes",
+            "Elements",
+            "Plates",
+            "Hide selection",
+            "Hide plate",
+        ];
         extra.extend(SelectTool::ALL.iter().map(|t| t.label()));
         extra.extend(PropKind::ALL.iter().map(|t| t.label()));
         extra.extend(CoordPlane::ALL.iter().map(|t| t.label()));
@@ -941,10 +1189,17 @@ mod tests {
         // Face-on view: plate normal along Z → Top, along Y → Front.
         let m = app.project.model.as_ref().unwrap();
         let p0 = &m.plates().plates[0];
-        let c: Vec<[f64; 3]> =
-            p0.nodes.iter().map(|&id| m.node(NodeId(id)).map(|n| [n.x, n.y, n.z]).unwrap()).collect();
+        let c: Vec<[f64; 3]> = p0
+            .nodes
+            .iter()
+            .map(|&id| m.node(NodeId(id)).map(|n| [n.x, n.y, n.z]).unwrap())
+            .collect();
         let plane = Plane::through(c[0], c[1], c[2]).unwrap();
-        let view = if plane.normal[2].abs() > 0.9 { StandardView::Top } else { StandardView::Front };
+        let view = if plane.normal[2].abs() > 0.9 {
+            StandardView::Top
+        } else {
+            StandardView::Front
+        };
         app.camera.set_view(view);
         app.camera.ortho = true;
         app.fit_view();
@@ -973,7 +1228,12 @@ mod tests {
                     let id = d.alloc_id();
                     d.plates.push(viewport_poc::plate::EditPlate {
                         id,
-                        nodes: vec![at(i, j).0, at(i + 1, j).0, at(i + 1, j + 1).0, at(i, j + 1).0],
+                        nodes: vec![
+                            at(i, j).0,
+                            at(i + 1, j).0,
+                            at(i + 1, j + 1).0,
+                            at(i, j + 1).0,
+                        ],
                         thickness: DEFAULT_THICKNESS,
                         material: None,
                         kind: PlateKind::Thin,
@@ -1012,8 +1272,14 @@ mod tests {
         // On a corner node: the node wins over the plate face.
         let scene = app.scene.as_ref().unwrap();
         let n0 = app.plate_scene.plates[0][0];
-        let p = app.camera.project(scene.node_positions[n0], SCREEN[0], SCREEN[1]).unwrap();
-        assert_eq!(app.pick([p.x + 3.0, p.y + 2.0], SCREEN), SelectionState::Node(scene.node_ids[n0]));
+        let p = app
+            .camera
+            .project(scene.node_positions[n0], SCREEN[0], SCREEN[1])
+            .unwrap();
+        assert_eq!(
+            app.pick([p.x + 3.0, p.y + 2.0], SCREEN),
+            SelectionState::Node(scene.node_ids[n0])
+        );
         // Far outside the mesh: nothing.
         assert_eq!(app.pick([2.0, 2.0], SCREEN), SelectionState::None);
     }
@@ -1042,7 +1308,10 @@ mod tests {
         assert_eq!(app.selected.node_count(), 9);
         // A box around one plate's centre only (no corner inside): nothing.
         let c = plate_centre(&app, 0);
-        let small = ScreenRegion::Rect(ScreenRect::from_corners([c[0] - 5.0, c[1] - 5.0], [c[0] + 5.0, c[1] + 5.0]));
+        let small = ScreenRegion::Rect(ScreenRect::from_corners(
+            [c[0] - 5.0, c[1] - 5.0],
+            [c[0] + 5.0, c[1] + 5.0],
+        ));
         app.region_select(&small, SCREEN, CombineMode::Replace);
         assert!(app.selected.is_empty());
         // Polygon around exactly plate 0's corners (+ margin): plate 0 + its 4 nodes.
@@ -1050,7 +1319,10 @@ mod tests {
         let pts: Vec<[f64; 2]> = app.plate_scene.plates[0]
             .iter()
             .map(|&n| {
-                let p = app.camera.project(scene.node_positions[n], SCREEN[0], SCREEN[1]).unwrap();
+                let p = app
+                    .camera
+                    .project(scene.node_positions[n], SCREEN[0], SCREEN[1])
+                    .unwrap();
                 // Push each corner 4 px away from the centre.
                 let (dx, dy) = (p.x - c[0], p.y - c[1]);
                 let l = dx.hypot(dy).max(1e-9);
@@ -1074,7 +1346,10 @@ mod tests {
         assert_eq!(app.selected.plate_count(), 3);
         assert_eq!(app.selected.node_count(), 9);
         app.invert_selection();
-        assert_eq!(app.selected.single(), Some(SelectionState::Plate(PlateId(app.plate_scene.ids[0]))));
+        assert_eq!(
+            app.selected.single(),
+            Some(SelectionState::Plate(PlateId(app.plate_scene.ids[0])))
+        );
     }
 
     #[test]
@@ -1085,7 +1360,12 @@ mod tests {
         let ids: Vec<u32> = m.plates().plates.iter().map(|p| p.id).collect();
         m.edit_plates(|d| {
             for &id in &ids {
-                d.pressures.push(PlatePressure { plate: id, case, p: -1.0, dir: PressureDir::GlobalZ });
+                d.pressures.push(PlatePressure {
+                    plate: id,
+                    case,
+                    p: -1.0,
+                    dir: PressureDir::GlobalZ,
+                });
             }
         })
         .unwrap();
@@ -1102,7 +1382,10 @@ mod tests {
         assert!(app.selected.is_empty());
         app.do_undo();
         let m = app.project.model.as_ref().unwrap();
-        assert_eq!((m.plates().plates.len(), m.plates().pressures.len()), (4, 4));
+        assert_eq!(
+            (m.plates().plates.len(), m.plates().pressures.len()),
+            (4, 4)
+        );
     }
 
     #[test]
@@ -1123,12 +1406,27 @@ mod tests {
         d.kind = PropKind::PlateThickness;
         d.thickness = 0.45;
         app.apply_by_prop(&d).unwrap();
-        assert_eq!(app.selected.single(), Some(SelectionState::Plate(PlateId(id))));
+        assert_eq!(
+            app.selected.single(),
+            Some(SelectionState::Plate(PlateId(id)))
+        );
         app.hide_others_for_selection();
         assert_eq!(app.display.hidden_plates.len(), 3);
-        assert_eq!(app.display.hidden_nodes.len(), 5, "the plate's 4 corner nodes stay visible");
+        assert_eq!(
+            app.display.hidden_nodes.len(),
+            5,
+            "the plate's 4 corner nodes stay visible"
+        );
         app.do_undo();
-        let p = app.project.model.as_ref().unwrap().plates().plate(id).cloned().unwrap();
+        let p = app
+            .project
+            .model
+            .as_ref()
+            .unwrap()
+            .plates()
+            .plate(id)
+            .cloned()
+            .unwrap();
         assert_eq!((p.thickness, p.kind), (DEFAULT_THICKNESS, PlateKind::Thin));
     }
 
@@ -1140,7 +1438,10 @@ mod tests {
         d.nodes = "1-3".into();
         d.plates = "2, 99".into();
         let msg = app.apply_by_id(&d).unwrap();
-        assert_eq!((app.selected.node_count(), app.selected.plate_count()), (3, 1));
+        assert_eq!(
+            (app.selected.node_count(), app.selected.plate_count()),
+            (3, 1)
+        );
         assert!(msg.contains("99"), "{msg}");
         d.mode = CombineMode::Subtract;
         d.nodes = "2".into();
@@ -1157,10 +1458,16 @@ mod tests {
         let corner = |k: usize| m.plates().plates[0].nodes[k].to_string();
         pd.nodes = [corner(0), corner(1), corner(2)];
         app.apply_by_plane(&pd).unwrap();
-        assert_eq!((app.selected.node_count(), app.selected.plate_count()), (9, 4));
+        assert_eq!(
+            (app.selected.node_count(), app.selected.plate_count()),
+            (9, 4)
+        );
         pd.want_nodes = false;
         app.apply_by_plane(&pd).unwrap();
-        assert_eq!((app.selected.node_count(), app.selected.plate_count()), (0, 4));
+        assert_eq!(
+            (app.selected.node_count(), app.selected.plate_count()),
+            (0, 4)
+        );
         pd.nodes[2] = pd.nodes[1].clone();
         assert!(app.apply_by_plane(&pd).is_err());
     }
@@ -1180,7 +1487,14 @@ mod tests {
         app.region_select(&whole, SCREEN, CombineMode::Replace);
         let box_ms = t.elapsed().as_secs_f64() * 1e3;
         assert_eq!(app.selected.plate_count(), 4900);
-        let poly = ScreenRegion::polygon(vec![[0.0, 0.0], [SCREEN[0], 0.0], [SCREEN[0], SCREEN[1]], [0.0, SCREEN[1]], [SCREEN[0] * 0.5, SCREEN[1] * 0.5]]).unwrap();
+        let poly = ScreenRegion::polygon(vec![
+            [0.0, 0.0],
+            [SCREEN[0], 0.0],
+            [SCREEN[0], SCREEN[1]],
+            [0.0, SCREEN[1]],
+            [SCREEN[0] * 0.5, SCREEN[1] * 0.5],
+        ])
+        .unwrap();
         let t = std::time::Instant::now();
         app.region_select(&poly, SCREEN, CombineMode::Replace);
         let poly_ms = t.elapsed().as_secs_f64() * 1e3;
@@ -1199,7 +1513,9 @@ mod tests {
         let pick_ms = t.elapsed().as_secs_f64() * 1e3 / 10.0;
         assert!(hit.is_plate(), "{hit:?}");
         eprintln!("SELECT-TIMING build {build_ms:.0} ms");
-        eprintln!("SELECT-TIMING pick {pick_ms:.3} ms, box(all) {box_ms:.3} ms, polygon {poly_ms:.3} ms, invert {inv_ms:.3} ms");
+        eprintln!(
+            "SELECT-TIMING pick {pick_ms:.3} ms, box(all) {box_ms:.3} ms, polygon {poly_ms:.3} ms, invert {inv_ms:.3} ms"
+        );
         assert!(pick_ms < 500.0 && box_ms < 2000.0);
     }
 }

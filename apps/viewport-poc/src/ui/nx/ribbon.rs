@@ -15,8 +15,8 @@ use super::registry::{self, FILE_MENU, NxItem, NxPanel, Status, TABS};
 use crate::ViewportApp;
 use crate::ui::theme;
 use viewport_poc::i18n::tr;
-use viewport_poc::trf;
 use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// Height of one command row inside a panel.
 const ROW_H: f32 = 19.0;
@@ -92,7 +92,13 @@ pub fn show_ribbon(app: &mut ViewportApp, root: &mut egui::Ui) {
 
 /// The panel row of `tab` (mode selector + panels, `collapsed` ones as
 /// drop-down buttons).
-fn panel_row(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &registry::NxTab, panels: &[NxPanel], collapsed: &[bool]) -> egui::Rect {
+fn panel_row(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    tab: &registry::NxTab,
+    panels: &[NxPanel],
+    collapsed: &[bool],
+) -> egui::Rect {
     ui.horizontal_top(|ui| {
         if tab.has_modes() {
             mode_selector(app, ui, tab);
@@ -125,7 +131,11 @@ fn item_label(item: &NxItem) -> String {
 /// Text width of `s` at `size` (points).
 fn text_w(ui: &egui::Ui, s: &str, size: f32) -> f32 {
     ui.painter()
-        .layout_no_wrap(s.to_owned(), egui::FontId::proportional(size), egui::Color32::WHITE)
+        .layout_no_wrap(
+            s.to_owned(),
+            egui::FontId::proportional(size),
+            egui::Color32::WHITE,
+        )
         .size()
         .x
 }
@@ -153,7 +163,12 @@ pub(crate) fn collapsed_width(ui: &egui::Ui, p: &NxPanel) -> f32 {
 /// Which panels to collapse so the row fits `avail` points: widest first
 /// until the row fits, then any collapsed group that fits again is
 /// re-expanded (left to right), so no space is wasted.
-pub(crate) fn collapse_plan(ui: &egui::Ui, tab: &registry::NxTab, panels: &[NxPanel], avail: f32) -> Vec<bool> {
+pub(crate) fn collapse_plan(
+    ui: &egui::Ui,
+    tab: &registry::NxTab,
+    panels: &[NxPanel],
+    avail: f32,
+) -> Vec<bool> {
     let sep = ui.spacing().item_spacing.x * 2.0 + 6.0;
     let full: Vec<f32> = panels.iter().map(|p| panel_width(ui, p)).collect();
     let small: Vec<f32> = panels.iter().map(|p| collapsed_width(ui, p)).collect();
@@ -172,7 +187,11 @@ pub(crate) fn collapse_plan(ui: &egui::Ui, tab: &registry::NxTab, panels: &[NxPa
     // Collapse the widest groups first (fewest buttons hidden for the
     // space won; ties: rightmost first)…
     let mut order: Vec<usize> = (0..panels.len()).filter(|&i| small[i] < full[i]).collect();
-    order.sort_by(|&a, &b| (full[b] - small[b]).total_cmp(&(full[a] - small[a])).then(b.cmp(&a)));
+    order.sort_by(|&a, &b| {
+        (full[b] - small[b])
+            .total_cmp(&(full[a] - small[a]))
+            .then(b.cmp(&a))
+    });
     for &i in &order {
         if total <= avail {
             break;
@@ -196,7 +215,10 @@ pub(crate) fn collapse_plan(ui: &egui::Ui, tab: &registry::NxTab, panels: &[NxPa
 fn collapsed_group(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, p: &NxPanel) {
     ui.vertical(|ui| {
         let w = collapsed_width(ui, p);
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ROW_H * ROWS as f32 + 2.0), egui::Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(
+            egui::vec2(w, ROW_H * ROWS as f32 + 2.0),
+            egui::Sense::click(),
+        );
         let visuals = ui.visuals().clone();
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
@@ -217,7 +239,11 @@ fn collapsed_group(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, p: &NxPa
             // font has U+25BE).
             let c = egui::pos2(rect.center().x, rect.bottom() - 13.0);
             painter.add(egui::Shape::convex_polygon(
-                vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)],
+                vec![
+                    c + egui::vec2(-4.0, -2.0),
+                    c + egui::vec2(4.0, -2.0),
+                    c + egui::vec2(0.0, 3.0),
+                ],
                 visuals.text_color(),
                 egui::Stroke::NONE,
             ));
@@ -234,7 +260,12 @@ fn collapsed_group(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, p: &NxPa
             .show(|ui| {
                 ui.set_min_width(200.0);
                 for item in p.items {
-                    let path = format!("{} \u{203a} {} \u{203a} {}", tr(tab), tr(p.name), tr(item.label));
+                    let path = format!(
+                        "{} \u{203a} {} \u{203a} {}",
+                        tr(tab),
+                        tr(p.name),
+                        tr(item.label)
+                    );
                     if item.sub.is_empty() {
                         if menu_entry(app, ui, item, tr(item.label)).clicked() {
                             activate(app, ui.ctx(), path, *item);
@@ -249,7 +280,12 @@ fn collapsed_group(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, p: &NxPa
                             for sub in item.sub {
                                 let sub_item = registry::sub_item(item, sub);
                                 if menu_entry(app, ui, &sub_item, tr(sub)).clicked() {
-                                    activate(app, ui.ctx(), format!("{path} \u{203a} {}", tr(sub)), sub_item);
+                                    activate(
+                                        app,
+                                        ui.ctx(),
+                                        format!("{path} \u{203a} {}", tr(sub)),
+                                        sub_item,
+                                    );
                                 }
                             }
                         });
@@ -279,7 +315,10 @@ fn mode_selector(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &registry::NxTab
                     let marker = if d + p == 0 { "  (placeholders)" } else { "" };
                     let marker = tr(marker);
                     ui.selectable_value(&mut app.nx_mode, i, format!("{}{marker}", tr(m.name)))
-                        .on_hover_text(trf!("{d} implemented, {p} partial, {t} placeholders", "{d} 已实现，{p} 部分实现，{t} 占位"));
+                        .on_hover_text(trf!(
+                            "{d} implemented, {p} partial, {t} placeholders",
+                            "{d} 已实现，{p} 部分实现，{t} 占位"
+                        ));
                 }
             });
         let used = 22.0;
@@ -322,14 +361,18 @@ fn file_button(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     ui.separator();
                 }
                 for item in p.items {
-                    let path = trf!("File \u{203a} {} \u{203a} {}", "文件 › {} › {}", tr(p.name), tr(item.label));
+                    let path = trf!(
+                        "File \u{203a} {} \u{203a} {}",
+                        "文件 › {} › {}",
+                        tr(p.name),
+                        tr(item.label)
+                    );
                     if menu_entry(app, ui, item, tr(item.label)).clicked() {
                         activate(app, ui.ctx(), path, *item);
                     }
                 }
             }
-        },
-    );
+        });
 }
 
 /// One panel: items laid out in columns of [`ROWS`], caption underneath.
@@ -371,7 +414,12 @@ fn caption_under(ui: &mut egui::Ui, caption: &str, width: f32) {
 
 /// Draw one ribbon command and run / explain it on click.
 fn item_button(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, panel: &str, item: &NxItem) {
-    let path = format!("{} \u{203a} {} \u{203a} {}", tr(tab), tr(panel), tr(item.label));
+    let path = format!(
+        "{} \u{203a} {} \u{203a} {}",
+        tr(tab),
+        tr(panel),
+        tr(item.label)
+    );
     let label = item_label(item);
     let resp = paint_item(app, ui, item, &label);
     if item.sub.is_empty() {
@@ -395,11 +443,15 @@ fn item_button(app: &mut ViewportApp, ui: &mut egui::Ui, tab: &str, panel: &str,
             for sub in item.sub {
                 let sub_item = registry::sub_item(item, sub);
                 if menu_entry(app, ui, &sub_item, tr(sub)).clicked() {
-                    activate(app, ui.ctx(), format!("{path} \u{203a} {}", tr(sub)), sub_item);
+                    activate(
+                        app,
+                        ui.ctx(),
+                        format!("{path} \u{203a} {}", tr(sub)),
+                        sub_item,
+                    );
                 }
             }
-        },
-    );
+        });
 }
 
 /// Whether `item` is runnable right now, and why not.
@@ -414,12 +466,17 @@ fn tooltip(app: &ViewportApp, item: &NxItem) -> String {
         Status::Done => {}
         Status::Partial => {
             t.push_str(&trf!(
-                "\nPartially implemented (completion planned P{})", "\n部分实现（计划 P{} 完成）",
+                "\nPartially implemented (completion planned P{})",
+                "\n部分实现（计划 P{} 完成）",
                 item.phase
             ));
         }
         Status::Todo => {
-            t.push_str(&trf!("\nNot implemented (planned P{})", "\n未实现（计划 P{}）", item.phase));
+            t.push_str(&trf!(
+                "\nNot implemented (planned P{})",
+                "\n未实现（计划 P{}）",
+                item.phase
+            ));
         }
     }
     if !item.note.is_empty() {
@@ -515,7 +572,8 @@ pub(crate) fn activate(app: &mut ViewportApp, ctx: &egui::Context, path: String,
         }
         _ => {
             app.messages.push(AppMessage::info(trf!(
-                "{path} \u{2014} not implemented yet (planned P{})", "{path} — 尚未实现（计划 P{}）",
+                "{path} \u{2014} not implemented yet (planned P{})",
+                "{path} — 尚未实现（计划 P{}）",
                 item.phase
             )));
             app.nx_placeholder = Some(PlaceholderInfo { path, item });
@@ -541,7 +599,8 @@ pub fn show_placeholder_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.label(theme::small(&info.path).color(ui.visuals().weak_text_color()));
             ui.separator();
             ui.label(trf!(
-                "This MIDAS Civil NX command is a placeholder.\nPlanned in roadmap phase P{}.", "此 MIDAS Civil NX 命令为占位。\n计划在路线图阶段 P{} 实现。",
+                "This MIDAS Civil NX command is a placeholder.\nPlanned in roadmap phase P{}.",
+                "此 MIDAS Civil NX 命令为占位。\n计划在路线图阶段 P{} 实现。",
                 info.item.phase
             ));
             if !info.item.note.is_empty() {
@@ -585,7 +644,10 @@ mod fit_tests {
         for _ in 0..2 {
             out.clear();
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 800.0),
+                )),
                 ..Default::default()
             };
             crate::ui::discard_output(ctx.run_ui(input, |root| {
@@ -606,10 +668,19 @@ mod fit_tests {
                                 .inner;
                             // No wasted space: re-expanding any collapsed
                             // group would overflow the row.
-                            let tight = panels.iter().zip(&plan).filter(|(_, c)| **c).all(|(p, _)| {
-                                r.width() + panel_width(ui, p) - collapsed_width(ui, p) > avail - 12.0
-                            });
-                            out.push((tab.name.to_string(), mode, r.width(), avail, plan.iter().all(|c| *c), tight));
+                            let tight =
+                                panels.iter().zip(&plan).filter(|(_, c)| **c).all(|(p, _)| {
+                                    r.width() + panel_width(ui, p) - collapsed_width(ui, p)
+                                        > avail - 12.0
+                                });
+                            out.push((
+                                tab.name.to_string(),
+                                mode,
+                                r.width(),
+                                avail,
+                                plan.iter().all(|c| *c),
+                                tight,
+                            ));
                         }
                     }
                 });
@@ -634,7 +705,9 @@ mod fit_tests {
                         bad.push(format!("{l:?} {w}: {tab}[{mode}] {rw:.0} > {avail:.0}"));
                     }
                     if !tight {
-                        bad.push(format!("{l:?} {w}: {tab}[{mode}] collapses a group that would fit"));
+                        bad.push(format!(
+                            "{l:?} {w}: {tab}[{mode}] collapses a group that would fit"
+                        ));
                     }
                 }
             }
@@ -652,7 +725,10 @@ mod fit_tests {
         crate::ui::fonts::install(&ctx);
         let mut app = app();
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(4000.0, 800.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(4000.0, 800.0),
+            )),
             ..Default::default()
         };
         crate::ui::discard_output(ctx.run_ui(input, |root| {
@@ -666,7 +742,12 @@ mod fit_tests {
                             .response
                             .rect
                             .width();
-                        assert!((est - real).abs() < 1.0, "{} › {}: est {est} real {real}", tab.name, p.name);
+                        assert!(
+                            (est - real).abs() < 1.0,
+                            "{} › {}: est {est} real {real}",
+                            tab.name,
+                            p.name
+                        );
                     }
                 }
             });
