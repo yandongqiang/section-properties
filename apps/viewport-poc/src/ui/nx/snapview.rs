@@ -681,6 +681,7 @@ fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut close = false;
     egui::Window::new(tr("Snap Settings"))
         .id(egui::Id::unique("nx_snap_settings"))
+        .default_pos(egui::pos2(280.0, 170.0))
         .collapsible(false)
         .resizable(false)
         .default_width(380.0)
@@ -777,6 +778,7 @@ fn named_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         app.snapview.named.named.iter().map(|v| (v.name.clone(), v.view.ortho)).collect();
     egui::Window::new(tr("Named View"))
         .id(egui::Id::unique("nx_named_views"))
+        .default_pos(egui::pos2(280.0, 170.0))
         .collapsible(false)
         .resizable(false)
         .default_width(400.0)
