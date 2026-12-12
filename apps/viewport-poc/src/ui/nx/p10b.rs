@@ -47,6 +47,10 @@ pub struct P10bState {
     pub error: Option<String>,
 }
 
+/// Value-column width of the backward dialog grid (UI-leftovers sweep: the
+/// one-line checkbox texts pushed the dialog to ~780 px).
+const VALUE_W: f32 = 340.0;
+
 const STEP: f64 = 0.01;
 
 impl ViewportApp {
@@ -196,7 +200,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 ui.end_row();
                 ui.label(tr("Cable force closure iteration"));
-                ui.checkbox(&mut d.closure_iteration, theme::small(tr("forward cable forces = target (linear influence)")));
+                ui.vertical(|ui| {
+                    ui.set_max_width(VALUE_W);
+                    ui.checkbox(&mut d.closure_iteration, theme::small(tr("forward cable forces = target (linear influence)")));
+                });
                 if reset(ui, d.closure_iteration != def.closure_iteration) {
                     d.closure_iteration = def.closure_iteration;
                 }
@@ -210,7 +217,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 // P10c: installation cable-force limit check.
                 let dc = def.check;
                 ui.label(tr("Cable force limit check"));
-                ui.checkbox(&mut d.check.enabled, theme::small(tr("T ≤ fpk·A/K (installation & erection: K construction; final: K service) — shown, not enforced")));
+                ui.vertical(|ui| {
+                    ui.set_max_width(VALUE_W);
+                    ui.checkbox(&mut d.check.enabled, theme::small(tr("T ≤ fpk·A/K (installation & erection: K construction; final: K service) — shown, not enforced")));
+                });
                 if reset(ui, d.check.enabled != dc.enabled) {
                     d.check.enabled = dc.enabled;
                 }
@@ -218,6 +228,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 if d.check.enabled {
                     ui.label(tr("fpk (MPa)"));
                     ui.vertical(|ui| {
+                        ui.set_max_width(VALUE_W);
                         let mut v = d.check.fpk / 1e6;
                         if ui.add(egui::DragValue::new(&mut v).speed(10.0).range(1.0..=5000.0).max_decimals(1)).changed() {
                             d.check.fpk = v * 1e6;
@@ -230,6 +241,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.end_row();
                     ui.label(tr("K service (completed bridge)"));
                     ui.vertical(|ui| {
+                        ui.set_max_width(VALUE_W);
                         ui.add(egui::DragValue::new(&mut d.check.k_service).speed(0.01).range(0.1..=10.0).max_decimals(3));
                         ui.label(theme::small(K_STATUS));
                     });
@@ -239,6 +251,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ui.end_row();
                     ui.label(tr("K construction"));
                     ui.vertical(|ui| {
+                        ui.set_max_width(VALUE_W);
                         ui.add(egui::DragValue::new(&mut d.check.k_construction).speed(0.01).range(0.1..=10.0).max_decimals(3));
                         ui.label(theme::small(K_STATUS));
                     });
@@ -247,7 +260,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     ui.end_row();
                     ui.label(tr("Limit installation forces in the closure solve"));
-                    ui.checkbox(&mut d.check.bound_in_solve, theme::small(tr("t ≤ fpk·A/K construction as inequality constraints (LDP / NNLS); needs the closure iteration")));
+                    ui.vertical(|ui| {
+                        ui.set_max_width(VALUE_W);
+                        ui.checkbox(&mut d.check.bound_in_solve, theme::small(tr("t ≤ fpk·A/K construction as inequality constraints (LDP / NNLS); needs the closure iteration")));
+                    });
                     if reset(ui, d.check.bound_in_solve != dc.bound_in_solve) {
                         d.check.bound_in_solve = dc.bound_in_solve;
                     }
@@ -257,6 +273,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 let da = def.adjust;
                 ui.label(tr("Closure adjustment"));
                 ui.vertical(|ui| {
+                    ui.set_max_width(VALUE_W);
                     ui.checkbox(&mut d.adjust.counterweight, tr("Counterweight (vertical force at the closure tips, before closure, removed after)"));
                     ui.checkbox(&mut d.adjust.jacking, tr("Jacking (horizontal force pair across the closure, released after closure)"));
                     ui.label(theme::small(tr("Extra unknowns of the closure solve (weighted least squares with the installation tensions); needs the closure iteration. Default off.")));
@@ -268,7 +285,10 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.end_row();
                 if d.adjust.enabled() {
                     ui.label(tr("Counterweight downward only"));
-                    ui.checkbox(&mut d.adjust.downward_only, theme::small(tr("factor ≥ 0 (a ballast cannot pull up); off: either sign (e.g. lifting / pull-down jack)")));
+                    ui.vertical(|ui| {
+                        ui.set_max_width(VALUE_W);
+                        ui.checkbox(&mut d.adjust.downward_only, theme::small(tr("factor ≥ 0 (a ballast cannot pull up); off: either sign (e.g. lifting / pull-down jack)")));
+                    });
                     if reset(ui, d.adjust.downward_only != da.downward_only) {
                         d.adjust.downward_only = da.downward_only;
                     }
@@ -280,6 +300,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     ] {
                         ui.label(trs(label));
                         ui.vertical(|ui| {
+                            ui.set_max_width(VALUE_W);
                             ui.add(egui::DragValue::new(v).speed(0.05).range(0.0..=1000.0).max_decimals(3));
                             ui.label(theme::small(tr("rows scaled by max |target| (cables: max |N|; girder / reactions: max end force) — engineering choice, not a code value")));
                         });
@@ -291,6 +312,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 ui.label(tr("Forward CS cable installation"));
                 ui.vertical(|ui| {
+                    ui.set_max_width(VALUE_W);
                     for (k, l) in INSTALL_METHODS.iter().enumerate() {
                         ui.radio_value(&mut d.method, k as u8, trs(*l));
                     }

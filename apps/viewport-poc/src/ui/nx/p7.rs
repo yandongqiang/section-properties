@@ -374,6 +374,23 @@ fn status_label(ui: &mut egui::Ui, key: &str) {
     }
 }
 
+/// Item-column label wrapped to a fixed width (UI-leftovers sweep: the
+/// one-line items pushed the Moving Load Code dialog past 1280 px).
+fn item(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
+    ui.scope(|ui| {
+        ui.set_max_width(230.0);
+        ui.add(egui::Label::new(text).wrap());
+    });
+}
+
+/// Value-column note wrapped to the width of the editors.
+fn note(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
+    ui.scope(|ui| {
+        ui.set_max_width(260.0);
+        ui.add(egui::Label::new(text).wrap());
+    });
+}
+
 fn num(ui: &mut egui::Ui, v: &mut f64, speed: f64) -> bool {
     ui.add(egui::DragValue::new(v).speed(speed).max_decimals(4)).changed()
 }
@@ -394,7 +411,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         ui.strong("");
         ui.end_row();
 
-        ui.label(tr("Lane load qk, Class I (kN/m)"));
+        item(ui, tr("Lane load qk, Class I (kN/m)"));
         num(ui, &mut s.qk, 0.1);
         status_label(ui, "qk");
         if reset_btn(ui, s.qk != def.qk) {
@@ -402,7 +419,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label(tr("Pk (kN): L0 \u{2264} a \u{2192} P1, L0 \u{2265} b \u{2192} P2, linear between"));
+        item(ui, tr("Pk (kN): L0 \u{2264} a \u{2192} P1, L0 \u{2265} b \u{2192} P2, linear between"));
         ui.vertical(|ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("a");
@@ -424,7 +441,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label(tr("Class II / Class I ratio (qk and Pk)"));
+        item(ui, tr("Class II / Class I ratio (qk and Pk)"));
         num(ui, &mut s.class_ii_ratio, 0.01);
         status_label(ui, "ii");
         if reset_btn(ui, s.class_ii_ratio != def.class_ii_ratio) {
@@ -432,7 +449,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label(tr("Pk factor for shear effects"));
+        item(ui, tr("Pk factor for shear effects"));
         num(ui, &mut s.pk_shear_factor, 0.01);
         status_label(ui, "shear");
         if reset_btn(ui, s.pk_shear_factor != def.pk_shear_factor) {
@@ -440,7 +457,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label(tr("Multi-lane factors \u{3be}1 \u{2026} \u{3be}8"));
+        item(ui, tr("Multi-lane factors \u{3be}1 \u{2026} \u{3be}8"));
         // Two fixed rows of four: a wrapped row inside the grid cell
         // overlapped the next row once the (Chinese) label column grew.
         ui.vertical(|ui| {
@@ -459,7 +476,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label(tr("Longitudinal reduction (L0 \u{2265} m \u{2192} factor)"));
+        item(ui, tr("Longitudinal reduction (L0 \u{2265} m \u{2192} factor)"));
         ui.vertical(|ui| {
             let mut del = None;
             for (i, r) in s.longitudinal.iter_mut().enumerate() {
@@ -486,7 +503,7 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
         }
         ui.end_row();
 
-        ui.label(tr("Impact \u{3bc} = a\u{b7}ln f \u{2212} b (f1 \u{2264} f \u{2264} f2)"));
+        item(ui, tr("Impact \u{3bc} = a\u{b7}ln f \u{2212} b (f1 \u{2264} f \u{2264} f2)"));
         ui.vertical(|ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("a");
@@ -516,20 +533,20 @@ pub(crate) fn code_settings_editor(ui: &mut egui::Ui, s: &mut JtgD60Settings) {
 
         for key in ["place", "l0"] {
             if let Some((_, label, _, _)) = JtgD60Settings::STATUS.iter().find(|r| r.0 == key) {
-                ui.label(trs(*label));
-                ui.label(theme::small(if key == "l0" { "per moving load case (auto / manual)" } else { "rule (not a value)" }));
+                item(ui, trs(*label));
+                note(ui, theme::small(if key == "l0" { "per moving load case (auto / manual)" } else { "rule (not a value)" }));
                 status_label(ui, key);
                 ui.label("");
                 ui.end_row();
             }
         }
-        ui.label(tr("Vehicle load 550 kN"));
-        ui.label(theme::small(tr("30/120/120/140/140 kN, 3.0+1.4+7.0+1.4 m \u{2014} define a User vehicle to change")));
+        item(ui, tr("Vehicle load 550 kN"));
+        note(ui, theme::small(tr("30/120/120/140/140 kN, 3.0+1.4+7.0+1.4 m \u{2014} define a User vehicle to change")));
         ui.label(theme::small(tr("verified (secondary)")));
         ui.label("");
         ui.end_row();
-        ui.label(tr("Manual \u{3bc}"));
-        ui.label(theme::small(tr("Analysis \u{2192} Moving Load Analysis Control \u{2192} Fixed \u{3bc}")));
+        item(ui, tr("Manual \u{3bc}"));
+        note(ui, theme::small(tr("Analysis \u{2192} Moving Load Analysis Control \u{2192} Fixed \u{3bc}")));
         ui.label("");
         ui.label("");
         ui.end_row();
@@ -627,8 +644,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 140.0));
     }
     let read_only = matches!(d.tool, MovingTool::InfluenceLines | MovingTool::Tracer);
+    let is_result = d.tool.is_result();
     win.dockable(ctx, egui::Id::unique(("nx_p7_moving_r", d.tool.label())), trs(d.tool.label())).open(&mut open)
-        .show_scrolled_with(ctx, read_only, |ui| {
+        .show_scrolled_footer(ctx, read_only, |ui| {
             let data = &mut d.data;
             match d.tool {
                 MovingTool::Code => {
@@ -1108,9 +1126,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             if let Some(e) = &d.error {
                 ui.label(theme::small(e.as_str()).color(ui.visuals().warn_fg_color));
             }
-            ui.separator();
+        }, Some(|ui: &mut egui::Ui| {
             ui.horizontal_wrapped(|ui| {
-                if !d.tool.is_result() {
+                if !is_result {
                     apply = ui.button(tr("Apply")).clicked();
                     if ui.button(tr("OK")).clicked() {
                         apply = true;
@@ -1121,7 +1139,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     close = true;
                 }
             });
-        });
+        }));
     app.p7.show_lanes = show_lanes;
     if let Some(v) = show_il {
         app.p7.il = Some(v);

@@ -784,11 +784,19 @@ fn stayed_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
                 ui.radio_value(&mut p.deck_pylon_fixed, true, tr("Fixed"));
                 ui.radio_value(&mut p.deck_pylon_fixed, false, tr("Bearing"));
             });
-            ui.label(theme::small(if p.deck_pylon_fixed {
-                "default: rigid tower–deck connection — backward CS closes exactly"
-            } else {
-                "bearing: first stay pair statically determinate — backward CS uses min-norm least squares (warning)"
-            }));
+            // Wrapped: the one-line note set the status column width and
+            // pushed the wizard past the dialog cap (UI-leftovers sweep).
+            ui.scope(|ui| {
+                ui.set_max_width(260.0);
+                ui.add(
+                    egui::Label::new(theme::small(if p.deck_pylon_fixed {
+                        "default: rigid tower–deck connection — backward CS closes exactly"
+                    } else {
+                        "bearing: first stay pair statically determinate — backward CS uses min-norm least squares (warning)"
+                    }))
+                    .wrap(),
+                );
+            });
             if reset(ui, p.deck_pylon_fixed != def.deck_pylon_fixed) {
                 p.deck_pylon_fixed = def.deck_pylon_fixed;
             }
