@@ -268,13 +268,17 @@ impl ViewportApp {
         let mut msg = summary(&r.matched);
         let missing = r.missing_nodes.len() + r.missing_members.len() + r.missing_plates.len();
         if missing > 0 {
-            msg.push_str(&trf!(
-                "; not in the model: nodes [{}], elements [{}], plates [{}]",
-                "；模型中不存在：节点 [{}]、单元 [{}]、板 [{}]",
-                sel::format_id_list(&r.missing_nodes),
-                sel::format_id_list(&r.missing_members),
-                sel::format_id_list(&r.missing_plates)
-            ));
+            let mut parts = Vec::new();
+            for (ids, en, zh) in [
+                (&r.missing_nodes, "nodes", "节点"),
+                (&r.missing_members, "elements", "单元"),
+                (&r.missing_plates, "plates", "板"),
+            ] {
+                if !ids.is_empty() {
+                    parts.push(format!("{} {}", if viewport_poc::i18n::is_zh() { zh } else { en }, sel::format_id_list(ids)));
+                }
+            }
+            msg.push_str(&trf!("; not in the model: {}", "；模型中不存在：{}", parts.join(", ")));
         }
         self.apply_selection_hits(d.mode, matched_states(r.matched));
         Ok(msg)
@@ -411,7 +415,7 @@ fn by_id_ui(ui: &mut egui::Ui, d: &mut ByIdDraft, app: &ViewportApp) {
         ];
         for (label, text, n) in rows {
             ui.label(trs(label));
-            ui.add(egui::TextEdit::singleline(text).desired_width(220.0).hint_text("1,3,5-9"));
+            ui.add_sized([220.0, 20.0], egui::TextEdit::singleline(text).hint_text("1,3,5-9"));
             ui.label(theme::small(trf!("{} in the model", "模型中共 {} 个", n)));
             ui.end_row();
         }
@@ -788,8 +792,15 @@ pub(crate) fn selection_menu_items(app: &mut ViewportApp, ui: &mut egui::Ui) {
 /// `polygon` enters polygon mode.
 #[cfg(debug_assertions)]
 pub fn apply_demo(app: &mut ViewportApp) {
+    if std::env::var("NX_SELECT_NOCONTOUR").is_ok() {
+        app.plate_display.contour = None;
+        app.plates_ui.draft = None;
+    }
     let Ok(v) = std::env::var("NX_SELECT_DEMO") else { return };
-    app.rebuild_scene();
+    if app.scene.is_none() {
+        app.rebuild_scene();
+        app.fit_view();
+    }
     let (what, arg) = v.split_once(':').unwrap_or((v.as_str(), ""));
     match what {
         "plate" => {
