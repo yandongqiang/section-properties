@@ -1045,6 +1045,59 @@ mod tests {
         app.cancel_job();
     }
 
+    /// App-level timing (run with `--ignored --nocapture`): 5000 members +
+    /// 5001 nodes; apply (clone + batch + commit) and the summary.
+    #[test]
+    #[ignore]
+    fn timing_5000_objects() {
+        let mut app = ViewportApp::new(
+            viewport_poc::persistence::AppSettings::default(),
+            std::env::temp_dir().join("sp-batch-test-settings.json"),
+            None,
+        );
+        let mut m = EditModel::new();
+        let mut prev = m.add_node(0.0, 0.0, 0.0).unwrap();
+        for i in 1..=5000 {
+            let n = m.add_node(i as f64, 0.0, 0.0).unwrap();
+            m.add_member(prev, n).unwrap();
+            prev = n;
+        }
+        app.project.load_model("t".into(), m);
+        let m = app.project.model.as_ref().unwrap();
+        let t = Matched {
+            members: m.members().iter().map(|e| e.id).collect(),
+            nodes: m.nodes().iter().map(|n| n.id).collect(),
+            plates: vec![],
+        };
+        let t0 = std::time::Instant::now();
+        let s = app.batch_summary(&t).unwrap();
+        let t_sum = t0.elapsed();
+        let t0 = std::time::Instant::now();
+        let _ = app.batch_summary(&t).unwrap();
+        let t_cached = t0.elapsed();
+        let d = BatchDraft { beta: Some(30.0), releases: [None, None, Some(true), None, None, None], offset: Some([0.0, 0.0, 0.1]), ..Default::default() };
+        // Breakdown: clone + batch (this round) vs the shared commit path
+        // (undo record + result invalidation + scene rebuild, as for every edit).
+        let e = d.to_edit(app.project.model.as_ref().unwrap().settings());
+        let t0 = std::time::Instant::now();
+        let mut m2 = app.project.model.as_ref().unwrap().clone();
+        let t_clone = t0.elapsed();
+        let t0 = std::time::Instant::now();
+        m2.apply_batch(&t, &e).unwrap();
+        let t_batch = t0.elapsed();
+        let t0 = std::time::Instant::now();
+        assert!(app.commit_edit(m2, "t"));
+        let t_commit = t0.elapsed();
+        app.do_undo();
+        let t0 = std::time::Instant::now();
+        app.apply_batch_edit(&t, &d).unwrap();
+        let t_apply = t0.elapsed();
+        println!(
+            "BATCH-TIME objects={} summary={:?} cached={:?} clone={:?} batch={:?} commit(scene rebuild)={:?} total apply={:?}",
+            s.members + s.nodes, t_sum, t_cached, t_clone, t_batch, t_commit, t_apply
+        );
+    }
+
     #[test]
     fn summary_cache_follows_model_revision() {
         let mut app = app_grid();
