@@ -67,16 +67,151 @@ pub fn solve_ulf(
     if objective == UlfObjective::Square {
         return solve_unknown_load_factors(weights, bounds, constraints);
     }
-    match solve_ulf_simplex(objective, weights, bounds, constraints) {
-        // The dense simplex can break down numerically on badly scaled
-        // data (the cable-stayed wizard's displacement rows ~1e-6 against
-        // force rows ~1e10); `MaxAbs` then falls back to a bisection on
-        // the bound t with the (robust) LDP/NNLS feasibility check.
-        Err(e) if objective == UlfObjective::MaxAbs => {
-            max_abs_by_bisection(weights, bounds, constraints).ok_or(e)
+    let value = |x: &[f64]| -> f64 {
+        let t = weights.iter().zip(x).map(|(w, v)| w * v.abs());
+        match objective {
+            UlfObjective::MaxAbs => t.fold(0.0, f64::max),
+            _ => t.sum(),
         }
-        r => r,
+    };
+    let simplex = solve_ulf_simplex(objective, weights, bounds, constraints);
+    // The dense simplex can break down numerically on badly scaled data
+    // (the cable-stayed wizard's displacement rows ~1e-6 against force
+    // rows ~1e10), and round-off in the influence data differs between
+    // platforms: it may fail, or its feasibility polish may land on a
+    // feasible but non-optimal point.  The Square optimum is feasible, so
+    // a simplex result worse than it is certainly not optimal; then (or on
+    // failure) use the LDP/NNLS-based method — bisection on the bound t for
+    // `MaxAbs`, proximal-point iterations for `Linear` — and keep the
+    // better of the two.
+    let square = solve_unknown_load_factors(weights, bounds, constraints).ok();
+    if let (Ok(s), Some(q)) = (&simplex, &square) {
+        if value(&s.factors) <= value(&q.factors) * (1.0 + 1e-9) {
+            return simplex;
+        }
+    } else if simplex.is_ok() {
+        return simplex;
     }
+    let fallback = match objective {
+        UlfObjective::MaxAbs => max_abs_by_bisection(weights, bounds, constraints),
+        _ => linear_by_proximal_point(weights, bounds, constraints),
+    };
+    match (simplex, fallback) {
+        (Ok(s), Some(f)) => Ok(if value(&f.factors) < value(&s.factors) {
+            f
+        } else {
+            s
+        }),
+        (Ok(s), None) => Ok(s),
+        (Err(_), Some(f)) => Ok(f),
+        (Err(e), None) => Err(e),
+    }
+}
+
+/// `min Σ wᵢ·|xᵢ|` by the proximal-point method: `x ← proj(x − ρ·c)`
+/// with `c = w∘sign`, each projection an exact LDP/NNLS solve.  For a
+/// linear objective the iteration terminates finitely at an optimal vertex.
+/// The sign pattern is taken from the `Square` optimum (each factor is
+/// kept in that orthant), so for factors bounded below by 0 — the cable
+/// case — the result is the global optimum.
+fn linear_by_proximal_point(
+    weights: &[f64],
+    bounds: &[(Option<f64>, Option<f64>)],
+    constraints: &[UlfConstraint],
+) -> Option<UlfSolution> {
+    let start = solve_unknown_load_factors(weights, bounds, constraints).ok()?;
+    let n = weights.len();
+    let sign: Vec<f64> = start
+        .factors
+        .iter()
+        .zip(bounds)
+        .map(|(x, (lo, _))| {
+            if *x > 0.0 || lo.is_some_and(|l| l >= 0.0) {
+                1.0
+            } else if *x < 0.0 {
+                -1.0
+            } else {
+                1.0
+            }
+        })
+        .collect();
+    let orth: Vec<(Option<f64>, Option<f64>)> = bounds
+        .iter()
+        .zip(&sign)
+        .map(|(&(lo, hi), s)| {
+            if *s > 0.0 {
+                (Some(lo.map_or(0.0, |l| l.max(0.0))), hi)
+            } else {
+                (lo, Some(hi.map_or(0.0, |h| h.min(0.0))))
+            }
+        })
+        .collect();
+    let c: Vec<f64> = weights.iter().zip(&sign).map(|(w, s)| w * s).collect();
+    let obj = |x: &[f64]| -> f64 { weights.iter().zip(x).map(|(w, v)| w * v.abs()).sum() };
+    let cn = c.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let mut x = start.factors.clone();
+    let rho0 = (x.iter().map(|v| v * v).sum::<f64>().sqrt() / cn).max(1.0);
+    let mut rho = rho0;
+    let ones = vec![1.0; n];
+    let mut iterations = start.iterations;
+    let mut stalled = 0;
+    for _ in 0..400 {
+        // proj(t): minimise ‖d‖², d = x' − t.
+        let t: Vec<f64> = x.iter().zip(&c).map(|(x, c)| x - rho * c).collect();
+        let bd: Vec<(Option<f64>, Option<f64>)> = orth
+            .iter()
+            .zip(&t)
+            .map(|(&(lo, hi), t)| (lo.map(|l| l - t), hi.map(|h| h - t)))
+            .collect();
+        let cs: Vec<UlfConstraint> = constraints
+            .iter()
+            .map(|k| UlfConstraint {
+                base: k.base + k.coeffs.iter().zip(&t).map(|(a, t)| a * t).sum::<f64>(),
+                coeffs: k.coeffs.clone(),
+                bound: k.bound,
+            })
+            .collect();
+        let d = solve_unknown_load_factors(&ones, &bd, &cs).ok()?;
+        iterations += d.iterations;
+        let xn: Vec<f64> = t.iter().zip(&d.factors).map(|(t, d)| t + d).collect();
+        let (f0, f1) = (obj(&x), obj(&xn));
+        let step = x
+            .iter()
+            .zip(&xn)
+            .map(|(a, b)| (a - b) * (a - b))
+            .sum::<f64>()
+            .sqrt();
+        let xs = xn.iter().map(|v| v * v).sum::<f64>().sqrt();
+        // Accept an improving feasible step (or any step while the
+        // current point is still infeasible).
+        if (!violated(constraints, &xn) && f1 <= f0) || violated(constraints, &x) {
+            x = xn;
+        }
+        if step <= 1e-12 * (1.0 + xs) || (f0 - f1).abs() <= 1e-14 * (1.0 + f0) {
+            stalled += 1;
+            if stalled >= 3 {
+                break;
+            }
+        } else {
+            stalled = 0;
+        }
+        // Growing ρ speeds up the finite termination; capped so that the
+        // shifted problem keeps its precision.
+        rho = (rho * 2.0).min(1e3 * rho0);
+    }
+    if violated(constraints, &x) {
+        return None;
+    }
+    let responses = constraints
+        .iter()
+        .map(|k| k.base + k.coeffs.iter().zip(&x).map(|(a, x)| a * x).sum::<f64>())
+        .collect();
+    Some(UlfSolution {
+        objective: obj(&x),
+        factors: x,
+        responses,
+        iterations,
+    })
 }
 
 /// `min max wᵢ·|xᵢ|` by bisection on `t`: feasible iff the QP with the
@@ -267,7 +402,7 @@ fn solve_ulf_simplex(
             }
         }
     }
-    if violated(constraints, &sol.factors) {
+    if !snap_to_bounds(&mut sol.factors, bounds) || violated(constraints, &sol.factors) {
         return Err(FemError::InvalidInput(
             "unknown load factor: simplex result violates a constraint (ill-conditioned problem)"
                 .into(),
@@ -285,6 +420,31 @@ fn solve_ulf_simplex(
         })
         .collect();
     Ok(sol)
+}
+
+/// Move factors that miss their bounds by round-off (`1e-7·(1 + ‖x‖)`)
+/// onto the bound; `false` if a bound is violated by more than that.
+fn snap_to_bounds(x: &mut [f64], bounds: &[(Option<f64>, Option<f64>)]) -> bool {
+    let tol = 1e-7 * (1.0 + x.iter().map(|v| v * v).sum::<f64>().sqrt());
+    for (xi, (lo, hi)) in x.iter_mut().zip(bounds) {
+        if let Some(l) = lo {
+            if *xi < *l {
+                if *l - *xi > tol {
+                    return false;
+                }
+                *xi = *l;
+            }
+        }
+        if let Some(h) = hi {
+            if *xi > *h {
+                if *xi - *h > tol {
+                    return false;
+                }
+                *xi = *h;
+            }
+        }
+    }
+    true
 }
 
 /// A constraint violated by `x` (tolerance 1e-7 relative to the terms).

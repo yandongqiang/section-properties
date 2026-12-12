@@ -860,6 +860,12 @@ pub struct UlfSolution {
     pub iterations: usize,
 }
 
+/// Rows with `‖Z-component‖ ≤ this × ‖row‖` are treated as fixed by the
+/// equality constraints (see [`solve_unknown_load_factors`]).
+const ULF_FIXED_ROW_REL: f64 = 1e-7;
+/// Relative feasibility tolerance of the Unknown Load Factor solution.
+const ULF_FEAS_REL: f64 = 1e-7;
+
 /// Minimise `Σ wᵢ·xᵢ²` subject to the response constraints and the factor
 /// bounds `lo_i ≤ x_i ≤ hi_i` (`None` = unbounded) — Civil NX *Unknown
 /// Load Factor* with the "square" objective.
@@ -950,14 +956,26 @@ pub fn solve_unknown_load_factors(
         }
     }
     // Inequalities a·x ≤ b (equalities excluded) → G·z ≥ h in z.
+    let yp_norm = dot(&y_p, &y_p).sqrt();
     let mut g: Vec<(Vec<f64>, f64)> = Vec::new();
     let mut push_ineq = |a: &[f64], b: f64| -> Result<(), FemError> {
         let ay = to_y(a);
         let gz: Vec<f64> = z.iter().map(|zc| -dot(&ay, zc)).collect();
         let h = -(b - dot(&ay, &y_p));
         let nr = gz.iter().map(|v| v * v).sum::<f64>().sqrt();
-        if nr <= 1e-12 * (1.0 + ay.iter().map(|v| v * v).sum::<f64>().sqrt()) {
-            if h > 1e-9 * (1.0 + b.abs()) {
+        // A row whose component in the free space Z is tiny *relative to
+        // the row itself* is fixed by the equalities: its value is
+        // `dot(ay, y_p)` up to rounding.  Comparing with an absolute or
+        // `1 + |a|` threshold let ~1e-12-relative noise from the upstream
+        // FE solve (libm / platform differences) decide whether such a row
+        // entered the LDP — with a noise direction and `|h|/nr ≈ 1e16`,
+        // which wrecked the NNLS conditioning and gave false infeasibility
+        // on Windows/CI.  Such rows are checked here against a relative
+        // tolerance and again by the final feasibility check.
+        let na = ay.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if nr <= ULF_FIXED_ROW_REL * na {
+            let scale = 1.0 + b.abs() + dot(&ay, &y_p).abs() + na * yp_norm;
+            if h > ULF_FEAS_REL * scale {
                 return Err(FemError::InvalidInput(
                     "unknown load factor: the constraints cannot be met together with the factor bounds (infeasible)".into(),
                 ));
@@ -997,12 +1015,34 @@ pub fn solve_unknown_load_factors(
             y[k] += zv * zc[k];
         }
     }
-    let x: Vec<f64> = y.iter().zip(&sw).map(|(v, s)| v / s).collect();
-    // Feasibility check (relative).
+    let mut x: Vec<f64> = y.iter().zip(&sw).map(|(v, s)| v / s).collect();
+    // The LDP works in the rotated basis `y = y_p + Z·z`, so every computed
+    // component carries rounding of order `ε·‖x‖`, not `ε·|xᵢ|`: a factor
+    // sitting on its bound (typically 0) comes out as e.g. −2e-6 when the
+    // other factors are ~1e4.  Snap such round-off violations onto the
+    // bound — a genuine violation is far larger than `ULF_FEAS_REL·‖x‖`.
+    let xnorm = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let snap = ULF_FEAS_REL * (1.0 + xnorm);
+    for (xi, (lo, hi)) in x.iter_mut().zip(bounds) {
+        if let Some(l) = lo {
+            if *xi < *l && *l - *xi <= snap {
+                *xi = *l;
+            }
+        }
+        if let Some(h) = hi {
+            if *xi > *h && *xi - *h <= snap {
+                *xi = *h;
+            }
+        }
+    }
+    // Feasibility check, relative to the data and to the round-off the
+    // rotated-basis solve can leave in `a·x` (≈ ε·cond·‖a‖·‖x‖).
     for (a, b) in &rows {
         let lhs: f64 = a.iter().zip(&x).map(|(p, q)| p * q).sum();
-        let scale = 1.0 + b.abs() + a.iter().zip(&x).map(|(p, q)| (p * q).abs()).sum::<f64>();
-        if lhs - b > 1e-7 * scale {
+        let na = a.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let scale =
+            1.0 + b.abs() + a.iter().zip(&x).map(|(p, q)| (p * q).abs()).sum::<f64>() + na * xnorm;
+        if lhs - b > ULF_FEAS_REL * scale {
             return Err(FemError::InvalidInput(
                 "unknown load factor: the constraints cannot be met together with the factor bounds (infeasible)".into(),
             ));
@@ -1044,7 +1084,7 @@ fn row_space_split(n: usize, rows: &[Vec<f64>]) -> (Vec<Vec<f64>>, Vec<Vec<f64>>
         let mut v = r.clone();
         orth(&mut v, &q1);
         let nr = dot(&v, &v).sqrt();
-        if nr > 1e-10 * nr0.max(1e-300) {
+        if nr > 1e-9 * nr0.max(1e-300) {
             q1.push(v.iter().map(|x| x / nr).collect());
         }
     }
@@ -1077,10 +1117,16 @@ pub(crate) fn least_distance(
     if m == 0 || g.iter().all(|(_, h)| *h <= 0.0) {
         return Ok((vec![0.0; n], 0));
     }
-    // E = [Gᵀ; hᵀ] ((n+1) × m), f = e_{n+1}.
+    // The LDP is homogeneous (z = s·z' solves G·z' ≥ h/s), so scale h to
+    // O(1): with ‖z‖ ≫ 1 the Lawson–Hanson residual component r[n] is
+    // ~1/(1 + ‖z‖²) and drowns in round-off, which reported false
+    // infeasibility (e.g. factor bounds ~3e4 shifted into the problem).
+    let hs = g.iter().fold(0.0f64, |m, (_, h)| m.max(h.abs()));
+    let hs = if hs.is_finite() && hs > 0.0 { hs } else { 1.0 };
+    // E = [Gᵀ; hᵀ/s] ((n+1) × m), f = e_{n+1}.
     let col = |j: usize| -> Vec<f64> {
         let mut c = g[j].0.clone();
-        c.push(g[j].1);
+        c.push(g[j].1 / hs);
         c
     };
     let cols: Vec<Vec<f64>> = (0..m).map(col).collect();
@@ -1101,7 +1147,7 @@ pub(crate) fn least_distance(
             "unknown load factor: the constraints cannot be met together with the factor bounds (infeasible)".into(),
         ));
     }
-    Ok(((0..n).map(|k| -r[k] / r[n]).collect(), it))
+    Ok(((0..n).map(|k| -r[k] / r[n] * hs).collect(), it))
 }
 
 /// Lawson–Hanson non-negative least squares `min ‖E·u − f‖, u ≥ 0` with

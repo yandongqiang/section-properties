@@ -570,3 +570,76 @@ fn stayed_wizard_fixed_ulf_combo_is_all_tension() {
         an2.cable_linear.compressed
     );
 }
+
+/// The wizard's ULF problem is badly conditioned (9 displacement equalities
+/// with coefficients ~1e-5 fix most of the 16 factors; the cable-force rows
+/// are ~1e3).  Rounding noise from the upstream FE solve differs between
+/// platforms / toolchains (the Windows and Linux CI runners gave false
+/// "infeasible" here while a local build passed), so solve the problem with
+/// every objective after relative perturbations of the influence data far
+/// above that noise level.
+#[test]
+fn stayed_wizard_ulf_is_robust_to_round_off_perturbation() {
+    let input = CableStayedInput::default();
+    let m = cable_stayed_wizard(&input).unwrap();
+    let mut p = Project::empty();
+    p.load_model("cs".into(), m);
+    p.solve().unwrap();
+    let model = p.model.as_ref().unwrap();
+    let an = p.analysis.as_ref().unwrap();
+    let def = model.cable().ulf[0].clone();
+    let inf = model.ulf_influence(&def, &an.cases).unwrap();
+    let bounds: Vec<(Option<f64>, Option<f64>)> = def
+        .lower
+        .iter()
+        .copied()
+        .zip(def.upper.iter().copied())
+        .collect();
+    for eps in [1e-12, 1e-10] {
+        for seed in 1u64..=8 {
+            let mut st = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut rnd = || {
+                st ^= st << 13;
+                st ^= st >> 7;
+                st ^= st << 17;
+                (st >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+            };
+            let cons: Vec<UlfConstraint> = inf
+                .base
+                .iter()
+                .zip(&inf.coeffs)
+                .zip(&inf.bounds)
+                .map(|((b, c), bd)| UlfConstraint {
+                    base: b * (1.0 + eps * rnd()),
+                    coeffs: c.iter().map(|v| v * (1.0 + eps * rnd())).collect(),
+                    bound: *bd,
+                })
+                .collect();
+            for obj in [
+                UlfObjective::Square,
+                UlfObjective::Linear,
+                UlfObjective::MaxAbs,
+            ] {
+                let s = solve_ulf(obj, &def.weights, &bounds, &cons)
+                    .unwrap_or_else(|e| panic!("eps {eps} seed {seed} {obj:?}: {e}"));
+                for (i, f) in s.factors.iter().enumerate() {
+                    assert!(*f >= 0.0, "eps {eps} seed {seed} {obj:?}: x{i} = {f}");
+                }
+                // The tests above check the unperturbed responses tightly;
+                // here the bounds must hold to the solver tolerance.
+                let xn = s.factors.iter().map(|v| v * v).sum::<f64>().sqrt();
+                for (c, r) in cons.iter().zip(&s.responses) {
+                    let an = c.coeffs.iter().map(|v| v * v).sum::<f64>().sqrt();
+                    let tol = 1e-6 * (1.0 + c.base.abs() + an * xn);
+                    let ok = match c.bound {
+                        UlfBound::Equal(v) => (r - v).abs() <= tol,
+                        UlfBound::Upper(v) => *r <= v + tol,
+                        UlfBound::Lower(v) => *r >= v - tol,
+                        UlfBound::Range(lo, hi) => *r >= lo - tol && *r <= hi + tol,
+                    };
+                    assert!(ok, "eps {eps} seed {seed} {obj:?}: {r} vs {:?}", c.bound);
+                }
+            }
+        }
+    }
+}
