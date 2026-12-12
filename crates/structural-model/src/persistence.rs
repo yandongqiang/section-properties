@@ -248,6 +248,9 @@ pub struct ProjectFileV4 {
     pub model: ModelFileV4,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<SectionDef>,
+    /// Named views (snap & views round; additive, not written when empty).
+    #[serde(default, skip_serializing_if = "crate::views::ProjectViews::is_empty")]
+    pub views: crate::views::ProjectViews,
 }
 
 /// Support DTO.
@@ -1497,6 +1500,8 @@ pub struct LoadedProject {
     pub section: Option<SectionDef>,
     /// The file was Y-up (format ≤ 4) and the model has been rotated to Z-up.
     pub converted_from_y_up: bool,
+    /// Named views saved with the project (empty for older files).
+    pub views: crate::views::ProjectViews,
 }
 
 /// Serialize an EditModel to a JSON string (no section state).
@@ -1512,10 +1517,22 @@ pub fn serialize_project_with_section(
     model: &EditModel,
     section: Option<&SectionDef>,
 ) -> Result<String, PersistenceError> {
+    serialize_project_full(model, section, &crate::views::ProjectViews::default())
+}
+
+/// Serialize the model, the optional Section-module state and the named
+/// views.  With no named views the bytes equal
+/// [`serialize_project_with_section`].
+pub fn serialize_project_full(
+    model: &EditModel,
+    section: Option<&SectionDef>,
+    views: &crate::views::ProjectViews,
+) -> Result<String, PersistenceError> {
     let file = ProjectFileV4 {
         format_version: CURRENT_FORMAT_VERSION,
         model: model_to_dto_v4(model),
         section: section.cloned(),
+        views: views.clone(),
     };
     serde_json::to_string_pretty(&file).map_err(|e| PersistenceError::JsonError(e.to_string()))
 }
@@ -1566,6 +1583,7 @@ pub fn deserialize_raw(json: &str) -> Result<(LoadedProject, u32), PersistenceEr
                 model: dto_to_model(&file.model)?,
                 section: None,
                 converted_from_y_up: false,
+                views: Default::default(),
             }, 1))
         }
         2 => {
@@ -1575,6 +1593,7 @@ pub fn deserialize_raw(json: &str) -> Result<(LoadedProject, u32), PersistenceEr
                 model: dto_v2_to_model(&file.model)?,
                 section: None,
                 converted_from_y_up: false,
+                views: Default::default(),
             }, 2))
         }
         3 => {
@@ -1584,6 +1603,7 @@ pub fn deserialize_raw(json: &str) -> Result<(LoadedProject, u32), PersistenceEr
                 model: dto_v3_to_model(&file.model)?,
                 section: file.section,
                 converted_from_y_up: false,
+                views: Default::default(),
             }, 3))
         }
         4 | 5 => {
@@ -1593,6 +1613,7 @@ pub fn deserialize_raw(json: &str) -> Result<(LoadedProject, u32), PersistenceEr
                 model: dto_v4_to_model(&file.model)?,
                 section: file.section,
                 converted_from_y_up: false,
+                views: file.views.sanitized(),
             }, probe.format_version))
         }
         found => Err(PersistenceError::UnsupportedVersion {
@@ -1647,6 +1668,17 @@ pub fn save_project_with_section(
     section: Option<&SectionDef>,
 ) -> Result<(), PersistenceError> {
     let json = serialize_project_with_section(model, section)?;
+    write_atomic(path, &json)
+}
+
+/// Save the model, Section-module state and named views (atomic write).
+pub fn save_project_full(
+    path: &Path,
+    model: &EditModel,
+    section: Option<&SectionDef>,
+    views: &crate::views::ProjectViews,
+) -> Result<(), PersistenceError> {
+    let json = serialize_project_full(model, section, views)?;
     write_atomic(path, &json)
 }
 
@@ -1950,6 +1982,29 @@ mod tests {
                 custom_nu: 0.3,
             },
         }
+    }
+
+    /// Named views ride along in the project file; without any the file is
+    /// byte-identical to the old writer, and old files load with none.
+    #[test]
+    fn named_views_in_project_round_trip() {
+        use crate::views::{ProjectViews, ViewState};
+        let model = sample_model();
+        let plain = serialize_project_with_section(&model, None).unwrap();
+        assert_eq!(serialize_project_full(&model, None, &ProjectViews::default()).unwrap(), plain);
+        assert!(!plain.contains("\"views\""));
+        assert!(deserialize_loaded_project(&plain).unwrap().views.is_empty());
+        let mut views = ProjectViews::default();
+        let v = ViewState { target: [1.5, -2.0, 3.25], azimuth: 0.7, elevation: -0.2, distance: 42.0, fov: 0.9, ortho: false };
+        views.save("Pier 2", v).unwrap();
+        views.save("Deck", ViewState { ortho: true, ..v }).unwrap();
+        let json = serialize_project_full(&model, None, &views).unwrap();
+        let back = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(back.views, views);
+        assert_eq!(back.model.fingerprint(), model.fingerprint());
+        // Invalid entries from a hand-edited file are dropped on load.
+        let bad = json.replace("42.0", "-1.0");
+        assert!(deserialize_loaded_project(&bad).unwrap().views.is_empty());
     }
 
     #[test]

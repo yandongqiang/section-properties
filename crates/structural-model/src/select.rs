@@ -121,11 +121,13 @@ pub fn format_id_list(ids: &[u32]) -> String {
 
 /// How an element is matched against a screen region (box / polygon).
 ///
-/// The default — and the only mode exposed in the GUI — is
-/// [`Window`](Self::Window): an element is selected when **all** its
-/// projected nodes are inside the region (members: both ends; plates: all
-/// corners).  [`Crossing`](Self::Crossing) (any node inside) is kept for a
-/// later crossing-window option.
+/// [`Window`](Self::Window) (default): an element is selected when **all**
+/// its projected nodes are inside the region (members: both ends; plates:
+/// all corners).  [`Crossing`](Self::Crossing): Civil NX's right-to-left
+/// box — elements completely inside **or intersecting the border** are
+/// selected (snap & views round; see [`segment_hits_region`] /
+/// [`polygon_hits_region`]).  [`matches`](Self::matches) is the corner-only
+/// fallback used when a corner cannot be projected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RegionRule {
     #[default]
@@ -187,6 +189,67 @@ pub fn point_segment_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
     let (cx, cy) = (a[0] + t * dx, a[1] + t * dy);
     (p[0] - cx).hypot(p[1] - cy)
+}
+
+/// Do the closed 2-D segments `a–b` and `c–d` intersect (touching counts)?
+pub fn segments_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
+    fn orient(p: Vec2, q: Vec2, r: Vec2) -> f64 {
+        (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    }
+    fn on_seg(p: Vec2, q: Vec2, r: Vec2) -> bool {
+        r[0] >= p[0].min(q[0]) - 1e-12
+            && r[0] <= p[0].max(q[0]) + 1e-12
+            && r[1] >= p[1].min(q[1]) - 1e-12
+            && r[1] <= p[1].max(q[1]) + 1e-12
+    }
+    let (d1, d2, d3, d4) = (orient(c, d, a), orient(c, d, b), orient(a, b, c), orient(a, b, d));
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)) {
+        return true;
+    }
+    (d1 == 0.0 && on_seg(c, d, a))
+        || (d2 == 0.0 && on_seg(c, d, b))
+        || (d3 == 0.0 && on_seg(a, b, c))
+        || (d4 == 0.0 && on_seg(a, b, d))
+}
+
+/// The closed outline of a screen region as a vertex loop: a rectangle
+/// `[min, max]` or a polygon.
+fn region_loop(rect: Option<(Vec2, Vec2)>, poly: &[Vec2]) -> Vec<Vec2> {
+    match rect {
+        Some((lo, hi)) => vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]],
+        None => poly.to_vec(),
+    }
+}
+
+/// Crossing rule for a member: is the projected segment `a–b` inside the
+/// region (rectangle `rect` or polygon `poly`) or does it cross its border?
+/// `inside` tests a point against the region.
+pub fn segment_hits_region(a: Vec2, b: Vec2, rect: Option<(Vec2, Vec2)>, poly: &[Vec2], inside: impl Fn(Vec2) -> bool) -> bool {
+    if inside(a) || inside(b) {
+        return true;
+    }
+    let lp = region_loop(rect, poly);
+    let n = lp.len();
+    (0..n).any(|i| segments_intersect(a, b, lp[i], lp[(i + 1) % n]))
+}
+
+/// Crossing rule for a plate: does the projected outline `corners` lie
+/// inside the region, cross its border, or contain the region (a small box
+/// drawn inside one plate selects it)?
+pub fn polygon_hits_region(corners: &[Vec2], rect: Option<(Vec2, Vec2)>, poly: &[Vec2], inside: impl Fn(Vec2) -> bool) -> bool {
+    if corners.iter().any(|&c| inside(c)) {
+        return true;
+    }
+    let lp = region_loop(rect, poly);
+    let (n, m) = (corners.len(), lp.len());
+    for i in 0..n {
+        let (a, b) = (corners[i], corners[(i + 1) % n]);
+        if (0..m).any(|j| segments_intersect(a, b, lp[j], lp[(j + 1) % m])) {
+            return true;
+        }
+    }
+    // Region entirely inside the plate outline.
+    lp.first().is_some_and(|&p| point_in_polygon(p, corners))
 }
 
 /// Axis-aligned bounds of a polygon `(min, max)`; `None` when empty.
@@ -629,5 +692,30 @@ mod tests {
         let all = by_property(&m, &PropertyFilter::Material(None));
         assert_eq!((all.members.len(), all.plates.len()), (2, 2));
         assert!(by_property(&m, &PropertyFilter::StructureGroup("none".into())).is_empty());
+    }
+
+    #[test]
+    fn crossing_geometry() {
+        let rect = Some(([0.0, 0.0], [10.0, 10.0]));
+        let inside = |p: Vec2| (0.0..=10.0).contains(&p[0]) && (0.0..=10.0).contains(&p[1]);
+        // Fully inside, one end inside, crossing through, outside.
+        assert!(segment_hits_region([1.0, 1.0], [2.0, 2.0], rect, &[], inside));
+        assert!(segment_hits_region([5.0, 5.0], [20.0, 5.0], rect, &[], inside));
+        assert!(segment_hits_region([-5.0, 5.0], [15.0, 5.0], rect, &[], inside));
+        assert!(!segment_hits_region([-5.0, -5.0], [-1.0, 20.0], rect, &[], inside));
+        assert!(segments_intersect([0.0, 0.0], [2.0, 2.0], [0.0, 2.0], [2.0, 0.0]));
+        assert!(!segments_intersect([0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]));
+        assert!(segments_intersect([0.0, 0.0], [2.0, 0.0], [1.0, 0.0], [3.0, 0.0])); // collinear overlap
+        // Plate: crossing the border; containing the box; disjoint.
+        let sq = |x: f64, y: f64, s: f64| vec![[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
+        assert!(polygon_hits_region(&sq(8.0, 8.0, 5.0), rect, &[], inside));
+        assert!(polygon_hits_region(&sq(-5.0, -5.0, 30.0), rect, &[], inside));
+        assert!(!polygon_hits_region(&sq(20.0, 20.0, 5.0), rect, &[], inside));
+        // Polygon region (triangle): a segment crossing one edge.
+        let tri = vec![[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]];
+        let tin = |p: Vec2| point_in_polygon(p, &tri);
+        assert!(segment_hits_region([6.0, 6.0], [2.0, 2.0], None, &tri, tin));
+        assert!(segment_hits_region([-1.0, 5.0], [8.0, 5.0], None, &tri, tin));
+        assert!(!segment_hits_region([6.0, 6.0], [9.0, 9.0], None, &tri, tin));
     }
 }
