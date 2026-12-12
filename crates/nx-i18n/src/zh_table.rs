@@ -3631,4 +3631,6 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Remove support", "删除支承"),
     ("Every ticked criterion must hold; a criterion that does not apply to a kind excludes it (e.g. Section keeps only members).", "须同时满足所有勾选条件；不适用于某类对象的条件会排除该类（例如“截面”只保留构件）。"),
     ("Off (default): members of a tapered section group keep their generated section and are reported as skipped.", "关闭（默认）：变截面组内的构件保留其生成的截面，并报告为已跳过。"),
+    ("reverse direction, reference vector, density, releases, copy section; element type / material in P3; β / releases / material / section for many elements at once via Batch Modify", "反转方向、参考向量、密度、约束释放、复制截面；单元类型 / 材料见 P3；多个单元的 β / 约束释放 / 材料 / 截面可用“批量修改”一次改"),
+    ("extra (not a Civil NX command): common properties of a multiple selection — members material / section / β / releases, nodes offset / support, plates thickness / material / type; filter within the selection, preview, one undo step", "附加（非 Civil NX 命令）：多选对象的共同属性 —— 构件材料 / 截面 / β / 约束释放，节点偏移 / 支承，板厚度 / 材料 / 类型；在选择集内筛选、预览，一步撤销"),
 ];
