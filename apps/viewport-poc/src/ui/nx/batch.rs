@@ -349,12 +349,12 @@ fn fields(ui: &mut egui::Ui, d: &mut BatchDraft, s: &BatchSummary, m: &EditModel
                         let changed = d.releases[off..off + 3].iter().any(|r| r.is_some());
                         changed_label(ui, end, changed);
                         ui.horizontal(|ui| {
-                            for k in 0..3 {
+                            for (k, name) in REL_NAMES.iter().enumerate() {
                                 let idx = off + k;
                                 let common = s.member_releases[idx];
                                 let mut on = d.releases[idx].unwrap_or(common.same().unwrap_or(false));
                                 let indeterminate = d.releases[idx].is_none() && common.is_multiple();
-                                let resp = ui.add(egui::Checkbox::new(&mut on, REL_NAMES[k]).indeterminate(indeterminate));
+                                let resp = ui.add(egui::Checkbox::new(&mut on, *name).indeterminate(indeterminate));
                                 if resp.clicked() {
                                     d.releases[idx] = Some(if indeterminate { true } else { on });
                                 }
@@ -964,9 +964,11 @@ mod tests {
 
     #[test]
     fn draft_to_edit_converts_ucs_offset_and_support() {
-        let mut st = ProjectSettings::default();
-        st.ucs = viewport_poc::ucs::Ucs::from_origin_angle([5.0, 0.0, 0.0], 90.0).unwrap();
-        st.coord_mode = viewport_poc::ucs::CoordMode::Ucs;
+        let st = ProjectSettings {
+            ucs: viewport_poc::ucs::Ucs::from_origin_angle([5.0, 0.0, 0.0], 90.0).unwrap(),
+            coord_mode: viewport_poc::ucs::CoordMode::Ucs,
+            ..Default::default()
+        };
         let d = BatchDraft { offset: Some([1.0, 0.0, 0.0]), support: SupportPick::Pinned, support_merge: true, ..Default::default() };
         let e = d.to_edit(&st);
         let g = e.node_offset.unwrap();
