@@ -621,6 +621,47 @@ impl ViewportScene {
         })
     }
 
+    /// [`Self::member_section_forces`] made consistent with **both** end
+    /// forces (results round, 2026-12).
+    ///
+    /// The statics sampler only knows the loads stored in the scene (the
+    /// active case's member loads), so for self-weight, combinations,
+    /// construction-stage steps, temperature, … it closes at end `i` but not
+    /// at end `j`.  The mismatch at `j` is distributed back as the uniform
+    /// load it implies (shear residual / L → linear shear, quadratic moment)
+    /// plus a linear residual for the rest, so the diagram / hover value is
+    /// **exact at both ends** (= the I / J rows of the beam-force table) and
+    /// exact along the member whenever the missing load is uniform (e.g.
+    /// self-weight).  Members whose loads are all in the scene are unchanged
+    /// (residuals ≈ 0).
+    pub fn member_section_forces_closed(
+        &self,
+        member_idx: usize,
+        xi: f64,
+        result: &FrameAnalysisResult3D,
+    ) -> Option<SectionForces3D> {
+        let mut f = self.member_section_forces(member_idx, xi, result)?;
+        let s_l = self.member_section_forces(member_idx, 1.0, result)?;
+        let g = result.member_end_forces(member_idx).ok()?;
+        let length = self.member_length(member_idx)?;
+        let xi = xi.clamp(0.0, 1.0);
+        let x = xi * length;
+        // Section forces at end j from the j-end forces (equilibrium of the
+        // free body [x, L]).
+        let (n_j, vy_j, vz_j, t_j, my_j, mz_j) = (g[6], -g[7], -g[8], g[9], g[10], g[11]);
+        let qy = (vy_j - s_l.vy) / length;
+        let qz = (vz_j - s_l.vz) / length;
+        f.n += (n_j - s_l.n) * xi;
+        f.t += (t_j - s_l.t) * xi;
+        f.vy += qy * x;
+        f.vz += qz * x;
+        let mz_res = mz_j - (s_l.mz + 0.5 * qy * length * length);
+        let my_res = my_j - (s_l.my - 0.5 * qz * length * length);
+        f.mz += 0.5 * qy * x * x + mz_res * xi;
+        f.my += -0.5 * qz * x * x + my_res * xi;
+        Some(f)
+    }
+
     /// Sample a member's **deformed** shape at normalized position
     /// `xi ∈ [0, 1]`.
     ///

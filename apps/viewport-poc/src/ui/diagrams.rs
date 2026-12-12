@@ -265,7 +265,7 @@ pub(crate) fn compute(
         let mut forces = Vec::with_capacity(SAMPLES);
         for s in 0..SAMPLES {
             let xi = s as f64 / (SAMPLES - 1) as f64;
-            let Some(f) = scene.member_section_forces(mi, xi, result) else {
+            let Some(f) = scene.member_section_forces_closed(mi, xi, result) else {
                 continue;
             };
             if !f.max_abs().is_finite() {

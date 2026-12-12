@@ -42,6 +42,7 @@ pub mod project;
 pub mod properties;
 pub mod psc_design;
 pub mod result_stats;
+pub mod result_view;
 pub mod select;
 pub mod snap;
 pub mod stage;

@@ -2008,6 +2008,33 @@ mod tests {
     }
 
     #[test]
+    fn cs_view_options_and_legends_round_trip_and_defaults_are_not_written() {
+        use crate::result_view::{CsViewOptions, InactiveStyle, LegendSettings, OutOfRange, StageResultSource};
+        use crate::views::ProjectViews;
+        let model = sample_model();
+        let plain = serialize_project_with_section(&model, None).unwrap();
+        let mut views = ProjectViews::default();
+        // Default legend entries are dropped: still byte-identical.
+        views.set_legend("displacement", LegendSettings::default());
+        assert_eq!(serialize_project_full(&model, None, &views).unwrap(), plain);
+        views.cs = CsViewOptions {
+            inactive_style: InactiveStyle::Wireframe,
+            show_unborn: false,
+            highlight_new: true,
+            result_source: StageResultSource::Increment,
+        };
+        views.set_legend(
+            "plate:Mx",
+            LegendSettings { manual: true, min: -12.5, max: 30.0, auto_divisions: false, divisions: 6, symmetric: false, out_of_range: OutOfRange::Magenta },
+        );
+        let json = serialize_project_full(&model, None, &views).unwrap();
+        assert!(json.contains("\"views\""));
+        let back = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(back.views, views);
+        assert_eq!(back.model.fingerprint(), model.fingerprint());
+    }
+
+    #[test]
     fn section_def_in_project_round_trip() {
         let model = sample_model();
         let section = sample_section();

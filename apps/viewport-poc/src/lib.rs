@@ -13,6 +13,7 @@
 pub mod camera;
 pub mod commands;
 pub mod display;
+pub mod hover;
 pub mod persistence;
 pub mod scene;
 pub mod selection;

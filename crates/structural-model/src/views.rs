@@ -86,11 +86,33 @@ impl NamedViewError {
 #[serde(default)]
 pub struct ProjectViews {
     pub named: Vec<NamedView>,
+    /// View Options for C.S. (results round; not written at defaults).
+    #[serde(skip_serializing_if = "crate::result_view::CsViewOptions::is_default")]
+    pub cs: crate::result_view::CsViewOptions,
+    /// Edited legends per result mode (results round; only non-default
+    /// entries are kept, an empty map is not written).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub legends: crate::result_view::Legends,
 }
 
 impl ProjectViews {
     pub fn is_empty(&self) -> bool {
-        self.named.is_empty()
+        self.named.is_empty() && self.cs.is_default() && self.legends.values().all(|l| l.is_default())
+    }
+
+    /// Legend of a result mode (default when never edited).
+    pub fn legend(&self, key: &str) -> crate::result_view::LegendSettings {
+        self.legends.get(key).copied().unwrap_or_default()
+    }
+
+    /// Store a legend; default settings remove the entry so an unedited
+    /// project stays byte-identical.
+    pub fn set_legend(&mut self, key: &str, l: crate::result_view::LegendSettings) {
+        if l.is_default() {
+            self.legends.remove(key);
+        } else {
+            self.legends.insert(key.to_string(), l);
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<&NamedView> {
