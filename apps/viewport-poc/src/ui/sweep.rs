@@ -96,6 +96,7 @@ struct Sweep {
     idx: usize,
     phase: Phase,
     overflows: usize,
+    not_open: usize,
 }
 
 thread_local! {
@@ -134,6 +135,7 @@ fn build() -> Sweep {
         idx: 0,
         phase: Phase::Start,
         overflows: 0,
+        not_open: 0,
     }
 }
 
@@ -164,6 +166,51 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.nx_placeholder = None;
     app.quick_edit = None;
     app.boundary_popup = None;
+    app.general.draft = None;
+    app.plates_ui.draft = None;
+}
+
+/// Set up what a dialog needs before it can open (UI-leftovers round: the
+/// node-based Define Support / Nodal Load dialogs need a selected node; Cable
+/// Force Tuning needs an Unknown Load Factor group, present in the
+/// cable-stayed demo — run the sweep with `NX_P10_DEMO=stayed` for it).
+fn prepare(app: &mut ViewportApp, cmd: Command) {
+    if matches!(cmd, Command::AddSupport | Command::AddNodeLoad) {
+        let first = app.project.model.as_ref().and_then(|m| m.nodes().first().map(|n| n.id));
+        if let Some(id) = first {
+            app.selected.set_single(viewport_poc::selection::SelectionState::Node(id));
+        }
+    }
+}
+
+/// Whether any tool dialog is open (the sweep logs `SWEEP-NOTOPEN` when a
+/// command opened nothing, e.g. a missing precondition).
+fn any_dialog_open(app: &ViewportApp) -> bool {
+    app.p2.unit_dialog.is_some()
+        || app.p2.ucs_dialog.is_some()
+        || app.p2.op_window.is_some()
+        || app.p2.query_open
+        || app.p3.material.is_some()
+        || app.p3.section.is_some()
+        || app.p3.taper_group.is_some()
+        || app.p3.assign.is_some()
+        || app.p4.draft.is_some()
+        || app.p5.draft.is_some()
+        || app.p6.draft.is_some()
+        || app.p7.draft.is_some()
+        || app.p7.il.is_some()
+        || app.p8.draft.is_some()
+        || app.p9.draft.is_some()
+        || app.p9.report.is_some()
+        || app.p10.draft.is_some()
+        || app.p10b.backward_open
+        || app.p10b.tuning.is_some()
+        || app.render_quality_open
+        || app.nx_placeholder.is_some()
+        || app.quick_edit.is_some()
+        || app.boundary_popup.is_some()
+        || app.general.draft.is_some()
+        || app.plates_ui.draft.is_some()
 }
 
 fn file_name(idx: usize, name: &str) -> String {
@@ -188,7 +235,12 @@ pub fn step(app: &mut ViewportApp, ctx: &egui::Context) {
                         return;
                     }
                     let Some(it) = sw.items.get(sw.idx) else {
-                        eprintln!("SWEEP-DONE {} dialogs, {} overflowing", sw.items.len(), sw.overflows);
+                        eprintln!(
+                            "SWEEP-DONE {} dialogs, {} overflowing, {} not opened",
+                            sw.items.len(),
+                            sw.overflows,
+                            sw.not_open
+                        );
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         return;
                     };
@@ -198,11 +250,17 @@ pub fn step(app: &mut ViewportApp, ctx: &egui::Context) {
                     if let Some(m) = super::nx::registry::TABS[it.tab].module {
                         app.module = m;
                     }
+                    prepare(app, it.cmd);
                     app.execute_command(it.cmd, ctx);
                     sw.phase = Phase::Wait(10);
                     return;
                 }
                 Phase::Wait(n) => {
+                    // A dialog that first re-solves the model (Cable Force
+                    // Tuning) opens when the background job finishes.
+                    if app.job_running() {
+                        return;
+                    }
                     if n == 3 {
                         OVERFLOW.store(0, Ordering::Relaxed);
                     }
@@ -226,7 +284,10 @@ pub fn step(app: &mut ViewportApp, ctx: &egui::Context) {
                     let path = std::path::Path::new(dir).join(file_name(sw.idx, &it.name));
                     let _ = std::fs::create_dir_all(dir);
                     let _ = std::fs::write(&path, super::screenshot::encode_bmp(img));
-                    let tag = if ov > OVERFLOW_TOL {
+                    let tag = if !any_dialog_open(app) {
+                        sw.not_open += 1;
+                        "SWEEP-NOTOPEN"
+                    } else if ov > OVERFLOW_TOL {
                         sw.overflows += 1;
                         "SWEEP-OVERFLOW"
                     } else {
