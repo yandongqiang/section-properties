@@ -733,6 +733,29 @@ impl Project {
         self.touch_result();
     }
 
+    /// Show construction-stage step `id` from the **viewport stage slider**
+    /// (results round).  `Total` is exactly the dialog's step click
+    /// ([`Self::set_active_dynamic`]`(Stage, id)`): the same
+    /// `StageResults::step_result` → bit-identical display.  `Increment` /
+    /// `Final` materialise the step increment / the final stage result
+    /// instead.  Display only: never re-solves, never touches the model.
+    pub fn set_stage_step(&mut self, id: u32, source: crate::result_view::StageResultSource) {
+        if source == crate::result_view::StageResultSource::Total {
+            self.set_active_dynamic(ActiveResult::Stage, id);
+            return;
+        }
+        let Some(a) = self.analysis_mut() else { return };
+        let r = a
+            .stages
+            .as_ref()
+            .and_then(|s| crate::result_view::stage_step_display(s, id as usize, source));
+        let Some(r) = r else { return };
+        a.stage_display = Some((id, r));
+        self.active_result_kind = ActiveResult::Stage;
+        self.active_result_id = LoadCaseId(id);
+        self.touch_result();
+    }
+
     /// Short label of the displayed result (e.g. `Case DL`, `Combo 1.35DL+1.4LL`).
     pub fn active_result_label(&self) -> Option<String> {
         let a = self.analysis.as_ref()?;
@@ -1412,6 +1435,41 @@ mod tests {
         assert!(p.has_results());
         assert!(!p.results_are_stale());
         assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+    }
+
+    /// The viewport stage slider shows exactly what the dialog step click
+    /// shows (bit for bit) and never re-solves or edits the model.
+    #[test]
+    fn stage_slider_equals_dialog_click_and_does_not_resolve() {
+        use crate::result_view::StageResultSource;
+        let mut p = Project::empty();
+        p.load_model("P8".into(), crate::stage::p8_demo_bridge());
+        p.solve().unwrap();
+        let rev = p.model.as_ref().unwrap().revision();
+        let solved = p.analysis.as_ref().unwrap().solved_revision();
+        let n = p.analysis.as_ref().unwrap().stages.as_ref().unwrap().n_steps() as u32;
+        assert!(n > 2);
+        for id in [0, n / 2, n - 1] {
+            p.set_active_dynamic(ActiveResult::Stage, id);
+            let dialog = p.analysis_result().unwrap().clone();
+            p.set_active_dynamic(ActiveResult::Case, 0); // switch away
+            p.set_stage_step(id, StageResultSource::Total);
+            assert_eq!(p.active_result_kind(), ActiveResult::Stage);
+            assert_eq!(p.active_result_id().0, id);
+            let slider = p.analysis_result().unwrap();
+            let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&slider.displacements), bits(&dialog.displacements));
+            assert_eq!(bits(&slider.reactions), bits(&dialog.reactions));
+            let ef = |r: &FrameAnalysisResult3D| r.member_end_forces.iter().flatten().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(ef(slider), ef(&dialog));
+        }
+        // Increment / Final are display variants of the same solve.
+        p.set_stage_step(1, StageResultSource::Final);
+        assert_eq!(p.active_result_kind(), ActiveResult::Stage);
+        p.set_stage_step(1, StageResultSource::Increment);
+        assert_eq!(p.analysis_status(), AnalysisStatus::Current);
+        assert_eq!(p.model.as_ref().unwrap().revision(), rev);
+        assert_eq!(p.analysis.as_ref().unwrap().solved_revision(), solved);
     }
 
     #[test]

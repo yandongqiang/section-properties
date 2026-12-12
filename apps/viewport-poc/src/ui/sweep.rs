@@ -81,6 +81,9 @@ fn opens_dialog(cmd: Command) -> bool {
                     | super::nx::select::SelectTool::ByPlane
             )
             | Command::BatchModify
+            | Command::Results(
+                super::nx::results_view::RvCmd::CsViewOptions | super::nx::results_view::RvCmd::Legend
+            )
             | Command::AddSupport
             | Command::AddNodeLoad
             | Command::AddMemberLoad
@@ -180,6 +183,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.select_ui.close_dialogs();
     app.batch.close_dialogs();
     app.snapview.close_dialogs();
+    app.results_view.close_dialogs();
 }
 
 /// Set up what a dialog needs before it can open (UI-leftovers round: the
@@ -239,6 +243,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.select_ui.any_dialog_open()
         || app.batch.any_dialog_open()
         || app.snapview.any_dialog_open()
+        || app.results_view.any_dialog_open()
 }
 
 fn file_name(idx: usize, name: &str) -> String {

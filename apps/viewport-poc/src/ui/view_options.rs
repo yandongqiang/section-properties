@@ -69,6 +69,12 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
             v.crossing_by_direction = viewport_poc::display::ViewPrefs::DEFAULT_CROSSING;
         }
     });
+    ui.separator();
+    // Results round: hover values + stage slider (both default on).
+    ui.checkbox(&mut v.hover_values, tr("Hover values"))
+        .on_hover_text(tr("Value tooltip under the cursor for the current result display"));
+    ui.checkbox(&mut v.stage_slider, tr("Stage Slider"))
+        .on_hover_text(tr("Construction-stage slider at the viewport bottom (only with construction stages)"));
     if ui
         .add_enabled(!v.is_default(), egui::Button::new(tr("Defaults")))
         .clicked()

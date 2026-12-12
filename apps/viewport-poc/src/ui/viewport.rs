@@ -165,6 +165,12 @@ pub(crate) fn frame_geometry(
         quality: viewport_poc::display::quality(),
         plates: &app.plate_scene,
         plate_display: app.plate_display,
+        legend_disp: app.legend_for(viewport_poc::result_view::LEGEND_DISPLACEMENT),
+        legend_plate: app
+            .plate_display
+            .contour
+            .map(|c| app.legend_for(&super::nx::results_view::plate_key(c)))
+            .unwrap_or_default(),
     };
     cache.geometry(&inputs, &app.camera, aspect)
 }
@@ -246,6 +252,9 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
     {
         app.validate_selection();
+        // Results round: inactive members of the shown construction stage
+        // (key-checked; recomputed only when the stage / options change).
+        app.sync_stage_display();
         // Refresh the model size the orthographic depth range uses (view
         // options round): edits change it without re-framing.
         if let Some(scene) = &app.scene {
@@ -562,16 +571,21 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             if let (Some(c), Some((lo, hi))) = (app.plate_display.contour, app.geom_cache.plate_range()) {
                 let units = app.display_units();
                 let q = viewport_poc::display::shell_component_quantity(c);
+                let leg = app.legend_for(&super::nx::results_view::plate_key(c));
+                let ticks: Vec<f64> = leg.ticks(lo, hi).into_iter().map(|v| units.to_display(q, v)).collect();
                 draw_range_legend(
                     &painter,
                     rect,
                     &format!(
-                        "{} ({})",
+                        "{} ({}){}",
                         viewport_poc::i18n::trs(viewport_poc::display::shell_component_label(c)),
-                        units.label(q)
+                        units.label(q),
+                        if leg.manual { format!(" {}", tr("(locked)")) } else { String::new() }
                     ),
                     units.to_display(q, lo),
                     units.to_display(q, hi),
+                    &ticks,
+                    &leg,
                     pal,
                 );
             }
@@ -645,8 +659,12 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     continue;
                 };
                 let is_sel = app.selected.contains_member(scene.member_ids[mi]);
+                let stage = app.display.stage_member_style(scene.member_ids[mi]);
                 let (wd, col) = if is_sel {
                     (4.0, pal.selected)
+                } else if let Some(st) = stage {
+                    let wd = if st == viewport_poc::result_view::InactiveStyle::Wireframe { 1.0 } else { 2.5 };
+                    (wd, egui::Color32::from_rgb(143, 148, 153))
                 } else {
                     (2.5, pal.member)
                 };
@@ -1025,6 +1043,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             && let Some(result) = app.analysis_result() {
                 let mags = displacement_magnitudes(&result.displacements, scene.n_nodes());
                 let max_mag = max_abs(&mags);
+                let leg = app.legend_for(viewport_poc::result_view::LEGEND_DISPLACEMENT);
+                let (lo, hi) = leg.range(0.0, max_mag);
                 if !use_gpu {
                     for (i, &mag) in mags.iter().enumerate() {
                         if app.display.is_node_hidden(scene.node_ids[i]) {
@@ -1037,8 +1057,10 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         let Some(p) = app.camera.project(pos, w, h) else {
                             continue;
                         };
-                        let t = normalize(mag, max_mag);
-                        let [r, g, b] = viewport_poc::display::contour_color(t);
+                        let (t, [r, g, b]) = match leg.colour_t(mag, lo, hi) {
+                            Ok(t) => (t, viewport_poc::display::contour_color(t)),
+                            Err(c) => (normalize(mag, max_mag), c),
+                        };
                         let col = egui::Color32::from_rgb(r, g, b);
                         let radius = (5.0 + t * 4.0) as f32;
                         painter.circle_filled(scr(&p, rect), radius, col);
@@ -1046,18 +1068,28 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 }
                 // Legend (render-quality step: active colour map, ticked
                 // scale in display units).
-                if max_mag > 0.0 {
+                if max_mag > 0.0 && hi > lo {
                     let units = app
                         .project
                         .model
                         .as_ref()
                         .map(|m| m.settings().units)
                         .unwrap_or_default();
+                    let ticks: Vec<f64> =
+                        leg.ticks(lo, hi).into_iter().map(|v| units.to_display(Quantity::Length, v)).collect();
                     draw_contour_legend(
                         &painter,
                         rect,
-                        &trf!("Displacement |u| ({})", "位移 |u|（{}）", units.label(Quantity::Length)),
+                        &format!(
+                            "{}{}",
+                            trf!("Displacement |u| ({})", "位移 |u|（{}）", units.label(Quantity::Length)),
+                            if leg.manual { format!(" {}", tr("(locked)")) } else { String::new() }
+                        ),
+                        units.to_display(Quantity::Length, lo),
+                        units.to_display(Quantity::Length, hi),
                         units.to_display(Quantity::Length, max_mag),
+                        &ticks,
+                        &leg,
                         pal,
                     );
                 }
@@ -1305,7 +1337,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             let h = if app.select_ui.polygon.is_some() { HELP_POLYGON } else { HELP_BINDINGS };
             viewport_poc::i18n::tr(h).to_string()
         });
-        draw_help_text(&app.view_prefs, &help, rect, &painter, pal);
+        let help_rect = draw_help_text(&app.view_prefs, &help, rect, &painter, pal);
 
         // ── Polygon being drawn ──
         if let Some(poly) = &app.select_ui.polygon {
@@ -1338,6 +1370,25 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── Section-cut plane indicator (both renderers) ──
         draw_section_cut_plane(app, scene, rect, &painter, w, h, pal);
 
+        // ── Construction-stage slider + hover values (results round) ──
+        let strip = {
+            let right = help_right_limit(&app.view_prefs, rect, &painter);
+            super::nx::results_view::stage_strip(app, ui, rect, help_rect.min.y, right)
+        };
+        super::nx::results_view::stage_keys(app, &ctx, response.hovered());
+        {
+            let over_overlay = response.hover_pos().is_some_and(|p| {
+                gizmo_rect.contains(p)
+                    || strip.is_some_and(|s| s.contains(p))
+                    || (app.view_prefs.view_tabs && view_tabs_rect(rect, view_tabs_width(&painter)).contains(p))
+            });
+            let blocked = over_overlay
+                || sv_block
+                || polygon_mode
+                || app.box_select_start.is_some()
+                || app.quick_edit.is_some();
+            super::nx::results_view::hover_tooltip(app, &ctx, &response, rect, blocked);
+        }
     }
 }
 
@@ -2728,49 +2779,23 @@ fn boundary_body(
     });
 }
 
-/// Horizontal colour-map legend with "nice" ticks (top-right of the
-/// viewport): `max` is already in display units.
+/// Displacement legend (top-right): colour bar over the effective legend
+/// range `[lo, hi]` (display units), `ticks` from the legend settings, the
+/// peak value, banded colours / out-of-range swatches per `leg`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_contour_legend(
     painter: &egui::Painter,
     rect: egui::Rect,
     title: &str,
+    lo: f64,
+    hi: f64,
     max: f64,
+    ticks: &[f64],
+    leg: &viewport_poc::result_view::LegendSettings,
     pal: ViewportPalette,
 ) {
-    let w = 200.0;
-    let bar_h = 10.0;
-    let origin = egui::pos2(rect.max.x - w - 24.0, rect.min.y + 16.0);
-    let frame = egui::Rect::from_min_size(origin - egui::vec2(8.0, 6.0), egui::vec2(w + 16.0, 56.0));
-    painter.rect_filled(frame, 4.0, pal.legend_bg);
-    painter.rect_stroke(frame, 4.0, egui::Stroke::new(1.0_f32, pal.legend_border), egui::StrokeKind::Inside);
-    painter.text(origin, egui::Align2::LEFT_TOP, title, egui::FontId::proportional(11.0), pal.label);
-    let bar = egui::Rect::from_min_size(origin + egui::vec2(0.0, 17.0), egui::vec2(w, bar_h));
-    let n = 64;
-    for j in 0..n {
-        let t = (j as f64 + 0.5) / n as f64;
-        let [r, g, b] = viewport_poc::display::contour_color(t);
-        let x0 = bar.min.x + w * j as f32 / n as f32;
-        let x1 = bar.min.x + w * (j + 1) as f32 / n as f32 + 0.5;
-        painter.rect_filled(
-            egui::Rect::from_min_max(egui::pos2(x0, bar.min.y), egui::pos2(x1, bar.max.y)),
-            0.0,
-            egui::Color32::from_rgb(r, g, b),
-        );
-    }
-    for v in viewport_poc::display::legend_ticks(max, 4) {
-        let x = bar.min.x + w * (v / max).clamp(0.0, 1.0) as f32;
-        painter.line_segment(
-            [egui::pos2(x, bar.max.y), egui::pos2(x, bar.max.y + 4.0)],
-            egui::Stroke::new(1.0_f32, pal.label),
-        );
-        painter.text(
-            egui::pos2(x, bar.max.y + 5.0),
-            egui::Align2::CENTER_TOP,
-            fmt_tick(v),
-            egui::FontId::proportional(9.0),
-            pal.label,
-        );
-    }
+    let origin = egui::pos2(rect.max.x - LEGEND_W - 24.0, rect.min.y + 16.0);
+    let bar = draw_legend_bar(painter, origin, title, lo, hi, ticks, leg, pal);
     painter.text(
         egui::pos2(bar.max.x, bar.min.y - 1.0),
         egui::Align2::RIGHT_BOTTOM,
@@ -2782,18 +2807,40 @@ pub(crate) fn draw_contour_legend(
 
 /// Signed colour-map legend `[min, max]` (plate contours), values already in
 /// display units; drawn top-left (the displacement legend is top-right).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_range_legend(
     painter: &egui::Painter,
     rect: egui::Rect,
     title: &str,
     min: f64,
     max: f64,
+    ticks: &[f64],
+    leg: &viewport_poc::result_view::LegendSettings,
     pal: ViewportPalette,
 ) {
-    let w = 200.0;
-    let bar_h = 10.0;
     let origin = egui::pos2(rect.min.x + 24.0, rect.min.y + 16.0);
-    let frame = egui::Rect::from_min_size(origin - egui::vec2(8.0, 6.0), egui::vec2(w + 16.0, 56.0));
+    draw_legend_bar(painter, origin, title, min, max, ticks, leg, pal);
+}
+
+const LEGEND_W: f32 = 200.0;
+
+/// Shared legend box: title, colour bar (64 samples coloured through the
+/// legend settings, so manual divisions show as bands), ticks, and the
+/// out-of-range swatches.  Returns the bar rect.
+#[allow(clippy::too_many_arguments)]
+fn draw_legend_bar(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    title: &str,
+    lo: f64,
+    hi: f64,
+    ticks: &[f64],
+    leg: &viewport_poc::result_view::LegendSettings,
+    pal: ViewportPalette,
+) -> egui::Rect {
+    let w = LEGEND_W;
+    let bar_h = 10.0;
+    let frame = egui::Rect::from_min_size(origin - egui::vec2(10.0, 6.0), egui::vec2(w + 20.0, 56.0));
     painter.rect_filled(frame, 4.0, pal.legend_bg);
     painter.rect_stroke(frame, 4.0, egui::Stroke::new(1.0_f32, pal.legend_border), egui::StrokeKind::Inside);
     painter.text(origin, egui::Align2::LEFT_TOP, title, egui::FontId::proportional(11.0), pal.label);
@@ -2801,7 +2848,8 @@ pub(crate) fn draw_range_legend(
     let n = 64;
     for j in 0..n {
         let t = (j as f64 + 0.5) / n as f64;
-        let [r, g, b] = viewport_poc::display::contour_color(t);
+        let tc = leg.colour_t(lo + t * (hi - lo), lo, hi).unwrap_or(t);
+        let [r, g, b] = viewport_poc::display::contour_color(tc);
         let x0 = bar.min.x + w * j as f32 / n as f32;
         let x1 = bar.min.x + w * (j + 1) as f32 / n as f32 + 0.5;
         painter.rect_filled(
@@ -2810,15 +2858,41 @@ pub(crate) fn draw_range_legend(
             egui::Color32::from_rgb(r, g, b),
         );
     }
-    for (k, v) in [min, 0.5 * (min + max), max].into_iter().enumerate() {
-        let x = bar.min.x + w * k as f32 / 2.0;
+    if let Some([r, g, b]) = leg.out_of_range.rgb() {
+        let c = egui::Color32::from_rgb(r, g, b);
+        for x in [bar.min.x - 7.0, bar.max.x + 1.0] {
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(x, bar.min.y), egui::vec2(6.0, bar_h)),
+                1.0,
+                c,
+            );
+        }
+    }
+    let span = hi - lo;
+    let last = ticks.len().saturating_sub(1);
+    for (k, &v) in ticks.iter().enumerate() {
+        let f = if span.abs() > 0.0 { ((v - lo) / span).clamp(0.0, 1.0) } else { 0.5 };
+        let x = bar.min.x + w * f as f32;
         painter.line_segment(
             [egui::pos2(x, bar.max.y), egui::pos2(x, bar.max.y + 4.0)],
             egui::Stroke::new(1.0_f32, pal.label),
         );
-        let align = [egui::Align2::LEFT_TOP, egui::Align2::CENTER_TOP, egui::Align2::RIGHT_TOP][k];
-        painter.text(egui::pos2(x, bar.max.y + 5.0), align, fmt_eng(v), egui::FontId::proportional(9.0), pal.label);
+        // Thin out labels when the divisions are dense (every tick keeps
+        // its mark).
+        let every = ticks.len().div_ceil(7).max(1);
+        if k % every != 0 && k != last {
+            continue;
+        }
+        let align = if k == 0 && f < 0.05 {
+            egui::Align2::LEFT_TOP
+        } else if k == last && f > 0.95 {
+            egui::Align2::RIGHT_TOP
+        } else {
+            egui::Align2::CENTER_TOP
+        };
+        painter.text(egui::pos2(x, bar.max.y + 5.0), align, fmt_tick(v), egui::FontId::proportional(9.0), pal.label);
     }
+    bar
 }
 
 /// Compact tick label (`0`, `2.5`, `0.004`, `1.2e-5`).

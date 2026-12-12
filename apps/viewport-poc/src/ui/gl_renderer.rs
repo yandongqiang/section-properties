@@ -67,7 +67,6 @@ use structural_analysis::FrameAnalysisResult3D;
 use viewport_poc::camera::Camera3D;
 use viewport_poc::display::{
     ResultDisplayState, ResultViewMode, displacement_magnitudes, max_abs,
-    normalize,
 };
 use viewport_poc::edit_model::SupportSpec;
 use viewport_poc::scene::{ViewportScene, equivalent_rectangle};
@@ -533,14 +532,19 @@ fn push_plates(
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
         (lo.is_finite() && hi.is_finite()).then_some((v, lo, hi))
     });
+    // Legend settings (results round): effective range + colouring.
+    let leg = inp.legend_plate;
+    let values = values.map(|(v, lo, hi)| {
+        let (lo, hi) = leg.range(lo, hi);
+        (v, lo, hi)
+    });
     let base = [0.62, 0.72, 0.80, 1.0];
     let loaded = [0.85, 0.62, 0.45, 1.0];
     let colour = |n: usize, k: usize| -> [f32; 4] {
         match &values {
             Some((v, lo, hi)) => {
                 let x = v.get(n).copied().unwrap_or(f64::NAN);
-                let t = if hi > lo { (x - lo) / (hi - lo) } else { 0.5 };
-                contour_colour(if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 })
+                if hi > lo { legend_colour(&leg, x, *lo, *hi) } else { contour_colour(0.5) }
             }
             None => {
                 if ps.loaded.get(k).copied().unwrap_or(false) {
@@ -612,6 +616,19 @@ pub struct GeomInputs<'a> {
     /// Plate elements and their display options.
     pub plates: &'a viewport_poc::scene::PlateScene,
     pub plate_display: viewport_poc::display::PlateDisplay,
+    /// Legend of the displacement contour (results round: lock / manual
+    /// range, divisions, symmetric, out-of-range colour).
+    pub legend_disp: viewport_poc::result_view::LegendSettings,
+    /// Legend of the shown plate contour component.
+    pub legend_plate: viewport_poc::result_view::LegendSettings,
+}
+
+/// Colour of value `x` under legend `s` with effective range `[lo, hi]`.
+fn legend_colour(s: &viewport_poc::result_view::LegendSettings, x: f64, lo: f64, hi: f64) -> [f32; 4] {
+    match s.colour_t(x, lo, hi) {
+        Ok(t) => contour_colour(t),
+        Err(c) => rgb(c),
+    }
 }
 
 /// The viewport geometry cache.
@@ -734,6 +751,9 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
     h.id_set(d.hidden_nodes.iter().map(|n| n.0));
     h.id_set(d.hidden_members.iter().map(|m| m.0));
     h.id_set(d.hidden_plates.iter().copied());
+    h.id_set(d.stage_styled.iter().map(|m| m.0));
+    h.id_set(d.stage_hidden.iter().map(|m| m.0));
+    h.u64(d.stage_style as u64);
     h.bool(inp.show_base);
     h.f32(inp.pixels_per_point);
     h.u64(inp.plates as *const viewport_poc::scene::PlateScene as usize as u64);
@@ -769,6 +789,15 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
     h.f32(q.node_px);
     h.bool(q.show_nodes);
     h.u64(q.colormap as u64);
+    for l in [&inp.legend_disp, &inp.legend_plate] {
+        h.bool(l.manual);
+        h.f64(l.min);
+        h.f64(l.max);
+        h.bool(l.auto_divisions);
+        h.u64(l.divisions as u64);
+        h.bool(l.symmetric);
+        h.u64(l.out_of_range as u64);
+    }
     h.finish()
 }
 
@@ -881,6 +910,10 @@ fn member_half_size(
     0.5 * dy.hypot(dz)
 }
 
+/// Colour of members not active in the displayed construction stage
+/// (grey / wireframe styles; results round).
+const STAGE_INACTIVE: [f32; 4] = [0.56, 0.58, 0.60, 1.0];
+
 /// Emit one member (real section solid or equivalent prism).
 fn push_member(
     solids: &mut Vec<f32>,
@@ -935,14 +968,16 @@ fn push_point(buf: &mut Vec<f32>, p: [f64; 3], colour: [f32; 4], size_px: f32, c
 
 /// Displacement magnitudes + peak for the contour colouring, when the
 /// contour is active.
-fn contour_data(inp: &GeomInputs<'_>) -> Option<(Vec<f64>, f64)> {
+fn contour_data(inp: &GeomInputs<'_>) -> Option<(Vec<f64>, f64, f64)> {
     if inp.display.mode != ResultViewMode::Displacement {
         return None;
     }
     let r = inp.result?;
     let mags = displacement_magnitudes(&r.displacements, inp.scene.n_nodes());
     let max_mag = max_abs(&mags);
-    (max_mag > 0.0).then_some((mags, max_mag))
+    // Effective legend range (automatic [0, max] unless locked / manual).
+    let (lo, hi) = inp.legend_disp.range(0.0, max_mag);
+    (max_mag > 0.0 && hi > lo).then_some((mags, lo, hi))
 }
 
 /// The cached scene mesh (everything but the selection highlight).
@@ -987,13 +1022,26 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
             // displacement magnitude; otherwise the member colour (the
             // selection highlight is the separate overlay mesh).
             let (ci, cj) = match &contour {
-                Some((mags, max_mag)) => {
-                    let ti = mags.get(ni).map_or(0.0, |&m| normalize(m, *max_mag));
-                    let tj = mags.get(nj).map_or(0.0, |&m| normalize(m, *max_mag));
-                    (contour_colour(ti), contour_colour(tj))
+                Some((mags, lo, hi)) => {
+                    let leg = &inp.legend_disp;
+                    let c = |n: usize| mags.get(n).map_or(contour_colour(0.0), |&m| legend_colour(leg, m, *lo, *hi));
+                    (c(ni), c(nj))
                 }
                 None => (rgba(pal.member), rgba(pal.member)),
             };
+            // Construction stage: members not active in the shown stage.
+            match scene.member_ids.get(mi).and_then(|&id| display.stage_member_style(id)) {
+                Some(viewport_poc::result_view::InactiveStyle::Wireframe) => {
+                    let (pi, pj) = (scene.node_positions[ni], scene.node_positions[nj]);
+                    push_line(overlay, pi, pj, STAGE_INACTIVE);
+                    continue;
+                }
+                Some(_) => {
+                    push_member(solids, scene, mi, quality, STAGE_INACTIVE, STAGE_INACTIVE);
+                    continue;
+                }
+                None => {}
+            }
             push_member(solids, scene, mi, quality, ci, cj);
         }
         if quality.show_nodes {
@@ -1560,6 +1608,8 @@ impl GlGeometry {
             quality: viewport_poc::display::quality(),
             plates: &EMPTY_PLATES,
             plate_display: Default::default(),
+            legend_disp: Default::default(),
+            legend_plate: Default::default(),
         };
         GeomCache::default().geometry(&inp, camera, aspect)
     }

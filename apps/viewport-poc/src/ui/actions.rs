@@ -147,6 +147,7 @@ impl ViewportApp {
             select_ui: Default::default(),
             batch: Default::default(),
             snapview: Default::default(),
+            results_view: Default::default(),
             snap_prefs: settings.snap.sanitized(),
         }
     }

@@ -14,7 +14,7 @@ use egui;
 
 use design_codes::time_dependent::{ParamInfo, VerificationStatus};
 use viewport_poc::app_state::{ActiveResult, AnalysisStatus, AppMessage};
-use viewport_poc::edit_model::{EditModel, LoadCaseId, MemberId};
+use viewport_poc::edit_model::{EditModel, LoadCaseId};
 use viewport_poc::prestress_data::{
     ANCHOR_TYPES, DUCT_TYPES, ProfileCurve, TdCode, TdMaterial, TendonProfileDef, TendonProperty,
     chain_geometry,
@@ -1608,24 +1608,10 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
             .map(|s| egui::pos2(rect.min.x + s.x as f32, rect.min.y + s.y as f32))
     };
     let font = egui::FontId::proportional(11.0);
-    // Active elements of the shown stage (or of the displayed stage step).
-    let current = app.project.analysis_status() == AnalysisStatus::Current;
-    let res = app
-        .project
-        .analysis
-        .as_ref()
-        .filter(|_| current)
-        .and_then(|a| a.stages.as_ref());
-    let shown = if app.project.active_result_kind() == ActiveResult::Stage {
-        res.and_then(|r| {
-            r.result
-                .steps
-                .get(app.project.active_result_id().0 as usize)
-        })
-        .map(|s| s.stage)
-    } else {
-        app.p8.show_stage
-    };
+    // Active elements of the shown stage (or of the displayed stage step);
+    // the slider and this overlay share `shown_stage` (results round).
+    // The green / yellow outline is the C.S. option "highlight".
+    let shown = app.shown_stage().filter(|_| app.cs_view_options().highlight_new);
     if let Some(si) = shown.filter(|s| *s < cs.stages.len()) {
         let active = stage_active_members(cs, model, si);
         let on = egui::Stroke::new(
@@ -1726,50 +1712,14 @@ pub fn draw_overlays(app: &ViewportApp, rect: egui::Rect, painter: &egui::Painte
     }
 }
 
-/// Members active at the end of stage `si` (model order).
+/// Members active at the end of stage `si` (model order).  GUI-free
+/// implementation in `structural_model::result_view` (results round).
 pub(crate) fn stage_active_members(
     cs: &ConstructionData,
     model: &EditModel,
     si: usize,
 ) -> Vec<bool> {
-    let idx = |id: u32| model.member_index(MemberId(id));
-    let grouped: std::collections::HashSet<u32> = cs
-        .structure_groups
-        .iter()
-        .flat_map(|g| g.ids.iter().copied())
-        .collect();
-    let mut on: Vec<bool> = model
-        .members()
-        .iter()
-        .map(|m| !grouped.contains(&m.id.0))
-        .collect();
-    for s in cs.stages.iter().take(si + 1) {
-        for g in &s.elements_off {
-            for id in cs
-                .structure_groups
-                .iter()
-                .filter(|x| &x.name == g)
-                .flat_map(|x| x.ids.iter())
-            {
-                if let Some(i) = idx(*id) {
-                    on[i] = false;
-                }
-            }
-        }
-        for a in &s.elements_on {
-            for id in cs
-                .structure_groups
-                .iter()
-                .filter(|x| x.name == a.group)
-                .flat_map(|x| x.ids.iter())
-            {
-                if let Some(i) = idx(*id) {
-                    on[i] = true;
-                }
-            }
-        }
-    }
-    on
+    viewport_poc::result_view::stage_active_members(cs, model, si)
 }
 
 // ── Tables ───────────────────────────────────────────────────────────────

@@ -239,6 +239,9 @@ pub enum Command {
     SnapView(super::nx::snapview::SvCmd),
     /// Batch Modify dialog for the current selection (batch-edit round).
     BatchModify,
+    /// Stage slider, View Options for C.S., hover values, legend (results &
+    /// construction-stage display round).
+    Results(super::nx::results_view::RvCmd),
 
     // ── Boundary ──
     /// Quick-add a support at the primary selected node.
@@ -278,7 +281,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 190] = [
+    pub const ALL: [Command; 196] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -474,6 +477,12 @@ impl Command {
         Command::SnapView(super::nx::snapview::SvCmd::SelectPrevious),
         Command::SnapView(super::nx::snapview::SvCmd::ToggleCrossing),
         Command::BatchModify,
+        Command::Results(super::nx::results_view::RvCmd::CsViewOptions),
+        Command::Results(super::nx::results_view::RvCmd::Legend),
+        Command::Results(super::nx::results_view::RvCmd::ToggleHover),
+        Command::Results(super::nx::results_view::RvCmd::ToggleStageSlider),
+        Command::Results(super::nx::results_view::RvCmd::StagePrev),
+        Command::Results(super::nx::results_view::RvCmd::StageNext),
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
@@ -555,6 +564,7 @@ impl Command {
             Command::Select(t) => format!("selection.{}", slug(t.label())),
             Command::SnapView(c) => c.slug().into(),
             Command::BatchModify => "selection.batch_modify".into(),
+            Command::Results(c) => c.slug().into(),
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
@@ -639,6 +649,7 @@ impl Command {
             Command::Select(t) => t.label().into(),
             Command::SnapView(c) => c.label().into(),
             Command::BatchModify => "Batch Modify".into(),
+            Command::Results(c) => c.label().into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
@@ -716,6 +727,7 @@ impl Command {
                 super::nx::snapview::SvCmd::SelectPrevious | super::nx::snapview::SvCmd::ToggleCrossing,
             ) => CommandCategory::Selection,
             Command::SnapView(_) => CommandCategory::View,
+            Command::Results(_) => CommandCategory::View,
             Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
                 CommandCategory::Boundary
             }
@@ -747,6 +759,8 @@ impl Command {
             Command::SnapView(super::nx::snapview::SvCmd::ToggleSnap) => Some("F9"),
             Command::SnapView(super::nx::snapview::SvCmd::ZoomWindow) => Some("Z"),
             Command::SnapView(super::nx::snapview::SvCmd::PreviousView) => Some("Shift+Z"),
+            Command::Results(super::nx::results_view::RvCmd::StagePrev) => Some("\u{2190}"),
+            Command::Results(super::nx::results_view::RvCmd::StageNext) => Some("\u{2192}"),
             Command::ToggleBottomDock => Some("Ctrl+M"),
             Command::ToggleRightPanel => Some("Ctrl+I"),
             Command::Screenshot => Some("Ctrl+Shift+S"),
@@ -822,6 +836,7 @@ impl ViewportApp {
             Command::Plate(_) => self.project.model.is_none().then_some("No model loaded"),
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::SnapView(c) => self.sv_command_enabled(c).err(),
+            Command::Results(c) => self.rv_command_enabled(c).err(),
             Command::RunAnalysis => {
                 (!self.can_run_analysis()).then_some("Load a model with at least one node")
             }
@@ -1004,6 +1019,7 @@ impl ViewportApp {
             Command::Select(t) => self.open_select_tool(t),
             Command::SnapView(c) => self.execute_sv(c),
             Command::BatchModify => self.open_batch_dialog(),
+            Command::Results(c) => self.execute_rv(c),
             // ── Boundary ──
             Command::AddSupport => self.open_support_popup(ctx),
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),

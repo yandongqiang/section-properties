@@ -136,7 +136,7 @@ pub const TABS: &[NxTab] = &[
                             todo("Named Plane", 2),
                             part("Capture", C::Screenshot, 2, "BMP to Pictures\\section-properties"),
                             todo("Capture Option", 2),
-                            todo("View Options for C.S.", 2),
+                            part("View Options for C.S.", C::Results(Rv::CsViewOptions), 2, "inactive elements hidden / grey / wireframe, not-yet-activated groups on / off, active / newly activated highlight, displayed result stage total / increment / final; with the viewport stage slider; saved in the project file; option set and defaults are GUI choices (Civil NX dialog content not verified)"),
                             done("Fit", C::Fit).note("extra (not a Civil NX command)"),
                             done("Front", C::StandardView(StandardView::Front)).note("extra (not a Civil NX command)"),
                             done("Top", C::StandardView(StandardView::Top)).note("extra (not a Civil NX command)"),
@@ -842,6 +842,8 @@ pub const TABS: &[NxTab] = &[
                             done("Displacement Contour", C::ResultMode(ResultViewMode::Displacement)).note("extra (not a Civil NX command)"),
                             done("Member End Forces", C::ResultMode(ResultViewMode::MemberEndForces)).note("extra (not a Civil NX command)"),
                             done("Model Only", C::ResultMode(ResultViewMode::Model)).note("extra (not a Civil NX command)"),
+                            done("Legend", C::Results(Rv::Legend)).note("extra (Civil NX: Contour legend options): per result type lock / manual min-max, divisions, symmetric ±, out-of-range colour; saved in the project file"),
+                            done("Hover Values", C::Results(Rv::ToggleHover)).note("extra (not a Civil NX command): tooltip with the value under the cursor — node displacements / reactions, beam N / V / T / M at the hovered station, plate contour value; default on"),
                         ],
                     ),
                     panel(
@@ -857,6 +859,7 @@ pub const TABS: &[NxTab] = &[
                         "C.S/Nonlinear",
                         &[
                             part("Stage/Step History Graph", C::Stage(St::History), 8, "cumulative reaction / displacement / beam end force over every stage step; no multi-function graphs / text output"),
+                            done("Stage Slider", C::Results(Rv::ToggleStageSlider)).note("extra (Civil NX: stage selection in the toolbar): slider at the viewport bottom, ← / → keys, stage name + time; drives the displayed stage step (same result as the dialog step click); no re-analysis"),
                         ],
                     ),
                     panel(

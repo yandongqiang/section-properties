@@ -238,6 +238,25 @@ fn view_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
             ui.separator();
         }
+        // Results & construction-stage display round.
+        {
+            use super::nx::results_view::RvCmd as Rv;
+            for c in [Rv::CsViewOptions, Rv::Legend] {
+                if ui.button(format!("{}\u{2026}", trs(c.label()))).clicked() {
+                    app.execute_command(Command::Results(c), ctx);
+                    ui.close();
+                }
+            }
+            let mut slider = app.view_prefs.stage_slider;
+            if ui.checkbox(&mut slider, trs(Rv::ToggleStageSlider.label())).changed() {
+                app.execute_command(Command::Results(Rv::ToggleStageSlider), ctx);
+            }
+            let mut hover = app.view_prefs.hover_values;
+            if ui.checkbox(&mut hover, trs(Rv::ToggleHover.label())).changed() {
+                app.execute_command(Command::Results(Rv::ToggleHover), ctx);
+            }
+            ui.separator();
+        }
         let mut show_node_labels = app.display.show_node_labels;
         if ui.checkbox(&mut show_node_labels, tr("Node labels")).changed() {
             app.execute_command(Command::ToggleNodeLabels, ctx);

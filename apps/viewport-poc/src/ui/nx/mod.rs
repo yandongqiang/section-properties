@@ -36,6 +36,7 @@ pub mod plate;
 pub mod select;
 pub mod batch;
 pub mod snapview;
+pub mod results_view;
 pub mod p10b;
 pub mod panes;
 pub mod registry;

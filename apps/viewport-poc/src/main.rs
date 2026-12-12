@@ -202,6 +202,9 @@ struct ViewportApp {
     /// Snap, point picking, zoom window, view history, named views and
     /// Select Previous (snap & views round).
     snapview: ui::nx::snapview::SnapViewUi,
+    /// Stage slider, C.S. view options, hover values, legend dialog
+    /// (results & construction-stage display round).
+    results_view: ui::nx::results_view::ResultsViewUi,
     /// Persisted snap settings (`AppSettings::snap`).
     snap_prefs: structural_model::snap::SnapPrefs,
 }
@@ -442,6 +445,7 @@ impl eframe::App for ViewportApp {
         ui::nx::select::show_windows(self, ctx);
         ui::nx::batch::show_windows(self, ctx);
         ui::nx::snapview::show_windows(self, ctx);
+        ui::nx::results_view::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
         ui::view_options::show_window(self, ctx);
 

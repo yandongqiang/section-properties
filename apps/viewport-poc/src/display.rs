@@ -331,6 +331,17 @@ pub struct ResultDisplayState {
     pub animate_modes: bool,
     /// Current animation multiplier of the deformation scale (1 = static).
     pub mode_phase: f64,
+    /// Construction-stage display (results round): members not active in
+    /// the shown stage that are drawn styled ([`Self::stage_style`]).
+    /// View-only, recomputed from the stage slider; empty without stages.
+    pub stage_styled: HashSet<MemberId>,
+    /// Construction-stage display: members hidden because they are not
+    /// active in the shown stage (style *Hide*, or not-yet-activated groups
+    /// with *show unactivated* off).  Separate from the user's
+    /// [`hidden_members`](Self::hidden_members) (Show all does not clear it).
+    pub stage_hidden: HashSet<MemberId>,
+    /// How [`Self::stage_styled`] members are drawn.
+    pub stage_style: structural_model::result_view::InactiveStyle,
 }
 
 impl Default for ResultDisplayState {
@@ -356,6 +367,9 @@ impl Default for ResultDisplayState {
             section_cut: SectionCut::default(),
             animate_modes: false,
             mode_phase: 1.0,
+            stage_styled: HashSet::new(),
+            stage_hidden: HashSet::new(),
+            stage_style: structural_model::result_view::InactiveStyle::default(),
         }
     }
 }
@@ -366,9 +380,14 @@ impl ResultDisplayState {
         self.deformation_scale * self.mode_phase
     }
 
-    /// Reset to defaults.
+    /// Reset to defaults (keeps the construction-stage sets, which follow
+    /// the stage slider, not the view options).
     pub fn reset(&mut self) {
+        let styled = std::mem::take(&mut self.stage_styled);
+        let hidden = std::mem::take(&mut self.stage_hidden);
+        let style = self.stage_style;
         *self = Self::default();
+        self.set_stage_sets(styled, hidden, style);
     }
 
     /// `true` if the current mode requires a result and the result is
@@ -384,9 +403,28 @@ impl ResultDisplayState {
         self.hidden_nodes.contains(&id)
     }
 
-    /// Is this member hidden in the viewport?
+    /// Is this member hidden in the viewport (by the user, or because it is
+    /// not active in the displayed construction stage)?
     pub fn is_member_hidden(&self, id: MemberId) -> bool {
-        self.hidden_members.contains(&id)
+        self.hidden_members.contains(&id) || self.stage_hidden.contains(&id)
+    }
+
+    /// Construction-stage style of a visible member: `Some(style)` if it is
+    /// inactive in the displayed stage and drawn grey / as wireframe.
+    pub fn stage_member_style(&self, id: MemberId) -> Option<structural_model::result_view::InactiveStyle> {
+        self.stage_styled.contains(&id).then_some(self.stage_style)
+    }
+
+    /// Replace the construction-stage display sets (empty = no stage view).
+    pub fn set_stage_sets(
+        &mut self,
+        styled: impl IntoIterator<Item = MemberId>,
+        hidden: impl IntoIterator<Item = MemberId>,
+        style: structural_model::result_view::InactiveStyle,
+    ) {
+        self.stage_styled = styled.into_iter().collect();
+        self.stage_hidden = hidden.into_iter().collect();
+        self.stage_style = style;
     }
 
     /// Is this plate hidden in the viewport?
@@ -734,6 +772,12 @@ pub struct ViewPrefs {
     /// midas Civil (View › Select help: verified).  Off → every box is a
     /// window.
     pub crossing_by_direction: bool,
+    /// Results round: value tooltip under the cursor for the current result
+    /// display (default on).
+    pub hover_values: bool,
+    /// Results round: construction-stage slider at the viewport bottom
+    /// (shown only when the model has construction stages; default on).
+    pub stage_slider: bool,
 }
 
 impl ViewPrefs {
@@ -780,6 +824,8 @@ impl Default for ViewPrefs {
             perspective: Self::DEFAULT_PERSPECTIVE,
             fov_degrees: Self::DEFAULT_FOV_DEGREES,
             crossing_by_direction: Self::DEFAULT_CROSSING,
+            hover_values: true,
+            stage_slider: true,
         }
     }
 }

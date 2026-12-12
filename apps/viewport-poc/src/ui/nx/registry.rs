@@ -347,6 +347,7 @@ use super::general::GenTool as G;
 use super::plate::PlateTool as Pl;
 use super::select::SelectTool as Sl;
 use super::snapview::SvCmd as Sv;
+use super::results_view::RvCmd as Rv;
 use super::panes::TableKind;
 use Command as C;
 use WorkModule as M;
@@ -525,6 +526,9 @@ mod tests {
             missing.iter().all(|m| m.starts_with("(sub/note)")),
             "untranslated ribbon labels: {missing:?}"
         );
+        // Results round: sub-items and notes are complete too (the select /
+        // snap round notes were the last gaps) — keep them complete.
+        assert!(missing.is_empty(), "untranslated ribbon sub-items / notes: {missing:?}");
     }
 
     /// Regenerate the feature map table:
