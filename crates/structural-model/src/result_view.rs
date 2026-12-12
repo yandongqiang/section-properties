@@ -127,28 +127,38 @@ impl MemberStageState {
 /// structure group are always active (Civil NX: ungrouped elements belong
 /// to every stage).
 pub fn stage_active_members(cs: &ConstructionData, model: &EditModel, si: usize) -> Vec<bool> {
-    let idx = |id: u32| model.member_index(MemberId(id));
-    let grouped: std::collections::HashSet<u32> =
-        cs.structure_groups.iter().flat_map(|g| g.ids.iter().copied()).collect();
-    let mut on: Vec<bool> = model.members().iter().map(|m| !grouped.contains(&m.id.0)).collect();
-    let group_ids = |name: &str| -> Vec<u32> {
-        cs.structure_groups.iter().filter(|x| x.name == name).flat_map(|x| x.ids.iter().copied()).collect()
-    };
-    for s in cs.stages.iter().take(si + 1) {
+    walk_stages(cs, model, si, |_, _| {})
+}
+
+/// Activation after each stage `0..=last` (one pass, `O(members + group
+/// entries)` per stage; member lookup by hash map — the linear
+/// `member_index` made a 10 k-member model take ~0.5 s per slider step).
+fn walk_stages(cs: &ConstructionData, model: &EditModel, last: usize, mut f: impl FnMut(usize, &[bool])) -> Vec<bool> {
+    let index: std::collections::HashMap<u32, usize> =
+        model.members().iter().enumerate().map(|(i, m)| (m.id.0, i)).collect();
+    let mut groups: std::collections::HashMap<&str, Vec<usize>> = std::collections::HashMap::new();
+    let mut on = vec![true; model.members().len()];
+    for g in &cs.structure_groups {
+        let v = groups.entry(g.name.as_str()).or_default();
+        for id in &g.ids {
+            if let Some(&i) = index.get(id) {
+                v.push(i);
+                on[i] = false;
+            }
+        }
+    }
+    for (k, s) in cs.stages.iter().enumerate().take(last + 1) {
         for g in &s.elements_off {
-            for id in group_ids(g) {
-                if let Some(i) = idx(id) {
-                    on[i] = false;
-                }
+            for &i in groups.get(g.as_str()).map(Vec::as_slice).unwrap_or(&[]) {
+                on[i] = false;
             }
         }
         for a in &s.elements_on {
-            for id in group_ids(&a.group) {
-                if let Some(i) = idx(id) {
-                    on[i] = true;
-                }
+            for &i in groups.get(a.group.as_str()).map(Vec::as_slice).unwrap_or(&[]) {
+                on[i] = true;
             }
         }
+        f(k, &on);
     }
     on
 }
@@ -158,13 +168,14 @@ pub fn member_stage_states(cs: &ConstructionData, model: &EditModel, si: usize) 
     let n = model.members().len();
     let mut ever = vec![false; n];
     let mut prev = vec![false; n];
-    for s in 0..si {
-        prev = stage_active_members(cs, model, s);
-        for (e, p) in ever.iter_mut().zip(&prev) {
-            *e |= *p;
+    let cur = walk_stages(cs, model, si, |s, on| {
+        if s < si {
+            prev.copy_from_slice(on);
+            for (e, p) in ever.iter_mut().zip(on) {
+                *e |= *p;
+            }
         }
-    }
-    let cur = stage_active_members(cs, model, si);
+    });
     (0..n)
         .map(|i| match (cur[i], si > 0 && prev[i], ever[i]) {
             (true, true, _) => MemberStageState::Active,
