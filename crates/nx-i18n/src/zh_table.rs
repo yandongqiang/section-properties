@@ -3696,4 +3696,5 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Hover values", "悬停数值"),
     ("Value tooltip under the cursor for the current result display", "在光标下显示当前结果的数值提示"),
     ("Construction-stage slider at the viewport bottom (only with construction stages)", "视图底部的施工阶段滑块（仅在有施工阶段时显示）"),
+    ("C.S. options", "施工阶段选项"),
 ];

@@ -818,6 +818,8 @@ fn main() -> eframe::Result {
             ui::nx::snapview::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::batch::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::results_view::apply_demo(&mut app);
             // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and
             // opens the node table — large-table / virtualisation checks and the
             // frame-time probe (`SP_FRAMETIME=1`); also in release builds.

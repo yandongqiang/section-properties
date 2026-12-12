@@ -2870,40 +2870,62 @@ fn draw_legend_bar(
     }
     let span = hi - lo;
     let last = ticks.len().saturating_sub(1);
-    for (k, &v) in ticks.iter().enumerate() {
-        let f = if span.abs() > 0.0 { ((v - lo) / span).clamp(0.0, 1.0) } else { 0.5 };
-        let x = bar.min.x + w * f as f32;
+    let font = egui::FontId::proportional(9.0);
+    // Labels: compact (4 significant digits) and thinned so they never
+    // overlap (the end labels win; every tick keeps its mark).
+    let xs: Vec<f32> = ticks
+        .iter()
+        .map(|&v| bar.min.x + w * (if span.abs() > 0.0 { ((v - lo) / span).clamp(0.0, 1.0) } else { 0.5 }) as f32)
+        .collect();
+    let galleys: Vec<_> = ticks.iter().map(|&v| painter.layout_no_wrap(fmt_tick(v), font.clone(), pal.label)).collect();
+    let span_of = |k: usize| -> (f32, f32) {
+        let gw = galleys[k].size().x;
+        if k == 0 && xs[k] - gw * 0.5 < bar.min.x - 8.0 {
+            (xs[k], xs[k] + gw)
+        } else if k == last && xs[k] + gw * 0.5 > bar.max.x + 8.0 {
+            (xs[k] - gw, xs[k])
+        } else {
+            (xs[k] - gw * 0.5, xs[k] + gw * 0.5)
+        }
+    };
+    let mut shown = vec![false; ticks.len()];
+    let mut right = f32::NEG_INFINITY;
+    let last_left = if ticks.is_empty() { f32::INFINITY } else { span_of(last).0 };
+    for k in 0..ticks.len() {
+        let (l, r) = span_of(k);
+        if k == last || (l > right + 4.0 && r + 4.0 < last_left) {
+            shown[k] = true;
+            right = r;
+        }
+    }
+    for (k, x) in xs.iter().copied().enumerate() {
         painter.line_segment(
             [egui::pos2(x, bar.max.y), egui::pos2(x, bar.max.y + 4.0)],
             egui::Stroke::new(1.0_f32, pal.label),
         );
-        // Thin out labels when the divisions are dense (every tick keeps
-        // its mark).
-        let every = ticks.len().div_ceil(7).max(1);
-        if k % every != 0 && k != last {
-            continue;
+        if shown[k] {
+            let (l, _) = span_of(k);
+            painter.galley(egui::pos2(l, bar.max.y + 5.0), galleys[k].clone(), pal.label);
         }
-        let align = if k == 0 && f < 0.05 {
-            egui::Align2::LEFT_TOP
-        } else if k == last && f > 0.95 {
-            egui::Align2::RIGHT_TOP
-        } else {
-            egui::Align2::CENTER_TOP
-        };
-        painter.text(egui::pos2(x, bar.max.y + 5.0), align, fmt_tick(v), egui::FontId::proportional(9.0), pal.label);
     }
     bar
 }
 
-/// Compact tick label (`0`, `2.5`, `0.004`, `1.2e-5`).
+/// Compact tick label, 4 significant digits (`0`, `2.5`, `-1.005e4`).
 fn fmt_tick(v: f64) -> String {
-    if v == 0.0 {
-        "0".into()
-    } else if (1e-3..1e4).contains(&v.abs()) {
-        let s = format!("{v:.4}");
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    if v == 0.0 || !v.is_finite() {
+        return if v == 0.0 { "0".into() } else { format!("{v}") };
+    }
+    let a = v.abs();
+    if (1e-3..1e4).contains(&a) {
+        let dec = (3 - a.log10().floor() as i32).clamp(0, 6) as usize;
+        let s = format!("{v:.dec$}");
+        if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
     } else {
-        format!("{v:.1e}")
+        let s = format!("{v:.3e}");
+        let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
+        let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+        format!("{m}e{e}")
     }
 }
 
