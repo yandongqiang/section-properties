@@ -553,6 +553,9 @@ fn push_plates(
     };
     let edge = rgba(inp.pal.member);
     for (k, p) in ps.plates.iter().enumerate() {
+        if ps.ids.get(k).is_some_and(|&id| inp.display.is_plate_hidden(id)) {
+            continue;
+        }
         let Some(pts) = p.iter().map(|&n| positions.get(n).copied()).collect::<Option<Vec<_>>>() else {
             continue;
         };
@@ -730,6 +733,7 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
     h.bool(d.diagram_all_members);
     h.id_set(d.hidden_nodes.iter().map(|n| n.0));
     h.id_set(d.hidden_members.iter().map(|m| m.0));
+    h.id_set(d.hidden_plates.iter().copied());
     h.bool(inp.show_base);
     h.f32(inp.pixels_per_point);
     h.u64(inp.plates as *const viewport_poc::scene::PlateScene as usize as u64);
@@ -783,10 +787,15 @@ fn overlay_key(inp: &GeomInputs<'_>, mesh_key: u64) -> u64 {
     for m in s.members() {
         h.u64(m.0 as u64 | 1 << 40);
     }
+    h.u64(s.plates().len() as u64);
+    for p in s.plates() {
+        h.u64(p.0 as u64 | 5 << 40);
+    }
     match s.primary() {
         SelectionState::Member(m) => h.u64(m.0 as u64 | 2 << 40),
         SelectionState::Node(n) => h.u64(n.0 as u64 | 3 << 40),
-        _ => h.u64(4 << 40),
+        SelectionState::Plate(p) => h.u64(p.0 as u64 | 6 << 40),
+        SelectionState::None => h.u64(4 << 40),
     }
     h.finish()
 }
@@ -1267,6 +1276,60 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
     mesh
 }
 
+/// Selected plates in the overlay (interaction & selection round): the
+/// facets re-drawn in a blend of the plate colour and the selection colour
+/// (identical geometry, so they win the `LessEqual` depth test — a
+/// "translucent" highlight that needs no blending pass) plus an outline in
+/// the selection colour.  With a contour shown only the outline is drawn,
+/// matching the member rule (contour colours take precedence).
+fn push_selected_plates(solids: &mut Vec<f32>, lines: &mut Vec<f32>, inp: &GeomInputs<'_>, contour: bool) {
+    let ps = inp.plates;
+    let sel = inp.selected;
+    if sel.plate_count() == 0 || ps.is_empty() || !inp.plate_display.show {
+        return;
+    }
+    let positions = &inp.scene.node_positions;
+    let hi = rgba(inp.pal.selected);
+    let base = [0.62, 0.72, 0.80];
+    let a = SELECTED_PLATE_FILL_MIX;
+    let fill = [
+        base[0] * (1.0 - a) + hi[0] * a,
+        base[1] * (1.0 - a) + hi[1] * a,
+        base[2] * (1.0 - a) + hi[2] * a,
+        1.0,
+    ];
+    for (k, p) in ps.plates.iter().enumerate() {
+        let id = ps.ids[k];
+        if !sel.contains_plate(viewport_poc::selection::PlateId(id)) || inp.display.is_plate_hidden(id) {
+            continue;
+        }
+        let Some(pts) = p.iter().map(|&n| positions.get(n).copied()).collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        if !contour {
+            let tris: &[[usize; 3]] = if pts.len() == 4 { &[[0, 1, 2], [0, 2, 3]] } else { &[[0, 1, 2]] };
+            for t in tris {
+                let (a, b, c) = (pts[t[0]], pts[t[1]], pts[t[2]]);
+                let n = cross3(sub3(b, a), sub3(c, a));
+                let ln = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if ln < 1e-18 {
+                    continue;
+                }
+                let n = scale3(n, 1.0 / ln);
+                push_tri_c(solids, a, b, c, n, fill, fill, fill);
+                push_tri_c(solids, a, c, b, scale3(n, -1.0), fill, fill, fill);
+            }
+        }
+        for i in 0..pts.len() {
+            push_line(lines, pts[i], pts[(i + 1) % pts.len()], hi);
+        }
+    }
+}
+
+/// Share of the selection colour in a selected plate's fill (0 = plate
+/// colour, 1 = selection colour).
+const SELECTED_PLATE_FILL_MIX: f32 = 0.55;
+
 /// The selection overlay: re-drawn selected members (identical geometry, so
 /// it wins the `LessEqual` depth test), on-top selected node markers,
 /// end-force arrows, the local triad and selected-member diagrams.
@@ -1297,6 +1360,7 @@ fn build_overlay_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
                 }
             }
         }
+        push_selected_plates(solids, &mut lines.verts, inp, contour_data(inp).is_some());
         let px = (quality.node_px.clamp(1.0, 64.0) * SELECTED_NODE_SCALE as f32 + 1.0) * ppp;
         for &nid in selected.nodes() {
             if display.is_node_hidden(nid) {

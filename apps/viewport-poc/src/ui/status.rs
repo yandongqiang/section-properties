@@ -413,6 +413,7 @@ fn selection_summary(selection: &SelectionSet) -> String {
     match selection.single() {
         Some(SelectionState::Node(id)) => trf!("Selection: N{}", "选择：N{}", id.0),
         Some(SelectionState::Member(id)) => trf!("Selection: M{}", "选择：M{}", id.0),
+        Some(SelectionState::Plate(id)) => trf!("Selection: plate P{}", "选择：板单元 P{}", id.0),
         _ if selection.is_empty() => "Selection: none".to_string(),
         _ => {
             let mut parts = Vec::new();
@@ -423,6 +424,10 @@ fn selection_summary(selection: &SelectionSet) -> String {
             let m = selection.member_count();
             if m > 0 {
                 parts.push(trf!("{m} member{}", "{m} 个构件{}", if m == 1 || viewport_poc::i18n::is_zh() { "" } else { "s" }));
+            }
+            let p = selection.plate_count();
+            if p > 0 {
+                parts.push(trf!("{p} plate{}", "{p} 个板单元{}", if p == 1 || viewport_poc::i18n::is_zh() { "" } else { "s" }));
             }
             trf!("Selection: {}", "选择：{}", parts.join(", "))
         }

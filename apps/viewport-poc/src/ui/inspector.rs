@@ -242,6 +242,9 @@ fn show_outline(app: &ViewportApp, ui: &mut egui::Ui) {
         SelectionState::Member(id) => {
             ui.label(trf!("Model / Members / M{}", "模型 / 构件 / M{}", id.0));
         }
+        SelectionState::Plate(id) => {
+            ui.label(trf!("Model / Plates / P{}", "模型 / 板单元 / P{}", id.0));
+        }
         SelectionState::None => {
             ui.label(egui::RichText::new(tr("(nothing selected)")).color(text.help));
         }
@@ -767,8 +770,9 @@ fn show_selection_geometry(app: &mut ViewportApp, ui: &mut egui::Ui) {
         .show(ui, |ui| match set.single() {
             Some(SelectionState::Node(id)) => show_node_geometry(app, ui, id),
             Some(SelectionState::Member(id)) => show_member_geometry(app, ui, id),
+            Some(SelectionState::Plate(id)) => super::nx::select::show_plate_panel(app, ui, id),
             _ if set.is_empty() => {
-                ui.label(tr("Nothing selected. Click a node or member."));
+                ui.label(tr("Nothing selected. Click a node, member or plate."));
             }
             _ => show_multi_selection(app, ui, &set),
         });
@@ -779,9 +783,10 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
     let text = TextPalette::for_theme(app.dark_mode);
     ui.strong(trf!("{} entities selected", "已选择 {} 个对象", set.len()));
     ui.label(trf!(
-        "{} node(s), {} member(s)", "{} 个节点，{} 个构件",
+        "{} node(s), {} member(s), {} plate(s)", "{} 个节点，{} 个构件，{} 个板单元",
         set.node_count(),
-        set.member_count()
+        set.member_count(),
+        set.plate_count()
     ));
     ui.separator();
     ui.horizontal_wrapped(|ui| {
@@ -803,6 +808,17 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
     if set.member_count() > 0 && ui.button(tr("Assign section\u{2026}")).clicked() {
         app.module = WorkModule::Section;
     }
+    if set.plate_count() > 0 {
+        let ids: Vec<u32> = set.plates().iter().map(|p| p.0).collect();
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr("Plate thickness / type…")).clicked() {
+                app.open_plate_props_for(&ids);
+            }
+            if ui.button(tr("Pressure loads…")).clicked() {
+                app.open_plate_pressure_for(&ids);
+            }
+        });
+    }
 
     // A short, deterministic preview of what is selected.
     let preview: Vec<String> = set
@@ -811,6 +827,7 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
         .map(|s| match s {
             SelectionState::Node(id) => format!("N{}", id.0),
             SelectionState::Member(id) => format!("M{}", id.0),
+            SelectionState::Plate(id) => format!("P{}", id.0),
             SelectionState::None => String::new(),
         })
         .collect();
@@ -1612,15 +1629,22 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 ui.strong(trf!("Member M{}", "构件 M{}", id.0));
                 show_member_loads(app, ui, id);
             }
+            Some(SelectionState::Plate(id)) => {
+                ui.strong(trf!("Plate P{}", "板单元 P{}", id.0));
+                if ui.button(tr("Pressure loads…")).clicked() {
+                    app.open_plate_pressure_for(&[id.0]);
+                }
+            }
             _ if set.is_empty() => {
-                ui.label(tr("Nothing selected. Click a node or member."));
+                ui.label(tr("Nothing selected. Click a node, member or plate."));
             }
             _ => {
                 ui.strong(trf!("{} entities selected", "已选择 {} 个对象", set.len()));
                 ui.label(trf!(
-                    "{} node(s), {} member(s)", "{} 个节点，{} 个构件",
+                    "{} node(s), {} member(s), {} plate(s)", "{} 个节点，{} 个构件，{} 个板单元",
                     set.node_count(),
-                    set.member_count()
+                    set.member_count(),
+                    set.plate_count()
                 ));
                 ui.label(
                     egui::RichText::new(tr("Select a single entity to edit its load."))

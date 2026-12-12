@@ -230,8 +230,10 @@ pub enum Command {
     SolverBackend(SolverBackend),
 
     // ── Selection ──
-    /// Select every visible node and member.
+    /// Select every visible node, member and plate.
     SelectAll,
+    /// Polygon / by number / by property / by plane / invert.
+    Select(super::nx::select::SelectTool),
 
     // ── Boundary ──
     /// Quick-add a support at the primary selected node.
@@ -271,7 +273,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 177] = [
+    pub const ALL: [Command; 182] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -454,6 +456,11 @@ impl Command {
         Command::SolverBackend(SolverBackend::Iccg),
         // Selection
         Command::SelectAll,
+        Command::Select(super::nx::select::SelectTool::Polygon),
+        Command::Select(super::nx::select::SelectTool::ById),
+        Command::Select(super::nx::select::SelectTool::ByProperty),
+        Command::Select(super::nx::select::SelectTool::ByPlane),
+        Command::Select(super::nx::select::SelectTool::Invert),
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
@@ -532,6 +539,7 @@ impl Command {
                 format!("analysis.backend.{}", b.name().unwrap_or("auto"))
             }
             Command::SelectAll => "selection.all".into(),
+            Command::Select(t) => format!("selection.{}", slug(t.label())),
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
@@ -613,6 +621,7 @@ impl Command {
             Command::RunAnalysis => "Run Analysis".into(),
             Command::SolverBackend(b) => trf!("Solver Backend: {}", "求解器后端：{}", viewport_poc::i18n::trs(b.label())),
             Command::SelectAll => "Select All Visible".into(),
+            Command::Select(t) => t.label().into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
@@ -685,7 +694,7 @@ impl Command {
                 CommandCategory::Panel
             }
             Command::RunAnalysis | Command::SolverBackend(_) => CommandCategory::Analysis,
-            Command::SelectAll => CommandCategory::Selection,
+            Command::SelectAll | Command::Select(_) => CommandCategory::Selection,
             Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
                 CommandCategory::Boundary
             }
@@ -767,6 +776,7 @@ impl ViewportApp {
                 self.selected.is_empty().then_some("Nothing is selected")
             }
             Command::SelectAll
+            | Command::Select(_)
             | Command::UnitSystem
             | Command::DefineUcs
             | Command::ToggleCoordSystem
@@ -959,6 +969,7 @@ impl ViewportApp {
             Command::SolverBackend(backend) => self.project.set_solver_backend(backend),
             // ── Selection ──
             Command::SelectAll => self.select_all_visible(),
+            Command::Select(t) => self.open_select_tool(t),
             // ── Boundary ──
             Command::AddSupport => self.open_support_popup(ctx),
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),

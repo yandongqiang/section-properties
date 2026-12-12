@@ -613,6 +613,34 @@ impl Camera3D {
         })
     }
 
+    /// World-space pick ray through screen point `(sx, sy)` of a
+    /// `width × height` viewport: `(origin, unit direction)`.  The inverse
+    /// of [`project`](Self::project) — orthographic rays are parallel to
+    /// the view direction, perspective rays start at the eye.  Used to pick
+    /// plate faces (interaction & selection round).
+    pub fn screen_ray(&self, sx: f64, sy: f64, width: f64, height: f64) -> (Vec3, Vec3) {
+        let (forward, right, up) = self.basis();
+        let eye = self.render_eye();
+        let aspect = width / height.max(1.0);
+        let x_ndc = sx / width.max(1.0) * 2.0 - 1.0;
+        let y_ndc = 1.0 - sy / height.max(1.0) * 2.0;
+        if self.ortho {
+            let hh = self.half_height().max(1e-9);
+            let origin = project::add(
+                project::add(eye, project::scale(right, x_ndc * hh * aspect)),
+                project::scale(up, y_ndc * hh),
+            );
+            (origin, forward)
+        } else {
+            let t = (self.fov * 0.5).tan();
+            let dir = project::add(
+                project::add(forward, project::scale(right, x_ndc * t * aspect)),
+                project::scale(up, y_ndc * t),
+            );
+            (eye, project::normalize(dir))
+        }
+    }
+
     /// [`project`](Self::project) with the camera basis / eye / focal
     /// factor computed once — for loops over thousands of points (viewport
     /// ID labels; polish round, item 4).  Bit-identical results.
@@ -1141,6 +1169,26 @@ mod tests {
             project::add(project::add(eye, project::scale(forward, s.depth)), project::scale(right, x)),
             project::scale(up, y),
         )
+    }
+
+    #[test]
+    fn screen_ray_passes_through_projected_points() {
+        for ortho in [true, false] {
+            let mut c = ortho_cam();
+            c.ortho = ortho;
+            let (w, h) = (1280.0, 720.0);
+            for p in [[0.0, 0.0, 0.0], [20.0, 5.0, 12.0], [3.0, -4.0, 7.5]] {
+                let s = c.project(p, w, h).expect("visible");
+                let (o, d) = c.screen_ray(s.x, s.y, w, h);
+                // Distance from p to the ray line.
+                let v = project::sub(p, o);
+                let t = project::dot(v, d);
+                let closest = project::add(o, project::scale(d, t));
+                let err = project::dot(project::sub(p, closest), project::sub(p, closest)).sqrt();
+                assert!(err < 1e-6, "ortho={ortho} {p:?}: {err}");
+                assert!(t > 0.0);
+            }
+        }
     }
 
     #[test]

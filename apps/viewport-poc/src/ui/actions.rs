@@ -17,7 +17,7 @@ use viewport_poc::edit_model::{
     EditModel, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
 };
 use viewport_poc::scene::ViewportScene;
-use viewport_poc::selection::{ScreenRect, SelectionSet, SelectionState};
+use viewport_poc::selection::{CombineMode, PlateId, ScreenRegion, SelectionSet, SelectionState};
 use viewport_poc::{model, persistence, project};
 
 use super::inspector::RightPanelMode;
@@ -144,6 +144,7 @@ impl ViewportApp {
             p10b: Default::default(),
             general: Default::default(),
             plates_ui: Default::default(),
+            select_ui: Default::default(),
         }
     }
 
@@ -479,98 +480,150 @@ impl ViewportApp {
         self.set_selection(SelectionSet::default());
     }
 
-    /// Select every currently **visible** node and member (Ctrl+A).  Hidden
-    /// entities (and, implicitly, ones removed by the section cut's markers)
-    /// are skipped, matching the box-select rule.
-    pub(crate) fn select_all_visible(&mut self) {
-        let (nodes, members) = {
-            let Some(scene) = self.scene.as_ref() else {
-                self.clear_selection();
-                return;
-            };
-            let nodes: Vec<NodeId> = scene
-                .node_ids
-                .iter()
-                .copied()
-                .filter(|&id| !self.display.is_node_hidden(id))
-                .collect();
-            let members: Vec<MemberId> = scene
+    /// Every currently **visible** node, member and plate, in scene order.
+    /// Hidden entities are skipped, matching the box-select rule.
+    pub(crate) fn visible_entities(&self) -> Vec<SelectionState> {
+        let Some(scene) = self.scene.as_ref() else {
+            return Vec::new();
+        };
+        let mut out: Vec<SelectionState> = scene
+            .node_ids
+            .iter()
+            .copied()
+            .filter(|&id| !self.display.is_node_hidden(id))
+            .map(SelectionState::Node)
+            .collect();
+        out.extend(
+            scene
                 .member_ids
                 .iter()
                 .copied()
                 .filter(|&id| !self.display.is_member_hidden(id))
-                .collect();
-            (nodes, members)
-        };
+                .map(SelectionState::Member),
+        );
+        out.extend(
+            self.plate_scene
+                .ids
+                .iter()
+                .copied()
+                .filter(|&id| !self.display.is_plate_hidden(id))
+                .map(|id| SelectionState::Plate(PlateId(id))),
+        );
+        out
+    }
+
+    /// Select every currently **visible** node, member and plate (Ctrl+A).
+    pub(crate) fn select_all_visible(&mut self) {
         let mut set = SelectionSet::default();
-        for id in nodes {
-            set.add_node(id);
-        }
-        for id in members {
-            set.add_member(id);
-        }
+        set.extend_states(self.visible_entities());
         self.set_selection(set);
     }
 
-    /// Rubber-band box select (a plain primary drag in the viewport; Alt is the
-    /// section-cut slide instead).
+    /// Invert the selection among the visible entities (Ctrl+I): every
+    /// visible node / member / plate that is not selected becomes selected
+    /// and vice versa.  Hidden selected entities are dropped.
+    pub(crate) fn invert_selection(&mut self) {
+        let mut set = SelectionSet::default();
+        let cur = &self.selected;
+        set.extend_states(self.visible_entities().into_iter().filter(|s| !cur.contains_state(*s)));
+        self.set_selection(set);
+    }
+
+    /// Combine `hits` into the selection by `mode` (dialogs, regions).
+    pub(crate) fn apply_selection_hits(&mut self, mode: CombineMode, hits: Vec<SelectionState>) {
+        let mut set = self.selected.clone();
+        set.combine(mode, hits);
+        self.set_selection(set);
+    }
+
+    /// Entities a screen region selects (window rule, see
+    /// [`RegionRule`](structural_model::select::RegionRule)).
     ///
-    /// `box` is in **viewport-local points** (origin at the viewport's top-left,
-    /// matching [`Camera3D::project`]); `screen` is `[w, h]`.  Every visible
-    /// node whose projection falls inside the box is selected, and every
-    /// visible member whose **both** projected endpoints fall inside it.  When
-    /// `add` is `true` (Shift or Ctrl/Cmd held) the hits are added to the
-    /// current selection, otherwise they replace it.
-    pub(crate) fn box_select(&mut self, box_: ScreenRect, screen: [f64; 2], add: bool) {
+    /// `region` is in **viewport-local points** (origin at the viewport's
+    /// top-left, matching [`Camera3D::project`]); `screen` is `[w, h]`.  Every
+    /// visible node whose projection falls inside is hit, every visible
+    /// member whose **both** projected (section-cut clipped) endpoints fall
+    /// inside, and every visible plate whose **all** projected corners fall
+    /// inside.  Nodes are projected once and reused for members and plates.
+    pub(crate) fn region_hits(&self, region: &ScreenRegion, screen: [f64; 2]) -> Vec<SelectionState> {
+        use structural_model::select::RegionRule;
+        let rule = RegionRule::Window;
         let (w, h) = (screen[0], screen[1]);
-        let mut set = if add {
-            self.selected.clone()
-        } else {
-            SelectionSet::default()
+        let mut hits = Vec::new();
+        let Some(scene) = self.scene.as_ref() else {
+            return hits;
         };
-        {
-            let Some(scene) = self.scene.as_ref() else {
-                self.set_selection(set);
-                return;
+        let pr = self.camera.projector(w, h);
+        // Per node: Some(inside) when projectable, None otherwise.
+        let inside: Vec<Option<bool>> = scene
+            .node_positions
+            .iter()
+            .map(|&pos| pr.project(pos).map(|p| region.contains([p.x, p.y])))
+            .collect();
+        for (i, &pos) in scene.node_positions.iter().enumerate() {
+            let Some(&id) = scene.node_ids.get(i) else {
+                continue;
             };
-            for (i, &pos) in scene.node_positions.iter().enumerate() {
-                let Some(&id) = scene.node_ids.get(i) else {
-                    continue;
-                };
-                if self.display.is_node_hidden(id) || !self.display.section_cut.keeps(pos) {
-                    continue;
-                }
-                if let Some(p) = self.camera.project(pos, w, h)
-                    && box_.hits_point([p.x, p.y]) {
-                        set.add_node(id);
-                    }
+            if self.display.is_node_hidden(id) || !self.display.section_cut.keeps(pos) {
+                continue;
             }
-            for mi in 0..scene.n_members() {
-                let Some(&id) = scene.member_ids.get(mi) else {
-                    continue;
-                };
-                if self.display.is_member_hidden(id) {
-                    continue;
-                }
-                let Some(&(ni, nj)) = scene.member_nodes.get(mi) else {
-                    continue;
-                };
-                let (Some(&pi), Some(&pj)) =
-                    (scene.node_positions.get(ni), scene.node_positions.get(nj))
-                else {
+            if inside[i] == Some(true) {
+                hits.push(SelectionState::Node(id));
+            }
+        }
+        let cut_active = self.display.section_cut.enabled;
+        for mi in 0..scene.n_members() {
+            let Some(&id) = scene.member_ids.get(mi) else {
+                continue;
+            };
+            if self.display.is_member_hidden(id) {
+                continue;
+            }
+            let Some(&(ni, nj)) = scene.member_nodes.get(mi) else {
+                continue;
+            };
+            let hit = if !cut_active {
+                rule.matches([inside.get(ni).copied().flatten(), inside.get(nj).copied().flatten()])
+            } else {
+                let (Some(&pi), Some(&pj)) = (scene.node_positions.get(ni), scene.node_positions.get(nj)) else {
                     continue;
                 };
                 let Some((ca, cb)) = self.display.section_cut.clip_segment(pi, pj) else {
                     continue;
                 };
-                if let (Some(pa), Some(pb)) =
-                    (self.camera.project(ca, w, h), self.camera.project(cb, w, h))
-                    && box_.hits_segment([pa.x, pa.y], [pb.x, pb.y]) {
-                        set.add_member(id);
-                    }
+                rule.matches([
+                    pr.project(ca).map(|p| region.contains([p.x, p.y])),
+                    pr.project(cb).map(|p| region.contains([p.x, p.y])),
+                ])
+            };
+            if hit {
+                hits.push(SelectionState::Member(id));
             }
         }
-        self.set_selection(set);
+        let plates = &self.plate_scene;
+        for (k, corners) in plates.plates.iter().enumerate() {
+            let id = plates.ids[k];
+            if self.display.is_plate_hidden(id) {
+                continue;
+            }
+            if cut_active
+                && !corners
+                    .iter()
+                    .all(|&n| scene.node_positions.get(n).is_some_and(|&p| self.display.section_cut.keeps(p)))
+            {
+                continue;
+            }
+            if rule.matches(corners.iter().map(|&n| inside.get(n).copied().flatten())) {
+                hits.push(SelectionState::Plate(PlateId(id)));
+            }
+        }
+        hits
+    }
+
+    /// Box / polygon selection combined by `mode`.
+    pub(crate) fn region_select(&mut self, region: &ScreenRegion, screen: [f64; 2], mode: CombineMode) {
+        let hits = self.region_hits(region, screen);
+        self.apply_selection_hits(mode, hits);
     }
 
     /// Select an entity and switch to the module whose inspector edits it.
@@ -602,11 +655,15 @@ impl ViewportApp {
     pub(crate) fn hide_selected(&mut self) {
         let nodes: Vec<NodeId> = self.selected.nodes().to_vec();
         let members: Vec<MemberId> = self.selected.members().to_vec();
+        let plates: Vec<PlateId> = self.selected.plates().to_vec();
         for id in nodes {
             self.hide_node(id);
         }
         for id in members {
             self.hide_member(id);
+        }
+        for id in plates {
+            self.display.hide_plate(id.0);
         }
     }
 
@@ -621,12 +678,39 @@ impl ViewportApp {
     }
 
     /// `Hide others` for the current selection.
+    ///
+    /// A single node / member keeps its attached members / end nodes (the
+    /// legacy behaviour).  A plate, or any multi-selection, keeps exactly
+    /// the selected entities plus the nodes of selected members and plates.
     pub(crate) fn hide_others_for_selection(&mut self) {
-        match self.selection {
-            SelectionState::Node(id) => self.hide_others_node(id),
-            SelectionState::Member(id) => self.hide_others_member(id),
-            SelectionState::None => {}
+        match (self.selected.single(), self.selection) {
+            (Some(SelectionState::Node(id)), _) => self.hide_others_node(id),
+            (Some(SelectionState::Member(id)), _) => self.hide_others_member(id),
+            (_, SelectionState::None) => {}
+            _ => self.hide_others_set(),
         }
+    }
+
+    fn hide_others_set(&mut self) {
+        let Some(scene) = &self.scene else {
+            return;
+        };
+        let mut keep_nodes: std::collections::HashSet<NodeId> = self.selected.nodes().iter().copied().collect();
+        let keep_members: std::collections::HashSet<MemberId> = self.selected.members().iter().copied().collect();
+        let keep_plates: std::collections::HashSet<u32> = self.selected.plates().iter().map(|p| p.0).collect();
+        for &m in &keep_members {
+            if let Some(mi) = scene.member_index(m) {
+                let (a, b) = scene.member_nodes[mi];
+                keep_nodes.extend([scene.node_ids.get(a).copied(), scene.node_ids.get(b).copied()].into_iter().flatten());
+            }
+        }
+        for (k, corners) in self.plate_scene.plates.iter().enumerate() {
+            if keep_plates.contains(&self.plate_scene.ids[k]) {
+                keep_nodes.extend(corners.iter().filter_map(|&n| scene.node_ids.get(n).copied()));
+            }
+        }
+        let all = (scene.node_ids.as_slice(), scene.member_ids.as_slice(), self.plate_scene.ids.as_slice());
+        self.display.isolate_set(all, &keep_nodes, &keep_members, &keep_plates);
     }
 
     fn hide_others_node(&mut self, keep: NodeId) {
@@ -705,6 +789,7 @@ impl ViewportApp {
         }
         let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
         let member_ids: Vec<MemberId> = self.selected.members().to_vec();
+        let plate_ids: Vec<u32> = self.selected.plates().iter().map(|p| p.0).collect();
         let Some(model) = self.project.model.as_ref() else {
             self.messages.push(AppMessage::error(tr("No model loaded")));
             return false;
@@ -712,6 +797,12 @@ impl ViewportApp {
         let mut candidate = model.clone();
         let mut n_nodes = 0usize;
         let mut n_members = 0usize;
+        // Plates first (with their pressure loads — `remove_plates` drops
+        // both); node cascades below remove any further attached plates.
+        let plates_before = candidate.plates().plates.len();
+        if !plate_ids.is_empty() {
+            let _ = candidate.edit_plates(|d| d.remove_plates(&plate_ids));
+        }
         // Explicit member deletions first; then cascade node deletions (which
         // may remove further attached members).
         for mid in member_ids {
@@ -726,17 +817,30 @@ impl ViewportApp {
                     n_members += removed.len();
                 }
         }
-        if n_nodes == 0 && n_members == 0 {
+        let n_plates = plates_before - candidate.plates().plates.len();
+        if n_nodes == 0 && n_members == 0 && n_plates == 0 {
             return false;
         }
-        self.commit_edit(
-            candidate,
-            trf!("Delete {n_nodes} node(s), {n_members} member(s)", "删除 {n_nodes} 个节点、{n_members} 个构件"),
-        );
+        let (label, msg) = if n_plates == 0 {
+            (
+                trf!("Delete {n_nodes} node(s), {n_members} member(s)", "删除 {n_nodes} 个节点、{n_members} 个构件"),
+                trf!("Deleted {n_nodes} node(s) and {n_members} member(s)", "已删除 {n_nodes} 个节点和 {n_members} 个构件"),
+            )
+        } else {
+            (
+                trf!(
+                    "Delete {n_nodes} node(s), {n_members} member(s), {n_plates} plate(s)",
+                    "删除 {n_nodes} 个节点、{n_members} 个构件、{n_plates} 个板单元"
+                ),
+                trf!(
+                    "Deleted {n_nodes} node(s), {n_members} member(s) and {n_plates} plate(s) (with their pressure loads)",
+                    "已删除 {n_nodes} 个节点、{n_members} 个构件和 {n_plates} 个板单元（含其压力荷载）"
+                ),
+            )
+        };
+        self.commit_edit(candidate, label);
         self.clear_selection();
-        self.messages.push(AppMessage::info(trf!(
-            "Deleted {n_nodes} node(s) and {n_members} member(s)", "已删除 {n_nodes} 个节点和 {n_members} 个构件"
-        )));
+        self.messages.push(AppMessage::info(msg));
         true
     }
 
@@ -799,6 +903,12 @@ impl ViewportApp {
                     node_j: nj.to_string(),
                 });
             }
+            // Plates: double-click opens Plate Thickness / Type for the plate
+            // (or the plate selection it belongs to).
+            SelectionState::Plate(id) => {
+                let ids = self.plate_targets_of(id);
+                self.open_plate_props_for(&ids);
+            }
             SelectionState::None => {}
         }
     }
@@ -821,7 +931,7 @@ impl ViewportApp {
                 self.apply_member_connectivity_from_strings(id, &qe.node_i, &qe.node_j);
                 self.apply_member_edit(id);
             }
-            SelectionState::None => {}
+            SelectionState::Plate(_) | SelectionState::None => {}
         }
     }
 
@@ -1529,11 +1639,13 @@ impl ViewportApp {
     /// Drop selected IDs that no longer exist in the model (after an edit /
     /// delete / undo), keeping the rest of the selection valid.
     pub(crate) fn validate_selection(&mut self) {
+        let plate_ids: std::collections::HashSet<u32> = self.plate_scene.ids.iter().copied().collect();
         let retained: Option<SelectionSet> = self.scene.as_ref().map(|scene| {
             let mut set = self.selected.clone();
             set.retain(
                 |n| scene.node_index(n).is_some(),
                 |m| scene.member_index(m).is_some(),
+                |p| plate_ids.contains(&p.0),
             );
             set
         });
@@ -1543,7 +1655,7 @@ impl ViewportApp {
         }
     }
 
-    /// Hit-test the mouse position against nodes and members.
+    /// Hit-test the mouse position against nodes, members and plates.
     pub(crate) fn pick(&self, mouse: [f64; 2], screen: [f64; 2]) -> SelectionState {
         const THRESH: f64 = 12.0;
         let Some(scene) = &self.scene else {
@@ -1594,18 +1706,66 @@ impl ViewportApp {
                 best_mem = Some((i, d));
             }
         }
+        // Priority node > member > plate (interaction & selection round): a
+        // node within the pick radius wins over a member, and a plate face is
+        // only considered when neither is within the radius.
         match (best_node, best_mem) {
-            (Some((ni, nd)), Some((mi, md))) => {
-                if nd < md {
-                    SelectionState::Node(scene.node_ids[ni])
-                } else {
-                    SelectionState::Member(scene.member_ids[mi])
-                }
-            }
-            (Some((ni, _)), None) => SelectionState::Node(scene.node_ids[ni]),
+            (Some((ni, _)), _) => SelectionState::Node(scene.node_ids[ni]),
             (None, Some((mi, _))) => SelectionState::Member(scene.member_ids[mi]),
-            (None, None) => SelectionState::None,
+            // Plates come last: a face hit never steals a node or member
+            // within the 12 px pick radius.
+            (None, None) => self
+                .pick_plate(mouse, screen)
+                .map_or(SelectionState::None, |id| SelectionState::Plate(PlateId(id))),
         }
+    }
+
+    /// Nearest visible plate under the cursor (ray–triangle test), or
+    /// `None`.  Each plate is first rejected by its projected screen bounds,
+    /// so only the few plates under the cursor are intersected in 3-D.
+    pub(crate) fn pick_plate(&self, mouse: [f64; 2], screen: [f64; 2]) -> Option<u32> {
+        let scene = self.scene.as_ref()?;
+        let plates = &self.plate_scene;
+        if plates.is_empty() {
+            return None;
+        }
+        let (w, h) = (screen[0], screen[1]);
+        let pr = self.camera.projector(w, h);
+        let (origin, dir) = self.camera.screen_ray(mouse[0], mouse[1], w, h);
+        let cut = &self.display.section_cut;
+        let mut best: Option<(u32, f64)> = None;
+        let mut corners: Vec<[f64; 3]> = Vec::with_capacity(4);
+        'plates: for (k, idx) in plates.plates.iter().enumerate() {
+            let id = plates.ids[k];
+            if self.display.is_plate_hidden(id) {
+                continue;
+            }
+            corners.clear();
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for &n in idx {
+                let Some(&p) = scene.node_positions.get(n) else {
+                    continue 'plates;
+                };
+                if cut.enabled && !cut.keeps(p) {
+                    continue 'plates;
+                }
+                let Some(sp) = pr.project(p) else {
+                    continue 'plates;
+                };
+                lo = [lo[0].min(sp.x), lo[1].min(sp.y)];
+                hi = [hi[0].max(sp.x), hi[1].max(sp.y)];
+                corners.push(p);
+            }
+            if mouse[0] < lo[0] || mouse[0] > hi[0] || mouse[1] < lo[1] || mouse[1] > hi[1] {
+                continue;
+            }
+            if let Some(t) = structural_model::select::ray_plate(origin, dir, &corners)
+                && best.is_none_or(|(_, bt)| t < bt)
+            {
+                best = Some((id, t));
+            }
+        }
+        best.map(|(id, _)| id)
     }
 
     /// Add a node from the text inputs, with validation and feedback.

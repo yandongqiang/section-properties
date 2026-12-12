@@ -150,6 +150,24 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.execute_command(Command::ClearSelection, ctx);
             ui.close();
         }
+        // Selection tools (interaction & selection round).
+        ui.menu_button(tr("Select"), |ui| {
+            use super::nx::select::SelectTool as Sl;
+            let items = [
+                (Command::SelectAll, tr("Select all").to_string()),
+                (Command::Select(Sl::Invert), trs(Sl::Invert.label()).to_string()),
+                (Command::Select(Sl::Polygon), trs(Sl::Polygon.label()).to_string()),
+                (Command::Select(Sl::ById), format!("{}\u{2026}", trs(Sl::ById.label()))),
+                (Command::Select(Sl::ByProperty), format!("{}\u{2026}", trs(Sl::ByProperty.label()))),
+                (Command::Select(Sl::ByPlane), format!("{}\u{2026}", trs(Sl::ByPlane.label()))),
+            ];
+            for (cmd, label) in items {
+                if ui.add_enabled(app.command_is_enabled(cmd), egui::Button::new(label)).clicked() {
+                    app.execute_command(cmd, ctx);
+                    ui.close();
+                }
+            }
+        });
     });
 }
 

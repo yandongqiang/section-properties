@@ -179,7 +179,15 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Select",
                         &[
-                            part("Select", C::SelectAll, 2, "Select All + click/box select in the viewport; no polygon / by-ID"),
+                            done("Select", C::SelectAll).note("Select All (visible nodes, elements, plates) + click / window select in the viewport; Shift/Ctrl add, Ctrl+Shift remove; window rule: all nodes inside"),
+                            done("Select Polygon", C::Select(Sl::Polygon)).note("polygon in the viewport; same window rule and modifiers as the box"),
+                            done("Select by Number", C::Select(Sl::ById)).note("node / element / plate number lists, 1,3,5-9 · 10to20 · 1to9by2; replace / add / remove"),
+                            done("Select Identity", C::Select(Sl::ByProperty)).note("by material (elements + plates), section, structure group, boundary group, plate thickness"),
+                            done("Select Plane", C::Select(Sl::ByPlane)).note("XY / XZ / YZ plane at an offset or through 3 nodes; tolerance editable (default 0.001 m); nodes, elements, plates"),
+                            done("Invert Selection", C::Select(Sl::Invert)).note("among the visible entities"),
+                            todo("Select Intersect", 9).note("crossing-line select; the region code keeps a crossing rule for it"),
+                            todo("Select Volume", 9),
+                            todo("Select Previous", 9),
                             done("Unselect", C::ClearSelection),
                         ],
                     ),
@@ -376,6 +384,16 @@ pub const TABS: &[NxTab] = &[
                             todo("Map-Mesh 4-Node Area", 9).note("plate elements exist; no area mesher yet (use the Plate / Shell wizards or Extrude)"),
                             todo("Define Domain", 9),
                             todo("Define Sub-Domain", 9),
+                        ],
+                    ),
+                    panel(
+                        "Select",
+                        &[
+                            shortcut("Select Polygon", C::Select(Sl::Polygon)),
+                            shortcut("Select by Number", C::Select(Sl::ById)),
+                            shortcut("Select Identity", C::Select(Sl::ByProperty)),
+                            shortcut("Select Plane", C::Select(Sl::ByPlane)),
+                            shortcut("Invert Selection", C::Select(Sl::Invert)),
                         ],
                     ),
                     panel(

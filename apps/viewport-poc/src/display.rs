@@ -322,6 +322,8 @@ pub struct ResultDisplayState {
     pub hidden_nodes: HashSet<NodeId>,
     /// **View-only** hidden member IDs (see [`hidden_nodes`](Self::hidden_nodes)).
     pub hidden_members: HashSet<MemberId>,
+    /// **View-only** hidden plate numbers (interaction & selection round).
+    pub hidden_plates: HashSet<u32>,
     /// **View-only** section-cut plane (Phase P5).  Never serialized.
     pub section_cut: SectionCut,
     /// Animate vibration / buckling mode shapes (Civil NX *Mode Shapes →
@@ -350,6 +352,7 @@ impl Default for ResultDisplayState {
             diagram_all_members: false,
             hidden_nodes: HashSet::new(),
             hidden_members: HashSet::new(),
+            hidden_plates: HashSet::new(),
             section_cut: SectionCut::default(),
             animate_modes: false,
             mode_phase: 1.0,
@@ -386,6 +389,16 @@ impl ResultDisplayState {
         self.hidden_members.contains(&id)
     }
 
+    /// Is this plate hidden in the viewport?
+    pub fn is_plate_hidden(&self, id: u32) -> bool {
+        self.hidden_plates.contains(&id)
+    }
+
+    /// Hide a single plate (view-only).
+    pub fn hide_plate(&mut self, id: u32) {
+        self.hidden_plates.insert(id);
+    }
+
     /// Hide a single node (view-only).
     pub fn hide_node(&mut self, id: NodeId) {
         self.hidden_nodes.insert(id);
@@ -400,11 +413,12 @@ impl ResultDisplayState {
     pub fn show_all(&mut self) {
         self.hidden_nodes.clear();
         self.hidden_members.clear();
+        self.hidden_plates.clear();
     }
 
     /// `true` if anything is currently hidden.
     pub fn has_hidden(&self) -> bool {
-        !self.hidden_nodes.is_empty() || !self.hidden_members.is_empty()
+        !self.hidden_nodes.is_empty() || !self.hidden_members.is_empty() || !self.hidden_plates.is_empty()
     }
 
     /// Isolate a node: hide every other node, plus every member not attached to
@@ -423,6 +437,20 @@ impl ResultDisplayState {
             .copied()
             .filter(|m| !keep_members.contains(m))
             .collect();
+    }
+
+    /// Isolate a set (`Hide others` on a multi-selection or a plate): hide
+    /// every node, member and plate not in the `keep_*` sets.
+    pub fn isolate_set(
+        &mut self,
+        all: (&[NodeId], &[MemberId], &[u32]),
+        keep_nodes: &HashSet<NodeId>,
+        keep_members: &HashSet<MemberId>,
+        keep_plates: &HashSet<u32>,
+    ) {
+        self.hidden_nodes = all.0.iter().copied().filter(|n| !keep_nodes.contains(n)).collect();
+        self.hidden_members = all.1.iter().copied().filter(|m| !keep_members.contains(m)).collect();
+        self.hidden_plates = all.2.iter().copied().filter(|p| !keep_plates.contains(p)).collect();
     }
 
     /// Isolate a member: hide every other member, plus every node not on the

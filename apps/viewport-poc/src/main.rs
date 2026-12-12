@@ -195,6 +195,9 @@ struct ViewportApp {
     general: ui::nx::general::GenState,
     /// Plate dialogs.
     plates_ui: ui::nx::plate::PlateState,
+    /// Selection tools (polygon / by number / property / plane) and the
+    /// plate inspector buffer (interaction & selection round).
+    select_ui: ui::nx::select::SelectUi,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -430,6 +433,7 @@ impl eframe::App for ViewportApp {
         ui::nx::p10b::show_windows(self, ctx);
         ui::nx::general::show_windows(self, ctx);
         ui::nx::plate::show_windows(self, ctx);
+        ui::nx::select::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
         ui::view_options::show_window(self, ctx);
 

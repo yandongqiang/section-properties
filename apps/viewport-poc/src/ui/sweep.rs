@@ -72,6 +72,11 @@ fn opens_dialog(cmd: Command) -> bool {
                     | super::nx::plate::PlateTool::Pressure
                     | super::nx::plate::PlateTool::Results
             )
+            | Command::Select(
+                super::nx::select::SelectTool::ById
+                    | super::nx::select::SelectTool::ByProperty
+                    | super::nx::select::SelectTool::ByPlane
+            )
             | Command::AddSupport
             | Command::AddNodeLoad
             | Command::AddMemberLoad
@@ -168,6 +173,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.boundary_popup = None;
     app.general.draft = None;
     app.plates_ui.draft = None;
+    app.select_ui.close_dialogs();
 }
 
 /// Set up what a dialog needs before it can open (UI-leftovers round: the
@@ -211,6 +217,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.boundary_popup.is_some()
         || app.general.draft.is_some()
         || app.plates_ui.draft.is_some()
+        || app.select_ui.any_dialog_open()
 }
 
 fn file_name(idx: usize, name: &str) -> String {

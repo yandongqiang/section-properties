@@ -16,7 +16,7 @@ use viewport_poc::display::{
 use viewport_poc::edit_model::{MemberPointLoad3D, SupportSpec};
 use viewport_poc::project;
 use viewport_poc::scene::ViewportScene;
-use viewport_poc::selection::{ScreenRect, SelectionState};
+use viewport_poc::selection::{CombineMode, ScreenRect, ScreenRegion, SelectionState};
 use viewport_poc::units::Quantity;
 
 use super::gl_renderer::{self, RenderMode};
@@ -50,9 +50,13 @@ const CUBE_EDGE_SNAP_PX: f32 = 8.0;
 ///
 /// Kept as a constant (not built from the input handler) so the help text and
 /// the actual bindings — the pure [`drag_action`] table — are edited together.
-const HELP_BINDINGS: &str = "L-click: select | L-drag: box select | Shift/Ctrl-click: add | \
-M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | \
+const HELP_BINDINGS: &str = "L-click: select | L-drag: box select | Shift/Ctrl: add | \
+Ctrl+Shift: remove | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | \
 R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear";
+
+/// Help line while a polygon selection is being drawn.
+const HELP_POLYGON: &str = "Polygon select: L-click: add vertex | click first vertex / double-click / Enter / \
+R-click: close | Backspace: undo vertex | Shift/Ctrl: add | Ctrl+Shift: remove | Esc: cancel";
 
 /// Shorter reminder shown before any model is loaded.
 const HELP_BINDINGS_EMPTY: &str = "L-click: select | L-drag: box select | M-drag: pan | \
@@ -111,11 +115,16 @@ enum ClickSelect {
     Toggle,
     /// Ctrl/Cmd+click adds the clicked entity to the selection.
     Add,
+    /// Ctrl/Cmd+Shift+click removes the clicked entity (same modifiers as
+    /// a subtracting box / polygon).
+    Remove,
 }
 
 /// Resolve the click-selection behaviour from the modifier keys (pure).
 fn click_select(mods: egui::Modifiers) -> ClickSelect {
-    if mods.shift {
+    if mods.shift && mods.command {
+        ClickSelect::Remove
+    } else if mods.shift {
         ClickSelect::Toggle
     } else if mods.command {
         ClickSelect::Add
@@ -289,7 +298,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             // Only a plain (non-Alt) left drag is a box select.  The band
             // origin is the press origin, so the rubber band starts exactly
             // where the button went down (not where the drag was detected).
-            app.box_select_start = if primary_action == Some(DragAction::BoxSelect) && !over_gizmo {
+            let polygon_mode = app.select_ui.polygon.is_some();
+            app.box_select_start = if primary_action == Some(DragAction::BoxSelect) && !over_gizmo && !polygon_mode {
                 ctx.input(|i| i.pointer.press_origin())
                     .or_else(|| response.interact_pointer_pos())
             } else {
@@ -329,9 +339,16 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     let sr = ScreenRect::from_corners(local(start), local(end));
                     if !sr.is_click() {
                         // Shift or Ctrl/Cmd held ⇒ add to the existing
-                        // selection; a plain box select replaces it.
-                        let add = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
-                        app.box_select(sr, [w, h], add);
+                        // selection, Ctrl+Shift ⇒ remove; a plain box
+                        // select replaces it.
+                        let m = ctx.input(|i| i.modifiers);
+                        let t0 = std::time::Instant::now();
+                        app.region_select(
+                            &ScreenRegion::Rect(sr),
+                            [w, h],
+                            CombineMode::from_modifiers(m.shift, m.command),
+                        );
+                        log_select_time("box", t0);
                         app.quick_edit = None;
                         app.boundary_popup = None;
                     }
@@ -364,9 +381,43 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if ctx.input(|i| i.key_pressed(egui::Key::R)) {
             app.camera.reset();
         }
+        // ── Polygon select mode (interaction & selection round) ──
+        // While a polygon is being drawn, clicks add vertices instead of
+        // picking; Esc cancels it before anything else.
+        let polygon_mode = app.select_ui.polygon.is_some();
+        if polygon_mode {
+            let local = |p: egui::Pos2| [p.x as f64 - rect.min.x as f64, p.y as f64 - rect.min.y as f64];
+            let m = ctx.input(|i| i.modifiers);
+            let mode = CombineMode::from_modifiers(m.shift, m.command);
+            let (esc, enter, back) = ctx.input(|i| {
+                (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Backspace))
+            });
+            let mut finish = enter || response.secondary_clicked() || response.double_clicked();
+            if esc {
+                app.select_ui.polygon = None;
+            } else {
+                if back && let Some(p) = app.select_ui.polygon.as_mut() {
+                    p.pts.pop();
+                }
+                if response.clicked()
+                    && !response.double_clicked()
+                    && let Some(pos) = response.interact_pointer_pos()
+                    && !gizmo_rect.contains(pos)
+                    && let Some(p) = app.select_ui.polygon.as_mut()
+                {
+                    finish |= p.click(local(pos));
+                }
+                if finish {
+                    let t0 = std::time::Instant::now();
+                    app.finish_polygon([w, h], mode);
+                    log_select_time("polygon", t0);
+                }
+            }
+        }
         // Escape closes the quick-edit / boundary popups first; only clears the
         // selection when nothing else is open.
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        if !polygon_mode
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && app.quick_edit.is_none()
             && app.boundary_popup.is_none()
         {
@@ -378,13 +429,21 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // also dismisses the quick-edit popup ("click away to close").
         //
         // Phase P6 modifiers: plain = replace, Shift = toggle, Ctrl/Cmd = add.
-        if response.clicked()
+        if !polygon_mode
+            && response.clicked()
             && let Some(pos) = response.interact_pointer_pos()
                 && !gizmo_rect.contains(pos) {
+                    let t0 = std::time::Instant::now();
                     let hit = pick_at(app, pos, rect, w, h);
+                    log_select_time("pick", t0);
                     match click_select(mods) {
                         ClickSelect::Toggle => app.select_toggle(hit),
                         ClickSelect::Add => app.select_add(hit),
+                        ClickSelect::Remove => {
+                            let mut set = app.selected.clone();
+                            set.remove_state(hit);
+                            app.set_selection(set);
+                        }
                         ClickSelect::Replace => app.select_only(hit),
                     }
                     app.quick_edit = None;
@@ -393,7 +452,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // Double-click opens the quick-edit popup for the entity under the
         // cursor (Ctrl is not needed; a plain double-click).
-        if response.double_clicked()
+        if !polygon_mode
+            && response.double_clicked()
             && let Some(pos) = response.interact_pointer_pos()
                 && !gizmo_rect.contains(pos) {
                     let hit = pick_at(app, pos, rect, w, h);
@@ -402,15 +462,18 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 
         // Remember what was under the cursor when the context menu opens, so
         // its items stay stable while the menu is up, then draw the menu.
-        if response.secondary_clicked()
+        if !polygon_mode
+            && response.secondary_clicked()
             && let Some(pos) = response.interact_pointer_pos() {
                 let hit = pick_at(app, pos, rect, w, h);
                 app.ctx_menu_target = hit;
             }
         let menu_target = app.ctx_menu_target;
-        response.context_menu(|ui| {
-            viewport_context_menu(app, ui, menu_target);
-        });
+        if !polygon_mode {
+            response.context_menu(|ui| {
+                viewport_context_menu(app, ui, menu_target);
+            });
+        }
 
         lap("vp_input");
         let Some(scene) = &app.scene else {
@@ -1226,7 +1289,13 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
 
         // ── Help text ── (lifted above the corner triad when it is on)
-        draw_help_text(&app.view_prefs, viewport_poc::i18n::tr(HELP_BINDINGS), rect, &painter, pal);
+        let help = if app.select_ui.polygon.is_some() { HELP_POLYGON } else { HELP_BINDINGS };
+        draw_help_text(&app.view_prefs, viewport_poc::i18n::tr(help), rect, &painter, pal);
+
+        // ── Polygon being drawn ──
+        if let Some(poly) = &app.select_ui.polygon {
+            draw_polygon_pick(&poly.pts, response.hover_pos(), rect, &painter, &pal);
+        }
 
         // ── Box-select rubber band (drawn over the scene) ──
         if let Some(start) = app.box_select_start
@@ -1244,6 +1313,54 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+/// `NX_SELECT_TIMING=1`: log the CPU time of a pick / box / polygon select
+/// (interaction & selection round measurement hook; silent otherwise).
+fn log_select_time(what: &str, t0: std::time::Instant) {
+    if std::env::var_os("NX_SELECT_TIMING").is_some() {
+        eprintln!("SELECT-TIME {what} {:.3} ms", t0.elapsed().as_secs_f64() * 1e3);
+    }
+}
+
+/// Draw the polygon being picked: filled translucent area, edges, a dashed
+/// rubber edge to the pointer and vertex markers (first vertex larger —
+/// clicking it closes the polygon).
+fn draw_polygon_pick(
+    pts: &[[f64; 2]],
+    hover: Option<egui::Pos2>,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    pal: &ViewportPalette,
+) {
+    let to = |p: &[f64; 2]| egui::pos2(rect.min.x + p[0] as f32, rect.min.y + p[1] as f32);
+    let screen: Vec<egui::Pos2> = pts.iter().map(to).collect();
+    let stroke = egui::Stroke::new(1.5_f32, pal.band_stroke);
+    if screen.len() >= 3 {
+        // egui fills convex shapes only; fan triangles approximate a concave
+        // fill well enough for a translucent preview.
+        let mut mesh = egui::Mesh::default();
+        for p in &screen {
+            mesh.colored_vertex(*p, pal.band_fill);
+        }
+        for k in 1..screen.len() as u32 - 1 {
+            mesh.add_triangle(0, k, k + 1);
+        }
+        painter.add(egui::Shape::mesh(mesh));
+    }
+    for w in screen.windows(2) {
+        painter.line_segment([w[0], w[1]], stroke);
+    }
+    if let (Some(last), Some(h)) = (screen.last(), hover.filter(|h| rect.contains(*h))) {
+        painter.add(egui::Shape::dashed_line(&[*last, h], stroke, 5.0, 4.0));
+        if screen.len() >= 2 {
+            painter.add(egui::Shape::dashed_line(&[h, screen[0]], egui::Stroke::new(1.0_f32, pal.band_stroke), 3.0, 5.0));
+        }
+    }
+    for (k, p) in screen.iter().enumerate() {
+        let r = if k == 0 { 5.0 } else { 3.5 };
+        painter.circle_filled(*p, r, pal.band_stroke);
+    }
+}
 
 fn scr(p: &ScreenPos, rect: egui::Rect) -> egui::Pos2 {
     egui::pos2(rect.min.x + p.x as f32, rect.min.y + p.y as f32)
@@ -1694,6 +1811,7 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
                 ui.close();
             }
         }
+        SelectionState::Plate(id) => super::nx::select::plate_context_menu(app, ui, id),
         SelectionState::None => {
             if ui.button(tr("Fit")).clicked() {
                 app.fit_view();
@@ -1716,6 +1834,8 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             if ui.checkbox(&mut axes, tr("Local axes")).changed() {
                 app.display.show_local_axes = axes;
             }
+            ui.separator();
+            super::nx::select::selection_menu_items(app, ui);
         }
     }
 }
@@ -2286,7 +2406,7 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.end_row();
                         });
                 }
-                SelectionState::None => {}
+                SelectionState::Plate(_) | SelectionState::None => {}
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -2857,8 +2977,9 @@ mod tests {
         );
         assert_eq!(click_select(mods(false, true, false)), ClickSelect::Toggle);
         assert_eq!(click_select(mods(false, false, true)), ClickSelect::Add);
-        // Shift wins when both are held (matches the click handler's order).
-        assert_eq!(click_select(mods(false, true, true)), ClickSelect::Toggle);
+        // Ctrl+Shift removes (interaction & selection round; matches the
+        // subtracting box / polygon select).
+        assert_eq!(click_select(mods(false, true, true)), ClickSelect::Remove);
     }
 }
 
