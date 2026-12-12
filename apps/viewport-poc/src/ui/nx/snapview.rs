@@ -19,6 +19,7 @@
 //! not documented, so our defaults are **partial**.  Line Grid Snap is not
 //! implemented (no user line grid yet).
 
+use crate::ui::dock::DockableWindow;
 use crate::ViewportApp;
 use egui;
 use structural_model::snap::{self, Candidate, SnapKind, SnapPrefs, SnapResult};
@@ -685,8 +686,9 @@ fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         .collapsible(false)
         .resizable(false)
         .default_width(380.0)
+        .dockable(ctx, egui::Id::unique("nx_snap_settings"), tr("Snap Settings"))
         .open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled_ro(ctx, |ui| {
             ui.set_max_width(420.0);
             egui::Grid::new("nx_snap_grid").num_columns(3).spacing([10.0, 6.0]).show(ui, |ui| {
                 ui.checkbox(&mut p.enabled, tr("Snap (F9)"));
@@ -782,8 +784,9 @@ fn named_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         .collapsible(false)
         .resizable(false)
         .default_width(400.0)
+        .dockable(ctx, egui::Id::unique("nx_named_views"), tr("Named View"))
         .open(&mut open)
-        .show(ctx, |ui| {
+        .show_scrolled_ro(ctx, |ui| {
             ui.set_max_width(440.0);
             ui.horizontal(|ui| {
                 ui.label(tr("Name"));
