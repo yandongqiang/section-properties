@@ -46,6 +46,7 @@ pub mod result_view;
 pub mod select;
 pub mod snap;
 pub mod stage;
+pub mod steel_design;
 pub mod ucs;
 pub mod units;
 pub mod views;

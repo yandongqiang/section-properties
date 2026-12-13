@@ -204,6 +204,7 @@ pub enum Command {
     Stage(super::nx::p8::StageTool),
     /// Open a PSC design dialog (P9).
     Psc(super::nx::p9::PscTool),
+    Steel(super::nx::steel::SteelTool),
     /// Open a cable / cable-bridge dialog (P10).
     Cable(super::nx::p10::CableTool),
     /// Open a Structure-tab general-structure wizard / tool.
@@ -281,7 +282,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 196] = [
+    pub const ALL: [Command; 201] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -417,6 +418,11 @@ impl Command {
         Command::Psc(super::nx::p9::PscTool::Position),
         Command::Psc(super::nx::p9::PscTool::Combinations),
         Command::Psc(super::nx::p9::PscTool::Perform),
+        Command::Steel(super::nx::steel::SteelTool::Parameters),
+        Command::Steel(super::nx::steel::SteelTool::Material),
+        Command::Steel(super::nx::steel::SteelTool::MemberParams),
+        Command::Steel(super::nx::steel::SteelTool::Combinations),
+        Command::Steel(super::nx::steel::SteelTool::Perform),
         Command::Cable(super::nx::p10::CableTool::Elements),
         Command::Cable(super::nx::p10::CableTool::Pretension),
         Command::Cable(super::nx::p10::CableTool::Nonlinear),
@@ -549,6 +555,7 @@ impl Command {
             Command::Moving(t) => format!("moving.{}", slug(t.label())),
             Command::Stage(t) => format!("stage.{}", slug(t.label())),
             Command::Psc(t) => format!("psc_design.{}", slug(t.label())),
+            Command::Steel(t) => format!("steel_design.{}", slug(t.label())),
             Command::Cable(t) => format!("cable.{}", slug(t.label())),
             Command::General(t) => format!("structure.{}", slug(t.label())),
             Command::Plate(t) => format!("plate.{}", slug(t.label())),
@@ -648,6 +655,7 @@ impl Command {
             Command::Moving(t) => t.label().into(),
             Command::Stage(t) => t.label().into(),
             Command::Psc(t) => t.label().into(),
+            Command::Steel(t) => t.label().into(),
             Command::Cable(t) => t.label().into(),
             Command::General(t) => t.label().into(),
             Command::Plate(t) => t.label().into(),
@@ -734,6 +742,7 @@ impl Command {
             | Command::Moving(_)
             | Command::Stage(_)
             | Command::Psc(_)
+            | Command::Steel(_)
             | Command::Cable(_)
             | Command::General(_)
             | Command::Plate(_) => CommandCategory::Edit,
@@ -1025,6 +1034,7 @@ impl ViewportApp {
             Command::Moving(t) => self.open_moving_tool(t),
             Command::Stage(t) => self.open_stage_tool(t),
             Command::Psc(t) => self.open_psc_tool(t),
+            Command::Steel(t) => self.open_steel_tool(t),
             Command::Cable(t) => self.open_cable_tool(t),
             Command::General(t) => self.open_general_tool(t),
             Command::Plate(t) => self.open_plate_tool(t),

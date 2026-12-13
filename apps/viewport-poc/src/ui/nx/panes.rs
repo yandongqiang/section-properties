@@ -359,10 +359,13 @@ pub enum TableKind {
     BackwardCamber,
     BackwardResidual,
     CableTuning,
+    /// Steel design (GB 50017) tables.
+    SteelDesign,
+    SteelResult,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 61] = [
+    pub const ALL: [TableKind; 63] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -424,6 +427,8 @@ impl TableKind {
         TableKind::BackwardCamber,
         TableKind::BackwardResidual,
         TableKind::CableTuning,
+        TableKind::SteelDesign,
+        TableKind::SteelResult,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -453,6 +458,7 @@ impl TableKind {
                 | TableKind::BackwardCamber
                 | TableKind::BackwardResidual
                 | TableKind::CableTuning
+                | TableKind::SteelResult
         )
     }
 
@@ -519,6 +525,8 @@ impl TableKind {
             TableKind::BackwardCamber => "Backward CS Pre-camber Table",
             TableKind::BackwardResidual => "Backward CS Closure Residual Table",
             TableKind::CableTuning => "Cable Force Tuning Table",
+            TableKind::SteelDesign => "Steel Design Table",
+            TableKind::SteelResult => "Steel Design Result Table",
         }
     }
 }
@@ -685,8 +693,10 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::BackwardCable
         | TableKind::BackwardCamber
         | TableKind::BackwardResidual
-        | TableKind::CableTuning => (Vec::new(), Vec::new()),
+        | TableKind::CableTuning
+        | TableKind::SteelResult => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
+        TableKind::SteelDesign => super::steel::model_rows(model),
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup
         | TableKind::CsStage

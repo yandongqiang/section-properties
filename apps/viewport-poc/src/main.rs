@@ -188,6 +188,8 @@ struct ViewportApp {
     p8: ui::nx::p8::P8State,
     /// Civil NX P9 PSC design windows, results and the ratio map.
     p9: ui::nx::p9::P9State,
+    /// Steel design (GB 50017) windows, results and the ratio map.
+    steel: ui::nx::steel::SteelState,
     /// Civil NX P10 cable / cable-bridge windows and the cable force overlay.
     p10: ui::nx::p10::P10State,
     p10b: ui::nx::p10b::P10bState,
@@ -438,6 +440,7 @@ impl eframe::App for ViewportApp {
         ui::nx::p7::show_windows(self, ctx);
         ui::nx::p8::show_windows(self, ctx);
         ui::nx::p9::show_windows(self, ctx);
+        ui::nx::steel::show_windows(self, ctx);
         ui::nx::p10::show_windows(self, ctx);
         ui::nx::p10b::show_windows(self, ctx);
         ui::nx::general::show_windows(self, ctx);
@@ -703,6 +706,8 @@ fn main() -> eframe::Result {
             #[cfg(debug_assertions)]
             ui::nx::p9::apply_demo(&mut app);
             #[cfg(debug_assertions)]
+            ui::nx::steel::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
             ui::nx::p10::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::general::apply_demo(&mut app);
@@ -793,8 +798,10 @@ fn main() -> eframe::Result {
                 }
                 if std::env::var("NX_PLAIN").as_deref() == Ok("1") {
                     app.p9.show_map = false;
+                    app.steel.show_map = false;
                     app.p10.show_forces = false;
                     app.p9.draft = None;
+                    app.steel.draft = None;
                     app.p10.draft = None;
                     app.display.show_diagrams = false;
                 }

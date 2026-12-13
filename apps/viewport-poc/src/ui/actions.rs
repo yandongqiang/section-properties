@@ -143,6 +143,7 @@ impl ViewportApp {
             p7: Default::default(),
             p8: Default::default(),
             p9: Default::default(),
+            steel: Default::default(),
             p10: Default::default(),
             p10b: Default::default(),
             general: Default::default(),
