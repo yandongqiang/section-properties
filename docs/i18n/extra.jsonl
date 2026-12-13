@@ -187,3 +187,103 @@
 {"en": "μs shape", "zh": "μs 体型"}
 {"en": "μz exponent", "zh": "μz 指数"}
 {"en": "No analysis result — run the analysis", "zh": "尚无分析结果——请先运行分析"}
+{"en": "Solid Sig-xx", "zh": "实体 σxx"}
+{"en": "Solid Sig-yy", "zh": "实体 σyy"}
+{"en": "Solid Sig-zz", "zh": "实体 σzz"}
+{"en": "Solid Sig-xy", "zh": "实体 τxy"}
+{"en": "Solid Sig-yz", "zh": "实体 τyz"}
+{"en": "Solid Sig-zx", "zh": "实体 τzx"}
+{"en": "Solid von Mises", "zh": "实体 von Mises 应力"}
+{"en": "Solid Sig-1", "zh": "实体 σ1"}
+{"en": "Solid Sig-2", "zh": "实体 σ2"}
+{"en": "Solid Sig-3", "zh": "实体 σ3"}
+{"en": "Solid mean stress", "zh": "实体平均应力"}
+{"en": "Hexahedron (8-node)", "zh": "六面体（8 节点）"}
+{"en": "Wedge (6-node)", "zh": "楔形体（6 节点）"}
+{"en": "Tetrahedron (4-node)", "zh": "四面体（4 节点）"}
+{"en": "Tetrahedron (10-node)", "zh": "四面体（10 节点）"}
+{"en": "Full integration", "zh": "完全积分"}
+{"en": "Reduced integration (hourglass-stabilised)", "zh": "减缩积分（沙漏稳定）"}
+{"en": "Integration", "zh": "积分方式"}
+{"en": "Hide solid", "zh": "隐藏实体单元"}
+{"en": "Delete solid (with its face pressure loads)", "zh": "删除实体单元（含其面压力荷载）"}
+{"en": "Delete the solid and its face pressure loads (single undo step)", "zh": "删除实体单元及其面压力荷载（一步撤销）"}
+{"en": "Face pressure loads are edited in the solid dialogs.", "zh": "面压力荷载在实体单元对话框中编辑。"}
+{"en": "Element centroid", "zh": "单元形心"}
+{"en": "4 node numbers, counter-clockwise", "zh": "4 个节点号，逆时针"}
+{"en": "4, 6, 8 or 10 node numbers", "zh": "4、6、8 或 10 个节点号"}
+{"en": "Angle (deg)", "zh": "角度（度）"}
+{"en": "Aspect ratio", "zh": "长宽比"}
+{"en": "Assign Solid Face Pressure", "zh": "指定实体面压力"}
+{"en": "Axis direction", "zh": "轴方向"}
+{"en": "Axis point", "zh": "轴上一点"}
+{"en": "Axis-aligned box only in this dialog (general axis vectors exist in the model API); bias = geometric grading ratio per axis, 1 = uniform.", "zh": "本对话框仅支持轴对齐长方体（一般轴向量见模型 API）；偏置为各轴几何级数分级比，1 为均匀。"}
+{"en": "Bias u", "zh": "偏置 u"}
+{"en": "Bias v", "zh": "偏置 v"}
+{"en": "Bias x", "zh": "偏置 x"}
+{"en": "Bias y", "zh": "偏置 y"}
+{"en": "Bias z", "zh": "偏置 z"}
+{"en": "Click a row to select the element in the viewport.", "zh": "单击一行在视口中选中该单元。"}
+{"en": "Corner nodes", "zh": "角节点"}
+{"en": "Create Solid Elements", "zh": "创建实体单元"}
+{"en": "Default material (none assigned): E = 200 GPa, ν = 0.25, ρ = 7850 kg/m³. Reduced integration is hourglass-stabilised (partial); full integration is the safe default.", "zh": "默认材料（未指定时）：E = 200 GPa，ν = 0.25，ρ = 7850 kg/m³。减缩积分带沙漏稳定（部分实现）；完全积分是安全的默认值。"}
+{"en": "Default thresholds (partial — not editable here): aspect ratio ≤ 5, quad skewness ≤ 0.85, warpage ≤ 0.2, Jacobian ≥ 0.2. Triangle plates and wedges are not assessed.", "zh": "默认阈值（部分实现——此处不可编辑）：长宽比 ≤ 5、四边形偏斜度 ≤ 0.85、翘曲度 ≤ 0.2、雅可比 ≥ 0.2。三角形板与楔形体不评估。"}
+{"en": "Divisions u (nx)", "zh": "u 向等分 (nx)"}
+{"en": "Divisions v (ny)", "zh": "v 向等分 (ny)"}
+{"en": "Divisions x (nx)", "zh": "x 向等分 (nx)"}
+{"en": "Divisions y (ny)", "zh": "y 向等分 (ny)"}
+{"en": "Divisions z (nz)", "zh": "z 向等分 (nz)"}
+{"en": "Extrude", "zh": "拉伸"}
+{"en": "Extrude Plate to Solid", "zh": "板拉伸成实体"}
+{"en": "Face", "zh": "面"}
+{"en": "Hex solids", "zh": "六面体实体"}
+{"en": "Jacobian", "zh": "雅可比"}
+{"en": "Mesh Quality Check", "zh": "网格质量检查"}
+{"en": "No plate or solid elements to check (triangle plates and wedges are counted only, not assessed).", "zh": "没有可检查的板或实体单元（三角形板与楔形体只计数，不评估）。"}
+{"en": "No solid results for this result (envelopes, spectra, moving load and construction stages are not available for solids).", "zh": "该结果无实体单元结果（包络、反应谱、移动荷载与施工阶段不支持实体单元）。"}
+{"en": "Node order: hex = bottom quad counter-clockwise from above, then the top quad; wedge = bottom triangle, then the top; tet = base triangle counter-clockwise from the apex side, apex last; tet10 adds the six mid-edge nodes. For a whole block use Solid Box Mesh instead.", "zh": "节点顺序：六面体 = 从上方看逆时针的底面四边形，然后顶面四边形；楔形体 = 底面三角形，然后顶面；四面体 = 从顶点侧看逆时针的底面三角形，顶点最后；10 节点四面体再加六个边中点。整块网格请改用实体长方体网格。"}
+{"en": "Quad plates", "zh": "四边形板"}
+{"en": "Refresh", "zh": "刷新"}
+{"en": "Revolve", "zh": "旋转"}
+{"en": "Run the analysis to see solid results.", "zh": "运行分析后查看实体单元结果。"}
+{"en": "Size Lx / Ly / Lz", "zh": "尺寸 Lx / Ly / Lz"}
+{"en": "Skewness", "zh": "偏斜度"}
+{"en": "Solid (hex)", "zh": "实体（六面体）"}
+{"en": "Solid (tet)", "zh": "实体（四面体）"}
+{"en": "Solid Box Mesh", "zh": "实体长方体网格"}
+{"en": "Solid Force & Stress Result Table (element centroid)", "zh": "实体内力与应力结果表（单元形心）"}
+{"en": "Solid Properties", "zh": "实体单元属性"}
+{"en": "Solid table", "zh": "实体单元表"}
+{"en": "Solids", "zh": "实体单元"}
+{"en": "Split quads into triangles", "zh": "四边形拆为三角形"}
+{"en": "Step (total)", "zh": "步长（总）"}
+{"en": "Tet solids", "zh": "四面体实体"}
+{"en": "Triangles", "zh": "三角形"}
+{"en": "Valid", "zh": "合格"}
+{"en": "Warpage", "zh": "翘曲度"}
+{"en": "a solid needs 4 (tet), 6 (wedge), 8 (hex) or 10 (tet10) nodes", "zh": "实体单元需要 4（四面体）、6（楔形体）、8（六面体）或 10（10 节点四面体）个节点"}
+{"en": "box sizes Lx / Ly / Lz must be positive", "zh": "长方体尺寸 Lx / Ly / Lz 必须为正"}
+{"en": "empty = selected plates", "zh": "空 = 已选板单元"}
+{"en": "empty = selected solids, else all", "zh": "空 = 已选实体单元，无选择时为全部"}
+{"en": "enter exactly 4 corner node numbers, counter-clockwise", "zh": "请输入恰好 4 个角节点号，逆时针"}
+{"en": "hex 0–5, wedge 0–4, tet 0–3 (face i is opposite corner i)", "zh": "六面体 0–5，楔形体 0–4，四面体 0–3（面 i 与角点 i 相对）"}
+{"en": "kind follows the node count", "zh": "类型由节点数决定"}
+{"en": "no plates selected — enter plate numbers or select plates first", "zh": "未选择板单元——请输入板号或先选择板单元"}
+{"en": "no solid elements", "zh": "没有实体单元"}
+{"en": "Intersect Elements; Extrude Elements node → line, line → plate and plate → solid (extrude / revolve, step or axis, layers, material; Mesh panel)", "zh": "相交单元；拉伸单元：节点→线、线→板、板→实体（拉伸/旋转、步长或轴、层数、材料；见网格面板）"}
+{"en": "Free Edge of plate meshes and Free Face of solid meshes (toggles, highlighted in the viewport)", "zh": "板网格自由边与实体网格自由面（开关，视口中高亮）"}
+{"en": "structured map-mesh of a 4-node area into quad / triangle plates (bias grading); no Delaunay auto-mesh, no domain / sub-domain", "zh": "4 节点区域结构化映射网格（四边形/三角形板，偏置分级）；无 Delaunay 自动网格，无域/子域"}
+{"en": "bilinear structured mesh between 4 corner nodes (nx × ny, bias, thickness, thin / thick, triangles); no free-form boundary", "zh": "4 个角节点间双线性结构化网格（nx × ny、偏置、厚度、薄/厚板、三角形）；不支持自由边界"}
+{"en": "extra (Civil NX: Create Elements, solid): one tet / wedge / hex / tet10 from a node list, material + integration; no viewport picking yet", "zh": "额外功能（Civil NX：创建单元·实体）：由节点列表创建一个四面体/楔形体/六面体/10 节点四面体，含材料与积分方式；暂不支持视口拾取"}
+{"en": "extra (not a Civil NX command): structured hex mesh of an axis-aligned box (divisions + bias per axis); general axes only in the model API", "zh": "额外功能（非 Civil NX 命令）：轴对齐长方体的结构化六面体网格（各轴等分+偏置）；一般轴仅见模型 API"}
+{"en": "extra (Civil NX: Extrude Elements, plate to solid): extrude along a step or revolve about an axis, quads become hexes and triangles wedges; the plates stay", "zh": "额外功能（Civil NX：拉伸单元·板转实体）：沿步长拉伸或绕轴旋转，四边形→六面体、三角形→楔形体；原板保留"}
+{"en": "extra (Civil NX: Pressure Loads on solid faces): uniform pressure per face and case, positive into the solid; no variable pressure", "zh": "额外功能（Civil NX：实体面压力荷载）：按面与工况的均布压力，正值指向实体内部；无变压力"}
+{"en": "extra (not a Civil NX command): material + full / reduced integration per solid (ID list or selection)", "zh": "额外功能（非 Civil NX 命令）：逐实体单元的材料 + 完全/减缩积分（编号列表或选择集）"}
+{"en": "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates and hex / tet solids, worst-first table, click to select; default thresholds only, triangle plates and wedges not assessed (partial)", "zh": "额外功能（非 Civil NX 命令）：四边形板与六面体/四面体实体的长宽比/偏斜度/雅可比/翘曲度，最差优先表，单击选中；仅默认阈值，三角形板与楔形体不评估（部分实现）"}
+{"en": "plate top / bottom σx σy τxy and von Mises (contour + table); solid stresses via the sub-entry; beam section stresses in the Results CSV export; no truss / plane-strain / axisymmetric stresses", "zh": "板顶/底面 σx σy τxy 与 von Mises（云图+表）；实体应力见子项；梁截面应力在结果 CSV 导出中；无桁架/平面应变/轴对称应力"}
+{"en": "extra (Civil NX: Stresses, Solid Stresses): centroid σx σy σz τxy τyz τzx, von Mises and principal stresses, contour + table; beam section stresses in the Results CSV export", "zh": "额外功能（Civil NX：应力·实体应力）：形心 σx σy σz τxy τyz τzx、von Mises 与主应力，云图+表；梁截面应力在结果 CSV 导出中"}
+{"en": "extra (not a Civil NX command): displacements/reactions/beam forces/beam section + solid stresses/combination envelope/design results as CSV/TSV with UTF-8 BOM option", "zh": "额外功能（非 Civil NX 命令）：位移/反力/梁内力/梁截面+实体应力/组合包络/设计结果导出 CSV/TSV，可选 UTF-8 BOM"}
+{"en": "Solid + beam section stress", "zh": "实体 + 梁截面应力"}
+{"en": "Analysis results as CSV/TSV for Excel (SI units in headers). Print / Print Preview stay placeholders; this is the Excel-report path. Beam stress is an extreme-fibre estimate (partial); solid stresses are element-centroid values and beam section stresses are corner stress-point recovery (torsional shear is an estimate, partial).", "zh": "分析结果导出 CSV/TSV 供 Excel 使用（表头为 SI 单位）。打印/打印预览仍为占位；此为 Excel 报告路径。梁应力为边缘纤维估算（部分实现）；实体应力为单元形心值，梁截面应力为角点应力恢复（扭转剪应力为估算，部分实现）。"}
+{"en": "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; plate / solid / beam section stress tables via the sub-entries and the Results CSV export; no concurrent tables", "zh": "各工况、组合（max/min，含反应谱/移动荷载项）、反应谱与移动荷载工况（max/min）的反力/位移/梁内力表 + 特征值（带 Sturm 校验）、参与质量、屈曲、影响线与追踪表；板/实体/梁截面应力表见子项与结果 CSV 导出；无并发结果表"}
+{"en": "Stresses are in global axes at the element centroid; contours are nodal averages. Beam section stresses are in the Results CSV export (beam section stress table).", "zh": "应力为单元形心处的整体坐标分量；云图为节点平均值。梁截面应力见结果 CSV 导出（梁截面应力表）。"}

@@ -197,6 +197,7 @@ impl FrameModel3D {
             self.scatter(&mut mm, m.node_i, m.node_j, &mg);
         }
         self.assemble_shell_mass(&mut mm, mass.consistent, mass.directions)?;
+        self.assemble_solid_mass(&mut mm, mass.consistent, mass.directions)?;
         for &(node, v) in &mass.nodal {
             self.check_node(node)?;
             if v.iter().any(|x| !x.is_finite() || *x < 0.0) {

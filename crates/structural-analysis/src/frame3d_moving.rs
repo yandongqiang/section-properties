@@ -163,6 +163,7 @@ impl InfluenceTable {
         // Influence rows carry no shell values; recompute them from the
         // displacements with `FrameModel3D::shell_results` if needed.
         out.shell_results.clear();
+        out.solid_results.clear();
         out
     }
 }

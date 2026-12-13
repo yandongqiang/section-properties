@@ -384,6 +384,8 @@ impl AnalysisResult {
         // Plate results are not enveloped (would be stale copies).
         iv.hi.shell_results.clear();
         iv.lo.shell_results.clear();
+        iv.hi.solid_results.clear();
+        iv.lo.solid_results.clear();
         Some((iv.hi, iv.lo))
     }
 
@@ -452,6 +454,15 @@ impl AnalysisResult {
         } else {
             Vec::new()
         };
+        out.solid_results = if kind == crate::loads::ComboKind::Add {
+            let v: Vec<(&[structural_analysis::SolidResult], f64)> = items
+                .iter()
+                .map(|(r, f)| (r.solid_results.as_slice(), *f))
+                .collect();
+            structural_analysis::combine_solid_results(&v)
+        } else {
+            Vec::new()
+        };
         for i in 0..out.displacements.len() {
             out.displacements[i] = fold(&|r| r.displacements.get(i).copied().unwrap_or(0.0));
         }
@@ -491,11 +502,15 @@ impl AnalysisResult {
         }
         let mut shell_items: Vec<(&[structural_analysis::ShellResult], f64)> =
             vec![(base.result.shell_results.as_slice(), first.factor)];
+        let mut solid_items: Vec<(&[structural_analysis::SolidResult], f64)> =
+            vec![(base.result.solid_results.as_slice(), first.factor)];
         for term in terms.iter().skip(1) {
             let src = cases.iter().find(|c| c.case == term.case)?;
             shell_items.push((src.result.shell_results.as_slice(), term.factor));
+            solid_items.push((src.result.solid_results.as_slice(), term.factor));
         }
         out.shell_results = structural_analysis::combine_shell_results(&shell_items);
+        out.solid_results = structural_analysis::combine_solid_results(&solid_items);
         for term in iter {
             let src = cases.iter().find(|c| c.case == term.case)?;
             for (o, &s) in out

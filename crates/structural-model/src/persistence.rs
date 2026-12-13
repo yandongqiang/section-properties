@@ -171,6 +171,9 @@ pub struct ModelFileV4 {
     /// Plate elements + pressure loads (absent in older files).
     #[serde(default, skip_serializing_if = "crate::plate::PlateData::is_empty")]
     pub plates: crate::plate::PlateData,
+    /// Solid elements + face pressure loads (absent in older files).
+    #[serde(default, skip_serializing_if = "crate::solid::SolidData::is_empty")]
+    pub solids: crate::solid::SolidData,
 }
 
 /// Nodal load DTO (version 4): the version-1 fields plus its case tag.
@@ -530,6 +533,7 @@ fn model_to_dto_v4(model: &EditModel) -> ModelFileV4 {
         boundary: model.boundary().clone(),
         loads: model.loads().clone(),
         plates: model.plates().clone(),
+        solids: model.solids().clone(),
     }
 }
 // ── DTO conversion: DTO → EditModel (with validation) ────────────────
@@ -1244,6 +1248,10 @@ fn dto_v4_to_model(dto: &ModelFileV4) -> Result<EditModel, PersistenceError> {
         .validate_plates(&dto.plates)
         .map_err(|e| PersistenceError::Validation(format!("plates: {}", e.message())))?;
     model.set_plates_parts(dto.plates.clone());
+    model
+        .validate_solids(&dto.solids)
+        .map_err(|e| PersistenceError::Validation(format!("solids: {}", e.message())))?;
+    model.set_solids_parts(dto.solids.clone());
     Ok(model)
 }
 

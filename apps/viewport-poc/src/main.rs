@@ -48,6 +48,10 @@ struct ViewportApp {
     plate_scene: std::sync::Arc<viewport_poc::scene::PlateScene>,
     /// Plate display options (contour component, free edges).
     plate_display: viewport_poc::display::PlateDisplay,
+    /// Solid elements of the scene (rebuilt with it).
+    solid_scene: std::sync::Arc<viewport_poc::scene::SolidScene>,
+    /// Solid display options (contour component, free faces).
+    solid_display: viewport_poc::display::SolidDisplay,
     /// Bumped every time `scene` is replaced (edit, undo, load, clear): part
     /// of the viewport geometry-cache key.
     scene_gen: u64,
@@ -208,6 +212,8 @@ struct ViewportApp {
     general: ui::nx::general::GenState,
     /// Plate dialogs.
     plates_ui: ui::nx::plate::PlateState,
+    /// Solid dialogs.
+    solids_ui: ui::nx::solid::SolidState,
     /// Selection tools (polygon / by number / property / plane) and the
     /// plate inspector buffer (interaction & selection round).
     select_ui: ui::nx::select::SelectUi,
@@ -462,6 +468,7 @@ impl eframe::App for ViewportApp {
         ui::nx::p10b::show_windows(self, ctx);
         ui::nx::general::show_windows(self, ctx);
         ui::nx::plate::show_windows(self, ctx);
+        ui::nx::solid::show_windows(self, ctx);
         ui::nx::select::show_windows(self, ctx);
         ui::nx::batch::show_windows(self, ctx);
         ui::nx::snapview::show_windows(self, ctx);
@@ -742,6 +749,8 @@ fn main() -> eframe::Result {
             ui::nx::general::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::plate::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::solid::apply_demo(&mut app);
             // Debug-only screenshot hooks for the Chinese UI round:
             // NX_TAB=<ribbon tab name> selects a tab after the demos ran;
             // NX_OPEN=moving_code opens the moving-load code dialog.

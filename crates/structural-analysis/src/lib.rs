@@ -36,8 +36,14 @@
 //! DOF + DKQ/DKT or MITC4/MITC3 plate) share the 6-DOF nodes of
 //! [`FrameModel3D`]; see [`shell`].
 //!
-//! **Not supported** (and not claimed): solid elements, shell geometric
-//! nonlinearity, composite / orthotropic shells.
+//! **3-D solids**: Hex8 (full / reduced integration with hourglass
+//! stabilization), Wedge6, Tet4 and Tet10 continuum elements share the
+//! 6-DOF nodes of [`FrameModel3D`] (translational stiffness; a small
+//! rotational penalty at solid-only nodes); see [`solid`].
+//!
+//! **Not supported** (and not claimed): shell geometric nonlinearity,
+//! composite / orthotropic shells, solid geometric / material
+//! nonlinearity.
 //!
 //! ## Architecture
 //!
@@ -131,6 +137,7 @@ pub mod mechanism;
 pub mod postprocessing;
 pub mod progress;
 pub mod shell;
+pub mod solid;
 pub mod truss;
 pub mod truss3d;
 
@@ -169,6 +176,11 @@ pub use crate::shell::{
     ShellComponent, ShellElement3D, ShellFibreStress, ShellFormulation, ShellGeometry, ShellLoad,
     ShellLoadDir, ShellPointResult, ShellResult, ShellStressResultants, combine_shell_results,
     coplanar_shell_groups, nodal_averaged_shell_results, nodal_averaged_shell_results_in,
+};
+pub use crate::solid::{
+    DEFAULT_HOURGLASS_FACTOR, ROTATIONAL_PENALTY_FACTOR, SolidComponent, SolidElement3D,
+    SolidIntegration, SolidKind, SolidLoad, SolidPointResult, SolidResult, combine_solid_results,
+    principal_stresses,
 };
 pub use crate::truss::{
     TrussAnalysisResult, TrussDof, TrussElement, TrussEquilibriumReport, TrussModel, TrussNode,

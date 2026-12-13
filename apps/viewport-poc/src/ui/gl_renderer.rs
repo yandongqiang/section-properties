@@ -478,6 +478,9 @@ pub struct SceneMesh {
     /// Value range `(min, max)` of the plate contour this mesh drew (for
     /// the legend), SI units.
     pub(super) plate_range: Option<(f64, f64)>,
+    /// Value range `(min, max)` of the solid contour this mesh drew (for
+    /// the legend), SI units.
+    pub(super) solid_range: Option<(f64, f64)>,
 }
 
 impl SceneMesh {
@@ -494,6 +497,7 @@ impl SceneMesh {
             points: Vec::new(),
             diagrams: None,
             plate_range: None,
+            solid_range: None,
         }
     }
 
@@ -506,6 +510,10 @@ impl SceneMesh {
 
 #[cfg(test)]
 static EMPTY_PLATES: std::sync::LazyLock<viewport_poc::scene::PlateScene> =
+    std::sync::LazyLock::new(Default::default);
+
+#[cfg(test)]
+static EMPTY_SOLIDS: std::sync::LazyLock<viewport_poc::scene::SolidScene> =
     std::sync::LazyLock::new(Default::default);
 
 /// Plate elements: shaded (two-sided) facets, optionally coloured by a
@@ -617,6 +625,112 @@ fn push_plates(
     values.map(|(_, lo, hi)| (lo, hi))
 }
 
+/// Solid elements: shaded exterior faces, optionally coloured by a
+/// nodal-averaged result component; face outlines as overlay lines and
+/// free faces highlighted when toggled.  Returns the contour range.
+/// Mirrors [`push_plates`]; interior faces are not in the scene at all.
+fn push_solids(
+    tris: &mut Vec<f32>,
+    overlay: &mut Vec<f32>,
+    inp: &GeomInputs<'_>,
+    positions: &[[f64; 3]],
+) -> Option<(f64, f64)> {
+    let ss = inp.solids;
+    let sd = inp.solid_display;
+    if ss.is_empty() || !sd.show {
+        return None;
+    }
+    let values = sd.contour.and_then(|c| {
+        let r = inp.result?;
+        if r.solid_results.len() != ss.ids.len() {
+            return None;
+        }
+        let v = viewport_poc::hover::nodal_averaged_solid_values(r, c, positions.len());
+        let (lo, hi) = v
+            .iter()
+            .filter(|x| x.is_finite())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                (a.min(x), b.max(x))
+            });
+        (lo.is_finite() && hi.is_finite()).then_some((v, lo, hi))
+    });
+    let leg = inp.legend_solid;
+    let values = values.map(|(v, lo, hi)| {
+        let (lo, hi) = leg.range(lo, hi);
+        (v, lo, hi)
+    });
+    // Warm grey / tan, distinct from the plate blue-grey.
+    let base = [0.78, 0.70, 0.58, 1.0];
+    let colour = |n: usize| -> [f32; 4] {
+        match &values {
+            Some((v, lo, hi)) => {
+                let x = v.get(n).copied().unwrap_or(f64::NAN);
+                if hi > lo {
+                    legend_colour(&leg, x, *lo, *hi)
+                } else {
+                    contour_colour(0.5)
+                }
+            }
+            None => base,
+        }
+    };
+    let edge = rgba(inp.pal.member);
+    for (k, f) in ss.faces.iter().enumerate() {
+        if ss
+            .face_solid
+            .get(k)
+            .is_some_and(|&id| inp.display.is_solid_hidden(id))
+        {
+            continue;
+        }
+        let Some(pts) = f
+            .iter()
+            .map(|&n| positions.get(n).copied())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let tri_idx: &[[usize; 3]] = if pts.len() == 4 {
+            &[[0, 1, 2], [0, 2, 3]]
+        } else {
+            &[[0, 1, 2]]
+        };
+        for t in tri_idx {
+            let (a, b, c) = (pts[t[0]], pts[t[1]], pts[t[2]]);
+            let n = cross3(sub3(b, a), sub3(c, a));
+            let ln = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if ln < 1e-18 {
+                continue;
+            }
+            let n = scale3(n, 1.0 / ln);
+            let (ca, cb, cc) = (colour(f[t[0]]), colour(f[t[1]]), colour(f[t[2]]));
+            push_tri_c(tris, a, b, c, n, ca, cb, cc);
+            // Back face too (section cut / looking inside a mesh).
+            push_tri_c(tris, a, c, b, scale3(n, -1.0), ca, cc, cb);
+        }
+        for i in 0..pts.len() {
+            push_line(
+                overlay,
+                pts[i],
+                pts[(i + 1) % pts.len()],
+                [edge[0], edge[1], edge[2], 0.55],
+            );
+        }
+    }
+    if sd.free_faces {
+        let col = [1.0, 0.85, 0.1, 1.0];
+        for f in &ss.free_faces {
+            let pts: Option<Vec<_>> = f.iter().map(|&n| positions.get(n).copied()).collect();
+            if let Some(pts) = pts {
+                for i in 0..pts.len() {
+                    push_line(overlay, pts[i], pts[(i + 1) % pts.len()], col);
+                }
+            }
+        }
+    }
+    values.map(|(_, lo, hi)| (lo, hi))
+}
+
 fn next_mesh_id() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -641,11 +755,16 @@ pub struct GeomInputs<'a> {
     /// Plate elements and their display options.
     pub plates: &'a viewport_poc::scene::PlateScene,
     pub plate_display: viewport_poc::display::PlateDisplay,
+    /// Solid elements and their display options.
+    pub solids: &'a viewport_poc::scene::SolidScene,
+    pub solid_display: viewport_poc::display::SolidDisplay,
     /// Legend of the displacement contour (results round: lock / manual
     /// range, divisions, symmetric, out-of-range colour).
     pub legend_disp: viewport_poc::result_view::LegendSettings,
     /// Legend of the shown plate contour component.
     pub legend_plate: viewport_poc::result_view::LegendSettings,
+    /// Legend of the shown solid contour component.
+    pub legend_solid: viewport_poc::result_view::LegendSettings,
 }
 
 /// Colour of value `x` under legend `s` with effective range `[lo, hi]`.
@@ -723,6 +842,11 @@ impl GeomCache {
         self.mesh.as_ref().and_then(|m| m.plate_range)
     }
 
+    /// Range of the solid contour drawn by the last scene-mesh build.
+    pub fn solid_range(&self) -> Option<(f64, f64)> {
+        self.mesh.as_ref().and_then(|m| m.solid_range)
+    }
+
     /// The diagrams sampled by the last build (scene mesh for all-member
     /// diagrams, overlay for the selected member), if any.
     pub fn diagrams(&self) -> Option<Arc<super::diagrams::Diagrams>> {
@@ -795,6 +919,7 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
     h.id_set(d.hidden_nodes.iter().map(|n| n.0));
     h.id_set(d.hidden_members.iter().map(|m| m.0));
     h.id_set(d.hidden_plates.iter().copied());
+    h.id_set(d.hidden_solids.iter().copied());
     h.id_set(d.stage_styled.iter().map(|m| m.0));
     h.id_set(d.stage_hidden.iter().map(|m| m.0));
     h.u64(d.stage_style as u64);
@@ -802,10 +927,14 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
     h.f32(inp.pixels_per_point);
     h.u64(inp.plates as *const viewport_poc::scene::PlateScene as usize as u64);
     h.u64(inp.plates.plates.len() as u64);
+    h.u64(inp.solids as *const viewport_poc::scene::SolidScene as usize as u64);
+    h.u64(inp.solids.ids.len() as u64);
+    h.u64(inp.solids.faces.len() as u64);
     {
         use std::hash::{Hash, Hasher};
         let mut dh = std::collections::hash_map::DefaultHasher::new();
         inp.plate_display.hash(&mut dh);
+        inp.solid_display.hash(&mut dh);
         h.u64(dh.finish());
     }
     match inp.result {
@@ -840,7 +969,7 @@ fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
     h.f32(q.node_px);
     h.bool(q.show_nodes);
     h.u64(q.colormap as u64);
-    for l in [&inp.legend_disp, &inp.legend_plate] {
+    for l in [&inp.legend_disp, &inp.legend_plate, &inp.legend_solid] {
         h.bool(l.manual);
         h.f64(l.min);
         h.f64(l.max);
@@ -871,10 +1000,15 @@ fn overlay_key(inp: &GeomInputs<'_>, mesh_key: u64) -> u64 {
     for p in s.plates() {
         h.u64(p.0 as u64 | 5 << 40);
     }
+    h.u64(s.solids().len() as u64);
+    for p in s.solids() {
+        h.u64(p.0 as u64 | 7 << 40);
+    }
     match s.primary() {
         SelectionState::Member(m) => h.u64(m.0 as u64 | 2 << 40),
         SelectionState::Node(n) => h.u64(n.0 as u64 | 3 << 40),
         SelectionState::Plate(p) => h.u64(p.0 as u64 | 6 << 40),
+        SelectionState::Solid(p) => h.u64(p.0 as u64 | 8 << 40),
         SelectionState::None => h.u64(4 << 40),
     }
     h.finish()
@@ -1167,6 +1301,18 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
         None
     };
 
+    // ── Solids ──
+    let solid_range = if inp.show_base {
+        push_solids(solids, overlay, inp, &scene.node_positions)
+    } else if display.mode == ResultViewMode::Deformed
+        && let Some(r) = inp.result
+    {
+        let def = scene.deformed_positions(&r.displacements, display.effective_deformation_scale());
+        push_solids(solids, overlay, inp, &def)
+    } else {
+        None
+    };
+
     // ── Support glyphs ──
     if inp.show_base {
         for (i, &pos) in scene.node_positions.iter().enumerate() {
@@ -1435,6 +1581,7 @@ fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
         mesh.diagrams = Some(Arc::new(d));
     }
     mesh.plate_range = plate_range;
+    mesh.solid_range = solid_range;
     mesh
 }
 
@@ -1507,6 +1654,68 @@ fn push_selected_plates(
 /// colour, 1 = selection colour).
 const SELECTED_PLATE_FILL_MIX: f32 = 0.55;
 
+/// Selected solids in the overlay: exterior faces re-drawn in a blend of
+/// the solid colour and the selection colour plus an outline, mirroring
+/// [`push_selected_plates`].  With a contour shown only the outline.
+fn push_selected_solids(
+    tris: &mut Vec<f32>,
+    lines: &mut Vec<f32>,
+    inp: &GeomInputs<'_>,
+    contour: bool,
+) {
+    let ss = inp.solids;
+    let sel = inp.selected;
+    if sel.solid_count() == 0 || ss.is_empty() || !inp.solid_display.show {
+        return;
+    }
+    let positions = &inp.scene.node_positions;
+    let hi = rgba(inp.pal.selected);
+    let base = [0.78, 0.70, 0.58];
+    let a = SELECTED_PLATE_FILL_MIX;
+    let fill = [
+        base[0] * (1.0 - a) + hi[0] * a,
+        base[1] * (1.0 - a) + hi[1] * a,
+        base[2] * (1.0 - a) + hi[2] * a,
+        1.0,
+    ];
+    for (k, f) in ss.faces.iter().enumerate() {
+        let id = ss.face_solid[k];
+        if !sel.contains_solid(viewport_poc::selection::SolidId(id))
+            || inp.display.is_solid_hidden(id)
+        {
+            continue;
+        }
+        let Some(pts) = f
+            .iter()
+            .map(|&n| positions.get(n).copied())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        if !contour {
+            let tri_idx: &[[usize; 3]] = if pts.len() == 4 {
+                &[[0, 1, 2], [0, 2, 3]]
+            } else {
+                &[[0, 1, 2]]
+            };
+            for t in tri_idx {
+                let (a, b, c) = (pts[t[0]], pts[t[1]], pts[t[2]]);
+                let n = cross3(sub3(b, a), sub3(c, a));
+                let ln = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if ln < 1e-18 {
+                    continue;
+                }
+                let n = scale3(n, 1.0 / ln);
+                push_tri_c(tris, a, b, c, n, fill, fill, fill);
+                push_tri_c(tris, a, c, b, scale3(n, -1.0), fill, fill, fill);
+            }
+        }
+        for i in 0..pts.len() {
+            push_line(lines, pts[i], pts[(i + 1) % pts.len()], hi);
+        }
+    }
+}
+
 /// The selection overlay: re-drawn selected members (identical geometry, so
 /// it wins the `LessEqual` depth test), on-top selected node markers,
 /// end-force arrows, the local triad and selected-member diagrams.
@@ -1543,6 +1752,12 @@ fn build_overlay_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
             }
         }
         push_selected_plates(solids, &mut lines.verts, inp, contour_data(inp).is_some());
+        push_selected_solids(
+            solids,
+            &mut lines.verts,
+            inp,
+            contour_data(inp).is_some() || inp.solid_display.contour.is_some(),
+        );
         let px = (quality.node_px.clamp(1.0, 64.0) * SELECTED_NODE_SCALE as f32 + 1.0) * ppp;
         for &nid in selected.nodes() {
             if display.is_node_hidden(nid) {
@@ -1743,8 +1958,11 @@ impl GlGeometry {
             quality: viewport_poc::display::quality(),
             plates: &EMPTY_PLATES,
             plate_display: Default::default(),
+            solids: &EMPTY_SOLIDS,
+            solid_display: Default::default(),
             legend_disp: Default::default(),
             legend_plate: Default::default(),
+            legend_solid: Default::default(),
         };
         GeomCache::default().geometry(&inp, camera, aspect)
     }

@@ -121,6 +121,8 @@ pub struct IoDraft {
     pub inc_reaction: bool,
     pub inc_forces: bool,
     pub inc_stress: bool,
+    /// Solid centroid stresses + beam section stresses (solids & mesh round).
+    pub inc_solid: bool,
     pub inc_envelope: bool,
     pub inc_design: bool,
     /// MCT shell command text.
@@ -147,6 +149,7 @@ impl IoDraft {
             inc_reaction: true,
             inc_forces: true,
             inc_stress: false,
+            inc_solid: true,
             inc_envelope: true,
             inc_design: true,
             shell_text:
@@ -170,7 +173,15 @@ impl ViewportApp {
             self.messages.push(AppMessage::error(tr("No model loaded")));
             return;
         }
-        self.io.draft = Some(IoDraft::new(tool));
+        let mut draft = IoDraft::new(tool);
+        // Solid / beam section stress tables default on only when the
+        // model actually has solids.
+        draft.inc_solid = self
+            .project
+            .model
+            .as_ref()
+            .is_some_and(|m| !m.solids().solids.is_empty());
+        self.io.draft = Some(draft);
     }
 }
 
@@ -224,6 +235,12 @@ fn analysis_tables(app: &mut ViewportApp, d: &IoDraft) -> Result<Vec<ResultTable
     }
     if d.inc_stress {
         tables.push(results_export::beam_stress_table(model, an));
+    }
+    if d.inc_solid {
+        if !model.solids().solids.is_empty() {
+            tables.push(results_export::solid_stress_table(model, an));
+        }
+        tables.push(results_export::beam_section_stress_table(model, an));
     }
     if d.inc_envelope {
         tables.extend(results_export::envelope_tables(model, an));
@@ -386,13 +403,14 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 }
                 IoTool::ResultsCsv | IoTool::ExcelReport => {
                     ui.label(theme::small(tr(
-                        "Analysis results as CSV/TSV for Excel (SI units in headers). Print / Print Preview stay placeholders; this is the Excel-report path. Beam stress is an extreme-fibre estimate (partial).",
+                        "Analysis results as CSV/TSV for Excel (SI units in headers). Print / Print Preview stay placeholders; this is the Excel-report path. Beam stress is an extreme-fibre estimate (partial); solid stresses are element-centroid values and beam section stresses are corner stress-point recovery (torsional shear is an estimate, partial).",
                     )));
                     ui.horizontal_wrapped(|ui| {
                         ui.checkbox(&mut d.inc_displacement, tr("Displacements"));
                         ui.checkbox(&mut d.inc_reaction, tr("Reactions"));
                         ui.checkbox(&mut d.inc_forces, tr("Beam forces"));
                         ui.checkbox(&mut d.inc_stress, tr("Beam stress"));
+                        ui.checkbox(&mut d.inc_solid, tr("Solid + beam section stress"));
                         ui.checkbox(&mut d.inc_envelope, tr("Combination envelope"));
                         ui.checkbox(&mut d.inc_design, tr("Design results"));
                     });

@@ -356,6 +356,7 @@ use super::plate::PlateTool as Pl;
 use super::results_view::RvCmd as Rv;
 use super::select::SelectTool as Sl;
 use super::snapview::SvCmd as Sv;
+use super::solid::SolidTool as So;
 use super::steel::SteelTool as Sd;
 use super::steel_intl::SteelIntlTool as Si;
 use super::timber::TimberTool as Td;
@@ -482,7 +483,7 @@ mod tests {
             assert_eq!(TABS[i].module, Some(m));
         }
         let (d, p, t) = status_counts();
-        // Analysis round: 121 done / 144 partial / 224 todo (489).
+        // Solids & mesh round: 122 done / 152 partial / 222 todo (496).
         assert!(d > 0 && p > 0 && t > 0);
     }
 

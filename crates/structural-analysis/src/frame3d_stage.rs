@@ -418,6 +418,7 @@ impl StagedResult {
         out.reactions = r.r.clone();
         out.member_end_forces = r.f.clone();
         out.shell_results.clear();
+        out.solid_results.clear();
         out
     }
 

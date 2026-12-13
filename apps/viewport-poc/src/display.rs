@@ -326,6 +326,8 @@ pub struct ResultDisplayState {
     pub hidden_members: HashSet<MemberId>,
     /// **View-only** hidden plate numbers (interaction & selection round).
     pub hidden_plates: HashSet<u32>,
+    /// **View-only** hidden solid numbers (solids & mesh round).
+    pub hidden_solids: HashSet<u32>,
     /// **View-only** section-cut plane (Phase P5).  Never serialized.
     pub section_cut: SectionCut,
     /// Animate vibration / buckling mode shapes (Civil NX *Mode Shapes →
@@ -366,6 +368,7 @@ impl Default for ResultDisplayState {
             hidden_nodes: HashSet::new(),
             hidden_members: HashSet::new(),
             hidden_plates: HashSet::new(),
+            hidden_solids: HashSet::new(),
             section_cut: SectionCut::default(),
             animate_modes: false,
             mode_phase: 1.0,
@@ -442,6 +445,16 @@ impl ResultDisplayState {
         self.hidden_plates.insert(id);
     }
 
+    /// Is this solid hidden in the viewport?
+    pub fn is_solid_hidden(&self, id: u32) -> bool {
+        self.hidden_solids.contains(&id)
+    }
+
+    /// Hide a single solid (view-only).
+    pub fn hide_solid(&mut self, id: u32) {
+        self.hidden_solids.insert(id);
+    }
+
     /// Hide a single node (view-only).
     pub fn hide_node(&mut self, id: NodeId) {
         self.hidden_nodes.insert(id);
@@ -457,6 +470,7 @@ impl ResultDisplayState {
         self.hidden_nodes.clear();
         self.hidden_members.clear();
         self.hidden_plates.clear();
+        self.hidden_solids.clear();
     }
 
     /// `true` if anything is currently hidden.
@@ -464,6 +478,7 @@ impl ResultDisplayState {
         !self.hidden_nodes.is_empty()
             || !self.hidden_members.is_empty()
             || !self.hidden_plates.is_empty()
+            || !self.hidden_solids.is_empty()
     }
 
     /// Isolate a node: hide every other node, plus every member not attached to
@@ -484,14 +499,16 @@ impl ResultDisplayState {
             .collect();
     }
 
-    /// Isolate a set (`Hide others` on a multi-selection or a plate): hide
-    /// every node, member and plate not in the `keep_*` sets.
+    /// Isolate a set (`Hide others` on a multi-selection, a plate or a
+    /// solid): hide every node, member, plate and solid not in the
+    /// `keep_*` sets.
     pub fn isolate_set(
         &mut self,
-        all: (&[NodeId], &[MemberId], &[u32]),
+        all: (&[NodeId], &[MemberId], &[u32], &[u32]),
         keep_nodes: &HashSet<NodeId>,
         keep_members: &HashSet<MemberId>,
         keep_plates: &HashSet<u32>,
+        keep_solids: &HashSet<u32>,
     ) {
         self.hidden_nodes = all
             .0
@@ -510,6 +527,12 @@ impl ResultDisplayState {
             .iter()
             .copied()
             .filter(|p| !keep_plates.contains(p))
+            .collect();
+        self.hidden_solids = all
+            .3
+            .iter()
+            .copied()
+            .filter(|p| !keep_solids.contains(p))
             .collect();
     }
 
@@ -957,6 +980,52 @@ pub const fn shell_component_quantity(
         S::Mx | S::My | S::Mxy => crate::units::Quantity::Force,
         _ => crate::units::Quantity::Stress,
     }
+}
+
+/// Solid display options (in memory, per session; solids & mesh round).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SolidDisplay {
+    /// Draw solid elements (exterior faces).
+    pub show: bool,
+    /// Contour of a solid result component (nodal averaged).
+    pub contour: Option<structural_analysis::SolidComponent>,
+    /// Highlight faces used by one solid only (Civil NX *Free Face*).
+    pub free_faces: bool,
+}
+
+impl Default for SolidDisplay {
+    fn default() -> Self {
+        Self {
+            show: true,
+            contour: None,
+            free_faces: false,
+        }
+    }
+}
+
+/// Short label of a solid result component.
+pub const fn solid_component_label(c: structural_analysis::SolidComponent) -> &'static str {
+    use structural_analysis::SolidComponent as S;
+    match c {
+        S::Sxx => "Solid Sig-xx",
+        S::Syy => "Solid Sig-yy",
+        S::Szz => "Solid Sig-zz",
+        S::Sxy => "Solid Sig-xy",
+        S::Syz => "Solid Sig-yz",
+        S::Szx => "Solid Sig-zx",
+        S::VonMises => "Solid von Mises",
+        S::Principal1 => "Solid Sig-1",
+        S::Principal2 => "Solid Sig-2",
+        S::Principal3 => "Solid Sig-3",
+        S::MeanStress => "Solid mean stress",
+    }
+}
+
+/// Display quantity of a solid result component (all are stresses).
+pub const fn solid_component_quantity(
+    _c: structural_analysis::SolidComponent,
+) -> crate::units::Quantity {
+    crate::units::Quantity::Stress
 }
 
 /// "Nice" tick values for a legend spanning `[0, max]` (about `n` ticks).

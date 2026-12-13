@@ -366,6 +366,12 @@ pub fn export_mgt(model: &EditModel) -> (String, Vec<String>) {
             ns.join(", ")
         ));
     }
+    if !model.solids().solids.is_empty() {
+        warnings.push(format!(
+            "{} solid element(s) not exported (subset has no solid record; MGT calibration pending)",
+            model.solids().solids.len()
+        ));
+    }
     if !model.plates().pressures.is_empty() {
         warnings.push(format!(
             "{} plate pressure load(s) not exported (subset has no pressure record)",

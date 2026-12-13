@@ -27,9 +27,12 @@
 
 use crate::ViewportApp;
 use crate::ui::dock::DockableWindow;
-use structural_analysis::ShellComponent;
+use structural_analysis::{ShellComponent, SolidComponent};
 use viewport_poc::app_state::{ActiveResult, AnalysisStatus};
-use viewport_poc::display::{ResultViewMode, shell_component_label, shell_component_quantity};
+use viewport_poc::display::{
+    ResultViewMode, shell_component_label, shell_component_quantity, solid_component_label,
+    solid_component_quantity,
+};
 use viewport_poc::hover::{self, HoverValue};
 use viewport_poc::i18n::{tr, trs};
 use viewport_poc::result_view::{
@@ -140,6 +143,11 @@ impl ResultsViewUi {
 /// Legend key of a plate contour component.
 pub fn plate_key(c: ShellComponent) -> String {
     rv::plate_legend_key(shell_component_label(c))
+}
+
+/// Legend key of a solid contour component (`solid:{label}`).
+pub fn solid_key(c: SolidComponent) -> String {
+    format!("solid:{}", solid_component_label(c))
 }
 
 /// Plate components offered in the legend dialog.
@@ -330,9 +338,13 @@ impl ViewportApp {
 
     /// Legend key of the result currently drawn with a colour map.
     pub(crate) fn current_legend_key(&self) -> String {
-        match self.plate_display.contour {
-            Some(c) if self.display.mode != ResultViewMode::Displacement => plate_key(c),
-            _ => rv::LEGEND_DISPLACEMENT.to_string(),
+        if self.display.mode == ResultViewMode::Displacement {
+            return rv::LEGEND_DISPLACEMENT.to_string();
+        }
+        match (self.plate_display.contour, self.solid_display.contour) {
+            (Some(c), _) => plate_key(c),
+            (None, Some(c)) => solid_key(c),
+            (None, None) => rv::LEGEND_DISPLACEMENT.to_string(),
         }
     }
 
@@ -345,6 +357,23 @@ impl ViewportApp {
                 &viewport_poc::display::displacement_magnitudes(&r.displacements, n),
             );
             return (m > 0.0).then_some((0.0, m));
+        }
+        if let Some(c) = SolidComponent::ALL
+            .into_iter()
+            .find(|c| solid_key(*c) == key)
+        {
+            if r.solid_results.is_empty() {
+                return None;
+            }
+            let n = self.scene.as_ref()?.n_nodes();
+            let v = viewport_poc::hover::nodal_averaged_solid_values(r, c, n);
+            let (lo, hi) = v
+                .iter()
+                .filter(|x| x.is_finite())
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                    (a.min(x), b.max(x))
+                });
+            return (lo.is_finite() && hi > lo).then_some((lo, hi));
         }
         let c = PLATE_COMPONENTS
             .into_iter()
@@ -518,7 +547,7 @@ pub fn stage_keys(app: &mut ViewportApp, ctx: &egui::Context, viewport_hovered: 
 // ── Viewport: hover values ───────────────────────────────────────────────
 
 /// What a hover would show in the current display mode (`None` = nothing).
-fn hover_kinds(app: &ViewportApp) -> Option<(bool, bool, bool)> {
+fn hover_kinds(app: &ViewportApp) -> Option<(bool, bool, bool, bool)> {
     if !app.view_prefs.hover_values || app.analysis_result().is_none() {
         return None;
     }
@@ -529,7 +558,8 @@ fn hover_kinds(app: &ViewportApp) -> Option<(bool, bool, bool)> {
     );
     let member = d.show_diagrams || d.mode == ResultViewMode::MemberEndForces;
     let plate = app.plate_display.contour.is_some();
-    (node || member || plate).then_some((node, member, plate))
+    let solid = app.solid_display.contour.is_some();
+    (node || member || plate || solid).then_some((node, member, plate, solid))
 }
 
 /// Evaluate the hover at `mouse` (viewport-local px).  Uses the selection
@@ -538,9 +568,9 @@ fn evaluate(
     app: &ViewportApp,
     mouse: [f64; 2],
     screen: [f64; 2],
-    kinds: (bool, bool, bool),
+    kinds: (bool, bool, bool, bool),
 ) -> Option<HoverValue> {
-    let (k_node, k_member, k_plate) = kinds;
+    let (k_node, k_member, k_plate, k_solid) = kinds;
     let r = app.analysis_result()?;
     let scene = app.scene.as_ref()?;
     let mut hit = app.pick(mouse, screen);
@@ -557,6 +587,13 @@ fn evaluate(
             .pick_plate(mouse, screen)
             .map_or(SelectionState::None, |id| {
                 SelectionState::Plate(viewport_poc::selection::PlateId(id))
+            });
+    }
+    if !applicable && !k_plate && k_solid {
+        hit = app
+            .pick_solid(mouse, screen)
+            .map_or(SelectionState::None, |id| {
+                SelectionState::Solid(viewport_poc::selection::SolidId(id))
             });
     }
     match hit {
@@ -606,6 +643,36 @@ fn evaluate(
             let p = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
             let nodal = structural_analysis::nodal_averaged_shell_results(r, c);
             hover::plate_value(r, k, pid.0, &corners, &nodal, c, p)
+        }
+        SelectionState::Solid(sid) if k_solid => {
+            let c = app.solid_display.contour?;
+            let m = app.project.model.as_ref()?;
+            let k = m.solids().solids.iter().position(|x| x.id == sid.0)?;
+            // Nearest exterior face of this solid under the cursor.
+            let (o, d) = app
+                .camera
+                .screen_ray(mouse[0], mouse[1], screen[0], screen[1]);
+            let ss = &app.solid_scene;
+            let mut best: Option<(f64, Vec<usize>, Vec<[f64; 3]>)> = None;
+            for (fi, face) in ss.faces.iter().enumerate() {
+                if ss.face_solid.get(fi) != Some(&sid.0) {
+                    continue;
+                }
+                let corners: Option<Vec<[f64; 3]>> = face
+                    .iter()
+                    .map(|&n| scene.node_positions.get(n).copied())
+                    .collect();
+                let Some(corners) = corners else { continue };
+                if let Some(t) = structural_model::select::ray_plate(o, d, &corners)
+                    && best.as_ref().is_none_or(|(bt, _, _)| t < *bt)
+                {
+                    best = Some((t, face.clone(), corners));
+                }
+            }
+            let (t, face_nodes, corners) = best?;
+            let p = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+            let nodal = hover::nodal_averaged_solid_values(r, c, scene.node_positions.len());
+            hover::solid_value(r, k, sid.0, &corners, &face_nodes, &nodal, c, p)
         }
         _ => None,
     }
@@ -674,11 +741,13 @@ pub fn hover_tooltip(
         ],
         result_gen: app.project.result_gen(),
         scene_gen: app.scene_gen,
-        mode: app.display.mode as u64 * 8
+        mode: app.display.mode as u64 * 16
             + kinds.0 as u64
             + 2 * kinds.1 as u64
             + 4 * kinds.2 as u64
-            + 64 * app.plate_display.contour.map_or(0, |c| c as u64 + 1),
+            + 8 * kinds.3 as u64
+            + 256 * app.plate_display.contour.map_or(0, |c| c as u64 + 1)
+            + 8192 * app.solid_display.contour.map_or(0, |c| c as u64 + 1),
     };
     if app.results_view.hover.as_ref().is_none_or(|h| h.key != key) {
         let value = evaluate(app, mouse, screen, kinds);
@@ -788,6 +857,26 @@ fn tooltip_rows(
                 ],
             )
         }
+        HoverValue::Solid {
+            id,
+            component,
+            value,
+            at_centroid,
+        } => {
+            let qq = solid_component_quantity(*component);
+            (
+                trf!(
+                    "Solid {} — {}",
+                    "实体单元 {} — {}",
+                    id,
+                    trs(solid_component_label(*component))
+                ),
+                vec![
+                    (tr("At cursor (nodal avg.)").into(), q(qq, *value)),
+                    (tr("Element centroid").into(), q(qq, *at_centroid)),
+                ],
+            )
+        }
     }
 }
 
@@ -862,6 +951,12 @@ fn legend_label(key: &str) -> String {
     if key == rv::LEGEND_DISPLACEMENT {
         return tr("Displacement contour").to_string();
     }
+    if let Some(c) = SolidComponent::ALL
+        .into_iter()
+        .find(|c| solid_key(*c) == key)
+    {
+        return trs(solid_component_label(c)).to_string();
+    }
     match PLATE_COMPONENTS.into_iter().find(|c| plate_key(*c) == key) {
         Some(c) => trf!("Plate {}", "板 {}", trs(shell_component_label(c))),
         None => key.to_string(),
@@ -869,6 +964,12 @@ fn legend_label(key: &str) -> String {
 }
 
 fn legend_quantity(key: &str) -> Quantity {
+    if let Some(c) = SolidComponent::ALL
+        .into_iter()
+        .find(|c| solid_key(*c) == key)
+    {
+        return solid_component_quantity(c);
+    }
     PLATE_COMPONENTS
         .into_iter()
         .find(|c| plate_key(*c) == key)
@@ -906,7 +1007,9 @@ fn legend_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                 egui::ComboBox::from_id_salt("nx_legend_key")
                     .selected_text(legend_label(&sel))
                     .show_ui(ui, |ui| {
-                        let keys = std::iter::once(rv::LEGEND_DISPLACEMENT.to_string()).chain(PLATE_COMPONENTS.iter().map(|c| plate_key(*c)));
+                        let keys = std::iter::once(rv::LEGEND_DISPLACEMENT.to_string())
+                            .chain(PLATE_COMPONENTS.iter().map(|c| plate_key(*c)))
+                            .chain(SolidComponent::ALL.iter().map(|c| solid_key(*c)));
                         for k in keys {
                             let lab = legend_label(&k);
                             ui.selectable_value(&mut sel, k, lab);

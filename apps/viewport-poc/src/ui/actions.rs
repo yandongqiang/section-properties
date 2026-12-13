@@ -17,7 +17,9 @@ use viewport_poc::edit_model::{
     EditModel, MemberId, MemberPointLoad3D, MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec,
 };
 use viewport_poc::scene::ViewportScene;
-use viewport_poc::selection::{CombineMode, PlateId, ScreenRegion, SelectionSet, SelectionState};
+use viewport_poc::selection::{
+    CombineMode, PlateId, ScreenRegion, SelectionSet, SelectionState, SolidId,
+};
 use viewport_poc::{model, persistence, project};
 
 use super::inspector::RightPanelMode;
@@ -60,6 +62,8 @@ impl ViewportApp {
             scene: None,
             plate_scene: Default::default(),
             plate_display: Default::default(),
+            solid_scene: Default::default(),
+            solid_display: Default::default(),
             scene_gen: 0,
             geom_cache: Default::default(),
             camera: Camera3D {
@@ -154,6 +158,7 @@ impl ViewportApp {
             p10b: Default::default(),
             general: Default::default(),
             plates_ui: Default::default(),
+            solids_ui: Default::default(),
             select_ui: Default::default(),
             batch: Default::default(),
             snapview: Default::default(),
@@ -321,6 +326,8 @@ impl ViewportApp {
             self.scene = Some(ViewportScene::from_edit_model(model));
             self.plate_scene =
                 std::sync::Arc::new(viewport_poc::scene::PlateScene::from_edit_model(model));
+            self.solid_scene =
+                std::sync::Arc::new(viewport_poc::scene::SolidScene::from_edit_model(model));
             if let Some(ref s) = self.scene {
                 let (min, max) = s.bounding_box();
                 // Refit, keeping the user's projection (ortho/perspective)
@@ -333,6 +340,7 @@ impl ViewportApp {
         } else {
             self.scene = None;
             self.plate_scene = Default::default();
+            self.solid_scene = Default::default();
         }
     }
 
@@ -535,6 +543,14 @@ impl ViewportApp {
                 .filter(|&id| !self.display.is_plate_hidden(id))
                 .map(|id| SelectionState::Plate(PlateId(id))),
         );
+        out.extend(
+            self.solid_scene
+                .ids
+                .iter()
+                .copied()
+                .filter(|&id| !self.display.is_solid_hidden(id))
+                .map(|id| SelectionState::Solid(SolidId(id))),
+        );
         out
     }
 
@@ -706,6 +722,32 @@ impl ViewportApp {
                 hits.push(SelectionState::Plate(PlateId(id)));
             }
         }
+        // Solids: any node in the region hits (a solid is mostly
+        // interior; requiring every node would make box-select useless
+        // on a mesh).  Crossing uses the same any-node rule.
+        let solids = &self.solid_scene;
+        for (k, nodes) in solids.nodes.iter().enumerate() {
+            let id = solids.ids[k];
+            if self.display.is_solid_hidden(id) {
+                continue;
+            }
+            if cut_active
+                && !nodes.iter().all(|&n| {
+                    scene
+                        .node_positions
+                        .get(n)
+                        .is_some_and(|&p| self.display.section_cut.keeps(p))
+                })
+            {
+                continue;
+            }
+            if nodes
+                .iter()
+                .any(|&n| inside.get(n).copied().flatten() == Some(true))
+            {
+                hits.push(SelectionState::Solid(SolidId(id)));
+            }
+        }
         hits
     }
 
@@ -762,6 +804,7 @@ impl ViewportApp {
         let nodes: Vec<NodeId> = self.selected.nodes().to_vec();
         let members: Vec<MemberId> = self.selected.members().to_vec();
         let plates: Vec<PlateId> = self.selected.plates().to_vec();
+        let solids: Vec<SolidId> = self.selected.solids().to_vec();
         for id in nodes {
             self.hide_node(id);
         }
@@ -770,6 +813,9 @@ impl ViewportApp {
         }
         for id in plates {
             self.display.hide_plate(id.0);
+        }
+        for id in solids {
+            self.display.hide_solid(id.0);
         }
     }
 
@@ -807,6 +853,8 @@ impl ViewportApp {
             self.selected.members().iter().copied().collect();
         let keep_plates: std::collections::HashSet<u32> =
             self.selected.plates().iter().map(|p| p.0).collect();
+        let keep_solids: std::collections::HashSet<u32> =
+            self.selected.solids().iter().map(|p| p.0).collect();
         for &m in &keep_members {
             if let Some(mi) = scene.member_index(m) {
                 let (a, b) = scene.member_nodes[mi];
@@ -829,13 +877,19 @@ impl ViewportApp {
                 );
             }
         }
+        for (k, nodes) in self.solid_scene.nodes.iter().enumerate() {
+            if keep_solids.contains(&self.solid_scene.ids[k]) {
+                keep_nodes.extend(nodes.iter().filter_map(|&n| scene.node_ids.get(n).copied()));
+            }
+        }
         let all = (
             scene.node_ids.as_slice(),
             scene.member_ids.as_slice(),
             self.plate_scene.ids.as_slice(),
+            self.solid_scene.ids.as_slice(),
         );
         self.display
-            .isolate_set(all, &keep_nodes, &keep_members, &keep_plates);
+            .isolate_set(all, &keep_nodes, &keep_members, &keep_plates, &keep_solids);
     }
 
     fn hide_others_node(&mut self, keep: NodeId) {
@@ -918,6 +972,7 @@ impl ViewportApp {
         let node_ids: Vec<NodeId> = self.selected.nodes().to_vec();
         let member_ids: Vec<MemberId> = self.selected.members().to_vec();
         let plate_ids: Vec<u32> = self.selected.plates().iter().map(|p| p.0).collect();
+        let solid_ids: Vec<u32> = self.selected.solids().iter().map(|p| p.0).collect();
         let Some(model) = self.project.model.as_ref() else {
             self.messages.push(AppMessage::error(tr("No model loaded")));
             return false;
@@ -930,6 +985,11 @@ impl ViewportApp {
         let plates_before = candidate.plates().plates.len();
         if !plate_ids.is_empty() {
             let _ = candidate.edit_plates(|d| d.remove_plates(&plate_ids));
+        }
+        // Solids likewise (with their face pressures).
+        let solids_before = candidate.solids().solids.len();
+        if !solid_ids.is_empty() {
+            let _ = candidate.edit_solids(|d| d.remove_solids(&solid_ids));
         }
         // Explicit member deletions first; then cascade node deletions (which
         // may remove further attached members).
@@ -947,10 +1007,22 @@ impl ViewportApp {
             }
         }
         let n_plates = plates_before - candidate.plates().plates.len();
-        if n_nodes == 0 && n_members == 0 && n_plates == 0 {
+        let n_solids = solids_before - candidate.solids().solids.len();
+        if n_nodes == 0 && n_members == 0 && n_plates == 0 && n_solids == 0 {
             return false;
         }
-        let (label, msg) = if n_plates == 0 {
+        let (label, msg) = if n_solids > 0 {
+            (
+                trf!(
+                    "Delete {n_nodes} node(s), {n_members} member(s), {n_plates} plate(s), {n_solids} solid(s)",
+                    "删除 {n_nodes} 个节点、{n_members} 个构件、{n_plates} 个板单元、{n_solids} 个实体单元"
+                ),
+                trf!(
+                    "Deleted {n_nodes} node(s), {n_members} member(s), {n_plates} plate(s) and {n_solids} solid(s) (with their pressure loads)",
+                    "已删除 {n_nodes} 个节点、{n_members} 个构件、{n_plates} 个板单元和 {n_solids} 个实体单元（含其压力荷载）"
+                ),
+            )
+        } else if n_plates == 0 {
             (
                 trf!(
                     "Delete {n_nodes} node(s), {n_members} member(s)",
@@ -1044,7 +1116,8 @@ impl ViewportApp {
                 let ids = self.plate_targets_of(id);
                 self.open_plate_props_for(&ids);
             }
-            SelectionState::None => {}
+            // Solids: no quick-edit popup yet (dialogs round).
+            SelectionState::Solid(_) | SelectionState::None => {}
         }
     }
 
@@ -1066,7 +1139,7 @@ impl ViewportApp {
                 self.apply_member_connectivity_from_strings(id, &qe.node_i, &qe.node_j);
                 self.apply_member_edit(id);
             }
-            SelectionState::Plate(_) | SelectionState::None => {}
+            SelectionState::Plate(_) | SelectionState::Solid(_) | SelectionState::None => {}
         }
     }
 
@@ -1826,12 +1899,15 @@ impl ViewportApp {
     pub(crate) fn validate_selection(&mut self) {
         let plate_ids: std::collections::HashSet<u32> =
             self.plate_scene.ids.iter().copied().collect();
+        let solid_ids: std::collections::HashSet<u32> =
+            self.solid_scene.ids.iter().copied().collect();
         let retained: Option<SelectionSet> = self.scene.as_ref().map(|scene| {
             let mut set = self.selected.clone();
             set.retain(
                 |n| scene.node_index(n).is_some(),
                 |m| scene.member_index(m).is_some(),
                 |p| plate_ids.contains(&p.0),
+                |p| solid_ids.contains(&p.0),
             );
             set
         });
@@ -1898,13 +1974,17 @@ impl ViewportApp {
         match (best_node, best_mem) {
             (Some((ni, _)), _) => SelectionState::Node(scene.node_ids[ni]),
             (None, Some((mi, _))) => SelectionState::Member(scene.member_ids[mi]),
-            // Plates come last: a face hit never steals a node or member
-            // within the 12 px pick radius.
-            (None, None) => self
-                .pick_plate(mouse, screen)
-                .map_or(SelectionState::None, |id| {
-                    SelectionState::Plate(PlateId(id))
-                }),
+            // Plates, then solids, come last: a face hit never steals a
+            // node or member within the 12 px pick radius, and a plate
+            // wins over the solid behind it.
+            (None, None) => match self.pick_plate(mouse, screen) {
+                Some(id) => SelectionState::Plate(PlateId(id)),
+                None => self
+                    .pick_solid(mouse, screen)
+                    .map_or(SelectionState::None, |id| {
+                        SelectionState::Solid(SolidId(id))
+                    }),
+            },
         }
     }
 
@@ -1939,6 +2019,55 @@ impl ViewportApp {
                 }
                 let Some(sp) = pr.project(p) else {
                     continue 'plates;
+                };
+                lo = [lo[0].min(sp.x), lo[1].min(sp.y)];
+                hi = [hi[0].max(sp.x), hi[1].max(sp.y)];
+                corners.push(p);
+            }
+            if mouse[0] < lo[0] || mouse[0] > hi[0] || mouse[1] < lo[1] || mouse[1] > hi[1] {
+                continue;
+            }
+            if let Some(t) = structural_model::select::ray_plate(origin, dir, &corners)
+                && best.is_none_or(|(_, bt)| t < bt)
+            {
+                best = Some((id, t));
+            }
+        }
+        best.map(|(id, _)| id)
+    }
+
+    /// Nearest visible solid under the cursor (ray–triangle test over the
+    /// exterior faces), or `None`.  Mirrors
+    /// [`pick_plate`](Self::pick_plate): each face is first rejected by
+    /// its projected screen bounds.
+    pub(crate) fn pick_solid(&self, mouse: [f64; 2], screen: [f64; 2]) -> Option<u32> {
+        let scene = self.scene.as_ref()?;
+        let solids = &self.solid_scene;
+        if solids.is_empty() || !self.solid_display.show {
+            return None;
+        }
+        let (w, h) = (screen[0], screen[1]);
+        let pr = self.camera.projector(w, h);
+        let (origin, dir) = self.camera.screen_ray(mouse[0], mouse[1], w, h);
+        let cut = &self.display.section_cut;
+        let mut best: Option<(u32, f64)> = None;
+        let mut corners: Vec<[f64; 3]> = Vec::with_capacity(4);
+        'faces: for (k, idx) in solids.faces.iter().enumerate() {
+            let id = solids.face_solid[k];
+            if self.display.is_solid_hidden(id) {
+                continue;
+            }
+            corners.clear();
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for &n in idx {
+                let Some(&p) = scene.node_positions.get(n) else {
+                    continue 'faces;
+                };
+                if cut.enabled && !cut.keeps(p) {
+                    continue 'faces;
+                }
+                let Some(sp) = pr.project(p) else {
+                    continue 'faces;
                 };
                 lo = [lo[0].min(sp.x), lo[1].min(sp.y)];
                 hi = [hi[0].max(sp.x), hi[1].max(sp.y)];
