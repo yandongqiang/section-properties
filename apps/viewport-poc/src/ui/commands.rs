@@ -211,6 +211,9 @@ pub enum Command {
     Connections(super::nx::connections::ConnTool),
     /// Import/export, results output, MCT shell (import/export round).
     Io(super::nx::io::IoTool),
+    /// Time history / pushover / harmonic / auto combinations / lateral
+    /// generators / vehicle library (analysis round).
+    AnalysisRound(super::nx::analysis::AnalysisTool),
     /// Open a cable / cable-bridge dialog (P10).
     Cable(super::nx::p10::CableTool),
     /// Open a Structure-tab general-structure wizard / tool.
@@ -288,7 +291,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 229] = [
+    pub const ALL: [Command; 235] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -457,6 +460,12 @@ impl Command {
         Command::Io(super::nx::io::IoTool::DesignTables),
         Command::Io(super::nx::io::IoTool::ExcelReport),
         Command::Io(super::nx::io::IoTool::MctShell),
+        Command::AnalysisRound(super::nx::analysis::AnalysisTool::TimeHistory),
+        Command::AnalysisRound(super::nx::analysis::AnalysisTool::Pushover),
+        Command::AnalysisRound(super::nx::analysis::AnalysisTool::Harmonic),
+        Command::AnalysisRound(super::nx::analysis::AnalysisTool::AutoCombo),
+        Command::AnalysisRound(super::nx::analysis::AnalysisTool::Lateral),
+        Command::AnalysisRound(super::nx::analysis::AnalysisTool::VehicleLibrary),
         Command::Cable(super::nx::p10::CableTool::Elements),
         Command::Cable(super::nx::p10::CableTool::Pretension),
         Command::Cable(super::nx::p10::CableTool::Nonlinear),
@@ -595,6 +604,7 @@ impl Command {
             Command::Timber(t) => format!("timber_design.{}", slug(t.label())),
             Command::Connections(t) => format!("connection_design.{}", slug(t.label())),
             Command::Io(t) => format!("io.{}", slug(t.label())),
+            Command::AnalysisRound(t) => format!("analysis.{}", slug(t.label())),
             Command::Cable(t) => format!("cable.{}", slug(t.label())),
             Command::General(t) => format!("structure.{}", slug(t.label())),
             Command::Plate(t) => format!("plate.{}", slug(t.label())),
@@ -700,6 +710,7 @@ impl Command {
             Command::Timber(t) => t.label().into(),
             Command::Connections(t) => t.label().into(),
             Command::Io(t) => t.label().into(),
+            Command::AnalysisRound(t) => t.label().into(),
             Command::Cable(t) => t.label().into(),
             Command::General(t) => t.label().into(),
             Command::Plate(t) => t.label().into(),
@@ -792,6 +803,7 @@ impl Command {
             | Command::Timber(_)
             | Command::Connections(_)
             | Command::Io(_)
+            | Command::AnalysisRound(_)
             | Command::Cable(_)
             | Command::General(_)
             | Command::Plate(_) => CommandCategory::Edit,
@@ -1089,6 +1101,7 @@ impl ViewportApp {
             Command::Timber(t) => self.open_timber_tool(t),
             Command::Connections(t) => self.open_connection_tool(t),
             Command::Io(t) => self.open_io_tool(t),
+            Command::AnalysisRound(t) => self.open_analysis_tool(t),
             Command::Cable(t) => self.open_cable_tool(t),
             Command::General(t) => self.open_general_tool(t),
             Command::Plate(t) => self.open_plate_tool(t),

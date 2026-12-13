@@ -337,6 +337,7 @@ pub fn to_markdown() -> String {
 // Registry data
 // ════════════════════════════════════════════════════════════════════════
 
+use super::analysis::AnalysisTool as An;
 use super::concrete::ConcreteTool as Cd;
 use super::connections::ConnTool as Cn;
 use super::general::GenTool as G;
@@ -481,8 +482,7 @@ mod tests {
             assert_eq!(TABS[i].module, Some(m));
         }
         let (d, p, t) = status_counts();
-        // Import/export round: wired (done + partial) overtook the
-        // placeholders for the first time (121 + 123 > 240).
+        // Analysis round: 121 done / 144 partial / 224 todo (489).
         assert!(d > 0 && p > 0 && t > 0);
     }
 

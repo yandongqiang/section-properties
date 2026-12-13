@@ -22,6 +22,7 @@
 //! from the registry: `NX_MAP_OUT=<file> cargo test -p viewport-poc
 //! dump_nx_feature_map -- --ignored`.
 
+pub mod analysis;
 pub mod batch;
 pub mod concrete;
 pub mod connections;

@@ -71,6 +71,7 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::Timber(_)
             | Command::Connections(_)
             | Command::Io(_)
+            | Command::AnalysisRound(_)
             | Command::Cable(_)
             | Command::General(_)
             | Command::Plate(
@@ -202,6 +203,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.batch.close_dialogs();
     app.snapview.close_dialogs();
     app.results_view.close_dialogs();
+    app.analysis_round.draft = None;
 }
 
 /// Set up what a dialog needs before it can open (UI-leftovers round: the
@@ -289,6 +291,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.batch.any_dialog_open()
         || app.snapview.any_dialog_open()
         || app.results_view.any_dialog_open()
+        || app.analysis_round.draft.is_some()
 }
 
 fn file_name(idx: usize, name: &str) -> String {

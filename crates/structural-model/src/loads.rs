@@ -305,6 +305,13 @@ pub struct LoadsData {
         skip_serializing_if = "crate::connection_design::ConnectionData::is_default"
     )]
     pub connections: crate::connection_design::ConnectionData,
+    /// Analysis-round settings (time history / pushover / harmonic /
+    /// auto combinations / lateral generators).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::analysis_round::AnalysisRoundData::is_default"
+    )]
+    pub analysis_round: crate::analysis_round::AnalysisRoundData,
 }
 
 impl LoadsData {

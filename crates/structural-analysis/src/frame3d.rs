@@ -4122,6 +4122,11 @@ impl FrameModel3D {
 mod dynamics;
 pub use dynamics::*;
 
+// Analysis round: time history, harmonic response, pushover.
+#[path = "frame3d_analysis_round.rs"]
+mod analysis_round;
+pub use analysis_round::*;
+
 // P8: shift-invert block Lanczos eigen solver used by `dynamics`.
 #[path = "frame3d_lanczos.rs"]
 mod lanczos;

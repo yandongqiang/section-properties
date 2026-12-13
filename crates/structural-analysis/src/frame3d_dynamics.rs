@@ -280,7 +280,7 @@ impl FrameModel3D {
 
     /// Rigid-body influence vectors (node frames) for the six global
     /// directions `TX, TY, TZ, RX, RY, RZ` (rotations about the origin).
-    fn influence_vectors(&self) -> [Vec<f64>; 6] {
+    pub(super) fn influence_vectors(&self) -> [Vec<f64>; 6] {
         let n = self.n_dof();
         let mut out: [Vec<f64>; 6] = std::array::from_fn(|_| vec![0.0; n]);
         for (ni, node) in self.nodes.iter().enumerate() {
@@ -317,8 +317,8 @@ impl FrameModel3D {
 // Reduced (free, independent) system
 // ---------------------------------------------------------------------------
 
-struct Reduced {
-    free: Vec<usize>,
+pub(super) struct Reduced {
+    pub(super) free: Vec<usize>,
     g2f: Vec<Option<usize>>,
     dependent: DependentDofs,
 }
@@ -343,7 +343,7 @@ impl Reduced {
     }
 
     /// `Cᵀ A C` restricted to the free DOFs.
-    fn matrix(&self, a: &SparseMatrix) -> SparseMatrix {
+    pub(super) fn matrix(&self, a: &SparseMatrix) -> SparseMatrix {
         let reduced;
         let a = if self.dependent.is_empty() {
             a
@@ -382,7 +382,7 @@ impl Reduced {
 }
 
 impl FrameSolver3D {
-    fn reduced(&self) -> Reduced {
+    pub(super) fn reduced(&self) -> Reduced {
         Reduced::new(&self.fixed_dofs, &self.dependent)
     }
 
@@ -1314,7 +1314,7 @@ fn modal_lanczos(
 
 impl FrameSolver3D {
     /// The assembled, constraint-reduced stiffness (n_dof × n_dof).
-    fn k_global_full(&self) -> SparseMatrix {
+    pub(super) fn k_global_full(&self) -> SparseMatrix {
         self.k_global.clone()
     }
 }
