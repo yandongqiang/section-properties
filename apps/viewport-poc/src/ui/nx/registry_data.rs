@@ -640,7 +640,7 @@ pub const TABS: &[NxTab] = &[
                             todo("Moving Load Optimization (Line Lanes)", 8),
                             todo("Traffic Surface Lanes", 8),
                             todo("Moving Load Optimization (Surface Lanes)", 8),
-                            part("Vehicles", C::Moving(Mv::Vehicles), 9, "JTG lane load 公路-I/II级 + 550 kN vehicle, user lane load (q, P, P-shear) and user axle train; no other codes / variable spacing / fatigue vehicles"),
+                            part("Vehicles", C::Moving(Mv::Vehicles), 9, "JTG lane load 公路-I/II级 + 550 kN vehicle, user lane load (q, P, P-shear) and user axle train; HL-93 / EN LM1 / AS 5100 presets via Vehicle Library (partial, secondary values); no variable spacing / fatigue vehicles"),
                             part("Moving Load Cases", C::Moving(Mv::Cases), 9, "one vehicle on a set of lanes, scale factor, min / max loaded lanes with JTG multi-lane factors, span L0 (auto = longest supported span); no vehicle-class combinations"),
                         ],
                     ),
@@ -674,9 +674,9 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Time History Analysis Data",
                         &[
-                            todo("Time History Load Cases", 6),
-                            todo("Time History Functions", 6),
-                            todo("Ground Acceleration", 6),
+                            part("Time History Load Cases", C::AnalysisRound(An::TimeHistory), 9, "Newmark-β direct (Rayleigh) or modal superposition, ground acceleration synthetic / imported CSV-txt record, histories + base shear, X-Y plot + CSV; linear only, no dynamic nodal loads / multiple support (partial)"),
+                            part("Time History Functions", C::AnalysisRound(An::TimeHistory), 9, "synthetic record generator + record file import with PGA scaling; no function library (partial)"),
+                            part("Ground Acceleration", C::AnalysisRound(An::TimeHistory), 9, "X/Y/Z ground acceleration, dt/duration/PGA editable (partial)"),
                             todo("Dynamic Nodal Loads", 6),
                             todo("Time Varying Static Loads", 6),
                             todo("Multiple Support Excitation", 6),
@@ -688,7 +688,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Time History Analysis Load Table",
                         &[
-                            todo("Dynamic Nodal Loads Table", 6),
+                            part("Dynamic Nodal Loads Table", C::AnalysisRound(An::TimeHistory), 9, "time-history result CSV (disp/vel/accel + base shear); no dynamic nodal load table (partial)"),
                         ],
                     ),
                 ],
@@ -809,6 +809,11 @@ pub const TABS: &[NxTab] = &[
                             part("Analysis Options", C::SolverBackend(SolverBackend::Auto), 5, "linear solver backend selection only").sub(&["Perform Batch Analysis", "Restart Construction Stage Analysis"]),
                             done("Perform Analysis", C::RunAnalysis).note("linear static (optional P-Δ), eigenvalue, buckling, response spectrum; all cases + combinations"),
                             todo("Import Analysis Result", 9),
+                            part("Time History Analysis", C::AnalysisRound(An::TimeHistory), 9, "analysis round: Newmark-β / modal, synthetic or imported record, plot + CSV (partial: linear only)"),
+                            part("Harmonic Response Analysis", C::AnalysisRound(An::Harmonic), 9, "analysis round: modal steady-state sweep, amplitude/phase, resonance detection, plot + CSV (extra)"),
+                            part("Auto Load Combinations", C::AnalysisRound(An::AutoCombo), 9, "analysis round: GB 50068-2018 / ASCE 7 LRFD+ASD from typed cases, editable factors (partial defaults), preview + generate (extra)"),
+                            part("Lateral Load Generator", C::AnalysisRound(An::Lateral), 9, "analysis round: GB 50009 wind storey forces / GB 50011 seismic ELF as a static case, editable coefficients (partial) (extra)"),
+                            part("Vehicle Library", C::AnalysisRound(An::VehicleLibrary), 9, "analysis round: HL-93 / EN 1991-2 LM1 / AS 5100 SM1600 presets into the moving-load library, editable after insertion (partial) (extra)"),
                             done("Solver: Dense", C::SolverBackend(SolverBackend::Dense)).note("extra (not a Civil NX command)"),
                             done("Solver: Skyline LDLT", C::SolverBackend(SolverBackend::SkylineLdlt)).note("extra (not a Civil NX command)"),
                             done("Solver: Sparse LU", C::SolverBackend(SolverBackend::SparseLu)).note("extra (not a Civil NX command)"),
@@ -830,7 +835,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Combination",
                         &[
-                            part("Load Combination", C::Loads(Lt::ComboType), 5, "Add / Envelope (max, min, absmax) / ABS / SRSS, combinations of combinations; terms in the Load panel; no code-based auto generation"),
+                            part("Load Combination", C::Loads(Lt::ComboType), 5, "Add / Envelope (max, min, absmax) / ABS / SRSS, combinations of combinations; terms in the Load panel; code auto generation GB 50068 / ASCE 7 in Analysis › Auto Load Combinations (partial factors)"),
                             done("Combination Table", C::OpenTable(TableKind::Combination)).note("extra (not a Civil NX command)"),
                         ],
                     ),
@@ -958,13 +963,13 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Time History Analysis Result Tables",
                         &[
-                            todo("Time History Result Tables", 6).sub(&["Displ/Vel/Accel Result Table", "Displ./Vel./Accel.(Concurrent) Result Table", "Beam Force Result Table", "Truss Force Result Table", "General Link Result Table"]),
+                            part("Time History Result Tables", C::AnalysisRound(An::TimeHistory), 9, "CSV export of disp/vel/accel histories + base shear; no concurrent / beam force tables (partial)").sub(&["Displ/Vel/Accel Result Table", "Displ./Vel./Accel.(Concurrent) Result Table", "Beam Force Result Table", "Truss Force Result Table", "General Link Result Table"]),
                         ],
                     ),
                     panel(
                         "Time History Results",
                         &[
-                            todo("Displ./Velo./Accel.", 6),
+                            part("Displ./Velo./Accel.", C::AnalysisRound(An::TimeHistory), 9, "output-node histories in the Time History dialog plot + CSV (partial)"),
                             todo("Force (Beam/Truss/General Link)", 6),
                             todo("Force Diagram (Beam/Truss/General Link)", 6),
                             todo("Time History Text", 6),
@@ -973,7 +978,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Time History Graph",
                         &[
-                            todo("Time History Graph", 6),
+                            part("Time History Graph", C::AnalysisRound(An::TimeHistory), 9, "X-Y displacement history plot in the dialog (partial)"),
                         ],
                     ),
                     panel(
@@ -1019,36 +1024,36 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Control",
                         &[
-                            todo("Pushover Global Control", 9),
+                            part("Pushover Global Control", C::AnalysisRound(An::Pushover), 9, "target displacement / steps / direction / pattern / gravity case in the Pushover dialog (partial)"),
                         ],
                     ),
                     panel(
                         "Load Case",
                         &[
-                            todo("Pushover Load Case", 9),
+                            part("Pushover Load Case", C::AnalysisRound(An::Pushover), 9, "mass×height or uniform lateral pattern + gravity preload (partial)"),
                             todo("Pushover Increment Functions", 9),
                         ],
                     ),
                     panel(
                         "Properties",
                         &[
-                            todo("Define Pushover Hinge Properties", 9),
+                            part("Define Pushover Hinge Properties", C::AnalysisRound(An::Pushover), 9, "bilinear backbone My/Mu/θy/θu editable, partial defaults, no FEMA 356 table"),
                             todo("Assign Pushover Hinge Properties", 9),
                         ],
                     ),
                     panel(
                         "Perform",
                         &[
-                            todo("Perform Pushover Analysis(All)", 9),
+                            part("Perform Pushover Analysis(All)", C::AnalysisRound(An::Pushover), 9, "displacement-controlled lumped-hinge Newton, capacity curve, hinge sequence, ATC-40 style performance point (partial)"),
                             todo("Perform Pushover Analysis(Select)", 9),
                         ],
                     ),
                     panel(
                         "Pushover Results",
                         &[
-                            todo("Pushover Curve", 9),
-                            todo("Pushover Hinge Status Results", 9),
-                            todo("Pushover Graph", 9),
+                            part("Pushover Curve", C::AnalysisRound(An::Pushover), 9, "capacity curve + capacity/demand spectrum plot in the dialog (partial)"),
+                            part("Pushover Hinge Status Results", C::AnalysisRound(An::Pushover), 9, "hinge formation sequence listed in the dialog + CSV (partial)"),
+                            part("Pushover Graph", C::AnalysisRound(An::Pushover), 9, "X-Y capacity curve plot (partial)"),
                         ],
                     ),
                     panel(
@@ -1063,7 +1068,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Pushover Tables",
                         &[
-                            todo("Pushover Hinge Result Tables", 9),
+                            part("Pushover Hinge Result Tables", C::AnalysisRound(An::Pushover), 9, "hinge sequence in the pushover CSV export (partial)"),
                             todo("Pushover Hinge Properties Table", 9),
                             todo("Pushover Hinge Table", 9),
                         ],
@@ -1273,7 +1278,7 @@ pub const TABS: &[NxTab] = &[
                             part("Sectional Property Calculator", C::SwitchModule(M::Section), 3, "section builder with FEM warping / torsion (section-properties crate)"),
                             todo("Tendon Profile Generator", 9),
                             todo("Dynamic Report", 9),
-                            todo("Seismic Data Generator", 9),
+                            part("Seismic Data Generator", C::AnalysisRound(An::Lateral), 9, "GB 50011 equivalent lateral force generator (αmax/Tg/ζ editable, partial); no full seismic data generation"),
                             todo("Convert Meta Files to DXF Files", 9),
                             todo("Text Editor", 9),
                             todo("Graphic Editor", 9),

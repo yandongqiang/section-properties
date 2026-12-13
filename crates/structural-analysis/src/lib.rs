@@ -146,10 +146,12 @@ pub use crate::frame3d::cable;
 pub use crate::frame3d::moving;
 pub use crate::frame3d::stage;
 pub use crate::frame3d::{
-    BucklingResult, EigenMethod, EigenOptions, MassInput, ModalCombination, ModalResult,
-    PDeltaOutcome, SturmCheck, buckling_analysis, combine_modal_values, cqc_coefficient,
-    member_axial_forces, modal_analysis, modal_analysis_with, negative_pivot_count,
-    p_delta_iterate, response_spectrum, sturm_count,
+    BucklingResult, EigenMethod, EigenOptions, HarmonicResult, HingeEvent, MassInput,
+    ModalCombination, ModalResult, PDeltaOutcome, PushoverOptions, PushoverResult, SturmCheck,
+    ThExcitation, TimeHistoryOptions, TimeHistoryResult, buckling_analysis, capacity_spectrum,
+    combine_modal_values, cqc_coefficient, harmonic_response, member_axial_forces, modal_analysis,
+    modal_analysis_with, negative_pivot_count, p_delta_iterate, performance_point, pushover,
+    rayleigh_from_freqs, response_spectrum, sturm_count, time_history_direct, time_history_modal,
 };
 pub use crate::frame3d::{
     Dof3D, EndReleases3D, FrameAnalysisResult3D, FrameElement3D, FrameMemberLoad, FrameModel3D,

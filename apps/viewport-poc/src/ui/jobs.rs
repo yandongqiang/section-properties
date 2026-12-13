@@ -103,6 +103,7 @@ pub enum JobKind {
     SteelIntlDesign,
     TimberDesign,
     ConnectionDesign,
+    AnalysisRound,
 }
 
 impl JobKind {
@@ -117,6 +118,7 @@ impl JobKind {
             JobKind::SteelIntlDesign => "Steel design (AISC/EC3)",
             JobKind::TimberDesign => "Timber design",
             JobKind::ConnectionDesign => "Connection design",
+            JobKind::AnalysisRound => "Analysis (time history / pushover / harmonic)",
         }
     }
 }
@@ -131,6 +133,7 @@ enum Output {
     SteelIntl(Box<IntlResults>),
     Timber(Box<TimberResults>),
     Connections(Box<ConnResults>),
+    AnalysisRound(Box<viewport_poc::analysis_round::AnalysisRoundOutput>),
 }
 
 type Payload = Result<(Option<Box<AnalysisResult>>, Output), String>;
@@ -203,6 +206,11 @@ impl ViewportApp {
             .then(|| self.project.analysis.clone())
             .flatten();
         let revision = model.revision();
+        let analysis_request = if kind == JobKind::AnalysisRound {
+            self.analysis_round.request.take()
+        } else {
+            None
+        };
         let shared = Arc::new(JobShared::default());
         let (tx, rx) = mpsc::channel();
         let worker = shared.clone();
@@ -256,6 +264,25 @@ impl ViewportApp {
                             Output::Connections(Box::new(viewport_poc::connection_design::run(
                                 &model, an,
                             )?))
+                        }
+                        JobKind::AnalysisRound => {
+                            progress::phase(0.0, 1.0, "Analysis")?;
+                            let out = match &analysis_request {
+                                Some(super::nx::analysis::AnalysisRequest::TimeHistory(rec)) => {
+                                    viewport_poc::analysis_round::run_time_history(
+                                        &model,
+                                        rec.clone(),
+                                    )?
+                                }
+                                Some(super::nx::analysis::AnalysisRequest::Harmonic) => {
+                                    viewport_poc::analysis_round::run_harmonic(&model)?
+                                }
+                                Some(super::nx::analysis::AnalysisRequest::Pushover) => {
+                                    viewport_poc::analysis_round::run_pushover(&model)?
+                                }
+                                None => return Err("no analysis request".to_string()),
+                            };
+                            Output::AnalysisRound(Box::new(out))
                         }
                     };
                     progress::step(1.0, "done")?;
@@ -402,6 +429,10 @@ impl ViewportApp {
                             "木结构设计完成：{n} 个构件 NG"
                         )));
                         self.open_table(super::nx::panes::TableKind::TimberResult);
+                    }
+                    Output::AnalysisRound(o) => {
+                        self.messages.push(AppMessage::info(o.summary()));
+                        self.analysis_round.output = Some((job.revision, *o));
                     }
                     Output::Connections(r) => {
                         let n = r.n_ng();

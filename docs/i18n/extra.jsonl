@@ -80,3 +80,110 @@
 {"en": "Viridis (perceptually uniform)", "zh": "Viridis（感知均匀）"}
 {"en": "Turbo", "zh": "Turbo"}
 {"en": "Classic rainbow", "zh": "经典彩虹"}
+{"en": "Run (background)", "zh": "运行（后台）"}
+{"en": "Generate combinations", "zh": "生成组合"}
+{"en": "Generate load case", "zh": "生成荷载工况"}
+{"en": "Add to vehicle library", "zh": "加入车辆库"}
+{"en": "Apply settings", "zh": "应用设置"}
+{"en": "Reset defaults", "zh": "恢复默认"}
+{"en": "Direct Newmark", "zh": "直接积分 Newmark"}
+{"en": "Modal superposition", "zh": "振型叠加"}
+{"en": "Synthetic record", "zh": "合成地震波"}
+{"en": "Record file", "zh": "记录文件"}
+{"en": "Record path", "zh": "记录文件路径"}
+{"en": "Scale record to PGA", "zh": "按 PGA 缩放记录"}
+{"en": "Mass × height", "zh": "质量×高度"}
+{"en": "Gravity case", "zh": "重力工况"}
+{"en": " (mechanism)", "zh": "（形成机构）"}
+{"en": "Wind (GB 50009)", "zh": "风荷载（GB 50009）"}
+{"en": "Seismic ELF (GB 50011)", "zh": "地震底部剪力法（GB 50011）"}
+{"en": "CSV path", "zh": "CSV 路径"}
+{"en": "Settings applied", "zh": "设置已应用"}
+{"en": "Auto Load Combinations", "zh": "自动荷载组合"}
+{"en": "Lateral Load Generator", "zh": "侧向荷载生成器"}
+{"en": "Vehicle Library (HL-93/LM1/AS 5100)", "zh": "车辆库（HL-93/LM1/AS 5100）"}
+{"en": "Running in the background…", "zh": "正在后台运行…"}
+{"en": "Pushover Analysis", "zh": "推覆分析"}
+{"en": "Harmonic Response", "zh": "谐响应分析"}
+{"en": "Time History Analysis", "zh": "时程分析"}
+{"en": "Newmark-β direct integration (Rayleigh damping anchored at modes 1–2) or modal superposition. Ground acceleration from the built-in synthetic record or an imported CSV/txt file (1 column accel, or time+accel). Linear only — material nonlinearity is not modelled (partial).", "zh": "Newmark-β 直接积分（Rayleigh 阻尼按第 1、2 振型锚定）或振型叠加。地面加速度取内置合成波或导入的 CSV/txt 记录（单列加速度，或时间+加速度）。仅线性——不模拟材料非线性（部分实现）。"}
+{"en": "Modal steady-state frequency sweep under ground-acceleration amplitude; amplitude/phase at the output node, resonance peaks detected. Damping ratio editable.", "zh": "地面加速度幅值下的振型稳态扫频；输出节点幅值/相位，自动识别共振峰。阻尼比可编辑。"}
+{"en": "Displacement-controlled lumped-hinge pushover: bilinear hinge backbone (θy, My) → (θu, Mu) at every member end, gravity preload, mass×height or uniform pattern, capacity curve + ATC-40 style performance point. Backbone defaults are partial (no verified FEMA 356 table); frame members only.", "zh": "位移控制集中铰推覆：每个构件端双线性铰骨架 (θy, My) → (θu, Mu)，重力预载，质量×高度或均匀模式，能力曲线 + ATC-40 式性能点。骨架默认值部分核实（无已核实的 FEMA 356 表）；仅框架构件。"}
+{"en": "Code load combinations from typed load cases (type guessed from the name, editable below). Factors are partial / verified-secondary defaults, all editable. Preview first; generation skips existing names and is one undo step.", "zh": "按工况类型生成规范荷载组合（类型按名称猜测，下方可改）。系数为部分核实/二手核实默认值，全部可编辑。先预览；生成跳过已有名称，为一步撤销。"}
+{"en": "Storey lateral forces as a new static load case. Wind: GB 50009 basic wk = βz·μs·μz·w0 (μz height law partial). Seismic: GB 50011 equivalent lateral force α(T1)·0.85·Geq distributed by Gi·Hi^k. All coefficients editable (partial defaults).", "zh": "楼层侧向力生成为新的静力工况。风：GB 50009 基本式 wk = βz·μs·μz·w0（μz 高度规律部分核实）。地震：GB 50011 底部剪力法 α(T1)·0.85·Geq 按 Gi·Hi^k 分配。全部系数可编辑（默认值部分核实）。"}
+{"en": "Axle-train and lane-load presets from secondary sources (partial). Truck + lane act together in the codes; here they are separate vehicles — combine cases by superposition. Values stay editable in the Vehicles dialog after insertion.", "zh": "轴列与车道荷载预设来自二手来源（部分核实）。规范中车辆+车道共同作用；此处为分开的车辆——工况叠加组合。插入后可在车辆对话框中编辑数值。"}
+{"en": "Harmonic Response Analysis", "zh": "谐响应分析"}
+{"en": "Vehicle Library", "zh": "车辆库"}
+{"en": "Dead (D/G)", "zh": "恒载 (D/G)"}
+{"en": "Live (L/Q)", "zh": "活载 (L/Q)"}
+{"en": "Wind (W)", "zh": "风荷载 (W)"}
+{"en": "Seismic (E)", "zh": "地震 (E)"}
+{"en": "Snow (S)", "zh": "雪荷载 (S)"}
+{"en": "Other", "zh": "其他"}
+{"en": "Analysis (time history / pushover / harmonic)", "zh": "分析（时程/推覆/谐响应）"}
+{"en": "Add / Envelope (max, min, absmax) / ABS / SRSS, combinations of combinations; terms in the Load panel; code auto generation GB 50068 / ASCE 7 in Analysis › Auto Load Combinations (partial factors)", "zh": "叠加/包络（最大、最小、绝对最大）/ABS/SRSS、组合的组合；组合项在荷载面板；规范自动生成 GB 50068 / ASCE 7 见分析 › 自动荷载组合（系数部分核实）"}
+{"en": "CSV export of disp/vel/accel histories + base shear; no concurrent / beam force tables (partial)", "zh": "位移/速度/加速度时程 + 基底剪力 CSV 导出；无并发/梁内力表（部分实现）"}
+{"en": "GB 50011 equivalent lateral force generator (αmax/Tg/ζ editable, partial); no full seismic data generation", "zh": "GB 50011 底部剪力法生成器（αmax/Tg/ζ 可编辑，部分核实）；无完整地震数据生成"}
+{"en": "JTG lane load 公路-I/II级 + 550 kN vehicle, user lane load (q, P, P-shear) and user axle train; HL-93 / EN LM1 / AS 5100 presets via Vehicle Library (partial, secondary values); no variable spacing / fatigue vehicles", "zh": "JTG 车道荷载公路-I/II级 + 550 kN 车辆、用户车道荷载（q、P、P-剪力）与用户轴列；HL-93 / EN LM1 / AS 5100 预设见车辆库（部分核实，二手数值）；无变轴距/疲劳车辆"}
+{"en": "Newmark-β direct (Rayleigh) or modal superposition, ground acceleration synthetic / imported CSV-txt record, histories + base shear, X-Y plot + CSV; linear only, no dynamic nodal loads / multiple support (partial)", "zh": "Newmark-β 直接积分（Rayleigh）或振型叠加，地面加速度合成波/导入 CSV-txt 记录，时程 + 基底剪力，X-Y 图 + CSV；仅线性，无动力节点荷载/多点激励（部分实现）"}
+{"en": "X-Y capacity curve plot (partial)", "zh": "X-Y 能力曲线图（部分实现）"}
+{"en": "X-Y displacement history plot in the dialog (partial)", "zh": "对话框内 X-Y 位移时程图（部分实现）"}
+{"en": "X/Y/Z ground acceleration, dt/duration/PGA editable (partial)", "zh": "X/Y/Z 地面加速度，dt/时长/PGA 可编辑（部分实现）"}
+{"en": "analysis round: GB 50009 wind storey forces / GB 50011 seismic ELF as a static case, editable coefficients (partial) (extra)", "zh": "分析轮：GB 50009 风层力 / GB 50011 地震底部剪力生成静力工况，系数可编辑（部分核实）（额外项）"}
+{"en": "analysis round: GB 50068-2018 / ASCE 7 LRFD+ASD from typed cases, editable factors (partial defaults), preview + generate (extra)", "zh": "分析轮：按工况类型生成 GB 50068-2018 / ASCE 7 LRFD+ASD 组合，系数可编辑（默认值部分核实），预览 + 生成（额外项）"}
+{"en": "analysis round: HL-93 / EN 1991-2 LM1 / AS 5100 SM1600 presets into the moving-load library, editable after insertion (partial) (extra)", "zh": "分析轮：HL-93 / EN 1991-2 LM1 / AS 5100 SM1600 预设加入移动荷载库，插入后可编辑（部分核实）（额外项）"}
+{"en": "analysis round: Newmark-β / modal, synthetic or imported record, plot + CSV (partial: linear only)", "zh": "分析轮：Newmark-β/振型叠加，合成或导入记录，曲线图 + CSV（部分实现：仅线性）"}
+{"en": "analysis round: modal steady-state sweep, amplitude/phase, resonance detection, plot + CSV (extra)", "zh": "分析轮：振型稳态扫频，幅值/相位，共振识别，曲线图 + CSV（额外项）"}
+{"en": "bilinear backbone My/Mu/θy/θu editable, partial defaults, no FEMA 356 table", "zh": "双线性骨架 My/Mu/θy/θu 可编辑，默认值部分核实，无 FEMA 356 表"}
+{"en": "capacity curve + capacity/demand spectrum plot in the dialog (partial)", "zh": "对话框内能力曲线 + 能力/需求谱图（部分实现）"}
+{"en": "displacement-controlled lumped-hinge Newton, capacity curve, hinge sequence, ATC-40 style performance point (partial)", "zh": "位移控制集中铰 Newton 迭代，能力曲线，出铰顺序，ATC-40 式性能点（部分实现）"}
+{"en": "hinge formation sequence listed in the dialog + CSV (partial)", "zh": "对话框列出出铰顺序 + CSV（部分实现）"}
+{"en": "hinge sequence in the pushover CSV export (partial)", "zh": "出铰顺序在推覆 CSV 导出中（部分实现）"}
+{"en": "mass×height or uniform lateral pattern + gravity preload (partial)", "zh": "质量×高度或均匀侧向模式 + 重力预载（部分实现）"}
+{"en": "output-node histories in the Time History dialog plot + CSV (partial)", "zh": "输出节点时程在时程对话框曲线图 + CSV（部分实现）"}
+{"en": "synthetic record generator + record file import with PGA scaling; no function library (partial)", "zh": "合成记录生成 + 记录文件导入与 PGA 缩放；无函数库（部分实现）"}
+{"en": "target displacement / steps / direction / pattern / gravity case in the Pushover dialog (partial)", "zh": "目标位移/步数/方向/模式/重力工况在推覆对话框（部分实现）"}
+{"en": "time-history result CSV (disp/vel/accel + base shear); no dynamic nodal load table (partial)", "zh": "时程结果 CSV（位移/速度/加速度 + 基底剪力）；无动力节点荷载表（部分实现）"}
+{"en": "ASCE live factor with W/E", "zh": "ASCE 风/地震组合活载系数"}
+{"en": "Accel amplitude (m/s²)", "zh": "加速度幅值 (m/s²)"}
+{"en": "Control node (0 = top)", "zh": "控制节点（0 = 顶层）"}
+{"en": "Damping ratio ζ", "zh": "阻尼比 ζ"}
+{"en": "Demand Ca (partial)", "zh": "需求 Ca（部分核实）"}
+{"en": "Demand Cv (partial)", "zh": "需求 Cv（部分核实）"}
+{"en": "Duration (s)", "zh": "时长 (s)"}
+{"en": "Equivalent weight factor", "zh": "等效重力系数"}
+{"en": "Frequency points", "zh": "频率点数"}
+{"en": "GB seismic γEh", "zh": "GB 地震 γEh"}
+{"en": "GB seismic γG", "zh": "GB 地震 γG"}
+{"en": "GB seismic ψ", "zh": "GB 地震 ψ"}
+{"en": "GB γG favourable", "zh": "GB γG 有利"}
+{"en": "GB γG", "zh": "GB γG"}
+{"en": "GB γQ", "zh": "GB γQ"}
+{"en": "GB ψc live", "zh": "GB ψc 活载"}
+{"en": "GB ψc snow", "zh": "GB ψc 雪载"}
+{"en": "GB ψc wind", "zh": "GB ψc 风载"}
+{"en": "Height exponent k", "zh": "高度指数 k"}
+{"en": "Loaded width (m)", "zh": "受荷宽度 (m)"}
+{"en": "Modes (modal)", "zh": "振型数（振型法）"}
+{"en": "Modes", "zh": "振型数"}
+{"en": "Newmark β", "zh": "Newmark β"}
+{"en": "Newmark γ", "zh": "Newmark γ"}
+{"en": "Output node (0 = top)", "zh": "输出节点（0 = 顶层）"}
+{"en": "PGA (m/s²)", "zh": "PGA (m/s²)"}
+{"en": "Steps", "zh": "步数"}
+{"en": "T1 (s, 0 = modal)", "zh": "T1 (s，0 = 振型)"}
+{"en": "Target displacement (m)", "zh": "目标位移 (m)"}
+{"en": "Tg (s)", "zh": "Tg (s)"}
+{"en": "Ultimate moment Mu (kN·m, 0 = 1.1My)", "zh": "极限弯矩 Mu (kN·m，0 = 1.1My)"}
+{"en": "Yield moment My (kN·m)", "zh": "屈服弯矩 My (kN·m)"}
+{"en": "dt (s)", "zh": "dt (s)"}
+{"en": "f max (Hz)", "zh": "f 上限 (Hz)"}
+{"en": "f min (Hz)", "zh": "f 下限 (Hz)"}
+{"en": "w0 (kN/m²)", "zh": "w0 (kN/m²)"}
+{"en": "αmax", "zh": "αmax"}
+{"en": "βz gust", "zh": "βz 风振"}
+{"en": "θu (rad)", "zh": "θu (rad)"}
+{"en": "θy (rad)", "zh": "θy (rad)"}
+{"en": "μs shape", "zh": "μs 体型"}
+{"en": "μz exponent", "zh": "μz 指数"}
+{"en": "No analysis result — run the analysis", "zh": "尚无分析结果——请先运行分析"}

@@ -149,6 +149,7 @@ impl ViewportApp {
             timber: Default::default(),
             connections: Default::default(),
             io: Default::default(),
+            analysis_round: Default::default(),
             p10: Default::default(),
             p10b: Default::default(),
             general: Default::default(),
