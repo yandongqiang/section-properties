@@ -23,6 +23,7 @@
 //! dump_nx_feature_map -- --ignored`.
 
 pub mod batch;
+pub mod concrete;
 pub mod general;
 pub mod p10;
 pub mod p10b;

@@ -66,6 +66,7 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::Stage(_)
             | Command::Psc(_)
             | Command::Steel(_)
+            | Command::Concrete(_)
             | Command::Cable(_)
             | Command::General(_)
             | Command::Plate(
@@ -174,7 +175,9 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.p9.draft = None;
     app.p9.report = None;
     app.steel.draft = None;
+    app.concrete.draft = None;
     app.steel.report = None;
+    app.concrete.report = None;
     app.p10.draft = None;
     app.p10b.backward_open = false;
     app.p10b.tuning = None;
@@ -252,7 +255,9 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.p9.draft.is_some()
         || app.p9.report.is_some()
         || app.steel.draft.is_some()
+        || app.concrete.draft.is_some()
         || app.steel.report.is_some()
+        || app.concrete.report.is_some()
         || app.p10.draft.is_some()
         || app.p10b.backward_open
         || app.p10b.tuning.is_some()

@@ -362,10 +362,13 @@ pub enum TableKind {
     /// Steel design (GB 50017) tables.
     SteelDesign,
     SteelResult,
+    /// RC design (GB 50010) tables.
+    ConcreteDesign,
+    ConcreteResult,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 63] = [
+    pub const ALL: [TableKind; 65] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -429,6 +432,8 @@ impl TableKind {
         TableKind::CableTuning,
         TableKind::SteelDesign,
         TableKind::SteelResult,
+        TableKind::ConcreteDesign,
+        TableKind::ConcreteResult,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -459,6 +464,7 @@ impl TableKind {
                 | TableKind::BackwardResidual
                 | TableKind::CableTuning
                 | TableKind::SteelResult
+                | TableKind::ConcreteResult
         )
     }
 
@@ -527,6 +533,8 @@ impl TableKind {
             TableKind::CableTuning => "Cable Force Tuning Table",
             TableKind::SteelDesign => "Steel Design Table",
             TableKind::SteelResult => "Steel Design Result Table",
+            TableKind::ConcreteDesign => "Concrete Design Table",
+            TableKind::ConcreteResult => "Concrete Design Result Table",
         }
     }
 }
@@ -694,9 +702,11 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::BackwardCamber
         | TableKind::BackwardResidual
         | TableKind::CableTuning
-        | TableKind::SteelResult => (Vec::new(), Vec::new()),
+        | TableKind::SteelResult
+        | TableKind::ConcreteResult => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::SteelDesign => super::steel::model_rows(model),
+        TableKind::ConcreteDesign => super::concrete::model_rows(model),
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup
         | TableKind::CsStage
