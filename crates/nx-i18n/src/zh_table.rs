@@ -2,6 +2,99 @@
 // Review data: docs/i18n/zh/*.jsonl; regenerate instead of editing by hand.
 
 pub(super) static ZH: &[(&str, &str)] = &[
+    ("Import MGT/MCT File", "导入 MGT/MCT 文件"),
+    ("Export MGT File", "导出 MGT 文件"),
+    ("Import DXF File", "导入 DXF 文件"),
+    ("Export DXF File", "导出 DXF 文件"),
+    ("Export IFC File", "导出 IFC 文件"),
+    ("Results CSV Export", "结果 CSV 导出"),
+    (
+        "Print Result / Excel Report (CSV)",
+        "打印结果 / Excel 报告（CSV）",
+    ),
+    ("MGT/MCT File", "MGT/MCT 文件"),
+    ("Execute", "执行"),
+    ("Export CSV", "导出 CSV"),
+    ("Browse…", "浏览…"),
+    ("File path", "文件路径"),
+    ("merge", "合并"),
+    ("replace", "替换"),
+    ("Beam forces", "梁内力"),
+    ("Beam stress", "梁应力"),
+    ("Combination envelope", "组合包络"),
+    ("Concrete (GB 50010)", "混凝土（GB 50010）"),
+    ("Connections", "连接"),
+    ("Deformed scale", "变形放大系数"),
+    ("Design results", "设计结果"),
+    ("Include deformed shape layer", "包含变形图图层"),
+    ("Merge into current model", "合并到当前模型"),
+    ("Replace current model", "替换当前模型"),
+    (
+        "No analysis result — run the analysis",
+        "无分析结果 — 请先运行分析",
+    ),
+    (
+        "No design results yet — run a design check first",
+        "尚无设计结果 — 请先运行设计验算",
+    ),
+    ("Nothing selected to export", "未选择要导出的内容"),
+    ("Steel (AISC/EC3)", "钢结构（AISC/EC3）"),
+    ("Steel (GB 50017)", "钢结构（GB 50017）"),
+    ("Timber", "木结构"),
+    ("Tab-delimited (TSV)", "制表符分隔（TSV）"),
+    ("UTF-8 BOM (Excel Chinese)", "UTF-8 BOM（Excel 中文）"),
+    (
+        "I confirm — import is one undo step (Ctrl+Z restores)",
+        "我确认 — 导入为一步撤销（Ctrl+Z 可恢复）",
+    ),
+    (
+        "Tick the confirmation first — import replaces or merges the current model",
+        "请先勾选确认 — 导入将替换或合并当前模型",
+    ),
+    (
+        "MIDAS Civil text command subset: units, nodes, materials, VALUE sections, thickness, beam/truss/plate elements, constraints, end releases, static load cases with nodal/beam loads and self weight, load combinations. Partial: the dialect is not yet calibrated against a real Civil NX export (send a sample .mct/.mgt to calibrate); springs/links/stages/tendons/design data are not carried and are reported on export.",
+        "MIDAS Civil 文本命令子集：单位、节点、材料、VALUE 截面、厚度、梁/桁架/板单元、约束、端部释放、静力荷载工况（节点/梁荷载与自重）、荷载组合。部分实现：该方言尚未用真实 Civil NX 导出的文件校准（发一个 .mct/.mgt 样例即可校准）；弹簧/连接/施工阶段/钢束/设计数据不携带，导出时会报告。",
+    ),
+    (
+        "Whole-model wireframe DXF (metres): POINT nodes, LINE members on BEAMS/TRUSS layers, 3DFACE plates. Import merges line endpoints and gives members steel default properties; supports and loads are not in a wireframe DXF.",
+        "整模型线框 DXF（米）：POINT 节点、BEAMS/TRUSS 图层上的 LINE 构件、3DFACE 板。导入时合并线端点，构件取钢结构默认属性；线框 DXF 不含支座与荷载。",
+    ),
+    (
+        "IFC4 STEP text: project/site/building/storey, beams/columns/members as rectangular-profile extrusions, plates as shell surfaces, material associations. Partial: real profile outlines and property sets are not exported, and the file has not been checked by an external IFC validator.",
+        "IFC4 STEP 文本：项目/场地/建筑/楼层，梁/柱/构件为矩形截面拉伸体，板为壳面，含材料关联。部分实现：不导出真实截面轮廓与属性集，文件未经外部 IFC 校验器检查。",
+    ),
+    (
+        "Analysis results as CSV/TSV for Excel (SI units in headers). Print / Print Preview stay placeholders; this is the Excel-report path. Beam stress is an extreme-fibre estimate (partial).",
+        "分析结果导出为 Excel 用的 CSV/TSV（表头标注 SI 单位）。打印/打印预览仍为占位；这是 Excel 报告路径。梁应力为边缘纤维估算（部分实现）。",
+    ),
+    (
+        "Paste MCT commands and execute them on the current model (same parser as Import; later records override earlier supports/loads). The whole execution is one undo step. Partial: same subset as MGT import.",
+        "粘贴 MCT 命令并在当前模型上执行（与导入同一解析器；后面的记录覆盖先前的支座/荷载）。整个执行为一步撤销。部分实现：与 MGT 导入同一子集。",
+    ),
+    (
+        "MGT/MCT text command subset (units/nodes/materials/VALUE sections/elements/constraints/loads/combinations) and wireframe DXF; replace or merge with confirmation, one undo step. Partial: MGT dialect not yet calibrated against a real Civil NX export; MXT and other Civil import formats not supported",
+        "MGT/MCT 文本命令子集（单位/节点/材料/VALUE 截面/单元/约束/荷载/组合）与线框 DXF；替换或合并需确认，一步撤销。部分实现：MGT 方言尚未用真实 Civil NX 导出文件校准；不支持 MXT 等其他 Civil 导入格式",
+    ),
+    (
+        "Gen MGT (subset, partial dialect), whole-model wireframe DXF with optional deformed layer, IFC4 STEP (rectangular profiles, no property sets, no external validator). MXT and Frame Section for Solid/Plate not supported",
+        "生成 MGT（子集，方言部分实现）、整模型线框 DXF（可选变形图层）、IFC4 STEP（矩形截面，无属性集，未经外部校验）。不支持 MXT 与实体/板框架截面",
+    ),
+    (
+        "CSV/TSV Excel report (displacements/reactions/beam forces/stress estimate/combination envelope/design results, UTF-8 BOM option); no xlsx, no print pipeline",
+        "CSV/TSV Excel 报告（位移/反力/梁内力/应力估算/组合包络/设计结果，可选 UTF-8 BOM）；无 xlsx，无打印管线",
+    ),
+    (
+        "steel/concrete/AISC-EC3/timber/connection result tables (virtualised Table window) + CSV/TSV export; PSC design tables are separate",
+        "钢/混凝土/AISC-EC3/木/连接设计结果表（表格窗口虚拟滚动）+ CSV/TSV 导出；PSC 设计表另行提供",
+    ),
+    (
+        "paste-and-execute MCT commands on the current model (same parser as MGT import, later records win, one undo step); partial subset",
+        "粘贴 MCT 命令并在当前模型上执行（与 MGT 导入同一解析器，后记录覆盖，一步撤销）；部分子集",
+    ),
+    (
+        "extra (not a Civil NX command): displacements/reactions/beam forces/stress estimate/combination envelope/design results as CSV/TSV with UTF-8 BOM option",
+        "额外功能（非 Civil NX 命令）：位移/反力/梁内力/应力估算/组合包络/设计结果导出 CSV/TSV，可选 UTF-8 BOM",
+    ),
     (
         "GB 50005-2017 or EN 1995-1-1 (Eurocode 5); EC5 service class, load-duration class and kmod/kdef (Tables 3.1/3.2) with override; every coefficient editable with code default, reset and verification status. GB φ defaults to the verified GB 50005-2017 §5.1.4 form (Table 5.1.4 ac/bc/cc/β/Ek÷fck by material category, printed standard pp.32–33); 2003 segmented form selectable; Ek/fck for dimension/import and glulam is Appendix E (partial)",
         "GB 50005-2017 或 EN 1995-1-1（欧洲规范 5）；EC5 使用等级、荷载持续时间等级与 kmod/kdef（表 3.1/3.2）可覆盖；全部系数可编辑，带规范默认值、重置与核实状态。GB φ 默认采用已核实的 GB 50005-2017 §5.1.4 形式（表 5.1.4 按材料类别的 ac/bc/cc/β/Ek÷fck，规范原文第 32–33 页）；2003 分段式可切换；规格材/胶合木 Ek/fck 按附录 E（partial）",

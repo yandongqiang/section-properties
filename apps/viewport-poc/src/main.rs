@@ -197,6 +197,8 @@ struct ViewportApp {
     timber: ui::nx::timber::TimberState,
     /// Connection design (GB 50017 Ch. 11 / AISC J) windows and results.
     connections: ui::nx::connections::ConnState,
+    /// Import/export, results output and MCT shell windows.
+    io: ui::nx::io::IoState,
     /// Civil NX P10 cable / cable-bridge windows and the cable force overlay.
     p10: ui::nx::p10::P10State,
     p10b: ui::nx::p10b::P10bState,
@@ -452,6 +454,7 @@ impl eframe::App for ViewportApp {
         ui::nx::steel_intl::show_windows(self, ctx);
         ui::nx::timber::show_windows(self, ctx);
         ui::nx::connections::show_windows(self, ctx);
+        ui::nx::io::show_windows(self, ctx);
         ui::nx::p10::show_windows(self, ctx);
         ui::nx::p10b::show_windows(self, ctx);
         ui::nx::general::show_windows(self, ctx);
@@ -726,6 +729,8 @@ fn main() -> eframe::Result {
             ui::nx::timber::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::connections::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::io::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::p10::apply_demo(&mut app);
             #[cfg(debug_assertions)]
