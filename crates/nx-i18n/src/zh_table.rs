@@ -2,6 +2,50 @@
 // Review data: docs/i18n/zh/*.jsonl; regenerate instead of editing by hand.
 
 pub(super) static ZH: &[(&str, &str)] = &[
+    (
+        "GB 50005-2017 or EN 1995-1-1 (Eurocode 5); EC5 service class, load-duration class and kmod/kdef (Tables 3.1/3.2) with override; every coefficient editable with code default, reset and verification status. GB φ defaults to the verified GB 50005-2017 §5.1.4 form (Table 5.1.4 ac/bc/cc/β/Ek÷fck by material category, printed standard pp.32–33); 2003 segmented form selectable; Ek/fck for dimension/import and glulam is Appendix E (partial)",
+        "GB 50005-2017 或 EN 1995-1-1（欧洲规范 5）；EC5 使用等级、荷载持续时间等级与 kmod/kdef（表 3.1/3.2）可覆盖；全部系数可编辑，带规范默认值、重置与核实状态。GB φ 默认采用已核实的 GB 50005-2017 §5.1.4 形式（表 5.1.4 按材料类别的 ac/bc/cc/β/Ek÷fck，规范原文第 32–33 页）；2003 分段式可切换；规格材/胶合木 Ek/fck 按附录 E（partial）",
+    ),
+    (
+        "Kx/Ky with Table 5.1.5 kl presets, l0x/l0y, Lb, An/A net ratio, Table 5.1.4 material category, §5.1.3 notch kind, slenderness-limit override and exclude flag per member with model defaults and selection copy",
+        "逐构件 Kx/Ky（表 5.1.5 kl 预设）、l0x/l0y、Lb、An/A 净截面比、表 5.1.4 材料类别、§5.1.3 缺口类型、长细比限值覆盖与排除标记，含模型默认值与选择集复制",
+    ),
+    (
+        "GB 50005-2017: axial tension/compression, compression stability φ, bending, beam lateral stability φl (partial), shear, combined tension/compression + bending, slenderness, deflection; EN 1995-1-1: §6.1/§6.2 cross-section, kc column buckling §6.3.2, kcrit LTB §6.3.3, km/kcr/kh, combined §6.2.3/§6.3.2, creep deflection. Timber connections (GB Ch. 6 / EC5 §8), tapered/curved beams, fire, vibration and seismic design not modelled (deferred)",
+        "GB 50005-2017：轴拉/轴压、轴压稳定 φ、受弯、梁侧向稳定 φl（partial）、抗剪、拉弯/压弯、长细比、挠度；EN 1995-1-1：§6.1/§6.2 截面、kc 柱屈曲 §6.3.2、kcrit 侧扭 §6.3.3、km/kcr/kh、组合 §6.2.3/§6.3.2、徐变挠度。木结构连接（GB 第 6 章 / EC5 §8）、变截面/弧形梁、防火、振动与抗震设计未建模（延后）",
+    ),
+    ("Kx preset (Table 5.1.5 kl)", "Kx 预设（表 5.1.5 kl）"),
+    ("Ky preset (Table 5.1.5 kl)", "Ky 预设（表 5.1.5 kl）"),
+    (
+        "buckling-mode length factor, §5.1.5",
+        "失稳模式长度计算系数，§5.1.5",
+    ),
+    (
+        "Material category (Table 5.1.4)",
+        "构件材料类别（表 5.1.4）",
+    ),
+    ("Auto from grade", "按等级自动"),
+    ("Sawn/log TC15, TC17, TB20", "方木原木 TC15、TC17、TB20"),
+    (
+        "Sawn/log TC11, TC13, TB11-TB17",
+        "方木原木 TC11、TC13、TB11–TB17",
+    ),
+    (
+        "Dimension / imported timber",
+        "规格材、进口方木和进口结构材",
+    ),
+    ("Glued laminated timber", "胶合木"),
+    ("Notch (§5.1.3)", "缺口（§5.1.3）"),
+    ("No notch (A0 = A)", "无缺口（A0 = A）"),
+    ("Notch not at edge (A0 = 0.9A)", "缺口不在边缘（A0 = 0.9A）"),
+    (
+        "Edge notch, symmetric (A0 = An)",
+        "缺口在边缘且对称（A0 = An）",
+    ),
+    (
+        "Edge notch, asymmetric (A0 = An, eccentric)",
+        "缺口在边缘不对称（A0 = An，偏心受压）",
+    ),
     ("Frontal weld length (mm, total)", "正面焊缝长度 (mm，合计)"),
     ("Side weld length (mm, total)", "侧面焊缝长度 (mm，合计)"),
     (

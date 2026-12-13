@@ -78,6 +78,12 @@ pub struct TimberParams {
     pub length: f64,
     /// Slenderness limit override; 0 = coefficient default by kind.
     pub lambda_limit: f64,
+    /// GB material category for Table 5.1.4; None = auto from grade.
+    pub gb_category: Option<GbMaterialCategory>,
+    /// GB §5.1.3 notch kind: 0 none, 1 not at edge (A0 = 0.9A),
+    /// 2 edge symmetric (A0 = An), 3 edge asymmetric (A0 = An,
+    /// eccentric compression).
+    pub notch: u8,
 }
 
 fn check(
@@ -135,6 +141,75 @@ pub const GB_GRADES: &[GbTimberGrade] = &[
     gg("TB20", 20.0, 18.0, 12.0, 2.8, 12_000.0),
 ];
 
+/// GB 50005-2017 Table 5.1.4 material category （构件材料）.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GbMaterialCategory {
+    /// 方木原木 TC15、TC17、TB20.
+    SawnLogHigh,
+    /// 方木原木 TC11、TC13、TB11、TB13、TB15、TB17.
+    SawnLogLow,
+    /// 规格材、进口方木和进口结构材.
+    DimensionImport,
+    /// 胶合木.
+    Glulam,
+}
+
+impl GbMaterialCategory {
+    pub const ALL: [GbMaterialCategory; 4] = [
+        GbMaterialCategory::SawnLogHigh,
+        GbMaterialCategory::SawnLogLow,
+        GbMaterialCategory::DimensionImport,
+        GbMaterialCategory::Glulam,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            GbMaterialCategory::SawnLogHigh => "Sawn/log TC15, TC17, TB20",
+            GbMaterialCategory::SawnLogLow => "Sawn/log TC11, TC13, TB11-TB17",
+            GbMaterialCategory::DimensionImport => "Dimension / imported timber",
+            GbMaterialCategory::Glulam => "Glued laminated timber",
+        }
+    }
+    pub fn from_u8(v: u8) -> Option<GbMaterialCategory> {
+        GbMaterialCategory::ALL
+            .get((v as usize).checked_sub(1)?)
+            .copied()
+    }
+    /// Table 5.1.4 row: (ac, bc, cc, β, Ek/fck).  Ek/fck is None for
+    /// dimension/import and glulam (Appendix E — not yet verified).
+    pub fn table_5_1_4(self) -> (f64, f64, f64, f64, Option<f64>) {
+        match self {
+            GbMaterialCategory::SawnLogHigh => (0.92, 1.96, 4.13, 1.00, Some(330.0)),
+            GbMaterialCategory::SawnLogLow => (0.95, 1.43, 5.28, 1.00, Some(300.0)),
+            GbMaterialCategory::DimensionImport => (0.88, 2.44, 3.68, 1.03, None),
+            GbMaterialCategory::Glulam => (0.91, 3.69, 3.45, 1.05, None),
+        }
+    }
+}
+
+/// Material category auto-selected from a GB grade name (Table 5.1.4
+/// sawn/log groups); unknown grades fall back to the low group.
+pub fn gb_category_for_grade(name: &str) -> GbMaterialCategory {
+    match name {
+        "TC15" | "TC17" | "TB20" => GbMaterialCategory::SawnLogHigh,
+        _ => GbMaterialCategory::SawnLogLow,
+    }
+}
+
+/// GB 50005-2017 Table 5.1.5 length factor kl by buckling mode
+/// (six modes as printed, p.33).
+pub const GB_KL_PRESETS: [f64; 6] = [0.65, 0.8, 1.2, 1.0, 2.1, 2.4];
+
+/// §5.1.3 notch area ratio A0/A: 0 none → 1, 1 notch not at edge →
+/// 0.9, 2/3 edge notch (symmetric/asymmetric) → An/A = net_ratio.
+/// Bolt holes may be ignored for stability (item 5).
+pub fn gb_notch_a0_ratio(notch: u8, net_ratio: f64) -> f64 {
+    match notch {
+        1 => 0.9,
+        2 | 3 => net_ratio,
+        _ => 1.0,
+    }
+}
+
 pub fn gb_grade(name: &str) -> Option<&'static GbTimberGrade> {
     GB_GRADES.iter().find(|g| g.name == name)
 }
@@ -156,17 +231,19 @@ pub struct GbCoefficients {
     pub phi_den: f64,
     /// φ formula numerator for λ > knee (3000/λ²).
     pub phi_num: f64,
-    /// φ formula form: 0 = GB 50005-2003 segmented form (default,
-    /// conservative, coefficients verified-secondary); 1 = GB
-    /// 50005-2017 a/b segmented form (a/b defaults adapted from a
-    /// provincial glulam standard — partial, verify before use).
+    /// φ formula form: 1 = GB 50005-2017 §5.1.4 (default, verified);
+    /// 0 = GB 50005-2003 segmented form (comparison).
     pub phi_form: f64,
-    /// 2017-form coefficient a: φ = a·π²E05/(λ²fc) for λ > λp.
-    pub phi_a: f64,
-    /// 2017-form coefficient b: φ = 1/(1+λ²fc/(b·π²E05)) for λ ≤ λp.
-    pub phi_b: f64,
-    /// E05 = e05_ratio × E for the 2017 φ form.
-    pub e05_ratio: f64,
+    /// Table 5.1.4 coefficient overrides; 0 = table value of the
+    /// member's material category.
+    pub phi_ac: f64,
+    pub phi_bc: f64,
+    pub phi_cc: f64,
+    /// Shear-deformation factor β override; 0 = table value.
+    pub phi_beta: f64,
+    /// Ek/fck override; 0 = table value (规格材/胶合木: Appendix E,
+    /// default 300 here — partial for that ratio only).
+    pub phi_ek_fck: f64,
     /// φl constants (adapted form, partial): λm = phi_l_m·√(1.05E/fm),
     /// φl = phi_l_a·E/(λB²fm) above λm, 1/(1+λB²fm/(phi_l_b·E)) below.
     pub phi_l_m: f64,
@@ -192,10 +269,12 @@ impl Default for GbCoefficients {
             phi_knee: 75.0,
             phi_den: 80.0,
             phi_num: 3000.0,
-            phi_form: 0.0,
-            phi_a: 0.96,
-            phi_b: 3.87,
-            e05_ratio: 0.67,
+            phi_form: 1.0,
+            phi_ac: 0.0,
+            phi_bc: 0.0,
+            phi_cc: 0.0,
+            phi_beta: 0.0,
+            phi_ek_fck: 0.0,
             phi_l_m: 0.9,
             phi_l_a: 0.74,
             phi_l_b: 5.15,
@@ -270,35 +349,51 @@ impl GbCoefficients {
             ),
             p(
                 "phi_form",
-                "φ 公式形式（0=2003分段，1=2017 a/b）",
+                "φ 公式形式（1=2017 §5.1.4，0=2003分段）",
                 "",
                 d.phi_form,
-                Partial,
-                "GB 50005-2017 a/b/c coefficients not verified from printed standard; 2003 form is the conservative default",
+                Verified,
+                "GB 50005-2017 §5.1.4 formulas 5.1.4-1…-4 (printed standard pp.32–33)",
             ),
             p(
-                "phi_a",
-                "φ 系数 a（2017 形式）",
+                "phi_ac",
+                "φ 系数 ac 覆盖（0=表5.1.4）",
                 "",
-                d.phi_a,
-                Partial,
-                "Adapted from DB32/T 3914 glulam values — verify against GB 50005-2017",
+                d.phi_ac,
+                Verified,
+                "GB 50005-2017 Table 5.1.4 by material category",
             ),
             p(
-                "phi_b",
-                "φ 系数 b（2017 形式）",
+                "phi_bc",
+                "φ 系数 bc 覆盖（0=表5.1.4）",
                 "",
-                d.phi_b,
-                Partial,
-                "Adapted from DB32/T 3914 glulam values — verify against GB 50005-2017",
+                d.phi_bc,
+                Verified,
+                "GB 50005-2017 Table 5.1.4 by material category",
             ),
             p(
-                "e05_ratio",
-                "E05/E 比值（2017 φ 形式）",
+                "phi_cc",
+                "φ 系数 cc 覆盖（0=表5.1.4）",
                 "",
-                d.e05_ratio,
+                d.phi_cc,
+                Verified,
+                "GB 50005-2017 Table 5.1.4 by material category",
+            ),
+            p(
+                "phi_beta",
+                "剪切变形相关系数 β 覆盖（0=表5.1.4）",
+                "",
+                d.phi_beta,
+                Verified,
+                "GB 50005-2017 Table 5.1.4 (1.00 sawn/log, 1.03 dimension/import, 1.05 glulam)",
+            ),
+            p(
+                "phi_ek_fck",
+                "Ek/fck 覆盖（0=表5.1.4）",
+                "",
+                d.phi_ek_fck,
                 Partial,
-                "5th-percentile modulus ratio (user value)",
+                "GB 50005-2017 Table 5.1.4: 330 (TC15/TC17/TB20), 300 (other sawn/log); dimension/import and glulam per Appendix E (default 300, partial)",
             ),
             p(
                 "phi_l_m",
@@ -365,29 +460,53 @@ impl GbCoefficients {
     }
 }
 
-/// GB axial-compression stability coefficient φ(λ).  Form 0
-/// (default): GB 50005-2003 segmented form.  Form 1: GB 50005-2017
-/// a/b segmented form with λp = c·√(E05/fc), c = π√(ab/(b−a))
-/// (coefficients partial — see [`GbCoefficients`]).
-pub fn gb_phi(lambda: f64, fc: f64, e: f64, c: &GbCoefficients) -> f64 {
-    if c.phi_form >= 0.5 {
-        let e05 = c.e05_ratio * e;
-        if fc <= 0.0 || e05 <= 0.0 {
-            return 0.0;
-        }
-        let (a, b) = (c.phi_a, c.phi_b);
-        let cc = std::f64::consts::PI * (a * b / (b - a).max(1e-9)).sqrt();
-        let lam_p = cc * (e05 / fc).sqrt();
-        if lambda > lam_p {
-            (a * std::f64::consts::PI.powi(2) * e05 / (lambda * lambda * fc)).min(1.0)
+/// GB axial-compression stability coefficient φ(λ).
+/// Default form 1: GB 50005-2017 §5.1.4 (verified, printed standard
+/// pp.32–33): λc = cc·√(β·Ek/fck) (5.1.4-1); λ > λc:
+/// φ = ac·π²·β·Ek/(λ²·fck) (5.1.4-3); λ ≤ λc:
+/// φ = 1/(1 + λ²·fck/(bc·π²·β·Ek)) (5.1.4-4), with Table 5.1.4
+/// coefficients of `category` (coefficient overrides in `c` win when
+/// > 0; Ek/fck defaults to 300 where Appendix E applies — partial).
+/// Form 0: GB 50005-2003 segmented form, kept for comparison.
+pub fn gb_phi(lambda: f64, category: GbMaterialCategory, c: &GbCoefficients) -> f64 {
+    if c.phi_form < 0.5 {
+        return if lambda <= c.phi_knee {
+            1.0 / (1.0 + (lambda / c.phi_den).powi(2))
         } else {
-            1.0 / (1.0 + lambda * lambda * fc / (b * std::f64::consts::PI.powi(2) * e05))
-        }
-    } else if lambda <= c.phi_knee {
-        1.0 / (1.0 + (lambda / c.phi_den).powi(2))
-    } else {
-        c.phi_num / (lambda * lambda)
+            c.phi_num / (lambda * lambda)
+        };
     }
+    let (ac, bc, cc, beta, ratio) = gb_phi_coefficients(category, c);
+    let lam_c = cc * (beta * ratio).sqrt();
+    let pi2 = std::f64::consts::PI.powi(2);
+    if lambda > lam_c {
+        (ac * pi2 * beta * ratio / (lambda * lambda)).min(1.0)
+    } else {
+        1.0 / (1.0 + lambda * lambda / (bc * pi2 * beta * ratio))
+    }
+}
+
+/// Resolved §5.1.4 coefficients (ac, bc, cc, β, Ek/fck): Table 5.1.4
+/// row with user overrides applied.
+pub fn gb_phi_coefficients(
+    category: GbMaterialCategory,
+    c: &GbCoefficients,
+) -> (f64, f64, f64, f64, f64) {
+    let (ac, bc, cc, beta, ratio) = category.table_5_1_4();
+    let pick = |over: f64, table: f64| if over > 0.0 { over } else { table };
+    (
+        pick(c.phi_ac, ac),
+        pick(c.phi_bc, bc),
+        pick(c.phi_cc, cc),
+        pick(c.phi_beta, beta),
+        pick(c.phi_ek_fck, ratio.unwrap_or(300.0)),
+    )
+}
+
+/// §5.1.4 critical slenderness λc = cc·√(β·Ek/fck) (5.1.4-1).
+pub fn gb_lambda_c(category: GbMaterialCategory, c: &GbCoefficients) -> f64 {
+    let (_, _, cc, beta, ratio) = gb_phi_coefficients(category, c);
+    cc * (beta * ratio).sqrt()
 }
 
 /// Beam lateral-stability factor φl of a solid rectangular beam
@@ -430,7 +549,16 @@ pub fn gb_check_member(
     let lam_major = par.l0_major / sec.r_major();
     let lam_minor = par.l0_minor / sec.r_minor();
     let lam = lam_major.max(lam_minor);
-    let phi = gb_phi(lam, fc, grade.e, c);
+    let category = par
+        .gb_category
+        .unwrap_or_else(|| gb_category_for_grade(grade.name));
+    let phi = gb_phi(lam, category, c);
+    // §5.1.3 notch area A0 for the stability check.
+    let a0 = sec.a * gb_notch_a0_ratio(par.notch, sec.a_net / sec.a);
+    if par.notch == 3 {
+        warnings
+            .push("asymmetric edge notch: §5.1.3 requires eccentric-compression check (partial)");
+    }
     // Axial strength.
     if n >= 0.0 {
         checks.push(check(
@@ -455,11 +583,17 @@ pub fn gb_check_member(
         checks.push(check(
             "gb50005.buckling",
             "Axial compression stability",
-            "§5.1",
+            "§5.1.4",
             1,
-            -n / (phi * sec.a),
+            -n / (phi * a0),
             fc,
-            vec![("λ", lam), ("φ", phi), ("fc", fc)],
+            vec![
+                ("λ", lam),
+                ("λc", gb_lambda_c(category, c)),
+                ("φ", phi),
+                ("A0/A", a0 / sec.a),
+                ("fc", fc),
+            ],
         ));
     }
     // Bending strength (major + minor, linear sum — partial for
@@ -543,7 +677,7 @@ pub fn gb_check_member(
             let k0 = (-n) * e0 / denom;
             let phi_m = (1.0 - k).powi(2) * (1.0 - k0);
             let stab = if phi_m > 0.0 {
-                -n / (phi * phi_m * sec.a * fc)
+                -n / (phi * phi_m * a0 * fc)
             } else {
                 f64::INFINITY
             };
@@ -556,14 +690,14 @@ pub fn gb_check_member(
                 vec![("φ", phi), ("φm", phi_m), ("k", k)],
             ));
             // Out of plane: N/(φy·A·fc) + (M/(φl·W·fm))² ≤ 1.
-            let phi_y = gb_phi(lam_minor, fc, grade.e, c);
+            let phi_y = gb_phi(lam_minor, category, c);
             let phi_l = if sec.round {
                 1.0
             } else {
                 gb_phi_l(sec, par.lb, fm, grade.e, c)
             };
             let oop =
-                -n / (phi_y * sec.a * fc) + (f.m_major.abs() / (phi_l * sec.s_major * fm)).powi(2);
+                -n / (phi_y * a0 * fc) + (f.m_major.abs() / (phi_l * sec.s_major * fm)).powi(2);
             checks.push(MemberCheck::interaction(
                 "gb50005.combined_out_of_plane",
                 "Compression + bending (out of plane)",

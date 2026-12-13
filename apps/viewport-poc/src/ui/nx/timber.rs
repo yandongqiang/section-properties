@@ -91,10 +91,12 @@ fn en_label(key: &str) -> &str {
         "phi_knee" => "φ formula knee slenderness (2003 form)",
         "phi_den" => "φ formula constant, 1/(1+(λ/80)²)",
         "phi_num" => "φ formula constant, 3000/λ²",
-        "phi_form" => "φ formula form (0 = 2003 segmented, 1 = 2017 a/b)",
-        "phi_a" => "φ coefficient a (2017 form)",
-        "phi_b" => "φ coefficient b (2017 form)",
-        "e05_ratio" => "E05/E ratio (2017 φ form)",
+        "phi_form" => "φ formula form (1 = 2017 §5.1.4, 0 = 2003 segmented)",
+        "phi_ac" => "φ coefficient ac override (0 = Table 5.1.4)",
+        "phi_bc" => "φ coefficient bc override (0 = Table 5.1.4)",
+        "phi_cc" => "φ coefficient cc override (0 = Table 5.1.4)",
+        "phi_beta" => "Shear-deformation factor β override (0 = Table 5.1.4)",
+        "phi_ek_fck" => "Ek/fck override (0 = Table 5.1.4 / Appendix E)",
         "phi_l_m" => "φl knee coefficient (beam lateral stability)",
         "phi_l_a" => "φl coefficient, λB > λm",
         "phi_l_b" => "φl coefficient, λB ≤ λm",
@@ -677,6 +679,48 @@ fn member_ui(ui: &mut egui::Ui, d: &mut TimberDraft, model: &EditModel, sel: &[u
         0.0,
         "per-member λ limit override",
     );
+    // GB Table 5.1.5 kl presets feeding Kx / Ky.
+    for (label, k) in [
+        ("Kx preset (Table 5.1.5 kl)", &mut p.kx),
+        ("Ky preset (Table 5.1.5 kl)", &mut p.ky),
+    ] {
+        theme::form_row(ui, lw, tr(label), |ui| {
+            egui::ComboBox::from_id_salt(label)
+                .selected_text(trs(format!("kl = {}", fmt_num(*k))))
+                .show_ui(ui, |ui| {
+                    for kl in timber::GB_KL_PRESETS {
+                        ui.selectable_value(k, kl, trs(format!("kl = {}", fmt_num(kl))));
+                    }
+                });
+            ui.label(theme::small(tr("buckling-mode length factor, §5.1.5")));
+        });
+    }
+    theme::form_row(ui, lw, tr("Material category (Table 5.1.4)"), |ui| {
+        let cur = timber::GbMaterialCategory::from_u8(p.gb_category);
+        egui::ComboBox::from_id_salt("timber_gb_category")
+            .selected_text(tr(cur.map_or("Auto from grade", |c| c.label())))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut p.gb_category, 0, tr("Auto from grade"));
+                for (i, c) in timber::GbMaterialCategory::ALL.iter().enumerate() {
+                    ui.selectable_value(&mut p.gb_category, (i + 1) as u8, tr(c.label()));
+                }
+            });
+    });
+    theme::form_row(ui, lw, tr("Notch (§5.1.3)"), |ui| {
+        const NOTCH: [&str; 4] = [
+            "No notch (A0 = A)",
+            "Notch not at edge (A0 = 0.9A)",
+            "Edge notch, symmetric (A0 = An)",
+            "Edge notch, asymmetric (A0 = An, eccentric)",
+        ];
+        egui::ComboBox::from_id_salt("timber_notch")
+            .selected_text(tr(NOTCH[(p.notch as usize).min(3)]))
+            .show_ui(ui, |ui| {
+                for (i, label) in NOTCH.iter().enumerate() {
+                    ui.selectable_value(&mut p.notch, i as u8, tr(label));
+                }
+            });
+    });
     theme::form_row(ui, lw, tr("Options"), |ui| {
         ui.checkbox(&mut p.exclude, tr("Exclude from timber design"));
     });

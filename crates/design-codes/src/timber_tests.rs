@@ -22,6 +22,8 @@ fn par(l0: f64, lb: f64) -> TimberParams {
         lb,
         length: l0,
         lambda_limit: 0.0,
+        gb_category: None,
+        notch: 0,
     }
 }
 
@@ -42,25 +44,62 @@ fn gb_grade_table_and_phi_curve() {
     );
     assert!(gb_grade("TD20").is_none());
     let c = GbCoefficients::default();
-    // 2003 segmented form: knee continuity near λ=75 (1/(1+(75/80)²)=0.532,
-    // 3000/75²=0.533) and long-column value.
-    assert!((gb_phi(75.0, 12.0, 10_000.0, &c) - 0.5322).abs() < 1e-3);
-    assert!((gb_phi(100.0, 12.0, 10_000.0, &c) - 0.30).abs() < 1e-9);
-    assert!((gb_phi(0.0, 12.0, 10_000.0, &c) - 1.0).abs() < 1e-9);
-    // 2017 a/b form is selectable and monotone decreasing.
-    let c1 = GbCoefficients { phi_form: 1.0, ..c };
-    let (p30, p60, p120) = (
-        gb_phi(30.0, 12.0, 10_000.0, &c1),
-        gb_phi(60.0, 12.0, 10_000.0, &c1),
-        gb_phi(120.0, 12.0, 10_000.0, &c1),
+    // Default is the verified GB 50005-2017 §5.1.4 form.  TC13 is in
+    // the 方木原木 low group: ac=0.95, bc=1.43, cc=5.28, β=1.00,
+    // Ek/fck=300 (Table 5.1.4).  λc = 5.28·√300 = 91.45.
+    let low = GbMaterialCategory::SawnLogLow;
+    assert_eq!(gb_category_for_grade("TC13"), low);
+    assert_eq!(
+        gb_category_for_grade("TB20"),
+        GbMaterialCategory::SawnLogHigh
     );
-    assert!(p30 > p60 && p60 > p120 && p120 > 0.0);
+    assert!((gb_lambda_c(low, &c) - 91.452).abs() < 1e-3);
+    // λ=51.96 ≤ λc: φ = 1/(1+51.96²/(1.43·π²·300)) = 0.6106.
+    assert!((gb_phi(51.9615, low, &c) - 0.6106).abs() < 1e-3);
+    // λ=120 > λc: φ = 0.95·π²·300/120² = 0.1953.
+    assert!((gb_phi(120.0, low, &c) - 0.1953).abs() < 1e-3);
+    assert!((gb_phi(0.0, low, &c) - 1.0).abs() < 1e-9);
+    // Continuity at λc (both branches ≈ 0.3361/0.3363).
+    let lc = gb_lambda_c(low, &c);
+    assert!((gb_phi(lc - 1e-6, low, &c) - gb_phi(lc + 1e-6, low, &c)).abs() < 1e-3);
+    // High group TC15/TC17/TB20: λc = 4.13·√330 = 75.03,
+    // φ(60) = 1/(1+60²/(1.96·π²·330)) = 0.6394.
+    let high = GbMaterialCategory::SawnLogHigh;
+    assert!((gb_lambda_c(high, &c) - 75.025).abs() < 1e-3);
+    assert!((gb_phi(60.0, high, &c) - 0.6394).abs() < 1e-3);
+    // Table 5.1.4 rows transcribed exactly.
+    assert_eq!(
+        GbMaterialCategory::DimensionImport.table_5_1_4(),
+        (0.88, 2.44, 3.68, 1.03, None)
+    );
+    assert_eq!(
+        GbMaterialCategory::Glulam.table_5_1_4(),
+        (0.91, 3.69, 3.45, 1.05, None)
+    );
+    // Coefficient override wins over the table.
+    let co = GbCoefficients {
+        phi_ek_fck: 330.0,
+        ..c
+    };
+    assert!(gb_phi(60.0, low, &co) > gb_phi(60.0, low, &c));
+    // 2003 segmented form remains selectable: knee continuity near
+    // λ=75 (1/(1+(75/80)²)=0.532, 3000/75²=0.533), φ(100)=0.30.
+    let c0 = GbCoefficients { phi_form: 0.0, ..c };
+    assert!((gb_phi(75.0, low, &c0) - 0.5322).abs() < 1e-3);
+    assert!((gb_phi(100.0, low, &c0) - 0.30).abs() < 1e-9);
+    // Table 5.1.5 kl presets and §5.1.3 notch areas.
+    assert_eq!(GB_KL_PRESETS, [0.65, 0.8, 1.2, 1.0, 2.1, 2.4]);
+    assert_eq!(gb_notch_a0_ratio(0, 0.8), 1.0);
+    assert_eq!(gb_notch_a0_ratio(1, 0.8), 0.9);
+    assert_eq!(gb_notch_a0_ratio(2, 0.8), 0.8);
+    assert_eq!(gb_notch_a0_ratio(3, 0.8), 0.8);
 }
 
 #[test]
 fn gb_column_hand_check() {
-    // 200×200 TC13, l0 = 3.0 m: r = 57.74 mm, λ = 51.96,
-    // φ = 1/(1+(51.96/80)²) = 0.7033, Ncap = φ·A·fc = 337.6 kN.
+    // 200×200 TC13, l0 = 3.0 m: r = 57.74 mm, λ = 51.96 ≤ λc=91.45,
+    // φ = 1/(1+51.96²/(1.43·π²·300)) = 0.6106 (2017 §5.1.4),
+    // Ncap = φ·A·fc = 293.1 kN.
     let sec = rect(200.0, 200.0);
     let g = gb_grade("TC13").unwrap();
     let c = GbCoefficients::default();
@@ -69,7 +108,7 @@ fn gb_column_hand_check() {
         ..Default::default()
     };
     let res = gb_check_member(&sec, &par(3000.0, 3000.0), &f, g, &c);
-    assert!((ratio(&res, "gb50005.buckling") - 200.0 / 337.58).abs() < 1e-3);
+    assert!((ratio(&res, "gb50005.buckling") - 200.0 / 293.10).abs() < 1e-3);
     assert!((ratio(&res, "gb50005.compression") - 200e3 / (40_000.0 * 12.0)).abs() < 1e-9);
     assert!((ratio(&res, "gb50005.slenderness") - 51.962 / 120.0).abs() < 1e-3);
 }
@@ -92,7 +131,7 @@ fn gb_beam_and_combined_hand_check() {
     assert!((ratio(&res, "gb50005.shear") - 0.3333).abs() < 1e-3);
     assert!((ratio(&res, "gb50005.ltb") - 0.6838 / 0.9867).abs() < 1e-3);
     // Combined: 200×200, N = −100 kN, M = 10 kN·m, l0 = 3 m.
-    // Strength 0.843, stability (φm form) 0.969 (hand arithmetic).
+    // Strength 0.843, stability (φm form, φ=0.6106) 1.116.
     let sec = rect(200.0, 200.0);
     let f = MemberForces {
         n: -100e3,
@@ -101,7 +140,7 @@ fn gb_beam_and_combined_hand_check() {
     };
     let res = gb_check_member(&sec, &par(3000.0, 3000.0), &f, g, &c);
     assert!((ratio(&res, "gb50005.combined_compression") - 0.8429).abs() < 1e-3);
-    assert!((ratio(&res, "gb50005.combined_stability") - 0.9687).abs() < 1e-3);
+    assert!((ratio(&res, "gb50005.combined_stability") - 1.1157).abs() < 1e-3);
     // Adjustment factors scale capacities.
     let c2 = GbCoefficients {
         adj_environment: 0.9,

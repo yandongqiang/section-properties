@@ -65,9 +65,11 @@ coeff_mirror!(
         phi_den,
         phi_num,
         phi_form,
-        phi_a,
-        phi_b,
-        e05_ratio,
+        phi_ac,
+        phi_bc,
+        phi_cc,
+        phi_beta,
+        phi_ek_fck,
         phi_l_m,
         phi_l_a,
         phi_l_b,
@@ -166,6 +168,12 @@ pub struct TimberMemberParam {
     pub net_ratio: f64,
     /// Slenderness limit override; 0 = coefficient default.
     pub lambda_limit: f64,
+    /// GB Table 5.1.4 material category: 0 = auto from grade,
+    /// 1..4 = GbMaterialCategory::ALL index + 1.
+    pub gb_category: u8,
+    /// GB §5.1.3 notch kind: 0 none, 1 not at edge, 2 edge
+    /// symmetric, 3 edge asymmetric.
+    pub notch: u8,
     pub exclude: bool,
 }
 
@@ -180,6 +188,8 @@ impl Default for TimberMemberParam {
             lb: 0.0,
             net_ratio: 1.0,
             lambda_limit: 0.0,
+            gb_category: 0,
+            notch: 0,
             exclude: false,
         }
     }
@@ -525,12 +535,14 @@ impl TimberResults {
         }
         s.push_str(match data.timber_code() {
             TimberCode::Gb50005 => {
-                "\nNotes: grade design values and adjustment factors are \
-                 partial (reprint sources) — re-check against the printed \
-                 GB 50005-2017. Beam lateral stability φl uses a \
-                 critical-stress form (partial). Timber connections \
-                 (Ch. 6), notches beyond An/A and fire design are not \
-                 modelled in this round.\n"
+                "\nNotes: §5.1.4 stability factor φ (Table 5.1.4, §5.1.5 kl, \
+                 §5.1.3 notch A0) verified against the printed standard; \
+                 Ek/fck for dimension/import and glulam is Appendix E \
+                 (default 300, partial). Grade design values and \
+                 adjustment factors are partial (reprint sources). Beam \
+                 lateral stability φl uses a critical-stress form \
+                 (partial). Timber connections (Ch. 6) and fire design \
+                 are not modelled in this round.\n"
             }
             TimberCode::Ec5 => {
                 "\nNotes: EN 338 class values and kmod/kdef tables are \
@@ -610,6 +622,8 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<TimberResults, Stri
             },
             length: len_mm,
             lambda_limit: par_in.lambda_limit,
+            gb_category: timber::GbMaterialCategory::from_u8(par_in.gb_category),
+            notch: par_in.notch,
         };
         let mut best: HashMap<&'static str, TimberRow> = HashMap::new();
         let mut member_warnings: Vec<String> = Vec::new();
