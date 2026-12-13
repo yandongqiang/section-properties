@@ -70,6 +70,7 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::SteelIntl(_)
             | Command::Timber(_)
             | Command::Connections(_)
+            | Command::Io(_)
             | Command::Cable(_)
             | Command::General(_)
             | Command::Plate(
@@ -182,6 +183,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.steel_intl.draft = None;
     app.timber.draft = None;
     app.connections.draft = None;
+    app.io.draft = None;
     app.steel.report = None;
     app.concrete.report = None;
     app.steel_intl.report = None;
@@ -268,6 +270,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.steel_intl.draft.is_some()
         || app.timber.draft.is_some()
         || app.connections.draft.is_some()
+        || app.io.draft.is_some()
         || app.steel.report.is_some()
         || app.concrete.report.is_some()
         || app.steel_intl.report.is_some()

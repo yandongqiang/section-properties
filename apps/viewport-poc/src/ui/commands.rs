@@ -209,6 +209,8 @@ pub enum Command {
     SteelIntl(super::nx::steel_intl::SteelIntlTool),
     Timber(super::nx::timber::TimberTool),
     Connections(super::nx::connections::ConnTool),
+    /// Import/export, results output, MCT shell (import/export round).
+    Io(super::nx::io::IoTool),
     /// Open a cable / cable-bridge dialog (P10).
     Cable(super::nx::p10::CableTool),
     /// Open a Structure-tab general-structure wizard / tool.
@@ -286,7 +288,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 220] = [
+    pub const ALL: [Command; 229] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -446,6 +448,15 @@ impl Command {
         Command::Connections(super::nx::connections::ConnTool::Definitions),
         Command::Connections(super::nx::connections::ConnTool::Combinations),
         Command::Connections(super::nx::connections::ConnTool::Perform),
+        Command::Io(super::nx::io::IoTool::ImportMgt),
+        Command::Io(super::nx::io::IoTool::ExportMgt),
+        Command::Io(super::nx::io::IoTool::ImportDxf),
+        Command::Io(super::nx::io::IoTool::ExportDxf),
+        Command::Io(super::nx::io::IoTool::ExportIfc),
+        Command::Io(super::nx::io::IoTool::ResultsCsv),
+        Command::Io(super::nx::io::IoTool::DesignTables),
+        Command::Io(super::nx::io::IoTool::ExcelReport),
+        Command::Io(super::nx::io::IoTool::MctShell),
         Command::Cable(super::nx::p10::CableTool::Elements),
         Command::Cable(super::nx::p10::CableTool::Pretension),
         Command::Cable(super::nx::p10::CableTool::Nonlinear),
@@ -583,6 +594,7 @@ impl Command {
             Command::SteelIntl(t) => format!("steel_intl_design.{}", slug(t.label())),
             Command::Timber(t) => format!("timber_design.{}", slug(t.label())),
             Command::Connections(t) => format!("connection_design.{}", slug(t.label())),
+            Command::Io(t) => format!("io.{}", slug(t.label())),
             Command::Cable(t) => format!("cable.{}", slug(t.label())),
             Command::General(t) => format!("structure.{}", slug(t.label())),
             Command::Plate(t) => format!("plate.{}", slug(t.label())),
@@ -687,6 +699,7 @@ impl Command {
             Command::SteelIntl(t) => t.label().into(),
             Command::Timber(t) => t.label().into(),
             Command::Connections(t) => t.label().into(),
+            Command::Io(t) => t.label().into(),
             Command::Cable(t) => t.label().into(),
             Command::General(t) => t.label().into(),
             Command::Plate(t) => t.label().into(),
@@ -778,6 +791,7 @@ impl Command {
             | Command::SteelIntl(_)
             | Command::Timber(_)
             | Command::Connections(_)
+            | Command::Io(_)
             | Command::Cable(_)
             | Command::General(_)
             | Command::Plate(_) => CommandCategory::Edit,
@@ -1074,6 +1088,7 @@ impl ViewportApp {
             Command::SteelIntl(t) => self.open_steel_intl_tool(t),
             Command::Timber(t) => self.open_timber_tool(t),
             Command::Connections(t) => self.open_connection_tool(t),
+            Command::Io(t) => self.open_io_tool(t),
             Command::Cable(t) => self.open_cable_tool(t),
             Command::General(t) => self.open_general_tool(t),
             Command::Plate(t) => self.open_plate_tool(t),

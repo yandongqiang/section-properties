@@ -25,8 +25,11 @@ pub const FILE_MENU: NxTab = tab(
                     done("Save", C::Save),
                     done("Save As", C::SaveAs),
                     todo("Save Current Stage As", 7),
-                    todo("Import", 9),
-                    todo("Export", 9).sub(&[
+                    part("Import", C::Io(Io::ImportMgt), 9, "MGT/MCT text command subset (units/nodes/materials/VALUE sections/elements/constraints/loads/combinations) and wireframe DXF; replace or merge with confirmation, one undo step. Partial: MGT dialect not yet calibrated against a real Civil NX export; MXT and other Civil import formats not supported").sub(&[
+                        "MGT/MCT File",
+                        "AutoCAD DXF File",
+                    ]),
+                    part("Export", C::Io(Io::ExportMgt), 9, "Gen MGT (subset, partial dialect), whole-model wireframe DXF with optional deformed layer, IFC4 STEP (rectangular profiles, no property sets, no external validator). MXT and Frame Section for Solid/Plate not supported").sub(&[
                         "Gen MGT File",
                         "MXT File (for FEA/GTS)",
                         "AutoCAD DXF File",
@@ -892,6 +895,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Analysis Result Tables",
                         &[
+                            done("Results CSV Export", C::Io(Io::ResultsCsv)).note("extra (not a Civil NX command): displacements/reactions/beam forces/stress estimate/combination envelope/design results as CSV/TSV with UTF-8 BOM option"),
                             part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; no stress / concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table (P10: Cable Force table)", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
                         ],
                     ),
@@ -1203,8 +1207,8 @@ pub const TABS: &[NxTab] = &[
                             todo("Fatigue Parameter", 9),
                             todo("Curved Bridge Info.", 9),
                             todo("Deck Overhang Loads", 9),
-                            todo("Print Result/Excel Report", 9),
-                            todo("Design Result Tables", 9),
+                            part("Print Result/Excel Report", C::Io(Io::ExcelReport), 9, "CSV/TSV Excel report (displacements/reactions/beam forces/stress estimate/combination envelope/design results, UTF-8 BOM option); no xlsx, no print pipeline"),
+                            part("Design Result Tables", C::Io(Io::DesignTables), 9, "steel/concrete/AISC-EC3/timber/connection result tables (virtualised Table window) + CSV/TSV export; PSC design tables are separate"),
                         ],
                     ),
                     panel(
@@ -1264,7 +1268,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Apps",
                         &[
-                            todo("MCT Command Shell", 9),
+                            part("MCT Command Shell", C::Io(Io::MctShell), 9, "paste-and-execute MCT commands on the current model (same parser as MGT import, later records win, one undo step); partial subset"),
                             part("General Section Designer", C::SwitchModule(M::Section), 3, "basic parametric shapes only"),
                             part("Sectional Property Calculator", C::SwitchModule(M::Section), 3, "section builder with FEM warping / torsion (section-properties crate)"),
                             todo("Tendon Profile Generator", 9),
@@ -1294,6 +1298,11 @@ pub const TABS: &[NxTab] = &[
 /// Drop-down sub-entries that run a command: `(parent item, sub label,
 /// command)`.  Other sub-entries are placeholders.
 pub const SUB_COMMANDS: &[(&str, &str, Command)] = &[
+    ("Import", "MGT/MCT File", C::Io(Io::ImportMgt)),
+    ("Import", "AutoCAD DXF File", C::Io(Io::ImportDxf)),
+    ("Export", "Gen MGT File", C::Io(Io::ExportMgt)),
+    ("Export", "AutoCAD DXF File", C::Io(Io::ExportDxf)),
+    ("Export", "IFC File", C::Io(Io::ExportIfc)),
     (
         "Divide Element",
         "Divide Element (Unequal)",

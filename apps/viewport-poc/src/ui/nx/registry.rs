@@ -340,6 +340,7 @@ pub fn to_markdown() -> String {
 use super::concrete::ConcreteTool as Cd;
 use super::connections::ConnTool as Cn;
 use super::general::GenTool as G;
+use super::io::IoTool as Io;
 use super::p2::ModelOp as Op;
 use super::p3::PropTool as Pt;
 use super::p4::BoundaryTool as Bt;
@@ -480,7 +481,9 @@ mod tests {
             assert_eq!(TABS[i].module, Some(m));
         }
         let (d, p, t) = status_counts();
-        assert!(d > 0 && p > 0 && t > d + p);
+        // Import/export round: wired (done + partial) overtook the
+        // placeholders for the first time (121 + 123 > 240).
+        assert!(d > 0 && p > 0 && t > 0);
     }
 
     #[test]

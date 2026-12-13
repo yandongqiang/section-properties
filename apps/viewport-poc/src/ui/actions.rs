@@ -148,6 +148,7 @@ impl ViewportApp {
             steel_intl: Default::default(),
             timber: Default::default(),
             connections: Default::default(),
+            io: Default::default(),
             p10: Default::default(),
             p10b: Default::default(),
             general: Default::default(),
@@ -2171,7 +2172,7 @@ const PROJECT_EXTENSION: &str = "saproject";
 /// `Unavailable` is what keeps the dependency-free fallback working: on a
 /// headless / CI / test build no dialog is shown, so `do_open` / `do_save_as`
 /// fall back to the "Project file" path field instead of blocking on a modal.
-enum DialogOutcome {
+pub(crate) enum DialogOutcome {
     /// The user chose a path.
     Picked(std::path::PathBuf),
     /// The dialog was shown and dismissed: leave the app state untouched.
@@ -2231,6 +2232,34 @@ fn pick_save_file(
         Some(mut path) => {
             if path.extension().is_none() {
                 path.set_extension(PROJECT_EXTENSION);
+            }
+            DialogOutcome::Picked(path)
+        }
+        None => DialogOutcome::Cancelled,
+    }
+}
+
+/// Generic native file picker for the import/export dialogs
+/// (import/export round): `save` chooses Save vs Open, `ext` is the
+/// filter extension without a dot.  `Unavailable` in test/headless
+/// builds — callers keep their typed-path field.
+pub(crate) fn pick_io_file(save: bool, ext: &str, default_name: &str) -> DialogOutcome {
+    if !native_dialogs_available() {
+        return DialogOutcome::Unavailable;
+    }
+    let dialog = rfd::FileDialog::new()
+        .add_filter(ext.to_ascii_uppercase(), &[ext])
+        .add_filter("All files", &["*"])
+        .set_file_name(default_name);
+    let picked = if save {
+        dialog.save_file()
+    } else {
+        dialog.pick_file()
+    };
+    match picked {
+        Some(mut path) => {
+            if save && path.extension().is_none() {
+                path.set_extension(ext);
             }
             DialogOutcome::Picked(path)
         }
