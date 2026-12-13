@@ -287,6 +287,12 @@ pub struct LoadsData {
         skip_serializing_if = "crate::concrete_design::ConcreteDesignData::is_default"
     )]
     pub concrete: crate::concrete_design::ConcreteDesignData,
+    /// AISC 360-22 / EN 1993-1-1 steel design input (legacy-rewrite round 3).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::steel_intl_design::SteelIntlData::is_default"
+    )]
+    pub steel_intl: crate::steel_intl_design::SteelIntlData,
 }
 
 impl LoadsData {

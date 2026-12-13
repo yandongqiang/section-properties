@@ -192,6 +192,7 @@ struct ViewportApp {
     steel: ui::nx::steel::SteelState,
     /// RC design (GB 50010) windows, results and the ratio map.
     concrete: ui::nx::concrete::ConcreteState,
+    steel_intl: ui::nx::steel_intl::SteelIntlState,
     /// Civil NX P10 cable / cable-bridge windows and the cable force overlay.
     p10: ui::nx::p10::P10State,
     p10b: ui::nx::p10b::P10bState,
@@ -444,6 +445,7 @@ impl eframe::App for ViewportApp {
         ui::nx::p9::show_windows(self, ctx);
         ui::nx::steel::show_windows(self, ctx);
         ui::nx::concrete::show_windows(self, ctx);
+        ui::nx::steel_intl::show_windows(self, ctx);
         ui::nx::p10::show_windows(self, ctx);
         ui::nx::p10b::show_windows(self, ctx);
         ui::nx::general::show_windows(self, ctx);
@@ -713,6 +715,8 @@ fn main() -> eframe::Result {
             #[cfg(debug_assertions)]
             ui::nx::concrete::apply_demo(&mut app);
             #[cfg(debug_assertions)]
+            ui::nx::steel_intl::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
             ui::nx::p10::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::general::apply_demo(&mut app);
@@ -805,10 +809,12 @@ fn main() -> eframe::Result {
                     app.p9.show_map = false;
                     app.steel.show_map = false;
                     app.concrete.show_map = false;
+                    app.steel_intl.show_map = false;
                     app.p10.show_forces = false;
                     app.p9.draft = None;
                     app.steel.draft = None;
                     app.concrete.draft = None;
+                    app.steel_intl.draft = None;
                     app.p10.draft = None;
                     app.display.show_diagrams = false;
                 }

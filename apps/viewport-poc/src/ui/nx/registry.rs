@@ -354,6 +354,7 @@ use super::results_view::RvCmd as Rv;
 use super::select::SelectTool as Sl;
 use super::snapview::SvCmd as Sv;
 use super::steel::SteelTool as Sd;
+use super::steel_intl::SteelIntlTool as Si;
 use Command as C;
 use WorkModule as M;
 use viewport_poc::model::PresetModel;

@@ -18,6 +18,8 @@
 //! Every code value carries a default (the code value) and a verification
 //! status; the app exposes each one for editing.
 
+pub mod aisc360;
+pub mod en1993;
 pub mod gb50010;
 pub mod gb50017;
 pub mod jtg_d60;
@@ -25,4 +27,5 @@ pub mod materials;
 pub mod prestress;
 pub mod psc_design;
 pub mod stage_section;
+pub mod steel_member;
 pub mod time_dependent;
