@@ -1150,6 +1150,27 @@ pub const TABS: &[NxTab] = &[
                         ],
                     ),
                     panel(
+                        "Timber Design",
+                        &[
+                            part("Timber Design Parameters", C::Timber(Td::Parameters), 9, "GB 50005-2017 or EN 1995-1-1 (Eurocode 5); EC5 service class, load-duration class and kmod/kdef (Tables 3.1/3.2) with override; every coefficient editable with code default, reset and verification status. GB φ defaults to the verified GB 50005-2017 §5.1.4 form (Table 5.1.4 ac/bc/cc/β/Ek÷fck by material category, printed standard pp.32–33); 2003 segmented form selectable; Ek/fck for dimension/import and glulam is Appendix E (partial)"),
+                            part("Modify Timber Material", C::Timber(Td::Material), 9, "grade/class override per material (GB TC11–TB20 design values, EN 338 C14–D70 characteristic values) with fm/fc/ft/fv/E overrides; glued-laminated grades and GB B-group values not tabulated (partial)"),
+                            part("Timber Member Parameters", C::Timber(Td::MemberParams), 9, "Kx/Ky with Table 5.1.5 kl presets, l0x/l0y, Lb, An/A net ratio, Table 5.1.4 material category, §5.1.3 notch kind, slenderness-limit override and exclude flag per member with model defaults and selection copy"),
+                            part("Timber Design Combinations", C::Timber(Td::Combinations), 9, "strength / serviceability combination roles; combinations are user-defined (GB 50068 / EN 1990) and are not generated or verified"),
+                            part("Timber Code Check", C::Timber(Td::Perform), 9, "GB 50005-2017: axial tension/compression, compression stability φ, bending, beam lateral stability φl (partial), shear, combined tension/compression + bending, slenderness, deflection; EN 1995-1-1: §6.1/§6.2 cross-section, kc column buckling §6.3.2, kcrit LTB §6.3.3, km/kcr/kh, combined §6.2.3/§6.3.2, creep deflection. Timber connections (GB Ch. 6 / EC5 §8), tapered/curved beams, fire, vibration and seismic design not modelled (deferred)"),
+                            part("Timber Design Result", C::Timber(Td::Perform), 9, "governing ratio per member with check/combination, NG colour map by check group, result table and markdown report (GB 50005 and EC5)").sub(&["Timber Design Table", "Timber Design Result Table"]),
+                        ],
+                    ),
+                    panel(
+                        "Connection Design",
+                        &[
+                            part("Connection Design Parameters", C::Connections(Cn::Parameters), 9, "GB 50017-2017 Chapter 11 or ANSI/AISC 360 Chapter J (LRFD/ASD); every coefficient editable with code default, reset and verification status; butt-weld and bearing strength values partial, μ by surface treatment (Table 11.4.2)"),
+                            part("Connection Definitions", C::Connections(Cn::Definitions), 9, "member-end connections (fillet weld, butt weld, ordinary bolts, high-strength friction bolts) with weld size/lengths, bolt diameter/count/shear planes, bearing thickness and grades; add-for-selection both-end defaults; bolt-group eccentricity and prying beyond the stated interaction formulas not modelled"),
+                            part("Connection Design Combinations", C::Connections(Cn::Combinations), 9, "strength combination roles; combinations are user-defined and are not generated or verified"),
+                            part("Connection Code Check", C::Connections(Cn::Perform), 9, "GB 50017 Ch. 11: fillet welds §11.2 (βf, effective length, αf), butt welds, ordinary bolts §11.4 (shear/bearing/tension), friction bolts (slip resistance, 0.8P); AISC 360 Ch. J basics: fillet-weld metal J2.4, CJP groove weld, bolt shear/tension Table J3.2, bearing/tearout J3.10. Slip-critical resistance J3.8, end-plate/base-plate design, fatigue and seismic connection detailing not modelled (deferred)"),
+                            part("Connection Design Result", C::Connections(Cn::Perform), 9, "governing ratio per connection with check/combination, NG colour map per member, result table and markdown report (GB 50017 Ch. 11 and AISC J)").sub(&["Connection Design Table", "Connection Design Result Table"]),
+                        ],
+                    ),
+                    panel(
                         "SRC Design",
                         &[
                             todo("SRC Design Tables", 9),

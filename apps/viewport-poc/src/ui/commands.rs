@@ -207,6 +207,8 @@ pub enum Command {
     Steel(super::nx::steel::SteelTool),
     Concrete(super::nx::concrete::ConcreteTool),
     SteelIntl(super::nx::steel_intl::SteelIntlTool),
+    Timber(super::nx::timber::TimberTool),
+    Connections(super::nx::connections::ConnTool),
     /// Open a cable / cable-bridge dialog (P10).
     Cable(super::nx::p10::CableTool),
     /// Open a Structure-tab general-structure wizard / tool.
@@ -284,7 +286,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 211] = [
+    pub const ALL: [Command; 220] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -435,6 +437,15 @@ impl Command {
         Command::SteelIntl(super::nx::steel_intl::SteelIntlTool::MemberParams),
         Command::SteelIntl(super::nx::steel_intl::SteelIntlTool::Combinations),
         Command::SteelIntl(super::nx::steel_intl::SteelIntlTool::Perform),
+        Command::Timber(super::nx::timber::TimberTool::Parameters),
+        Command::Timber(super::nx::timber::TimberTool::Material),
+        Command::Timber(super::nx::timber::TimberTool::MemberParams),
+        Command::Timber(super::nx::timber::TimberTool::Combinations),
+        Command::Timber(super::nx::timber::TimberTool::Perform),
+        Command::Connections(super::nx::connections::ConnTool::Parameters),
+        Command::Connections(super::nx::connections::ConnTool::Definitions),
+        Command::Connections(super::nx::connections::ConnTool::Combinations),
+        Command::Connections(super::nx::connections::ConnTool::Perform),
         Command::Cable(super::nx::p10::CableTool::Elements),
         Command::Cable(super::nx::p10::CableTool::Pretension),
         Command::Cable(super::nx::p10::CableTool::Nonlinear),
@@ -570,6 +581,8 @@ impl Command {
             Command::Steel(t) => format!("steel_design.{}", slug(t.label())),
             Command::Concrete(t) => format!("concrete_design.{}", slug(t.label())),
             Command::SteelIntl(t) => format!("steel_intl_design.{}", slug(t.label())),
+            Command::Timber(t) => format!("timber_design.{}", slug(t.label())),
+            Command::Connections(t) => format!("connection_design.{}", slug(t.label())),
             Command::Cable(t) => format!("cable.{}", slug(t.label())),
             Command::General(t) => format!("structure.{}", slug(t.label())),
             Command::Plate(t) => format!("plate.{}", slug(t.label())),
@@ -672,6 +685,8 @@ impl Command {
             Command::Steel(t) => t.label().into(),
             Command::Concrete(t) => t.label().into(),
             Command::SteelIntl(t) => t.label().into(),
+            Command::Timber(t) => t.label().into(),
+            Command::Connections(t) => t.label().into(),
             Command::Cable(t) => t.label().into(),
             Command::General(t) => t.label().into(),
             Command::Plate(t) => t.label().into(),
@@ -761,6 +776,8 @@ impl Command {
             | Command::Steel(_)
             | Command::Concrete(_)
             | Command::SteelIntl(_)
+            | Command::Timber(_)
+            | Command::Connections(_)
             | Command::Cable(_)
             | Command::General(_)
             | Command::Plate(_) => CommandCategory::Edit,
@@ -1055,6 +1072,8 @@ impl ViewportApp {
             Command::Steel(t) => self.open_steel_tool(t),
             Command::Concrete(t) => self.open_concrete_tool(t),
             Command::SteelIntl(t) => self.open_steel_intl_tool(t),
+            Command::Timber(t) => self.open_timber_tool(t),
+            Command::Connections(t) => self.open_connection_tool(t),
             Command::Cable(t) => self.open_cable_tool(t),
             Command::General(t) => self.open_general_tool(t),
             Command::Plate(t) => self.open_plate_tool(t),

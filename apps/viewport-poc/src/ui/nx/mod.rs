@@ -24,6 +24,7 @@
 
 pub mod batch;
 pub mod concrete;
+pub mod connections;
 pub mod general;
 pub mod p10;
 pub mod p10b;
@@ -44,3 +45,4 @@ pub mod select;
 pub mod snapview;
 pub mod steel;
 pub mod steel_intl;
+pub mod timber;

@@ -42,10 +42,12 @@ use std::time::Instant;
 use viewport_poc::app_state::{AnalysisResult, AnalysisStatus, AppMessage};
 use viewport_poc::backward::BackwardOutput;
 use viewport_poc::concrete_design::ConcreteResults;
+use viewport_poc::connection_design::ConnResults;
 use viewport_poc::progress::{self, JobShared};
 use viewport_poc::psc_design::PscResults;
 use viewport_poc::steel_design::SteelResults;
 use viewport_poc::steel_intl_design::IntlResults;
+use viewport_poc::timber_design::TimberResults;
 use viewport_poc::trf;
 
 use crate::ViewportApp;
@@ -99,6 +101,8 @@ pub enum JobKind {
     SteelDesign,
     ConcreteDesign,
     SteelIntlDesign,
+    TimberDesign,
+    ConnectionDesign,
 }
 
 impl JobKind {
@@ -111,6 +115,8 @@ impl JobKind {
             JobKind::SteelDesign => "Steel design",
             JobKind::ConcreteDesign => "RC design",
             JobKind::SteelIntlDesign => "Steel design (AISC/EC3)",
+            JobKind::TimberDesign => "Timber design",
+            JobKind::ConnectionDesign => "Connection design",
         }
     }
 }
@@ -123,6 +129,8 @@ enum Output {
     Steel(Box<SteelResults>),
     Concrete(Box<ConcreteResults>),
     SteelIntl(Box<IntlResults>),
+    Timber(Box<TimberResults>),
+    Connections(Box<ConnResults>),
 }
 
 type Payload = Result<(Option<Box<AnalysisResult>>, Output), String>;
@@ -236,6 +244,16 @@ impl ViewportApp {
                         JobKind::SteelIntlDesign => {
                             progress::phase(0.0, 1.0, "Steel design (AISC/EC3)")?;
                             Output::SteelIntl(Box::new(viewport_poc::steel_intl_design::run(
+                                &model, an,
+                            )?))
+                        }
+                        JobKind::TimberDesign => {
+                            progress::phase(0.0, 1.0, "Timber design")?;
+                            Output::Timber(Box::new(viewport_poc::timber_design::run(&model, an)?))
+                        }
+                        JobKind::ConnectionDesign => {
+                            progress::phase(0.0, 1.0, "Connection design")?;
+                            Output::Connections(Box::new(viewport_poc::connection_design::run(
                                 &model, an,
                             )?))
                         }
@@ -374,6 +392,26 @@ impl ViewportApp {
                             "钢结构设计（AISC/EC3）完成：{n} 个构件 NG"
                         )));
                         self.open_table(super::nx::panes::TableKind::SteelIntlResult);
+                    }
+                    Output::Timber(r) => {
+                        let n = r.n_ng();
+                        self.timber.results = Some((job.revision, *r));
+                        self.timber.show_map = true;
+                        self.messages.push(AppMessage::info(trf!(
+                            "Timber design done: {n} NG member(s)",
+                            "木结构设计完成：{n} 个构件 NG"
+                        )));
+                        self.open_table(super::nx::panes::TableKind::TimberResult);
+                    }
+                    Output::Connections(r) => {
+                        let n = r.n_ng();
+                        self.connections.results = Some((job.revision, *r));
+                        self.connections.show_map = true;
+                        self.messages.push(AppMessage::info(trf!(
+                            "Connection design done: {n} NG connection(s)",
+                            "连接设计完成：{n} 个连接 NG"
+                        )));
+                        self.open_table(super::nx::panes::TableKind::ConnectionResult);
                     }
                 }
                 self.messages

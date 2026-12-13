@@ -91,7 +91,7 @@ pub(crate) const MAP_GROUPS: [&str; 6] = [
     "Slenderness / deflection",
 ];
 
-fn status_text(s: VerificationStatus) -> &'static str {
+pub(crate) fn status_text(s: VerificationStatus) -> &'static str {
     match s {
         VerificationStatus::Verified => "verified",
         VerificationStatus::VerifiedSecondary => "verified (secondary)",
@@ -100,7 +100,7 @@ fn status_text(s: VerificationStatus) -> &'static str {
     }
 }
 
-fn prov(ui: &mut egui::Ui, r: Option<&ParamInfo>) {
+pub(crate) fn prov(ui: &mut egui::Ui, r: Option<&ParamInfo>) {
     match r {
         Some(r) => {
             ui.label(theme::small(status_text(r.status)))
@@ -112,7 +112,7 @@ fn prov(ui: &mut egui::Ui, r: Option<&ParamInfo>) {
     }
 }
 
-fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
+pub(crate) fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
     ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
         .on_hover_text(tr("Reset to the code value"))
         .clicked()
@@ -331,11 +331,12 @@ fn code_selector(ui: &mut egui::Ui, d: &mut SteelIntlDraft) {
     }
 }
 
-fn coeff_grid(
+pub(crate) fn coeff_grid(
     ui: &mut egui::Ui,
     rows: &[ParamInfo],
     fields: Vec<(&'static str, &mut f64)>,
     id: &str,
+    en_label: fn(&str) -> &str,
 ) {
     egui::Grid::new(id)
         .num_columns(4)
@@ -371,7 +372,13 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft) {
                  modelled (partial).",
             )));
             let rows = AiscCoeff::provenance();
-            coeff_grid(ui, &rows, d.data.aisc_coeff.fields_mut(), "aisc_coeff");
+            coeff_grid(
+                ui,
+                &rows,
+                d.data.aisc_coeff.fields_mut(),
+                "aisc_coeff",
+                en_label,
+            );
         }
         IntlCode::Ec3 => {
             ui.label(theme::small(tr(
@@ -383,7 +390,13 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft) {
                  the recommended ones — a National Annex may differ.",
             )));
             let rows = Ec3Coeff::provenance();
-            coeff_grid(ui, &rows, d.data.ec3_coeff.fields_mut(), "ec3_coeff");
+            coeff_grid(
+                ui,
+                &rows,
+                d.data.ec3_coeff.fields_mut(),
+                "ec3_coeff",
+                en_label,
+            );
         }
     }
     let lw = theme::form_label_width(ui);
@@ -784,7 +797,7 @@ fn member_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft, model: &EditModel, sel: 
     sync_param(d);
 }
 
-fn role_list(ui: &mut egui::Ui, model: &EditModel, v: &mut Vec<u32>, id: &str) {
+pub(crate) fn role_list(ui: &mut egui::Ui, model: &EditModel, v: &mut Vec<u32>, id: &str) {
     egui::ScrollArea::vertical()
         .id_salt(id)
         .max_height(140.0)

@@ -442,7 +442,7 @@ pub fn resolve_grade(
 // ── Force extraction ─────────────────────────────────────────────────────
 
 /// Section forces at i / mid / j (N tension +, moments N·mm).
-fn member_forces(r: &FrameAnalysisResult3D, mi: usize, len_m: f64) -> [MemberForces; 3] {
+pub(crate) fn member_forces(r: &FrameAnalysisResult3D, mi: usize, len_m: f64) -> [MemberForces; 3] {
     let g = r.member_end_forces[mi];
     let n = -g[0];
     let (vy_i, vz_i, my_i, mz_i) = (g[1], g[2], -g[4], -g[5]);
@@ -468,7 +468,7 @@ fn member_forces(r: &FrameAnalysisResult3D, mi: usize, len_m: f64) -> [MemberFor
 }
 
 /// Chord-relative mid-point deflection ratio |δ|/L (Hermite).
-fn deflection_ratio(r: &FrameAnalysisResult3D, mi: usize, len_m: f64) -> Option<f64> {
+pub(crate) fn deflection_ratio(r: &FrameAnalysisResult3D, mi: usize, len_m: f64) -> Option<f64> {
     let (ni, nj) = *r.member_nodes.get(mi)?;
     let (_, y, z) = r.member_local_axes(mi).ok()?;
     let u = |node: usize| -> [f64; 6] {

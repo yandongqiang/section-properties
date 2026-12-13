@@ -146,6 +146,8 @@ impl ViewportApp {
             steel: Default::default(),
             concrete: Default::default(),
             steel_intl: Default::default(),
+            timber: Default::default(),
+            connections: Default::default(),
             p10: Default::default(),
             p10b: Default::default(),
             general: Default::default(),

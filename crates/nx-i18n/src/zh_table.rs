@@ -3,6 +3,52 @@
 
 pub(super) static ZH: &[(&str, &str)] = &[
     (
+        "GB 50005-2017 or EN 1995-1-1 (Eurocode 5); EC5 service class, load-duration class and kmod/kdef (Tables 3.1/3.2) with override; every coefficient editable with code default, reset and verification status. GB φ defaults to the verified GB 50005-2017 §5.1.4 form (Table 5.1.4 ac/bc/cc/β/Ek÷fck by material category, printed standard pp.32–33); 2003 segmented form selectable; Ek/fck for dimension/import and glulam is Appendix E (partial)",
+        "GB 50005-2017 或 EN 1995-1-1（欧洲规范 5）；EC5 使用等级、荷载持续时间等级与 kmod/kdef（表 3.1/3.2）可覆盖；全部系数可编辑，带规范默认值、重置与核实状态。GB φ 默认采用已核实的 GB 50005-2017 §5.1.4 形式（表 5.1.4 按材料类别的 ac/bc/cc/β/Ek÷fck，规范原文第 32–33 页）；2003 分段式可切换；规格材/胶合木 Ek/fck 按附录 E（partial）",
+    ),
+    (
+        "Kx/Ky with Table 5.1.5 kl presets, l0x/l0y, Lb, An/A net ratio, Table 5.1.4 material category, §5.1.3 notch kind, slenderness-limit override and exclude flag per member with model defaults and selection copy",
+        "逐构件 Kx/Ky（表 5.1.5 kl 预设）、l0x/l0y、Lb、An/A 净截面比、表 5.1.4 材料类别、§5.1.3 缺口类型、长细比限值覆盖与排除标记，含模型默认值与选择集复制",
+    ),
+    (
+        "GB 50005-2017: axial tension/compression, compression stability φ, bending, beam lateral stability φl (partial), shear, combined tension/compression + bending, slenderness, deflection; EN 1995-1-1: §6.1/§6.2 cross-section, kc column buckling §6.3.2, kcrit LTB §6.3.3, km/kcr/kh, combined §6.2.3/§6.3.2, creep deflection. Timber connections (GB Ch. 6 / EC5 §8), tapered/curved beams, fire, vibration and seismic design not modelled (deferred)",
+        "GB 50005-2017：轴拉/轴压、轴压稳定 φ、受弯、梁侧向稳定 φl（partial）、抗剪、拉弯/压弯、长细比、挠度；EN 1995-1-1：§6.1/§6.2 截面、kc 柱屈曲 §6.3.2、kcrit 侧扭 §6.3.3、km/kcr/kh、组合 §6.2.3/§6.3.2、徐变挠度。木结构连接（GB 第 6 章 / EC5 §8）、变截面/弧形梁、防火、振动与抗震设计未建模（延后）",
+    ),
+    ("Kx preset (Table 5.1.5 kl)", "Kx 预设（表 5.1.5 kl）"),
+    ("Ky preset (Table 5.1.5 kl)", "Ky 预设（表 5.1.5 kl）"),
+    (
+        "buckling-mode length factor, §5.1.5",
+        "失稳模式长度计算系数，§5.1.5",
+    ),
+    (
+        "Material category (Table 5.1.4)",
+        "构件材料类别（表 5.1.4）",
+    ),
+    ("Auto from grade", "按等级自动"),
+    ("Sawn/log TC15, TC17, TB20", "方木原木 TC15、TC17、TB20"),
+    (
+        "Sawn/log TC11, TC13, TB11-TB17",
+        "方木原木 TC11、TC13、TB11–TB17",
+    ),
+    (
+        "Dimension / imported timber",
+        "规格材、进口方木和进口结构材",
+    ),
+    ("Glued laminated timber", "胶合木"),
+    ("Notch (§5.1.3)", "缺口（§5.1.3）"),
+    ("No notch (A0 = A)", "无缺口（A0 = A）"),
+    ("Notch not at edge (A0 = 0.9A)", "缺口不在边缘（A0 = 0.9A）"),
+    (
+        "Edge notch, symmetric (A0 = An)",
+        "缺口在边缘且对称（A0 = An）",
+    ),
+    (
+        "Edge notch, asymmetric (A0 = An, eccentric)",
+        "缺口在边缘不对称（A0 = An，偏心受压）",
+    ),
+    ("Frontal weld length (mm, total)", "正面焊缝长度 (mm，合计)"),
+    ("Side weld length (mm, total)", "侧面焊缝长度 (mm，合计)"),
+    (
         "\n## {title}\n\n| Elem | Part | Check | Tag | Load | Demand | Capacity | Unit | Ratio | Result |\n|---|---|---|---|---|---|---|---|---|---|\n",
         "\n## {title}\n\n| 单元 | 位置 | 验算项 | 标记 | 荷载 | 效应 | 抗力 | 单位 | 比值 | 结果 |\n|---|---|---|---|---|---|---|---|---|---|\n",
     ),
@@ -46,6 +92,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (" (not converged)", "（未收敛）"),
     (" (not required)", " (不需设置)"),
     (" (required)", " (需设置)"),
+    (" (round)", "（圆形）"),
     (" File ", " 文件 "),
     (" cantilever", " 悬臂"),
     (
@@ -114,12 +161,20 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "（无当前倒拆结果 — 倒拆施工阶段分析 › 运行）",
     ),
     (
+        "(no current connection design result — Design › Connection Design › Connection Code Check)",
+        "（无当前连接设计结果——设计 › 连接设计 › 连接验算）",
+    ),
+    (
         "(no current result — run analysis)",
         "（无当前结果 — 请运行分析）",
     ),
     (
         "(no current result — solve first)",
         "（无当前结果 — 请先求解）",
+    ),
+    (
+        "(no current timber design result — Design › Timber Design › Timber Code Check)",
+        "（无当前木结构设计结果——设计 › 木结构设计 › 木结构验算）",
     ),
     (
         "(no edits yet — model changes appear here)",
@@ -225,6 +280,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "AISC 360 E = 29 000 ksi; ASTM minimum Fy; 490 lb/ft³; not re-checked against the standard text",
         "AISC 360 E = 29 000 ksi；ASTM 最小 Fy；490 lb/ft³；未对照规范原文复核",
     ),
+    ("ANSI/AISC 360 Ch. J", "ANSI/AISC 360 第 J 章"),
+    (
+        "ANSI/AISC 360 Chapter J basics: fillet-weld metal (J2.4, 0.6·FEXX), CJP groove weld base metal, bolt shear / tension (Table J3.2) and bearing / tearout (J3.10), LRFD φ = 0.75 or ASD Ω = 2.00. Slip-critical resistance (J3.8), prying, block shear (in the AISC member round), fatigue and seismic detailing are not modelled (partial).",
+        "ANSI/AISC 360 第 J 章基础：角焊缝焊缝金属（J2.4，0.6·FEXX）、全熔透坡口焊缝母材、螺栓抗剪/抗拉（表 J3.2）与承压/撕裂（J3.10），LRFD φ = 0.75 或 ASD Ω = 2.00。抗滑移（J3.8）、撬力、块剪（在 AISC 构件轮次中）、疲劳与抗震构造未建模（部分）。",
+    ),
     ("API Settings", "API 设置"),
     ("Activate", "激活"),
     ("Activates", "激活"),
@@ -253,7 +313,12 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Add base case", "添加基本工况"),
     ("Add case", "添加工况"),
     ("Add combination term", "添加组合项"),
+    ("Add connection", "添加连接"),
     ("Add constraint", "添加约束条件"),
+    (
+        "Add for selection creates both-end fillet-weld defaults for selected members without a connection yet.",
+        "“为选择集添加”为尚无连接的所选构件创建两端角焊缝默认连接。",
+    ),
     ("Add lane", "添加车道"),
     ("Add load case {name}", "添加荷载工况 {name}"),
     ("Add load combination {name}", "添加荷载组合 {name}"),
@@ -455,7 +520,9 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Axial compression factor 0.9φ (§6.2.15)",
         "轴心受压系数 0.9φ（§6.2.15）",
     ),
+    ("Axial compression strength", "轴心受压强度"),
     ("Axial tension", "轴心受拉"),
+    ("Axial tension strength", "轴心受拉强度"),
     ("Axis", "轴"),
     ("Axis point ({lu})", "轴上一点（{lu}）"),
     (
@@ -564,14 +631,30 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Beam Stresses (PSC)", "梁单元应力（PSC）"),
     ("Beam Summary Result Table", "梁单元汇总结果表格"),
     ("Beam force", "梁单元内力"),
+    ("Beam lateral stability", "梁侧向稳定"),
     ("Beam load", "梁单元荷载"),
     ("Bearing", "支座"),
+    (
+        "Bearing cap 2.4·d·t·Fu (J3.10)",
+        "承压上限 2.4·d·t·Fu（J3.10）",
+    ),
+    (
+        "Bearing coefficient 1.2·lc·t·Fu (J3.10)",
+        "承压系数 1.2·lc·t·Fu（J3.10）",
+    ),
+    (
+        "Bearing material Fu override (MPa, 0 = steel fu)",
+        "承压材料 Fu 覆盖值（MPa，0 = 钢材 fu）",
+    ),
     ("Begin", "起点"),
+    ("Bending (biaxial)", "双向弯曲"),
     (
         "Bending Coefficient /Equivalent Moment Factor",
         "弯曲系数/等效弯矩系数",
     ),
+    ("Bending lateral stability", "受弯侧向稳定"),
     ("Bending plane", "弯曲平面"),
+    ("Bending strength", "受弯强度"),
     ("Bent bars Σ Asb·sinθs (mm²)", "弯起钢筋 Σ Asb·sinθs (mm²)"),
     ("Beta angle β (°)", "Beta 角 β（°）"),
     ("Bill", "统计"),
@@ -579,6 +662,23 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Bind to member", "指定给构件"),
     ("Bndr. off", "钝化边界"),
     ("Bndr. on", "激活边界"),
+    ("Bolt bearing", "螺栓承压"),
+    ("Bolt bearing / tearout", "螺栓承压 / 撕裂"),
+    ("Bolt count", "螺栓数量"),
+    ("Bolt d (mm)", "螺栓直径 d (mm)"),
+    ("Bolt diameter d (mm)", "螺栓直径 d (mm)"),
+    (
+        "Bolt effective-area ratio Ae/A (tension)",
+        "螺栓有效面积比 Ae/A（受拉）",
+    ),
+    ("Bolt grade", "螺栓等级"),
+    ("Bolt shear", "螺栓抗剪"),
+    ("Bolt tension", "螺栓抗拉"),
+    (
+        "Bolt tension + shear (modified Fnt)",
+        "螺栓拉剪（修正 Fnt）",
+    ),
+    ("Bolts", "螺栓数"),
     ("Both", "双向"),
     ("Bottom", "仰视"),
     ("Bottom As", "底部 As"),
@@ -635,6 +735,14 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Buckling Mode Shapes", "屈曲模态"),
     ("Buckling mode {} (λ = {:.4})", "屈曲模态 {}（λ = {:.4}）"),
     ("Buckling {}: λ = {f:.4}", "屈曲 {}：λ = {f:.4}"),
+    ("Butt weld (complete penetration)", "对接焊缝（全熔透）"),
+    ("Butt weld length lw (mm)", "对接焊缝长度 lw (mm)"),
+    ("Butt weld shear", "对接焊缝抗剪"),
+    (
+        "Butt weld strength (von Mises)",
+        "对接焊缝强度（von Mises）",
+    ),
+    ("Butt weld thickness t (mm)", "对接焊缝厚度 t (mm)"),
     ("Button head", "镦头锚具"),
     ("C.S Load Tables", "施工阶段荷载表格"),
     ("C.S/Nonlinear", "施工阶段/非线性"),
@@ -645,6 +753,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("CH-CD (Class I)", "CH-CD（公路-I级）"),
     ("CH-CD (Class II)", "CH-CD（公路-II级）"),
     ("CH-CL (550 kN)", "CH-CL（550 kN）"),
+    ("CJP groove weld (base metal)", "全熔透坡口焊缝（母材）"),
+    (
+        "CJP weld checked on base-metal Fu only (partial)",
+        "全熔透焊缝仅按母材 Fu 验算（部分）",
+    ),
     ("CS final SIDL", "CS 最终二期恒载"),
     ("CS step", "施工阶段步骤"),
     ("CS0 pylons", "CS0 塔"),
@@ -861,6 +974,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("Column Section Data for Checking", "验算用柱截面数据"),
     ("Column Section Data for Design", "设计用柱截面数据"),
+    ("Column buckling", "柱屈曲"),
     ("Column slenderness limit l0/b", "柱长细比限值 l0/b"),
     ("Combination", "荷载组合"),
     ("Combination Table", "荷载组合表格"),
@@ -913,6 +1027,13 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Composite Section for Construction Stage",
         "施工阶段联合截面",
     ),
+    ("Compression + bending (LTB)", "压弯（侧向扭转屈曲）"),
+    ("Compression + bending (cross-section)", "压弯（截面）"),
+    ("Compression + bending (member)", "压弯（构件）"),
+    ("Compression + bending (out of plane)", "压弯（平面外）"),
+    ("Compression + bending (stability)", "压弯（稳定）"),
+    ("Compression + bending (strength)", "压弯（强度）"),
+    ("Compression parallel to grain", "顺纹受压"),
     ("Compute torsion (J)", "计算扭转（J）"),
     ("Computed span L0", "计算跨径 L0"),
     ("Computing torsion (J)…", "正在计算扭转（J）…"),
@@ -954,6 +1075,21 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "共轭梯度法。仅适用于对称正定方程组。",
     ),
     ("Connect", "连接"),
+    ("Connection", "连接"),
+    ("Connection Code Check", "连接验算"),
+    ("Connection Definitions", "连接定义"),
+    ("Connection Design", "连接设计"),
+    ("Connection Design Combinations", "连接设计组合"),
+    ("Connection Design Parameters", "连接设计参数"),
+    ("Connection Design Result", "连接设计结果"),
+    ("Connection Design Result Table", "连接设计结果表"),
+    ("Connection Design Table", "连接设计表"),
+    (
+        "Connection Result Diagram (ratio map)",
+        "连接结果图（比值图）",
+    ),
+    ("Connection design", "连接设计"),
+    ("Connection type", "连接类型"),
     ("Consistent", "一致质量"),
     ("Constant", "不变"),
     ("Constrained DOF", "约束自由度"),
@@ -1176,6 +1312,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "挠度验算要求设计单元构成一条连续链",
     ),
     (
+        "Deflection creep multiplier (0 = 1 + kdef)",
+        "挠度徐变放大系数（0 = 1 + kdef）",
+    ),
+    (
         "Deflection limit L / n (cantilever)",
         "挠度限值 L / n（悬臂）",
     ),
@@ -1203,6 +1343,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Delete Nodes", "删除节点"),
     ("Delete Selection", "删除所选"),
     ("Delete case", "删除工况"),
+    ("Delete connection", "删除连接"),
     ("Delete lane", "删除车道"),
     ("Delete load case {name}", "删除荷载工况 {name}"),
     ("Delete load combination", "删除荷载组合"),
@@ -1338,6 +1479,12 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Dynamic Nodal Loads Table", "动力节点荷载表格"),
     ("Dynamic Report", "动态报告"),
     ("E (Pa)", "E（Pa）"),
+    ("E override (MPa, 0 = table)", "E 覆盖值（MPa，0 = 表值）"),
+    ("E05/E ratio (2017 φ form)", "E05/E 比值（2017 φ 形式）"),
+    (
+        "EC5: fm/fc/ft/fv are the characteristic values fm,k / fc,0,k / ft,0,k / fv,k and E is E0,mean (E0,05 follows at 0.67·E).",
+        "EC5：fm/fc/ft/fv 为特征值 fm,k / fc,0,k / ft,0,k / fv,k，E 为 E0,mean（E0,05 按 0.67·E）。",
+    ),
     (
         "EN 1992-1-1 Table 3.1 (fck, Ecm); ν = 0.2, α = 10e-6 (3.1.3); not re-checked against the standard text",
         "EN 1992-1-1 表 3.1（fck, Ecm）；ν = 0.2，α = 10e-6（3.1.3）；未对照规范原文复核",
@@ -1345,6 +1492,15 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (
         "EN 1993-1-1 3.2.6 (E 210 GPa, ν 0.3, α 12e-6) and Table 3.1 (fy, t ≤ 40 mm); not re-checked against the standard text",
         "EN 1993-1-1 3.2.6（E 210 GPa，ν 0.3，α 12e-6）及表 3.1（fy，t ≤ 40 mm）；未对照规范原文复核",
+    ),
+    ("EN 1995-1-1 (Eurocode 5)", "EN 1995-1-1（欧洲规范 5）"),
+    (
+        "EN 1995-1-1: tension / compression parallel to grain, column buckling kc (§6.3.2), biaxial bending with km, beam lateral stability kcrit (§6.3.3), shear with kcr, combined axial + bending (§6.2.3/§6.3.2), kh size factor, slenderness and deflection with creep. γM is the recommended value — a National Annex may differ. Connections (§8), tapered/curved beams (§6.4), fire and vibration (§7.3) are not modelled.",
+        "EN 1995-1-1：顺纹受拉/受压、柱屈曲 kc（§6.3.2）、含 km 的双向弯曲、梁侧向稳定 kcrit（§6.3.3）、含 kcr 的抗剪、轴力 + 弯曲组合（§6.2.3/§6.3.2）、kh 尺寸系数、长细比与含徐变的挠度。γM 为推荐值——国家附录可能不同。连接（§8）、变截面/曲梁（§6.4）、防火与振动（§7.3）未建模。",
+    ),
+    (
+        "EN 338 strength classes, characteristic values (MPa)",
+        "EN 338 强度等级，特征值（MPa）",
     ),
     ("EN L / GB LUA angles", "EN L / GB LUA 角钢"),
     ("E_eq (Pa)", "E_eq（Pa）"),
@@ -1444,7 +1600,15 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Empty ULS list = all combinations. Empty quasi-permanent list = no crack / deflection check. Empty standard list = Mk from the quasi-permanent combination. Both max and min sides are checked.",
         "ULS 列表为空 = 全部组合。准永久列表为空 = 不验算裂缝/挠度。标准组合列表为空 = Mk 取准永久组合。组合的最大/最小两侧均验算。",
     ),
+    (
+        "Empty list = all combinations. Both max and min sides of a combination are checked at each connection end. Combinations are user-defined and are not generated or verified here — select the combinations of the chosen code and method.",
+        "列表为空 = 全部组合。每个连接端均验算组合的最大/最小两侧。组合由用户定义，此处不生成也不校核——请选择所选规范与方法对应的组合。",
+    ),
     ("Empty model", "空模型"),
+    (
+        "Empty strength list = all combinations. Empty serviceability list = no deflection check. Both max and min sides of a combination are checked. Combinations are user-defined and are not generated or verified here — select the combinations of the chosen code (GB 50068 / EN 1990).",
+        "承载能力列表为空 = 全部组合。正常使用列表为空 = 不验算挠度。组合的最大/最小两侧均验算。组合由用户定义，此处不生成也不校核——请选择所选规范对应的组合（GB 50068 / EN 1990）。",
+    ),
     ("Enable cut plane", "启用剖切面"),
     ("End", "终点"),
     ("End ({})", "端（{}）"),
@@ -1453,6 +1617,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("End i", "i 端"),
     ("End j", "j 端"),
     ("End releases", "梁端约束释放"),
+    (
+        "End-crater deduction per weld end (×hf)",
+        "每端弧坑扣除（×hf）",
+    ),
     (
         "Enhanced lighting (smooth normals, hemisphere + key light)",
         "增强光照（平滑法线、半球环境光 + 主光源）",
@@ -1485,6 +1653,8 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "精确的主-从刚体约束：消去从属节点自由度（不使用罚刚度）。",
     ),
     ("Exclude from RC design", "不参与混凝土设计"),
+    ("Exclude from connection design", "不参与连接设计"),
+    ("Exclude from timber design", "不参与木结构设计"),
     ("Exit", "退出"),
     ("Export", "导出"),
     ("Export report (.md)", "导出报告 (.md)"),
@@ -1506,6 +1676,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("FCM Camber Control", "悬臂法预拱度控制"),
     ("FCM Camber Graph View", "悬臂法预拱度图形"),
     ("FCM Camber Table", "悬臂法预拱度表格"),
+    (
+        "FEXX weld-metal strength (MPa, E70 = 482)",
+        "焊条金属强度 FEXX（MPa，E70 = 482）",
+    ),
     ("FOV: {:.1}°", "视场角：{:.1}°"),
     ("Factor", "系数"),
     ("Factors x, y, z", "系数 x, y, z"),
@@ -1521,6 +1695,12 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (
         "Fill the hollow interior at the cut with a solid cap (GPU renderer only; ignored in Software mode)",
         "用实心封盖填充剖切处的空心内部（仅 GPU 渲染器；软件模式下忽略）",
+    ),
+    ("Fillet weld", "角焊缝"),
+    ("Fillet weld strength", "角焊缝强度"),
+    (
+        "Fillet-weld nominal stress factor 0.6·FEXX (J2.4)",
+        "角焊缝名义强度系数 0.6·FEXX（J2.4）",
     ),
     ("Final (°C)", "最终（°C）"),
     ("Final / allow", "成桥 / 容许"),
@@ -1591,9 +1771,15 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Frequency (rad/s)", "频率（rad/s）"),
     ("Frequent", "多遇地震"),
     ("Frequent (6.3, 6.4, 6.5)", "频遇组合 (6.3, 6.4, 6.5)"),
+    ("Friction bolt slip resistance", "摩擦型螺栓抗滑移"),
+    ("Friction bolt tension", "摩擦型螺栓受拉"),
     (
         "Friction μ (Table 6.2.2 for the duct)",
         "摩阻系数 μ（管道按表 6.2.2）",
+    ),
+    (
+        "Friction-bolt tension factor 0.8·P",
+        "摩擦型螺栓受拉系数 0.8·P",
     ),
     ("From eigen mode", "由特征值振型"),
     ("From frequency", "由频率"),
@@ -1609,6 +1795,27 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Full prestress", "全预应力混凝土构件"),
     ("Function", "函数"),
     ("G (Pa)", "G（Pa）"),
+    (
+        "GB 50005 grades, design values (MPa)",
+        "GB 50005 等级，设计值（MPa）",
+    ),
+    ("GB 50005-2017", "GB 50005-2017"),
+    (
+        "GB 50005-2017 or EN 1995-1-1 (Eurocode 5); EC5 service class, load-duration class and kmod/kdef (Tables 3.1/3.2) with override; every coefficient editable with code default, reset and verification status. GB φ defaults to the conservative GB 50005-2003 segmented form — the 2017 a/b coefficients are partial (not verified from the printed standard)",
+        "GB 50005-2017 或 EN 1995-1-1（欧洲规范 5）；EC5 使用等级、荷载持续时间等级与 kmod/kdef（表 3.1/3.2）可覆盖；每个系数均可编辑，含规范默认值、重置与核实状态。GB φ 默认采用偏保守的 GB 50005-2003 分段形式——2017 a/b 系数为部分核实（未按纸质规范核对）",
+    ),
+    (
+        "GB 50005-2017 or EN 1995-1-1 member checks at i / mid / j of every timber member; governing check and combination per member. Set the code in Timber Design Parameters.",
+        "按 GB 50005-2017 或 EN 1995-1-1 在每个木构件的 i / 跨中 / j 处验算；逐构件给出控制验算项与组合。规范在木结构设计参数中设置。",
+    ),
+    (
+        "GB 50005-2017: axial tension / compression, compression stability φ, bending, beam lateral stability φl, shear, combined tension/compression + bending, slenderness and deflection. The φ formula defaults to the conservative GB 50005-2003 segmented form; the 2017 a/b coefficients are partial (not verified from the printed standard). Timber connections (Ch. 6), notches beyond An/A and fire design are not modelled.",
+        "GB 50005-2017：轴心受拉/受压、受压稳定 φ、受弯、梁侧向稳定 φl、抗剪、拉弯/压弯组合、长细比与挠度。φ 公式默认采用偏保守的 GB 50005-2003 分段形式；2017 a/b 系数为部分核实（未按纸质规范核对）。木结构连接（第 6 章）、An/A 以外的切口与防火设计未建模。",
+    ),
+    (
+        "GB 50005-2017: axial tension/compression, compression stability φ, bending, beam lateral stability φl (partial), shear, combined tension/compression + bending, slenderness, deflection; EN 1995-1-1: §6.1/§6.2 cross-section, kc column buckling §6.3.2, kcrit LTB §6.3.3, km/kcr/kh, combined §6.2.3/§6.3.2, creep deflection. Timber connections (GB Ch. 6 / EC5 §8), notches beyond An/A, tapered/curved beams, fire, vibration and seismic design not modelled (deferred)",
+        "GB 50005-2017：轴心受拉/受压、受压稳定 φ、受弯、梁侧向稳定 φl（部分）、抗剪、拉弯/压弯组合、长细比、挠度；EN 1995-1-1：§6.1/§6.2 截面、kc 柱屈曲 §6.3.2、kcrit 侧向扭转屈曲 §6.3.3、km/kcr/kh、组合 §6.2.3/§6.3.2、徐变挠度。木结构连接（GB 第 6 章 / EC5 §8）、An/A 以外的切口、变截面/曲梁、防火、振动与抗震设计未建模（延期）",
+    ),
     (
         "GB 50010-2010 (2015 ed.) Tables 4.1.3-1/-2 (fck, ftk), 4.1.4-1/-2 (fc, ft), 4.1.5 (Ec); Gc = 0.4 Ec and νc = 0.2 (4.1.5), αc = 1e-5 (4.1.8); density 2500 kg/m³ assumed. Checked against the published Chinese text and the 2015 English edition",
         "GB 50010-2010（2015 年版）表 4.1.3-1/-2（fck, ftk）、4.1.4-1/-2（fc, ft）、4.1.5（Ec）；Gc = 0.4 Ec，νc = 0.2（4.1.5），αc = 1e-5（4.1.8）；密度按 2500 kg/m³ 假定。已对照正式出版中文版及 2015 年英文版核对",
@@ -1641,6 +1848,23 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (
         "GB 50011-2010 (2016) §5.1.4/5.1.5: αmax = {}, Tg = {} s; γ, η1, η2 from ζ. Sa in g.",
         "GB 50011-2010（2016）§5.1.4/5.1.5：αmax = {}，Tg = {} s；γ、η1、η2 由 ζ 确定。Sa 单位为 g。",
+    ),
+    (
+        "GB 50017 Ch. 11: fillet welds §11.2 (βf, effective length, αf), butt welds, ordinary bolts §11.4 (shear/bearing/tension), friction bolts (slip resistance, 0.8P); AISC 360 Ch. J basics: fillet-weld metal J2.4, CJP groove weld, bolt shear/tension Table J3.2, bearing/tearout J3.10. Slip-critical resistance J3.8, end-plate/base-plate design, fatigue and seismic connection detailing not modelled (deferred)",
+        "GB 50017 第 11 章：角焊缝 §11.2（βf、计算长度、αf）、对接焊缝、普通螺栓 §11.4（抗剪/承压/抗拉）、摩擦型螺栓（抗滑移、0.8P）；AISC 360 第 J 章基础：角焊缝金属 J2.4、全熔透坡口焊缝、螺栓抗剪/抗拉表 J3.2、承压/撕裂 J3.10。抗滑移 J3.8、端板/柱脚底板设计、疲劳与抗震连接构造未建模（延期）",
+    ),
+    ("GB 50017-2017 Ch. 11", "GB 50017-2017 第 11 章"),
+    (
+        "GB 50017-2017 Chapter 11 or ANSI/AISC 360 Chapter J (LRFD/ASD); every coefficient editable with code default, reset and verification status; butt-weld and bearing strength values partial, μ by surface treatment (Table 11.4.2)",
+        "GB 50017-2017 第 11 章或 ANSI/AISC 360 第 J 章（LRFD/ASD）；每个系数均可编辑，含规范默认值、重置与核实状态；对接焊缝与承压强度值为部分核实，μ 按摩擦面处理方法取（表 11.4.2）",
+    ),
+    (
+        "GB 50017-2017 Chapter 11 or ANSI/AISC 360 Chapter J checks at every defined member-end connection; governing check and combination per connection. Set the code in Connection Design Parameters and the layouts in Connection Definitions.",
+        "按 GB 50017-2017 第 11 章或 ANSI/AISC 360 第 J 章验算每个已定义的构件端连接；逐连接给出控制验算项与组合。规范在连接设计参数中设置，布置在连接定义中设置。",
+    ),
+    (
+        "GB 50017-2017 Chapter 11: fillet welds (§11.2, βf, effective length, αf long-weld reduction), butt welds, ordinary bolts (shear / bearing / tension, §11.4) and high-strength friction bolts (slip resistance, 0.8P tension). Butt-weld and bearing strength values are partial (2003-edition table / single source) and μ depends on surface treatment (Table 11.4.2). End-plate / base-plate design, fatigue and seismic connection detailing are not modelled.",
+        "GB 50017-2017 第 11 章：角焊缝（§11.2，βf、计算长度、αf 长焊缝折减）、对接焊缝、普通螺栓（抗剪/承压/抗拉，§11.4）与高强度摩擦型螺栓（抗滑移、0.8P 受拉）。对接焊缝与承压强度值为部分核实（2003 版表/单一来源），μ 取决于摩擦面处理方法（表 11.4.2）。端板/柱脚底板设计、疲劳与抗震连接构造未建模。",
     ),
     (
         "GB 50017-2017 Table 4.4.8: E = 206 GPa, ν 0.3, ρ 7850, α 12e-6; strength = nominal yield of the grade (t ≤ 16 mm). E confirmed via published GB 50017 verification examples; grade table not re-checked",
@@ -1769,10 +1993,15 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Hide the whole selection (view only)",
         "隐藏全部所选（仅视图）",
     ),
+    ("High-strength friction bolts", "高强度摩擦型螺栓"),
     ("Highway Class I", "公路-I级"),
     ("Highway Class II", "公路-II级"),
     ("History", "历史"),
     ("History ({})", "历史（{}）"),
+    (
+        "Hole-type factor k (standard hole = 1.0)",
+        "孔型系数 k（标准孔 = 1.0）",
+    ),
     ("Hollow circle (tube)", "空心圆（圆管）"),
     ("Horizontal force", "水平力"),
     ("Hydrostatic Pressure", "静水压力"),
@@ -1838,6 +2067,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("Initial Forces for Geometric Stiffness", "几何刚度初始荷载"),
     ("Initial View", "初始视图"),
+    (
+        "Initial eccentricity ratio e0/h (compression + bending)",
+        "压弯初始偏心距比 e0/h",
+    ),
     ("Initial temperature (°C)", "初始温度（°C）"),
     (
         "Inner (cell) perimeter share in u",
@@ -1849,6 +2082,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Installation T (N)", "安装 T（N）"),
     ("Installation tensions (backward)", "安装张力（倒拆）"),
     ("Installed in", "安装阶段"),
+    ("Instantaneous", "瞬时"),
     ("Intensity", "设防烈度"),
     ("Internal-force diagrams", "内力图"),
     ("Intersect Elements", "交叉分割单元"),
@@ -2007,6 +2241,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "双轴 Kx/Ky 与 l0、对称配筋选项、逐构件截面/配筋输入",
     ),
     (
+        "Kx/Ky, l0x/l0y, Lb, An/A net ratio, slenderness-limit override and exclude flag per member with model defaults and selection copy",
+        "逐构件 Kx/Ky、l0x/l0y、Lb、An/A 净截面比、长细比限值覆盖与排除标记，含模型默认值与选择集复制",
+    ),
+    (
         "L = {len:.2} m, FE δ = {:.2} mm, ηθ = {eta:.3}, EcI/B = {factor:.3}; camber 2.0·δp = {camber:.2} mm, long-term frequent δ = {long_freq:.2} mm, pre-camber = {pre:.2} mm{}",
         "L = {len:.2} m, FE δ = {:.2} mm, ηθ = {eta:.3}, EcI/B = {factor:.3}; 预拱度 2.0·δp = {camber:.2} mm, 长期频遇 δ = {long_freq:.2} mm, 预设预拱度 = {pre:.2} mm{}",
     ),
@@ -2022,6 +2260,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "L-click: select | L-drag: box select | Shift/Ctrl-click: add | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear",
         "左键：选择 | 左键拖动：框选 | Shift/Ctrl+单击：加选 | 中键拖动：平移 | Shift+中键拖动：旋转 | 右键拖动：平移 | 滚轮：缩放 | R：复位 | F：全部显示 | 1-7：视图 | 右键：菜单 | Esc：清除",
     ),
+    ("Lambda limit", "长细比限值"),
     (
         "Minimum cover, beam/column, mm (Table 8.2.1)",
         "梁/柱最小保护层厚度，mm（表 8.2.1）",
@@ -2205,6 +2444,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Load-case terms are edited in the Load panel. Envelopes are component-wise (not concurrent).",
         "荷载工况项在荷载面板中编辑。包络按分量取值（非同时发生）。",
     ),
+    ("Load-duration class", "荷载持续时间等级"),
     ("Load: {g}", "荷载：{g}"),
     ("Loaded '{}'", "已加载 '{}'"),
     ("Loaded lanes min / max", "加载车道数 最少 / 最多"),
@@ -2225,6 +2465,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Local x", "局部 x"),
     ("Local y", "局部 y"),
     ("Local z", "局部 z"),
+    ("Long-term", "长期"),
     ("Long-term deflection (6.5.3)", "长期挠度 (6.5.3)"),
     ("Longitudinal Reinforcement", "纵向钢筋"),
     ("Longitudinal Stiffener", "纵向加劲肋"),
@@ -2311,6 +2552,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Max |u| ({})", "最大 |u| ({})"),
     ("Max |θ| (rad)", "最大 |θ| (rad)"),
     ("Maximize", "最大化"),
+    ("Medium-term", "中期"),
     ("Member Assignment", "构件分配"),
     ("Member End Forces", "构件端部内力"),
     ("Member M{}", "构件 M{}"),
@@ -2336,6 +2578,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Message / Table", "信息 / 表格"),
     ("Middle drag: pan", "中键拖动：平移"),
     ("Min", "最小"),
+    ("Min. effective weld length (mm)", "角焊缝最小计算长度 (mm)"),
+    (
+        "Min. effective weld length (×hf)",
+        "角焊缝最小计算长度（×hf）",
+    ),
     ("Minimize", "最小化"),
     ("Mirror Elements", "镜像单元"),
     ("Mirror Nodes", "镜像节点"),
@@ -2389,6 +2636,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Modify SRC Material", "修改 SRC 材料"),
     ("Modify SRC Section Data", "修改 SRC 截面数据"),
     ("Modify Steel Material", "修改钢材"),
+    ("Modify Timber Material", "修改木材材料"),
     ("Modify material {} '{}'", "修改材料 {} '{}'"),
     ("Modify section {} '{name}'", "修改截面 {} '{name}'"),
     ("Module: {}", "模块：{}"),
@@ -2503,6 +2751,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "尚无荷载组合 — 请使用下方的 JTG D60 生成器。",
     ),
     (
+        "No connections defined yet — add member-end connections above.",
+        "尚未定义连接——请在上方添加构件端连接。",
+    ),
+    (
         "No construction-stage result: define stages and run the analysis.",
         "无施工阶段结果：请定义施工阶段并运行分析。",
     ),
@@ -2511,8 +2763,16 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "无施工阶段结果：预应力 (σpc, Mp2, 钢束) 按零计 — PSC 设计需定义施工阶段和钢束 (P8)",
     ),
     (
+        "No current design result (run Connection Code Check).",
+        "无当前设计结果（请运行连接验算）。",
+    ),
+    (
         "No current design result (run Perform Design).",
         "无当前设计结果（请运行“运行设计”）。",
+    ),
+    (
+        "No current design result (run Timber Code Check).",
+        "无当前设计结果（请运行木结构验算）。",
     ),
     (
         "No current mode results — define the analysis control and run the analysis.",
@@ -2568,6 +2828,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (
         "No supports defined — the structure is unconstrained and the solve will fail.",
         "未定义支承 — 结构无约束，求解将失败。",
+    ),
+    (
+        "No timber grade resolves for this member in the selected code — assign one in Modify Timber Material, otherwise the member is skipped.",
+        "该构件在所选规范下无可解析的木材等级——请在“修改木材材料”中指定，否则该构件将被跳过。",
     ),
     (
         "No wgpu adapter found; using the OpenGL (glow) backend.",
@@ -2736,6 +3000,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "当前为 OpenGL 备用渲染器：不绘制粗线、特征边线和 SSAO。",
     ),
     ("Open…", "打开…"),
+    ("Ordinary bolts", "普通螺栓"),
     ("Origin", "原点"),
     ("Orthographic", "正交"),
     ("Other", "其他"),
@@ -2853,6 +3118,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Perform eigenvalue analysis", "执行特征值分析"),
     ("Perform linear buckling analysis", "执行线性屈曲分析"),
     ("Period (s)", "周期（s）"),
+    ("Permanent", "永久"),
     (
         "Permanent = CS cases (or self-weight cases), one set per moving-load case; re-running updates them",
         "永久作用 = CS 工况（或自重工况），每个移动荷载工况一组；重新运行会更新这些组合",
@@ -2979,6 +3245,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Pretension (N)", "初拉力（N）"),
     ("Pretension Loads", "初拉力荷载"),
     ("Pretension Loads Table", "初拉力荷载表格"),
+    (
+        "Pretension P override (kN, 0 = table)",
+        "预拉力 P 覆盖值（kN，0 = 查表）",
+    ),
     ("Pretension input", "初拉力输入"),
     (
         "Pretension load groups (lack of fit)",
@@ -3503,6 +3773,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("Self Weight", "自重"),
     ("Self weight", "自重"),
+    ("Service class", "使用等级"),
     ("Service stresses", "使用阶段应力"),
     ("Serviceability Parameters", "正常使用参数"),
     (
@@ -3526,6 +3797,8 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Shear Coefficient (Cv)", "剪切系数（Cv）"),
     ("Shear Connector", "剪力连接件"),
     ("Shear Modulus", "剪切模量"),
+    ("Shear planes", "剪切面数"),
+    ("Shear planes nv", "剪切面数 nv"),
     ("Shear positions (5.2.8)", "剪力验算位置 (5.2.8)"),
     ("Shear reinforcement", "抗剪钢筋"),
     (
@@ -3540,6 +3813,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Shift σ (rad²/s²)", "移位 σ（rad²/s²）"),
     ("Shift+click: toggle in selection", "Shift+单击：切换选择"),
     ("Shift+middle drag: orbit", "Shift+中键拖动：环绕旋转"),
+    ("Short-term", "短期"),
     ("Short/Long Term Load Case", "短期/长期荷载工况"),
     (
         "Show / hide the Output dock (Ctrl+M)",
@@ -3585,6 +3859,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Shrinkage Secondary (CS)", "收缩二次 (CS)"),
     ("Shrinkage starts ts (d)", "收缩开始龄期 ts（d）"),
     ("Side span (m)", "边跨（m）"),
+    (
+        "Side-weld αf reduction start length (×hf, §11.2.6)",
+        "侧面角焊缝 αf 折减起始长度（×hf，§11.2.6）",
+    ),
     ("Site class", "场地类别"),
     ("Skyline LDLᵀ", "天际线 LDLᵀ"),
     (
@@ -3594,7 +3872,21 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Slab factor on 5.2.12 limit", "板式构件 5.2.12 限值系数"),
     ("Slack stiffness factor", "松弛刚度系数"),
     ("Slaves", "从属节点"),
+    ("Slenderness (user limit)", "长细比（用户限值）"),
+    ("Slenderness limit (user value)", "长细比限值（用户值）"),
+    (
+        "Slenderness limit, compression members",
+        "受压构件长细比限值",
+    ),
+    (
+        "Slenderness limit, tension / bracing members",
+        "受拉/支撑构件长细比限值",
+    ),
     ("Slip (mm)", "锚具变形（mm）"),
+    (
+        "Slip-resistance factor 0.9 in Nvb = 0.9·nf·μ·P",
+        "抗滑移承载力系数 0.9（Nvb = 0.9·nf·μ·P）",
+    ),
     ("Snap", "捕捉"),
     ("Software", "软件"),
     ("Software Renderer", "软件渲染器"),
@@ -3747,6 +4039,18 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Strength Reduction/Design Resistance/Partial Safety Factors",
         "强度折减/设计抗力/分项安全系数",
     ),
+    (
+        "Strength adjustment, environment (outdoor / wet)",
+        "使用环境强度调整系数（室外/潮湿）",
+    ),
+    (
+        "Strength adjustment, load duration",
+        "荷载持续时间强度调整系数",
+    ),
+    (
+        "Strength adjustment, permanent-load dominated",
+        "恒载主导强度调整系数",
+    ),
     ("Stress", "应力"),
     ("Stress-relieved wire", "消除应力钢丝"),
     ("Stresses", "应力"),
@@ -3830,6 +4134,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (
         "T/I torsion uses the web rectangle only (flange Wt parts deferred)",
         "T/I 形受扭仅取腹板矩形（翼缘 Wt 部分未计）",
+    ),
+    (
+        "TC = coniferous, TB = broadleaf, A-group values; glued-laminated grades and B-group values are not tabulated (partial).",
+        "TC = 针叶树种，TB = 阔叶树种，均为 A 组值；胶合木等级与 B 组值未列表（部分）。",
     ),
     ("Table", "表格"),
     ("Table 3.2.3-2 / 3.2.4", "表 3.2.3-2 / 3.2.4"),
@@ -3964,6 +4272,8 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Tendons", "钢束"),
     ("Tens.-only", "只受拉"),
     ("Tension (i-end)", "张力（i 端）"),
+    ("Tension + bending", "拉弯"),
+    ("Tension parallel to grain", "顺纹受拉"),
     (
         "Tension-only cables, case '{}': {} iteration(s), {} slack cable(s){}{}",
         "只受拉索，工况“{}”：{} 次迭代，{} 根松弛索{}{}",
@@ -4028,14 +4338,36 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("Threaded bar", "预应力螺纹钢筋"),
     ("Threaded bar ≤ k·fpk", "预应力螺纹钢筋 ≤ k·fpk"),
+    (
+        "Threads excluded from shear plane (Table J3.2)",
+        "螺纹不在剪切面内（表 J3.2）",
+    ),
     ("Three points", "三点"),
     (
         "Three-span suspension bridge (single cable plane, unsuspended hinged side spans). Form finding: funicular main cable through the sag at midspan under the hanger loads (deck + girder weight) and the cable weight per arc length (iterated); catenary unstressed lengths at the form-finding H; dead load analysed geometrically nonlinear.",
         "三跨悬索桥（单索面，边跨不悬吊、铰接）。找形分析：主缆在吊杆荷载（桥面 + 主梁自重）及沿弧长索自重（迭代）作用下按跨中垂度形成索形；按找形 H 计算悬链线无应力长度；恒载按几何非线性分析。",
     ),
+    (
+        "Throat factor, he = 0.7·hf (GB) / 0.707·w (AISC)",
+        "焊缝计算厚度系数，he = 0.7·hf（GB）/ 0.707·w（AISC）",
+    ),
     ("Tile Horizontally", "水平平铺"),
     ("Tile Vertically", "垂直平铺"),
     ("Timber (GL24h)", "木材 (GL24h)"),
+    ("Timber Code Check", "木结构验算"),
+    ("Timber Design", "木结构设计"),
+    ("Timber Design Combinations", "木结构设计组合"),
+    ("Timber Design Parameters", "木结构设计参数"),
+    ("Timber Design Result", "木结构设计结果"),
+    ("Timber Design Result Table", "木结构设计结果表"),
+    ("Timber Design Table", "木结构设计表"),
+    ("Timber Member Parameters", "木构件参数"),
+    (
+        "Timber Result Diagram (ratio map)",
+        "木结构结果图（比值图）",
+    ),
+    ("Timber design", "木结构设计"),
+    ("Timber grade / class", "木材等级"),
     ("Time (d)", "时间 (d)"),
     ("Time Dependent Material", "时间依存性材料"),
     (
@@ -4329,6 +4661,8 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Weight: cable forces", "权重：索力"),
     ("Weight: girder end forces", "权重：梁端力"),
     ("Weight: reactions", "权重：支座反力"),
+    ("Weld leg size hf (mm)", "焊脚尺寸 hf (mm)"),
+    ("Weld length (mm)", "焊缝长度 (mm)"),
     ("Wheel: zoom", "滚轮：缩放"),
     (
         "When implemented, AI commands will be dispatched through the same command layer as the palette and menus (Ctrl+Shift+P) — never by editing the model directly.",
@@ -4396,6 +4730,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "全部 / 所选，按容差合并；保留最小编号",
     ),
     ("all checks", "全部验算"),
+    ("along the force", "平行于内力方向"),
     (
         "also the status-bar switch; coordinates shown and entered in the active system",
         "状态栏中也可切换；坐标按当前坐标系显示和输入",
@@ -4482,6 +4817,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "表中强度等级之间：线性插值",
     ),
     ("bf′ override (m, 0 = section)", "bf′ 覆盖值（m，0 = 截面）"),
+    (
+        "bolt-group moment not modelled (partial) — axial/shear only",
+        "螺栓群弯矩未建模（部分）——仅轴力/剪力",
+    ),
     ("both", "两端"),
     ("bottom", "下缘"),
     (
@@ -4504,6 +4843,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("buckling analysis: {e}", "屈曲分析：{e}"),
     ("buckling reference case: {e}", "屈曲参考工况：{e}"),
+    (
+        "butt weld area is zero — connection not checked",
+        "对接焊缝面积为零——连接未验算",
+    ),
     (
         "by concrete age: f'cu = βcc(t)·fcu,k",
         "按混凝土龄期：f'cu = βcc(t)·fcu,k",
@@ -4921,6 +5264,18 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("fck (MPa, Table 3.1.3)", "fck (MPa，表 3.1.3)"),
     ("fcm = a·fcu,k + b: a", "fcm = a·fcu,k + b：a"),
     ("fcm = a·fcu,k + b: b", "fcm = a·fcu,k + b：b"),
+    (
+        "fillet weld effective length below the GB 50017 minimum (8hf / 40 mm)",
+        "角焊缝计算长度小于 GB 50017 最小值（8hf / 40 mm）",
+    ),
+    (
+        "fillet weld length is zero — connection not checked",
+        "角焊缝长度为零——连接未验算",
+    ),
+    (
+        "fillet weld size/length is zero — connection not checked",
+        "角焊缝尺寸/长度为零——连接未验算",
+    ),
     ("filter", "筛选"),
     (
         "final tendon stress along x drawn in the Tendon Profile dialog; loss table per station",
@@ -4932,6 +5287,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "flange thickness ({:.3} mm) too large: 2·tf must be < height ({:.3} mm)",
         "翼缘厚度 ({:.3} mm) 过大：2·tf 必须 < 高度 ({:.3} mm)",
     ),
+    ("fm override (MPa, 0 = table)", "fm 覆盖值（MPa，0 = 表值）"),
     ("for the selected element", "针对所选单元"),
     (
         "force / length / heat / temperature; display + input only, model stays SI; live in the status bar",
@@ -4993,8 +5349,20 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("global", "整体"),
     (
+        "governing ratio per connection with check/combination, NG colour map per member, result table and markdown report (GB 50017 Ch. 11 and AISC J)",
+        "逐连接控制比值与验算项/组合、逐构件 NG 色图、结果表与 Markdown 报告（GB 50017 第 11 章与 AISC J）",
+    ),
+    (
+        "governing ratio per member with check/combination, NG colour map by check group, result table and markdown report (GB 50005 and EC5)",
+        "逐构件控制比值与验算项/组合、按验算组 NG 色图、结果表与 Markdown 报告（GB 50005 与 EC5）",
+    ),
+    (
         "grade override C15–C80 and fc/ft/ftk/Ec overrides per material; Tables 4.1.4/4.1.5 and rebar Table 4.2.3 (HPB300/HRB400/HRB500)",
         "逐材料强度等级覆盖 C15–C80 及 fc/ft/ftk/Ec 覆盖值；表 4.1.4/4.1.5 与钢筋表 4.2.3（HPB300/HRB400/HRB500）",
+    ),
+    (
+        "grade/class override per material (GB TC11–TB20 design values, EN 338 C14–D70 characteristic values) with fm/fc/ft/fv/E overrides; glued-laminated grades and GB B-group values not tabulated (partial)",
+        "逐材料等级覆盖（GB TC11–TB20 设计值、EN 338 C14–D70 特征值）与 fm/fc/ft/fv/E 覆盖；胶合木等级与 GB B 组值未列表（部分）",
     ),
     ("ground grid", "地面网格"),
     ("group name is empty", "组名称为空"),
@@ -5023,6 +5391,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "i and j shapes must be the same User / PSC / Value kind",
         "i 端和 j 端形状必须同为用户 / PSC / 数值类型",
     ),
+    ("i end", "i 端"),
     ("i-end", "i 端"),
     ("i-end (tapered)", "i 端（变截面）"),
     (
@@ -5071,7 +5440,23 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "iterative K + K_G(N) of a P-Δ combination; every static case solved with it",
         "P-Δ 组合的迭代 K + K_G(N)；所有静力工况均用其求解",
     ),
+    ("j end", "j 端"),
     ("j-end", "j 端"),
+    (
+        "kcr shear crack factor (§6.1.7)",
+        "kcr 抗剪开裂系数（§6.1.7）",
+    ),
+    ("kh exponent (§3.2)", "kh 指数（§3.2）"),
+    (
+        "kh size-factor reference depth (mm, §3.2)",
+        "kh 尺寸系数参考高度（mm，§3.2）",
+    ),
+    ("kh upper limit (§3.2)", "kh 上限（§3.2）"),
+    (
+        "km biaxial-bending factor (§6.1.6)",
+        "km 双向弯曲系数（§6.1.6）",
+    ),
+    ("kmod override (0 = Table 3.1)", "kmod 覆盖值（0 = 表 3.1）"),
     ("lane '{}' has no elements", "车道“{}”没有单元"),
     ("lane '{}' influence lines: {e}", "车道“{}”影响线：{e}"),
     (
@@ -5095,6 +5480,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (
         "large displacement for cable systems: Newton–Raphson with equal load steps, elastic catenary (Irvine) or tension-only truss cables with updated geometry, beams linear + P-Δ outer passes; no material nonlinearity, no arc length, beams not co-rotational (partial)",
         "索体系大位移：等荷载步 Newton–Raphson，弹性悬链线（Irvine）或只受拉桁架索并更新几何，梁线性 + P-Δ 外层迭代；无材料非线性，无弧长法，梁非共旋（部分）",
+    ),
+    (
+        "lef effective-length factor for LTB (Table 6.1)",
+        "lef 侧向扭转屈曲有效长度系数（表 6.1）",
     ),
     (
         "library listing is in the Section Table; stiffness factors / reinforcement / stress points later",
@@ -5305,6 +5694,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Keep running", "继续运行"),
     ("Load preset", "加载示例模型"),
     (
+        "member-end connections (fillet weld, butt weld, ordinary bolts, high-strength friction bolts) with weld size/lengths, bolt diameter/count/shear planes, bearing thickness and grades; add-for-selection both-end defaults; bolt-group eccentricity and prying beyond the stated interaction formulas not modelled",
+        "构件端连接（角焊缝、对接焊缝、普通螺栓、高强度摩擦型螺栓），含焊缝尺寸/长度、螺栓直径/数量/剪切面数、承压厚度与等级；可为选择集添加两端默认连接；所述相关公式以外的螺栓群偏心与撬力未建模",
+    ),
+    (
         "model must define at least one load case",
         "模型必须至少定义一个荷载工况",
     ),
@@ -5440,6 +5833,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("nonzero load", "非零荷载"),
     ("normal", "普通松弛"),
     ("not converged", "未收敛"),
+    (
+        "notches / holes at the critical section",
+        "危险截面切口 / 孔洞",
+    ),
     ("number of copies must be at least 1", "复制数量至少为 1"),
     ("number of divisions must be 2–1000", "分割数必须为 2–1000"),
     ("objective", "目标函数"),
@@ -5525,6 +5922,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "pretension load on element {} / case #{} is dangling",
         "单元 {} / 工况 #{} 上的初拉力荷载悬空（引用无效）",
     ),
+    (
+        "pretension not tabulated for this grade/diameter — set the P override",
+        "该等级/直径预拉力未列表——请设置 P 覆盖值",
+    ),
     ("program link error: {log}", "程序链接错误：{log}"),
     (
         "q = {} kN/m, P = {} kN, P(shear) = {} kN",
@@ -5606,6 +6007,14 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (
         "rotational releases (pins) only, no partial fixity",
         "仅转动释放（铰），不支持部分约束",
+    ),
+    (
+        "round section: kh/kcrit rectangular forms not applied (partial)",
+        "圆形截面：未采用 kh/kcrit 矩形形式（部分）",
+    ),
+    (
+        "round section: shear/bending use gross properties (partial)",
+        "圆形截面：抗剪/受弯采用毛截面特性（部分）",
     ),
     (
         "rounded window corners are only implemented on Windows",
@@ -5694,6 +6103,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("slack", "松弛"),
     ("slip", "锚具变形"),
     (
+        "slip-critical resistance (J3.8) not modelled — bearing-type checks shown (partial)",
+        "抗滑移（J3.8）未建模——显示承压型验算（部分）",
+    ),
+    (
         "small-eccentricity reverse check uses the partial §6.2.17 form",
         "小偏心反向验算采用 partial 的 §6.2.17 形式",
     ),
@@ -5730,6 +6143,14 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "存储安装张拉力，方法 1（可撤销）",
     ),
     ("straight", "直线"),
+    (
+        "strength / serviceability combination roles; combinations are user-defined (GB 50068 / EN 1990) and are not generated or verified",
+        "承载能力 / 正常使用组合角色；组合由用户定义（GB 50068 / EN 1990），不生成也不校核",
+    ),
+    (
+        "strength combination roles; combinations are user-defined and are not generated or verified",
+        "承载能力组合角色；组合由用户定义，不生成也不校核",
+    ),
     ("stressed at start", "阶段开始时张拉"),
     ("structure group", "结构组"),
     (
@@ -5810,6 +6231,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "translational + rotational, global axes; used by the eigenvalue / RS analysis",
         "平动 + 转动，整体坐标轴；用于特征值 / 反应谱分析",
     ),
+    ("transverse to the force", "垂直于内力方向"),
     ("trapezoidal load", "梯形荷载"),
     (
         "two-pylon single-plane fan / harp wizard: unit pretension case per symmetric cable group, ULF set-up (zero deck / pylon-top displacements, cable force ≥ Tmin, factors ≥ 0), optional forward stages; no H / A pylons, two planes, auxiliary piers",
@@ -7542,4 +7964,63 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "弯曲 + 受压（构件，附录 B）",
     ),
     ("fu override (MPa, 0 = table)", "fu 覆盖值（MPa，0 = 表值）"),
+    (
+        "unknown AISC bolt group — connection not checked",
+        "未知 AISC 螺栓组——连接未验算",
+    ),
+    (
+        "unknown ordinary bolt grade — connection not checked",
+        "未知普通螺栓等级——连接未验算",
+    ),
+    (
+        "weld moment uses a summarised weld-group modulus (partial)",
+        "焊缝弯矩采用汇总焊缝群截面模量（部分）",
+    ),
+    (
+        "weld-group moment not modelled in AISC basics (partial)",
+        "AISC 基础中焊缝群弯矩未建模（部分）",
+    ),
+    ("Ω welds / bolts (ASD, J2/J3)", "Ω 焊缝/螺栓（ASD，J2/J3）"),
+    ("βc straightness factor (§6.3.2)", "βc 直线度系数（§6.3.2）"),
+    (
+        "βf frontal fillet-weld strength increase (§11.2)",
+        "正面角焊缝强度增大系数 βf（§11.2）",
+    ),
+    (
+        "γM partial factor, solid timber (§2.4.1)",
+        "γM 材料分项系数（实木，§2.4.1）",
+    ),
+    (
+        "μ friction-surface slip coefficient (Table 11.4.2)",
+        "摩擦面抗滑移系数 μ（表 11.4.2）",
+    ),
+    (
+        "σm,crit constant, rectangular softwood (§6.3.3)",
+        "σm,crit 常数，矩形针叶材（§6.3.3）",
+    ),
+    ("φ coefficient a (2017 form)", "φ 系数 a（2017 形式）"),
+    ("φ coefficient b (2017 form)", "φ 系数 b（2017 形式）"),
+    (
+        "φ formula constant, 1/(1+(λ/80)²)",
+        "φ 公式常数，1/(1+(λ/80)²)",
+    ),
+    ("φ formula constant, 3000/λ²", "φ 公式常数，3000/λ²"),
+    (
+        "φ formula form (0 = 2003 segmented, 1 = 2017 a/b)",
+        "φ 公式形式（0 = 2003 分段，1 = 2017 a/b）",
+    ),
+    (
+        "φ formula knee slenderness (2003 form)",
+        "φ 公式分界长细比（2003 形式）",
+    ),
+    (
+        "φ welds / bolts (LRFD, J2/J3)",
+        "φ 焊缝/螺栓（LRFD，J2/J3）",
+    ),
+    ("φl coefficient, λB > λm", "φl 系数，λB > λm"),
+    ("φl coefficient, λB ≤ λm", "φl 系数，λB ≤ λm"),
+    (
+        "φl knee coefficient (beam lateral stability)",
+        "φl 分界系数（梁侧向稳定）",
+    ),
 ];

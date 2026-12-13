@@ -293,6 +293,18 @@ pub struct LoadsData {
         skip_serializing_if = "crate::steel_intl_design::SteelIntlData::is_default"
     )]
     pub steel_intl: crate::steel_intl_design::SteelIntlData,
+    /// Timber design input (GB 50005-2017 / EN 1995-1-1, round 4).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::timber_design::TimberData::is_default"
+    )]
+    pub timber: crate::timber_design::TimberData,
+    /// Steel connection design input (GB 50017 Ch. 11 / AISC Ch. J, round 4).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::connection_design::ConnectionData::is_default"
+    )]
+    pub connections: crate::connection_design::ConnectionData,
 }
 
 impl LoadsData {

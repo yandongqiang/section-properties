@@ -419,3 +419,205 @@
 {"en": "Bending + axial (cross-section)", "zh": "弯曲 + 轴力（截面）"}
 {"en": "Bending + compression (member, Annex B)", "zh": "弯曲 + 受压（构件，附录 B）"}
 {"en": "fu override (MPa, 0 = table)", "zh": "fu 覆盖值（MPa，0 = 表值）"}
+{"en": " (round)", "zh": "（圆形）"}
+{"en": "(no current connection design result — Design › Connection Design › Connection Code Check)", "zh": "（无当前连接设计结果——设计 › 连接设计 › 连接验算）"}
+{"en": "(no current timber design result — Design › Timber Design › Timber Code Check)", "zh": "（无当前木结构设计结果——设计 › 木结构设计 › 木结构验算）"}
+{"en": "ANSI/AISC 360 Ch. J", "zh": "ANSI/AISC 360 第 J 章"}
+{"en": "ANSI/AISC 360 Chapter J basics: fillet-weld metal (J2.4, 0.6·FEXX), CJP groove weld base metal, bolt shear / tension (Table J3.2) and bearing / tearout (J3.10), LRFD φ = 0.75 or ASD Ω = 2.00. Slip-critical resistance (J3.8), prying, block shear (in the AISC member round), fatigue and seismic detailing are not modelled (partial).", "zh": "ANSI/AISC 360 第 J 章基础：角焊缝焊缝金属（J2.4，0.6·FEXX）、全熔透坡口焊缝母材、螺栓抗剪/抗拉（表 J3.2）与承压/撕裂（J3.10），LRFD φ = 0.75 或 ASD Ω = 2.00。抗滑移（J3.8）、撬力、块剪（在 AISC 构件轮次中）、疲劳与抗震构造未建模（部分）。"}
+{"en": "Add connection", "zh": "添加连接"}
+{"en": "Add for selection creates both-end fillet-weld defaults for selected members without a connection yet.", "zh": "“为选择集添加”为尚无连接的所选构件创建两端角焊缝默认连接。"}
+{"en": "Axial compression strength", "zh": "轴心受压强度"}
+{"en": "Axial tension strength", "zh": "轴心受拉强度"}
+{"en": "Beam lateral stability", "zh": "梁侧向稳定"}
+{"en": "Bearing cap 2.4·d·t·Fu (J3.10)", "zh": "承压上限 2.4·d·t·Fu（J3.10）"}
+{"en": "Bearing coefficient 1.2·lc·t·Fu (J3.10)", "zh": "承压系数 1.2·lc·t·Fu（J3.10）"}
+{"en": "Bearing material Fu override (MPa, 0 = steel fu)", "zh": "承压材料 Fu 覆盖值（MPa，0 = 钢材 fu）"}
+{"en": "Bending lateral stability", "zh": "受弯侧向稳定"}
+{"en": "Bending strength", "zh": "受弯强度"}
+{"en": "Bolt bearing", "zh": "螺栓承压"}
+{"en": "Bolt bearing / tearout", "zh": "螺栓承压 / 撕裂"}
+{"en": "Bolt count", "zh": "螺栓数量"}
+{"en": "Bolt d (mm)", "zh": "螺栓直径 d (mm)"}
+{"en": "Bolt diameter d (mm)", "zh": "螺栓直径 d (mm)"}
+{"en": "Bolt effective-area ratio Ae/A (tension)", "zh": "螺栓有效面积比 Ae/A（受拉）"}
+{"en": "Bolt grade", "zh": "螺栓等级"}
+{"en": "Bolt shear", "zh": "螺栓抗剪"}
+{"en": "Bolt tension", "zh": "螺栓抗拉"}
+{"en": "Bolt tension + shear (modified Fnt)", "zh": "螺栓拉剪（修正 Fnt）"}
+{"en": "Bolts", "zh": "螺栓数"}
+{"en": "Butt weld (complete penetration)", "zh": "对接焊缝（全熔透）"}
+{"en": "Butt weld length lw (mm)", "zh": "对接焊缝长度 lw (mm)"}
+{"en": "Butt weld shear", "zh": "对接焊缝抗剪"}
+{"en": "Butt weld strength (von Mises)", "zh": "对接焊缝强度（von Mises）"}
+{"en": "Butt weld thickness t (mm)", "zh": "对接焊缝厚度 t (mm)"}
+{"en": "CJP groove weld (base metal)", "zh": "全熔透坡口焊缝（母材）"}
+{"en": "CJP weld checked on base-metal Fu only (partial)", "zh": "全熔透焊缝仅按母材 Fu 验算（部分）"}
+{"en": "Column buckling", "zh": "柱屈曲"}
+{"en": "Compression parallel to grain", "zh": "顺纹受压"}
+{"en": "Connection", "zh": "连接"}
+{"en": "Connection Code Check", "zh": "连接验算"}
+{"en": "Connection Definitions", "zh": "连接定义"}
+{"en": "Connection Design", "zh": "连接设计"}
+{"en": "Connection Design Combinations", "zh": "连接设计组合"}
+{"en": "Connection Design Parameters", "zh": "连接设计参数"}
+{"en": "Connection Design Result", "zh": "连接设计结果"}
+{"en": "Connection Design Result Table", "zh": "连接设计结果表"}
+{"en": "Connection Design Table", "zh": "连接设计表"}
+{"en": "Connection Result Diagram (ratio map)", "zh": "连接结果图（比值图）"}
+{"en": "Connection design", "zh": "连接设计"}
+{"en": "Connection type", "zh": "连接类型"}
+{"en": "Deflection creep multiplier (0 = 1 + kdef)", "zh": "挠度徐变放大系数（0 = 1 + kdef）"}
+{"en": "Delete connection", "zh": "删除连接"}
+{"en": "E override (MPa, 0 = table)", "zh": "E 覆盖值（MPa，0 = 表值）"}
+{"en": "E05/E ratio (2017 φ form)", "zh": "E05/E 比值（2017 φ 形式）"}
+{"en": "EC5: fm/fc/ft/fv are the characteristic values fm,k / fc,0,k / ft,0,k / fv,k and E is E0,mean (E0,05 follows at 0.67·E).", "zh": "EC5：fm/fc/ft/fv 为特征值 fm,k / fc,0,k / ft,0,k / fv,k，E 为 E0,mean（E0,05 按 0.67·E）。"}
+{"en": "EN 1995-1-1 (Eurocode 5)", "zh": "EN 1995-1-1（欧洲规范 5）"}
+{"en": "EN 1995-1-1: tension / compression parallel to grain, column buckling kc (§6.3.2), biaxial bending with km, beam lateral stability kcrit (§6.3.3), shear with kcr, combined axial + bending (§6.2.3/§6.3.2), kh size factor, slenderness and deflection with creep. γM is the recommended value — a National Annex may differ. Connections (§8), tapered/curved beams (§6.4), fire and vibration (§7.3) are not modelled.", "zh": "EN 1995-1-1：顺纹受拉/受压、柱屈曲 kc（§6.3.2）、含 km 的双向弯曲、梁侧向稳定 kcrit（§6.3.3）、含 kcr 的抗剪、轴力 + 弯曲组合（§6.2.3/§6.3.2）、kh 尺寸系数、长细比与含徐变的挠度。γM 为推荐值——国家附录可能不同。连接（§8）、变截面/曲梁（§6.4）、防火与振动（§7.3）未建模。"}
+{"en": "EN 338 strength classes, characteristic values (MPa)", "zh": "EN 338 强度等级，特征值（MPa）"}
+{"en": "Empty list = all combinations. Both max and min sides of a combination are checked at each connection end. Combinations are user-defined and are not generated or verified here — select the combinations of the chosen code and method.", "zh": "列表为空 = 全部组合。每个连接端均验算组合的最大/最小两侧。组合由用户定义，此处不生成也不校核——请选择所选规范与方法对应的组合。"}
+{"en": "Empty strength list = all combinations. Empty serviceability list = no deflection check. Both max and min sides of a combination are checked. Combinations are user-defined and are not generated or verified here — select the combinations of the chosen code (GB 50068 / EN 1990).", "zh": "承载能力列表为空 = 全部组合。正常使用列表为空 = 不验算挠度。组合的最大/最小两侧均验算。组合由用户定义，此处不生成也不校核——请选择所选规范对应的组合（GB 50068 / EN 1990）。"}
+{"en": "End-crater deduction per weld end (×hf)", "zh": "每端弧坑扣除（×hf）"}
+{"en": "Exclude from connection design", "zh": "不参与连接设计"}
+{"en": "Exclude from timber design", "zh": "不参与木结构设计"}
+{"en": "FEXX weld-metal strength (MPa, E70 = 482)", "zh": "焊条金属强度 FEXX（MPa，E70 = 482）"}
+{"en": "Fillet weld", "zh": "角焊缝"}
+{"en": "Fillet weld strength", "zh": "角焊缝强度"}
+{"en": "Fillet-weld nominal stress factor 0.6·FEXX (J2.4)", "zh": "角焊缝名义强度系数 0.6·FEXX（J2.4）"}
+{"en": "Friction bolt slip resistance", "zh": "摩擦型螺栓抗滑移"}
+{"en": "Friction bolt tension", "zh": "摩擦型螺栓受拉"}
+{"en": "Friction-bolt tension factor 0.8·P", "zh": "摩擦型螺栓受拉系数 0.8·P"}
+{"en": "GB 50005 grades, design values (MPa)", "zh": "GB 50005 等级，设计值（MPa）"}
+{"en": "GB 50005-2017", "zh": "GB 50005-2017"}
+{"en": "GB 50005-2017 or EN 1995-1-1 (Eurocode 5); EC5 service class, load-duration class and kmod/kdef (Tables 3.1/3.2) with override; every coefficient editable with code default, reset and verification status. GB φ defaults to the conservative GB 50005-2003 segmented form — the 2017 a/b coefficients are partial (not verified from the printed standard)", "zh": "GB 50005-2017 或 EN 1995-1-1（欧洲规范 5）；EC5 使用等级、荷载持续时间等级与 kmod/kdef（表 3.1/3.2）可覆盖；每个系数均可编辑，含规范默认值、重置与核实状态。GB φ 默认采用偏保守的 GB 50005-2003 分段形式——2017 a/b 系数为部分核实（未按纸质规范核对）"}
+{"en": "GB 50005-2017 or EN 1995-1-1 member checks at i / mid / j of every timber member; governing check and combination per member. Set the code in Timber Design Parameters.", "zh": "按 GB 50005-2017 或 EN 1995-1-1 在每个木构件的 i / 跨中 / j 处验算；逐构件给出控制验算项与组合。规范在木结构设计参数中设置。"}
+{"en": "GB 50005-2017: axial tension / compression, compression stability φ, bending, beam lateral stability φl, shear, combined tension/compression + bending, slenderness and deflection. The φ formula defaults to the conservative GB 50005-2003 segmented form; the 2017 a/b coefficients are partial (not verified from the printed standard). Timber connections (Ch. 6), notches beyond An/A and fire design are not modelled.", "zh": "GB 50005-2017：轴心受拉/受压、受压稳定 φ、受弯、梁侧向稳定 φl、抗剪、拉弯/压弯组合、长细比与挠度。φ 公式默认采用偏保守的 GB 50005-2003 分段形式；2017 a/b 系数为部分核实（未按纸质规范核对）。木结构连接（第 6 章）、An/A 以外的切口与防火设计未建模。"}
+{"en": "GB 50005-2017: axial tension/compression, compression stability φ, bending, beam lateral stability φl (partial), shear, combined tension/compression + bending, slenderness, deflection; EN 1995-1-1: §6.1/§6.2 cross-section, kc column buckling §6.3.2, kcrit LTB §6.3.3, km/kcr/kh, combined §6.2.3/§6.3.2, creep deflection. Timber connections (GB Ch. 6 / EC5 §8), notches beyond An/A, tapered/curved beams, fire, vibration and seismic design not modelled (deferred)", "zh": "GB 50005-2017：轴心受拉/受压、受压稳定 φ、受弯、梁侧向稳定 φl（部分）、抗剪、拉弯/压弯组合、长细比、挠度；EN 1995-1-1：§6.1/§6.2 截面、kc 柱屈曲 §6.3.2、kcrit 侧向扭转屈曲 §6.3.3、km/kcr/kh、组合 §6.2.3/§6.3.2、徐变挠度。木结构连接（GB 第 6 章 / EC5 §8）、An/A 以外的切口、变截面/曲梁、防火、振动与抗震设计未建模（延期）"}
+{"en": "GB 50017 Ch. 11: fillet welds §11.2 (βf, effective length, αf), butt welds, ordinary bolts §11.4 (shear/bearing/tension), friction bolts (slip resistance, 0.8P); AISC 360 Ch. J basics: fillet-weld metal J2.4, CJP groove weld, bolt shear/tension Table J3.2, bearing/tearout J3.10. Slip-critical resistance J3.8, end-plate/base-plate design, fatigue and seismic connection detailing not modelled (deferred)", "zh": "GB 50017 第 11 章：角焊缝 §11.2（βf、计算长度、αf）、对接焊缝、普通螺栓 §11.4（抗剪/承压/抗拉）、摩擦型螺栓（抗滑移、0.8P）；AISC 360 第 J 章基础：角焊缝金属 J2.4、全熔透坡口焊缝、螺栓抗剪/抗拉表 J3.2、承压/撕裂 J3.10。抗滑移 J3.8、端板/柱脚底板设计、疲劳与抗震连接构造未建模（延期）"}
+{"en": "GB 50017-2017 Ch. 11", "zh": "GB 50017-2017 第 11 章"}
+{"en": "GB 50017-2017 Chapter 11 or ANSI/AISC 360 Chapter J (LRFD/ASD); every coefficient editable with code default, reset and verification status; butt-weld and bearing strength values partial, μ by surface treatment (Table 11.4.2)", "zh": "GB 50017-2017 第 11 章或 ANSI/AISC 360 第 J 章（LRFD/ASD）；每个系数均可编辑，含规范默认值、重置与核实状态；对接焊缝与承压强度值为部分核实，μ 按摩擦面处理方法取（表 11.4.2）"}
+{"en": "GB 50017-2017 Chapter 11 or ANSI/AISC 360 Chapter J checks at every defined member-end connection; governing check and combination per connection. Set the code in Connection Design Parameters and the layouts in Connection Definitions.", "zh": "按 GB 50017-2017 第 11 章或 ANSI/AISC 360 第 J 章验算每个已定义的构件端连接；逐连接给出控制验算项与组合。规范在连接设计参数中设置，布置在连接定义中设置。"}
+{"en": "GB 50017-2017 Chapter 11: fillet welds (§11.2, βf, effective length, αf long-weld reduction), butt welds, ordinary bolts (shear / bearing / tension, §11.4) and high-strength friction bolts (slip resistance, 0.8P tension). Butt-weld and bearing strength values are partial (2003-edition table / single source) and μ depends on surface treatment (Table 11.4.2). End-plate / base-plate design, fatigue and seismic connection detailing are not modelled.", "zh": "GB 50017-2017 第 11 章：角焊缝（§11.2，βf、计算长度、αf 长焊缝折减）、对接焊缝、普通螺栓（抗剪/承压/抗拉，§11.4）与高强度摩擦型螺栓（抗滑移、0.8P 受拉）。对接焊缝与承压强度值为部分核实（2003 版表/单一来源），μ 取决于摩擦面处理方法（表 11.4.2）。端板/柱脚底板设计、疲劳与抗震连接构造未建模。"}
+{"en": "High-strength friction bolts", "zh": "高强度摩擦型螺栓"}
+{"en": "Hole-type factor k (standard hole = 1.0)", "zh": "孔型系数 k（标准孔 = 1.0）"}
+{"en": "Initial eccentricity ratio e0/h (compression + bending)", "zh": "压弯初始偏心距比 e0/h"}
+{"en": "Instantaneous", "zh": "瞬时"}
+{"en": "Kx/Ky, l0x/l0y, Lb, An/A net ratio, slenderness-limit override and exclude flag per member with model defaults and selection copy", "zh": "逐构件 Kx/Ky、l0x/l0y、Lb、An/A 净截面比、长细比限值覆盖与排除标记，含模型默认值与选择集复制"}
+{"en": "Lambda limit", "zh": "长细比限值"}
+{"en": "Load-duration class", "zh": "荷载持续时间等级"}
+{"en": "Long-term", "zh": "长期"}
+{"en": "Medium-term", "zh": "中期"}
+{"en": "Min. effective weld length (mm)", "zh": "角焊缝最小计算长度 (mm)"}
+{"en": "Min. effective weld length (×hf)", "zh": "角焊缝最小计算长度（×hf）"}
+{"en": "Modify Timber Material", "zh": "修改木材材料"}
+{"en": "No connections defined yet — add member-end connections above.", "zh": "尚未定义连接——请在上方添加构件端连接。"}
+{"en": "No current design result (run Connection Code Check).", "zh": "无当前设计结果（请运行连接验算）。"}
+{"en": "No current design result (run Timber Code Check).", "zh": "无当前设计结果（请运行木结构验算）。"}
+{"en": "No timber grade resolves for this member in the selected code — assign one in Modify Timber Material, otherwise the member is skipped.", "zh": "该构件在所选规范下无可解析的木材等级——请在“修改木材材料”中指定，否则该构件将被跳过。"}
+{"en": "Ordinary bolts", "zh": "普通螺栓"}
+{"en": "Permanent", "zh": "永久"}
+{"en": "Pretension P override (kN, 0 = table)", "zh": "预拉力 P 覆盖值（kN，0 = 查表）"}
+{"en": "Service class", "zh": "使用等级"}
+{"en": "Shear planes", "zh": "剪切面数"}
+{"en": "Shear planes nv", "zh": "剪切面数 nv"}
+{"en": "Short-term", "zh": "短期"}
+{"en": "Side-weld αf reduction start length (×hf, §11.2.6)", "zh": "侧面角焊缝 αf 折减起始长度（×hf，§11.2.6）"}
+{"en": "Slenderness (user limit)", "zh": "长细比（用户限值）"}
+{"en": "Slenderness limit (user value)", "zh": "长细比限值（用户值）"}
+{"en": "Slenderness limit, compression members", "zh": "受压构件长细比限值"}
+{"en": "Slenderness limit, tension / bracing members", "zh": "受拉/支撑构件长细比限值"}
+{"en": "Slip-resistance factor 0.9 in Nvb = 0.9·nf·μ·P", "zh": "抗滑移承载力系数 0.9（Nvb = 0.9·nf·μ·P）"}
+{"en": "Strength adjustment, environment (outdoor / wet)", "zh": "使用环境强度调整系数（室外/潮湿）"}
+{"en": "Strength adjustment, load duration", "zh": "荷载持续时间强度调整系数"}
+{"en": "Strength adjustment, permanent-load dominated", "zh": "恒载主导强度调整系数"}
+{"en": "TC = coniferous, TB = broadleaf, A-group values; glued-laminated grades and B-group values are not tabulated (partial).", "zh": "TC = 针叶树种，TB = 阔叶树种，均为 A 组值；胶合木等级与 B 组值未列表（部分）。"}
+{"en": "Tension parallel to grain", "zh": "顺纹受拉"}
+{"en": "Threads excluded from shear plane (Table J3.2)", "zh": "螺纹不在剪切面内（表 J3.2）"}
+{"en": "Throat factor, he = 0.7·hf (GB) / 0.707·w (AISC)", "zh": "焊缝计算厚度系数，he = 0.7·hf（GB）/ 0.707·w（AISC）"}
+{"en": "Timber Code Check", "zh": "木结构验算"}
+{"en": "Timber Design", "zh": "木结构设计"}
+{"en": "Timber Design Combinations", "zh": "木结构设计组合"}
+{"en": "Timber Design Parameters", "zh": "木结构设计参数"}
+{"en": "Timber Design Result", "zh": "木结构设计结果"}
+{"en": "Timber Design Result Table", "zh": "木结构设计结果表"}
+{"en": "Timber Design Table", "zh": "木结构设计表"}
+{"en": "Timber Member Parameters", "zh": "木构件参数"}
+{"en": "Timber Result Diagram (ratio map)", "zh": "木结构结果图（比值图）"}
+{"en": "Timber design", "zh": "木结构设计"}
+{"en": "Timber grade / class", "zh": "木材等级"}
+{"en": "Weld leg size hf (mm)", "zh": "焊脚尺寸 hf (mm)"}
+{"en": "Weld length (mm)", "zh": "焊缝长度 (mm)"}
+{"en": "bolt-group moment not modelled (partial) — axial/shear only", "zh": "螺栓群弯矩未建模（部分）——仅轴力/剪力"}
+{"en": "butt weld area is zero — connection not checked", "zh": "对接焊缝面积为零——连接未验算"}
+{"en": "fillet weld effective length below the GB 50017 minimum (8hf / 40 mm)", "zh": "角焊缝计算长度小于 GB 50017 最小值（8hf / 40 mm）"}
+{"en": "fillet weld length is zero — connection not checked", "zh": "角焊缝长度为零——连接未验算"}
+{"en": "fillet weld size/length is zero — connection not checked", "zh": "角焊缝尺寸/长度为零——连接未验算"}
+{"en": "fm override (MPa, 0 = table)", "zh": "fm 覆盖值（MPa，0 = 表值）"}
+{"en": "governing ratio per connection with check/combination, NG colour map per member, result table and markdown report (GB 50017 Ch. 11 and AISC J)", "zh": "逐连接控制比值与验算项/组合、逐构件 NG 色图、结果表与 Markdown 报告（GB 50017 第 11 章与 AISC J）"}
+{"en": "governing ratio per member with check/combination, NG colour map by check group, result table and markdown report (GB 50005 and EC5)", "zh": "逐构件控制比值与验算项/组合、按验算组 NG 色图、结果表与 Markdown 报告（GB 50005 与 EC5）"}
+{"en": "grade/class override per material (GB TC11–TB20 design values, EN 338 C14–D70 characteristic values) with fm/fc/ft/fv/E overrides; glued-laminated grades and GB B-group values not tabulated (partial)", "zh": "逐材料等级覆盖（GB TC11–TB20 设计值、EN 338 C14–D70 特征值）与 fm/fc/ft/fv/E 覆盖；胶合木等级与 GB B 组值未列表（部分）"}
+{"en": "i end", "zh": "i 端"}
+{"en": "j end", "zh": "j 端"}
+{"en": "kcr shear crack factor (§6.1.7)", "zh": "kcr 抗剪开裂系数（§6.1.7）"}
+{"en": "kh exponent (§3.2)", "zh": "kh 指数（§3.2）"}
+{"en": "kh size-factor reference depth (mm, §3.2)", "zh": "kh 尺寸系数参考高度（mm，§3.2）"}
+{"en": "kh upper limit (§3.2)", "zh": "kh 上限（§3.2）"}
+{"en": "km biaxial-bending factor (§6.1.6)", "zh": "km 双向弯曲系数（§6.1.6）"}
+{"en": "kmod override (0 = Table 3.1)", "zh": "kmod 覆盖值（0 = 表 3.1）"}
+{"en": "lef effective-length factor for LTB (Table 6.1)", "zh": "lef 侧向扭转屈曲有效长度系数（表 6.1）"}
+{"en": "member-end connections (fillet weld, butt weld, ordinary bolts, high-strength friction bolts) with weld size/lengths, bolt diameter/count/shear planes, bearing thickness and grades; add-for-selection both-end defaults; bolt-group eccentricity and prying beyond the stated interaction formulas not modelled", "zh": "构件端连接（角焊缝、对接焊缝、普通螺栓、高强度摩擦型螺栓），含焊缝尺寸/长度、螺栓直径/数量/剪切面数、承压厚度与等级；可为选择集添加两端默认连接；所述相关公式以外的螺栓群偏心与撬力未建模"}
+{"en": "notches / holes at the critical section", "zh": "危险截面切口 / 孔洞"}
+{"en": "pretension not tabulated for this grade/diameter — set the P override", "zh": "该等级/直径预拉力未列表——请设置 P 覆盖值"}
+{"en": "round section: kh/kcrit rectangular forms not applied (partial)", "zh": "圆形截面：未采用 kh/kcrit 矩形形式（部分）"}
+{"en": "round section: shear/bending use gross properties (partial)", "zh": "圆形截面：抗剪/受弯采用毛截面特性（部分）"}
+{"en": "slip-critical resistance (J3.8) not modelled — bearing-type checks shown (partial)", "zh": "抗滑移（J3.8）未建模——显示承压型验算（部分）"}
+{"en": "strength / serviceability combination roles; combinations are user-defined (GB 50068 / EN 1990) and are not generated or verified", "zh": "承载能力 / 正常使用组合角色；组合由用户定义（GB 50068 / EN 1990），不生成也不校核"}
+{"en": "strength combination roles; combinations are user-defined and are not generated or verified", "zh": "承载能力组合角色；组合由用户定义，不生成也不校核"}
+{"en": "unknown AISC bolt group — connection not checked", "zh": "未知 AISC 螺栓组——连接未验算"}
+{"en": "unknown ordinary bolt grade — connection not checked", "zh": "未知普通螺栓等级——连接未验算"}
+{"en": "weld moment uses a summarised weld-group modulus (partial)", "zh": "焊缝弯矩采用汇总焊缝群截面模量（部分）"}
+{"en": "weld-group moment not modelled in AISC basics (partial)", "zh": "AISC 基础中焊缝群弯矩未建模（部分）"}
+{"en": "Ω welds / bolts (ASD, J2/J3)", "zh": "Ω 焊缝/螺栓（ASD，J2/J3）"}
+{"en": "βc straightness factor (§6.3.2)", "zh": "βc 直线度系数（§6.3.2）"}
+{"en": "βf frontal fillet-weld strength increase (§11.2)", "zh": "正面角焊缝强度增大系数 βf（§11.2）"}
+{"en": "γM partial factor, solid timber (§2.4.1)", "zh": "γM 材料分项系数（实木，§2.4.1）"}
+{"en": "μ friction-surface slip coefficient (Table 11.4.2)", "zh": "摩擦面抗滑移系数 μ（表 11.4.2）"}
+{"en": "σm,crit constant, rectangular softwood (§6.3.3)", "zh": "σm,crit 常数，矩形针叶材（§6.3.3）"}
+{"en": "φ coefficient a (2017 form)", "zh": "φ 系数 a（2017 形式）"}
+{"en": "φ coefficient b (2017 form)", "zh": "φ 系数 b（2017 形式）"}
+{"en": "φ formula constant, 1/(1+(λ/80)²)", "zh": "φ 公式常数，1/(1+(λ/80)²)"}
+{"en": "φ formula constant, 3000/λ²", "zh": "φ 公式常数，3000/λ²"}
+{"en": "φ formula form (0 = 2003 segmented, 1 = 2017 a/b)", "zh": "φ 公式形式（0 = 2003 分段，1 = 2017 a/b）"}
+{"en": "φ formula knee slenderness (2003 form)", "zh": "φ 公式分界长细比（2003 形式）"}
+{"en": "φ welds / bolts (LRFD, J2/J3)", "zh": "φ 焊缝/螺栓（LRFD，J2/J3）"}
+{"en": "φl coefficient, λB > λm", "zh": "φl 系数，λB > λm"}
+{"en": "φl coefficient, λB ≤ λm", "zh": "φl 系数，λB ≤ λm"}
+{"en": "φl knee coefficient (beam lateral stability)", "zh": "φl 分界系数（梁侧向稳定）"}
+{"en": "Bending (biaxial)", "zh": "双向弯曲"}
+{"en": "Compression + bending (strength)", "zh": "压弯（强度）"}
+{"en": "Compression + bending (stability)", "zh": "压弯（稳定）"}
+{"en": "Compression + bending (out of plane)", "zh": "压弯（平面外）"}
+{"en": "Compression + bending (cross-section)", "zh": "压弯（截面）"}
+{"en": "Compression + bending (member)", "zh": "压弯（构件）"}
+{"en": "Compression + bending (LTB)", "zh": "压弯（侧向扭转屈曲）"}
+{"en": "Tension + bending", "zh": "拉弯"}
+{"en": "Side weld length (mm, total)", "zh": "侧面焊缝长度 (mm，合计)"}
+{"en": "Frontal weld length (mm, total)", "zh": "正面焊缝长度 (mm，合计)"}
+{"en": "along the force", "zh": "平行于内力方向"}
+{"en": "transverse to the force", "zh": "垂直于内力方向"}
+{"en": "Kx preset (Table 5.1.5 kl)", "zh": "Kx 预设（表 5.1.5 kl）"}
+{"en": "Ky preset (Table 5.1.5 kl)", "zh": "Ky 预设（表 5.1.5 kl）"}
+{"en": "buckling-mode length factor, §5.1.5", "zh": "失稳模式长度计算系数，§5.1.5"}
+{"en": "Material category (Table 5.1.4)", "zh": "构件材料类别（表 5.1.4）"}
+{"en": "Auto from grade", "zh": "按等级自动"}
+{"en": "Sawn/log TC15, TC17, TB20", "zh": "方木原木 TC15、TC17、TB20"}
+{"en": "Sawn/log TC11, TC13, TB11-TB17", "zh": "方木原木 TC11、TC13、TB11–TB17"}
+{"en": "Dimension / imported timber", "zh": "规格材、进口方木和进口结构材"}
+{"en": "Glued laminated timber", "zh": "胶合木"}
+{"en": "Notch (§5.1.3)", "zh": "缺口（§5.1.3）"}
+{"en": "No notch (A0 = A)", "zh": "无缺口（A0 = A）"}
+{"en": "Notch not at edge (A0 = 0.9A)", "zh": "缺口不在边缘（A0 = 0.9A）"}
+{"en": "Edge notch, symmetric (A0 = An)", "zh": "缺口在边缘且对称（A0 = An）"}
+{"en": "Edge notch, asymmetric (A0 = An, eccentric)", "zh": "缺口在边缘不对称（A0 = An，偏心受压）"}
+{"en": "GB 50005-2017 or EN 1995-1-1 (Eurocode 5); EC5 service class, load-duration class and kmod/kdef (Tables 3.1/3.2) with override; every coefficient editable with code default, reset and verification status. GB φ defaults to the verified GB 50005-2017 §5.1.4 form (Table 5.1.4 ac/bc/cc/β/Ek÷fck by material category, printed standard pp.32–33); 2003 segmented form selectable; Ek/fck for dimension/import and glulam is Appendix E (partial)", "zh": "GB 50005-2017 或 EN 1995-1-1（欧洲规范 5）；EC5 使用等级、荷载持续时间等级与 kmod/kdef（表 3.1/3.2）可覆盖；全部系数可编辑，带规范默认值、重置与核实状态。GB φ 默认采用已核实的 GB 50005-2017 §5.1.4 形式（表 5.1.4 按材料类别的 ac/bc/cc/β/Ek÷fck，规范原文第 32–33 页）；2003 分段式可切换；规格材/胶合木 Ek/fck 按附录 E（partial）"}
+{"en": "Kx/Ky with Table 5.1.5 kl presets, l0x/l0y, Lb, An/A net ratio, Table 5.1.4 material category, §5.1.3 notch kind, slenderness-limit override and exclude flag per member with model defaults and selection copy", "zh": "逐构件 Kx/Ky（表 5.1.5 kl 预设）、l0x/l0y、Lb、An/A 净截面比、表 5.1.4 材料类别、§5.1.3 缺口类型、长细比限值覆盖与排除标记，含模型默认值与选择集复制"}
+{"en": "GB 50005-2017: axial tension/compression, compression stability φ, bending, beam lateral stability φl (partial), shear, combined tension/compression + bending, slenderness, deflection; EN 1995-1-1: §6.1/§6.2 cross-section, kc column buckling §6.3.2, kcrit LTB §6.3.3, km/kcr/kh, combined §6.2.3/§6.3.2, creep deflection. Timber connections (GB Ch. 6 / EC5 §8), tapered/curved beams, fire, vibration and seismic design not modelled (deferred)", "zh": "GB 50005-2017：轴拉/轴压、轴压稳定 φ、受弯、梁侧向稳定 φl（partial）、抗剪、拉弯/压弯、长细比、挠度；EN 1995-1-1：§6.1/§6.2 截面、kc 柱屈曲 §6.3.2、kcrit 侧扭 §6.3.3、km/kcr/kh、组合 §6.2.3/§6.3.2、徐变挠度。木结构连接（GB 第 6 章 / EC5 §8）、变截面/弧形梁、防火、振动与抗震设计未建模（延后）"}
