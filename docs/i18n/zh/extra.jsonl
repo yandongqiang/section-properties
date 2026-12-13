@@ -291,3 +291,131 @@
 {"en": "circular-section torsion not modelled (deferred)", "zh": "圆形截面受扭未建模（延期）"}
 {"en": "shear–torsion interaction βt (§6.4.8) not modelled; pure torsion + section limit only", "zh": "剪扭相关 βt（§6.4.8）未建模；仅纯扭 + 截面限制"}
 {"en": "Check/Design", "zh": "验算/设计"}
+{"en": "AISC/EC3 Design Parameters", "zh": "钢结构设计参数（AISC/EC3）"}
+{"en": "Modify Steel Material (AISC/EC3)", "zh": "修改钢材材料（AISC/EC3）"}
+{"en": "Steel Member Parameters (AISC/EC3)", "zh": "钢构件参数（AISC/EC3）"}
+{"en": "Steel Design Combinations (AISC/EC3)", "zh": "钢结构设计组合（AISC/EC3）"}
+{"en": "Steel Code Check (AISC/EC3)", "zh": "钢结构规范验算（AISC/EC3）"}
+{"en": "Steel Design (AISC/EC3) Table", "zh": "钢结构设计表（AISC/EC3）"}
+{"en": "Steel Design Result (AISC/EC3) Table", "zh": "钢结构设计结果表（AISC/EC3）"}
+{"en": "Steel design (AISC/EC3)", "zh": "钢结构设计（AISC/EC3）"}
+{"en": "Compression buckling", "zh": "受压屈曲"}
+{"en": "Bending / LTB", "zh": "受弯 / 侧扭屈曲"}
+{"en": "Design code", "zh": "设计规范"}
+{"en": "ANSI/AISC 360-22", "zh": "ANSI/AISC 360-22（美国钢结构规范）"}
+{"en": "EN 1993-1-1 (Eurocode 3)", "zh": "EN 1993-1-1（欧洲规范 3）"}
+{"en": "Design method", "zh": "设计方法"}
+{"en": "LRFD (φ)", "zh": "LRFD（荷载抗力系数，φ）"}
+{"en": "ASD (Ω)", "zh": "ASD（容许应力，Ω）"}
+{"en": "ASTM grades (MPa)", "zh": "ASTM 牌号（MPa）"}
+{"en": "Table 3.1 grades, t ≤ 40 mm (MPa)", "zh": "表 3.1 牌号，t ≤ 40 mm（MPa）"}
+{"en": "Auto (Table B4.1)", "zh": "自动（表 B4.1）"}
+{"en": "Auto (Table 6.2)", "zh": "自动（表 6.2）"}
+{"en": "Auto (Table 5.2)", "zh": "自动（表 5.2）"}
+{"en": "Fabrication", "zh": "制作方式"}
+{"en": "Rolled / hot-finished", "zh": "轧制 / 热成型"}
+{"en": "Welded / cold-formed", "zh": "焊接 / 冷成型"}
+{"en": "Compression flange restrained (EC3 χLT = 1)", "zh": "受压翼缘有侧向约束（EC3 χLT = 1）"}
+{"en": "Strength combinations", "zh": "承载能力组合"}
+{"en": "Serviceability combinations (deflection)", "zh": "正常使用组合（挠度）"}
+{"en": "{} · {} · A = {} mm² · r major = {} mm · r minor = {} mm · L = {} m · fy = {} MPa · fu = {} MPa · rolled by default: {}", "zh": "{} · {} · A = {} mm² · 强轴回转半径 = {} mm · 弱轴回转半径 = {} mm · L = {} m · fy = {} MPa · fu = {} MPa · 默认轧制：{}"}
+{"en": "{} ({}) · {} member(s) checked · {} NG · {} skipped", "zh": "{}（{}）· 已验算 {} 个构件 · {} 个 NG · 跳过 {} 个"}
+{"en": "Steel design ({} {}): governing demand / capacity per member — {}", "zh": "钢结构设计（{} {}）：逐构件控制效应 / 抗力 — {}"}
+{"en": "E elastic modulus (MPa)", "zh": "E 弹性模量（MPa）"}
+{"en": "G shear modulus (MPa)", "zh": "G 剪切模量（MPa）"}
+{"en": "φt tension yielding (LRFD, D2(a))", "zh": "φt 受拉屈服（LRFD，D2(a)）"}
+{"en": "φt tension rupture / block shear (LRFD, D2(b)/J4.3)", "zh": "φt 受拉断裂 / 块剪（LRFD，D2(b)/J4.3）"}
+{"en": "φc compression (LRFD, E1)", "zh": "φc 受压（LRFD，E1）"}
+{"en": "φb flexure (LRFD, F1)", "zh": "φb 受弯（LRFD，F1）"}
+{"en": "φv shear (LRFD, G1)", "zh": "φv 受剪（LRFD，G1）"}
+{"en": "φv shear, rolled I (LRFD, G2.1(a))", "zh": "φv 受剪，轧制工字钢（LRFD，G2.1(a)）"}
+{"en": "Ωt tension yielding (ASD, D2(a))", "zh": "Ωt 受拉屈服（ASD，D2(a)）"}
+{"en": "Ωt tension rupture / block shear (ASD, D2(b)/J4.3)", "zh": "Ωt 受拉断裂 / 块剪（ASD，D2(b)/J4.3）"}
+{"en": "Ωc compression (ASD, E1)", "zh": "Ωc 受压（ASD，E1）"}
+{"en": "Ωb flexure (ASD, F1)", "zh": "Ωb 受弯（ASD，F1）"}
+{"en": "Ωv shear (ASD, G1)", "zh": "Ωv 受剪（ASD，G1）"}
+{"en": "Ωv shear, rolled I (ASD, G2.1(a))", "zh": "Ωv 受剪，轧制工字钢（ASD，G2.1(a)）"}
+{"en": "kv web buckling coefficient, unstiffened (G2.1(b))", "zh": "kv 腹板屈曲系数，无加劲肋（G2.1(b)）"}
+{"en": "Cb upper limit (F1)", "zh": "Cb 上限（F1）"}
+{"en": "LTB anchor ×Fy, 0.7Fy (F2.2)", "zh": "侧扭屈曲锚点 ×Fy，0.7Fy（F2.2）"}
+{"en": "Slenderness recommendation KL/r, compression (E2 note)", "zh": "长细比建议值 KL/r，受压（E2 注）"}
+{"en": "Slenderness recommendation L/r, tension (D1 note)", "zh": "长细比建议值 L/r，受拉（D1 注）"}
+{"en": "Deflection limit L/n (serviceability)", "zh": "挠度限值 L/n（正常使用）"}
+{"en": "γM0 cross-section partial factor (§6.1)", "zh": "γM0 截面分项系数（§6.1）"}
+{"en": "γM1 member buckling partial factor (§6.1)", "zh": "γM1 构件屈曲分项系数（§6.1）"}
+{"en": "γM2 net-section fracture partial factor (§6.1)", "zh": "γM2 净截面断裂分项系数（§6.1）"}
+{"en": "η shear-area factor (§6.2.6(3))", "zh": "η 剪切面积系数（§6.2.6(3)）"}
+{"en": "α imperfection factor, curve a0 (Table 6.1)", "zh": "α 缺陷系数，曲线 a0（表 6.1）"}
+{"en": "α imperfection factor, curve a (Table 6.1)", "zh": "α 缺陷系数，曲线 a（表 6.1）"}
+{"en": "α imperfection factor, curve b (Table 6.1)", "zh": "α 缺陷系数，曲线 b（表 6.1）"}
+{"en": "α imperfection factor, curve c (Table 6.1)", "zh": "α 缺陷系数，曲线 c（表 6.1）"}
+{"en": "α imperfection factor, curve d (Table 6.1)", "zh": "α 缺陷系数，曲线 d（表 6.1）"}
+{"en": "C1 default for Mcr (uniform moment = 1.0)", "zh": "C1 默认值（临界弯矩 Mcr，均布弯矩 = 1.0）"}
+{"en": "λ̄LT limit to ignore LTB (§6.3.2.2(4))", "zh": "λ̄LT 忽略侧扭屈曲限值（§6.3.2.2(4)）"}
+{"en": "compact", "zh": "紧凑"}
+{"en": "noncompact", "zh": "非紧凑"}
+{"en": "slender", "zh": "细长"}
+{"en": "Tension yielding", "zh": "受拉屈服"}
+{"en": "Tension rupture", "zh": "受拉断裂"}
+{"en": "Block shear rupture", "zh": "块剪断裂"}
+{"en": "Compression (flexural buckling)", "zh": "受压（弯曲屈曲）"}
+{"en": "Flexure, major axis", "zh": "强轴受弯"}
+{"en": "Flexure, minor axis", "zh": "弱轴受弯"}
+{"en": "Shear, major axis", "zh": "强轴方向受剪"}
+{"en": "Shear, minor axis", "zh": "弱轴方向受剪"}
+{"en": "Slenderness L/r (recommendation)", "zh": "长细比 L/r（建议值）"}
+{"en": "Slenderness KL/r (recommendation)", "zh": "长细比 KL/r（建议值）"}
+{"en": "Tension (gross section)", "zh": "受拉（毛截面）"}
+{"en": "Tension (net section)", "zh": "受拉（净截面）"}
+{"en": "Compression (cross-section)", "zh": "受压（截面）"}
+{"en": "Bending, major axis (cross-section)", "zh": "强轴受弯（截面）"}
+{"en": "Bending, minor axis (cross-section)", "zh": "弱轴受弯（截面）"}
+{"en": "Flexural buckling", "zh": "弯曲屈曲"}
+{"en": "Lateral-torsional buckling", "zh": "侧扭屈曲"}
+{"en": "Combined axial + flexure", "zh": "拉（压）弯组合"}
+{"en": "GB 50017 steel l1/l0x/l0y and AISC/EC3 Lb / buckling lengths per member (0 = K·L / L); frame effective-length computation not modelled", "zh": "GB 50017 的 l1/l0x/l0y 与 AISC/EC3 的 Lb / 屈曲长度逐构件设置（0 = K·L / L）；框架计算长度计算未建模"}
+{"en": "GB 50017 and AISC/EC3 Kx/Ky per member with model defaults; frame effective-length computation not modelled", "zh": "GB 50017 与 AISC/EC3 的 Kx/Ky 逐构件设置（含模型默认值）；框架计算长度计算未建模"}
+{"en": "GB 50017 βmx/βtx and EC3 Cm (Table B.3 end-moment row, overridable) / AISC Cb (Eq. F1-1 auto, overridable) per member", "zh": "GB 50017 的 βmx/βtx、EC3 的 Cm（表 B.3 端弯矩行，可覆盖）/ AISC 的 Cb（式 F1-1 自动，可覆盖）逐构件设置"}
+{"en": "GB 50017-2017, or AISC 360-22 (LRFD/ASD) / EN 1993-1-1 (EC3) in the AISC/EC3 dialogs; every coefficient editable with code default, reset and verification status", "zh": "GB 50017-2017，或在 AISC/EC3 对话框中选 AISC 360-22（LRFD/ASD）/ EN 1993-1-1（EC3）；每个系数均可编辑，带规范默认值、重置与核实状态"}
+{"en": "AISC 360-22 φ (LRFD) and EC3 γM0/γM1/γM2 editable with code defaults, reset and verification status", "zh": "AISC 360-22 的 φ（LRFD）与 EC3 的 γM0/γM1/γM2 可编辑，带规范默认值、重置与核实状态"}
+{"en": "AISC G2 Cv1 from h/tw and kv (kv editable, unstiffened default 5.34); EC3 shear area Av per §6.2.6 with η editable; transverse stiffener design and tension-field action not modelled", "zh": "AISC G2 的 Cv1 由 h/tw 与 kv 计算（kv 可编辑，无加劲肋默认 5.34）；EC3 剪切面积 Av 按 §6.2.6，η 可编辑；横向加劲肋设计与拉力场作用未建模"}
+{"en": "AISC ASD safety factors Ω editable with code defaults; LRFD/ASD selectable, combination sets differ and are user-defined with roles", "zh": "AISC ASD 安全系数 Ω 可编辑，带规范默认值；LRFD/ASD 可选，两者组合集不同，组合由用户定义并指定角色"}
+{"en": "EC3 buckling curve a0–d per axis (Table 6.2 auto by section/manufacture, overridable) with α editable; AISC column curve has no residual-stress input", "zh": "EC3 屈曲曲线 a0–d 逐轴设置（表 6.2 按截面/制作方式自动，可覆盖），α 可编辑；AISC 柱曲线无残余应力输入"}
+{"en": "GB 50017-2017, or AISC 360-22 / EN 1993-1-1 via Steel Code Check (AISC/EC3): AISC tension D2, block shear J4.3 (given areas), compression E3 (+E7 simplified), flexure F2/F3/F6/F7/F8 with Cb, shear G2/G4/G5, combined H1, slenderness notes; EC3 classification Table 5.2, §6.2 resistances, §6.3.1 flexural buckling, §6.3.2 LTB, §6.3.3 Annex B Method 2 k factors; torsional buckling, Class 4 effective sections, shear buckling (EN 1993-1-5), fatigue and connections not modelled. GB 50017-2017 member checks at i/mid/j: axial strength 7.1, axial stability 7.2 (φ both axes, curve by section type), flexural strength 6.1, shear 6.1.3, overall flexural stability 6.2 (φb), combined strength 8.1, compression-bending stability 8.2 in/out of plane, slenderness 7.4, deflection Appendix B; S5 effective section, torsional equivalent slenderness, fatigue and connections not modelled", "zh": "GB 50017-2017，或经钢结构规范验算（AISC/EC3）选 AISC 360-22 / EN 1993-1-1：AISC 受拉 D2、块剪 J4.3（给定面积）、受压 E3（+E7 简化）、受弯 F2/F3/F6/F7/F8（含 Cb）、受剪 G2/G4/G5、组合 H1、长细比建议；EC3 截面分类表 5.2、§6.2 截面抗力、§6.3.1 弯曲屈曲、§6.3.2 侧扭屈曲、§6.3.3 附录 B 方法 2 的 k 系数；扭转屈曲、4 类截面有效截面、剪切屈曲（EN 1993-1-5）、疲劳与连接未建模。GB 50017-2017 构件验算（i/mid/j）：轴心强度 7.1、轴心稳定 7.2（双轴 φ，曲线按截面类型）、抗弯强度 6.1、抗剪 6.1.3、整体稳定 6.2（φb）、组合强度 8.1、压弯稳定 8.2（平面内/外）、长细比 7.4、挠度附录 B；S5 有效截面、扭转等效长细比、疲劳与连接未建模"}
+{"en": "governing ratio per member with check/combination, NG colour map, result table and markdown report (GB 50017 and AISC/EC3)", "zh": "逐构件控制比值及验算项/组合、NG 彩色云图、结果表与 Markdown 报告（GB 50017 与 AISC/EC3）"}
+{"en": "Kx (major axis)", "zh": "Kx（强轴）"}
+{"en": "Ky (minor axis)", "zh": "Ky（弱轴）"}
+{"en": "Lb (m, 0 = L)", "zh": "Lb（m，0 = L）"}
+{"en": "buckling length, major axis", "zh": "强轴屈曲长度"}
+{"en": "buckling length, minor axis", "zh": "弱轴屈曲长度"}
+{"en": "lateral unbraced length", "zh": "侧向无支撑长度"}
+{"en": "Cb (0 = auto)", "zh": "Cb（0 = 自动）"}
+{"en": "auto: Eq. F1-1 from moment diagram", "zh": "自动：按弯矩图用式 F1-1"}
+{"en": "U shear-lag factor", "zh": "U 剪力滞后系数"}
+{"en": "Table D3.1", "zh": "表 D3.1"}
+{"en": "Block shear Anv (mm²)", "zh": "块剪 Anv（mm²）"}
+{"en": "Block shear Ant (mm²)", "zh": "块剪 Ant（mm²）"}
+{"en": "Block shear Agv (mm²)", "zh": "块剪 Agv（mm²）"}
+{"en": "0 = not checked (J4.3)", "zh": "0 = 不验算（J4.3）"}
+{"en": "Block shear Ubs", "zh": "块剪 Ubs"}
+{"en": "1.0 uniform / 0.5 non-uniform", "zh": "均匀 1.0 / 非均匀 0.5"}
+{"en": "C1 (0 = default)", "zh": "C1（0 = 默认）"}
+{"en": "Mcr moment-distribution factor", "zh": "Mcr 弯矩分布系数"}
+{"en": "Cm (0 = auto)", "zh": "Cm（0 = 自动）"}
+{"en": "auto: Table B.3 end-moment row", "zh": "自动：表 B.3 端弯矩行"}
+{"en": "Buckling curve y (major)", "zh": "屈曲曲线 y（强轴）"}
+{"en": "Buckling curve z (minor)", "zh": "屈曲曲线 z（弱轴）"}
+{"en": "Class 1", "zh": "1 类"}
+{"en": "Class 2", "zh": "2 类"}
+{"en": "Class 3", "zh": "3 类"}
+{"en": "Class 4", "zh": "4 类"}
+{"en": "Curve z", "zh": "曲线 z"}
+{"en": "LRFD and ASD use different load combination sets (ASCE 7): select the combinations of the chosen method in Steel Design Combinations (AISC/EC3).", "zh": "LRFD 与 ASD 使用不同的荷载组合集（ASCE 7）：请在钢结构设计组合（AISC/EC3）中选择所选方法对应的组合。"}
+{"en": "AISC 360-22: tension D2, block shear J4.3, compression E3 (+ simplified E7), flexure F2/F3/F6/F7/F8 with Cb, shear G2/G4/G5/G6, combined H1. Torsional buckling E4, single-angle E5/F10, tee F9 and F4/F5 Rpc/Rpg are not modelled (partial).", "zh": "AISC 360-22：受拉 D2、块剪 J4.3、受压 E3（+E7 简化）、受弯 F2/F3/F6/F7/F8（含 Cb）、受剪 G2/G4/G5/G6、组合 H1。扭转屈曲 E4、单角钢 E5/F10、T 形 F9 与 F4/F5 的 Rpc/Rpg 未建模（partial）。"}
+{"en": "EN 1993-1-1: classification Table 5.2, cross-section §6.2, flexural buckling §6.3.1 (curves a0–d), LTB §6.3.2 general case, combined §6.3.3 with Annex B Method 2 k factors. Class 4 effective sections and shear buckling (EN 1993-1-5) are not modelled (partial); γM values are the recommended ones — a National Annex may differ.", "zh": "EN 1993-1-1：截面分类表 5.2、截面抗力 §6.2、弯曲屈曲 §6.3.1（曲线 a0–d）、侧扭屈曲 §6.3.2 通用式、组合 §6.3.3（附录 B 方法 2 的 k 系数）。4 类截面有效截面与剪切屈曲（EN 1993-1-5）未建模（partial）；γM 为推荐值，国家附录可能不同。"}
+{"en": "Thickness band by the thickest plate (40 < t ≤ 80 mm row beyond 40 mm). S355 fu = 490 is the Table 3.1 corrigendum value (510 in the first print) — partial.", "zh": "厚度分组按最厚板件（超过 40 mm 取 40 < t ≤ 80 mm 行）。S355 fu = 490 为表 3.1 勘误值（初版 510）——partial。"}
+{"en": "Empty strength list = all combinations. Empty serviceability list = no deflection check. Both max and min sides of a combination are checked. LRFD and ASD use different combination sets (ASCE 7); EC3 combinations follow EN 1990 — combinations are user-defined and are not generated or verified here.", "zh": "承载能力列表为空 = 全部组合。正常使用列表为空 = 不验算挠度。组合的最大/最小两侧均验算。LRFD 与 ASD 组合集不同（ASCE 7）；EC3 组合按 EN 1990——组合由用户定义，此处不生成也不校核。"}
+{"en": "AISC 360-22 (LRFD/ASD) or EN 1993-1-1 member checks at i / mid / j of every steel member; governing check and combination per member. Set the code and method in AISC/EC3 Design Parameters.", "zh": "按 AISC 360-22（LRFD/ASD）或 EN 1993-1-1 在每个钢构件的 i / 跨中 / j 处验算；逐构件给出控制验算项与组合。规范与方法在钢结构设计参数（AISC/EC3）中设置。"}
+{"en": "Bending + axial (cross-section)", "zh": "弯曲 + 轴力（截面）"}
+{"en": "Bending + compression (member, Annex B)", "zh": "弯曲 + 受压（构件，附录 B）"}
+{"en": "fu override (MPa, 0 = table)", "zh": "fu 覆盖值（MPa，0 = 表值）"}

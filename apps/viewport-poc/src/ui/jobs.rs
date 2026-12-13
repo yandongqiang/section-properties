@@ -45,6 +45,7 @@ use viewport_poc::concrete_design::ConcreteResults;
 use viewport_poc::progress::{self, JobShared};
 use viewport_poc::psc_design::PscResults;
 use viewport_poc::steel_design::SteelResults;
+use viewport_poc::steel_intl_design::IntlResults;
 use viewport_poc::trf;
 
 use crate::ViewportApp;
@@ -97,6 +98,7 @@ pub enum JobKind {
     PscDesign,
     SteelDesign,
     ConcreteDesign,
+    SteelIntlDesign,
 }
 
 impl JobKind {
@@ -108,6 +110,7 @@ impl JobKind {
             JobKind::PscDesign => "PSC design",
             JobKind::SteelDesign => "Steel design",
             JobKind::ConcreteDesign => "RC design",
+            JobKind::SteelIntlDesign => "Steel design (AISC/EC3)",
         }
     }
 }
@@ -119,6 +122,7 @@ enum Output {
     Psc(Box<PscResults>),
     Steel(Box<SteelResults>),
     Concrete(Box<ConcreteResults>),
+    SteelIntl(Box<IntlResults>),
 }
 
 type Payload = Result<(Option<Box<AnalysisResult>>, Output), String>;
@@ -226,6 +230,12 @@ impl ViewportApp {
                         JobKind::ConcreteDesign => {
                             progress::phase(0.0, 1.0, "RC design")?;
                             Output::Concrete(Box::new(viewport_poc::concrete_design::run(
+                                &model, an,
+                            )?))
+                        }
+                        JobKind::SteelIntlDesign => {
+                            progress::phase(0.0, 1.0, "Steel design (AISC/EC3)")?;
+                            Output::SteelIntl(Box::new(viewport_poc::steel_intl_design::run(
                                 &model, an,
                             )?))
                         }
@@ -354,6 +364,16 @@ impl ViewportApp {
                             "混凝土设计完成：{n} 个构件 NG"
                         )));
                         self.open_table(super::nx::panes::TableKind::ConcreteResult);
+                    }
+                    Output::SteelIntl(r) => {
+                        let n = r.n_ng();
+                        self.steel_intl.results = Some((job.revision, *r));
+                        self.steel_intl.show_map = true;
+                        self.messages.push(AppMessage::info(trf!(
+                            "Steel design (AISC/EC3) done: {n} NG member(s)",
+                            "钢结构设计（AISC/EC3）完成：{n} 个构件 NG"
+                        )));
+                        self.open_table(super::nx::panes::TableKind::SteelIntlResult);
                     }
                 }
                 self.messages

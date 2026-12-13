@@ -21,7 +21,8 @@ pub mod selection;
 pub use structural_model::{
     app_state, backward, boundary, cable, concrete_design, dynamics, edit_history, edit_model,
     loads, model, moving, plate, prestress_data, progress, project, properties, psc_design,
-    result_stats, result_view, stage, steel_design, ucs, units, views, wizards, zup,
+    result_stats, result_view, stage, steel_design, steel_intl_design, ucs, units, views, wizards,
+    zup,
 };
 
 /// UI language and string table (crate `nx-i18n`; path kept for the GUI).
