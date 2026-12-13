@@ -275,6 +275,12 @@ pub struct LoadsData {
     /// factors, bridge wizard inputs.
     #[serde(default, skip_serializing_if = "crate::cable::CableData::is_default")]
     pub cable: crate::cable::CableData,
+    /// Steel design input (GB 50017-2017, legacy-rewrite round 1).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::steel_design::SteelDesignData::is_default"
+    )]
+    pub steel: crate::steel_design::SteelDesignData,
 }
 
 impl LoadsData {

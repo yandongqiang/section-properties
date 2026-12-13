@@ -43,6 +43,7 @@ use viewport_poc::app_state::{AnalysisResult, AnalysisStatus, AppMessage};
 use viewport_poc::backward::BackwardOutput;
 use viewport_poc::progress::{self, JobShared};
 use viewport_poc::psc_design::PscResults;
+use viewport_poc::steel_design::SteelResults;
 use viewport_poc::trf;
 
 use crate::ViewportApp;
@@ -93,6 +94,7 @@ pub enum JobKind {
     Analysis,
     Backward,
     PscDesign,
+    SteelDesign,
 }
 
 impl JobKind {
@@ -102,6 +104,7 @@ impl JobKind {
             JobKind::Analysis => "Analysis",
             JobKind::Backward => "Backward CS analysis",
             JobKind::PscDesign => "PSC design",
+            JobKind::SteelDesign => "Steel design",
         }
     }
 }
@@ -111,6 +114,7 @@ enum Output {
     None,
     Backward(Box<BackwardOutput>),
     Psc(Box<PscResults>),
+    Steel(Box<SteelResults>),
 }
 
 type Payload = Result<(Option<Box<AnalysisResult>>, Output), String>;
@@ -210,6 +214,10 @@ impl ViewportApp {
                         JobKind::PscDesign => {
                             progress::phase(0.0, 1.0, "PSC design")?;
                             Output::Psc(Box::new(viewport_poc::psc_design::run(&model, an)?))
+                        }
+                        JobKind::SteelDesign => {
+                            progress::phase(0.0, 1.0, "Steel design")?;
+                            Output::Steel(Box::new(viewport_poc::steel_design::run(&model, an)?))
                         }
                     };
                     progress::step(1.0, "done")?;
@@ -316,6 +324,16 @@ impl ViewportApp {
                             "PSC设计完成：{n} 行不满足 (NG)"
                         )));
                         self.open_table(super::nx::panes::TableKind::PscFlexure);
+                    }
+                    Output::Steel(r) => {
+                        let n = r.n_ng();
+                        self.steel.results = Some((job.revision, *r));
+                        self.steel.show_map = true;
+                        self.messages.push(AppMessage::info(trf!(
+                            "Steel design done: {n} NG member(s)",
+                            "钢结构设计完成：{n} 个构件 NG"
+                        )));
+                        self.open_table(super::nx::panes::TableKind::SteelResult);
                     }
                 }
                 self.messages

@@ -17,6 +17,7 @@
 //! Every code value carries a default (the code value) and a verification
 //! status; the app exposes each one for editing.
 
+pub mod gb50017;
 pub mod jtg_d60;
 pub mod materials;
 pub mod prestress;
