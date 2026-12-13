@@ -14,11 +14,14 @@
 //! | [`jtg_d60`] | JTG D60-2015 moving-load values (lane load, vehicle, impact factor, lane factors) |
 //! | [`gb50010`] | GB 50010-2010 (2015 ed.) RC member checks (flexure, axial/eccentric compression and tension, shear, torsion, crack width, deflection stiffness) |
 //! | [`materials`] | Bundled material database with verification status |
+//! | [`timber`] | GB 50005-2017 + EN 1995-1-1 timber member checks |
+//! | [`connections`] | GB 50017-2017 Ch. 11 + AISC 360 Ch. J connection checks |
 //!
 //! Every code value carries a default (the code value) and a verification
 //! status; the app exposes each one for editing.
 
 pub mod aisc360;
+pub mod connections;
 pub mod en1993;
 pub mod gb50010;
 pub mod gb50017;
@@ -28,4 +31,5 @@ pub mod prestress;
 pub mod psc_design;
 pub mod stage_section;
 pub mod steel_member;
+pub mod timber;
 pub mod time_dependent;

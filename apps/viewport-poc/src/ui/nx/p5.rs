@@ -780,6 +780,12 @@ pub(crate) fn result_rows(
     if kind == T::SteelIntlResult {
         return super::steel_intl::result_rows(app);
     }
+    if kind == T::TimberResult {
+        return super::timber::result_rows(app);
+    }
+    if kind == T::ConnectionResult {
+        return super::connections::result_rows(app);
+    }
     let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref())
     else {
         return (

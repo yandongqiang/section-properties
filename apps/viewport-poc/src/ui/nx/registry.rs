@@ -338,6 +338,7 @@ pub fn to_markdown() -> String {
 // ════════════════════════════════════════════════════════════════════════
 
 use super::concrete::ConcreteTool as Cd;
+use super::connections::ConnTool as Cn;
 use super::general::GenTool as G;
 use super::p2::ModelOp as Op;
 use super::p3::PropTool as Pt;
@@ -355,6 +356,7 @@ use super::select::SelectTool as Sl;
 use super::snapview::SvCmd as Sv;
 use super::steel::SteelTool as Sd;
 use super::steel_intl::SteelIntlTool as Si;
+use super::timber::TimberTool as Td;
 use Command as C;
 use WorkModule as M;
 use viewport_poc::model::PresetModel;
