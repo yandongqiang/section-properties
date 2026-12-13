@@ -254,6 +254,9 @@ fn show_outline(app: &ViewportApp, ui: &mut egui::Ui) {
         SelectionState::Plate(id) => {
             ui.label(trf!("Model / Plates / P{}", "模型 / 板单元 / P{}", id.0));
         }
+        SelectionState::Solid(id) => {
+            ui.label(trf!("Model / Solids / S{}", "模型 / 实体单元 / S{}", id.0));
+        }
         SelectionState::None => {
             ui.label(egui::RichText::new(tr("(nothing selected)")).color(text.help));
         }
@@ -812,6 +815,7 @@ fn show_selection_geometry(app: &mut ViewportApp, ui: &mut egui::Ui) {
             Some(SelectionState::Node(id)) => show_node_geometry(app, ui, id),
             Some(SelectionState::Member(id)) => show_member_geometry(app, ui, id),
             Some(SelectionState::Plate(id)) => super::nx::select::show_plate_panel(app, ui, id),
+            Some(SelectionState::Solid(id)) => super::nx::select::show_solid_panel(app, ui, id),
             _ if set.is_empty() => {
                 ui.label(tr("Nothing selected. Click a node, member or plate."));
             }
@@ -830,6 +834,9 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
         set.member_count(),
         set.plate_count()
     ));
+    if set.solid_count() > 0 {
+        ui.label(trf!("{} solid(s)", "{} 个实体单元", set.solid_count()));
+    }
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         if ui
@@ -880,6 +887,7 @@ fn show_multi_selection(app: &mut ViewportApp, ui: &mut egui::Ui, set: &Selectio
             SelectionState::Node(id) => format!("N{}", id.0),
             SelectionState::Member(id) => format!("M{}", id.0),
             SelectionState::Plate(id) => format!("P{}", id.0),
+            SelectionState::Solid(id) => format!("S{}", id.0),
             SelectionState::None => String::new(),
         })
         .collect();
@@ -1717,6 +1725,10 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     app.open_plate_pressure_for(&[id.0]);
                 }
             }
+            Some(SelectionState::Solid(id)) => {
+                ui.strong(trf!("Solid S{}", "实体单元 S{}", id.0));
+                ui.label(tr("Face pressure loads are edited in the solid dialogs."));
+            }
             _ if set.is_empty() => {
                 ui.label(tr("Nothing selected. Click a node, member or plate."));
             }
@@ -1729,6 +1741,9 @@ fn show_selection_loads(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     set.member_count(),
                     set.plate_count()
                 ));
+                if set.solid_count() > 0 {
+                    ui.label(trf!("{} solid(s)", "{} 个实体单元", set.solid_count()));
+                }
                 ui.label(
                     egui::RichText::new(tr("Select a single entity to edit its load."))
                         .color(text.help),

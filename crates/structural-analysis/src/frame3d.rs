@@ -1460,6 +1460,10 @@ pub struct FrameModel3D {
     shells: Vec<crate::shell::ShellElement3D>,
     /// Shell surface loads.
     shell_loads: Vec<crate::shell::ShellLoad>,
+    /// Solid elements (see [`crate::solid`]).
+    solids: Vec<crate::solid::SolidElement3D>,
+    /// Solid face-pressure / self-weight loads.
+    solid_loads: Vec<crate::solid::SolidLoad>,
 }
 
 impl Default for FrameModel3D {
@@ -1482,6 +1486,8 @@ impl FrameModel3D {
             links: Vec::new(),
             shells: Vec::new(),
             shell_loads: Vec::new(),
+            solids: Vec::new(),
+            solid_loads: Vec::new(),
         }
     }
 
@@ -2088,6 +2094,7 @@ impl FrameSolver3D {
         }
         model.validate_boundary()?;
         model.validate_shells()?;
+        model.validate_solids()?;
 
         // Assemble global stiffness
         let mut k_global = SparseMatrix::new(n_dof);
@@ -2121,6 +2128,7 @@ impl FrameSolver3D {
             }
         }
         model.assemble_shells(&mut k_global, &mut max_diag)?;
+        model.assemble_solids(&mut k_global, &mut max_diag)?;
         model.assemble_boundary(&mut k_global, max_diag)?;
         k_global.compress();
         let dependent = model.rigid_constraints()?;
@@ -2202,6 +2210,9 @@ impl FrameSolver3D {
 
         // Shell surface loads / self-weight.
         model.add_shell_loads(&mut f_global)?;
+
+        // Solid face pressures / self-weight.
+        model.add_solid_loads(&mut f_global)?;
 
         // Apply boundary conditions
         let mut fixed_dofs = vec![false; n_dof];
@@ -2507,6 +2518,7 @@ impl FrameSolver3D {
             .collect();
         let member_ref_vecs: Vec<[f64; 3]> = self.model.members.iter().map(|m| m.ref_vec).collect();
         let shell_results = self.model.shell_results(&u_global)?;
+        let solid_results = self.model.solid_results(&u_global)?;
 
         Ok(FrameAnalysisResult3D {
             displacements: u_global,
@@ -2519,6 +2531,7 @@ impl FrameSolver3D {
             n_nodes: self.model.nodes.len(),
             n_members: self.model.members.len(),
             shell_results,
+            solid_results,
         })
     }
 
@@ -2653,6 +2666,9 @@ pub struct FrameAnalysisResult3D {
     /// Shell element results (one per shell, model order; empty without
     /// shells).  See [`crate::shell::ShellResult`].
     pub shell_results: Vec<crate::shell::ShellResult>,
+    /// Solid element results (one per solid, model order; empty without
+    /// solids).  See [`crate::solid::SolidResult`].
+    pub solid_results: Vec<crate::solid::SolidResult>,
 }
 
 impl FrameAnalysisResult3D {
@@ -4147,3 +4163,7 @@ pub mod cable;
 // Flat shell elements: model storage, loads, assembly, recovery.
 #[path = "frame3d_shell.rs"]
 mod shell_integration;
+
+// Solid elements: model storage, loads, assembly, recovery.
+#[path = "frame3d_solid.rs"]
+mod solid_integration;

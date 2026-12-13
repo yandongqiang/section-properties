@@ -18,6 +18,8 @@ mod gen_ops;
 mod loads;
 mod plates;
 pub use plates::{DEFAULT_PLATE_E, DEFAULT_PLATE_NU};
+mod solids;
+pub use solids::{MeshCounts, ModelMeshQuality, QualityRow};
 mod ops;
 pub use gen_ops::{CurveKind, GEN_OP_ERRORS, ProjectTarget, curve_points};
 mod props;
@@ -656,6 +658,8 @@ pub struct EditModel {
     loads: crate::loads::LoadsData,
     /// Plate / shell elements and their pressure loads.
     plates: crate::plate::PlateData,
+    /// Solid elements and their face pressure loads.
+    solids: crate::solid::SolidData,
     revision: u64,
 }
 
@@ -689,6 +693,7 @@ impl EditModel {
             boundary: Default::default(),
             loads: Default::default(),
             plates: Default::default(),
+            solids: Default::default(),
             revision: 0,
         }
     }
@@ -735,6 +740,7 @@ impl EditModel {
             boundary: Default::default(),
             loads: Default::default(),
             plates: Default::default(),
+            solids: Default::default(),
             revision: 0,
         }
     }
@@ -800,6 +806,7 @@ impl EditModel {
             boundary: Default::default(),
             loads: Default::default(),
             plates: Default::default(),
+            solids: Default::default(),
             revision: 0,
         }
     }
@@ -889,6 +896,10 @@ impl EditModel {
             .hash(&mut hasher);
         // Plates.
         serde_json::to_string(&self.plates)
+            .unwrap_or_default()
+            .hash(&mut hasher);
+        // Solids.
+        serde_json::to_string(&self.solids)
             .unwrap_or_default()
             .hash(&mut hasher);
         // Load cases (IDs, names, self-weight flags).
@@ -1032,6 +1043,7 @@ impl EditModel {
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
         self.plates.remove_node(id.0);
+        self.solids.remove_node(id.0);
         self.boundary.remove_node(id.0);
         self.loads.remove_node(id.0);
         self.bump_revision();
@@ -1068,6 +1080,7 @@ impl EditModel {
         self.supports.retain(|(nid, _)| *nid != id);
         self.nodal_loads.retain(|(nid, _, _)| *nid != id);
         self.plates.remove_node(id.0);
+        self.solids.remove_node(id.0);
         self.boundary.remove_node(id.0);
         self.loads.remove_node(id.0);
         for m in &removed {
@@ -1555,6 +1568,7 @@ impl EditModel {
         self.member_point_loads.retain(|(_, _, c)| *c != id);
         self.loads.remove_case(id.0);
         self.plates.remove_case(id.0);
+        self.solids.remove_case(id.0);
         if self.active_case == id {
             self.active_case = self.load_cases[0].id;
         }
@@ -2328,6 +2342,7 @@ impl EditModel {
         }
         self.apply_boundary(&mut model, &id_to_idx)?;
         self.add_plates_to_frame_model(&mut model, &id_to_idx, case, case_def.self_weight)?;
+        self.add_solids_to_frame_model(&mut model, &id_to_idx, case, case_def.self_weight)?;
 
         for (nid, spec) in &self.supports {
             let idx = *id_to_idx.get(nid).ok_or(EditError::NodeNotFound(*nid))?;

@@ -18,7 +18,7 @@
 //!
 //! Values are SI; the GUI converts to display units.
 
-use structural_analysis::{FrameAnalysisResult3D, ShellComponent};
+use structural_analysis::{FrameAnalysisResult3D, ShellComponent, SolidComponent};
 
 use crate::scene::{SectionForces3D, ViewportScene};
 
@@ -78,6 +78,13 @@ pub enum HoverValue {
         component: ShellComponent,
         at_point: f64,
         at_centre: f64,
+    },
+    /// Solid contour value at the point and element-centroid value.
+    Solid {
+        id: u32,
+        component: SolidComponent,
+        value: f64,
+        at_centroid: f64,
     },
 }
 
@@ -160,6 +167,55 @@ pub fn plate_value(
         component,
         at_point,
         at_centre: sr.at_centroid.value(component),
+    })
+}
+
+/// Nodal-averaged solid component values (mean of the `at_nodes` values
+/// of every solid sharing the node), indexed by node index; `NaN` where
+/// no solid touches the node.  `n_nodes` sizes the output.
+pub fn nodal_averaged_solid_values(
+    r: &FrameAnalysisResult3D,
+    c: SolidComponent,
+    n_nodes: usize,
+) -> Vec<f64> {
+    let mut sum = vec![0.0f64; n_nodes];
+    let mut cnt = vec![0usize; n_nodes];
+    for sr in &r.solid_results {
+        for (k, &n) in sr.nodes.iter().enumerate() {
+            if let (Some(s), Some(p)) = (sum.get_mut(n), sr.at_nodes.get(k)) {
+                *s += p.value(c);
+                cnt[n] += 1;
+            }
+        }
+    }
+    sum.into_iter()
+        .zip(cnt)
+        .map(|(s, k)| if k > 0 { s / k as f64 } else { f64::NAN })
+        .collect()
+}
+
+/// Solid hover: solid index `k` of the result, hit face corners and the
+/// nodal-averaged `nodal` values (from
+/// [`nodal_averaged_solid_values`]); the point value is barycentric over
+/// the face, as the contour colours.
+pub fn solid_value(
+    r: &FrameAnalysisResult3D,
+    k: usize,
+    id: u32,
+    face_corners: &[V3],
+    face_nodes: &[usize],
+    nodal: &[f64],
+    component: SolidComponent,
+    p: V3,
+) -> Option<HoverValue> {
+    let sr = r.solid_results.get(k)?;
+    let vals: Option<Vec<f64>> = face_nodes.iter().map(|&n| nodal.get(n).copied()).collect();
+    let value = plate_point_value(face_corners, &vals?, p)?;
+    Some(HoverValue::Solid {
+        id,
+        component,
+        value,
+        at_centroid: sr.at_centroid.value(component),
     })
 }
 

@@ -743,3 +743,207 @@ mod tests {
         assert!(csv.contains("\"ULS,1\""), "{csv}");
     }
 }
+
+/// Solid element stresses at the centroid (σx σy σz τxy τyz τzx,
+/// von Mises, principal) of every case / combination.  Sets without
+/// solid results (envelope folds) are skipped.
+pub fn solid_stress_table(model: &EditModel, an: &AnalysisResult) -> ResultTable {
+    let header: Vec<String> = [
+        "Elem",
+        "Load",
+        "Type",
+        "Kind",
+        "Sxx (Pa)",
+        "Syy (Pa)",
+        "Szz (Pa)",
+        "Sxy (Pa)",
+        "Syz (Pa)",
+        "Szx (Pa)",
+        "Von Mises (Pa)",
+        "Principal 1 (Pa)",
+        "Principal 2 (Pa)",
+        "Principal 3 (Pa)",
+        "Mean stress (Pa)",
+        "Volume (m3)",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut rows = Vec::new();
+    for set in sets(an) {
+        if set.result.solid_results.len() != model.solids().solids.len() {
+            continue;
+        }
+        for (s, r) in model.solids().solids.iter().zip(&set.result.solid_results) {
+            let c = &r.at_centroid;
+            let mut row = vec![
+                s.id.to_string(),
+                set.name.clone(),
+                set.kind.into(),
+                format!("{:?}", s.kind),
+            ];
+            row.extend(c.stress.iter().map(|v| fmt(*v)));
+            row.push(fmt(c.von_mises));
+            row.extend(c.principal.iter().map(|v| fmt(*v)));
+            row.push(fmt(c.mean_stress));
+            row.push(fmt(r.volume));
+            rows.push(row);
+        }
+    }
+    ResultTable {
+        title: "Solid stresses (centroid)".into(),
+        header,
+        rows,
+    }
+}
+
+/// Section forces `(N, My, Mz, T)` (tension / sagging conventions of
+/// `mesh_gen::SectionForces`) from local member end forces at one end.
+fn section_forces(e: &[f64; 12], j_end: bool) -> crate::mesh_gen::SectionForces {
+    if j_end {
+        crate::mesh_gen::SectionForces {
+            n: e[6],
+            my: e[10],
+            mz: e[11],
+            t: e[9],
+        }
+    } else {
+        crate::mesh_gen::SectionForces {
+            n: -e[0],
+            my: -e[4],
+            mz: -e[5],
+            t: -e[3],
+        }
+    }
+}
+
+/// Beam section stress recovery at the four corner stress points of the
+/// (linked or equivalent-rectangle) section: σ = N/A + My·z/Iy − Mz·y/Iz
+/// per member end and case / combination, plus the torsional shear
+/// estimate τ = T·r/J (partial for non-circular sections) and the
+/// corner envelope over combinations (max/min σ with the governing
+/// combination; `Part` = `Env I` / `Env J`).
+pub fn beam_section_stress_table(model: &EditModel, an: &AnalysisResult) -> ResultTable {
+    let header: Vec<String> = [
+        "Elem",
+        "Load",
+        "Type",
+        "Part",
+        "Sigma max (Pa)",
+        "Sigma min (Pa)",
+        "Max |tau| torsion est. (Pa)",
+        "Max von Mises est. (Pa)",
+        "Section source",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut rows = Vec::new();
+    let all = sets(an);
+    for (mi, m) in model.members().iter().enumerate() {
+        let s = m.section;
+        let (depth, width, source) = match m.section_id.and_then(|id| model.section_prop(id)) {
+            Some(p) if p.values.depth > 0.0 && p.values.width > 0.0 => {
+                (p.values.depth, p.values.width, "linked section")
+            }
+            _ => (
+                (12.0 * s.iy() / s.area()).sqrt(),
+                (12.0 * s.iz() / s.area()).sqrt(),
+                "equivalent rectangle (estimate)",
+            ),
+        };
+        let section = crate::mesh_gen::BeamSection {
+            area: s.area(),
+            iy: s.iy(),
+            iz: s.iz(),
+            torsion_constant: if s.j() > 0.0 { Some(s.j()) } else { None },
+        };
+        let Ok(points) = crate::mesh_gen::corner_stress_points(width, depth) else {
+            continue;
+        };
+        for j_end in [false, true] {
+            let part = if j_end { "J" } else { "I" };
+            let mut named: Vec<crate::mesh_gen::NamedSectionForces> = Vec::new();
+            for set in &all {
+                let Some(e) = set.result.member_end_forces.get(mi) else {
+                    continue;
+                };
+                let f = section_forces(e, j_end);
+                named.push(crate::mesh_gen::NamedSectionForces {
+                    name: format!("{} {}", set.name, set.kind),
+                    forces: f,
+                });
+                if let Ok(r) = crate::mesh_gen::recover_section_stress(&f, &section, &points) {
+                    let tau = r
+                        .points
+                        .iter()
+                        .filter_map(|p| p.tau_torsion)
+                        .fold(0.0f64, |a, v| a.max(v.abs()));
+                    let vm = r.points.iter().fold(0.0f64, |a, p| a.max(p.von_mises));
+                    rows.push(vec![
+                        m.id.0.to_string(),
+                        set.name.clone(),
+                        set.kind.into(),
+                        part.into(),
+                        fmt(r.max_sigma.sigma),
+                        fmt(r.min_sigma.sigma),
+                        fmt(tau),
+                        fmt(vm),
+                        source.into(),
+                    ]);
+                }
+            }
+            // Envelope over combinations (cases when no combinations).
+            let pool: Vec<&crate::mesh_gen::NamedSectionForces> = {
+                let combos: Vec<_> = named
+                    .iter()
+                    .filter(|n| n.name.ends_with("CB") || n.name.contains(" CB "))
+                    .collect();
+                if combos.is_empty() {
+                    named.iter().collect()
+                } else {
+                    combos
+                }
+            };
+            if pool.len() > 1 {
+                let owned: Vec<crate::mesh_gen::NamedSectionForces> =
+                    pool.iter().map(|n| (*n).clone()).collect();
+                if let Ok(env) = crate::mesh_gen::section_stress_envelope(&owned, &section, &points)
+                {
+                    let (mut hi, mut hi_name) = (f64::NEG_INFINITY, String::new());
+                    let (mut lo, mut lo_name) = (f64::INFINITY, String::new());
+                    let mut tau = 0.0f64;
+                    for p in &env {
+                        if p.max_sigma > hi {
+                            hi = p.max_sigma;
+                            hi_name = p.max_combination_name.clone();
+                        }
+                        if p.min_sigma < lo {
+                            lo = p.min_sigma;
+                            lo_name = p.min_combination_name.clone();
+                        }
+                        if let Some((t, _, _)) = p.max_abs_tau {
+                            tau = tau.max(t);
+                        }
+                    }
+                    rows.push(vec![
+                        m.id.0.to_string(),
+                        format!("max: {hi_name} / min: {lo_name}"),
+                        "ENV".into(),
+                        format!("Env {part}"),
+                        fmt(hi),
+                        fmt(lo),
+                        fmt(tau),
+                        fmt(0.0),
+                        source.into(),
+                    ]);
+                }
+            }
+        }
+    }
+    ResultTable {
+        title: "Beam section stress recovery (corner points)".into(),
+        header,
+        rows,
+    }
+}

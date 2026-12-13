@@ -220,6 +220,8 @@ pub enum Command {
     General(super::nx::general::GenTool),
     /// Open a plate dialog / toggle the plate free-edge display.
     Plate(super::nx::plate::PlateTool),
+    /// Open a solid / mesh dialog / toggle the solid free-face display.
+    Solid(super::nx::solid::SolidTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -291,7 +293,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 235] = [
+    pub const ALL: [Command; 244] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -489,6 +491,15 @@ impl Command {
         Command::Plate(super::nx::plate::PlateTool::Pressure),
         Command::Plate(super::nx::plate::PlateTool::Results),
         Command::Plate(super::nx::plate::PlateTool::FreeEdge),
+        Command::Solid(super::nx::solid::SolidTool::Create),
+        Command::Solid(super::nx::solid::SolidTool::AreaMesh),
+        Command::Solid(super::nx::solid::SolidTool::BoxMesh),
+        Command::Solid(super::nx::solid::SolidTool::Extrude),
+        Command::Solid(super::nx::solid::SolidTool::Pressure),
+        Command::Solid(super::nx::solid::SolidTool::Properties),
+        Command::Solid(super::nx::solid::SolidTool::Results),
+        Command::Solid(super::nx::solid::SolidTool::Quality),
+        Command::Solid(super::nx::solid::SolidTool::FreeFace),
         Command::Dynamics(super::nx::p6::DynTool::VibrationModes),
         Command::Dynamics(super::nx::p6::DynTool::BucklingModes),
         Command::OpenTable(super::nx::panes::TableKind::MaterialLib),
@@ -608,6 +619,7 @@ impl Command {
             Command::Cable(t) => format!("cable.{}", slug(t.label())),
             Command::General(t) => format!("structure.{}", slug(t.label())),
             Command::Plate(t) => format!("plate.{}", slug(t.label())),
+            Command::Solid(t) => format!("solid.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -714,6 +726,7 @@ impl Command {
             Command::Cable(t) => t.label().into(),
             Command::General(t) => t.label().into(),
             Command::Plate(t) => t.label().into(),
+            Command::Solid(t) => t.label().into(),
             Command::SwitchModule(m) => trf!(
                 "Switch to {} Module",
                 "切换到{}模块",
@@ -806,7 +819,8 @@ impl Command {
             | Command::AnalysisRound(_)
             | Command::Cable(_)
             | Command::General(_)
-            | Command::Plate(_) => CommandCategory::Edit,
+            | Command::Plate(_)
+            | Command::Solid(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -928,7 +942,9 @@ impl ViewportApp {
             Command::General(t) if !t.is_wizard() => {
                 self.project.model.is_none().then_some("No model loaded")
             }
-            Command::Plate(_) => self.project.model.is_none().then_some("No model loaded"),
+            Command::Plate(_) | Command::Solid(_) => {
+                self.project.model.is_none().then_some("No model loaded")
+            }
             Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
             Command::SnapView(c) => self.sv_command_enabled(c).err(),
             Command::Results(c) => self.rv_command_enabled(c).err(),
@@ -1105,6 +1121,7 @@ impl ViewportApp {
             Command::Cable(t) => self.open_cable_tool(t),
             Command::General(t) => self.open_general_tool(t),
             Command::Plate(t) => self.open_plate_tool(t),
+            Command::Solid(t) => self.open_solid_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

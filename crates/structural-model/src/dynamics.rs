@@ -1053,6 +1053,7 @@ pub fn combine_directions(
     }
     // Plate results are not combined over directions (SRSS / 100-30).
     out.shell_results.clear();
+    out.solid_results.clear();
     out
 }
 

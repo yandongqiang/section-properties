@@ -25,6 +25,10 @@ use crate::edit_model::{MemberId, NodeId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PlateId(pub u32);
 
+/// Stable solid identifier (the solid number, `EditSolid::id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SolidId(pub u32);
+
 /// Currently selected entity (legacy single-entity view).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionState {
@@ -37,6 +41,8 @@ pub enum SelectionState {
     Member(MemberId),
     /// Plate element selected by its number.
     Plate(PlateId),
+    /// Solid element selected by its number.
+    Solid(SolidId),
 }
 
 impl SelectionState {
@@ -53,6 +59,11 @@ impl SelectionState {
     /// Returns `true` if a plate is selected.
     pub fn is_plate(&self) -> bool {
         matches!(self, Self::Plate(_))
+    }
+
+    /// Returns `true` if a solid is selected.
+    pub fn is_solid(&self) -> bool {
+        matches!(self, Self::Solid(_))
     }
 
     /// Selected node ID, or `None`.
@@ -75,6 +86,14 @@ impl SelectionState {
     pub fn plate_id(&self) -> Option<PlateId> {
         match self {
             Self::Plate(id) => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// Selected solid ID, or `None`.
+    pub fn solid_id(&self) -> Option<SolidId> {
+        match self {
+            Self::Solid(id) => Some(*id),
             _ => None,
         }
     }
@@ -133,9 +152,11 @@ pub struct SelectionSet {
     nodes: Vec<NodeId>,
     members: Vec<MemberId>,
     plates: Vec<PlateId>,
+    solids: Vec<SolidId>,
     node_ix: HashSet<NodeId>,
     member_ix: HashSet<MemberId>,
     plate_ix: HashSet<PlateId>,
+    solid_ix: HashSet<SolidId>,
     primary: Option<SelectionState>,
 }
 
@@ -144,6 +165,7 @@ impl PartialEq for SelectionSet {
         self.nodes == o.nodes
             && self.members == o.members
             && self.plates == o.plates
+            && self.solids == o.solids
             && self.primary == o.primary
     }
 }
@@ -160,12 +182,15 @@ impl SelectionSet {
 
     /// `true` when nothing is selected.
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty() && self.members.is_empty() && self.plates.is_empty()
+        self.nodes.is_empty()
+            && self.members.is_empty()
+            && self.plates.is_empty()
+            && self.solids.is_empty()
     }
 
-    /// Total number of selected entities (nodes + members + plates).
+    /// Total number of selected entities (nodes + members + plates + solids).
     pub fn len(&self) -> usize {
-        self.nodes.len() + self.members.len() + self.plates.len()
+        self.nodes.len() + self.members.len() + self.plates.len() + self.solids.len()
     }
 
     /// Number of selected nodes.
@@ -183,6 +208,11 @@ impl SelectionSet {
         self.plates.len()
     }
 
+    /// Number of selected solids.
+    pub fn solid_count(&self) -> usize {
+        self.solids.len()
+    }
+
     /// Selected node IDs, in insertion order.
     pub fn nodes(&self) -> &[NodeId] {
         &self.nodes
@@ -196,6 +226,11 @@ impl SelectionSet {
     /// Selected plate IDs, in insertion order.
     pub fn plates(&self) -> &[PlateId] {
         &self.plates
+    }
+
+    /// Selected solid IDs, in insertion order.
+    pub fn solids(&self) -> &[SolidId] {
+        &self.solids
     }
 
     /// Is this node selected?
@@ -213,12 +248,18 @@ impl SelectionSet {
         self.plate_ix.contains(&id)
     }
 
+    /// Is this solid selected?
+    pub fn contains_solid(&self, id: SolidId) -> bool {
+        self.solid_ix.contains(&id)
+    }
+
     /// Is this entity selected?  `SelectionState::None` is never contained.
     pub fn contains_state(&self, state: SelectionState) -> bool {
         match state {
             SelectionState::Node(id) => self.contains_node(id),
             SelectionState::Member(id) => self.contains_member(id),
             SelectionState::Plate(id) => self.contains_plate(id),
+            SelectionState::Solid(id) => self.contains_solid(id),
             SelectionState::None => false,
         }
     }
@@ -248,9 +289,11 @@ impl SelectionSet {
         self.nodes.clear();
         self.members.clear();
         self.plates.clear();
+        self.solids.clear();
         self.node_ix.clear();
         self.member_ix.clear();
         self.plate_ix.clear();
+        self.solid_ix.clear();
         self.primary = None;
     }
 
@@ -284,12 +327,21 @@ impl SelectionSet {
         self.primary = Some(SelectionState::Plate(id));
     }
 
+    /// Add a solid (idempotent); it becomes the primary.
+    pub fn add_solid(&mut self, id: SolidId) {
+        if self.solid_ix.insert(id) {
+            self.solids.push(id);
+        }
+        self.primary = Some(SelectionState::Solid(id));
+    }
+
     /// Add an entity (idempotent).  `None` is a no-op.
     pub fn add_state(&mut self, state: SelectionState) {
         match state {
             SelectionState::Node(id) => self.add_node(id),
             SelectionState::Member(id) => self.add_member(id),
             SelectionState::Plate(id) => self.add_plate(id),
+            SelectionState::Solid(id) => self.add_solid(id),
             SelectionState::None => {}
         }
     }
@@ -311,6 +363,11 @@ impl SelectionSet {
             SelectionState::Plate(id) => {
                 if self.plate_ix.remove(&id) {
                     self.plates.retain(|&p| p != id);
+                }
+            }
+            SelectionState::Solid(id) => {
+                if self.solid_ix.remove(&id) {
+                    self.solids.retain(|&p| p != id);
                 }
             }
             SelectionState::None => return,
@@ -344,14 +401,21 @@ impl SelectionSet {
                 SelectionState::Node(id) => self.node_ix.remove(&id),
                 SelectionState::Member(id) => self.member_ix.remove(&id),
                 SelectionState::Plate(id) => self.plate_ix.remove(&id),
+                SelectionState::Solid(id) => self.solid_ix.remove(&id),
                 SelectionState::None => false,
             };
         }
         if any {
-            let (ni, mi, pi) = (&self.node_ix, &self.member_ix, &self.plate_ix);
+            let (ni, mi, pi, si) = (
+                &self.node_ix,
+                &self.member_ix,
+                &self.plate_ix,
+                &self.solid_ix,
+            );
             self.nodes.retain(|n| ni.contains(n));
             self.members.retain(|m| mi.contains(m));
             self.plates.retain(|p| pi.contains(p));
+            self.solids.retain(|p| si.contains(p));
             match self.primary {
                 Some(p) if self.contains_state(p) => {}
                 _ => self.primary = self.last(),
@@ -379,23 +443,27 @@ impl SelectionSet {
             .map(SelectionState::Node)
             .chain(self.members.iter().copied().map(SelectionState::Member))
             .chain(self.plates.iter().copied().map(SelectionState::Plate))
+            .chain(self.solids.iter().copied().map(SelectionState::Solid))
     }
 
     /// Drop entities that fail their predicate (used to prune deleted IDs).
     /// The primary is kept if it survives, otherwise it falls back to the last
     /// remaining entity (or `None`).
-    pub fn retain<FN, FM, FP>(&mut self, node_ok: FN, member_ok: FM, plate_ok: FP)
+    pub fn retain<FN, FM, FP, FS>(&mut self, node_ok: FN, member_ok: FM, plate_ok: FP, solid_ok: FS)
     where
         FN: Fn(NodeId) -> bool,
         FM: Fn(MemberId) -> bool,
         FP: Fn(PlateId) -> bool,
+        FS: Fn(SolidId) -> bool,
     {
         self.nodes.retain(|&n| node_ok(n));
         self.members.retain(|&m| member_ok(m));
         self.plates.retain(|&p| plate_ok(p));
+        self.solids.retain(|&p| solid_ok(p));
         self.node_ix = self.nodes.iter().copied().collect();
         self.member_ix = self.members.iter().copied().collect();
         self.plate_ix = self.plates.iter().copied().collect();
+        self.solid_ix = self.solids.iter().copied().collect();
         match self.primary {
             Some(p) if self.contains_state(p) => {}
             _ => self.primary = self.last(),
@@ -405,7 +473,9 @@ impl SelectionSet {
     /// Last remaining entity (plates, then members, then nodes — matching
     /// the reverse of the iteration order).
     fn last(&self) -> Option<SelectionState> {
-        if let Some(&p) = self.plates.last() {
+        if let Some(&p) = self.solids.last() {
+            Some(SelectionState::Solid(p))
+        } else if let Some(&p) = self.plates.last() {
             Some(SelectionState::Plate(p))
         } else if let Some(&m) = self.members.last() {
             Some(SelectionState::Member(m))
@@ -674,7 +744,7 @@ mod tests {
         set.add_node(NodeId(2)); // re-add → primary = Node(2)
         assert_eq!(set.primary(), SelectionState::Node(NodeId(2)));
 
-        set.retain(|n| n == NodeId(2), |m| m == MemberId(3), |_| true);
+        set.retain(|n| n == NodeId(2), |m| m == MemberId(3), |_| true, |_| true);
         assert!(!set.contains_node(NodeId(1)));
         assert!(set.contains_node(NodeId(2)));
         assert!(set.contains_member(MemberId(3)));
@@ -688,7 +758,7 @@ mod tests {
         set.add_node(NodeId(1));
         set.add_node(NodeId(2));
         // Primary is Node(2); delete it and keep Node(1).
-        set.retain(|n| n == NodeId(1), |_| false, |_| false);
+        set.retain(|n| n == NodeId(1), |_| false, |_| false, |_| false);
         assert_eq!(set.len(), 1);
         assert_eq!(set.primary(), SelectionState::Node(NodeId(1)));
     }
@@ -698,7 +768,7 @@ mod tests {
         let mut set = SelectionSet::default();
         set.add_node(NodeId(1));
         set.add_member(MemberId(2));
-        set.retain(|_| false, |_| false, |_| false);
+        set.retain(|_| false, |_| false, |_| false, |_| false);
         assert!(set.is_empty());
         assert_eq!(set.primary(), SelectionState::None);
     }
@@ -787,7 +857,7 @@ mod tests {
             SelectionState::Plate(PlateId(2)),
             SelectionState::Member(MemberId(3)),
         ]);
-        set.retain(|_| true, |_| true, |p| p != PlateId(2));
+        set.retain(|_| true, |_| true, |p| p != PlateId(2), |_| true);
         assert_eq!(set.plates(), &[PlateId(1)]);
         assert_eq!(set.primary(), SelectionState::Member(MemberId(3)));
         set.combine(
@@ -803,6 +873,29 @@ mod tests {
         assert_eq!(set.len(), 2);
         set.combine(CombineMode::Replace, [SelectionState::Node(NodeId(8))]);
         assert_eq!(set.single(), Some(SelectionState::Node(NodeId(8))));
+    }
+
+    #[test]
+    fn set_solid_roundtrip() {
+        let mut set = SelectionSet::default();
+        set.add_solid(SolidId(4));
+        set.add_solid(SolidId(4));
+        set.add_plate(PlateId(1));
+        assert_eq!(set.solid_count(), 1);
+        assert_eq!(set.solids(), &[SolidId(4)]);
+        assert!(set.contains_solid(SolidId(4)));
+        assert!(set.contains_state(SelectionState::Solid(SolidId(4))));
+        assert_eq!(set.len(), 2);
+        set.remove_state(SelectionState::Plate(PlateId(1)));
+        assert_eq!(set.primary(), SelectionState::Solid(SolidId(4)));
+        assert_eq!(set.single(), Some(SelectionState::Solid(SolidId(4))));
+        assert!(SelectionState::Solid(SolidId(4)).is_solid());
+        assert_eq!(
+            SelectionState::Solid(SolidId(4)).solid_id(),
+            Some(SolidId(4))
+        );
+        set.retain(|_| true, |_| true, |_| true, |_| false);
+        assert!(set.is_empty());
     }
 
     #[test]

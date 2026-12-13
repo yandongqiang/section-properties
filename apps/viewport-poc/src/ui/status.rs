@@ -352,6 +352,13 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
                         m.plates().plates.len()
                     )));
                 }
+                if !m.solids().solids.is_empty() {
+                    ui.label(theme::body(trf!(
+                        "Solids: {}",
+                        "实体单元：{}",
+                        m.solids().solids.len()
+                    )));
+                }
             }
             match app.project.analysis_status() {
                 AnalysisStatus::Current => {
@@ -428,6 +435,9 @@ fn selection_summary(selection: &SelectionSet) -> String {
         Some(SelectionState::Node(id)) => trf!("Selection: N{}", "选择：N{}", id.0),
         Some(SelectionState::Member(id)) => trf!("Selection: M{}", "选择：M{}", id.0),
         Some(SelectionState::Plate(id)) => trf!("Selection: plate P{}", "选择：板单元 P{}", id.0),
+        Some(SelectionState::Solid(id)) => {
+            trf!("Selection: solid S{}", "选择：实体单元 S{}", id.0)
+        }
         _ if selection.is_empty() => "Selection: none".to_string(),
         _ => {
             let mut parts = Vec::new();
@@ -461,6 +471,18 @@ fn selection_summary(selection: &SelectionSet) -> String {
                     "{p} plate{}",
                     "{p} 个板单元{}",
                     if p == 1 || viewport_poc::i18n::is_zh() {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ));
+            }
+            let sd = selection.solid_count();
+            if sd > 0 {
+                parts.push(trf!(
+                    "{sd} solid{}",
+                    "{sd} 个实体单元{}",
+                    if sd == 1 || viewport_poc::i18n::is_zh() {
                         ""
                     } else {
                         "s"

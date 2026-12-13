@@ -163,11 +163,18 @@ pub(crate) fn frame_geometry(
         quality: viewport_poc::display::quality(),
         plates: &app.plate_scene,
         plate_display: app.plate_display,
+        solids: &app.solid_scene,
+        solid_display: app.solid_display,
         legend_disp: app.legend_for(viewport_poc::result_view::LEGEND_DISPLACEMENT),
         legend_plate: app
             .plate_display
             .contour
             .map(|c| app.legend_for(&super::nx::results_view::plate_key(c)))
+            .unwrap_or_default(),
+        legend_solid: app
+            .solid_display
+            .contour
+            .map(|c| app.legend_for(&super::nx::results_view::solid_key(c)))
             .unwrap_or_default(),
     };
     cache.geometry(&inputs, &app.camera, aspect)
@@ -617,6 +624,38 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     &format!(
                         "{} ({}){}",
                         viewport_poc::i18n::trs(viewport_poc::display::shell_component_label(c)),
+                        units.label(q),
+                        if leg.manual {
+                            format!(" {}", tr("(locked)"))
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    units.to_display(q, lo),
+                    units.to_display(q, hi),
+                    &ticks,
+                    &leg,
+                    pal,
+                );
+            } else if let (Some(c), Some((lo, hi))) =
+                (app.solid_display.contour, app.geom_cache.solid_range())
+            {
+                // Solid contour legend (same slot as the plate legend;
+                // the plate legend wins when both contours are on).
+                let units = app.display_units();
+                let q = viewport_poc::display::solid_component_quantity(c);
+                let leg = app.legend_for(&super::nx::results_view::solid_key(c));
+                let ticks: Vec<f64> = leg
+                    .ticks(lo, hi)
+                    .into_iter()
+                    .map(|v| units.to_display(q, v))
+                    .collect();
+                draw_range_legend(
+                    &painter,
+                    rect,
+                    &format!(
+                        "{} ({}){}",
+                        viewport_poc::i18n::trs(viewport_poc::display::solid_component_label(c)),
                         units.label(q),
                         if leg.manual {
                             format!(" {}", tr("(locked)"))
@@ -2036,6 +2075,7 @@ fn viewport_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, target: Selec
             }
         }
         SelectionState::Plate(id) => super::nx::select::plate_context_menu(app, ui, id),
+        SelectionState::Solid(id) => super::nx::select::solid_context_menu(app, ui, id),
         SelectionState::None => {
             if ui.button(tr("Fit")).clicked() {
                 app.fit_view();
@@ -2664,7 +2704,7 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.end_row();
                         });
                 }
-                SelectionState::Plate(_) | SelectionState::None => {}
+                SelectionState::Plate(_) | SelectionState::Solid(_) | SelectionState::None => {}
             }
             ui.separator();
             ui.horizontal(|ui| {

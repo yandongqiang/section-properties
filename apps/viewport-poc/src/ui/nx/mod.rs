@@ -45,6 +45,7 @@ pub mod results_view;
 pub mod ribbon;
 pub mod select;
 pub mod snapview;
+pub mod solid;
 pub mod steel;
 pub mod steel_intl;
 pub mod timber;

@@ -16,7 +16,7 @@ use viewport_poc::edit_model::NodeId;
 use viewport_poc::i18n::{tr, trs};
 use viewport_poc::plate::{DEFAULT_THICKNESS, PlateKind};
 use viewport_poc::properties::{MaterialId, SectionId};
-use viewport_poc::selection::{CombineMode, PlateId, ScreenRegion, SelectionState};
+use viewport_poc::selection::{CombineMode, PlateId, ScreenRegion, SelectionState, SolidId};
 use viewport_poc::trf;
 use viewport_poc::units::{Quantity, UnitSystem};
 
@@ -983,6 +983,114 @@ pub(crate) fn plate_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, id: P
             );
             app.apply_selection_hits(CombineMode::Replace, matched_states(r));
         }
+        ui.close();
+    }
+}
+
+// ── Solid inspector (single solid selected; minimal, dialogs round adds
+// editing) ───────────────────────────────────────────────────────────────
+
+pub(crate) fn show_solid_panel(app: &mut ViewportApp, ui: &mut egui::Ui, id: SolidId) {
+    let Some(model) = app.project.model.as_ref() else {
+        return;
+    };
+    let Some(sd) = model.solids().solid(id.0).cloned() else {
+        ui.label(trf!(
+            "Solid {} no longer exists",
+            "实体单元 {} 已不存在",
+            id.0
+        ));
+        return;
+    };
+    let n_press = model
+        .solids()
+        .pressures
+        .iter()
+        .filter(|l| l.solid == id.0)
+        .count();
+    let material = sd
+        .material
+        .and_then(|m| model.materials().iter().find(|x| x.id.0 == m))
+        .map(|x| x.name.clone());
+    ui.strong(trf!("Solid S{}", "实体单元 S{}", sd.id));
+    ui.label(theme::small(trs(sd.kind.label())));
+    ui.label(theme::small(trf!(
+        "Nodes: {} · face pressure loads: {}",
+        "节点：{} · 面压力荷载：{} 个",
+        sd.nodes
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
+        n_press
+    )));
+    egui::Grid::new("solid_inspector")
+        .num_columns(2)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.label(tr("Material"));
+            ui.label(material.unwrap_or_else(|| tr("(default)").to_string()));
+            ui.end_row();
+            ui.label(tr("Integration"));
+            ui.label(trs(sd.integration.label()));
+            ui.end_row();
+        });
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button(tr("Delete"))
+            .on_hover_text(tr(
+                "Delete the solid and its face pressure loads (single undo step)",
+            ))
+            .clicked()
+        {
+            app.delete_selection();
+        }
+        if ui.button(tr("Hide")).clicked() {
+            app.hide_selected();
+        }
+    });
+}
+
+// ── Context menu: solid ──────────────────────────────────────────────────
+
+pub(crate) fn solid_context_menu(app: &mut ViewportApp, ui: &mut egui::Ui, id: SolidId) {
+    ui.label(egui::RichText::new(trf!("Solid S{}", "实体单元 S{}", id.0)).strong());
+    ui.separator();
+    let target = SelectionState::Solid(id);
+    let multi = app.selected.contains_state(target) && app.selected.len() > 1;
+    let del = if multi {
+        trf!(
+            "Delete selection ({})",
+            "删除选择（{}）",
+            app.selected.len()
+        )
+    } else {
+        tr("Delete solid (with its face pressure loads)").to_string()
+    };
+    if ui.button(del).clicked() {
+        app.delete_target_or_selection(target);
+        ui.close();
+    }
+    if ui
+        .button(trs(if multi {
+            "Hide selection"
+        } else {
+            "Hide solid"
+        }))
+        .clicked()
+    {
+        app.hide_target_or_selection(target);
+        ui.close();
+    }
+    if ui.button(tr("Hide others")).clicked() {
+        if !app.selected.contains_state(target) {
+            app.select_only(target);
+        }
+        app.hide_others_for_selection();
+        ui.close();
+    }
+    if ui.button(tr("Show all")).clicked() {
+        app.show_all_hidden();
         ui.close();
     }
 }

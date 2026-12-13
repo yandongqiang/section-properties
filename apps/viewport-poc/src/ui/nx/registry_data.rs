@@ -371,9 +371,9 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Element Detail",
                         &[
-                            part("Edit Elements", C::ModelTool(Op::IntersectElements), 9, "Intersect Elements; Extrude Elements node → line and line → plate (step, times, thickness, material); no plate → solid").sub(&["Extrude Elements", "Intersect Elements"]),
+                            part("Edit Elements", C::ModelTool(Op::IntersectElements), 9, "Intersect Elements; Extrude Elements node → line, line → plate and plate → solid (extrude / revolve, step or axis, layers, material; Mesh panel)").sub(&["Extrude Elements", "Intersect Elements"]),
                             part("Advanced Create", C::General(G::CurveLine), 9, "Create Line Elements on Curve (circular arc / parabola between two points, rise, divisions); no eccentric elements").sub(&["Create Line Elements on Curve", "Create Eccentric Elements"]),
-                            part("Display Free Edge / Face", C::Plate(Pl::FreeEdge), 9, "Free Edge of plate meshes (toggle, highlighted in the viewport); Free Face needs solid elements").sub(&["Display Free Edge", "Display Free Face"]),
+                            done("Display Free Edge / Face", C::Plate(Pl::FreeEdge)).note("Free Edge of plate meshes and Free Face of solid meshes (toggles, highlighted in the viewport)").sub(&["Display Free Edge", "Display Free Face"]),
                             done("Element Table", C::OpenTable(TableKind::Element)).note("editable node i / j, add / delete rows, undoable").sub(&["Elements Table", "Element Detail Table", "Element Weight Table"]),
                             done("Check Element Local Axis", C::ToggleLocalAxes).note("for the selected element"),
                             part("Change Element Parameters", C::ModelTool(Op::ChangeElementParams), 3, "reverse direction, reference vector, density, releases, copy section; element type / material in P3; β / releases / material / section for many elements at once via Batch Modify"),
@@ -383,10 +383,16 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Mesh",
                         &[
-                            todo("Auto-Mesh Planar Area", 9).note("plate elements exist; no area mesher yet (use the Plate / Shell wizards or Extrude)"),
-                            todo("Map-Mesh 4-Node Area", 9).note("plate elements exist; no area mesher yet (use the Plate / Shell wizards or Extrude)"),
+                            part("Auto-Mesh Planar Area", C::Solid(So::AreaMesh), 9, "structured map-mesh of a 4-node area into quad / triangle plates (bias grading); no Delaunay auto-mesh, no domain / sub-domain"),
+                            part("Map-Mesh 4-Node Area", C::Solid(So::AreaMesh), 9, "bilinear structured mesh between 4 corner nodes (nx × ny, bias, thickness, thin / thick, triangles); no free-form boundary"),
                             todo("Define Domain", 9),
                             todo("Define Sub-Domain", 9),
+                            part("Create Solid Elements", C::Solid(So::Create), 9, "extra (Civil NX: Create Elements, solid): one tet / wedge / hex / tet10 from a node list, material + integration; no viewport picking yet"),
+                            part("Solid Box Mesh", C::Solid(So::BoxMesh), 9, "extra (not a Civil NX command): structured hex mesh of an axis-aligned box (divisions + bias per axis); general axes only in the model API"),
+                            part("Extrude Plate to Solid", C::Solid(So::Extrude), 9, "extra (Civil NX: Extrude Elements, plate to solid): extrude along a step or revolve about an axis, quads become hexes and triangles wedges; the plates stay"),
+                            part("Assign Solid Face Pressure", C::Solid(So::Pressure), 9, "extra (Civil NX: Pressure Loads on solid faces): uniform pressure per face and case, positive into the solid; no variable pressure"),
+                            part("Solid Properties", C::Solid(So::Properties), 9, "extra (not a Civil NX command): material + full / reduced integration per solid (ID list or selection)"),
+                            part("Mesh Quality Check", C::Solid(So::Quality), 9, "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates and hex / tet solids, worst-first table, click to select; default thresholds only, triangle plates and wedges not assessed (partial)"),
                         ],
                     ),
                     panel(
@@ -845,7 +851,8 @@ pub const TABS: &[NxTab] = &[
                             part("Reactions", C::ResultMode(ResultViewMode::Reaction), 5, "reaction indicators; no search / soil pressure").sub(&["Reaction Forces/Moments", "Search Reaction Forces/Moments", "Soil Pressure"]),
                             part("Deformations", C::ResultMode(ResultViewMode::Deformed), 5, "deformed shape; contour via Displacement Contour").sub(&["Deformed Shape", "Displacement Contour", "Search Displacements"]),
                             part("Forces", C::ToggleDiagrams, 5, "beam M / V / N diagrams; plate forces / moments (contour + table) via the sub-entry; no truss forces / cutting line").sub(&["Truss Forces", "Beam Forces/Moments", "Beam Diagrams", "Plate Forces/Moments", "Plate Cutting Line Diagram", "Resultant Force Diagram"]),
-                            part("Stresses", C::Plate(Pl::Results), 9, "plate top / bottom σx σy τxy and von Mises (contour + table); no beam / truss / solid stresses").sub(&["Truss Stresses", "Beam Stresses", "Beam Stress Diagrams", "Beam Stresses (Equivalent)", "Beam Stresses (PSC)", "Plane-Stress/Plate Stresses", "Plane-Strain Stresses", "Axisymmetric Stresses", "Solid Stresses"]),
+                            part("Stresses", C::Plate(Pl::Results), 9, "plate top / bottom σx σy τxy and von Mises (contour + table); solid stresses via the sub-entry; beam section stresses in the Results CSV export; no truss / plane-strain / axisymmetric stresses").sub(&["Truss Stresses", "Beam Stresses", "Beam Stress Diagrams", "Beam Stresses (Equivalent)", "Beam Stresses (PSC)", "Plane-Stress/Plate Stresses", "Plane-Strain Stresses", "Axisymmetric Stresses", "Solid Stresses"]),
+                            part("Solid Stresses", C::Solid(So::Results), 9, "extra (Civil NX: Stresses, Solid Stresses): centroid σx σy σz τxy τyz τzx, von Mises and principal stresses, contour + table; beam section stresses in the Results CSV export"),
                             todo("Diagram", 5).sub(&["Define Diagrams", "Plot Diagrams"]),
                             done("Displacement Contour", C::ResultMode(ResultViewMode::Displacement)).note("extra (not a Civil NX command)"),
                             done("Member End Forces", C::ResultMode(ResultViewMode::MemberEndForces)).note("extra (not a Civil NX command)"),
@@ -900,8 +907,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Analysis Result Tables",
                         &[
-                            done("Results CSV Export", C::Io(Io::ResultsCsv)).note("extra (not a Civil NX command): displacements/reactions/beam forces/stress estimate/combination envelope/design results as CSV/TSV with UTF-8 BOM option"),
-                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; no stress / concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table (P10: Cable Force table)", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
+                            done("Results CSV Export", C::Io(Io::ResultsCsv)).note("extra (not a Civil NX command): displacements/reactions/beam forces/beam section + solid stresses/combination envelope/design results as CSV/TSV with UTF-8 BOM option"),
+                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; plate / solid / beam section stress tables via the sub-entries and the Results CSV export; no concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table (P10: Cable Force table)", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
                         ],
                     ),
                 ],
@@ -1331,16 +1338,27 @@ pub const SUB_COMMANDS: &[(&str, &str, Command)] = &[
         "Display Free Edge",
         C::Plate(Pl::FreeEdge),
     ),
+    (
+        "Display Free Edge / Face",
+        "Display Free Face",
+        C::Solid(So::FreeFace),
+    ),
     ("Forces", "Plate Forces/Moments", C::Plate(Pl::Results)),
     (
         "Stresses",
         "Plane-Stress/Plate Stresses",
         C::Plate(Pl::Results),
     ),
+    ("Stresses", "Solid Stresses", C::Solid(So::Results)),
     (
         "Result Tables",
         "Plate Force & Stress Result Table",
         C::Plate(Pl::Results),
+    ),
+    (
+        "Result Tables",
+        "Solid Force & Stress Result Table",
+        C::Solid(So::Results),
     ),
     (
         "Property Tables",

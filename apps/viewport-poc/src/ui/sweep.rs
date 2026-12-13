@@ -79,6 +79,16 @@ fn opens_dialog(cmd: Command) -> bool {
                     | super::nx::plate::PlateTool::Pressure
                     | super::nx::plate::PlateTool::Results
             )
+            | Command::Solid(
+                super::nx::solid::SolidTool::Create
+                    | super::nx::solid::SolidTool::AreaMesh
+                    | super::nx::solid::SolidTool::BoxMesh
+                    | super::nx::solid::SolidTool::Extrude
+                    | super::nx::solid::SolidTool::Pressure
+                    | super::nx::solid::SolidTool::Properties
+                    | super::nx::solid::SolidTool::Results
+                    | super::nx::solid::SolidTool::Quality
+            )
             | Command::SnapView(
                 super::nx::snapview::SvCmd::SnapSettings | super::nx::snapview::SvCmd::NamedViews
             )
@@ -199,6 +209,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.boundary_popup = None;
     app.general.draft = None;
     app.plates_ui.draft = None;
+    app.solids_ui.draft = None;
     app.select_ui.close_dialogs();
     app.batch.close_dialogs();
     app.snapview.close_dialogs();
@@ -229,6 +240,37 @@ fn prepare(app: &mut ViewportApp, cmd: Command) {
             st.extend(m.plates().plates.iter().take(4).map(|p| {
                 viewport_poc::selection::SelectionState::Plate(viewport_poc::selection::PlateId(
                     p.id,
+                ))
+            }));
+            app.selected.clear();
+            app.selected.extend_states(st);
+        }
+    }
+    if matches!(
+        cmd,
+        Command::Solid(
+            super::nx::solid::SolidTool::Extrude
+                | super::nx::solid::SolidTool::Pressure
+                | super::nx::solid::SolidTool::Properties
+        )
+    ) {
+        // Extrude defaults to the selected plates; Pressure / Properties
+        // default to the selected solids.
+        if let Some(m) = app.project.model.as_ref() {
+            let mut st: Vec<viewport_poc::selection::SelectionState> = m
+                .plates()
+                .plates
+                .iter()
+                .take(4)
+                .map(|p| {
+                    viewport_poc::selection::SelectionState::Plate(
+                        viewport_poc::selection::PlateId(p.id),
+                    )
+                })
+                .collect();
+            st.extend(m.solids().solids.iter().take(4).map(|sd| {
+                viewport_poc::selection::SelectionState::Solid(viewport_poc::selection::SolidId(
+                    sd.id,
                 ))
             }));
             app.selected.clear();
@@ -287,6 +329,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.boundary_popup.is_some()
         || app.general.draft.is_some()
         || app.plates_ui.draft.is_some()
+        || app.solids_ui.draft.is_some()
         || app.select_ui.any_dialog_open()
         || app.batch.any_dialog_open()
         || app.snapview.any_dialog_open()

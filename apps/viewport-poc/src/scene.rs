@@ -198,6 +198,55 @@ impl PlateScene {
     }
 }
 
+/// Solid display geometry (node indices into the scene's node arrays;
+/// solids & mesh round).  Only exterior faces are kept: a face shared by
+/// two solids is interior and never drawn or picked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SolidScene {
+    /// Exterior faces (3 or 4 node indices, outward orientation).
+    pub faces: Vec<Vec<usize>>,
+    /// Solid number owning each entry of `faces` (parallel).
+    pub face_solid: Vec<u32>,
+    /// Stable solid numbers, in model order (parallel to `nodes`).
+    pub ids: Vec<u32>,
+    /// Node indices of each solid (parallel to `ids`).
+    pub nodes: Vec<Vec<usize>>,
+    /// Free faces (used by one solid only), for the highlight toggle.
+    /// Same set as `faces` today; kept separate so the toggle has its own
+    /// list if interior faces are ever drawn.
+    pub free_faces: Vec<Vec<usize>>,
+}
+
+impl SolidScene {
+    pub fn from_edit_model(model: &EditModel) -> Self {
+        let idx = |n: u32| model.node_index(NodeId(n));
+        let mut out = SolidScene::default();
+        for sd in &model.solids().solids {
+            let v: Option<Vec<usize>> = sd.nodes.iter().map(|n| idx(*n)).collect();
+            if let Some(v) = v {
+                out.ids.push(sd.id);
+                out.nodes.push(v);
+            }
+        }
+        for (solid_id, _face_idx, node_ids) in model.solids().free_faces() {
+            if !out.ids.contains(&solid_id) {
+                continue;
+            }
+            let v: Option<Vec<usize>> = node_ids.iter().map(|n| idx(*n)).collect();
+            if let Some(v) = v {
+                out.free_faces.push(v.clone());
+                out.faces.push(v);
+                out.face_solid.push(solid_id);
+            }
+        }
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+}
+
 /// Stable display geometry.
 #[derive(Debug, Clone)]
 pub struct ViewportScene {
@@ -1203,5 +1252,55 @@ mod tests {
         assert!((s.iy - 2e-6).abs() < 1e-15);
         assert!((s.iz - 1e-6).abs() < 1e-15);
         assert!(scene.member_section(99).is_none());
+    }
+    #[test]
+    fn solid_scene_keeps_only_exterior_faces() {
+        use crate::solid::{EditSolid, SolidIntegration, SolidKind};
+        let mut m = EditModel::new();
+        // Two unit cubes side by side sharing the x=1 face (12 nodes).
+        let coords = [
+            (0., 0., 0.),
+            (1., 0., 0.),
+            (1., 1., 0.),
+            (0., 1., 0.),
+            (0., 0., 1.),
+            (1., 0., 1.),
+            (1., 1., 1.),
+            (0., 1., 1.),
+            (2., 0., 0.),
+            (2., 1., 0.),
+            (2., 0., 1.),
+            (2., 1., 1.),
+        ];
+        let ids: Vec<u32> = coords
+            .iter()
+            .map(|&(x, y, z)| m.add_node(x, y, z).unwrap().0)
+            .collect();
+        let hex = |id: u32, nodes: Vec<u32>| EditSolid {
+            id,
+            kind: SolidKind::Hex8,
+            nodes,
+            material: None,
+            integration: SolidIntegration::Full,
+        };
+        m.edit_solids(|d| {
+            d.next_id = 3;
+            d.solids.push(hex(1, ids[0..8].to_vec()));
+            d.solids.push(hex(
+                2,
+                vec![
+                    ids[1], ids[8], ids[9], ids[2], ids[5], ids[10], ids[11], ids[6],
+                ],
+            ));
+        })
+        .unwrap();
+        let ss = SolidScene::from_edit_model(&m);
+        assert_eq!(ss.ids, vec![1, 2]);
+        assert_eq!(ss.nodes.len(), 2);
+        // 6+6 faces minus the shared interior face counted twice.
+        assert_eq!(ss.faces.len(), 10);
+        assert_eq!(ss.free_faces.len(), 10);
+        assert_eq!(ss.face_solid.len(), 10);
+        assert!(ss.faces.iter().all(|f| f.len() == 4));
     }
 }
