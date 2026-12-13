@@ -1926,45 +1926,36 @@ impl SkylineLdlt {
         self.scale
     }
 
-    /// The LDLᵀ pivots `d_i`, in **RCM (factorization) order**.
-    ///
-    /// A near-null mode of the matrix shows up as `|d_i|` many orders of
-    /// magnitude below the largest pivot. Every entry is positive for a
-    /// successful factorization.
-    pub fn pivots(&self) -> &[f64] {
-        &self.diag
+    /// Number of stored off-diagonal entries in the skyline profile
+    /// (factor storage / cost indicator).
+    pub fn profile_len(&self) -> usize {
+        self.lower.len()
     }
 
     pub fn factor(matrix: &SparseMatrix) -> Result<Self, crate::fea::FemError> {
-        use std::collections::HashMap;
-
         let n = matrix.n;
 
-        // Use CSR data if compressed, otherwise build from COO
-        let map: HashMap<(usize, usize), f64> = if matrix.compressed {
-            let mut m = HashMap::new();
-            for r in 0..n {
-                let start = matrix.row_ptr[r];
-                let end = matrix.row_ptr[r + 1];
-                for k in start..end {
-                    let c = matrix.csr_cols[k];
-                    *m.entry((r, c)).or_insert(0.0) += matrix.csr_vals[k];
-                }
-            }
-            m
+        // Work from canonical CSR (duplicates summed). Compressing a clone is
+        // cheaper than the former HashMap-of-entries assembly.
+        let owned;
+        let m = if matrix.compressed {
+            matrix
         } else {
-            let mut m = HashMap::new();
-            for k in 0..matrix.rows.len() {
-                *m.entry((matrix.rows[k], matrix.cols[k])).or_insert(0.0) += matrix.vals[k];
-            }
-            m
+            let mut c = matrix.clone();
+            c.compress();
+            owned = c;
+            &owned
         };
+        let (row_ptr, cols, vals) = (&m.row_ptr, &m.csr_cols, &m.csr_vals);
 
-        // Adjacency for RCM.
+        // Symmetric adjacency for RCM (structure of A + Aᵀ).
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for &(r, c) in map.keys() {
-            if r != c {
-                adj[r].push(c);
+        for r in 0..n {
+            for &c in &cols[row_ptr[r]..row_ptr[r + 1]] {
+                if r != c {
+                    adj[r].push(c);
+                    adj[c].push(r);
+                }
             }
         }
         for a in adj.iter_mut() {
@@ -1972,6 +1963,7 @@ impl SkylineLdlt {
             a.dedup();
         }
         let perm = rcm_order(n, &adj);
+        drop(adj);
 
         let mut old_to_new = vec![0usize; n];
         for (new_idx, &old_idx) in perm.iter().enumerate() {
@@ -1979,18 +1971,17 @@ impl SkylineLdlt {
         }
 
         // Skyline profile of the permuted lower triangle.
-        let mut first = vec![n; n];
-        for &(r, c) in map.keys() {
-            let i = old_to_new[r];
-            let j = old_to_new[c];
-            let (hi, lo) = if i > j { (i, j) } else { (j, i) };
-            if hi != lo && lo < first[hi] {
-                first[hi] = lo;
-            }
-        }
-        for i in 0..n {
-            if first[i] > i {
-                first[i] = i;
+        let mut first: Vec<usize> = (0..n).collect();
+        let mut matrix_scale = 0.0f64;
+        for r in 0..n {
+            for idx in row_ptr[r]..row_ptr[r + 1] {
+                let i = old_to_new[r];
+                let j = old_to_new[cols[idx]];
+                let (hi, lo) = if i > j { (i, j) } else { (j, i) };
+                if lo < first[hi] {
+                    first[hi] = lo;
+                }
+                matrix_scale = matrix_scale.max(vals[idx].abs());
             }
         }
 
@@ -2001,58 +1992,64 @@ impl SkylineLdlt {
         let mut lower = vec![0.0; row_start[n]];
         let mut diag = vec![0.0; n];
 
-        // Scatter original values into the skyline (lower triangle).
-        for (&(r, c), &v) in map.iter() {
-            let i = old_to_new[r];
-            let j = old_to_new[c];
-            if i > j {
-                lower[row_start[i] + (j - first[i])] = v;
-            } else if j > i {
-                lower[row_start[j] + (i - first[j])] = v;
-            } else {
-                diag[i] = v;
+        // Scatter values into the skyline: lower-triangle entries first, then
+        // upper-triangle entries only where the lower one is absent (so a
+        // matrix stored as upper triangle only still works).
+        for pass in 0..2 {
+            for r in 0..n {
+                for idx in row_ptr[r]..row_ptr[r + 1] {
+                    let i = old_to_new[r];
+                    let j = old_to_new[cols[idx]];
+                    let v = vals[idx];
+                    if i == j {
+                        if pass == 0 {
+                            diag[i] += v;
+                        }
+                    } else if pass == 0 && i > j {
+                        lower[row_start[i] + (j - first[i])] = v;
+                    } else if pass == 1 && j > i {
+                        let slot = &mut lower[row_start[j] + (i - first[j])];
+                        if *slot == 0.0 {
+                            *slot = v;
+                        }
+                    }
+                }
             }
         }
 
-        // In-place Crout LDL^T factorisation.
-        // First pass: compute diagonal scale for scale-invariant pivot tolerance
-        let mut diag_for_scale = vec![0.0f64; n];
-        for i in 0..n {
-            let _d = 0.0;
-            for _k in first[i]..i {
-                let _l_ik = 0.0; // L not yet computed, but we only need diag for scale
-            }
-            // We need a preliminary diagonal. Use matrix diagonal as approximation.
-            // The actual diagonal will be computed during factorization.
-            diag_for_scale[i] = 1.0; // placeholder, will use actual scale later
-        }
-        // Use matrix Frobenius norm as scale proxy for pivot tolerance
-        let mut matrix_scale = 0.0f64;
-        for (&(_r, _c), &v) in map.iter() {
-            matrix_scale = matrix_scale.max(v.abs());
-        }
         let pivot_tol = PIVOT_TOL_BASE * matrix_scale.max(1.0);
 
-        // In-place Crout LDL^T factorisation.
+        // In-place Crout LDLᵀ, row by row. While row i is processed its
+        // entries hold the *unscaled* g_ik = L_ik·d_k, so the inner update is
+        // a plain contiguous dot product (vectorisable); the row is scaled by
+        // 1/d_k afterwards.
         for i in 0..n {
             let rs_i = row_start[i];
-            for k in first[i]..i {
-                let rs_k = row_start[k];
-                let j0 = first[i].max(first[k]);
-                let mut s = lower[rs_i + (k - first[i])];
-                for j in j0..k {
-                    s -= lower[rs_i + (j - first[i])] * lower[rs_k + (j - first[k])] * diag[j];
+            let fi = first[i];
+            let (done, rest) = lower.split_at_mut(rs_i);
+            let row_i = &mut rest[..i - fi];
+            for k in fi..i {
+                let fk = first[k];
+                let j0 = fi.max(fk);
+                if j0 < k {
+                    let rs_k = row_start[k];
+                    let a = &row_i[j0 - fi..k - fi];
+                    let b = &done[rs_k + (j0 - fk)..rs_k + (k - fk)];
+                    let dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+                    row_i[k - fi] -= dot;
                 }
-                // Scale-invariant pivot check
-                if diag[k].abs() < pivot_tol {
-                    return Err(crate::fea::FemError::SingularMatrix);
-                }
-                lower[rs_i + (k - first[i])] = s / diag[k];
             }
             let mut d = diag[i];
-            for k in first[i]..i {
-                let l_ik = lower[rs_i + (k - first[i])];
-                d -= l_ik * l_ik * diag[k];
+            for k in fi..i {
+                let dk = diag[k];
+                // Scale-invariant pivot check
+                if dk.abs() < pivot_tol {
+                    return Err(crate::fea::FemError::SingularMatrix);
+                }
+                let g = row_i[k - fi];
+                let l = g / dk;
+                d -= g * l;
+                row_i[k - fi] = l;
             }
             if !(d > 0.0) || !d.is_finite() {
                 return Err(crate::fea::FemError::SingularMatrix);
@@ -2142,6 +2139,8 @@ impl SkylineLdlt {
 }
 pub mod solver;
 pub mod solvers;
+pub mod sparse_ldlt;
+pub use sparse_ldlt::SparseLdlt;
 #[cfg(test)]
 mod direct_lagrange_tests {
     use super::*;

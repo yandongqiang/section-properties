@@ -9,6 +9,12 @@ use std::collections::HashSet;
 
 use crate::edit_model::{MemberId, NodeId};
 
+/// Result statistics shared with the model layer (moved to
+/// `structural_model::result_stats`; re-exported so paths are unchanged).
+pub use structural_model::result_stats::{
+    displacement_magnitude, displacement_magnitudes, max_abs,
+};
+
 // ── Display mode ──────────────────────────────────────────────────────
 
 /// Primary result visualization mode.
@@ -25,8 +31,6 @@ pub enum ResultViewMode {
     Deformed,
     /// Nodal displacement magnitude color-coded on the undeformed shape.
     Displacement,
-    /// Banded nodal contour (displacement magnitude) with numeric iso-levels.
-    Contour,
     /// Nodal reaction force/moment indicators at supported nodes.
     Reaction,
     /// Member end-force indicators for the selected member.
@@ -35,11 +39,10 @@ pub enum ResultViewMode {
 
 impl ResultViewMode {
     /// All modes in display order.
-    pub const ALL: [ResultViewMode; 6] = [
+    pub const ALL: [ResultViewMode; 5] = [
         ResultViewMode::Model,
         ResultViewMode::Deformed,
         ResultViewMode::Displacement,
-        ResultViewMode::Contour,
         ResultViewMode::Reaction,
         ResultViewMode::MemberEndForces,
     ];
@@ -50,7 +53,6 @@ impl ResultViewMode {
             ResultViewMode::Model => "Model",
             ResultViewMode::Deformed => "Deformed",
             ResultViewMode::Displacement => "Displacement",
-            ResultViewMode::Contour => "Contour",
             ResultViewMode::Reaction => "Reaction",
             ResultViewMode::MemberEndForces => "End Forces",
         }
@@ -59,113 +61,6 @@ impl ResultViewMode {
     /// `true` if this mode requires a current analysis result.
     pub const fn requires_result(self) -> bool {
         !matches!(self, ResultViewMode::Model)
-    }
-}
-
-/// Which nodal quantity [`ResultViewMode::Contour`] colours and bands.
-///
-/// All quantities are contoured by their absolute value, so the colour ramp
-/// always runs from "small" (blue) to "large" (red) regardless of sign.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ContourQuantity {
-    /// Translational magnitude `sqrt(ux² + uy² + uz²)` (default).
-    #[default]
-    Total,
-    /// X translation `ux`.
-    Ux,
-    /// Y translation `uy`.
-    Uy,
-    /// Z translation `uz`.
-    Uz,
-    /// Rotation about X `rx`.
-    Rx,
-    /// Rotation about Y `ry`.
-    Ry,
-    /// Rotation about Z `rz`.
-    Rz,
-    /// Von Mises stress (shell membrane + solid, node-averaged).
-    VonMises,
-    /// Normal stress `σxx` (solid + shell membrane, node-averaged).
-    SigmaXx,
-    /// Normal stress `σyy` (solid + shell membrane, node-averaged).
-    SigmaYy,
-    /// Normal stress `σzz` (solid only, node-averaged).
-    SigmaZz,
-    /// Shear stress `τxy` (solid + shell membrane, node-averaged).
-    TauXy,
-    /// Shear stress `τyz` (solid only, node-averaged).
-    TauYz,
-    /// Shear stress `τzx` (solid only, node-averaged).
-    TauZx,
-    /// Maximum principal stress `σ1` (node-averaged).
-    Principal1,
-    /// Intermediate principal stress `σ2` (node-averaged).
-    Principal2,
-    /// Minimum principal stress `σ3` (node-averaged).
-    Principal3,
-}
-
-impl ContourQuantity {
-    /// All quantities in display order.
-    pub const ALL: [ContourQuantity; 17] = [
-        ContourQuantity::Total,
-        ContourQuantity::Ux,
-        ContourQuantity::Uy,
-        ContourQuantity::Uz,
-        ContourQuantity::Rx,
-        ContourQuantity::Ry,
-        ContourQuantity::Rz,
-        ContourQuantity::VonMises,
-        ContourQuantity::SigmaXx,
-        ContourQuantity::SigmaYy,
-        ContourQuantity::SigmaZz,
-        ContourQuantity::TauXy,
-        ContourQuantity::TauYz,
-        ContourQuantity::TauZx,
-        ContourQuantity::Principal1,
-        ContourQuantity::Principal2,
-        ContourQuantity::Principal3,
-    ];
-
-    /// Short label for GUI controls and the contour legend.
-    pub const fn label(self) -> &'static str {
-        match self {
-            ContourQuantity::Total => "Total |u|",
-            ContourQuantity::Ux => "|Ux|",
-            ContourQuantity::Uy => "|Uy|",
-            ContourQuantity::Uz => "|Uz|",
-            ContourQuantity::Rx => "|Rx|",
-            ContourQuantity::Ry => "|Ry|",
-            ContourQuantity::Rz => "|Rz|",
-            ContourQuantity::VonMises => "Von Mises",
-            ContourQuantity::SigmaXx => "\u{03c3}xx",
-            ContourQuantity::SigmaYy => "\u{03c3}yy",
-            ContourQuantity::SigmaZz => "\u{03c3}zz",
-            ContourQuantity::TauXy => "\u{03c4}xy",
-            ContourQuantity::TauYz => "\u{03c4}yz",
-            ContourQuantity::TauZx => "\u{03c4}zx",
-            ContourQuantity::Principal1 => "\u{03c3}1 (max)",
-            ContourQuantity::Principal2 => "\u{03c3}2",
-            ContourQuantity::Principal3 => "\u{03c3}3 (min)",
-        }
-    }
-
-    /// `true` if this quantity is a stress (needs a precomputed field, not
-    /// [`contour_values`]).
-    pub const fn is_stress(self) -> bool {
-        matches!(
-            self,
-            ContourQuantity::VonMises
-                | ContourQuantity::SigmaXx
-                | ContourQuantity::SigmaYy
-                | ContourQuantity::SigmaZz
-                | ContourQuantity::TauXy
-                | ContourQuantity::TauYz
-                | ContourQuantity::TauZx
-                | ContourQuantity::Principal1
-                | ContourQuantity::Principal2
-                | ContourQuantity::Principal3
-        )
     }
 }
 
@@ -396,13 +291,6 @@ pub struct ResultDisplayState {
     pub mode: ResultViewMode,
     /// Scale factor for deformed-shape display (1.0 = actual scale).
     pub deformation_scale: f64,
-    /// Transient animation factor [0, 1] applied to `deformation_scale`
-    /// during playback.  Set by the update loop, not persisted.
-    pub animation_factor: f64,
-    /// Number of colour bands used by [`ResultViewMode::Contour`].
-    pub contour_bands: usize,
-    /// Which nodal quantity [`ResultViewMode::Contour`] colours.
-    pub contour_quantity: ContourQuantity,
     /// Show the undeformed structure as a reference overlay.
     pub show_undeformed: bool,
     /// Show local axes for the selected member.
@@ -413,12 +301,10 @@ pub struct ResultDisplayState {
     pub show_global_axes: bool,
     /// Show node labels.
     pub show_node_labels: bool,
-    /// Show member / element labels.
-    pub show_member_labels: bool,
+    /// Show element (member) number labels (Civil NX *Element Numbering*).
+    pub show_element_labels: bool,
     /// Show member internal-force diagrams (N / V / M) as an overlay.
     pub show_diagrams: bool,
-    /// Show result values as text labels in the viewport (P32).
-    pub show_result_values: bool,
     /// Include the axial-force diagram (N).
     pub diagram_axial: bool,
     /// Include the shear-force diagrams (Vy / Vz).
@@ -438,8 +324,26 @@ pub struct ResultDisplayState {
     pub hidden_nodes: HashSet<NodeId>,
     /// **View-only** hidden member IDs (see [`hidden_nodes`](Self::hidden_nodes)).
     pub hidden_members: HashSet<MemberId>,
+    /// **View-only** hidden plate numbers (interaction & selection round).
+    pub hidden_plates: HashSet<u32>,
     /// **View-only** section-cut plane (Phase P5).  Never serialized.
     pub section_cut: SectionCut,
+    /// Animate vibration / buckling mode shapes (Civil NX *Mode Shapes →
+    /// Animate*); P6.
+    pub animate_modes: bool,
+    /// Current animation multiplier of the deformation scale (1 = static).
+    pub mode_phase: f64,
+    /// Construction-stage display (results round): members not active in
+    /// the shown stage that are drawn styled ([`Self::stage_style`]).
+    /// View-only, recomputed from the stage slider; empty without stages.
+    pub stage_styled: HashSet<MemberId>,
+    /// Construction-stage display: members hidden because they are not
+    /// active in the shown stage (style *Hide*, or not-yet-activated groups
+    /// with *show unactivated* off).  Separate from the user's
+    /// [`hidden_members`](Self::hidden_members) (Show all does not clear it).
+    pub stage_hidden: HashSet<MemberId>,
+    /// How [`Self::stage_styled`] members are drawn.
+    pub stage_style: structural_model::result_view::InactiveStyle,
 }
 
 impl Default for ResultDisplayState {
@@ -447,17 +351,13 @@ impl Default for ResultDisplayState {
         Self {
             mode: ResultViewMode::Model,
             deformation_scale: 100.0,
-            animation_factor: 1.0,
-            contour_bands: 8,
-            contour_quantity: ContourQuantity::default(),
             show_undeformed: true,
             show_local_axes: true,
             show_grid: true,
             show_global_axes: true,
             show_node_labels: true,
-            show_member_labels: false,
+            show_element_labels: false,
             show_diagrams: false,
-            show_result_values: false,
             diagram_axial: true,
             diagram_shear: true,
             diagram_moment: true,
@@ -465,15 +365,31 @@ impl Default for ResultDisplayState {
             diagram_all_members: false,
             hidden_nodes: HashSet::new(),
             hidden_members: HashSet::new(),
+            hidden_plates: HashSet::new(),
             section_cut: SectionCut::default(),
+            animate_modes: false,
+            mode_phase: 1.0,
+            stage_styled: HashSet::new(),
+            stage_hidden: HashSet::new(),
+            stage_style: structural_model::result_view::InactiveStyle::default(),
         }
     }
 }
 
 impl ResultDisplayState {
-    /// Reset to defaults.
+    /// Effective deformed-shape scale (deformation scale × animation phase).
+    pub fn effective_deformation_scale(&self) -> f64 {
+        self.deformation_scale * self.mode_phase
+    }
+
+    /// Reset to defaults (keeps the construction-stage sets, which follow
+    /// the stage slider, not the view options).
     pub fn reset(&mut self) {
+        let styled = std::mem::take(&mut self.stage_styled);
+        let hidden = std::mem::take(&mut self.stage_hidden);
+        let style = self.stage_style;
         *self = Self::default();
+        self.set_stage_sets(styled, hidden, style);
     }
 
     /// `true` if the current mode requires a result and the result is
@@ -489,9 +405,41 @@ impl ResultDisplayState {
         self.hidden_nodes.contains(&id)
     }
 
-    /// Is this member hidden in the viewport?
+    /// Is this member hidden in the viewport (by the user, or because it is
+    /// not active in the displayed construction stage)?
     pub fn is_member_hidden(&self, id: MemberId) -> bool {
-        self.hidden_members.contains(&id)
+        self.hidden_members.contains(&id) || self.stage_hidden.contains(&id)
+    }
+
+    /// Construction-stage style of a visible member: `Some(style)` if it is
+    /// inactive in the displayed stage and drawn grey / as wireframe.
+    pub fn stage_member_style(
+        &self,
+        id: MemberId,
+    ) -> Option<structural_model::result_view::InactiveStyle> {
+        self.stage_styled.contains(&id).then_some(self.stage_style)
+    }
+
+    /// Replace the construction-stage display sets (empty = no stage view).
+    pub fn set_stage_sets(
+        &mut self,
+        styled: impl IntoIterator<Item = MemberId>,
+        hidden: impl IntoIterator<Item = MemberId>,
+        style: structural_model::result_view::InactiveStyle,
+    ) {
+        self.stage_styled = styled.into_iter().collect();
+        self.stage_hidden = hidden.into_iter().collect();
+        self.stage_style = style;
+    }
+
+    /// Is this plate hidden in the viewport?
+    pub fn is_plate_hidden(&self, id: u32) -> bool {
+        self.hidden_plates.contains(&id)
+    }
+
+    /// Hide a single plate (view-only).
+    pub fn hide_plate(&mut self, id: u32) {
+        self.hidden_plates.insert(id);
     }
 
     /// Hide a single node (view-only).
@@ -508,11 +456,14 @@ impl ResultDisplayState {
     pub fn show_all(&mut self) {
         self.hidden_nodes.clear();
         self.hidden_members.clear();
+        self.hidden_plates.clear();
     }
 
     /// `true` if anything is currently hidden.
     pub fn has_hidden(&self) -> bool {
-        !self.hidden_nodes.is_empty() || !self.hidden_members.is_empty()
+        !self.hidden_nodes.is_empty()
+            || !self.hidden_members.is_empty()
+            || !self.hidden_plates.is_empty()
     }
 
     /// Isolate a node: hide every other node, plus every member not attached to
@@ -530,6 +481,35 @@ impl ResultDisplayState {
             .iter()
             .copied()
             .filter(|m| !keep_members.contains(m))
+            .collect();
+    }
+
+    /// Isolate a set (`Hide others` on a multi-selection or a plate): hide
+    /// every node, member and plate not in the `keep_*` sets.
+    pub fn isolate_set(
+        &mut self,
+        all: (&[NodeId], &[MemberId], &[u32]),
+        keep_nodes: &HashSet<NodeId>,
+        keep_members: &HashSet<MemberId>,
+        keep_plates: &HashSet<u32>,
+    ) {
+        self.hidden_nodes = all
+            .0
+            .iter()
+            .copied()
+            .filter(|n| !keep_nodes.contains(n))
+            .collect();
+        self.hidden_members = all
+            .1
+            .iter()
+            .copied()
+            .filter(|m| !keep_members.contains(m))
+            .collect();
+        self.hidden_plates = all
+            .2
+            .iter()
+            .copied()
+            .filter(|p| !keep_plates.contains(p))
             .collect();
     }
 
@@ -552,96 +532,6 @@ impl ResultDisplayState {
 }
 
 // ── Displacement magnitude ────────────────────────────────────────────
-
-/// Translational displacement magnitude `|u| = sqrt(ux² + uy² + uz²)`.
-///
-/// Rotational DOFs are **not** included — they have different units and
-/// combining them with translations would be physically meaningless.
-///
-/// Returns 0.0 for non-finite inputs (defensive).
-pub fn displacement_magnitude(ux: f64, uy: f64, uz: f64) -> f64 {
-    if !ux.is_finite() || !uy.is_finite() || !uz.is_finite() {
-        return 0.0;
-    }
-    (ux * ux + uy * uy + uz * uz).sqrt()
-}
-
-/// Compute per-node translational displacement magnitudes from a flat
-/// displacement vector (6 DOFs per node: ux, uy, uz, rx, ry, rz).
-///
-/// Only the first 3 components (translations) are used.
-pub fn displacement_magnitudes(displacements: &[f64], n_nodes: usize) -> Vec<f64> {
-    (0..n_nodes)
-        .map(|i| {
-            let base = i * 6;
-            if base + 2 >= displacements.len() {
-                return 0.0;
-            }
-            displacement_magnitude(
-                displacements[base],
-                displacements[base + 1],
-                displacements[base + 2],
-            )
-        })
-        .collect()
-}
-
-/// Compute the per-node values contoured for `quantity` from a flat
-/// displacement vector (6 DOFs per node: ux, uy, uz, rx, ry, rz).
-///
-/// [`ContourQuantity::Total`] returns the translational magnitude; every other
-/// variant returns the **absolute value** of that single component so the ramp
-/// stays sign-independent.  Missing or non-finite entries become `0.0`.
-pub fn contour_values(
-    displacements: &[f64],
-    n_nodes: usize,
-    quantity: ContourQuantity,
-) -> Vec<f64> {
-    if quantity == ContourQuantity::Total {
-        return displacement_magnitudes(displacements, n_nodes);
-    }
-    if quantity.is_stress() {
-        return vec![0.0; n_nodes];
-    }
-    let comp = match quantity {
-        ContourQuantity::Total => unreachable!(),
-        ContourQuantity::VonMises
-        | ContourQuantity::SigmaXx
-        | ContourQuantity::SigmaYy
-        | ContourQuantity::SigmaZz
-        | ContourQuantity::TauXy
-        | ContourQuantity::TauYz
-        | ContourQuantity::TauZx
-        | ContourQuantity::Principal1
-        | ContourQuantity::Principal2
-        | ContourQuantity::Principal3 => unreachable!(),
-        ContourQuantity::Ux => 0,
-        ContourQuantity::Uy => 1,
-        ContourQuantity::Uz => 2,
-        ContourQuantity::Rx => 3,
-        ContourQuantity::Ry => 4,
-        ContourQuantity::Rz => 5,
-    };
-    (0..n_nodes)
-        .map(|i| {
-            let idx = i * 6 + comp;
-            displacements
-                .get(idx)
-                .copied()
-                .filter(|v| v.is_finite())
-                .map_or(0.0, f64::abs)
-        })
-        .collect()
-}
-
-/// Maximum absolute value in a slice, or 0.0 if empty / all non-finite.
-pub fn max_abs(values: &[f64]) -> f64 {
-    values
-        .iter()
-        .filter(|v| v.is_finite())
-        .map(|v| v.abs())
-        .fold(0.0_f64, f64::max)
-}
 
 /// Normalize a value to `[0, 1]` relative to `max_val`.
 ///
@@ -681,17 +571,413 @@ pub fn magnitude_color(t: f64) -> [u8; 3] {
     [r as u8, g as u8, b as u8]
 }
 
-/// Colour of contour band `band` (of `n_bands`), sampled at the band centre of
-/// the continuous [`magnitude_color`] ramp so bands and the ramp agree.
-///
-/// Returns the low end of the ramp when `n_bands == 0`.
-pub fn contour_band_color(band: usize, n_bands: usize) -> [u8; 3] {
-    if n_bands == 0 {
-        return magnitude_color(0.0);
+/// Colour map for contour / result colouring (GUI optimisation round,
+/// render quality).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum ColorMap {
+    /// Perceptually uniform (viridis) — the default.
+    #[default]
+    Viridis,
+    /// Turbo: improved rainbow (smooth, high contrast, not lightness-uniform).
+    Turbo,
+    /// The historical cyan → green → red ramp ([`magnitude_color`]).
+    Rainbow,
+}
+
+impl ColorMap {
+    pub const ALL: [ColorMap; 3] = [ColorMap::Viridis, ColorMap::Turbo, ColorMap::Rainbow];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            ColorMap::Viridis => "Viridis (perceptually uniform)",
+            ColorMap::Turbo => "Turbo",
+            ColorMap::Rainbow => "Classic rainbow",
+        }
     }
-    let band = band.min(n_bands - 1);
-    let t = (band as f64 + 0.5) / n_bands as f64;
-    magnitude_color(t)
+
+    /// Colour of the normalised value `t` (clamped to `[0, 1]`).
+    pub fn color(self, t: f64) -> [u8; 3] {
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let to8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        match self {
+            ColorMap::Rainbow => magnitude_color(t),
+            ColorMap::Viridis => {
+                // The darkest part of viridis is near-black purple, barely
+                // visible on the dark viewport: start the ramp at 0.22.
+                let t = 0.22 + 0.78 * t;
+                // Polynomial fit of matplotlib's viridis (within a few 1/255).
+                const C: [[f64; 3]; 7] = [
+                    [
+                        0.277_727_327_223_417_7,
+                        0.005_407_344_544_966_578,
+                        0.334_099_805_335_306_1,
+                    ],
+                    [
+                        0.105_093_043_108_577_4,
+                        1.404_613_529_898_575,
+                        1.384_590_162_594_685,
+                    ],
+                    [
+                        -0.330_861_828_725_556_3,
+                        0.214_847_559_468_213,
+                        0.095_095_163_028_236_59,
+                    ],
+                    [
+                        -4.634_230_498_983_486,
+                        -5.799_100_973_351_585,
+                        -19.332_440_956_279_87,
+                    ],
+                    [
+                        6.228_269_936_347_081,
+                        14.179_933_366_805_09,
+                        56.690_552_600_681_05,
+                    ],
+                    [
+                        4.776_384_997_670_288,
+                        -13.745_145_377_746_01,
+                        -65.353_032_633_372_34,
+                    ],
+                    [
+                        -5.435_455_855_934_631,
+                        4.645_852_612_178_535,
+                        26.312_435_249_583_2,
+                    ],
+                ];
+                let mut out = [0u8; 3];
+                for (k, o) in out.iter_mut().enumerate() {
+                    let mut v = C[6][k];
+                    for i in (0..6).rev() {
+                        v = C[i][k] + t * v;
+                    }
+                    *o = to8(v);
+                }
+                out
+            }
+            ColorMap::Turbo => {
+                // Google's polynomial approximation of Turbo.
+                let r = 0.135_721_38
+                    + t * (4.615_392_60
+                        + t * (-42.660_322_58
+                            + t * (132.131_082_34 + t * (-152.942_393_96 + t * 59.286_379_43))));
+                let g = 0.091_402_61
+                    + t * (2.194_188_39
+                        + t * (4.842_966_58
+                            + t * (-14.185_033_33 + t * (4.277_298_57 + t * 2.829_566_04))));
+                let b = 0.106_673_30
+                    + t * (12.641_946_08
+                        + t * (-60.582_048_36
+                            + t * (110.362_767_71 + t * (-89.903_109_12 + t * 27.348_249_73))));
+                [to8(r), to8(g), to8(b)]
+            }
+        }
+    }
+}
+
+/// 3-D viewport render-quality settings (View ▸ Render quality), persisted
+/// in the settings file.  Defaults = the improved look; [`Self::legacy`]
+/// reproduces the renderer before this round.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RenderQuality {
+    /// Screen-space thick lines with round caps / joins (wgpu).
+    pub thick_lines: bool,
+    /// Member / cable / tendon / diagram line width in logical px (scaled by
+    /// the DPI factor); the old fixed width was 2 px.
+    pub line_width: f32,
+    /// Smooth normals on curved geometry, hemisphere ambient + key light.
+    pub enhanced_lighting: bool,
+    /// Draw members with their real section outline (PSC box, I, tube…)
+    /// instead of the stiffness-equivalent rectangle.
+    pub section_solids: bool,
+    /// Dark silhouette / crease outline on solids ("solid + edges", wgpu).
+    pub edges: bool,
+    /// Screen-space ambient occlusion (wgpu; half resolution + blur).
+    pub ssao: bool,
+    /// Labels on background plates with overlap avoidance.
+    pub label_plates: bool,
+    /// MSAA sample count: 1, 4 or 8 (clamped to what the adapter supports).
+    pub msaa: u32,
+    /// Support / load symbol size factor (1 = default; the base size is a
+    /// fraction of the model diagonal capped by the median member length).
+    /// Replaces the old `node_scale` (node spheres scaled with the model —
+    /// the oversized yellow blocks on long bridges).
+    pub symbol_scale: f32,
+    /// Node marker diameter in logical px (DPI-scaled, constant on screen).
+    pub node_px: f32,
+    /// Draw node markers (selected nodes are always drawn).
+    pub show_nodes: bool,
+    /// Colour map of contour results.
+    pub colormap: ColorMap,
+}
+
+impl Default for RenderQuality {
+    fn default() -> Self {
+        Self {
+            thick_lines: true,
+            line_width: 2.0,
+            enhanced_lighting: true,
+            section_solids: true,
+            edges: true,
+            ssao: false,
+            label_plates: true,
+            msaa: 4,
+            symbol_scale: 1.0,
+            node_px: Self::DEFAULT_NODE_PX,
+            show_nodes: true,
+            colormap: ColorMap::Viridis,
+        }
+    }
+}
+
+impl RenderQuality {
+    /// The look before the render-quality step (for comparisons:
+    /// `SP_QUALITY=legacy`).
+    pub fn legacy() -> Self {
+        Self {
+            thick_lines: false,
+            line_width: 2.0,
+            enhanced_lighting: false,
+            section_solids: false,
+            edges: false,
+            ssao: false,
+            label_plates: false,
+            msaa: 4,
+            symbol_scale: 1.0,
+            node_px: Self::DEFAULT_NODE_PX,
+            show_nodes: true,
+            colormap: ColorMap::Rainbow,
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Valid MSAA choices.
+    pub const MSAA_CHOICES: [u32; 3] = [1, 4, 8];
+    /// Default node marker diameter (logical px).
+    pub const DEFAULT_NODE_PX: f32 = 6.0;
+    /// Node marker size range (logical px).
+    pub const NODE_PX_RANGE: std::ops::RangeInclusive<f32> = 2.0..=16.0;
+    /// Symbol size factor range.
+    pub const SYMBOL_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.2..=3.0;
+
+    /// Clamp out-of-range values from a hand-edited settings file.
+    pub fn sanitized(mut self) -> Self {
+        if !Self::MSAA_CHOICES.contains(&self.msaa) {
+            self.msaa = 4;
+        }
+        if !(self.line_width.is_finite() && (0.5..=8.0).contains(&self.line_width)) {
+            self.line_width = 2.0;
+        }
+        if !(self.symbol_scale.is_finite() && Self::SYMBOL_SCALE_RANGE.contains(&self.symbol_scale))
+        {
+            self.symbol_scale = 1.0;
+        }
+        if !(self.node_px.is_finite() && Self::NODE_PX_RANGE.contains(&self.node_px)) {
+            self.node_px = Self::DEFAULT_NODE_PX;
+        }
+        self
+    }
+}
+
+static QUALITY: std::sync::RwLock<Option<RenderQuality>> = std::sync::RwLock::new(None);
+
+/// Current render-quality settings (process-wide; defaults until set).
+pub fn quality() -> RenderQuality {
+    QUALITY
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_default()
+}
+
+/// Replace the process-wide render-quality settings.
+pub fn set_quality(q: RenderQuality) {
+    *QUALITY.write().unwrap_or_else(|e| e.into_inner()) = Some(q.sanitized());
+}
+
+/// Contour colour of `t` with the active colour map.
+pub fn contour_color(t: f64) -> [u8; 3] {
+    quality().colormap.color(t)
+}
+
+/// Viewport view options (view-options round, View menu / ribbon View tab),
+/// persisted in the settings file under `"view"`.  `#[serde(default)]`:
+/// settings files written before this round load with these defaults.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ViewPrefs {
+    /// Screen-corner global-axes triad (bottom-left, Civil NX style).
+    pub corner_triad: bool,
+    /// Global axes at the model origin (`ResultDisplayState::show_global_axes`).
+    pub origin_axes: bool,
+    /// Clickable view cube (bottom-right).
+    pub view_cube: bool,
+    /// Standard-view tab strip next to the view cube.
+    pub view_tabs: bool,
+    /// Perspective projection (`false` = orthographic / parallel).
+    pub perspective: bool,
+    /// Perspective field-of-view in degrees (Civil NX's Display Option
+    /// "Perspective" size; no documented default).  Applies only while
+    /// [`perspective`](Self::perspective) is on; 60° is the camera's
+    /// previous fixed value.  Range in the dialog: 10–120°.
+    pub fov_degrees: f32,
+    /// Box select by drag direction (snap & views round): right-to-left =
+    /// **crossing** (also elements intersecting the box border),
+    /// left-to-right = **window** (only elements completely inside), as in
+    /// midas Civil (View › Select help: verified).  Off → every box is a
+    /// window.
+    pub crossing_by_direction: bool,
+    /// Results round: value tooltip under the cursor for the current result
+    /// display (default on).
+    pub hover_values: bool,
+    /// Results round: construction-stage slider at the viewport bottom
+    /// (shown only when the model has construction stages; default on).
+    pub stage_slider: bool,
+}
+
+impl ViewPrefs {
+    /// Default of [`crossing_by_direction`](Self::crossing_by_direction):
+    /// on (Civil behaviour).
+    pub const DEFAULT_CROSSING: bool = true;
+    /// Default of "Perspective": **off** (orthographic).  Civil NX ships
+    /// *Perspective* as an on/off display toggle (View ▸ Display ▸
+    /// Perspective, Alt+P; perspective ratio in Display Option) that
+    /// starts in the normal parallel view.  Status: verified-secondary
+    /// (midas help describes the toggle and the Display Option ratio; no
+    /// page states the default in words).
+    pub const DEFAULT_PERSPECTIVE: bool = false;
+    /// Status note of [`DEFAULT_PERSPECTIVE`](Self::DEFAULT_PERSPECTIVE) for
+    /// the GUI.
+    pub const PERSPECTIVE_STATUS: &'static str = "verified-secondary";
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Default field-of-view (degrees).
+    pub const DEFAULT_FOV_DEGREES: f32 = 60.0;
+    /// Allowed field-of-view range in the GUI.
+    pub const FOV_RANGE: std::ops::RangeInclusive<f32> = 10.0..=120.0;
+
+    /// Clamp out-of-range values from a hand-edited settings file.
+    pub fn sanitized(self) -> Self {
+        let mut v = self;
+        if !(v.fov_degrees.is_finite() && Self::FOV_RANGE.contains(&v.fov_degrees)) {
+            v.fov_degrees = Self::DEFAULT_FOV_DEGREES;
+        }
+        v
+    }
+}
+
+impl Default for ViewPrefs {
+    fn default() -> Self {
+        Self {
+            corner_triad: true,
+            origin_axes: true,
+            view_cube: true,
+            view_tabs: true,
+            perspective: Self::DEFAULT_PERSPECTIVE,
+            fov_degrees: Self::DEFAULT_FOV_DEGREES,
+            crossing_by_direction: Self::DEFAULT_CROSSING,
+            hover_values: true,
+            stage_slider: true,
+        }
+    }
+}
+
+/// Length (model units) of the global axes drawn at the origin for a model
+/// whose bounding-box diagonal is `diag`: 8 % of the diagonal, at least
+/// 0.25, so they are readable on a 400 m bridge (≈ 32 m) and on a 2 m frame
+/// alike.  `diag ≤ 0` (unknown / empty) → 1.
+pub fn origin_axis_length(diag: f64) -> f64 {
+    if diag.is_finite() && diag > 0.0 {
+        (0.08 * diag).max(0.25)
+    } else {
+        1.0
+    }
+}
+
+/// Plate display options (in memory, per session).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PlateDisplay {
+    /// Draw plate elements.
+    pub show: bool,
+    /// Contour of a plate result component (nodal averaged).
+    pub contour: Option<structural_analysis::ShellComponent>,
+    /// Highlight edges used by one plate only (Civil NX *Free Edge*).
+    pub free_edges: bool,
+}
+
+impl Default for PlateDisplay {
+    fn default() -> Self {
+        Self {
+            show: true,
+            contour: None,
+            free_edges: false,
+        }
+    }
+}
+
+/// Short label of a plate result component.
+pub const fn shell_component_label(c: structural_analysis::ShellComponent) -> &'static str {
+    use structural_analysis::ShellComponent as S;
+    match c {
+        S::Nx => "Nx",
+        S::Ny => "Ny",
+        S::Nxy => "Nxy",
+        S::Mx => "Mx",
+        S::My => "My",
+        S::Mxy => "Mxy",
+        S::Qx => "Qx",
+        S::Qy => "Qy",
+        S::SxTop => "Sig-xx (top)",
+        S::SyTop => "Sig-yy (top)",
+        S::TxyTop => "Sig-xy (top)",
+        S::VonMisesTop => "Von Mises (top)",
+        S::SxBottom => "Sig-xx (bottom)",
+        S::SyBottom => "Sig-yy (bottom)",
+        S::TxyBottom => "Sig-xy (bottom)",
+        S::VonMisesBottom => "Von Mises (bottom)",
+        S::VonMisesMax => "Von Mises (max)",
+    }
+}
+
+/// Display quantity of a plate result component.
+pub const fn shell_component_quantity(
+    c: structural_analysis::ShellComponent,
+) -> crate::units::Quantity {
+    use structural_analysis::ShellComponent as S;
+    match c {
+        S::Nx | S::Ny | S::Nxy | S::Qx | S::Qy => crate::units::Quantity::ForcePerLength,
+        S::Mx | S::My | S::Mxy => crate::units::Quantity::Force,
+        _ => crate::units::Quantity::Stress,
+    }
+}
+
+/// "Nice" tick values for a legend spanning `[0, max]` (about `n` ticks).
+pub fn legend_ticks(max: f64, n: usize) -> Vec<f64> {
+    if !(max.is_finite() && max > 0.0) || n == 0 {
+        return vec![0.0];
+    }
+    let raw = max / n as f64;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 2.5, 5.0, 10.0]
+        .iter()
+        .map(|m| m * mag)
+        .find(|s| *s >= raw)
+        .unwrap_or(10.0 * mag);
+    let mut out = Vec::new();
+    let mut v = 0.0;
+    while v <= max * (1.0 + 1e-9) {
+        out.push(v);
+        v += step;
+    }
+    out
 }
 
 /// Format an engineering value with adaptive precision.
@@ -707,6 +993,79 @@ pub fn fmt_eng(v: f64) -> String {
         return "0".into();
     }
     format!("{:.4e}", v)
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+
+    #[test]
+    fn colormaps_are_monotone_in_lightness_where_promised() {
+        // Viridis: luminance strictly increases.
+        let lum = |c: [u8; 3]| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64;
+        let mut prev = -1.0;
+        for i in 0..=20 {
+            let l = lum(ColorMap::Viridis.color(i as f64 / 20.0));
+            assert!(l > prev, "viridis luminance not increasing at {i}");
+            prev = l;
+        }
+        let near = |a: [u8; 3], b: [u8; 3]| {
+            a.iter()
+                .zip(b)
+                .all(|(x, y)| (*x as i32 - y as i32).abs() <= 6)
+        };
+        // Ramp starts at viridis(0.22) (dark-background readability).
+        assert!(
+            near(ColorMap::Viridis.color(0.0), [64, 74, 138]),
+            "{:?}",
+            ColorMap::Viridis.color(0.0)
+        );
+        assert!(
+            near(ColorMap::Viridis.color(1.0), [253, 231, 37]),
+            "{:?}",
+            ColorMap::Viridis.color(1.0)
+        );
+        assert_eq!(ColorMap::Rainbow.color(0.3), magnitude_color(0.3));
+        assert_eq!(ColorMap::Turbo.color(f64::NAN), ColorMap::Turbo.color(0.0));
+    }
+
+    #[test]
+    fn legend_ticks_are_nice_and_cover_the_range() {
+        assert_eq!(legend_ticks(10.0, 5), vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+        let t = legend_ticks(0.0371, 4);
+        assert_eq!(t[0], 0.0);
+        assert!(t.last().unwrap() <= &0.0371 && t.len() >= 3);
+        assert_eq!(legend_ticks(0.0, 4), vec![0.0]);
+    }
+
+    #[test]
+    fn quality_defaults_legacy_and_sanitising() {
+        let d = RenderQuality::default();
+        assert!(d.thick_lines && d.edges && !d.ssao && d.msaa == 4);
+        assert_eq!(d.colormap, ColorMap::Viridis);
+        let l = RenderQuality::legacy();
+        assert!(!l.thick_lines && !l.edges && l.colormap == ColorMap::Rainbow);
+        let bad = RenderQuality {
+            msaa: 3,
+            line_width: 99.0,
+            symbol_scale: -1.0,
+            node_px: 99.0,
+            ..d
+        }
+        .sanitized();
+        assert_eq!(
+            (bad.msaa, bad.line_width, bad.symbol_scale, bad.node_px),
+            (4, 2.0, 1.0, 6.0)
+        );
+        // Old settings files (no field / partial object) load with defaults;
+        // the retired `node_scale` key is ignored.
+        let p: RenderQuality =
+            serde_json::from_str(r#"{"ssao": true, "node_scale": 0.6}"#).unwrap();
+        assert!(p.ssao && p.thick_lines && p.show_nodes);
+        assert_eq!((p.node_px, p.symbol_scale), (6.0, 1.0));
+        // Small default markers.
+        assert!(d.node_px <= 6.0 && d.show_nodes);
+    }
 }
 
 #[cfg(test)]
@@ -729,7 +1088,6 @@ mod tests {
     fn all_result_modes_require_result() {
         assert!(ResultViewMode::Deformed.requires_result());
         assert!(ResultViewMode::Displacement.requires_result());
-        assert!(ResultViewMode::Contour.requires_result());
         assert!(ResultViewMode::Reaction.requires_result());
         assert!(ResultViewMode::MemberEndForces.requires_result());
     }
@@ -739,7 +1097,6 @@ mod tests {
         assert_eq!(ResultViewMode::Model.label(), "Model");
         assert_eq!(ResultViewMode::Deformed.label(), "Deformed");
         assert_eq!(ResultViewMode::Displacement.label(), "Displacement");
-        assert_eq!(ResultViewMode::Contour.label(), "Contour");
         assert_eq!(ResultViewMode::Reaction.label(), "Reaction");
         assert_eq!(ResultViewMode::MemberEndForces.label(), "End Forces");
     }
@@ -753,7 +1110,6 @@ mod tests {
         assert!(d.show_undeformed);
         assert!(d.show_grid);
         assert!((d.deformation_scale - 100.0).abs() < 1e-15);
-        assert_eq!(d.contour_bands, 8);
     }
 
     #[test]
@@ -985,104 +1341,6 @@ mod tests {
         let c_above = magnitude_color(2.0);
         let c_one = magnitude_color(1.0);
         assert_eq!(c_above, c_one);
-    }
-
-    // ── contour_band_color ──
-
-    #[test]
-    fn band_color_samples_the_ramp_at_band_centres() {
-        // First band centre is 0.5/8 = 0.0625, last is 7.5/8 = 0.9375.
-        assert_eq!(contour_band_color(0, 8), magnitude_color(0.0625));
-        assert_eq!(contour_band_color(7, 8), magnitude_color(0.9375));
-        // The ramp runs blue → red, so the ends are distinct.
-        assert_ne!(contour_band_color(0, 8), contour_band_color(7, 8));
-    }
-
-    #[test]
-    fn band_color_clamps_out_of_range_and_handles_zero_bands() {
-        // Band index above the count clamps to the last band.
-        assert_eq!(contour_band_color(99, 8), contour_band_color(7, 8));
-        // Zero bands falls back to the ramp's low end (no panic / divide-by-zero).
-        assert_eq!(contour_band_color(0, 0), magnitude_color(0.0));
-    }
-
-    // ── contour_values ──
-
-    #[test]
-    fn contour_values_total_matches_translational_magnitude() {
-        let disp = [3.0, 4.0, 0.0, 9.0, 9.0, 9.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0];
-        let vals = contour_values(&disp, 2, ContourQuantity::Total);
-        assert_eq!(vals, vec![5.0, 5.0]);
-    }
-
-    #[test]
-    fn contour_values_component_is_absolute() {
-        let disp = [3.0, -4.0, 5.0, 6.0, -7.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-        assert_eq!(
-            contour_values(&disp, 2, ContourQuantity::Ux),
-            vec![3.0, 0.0]
-        );
-        assert_eq!(
-            contour_values(&disp, 2, ContourQuantity::Uy),
-            vec![4.0, 0.0]
-        );
-        assert_eq!(
-            contour_values(&disp, 2, ContourQuantity::Uz),
-            vec![5.0, 0.0]
-        );
-        assert_eq!(
-            contour_values(&disp, 2, ContourQuantity::Rx),
-            vec![6.0, 0.0]
-        );
-        assert_eq!(
-            contour_values(&disp, 2, ContourQuantity::Ry),
-            vec![7.0, 0.0]
-        );
-        assert_eq!(
-            contour_values(&disp, 2, ContourQuantity::Rz),
-            vec![8.0, 0.0]
-        );
-    }
-
-    #[test]
-    fn contour_values_defends_short_and_non_finite_input() {
-        // Second node's data is missing → 0.0 for it.
-        let disp = [1.0, 2.0, 2.0, 0.0, 0.0, 0.0];
-        assert_eq!(
-            contour_values(&disp, 2, ContourQuantity::Ux),
-            vec![1.0, 0.0]
-        );
-        // Non-finite component collapses to 0.0.
-        let disp = [f64::NAN, 0.0, 0.0, 0.0, 0.0, 0.0];
-        assert_eq!(contour_values(&disp, 1, ContourQuantity::Ux), vec![0.0]);
-    }
-
-    #[test]
-    fn contour_quantity_labels_and_all() {
-        assert_eq!(ContourQuantity::default(), ContourQuantity::Total);
-        assert_eq!(ContourQuantity::ALL.len(), 17);
-        assert_eq!(ContourQuantity::Uz.label(), "|Uz|");
-        assert_eq!(ContourQuantity::Total.label(), "Total |u|");
-        assert_eq!(ContourQuantity::VonMises.label(), "Von Mises");
-        assert_eq!(ContourQuantity::SigmaXx.label(), "\u{03c3}xx");
-        assert_eq!(ContourQuantity::Principal1.label(), "\u{03c3}1 (max)");
-        assert!(ContourQuantity::SigmaZz.is_stress());
-        assert!(ContourQuantity::Principal3.is_stress());
-        assert!(!ContourQuantity::Total.is_stress());
-    }
-
-    #[test]
-    fn von_mises_is_stress() {
-        assert!(ContourQuantity::VonMises.is_stress());
-        assert!(!ContourQuantity::Total.is_stress());
-        assert!(!ContourQuantity::Ux.is_stress());
-    }
-
-    #[test]
-    fn contour_values_von_mises_returns_zeros() {
-        let disp = [1.0, 2.0, 3.0, 0.0, 0.0, 0.0];
-        let vals = contour_values(&disp, 1, ContourQuantity::VonMises);
-        assert_eq!(vals, vec![0.0]);
     }
 
     // ── fmt_eng ──

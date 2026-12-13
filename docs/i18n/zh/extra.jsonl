@@ -1,0 +1,25 @@
+{"en": "Global axes (corner)", "zh": "整体坐标轴（角落）"}
+{"en": "Global axes (origin)", "zh": "整体坐标轴（原点）"}
+{"en": "Perspective FOV (°)", "zh": "透视视场角（°）"}
+{"en": "Perspective projection", "zh": "透视投影"}
+{"en": "Toggle Global Axes (Corner)", "zh": "切换整体坐标轴（角落）"}
+{"en": "Toggle Perspective Projection", "zh": "切换透视投影"}
+{"en": "Toggle View Cube", "zh": "切换视图方块"}
+{"en": "Toggle View Tabs", "zh": "切换视图选项卡"}
+{"en": "View Options", "zh": "视图选项"}
+{"en": "View Options…", "zh": "视图选项…"}
+{"en": "View cube", "zh": "视图方块"}
+{"en": "View tabs", "zh": "视图选项卡"}
+{"en": "Screen-corner global-axes triad (bottom-left): X red, Y green, Z blue", "zh": "屏幕角落整体坐标轴（三向，左下）：X 红、Y 绿、Z 蓝"}
+{"en": "Axes at the model origin (length scales with the model)", "zh": "原点坐标轴（长度随模型尺寸缩放）"}
+{"en": "Standard-view tabs next to the view cube; clicking a tab fits the model", "zh": "视图方块旁的标准视图选项卡；点击选项卡将模型适配到视图"}
+{"en": "Axis views stay in the chosen projection: the toggle is not forced by the view.", "zh": "轴测/正交视图保持当前投影：切换视图不会强制改变投影。"}
+{"en": "Orthographic", "zh": "正交"}
+{"en": "Projection: {}", "zh": "投影：{}"}
+{"en": "Iso here; Front/Top/Right/Back/Left/Bottom via the view cube, view tabs and palette", "zh": "此处为等轴测；前/顶/右/后/左/底视图通过视图方块、视图选项卡和命令面板切换"}
+{"en": "extra (not a Civil NX command); default off (orthographic)", "zh": "附加（非 Civil NX 命令）；默认关闭（正交）"}
+{"en": "Global Axes (Corner)", "zh": "整体坐标轴（角落）"}
+{"en": "View Cube", "zh": "视图方块"}
+{"en": "View Tabs", "zh": "视图选项卡"}
+{"en": "L-click: select | L-drag: box select | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear", "zh": "左键：选择 | 左键拖动：框选 | 中键拖动：平移 | Shift+中键拖动：旋转 | 右键拖动：平移 | 滚轮：缩放 | R：复位 | F：全部显示 | 1-7：视图 | 右键：菜单 | Esc：清除"}
+{"en": "L-click: select | L-drag: box select | Shift/Ctrl-click: add | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear", "zh": "左键：选择 | 左键拖动：框选 | Shift/Ctrl+单击：加选 | 中键拖动：平移 | Shift+中键拖动：旋转 | 右键拖动：平移 | 滚轮：缩放 | R：复位 | F：全部显示 | 1-7：视图 | 右键：菜单 | Esc：清除"}

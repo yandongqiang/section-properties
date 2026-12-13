@@ -35,7 +35,7 @@ fn section() -> FrameSection3D {
 /// Build a single-member beam along global **X** of length `L`, with
 /// `ref_vec = [0, 0, 1]` (local y = global Z, local z = −global Y) and the
 /// given rotational end releases.
-fn x_beam(L: f64, releases: [bool; 12]) -> FrameModel3D {
+fn x_beam(L: f64, releases: [bool; 6]) -> FrameModel3D {
     let mut m = FrameModel3D::new();
     let i = m.add_node(0.0, 0.0, 0.0).unwrap();
     let j = m.add_node(L, 0.0, 0.0).unwrap();
@@ -50,7 +50,7 @@ fn x_beam(L: f64, releases: [bool; 12]) -> FrameModel3D {
 
 /// Simply supported beam (translations restrained at i and j) carrying a
 /// uniform **global −Y** load `w` (N/m) on the member.
-fn simply_supported(L: f64, w: f64, releases: [bool; 12]) -> FrameSolver3D {
+fn simply_supported(L: f64, w: f64, releases: [bool; 6]) -> FrameSolver3D {
     let mut m = x_beam(L, releases);
     m.fix_dof(0, Dof3D::Ux, 0.0).unwrap();
     m.fix_dof(0, Dof3D::Uy, 0.0).unwrap();
@@ -68,9 +68,7 @@ fn simply_supported(L: f64, w: f64, releases: [bool; 12]) -> FrameSolver3D {
 
 /// Pinned–pinned (all three rotations released at both ends).
 fn both_pins() -> structural_analysis::EndReleases3D {
-    structural_analysis::EndReleases3D::from_array([
-        false, false, false, true, true, true, false, false, false, true, true, true,
-    ])
+    structural_analysis::EndReleases3D::from_array([true, true, true, true, true, true])
 }
 
 // ---------------------------------------------------------------------------
@@ -88,8 +86,7 @@ fn release_vocabulary_and_mask() {
     let both = EndReleases3D::both_pins();
     assert!(!both.is_empty());
     let a = both.array();
-    assert!(a[3] && a[4] && a[5] && a[9] && a[10] && a[11]);
-    assert!(!(a[0] || a[1] || a[2] || a[6] || a[7] || a[8]));
+    assert!(a.iter().all(|&x| x));
     assert_eq!(EndReleases3D::from_array(a), both);
 
     // Start pin: local DOFs 3, 4, 5 masked; end untouched.
@@ -216,7 +213,7 @@ fn dot(a: &[f64; 12], b: &[f64; 12]) -> f64 {
 fn rigid_simply_supported_beam_matches_closed_form() {
     let L = 4.0_f64;
     let w = 500.0_f64;
-    let solver = simply_supported(L, w, [false; 12]);
+    let solver = simply_supported(L, w, [false; 6]);
     let res = solver.solve().unwrap();
     let f = res.member_end_forces(0).unwrap();
 
@@ -255,13 +252,11 @@ fn rigid_simply_supported_beam_matches_closed_form() {
     released.fix_dof(1, Dof3D::Uz, 0.0).unwrap();
     released.add_uniform_z(0, w).unwrap();
     let err = FrameSolver3D::from_model(&released)
-        .and_then(|s| s.solve())
+        .unwrap()
+        .solve()
         .expect_err("a doubly-released lone member is a mechanism");
     assert!(
-        matches!(
-            err,
-            FemError::SolverError { .. } | FemError::InvalidModel(_)
-        ),
+        matches!(err, FemError::SolverError { .. }),
         "expected a solver/mechanism error, got {err:?}"
     );
 }
@@ -287,8 +282,7 @@ fn release_of_the_unloaded_plane_is_inert() {
             m.set_member_releases(
                 a,
                 structural_analysis::EndReleases3D::from_array([
-                    false, false, false, false, false, true, false, false, false, false, false,
-                    false,
+                    false, false, false, false, false, true,
                 ]),
             )
             .unwrap();
@@ -340,7 +334,7 @@ fn released_joint_moment_hands_off_to_the_sibling() {
             m.set_member_releases(
                 beam,
                 structural_analysis::EndReleases3D::from_array([
-                    false, false, false, true, true, true, false, false, false, false, false, false,
+                    true, true, true, false, false, false,
                 ]),
             )
             .unwrap();
@@ -420,7 +414,7 @@ fn released_joint_moment_hands_off_to_the_sibling() {
 fn fixed_fixed_control_keeps_symmetric_fixed_end_moments() {
     let L = 4.0_f64;
     let w = 500.0_f64;
-    let mut m = x_beam(L, [false; 12]);
+    let mut m = x_beam(L, [false; 6]);
     m.fix_node(0);
     m.fix_node(1);
     m.add_uniform_z(0, w).unwrap();
@@ -458,9 +452,7 @@ fn torsion_release_blocks_torsion_flow_into_the_sibling() {
     let mb = m.add_member(b, c, section(), [1.0, 0.0, 0.0]).unwrap();
     m.set_member_releases(
         ma,
-        structural_analysis::EndReleases3D::from_array([
-            false, false, false, false, false, false, false, false, false, true, false, false,
-        ]),
+        structural_analysis::EndReleases3D::from_array([false, false, false, true, false, false]),
     )
     .unwrap();
     m.fix_node(a);
@@ -505,15 +497,7 @@ fn solver_sees_the_releases_through_the_model() {
     // released member (no torsion flow) is asserted analytically in
     // `torsion_release_blocks_torsion_flow_into_the_sibling`; here we only
     // assert the accessor chain used by the GUI surface.
-    let mut m = x_beam(6.0, both_pins().array());
-    // A doubly-released lone member carries no rotational stiffness; hold the
-    // freed rotations so the model is constructible (the solver now reports an
-    // unheld DOF by name instead of failing cryptically at factorisation).
-    for node in [0, 1] {
-        for d in [Dof3D::Rx, Dof3D::Ry, Dof3D::Rz] {
-            m.fix_dof(node, d, 0.0).unwrap();
-        }
-    }
+    let m = x_beam(6.0, both_pins().array());
     let solver = FrameSolver3D::from_model(&m).unwrap();
     assert_eq!(solver.model().member_releases(0).unwrap(), both_pins());
 }

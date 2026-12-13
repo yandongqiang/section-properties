@@ -1,0 +1,974 @@
+//! Civil NX docking panes that the existing shell did not have:
+//!
+//! * the **Tree Menu** tab strip of the left panel (Menu / Tables / Group /
+//!   Works — *Works* is the existing model explorer);
+//! * the **Table** window (a bottom-dock tab with spreadsheet-style model
+//!   tables, read-only for now);
+//! * the status-bar **unit / coordinate** read-outs.
+
+use egui;
+
+use viewport_poc::edit_model::{EditModel, SupportSpec};
+use viewport_poc::units::Quantity;
+
+use super::registry::{FILE_MENU, NxTab, Status, TABS};
+use super::ribbon;
+use crate::ViewportApp;
+use crate::ui::module::WorkModule;
+use crate::ui::status::BottomTab;
+use crate::ui::theme;
+use viewport_poc::i18n::tr;
+use viewport_poc::i18n::trs;
+use viewport_poc::trf;
+
+// ── Tree Menu ───────────────────────────────────────────────────────────
+
+/// Tabs of the left Tree Menu (Civil NX: Menu / Tables / Group / Works).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeTab {
+    /// Every ribbon command as a tree (status-marked).
+    Menu,
+    /// Model / result tables; a click opens the Table window.
+    Tables,
+    /// Structure / boundary / load groups (placeholder).
+    Group,
+    /// The model works tree (existing Model Explorer).
+    #[default]
+    Works,
+}
+
+impl TreeTab {
+    pub const ALL: [TreeTab; 4] = [
+        TreeTab::Menu,
+        TreeTab::Tables,
+        TreeTab::Group,
+        TreeTab::Works,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            TreeTab::Menu => "Menu",
+            TreeTab::Tables => "Tables",
+            TreeTab::Group => "Group",
+            TreeTab::Works => "Works",
+        }
+    }
+}
+
+/// Draw the Tree Menu tab strip.
+pub fn tree_tabs(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        for t in TreeTab::ALL {
+            if ui
+                .selectable_label(app.tree_tab == t, theme::body(t.label()))
+                .clicked()
+            {
+                app.tree_tab = t;
+            }
+        }
+    });
+}
+
+/// Body of the non-Works Tree Menu tabs.
+pub fn tree_tab_body(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| match app.tree_tab {
+            TreeTab::Menu => menu_tree(app, ui),
+            TreeTab::Tables => tables_tree(app, ui),
+            TreeTab::Group => group_tree(app, ui),
+            TreeTab::Works => {}
+        });
+}
+
+fn menu_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let (d, p, t) = super::registry::status_counts();
+    ui.label(
+        theme::small(trf!(
+            "Civil NX commands: {d} implemented, {p} partial, {t} placeholders",
+            "Civil NX 命令：已实现 {d}，部分实现 {p}，占位 {t}"
+        ))
+        .color(ui.visuals().weak_text_color()),
+    );
+    for tab in std::iter::once(&FILE_MENU).chain(TABS.iter()) {
+        menu_tab_branch(app, ui, &ctx, tab);
+    }
+}
+
+fn menu_tab_branch(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context, tab: &NxTab) {
+    egui::CollapsingHeader::new(trs(tab.name))
+        .id_salt(("nx_menu_tab", tab.name))
+        .show(ui, |ui| {
+            for (m, p) in tab
+                .modes
+                .iter()
+                .flat_map(|m| m.panels.iter().map(move |p| (m, p)))
+            {
+                let title = if m.name.is_empty() {
+                    p.name.to_string()
+                } else {
+                    format!("{} \u{203a} {}", m.name, p.name)
+                };
+                egui::CollapsingHeader::new(title)
+                    .id_salt(("nx_menu_panel", tab.name, m.name, p.name))
+                    .show(ui, |ui| {
+                        for item in p.items {
+                            let weak = ui.visuals().weak_text_color();
+                            let (marker, color) = ribbon::status_marker(item.status, weak)
+                                .unwrap_or(("\u{2022}", theme::accent(app.dark_mode)));
+                            let font = egui::FontId::proportional(theme::TEXT_BODY);
+                            let mut text = egui::text::LayoutJob::default();
+                            text.append(marker, 0.0, egui::TextFormat::simple(font.clone(), color));
+                            let label_color = if item.status == Status::Todo {
+                                weak
+                            } else {
+                                ui.visuals().text_color()
+                            };
+                            text.append(
+                                item.label,
+                                5.0,
+                                egui::TextFormat::simple(font, label_color),
+                            );
+                            let resp = ui
+                                .add(egui::Label::new(text).sense(egui::Sense::click()))
+                                .on_hover_text(trs(item.status.ui_label()));
+                            if resp.double_clicked() || resp.clicked() {
+                                let path = format!(
+                                    "{} \u{203a} {} \u{203a} {}",
+                                    tab.name, p.name, item.label
+                                );
+                                ribbon::activate(app, ctx, path, *item);
+                            }
+                        }
+                    });
+            }
+        });
+}
+
+fn tables_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    egui::CollapsingHeader::new(tr("Structure Tables"))
+        .default_open(true)
+        .show(ui, |ui| {
+            for kind in TableKind::ALL.into_iter().filter(|k| !k.is_result()) {
+                if ui
+                    .selectable_label(
+                        app.bottom_tab == BottomTab::Table && app.table_kind == kind,
+                        trs(kind.label()),
+                    )
+                    .clicked()
+                {
+                    app.open_table(kind);
+                }
+            }
+        });
+    egui::CollapsingHeader::new(tr("Result Tables"))
+        .default_open(true)
+        .show(ui, |ui| {
+            if ui
+                .selectable_label(false, tr("Displacements / Member Forces"))
+                .on_hover_text(tr("Shown in the Results work area"))
+                .clicked()
+            {
+                app.module = WorkModule::Results;
+            }
+            for kind in [TableKind::ResultReaction, TableKind::ResultBeamForce] {
+                if ui
+                    .selectable_label(
+                        app.bottom_tab == BottomTab::Table && app.table_kind == kind,
+                        trs(kind.label()),
+                    )
+                    .on_hover_text(tr(
+                        "Every load case and combination (envelopes component-wise)",
+                    ))
+                    .clicked()
+                {
+                    app.open_table(kind);
+                }
+            }
+            for name in ["Beam Stress", "Truss Force"] {
+                ui.label(
+                    egui::RichText::new(format!("\u{25cb} {name}"))
+                        .color(ui.visuals().weak_text_color()),
+                )
+                .on_hover_text(tr("Not implemented (planned P6+)"));
+            }
+        });
+}
+
+fn group_tree(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    use super::p8::StageTool as St;
+    let Some(model) = app.project.model.as_ref() else {
+        ui.label(theme::small(tr("No model loaded")));
+        return;
+    };
+    let cs = model.construction().clone();
+    let mut open = None;
+    let sections: [(&str, St, Vec<String>); 4] = [
+        (
+            "Structure Group",
+            St::StructureGroup,
+            cs.structure_groups
+                .iter()
+                .map(|g| trf!("{} ({} elements)", "{}（{} 个单元）", g.name, g.ids.len()))
+                .collect(),
+        ),
+        (
+            "Boundary Group",
+            St::BoundaryGroup,
+            cs.boundary_groups
+                .iter()
+                .map(|g| trf!("{} ({} nodes)", "{}（{} 个节点）", g.name, g.ids.len()))
+                .collect(),
+        ),
+        (
+            "Load Group",
+            St::LoadGroup,
+            cs.load_groups
+                .iter()
+                .map(|g| trf!("{} ({} cases)", "{}（{} 个工况）", g.name, g.cases.len()))
+                .collect(),
+        ),
+        (
+            "Tendon Group",
+            St::TendonProfile,
+            cs.tendons
+                .profiles
+                .iter()
+                .map(|t| format!("{} ({})", t.name, t.property))
+                .collect(),
+        ),
+    ];
+    for (name, tool, items) in sections {
+        egui::CollapsingHeader::new(format!("{name} ({})", items.len()))
+            .id_salt(("nx_group", name))
+            .default_open(!items.is_empty())
+            .show(ui, |ui| {
+                for it in &items {
+                    if ui.selectable_label(false, trs(it)).clicked() {
+                        open = Some(tool);
+                    }
+                }
+                if ui.small_button(tr("Edit…")).clicked() {
+                    open = Some(tool);
+                }
+            });
+    }
+    if !cs.stages.is_empty() {
+        egui::CollapsingHeader::new(trf!(
+            "Construction Stages ({})",
+            "施工阶段 ({})",
+            cs.stages.len()
+        ))
+        .id_salt("nx_group_cs")
+        .default_open(true)
+        .show(ui, |ui| {
+            for s in &cs.stages {
+                if ui
+                    .selectable_label(
+                        false,
+                        format!("{} ({} d)", s.name, super::p2::fmt_num(s.duration)),
+                    )
+                    .clicked()
+                {
+                    open = Some(St::Stages);
+                }
+            }
+        });
+    }
+    if let Some(t) = open {
+        app.open_stage_tool(t);
+    }
+}
+
+// ── Table window ────────────────────────────────────────────────────────
+
+/// Model tables available in the Table window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TableKind {
+    #[default]
+    Node,
+    Element,
+    Section,
+    /// Material library (P3, editable).
+    MaterialLib,
+    /// Section library (P3, editable).
+    SectionLib,
+    Support,
+    NodalLoad,
+    BeamLoad,
+    PointLoad,
+    LoadCase,
+    Combination,
+    /// P4 boundary tables.
+    PointSpring,
+    GeneralSpring,
+    ElasticLink,
+    RigidLink,
+    EndOffset,
+    NodeAxes,
+    BeamRelease,
+    /// P5 load tables.
+    Trapezoid,
+    SystemTemp,
+    ElementTemp,
+    Gradient,
+    SectionTemp,
+    Settlement,
+    NodalMass,
+    /// P5 result tables (all cases and combinations).
+    ResultReaction,
+    ResultBeamForce,
+    /// P6 tables.
+    ResultDisplacement,
+    Eigenvalue,
+    Participation,
+    BucklingFactor,
+    SpectrumFunction,
+    /// P7 moving-load tables.
+    TrafficLane,
+    Vehicle,
+    MovingCase,
+    InfluenceLine,
+    MovingTracer,
+    /// P8 construction-stage tables.
+    CsGroup,
+    CsStage,
+    TimeDependent,
+    TendonProperty,
+    TendonProfile,
+    TendonLoss,
+    CsHistory,
+    /// P9 PSC design tables.
+    PscMaterial,
+    PscRebar,
+    PscFlexure,
+    PscShear,
+    PscCrack,
+    PscStress,
+    PscConstruction,
+    PscCrackWidth,
+    PscDeflection,
+    /// P10 cable tables.
+    CableElement,
+    PretensionLoad,
+    CableForce,
+    UlfResult,
+    /// P10b: backward CS / Cable Force Tuning tables.
+    BackwardCable,
+    BackwardCamber,
+    BackwardResidual,
+    CableTuning,
+}
+
+impl TableKind {
+    pub const ALL: [TableKind; 61] = [
+        TableKind::Node,
+        TableKind::Element,
+        TableKind::Section,
+        TableKind::MaterialLib,
+        TableKind::SectionLib,
+        TableKind::Support,
+        TableKind::NodalLoad,
+        TableKind::BeamLoad,
+        TableKind::PointLoad,
+        TableKind::LoadCase,
+        TableKind::Combination,
+        TableKind::PointSpring,
+        TableKind::GeneralSpring,
+        TableKind::ElasticLink,
+        TableKind::RigidLink,
+        TableKind::BeamRelease,
+        TableKind::EndOffset,
+        TableKind::NodeAxes,
+        TableKind::Trapezoid,
+        TableKind::SystemTemp,
+        TableKind::ElementTemp,
+        TableKind::Gradient,
+        TableKind::SectionTemp,
+        TableKind::Settlement,
+        TableKind::NodalMass,
+        TableKind::ResultReaction,
+        TableKind::ResultBeamForce,
+        TableKind::ResultDisplacement,
+        TableKind::Eigenvalue,
+        TableKind::Participation,
+        TableKind::BucklingFactor,
+        TableKind::SpectrumFunction,
+        TableKind::TrafficLane,
+        TableKind::Vehicle,
+        TableKind::MovingCase,
+        TableKind::InfluenceLine,
+        TableKind::MovingTracer,
+        TableKind::CsGroup,
+        TableKind::CsStage,
+        TableKind::TimeDependent,
+        TableKind::TendonProperty,
+        TableKind::TendonProfile,
+        TableKind::TendonLoss,
+        TableKind::CsHistory,
+        TableKind::PscMaterial,
+        TableKind::PscRebar,
+        TableKind::PscFlexure,
+        TableKind::PscShear,
+        TableKind::PscCrack,
+        TableKind::PscStress,
+        TableKind::PscConstruction,
+        TableKind::PscCrackWidth,
+        TableKind::PscDeflection,
+        TableKind::CableElement,
+        TableKind::PretensionLoad,
+        TableKind::CableForce,
+        TableKind::UlfResult,
+        TableKind::BackwardCable,
+        TableKind::BackwardCamber,
+        TableKind::BackwardResidual,
+        TableKind::CableTuning,
+    ];
+
+    /// Result tables need an analysis result, not just the model.
+    pub const fn is_result(self) -> bool {
+        matches!(
+            self,
+            TableKind::ResultReaction
+                | TableKind::ResultBeamForce
+                | TableKind::ResultDisplacement
+                | TableKind::Eigenvalue
+                | TableKind::Participation
+                | TableKind::BucklingFactor
+                | TableKind::InfluenceLine
+                | TableKind::MovingTracer
+                | TableKind::TendonLoss
+                | TableKind::CsHistory
+                | TableKind::PscFlexure
+                | TableKind::PscShear
+                | TableKind::PscCrack
+                | TableKind::PscStress
+                | TableKind::PscConstruction
+                | TableKind::PscCrackWidth
+                | TableKind::PscDeflection
+                | TableKind::CableForce
+                | TableKind::UlfResult
+                | TableKind::BackwardCable
+                | TableKind::BackwardCamber
+                | TableKind::BackwardResidual
+                | TableKind::CableTuning
+        )
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            TableKind::Node => "Node Table",
+            TableKind::Element => "Element Table",
+            TableKind::Section => "Element Property Table",
+            TableKind::MaterialLib => "Material Table",
+            TableKind::SectionLib => "Section Table",
+            TableKind::Support => "Support Table",
+            TableKind::NodalLoad => "Nodal Load Table",
+            TableKind::BeamLoad => "Beam Load (Uniform) Table",
+            TableKind::PointLoad => "Beam Load (Concentrated) Table",
+            TableKind::LoadCase => "Static Load Case Table",
+            TableKind::Combination => "Load Combination Table",
+            TableKind::PointSpring => "Point Spring Supports Table",
+            TableKind::GeneralSpring => "General Spring Supports Table",
+            TableKind::ElasticLink => "Elastic Link Table",
+            TableKind::RigidLink => "Rigid Link Table",
+            TableKind::BeamRelease => "Beam End Release Table",
+            TableKind::EndOffset => "Beam End Offsets Table",
+            TableKind::NodeAxes => "Node Local Axis Table",
+            TableKind::Trapezoid => "Beam Load (Trapezoidal) Table",
+            TableKind::SystemTemp => "System Temperature Table",
+            TableKind::ElementTemp => "Element Temperatures Table",
+            TableKind::Gradient => "Temperature Gradient Table",
+            TableKind::SectionTemp => "Beam Section Temperatures Table",
+            TableKind::Settlement => "Specified Displacements Table",
+            TableKind::NodalMass => "Nodal Masses Table",
+            TableKind::ResultReaction => "Reaction Result Table",
+            TableKind::ResultBeamForce => "Beam Force Result Table",
+            TableKind::ResultDisplacement => "Displacements Result Table",
+            TableKind::Eigenvalue => "Eigenvalue Analysis Result Table",
+            TableKind::Participation => "Modal Participation Masses Table",
+            TableKind::BucklingFactor => "Buckling Analysis Result Table",
+            TableKind::SpectrumFunction => "Response Spectrum Function Table",
+            TableKind::TrafficLane => "Traffic Line Lanes Table",
+            TableKind::Vehicle => "Vehicles Table",
+            TableKind::MovingCase => "Moving Load Cases Table",
+            TableKind::InfluenceLine => "Influence Line Result Table",
+            TableKind::MovingTracer => "Moving Tracer Result Table",
+            TableKind::CsGroup => "Group Table",
+            TableKind::CsStage => "Construction Stage Table",
+            TableKind::TimeDependent => "Time Dependent Material Table",
+            TableKind::TendonProperty => "Tendon Property Table",
+            TableKind::TendonProfile => "Tendon Profile Table",
+            TableKind::TendonLoss => "Tendon Loss Result Table",
+            TableKind::CsHistory => "Construction Stage Step Table",
+            TableKind::PscMaterial => "PSC Design Material Table",
+            TableKind::PscRebar => "PSC Rebar Table",
+            TableKind::PscFlexure => "PSC Flexural Strength Table",
+            TableKind::PscShear => "PSC Shear Strength Table",
+            TableKind::PscCrack => "PSC Crack Resistance Table",
+            TableKind::PscStress => "PSC Service Stress Table",
+            TableKind::PscConstruction => "PSC Construction Stress Table",
+            TableKind::PscCrackWidth => "PSC Crack Width Table",
+            TableKind::PscDeflection => "PSC Deflection Table",
+            TableKind::CableElement => "Cable Element Table",
+            TableKind::PretensionLoad => "Pretension Loads Table",
+            TableKind::CableForce => "Cable Force Result Table",
+            TableKind::UlfResult => "Unknown Load Factor Result Table",
+            TableKind::BackwardCable => "Backward CS Cable Installation Table",
+            TableKind::BackwardCamber => "Backward CS Pre-camber Table",
+            TableKind::BackwardResidual => "Backward CS Closure Residual Table",
+            TableKind::CableTuning => "Cable Force Tuning Table",
+        }
+    }
+}
+
+impl ViewportApp {
+    /// Show `kind` in the Table window (expanding the bottom dock).
+    pub(crate) fn open_table(&mut self, kind: TableKind) {
+        self.table_kind = kind;
+        self.bottom_tab = BottomTab::Table;
+        self.bottom_dock_collapsed = false;
+    }
+}
+
+/// Table-window body for the bottom dock.
+pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("nx_table_kind")
+            .selected_text(trs(app.table_kind.label()))
+            .show_ui(ui, |ui| {
+                for k in TableKind::ALL {
+                    ui.selectable_value(&mut app.table_kind, k, trs(k.label()));
+                }
+            });
+        let editable = matches!(
+            app.table_kind,
+            TableKind::Node | TableKind::Element | TableKind::MaterialLib | TableKind::SectionLib
+        );
+        ui.label(
+            theme::small(if editable { "Editable" } else { "Read-only" })
+                .color(ui.visuals().weak_text_color()),
+        );
+        if editable && app.edit_locked() {
+            crate::ui::jobs::lock_banner(ui);
+        }
+        // Row count: the dock is short by default, so a long table scrolls;
+        // the count makes clear that rows below the fold exist.
+        if let Some(model) = app.project.model.as_ref() {
+            let n = if app.table_kind.is_result() {
+                super::p5::result_rows(app, app.table_kind).1.len()
+            } else {
+                table_row_count(model, app.table_kind)
+            };
+            ui.label(
+                theme::small(trf!(
+                    "{n} row(s) \u{00b7} scroll or drag the dock edge for more",
+                    "{n} 行 · 滚动或拖动停靠边缘查看更多"
+                ))
+                .color(ui.visuals().weak_text_color()),
+            );
+        }
+    });
+    ui.separator();
+    let Some(model) = app.project.model.as_ref() else {
+        ui.label(tr("No model loaded"));
+        return;
+    };
+    match app.table_kind {
+        TableKind::Node => return super::p2::editable_table(app, ui, true),
+        TableKind::Element => return super::p2::editable_table(app, ui, false),
+        // Short libraries: plain (non-virtualised) grid in its own scroll
+        // area (the Table pane does not scroll by itself).
+        TableKind::MaterialLib | TableKind::SectionLib => {
+            let materials = app.table_kind == TableKind::MaterialLib;
+            let locked = app.edit_locked();
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    crate::ui::jobs::locked_scope(ui, locked, |ui| {
+                        super::p3::property_table(app, ui, materials)
+                    })
+                });
+            return;
+        }
+        _ => {}
+    }
+    let (header, rows) = if app.table_kind.is_result() {
+        super::p5::result_rows(app, app.table_kind)
+    } else {
+        table_rows(model, app.table_kind)
+    };
+    // GUI optimisation round: virtualised (only visible rows are drawn).
+    if rows.is_empty() {
+        ui.label(theme::small(tr("(empty)")));
+    }
+    super::super::vtable::show(
+        ui,
+        ("nx_table", app.table_kind.label()),
+        &header,
+        rows.len(),
+        |ui, r, c| {
+            if let Some(cell) = rows[r].get(c) {
+                ui.label(theme::mono(viewport_poc::i18n::tr_cell(cell)));
+            }
+        },
+    );
+}
+
+/// Number of data rows `kind` shows for `model`.
+pub(crate) fn table_row_count(model: &EditModel, kind: TableKind) -> usize {
+    match kind {
+        TableKind::Node => model.n_nodes(),
+        TableKind::Element => model.n_members(),
+        _ => table_rows(model, kind).1.len(),
+    }
+}
+
+fn dof_cell(v: Option<f64>) -> String {
+    match v {
+        None => "-".into(),
+        Some(0.0) => "1".into(),
+        Some(x) => num(x),
+    }
+}
+
+fn case_name(model: &EditModel, id: viewport_poc::edit_model::LoadCaseId) -> String {
+    model
+        .load_case(id)
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| format!("#{}", id.0))
+}
+
+/// Header + rows of a model table (pure, unit-tested).
+pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Vec<Vec<String>>) {
+    let st = *model.settings();
+    let u = st.units;
+    let num = |v: f64, q: Quantity| num(u.to_display(q, v));
+    let h = |name: &str, q: Quantity| u.header(name, q);
+    let s = |t: &str| t.to_string();
+    match kind {
+        TableKind::PointSpring
+        | TableKind::GeneralSpring
+        | TableKind::ElasticLink
+        | TableKind::RigidLink
+        | TableKind::BeamRelease
+        | TableKind::EndOffset
+        | TableKind::NodeAxes => super::p4::boundary_rows(model, kind),
+        TableKind::Trapezoid
+        | TableKind::SystemTemp
+        | TableKind::ElementTemp
+        | TableKind::Gradient
+        | TableKind::SectionTemp
+        | TableKind::Settlement
+        | TableKind::NodalMass => super::p5::load_rows(model, kind),
+        // Result tables are drawn from the analysis in `table_view`.
+        TableKind::ResultReaction
+        | TableKind::ResultBeamForce
+        | TableKind::ResultDisplacement
+        | TableKind::Eigenvalue
+        | TableKind::Participation
+        | TableKind::BucklingFactor
+        | TableKind::InfluenceLine
+        | TableKind::MovingTracer
+        | TableKind::TendonLoss
+        | TableKind::CsHistory
+        | TableKind::PscFlexure
+        | TableKind::PscShear
+        | TableKind::PscCrack
+        | TableKind::PscStress
+        | TableKind::PscConstruction
+        | TableKind::PscCrackWidth
+        | TableKind::PscDeflection
+        | TableKind::CableForce
+        | TableKind::UlfResult
+        | TableKind::BackwardCable
+        | TableKind::BackwardCamber
+        | TableKind::BackwardResidual
+        | TableKind::CableTuning => (Vec::new(), Vec::new()),
+        TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
+        TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
+        TableKind::CsGroup
+        | TableKind::CsStage
+        | TableKind::TimeDependent
+        | TableKind::TendonProperty
+        | TableKind::TendonProfile => super::p8::model_rows(model, kind),
+        TableKind::SpectrumFunction => super::p6::model_rows(model),
+        TableKind::TrafficLane | TableKind::Vehicle | TableKind::MovingCase => {
+            super::p7::model_rows(model, kind)
+        }
+        TableKind::MaterialLib | TableKind::SectionLib => {
+            let (header, rows) = super::p3::property_rows(model, kind == TableKind::MaterialLib);
+            (
+                header,
+                rows.into_iter()
+                    .map(|(id, cells)| std::iter::once(id.to_string()).chain(cells).collect())
+                    .collect(),
+            )
+        }
+        TableKind::Node => (
+            vec![
+                s("Node"),
+                st.coord_header(0),
+                st.coord_header(1),
+                st.coord_header(2),
+            ],
+            model
+                .nodes()
+                .iter()
+                .map(|n| {
+                    let d = st.coord_to_display([n.x, n.y, n.z]);
+                    let mut r = vec![n.id.0.to_string()];
+                    r.extend(d.iter().map(|v| num(*v, Quantity::None)));
+                    r
+                })
+                .collect(),
+        ),
+        TableKind::Element => (
+            vec![
+                s("Element"),
+                s("Type"),
+                s("Node i"),
+                s("Node j"),
+                h("Length", Quantity::Length),
+                s("Releases"),
+            ],
+            model
+                .members()
+                .iter()
+                .map(|m| {
+                    vec![
+                        m.id.0.to_string(),
+                        "BEAM".into(),
+                        m.node_i.0.to_string(),
+                        m.node_j.0.to_string(),
+                        model
+                            .member_length(m.id)
+                            .map(|l| num(l, Quantity::Length))
+                            .unwrap_or_default(),
+                        EditModel::release_label(m.releases)
+                            .unwrap_or("-")
+                            .to_string(),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::Section => (
+            vec![
+                s("Element"),
+                h("E", Quantity::Stress),
+                h("G", Quantity::Stress),
+                h("A", Quantity::Area),
+                h("Iy", Quantity::Inertia),
+                h("Iz", Quantity::Inertia),
+                h("J", Quantity::Inertia),
+                h("ρ", Quantity::Density),
+            ],
+            model
+                .members()
+                .iter()
+                .map(|m| {
+                    let sec = &m.section;
+                    vec![
+                        m.id.0.to_string(),
+                        num(sec.E(), Quantity::Stress),
+                        num(sec.G(), Quantity::Stress),
+                        num(sec.area(), Quantity::Area),
+                        num(sec.iy(), Quantity::Inertia),
+                        num(sec.iz(), Quantity::Inertia),
+                        num(sec.j(), Quantity::Inertia),
+                        num(m.density, Quantity::Density),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::Support => (
+            ["Node", "Type", "Dx", "Dy", "Dz", "Rx", "Ry", "Rz"]
+                .map(s)
+                .to_vec(),
+            model
+                .supports()
+                .iter()
+                .map(|(n, sp): &(_, SupportSpec)| {
+                    let d = sp.dofs();
+                    let mut row = vec![n.0.to_string(), sp.label().to_string()];
+                    row.extend(d.iter().map(|v| dof_cell(*v)));
+                    row
+                })
+                .collect(),
+        ),
+        TableKind::NodalLoad => (
+            vec![
+                s("Node"),
+                s("Load Case"),
+                h("FX", Quantity::Force),
+                h("FY", Quantity::Force),
+                h("FZ", Quantity::Force),
+                h("MX", Quantity::Moment),
+                h("MY", Quantity::Moment),
+                h("MZ", Quantity::Moment),
+            ],
+            model
+                .nodal_loads_all()
+                .iter()
+                .map(|(n, l, c)| {
+                    vec![
+                        n.0.to_string(),
+                        case_name(model, *c),
+                        num(l.fx, Quantity::Force),
+                        num(l.fy, Quantity::Force),
+                        num(l.fz, Quantity::Force),
+                        num(l.mx, Quantity::Moment),
+                        num(l.my, Quantity::Moment),
+                        num(l.mz, Quantity::Moment),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::BeamLoad => (
+            vec![
+                s("Element"),
+                s("Load Case"),
+                h("qx", Quantity::ForcePerLength),
+                h("qy", Quantity::ForcePerLength),
+                h("qz", Quantity::ForcePerLength),
+            ],
+            model
+                .member_uniform_loads_all()
+                .iter()
+                .map(|(m, l, c)| {
+                    vec![
+                        m.0.to_string(),
+                        case_name(model, *c),
+                        num(l.qx, Quantity::ForcePerLength),
+                        num(l.qy, Quantity::ForcePerLength),
+                        num(l.qz, Quantity::ForcePerLength),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::PointLoad => (
+            vec![
+                s("Element"),
+                s("Load Case"),
+                s("x/L"),
+                h("Px", Quantity::Force),
+                h("Py", Quantity::Force),
+                h("Pz", Quantity::Force),
+            ],
+            model
+                .member_point_loads_all()
+                .iter()
+                .map(|(m, l, c)| {
+                    vec![
+                        m.0.to_string(),
+                        case_name(model, *c),
+                        num(l.xi, Quantity::None),
+                        num(l.fx, Quantity::Force),
+                        num(l.fy, Quantity::Force),
+                        num(l.fz, Quantity::Force),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::LoadCase => (
+            ["No", "Name", "Type", "Self Weight"].map(s).to_vec(),
+            model
+                .load_cases()
+                .iter()
+                .map(|c| {
+                    vec![
+                        c.id.0.to_string(),
+                        c.name.clone(),
+                        "User Defined".into(),
+                        if c.self_weight { "Yes" } else { "No" }.into(),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::Combination => (
+            ["No", "Name", "Type", "Terms"].map(s).to_vec(),
+            model
+                .combinations()
+                .iter()
+                .map(|c| {
+                    let ext = model.loads().combo(c.id.0);
+                    let mut parts: Vec<String> = c
+                        .terms
+                        .iter()
+                        .map(|t| format!("{}×{}", t.factor, case_name(model, t.case)))
+                        .collect();
+                    for (id, f) in ext.map(|e| e.sub.as_slice()).unwrap_or(&[]) {
+                        let n = model
+                            .combination(viewport_poc::edit_model::LoadCaseId(*id))
+                            .map(|x| x.name.clone())
+                            .unwrap_or_else(|| format!("CB#{id}"));
+                        parts.push(format!("{f}×[{n}]"));
+                    }
+                    let kind = ext.map(|e| e.kind).unwrap_or_default();
+                    let sep = if kind == viewport_poc::loads::ComboKind::Add {
+                        " + "
+                    } else {
+                        " , "
+                    };
+                    vec![
+                        c.id.0.to_string(),
+                        c.name.clone(),
+                        kind.label().into(),
+                        parts.join(sep),
+                    ]
+                })
+                .collect(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use viewport_poc::model::PresetModel;
+
+    #[test]
+    fn every_table_renders_rows_matching_its_header() {
+        let model = PresetModel::Portal.build_edit();
+        for kind in TableKind::ALL {
+            let (header, rows) = table_rows(&model, kind);
+            for r in &rows {
+                assert_eq!(r.len(), header.len(), "{kind:?}");
+            }
+        }
+        let (_, nodes) = table_rows(&model, TableKind::Node);
+        assert_eq!(nodes.len(), model.n_nodes());
+        let (_, elems) = table_rows(&model, TableKind::Element);
+        assert_eq!(elems.len(), model.n_members());
+    }
+}
+
+/// Table number format: plain decimals for ordinary magnitudes, scientific
+/// for very large / small values (E ≈ 2e11, Iy ≈ 1e-5).
+fn num(v: f64) -> String {
+    if v == 0.0 {
+        return "0".into();
+    }
+    let a = v.abs();
+    if (1e-3..1e6).contains(&a) {
+        let s = format!("{v:.4}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        format!("{v:.4e}")
+    }
+}
+
+#[cfg(test)]
+mod num_tests {
+    use super::num;
+
+    #[test]
+    fn table_numbers_are_readable() {
+        assert_eq!(num(0.0), "0");
+        assert_eq!(num(4.0), "4");
+        assert_eq!(num(-2.5), "-2.5");
+        assert_eq!(num(2.1e11), "2.1000e11");
+        assert_eq!(num(1.25e-5), "1.2500e-5");
+    }
+}

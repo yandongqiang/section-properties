@@ -1,567 +1,619 @@
-//! Load magnitudes attached to nodes and members.
+//! Civil NX roadmap phase P5: the **Load** tab data beyond the original
+//! nodal / uniform / concentrated loads — temperature loads, partial-span
+//! trapezoidal beam loads, per-load-case specified displacements, nodal
+//! masses (stored for the dynamic phase) and the load-combination type
+//! (Add / Envelope / ABS / SRSS, combinations of combinations).
 //!
-//! These types complement the load *identity* in [`crate::load`]: a
-//! [`NodalLoad`] or [`MemberLoad`] carries a [`LoadCaseId`] and a stable
-//! [`LoadId`]. Ids come from one monotonic counter, so a `LoadId` is unique
-//! across both load kinds and is never reused after removal.
-//!
-//! # Units (SI)
-//!
-//! * Nodal forces are newtons (N) and moments newton-metres (N·m).
-//! * Member distributed intensities are newtons per metre (N/m).
-//! * Member point loads are newtons (N).
-//! * Solid body loads are newtons (N) in total, along a unit direction.
-//!
-//! # Local axes
-//!
-//! Member loads in local directions use the member's local triad:
-//!
-//! * local **x** runs from the start (i) node to the end (j) node;
-//! * local **y** and local **z** are perpendicular to x and form a
-//!   right-handed triad, `x̂ × ŷ = ẑ`;
-//! * at `Member::beta = 0` local y is the transverse direction closest to
-//!   global +Z (for a member parallel to global Z the reference direction is
-//!   global +X); a positive beta rotates y and z about local +x by the
-//!   right-hand rule.
-//!
-//! Global directions are the model axes: X/Y horizontal, Z up.
-//!
-//! # Load direction and sign
-//!
-//! A [`LoadDirection`] names the axis along which the load acts. A positive
-//! scalar acts in the positive direction of that axis; a negative scalar acts
-//! in the opposite direction. For a [`MemberLoadKind::Trapezoid`] the `start`
-//! intensity applies at `x = 0` (node i) and `end` at `x = L` (node j).
-//!
-//! # Projection
-//!
-//! [`MemberLoadKind::Uniform`] and [`MemberLoadKind::Trapezoid`] accept an
-//! optional [`LoadProjection`]. `None` means the intensity is measured per
-//! metre of member length. `Some(XY)` means it is measured per metre of the
-//! member chord projected onto the global XY plane, so the total load is
-//! `intensity × projected length`; `XZ` and `YZ` are analogous. Projection is
-//! a meshing-independent way to express loads such as "floor load per plan
-//! metre" on an inclined member. Point loads have no projection: they are
-//! located by a fraction of the member length.
-//!
-//! # Point position
-//!
-//! [`MemberLoadKind::Point`] stores `position` as a dimensionless fraction of
-//! the member chord: `0.0` at the start (i) node and `1.0` at the end (j)
-//! node. Fractions (rather than a length) are invariant under node-coordinate
-//! edits and match the element-level `xi` convention used by the analysis
-//! crate.
-//!
-//! Area loads are modelled as **uniform pressure on a flat shell**
-//! ([`ShellLoad`]).  A pressure acts along the element's positive local normal
-//! in N/m² of the undeformed (flat reference) surface; see
-//! [`crate::Shell`] for the node-order convention that fixes the normal.
-//!
-//! Solid elements carry **body loads** ([`SolidLoad`]): a total force in
-//! newtons along a unit direction, which the analysis bridge distributes over
-//! the element as an equivalent force per unit volume.
+//! Everything is plain data stored in [`crate::edit_model::EditModel`],
+//! persisted additively in the project file (an absent `loads` field reads
+//! as empty) and handed to the solver by
+//! `EditModel::to_frame_model_for_case`.  Load-case / combination / node /
+//! member references are the stable ids (`u32`).  Units are SI.
 
-use crate::ids::{LoadCaseId, LoadId, MemberId, NodeId, ShellId, SolidId};
+use nx_i18n::trf;
 use serde::{Deserialize, Serialize};
 
-/// A concentrated load applied to a node.
-///
-/// `values` is `[Fx, Fy, Fz, Mx, My, Mz]` in **global** axes, in N and N·m.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct NodalLoad {
-    /// Stable load id (shared with member loads).
-    pub id: LoadId,
-    /// Loaded node.
-    pub node: NodeId,
-    /// Load case the load belongs to.
-    pub case: LoadCaseId,
-    /// `[Fx, Fy, Fz, Mx, My, Mz]`, global axes, N and N·m.
-    pub values: [f64; 6],
-}
+/// Default thermal expansion coefficient when a member has no material
+/// (structural steel, 1/K).
+pub const DEFAULT_ALPHA: f64 = 1.2e-5;
 
-impl NodalLoad {
-    /// Creates a nodal load. References are not checked here; validation is
-    /// the integrity boundary.
-    pub fn new(id: LoadId, node: NodeId, case: LoadCaseId, values: [f64; 6]) -> Self {
-        Self {
-            id,
-            node,
-            case,
-            values,
-        }
-    }
-}
-
-/// Axis and coordinate system in which a member load acts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LoadDirection {
-    /// Along the member local +x axis (start to end).
+/// Direction of a beam load (Civil NX *Element Beam Loads → Direction*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LoadDir {
     LocalX,
-    /// Along the member local +y axis.
     LocalY,
-    /// Along the member local +z axis.
+    #[default]
     LocalZ,
-    /// Along the global +X axis.
     GlobalX,
-    /// Along the global +Y axis.
     GlobalY,
-    /// Along the global +Z axis.
     GlobalZ,
 }
 
-impl LoadDirection {
-    /// True for the three local-axis directions.
-    pub fn is_local(self) -> bool {
+impl LoadDir {
+    pub const ALL: [LoadDir; 6] = [
+        LoadDir::LocalX,
+        LoadDir::LocalY,
+        LoadDir::LocalZ,
+        LoadDir::GlobalX,
+        LoadDir::GlobalY,
+        LoadDir::GlobalZ,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            LoadDir::LocalX => "Local x",
+            LoadDir::LocalY => "Local y",
+            LoadDir::LocalZ => "Local z",
+            LoadDir::GlobalX => "Global X",
+            LoadDir::GlobalY => "Global Y",
+            LoadDir::GlobalZ => "Global Z",
+        }
+    }
+
+    /// Unit vector in the member's local axes (`axes` rows = local x, y, z
+    /// in global coordinates).
+    pub fn local_components(self, axes: &[[f64; 3]; 3]) -> [f64; 3] {
+        let g = match self {
+            LoadDir::LocalX => return [1.0, 0.0, 0.0],
+            LoadDir::LocalY => return [0.0, 1.0, 0.0],
+            LoadDir::LocalZ => return [0.0, 0.0, 1.0],
+            LoadDir::GlobalX => [1.0, 0.0, 0.0],
+            LoadDir::GlobalY => [0.0, 1.0, 0.0],
+            LoadDir::GlobalZ => [0.0, 0.0, 1.0],
+        };
+        [0, 1, 2].map(|r| axes[r][0] * g[0] + axes[r][1] * g[1] + axes[r][2] * g[2])
+    }
+}
+
+/// Civil NX *Element Beam Loads* of the trapezoidal / partial type: the
+/// intensity varies linearly from `q1` at `xi1` to `q2` at `xi2`
+/// (relative distances, Civil NX "Relative").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrapezoidLoad {
+    pub case: u32,
+    pub member: u32,
+    #[serde(default)]
+    pub dir: LoadDir,
+    pub xi1: f64,
+    pub xi2: f64,
+    /// N/m at `xi1`.
+    pub q1: f64,
+    /// N/m at `xi2`.
+    pub q2: f64,
+}
+
+/// Civil NX *System Temperature*: every element of the model changes from
+/// `initial` to `final_t` (°C) in this load case.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SystemTemperature {
+    pub case: u32,
+    pub initial: f64,
+    pub final_t: f64,
+}
+
+/// Civil NX *Element Temperatures*: uniform temperature change ΔT (K).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ElementTemperature {
+    pub case: u32,
+    pub member: u32,
+    pub dt: f64,
+}
+
+/// Civil NX *Temperature Gradient* (beam): linear temperature difference
+/// between the +y and −y faces (`dt_y = T(+y) − T(−y)`, over depth `h_y`)
+/// and between the +z and −z faces.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TemperatureGradient {
+    pub case: u32,
+    pub member: u32,
+    pub dt_y: f64,
+    pub h_y: f64,
+    pub dt_z: f64,
+    pub h_z: f64,
+}
+
+/// Civil NX *Beam Section Temperatures* — **partial**: a linear profile
+/// across the depth `h` in local `dir` (1 = y, 2 = z) from `t_bottom` at the
+/// −face to `t_top` at the +face, i.e. its uniform part plus its gradient.
+/// The self-equilibrating (non-linear) part of a general profile is not
+/// modelled.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeamSectionTemperature {
+    pub case: u32,
+    pub member: u32,
+    pub dir: u8,
+    pub h: f64,
+    pub t_top: f64,
+    pub t_bottom: f64,
+}
+
+/// Civil NX *Specified Displacements of Supports* as a **load** of one
+/// load case.  Every specified DOF must be restrained by a support (so the
+/// stiffness is identical across cases and superposition stays exact).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpecifiedDisplacement {
+    pub case: u32,
+    pub node: u32,
+    /// `[Dx, Dy, Dz, Rx, Ry, Rz]` (m, rad); `None` = not specified.
+    pub disp: [Option<f64>; 6],
+}
+
+/// Civil NX *Nodal Masses* (stored for the modal / dynamic phase P6; not
+/// used by the linear-static solver).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodalMass {
+    pub node: u32,
+    /// `[mX, mY, mZ]` (kg) and `[rmX, rmY, rmZ]` (kg·m²).
+    pub m: [f64; 6],
+}
+
+/// Civil NX load-combination type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ComboKind {
+    /// `Σ f·R` (linear superposition).
+    #[default]
+    Add,
+    /// Component-wise maximum of the factored terms.
+    EnvelopeMax,
+    /// Component-wise minimum of the factored terms.
+    EnvelopeMin,
+    /// Component-wise largest absolute value (sign kept).
+    EnvelopeAbsMax,
+    /// `Σ |f·R|`.
+    Abs,
+    /// `√Σ (f·R)²`.
+    Srss,
+}
+
+impl ComboKind {
+    pub const ALL: [ComboKind; 6] = [
+        ComboKind::Add,
+        ComboKind::EnvelopeMax,
+        ComboKind::EnvelopeMin,
+        ComboKind::EnvelopeAbsMax,
+        ComboKind::Abs,
+        ComboKind::Srss,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            ComboKind::Add => "Add",
+            ComboKind::EnvelopeMax => "Envelope (max)",
+            ComboKind::EnvelopeMin => "Envelope (min)",
+            ComboKind::EnvelopeAbsMax => "Envelope (absmax)",
+            ComboKind::Abs => "ABS",
+            ComboKind::Srss => "SRSS",
+        }
+    }
+
+    pub const fn is_envelope(self) -> bool {
         matches!(
             self,
-            LoadDirection::LocalX | LoadDirection::LocalY | LoadDirection::LocalZ
+            ComboKind::EnvelopeMax | ComboKind::EnvelopeMin | ComboKind::EnvelopeAbsMax
         )
     }
+
+    /// Combine factored values `v` (one per term) into one value.
+    pub fn fold(self, v: &[f64]) -> f64 {
+        if v.is_empty() {
+            return 0.0;
+        }
+        match self {
+            ComboKind::Add => v.iter().sum(),
+            ComboKind::EnvelopeMax => v.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            ComboKind::EnvelopeMin => v.iter().copied().fold(f64::INFINITY, f64::min),
+            ComboKind::EnvelopeAbsMax => v
+                .iter()
+                .copied()
+                .fold(0.0, |a, x| if x.abs() > a.abs() { x } else { a }),
+            ComboKind::Abs => v.iter().map(|x| x.abs()).sum(),
+            ComboKind::Srss => v.iter().map(|x| x * x).sum::<f64>().sqrt(),
+        }
+    }
 }
 
-/// Global plane onto which a distributed member load is projected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum LoadProjection {
-    /// Intensity per metre of the projection onto the global XY plane.
-    Xy,
-    /// Intensity per metre of the projection onto the global XZ plane.
-    Xz,
-    /// Intensity per metre of the projection onto the global YZ plane.
-    Yz,
-}
-
-/// The shape and magnitude of a member load.
-///
-/// Intensities are N/m for [`MemberLoadKind::Uniform`] and
-/// [`MemberLoadKind::Trapezoid`], and N for [`MemberLoadKind::Point`]. See the
-/// module documentation for local axes, sign and projection conventions.
+/// P5 extension of a load combination: its type and terms that reference
+/// **other combinations** (which must come earlier in the combination
+/// list, so there are no cycles).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum MemberLoadKind {
-    /// Constant intensity along the member (N/m).
-    Uniform {
-        /// Intensity in N/m, positive along `direction`.
-        intensity: f64,
-        /// Axis along which the load acts.
-        direction: LoadDirection,
-        /// Optional global projection plane. `None` measures per metre of
-        /// member length.
-        #[serde(default)]
-        projection: Option<LoadProjection>,
-    },
-    /// Linearly varying intensity from the start to the end (N/m).
-    Trapezoid {
-        /// Intensity at the start (i) end, `x = 0`, in N/m.
-        start: f64,
-        /// Intensity at the end (j) end, `x = L`, in N/m.
-        end: f64,
-        /// Axis along which the load acts.
-        direction: LoadDirection,
-        /// Optional global projection plane. `None` measures per metre of
-        /// member length.
-        #[serde(default)]
-        projection: Option<LoadProjection>,
-    },
-    /// Concentrated force at a fraction of the member length (N).
-    Point {
-        /// Force in N, positive along `direction`.
-        intensity: f64,
-        /// Dimensionless position along the member: 0 at the start node, 1 at
-        /// the end node.
-        position: f64,
-        /// Axis along which the load acts.
-        direction: LoadDirection,
-    },
-    /// Thermal load on a member in local coordinates.
-    Temperature {
-        /// Uniform temperature change ΔT in K.
-        delta_t: f64,
-        /// Temperature gradient dT/dy in K/m (bending about local z).
-        #[serde(default)]
-        grad_y: f64,
-        /// Temperature gradient dT/dz in K/m (bending about local y).
-        #[serde(default)]
-        grad_z: f64,
-    },
+pub struct ComboExt {
+    pub combo: u32,
+    #[serde(default)]
+    pub kind: ComboKind,
+    /// `(combination id, factor)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sub: Vec<(u32, f64)>,
+    /// P7: response-spectrum (±) and moving-load ([min, max]) terms.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dyn_terms: Vec<crate::moving::DynTerm>,
 }
 
-impl MemberLoadKind {
-    /// A uniform load measured per metre of member length.
-    pub fn uniform(intensity: f64, direction: LoadDirection) -> Self {
-        Self::Uniform {
-            intensity,
-            direction,
-            projection: None,
-        }
-    }
-
-    /// A uniform load measured per metre of the projected length.
-    pub fn uniform_projected(
-        intensity: f64,
-        direction: LoadDirection,
-        projection: LoadProjection,
-    ) -> Self {
-        Self::Uniform {
-            intensity,
-            direction,
-            projection: Some(projection),
-        }
-    }
-
-    /// A trapezoidal load measured per metre of member length.
-    pub fn trapezoid(start: f64, end: f64, direction: LoadDirection) -> Self {
-        Self::Trapezoid {
-            start,
-            end,
-            direction,
-            projection: None,
-        }
-    }
-
-    /// A trapezoidal load measured per metre of the projected length.
-    pub fn trapezoid_projected(
-        start: f64,
-        end: f64,
-        direction: LoadDirection,
-        projection: LoadProjection,
-    ) -> Self {
-        Self::Trapezoid {
-            start,
-            end,
-            direction,
-            projection: Some(projection),
-        }
-    }
-
-    /// A point load at `position` (fraction of the member length).
-    pub fn point(intensity: f64, position: f64, direction: LoadDirection) -> Self {
-        Self::Point {
-            intensity,
-            position,
-            direction,
-        }
-    }
-}
-
-/// A load applied along a member, belonging to one load case.
-///
-/// `kind` is flattened into the JSON object, so a uniform load serialises as
-/// `{"id": 1, "member": 1, "case": 1, "type": "uniform", ...}`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MemberLoad {
-    /// Stable load id (shared with nodal loads).
-    pub id: LoadId,
-    /// Loaded member.
-    pub member: MemberId,
-    /// Load case the load belongs to.
-    pub case: LoadCaseId,
-    /// Shape and magnitude of the load.
-    #[serde(flatten)]
-    pub kind: MemberLoadKind,
-}
-
-impl MemberLoad {
-    /// Creates a member load. References are not checked here; validation is
-    /// the integrity boundary.
-    pub fn new(id: LoadId, member: MemberId, case: LoadCaseId, kind: MemberLoadKind) -> Self {
-        Self {
-            id,
-            member,
-            case,
-            kind,
-        }
-    }
-}
-
-/// A uniform pressure load on a flat shell, belonging to one load case.
-///
-/// `pressure` is in N/m² on the element's **flat reference surface** (the
-/// undeformed quad) and is positive along the element's **positive local
-/// normal** — the right-hand-rule normal of the shell's counter-clockwise node
-/// order.  Reversing the shell's node order therefore reverses the load
-/// direction; a negative pressure acts against the normal.
-///
-/// The load is not a follower pressure: linear static analysis does not update
-/// the geometry, so the direction stays fixed at the undeformed configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ShellLoad {
-    /// Stable load id (shared with nodal and member loads).
-    pub id: LoadId,
-    /// Loaded shell.
-    pub shell: ShellId,
-    /// Load case the load belongs to.
-    pub case: LoadCaseId,
-    /// Pressure in N/m², positive along the element's positive local normal.
-    pub pressure: f64,
-}
-
-impl ShellLoad {
-    /// Creates a shell pressure load. References and magnitudes are not checked
-    /// here; validation is the integrity boundary.
-    pub fn new(id: LoadId, shell: ShellId, case: LoadCaseId, pressure: f64) -> Self {
-        Self {
-            id,
-            shell,
-            case,
-            pressure,
-        }
-    }
-}
-
-/// A uniform **body load** on a solid element, belonging to one load case.
-///
-/// `magnitude` is the **total force** in newtons, signed along `direction`
-/// (a unit vector, normalised on construction): the load applied to the
-/// element is `magnitude · direction`.  The analysis bridge distributes it
-/// over the element as the equivalent body force
-/// (`magnitude / volume` N/m³), which the solver turns into consistent nodal
-/// loads acting at the element's centroid.
-///
-/// The load is not a follower load: linear static analysis does not update
-/// the geometry, so the direction stays fixed at the undeformed configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SolidLoad {
-    /// Stable load id (shared with nodal, member and shell loads).
-    pub id: LoadId,
-    /// Loaded solid element (a `Tet4` or a `Hex8`).
-    pub solid: SolidId,
-    /// Load case the load belongs to.
-    pub case: LoadCaseId,
-    /// Unit vector giving the load axis (normalised on construction).
-    pub direction: [f64; 3],
-    /// Total force in N, positive along `direction`.
-    pub magnitude: f64,
-}
-
-impl SolidLoad {
-    /// Creates a solid body load.  `direction` is **normalised** here; a
-    /// zero or non-finite direction cannot be normalised and is stored as
-    /// given — [`crate::Model::validate`] rejects it.  References and
-    /// magnitudes are not checked here; validation is the integrity boundary.
-    pub fn new(
-        id: LoadId,
-        solid: SolidId,
-        case: LoadCaseId,
-        direction: [f64; 3],
-        magnitude: f64,
-    ) -> Self {
-        Self {
-            id,
-            solid,
-            case,
-            direction: unit_or_raw(direction),
-            magnitude,
-        }
-    }
-}
-
-/// Unit-normalises `direction`; a zero or non-finite vector has no direction
-/// and is returned unchanged for validation to reject.
-pub(crate) fn unit_or_raw(direction: [f64; 3]) -> [f64; 3] {
-    if !direction.iter().all(|component| component.is_finite()) {
-        return direction;
-    }
-    let norm = direction[0].hypot(direction[1]).hypot(direction[2]);
-    if norm == 0.0 {
-        return direction;
-    }
-    [
-        direction[0] / norm,
-        direction[1] / norm,
-        direction[2] / norm,
-    ]
-}
-
-/// All load magnitudes in a model, split by target kind.
-///
-/// Insertion order is preserved. Every vector shares one [`LoadId`] namespace.
+/// All P5 load data of a model.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct Loads {
-    #[serde(default)]
-    nodal: Vec<NodalLoad>,
-    #[serde(default)]
-    member: Vec<MemberLoad>,
-    #[serde(default)]
-    shell: Vec<ShellLoad>,
-    #[serde(default)]
-    solid: Vec<SolidLoad>,
+pub struct LoadsData {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trapezoids: Vec<TrapezoidLoad>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub system_temps: Vec<SystemTemperature>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub element_temps: Vec<ElementTemperature>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gradients: Vec<TemperatureGradient>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub section_temps: Vec<BeamSectionTemperature>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settlements: Vec<SpecifiedDisplacement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masses: Vec<NodalMass>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub combos: Vec<ComboExt>,
+    /// P6 analysis control (masses, eigen / buckling / P-Δ, spectra).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::dynamics::AnalysisControl::is_default"
+    )]
+    pub analysis: crate::dynamics::AnalysisControl,
+    /// P7 moving load (code, lanes, vehicles, moving cases, control).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::moving::MovingLoadData::is_default"
+    )]
+    pub moving: crate::moving::MovingLoadData,
+    /// P8 construction stages, groups, time-dependent materials, tendons.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::stage::ConstructionData::is_default"
+    )]
+    pub stage: crate::stage::ConstructionData,
+    /// P9 PSC design input (JTG 3362-2018).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::psc_design::PscDesignData::is_default"
+    )]
+    pub psc: crate::psc_design::PscDesignData,
+    /// P10 cables, pretension loads, nonlinear control, unknown load
+    /// factors, bridge wizard inputs.
+    #[serde(default, skip_serializing_if = "crate::cable::CableData::is_default")]
+    pub cable: crate::cable::CableData,
 }
 
-impl Loads {
-    /// Creates an empty load collection.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// True when no load of any kind exists.
+impl LoadsData {
     pub fn is_empty(&self) -> bool {
-        self.nodal.is_empty()
-            && self.member.is_empty()
-            && self.shell.is_empty()
-            && self.solid.is_empty()
+        self == &LoadsData::default()
     }
 
-    /// Total number of loads of all kinds.
-    pub fn len(&self) -> usize {
-        self.nodal.len() + self.member.len() + self.shell.len() + self.solid.len()
+    /// Combination extension (type / sub-combinations), if any.
+    pub fn combo(&self, id: u32) -> Option<&ComboExt> {
+        self.combos.iter().find(|c| c.combo == id)
     }
 
-    /// All nodal loads, in insertion order.
-    pub fn nodal(&self) -> &[NodalLoad] {
-        &self.nodal
+    /// Combination type (default Add).
+    pub fn combo_kind(&self, id: u32) -> ComboKind {
+        self.combo(id).map(|c| c.kind).unwrap_or_default()
     }
 
-    /// All member loads, in insertion order.
-    pub fn member(&self) -> &[MemberLoad] {
-        &self.member
+    /// Number of load items of a load case (for tables / case deletion).
+    pub fn n_in_case(&self, case: u32) -> usize {
+        self.trapezoids.iter().filter(|l| l.case == case).count()
+            + self.system_temps.iter().filter(|l| l.case == case).count()
+            + self.element_temps.iter().filter(|l| l.case == case).count()
+            + self.gradients.iter().filter(|l| l.case == case).count()
+            + self.section_temps.iter().filter(|l| l.case == case).count()
+            + self.settlements.iter().filter(|l| l.case == case).count()
     }
 
-    /// All shell pressure loads, in insertion order.
-    pub fn shell(&self) -> &[ShellLoad] {
-        &self.shell
+    pub fn remove_case(&mut self, case: u32) {
+        self.cable.remove_case(case);
+        self.trapezoids.retain(|l| l.case != case);
+        self.system_temps.retain(|l| l.case != case);
+        self.element_temps.retain(|l| l.case != case);
+        self.gradients.retain(|l| l.case != case);
+        self.section_temps.retain(|l| l.case != case);
+        self.settlements.retain(|l| l.case != case);
+        let a = &mut self.analysis;
+        a.loads_to_masses.retain(|l| l.case != case);
+        if let Some(b) = &mut a.buckling {
+            b.terms.retain(|t| t.case != case);
+            if !b.terms.iter().any(|t| !t.constant && t.factor != 0.0) {
+                a.buckling = None;
+            }
+        }
+        if let Some(p) = &mut a.p_delta {
+            p.terms.retain(|t| t.0 != case);
+            if p.terms.is_empty() {
+                a.p_delta = None;
+            }
+        }
     }
 
-    /// All solid body loads, in insertion order.
-    pub fn solid(&self) -> &[SolidLoad] {
-        &self.solid
+    pub fn remove_combo(&mut self, combo: u32) {
+        self.combos.retain(|c| c.combo != combo);
+        for c in &mut self.combos {
+            c.sub.retain(|(s, _)| *s != combo);
+        }
     }
 
-    /// Finds a nodal load by id.
-    pub fn nodal_load(&self, id: LoadId) -> Option<&NodalLoad> {
-        self.nodal.iter().find(|load| load.id == id)
+    pub fn remove_node(&mut self, n: u32) {
+        self.settlements.retain(|s| s.node != n);
+        self.masses.retain(|s| s.node != n);
     }
 
-    /// Finds a member load by id.
-    pub fn member_load(&self, id: LoadId) -> Option<&MemberLoad> {
-        self.member.iter().find(|load| load.id == id)
+    /// Drop combination terms whose RS / moving case no longer exists.
+    pub fn prune_dyn_terms(&mut self) {
+        let rs: Vec<u32> = self.analysis.rs_cases.iter().map(|r| r.id).collect();
+        let mv: Vec<u32> = self.moving.cases.iter().map(|c| c.id).collect();
+        for c in &mut self.combos {
+            c.dyn_terms.retain(|t| match t.source {
+                crate::moving::DynSource::Rs => rs.contains(&t.id),
+                crate::moving::DynSource::Moving => mv.contains(&t.id),
+                crate::moving::DynSource::Cs => (t.id as usize) < crate::stage::CS_CASES.len(),
+            });
+        }
     }
 
-    /// Finds a shell pressure load by id.
-    pub fn shell_load(&self, id: LoadId) -> Option<&ShellLoad> {
-        self.shell.iter().find(|load| load.id == id)
+    pub fn remove_member(&mut self, m: u32) {
+        self.cable.remove_member(m);
+        self.moving.remove_member(m);
+        self.trapezoids.retain(|l| l.member != m);
+        self.element_temps.retain(|l| l.member != m);
+        self.gradients.retain(|l| l.member != m);
+        self.section_temps.retain(|l| l.member != m);
     }
 
-    /// Finds a solid body load by id.
-    pub fn solid_load(&self, id: LoadId) -> Option<&SolidLoad> {
-        self.solid.iter().find(|load| load.id == id)
-    }
-
-    /// All load ids of every kind, nodal first, solid last.
-    pub fn ids(&self) -> impl Iterator<Item = LoadId> + '_ {
-        self.nodal
-            .iter()
-            .map(|load| load.id)
-            .chain(self.member.iter().map(|load| load.id))
-            .chain(self.shell.iter().map(|load| load.id))
-            .chain(self.solid.iter().map(|load| load.id))
-    }
-
-    pub(crate) fn contains_id(&self, id: LoadId) -> bool {
-        self.ids().any(|existing| existing == id)
-    }
-
-    pub(crate) fn push_nodal(&mut self, load: NodalLoad) {
-        self.nodal.push(load);
-    }
-
-    pub(crate) fn push_member(&mut self, load: MemberLoad) {
-        self.member.push(load);
-    }
-
-    pub(crate) fn push_shell(&mut self, load: ShellLoad) {
-        self.shell.push(load);
-    }
-
-    pub(crate) fn push_solid(&mut self, load: SolidLoad) {
-        self.solid.push(load);
-    }
-
-    pub(crate) fn edit_nodal(&mut self, id: LoadId, edit: impl FnOnce(&mut NodalLoad)) -> bool {
-        let Some(load) = self.nodal.iter_mut().find(|load| load.id == id) else {
-            return false;
+    /// Validate values and references.  `combos` are the combination ids
+    /// in list order (sub-combinations must reference an earlier one).
+    pub fn validate(
+        &self,
+        nodes: &[u32],
+        members: &[u32],
+        cases: &[u32],
+        combos: &[u32],
+    ) -> Result<(), String> {
+        let case = |c: u32| {
+            if cases.contains(&c) {
+                Ok(())
+            } else {
+                Err(trf!(
+                    "load case #{c} does not exist",
+                    "荷载工况 #{c} 不存在"
+                ))
+            }
         };
-        edit(load);
-        true
-    }
-
-    pub(crate) fn edit_member(&mut self, id: LoadId, edit: impl FnOnce(&mut MemberLoad)) -> bool {
-        let Some(load) = self.member.iter_mut().find(|load| load.id == id) else {
-            return false;
+        let member = |m: u32| {
+            if members.contains(&m) {
+                Ok(())
+            } else {
+                Err(trf!("element {m} does not exist", "单元 {m} 不存在"))
+            }
         };
-        edit(load);
-        true
-    }
-
-    pub(crate) fn edit_shell(&mut self, id: LoadId, edit: impl FnOnce(&mut ShellLoad)) -> bool {
-        let Some(load) = self.shell.iter_mut().find(|load| load.id == id) else {
-            return false;
+        let node = |n: u32| {
+            if nodes.contains(&n) {
+                Ok(())
+            } else {
+                Err(trf!("node {n} does not exist", "节点 {n} 不存在"))
+            }
         };
-        edit(load);
-        true
-    }
-
-    pub(crate) fn edit_solid(&mut self, id: LoadId, edit: impl FnOnce(&mut SolidLoad)) -> bool {
-        let Some(load) = self.solid.iter_mut().find(|load| load.id == id) else {
-            return false;
+        let fin = |v: &[f64], what: &str| {
+            if v.iter().all(|x| x.is_finite()) {
+                Ok(())
+            } else {
+                Err(trf!(
+                    "{what}: values must be finite",
+                    "{what}：数值必须为有限值"
+                ))
+            }
         };
-        edit(load);
-        true
+        for l in &self.trapezoids {
+            case(l.case)?;
+            member(l.member)?;
+            fin(&[l.xi1, l.xi2, l.q1, l.q2], "trapezoidal load")?;
+            if !(0.0..=1.0).contains(&l.xi1) || !(0.0..=1.0).contains(&l.xi2) || l.xi2 <= l.xi1 {
+                return Err(trf!(
+                    "element {}: trapezoidal load needs 0 ≤ x1 < x2 ≤ 1",
+                    "单元 {}：梯形荷载需满足 0 ≤ x1 < x2 ≤ 1",
+                    l.member
+                ));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for t in &self.system_temps {
+            case(t.case)?;
+            fin(&[t.initial, t.final_t], "system temperature")?;
+            if !seen.insert(t.case) {
+                return Err(trf!(
+                    "load case #{} has more than one system temperature",
+                    "荷载工况 #{} 有多个系统温度",
+                    t.case
+                ));
+            }
+        }
+        for t in &self.element_temps {
+            case(t.case)?;
+            member(t.member)?;
+            fin(&[t.dt], "element temperature")?;
+        }
+        for g in &self.gradients {
+            case(g.case)?;
+            member(g.member)?;
+            fin(&[g.dt_y, g.h_y, g.dt_z, g.h_z], "temperature gradient")?;
+            if (g.dt_y != 0.0 && g.h_y <= 0.0) || (g.dt_z != 0.0 && g.h_z <= 0.0) {
+                return Err(trf!(
+                    "element {}: temperature gradient needs a positive depth",
+                    "单元 {}：温度梯度需要正的截面高度",
+                    g.member
+                ));
+            }
+        }
+        for t in &self.section_temps {
+            case(t.case)?;
+            member(t.member)?;
+            fin(&[t.h, t.t_top, t.t_bottom], "beam section temperature")?;
+            if t.h <= 0.0 || !(1..=2).contains(&t.dir) {
+                return Err(trf!(
+                    "element {}: beam section temperature needs h > 0 and direction y or z",
+                    "单元 {}：梁截面温度需要 h > 0 且方向为 y 或 z",
+                    t.member
+                ));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for s in &self.settlements {
+            case(s.case)?;
+            node(s.node)?;
+            if s.disp.iter().flatten().any(|v| !v.is_finite()) {
+                return Err("specified displacement must be finite".into());
+            }
+            if !seen.insert((s.case, s.node)) {
+                return Err(trf!(
+                    "node {} has two specified displacements in one load case",
+                    "节点 {} 在同一荷载工况中有两个支座强制位移",
+                    s.node
+                ));
+            }
+        }
+        for m in &self.masses {
+            node(m.node)?;
+            if m.m.iter().any(|v| !v.is_finite() || *v < 0.0) {
+                return Err(trf!(
+                    "node {}: masses must be finite and ≥ 0",
+                    "节点 {}：质量必须为有限值且 ≥ 0",
+                    m.node
+                ));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for c in &self.combos {
+            let Some(pos) = combos.iter().position(|x| *x == c.combo) else {
+                return Err(trf!(
+                    "load combination #{} does not exist",
+                    "荷载组合 #{} 不存在",
+                    c.combo
+                ));
+            };
+            if !seen.insert(c.combo) {
+                return Err(trf!(
+                    "load combination #{} has two type records",
+                    "荷载组合 #{} 有两条类型记录",
+                    c.combo
+                ));
+            }
+            for (s, f) in &c.sub {
+                if !f.is_finite() {
+                    return Err("combination factor must be finite".into());
+                }
+                match combos.iter().position(|x| x == s) {
+                    Some(p) if p < pos => {}
+                    Some(_) => {
+                        return Err(trf!(
+                            "load combination #{} may only reference combinations listed before it (#{s})",
+                            "荷载组合 #{} 只能引用排在其前面的组合（#{s}）",
+                            c.combo
+                        ));
+                    }
+                    None => {
+                        return Err(trf!(
+                            "load combination #{s} does not exist",
+                            "荷载组合 #{s} 不存在"
+                        ));
+                    }
+                }
+            }
+        }
+        self.analysis.validate(cases)?;
+        self.moving.validate(members)?;
+        for c in &self.combos {
+            for t in &c.dyn_terms {
+                if !t.factor.is_finite() {
+                    return Err("combination factor must be finite".into());
+                }
+                let ok = match t.source {
+                    crate::moving::DynSource::Rs => {
+                        self.analysis.rs_cases.iter().any(|r| r.id == t.id)
+                    }
+                    crate::moving::DynSource::Moving => self.moving.case(t.id).is_some(),
+                    crate::moving::DynSource::Cs => {
+                        !self.stage.stages.is_empty()
+                            && (t.id as usize) < crate::stage::CS_CASES.len()
+                    }
+                };
+                if !ok {
+                    return Err(trf!(
+                        "load combination #{}: {} case #{} does not exist",
+                        "荷载组合 #{}：{} 工况 #{} 不存在",
+                        c.combo,
+                        crate::i18n::trs(t.source.label()),
+                        t.id
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combo_kinds_fold() {
+        let v = [3.0, -5.0, 1.0];
+        assert_eq!(ComboKind::Add.fold(&v), -1.0);
+        assert_eq!(ComboKind::EnvelopeMax.fold(&v), 3.0);
+        assert_eq!(ComboKind::EnvelopeMin.fold(&v), -5.0);
+        assert_eq!(ComboKind::EnvelopeAbsMax.fold(&v), -5.0);
+        assert_eq!(ComboKind::Abs.fold(&v), 9.0);
+        assert!((ComboKind::Srss.fold(&v) - 35f64.sqrt()).abs() < 1e-12);
     }
 
-    pub(crate) fn remove_nodal(&mut self, id: LoadId) -> bool {
-        let Some(index) = self.nodal.iter().position(|load| load.id == id) else {
-            return false;
-        };
-        self.nodal.remove(index);
-        true
+    #[test]
+    fn global_direction_resolves_into_local_axes() {
+        // Member along global Y: local x = Y, local y = −X, local z = Z.
+        let axes = [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        assert_eq!(LoadDir::GlobalY.local_components(&axes), [1.0, 0.0, 0.0]);
+        assert_eq!(LoadDir::GlobalX.local_components(&axes), [0.0, -1.0, 0.0]);
+        assert_eq!(LoadDir::LocalZ.local_components(&axes), [0.0, 0.0, 1.0]);
     }
 
-    pub(crate) fn remove_member(&mut self, id: LoadId) -> bool {
-        let Some(index) = self.member.iter().position(|load| load.id == id) else {
-            return false;
-        };
-        self.member.remove(index);
-        true
-    }
-
-    pub(crate) fn remove_shell(&mut self, id: LoadId) -> bool {
-        let Some(index) = self.shell.iter().position(|load| load.id == id) else {
-            return false;
-        };
-        self.shell.remove(index);
-        true
-    }
-
-    pub(crate) fn remove_solid(&mut self, id: LoadId) -> bool {
-        let Some(index) = self.solid.iter().position(|load| load.id == id) else {
-            return false;
-        };
-        self.solid.remove(index);
-        true
-    }
-
-    pub(crate) fn remove_nodal_on_node(&mut self, node: NodeId) {
-        self.nodal.retain(|load| load.node != node);
-    }
-
-    pub(crate) fn retain_member_loads(&mut self, keep: impl FnMut(&MemberLoad) -> bool) {
-        self.member.retain(keep);
-    }
-
-    pub(crate) fn retain_shell_loads(&mut self, keep: impl FnMut(&ShellLoad) -> bool) {
-        self.shell.retain(keep);
-    }
-
-    pub(crate) fn retain_solid_loads(&mut self, keep: impl FnMut(&SolidLoad) -> bool) {
-        self.solid.retain(keep);
-    }
-
-    pub(crate) fn remove_for_case(&mut self, case: LoadCaseId) {
-        self.nodal.retain(|load| load.case != case);
-        self.member.retain(|load| load.case != case);
-        self.shell.retain(|load| load.case != case);
-        self.solid.retain(|load| load.case != case);
+    #[test]
+    fn validation_and_cleanup() {
+        let mut d = LoadsData::default();
+        d.trapezoids.push(TrapezoidLoad {
+            case: 0,
+            member: 1,
+            dir: LoadDir::GlobalY,
+            xi1: 0.2,
+            xi2: 0.8,
+            q1: -1.0,
+            q2: -2.0,
+        });
+        d.settlements.push(SpecifiedDisplacement {
+            case: 1,
+            node: 2,
+            disp: [None, Some(-0.01), None, None, None, None],
+        });
+        d.combos.push(ComboExt {
+            dyn_terms: Vec::new(),
+            combo: 5,
+            kind: ComboKind::EnvelopeMax,
+            sub: vec![(4, 1.0)],
+        });
+        assert!(d.validate(&[1, 2], &[1], &[0, 1], &[4, 5]).is_ok());
+        assert!(
+            d.validate(&[1, 2], &[1], &[0, 1], &[5, 4]).is_err(),
+            "forward reference"
+        );
+        assert!(
+            d.validate(&[1, 2], &[1], &[0], &[4, 5]).is_err(),
+            "missing case"
+        );
+        let mut bad = d.clone();
+        bad.trapezoids[0].xi2 = 0.1;
+        assert!(bad.validate(&[1, 2], &[1], &[0, 1], &[4, 5]).is_err());
+        assert_eq!(d.n_in_case(0), 1);
+        d.remove_case(0);
+        d.remove_node(2);
+        d.remove_combo(4);
+        assert!(d.trapezoids.is_empty() && d.settlements.is_empty() && d.combos[0].sub.is_empty());
     }
 }

@@ -119,15 +119,21 @@ impl Section {
         max_y - min_y
     }
 
-    /// Check if a point is inside the section (including holes).
+    /// Check if a point lies in the section material: inside or on the outer
+    /// boundary and not strictly inside any hole.
+    ///
+    /// The material region is the closed outer polygon minus the *open*
+    /// holes, so a point on a hole edge belongs to the section (it is on the
+    /// inner face of the wall).  `Polygon::contains_point` treats its own edge
+    /// as inside, so hole-edge points are explicitly kept here.
     pub fn contains_point(&self, point: Point) -> bool {
         // Check outer polygon
         if !self.outer.contains_point(point) {
             return false;
         }
-        // Check holes
+        // Check holes (hole boundary is material, hole interior is not)
         for hole in &self.holes {
-            if hole.contains_point(point) {
+            if hole.contains_point(point) && !hole.point_on_boundary(point) {
                 return false;
             }
         }
@@ -447,6 +453,40 @@ impl crate::section_library::ParametricSection for Section {
 mod tests {
     use super::*;
     use crate::section_library::ParametricSection;
+
+    #[test]
+    fn contains_point_keeps_hole_edges_as_material() {
+        // RHS 100x200 t=8, outer clockwise / hole counter-clockwise as in the
+        // cross-validation reference.
+        let outer = Polygon::new(vec![
+            Point::new(0.0, 200.0),
+            Point::new(100.0, 200.0),
+            Point::new(100.0, 0.0),
+            Point::new(0.0, 0.0),
+        ]);
+        let hole = Polygon::new(vec![
+            Point::new(92.0, 8.0),
+            Point::new(92.0, 192.0),
+            Point::new(8.0, 192.0),
+            Point::new(8.0, 8.0),
+        ]);
+        let s = Section::new(outer, vec![hole]);
+        assert!(s.contains_point(Point::new(4.0, 100.0)), "wall interior");
+        assert!(
+            s.contains_point(Point::new(8.0, 100.0)),
+            "hole edge is material"
+        );
+        assert!(
+            s.contains_point(Point::new(8.0, 8.0)),
+            "hole corner is material"
+        );
+        assert!(
+            s.contains_point(Point::new(0.0, 100.0)),
+            "outer edge is material"
+        );
+        assert!(!s.contains_point(Point::new(50.0, 100.0)), "hole interior");
+        assert!(!s.contains_point(Point::new(-1.0, 100.0)), "outside");
+    }
 
     #[test]
     fn frame_properties_full_i_section() {

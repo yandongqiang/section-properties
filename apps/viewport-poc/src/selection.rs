@@ -1,20 +1,29 @@
 //! Selection state for the viewport.
 //!
-//! Uses stable [`NodeId`] / [`MemberId`] identifiers that survive model
-//! edits (node/member deletion and re-creation).
+//! Uses stable [`NodeId`] / [`MemberId`] / [`PlateId`] identifiers that
+//! survive model edits (deletion and re-creation).
 //!
 //! Two representations live here:
 //!
 //! * [`SelectionState`] — the legacy **single**-entity view (`None` / `Node` /
-//!   `Member`).  It is still the currency of the per-entity panels (the quick
-//!   edit popup, the context menu, the section module, the force diagrams) and
-//!   is the type every external call site already speaks.
+//!   `Member` / `Plate`).  It is still the currency of the per-entity panels
+//!   (the quick edit popup, the context menu, the section module, the force
+//!   diagrams) and is the type every external call site already speaks.
 //! * [`SelectionSet`] — the authoritative **multi**-selection.  It holds an
-//!   ordered set of nodes and members plus a *primary* (last-clicked) entity,
-//!   so a single-entity caller can keep working via [`SelectionSet::primary`]
-//!   / [`SelectionSet::single`].
+//!   ordered set of nodes, members and plates plus a *primary* (last-clicked)
+//!   entity, so a single-entity caller can keep working via
+//!   [`SelectionSet::primary`] / [`SelectionSet::single`].
+//!
+//! Plates joined the selection in the interaction & selection round
+//! (2026-12).  The selection is view state only: it is never saved.
+
+use std::collections::HashSet;
 
 use crate::edit_model::{MemberId, NodeId};
+
+/// Stable plate identifier (the plate number, `EditPlate::id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PlateId(pub u32);
 
 /// Currently selected entity (legacy single-entity view).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -26,6 +35,8 @@ pub enum SelectionState {
     Node(NodeId),
     /// Member selected by stable ID.
     Member(MemberId),
+    /// Plate element selected by its number.
+    Plate(PlateId),
 }
 
 impl SelectionState {
@@ -37,6 +48,11 @@ impl SelectionState {
     /// Returns `true` if a member is selected.
     pub fn is_member(&self) -> bool {
         matches!(self, Self::Member(_))
+    }
+
+    /// Returns `true` if a plate is selected.
+    pub fn is_plate(&self) -> bool {
+        matches!(self, Self::Plate(_))
     }
 
     /// Selected node ID, or `None`.
@@ -54,23 +70,84 @@ impl SelectionState {
             _ => None,
         }
     }
+
+    /// Selected plate ID, or `None`.
+    pub fn plate_id(&self) -> Option<PlateId> {
+        match self {
+            Self::Plate(id) => Some(*id),
+            _ => None,
+        }
+    }
+}
+
+/// How a region / filter selection combines with the current selection.
+///
+/// Region gestures (box, polygon) use the modifiers: plain = replace,
+/// Shift or Ctrl/Cmd = add, Ctrl/Cmd+Shift = subtract.  Selection dialogs
+/// (by ID, by property, by plane) offer the same three modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CombineMode {
+    #[default]
+    Replace,
+    Add,
+    Subtract,
+}
+
+impl CombineMode {
+    pub const ALL: [CombineMode; 3] = [
+        CombineMode::Replace,
+        CombineMode::Add,
+        CombineMode::Subtract,
+    ];
+
+    /// Mode from the modifier keys of a region gesture.
+    pub fn from_modifiers(shift: bool, command: bool) -> Self {
+        match (shift, command) {
+            (true, true) => CombineMode::Subtract,
+            (true, false) | (false, true) => CombineMode::Add,
+            (false, false) => CombineMode::Replace,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            CombineMode::Replace => "Replace selection",
+            CombineMode::Add => "Add to selection",
+            CombineMode::Subtract => "Remove from selection",
+        }
+    }
 }
 
 // ── Multi-selection ───────────────────────────────────────────────────
 
-/// An ordered multi-selection of nodes and members.
+/// An ordered multi-selection of nodes, members and plates.
 ///
-/// Nodes and members are stored in insertion order (deduplicated); the
-/// [`primary`](Self::primary) entity is the most recently added one and drives
-/// every single-entity panel (inspector detail view, force diagrams, section
-/// binding).  When exactly one entity is selected, [`single`](Self::single)
-/// returns it and behaviour matches the former single-selection model exactly.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Entities are stored in insertion order (deduplicated through a hash
+/// index); the [`primary`](Self::primary) entity is the most recently added
+/// one and drives every single-entity panel (inspector detail view, force
+/// diagrams, section binding).  When exactly one entity is selected,
+/// [`single`](Self::single) returns it and behaviour matches the former
+/// single-selection model exactly.
+#[derive(Debug, Clone, Default)]
 pub struct SelectionSet {
     nodes: Vec<NodeId>,
     members: Vec<MemberId>,
+    plates: Vec<PlateId>,
+    node_ix: HashSet<NodeId>,
+    member_ix: HashSet<MemberId>,
+    plate_ix: HashSet<PlateId>,
     primary: Option<SelectionState>,
 }
+
+impl PartialEq for SelectionSet {
+    fn eq(&self, o: &Self) -> bool {
+        self.nodes == o.nodes
+            && self.members == o.members
+            && self.plates == o.plates
+            && self.primary == o.primary
+    }
+}
+impl Eq for SelectionSet {}
 
 impl SelectionSet {
     /// Build a set holding a single entity (`SelectionState::None` yields an
@@ -83,12 +160,12 @@ impl SelectionSet {
 
     /// `true` when nothing is selected.
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty() && self.members.is_empty()
+        self.nodes.is_empty() && self.members.is_empty() && self.plates.is_empty()
     }
 
-    /// Total number of selected entities (nodes + members).
+    /// Total number of selected entities (nodes + members + plates).
     pub fn len(&self) -> usize {
-        self.nodes.len() + self.members.len()
+        self.nodes.len() + self.members.len() + self.plates.len()
     }
 
     /// Number of selected nodes.
@@ -101,6 +178,11 @@ impl SelectionSet {
         self.members.len()
     }
 
+    /// Number of selected plates.
+    pub fn plate_count(&self) -> usize {
+        self.plates.len()
+    }
+
     /// Selected node IDs, in insertion order.
     pub fn nodes(&self) -> &[NodeId] {
         &self.nodes
@@ -111,14 +193,24 @@ impl SelectionSet {
         &self.members
     }
 
+    /// Selected plate IDs, in insertion order.
+    pub fn plates(&self) -> &[PlateId] {
+        &self.plates
+    }
+
     /// Is this node selected?
     pub fn contains_node(&self, id: NodeId) -> bool {
-        self.nodes.contains(&id)
+        self.node_ix.contains(&id)
     }
 
     /// Is this member selected?
     pub fn contains_member(&self, id: MemberId) -> bool {
-        self.members.contains(&id)
+        self.member_ix.contains(&id)
+    }
+
+    /// Is this plate selected?
+    pub fn contains_plate(&self, id: PlateId) -> bool {
+        self.plate_ix.contains(&id)
     }
 
     /// Is this entity selected?  `SelectionState::None` is never contained.
@@ -126,6 +218,7 @@ impl SelectionSet {
         match state {
             SelectionState::Node(id) => self.contains_node(id),
             SelectionState::Member(id) => self.contains_member(id),
+            SelectionState::Plate(id) => self.contains_plate(id),
             SelectionState::None => false,
         }
     }
@@ -154,23 +247,11 @@ impl SelectionSet {
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.members.clear();
+        self.plates.clear();
+        self.node_ix.clear();
+        self.member_ix.clear();
+        self.plate_ix.clear();
         self.primary = None;
-    }
-
-    /// Remove all selected members, keep nodes.
-    pub fn clear_members(&mut self) {
-        self.members.clear();
-        if matches!(self.primary, Some(SelectionState::Member(_))) {
-            self.primary = self.last();
-        }
-    }
-
-    /// Remove all selected nodes, keep members.
-    pub fn clear_nodes(&mut self) {
-        self.nodes.clear();
-        if matches!(self.primary, Some(SelectionState::Node(_))) {
-            self.primary = self.last();
-        }
     }
 
     /// Replace the whole selection with a single entity (`None` clears).
@@ -181,7 +262,7 @@ impl SelectionSet {
 
     /// Add a node (idempotent); it becomes the primary.
     pub fn add_node(&mut self, id: NodeId) {
-        if !self.nodes.contains(&id) {
+        if self.node_ix.insert(id) {
             self.nodes.push(id);
         }
         self.primary = Some(SelectionState::Node(id));
@@ -189,10 +270,18 @@ impl SelectionSet {
 
     /// Add a member (idempotent); it becomes the primary.
     pub fn add_member(&mut self, id: MemberId) {
-        if !self.members.contains(&id) {
+        if self.member_ix.insert(id) {
             self.members.push(id);
         }
         self.primary = Some(SelectionState::Member(id));
+    }
+
+    /// Add a plate (idempotent); it becomes the primary.
+    pub fn add_plate(&mut self, id: PlateId) {
+        if self.plate_ix.insert(id) {
+            self.plates.push(id);
+        }
+        self.primary = Some(SelectionState::Plate(id));
     }
 
     /// Add an entity (idempotent).  `None` is a no-op.
@@ -200,14 +289,8 @@ impl SelectionSet {
         match state {
             SelectionState::Node(id) => self.add_node(id),
             SelectionState::Member(id) => self.add_member(id),
+            SelectionState::Plate(id) => self.add_plate(id),
             SelectionState::None => {}
-        }
-    }
-
-    /// Set the primary (last-clicked) entity, if it is in the set.
-    pub fn set_primary(&mut self, state: SelectionState) {
-        if self.contains_state(state) {
-            self.primary = Some(state);
         }
     }
 
@@ -216,10 +299,19 @@ impl SelectionSet {
     pub fn remove_state(&mut self, state: SelectionState) {
         match state {
             SelectionState::Node(id) => {
-                self.nodes.retain(|&n| n != id);
+                if self.node_ix.remove(&id) {
+                    self.nodes.retain(|&n| n != id);
+                }
             }
             SelectionState::Member(id) => {
-                self.members.retain(|&m| m != id);
+                if self.member_ix.remove(&id) {
+                    self.members.retain(|&m| m != id);
+                }
+            }
+            SelectionState::Plate(id) => {
+                if self.plate_ix.remove(&id) {
+                    self.plates.retain(|&p| p != id);
+                }
             }
             SelectionState::None => return,
         }
@@ -244,35 +336,78 @@ impl SelectionSet {
         }
     }
 
-    /// Iterate over the selected entities (nodes first, then members).
+    /// Remove many entities in one pass (O(n) — used by region subtract).
+    pub fn remove_states(&mut self, states: impl IntoIterator<Item = SelectionState>) {
+        let mut any = false;
+        for s in states {
+            any |= match s {
+                SelectionState::Node(id) => self.node_ix.remove(&id),
+                SelectionState::Member(id) => self.member_ix.remove(&id),
+                SelectionState::Plate(id) => self.plate_ix.remove(&id),
+                SelectionState::None => false,
+            };
+        }
+        if any {
+            let (ni, mi, pi) = (&self.node_ix, &self.member_ix, &self.plate_ix);
+            self.nodes.retain(|n| ni.contains(n));
+            self.members.retain(|m| mi.contains(m));
+            self.plates.retain(|p| pi.contains(p));
+            match self.primary {
+                Some(p) if self.contains_state(p) => {}
+                _ => self.primary = self.last(),
+            }
+        }
+    }
+
+    /// Combine `hits` into the selection according to `mode`.
+    pub fn combine(&mut self, mode: CombineMode, hits: impl IntoIterator<Item = SelectionState>) {
+        match mode {
+            CombineMode::Replace => {
+                self.clear();
+                self.extend_states(hits);
+            }
+            CombineMode::Add => self.extend_states(hits),
+            CombineMode::Subtract => self.remove_states(hits),
+        }
+    }
+
+    /// Iterate over the selected entities (nodes, then members, then plates).
     pub fn iter(&self) -> impl Iterator<Item = SelectionState> + '_ {
         self.nodes
             .iter()
             .copied()
             .map(SelectionState::Node)
             .chain(self.members.iter().copied().map(SelectionState::Member))
+            .chain(self.plates.iter().copied().map(SelectionState::Plate))
     }
 
     /// Drop entities that fail their predicate (used to prune deleted IDs).
     /// The primary is kept if it survives, otherwise it falls back to the last
     /// remaining entity (or `None`).
-    pub fn retain<FN, FM>(&mut self, node_ok: FN, member_ok: FM)
+    pub fn retain<FN, FM, FP>(&mut self, node_ok: FN, member_ok: FM, plate_ok: FP)
     where
         FN: Fn(NodeId) -> bool,
         FM: Fn(MemberId) -> bool,
+        FP: Fn(PlateId) -> bool,
     {
         self.nodes.retain(|&n| node_ok(n));
         self.members.retain(|&m| member_ok(m));
+        self.plates.retain(|&p| plate_ok(p));
+        self.node_ix = self.nodes.iter().copied().collect();
+        self.member_ix = self.members.iter().copied().collect();
+        self.plate_ix = self.plates.iter().copied().collect();
         match self.primary {
             Some(p) if self.contains_state(p) => {}
             _ => self.primary = self.last(),
         }
     }
 
-    /// Last remaining entity (members take precedence, matching the
-    /// `nodes → members` iteration order).
+    /// Last remaining entity (plates, then members, then nodes — matching
+    /// the reverse of the iteration order).
     fn last(&self) -> Option<SelectionState> {
-        if let Some(&m) = self.members.last() {
+        if let Some(&p) = self.plates.last() {
+            Some(SelectionState::Plate(p))
+        } else if let Some(&m) = self.members.last() {
             Some(SelectionState::Member(m))
         } else {
             self.nodes.last().copied().map(SelectionState::Node)
@@ -333,43 +468,44 @@ impl ScreenRect {
     pub fn hits_segment(&self, a: [f64; 2], b: [f64; 2]) -> bool {
         self.contains(a) && self.contains(b)
     }
+}
 
-    /// Crossing-window hit test: a member is selected when its segment
-    /// **intersects** the rectangle (any part inside or crossing the boundary).
-    pub fn hits_segment_crossing(&self, a: [f64; 2], b: [f64; 2]) -> bool {
-        if self.contains(a) || self.contains(b) {
-            return true;
+/// A screen region a box or polygon selection tests projected nodes
+/// against (viewport-local points).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScreenRegion {
+    Rect(ScreenRect),
+    /// Closed polygon (≥ 3 vertices), with its bounds for a quick reject.
+    Polygon {
+        pts: Vec<[f64; 2]>,
+        min: [f64; 2],
+        max: [f64; 2],
+    },
+}
+
+impl ScreenRegion {
+    /// Polygon region; `None` for fewer than 3 vertices.
+    pub fn polygon(pts: Vec<[f64; 2]>) -> Option<Self> {
+        if pts.len() < 3 {
+            return None;
         }
-        let corners = [
-            [self.min[0], self.min[1]],
-            [self.max[0], self.min[1]],
-            [self.max[0], self.max[1]],
-            [self.min[0], self.max[1]],
-        ];
-        for i in 0..4 {
-            let c0 = corners[i];
-            let c1 = corners[(i + 1) % 4];
-            if segments_intersect(a, b, c0, c1) {
-                return true;
+        let (min, max) = structural_model::select::polygon_bounds(&pts)?;
+        Some(ScreenRegion::Polygon { pts, min, max })
+    }
+
+    /// Is the projected point inside?
+    pub fn contains(&self, p: [f64; 2]) -> bool {
+        match self {
+            ScreenRegion::Rect(r) => r.contains(p),
+            ScreenRegion::Polygon { pts, min, max } => {
+                p[0] >= min[0]
+                    && p[0] <= max[0]
+                    && p[1] >= min[1]
+                    && p[1] <= max[1]
+                    && structural_model::select::point_in_polygon(p, pts)
             }
         }
-        false
     }
-}
-
-/// Cohen-Sutherland-style segment intersection test.
-fn segments_intersect(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
-    let d1 = cross(c, d, a);
-    let d2 = cross(c, d, b);
-    let d3 = cross(a, b, c);
-    let d4 = cross(a, b, d);
-    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
-        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
-}
-
-/// 2-D cross product of vectors (b-a) and (c-a).
-fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
 #[cfg(test)]
@@ -538,7 +674,7 @@ mod tests {
         set.add_node(NodeId(2)); // re-add → primary = Node(2)
         assert_eq!(set.primary(), SelectionState::Node(NodeId(2)));
 
-        set.retain(|n| n == NodeId(2), |m| m == MemberId(3));
+        set.retain(|n| n == NodeId(2), |m| m == MemberId(3), |_| true);
         assert!(!set.contains_node(NodeId(1)));
         assert!(set.contains_node(NodeId(2)));
         assert!(set.contains_member(MemberId(3)));
@@ -552,7 +688,7 @@ mod tests {
         set.add_node(NodeId(1));
         set.add_node(NodeId(2));
         // Primary is Node(2); delete it and keep Node(1).
-        set.retain(|n| n == NodeId(1), |_| false);
+        set.retain(|n| n == NodeId(1), |_| false, |_| false);
         assert_eq!(set.len(), 1);
         assert_eq!(set.primary(), SelectionState::Node(NodeId(1)));
     }
@@ -562,7 +698,7 @@ mod tests {
         let mut set = SelectionSet::default();
         set.add_node(NodeId(1));
         set.add_member(MemberId(2));
-        set.retain(|_| false, |_| false);
+        set.retain(|_| false, |_| false, |_| false);
         assert!(set.is_empty());
         assert_eq!(set.primary(), SelectionState::None);
     }
@@ -619,40 +755,91 @@ mod tests {
         assert!(!r.is_click());
     }
 
+    // ── Plates (interaction & selection round) ──────────────────────────
+
     #[test]
-    fn screen_rect_crossing_hits_intersecting_segment() {
-        let r = ScreenRect::from_corners([0.0, 0.0], [10.0, 10.0]);
-        // Segment fully inside → crossing hit (same as window).
-        assert!(r.hits_segment_crossing([1.0, 1.0], [9.0, 9.0]));
-        // Segment crossing the boundary (one endpoint outside).
-        assert!(r.hits_segment_crossing([1.0, 1.0], [15.0, 5.0]));
-        // Segment crossing through (both endpoints outside, but intersects).
-        assert!(r.hits_segment_crossing([-5.0, 5.0], [15.0, 5.0]));
-        // Segment entirely outside → no hit.
-        assert!(!r.hits_segment_crossing([20.0, 20.0], [30.0, 30.0]));
-        // Segment entirely outside and parallel → no hit.
-        assert!(!r.hits_segment_crossing([-5.0, -5.0], [-1.0, -1.0]));
+    fn plates_in_the_set() {
+        let mut set = SelectionSet::default();
+        set.add_node(NodeId(1));
+        set.add_plate(PlateId(4));
+        set.add_plate(PlateId(4));
+        assert_eq!(set.plate_count(), 1);
+        assert_eq!(set.len(), 2);
+        assert_eq!(set.primary(), SelectionState::Plate(PlateId(4)));
+        assert!(set.contains_state(SelectionState::Plate(PlateId(4))));
+        assert_eq!(set.iter().last(), Some(SelectionState::Plate(PlateId(4))));
+        set.toggle_state(SelectionState::Plate(PlateId(4)));
+        assert_eq!(set.primary(), SelectionState::Node(NodeId(1)));
+        let single = SelectionSet::from_single(SelectionState::Plate(PlateId(9)));
+        assert_eq!(single.single(), Some(SelectionState::Plate(PlateId(9))));
+        assert!(SelectionState::Plate(PlateId(9)).is_plate());
+        assert_eq!(
+            SelectionState::Plate(PlateId(9)).plate_id(),
+            Some(PlateId(9))
+        );
     }
 
     #[test]
-    fn set_clear_members_keeps_nodes() {
+    fn plates_retain_and_subtract() {
         let mut set = SelectionSet::default();
-        set.add_node(NodeId(1));
-        set.add_node(NodeId(2));
-        set.add_member(MemberId(3));
-        set.clear_members();
-        assert_eq!(set.node_count(), 2);
-        assert_eq!(set.member_count(), 0);
+        set.extend_states([
+            SelectionState::Plate(PlateId(1)),
+            SelectionState::Plate(PlateId(2)),
+            SelectionState::Member(MemberId(3)),
+        ]);
+        set.retain(|_| true, |_| true, |p| p != PlateId(2));
+        assert_eq!(set.plates(), &[PlateId(1)]);
+        assert_eq!(set.primary(), SelectionState::Member(MemberId(3)));
+        set.combine(
+            CombineMode::Subtract,
+            [
+                SelectionState::Member(MemberId(3)),
+                SelectionState::Node(NodeId(7)),
+            ],
+        );
+        assert_eq!(set.len(), 1);
+        assert_eq!(set.primary(), SelectionState::Plate(PlateId(1)));
+        set.combine(CombineMode::Add, [SelectionState::Node(NodeId(7))]);
+        assert_eq!(set.len(), 2);
+        set.combine(CombineMode::Replace, [SelectionState::Node(NodeId(8))]);
+        assert_eq!(set.single(), Some(SelectionState::Node(NodeId(8))));
     }
 
     #[test]
-    fn set_clear_nodes_keeps_members() {
-        let mut set = SelectionSet::default();
-        set.add_node(NodeId(1));
-        set.add_member(MemberId(3));
-        set.add_member(MemberId(4));
-        set.clear_nodes();
-        assert_eq!(set.node_count(), 0);
-        assert_eq!(set.member_count(), 2);
+    fn combine_mode_from_modifiers() {
+        assert_eq!(
+            CombineMode::from_modifiers(false, false),
+            CombineMode::Replace
+        );
+        assert_eq!(CombineMode::from_modifiers(true, false), CombineMode::Add);
+        assert_eq!(CombineMode::from_modifiers(false, true), CombineMode::Add);
+        assert_eq!(
+            CombineMode::from_modifiers(true, true),
+            CombineMode::Subtract
+        );
+    }
+
+    #[test]
+    fn set_equality_ignores_index_but_not_order() {
+        let mut a = SelectionSet::default();
+        a.add_node(NodeId(1));
+        a.add_node(NodeId(2));
+        let mut b = SelectionSet::default();
+        b.add_node(NodeId(1));
+        b.add_node(NodeId(2));
+        assert_eq!(a, b);
+        b.remove_state(SelectionState::Node(NodeId(2)));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn polygon_region() {
+        let tri = ScreenRegion::polygon(vec![[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]]).unwrap();
+        assert!(tri.contains([2.0, 2.0]));
+        assert!(!tri.contains([8.0, 8.0]));
+        assert!(!tri.contains([-1.0, 2.0]));
+        assert!(ScreenRegion::polygon(vec![[0.0, 0.0], [1.0, 1.0]]).is_none());
+        let r = ScreenRegion::Rect(ScreenRect::from_corners([0.0, 0.0], [5.0, 5.0]));
+        assert!(r.contains([5.0, 0.0]));
     }
 }

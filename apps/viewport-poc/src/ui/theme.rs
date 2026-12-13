@@ -23,6 +23,7 @@
 use egui;
 
 use super::icons;
+use viewport_poc::i18n::trs;
 
 // ── Panel / semantic palette (dark-tuned historical values) ─────────────
 // Used as the *dark* half of [`ViewportPalette`] / [`TextPalette`]; the light
@@ -33,6 +34,9 @@ pub const AXIS_X: egui::Color32 = egui::Color32::from_rgb(255, 80, 80);
 pub const AXIS_Y: egui::Color32 = egui::Color32::from_rgb(80, 255, 80);
 pub const AXIS_Z: egui::Color32 = egui::Color32::from_rgb(80, 120, 255);
 pub const NODE_C: egui::Color32 = egui::Color32::from_rgb(255, 220, 0);
+/// Node markers in the dark viewport: a muted sand yellow (the saturated
+/// `NODE_C` dominated dense models; it stays for the view-cube face).
+pub const NODE_MARKER_C: egui::Color32 = egui::Color32::from_rgb(228, 208, 128);
 pub const MEMBER_C: egui::Color32 = egui::Color32::from_rgb(180, 210, 255);
 pub const SELECTED_C: egui::Color32 = egui::Color32::from_rgb(255, 165, 0);
 pub const DEF_NODE: egui::Color32 = egui::Color32::from_rgb(255, 100, 255);
@@ -72,8 +76,6 @@ pub struct ViewportPalette {
     pub node: egui::Color32,
     /// Selection highlight (members, nodes, end-force arrows, band border).
     pub selected: egui::Color32,
-    /// Hover highlight (entity under cursor, distinct from selection).
-    pub hover: egui::Color32,
     /// Deformed-shape members / nodes.
     pub def_member: egui::Color32,
     pub def_node: egui::Color32,
@@ -116,9 +118,8 @@ impl ViewportPalette {
             axis_y: AXIS_Y,
             axis_z: AXIS_Z,
             member: MEMBER_C,
-            node: NODE_C,
+            node: NODE_MARKER_C,
             selected: SELECTED_C,
-            hover: egui::Color32::from_rgb(100, 210, 255),
             def_member: DEF_MEMBER,
             def_node: DEF_NODE,
             support: SUPPORT_C,
@@ -150,9 +151,8 @@ impl ViewportPalette {
             axis_y: egui::Color32::from_rgb(35, 150, 60),
             axis_z: egui::Color32::from_rgb(45, 85, 210),
             member: egui::Color32::from_rgb(60, 90, 140),
-            node: egui::Color32::from_rgb(185, 145, 0),
+            node: egui::Color32::from_rgb(150, 124, 48),
             selected: egui::Color32::from_rgb(235, 125, 0),
-            hover: egui::Color32::from_rgb(0, 140, 200),
             def_member: egui::Color32::from_rgb(130, 60, 200),
             def_node: egui::Color32::from_rgb(200, 50, 200),
             support: egui::Color32::from_rgb(0, 135, 105),
@@ -265,19 +265,61 @@ pub fn body_font() -> egui::FontId {
 
 /// Header [`egui::RichText`] (strong, sized to the scale).
 pub fn header(text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text).size(TEXT_HEADER).strong()
+    egui::RichText::new(trs(text.into()))
+        .size(TEXT_HEADER)
+        .strong()
 }
 /// Body [`egui::RichText`] (sized to the scale).
 pub fn body(text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text).size(TEXT_BODY)
+    egui::RichText::new(trs(text.into())).size(TEXT_BODY)
 }
 /// Small / de-emphasised [`egui::RichText`].
 pub fn small(text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text).size(TEXT_SMALL)
+    egui::RichText::new(trs(text.into())).size(TEXT_SMALL)
 }
 /// Monospace [`egui::RichText`] for numeric / code-like readouts.
 pub fn mono(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text).monospace().size(TEXT_MONO)
+}
+
+/// Label-column width for [`form_row`]: a share of the dialog width.
+pub fn form_label_width(ui: &egui::Ui) -> f32 {
+    (ui.available_width() * 0.3).clamp(110.0, 180.0)
+}
+
+/// One "label | controls" row of a dialog form (polish round, item 1/8).
+///
+/// Replaces `egui::Grid` for rows whose right-hand cell wraps: a grid sizes
+/// its columns from the previous frame, so a wrapping cell could run past
+/// the window edge (clipped) or grow taller than the row it was given and
+/// overlap the next one.  Here the label wraps inside a fixed column and the
+/// controls wrap inside exactly the remaining width, so the row is as tall
+/// as its content.
+pub fn form_row<R>(
+    ui: &mut egui::Ui,
+    label_w: f32,
+    label: impl Into<egui::WidgetText>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.horizontal_top(|ui| {
+        let h = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_w, h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(label_w);
+                // Vertically centre a one-line label on the first control row.
+                ui.add_space(((h - ui.text_style_height(&egui::TextStyle::Body)) * 0.5).max(0.0));
+                ui.add(egui::Label::new(label).wrap());
+            },
+        );
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width());
+            ui.horizontal_wrapped(add_contents).inner
+        })
+        .inner
+    })
+    .inner
 }
 
 /// The single, restrained chrome accent for the current theme: selection,
@@ -375,6 +417,12 @@ pub fn panel_header(
 
 // ── Theme ───────────────────────────────────────────────────────────────
 
+/// Opacity of disabled widgets per theme (egui's default is 0.5, which on
+/// the dark theme left locked buttons looking almost enabled).
+pub fn disabled_alpha(dark: bool) -> f32 {
+    if dark { 0.32 } else { 0.38 }
+}
+
 /// Install the application theme on `ctx`.
 ///
 /// `dark == true` selects the dark chrome; otherwise the light chrome is
@@ -392,8 +440,12 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     } else {
         egui::Visuals::light()
     };
-    visuals.window_rounding = 4.0.into();
-    visuals.menu_rounding = 4.0.into();
+    visuals.window_corner_radius = 4.into();
+    visuals.menu_corner_radius = 4.into();
+    // Disabled widgets (e.g. editing locked while a computation runs) fade
+    // further than egui's default 0.5 so greyed buttons read as clearly
+    // inactive next to enabled ones, in both themes.
+    visuals.disabled_alpha = disabled_alpha(dark);
 
     // ── Hover / focus / selection states (Phase 159-D) ──────────────────
     // One restrained accent drives every interactive surface (segmented tabs,
@@ -429,7 +481,7 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, sep);
 
     ctx.set_visuals(visuals);
-    ctx.style_mut(|style| {
+    ctx.global_style_mut(|style| {
         style.spacing.item_spacing = egui::vec2(6.0, 4.0);
         style.spacing.button_padding = egui::vec2(6.0, 3.0);
     });
@@ -447,6 +499,21 @@ pub fn toggle_label(dark: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabled_widgets_fade_more_than_egui_default_in_both_themes() {
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, dark);
+            let a = ctx.global_style().visuals.disabled_alpha;
+            assert_eq!(a, disabled_alpha(dark));
+            assert!(
+                a < 0.45,
+                "dark={dark}: disabled alpha {a} too close to enabled"
+            );
+            assert!(a > 0.2, "dark={dark}: disabled text must stay readable");
+        }
+    }
 
     /// Rec. 709 relative luminance of a colour, in `0.0..=1.0`.
     ///
@@ -477,7 +544,7 @@ mod tests {
         assert_eq!(p.axis_y, AXIS_Y);
         assert_eq!(p.axis_z, AXIS_Z);
         assert_eq!(p.member, MEMBER_C);
-        assert_eq!(p.node, NODE_C);
+        assert_eq!(p.node, NODE_MARKER_C);
         assert_eq!(p.selected, SELECTED_C);
         assert_eq!(p.def_member, DEF_MEMBER);
         assert_eq!(p.def_node, DEF_NODE);
@@ -652,7 +719,7 @@ mod tests {
         for dark in [true, false] {
             egui::__run_test_ctx(|ctx| {
                 apply_theme(ctx, dark);
-                let v = ctx.style().visuals.clone();
+                let v = ctx.global_style().visuals.clone();
                 assert_eq!(v.selection.bg_fill, accent(dark));
                 assert_eq!(v.selection.stroke.color, on_accent(dark));
                 assert_eq!(v.hyperlink_color, accent(dark));
@@ -682,15 +749,15 @@ mod tests {
                 ..Default::default()
             };
             let mut clicked = false;
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            crate::ui::discard_output(ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
                     panel_header(ui, super::icons::panel_left, "Project", |ui| {
                         if ui.button("\u{25c0} Hide").clicked() {
                             clicked = true;
                         }
                     });
                 });
-            });
+            }));
             assert!(!clicked, "a freshly drawn header is not clicked");
         });
     }

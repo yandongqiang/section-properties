@@ -11,7 +11,6 @@
 // application state defined below.
 mod ui;
 
-use structural_analysis::SpringStiffness;
 use viewport_poc::{
     app_state::{AppMessage, Project},
     camera::Camera3D,
@@ -26,6 +25,8 @@ use viewport_poc::{
 use ui::WorkModule;
 use ui::inspector::RightPanelMode;
 use ui::status::BottomTab;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
 
 /// Minimum inner window size (points).
 ///
@@ -39,138 +40,19 @@ const MIN_INNER_SIZE: [f32; 2] = [700.0, 450.0];
 /// drift apart.  The string itself is unchanged.
 const WINDOW_TITLE: &str = "Section Properties & Frame Analysis";
 
-/// Margin (points) kept free around the window when it is fitted to the
-/// monitor it opened on, leaving room for the taskbar and the drawn title bar.
-const WINDOW_FIT_MARGIN: f32 = 40.0;
-
-// ── Measurement tools (P31) ─────────────────────────────────────────────
-
-/// Active measurement tool mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum MeasureMode {
-    /// No measurement tool active.
-    #[default]
-    None,
-    /// Distance between two clicked nodes.
-    Distance,
-    /// Angle at the middle of three clicked nodes.
-    Angle,
-}
-
-/// Measurement annotation kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MeasureKind {
-    /// Distance between two points.
-    Distance,
-    /// Angle at the middle point (three points: A, vertex, B).
-    Angle,
-}
-
-/// A persistent viewport measurement annotation.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MeasureAnnotation {
-    /// The kind of measurement.
-    pub(crate) kind: MeasureKind,
-    /// The 3-D points that define the measurement.
-    pub(crate) points: Vec<[f64; 3]>,
-    /// The computed value (distance in m, angle in degrees).
-    pub(crate) value: f64,
-}
-
-impl MeasureAnnotation {
-    /// Create a distance annotation between two points.
-    pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> Self {
-        let d = (b[0] - a[0]).hypot(b[1] - a[1]).hypot(b[2] - a[2]);
-        Self {
-            kind: MeasureKind::Distance,
-            points: vec![a, b],
-            value: d,
-        }
-    }
-
-    /// Create an angle annotation at the vertex of three points.
-    ///
-    /// Returns `None` when the two arms are degenerate (zero length).
-    pub(crate) fn angle(a: [f64; 3], vertex: [f64; 3], b: [f64; 3]) -> Option<Self> {
-        let v1 = [a[0] - vertex[0], a[1] - vertex[1], a[2] - vertex[2]];
-        let v2 = [b[0] - vertex[0], b[1] - vertex[1], b[2] - vertex[2]];
-        let n1 = v1[0].hypot(v1[1]).hypot(v1[2]);
-        let n2 = v2[0].hypot(v2[1]).hypot(v2[2]);
-        if n1 < 1e-12 || n2 < 1e-12 {
-            return None;
-        }
-        let cos = (v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]) / (n1 * n2);
-        let cos = cos.clamp(-1.0, 1.0);
-        let deg = cos.acos().to_degrees();
-        Some(Self {
-            kind: MeasureKind::Angle,
-            points: vec![a, vertex, b],
-            value: deg,
-        })
-    }
-}
-
-// ── Snap system (P33) ───────────────────────────────────────────────────
-
-/// Kind of snap target detected under the cursor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SnapKind {
-    /// Grid intersection on the Y = 0 plane.
-    Grid,
-    /// Existing model node.
-    Node,
-    /// Member midpoint.
-    Midpoint,
-}
-
-/// A detected snap point.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct SnapTarget {
-    /// World-space position of the snap.
-    pub(crate) position: [f64; 3],
-    /// What was snapped to.
-    pub(crate) kind: SnapKind,
-    /// Node ID when `kind == Node`, otherwise `None`.
-    pub(crate) node_id: Option<viewport_poc::edit_model::NodeId>,
-}
-
-/// Per-kind snap toggles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SnapSettings {
-    /// Snap to grid intersections.
-    pub(crate) grid: bool,
-    /// Snap to existing nodes.
-    pub(crate) node: bool,
-    /// Snap to member midpoints.
-    pub(crate) midpoint: bool,
-}
-
-impl Default for SnapSettings {
-    fn default() -> Self {
-        Self::all()
-    }
-}
-
-impl SnapSettings {
-    /// All snap kinds enabled.
-    pub(crate) fn all() -> Self {
-        Self {
-            grid: true,
-            node: true,
-            midpoint: true,
-        }
-    }
-
-    /// True when at least one kind is enabled.
-    pub(crate) fn is_any(&self) -> bool {
-        self.grid || self.node || self.midpoint
-    }
-}
-
 // ── App state ───────────────────────────────────────────────────────────
 struct ViewportApp {
     project: Project,
     scene: Option<ViewportScene>,
+    /// Plate elements of the scene (rebuilt with it).
+    plate_scene: std::sync::Arc<viewport_poc::scene::PlateScene>,
+    /// Plate display options (contour component, free edges).
+    plate_display: viewport_poc::display::PlateDisplay,
+    /// Bumped every time `scene` is replaced (edit, undo, load, clear): part
+    /// of the viewport geometry-cache key.
+    scene_gen: u64,
+    /// Viewport geometry cache (scene mesh + selection overlay).
+    geom_cache: ui::gl_renderer::GeomCache,
     camera: Camera3D,
     /// Authoritative multi-selection (Phase P6).
     selected: SelectionSet,
@@ -181,10 +63,6 @@ struct ViewportApp {
     /// `ui/section.rs`) keep reading a plain [`SelectionState`].
     selection: SelectionState,
     display: ResultDisplayState,
-    /// Cached stress field for the currently selected contour quantity (when
-    /// it is a non-VonMises stress).  Recomputed when the quantity or the
-    /// analysis result changes.
-    cached_stress_field: Option<(viewport_poc::display::ContourQuantity, Vec<f64>)>,
     messages: Vec<AppMessage>,
     new_node_x: String,
     new_node_y: String,
@@ -224,26 +102,39 @@ struct ViewportApp {
     left_panel_collapsed: bool,
     /// Active right-panel mode (Inspector / Agent / Outline, Phase 159-B).
     right_panel_mode: RightPanelMode,
-    /// Active left Tree-Menu tab (MIDAS Gen NX operation model).  View state
-    /// only: it never bumps the revision (persisted with the layout preset,
-    /// mirroring the right-panel mode).
-    left_tree_tab: ui::tree_menu::TreeTab,
     /// Section-module builder state (definition + cached properties).
     section_editor: ui::section::SectionEditorState,
     /// egui chrome theme (true = dark).
     dark_mode: bool,
-    /// Active unit system (display only — the model stays SI).
-    units: viewport_poc::units::UnitSystem,
-    /// `true` once "set as default" was used, so the choice is persisted.
-    default_units_persisted: bool,
-    /// Unit System dialog state (`None` = closed).
-    units_dialog: Option<ui::units::UnitsDialogState>,
-    /// UI language (display only).
-    lang: viewport_poc::i18n::Lang,
     /// Path of the persisted app-settings file.
     settings_path: std::path::PathBuf,
     /// `dark_mode` value last written to the settings file.
     last_persisted_dark_mode: bool,
+    /// UI language code as stored in the settings file (`None` = never
+    /// chosen → default 中文); the live language is `viewport_poc::i18n`.
+    language_setting: Option<String>,
+    /// Persisted GPU backend choice (`AppSettings::gpu_backend`); applied
+    /// at the next launch.
+    gpu_backend_setting: Option<String>,
+    /// egui_dock workspace layout (GUI optimisation round, item 3).
+    dock: ui::dock::DockUi,
+    /// Running background job (GUI optimisation round, item 4).
+    job: Option<ui::jobs::Job>,
+    /// Request replayed after the running analysis job succeeds.
+    job_followup: Option<ui::jobs::Followup>,
+    /// Last job failure (shown by the dialog that started it).
+    job_error: Option<(ui::jobs::JobKind, String)>,
+    /// Close requested while a job runs: the confirm dialog is up.
+    exit_job_dialog: bool,
+    /// The user chose "cancel and exit" — let the next close through.
+    exit_confirmed: bool,
+    /// View ▸ Render Quality dialog open.
+    render_quality_open: bool,
+    /// View ▸ View Options dialog open (view-options round).
+    view_options_open: bool,
+    /// Persisted view options (corner triad, origin axes, view cube / tabs,
+    /// perspective + perspective FOV).
+    view_prefs: viewport_poc::display::ViewPrefs,
     /// Last observed window size (points), captured each frame for persistence.
     window_size: Option<[f32; 2]>,
     /// Entity that was under the cursor when the viewport context menu opened
@@ -257,309 +148,65 @@ struct ViewportApp {
     /// Screen position where a rubber-band box-select drag began
     /// (a plain primary drag), or `None` when no box select is active.
     box_select_start: Option<egui::Pos2>,
-    /// Active node drag-to-move state, or `None` when no drag-move is active.
-    drag_move: Option<DragMoveState>,
-    /// Clipboard holding copied nodes and members for paste operations.
-    clipboard: Option<ClipboardData>,
-    /// User-defined named selections (groups).  In-memory only.
-    named_selections: Vec<(String, SelectionSet)>,
-    /// Transform dialog (translate / mirror / array), or `None` when closed.
-    transform_dialog: Option<TransformDialog>,
     /// Command Palette state (Phase 159-A, Ctrl+Shift+P); in-memory only.
     palette: ui::palette::PaletteState,
     /// Load-module view state: staging buffer for a new load case's name.
     new_case_name: String,
     /// Load-module view state: staging buffer for a new combination's name.
     new_combo_name: String,
-    /// Selected standard for auto-combination generation.
-    auto_combo_standard: viewport_poc::auto_combo::CombinationStandard,
-    /// Moving-load analysis state (lane members, vehicle axles, results).
-    moving_load: MovingLoadState,
-    /// Deformation animation state (play/pause, time, speed).
-    animation: AnimationState,
-    /// Normalised position [0, 1] along the selected member for section
-    /// stress inspection (0 = end i, 1 = end j).
-    stress_xi: f64,
-    /// Last stability check result (structured diagnostic, P12).
-    stability_check: Option<viewport_poc::model_check::StabilityReport>,
-    /// Auto lateral load (seismic / wind) generator state.
-    lateral_load: LateralLoadState,
-    /// User-selected steel design code override (`None` = auto-detect).
-    steel_design_code: Option<design_codes::DesignCode>,
     /// Combination currently open in the combination term editor.
     editing_combination: Option<viewport_poc::edit_model::LoadCaseId>,
     /// Staged combination terms `(case, factor)` for the term editor; the
     /// model is updated only when the user applies.
     combo_terms_buffer: Vec<(viewport_poc::edit_model::LoadCaseId, f64)>,
-    /// User-extensible material library (built-ins + user entries).  The user
-    /// entries are persisted in the settings file under the `"materials"` key.
-    materials: viewport_poc::materials::MaterialLibrary,
-    /// Library snapshot last written to disk (change detection for saving).
-    last_saved_materials: Option<viewport_poc::materials::MaterialLibrary>,
-    /// Four-view layout toggle (false = single viewport).
-    four_view: bool,
-    /// Active viewport index in four-view mode (0 = TL, 1 = TR, 2 = BL, 3 = BR).
-    active_viewport: usize,
-    /// Cameras for all 4 quadrants in four-view mode (index 0 = TL, etc.).
-    /// `cameras[active_viewport]` is kept in sync with `camera` each frame.
-    viewport_cameras: [Camera3D; 4],
-    /// User-saved named views (camera snapshots).
-    saved_views: Vec<viewport_poc::camera::NamedView>,
-    /// Last model-check report (`None` = dialog not shown).
-    model_check_report: Option<viewport_poc::model_check::ModelCheckReport>,
-    /// Entity currently under the cursor (hover highlight), reset to `None`
-    /// when the pointer leaves the viewport or no entity is hit.
-    hovered_entity: SelectionState,
-    /// Active measurement tool mode (P31).
-    measure_mode: MeasureMode,
-    /// Interactive node-insertion mode (P3-16).  When active, viewport clicks
-    /// create a node at the snapped or grid-plane position.
-    insert_node_mode: bool,
-    /// Staging points for the in-progress measurement.
-    measure_staging: Vec<[f64; 3]>,
-    /// Persistent measurement annotations displayed in the viewport.
-    measure_annotations: Vec<MeasureAnnotation>,
-    /// Snap settings — which kinds are active (P33).
-    snap_settings: SnapSettings,
-    /// Snap point currently under the cursor, updated each frame during hover
-    /// (P33).  `None` when snapping is disabled or no target is within range.
-    active_snap: Option<SnapTarget>,
-}
-
-/// State for the moving-load (vehicle envelope) analysis panel.
-#[derive(Clone)]
-struct MovingLoadState {
-    /// Lane member indices selected by the user (model order).
-    lane_members: Vec<usize>,
-    /// Vehicle axles as `(offset_m, magnitude_N)` pairs.
-    axles: Vec<(f64, f64)>,
-    /// Sampling step along the lane [m].
-    step: f64,
-    /// Gravity direction `[dx, dy, dz]`, default `[0, 0, -1]` (downward).
-    direction: [f64; 3],
-    /// Last envelope result: `(position_m, value)` samples.
-    envelope: Vec<(f64, f64)>,
-    /// Envelope min and max.
-    min_max: Option<(f64, f64, f64, f64)>,
-    /// Response function for the envelope / influence line.
-    response_function: ResponseFunction,
-    /// Last influence-line result: `(position_m, value)` samples.
-    influence_line: Vec<(f64, f64)>,
-    /// Influence-line min and max.
-    influence_min_max: Option<(f64, f64, f64, f64)>,
-    /// Companion uniform lane load [N/m] from the selected preset, or `None`.
-    uniform_load: Option<f64>,
-    /// Currently selected vehicle preset, or `None` for a custom vehicle.
-    vehicle_preset: Option<structural_analysis::VehiclePreset>,
-}
-
-/// Response quantity for the moving-load envelope / influence line.
-#[derive(Clone, Copy, PartialEq)]
-enum ResponseFunction {
-    /// Maximum nodal displacement magnitude across all nodes.
-    MaxDisplacement,
-    /// Maximum X-direction displacement.
-    MaxDispX,
-    /// Maximum Y-direction displacement.
-    MaxDispY,
-    /// Maximum Z-direction displacement.
-    MaxDispZ,
-    /// Maximum bending moment My at midspan of the first lane member.
-    MaxMomentY,
-    /// Maximum bending moment Mz at midspan of the first lane member.
-    MaxMomentZ,
-    /// Maximum axial force in the first lane member.
-    MaxAxialForce,
-}
-
-impl ResponseFunction {
-    fn label(self) -> &'static str {
-        match self {
-            Self::MaxDisplacement => "Max displacement magnitude",
-            Self::MaxDispX => "Max displacement X",
-            Self::MaxDispY => "Max displacement Y",
-            Self::MaxDispZ => "Max displacement Z",
-            Self::MaxMomentY => "Max moment My (lane member 1)",
-            Self::MaxMomentZ => "Max moment Mz (lane member 1)",
-            Self::MaxAxialForce => "Max axial force (lane member 1)",
-        }
-    }
-
-    const ALL: [ResponseFunction; 7] = [
-        ResponseFunction::MaxDisplacement,
-        ResponseFunction::MaxDispX,
-        ResponseFunction::MaxDispY,
-        ResponseFunction::MaxDispZ,
-        ResponseFunction::MaxMomentY,
-        ResponseFunction::MaxMomentZ,
-        ResponseFunction::MaxAxialForce,
-    ];
-}
-
-impl Default for MovingLoadState {
-    fn default() -> Self {
-        Self {
-            lane_members: Vec::new(),
-            axles: vec![(0.0, 100e3), (4.5, 100e3)],
-            step: 0.5,
-            direction: [0.0, 0.0, -1.0],
-            envelope: Vec::new(),
-            min_max: None,
-            response_function: ResponseFunction::MaxDisplacement,
-            influence_line: Vec::new(),
-            influence_min_max: None,
-            uniform_load: None,
-            vehicle_preset: None,
-        }
-    }
-}
-
-/// Animation playback mode — determines how the animation factor evolves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum AnimationMode {
-    /// Triangular wave [0, 1] for static deformation animation.
-    #[default]
-    Deformation,
-    /// Sinusoidal wave [-1, 1] for modal mode-shape oscillation.
-    Modal,
-    /// Step-through for time-history response playback.
-    TimeHistory,
-}
-
-/// Deformation animation state for the viewport.
-#[derive(Clone)]
-struct AnimationState {
-    /// Whether animation is currently playing.
-    playing: bool,
-    /// Accumulated animation time [s].
-    time: f64,
-    /// Animation cycle period [s] — one full cycle.
-    period: f64,
-    /// Animation playback mode.
-    mode: AnimationMode,
-    /// Last mode auto-detected from the analysis kind.  Used to avoid
-    /// overriding a user's manual mode choice every frame.
-    last_detected: AnimationMode,
-    /// Manually selected time-history step (scrub/seek).  `None` = use
-    /// automatic playback position.  Cleared on Play.
-    manual_th_step: Option<usize>,
-}
-
-impl Default for AnimationState {
-    fn default() -> Self {
-        Self {
-            playing: false,
-            time: 0.0,
-            period: 3.0,
-            mode: AnimationMode::Deformation,
-            last_detected: AnimationMode::Deformation,
-            manual_th_step: None,
-        }
-    }
-}
-
-impl AnimationState {
-    /// Advance the animation by `dt` seconds.
-    fn advance(&mut self, dt: f64) {
-        if self.playing {
-            self.time += dt;
-            if self.time > self.period {
-                self.time -= self.period;
-            }
-            if self.mode == AnimationMode::TimeHistory {
-                self.manual_th_step = None;
-            }
-        }
-    }
-
-    /// Current animation factor.
-    ///
-    /// * `Deformation` — triangular wave [0, 1] (0 → 1 → 0).
-    /// * `Modal` — sinusoidal wave [-1, 1] (full oscillation).
-    /// * `TimeHistory` — always 1.0 (the displacement field itself changes
-    ///   per step; see [`th_step`](Self::th_step)).
-    fn factor(&self) -> f64 {
-        if !self.playing {
-            return 1.0;
-        }
-        let phase = self.time / self.period;
-        match self.mode {
-            AnimationMode::Deformation => {
-                if phase < 0.5 {
-                    2.0 * phase
-                } else {
-                    2.0 * (1.0 - phase)
-                }
-            }
-            AnimationMode::Modal => (2.0 * std::f64::consts::PI * phase).sin(),
-            AnimationMode::TimeHistory => 1.0,
-        }
-    }
-
-    /// Current time-history step index for `TimeHistory` mode.
-    ///
-    /// Returns `None` for non-TH modes or when `n_steps == 0`.
-    fn th_step(&self, n_steps: usize) -> Option<usize> {
-        if n_steps == 0 || self.mode != AnimationMode::TimeHistory {
-            return None;
-        }
-        if let Some(manual) = self.manual_th_step {
-            return Some(manual.min(n_steps - 1));
-        }
-        if !self.playing {
-            return Some(0);
-        }
-        let phase = self.time / self.period;
-        let idx = (phase * n_steps as f64).floor() as usize;
-        Some(idx.min(n_steps - 1))
-    }
-}
-
-/// Auto lateral load (seismic / wind) generator state.
-#[derive(Clone)]
-struct LateralLoadState {
-    /// `true` = seismic, `false` = wind.
-    seismic: bool,
-    /// Story table: (height [m], weight [N]).
-    stories: Vec<(f64, f64)>,
-    // Seismic parameters.
-    period: f64,
-    importance_factor: f64,
-    response_modification: f64,
-    sds: f64,
-    sd1: f64,
-    alpha1: f64,
-    /// `true` = GB 50011, `false` = ASCE 7.
-    use_gb_code: bool,
-    // Wind parameters.
-    basic_speed: f64,
-    air_density: f64,
-    shape_coefficient: f64,
-    /// Lateral direction: `true` = X, `false` = Y.
-    dir_x: bool,
-    /// `true` = create a new load case for the generated forces.
-    create_new_case: bool,
-}
-
-impl Default for LateralLoadState {
-    fn default() -> Self {
-        Self {
-            seismic: true,
-            stories: vec![(3.0, 1.0e6), (6.0, 1.0e6)],
-            period: 0.4,
-            importance_factor: 1.0,
-            response_modification: 8.0,
-            sds: 1.0,
-            sd1: 0.4,
-            alpha1: 0.08,
-            use_gb_code: false,
-            basic_speed: 30.0,
-            air_density: 1.225,
-            shape_coefficient: 1.3,
-            dir_x: true,
-            create_new_case: true,
-        }
-    }
+    /// Active MIDAS Civil NX ribbon tab (index into `ui::nx::registry::TABS`).
+    nx_tab: usize,
+    /// Active mode (Load Type / Result Type) of the current ribbon tab.
+    nx_mode: usize,
+    /// Placeholder shown in the "Not implemented" dialog; `None` = closed.
+    nx_placeholder: Option<ui::nx::ribbon::PlaceholderInfo>,
+    /// Active Tree Menu tab of the left panel.
+    tree_tab: ui::nx::panes::TreeTab,
+    /// Table shown in the bottom dock's Table window.
+    table_kind: ui::nx::panes::TableKind,
+    /// Show the pre-Civil-NX chrome (menu bar + module strip) instead of the
+    /// Civil NX ribbon.  In-memory only.
+    classic_chrome: bool,
+    /// Civil NX P2 windows (unit system, UCS, modeling ops, query, table edit).
+    p2: ui::nx::p2::P2State,
+    /// Civil NX P3 windows (material, section, tapered group, assign).
+    p3: ui::nx::p3::P3State,
+    /// Civil NX P4 Boundary windows.
+    p4: ui::nx::p4::P4State,
+    /// Civil NX P5 Load windows.
+    p5: ui::nx::p5::P5State,
+    /// Civil NX P6 dynamic / stability windows.
+    p6: ui::nx::p6::P6State,
+    /// Civil NX P7 moving-load windows and viewport overlays.
+    p7: ui::nx::p7::P7State,
+    /// Civil NX P8 construction-stage / tendon windows and overlays.
+    p8: ui::nx::p8::P8State,
+    /// Civil NX P9 PSC design windows, results and the ratio map.
+    p9: ui::nx::p9::P9State,
+    /// Civil NX P10 cable / cable-bridge windows and the cable force overlay.
+    p10: ui::nx::p10::P10State,
+    p10b: ui::nx::p10b::P10bState,
+    /// Structure tab: general-structure wizards.
+    general: ui::nx::general::GenState,
+    /// Plate dialogs.
+    plates_ui: ui::nx::plate::PlateState,
+    /// Selection tools (polygon / by number / property / plane) and the
+    /// plate inspector buffer (interaction & selection round).
+    select_ui: ui::nx::select::SelectUi,
+    batch: ui::nx::batch::BatchUi,
+    /// Snap, point picking, zoom window, view history, named views and
+    /// Select Previous (snap & views round).
+    snapview: ui::nx::snapview::SnapViewUi,
+    /// Stage slider, C.S. view options, hover values, legend dialog
+    /// (results & construction-stage display round).
+    results_view: ui::nx::results_view::ResultsViewUi,
+    /// Persisted snap settings (`AppSettings::snap`).
+    snap_prefs: structural_model::snap::SnapPrefs,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -570,276 +217,6 @@ enum PendingAction {
     Open,
     Clear,
     LoadPreset(model::PresetModel),
-}
-
-/// State for an in-progress drag-to-move node operation.
-#[derive(Clone, Copy)]
-struct DragMoveState {
-    /// The node being dragged.
-    node_id: viewport_poc::edit_model::NodeId,
-    /// The work-plane normal (camera forward at drag start), used to
-    /// convert screen movement back to 3D.
-    plane_normal: [f64; 3],
-    /// The work-plane point (node position at drag start).
-    plane_point: [f64; 3],
-}
-
-/// Clipboard data for copy/paste of nodes and members.
-#[derive(Clone)]
-struct ClipboardData {
-    /// Copied nodes as (position, original-id).
-    nodes: Vec<([f64; 3], viewport_poc::edit_model::NodeId)>,
-    /// Copied members with full property data.
-    members: Vec<CopiedMember>,
-    /// Centroid of the copied selection (subtracted so paste is relative).
-    centroid: [f64; 3],
-}
-
-/// A member's property snapshot for clipboard / transform operations.
-#[derive(Clone)]
-struct CopiedMember {
-    node_i: viewport_poc::edit_model::NodeId,
-    node_j: viewport_poc::edit_model::NodeId,
-    ref_vec: [f64; 3],
-    section: structural_analysis::FrameSection3D,
-    density: f64,
-    releases: [bool; 12],
-    section_id: Option<structural_model::SectionId>,
-    material_id: Option<structural_model::MaterialId>,
-}
-
-/// Mirror operation mode.
-#[derive(Clone, Copy, PartialEq)]
-enum MirrorMode {
-    /// Move selected nodes to their mirrored positions.
-    InPlace,
-    /// Create mirrored copies, keeping the originals.
-    Copy,
-}
-
-/// Transform dialog state (translate / mirror / linear array / rotate / scale / polar array).
-enum TransformDialog {
-    /// Translate selection by (dx, dy, dz).
-    Translate { dx: f64, dy: f64, dz: f64 },
-    /// Mirror about a plane.
-    Mirror {
-        axis: MirrorAxis,
-        mode: MirrorMode,
-        custom: bool,
-        px: f64,
-        py: f64,
-        pz: f64,
-        nx: f64,
-        ny: f64,
-        nz: f64,
-    },
-    /// Linear array: `count` copies at (dx, dy, dz) spacing.
-    Array {
-        count: usize,
-        dx: f64,
-        dy: f64,
-        dz: f64,
-    },
-    /// Rotate selection by `angle_deg` about `axis`.
-    Rotate {
-        axis: RotateAxis,
-        angle_deg: f64,
-        mode: MirrorMode,
-        custom: bool,
-        px: f64,
-        py: f64,
-        pz: f64,
-        ax: f64,
-        ay: f64,
-        az: f64,
-    },
-    /// Scale selection by (sx, sy, sz) about a center point.
-    Scale {
-        sx: f64,
-        sy: f64,
-        sz: f64,
-        custom_center: bool,
-        cx: f64,
-        cy: f64,
-        cz: f64,
-    },
-    /// Polar array: `count` copies rotated about `axis` through `total_deg`.
-    PolarArray {
-        count: usize,
-        axis: RotateAxis,
-        total_deg: f64,
-    },
-    /// Divide selected members into `n` segments.
-    Divide { n: usize },
-    /// Merge coincident nodes within `tolerance`.
-    Merge { tolerance: f64 },
-    /// Save the current selection as a named set.
-    SaveSelection { name: String },
-    /// Renumber nodes sorted by a coordinate axis.
-    Renumber { axis: RenumberAxis },
-    /// Align selected nodes to a plane perpendicular to `axis` at `value`.
-    Align { axis: AlignAxis, value: f64 },
-    /// Convert selected members to a structural type via end releases.
-    ConvertElement { kind: ElementKind },
-    /// Generate a line of nodes and members between two points.
-    LineMesh {
-        x0: f64,
-        y0: f64,
-        z0: f64,
-        x1: f64,
-        y1: f64,
-        z1: f64,
-        n: usize,
-    },
-    /// Generate a rectangular grid of nodes and members in the XY plane.
-    GridMesh {
-        x0: f64,
-        y0: f64,
-        z0: f64,
-        dx: f64,
-        dy: f64,
-        nx: usize,
-        ny: usize,
-    },
-    /// Generate nodes and members along a circular arc in the XY plane.
-    ArcMesh {
-        cx: f64,
-        cy: f64,
-        cz: f64,
-        radius: f64,
-        start_deg: f64,
-        end_deg: f64,
-        n: usize,
-    },
-}
-
-/// Axis for node renumbering (sort by this coordinate).
-#[derive(Clone, Copy, PartialEq)]
-enum RenumberAxis {
-    X,
-    Y,
-    Z,
-}
-
-impl RenumberAxis {
-    fn label(self) -> &'static str {
-        match self {
-            Self::X => "X",
-            Self::Y => "Y",
-            Self::Z => "Z",
-        }
-    }
-
-    const ALL: [RenumberAxis; 3] = [RenumberAxis::X, RenumberAxis::Y, RenumberAxis::Z];
-}
-
-/// Axis for node alignment (project onto the plane perpendicular to this axis).
-#[derive(Clone, Copy, PartialEq)]
-enum AlignAxis {
-    X,
-    Y,
-    Z,
-}
-
-impl AlignAxis {
-    fn label(self) -> &'static str {
-        match self {
-            Self::X => "X",
-            Self::Y => "Y",
-            Self::Z => "Z",
-        }
-    }
-
-    const ALL: [AlignAxis; 3] = [AlignAxis::X, AlignAxis::Y, AlignAxis::Z];
-}
-
-/// Structural element type for end-release conversion.
-#[derive(Clone, Copy, PartialEq)]
-enum ElementKind {
-    /// Fully rigid frame (no releases).
-    Frame,
-    /// Truss: release all rotations at both ends.
-    Truss,
-    /// Pin-pin: release bending rotations at both ends, keep torsion.
-    PinPin,
-    /// Pin at end i, fixed at end j.
-    PinFixed,
-    /// Fixed at end i, pin at end j.
-    FixedPin,
-}
-
-impl ElementKind {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Frame => "Frame (rigid)",
-            Self::Truss => "Truss",
-            Self::PinPin => "Pin-Pin",
-            Self::PinFixed => "Pin-Fixed",
-            Self::FixedPin => "Fixed-Pin",
-        }
-    }
-
-    const ALL: [ElementKind; 5] = [
-        ElementKind::Frame,
-        ElementKind::Truss,
-        ElementKind::PinPin,
-        ElementKind::PinFixed,
-        ElementKind::FixedPin,
-    ];
-
-    /// The 12-component end-release pattern `(ux_i, uy_i, uz_i, rx_i, ry_i, rz_i,
-    /// ux_j, uy_j, uz_j, rx_j, ry_j, rz_j)`.
-    fn releases(self) -> [bool; 12] {
-        match self {
-            Self::Frame => [false; 12],
-            Self::Truss => [
-                false, false, false, true, true, true, false, false, false, true, true, true,
-            ],
-            Self::PinPin => [
-                false, false, false, false, true, true, false, false, false, false, true, true,
-            ],
-            Self::PinFixed => [
-                false, false, false, false, true, true, false, false, false, false, false, false,
-            ],
-            Self::FixedPin => [
-                false, false, false, false, false, false, false, false, false, false, true, true,
-            ],
-        }
-    }
-}
-
-/// Rotation axis selection.
-#[derive(Clone, Copy, PartialEq)]
-enum RotateAxis {
-    /// About the X axis.
-    X,
-    /// About the Y axis.
-    Y,
-    /// About the Z axis.
-    Z,
-}
-
-impl RotateAxis {
-    fn label(self) -> &'static str {
-        match self {
-            Self::X => "X",
-            Self::Y => "Y",
-            Self::Z => "Z",
-        }
-    }
-
-    const ALL: [RotateAxis; 3] = [RotateAxis::X, RotateAxis::Y, RotateAxis::Z];
-}
-
-/// Mirror plane axis selection.
-#[derive(Clone, Copy, PartialEq)]
-enum MirrorAxis {
-    /// Mirror about the YZ plane (flip X).
-    Yz,
-    /// Mirror about the XZ plane (flip Y).
-    Xz,
-    /// Mirror about the XY plane (flip Z).
-    Xy,
 }
 
 /// Temporary buffer for member property editing.
@@ -863,13 +240,6 @@ struct MemberEditBuffer {
     load_qy: f64,
     load_qz: f64,
     point_loads: Vec<MemberPointLoad3D>,
-    temp_delta_t: f64,
-    temp_grad_y: f64,
-    temp_grad_z: f64,
-    trap_qy_i: f64,
-    trap_qy_j: f64,
-    trap_qz_i: f64,
-    trap_qz_j: f64,
 }
 
 impl Default for MemberEditBuffer {
@@ -889,13 +259,6 @@ impl Default for MemberEditBuffer {
             load_qy: 0.0,
             load_qz: 0.0,
             point_loads: Vec::new(),
-            temp_delta_t: 0.0,
-            temp_grad_y: 0.0,
-            temp_grad_z: 0.0,
-            trap_qy_i: 0.0,
-            trap_qy_j: 0.0,
-            trap_qz_i: 0.0,
-            trap_qz_j: 0.0,
         }
     }
 }
@@ -956,24 +319,6 @@ enum BoundaryPopup {
         fz: f64,
         error: Option<String>,
     },
-    /// Elastic link (spring) between two nodes: six local-axis stiffnesses
-    /// plus the orientation reference vector.
-    ElasticLink {
-        node_i: NodeId,
-        node_j: NodeId,
-        anchor: egui::Pos2,
-        stiffness: SpringStiffness,
-        ref_vec: [f64; 3],
-        error: Option<String>,
-    },
-    /// Rigid master–slave link: the slave node's 6 DOFs are fully tied to the
-    /// master's through the rigid-body transformation.
-    RigidLink {
-        master: NodeId,
-        slave: NodeId,
-        anchor: egui::Pos2,
-        error: Option<String>,
-    },
 }
 
 impl BoundaryPopup {
@@ -982,9 +327,7 @@ impl BoundaryPopup {
         match self {
             BoundaryPopup::Support { anchor, .. }
             | BoundaryPopup::NodeLoad { anchor, .. }
-            | BoundaryPopup::MemLoad { anchor, .. }
-            | BoundaryPopup::ElasticLink { anchor, .. }
-            | BoundaryPopup::RigidLink { anchor, .. } => *anchor,
+            | BoundaryPopup::MemLoad { anchor, .. } => *anchor,
         }
     }
 
@@ -993,9 +336,7 @@ impl BoundaryPopup {
         match self {
             BoundaryPopup::Support { error, .. }
             | BoundaryPopup::NodeLoad { error, .. }
-            | BoundaryPopup::MemLoad { error, .. }
-            | BoundaryPopup::ElasticLink { error, .. }
-            | BoundaryPopup::RigidLink { error, .. } => error.as_deref(),
+            | BoundaryPopup::MemLoad { error, .. } => error.as_deref(),
         }
     }
 
@@ -1004,86 +345,31 @@ impl BoundaryPopup {
         match self {
             BoundaryPopup::Support { error, .. }
             | BoundaryPopup::NodeLoad { error, .. }
-            | BoundaryPopup::MemLoad { error, .. }
-            | BoundaryPopup::ElasticLink { error, .. }
-            | BoundaryPopup::RigidLink { error, .. } => *error = Some(msg),
+            | BoundaryPopup::MemLoad { error, .. } => *error = Some(msg),
         }
     }
 }
 
-/// Model-check report dialog (P25b).
-fn show_model_check_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
-    let Some(report) = &app.model_check_report else {
-        return;
-    };
-    let mut open = true;
-    egui::Window::new("Model Check")
-        .open(&mut open)
-        .resizable(false)
-        .collapsible(false)
-        .default_width(420.0)
-        .show(ctx, |ui| {
-            use viewport_poc::model_check::CheckStatus;
-            let fails = report.fail_count();
-            let warns = report.warning_count();
-            if fails == 0 && warns == 0 {
-                ui.label(
-                    egui::RichText::new("\u{2713} All checks passed")
-                        .color(egui::Color32::from_rgb(80, 200, 80)),
-                );
-            } else {
-                if fails > 0 {
-                    ui.label(
-                        egui::RichText::new(format!("\u{2717} {fails} check(s) failed"))
-                            .color(egui::Color32::from_rgb(220, 80, 80)),
-                    );
-                }
-                if warns > 0 {
-                    ui.label(
-                        egui::RichText::new(format!("\u{26a0} {warns} warning(s)"))
-                            .color(egui::Color32::from_rgb(220, 180, 40)),
-                    );
-                }
-            }
-            ui.separator();
-            egui::Grid::new("model_check_grid")
-                .num_columns(3)
-                .striped(true)
-                .show(ui, |ui| {
-                    for r in &report.results {
-                        let (icon, color) = match r.status {
-                            CheckStatus::Pass => ("\u{2713}", egui::Color32::from_rgb(80, 200, 80)),
-                            CheckStatus::Warning => ("\u{26a0}", egui::Color32::from_rgb(220, 180, 40)),
-                            CheckStatus::Fail => ("\u{2717}", egui::Color32::from_rgb(220, 80, 80)),
-                        };
-                        ui.label(egui::RichText::new(icon).color(color));
-                        ui.label(&r.name);
-                        ui.label(&r.detail);
-                        ui.end_row();
-                    }
-                });
-        });
-    if !open {
-        app.model_check_report = None;
-    }
-}
-
 impl eframe::App for ViewportApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
+        let _frame_timer = ui::frametime::FrameTimer::start();
+        if ui::frametime::continuous() {
+            ctx.request_repaint();
+            // SP_SPIN=1: orbit the camera a little every frame (frame-time
+            // benchmark of camera-only redraws).
+            if ui::frametime::spin() {
+                self.camera.orbit(0.01, 0.0);
+            }
+        }
         ui::theme::apply_theme(ctx, self.dark_mode);
-
-        // Fit the window to the monitor it opened on, once.  eframe only clamps
-        // the initial size to the *largest* connected monitor, so on a small
-        // high-DPI (or multi-monitor) setup a size that fits a large screen can
-        // still open here with the status line / inspector off-screen.
-        ui::layout::fit_window_to_monitor(ctx, MIN_INNER_SIZE, WINDOW_FIT_MARGIN);
 
         // Keep the legacy single-entity projection in lock-step with the
         // authoritative multi-selection (see `ViewportApp::set_selection`).
         self.selection = self.selected.primary();
 
         // Capture the current window size (cheap) so it can be persisted.
-        let size = ctx.input(|i| i.screen_rect().size());
+        let size = ctx.input(|i| i.content_rect().size());
         self.window_size = Some([size.x, size.y]);
 
         // Phase P7-3 C1: Ctrl+Shift+S captures the viewport.  Handled here
@@ -1107,71 +393,69 @@ impl eframe::App for ViewportApp {
         }
 
         self.handle_shortcuts(ctx);
-
-        // Auto-detect animation mode from the current analysis kind, but
-        // only override the user's manual choice when the detected mode
-        // actually changes (e.g. switching from Modal to Static).
-        let detected_mode = match self.project.analysis_kind() {
-            viewport_poc::app_state::AnalysisKind::Modal => AnimationMode::Modal,
-            viewport_poc::app_state::AnalysisKind::TimeHistory => AnimationMode::TimeHistory,
-            _ => AnimationMode::Deformation,
-        };
-        if detected_mode != self.animation.last_detected {
-            self.animation.last_detected = detected_mode;
-            self.animation.mode = detected_mode;
-            if detected_mode == AnimationMode::TimeHistory {
-                if let Some(th) = self.project.time_history_result() {
-                    self.animation.period = th.total_time.max(0.1);
-                }
-            }
+        // Collect a finished background job (item 4).
+        self.poll_job(ctx);
+        // Model editing is locked while a job runs; publish the state so
+        // the dialogs (which only see `&Context`) can grey themselves out.
+        ui::jobs::publish_lock(ctx, self.edit_locked());
+        // Closing the window while a job runs asks first.
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.job_running()
+            && !self.exit_confirmed
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.exit_job_dialog = true;
         }
 
-        // Advance the deformation animation and request repaint while playing.
-        let dt = ctx.input(|i| i.unstable_dt);
-        self.animation.advance(dt as f64);
-        self.display.animation_factor = self.animation.factor();
-        if self.animation.playing {
-            ctx.request_repaint();
+        // ── Top: title bar + menu bar + module strip ────────────────────
+        ui::titlebar::show_title_bar(self, root);
+        if self.classic_chrome {
+            ui::menu::show_menu_bar(self, root);
+            ui::module::show_module_tabs(self, root);
+        } else {
+            // MIDAS Civil NX shell: File button + ribbon tabs / panels.
+            ui::nx::ribbon::show_ribbon(self, root);
         }
-
-        // ── Top: the single toolbar (title + menus + modules + chrome) ────
-        ui::titlebar::show_title_bar(self, ctx);
 
         // ── Bottom: full-width status line (outside the main workspace) ──
         // Added *before* the side panels so it spans the whole window width;
         // the main workspace (left + centre + right) is laid out above it.
-        ui::status::show_status_line(self, ctx);
+        ui::status::show_status_line(self, root);
 
-        // ── Command Line (MIDAS Gen NX) ─────────────────────────────────
-        // A persistent input line sits just above the status bar; type a
-        // command and press Enter.  Reuses the palette's matcher + the single
-        // execution path.
-        ui::command_line::show_command_line(self, ctx);
-
-        // ── Left: model browser tree ────────────────────────────────────
-        ui::tree::show_model_tree(self, ctx);
-
-        // ── Right: module-dependent inspector ───────────────────────────
-        ui::inspector::show_inspector(self, ctx);
+        // Debug-only dialog sweep (NX_SWEEP=<dir>; polish round, item 8).
+        #[cfg(debug_assertions)]
+        ui::sweep::step(self, ctx);
 
         // ── Modal dialogs ───────────────────────────────────────────────
         ui::dialogs::show_unsaved_dialog(self, ctx);
-        ui::units::show_units_dialog(self, ctx);
-        show_model_check_dialog(self, ctx);
+        ui::dialogs::show_exit_while_running_dialog(self, ctx);
+        ui::nx::ribbon::show_placeholder_dialog(self, ctx);
+        ui::nx::p2::show_windows(self, ctx);
+        ui::nx::p3::show_windows(self, ctx);
+        ui::nx::p4::show_windows(self, ctx);
+        ui::nx::p5::show_windows(self, ctx);
+        ui::nx::p6::show_windows(self, ctx);
+        ui::nx::p7::show_windows(self, ctx);
+        ui::nx::p8::show_windows(self, ctx);
+        ui::nx::p9::show_windows(self, ctx);
+        ui::nx::p10::show_windows(self, ctx);
+        ui::nx::p10b::show_windows(self, ctx);
+        ui::nx::general::show_windows(self, ctx);
+        ui::nx::plate::show_windows(self, ctx);
+        ui::nx::select::show_windows(self, ctx);
+        ui::nx::batch::show_windows(self, ctx);
+        ui::nx::snapview::show_windows(self, ctx);
+        ui::nx::results_view::show_windows(self, ctx);
+        ui::quality::show_window(self, ctx);
+        ui::view_options::show_window(self, ctx);
 
-        // ── Properties (特性) property dialogs ───────────────────────────
-        // Opened from the Properties dropdown (or the command palette); their
-        // editor state lives in egui's data map, so the app field list and the
-        // centre-scoped dock stay untouched (the same pattern as the
-        // calculator window below).
-        ui::dialogs::show_material_property_dialog(self, ctx);
-        ui::dialogs::show_section_property_dialog(self, ctx);
-
-        // ── Centre: active module content + centre-scoped dock ───────────
-        // Must be last: the root `CentralPanel` claims the remaining region
-        // (the centre workspace), inside which the module's content and the
-        // output dock are laid out with nested `show_inside` panels.
-        ui::workspace::show_center_workspace(self, ctx);
+        // ── Docked workspace (GUI optimisation round, item 3) ───────────
+        // Tree / workspace / inspector / output / table (and docked dialogs)
+        // are egui_dock tabs in the remaining central region.  Must be last:
+        // the root `CentralPanel` claims what the bars above left over.
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(ctx.global_style().visuals.panel_fill))
+            .show(root, |ui| ui::dock::show(self, ui));
 
         // ── Custom window chrome: resize grips (undecorated window) ─────
         // With the OS decorations off there are no native resize borders, so
@@ -1186,20 +470,6 @@ impl eframe::App for ViewportApp {
         // ── Boundary quick-add popup (floats over the viewport) ─────────
         ui::viewport::show_boundary_popup(self, ctx);
 
-        // ── Transform dialog (translate / mirror / array) ───────────────
-        ui::viewport::show_transform_dialog(self, ctx);
-
-        // ── Custom section property calculator window (Tools) ───────────
-        // An independent floating window (opened from the Tools module or the
-        // command palette); its editor state lives in egui's data map, so the
-        // centre-scoped dock and the `ViewportApp` field list stay untouched.
-        ui::calculator::show_calculator(self, ctx);
-
-        // ── Task Pane: floating Table Window (MIDAS Gen NX) ─────────────
-        // Opened from the Tree Menu's Tables Tree; its state lives in egui's
-        // data map, so the `ViewportApp` field list stays untouched.
-        ui::table_window::show_table_window(self, ctx);
-
         // ── Command Palette (Phase 159-A; modal overlay, Ctrl+Shift+P) ───
         ui::palette::show(self, ctx);
 
@@ -1209,28 +479,22 @@ impl eframe::App for ViewportApp {
         // agnostic — see `ui::screenshot`) and delivered as
         // `Event::Screenshot` on a later frame.  Drain every pending reply
         // and write each to disk, surfacing the full path in the dock.
-        let shots: Vec<std::sync::Arc<egui::ColorImage>> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                    _ => None,
-                })
-                .collect()
-        });
+        let shots = ui::screenshot::take_pending();
         for image in &shots {
             match ui::screenshot::save(image) {
                 Ok(path) => {
-                    self.messages.push(AppMessage::info(format!(
+                    self.messages.push(AppMessage::info(trf!(
                         "Viewport screenshot saved to {}",
+                        "视口截图已保存到 {}",
                         path.display()
                     )));
                     // Make sure the path is seen even when the dock sits on
                     // another tab (the screenshot note is informational).
                     self.bottom_tab = BottomTab::SolverLog;
                 }
-                Err(e) => self.messages.push(AppMessage::error(format!(
-                    "Viewport screenshot failed: {e}"
+                Err(e) => self.messages.push(AppMessage::error(trf!(
+                    "Viewport screenshot failed: {e}",
+                    "视口截图失败：{e}"
                 ))),
             }
         }
@@ -1255,26 +519,36 @@ impl eframe::App for ViewportApp {
         // Phase 159-D: also persist the right-panel mode (pure view state
         // carried on the same additive layout preset).
         layout.right_panel_mode = Some(self.right_panel_mode.index());
-        // MIDAS Gen NX operation model: also persist the active Tree-Menu tab.
-        layout.left_tree_tab = Some(self.left_tree_tab.index());
         if closing || Some(layout) != ui::layout::last_saved(ctx) {
             // Record the attempted value either way so a permanently failing
             // save does not retry (and re-warn) on every subsequent frame —
             // the same policy as `persist_settings`.
             ui::layout::set_last_saved(ctx, layout);
             if let Err(e) = persistence::save_layout(&self.settings_path, &layout) {
-                self.messages
-                    .push(AppMessage::warning(format!("Could not save layout: {e}")));
+                self.messages.push(AppMessage::warning(trf!(
+                    "Could not save layout: {e}",
+                    "无法保存布局：{e}"
+                )));
             }
         }
-
-        // ── Persist the user material library ───────────────────────────
-        // Stored under the additive `"materials"` key of the same settings
-        // file; saved whenever it changes and on exit.
-        if closing || self.last_saved_materials.as_ref() != Some(&self.materials) {
-            self.persist_materials();
-        }
     }
+}
+
+/// Whether wgpu can find any adapter with eframe's default backend set
+/// (`WGPU_BACKEND` env or primary + GL).
+fn wgpu_adapter_available() -> bool {
+    use eframe::egui_wgpu::wgpu;
+    let backends =
+        wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL);
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapters = pollster::block_on(instance.enumerate_adapters(backends));
+    if adapters.is_empty() {
+        eprintln!("[viewport-poc] no wgpu adapter for {backends:?}; using glow.");
+    }
+    !adapters.is_empty()
 }
 
 // ── Entry point ─────────────────────────────────────────────────────────
@@ -1294,6 +568,42 @@ fn main() -> eframe::Result {
         })
         .unwrap_or([1200.0, 800.0]);
 
+    // GUI optimisation round: the GPU backend (wgpu by default — DX12 on
+    // Windows — or the OpenGL fallback) is picked here, before the window
+    // exists, from the persisted setting (or the SP_RENDERER override).  A
+    // machine without any usable wgpu adapter falls back to glow up front,
+    // because winit cannot recreate its event loop for a second attempt.
+    let requested = ui::gl_renderer::GpuBackend::from_code(
+        std::env::var("SP_RENDERER")
+            .ok()
+            .as_deref()
+            .or(settings.gpu_backend.as_deref()),
+    );
+    // Render quality (persisted; SP_QUALITY=legacy reproduces the look
+    // before the render-quality step for comparisons).
+    // SP_QUALITY=legacy | ssao (defaults + SSAO) | max (+ SSAO, 8× MSAA).
+    viewport_poc::display::set_quality(match std::env::var("SP_QUALITY").as_deref() {
+        Ok("legacy") => viewport_poc::display::RenderQuality::legacy(),
+        Ok("ssao") => viewport_poc::display::RenderQuality {
+            ssao: true,
+            ..Default::default()
+        },
+        Ok("max") => viewport_poc::display::RenderQuality {
+            ssao: true,
+            msaa: 8,
+            ..Default::default()
+        },
+        _ => settings.render,
+    });
+    let mut backend_note: Option<String> = None;
+    let backend = if requested == ui::gl_renderer::GpuBackend::Wgpu && !wgpu_adapter_available() {
+        backend_note =
+            Some(tr("No wgpu adapter found; using the OpenGL (glow) backend.").to_string());
+        ui::gl_renderer::GpuBackend::Glow
+    } else {
+        requested
+    };
+
     // Zed-style custom window chrome: an undecorated (borderless) window whose
     // title bar and resize grips the app draws itself (`ui::titlebar`).  The
     // title string is unchanged — it is still what the taskbar / OS show — and
@@ -1304,16 +614,35 @@ fn main() -> eframe::Result {
             .with_min_inner_size(MIN_INNER_SIZE)
             .with_decorations(false)
             .with_title(WINDOW_TITLE),
+        // Request the adapter-specific format features (8× MSAA) when the
+        // adapter offers them; otherwise egui-wgpu's default device.
+        wgpu_options: {
+            let mut o = eframe::egui_wgpu::WgpuConfiguration::default();
+            if let eframe::egui_wgpu::WgpuSetup::CreateNew(c) = &mut o.wgpu_setup {
+                let base = c.device_descriptor.clone();
+                c.device_descriptor = std::sync::Arc::new(move |adapter| {
+                    let mut d = base(adapter);
+                    let f = ui::wgpu_renderer::MSAA8_FEATURE;
+                    if adapter.features().contains(f) {
+                        d.required_features |= f;
+                    }
+                    d
+                });
+            }
+            o
+        },
+        renderer: match backend {
+            ui::gl_renderer::GpuBackend::Wgpu => eframe::Renderer::Wgpu,
+            ui::gl_renderer::GpuBackend::Glow => eframe::Renderer::Glow,
+        },
         ..Default::default()
     };
     eframe::run_native(
         "structural-analysis-gui",
         options,
         Box::new(move |cc| {
-            // CJK first: without a CJK font registered as a fallback every
-            // Chinese string renders as a tofu square (□).
-            let font = viewport_poc::i18n::install_fonts(&cc.egui_ctx);
             ui::theme::apply_theme(&cc.egui_ctx, settings.dark_mode);
+            ui::fonts::install(&cc.egui_ctx);
             // Change 1: round the borderless window's corners natively via DWM
             // (Windows 11).  The window exists by the time the app creator runs,
             // so its handle is looked up here; a failure is only cosmetic and is
@@ -1322,21 +651,21 @@ fn main() -> eframe::Result {
             // Phase P1: try to bring up the GPU (glow) viewport renderer.  Any
             // failure leaves the software renderer active and is reported in
             // the Messages dock.
-            let gl_status = ui::gl_renderer::init(cc.gl.clone());
+            let gl_status = match backend {
+                ui::gl_renderer::GpuBackend::Wgpu => {
+                    ui::gl_renderer::init_wgpu(cc.wgpu_render_state.as_ref())
+                }
+                ui::gl_renderer::GpuBackend::Glow => ui::gl_renderer::init(cc.gl.clone()),
+            };
             let mut app = ViewportApp::new(settings, settings_path, settings_warning);
             if let Err(e) = corners {
-                app.messages.push(AppMessage::warning(format!(
-                    "Rounded window corners unavailable ({e}); using square corners."
+                // Translate the (English) reason before embedding it, so the
+                // warning is fully Chinese in zh mode.
+                let e = viewport_poc::i18n::trs(e.as_str());
+                app.messages.push(AppMessage::warning(trf!(
+                    "Rounded window corners unavailable ({e}); using square corners.",
+                    "圆角窗口不可用（{e}）；使用直角窗口。"
                 )));
-            }
-            match font {
-                Some(name) => app
-                    .messages
-                    .push(AppMessage::info(format!("CJK font ready: {name}."))),
-                None => app.messages.push(AppMessage::warning(viewport_poc::i18n::t(
-                    app.lang,
-                    "font.missing",
-                ))),
             }
             // Phase P7-3 C2: restore the persisted layout preset.  The panel
             // widths are installed into egui's data map for the panels to
@@ -1346,24 +675,257 @@ fn main() -> eframe::Result {
             app.inspector_collapsed = layout.inspector_collapsed;
             app.bottom_dock_collapsed = layout.dock_collapsed;
             app.left_panel_collapsed = layout.tree_collapsed;
+            // GUI optimisation round: restore the egui_dock layout (additive
+            // "dock" settings key; absent / invalid → default arrangement).
+            let (dock, dock_warning) = ui::dock::DockUi::load(&app.settings_path);
+            app.dock = dock;
+            #[cfg(debug_assertions)]
+            if std::env::var("NX_DOCK_DIALOGS").as_deref() == Ok("1") {
+                app.dock.dock_dialogs = true;
+            }
+            if let Some(w) = dock_warning {
+                app.messages.push(AppMessage::warning(w));
+            }
+            #[cfg(debug_assertions)]
+            ui::nx::p2::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p3::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p4::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p5::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p6::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p7::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p8::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p9::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::p10::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::general::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::plate::apply_demo(&mut app);
+            // Debug-only screenshot hooks for the Chinese UI round:
+            // NX_TAB=<ribbon tab name> selects a tab after the demos ran;
+            // NX_OPEN=moving_code opens the moving-load code dialog.
+            #[cfg(debug_assertions)]
+            {
+                if let Ok(t) = std::env::var("NX_TAB")
+                    && let Some(i) = ui::nx::registry::tab_named(&t)
+                {
+                    app.nx_tab = i;
+                    // A module-bound tab would be snapped back otherwise.
+                    if let Some(m) = ui::nx::registry::TABS[i].module {
+                        app.module = m;
+                    }
+                }
+                // Render-quality comparison hooks: NX_VIEW=iso|front|top|right,
+                // NX_ORBIT=<daz>,<del> (deg), NX_ZOOM=<factor>, NX_PAN=<dx>,<dy>,
+                // NX_MODE=model|deformed|displacement, NX_PLAIN=1 (no result
+                // overlays), NX_NODOCK=1 (hide the output dock).
+                // View-options round: NX_PROJ=persp|ortho and the remaining
+                // NX_VIEW values (back|left|bottom).
+                match std::env::var("NX_PROJ").as_deref() {
+                    Ok("persp") => app.camera.ortho = false,
+                    Ok("ortho") => app.camera.ortho = true,
+                    _ => {}
+                }
+                if let Ok(v) = std::env::var("NX_VIEW") {
+                    use viewport_poc::camera::StandardView as SV;
+                    let view = match v.as_str() {
+                        "front" => Some(SV::Front),
+                        "top" => Some(SV::Top),
+                        "right" => Some(SV::Right),
+                        "iso" => Some(SV::Iso),
+                        "back" => Some(SV::Back),
+                        "left" => Some(SV::Left),
+                        "bottom" => Some(SV::Bottom),
+                        _ => None,
+                    };
+                    if let Some(view) = view {
+                        app.camera.set_view(view);
+                    }
+                }
+                let pair = |k: &str| -> Option<(f64, f64)> {
+                    let v = std::env::var(k).ok()?;
+                    let (a, b) = v.split_once(',')?;
+                    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+                };
+                // NX_FIT=1: orientation-aware tight fit on the loaded scene
+                // (same fit a view-tab click applies) — screenshot framing.
+                // Runs after NX_VIEW/NX_PROJ (fit is orientation-aware) but
+                // before NX_ZOOM/NX_PAN so those still adjust the fit.
+                // NX_FIT_ASPECT overrides the aspect (default 3.35 = the
+                // 1280×800 screenshot window's viewport: ribbon + dock
+                // leave ≈380 px of height).
+                if std::env::var("NX_FIT").as_deref() == Ok("1") {
+                    let aspect = std::env::var("NX_FIT_ASPECT")
+                        .ok()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|a| a.is_finite() && *a > 0.0)
+                        .unwrap_or(3.35);
+                    app.fit_view_tight(aspect);
+                }
+                if let Some((a, e)) = pair("NX_ORBIT") {
+                    app.camera.orbit(a.to_radians(), e.to_radians());
+                }
+                if let Some(z) = std::env::var("NX_ZOOM")
+                    .ok()
+                    .and_then(|v| v.parse::<f64>().ok())
+                {
+                    app.camera.zoom(z);
+                }
+                if let Some((x, y)) = pair("NX_PAN") {
+                    app.camera.pan(x, y);
+                }
+                match std::env::var("NX_MODE").as_deref() {
+                    Ok("model") => app.display.mode = viewport_poc::display::ResultViewMode::Model,
+                    Ok("deformed") => {
+                        app.display.mode = viewport_poc::display::ResultViewMode::Deformed
+                    }
+                    Ok("displacement") => {
+                        app.display.mode = viewport_poc::display::ResultViewMode::Displacement
+                    }
+                    _ => {}
+                }
+                if std::env::var("NX_PLAIN").as_deref() == Ok("1") {
+                    app.p9.show_map = false;
+                    app.p10.show_forces = false;
+                    app.p9.draft = None;
+                    app.p10.draft = None;
+                    app.display.show_diagrams = false;
+                }
+                if std::env::var("NX_NODOCK").as_deref() == Ok("1") {
+                    app.bottom_dock_collapsed = true;
+                }
+                // NX_CUT=1 turns the (capped) section cut on — renderer
+                // comparison screenshots.
+                if std::env::var("NX_CUT").as_deref() == Ok("1") {
+                    app.set_cut_enabled(true);
+                }
+                if std::env::var("NX_OPEN").as_deref() == Ok("moving_code") {
+                    app.open_moving_tool(ui::nx::p7::MovingTool::Code);
+                }
+                // Dialog screenshot hooks: NX_OPEN=structure_type opens
+                // Structure Type (shear-deformation checkbox), section
+                // opens the Section Properties dialog (FEM-after-OK note),
+                // psc_parameters opens PSC Design Parameters (§6.1.5
+                // stress-section option).  They need a loaded model, so
+                // they run after the demos.
+                match std::env::var("NX_OPEN").as_deref() {
+                    Ok("structure_type") => {
+                        app.open_dyn_tool(ui::nx::p6::DynTool::StructureType);
+                    }
+                    Ok("section") => {
+                        app.open_prop_tool(ui::nx::p3::PropTool::Section);
+                    }
+                    Ok("psc_parameters") => {
+                        app.open_psc_tool(ui::nx::p9::PscTool::Parameters);
+                    }
+                    _ => {}
+                }
+                if std::env::var("NX_OPEN").as_deref() == Ok("render_quality") {
+                    app.render_quality_open = true;
+                }
+            }
+            #[cfg(debug_assertions)]
+            ui::nx::select::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::snapview::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::batch::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::results_view::apply_demo(&mut app);
+            // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and
+            // opens the node table — large-table / virtualisation checks and the
+            // frame-time probe (`SP_FRAMETIME=1`); also in release builds.
+            // NX_BIG_TABLE=0 keeps the table closed (viewport-only timing).
+            if let Some(n) = std::env::var("NX_BIG")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+            {
+                let mut m = viewport_poc::edit_model::EditModel::new();
+                let cols = (n as f64).sqrt().ceil() as usize;
+                let mut ids = Vec::with_capacity(n);
+                for k in 0..n {
+                    let (i, j) = (k % cols, k / cols);
+                    ids.push(m.add_node(i as f64 * 2.0, 0.0, j as f64 * 2.0).unwrap());
+                }
+                for k in 0..n {
+                    if (k % cols) + 1 < cols && k + 1 < n {
+                        let _ = m.add_member(ids[k], ids[k + 1]);
+                    }
+                    if k + cols < n {
+                        let _ = m.add_member(ids[k], ids[k + cols]);
+                    }
+                }
+                // NX_BIG_RESULT=1: fix the first row, load every node and
+                // solve, then show the moment diagrams of all members
+                // (frame-time with result overlays).
+                let with_result = std::env::var("NX_BIG_RESULT").as_deref() == Ok("1");
+                if with_result {
+                    for (k, &id) in ids.iter().enumerate() {
+                        if k < cols {
+                            let _ =
+                                m.set_support(id, viewport_poc::edit_model::SupportSpec::fixed());
+                        } else {
+                            let _ = m.set_nodal_load(
+                                id,
+                                viewport_poc::edit_model::NodalLoadSpec {
+                                    fy: -1000.0,
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    }
+                }
+                app.project.load_model(format!("Grid {n}"), m);
+                if with_result {
+                    // Large grid: conjugate gradient (no size cap, small memory).
+                    app.project
+                        .set_solver_backend(viewport_poc::app_state::SolverBackend::Cg);
+                    if let Err(e) = app.project.solve() {
+                        eprintln!("[NX_BIG] solve failed: {e}");
+                    }
+                    app.display.show_diagrams = true;
+                    app.display.diagram_moment = true;
+                    app.display.diagram_all_members = true;
+                }
+                app.rebuild_scene();
+                if std::env::var("NX_BIG_TABLE").as_deref() != Ok("0") {
+                    app.open_table(ui::nx::panes::TableKind::Node);
+                } else {
+                    app.bottom_dock_collapsed = true;
+                }
+            }
             // Phase 159-D: the right panel reopens on the mode the user left
             // it on (an additive layout field; absent → default).  The centre
             // is driven by the work module, which is not persisted.
             app.right_panel_mode = RightPanelMode::from_index(layout.right_panel_mode);
-            // MIDAS Gen NX operation model: reopen the Tree Menu on the tab the
-            // user left it on (additive layout field; absent → Menu tab).
-            app.left_tree_tab = ui::tree_menu::TreeTab::from_index(layout.left_tree_tab);
             if let Some(warning) = layout_warning {
-                app.messages
-                    .push(AppMessage::warning(format!("Settings: {warning}")));
+                app.messages.push(AppMessage::warning(trf!(
+                    "Settings: {warning}",
+                    "设置：{warning}"
+                )));
             }
             ui::layout::install_restored(&cc.egui_ctx, layout);
+            #[cfg(debug_assertions)]
+            ui::nx::p3::demo_ctx(&cc.egui_ctx);
+            if let Some(note) = backend_note {
+                app.messages.push(AppMessage::warning(note));
+            }
             match gl_status {
-                Ok(()) => app.messages.push(AppMessage::info(
-                    "GPU viewport renderer ready (depth-tested 3-D view).",
-                )),
-                Err(e) => app.messages.push(AppMessage::warning(format!(
-                    "GPU renderer unavailable ({e}); using the Software renderer."
+                Ok(()) => app.messages.push(AppMessage::info(trf!(
+                    "GPU viewport renderer ready ({}).",
+                    "GPU 视口渲染器就绪（{}）。",
+                    ui::gl_renderer::backend_info()
+                ))),
+                Err(e) => app.messages.push(AppMessage::warning(trf!(
+                    "GPU renderer unavailable ({e}); using the Software renderer.",
+                    "GPU 渲染器不可用（{e}）；使用软件渲染器。"
                 ))),
             }
             Ok(Box::new(app))

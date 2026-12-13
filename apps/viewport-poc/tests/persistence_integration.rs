@@ -31,6 +31,22 @@ fn temp_file(name: &str) -> PathBuf {
     temp_dir().join(name)
 }
 
+/// A path that can never be written to, on any platform.
+///
+/// The parent is a regular file, so `create_dir_all` fails with
+/// ENOTDIR on Linux and ERROR_DIRECTORY on Windows. Unlike
+/// `Z:/...` (a drive letter on Windows but a creatable relative path
+/// on Linux) or a read-only file (root can still write to it), this
+/// fails everywhere, including when the tests run as root.
+/// Returns `(blocker_file, unwritable_path)`; remove the blocker file
+/// when the test is done.
+fn unwritable_path(blocker_name: &str) -> (PathBuf, PathBuf) {
+    let blocker = temp_file(blocker_name);
+    let _ = std::fs::write(&blocker, b"blocker");
+    let bad = blocker.join("child.saproject");
+    (blocker, bad)
+}
+
 /// Compare two EditModels for structural equivalence.
 fn assert_models_equivalent(a: &EditModel, b: &EditModel) {
     assert_eq!(a.n_nodes(), b.n_nodes(), "node count mismatch");
@@ -314,7 +330,7 @@ fn failed_save_does_not_overwrite_existing_file() {
     persistence::save_project(&path, &model_a).unwrap();
     let content_a = std::fs::read_to_string(&path).unwrap();
 
-    let bad_path = PathBuf::from("Z:/nonexistent_dir_xyz/test.saproject");
+    let (blocker, bad_path) = unwritable_path("unwritable_blocker_a");
     let model_b = model::PresetModel::Inclined.build_edit();
     let save_result = persistence::save_project(&bad_path, &model_b);
     assert!(save_result.is_err(), "save to invalid path should fail");
@@ -326,6 +342,7 @@ fn failed_save_does_not_overwrite_existing_file() {
     );
 
     let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&blocker);
 }
 
 #[test]
@@ -359,10 +376,14 @@ fn load_nonexistent_file_returns_error() {
 
 #[test]
 fn save_to_readonly_path_returns_error() {
+    // No permission-based path is used here: running as root bypasses
+    // read-only bits, so this tests an unwritable path instead (the
+    // parent of the target is a regular file).
     let model = model::PresetModel::Portal.build_edit();
-    let path = PathBuf::from("Z:/nonexistent_dir_xyz/readonly_test.saproject");
+    let (blocker, path) = unwritable_path("unwritable_blocker_b");
     let result = persistence::save_project(&path, &model);
     assert!(result.is_err(), "save to invalid path should fail");
+    let _ = std::fs::remove_file(&blocker);
 }
 
 // ── Golden file test ──────────────────────────────────────────────────
@@ -407,7 +428,10 @@ fn golden_v1_loads_successfully() {
     let loads = model.nodal_loads();
     assert_eq!(loads.len(), 1);
     assert_eq!(loads[0].0, NodeId(1));
-    assert!((loads[0].1.fy - (-1000.0)).abs() < 1e-12);
+    // The v1 file is Y-up: opened, it is rotated to Z-up, so its downward
+    // load (old fy = −1000) is now fz.
+    assert!((loads[0].1.fz - (-1000.0)).abs() < 1e-12);
+    assert!(loads[0].1.fy.abs() < 1e-12);
 }
 
 #[test]
@@ -421,7 +445,7 @@ fn golden_v1_solves_and_produces_expected_tip_displacement() {
 
     assert_eq!(result.displacements.len(), 12);
 
-    let tip_vy = result.displacements[7];
+    let tip_vy = result.displacements[8]; // uz (Z up) of node 1
     assert!(
         tip_vy.abs() > 1e-6,
         "tip vertical displacement should be nonzero, got {}",

@@ -27,7 +27,9 @@ use viewport_poc::model::PresetModel;
 
 use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
-use crate::{MeasureMode, SnapSettings, ViewportApp};
+use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
 
 /// Lower-case, underscore-separated slug used to build stable command ids.
 fn slug(s: &str) -> String {
@@ -57,8 +59,6 @@ pub enum CommandCategory {
     Boundary,
     /// Tools.
     Tools,
-    /// Properties: define / assign a material or a section property.
-    Properties,
 }
 
 impl CommandCategory {
@@ -74,7 +74,6 @@ impl CommandCategory {
             CommandCategory::Selection => "Selection",
             CommandCategory::Boundary => "Boundary",
             CommandCategory::Tools => "Tools",
-            CommandCategory::Properties => "Properties",
         }
     }
 }
@@ -98,12 +97,6 @@ pub enum Command {
     Save,
     /// Save to the path in the file path input.
     SaveAs,
-    /// Export a plain-text results report for the active result.
-    ExportReport,
-    /// Export a self-contained HTML results report for the active result.
-    ExportHtmlReport,
-    /// Export results as CSV (node displacements, reactions, member forces).
-    ExportCsv,
     /// Clear the project back to the empty state (dirty-guarded).
     ClearProject,
     /// Close the application.
@@ -116,14 +109,6 @@ pub enum Command {
     DeleteSelection,
     /// Clear the selection.
     ClearSelection,
-    /// Create a flat shell (plate) from exactly four selected nodes.
-    CreateShell,
-    /// Create a solid (Tet4 from 4 nodes, or Hex8 from 8 selected nodes).
-    CreateSolid,
-    /// Fill a parallelogram region with a regular grid of Quad4 shells.
-    CreateShellMesh,
-    /// Fill a parallelepiped block with a regular grid of Hex8 solids.
-    CreateHexMesh,
 
     // ── View ──
     /// Fit / zoom extents.
@@ -136,10 +121,18 @@ pub enum Command {
     ToggleGrid,
     /// Toggle the global axes overlay.
     ToggleGlobalAxes,
+    /// Toggle the corner triad (view-options round).
+    ToggleCornerTriad,
+    /// Toggle the clickable view cube (view-options round).
+    ToggleViewCube,
+    /// Toggle the standard-view tab strip (view-options round).
+    ToggleViewTabs,
+    /// Toggle perspective / orthographic projection (view-options round).
+    TogglePerspective,
+    /// Open the View Options dialog (view-options round).
+    ViewOptions,
     /// Toggle node labels.
     ToggleNodeLabels,
-    /// Toggle element (member/shell/solid) labels.
-    ToggleMemberLabels,
     /// Toggle local axes for the selected member.
     ToggleLocalAxes,
     /// Toggle between the deformed shape and the plain model.
@@ -160,18 +153,63 @@ pub enum Command {
     ToggleShading,
     /// Toggle 4× MSAA on the offscreen GPU target.
     ToggleMsaa,
-    /// Toggle perspective / orthographic projection.
-    ToggleProjection,
-    /// Toggle single / four-view viewport layout.
-    ToggleFourView,
-    /// Save the current camera as a named view.
-    SaveView,
-    /// Run model check and show the report dialog.
-    ModelCheck,
     /// Primary result visualization mode.
     ResultMode(ResultViewMode),
     /// Toggle the light / dark theme.
     ToggleTheme,
+    /// Switch the UI language 中文 ⇄ English (live, persisted).
+    ToggleLanguage,
+    /// Switch between the MIDAS Civil NX ribbon and the classic menu bar +
+    /// module strip.
+    ToggleClassicChrome,
+    /// Open a model table in the Civil NX Table window.
+    OpenTable(super::nx::panes::TableKind),
+    /// Toggle element number labels (Civil NX *Element Numbering*).
+    ToggleElementLabels,
+    /// Toggle full-screen mode.
+    ToggleFullScreen,
+    /// Restore the default dock layout (all panes visible).
+    ResetLayout,
+    /// Open the render-quality settings.
+    RenderQuality,
+    /// Dock tool dialogs into the Dialogs pane instead of floating windows.
+    ToggleDockDialogs,
+
+    // ── Project / coordinate system (Civil NX P2) ──
+    /// Open the *Unit System* dialog.
+    UnitSystem,
+    /// Open the *Define UCS* dialog.
+    DefineUcs,
+    /// Switch display / input between GCS and UCS.
+    ToggleCoordSystem,
+
+    // ── Node / Element modeling (Civil NX P2) ──
+    /// Open the Node / Element operation window on this tool.
+    ModelTool(super::nx::p2::ModelOp),
+    /// Open the Query window for the selection.
+    Query,
+
+    // ── Properties (Civil NX P3) ──
+    /// Open a Properties-tab dialog.
+    Properties(super::nx::p3::PropTool),
+    /// Open a Boundary-tab dialog (P4).
+    Boundary(super::nx::p4::BoundaryTool),
+    /// Open a Load-tab dialog (P5).
+    Loads(super::nx::p5::LoadTool),
+    /// Open a dynamic / stability analysis dialog (P6).
+    Dynamics(super::nx::p6::DynTool),
+    /// Open a moving-load dialog (P7).
+    Moving(super::nx::p7::MovingTool),
+    /// Open a construction-stage / tendon dialog (P8).
+    Stage(super::nx::p8::StageTool),
+    /// Open a PSC design dialog (P9).
+    Psc(super::nx::p9::PscTool),
+    /// Open a cable / cable-bridge dialog (P10).
+    Cable(super::nx::p10::CableTool),
+    /// Open a Structure-tab general-structure wizard / tool.
+    General(super::nx::general::GenTool),
+    /// Open a plate dialog / toggle the plate free-edge display.
+    Plate(super::nx::plate::PlateTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -190,20 +228,20 @@ pub enum Command {
     RunAnalysis,
     /// Select the linear-solver backend.
     SolverBackend(SolverBackend),
-    /// Show the GB 50017 member checks of the displayed result in the dock.
-    ShowDesignChecks,
-    /// Run the influence-line analysis for the current lane + response function.
-    RunInfluenceLine,
 
     // ── Selection ──
-    /// Select every visible node and member.
+    /// Select every visible node, member and plate.
     SelectAll,
-    /// Invert the selection (visible unselected → selected).
-    InvertSelection,
-    /// Keep only the selected nodes, drop members.
-    SelectNodesOnly,
-    /// Keep only the selected members, drop nodes.
-    SelectMembersOnly,
+    /// Polygon / by number / by property / by plane / invert.
+    Select(super::nx::select::SelectTool),
+    /// Snap, Zoom Window, Previous / Named View, Select Previous, crossing
+    /// option (snap & views round).
+    SnapView(super::nx::snapview::SvCmd),
+    /// Batch Modify dialog for the current selection (batch-edit round).
+    BatchModify,
+    /// Stage slider, View Options for C.S., hover values, legend (results &
+    /// construction-stage display round).
+    Results(super::nx::results_view::RvCmd),
 
     // ── Boundary ──
     /// Quick-add a support at the primary selected node.
@@ -212,98 +250,38 @@ pub enum Command {
     AddNodeLoad,
     /// Quick-add a member load on the primary selected member.
     AddMemberLoad,
-    /// Open the elastic-link (spring) dialog for the selected nodes.
-    AddElasticLink,
-    /// Open the rigid-link (master–slave) dialog for the selected nodes.
-    AddRigidLink,
 
     // ── Tools ──
     /// Capture the viewport as a BMP image.
     Screenshot,
     /// Open / close the command palette itself.
     TogglePalette,
-    /// Open the custom section property calculator window.
-    ShowCalculator,
-
-    // ── Properties ──
-    /// Open the "add material property" dialog (define a material and assign
-    /// it to a member).
-    AddMaterialProperty,
-    /// Open the "add section property" dialog (database picker / custom
-    /// calculator).
-    AddSectionProperty,
-    // ── Batch 1: geometry editing ──
-    Copy,
-    Paste,
-    Translate,
-    Mirror,
-    LinearArray,
-    // ── Batch P15: extended geometry editing ──
-    /// Cut selection to clipboard and delete.
-    Cut,
-    /// Duplicate selection (copy + paste in place).
-    Duplicate,
-    /// Rotate selection about an axis.
-    Rotate,
-    /// Scale selection about a point.
-    Scale,
-    /// Polar / circular array.
-    PolarArray,
-    /// Divide selected members into N segments.
-    DivideMember,
-    /// Merge coincident nodes within a tolerance.
-    MergeNodes,
-    // ── Batch P16: advanced GUI operations ──
-    /// Save the current selection as a named set.
-    SaveSelection,
-    /// Renumber nodes sorted by a coordinate axis.
-    RenumberNodes,
-    /// Align selected nodes to a plane.
-    AlignNodes,
-    /// Convert selected members to a structural type (Truss/Frame/Pin-Pin…).
-    ConvertElementType,
-    /// Import nodes from a CSV file.
-    ImportNodesCsv,
-    /// Break selected members at their mutual intersections.
-    BreakAtIntersection,
-    /// Merge collinear members sharing a common node.
-    MergeMembers,
-    // ── Batch P31: measurement tools ──
-    /// Measure distance between two clicked nodes.
-    MeasureDistance,
-    /// Measure angle at the vertex of three clicked nodes.
-    MeasureAngle,
-    /// Clear all measurement annotations.
-    ClearMeasurements,
-    /// Toggle result value labels in the viewport (P32).
-    ToggleResultValues,
-    /// Toggle snapping to grid intersections (P33).
-    ToggleSnapGrid,
-    /// Toggle snapping to existing nodes (P33).
-    ToggleSnapNode,
-    /// Toggle snapping to member midpoints (P33).
-    ToggleSnapMidpoint,
-    /// Export the current analysis result as a PDF report (P34).
-    ExportPdf,
-    /// Import an IFC STEP file into the model (P35).
-    ImportIfc,
-    /// Export the current model to an IFC STEP file (P35).
-    ExportIfc,
-    // ── Batch P39: batch node/member generation ──
-    /// Generate a line of nodes and members between two points.
-    CreateLineMesh,
-    /// Generate a rectangular grid of nodes and members.
-    CreateGridMesh,
-    /// Generate nodes and members along a circular arc.
-    CreateArcMesh,
-    /// Enter interactive node-insertion mode (P3-16).  Viewport clicks create
-    /// a node at the snapped or grid-plane position; Escape exits the mode.
-    EnterAddNodeMode,
 }
 
 impl Command {
+    /// Whether running this command changes (or replaces) the model — such
+    /// commands are refused while a background job runs.  Commands that only
+    /// *open* a tool dialog are not listed: the dialog opens, drawn disabled
+    /// (see `ui::dock::DockableWindow::show_scrolled`).
+    pub const fn edits_model(self) -> bool {
+        matches!(
+            self,
+            Command::New
+                | Command::LoadPreset(_)
+                | Command::Open
+                | Command::ClearProject
+                | Command::Undo
+                | Command::Redo
+                | Command::DeleteSelection
+                | Command::AddSupport
+                | Command::AddNodeLoad
+                | Command::AddMemberLoad
+                | Command::ToggleCoordSystem
+        )
+    }
+
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 124] = [
+    pub const ALL: [Command; 196] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -314,9 +292,6 @@ impl Command {
         Command::Open,
         Command::Save,
         Command::SaveAs,
-        Command::ExportReport,
-        Command::ExportHtmlReport,
-        Command::ExportCsv,
         Command::ClearProject,
         Command::Exit,
         // Edit
@@ -324,10 +299,6 @@ impl Command {
         Command::Redo,
         Command::DeleteSelection,
         Command::ClearSelection,
-        Command::CreateShell,
-        Command::CreateSolid,
-        Command::CreateShellMesh,
-        Command::CreateHexMesh,
         // View
         Command::Fit,
         Command::ResetView,
@@ -340,8 +311,12 @@ impl Command {
         Command::StandardView(StandardView::Bottom),
         Command::ToggleGrid,
         Command::ToggleGlobalAxes,
+        Command::ToggleCornerTriad,
+        Command::ToggleViewCube,
+        Command::ToggleViewTabs,
+        Command::TogglePerspective,
+        Command::ViewOptions,
         Command::ToggleNodeLabels,
-        Command::ToggleMemberLabels,
         Command::ToggleLocalAxes,
         Command::ToggleDeformed,
         Command::ToggleDiagrams,
@@ -352,27 +327,129 @@ impl Command {
         Command::RendererGpu,
         Command::ToggleShading,
         Command::ToggleMsaa,
-        Command::ToggleProjection,
-        Command::ToggleFourView,
-        Command::SaveView,
-        Command::ModelCheck,
         Command::ResultMode(ResultViewMode::Model),
         Command::ResultMode(ResultViewMode::Deformed),
         Command::ResultMode(ResultViewMode::Displacement),
-        Command::ResultMode(ResultViewMode::Contour),
         Command::ResultMode(ResultViewMode::Reaction),
         Command::ResultMode(ResultViewMode::MemberEndForces),
         Command::ToggleTheme,
+        Command::ToggleLanguage,
+        Command::ToggleClassicChrome,
+        Command::OpenTable(super::nx::panes::TableKind::Node),
+        Command::ToggleElementLabels,
+        Command::ToggleFullScreen,
+        Command::ResetLayout,
+        Command::RenderQuality,
+        Command::ToggleDockDialogs,
+        // Project / coordinate system
+        Command::UnitSystem,
+        Command::DefineUcs,
+        Command::ToggleCoordSystem,
+        // Node / Element
+        Command::ModelTool(super::nx::p2::ModelOp::CreateNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::CreateElements),
+        Command::ModelTool(super::nx::p2::ModelOp::TranslateNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::TranslateElements),
+        Command::ModelTool(super::nx::p2::ModelOp::RotateNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::RotateElements),
+        Command::ModelTool(super::nx::p2::ModelOp::MirrorNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::MirrorElements),
+        Command::ModelTool(super::nx::p2::ModelOp::ScaleNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::DivideNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::DivideElements),
+        Command::ModelTool(super::nx::p2::ModelOp::MergeNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::MergeElements),
+        Command::ModelTool(super::nx::p2::ModelOp::IntersectElements),
+        Command::ModelTool(super::nx::p2::ModelOp::RenumberNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::RenumberElements),
+        Command::ModelTool(super::nx::p2::ModelOp::CompactNodes),
+        Command::ModelTool(super::nx::p2::ModelOp::CompactElements),
+        Command::ModelTool(super::nx::p2::ModelOp::RemoveDuplicates),
+        Command::ModelTool(super::nx::p2::ModelOp::ChangeElementParams),
+        Command::Query,
+        // Properties
+        Command::Properties(super::nx::p3::PropTool::Material),
+        Command::Properties(super::nx::p3::PropTool::Section),
+        Command::Properties(super::nx::p3::PropTool::TaperedGroup),
+        Command::Properties(super::nx::p3::PropTool::Assign),
+        Command::Boundary(super::nx::p4::BoundaryTool::PointSpring),
+        Command::Boundary(super::nx::p4::BoundaryTool::GeneralSpring),
+        Command::Boundary(super::nx::p4::BoundaryTool::ElasticLink),
+        Command::Boundary(super::nx::p4::BoundaryTool::RigidLink),
+        Command::Boundary(super::nx::p4::BoundaryTool::EndOffset),
+        Command::Boundary(super::nx::p4::BoundaryTool::NodeAxes),
+        Command::Boundary(super::nx::p4::BoundaryTool::Settlement),
+        Command::Loads(super::nx::p5::LoadTool::SystemTemp),
+        Command::Loads(super::nx::p5::LoadTool::ElementTemp),
+        Command::Loads(super::nx::p5::LoadTool::Gradient),
+        Command::Loads(super::nx::p5::LoadTool::SectionTemp),
+        Command::Loads(super::nx::p5::LoadTool::Trapezoid),
+        Command::Loads(super::nx::p5::LoadTool::Settlement),
+        Command::Loads(super::nx::p5::LoadTool::NodalMass),
+        Command::Loads(super::nx::p5::LoadTool::ComboType),
+        Command::Dynamics(super::nx::p6::DynTool::StructureType),
+        Command::Dynamics(super::nx::p6::DynTool::LoadsToMasses),
+        Command::Dynamics(super::nx::p6::DynTool::SpectrumFunctions),
+        Command::Dynamics(super::nx::p6::DynTool::RsCases),
+        Command::Dynamics(super::nx::p6::DynTool::EigenControl),
+        Command::Dynamics(super::nx::p6::DynTool::BucklingControl),
+        Command::Dynamics(super::nx::p6::DynTool::PDeltaControl),
+        Command::Moving(super::nx::p7::MovingTool::Code),
+        Command::Moving(super::nx::p7::MovingTool::Lanes),
+        Command::Moving(super::nx::p7::MovingTool::Vehicles),
+        Command::Moving(super::nx::p7::MovingTool::Cases),
+        Command::Moving(super::nx::p7::MovingTool::Control),
+        Command::Moving(super::nx::p7::MovingTool::InfluenceLines),
+        Command::Moving(super::nx::p7::MovingTool::Tracer),
+        Command::Stage(super::nx::p8::StageTool::StructureGroup),
+        Command::Stage(super::nx::p8::StageTool::BoundaryGroup),
+        Command::Stage(super::nx::p8::StageTool::LoadGroup),
+        Command::Stage(super::nx::p8::StageTool::Stages),
+        Command::Stage(super::nx::p8::StageTool::Control),
+        Command::Stage(super::nx::p8::StageTool::TdMaterial),
+        Command::Stage(super::nx::p8::StageTool::TdLink),
+        Command::Stage(super::nx::p8::StageTool::TendonProperty),
+        Command::Stage(super::nx::p8::StageTool::TendonProfile),
+        Command::Stage(super::nx::p8::StageTool::History),
+        Command::Psc(super::nx::p9::PscTool::Parameters),
+        Command::Psc(super::nx::p9::PscTool::Material),
+        Command::Psc(super::nx::p9::PscTool::Rebar),
+        Command::Psc(super::nx::p9::PscTool::Position),
+        Command::Psc(super::nx::p9::PscTool::Combinations),
+        Command::Psc(super::nx::p9::PscTool::Perform),
+        Command::Cable(super::nx::p10::CableTool::Elements),
+        Command::Cable(super::nx::p10::CableTool::Pretension),
+        Command::Cable(super::nx::p10::CableTool::Nonlinear),
+        Command::Cable(super::nx::p10::CableTool::Ulf),
+        Command::Cable(super::nx::p10::CableTool::StayedWizard),
+        Command::Cable(super::nx::p10::CableTool::SuspensionWizard),
+        Command::Cable(super::nx::p10::CableTool::Backward),
+        Command::Cable(super::nx::p10::CableTool::Tuning),
+        Command::General(super::nx::general::GenTool::Beam),
+        Command::General(super::nx::general::GenTool::Column),
+        Command::General(super::nx::general::GenTool::Arch),
+        Command::General(super::nx::general::GenTool::Frame),
+        Command::General(super::nx::general::GenTool::Truss),
+        Command::General(super::nx::general::GenTool::Extrude),
+        Command::General(super::nx::general::GenTool::ProjectNodes),
+        Command::General(super::nx::general::GenTool::DivideUnequal),
+        Command::General(super::nx::general::GenTool::CurveLine),
+        Command::General(super::nx::general::GenTool::Plate),
+        Command::General(super::nx::general::GenTool::Shell),
+        Command::Plate(super::nx::plate::PlateTool::Properties),
+        Command::Plate(super::nx::plate::PlateTool::Pressure),
+        Command::Plate(super::nx::plate::PlateTool::Results),
+        Command::Plate(super::nx::plate::PlateTool::FreeEdge),
+        Command::Dynamics(super::nx::p6::DynTool::VibrationModes),
+        Command::Dynamics(super::nx::p6::DynTool::BucklingModes),
+        Command::OpenTable(super::nx::panes::TableKind::MaterialLib),
+        Command::OpenTable(super::nx::panes::TableKind::SectionLib),
         // Workspace
         Command::SwitchModule(WorkModule::Model),
-        Command::SwitchModule(WorkModule::Properties),
-        Command::SwitchModule(WorkModule::Boundary),
+        Command::SwitchModule(WorkModule::Section),
         Command::SwitchModule(WorkModule::Load),
         Command::SwitchModule(WorkModule::Analysis),
         Command::SwitchModule(WorkModule::Results),
-        Command::SwitchModule(WorkModule::Design),
-        Command::SwitchModule(WorkModule::Table),
-        Command::SwitchModule(WorkModule::Tools),
         // Panel
         Command::ToggleLeftPanel,
         Command::ToggleRightPanel,
@@ -385,65 +462,34 @@ impl Command {
         Command::SolverBackend(SolverBackend::SparseLu),
         Command::SolverBackend(SolverBackend::Cg),
         Command::SolverBackend(SolverBackend::Iccg),
-        Command::ShowDesignChecks,
-        Command::RunInfluenceLine,
         // Selection
         Command::SelectAll,
-        Command::InvertSelection,
-        Command::SelectNodesOnly,
-        Command::SelectMembersOnly,
+        Command::Select(super::nx::select::SelectTool::Polygon),
+        Command::Select(super::nx::select::SelectTool::ById),
+        Command::Select(super::nx::select::SelectTool::ByProperty),
+        Command::Select(super::nx::select::SelectTool::ByPlane),
+        Command::Select(super::nx::select::SelectTool::Invert),
+        Command::SnapView(super::nx::snapview::SvCmd::ToggleSnap),
+        Command::SnapView(super::nx::snapview::SvCmd::SnapSettings),
+        Command::SnapView(super::nx::snapview::SvCmd::ZoomWindow),
+        Command::SnapView(super::nx::snapview::SvCmd::PreviousView),
+        Command::SnapView(super::nx::snapview::SvCmd::NamedViews),
+        Command::SnapView(super::nx::snapview::SvCmd::SelectPrevious),
+        Command::SnapView(super::nx::snapview::SvCmd::ToggleCrossing),
+        Command::BatchModify,
+        Command::Results(super::nx::results_view::RvCmd::CsViewOptions),
+        Command::Results(super::nx::results_view::RvCmd::Legend),
+        Command::Results(super::nx::results_view::RvCmd::ToggleHover),
+        Command::Results(super::nx::results_view::RvCmd::ToggleStageSlider),
+        Command::Results(super::nx::results_view::RvCmd::StagePrev),
+        Command::Results(super::nx::results_view::RvCmd::StageNext),
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
         Command::AddMemberLoad,
-        Command::AddElasticLink,
-        Command::AddRigidLink,
         // Tools
         Command::Screenshot,
         Command::TogglePalette,
-        Command::ShowCalculator,
-        // Properties
-        Command::AddMaterialProperty,
-        Command::AddSectionProperty,
-        // Batch 1: geometry editing
-        Command::Copy,
-        Command::Paste,
-        Command::Translate,
-        Command::Mirror,
-        Command::LinearArray,
-        // Batch P15: extended geometry editing
-        Command::Cut,
-        Command::Duplicate,
-        Command::Rotate,
-        Command::Scale,
-        Command::PolarArray,
-        Command::DivideMember,
-        Command::MergeNodes,
-        // Batch P16: advanced GUI operations
-        Command::SaveSelection,
-        Command::RenumberNodes,
-        Command::AlignNodes,
-        Command::ConvertElementType,
-        Command::ImportNodesCsv,
-        Command::BreakAtIntersection,
-        Command::MergeMembers,
-        // Batch P31: measurement tools
-        Command::MeasureDistance,
-        Command::MeasureAngle,
-        Command::ClearMeasurements,
-        Command::ToggleResultValues,
-        Command::ToggleSnapGrid,
-        Command::ToggleSnapNode,
-        Command::ToggleSnapMidpoint,
-        Command::ExportPdf,
-        Command::ImportIfc,
-        Command::ExportIfc,
-        // Batch P39: batch node/member generation
-        Command::CreateLineMesh,
-        Command::CreateGridMesh,
-        Command::CreateArcMesh,
-        // P3-16: interactive node insertion
-        Command::EnterAddNodeMode,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -454,26 +500,23 @@ impl Command {
             Command::Open => "file.open".into(),
             Command::Save => "file.save".into(),
             Command::SaveAs => "file.save_as".into(),
-            Command::ExportReport => "file.export_report".into(),
-            Command::ExportHtmlReport => "file.export_html_report".into(),
-            Command::ExportCsv => "file.export_csv".into(),
             Command::ClearProject => "file.clear".into(),
             Command::Exit => "file.exit".into(),
             Command::Undo => "edit.undo".into(),
             Command::Redo => "edit.redo".into(),
             Command::DeleteSelection => "edit.delete".into(),
             Command::ClearSelection => "edit.clear_selection".into(),
-            Command::CreateShell => "edit.create_shell".into(),
-            Command::CreateSolid => "edit.create_solid".into(),
-            Command::CreateShellMesh => "edit.mesh_shell".into(),
-            Command::CreateHexMesh => "edit.mesh_hex".into(),
             Command::Fit => "view.fit".into(),
             Command::ResetView => "view.reset".into(),
             Command::StandardView(v) => format!("view.standard.{}", slug(v.label())),
             Command::ToggleGrid => "view.grid".into(),
             Command::ToggleGlobalAxes => "view.global_axes".into(),
+            Command::ToggleCornerTriad => "view.corner_triad".into(),
+            Command::ToggleViewCube => "view.view_cube".into(),
+            Command::ToggleViewTabs => "view.view_tabs".into(),
+            Command::TogglePerspective => "view.perspective".into(),
+            Command::ViewOptions => "view.options".into(),
             Command::ToggleNodeLabels => "view.node_labels".into(),
-            Command::ToggleMemberLabels => "view.member_labels".into(),
             Command::ToggleLocalAxes => "view.local_axes".into(),
             Command::ToggleDeformed => "view.deformed".into(),
             Command::ToggleDiagrams => "view.diagrams".into(),
@@ -484,12 +527,31 @@ impl Command {
             Command::RendererGpu => "view.renderer.gpu".into(),
             Command::ToggleShading => "view.shading".into(),
             Command::ToggleMsaa => "view.msaa".into(),
-            Command::ToggleProjection => "view.projection".into(),
-            Command::ToggleFourView => "view.fourview".into(),
-            Command::SaveView => "view.save".into(),
-            Command::ModelCheck => "model.check".into(),
             Command::ResultMode(m) => format!("results.mode.{}", slug(m.label())),
             Command::ToggleTheme => "view.theme".into(),
+            Command::ToggleLanguage => "view.language".into(),
+            Command::ToggleClassicChrome => "view.classic_chrome".into(),
+            Command::OpenTable(kind) => format!("view.table.{}", slug(kind.label())),
+            Command::ToggleElementLabels => "view.element_labels".into(),
+            Command::ToggleFullScreen => "view.full_screen".into(),
+            Command::ResetLayout => "view.reset_layout".into(),
+            Command::RenderQuality => "view.render_quality".into(),
+            Command::ToggleDockDialogs => "view.dock_dialogs".into(),
+            Command::UnitSystem => "project.unit_system".into(),
+            Command::DefineUcs => "project.define_ucs".into(),
+            Command::ToggleCoordSystem => "project.gcs_ucs".into(),
+            Command::ModelTool(op) => format!("node_element.{}", slug(op.label())),
+            Command::Query => "query.query".into(),
+            Command::Properties(t) => format!("properties.{}", slug(t.label())),
+            Command::Boundary(t) => format!("boundary.{}", slug(t.label())),
+            Command::Loads(t) => format!("load.{}", slug(t.label())),
+            Command::Dynamics(t) => format!("dynamics.{}", slug(t.label())),
+            Command::Moving(t) => format!("moving.{}", slug(t.label())),
+            Command::Stage(t) => format!("stage.{}", slug(t.label())),
+            Command::Psc(t) => format!("psc_design.{}", slug(t.label())),
+            Command::Cable(t) => format!("cable.{}", slug(t.label())),
+            Command::General(t) => format!("structure.{}", slug(t.label())),
+            Command::Plate(t) => format!("plate.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -498,86 +560,56 @@ impl Command {
             Command::SolverBackend(b) => {
                 format!("analysis.backend.{}", b.name().unwrap_or("auto"))
             }
-            Command::ShowDesignChecks => "design.gb50017".into(),
-            Command::RunInfluenceLine => "analysis.run_influence_line".into(),
             Command::SelectAll => "selection.all".into(),
-            Command::InvertSelection => "selection.invert".into(),
-            Command::SelectNodesOnly => "selection.nodes_only".into(),
-            Command::SelectMembersOnly => "selection.members_only".into(),
+            Command::Select(t) => format!("selection.{}", slug(t.label())),
+            Command::SnapView(c) => c.slug().into(),
+            Command::BatchModify => "selection.batch_modify".into(),
+            Command::Results(c) => c.slug().into(),
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
-            Command::AddElasticLink => "boundary.elastic_link".into(),
-            Command::AddRigidLink => "boundary.rigid_link".into(),
             Command::Screenshot => "tools.screenshot".into(),
             Command::TogglePalette => "tools.palette".into(),
-            Command::ShowCalculator => "tools.calculator".into(),
-            Command::AddMaterialProperty => "properties.material.add".into(),
-            Command::AddSectionProperty => "properties.section.add".into(),
-            Command::Copy => "edit.copy".into(),
-            Command::Paste => "edit.paste".into(),
-            Command::Translate => "edit.translate".into(),
-            Command::Mirror => "edit.mirror".into(),
-            Command::LinearArray => "edit.array_linear".into(),
-            Command::Cut => "edit.cut".into(),
-            Command::Duplicate => "edit.duplicate".into(),
-            Command::Rotate => "edit.rotate".into(),
-            Command::Scale => "edit.scale".into(),
-            Command::PolarArray => "edit.array_polar".into(),
-            Command::DivideMember => "edit.divide_member".into(),
-            Command::MergeNodes => "edit.merge_nodes".into(),
-            Command::SaveSelection => "selection.save_named".into(),
-            Command::RenumberNodes => "edit.renumber_nodes".into(),
-            Command::AlignNodes => "edit.align_nodes".into(),
-            Command::ConvertElementType => "edit.convert_element_type".into(),
-            Command::ImportNodesCsv => "file.import_nodes_csv".into(),
-            Command::BreakAtIntersection => "edit.break_at_intersection".into(),
-            Command::MergeMembers => "edit.merge_members".into(),
-            Command::MeasureDistance => "tools.measure_distance".into(),
-            Command::MeasureAngle => "tools.measure_angle".into(),
-            Command::ClearMeasurements => "tools.clear_measurements".into(),
-            Command::ToggleResultValues => "view.result_values".into(),
-            Command::ToggleSnapGrid => "view.snap_grid".into(),
-            Command::ToggleSnapNode => "view.snap_node".into(),
-            Command::ToggleSnapMidpoint => "view.snap_midpoint".into(),
-            Command::ExportPdf => "file.export_pdf".into(),
-            Command::ImportIfc => "file.import_ifc".into(),
-            Command::ExportIfc => "file.export_ifc".into(),
-            Command::CreateLineMesh => "edit.generate_line".into(),
-            Command::CreateGridMesh => "edit.generate_grid".into(),
-            Command::CreateArcMesh => "edit.generate_arc".into(),
-            Command::EnterAddNodeMode => "edit.add_node_mode".into(),
         }
     }
 
     /// Human-readable label shown by the palette and menus.
+    /// Palette / menu label in the current UI language.
     pub fn label(&self) -> String {
+        viewport_poc::i18n::trs(self.label_en())
+    }
+
+    /// English label (the string-table key).
+    pub fn label_en(&self) -> String {
         match self {
             Command::New => "New Empty Model".into(),
-            Command::LoadPreset(p) => format!("New: {}", p.name()),
+            Command::LoadPreset(p) => {
+                trf!("New: {}", "新建：{}", viewport_poc::i18n::trs(p.name()))
+            }
             Command::Open => "Open Project\u{2026}".into(),
             Command::Save => "Save".into(),
             Command::SaveAs => "Save Project As\u{2026}".into(),
-            Command::ExportReport => "Export Results Report\u{2026}".into(),
-            Command::ExportHtmlReport => "Export HTML Report\u{2026}".into(),
-            Command::ExportCsv => "Export Results CSV\u{2026}".into(),
             Command::ClearProject => "Clear Project".into(),
             Command::Exit => "Exit".into(),
             Command::Undo => "Undo".into(),
             Command::Redo => "Redo".into(),
             Command::DeleteSelection => "Delete Selection".into(),
             Command::ClearSelection => "Clear Selection".into(),
-            Command::CreateShell => "Create Shell".into(),
-            Command::CreateSolid => "Create Solid".into(),
-            Command::CreateShellMesh => "Mesh Shell Panel\u{2026}".into(),
-            Command::CreateHexMesh => "Mesh Hex Block\u{2026}".into(),
             Command::Fit => "Fit / Zoom Extents".into(),
             Command::ResetView => "Reset View".into(),
-            Command::StandardView(v) => format!("Standard View: {}", v.label()),
+            Command::StandardView(v) => trf!(
+                "Standard View: {}",
+                "标准视图：{}",
+                viewport_poc::i18n::trs(v.label())
+            ),
             Command::ToggleGrid => "Toggle Ground Grid".into(),
             Command::ToggleGlobalAxes => "Toggle Global Axes".into(),
+            Command::ToggleCornerTriad => "Toggle Global Axes (Corner)".into(),
+            Command::ToggleViewCube => "Toggle View Cube".into(),
+            Command::ToggleViewTabs => "Toggle View Tabs".into(),
+            Command::TogglePerspective => "Toggle Perspective Projection".into(),
+            Command::ViewOptions => "View Options\u{2026}".into(),
             Command::ToggleNodeLabels => "Toggle Node Labels".into(),
-            Command::ToggleMemberLabels => "Toggle Element Labels".into(),
             Command::ToggleLocalAxes => "Toggle Local Axes".into(),
             Command::ToggleDeformed => "Toggle Deformed Shape".into(),
             Command::ToggleDiagrams => "Toggle Internal-Force Diagrams".into(),
@@ -588,67 +620,61 @@ impl Command {
             Command::RendererGpu => "Renderer: GPU".into(),
             Command::ToggleShading => "Toggle Shading / Lighting".into(),
             Command::ToggleMsaa => "Toggle MSAA (4\u{d7})".into(),
-            Command::ToggleProjection => "Toggle Projection (Persp/Ortho)".into(),
-            Command::ToggleFourView => "Toggle Four-View Layout".into(),
-            Command::SaveView => "Save Current View".into(),
-            Command::ModelCheck => "Model Check\u{2026}".into(),
-            Command::ResultMode(m) => format!("Result View: {}", m.label()),
+            Command::ResultMode(m) => trf!(
+                "Result View: {}",
+                "结果视图：{}",
+                viewport_poc::i18n::trs(m.label())
+            ),
             Command::ToggleTheme => "Toggle Light / Dark Theme".into(),
-            Command::SwitchModule(m) => format!("Switch to {} Module", m.label()),
+            Command::ToggleLanguage => "Language: 中文 / English".into(),
+            Command::ToggleClassicChrome => "Civil NX Ribbon / Classic Menu".into(),
+            Command::OpenTable(kind) => {
+                trf!("Open {}", "打开{}", viewport_poc::i18n::trs(kind.label()))
+            }
+            Command::ToggleElementLabels => "Element Numbering".into(),
+            Command::ToggleFullScreen => "Full Screen".into(),
+            Command::ResetLayout => "Reset Layout".into(),
+            Command::RenderQuality => "Render Quality".into(),
+            Command::ToggleDockDialogs => "Dock Dialogs".into(),
+            Command::UnitSystem => "Unit System".into(),
+            Command::DefineUcs => "Define UCS".into(),
+            Command::ToggleCoordSystem => "GCS / UCS".into(),
+            Command::ModelTool(op) => op.label().into(),
+            Command::Query => "Query Nodes / Elements".into(),
+            Command::Properties(t) => t.label().into(),
+            Command::Boundary(t) => t.label().into(),
+            Command::Loads(t) => t.label().into(),
+            Command::Dynamics(t) => t.label().into(),
+            Command::Moving(t) => t.label().into(),
+            Command::Stage(t) => t.label().into(),
+            Command::Psc(t) => t.label().into(),
+            Command::Cable(t) => t.label().into(),
+            Command::General(t) => t.label().into(),
+            Command::Plate(t) => t.label().into(),
+            Command::SwitchModule(m) => trf!(
+                "Switch to {} Module",
+                "切换到{}模块",
+                viewport_poc::i18n::trs(m.label())
+            ),
             Command::ToggleLeftPanel => "Toggle Project Panel".into(),
             Command::ToggleRightPanel => "Toggle Right Panel".into(),
             Command::ToggleBottomDock => "Toggle Output Dock".into(),
             Command::RunAnalysis => "Run Analysis".into(),
-            Command::SolverBackend(b) => format!("Solver Backend: {}", b.label()),
-            Command::ShowDesignChecks => "Design: GB 50017 checks".into(),
-            Command::RunInfluenceLine => "Run Influence Line".into(),
+            Command::SolverBackend(b) => trf!(
+                "Solver Backend: {}",
+                "求解器后端：{}",
+                viewport_poc::i18n::trs(b.label())
+            ),
             Command::SelectAll => "Select All Visible".into(),
-            Command::InvertSelection => "Invert Selection".into(),
-            Command::SelectNodesOnly => "Select Nodes Only".into(),
-            Command::SelectMembersOnly => "Select Members Only".into(),
+            Command::Select(t) => t.label().into(),
+            Command::SnapView(c) => c.label().into(),
+            Command::BatchModify => "Batch Modify".into(),
+            Command::Results(c) => c.label().into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
-            Command::AddElasticLink => "Boundary: Add Elastic Link".into(),
-            Command::AddRigidLink => "Boundary: Add Rigid Link".into(),
             Command::Screenshot => "Viewport Screenshot".into(),
             Command::TogglePalette => "Command Palette".into(),
-            Command::ShowCalculator => "Custom Section Calculator\u{2026}".into(),
-            Command::AddMaterialProperty => "Add Material Property\u{2026}".into(),
-            Command::AddSectionProperty => "Add Section Property\u{2026}".into(),
-            Command::Copy => "Copy".into(),
-            Command::Paste => "Paste".into(),
-            Command::Translate => "Translate Selection\u{2026}".into(),
-            Command::Mirror => "Mirror Selection\u{2026}".into(),
-            Command::LinearArray => "Linear Array\u{2026}".into(),
-            Command::Cut => "Cut".into(),
-            Command::Duplicate => "Duplicate".into(),
-            Command::Rotate => "Rotate Selection\u{2026}".into(),
-            Command::Scale => "Scale Selection\u{2026}".into(),
-            Command::PolarArray => "Polar Array\u{2026}".into(),
-            Command::DivideMember => "Divide Member\u{2026}".into(),
-            Command::MergeNodes => "Merge Coincident Nodes\u{2026}".into(),
-            Command::SaveSelection => "Save Selection as Group\u{2026}".into(),
-            Command::RenumberNodes => "Renumber Nodes\u{2026}".into(),
-            Command::AlignNodes => "Align Nodes\u{2026}".into(),
-            Command::ConvertElementType => "Convert Element Type\u{2026}".into(),
-            Command::ImportNodesCsv => "Import Nodes from CSV\u{2026}".into(),
-            Command::BreakAtIntersection => "Break at Intersection".into(),
-            Command::MergeMembers => "Merge Collinear Members".into(),
-            Command::MeasureDistance => "Measure Distance".into(),
-            Command::MeasureAngle => "Measure Angle".into(),
-            Command::ClearMeasurements => "Clear Measurements".into(),
-            Command::ToggleResultValues => "Toggle Result Values".into(),
-            Command::ToggleSnapGrid => "Toggle Snap to Grid".into(),
-            Command::ToggleSnapNode => "Toggle Snap to Node".into(),
-            Command::ToggleSnapMidpoint => "Toggle Snap to Midpoint".into(),
-            Command::ExportPdf => "Export PDF Report\u{2026}".into(),
-            Command::ImportIfc => "Import IFC\u{2026}".into(),
-            Command::ExportIfc => "Export IFC\u{2026}".into(),
-            Command::CreateLineMesh => "Generate Line Mesh\u{2026}".into(),
-            Command::CreateGridMesh => "Generate Grid Mesh\u{2026}".into(),
-            Command::CreateArcMesh => "Generate Arc Mesh\u{2026}".into(),
-            Command::EnterAddNodeMode => "Add Node (Interactive)".into(),
         }
     }
 
@@ -660,27 +686,22 @@ impl Command {
             | Command::Open
             | Command::Save
             | Command::SaveAs
-            | Command::ExportReport
-            | Command::ExportHtmlReport
-            | Command::ExportCsv
-            | Command::ExportPdf
-            | Command::ImportIfc
-            | Command::ExportIfc
             | Command::ClearProject
             | Command::Exit => CommandCategory::File,
             Command::Undo | Command::Redo | Command::DeleteSelection | Command::ClearSelection => {
                 CommandCategory::Edit
             }
-            Command::CreateShell => CommandCategory::Edit,
-            Command::CreateSolid => CommandCategory::Edit,
-            Command::CreateShellMesh | Command::CreateHexMesh => CommandCategory::Edit,
             Command::Fit
             | Command::ResetView
             | Command::StandardView(_)
             | Command::ToggleGrid
             | Command::ToggleGlobalAxes
+            | Command::ToggleCornerTriad
+            | Command::ToggleViewCube
+            | Command::ToggleViewTabs
+            | Command::TogglePerspective
+            | Command::ViewOptions
             | Command::ToggleNodeLabels
-            | Command::ToggleMemberLabels
             | Command::ToggleLocalAxes
             | Command::ToggleDeformed
             | Command::ToggleDiagrams
@@ -691,62 +712,49 @@ impl Command {
             | Command::RendererGpu
             | Command::ToggleShading
             | Command::ToggleMsaa
-            | Command::ToggleProjection
-            | Command::ToggleFourView
-            | Command::SaveView
             | Command::ResultMode(_)
             | Command::ToggleTheme
-            | Command::ToggleResultValues
-            | Command::ToggleSnapGrid
-            | Command::ToggleSnapNode
-            | Command::ToggleSnapMidpoint => CommandCategory::View,
+            | Command::ToggleLanguage
+            | Command::ToggleClassicChrome
+            | Command::OpenTable(_)
+            | Command::ToggleElementLabels
+            | Command::ToggleFullScreen
+            | Command::ResetLayout
+            | Command::RenderQuality
+            | Command::ToggleDockDialogs => CommandCategory::View,
+            Command::UnitSystem
+            | Command::DefineUcs
+            | Command::ToggleCoordSystem
+            | Command::ModelTool(_)
+            | Command::Query
+            | Command::Properties(_)
+            | Command::Boundary(_)
+            | Command::Loads(_)
+            | Command::Dynamics(_)
+            | Command::Moving(_)
+            | Command::Stage(_)
+            | Command::Psc(_)
+            | Command::Cable(_)
+            | Command::General(_)
+            | Command::Plate(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
             }
-            Command::RunAnalysis | Command::SolverBackend(_) | Command::ShowDesignChecks
-            | Command::RunInfluenceLine | Command::ModelCheck => {
-                CommandCategory::Analysis
+            Command::RunAnalysis | Command::SolverBackend(_) => CommandCategory::Analysis,
+            Command::SelectAll | Command::Select(_) | Command::BatchModify => {
+                CommandCategory::Selection
             }
-            Command::SelectAll
-            | Command::InvertSelection
-            | Command::SelectNodesOnly
-            | Command::SelectMembersOnly
-            | Command::SaveSelection => CommandCategory::Selection,
-            Command::AddSupport
-            | Command::AddNodeLoad
-            | Command::AddMemberLoad
-            | Command::AddElasticLink
-            | Command::AddRigidLink => CommandCategory::Boundary,
-            Command::Screenshot | Command::TogglePalette | Command::ShowCalculator
-            | Command::MeasureDistance | Command::MeasureAngle | Command::ClearMeasurements => {
-                CommandCategory::Tools
+            Command::SnapView(
+                super::nx::snapview::SvCmd::SelectPrevious
+                | super::nx::snapview::SvCmd::ToggleCrossing,
+            ) => CommandCategory::Selection,
+            Command::SnapView(_) => CommandCategory::View,
+            Command::Results(_) => CommandCategory::View,
+            Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
+                CommandCategory::Boundary
             }
-            Command::AddMaterialProperty | Command::AddSectionProperty => {
-                CommandCategory::Properties
-            }
-            Command::Copy
-            | Command::Paste
-            | Command::Translate
-            | Command::Mirror
-            | Command::LinearArray
-            | Command::Cut
-            | Command::Duplicate
-            | Command::Rotate
-            | Command::Scale
-            | Command::PolarArray
-            |             Command::DivideMember
-            | Command::MergeNodes
-            | Command::RenumberNodes
-            | Command::AlignNodes
-            | Command::ConvertElementType
-            | Command::BreakAtIntersection
-            | Command::MergeMembers
-            | Command::CreateLineMesh
-            | Command::CreateGridMesh
-            | Command::CreateArcMesh
-            | Command::EnterAddNodeMode => CommandCategory::Edit,
-            Command::ImportNodesCsv => CommandCategory::File,
+            Command::Screenshot | Command::TogglePalette => CommandCategory::Tools,
         }
     }
 
@@ -771,14 +779,15 @@ impl Command {
             Command::StandardView(StandardView::Left) => Some("6"),
             Command::StandardView(StandardView::Bottom) => Some("7"),
             Command::SelectAll => Some("Ctrl+A"),
+            Command::SnapView(super::nx::snapview::SvCmd::ToggleSnap) => Some("F9"),
+            Command::SnapView(super::nx::snapview::SvCmd::ZoomWindow) => Some("Z"),
+            Command::SnapView(super::nx::snapview::SvCmd::PreviousView) => Some("Shift+Z"),
+            Command::Results(super::nx::results_view::RvCmd::StagePrev) => Some("\u{2190}"),
+            Command::Results(super::nx::results_view::RvCmd::StageNext) => Some("\u{2192}"),
             Command::ToggleBottomDock => Some("Ctrl+M"),
             Command::ToggleRightPanel => Some("Ctrl+I"),
             Command::Screenshot => Some("Ctrl+Shift+S"),
             Command::TogglePalette => Some("Ctrl+Shift+P"),
-            Command::Copy => Some("Ctrl+C"),
-            Command::Paste => Some("Ctrl+V"),
-            Command::Cut => Some("Ctrl+X"),
-            Command::Duplicate => Some("Ctrl+D"),
             _ => None,
         }
     }
@@ -818,240 +827,60 @@ impl ViewportApp {
     /// The reason is shown by the palette (and used as the menu's
     /// `add_enabled` guard) so a disabled command is explained, never silent.
     pub(crate) fn command_disabled_reason(&self, cmd: Command) -> Option<&'static str> {
+        if cmd.edits_model() && self.edit_locked() {
+            return Some(super::jobs::LOCK_REASON);
+        }
         match cmd {
             Command::Undo => (!self.history.can_undo()).then_some("Nothing to undo"),
             Command::Redo => (!self.history.can_redo()).then_some("Nothing to redo"),
             Command::DeleteSelection | Command::ClearSelection => {
                 self.selected.is_empty().then_some("Nothing is selected")
             }
-            Command::CreateShell => self
-                .shell_create_nodes()
-                .is_none()
-                .then_some("Select exactly 4 nodes to create a shell"),
-            Command::CreateSolid => (self
-                .solid_create_nodes(viewport_poc::edit_model::EditSolidKind::Tet4)
-                .is_none()
-                && self
-                    .solid_create_nodes(viewport_poc::edit_model::EditSolidKind::Hex8)
-                    .is_none())
-            .then_some("Select exactly 4 nodes (Tet4) or 8 nodes (Hex8)"),
-            // The mesh dialogs generate their own nodes, so they need no
-            // selection — only a loaded model to weld against.
-            Command::CreateShellMesh | Command::CreateHexMesh => {
-                self.project.model.is_none().then_some("No model loaded")
-            }
-            Command::SelectAll => self.project.model.is_none().then_some("No model loaded"),
-            Command::InvertSelection => self.project.model.is_none().then_some("No model loaded"),
-            Command::SelectNodesOnly => {
-                if self.selected.is_empty() {
-                    Some("Nothing selected")
-                } else if self.selected.member_count() == 0 {
-                    Some("No members in selection to filter")
-                } else {
-                    None
-                }
-            }
-            Command::SelectMembersOnly => {
-                if self.selected.is_empty() {
-                    Some("Nothing selected")
-                } else if self.selected.node_count() == 0 {
-                    Some("No nodes in selection to filter")
-                } else {
-                    None
-                }
-            }
-            Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
-            Command::RunAnalysis => {
-                (!self.can_run_analysis()).then_some("Load a model with at least one node")
-            }
-            Command::ExportReport => self
-                .project
-                .analysis_result()
-                .is_none()
-                .then_some("No current analysis result to export"),
-            Command::ExportHtmlReport => self
-                .project
-                .analysis_result()
-                .is_none()
-                .then_some("No current analysis result to export"),
-            Command::ExportCsv => self
-                .project
-                .analysis_result()
-                .is_none()
-                .then_some("No current analysis result to export"),
-            Command::ExportPdf => self
-                .project
-                .analysis_result()
-                .is_none()
-                .then_some("No current analysis result to export"),
-            Command::ImportIfc => None,
-            Command::ExportIfc => self
-                .project
-                .model
-                .is_none()
-                .then_some("No model loaded to export"),
-            Command::CreateLineMesh | Command::CreateGridMesh | Command::CreateArcMesh => self
-                .project
-                .model
-                .is_none()
-                .then_some("No model loaded"),
-            Command::EnterAddNodeMode => self
-                .project
-                .model
-                .is_none()
-                .then_some("No model loaded"),
-            Command::ShowDesignChecks => self
-                .project
-                .analysis_result()
-                .is_none()
-                .then_some("No current analysis result to check"),
-            Command::RunInfluenceLine => {
+            Command::BatchModify => {
                 if self.project.model.is_none() {
                     Some("No model loaded")
-                } else if self.moving_load.lane_members.is_empty() {
-                    Some("Select lane members first")
                 } else {
-                    None
+                    self.selected.is_empty().then_some("Nothing is selected")
                 }
+            }
+            Command::SelectAll
+            | Command::Select(_)
+            | Command::UnitSystem
+            | Command::DefineUcs
+            | Command::ToggleCoordSystem
+            | Command::ModelTool(_)
+            | Command::Query
+            | Command::Properties(_)
+            | Command::Boundary(_)
+            | Command::Loads(_)
+            | Command::Dynamics(_)
+            | Command::Moving(_) => self.project.model.is_none().then_some("No model loaded"),
+            Command::General(t) if !t.is_wizard() => {
+                self.project.model.is_none().then_some("No model loaded")
+            }
+            Command::Plate(_) => self.project.model.is_none().then_some("No model loaded"),
+            Command::Fit | Command::ResetView => self.scene.is_none().then_some("No model loaded"),
+            Command::SnapView(c) => self.sv_command_enabled(c).err(),
+            Command::Results(c) => self.rv_command_enabled(c).err(),
+            Command::RunAnalysis => {
+                (!self.can_run_analysis()).then_some("Load a model with at least one node")
             }
             Command::RendererGpu | Command::ToggleShading | Command::ToggleMsaa => {
                 (!gl_renderer::available()).then_some("GPU renderer unavailable")
             }
             Command::ShowAll => (!self.display.has_hidden()).then_some("Nothing is hidden"),
-            // The Boundary quick-adds target the selected entity, falling back
-            // to the model's first node / member — so they only need a model
-            // that *has* one.
             Command::AddSupport | Command::AddNodeLoad => self
-                .project
-                .model
-                .as_ref()
-                .and_then(|m| m.nodes().first())
+                .selected
+                .primary()
+                .node_id()
                 .is_none()
-                .then_some("The model has no nodes"),
+                .then_some("Select a node first"),
             Command::AddMemberLoad => self
-                .project
-                .model
-                .as_ref()
-                .and_then(|m| m.members().first())
+                .selected
+                .primary()
+                .member_id()
                 .is_none()
-                .then_some("The model has no members"),
-            Command::AddElasticLink => self
-                .project
-                .model
-                .as_ref()
-                .and_then(|m| (m.nodes().len() >= 2).then_some(()))
-                .is_none()
-                .then_some("The model needs at least two nodes"),
-            Command::AddRigidLink => self
-                .project
-                .model
-                .as_ref()
-                .and_then(|m| (m.nodes().len() >= 2).then_some(()))
-                .is_none()
-                .then_some("The model needs at least two nodes"),
-            Command::Copy | Command::Translate | Command::Mirror | Command::LinearArray
-            | Command::Cut | Command::Duplicate | Command::Rotate | Command::Scale
-            | Command::PolarArray => {
-                if self.project.model.is_none() {
-                    Some("No model loaded")
-                } else if self.selected.nodes().is_empty() {
-                    Some("Select at least one node")
-                } else {
-                    None
-                }
-            }
-            Command::DivideMember => {
-                if self.project.model.is_none() {
-                    Some("No model loaded")
-                } else if self.selected.members().is_empty() {
-                    Some("Select at least one member")
-                } else {
-                    None
-                }
-            }
-            Command::MergeNodes => {
-                if self.project.model.is_none() {
-                    Some("No model loaded")
-                } else if self.project.model.as_ref().map(|m| m.nodes().len()).unwrap_or(0) < 2 {
-                    Some("Need at least two nodes")
-                } else {
-                    None
-                }
-            }
-            Command::Paste => self.clipboard.is_none().then_some("Clipboard is empty"),
-            Command::SaveSelection => {
-                if self.selected.is_empty() {
-                    Some("Nothing is selected")
-                } else {
-                    None
-                }
-            }
-            Command::RenumberNodes => {
-                if self
-                    .project
-                    .model
-                    .as_ref()
-                    .map(|m| m.nodes().len())
-                    .unwrap_or(0)
-                    < 2
-                {
-                    Some("Need at least two nodes")
-                } else {
-                    None
-                }
-            }
-            Command::AlignNodes => {
-                if self.project.model.is_none() {
-                    Some("No model loaded")
-                } else if self.selected.node_count() < 2 {
-                    Some("Select at least two nodes")
-                } else {
-                    None
-                }
-            }
-            Command::ConvertElementType => {
-                if self.project.model.is_none() {
-                    Some("No model loaded")
-                } else if self.selected.members().is_empty() {
-                    Some("Select at least one member")
-                } else {
-                    None
-                }
-            }
-            Command::ImportNodesCsv => None,
-            Command::BreakAtIntersection => {
-                if self.project.model.is_none() {
-                    Some("No model loaded")
-                } else if self.selected.members().len() < 2 {
-                    Some("Select at least two members")
-                } else {
-                    None
-                }
-            }
-            Command::MergeMembers => {
-                if self.project.model.is_none() {
-                    Some("No model loaded")
-                } else if self.selected.members().is_empty() {
-                    Some("Select at least one member")
-                } else {
-                    None
-                }
-            }
-            Command::MeasureDistance | Command::MeasureAngle => {
-                self.project.model.is_none().then_some("No model loaded")
-            }
-            Command::ClearMeasurements => {
-                if self.measure_annotations.is_empty() && self.measure_mode == MeasureMode::None {
-                    Some("No measurements to clear")
-                } else {
-                    None
-                }
-            }
-            Command::ToggleResultValues => self
-                .project
-                .analysis_result()
-                .is_none()
-                .then_some("No current analysis result"),
+                .then_some("Select a member first"),
             _ => None,
         }
     }
@@ -1064,9 +893,11 @@ impl ViewportApp {
     /// is no second implementation.
     pub(crate) fn execute_command(&mut self, cmd: Command, ctx: &egui::Context) {
         if let Some(reason) = self.command_disabled_reason(cmd) {
-            self.messages.push(AppMessage::warning(format!(
-                "{} \u{2014} unavailable: {reason}",
-                cmd.label()
+            self.messages.push(AppMessage::warning(trf!(
+                "{} \u{2014} unavailable: {}",
+                "{} — 不可用：{}",
+                viewport_poc::i18n::trs(cmd.label()),
+                viewport_poc::i18n::tr(reason)
             )));
             return;
         }
@@ -1081,61 +912,6 @@ impl ViewportApp {
             Command::SaveAs => {
                 self.do_save_as();
             }
-            Command::ExportReport => {
-                self.export_results_report();
-            }
-            Command::ExportHtmlReport => {
-                self.export_html_report();
-            }
-            Command::ExportCsv => {
-                self.export_results_csv();
-            }
-            Command::ExportPdf => {
-                self.export_pdf_report();
-            }
-            Command::ImportIfc => {
-                self.import_ifc_file();
-            }
-            Command::ExportIfc => {
-                self.export_ifc_file();
-            }
-            // ── Batch P39: batch node/member generation ──
-            Command::CreateLineMesh => {
-                self.transform_dialog = Some(crate::TransformDialog::LineMesh {
-                    x0: 0.0,
-                    y0: 0.0,
-                    z0: 0.0,
-                    x1: 5.0,
-                    y1: 0.0,
-                    z1: 0.0,
-                    n: 5,
-                });
-            }
-            Command::CreateGridMesh => {
-                self.transform_dialog = Some(crate::TransformDialog::GridMesh {
-                    x0: 0.0,
-                    y0: 0.0,
-                    z0: 0.0,
-                    dx: 5.0,
-                    dy: 5.0,
-                    nx: 4,
-                    ny: 4,
-                });
-            }
-            Command::CreateArcMesh => {
-                self.transform_dialog = Some(crate::TransformDialog::ArcMesh {
-                    cx: 0.0,
-                    cy: 0.0,
-                    cz: 0.0,
-                    radius: 5.0,
-                    start_deg: 0.0,
-                    end_deg: 180.0,
-                    n: 10,
-                });
-            }
-            Command::EnterAddNodeMode => {
-                self.insert_node_mode = !self.insert_node_mode;
-            }
             Command::ClearProject => self.request_clear(),
             Command::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             // ── Edit ──
@@ -1145,23 +921,36 @@ impl ViewportApp {
                 self.delete_selection();
             }
             Command::ClearSelection => self.clear_selection(),
-            Command::CreateShell => self.open_shell_create_dialog(ctx),
-            Command::CreateSolid => self.open_solid_create_dialog(ctx),
-            Command::CreateShellMesh => self.open_shell_mesh_dialog(ctx),
-            Command::CreateHexMesh => self.open_hex_mesh_dialog(ctx),
             // ── View ──
             Command::Fit => self.fit_view(),
             Command::ResetView => self.camera.reset(),
             Command::StandardView(view) => self.set_standard_view(view),
             Command::ToggleGrid => self.display.show_grid = !self.display.show_grid,
             Command::ToggleGlobalAxes => {
-                self.display.show_global_axes = !self.display.show_global_axes
+                self.view_prefs.origin_axes = !self.view_prefs.origin_axes;
+                self.apply_view_prefs();
+                self.persist_settings();
             }
+            Command::ToggleCornerTriad => {
+                self.view_prefs.corner_triad = !self.view_prefs.corner_triad;
+                self.persist_settings();
+            }
+            Command::ToggleViewCube => {
+                self.view_prefs.view_cube = !self.view_prefs.view_cube;
+                self.persist_settings();
+            }
+            Command::ToggleViewTabs => {
+                self.view_prefs.view_tabs = !self.view_prefs.view_tabs;
+                self.persist_settings();
+            }
+            Command::TogglePerspective => {
+                self.view_prefs.perspective = !self.view_prefs.perspective;
+                self.apply_view_prefs();
+                self.persist_settings();
+            }
+            Command::ViewOptions => self.view_options_open = true,
             Command::ToggleNodeLabels => {
                 self.display.show_node_labels = !self.display.show_node_labels
-            }
-            Command::ToggleMemberLabels => {
-                self.display.show_member_labels = !self.display.show_member_labels
             }
             Command::ToggleLocalAxes => {
                 self.display.show_local_axes = !self.display.show_local_axes
@@ -1185,9 +974,9 @@ impl ViewportApp {
             }
             Command::RendererGpu => {
                 if !gl_renderer::set_mode(RenderMode::Gpu) {
-                    self.messages.push(AppMessage::error(
+                    self.messages.push(AppMessage::error(tr(
                         "GPU renderer unavailable \u{2014} see Messages",
-                    ));
+                    )));
                 }
             }
             Command::ToggleShading => {
@@ -1198,183 +987,72 @@ impl ViewportApp {
                 let on = gl_renderer::msaa_enabled();
                 gl_renderer::set_msaa(!on);
             }
-            Command::ToggleProjection => self.camera.toggle_projection(),
-            Command::ToggleFourView => self.four_view = !self.four_view,
-            Command::SaveView => {
-                let name = format!("View {}", self.saved_views.len() + 1);
-                self.saved_views.push(viewport_poc::camera::NamedView {
-                    name,
-                    camera: self.camera.clone(),
-                });
-            }
-            Command::ModelCheck => self.run_model_check(),
             Command::ResultMode(mode) => self.display.mode = mode,
             Command::ToggleTheme => self.dark_mode = !self.dark_mode,
+            Command::ToggleLanguage => {
+                let next = viewport_poc::i18n::lang().other();
+                viewport_poc::i18n::set_lang(next);
+                self.language_setting = Some(next.code().to_string());
+                self.persist_settings();
+                ctx.request_repaint();
+            }
+            Command::ToggleClassicChrome => self.classic_chrome = !self.classic_chrome,
+            Command::OpenTable(kind) => self.open_table(kind),
+            Command::ToggleElementLabels => {
+                self.display.show_element_labels = !self.display.show_element_labels
+            }
+            Command::ResetLayout => {
+                self.dock.reset();
+                self.left_panel_collapsed = false;
+                self.inspector_collapsed = false;
+                self.bottom_dock_collapsed = false;
+            }
+            Command::ToggleDockDialogs => self.dock.dock_dialogs = !self.dock.dock_dialogs,
+            Command::RenderQuality => self.render_quality_open = true,
+            Command::ToggleFullScreen => {
+                let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+            Command::UnitSystem => self.open_unit_dialog(),
+            Command::DefineUcs => self.open_ucs_dialog(),
+            Command::ToggleCoordSystem => self.toggle_coord_system(),
+            Command::ModelTool(op) => self.open_model_op(op),
+            Command::Query => self.p2.query_open = true,
+            Command::Properties(t) => self.open_prop_tool(t),
+            Command::Boundary(t) => self.open_boundary_tool(t),
+            Command::Loads(t) => self.open_load_tool(t),
+            Command::Dynamics(t) => self.open_dyn_tool(t),
+            Command::Moving(t) => self.open_moving_tool(t),
+            Command::Stage(t) => self.open_stage_tool(t),
+            Command::Psc(t) => self.open_psc_tool(t),
+            Command::Cable(t) => self.open_cable_tool(t),
+            Command::General(t) => self.open_general_tool(t),
+            Command::Plate(t) => self.open_plate_tool(t),
             // ── Workspace ──
-            Command::SwitchModule(module) => self.select_module(module),
+            Command::SwitchModule(module) => self.module = module,
             // ── Panel ──
             Command::ToggleLeftPanel => self.left_panel_collapsed = !self.left_panel_collapsed,
             Command::ToggleRightPanel => self.inspector_collapsed = !self.inspector_collapsed,
             Command::ToggleBottomDock => self.bottom_dock_collapsed = !self.bottom_dock_collapsed,
             // ── Analysis ──
-            Command::RunAnalysis => self.run_solve(),
-            Command::SolverBackend(backend) => self.project.set_solver_backend(backend),
-            Command::ShowDesignChecks => {
-                // Route to the Design module and open its dock tab: the panel
-                // is a *view* of the displayed result, not a second model.
-                self.select_module(WorkModule::Design);
-                self.bottom_tab = super::status::BottomTab::Design;
-                self.bottom_dock_collapsed = false;
+            // GUI optimisation round: the solve runs on a worker thread.
+            Command::RunAnalysis => {
+                self.start_job(super::jobs::JobKind::Analysis);
             }
-            Command::RunInfluenceLine => self.run_influence_line(),
+            Command::SolverBackend(backend) => self.project.set_solver_backend(backend),
             // ── Selection ──
             Command::SelectAll => self.select_all_visible(),
-            Command::InvertSelection => self.invert_selection(),
-            Command::SelectNodesOnly => self.select_nodes_only(),
-            Command::SelectMembersOnly => self.select_members_only(),
+            Command::Select(t) => self.open_select_tool(t),
+            Command::SnapView(c) => self.execute_sv(c),
+            Command::BatchModify => self.open_batch_dialog(),
+            Command::Results(c) => self.execute_rv(c),
             // ── Boundary ──
             Command::AddSupport => self.open_support_popup(ctx),
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),
             Command::AddMemberLoad => self.open_member_load_popup(ctx),
-            Command::AddElasticLink => self.open_elastic_link_popup(ctx),
-            Command::AddRigidLink => self.open_rigid_link_popup(ctx),
             // ── Tools ──
             Command::Screenshot => super::screenshot::request(ctx),
             Command::TogglePalette => super::palette::toggle(self),
-            Command::ShowCalculator => super::calculator::open_calculator(ctx),
-            // ── Properties ──
-            Command::AddMaterialProperty => super::dialogs::open_material_property_dialog(ctx),
-            Command::AddSectionProperty => super::dialogs::open_section_property_dialog(ctx),
-            // ── Batch 1: geometry editing ──
-            Command::Copy => self.copy_selection(),
-            Command::Paste => self.paste_clipboard([1.0, 0.0, 0.0]),
-            Command::Translate => {
-                self.transform_dialog = Some(crate::TransformDialog::Translate {
-                    dx: 0.0,
-                    dy: 0.0,
-                    dz: 0.0,
-                });
-            }
-            Command::Mirror => {
-                self.transform_dialog = Some(crate::TransformDialog::Mirror {
-                    axis: crate::MirrorAxis::Yz,
-                    mode: crate::MirrorMode::Copy,
-                    custom: false,
-                    px: 0.0,
-                    py: 0.0,
-                    pz: 0.0,
-                    nx: 1.0,
-                    ny: 0.0,
-                    nz: 0.0,
-                });
-            }
-            Command::LinearArray => {
-                self.transform_dialog = Some(crate::TransformDialog::Array {
-                    count: 2,
-                    dx: 1.0,
-                    dy: 0.0,
-                    dz: 0.0,
-                });
-            }
-            Command::Cut => self.cut_selection(),
-            Command::Duplicate => self.duplicate_selection(),
-            Command::Rotate => {
-                self.transform_dialog = Some(crate::TransformDialog::Rotate {
-                    axis: crate::RotateAxis::Z,
-                    angle_deg: 90.0,
-                    mode: crate::MirrorMode::Copy,
-                    custom: false,
-                    px: 0.0,
-                    py: 0.0,
-                    pz: 0.0,
-                    ax: 0.0,
-                    ay: 0.0,
-                    az: 1.0,
-                });
-            }
-            Command::Scale => {
-                self.transform_dialog = Some(crate::TransformDialog::Scale {
-                    sx: 1.0,
-                    sy: 1.0,
-                    sz: 1.0,
-                    custom_center: false,
-                    cx: 0.0,
-                    cy: 0.0,
-                    cz: 0.0,
-                });
-            }
-            Command::PolarArray => {
-                self.transform_dialog = Some(crate::TransformDialog::PolarArray {
-                    count: 4,
-                    axis: crate::RotateAxis::Z,
-                    total_deg: 360.0,
-                });
-            }
-            Command::DivideMember => {
-                self.transform_dialog = Some(crate::TransformDialog::Divide { n: 2 });
-            }
-            Command::MergeNodes => {
-                self.transform_dialog = Some(crate::TransformDialog::Merge { tolerance: 0.001 });
-            }
-            // ── Batch P16: advanced GUI operations ──
-            Command::SaveSelection => {
-                self.transform_dialog = Some(crate::TransformDialog::SaveSelection {
-                    name: format!("Group {}", self.named_selections.len() + 1),
-                });
-            }
-            Command::RenumberNodes => {
-                self.transform_dialog = Some(crate::TransformDialog::Renumber {
-                    axis: crate::RenumberAxis::X,
-                });
-            }
-            Command::AlignNodes => {
-                self.transform_dialog = Some(crate::TransformDialog::Align {
-                    axis: crate::AlignAxis::Z,
-                    value: 0.0,
-                });
-            }
-            Command::ConvertElementType => {
-                self.transform_dialog = Some(crate::TransformDialog::ConvertElement {
-                    kind: crate::ElementKind::Truss,
-                });
-            }
-            Command::ImportNodesCsv => self.import_nodes_csv(ctx),
-            Command::BreakAtIntersection => self.break_at_intersection(),
-            Command::MergeMembers => self.merge_collinear_members(),
-            // ── Batch P31: measurement tools ──
-            Command::MeasureDistance => {
-                self.measure_mode = if self.measure_mode == MeasureMode::Distance {
-                    MeasureMode::None
-                } else {
-                    MeasureMode::Distance
-                };
-                self.measure_staging.clear();
-            }
-            Command::MeasureAngle => {
-                self.measure_mode = if self.measure_mode == MeasureMode::Angle {
-                    MeasureMode::None
-                } else {
-                    MeasureMode::Angle
-                };
-                self.measure_staging.clear();
-            }
-            Command::ClearMeasurements => {
-                self.measure_annotations.clear();
-                self.measure_staging.clear();
-                self.measure_mode = MeasureMode::None;
-            }
-            Command::ToggleResultValues => {
-                self.display.show_result_values = !self.display.show_result_values;
-            }
-            Command::ToggleSnapGrid => {
-                self.snap_settings.grid = !self.snap_settings.grid;
-            }
-            Command::ToggleSnapNode => {
-                self.snap_settings.node = !self.snap_settings.node;
-            }
-            Command::ToggleSnapMidpoint => {
-                self.snap_settings.midpoint = !self.snap_settings.midpoint;
-            }
         }
     }
 }
@@ -1390,7 +1068,7 @@ mod tests {
     fn empty_app() -> ViewportApp {
         ViewportApp::new(
             persistence::AppSettings::default(),
-            std::path::PathBuf::from("unused-settings.json"),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
             None,
         )
     }
@@ -1443,7 +1121,7 @@ mod tests {
 
     #[test]
     fn every_category_is_populated() {
-        const CATEGORIES: [CommandCategory; 10] = [
+        const CATEGORIES: [CommandCategory; 9] = [
             CommandCategory::File,
             CommandCategory::Edit,
             CommandCategory::View,
@@ -1453,7 +1131,6 @@ mod tests {
             CommandCategory::Selection,
             CommandCategory::Boundary,
             CommandCategory::Tools,
-            CommandCategory::Properties,
         ];
         for cat in CATEGORIES {
             assert!(
@@ -1631,28 +1308,22 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_add_support_popup_always_runs() {
+    fn dispatch_add_support_popup_requires_a_node_selection() {
         let (mut app, a, _mid) = beam_app();
         let ctx = egui::Context::default();
-        // Enabled whenever the model has a node — never greyed out.
-        assert!(app.command_is_enabled(Command::AddSupport));
-        // With nothing selected it falls back to the first node.
-        app.execute_command(Command::AddSupport, &ctx);
-        assert!(matches!(
-            app.boundary_popup,
-            Some(crate::BoundaryPopup::Support { node, .. }) if node == a
-        ));
-        assert_eq!(app.selected.primary(), SelectionState::Node(a));
-    }
-
-    #[test]
-    fn dispatch_add_support_popup_needs_a_model() {
-        let mut app = empty_app();
-        let ctx = egui::Context::default();
+        // Disabled without a node selection — refused.
         assert!(!app.command_is_enabled(Command::AddSupport));
         app.execute_command(Command::AddSupport, &ctx);
         assert!(app.boundary_popup.is_none());
-        assert!(last_message(&app).contains("no nodes"));
+        assert!(last_message(&app).contains("Select a node first"));
+        // With a node selected the popup opens (same path as the ribbon).
+        app.select_only(SelectionState::Node(a));
+        assert!(app.command_is_enabled(Command::AddSupport));
+        app.execute_command(Command::AddSupport, &ctx);
+        assert!(matches!(
+            app.boundary_popup,
+            Some(crate::BoundaryPopup::Support { .. })
+        ));
     }
 
     #[test]
@@ -1725,6 +1396,7 @@ mod tests {
         let ctx = egui::Context::default();
         // An unsupported beam cannot solve — the failure is surfaced, not hidden.
         app.execute_command(Command::RunAnalysis, &ctx);
+        crate::ui::jobs::finish(&mut app);
         assert!(last_message(&app).contains("Analysis failed"));
         // Add a fixed base through the shared quick path, then solve.
         let node = app.project.model.as_ref().unwrap().nodes()[0].id;
@@ -1732,119 +1404,9 @@ mod tests {
         app.apply_support_quick(node, viewport_poc::edit_model::SupportSpec::fixed())
             .unwrap();
         app.execute_command(Command::RunAnalysis, &ctx);
+        crate::ui::jobs::finish(&mut app);
         assert!(last_message(&app).contains("Analysis complete"));
         assert!(app.analysis_result().is_some());
-    }
-
-    // ── Export results report ───────────────────────────────────────────
-
-    #[test]
-    fn export_report_disabled_until_a_result_exists() {
-        let app = empty_app();
-        assert!(app.command_disabled_reason(Command::ExportReport).is_some());
-
-        let app = solved_app();
-        assert!(app.command_disabled_reason(Command::ExportReport).is_none());
-    }
-
-    #[test]
-    fn export_report_builds_a_summary_for_a_solved_model() {
-        let app = solved_app();
-        let text = app.build_results_report().expect("report text");
-        assert!(text.contains("Structural Analysis Report"));
-        assert!(text.contains("Nodes"));
-        assert!(text.contains("Max translation"));
-    }
-
-    #[test]
-    fn export_report_without_a_result_explains_why() {
-        let app = empty_app();
-        let err = app.build_results_report().unwrap_err();
-        assert!(err.contains("No current analysis result"));
-    }
-
-    #[test]
-    fn export_html_report_disabled_until_a_result_exists() {
-        let app = empty_app();
-        assert!(
-            app.command_disabled_reason(Command::ExportHtmlReport)
-                .is_some()
-        );
-
-        let app = solved_app();
-        assert!(
-            app.command_disabled_reason(Command::ExportHtmlReport)
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn export_html_report_builds_valid_html_for_a_solved_model() {
-        let app = solved_app();
-        let html = app.build_html_report().expect("html report");
-        assert!(html.starts_with("<!DOCTYPE html>"));
-        assert!(html.contains("<title>"));
-        assert!(html.contains("Nodal Displacements"));
-        assert!(html.contains("Member End Forces"));
-        assert!(html.contains("</html>"));
-    }
-
-    #[test]
-    fn export_html_report_without_a_result_explains_why() {
-        let app = empty_app();
-        let err = app.build_html_report().unwrap_err();
-        assert!(err.contains("No current analysis result"));
-    }
-
-    // ── Lateral load generator ──
-
-    #[test]
-    fn lateral_load_applies_seismic_forces_to_matching_nodes() {
-        let mut app = solved_app();
-        // The portal model has all nodes at z = 0; use a story at z = 0
-        // to verify that forces are applied to matching nodes.
-        app.lateral_load.seismic = true;
-        app.lateral_load.use_gb_code = false;
-        app.lateral_load.stories = vec![(0.0, 1.0e6)];
-        app.lateral_load.sds = 0.4;
-        app.lateral_load.sd1 = 0.0;
-        app.lateral_load.period = 0.4;
-        app.lateral_load.importance_factor = 1.0;
-        app.lateral_load.response_modification = 8.0;
-        app.lateral_load.dir_x = true;
-
-        let n_before = app
-            .project
-            .model
-            .as_ref()
-            .unwrap()
-            .nodal_loads_all()
-            .len();
-        app.apply_lateral_loads();
-        let n_after = app
-            .project
-            .model
-            .as_ref()
-            .unwrap()
-            .nodal_loads_all()
-            .len();
-        assert!(
-            n_after > n_before,
-            "lateral load should have added nodal loads ({n_before} → {n_after})"
-        );
-    }
-
-    #[test]
-    fn export_report_writes_to_the_chosen_path() {
-        let mut app = solved_app();
-        let path = std::env::temp_dir().join("sp_export_report_test.txt");
-        let _ = std::fs::remove_file(&path);
-        let text = app.build_results_report().unwrap();
-        app.write_report_to_path(&path, &text);
-        let read = std::fs::read_to_string(&path).expect("report file written");
-        assert!(read.contains("Structural Analysis Report"));
-        assert!(last_message(&app).contains("Saved report"));
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -1930,45 +1492,6 @@ mod tests {
         assert!(!app.display.has_hidden());
     }
 
-    /// The design check command is one path for the palette and the View menu:
-    /// it routes to the Design module, opens its dock tab, and touches nothing
-    /// but view state.
-    #[test]
-    fn dispatch_show_design_checks_opens_the_design_dock_tab() {
-        use super::super::status::BottomTab;
-
-        let mut app = solved_app();
-        assert!(app.command_is_enabled(Command::ShowDesignChecks));
-        app.bottom_tab = BottomTab::Problems;
-        app.bottom_dock_collapsed = true;
-        let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
-
-        let ctx = egui::Context::default();
-        app.execute_command(Command::ShowDesignChecks, &ctx);
-
-        assert_eq!(app.module, WorkModule::Design);
-        assert_eq!(app.bottom_tab, BottomTab::Design);
-        assert!(!app.bottom_dock_collapsed);
-        assert!(app.project.analysis_result().is_some());
-        assert_eq!(
-            app.project.model.as_ref().unwrap().fingerprint(),
-            fingerprint,
-            "opening the report must not touch the model"
-        );
-
-        // Without a current result the command is refused with a reason.
-        let mut empty = empty_app();
-        empty.bottom_tab = BottomTab::Problems;
-        assert!(!empty.command_is_enabled(Command::ShowDesignChecks));
-        assert_eq!(
-            empty.command_disabled_reason(Command::ShowDesignChecks),
-            Some("No current analysis result to check")
-        );
-        empty.execute_command(Command::ShowDesignChecks, &ctx);
-        assert_eq!(empty.bottom_tab, BottomTab::Problems);
-        assert!(last_message(&empty).contains("unavailable"));
-    }
-
     #[test]
     fn dispatch_palette_command_toggles_the_palette() {
         let (mut app, _a, _mid) = beam_app();
@@ -1985,45 +1508,6 @@ mod tests {
         let ctx = egui::Context::default();
         // Must not panic on a headless context (the command is queued).
         app.execute_command(Command::Screenshot, &ctx);
-    }
-
-    /// The Properties commands are always available (they open dialogs) and
-    /// opening them never touches the model.
-    #[test]
-    fn properties_commands_are_enabled_and_open_their_dialogs() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        for cmd in [Command::AddMaterialProperty, Command::AddSectionProperty] {
-            assert!(app.command_is_enabled(cmd), "{cmd:?} must be enabled");
-            assert_eq!(app.command_disabled_reason(cmd), None);
-        }
-        let fingerprint = app.project.model.as_ref().unwrap().fingerprint();
-        app.execute_command(Command::AddMaterialProperty, &ctx);
-        app.execute_command(Command::AddSectionProperty, &ctx);
-        assert!(super::super::dialogs::material_property_dialog_open(&ctx));
-        assert!(super::super::dialogs::section_property_dialog_open(&ctx));
-        assert_eq!(
-            app.project.model.as_ref().unwrap().fingerprint(),
-            fingerprint,
-            "opening the dialogs must not touch the model"
-        );
-    }
-
-    /// The Properties commands are discoverable from the palette and grouped
-    /// under the new Properties category.
-    #[test]
-    fn properties_commands_are_searchable_and_categorised() {
-        assert_eq!(
-            Command::AddMaterialProperty.category(),
-            CommandCategory::Properties
-        );
-        assert_eq!(
-            Command::AddSectionProperty.category(),
-            CommandCategory::Properties
-        );
-        let hits = search("properties");
-        assert!(hits.contains(&Command::AddMaterialProperty));
-        assert!(hits.contains(&Command::AddSectionProperty));
     }
 
     #[test]
@@ -2043,326 +1527,5 @@ mod tests {
         assert_eq!(app.messages.len(), before + 1);
         assert!(last_message(&app).contains("Nothing is selected"));
         let _ = mid;
-    }
-
-    // ── P24: projection + four-view commands ────────────────────────────
-
-    #[test]
-    fn toggle_projection_switches_camera_mode() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        use viewport_poc::camera::Projection;
-        assert_eq!(app.camera.projection, Projection::Perspective);
-        app.execute_command(Command::ToggleProjection, &ctx);
-        assert_eq!(app.camera.projection, Projection::Orthographic);
-        app.execute_command(Command::ToggleProjection, &ctx);
-        assert_eq!(app.camera.projection, Projection::Perspective);
-    }
-
-    #[test]
-    fn toggle_four_view_switches_layout() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        assert!(!app.four_view);
-        app.execute_command(Command::ToggleFourView, &ctx);
-        assert!(app.four_view);
-        app.execute_command(Command::ToggleFourView, &ctx);
-        assert!(!app.four_view);
-    }
-
-    #[test]
-    fn projection_and_four_view_are_view_category() {
-        assert_eq!(Command::ToggleProjection.category(), CommandCategory::View);
-        assert_eq!(Command::ToggleFourView.category(), CommandCategory::View);
-    }
-
-    #[test]
-    fn save_view_command_stores_camera() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        assert!(app.saved_views.is_empty());
-        app.camera.azimuth = 1.234;
-        app.execute_command(Command::SaveView, &ctx);
-        assert_eq!(app.saved_views.len(), 1);
-        assert_eq!(app.saved_views[0].name, "View 1");
-        assert!((app.saved_views[0].camera.azimuth - 1.234).abs() < 1e-15);
-        app.execute_command(Command::SaveView, &ctx);
-        assert_eq!(app.saved_views.len(), 2);
-        assert_eq!(app.saved_views[1].name, "View 2");
-    }
-
-    #[test]
-    fn model_check_command_runs_checks() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        assert!(app.model_check_report.is_none());
-        app.execute_command(Command::ModelCheck, &ctx);
-        let report = app.model_check_report.as_ref().expect("report generated");
-        assert!(!report.results.is_empty(), "should have at least one check");
-        assert!(
-            report.results.iter().any(|r| r.name == "Model loaded"),
-            "should include model-loaded check"
-        );
-    }
-
-    #[test]
-    fn model_check_is_analysis_category() {
-        assert_eq!(Command::ModelCheck.category(), CommandCategory::Analysis);
-    }
-
-    // ── P31: measurement tools ─────────────────────────────────────────
-
-    #[test]
-    fn all_array_has_124_commands() {
-        assert_eq!(Command::ALL.len(), 124);
-    }
-
-    #[test]
-    fn measure_commands_are_in_all() {
-        assert!(Command::ALL.contains(&Command::MeasureDistance));
-        assert!(Command::ALL.contains(&Command::MeasureAngle));
-        assert!(Command::ALL.contains(&Command::ClearMeasurements));
-    }
-
-    #[test]
-    fn measure_commands_are_tools_category() {
-        assert_eq!(Command::MeasureDistance.category(), CommandCategory::Tools);
-        assert_eq!(Command::MeasureAngle.category(), CommandCategory::Tools);
-        assert_eq!(Command::ClearMeasurements.category(), CommandCategory::Tools);
-    }
-
-    #[test]
-    fn measure_distance_toggles_mode() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        assert_eq!(app.measure_mode, MeasureMode::None);
-        app.execute_command(Command::MeasureDistance, &ctx);
-        assert_eq!(app.measure_mode, MeasureMode::Distance);
-        app.execute_command(Command::MeasureDistance, &ctx);
-        assert_eq!(app.measure_mode, MeasureMode::None);
-    }
-
-    #[test]
-    fn clear_measurements_clears_annotations() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        app.measure_annotations
-            .push(crate::MeasureAnnotation::distance([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
-        app.measure_mode = MeasureMode::Distance;
-        app.execute_command(Command::ClearMeasurements, &ctx);
-        assert!(app.measure_annotations.is_empty());
-        assert_eq!(app.measure_mode, MeasureMode::None);
-    }
-
-    #[test]
-    fn clear_measurements_disabled_when_empty() {
-        let app = empty_app();
-        assert!(!app.command_is_enabled(Command::ClearMeasurements));
-    }
-
-    // ── ToggleResultValues (P32) ───────────────────────────────────────
-
-    #[test]
-    fn toggle_result_values_in_all() {
-        assert!(Command::ALL.contains(&Command::ToggleResultValues));
-    }
-
-    #[test]
-    fn toggle_result_values_is_view_category() {
-        assert_eq!(
-            Command::ToggleResultValues.category(),
-            CommandCategory::View
-        );
-    }
-
-    #[test]
-    fn toggle_result_values_disabled_without_result() {
-        let (app, _a, _mid) = beam_app();
-        assert!(!app.command_is_enabled(Command::ToggleResultValues));
-        assert_eq!(
-            app.command_disabled_reason(Command::ToggleResultValues),
-            Some("No current analysis result")
-        );
-    }
-
-    #[test]
-    fn toggle_result_values_enabled_with_result() {
-        let app = solved_app();
-        assert!(app.analysis_result().is_some());
-        assert!(app.command_is_enabled(Command::ToggleResultValues));
-    }
-
-    #[test]
-    fn toggle_result_values_flips_flag() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        assert!(!app.display.show_result_values);
-        // Without a result the command is refused — flag must not change.
-        app.execute_command(Command::ToggleResultValues, &ctx);
-        assert!(!app.display.show_result_values);
-
-        // With a result the toggle works.
-        let mut app = solved_app();
-        assert!(!app.display.show_result_values);
-        app.execute_command(Command::ToggleResultValues, &ctx);
-        assert!(app.display.show_result_values);
-        app.execute_command(Command::ToggleResultValues, &ctx);
-        assert!(!app.display.show_result_values);
-    }
-
-    // ── Snap toggles (P33) ─────────────────────────────────────────────
-
-    #[test]
-    fn snap_commands_in_all() {
-        assert!(Command::ALL.contains(&Command::ToggleSnapGrid));
-        assert!(Command::ALL.contains(&Command::ToggleSnapNode));
-        assert!(Command::ALL.contains(&Command::ToggleSnapMidpoint));
-    }
-
-    #[test]
-    fn snap_commands_are_view_category() {
-        assert_eq!(Command::ToggleSnapGrid.category(), CommandCategory::View);
-        assert_eq!(Command::ToggleSnapNode.category(), CommandCategory::View);
-        assert_eq!(
-            Command::ToggleSnapMidpoint.category(),
-            CommandCategory::View
-        );
-    }
-
-    #[test]
-    fn snap_commands_always_enabled() {
-        let app = empty_app();
-        assert!(app.command_is_enabled(Command::ToggleSnapGrid));
-        assert!(app.command_is_enabled(Command::ToggleSnapNode));
-        assert!(app.command_is_enabled(Command::ToggleSnapMidpoint));
-    }
-
-    #[test]
-    fn snap_grid_toggles_flag() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        let before = app.snap_settings.grid;
-        app.execute_command(Command::ToggleSnapGrid, &ctx);
-        assert_eq!(app.snap_settings.grid, !before);
-        app.execute_command(Command::ToggleSnapGrid, &ctx);
-        assert_eq!(app.snap_settings.grid, before);
-    }
-
-    #[test]
-    fn snap_node_toggles_flag() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        let before = app.snap_settings.node;
-        app.execute_command(Command::ToggleSnapNode, &ctx);
-        assert_eq!(app.snap_settings.node, !before);
-        app.execute_command(Command::ToggleSnapNode, &ctx);
-        assert_eq!(app.snap_settings.node, before);
-    }
-
-    #[test]
-    fn snap_midpoint_toggles_flag() {
-        let (mut app, _a, _mid) = beam_app();
-        let ctx = egui::Context::default();
-        let before = app.snap_settings.midpoint;
-        app.execute_command(Command::ToggleSnapMidpoint, &ctx);
-        assert_eq!(app.snap_settings.midpoint, !before);
-        app.execute_command(Command::ToggleSnapMidpoint, &ctx);
-        assert_eq!(app.snap_settings.midpoint, before);
-    }
-
-    #[test]
-    fn snap_settings_default_all_on() {
-        let (app, _a, _mid) = beam_app();
-        assert!(app.snap_settings.grid);
-        assert!(app.snap_settings.node);
-        assert!(app.snap_settings.midpoint);
-        assert!(app.snap_settings.is_any());
-        // Default impl must also be all-on (issue 2 from review).
-        let d = SnapSettings::default();
-        assert!(d.grid && d.node && d.midpoint);
-    }
-
-    // ── ExportPdf (P34) ────────────────────────────────────────────────
-
-    #[test]
-    fn export_pdf_in_all() {
-        assert!(Command::ALL.contains(&Command::ExportPdf));
-    }
-
-    #[test]
-    fn export_pdf_is_file_category() {
-        assert_eq!(Command::ExportPdf.category(), CommandCategory::File);
-    }
-
-    #[test]
-    fn export_pdf_disabled_without_result() {
-        let (app, _a, _mid) = beam_app();
-        assert!(!app.command_is_enabled(Command::ExportPdf));
-        assert_eq!(
-            app.command_disabled_reason(Command::ExportPdf),
-            Some("No current analysis result to export")
-        );
-    }
-
-    #[test]
-    fn export_pdf_enabled_with_result() {
-        let app = solved_app();
-        assert!(app.command_is_enabled(Command::ExportPdf));
-    }
-
-    #[test]
-    fn build_pdf_report_produces_valid_pdf() {
-        let app = solved_app();
-        let pdf = app.build_pdf_report().expect("PDF bytes");
-        assert!(pdf.starts_with(b"%PDF-1.4"), "must start with PDF header");
-        assert!(pdf.ends_with(b"%%EOF\n"), "must end with EOF marker");
-        let s = std::str::from_utf8(&pdf).unwrap();
-        assert!(s.contains("/BaseFont /Helvetica"));
-        assert!(s.contains("Structural Analysis Report"));
-    }
-
-    // ── ImportIfc / ExportIfc (P35) ───────────────────────────────────
-
-    #[test]
-    fn import_ifc_in_all() {
-        assert!(Command::ALL.contains(&Command::ImportIfc));
-    }
-
-    #[test]
-    fn import_ifc_is_file_category() {
-        assert_eq!(Command::ImportIfc.category(), CommandCategory::File);
-    }
-
-    #[test]
-    fn import_ifc_always_enabled() {
-        let (app, _a, _mid) = beam_app();
-        assert!(app.command_is_enabled(Command::ImportIfc));
-        assert!(app.command_disabled_reason(Command::ImportIfc).is_none());
-    }
-
-    #[test]
-    fn export_ifc_in_all() {
-        assert!(Command::ALL.contains(&Command::ExportIfc));
-    }
-
-    #[test]
-    fn export_ifc_is_file_category() {
-        assert_eq!(Command::ExportIfc.category(), CommandCategory::File);
-    }
-
-    #[test]
-    fn export_ifc_disabled_without_model() {
-        let app = empty_app();
-        assert!(!app.command_is_enabled(Command::ExportIfc));
-        assert_eq!(
-            app.command_disabled_reason(Command::ExportIfc),
-            Some("No model loaded to export")
-        );
-    }
-
-    #[test]
-    fn export_ifc_enabled_with_model() {
-        let (app, _a, _mid) = beam_app();
-        assert!(app.command_is_enabled(Command::ExportIfc));
     }
 }

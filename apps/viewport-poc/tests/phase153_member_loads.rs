@@ -33,6 +33,9 @@ fn make_beam(L: f64) -> (EditModel, NodeId, NodeId, MemberId) {
     let a = m.add_node(0.0, 0.0, 0.0).unwrap();
     let b = m.add_node(L, 0.0, 0.0).unwrap();
     let mid = m.add_member(a, b).unwrap();
+    // Legacy axes (ref +Z: local y = +Z, z = −Y) — these hand checks predate
+    // the Civil NX β = 0 default.
+    m.set_member_ref_vec(mid, [0.0, 0.0, 1.0]).unwrap();
     m.set_member_section(mid, E, G, AREA, IY, IZ, J).unwrap();
     (m, a, b, mid)
 }
@@ -195,6 +198,9 @@ fn case_d_rotated_member_equilibrium() {
     let a = m.add_node(0.0, 0.0, 0.0).unwrap();
     let b = m.add_node(3.0, 4.0, 0.0).unwrap();
     let mid = m.add_member(a, b).unwrap();
+    // Legacy axes (ref +Z: local y = +Z, z = −Y) — these hand checks predate
+    // the Civil NX β = 0 default.
+    m.set_member_ref_vec(mid, [0.0, 0.0, 1.0]).unwrap();
     m.set_member_section(mid, E, G, AREA, IY, IZ, J).unwrap();
     m.set_member_ref_vec(mid, [1.0, 0.0, 0.0]).unwrap();
     m.set_support(a, SupportSpec::fixed()).unwrap();
@@ -303,7 +309,13 @@ fn stable_id_mapping_to_solver() {
     let b = m.add_node(3.0, 0.0, 0.0).unwrap();
     let c = m.add_node(6.0, 0.0, 0.0).unwrap();
     let m1 = m.add_member(a, b).unwrap();
+    // Legacy axes (ref +Z: local y = +Z, z = −Y) — these hand checks predate
+    // the Civil NX β = 0 default.
+    m.set_member_ref_vec(m1, [0.0, 0.0, 1.0]).unwrap();
     let m2 = m.add_member(b, c).unwrap();
+    // Legacy axes (ref +Z: local y = +Z, z = −Y) — these hand checks predate
+    // the Civil NX β = 0 default.
+    m.set_member_ref_vec(m2, [0.0, 0.0, 1.0]).unwrap();
     m.set_member_section(m1, E, G, AREA, IY, IZ, J).unwrap();
     m.set_member_section(m2, E, G, AREA, IY, IZ, J).unwrap();
     m.set_support(a, SupportSpec::fixed()).unwrap();
@@ -449,12 +461,12 @@ fn v2_round_trip_empty_loads() {
 }
 
 #[test]
-fn v5_version_in_json() {
+fn v4_format_version_in_json() {
     let m = EditModel::new();
     let json = persistence::serialize_project(&m).unwrap();
     assert!(
-        json.contains("\"version\": 5"),
-        "serialized JSON should contain version 5, got: {json}"
+        json.contains("\"format_version\": 5"),
+        "serialized JSON should contain format_version 5, got: {json}"
     );
 }
 
@@ -579,7 +591,13 @@ fn multiple_members_with_loads() {
     let b = m.add_node(3.0, 0.0, 0.0).unwrap();
     let c = m.add_node(6.0, 0.0, 0.0).unwrap();
     let m1 = m.add_member(a, b).unwrap();
+    // Legacy axes (ref +Z: local y = +Z, z = −Y) — these hand checks predate
+    // the Civil NX β = 0 default.
+    m.set_member_ref_vec(m1, [0.0, 0.0, 1.0]).unwrap();
     let m2 = m.add_member(b, c).unwrap();
+    // Legacy axes (ref +Z: local y = +Z, z = −Y) — these hand checks predate
+    // the Civil NX β = 0 default.
+    m.set_member_ref_vec(m2, [0.0, 0.0, 1.0]).unwrap();
     m.set_member_section(m1, E, G, AREA, IY, IZ, J).unwrap();
     m.set_member_section(m2, E, G, AREA, IY, IZ, J).unwrap();
     m.set_member_uniform_load(m1, MemberUniformLoad3D::new(100.0, 0.0, 0.0))

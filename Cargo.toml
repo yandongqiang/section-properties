@@ -1,8 +1,9 @@
 [workspace]
 members = [
+    "crates/nx-i18n",
     "crates/section-properties",
-    "crates/design-codes",
     "crates/structural-analysis",
+    "crates/design-codes",
     "crates/structural-model",
     "apps/viewport-poc",
 ]

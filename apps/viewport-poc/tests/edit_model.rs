@@ -287,12 +287,14 @@ fn set_member_ref_vec() {
 }
 
 #[test]
-fn default_ref_vec_is_z_axis() {
+fn default_ref_vec_follows_civil_nx_beta_zero() {
+    // Civil NX β = 0 on a horizontal +X member: local z = +Z (up), so the
+    // stored solver reference (local y) is +Y (Z-up global frame).
     let mut m = EditModel::new();
     let a = m.add_node(0.0, 0.0, 0.0).unwrap();
     let b = m.add_node(3.0, 0.0, 0.0).unwrap();
     let mid = m.add_member(a, b).unwrap();
-    assert_eq!(m.member(mid).unwrap().ref_vec, [0.0, 0.0, 1.0]);
+    assert_eq!(m.member(mid).unwrap().ref_vec, [0.0, 1.0, 0.0]);
 }
 
 // ── Support editing integration tests ───────────────────────────────
@@ -821,13 +823,15 @@ fn cantilever_bending_matches_formula() {
     m.set_support(a, SupportSpec::fixed()).unwrap();
 
     let f = 1e3;
-    m.set_nodal_load(b, NodalLoadSpec::new(0.0, 0.0, f, 0.0, 0.0, 0.0))
+    // Lateral (horizontal, −Y) load: bends about local z (Iz) — the
+    // rotated form of the former Y-up test (load along old +Z).
+    m.set_nodal_load(b, NodalLoadSpec::new(0.0, -f, 0.0, 0.0, 0.0, 0.0))
         .unwrap();
 
     let fm = m.to_frame_model().unwrap();
     let result = fm.solve().expect("bending cantilever should solve");
     let b_idx = m.node_index(b).unwrap();
-    let uz = result.displacements[b_idx * 6 + 2];
+    let uz = -result.displacements[b_idx * 6 + 1];
     let l = 3.0_f64;
     let expected = f * l * l * l / (3.0 * e * iz);
     assert!(
@@ -848,19 +852,19 @@ fn cantilever_bending_doubles_when_i_halves() {
     m.set_member_section(mid, e, 80e9, 1e-3, 2e-6, iz, 3e-6)
         .unwrap();
     m.set_support(a, SupportSpec::fixed()).unwrap();
-    m.set_nodal_load(b, NodalLoadSpec::new(0.0, 0.0, 1e3, 0.0, 0.0, 0.0))
+    m.set_nodal_load(b, NodalLoadSpec::new(0.0, -1e3, 0.0, 0.0, 0.0, 0.0))
         .unwrap();
 
     let fm = m.to_frame_model().unwrap();
     let result = fm.solve().unwrap();
     let b_idx = m.node_index(b).unwrap();
-    let uz1 = result.displacements[b_idx * 6 + 2];
+    let uz1 = -result.displacements[b_idx * 6 + 1];
 
     m.set_member_section(mid, e, 80e9, 1e-3, 2e-6, iz / 2.0, 3e-6)
         .unwrap();
     let fm2 = m.to_frame_model().unwrap();
     let result2 = fm2.solve().unwrap();
-    let uz2 = result2.displacements[b_idx * 6 + 2];
+    let uz2 = -result2.displacements[b_idx * 6 + 1];
 
     assert!(
         (uz2 / uz1 - 2.0).abs() < 1e-4,
@@ -959,7 +963,8 @@ fn set_member_ref_vec_bumps_revision() {
     let b = m.add_node(1.0, 0.0, 0.0).unwrap();
     let mid = m.add_member(a, b).unwrap();
     let rev = m.revision();
-    m.set_member_ref_vec(mid, [0.0, 1.0, 0.0]).unwrap();
+    // Differs from the Z-up default reference (+Y).
+    m.set_member_ref_vec(mid, [0.0, 0.0, -1.0]).unwrap();
     assert_eq!(m.revision(), rev + 1);
 }
 

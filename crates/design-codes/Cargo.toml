@@ -1,10 +1,15 @@
 [package]
 name = "design-codes"
 version = "0.1.0"
+authors = ["yandongqiang <yandongqiang@gmail.com>"]
 edition = "2024"
 rust-version = "1.85"
-description = "Member design checks as pure functions: SI quantities in, utilisation ratios out. No solver dependency."
+description = "Design-code data and checks (JTG 3362 PSC checks, creep/shrinkage, prestress losses; JTG D60 moving-load values; GB/JTG/EN/ASTM material database). GUI-free."
 license = "MIT"
+repository = "https://github.com/yandongqiang/section-properties"
+readme = "README.md"
+publish = false
 
-# Deliberately empty. This crate takes numbers, not geometry or solver types.
 [dependencies]
+section-properties = { path = "../section-properties", version = "0.4" }
+serde = { version = "1.0", features = ["derive"] }

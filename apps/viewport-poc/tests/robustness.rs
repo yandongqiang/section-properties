@@ -8,6 +8,7 @@ use viewport_poc::{
 #[test]
 fn empty_scene_bounding_box() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![],
         node_ids: vec![],
         member_nodes: vec![],
@@ -17,13 +18,8 @@ fn empty_scene_bounding_box() {
         node_loads: vec![],
         member_loads: vec![],
         member_point_loads: vec![],
+        member_trapezoids: Vec::new(),
         member_sections: vec![],
-        diagram_loads: Default::default(),
-        shells: vec![],
-        shell_pressures: vec![],
-        selected_shell: None,
-        solids: vec![],
-        selected_solid: None,
     };
     let (min, max) = scene.bounding_box();
     assert_eq!(min, [0.0; 3]);
@@ -33,6 +29,7 @@ fn empty_scene_bounding_box() {
 #[test]
 fn empty_scene_deformed_positions() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![],
         node_ids: vec![],
         member_nodes: vec![],
@@ -42,13 +39,8 @@ fn empty_scene_deformed_positions() {
         node_loads: vec![],
         member_loads: vec![],
         member_point_loads: vec![],
+        member_trapezoids: Vec::new(),
         member_sections: vec![],
-        diagram_loads: Default::default(),
-        shells: vec![],
-        shell_pressures: vec![],
-        selected_shell: None,
-        solids: vec![],
-        selected_solid: None,
     };
     let deformed = scene.deformed_positions(&[], 100.0);
     assert!(deformed.is_empty());
@@ -57,6 +49,7 @@ fn empty_scene_deformed_positions() {
 #[test]
 fn single_node_scene() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[1.0, 2.0, 3.0]],
         node_ids: vec![viewport_poc::edit_model::NodeId(0)],
         member_nodes: vec![],
@@ -66,13 +59,8 @@ fn single_node_scene() {
         node_loads: vec![None],
         member_loads: vec![],
         member_point_loads: vec![],
+        member_trapezoids: Vec::new(),
         member_sections: vec![],
-        diagram_loads: Default::default(),
-        shells: vec![],
-        shell_pressures: vec![],
-        selected_shell: None,
-        solids: vec![],
-        selected_solid: None,
     };
     let (min, max) = scene.bounding_box();
     assert_eq!(min, [1.0, 2.0, 3.0]);
@@ -86,6 +74,7 @@ fn single_node_scene() {
 #[test]
 fn coincident_nodes_bounding_box() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[2.0, 2.0, 2.0], [2.0, 2.0, 2.0], [2.0, 2.0, 2.0]],
         node_ids: vec![
             viewport_poc::edit_model::NodeId(0),
@@ -99,16 +88,11 @@ fn coincident_nodes_bounding_box() {
         node_loads: vec![None, None, None],
         member_loads: vec![None, None],
         member_point_loads: vec![vec![], vec![]],
+        member_trapezoids: Vec::new(),
         member_sections: vec![
             viewport_poc::scene::MemberSection::default(),
             viewport_poc::scene::MemberSection::default(),
         ],
-        diagram_loads: Default::default(),
-        shells: vec![],
-        shell_pressures: vec![],
-        selected_shell: None,
-        solids: vec![],
-        selected_solid: None,
     };
     let (min, max) = scene.bounding_box();
     assert_eq!(min, [2.0, 2.0, 2.0]);
@@ -122,6 +106,7 @@ fn coincident_nodes_bounding_box() {
 #[test]
 fn non_finite_displacement_returns_original() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
         node_ids: vec![
             viewport_poc::edit_model::NodeId(0),
@@ -134,13 +119,8 @@ fn non_finite_displacement_returns_original() {
         node_loads: vec![None, None],
         member_loads: vec![],
         member_point_loads: vec![],
+        member_trapezoids: Vec::new(),
         member_sections: vec![],
-        diagram_loads: Default::default(),
-        shells: vec![],
-        shell_pressures: vec![],
-        selected_shell: None,
-        solids: vec![],
-        selected_solid: None,
     };
     let disp = vec![
         f64::NAN,
@@ -179,6 +159,7 @@ fn non_finite_node_position_projects_to_none() {
 #[test]
 fn zero_length_member() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]],
         node_ids: vec![
             viewport_poc::edit_model::NodeId(0),
@@ -191,13 +172,8 @@ fn zero_length_member() {
         node_loads: vec![None, None],
         member_loads: vec![None],
         member_point_loads: vec![vec![]],
+        member_trapezoids: Vec::new(),
         member_sections: vec![viewport_poc::scene::MemberSection::default()],
-        diagram_loads: Default::default(),
-        shells: vec![],
-        shell_pressures: vec![],
-        selected_shell: None,
-        solids: vec![],
-        selected_solid: None,
     };
     let len = scene.member_length(0).unwrap();
     assert_eq!(len, 0.0);

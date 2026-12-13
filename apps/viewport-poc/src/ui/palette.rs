@@ -27,6 +27,8 @@ use egui;
 use super::commands::{self, Command};
 use super::theme;
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::trf;
 
 /// Row height of one result (points).
 const ROW_HEIGHT: f32 = 24.0;
@@ -124,7 +126,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
     });
 
     // ── Layout: one full-screen layer holding the dim + the palette box ─
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let width = (screen.width() * 0.5).clamp(420.0, 640.0);
     let rows = results.len().min(MAX_VISIBLE_ROWS);
     let list_h = rows as f32 * ROW_HEIGHT + 8.0;
@@ -139,7 +141,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
 
     let mut search_id: Option<egui::Id> = None;
     let mut row_clicked: Option<Command> = None;
-    let area = egui::Area::new("command_palette".into())
+    let area = egui::Area::new(egui::Id::unique("command_palette"))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
@@ -154,8 +156,8 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
                     // ── Search field ──
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut app.palette.query)
-                            .hint_text("Type a command\u{2026}")
-                            .frame(false),
+                            .hint_text(tr("Type a command\u{2026}"))
+                            .frame(egui::Frame::NONE),
                     );
                     if app.palette.focus_pending {
                         resp.request_focus();
@@ -178,7 +180,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
                         .show(ui, |ui| {
                             ui.set_width(width);
                             if results.is_empty() {
-                                ui.label(egui::RichText::new("No matching commands").weak());
+                                ui.label(egui::RichText::new(tr("No matching commands")).weak());
                             }
                             for (i, &cmd) in results.iter().enumerate() {
                                 if let Some(clicked) = row(ui, app, i, cmd) {
@@ -240,7 +242,7 @@ fn row(ui: &mut egui::Ui, app: &mut ViewportApp, index: usize, cmd: Command) -> 
     };
     if bg != egui::Color32::TRANSPARENT {
         ui.painter()
-            .rect_filled(rect, egui::Rounding::same(4.0), bg);
+            .rect_filled(rect, egui::CornerRadius::same(4), bg);
     }
 
     // Label (dimmed + marked when unavailable) with the category · shortcut
@@ -273,7 +275,9 @@ fn row(ui: &mut egui::Ui, app: &mut ViewportApp, index: usize, cmd: Command) -> 
 
     // Explanation for disabled rows; a compact hint for enabled ones.
     resp = match reason {
-        Some(reason) => resp.on_hover_text(format!("Unavailable \u{2014} {reason}")),
+        Some(reason) => {
+            resp.on_hover_text(trf!("Unavailable \u{2014} {reason}", "不可用 — {reason}"))
+        }
         None => resp.on_hover_text(format!("{} \u{b7} {}", cmd.category().label(), cmd.id())),
     };
 
@@ -294,7 +298,7 @@ mod tests {
     fn empty_app() -> ViewportApp {
         ViewportApp::new(
             persistence::AppSettings::default(),
-            std::path::PathBuf::from("unused-settings.json"),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
             None,
         )
     }
@@ -343,13 +347,16 @@ mod tests {
                 egui::pos2(0.0, 0.0),
                 egui::vec2(1200.0, 800.0),
             )),
-            events,
-            modifiers,
+            // egui 0.38: modifiers are carried by a `ModifiersChanged` event.
+            events: std::iter::once(egui::Event::ModifiersChanged(modifiers))
+                .chain(events)
+                .collect(),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
+        crate::ui::discard_output(ctx.run_ui(input, |root| {
+            let ctx = &root.ctx().clone();
             show(app, ctx);
-        });
+        }));
     }
 
     #[test]
@@ -367,6 +374,9 @@ mod tests {
 
     #[test]
     fn palette_typing_narrows_results_and_enter_executes() {
+        let _g = crate::ui::LANG_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut app = beam_app();
         let ctx = egui::Context::default();
         app.execute_command(Command::TogglePalette, &ctx);

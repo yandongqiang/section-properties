@@ -28,14 +28,6 @@
 //!   member's local axes.  Triangles carry flat per-face normals and are
 //!   Lambert-shaded by a single world-space directional light + ambient.
 //! * **Nodes** as low-poly (icosahedron) shaded spheres.
-//! * **Shells** (Phase B4b-2a) as flat quads: two front-facing triangles per
-//!   quad in the same `solids` buffer, so they share the members' lighting,
-//!   depth test, MSAA target and back-face culling.  The face normal is the
-//!   right-hand normal of the element's node order.  In a contour display the
-//!   corners are coloured individually; a corner with no shell data is drawn
-//!   in [`viewport_poc::scene::SHELL_NO_DATA_RGB`], never in the ramp's
-//!   zero-stress colour.  The selected shell's outline is a depth-tested
-//!   overlay line, so it stays visible even when the face is culled.
 //! * **Ground grid** as blended lines that alpha-fade with distance from the
 //!   camera (a soft horizon), plus the opaque **global axes**.
 //!
@@ -70,21 +62,19 @@ use std::sync::{Arc, Mutex, OnceLock};
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
 
-use structural_analysis::{FrameAnalysisResult3D, FrameShellContour};
+use structural_analysis::FrameAnalysisResult3D;
 
 use viewport_poc::camera::Camera3D;
-use viewport_poc::display::{
-    ContourQuantity, ResultDisplayState, ResultViewMode, contour_values, magnitude_color, max_abs,
-    normalize,
-};
-use viewport_poc::edit_model::{EditSolidKind, SupportSpec};
-use viewport_poc::scene::{SHELL_NO_DATA_RGB, ViewportScene, equivalent_rectangle, quad_normal};
-use viewport_poc::selection::SelectionSet;
+use viewport_poc::display::{ResultDisplayState, ResultViewMode, displacement_magnitudes, max_abs};
+use viewport_poc::edit_model::SupportSpec;
+use viewport_poc::scene::{ViewportScene, equivalent_rectangle};
+use viewport_poc::selection::{SelectionSet, SelectionState};
 
 use super::theme::ViewportPalette;
+use viewport_poc::trf;
 
 /// Floats per interleaved scene vertex: position(3) + normal(3) + colour(4).
-const FLOATS_PER_VERTEX: usize = 10;
+pub(super) const FLOATS_PER_VERTEX: usize = 10;
 
 /// Vertex count of one extruded member prism (6 quads = 12 triangles).
 #[cfg(test)]
@@ -96,17 +86,25 @@ const SPHERE_VERTS: usize = 20 * 3;
 /// World-space direction the directional light comes *from* (normalised in the
 /// fragment shader).  Fixed in world space, so faces brighten/darken as the
 /// camera orbits — which is exactly what makes the solids read as 3-D.
-const LIGHT_DIR: [f32; 3] = [0.35, 0.85, 0.45];
+/// Key light (Z up: from +X, −Y, high above).
+pub(super) const LIGHT_DIR: [f32; 3] = [0.35, -0.45, 0.85];
 
-/// MSAA sample count requested for the offscreen target (clamped to the
-/// context's `MAX_SAMPLES`).
-const DESIRED_SAMPLES: i32 = 4;
-
-/// Node sphere radius as a fraction of the scene bounding-box diagonal, so
-/// nodes stay a sensible size regardless of model scale.
-const NODE_RADIUS_FRACTION: f64 = 0.015;
+/// Floats per node marker: position(3) + colour(4) + size px(1; negative =
+/// drawn on top, i.e. the selection) + world-size cap(1; 0 = none) + depth
+/// bias toward the eye(1).
+pub(super) const FLOATS_PER_POINT: usize = 10;
+/// Support / load glyph size as a fraction of the bounding-box diagonal (the
+/// historical rule: 2 × 0.015 × 0.6) …
+const GLYPH_DIAG_FRACTION: f64 = 0.018;
+/// … capped by this fraction of the median member length.
+const GLYPH_MEDIAN_FRACTION: f64 = 0.25;
+/// A node marker never grows beyond this fraction of its shortest attached
+/// member in world space (dense meshes don't turn into a carpet of dots).
+const NODE_CAP_LENGTH_FRACTION: f64 = 0.3;
+/// Smallest drawn node marker (physical px).
+pub(super) const MIN_MARKER_PX: f32 = 2.0;
 /// Selected nodes are drawn this much larger than unselected ones.
-const SELECTED_NODE_SCALE: f64 = 1.4;
+const SELECTED_NODE_SCALE: f64 = 1.6;
 
 /// Samples per member for the deformed-shape curve (matches the painter path
 /// in [`super::viewport`]).
@@ -140,46 +138,99 @@ impl RenderMode {
 }
 
 /// A batch of line segments sharing one line width.
-struct LineBatch {
-    width: f32,
+pub(super) struct LineBatch {
+    pub(super) width: f32,
     /// Whether this batch is alpha-blended (used by the fading ground grid).
-    blend: bool,
+    pub(super) blend: bool,
     /// Whether the section-cut clip distance applies to this batch.  Reference
     /// geometry (grid, global axes) is deliberately **exempt** so it stays a
     /// stable backdrop; entity / result overlays are clipped.
-    clip: bool,
-    verts: Vec<f32>,
+    pub(super) clip: bool,
+    pub(super) verts: Vec<f32>,
 }
 
-/// CPU-side scene description handed to the paint callback each frame.
+/// Frame geometry handed to the paint callback: the per-frame camera part
+/// plus the cached, shared meshes (see [`GeomCache`]).
 ///
 /// Everything is in world space plus the view-projection matrix; the GPU does
 /// the projection so depth testing is exact.
 pub struct GlGeometry {
     /// Column-major view-projection matrix.
-    mvp: [f32; 16],
-    /// Line primitives, grouped by width (axes first, then the faded grid).
-    line_batches: Vec<LineBatch>,
-    /// Shaded triangles (member prisms + node spheres), interleaved per
-    /// [`FLOATS_PER_VERTEX`].
-    solids: Vec<f32>,
+    pub(super) mvp: [f32; 16],
+    /// Global axes (per frame, opaque).
+    pub(super) axes: LineBatch,
+    /// Faded ground grid (per frame, blended).
+    pub(super) grid: LineBatch,
+    /// Cached scene mesh.
+    pub(super) mesh: Arc<SceneMesh>,
+    /// Cached selection overlay (drawn after the scene, `LessEqual`).
+    pub(super) overlay: Arc<SceneMesh>,
     /// Clear colour (the viewport background).
-    clear: [f32; 4],
+    pub(super) clear: [f32; 4],
     /// Section-cut plane as `[n.x, n.y, n.z, offset]`, pre-flipped so a
     /// positive `gl_ClipDistance[0]` means "keep".  `None` = no cut.
-    clip_plane: Option<[f32; 4]>,
+    pub(super) clip_plane: Option<[f32; 4]>,
     /// **Cap pass** (Phase P7-1) plane — deliberately the *same* keep-plane
     /// as `clip_plane`: the opening the cut leaves exposes the **kept**
     /// half's interior (the removed half's shell is clipped away entirely),
-    /// so the cap must re-draw the kept half's interior back faces.  Keeping
-    /// the removed half instead would paint grey geometry in front of the
-    /// model and leave the opening unfilled.  `None` = no cap (cut off, or
-    /// the user disabled `SectionCut::cap`).
-    cap_plane: Option<[f32; 4]>,
+    /// so the cap must re-draw the kept half's interior back faces.  `None` =
+    /// no cap (cut off, or the user disabled `SectionCut::cap`).
+    pub(super) cap_plane: Option<[f32; 4]>,
+    /// Camera eye / forward direction and focal factor `1 / tan(fov / 2)`
+    /// (screen-space node markers).
+    pub(super) eye: [f32; 3],
+    pub(super) forward: [f32; 3],
+    pub(super) focal: f32,
+    /// Orthographic projection (view-options round): `focal` is then
+    /// `1 / half_height` and world-per-pixel is depth-independent.
+    pub(super) ortho: bool,
+    /// Orthographic linear-depth map `depth = z_clip * a + b` (see
+    /// [`Self::ortho_depth_map`]); `None` in perspective.
+    pub(super) ortho_ab: Option<(f64, f64)>,
+}
+
+/// Which GPU API drives [`RenderMode::Gpu`] (chosen at startup; see
+/// `AppSettings::gpu_backend`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuBackend {
+    /// `egui-wgpu` (DX12 / Vulkan / Metal / GL) — [`super::wgpu_renderer`].
+    Wgpu,
+    /// OpenGL through `egui_glow` — this module's [`GlRenderer`].
+    Glow,
+}
+
+impl GpuBackend {
+    /// Settings code (`"wgpu"` / `"glow"`).
+    pub const fn code(self) -> &'static str {
+        match self {
+            GpuBackend::Wgpu => "wgpu",
+            GpuBackend::Glow => "glow",
+        }
+    }
+
+    /// Parse a settings code; absent / unknown → wgpu (the default).
+    pub fn from_code(code: Option<&str>) -> Self {
+        match code {
+            Some("glow") => GpuBackend::Glow,
+            _ => GpuBackend::Wgpu,
+        }
+    }
+
+    /// Menu label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            GpuBackend::Wgpu => "wgpu (DX12 / Vulkan / Metal)",
+            GpuBackend::Glow => "OpenGL (glow)",
+        }
+    }
 }
 
 /// Persistent GL resources plus the current render mode and options.
 struct Inner {
+    /// Backend that actually initialised (`None` = no GPU path).
+    backend: Option<GpuBackend>,
+    /// Human-readable adapter / API description of the live backend.
+    backend_info: String,
     mode: RenderMode,
     available: bool,
     renderer: Option<GlRenderer>,
@@ -187,20 +238,19 @@ struct Inner {
     pending_message: Option<String>,
     /// Per-face Lambert lighting on solids (`View ▸ Shading / lighting`).
     shading: bool,
-    /// Request MSAA on the offscreen target (`View ▸ MSAA (4×)`).
-    msaa: bool,
 }
 
 fn state() -> &'static Mutex<Inner> {
     static STATE: OnceLock<Mutex<Inner>> = OnceLock::new();
     STATE.get_or_init(|| {
         Mutex::new(Inner {
+            backend: None,
+            backend_info: String::new(),
             mode: RenderMode::Software,
             available: false,
             renderer: None,
             pending_message: None,
             shading: true,
-            msaa: true,
         })
     })
 }
@@ -230,6 +280,13 @@ pub fn init(gl: Option<Arc<glow::Context>>) -> Result<(), String> {
             inner.renderer = Some(renderer);
             inner.available = true;
             inner.mode = RenderMode::Gpu;
+            inner.backend = Some(GpuBackend::Glow);
+            inner.backend_info = format!(
+                "OpenGL {}.{}{}",
+                v.major,
+                v.minor,
+                if v.is_embedded { " ES" } else { "" }
+            );
             Ok(())
         }
         Err(e) => {
@@ -240,6 +297,47 @@ pub fn init(gl: Option<Arc<glow::Context>>) -> Result<(), String> {
             Err(e)
         }
     }
+}
+
+/// Bring up the wgpu backend against eframe's render state (called once at
+/// startup when eframe runs on wgpu).  Mirrors [`init`]: success selects
+/// [`RenderMode::Gpu`]; failure leaves the software renderer active.
+pub fn init_wgpu(rs: Option<&eframe::egui_wgpu::RenderState>) -> Result<(), String> {
+    let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(rs) = rs else {
+        inner.available = false;
+        inner.mode = RenderMode::Software;
+        return Err("no wgpu render state".to_string());
+    };
+    match super::wgpu_renderer::init(rs) {
+        Ok(info) => {
+            eprintln!("[viewport-poc] GPU renderer ready (wgpu: {info}).");
+            inner.available = true;
+            inner.mode = RenderMode::Gpu;
+            inner.backend = Some(GpuBackend::Wgpu);
+            inner.backend_info = format!("wgpu \u{b7} {info}");
+            Ok(())
+        }
+        Err(e) => {
+            inner.available = false;
+            inner.mode = RenderMode::Software;
+            Err(e)
+        }
+    }
+}
+
+/// The GPU backend that initialised, if any.
+pub fn backend() -> Option<GpuBackend> {
+    state().lock().unwrap_or_else(|e| e.into_inner()).backend
+}
+
+/// Description of the live GPU backend / adapter (empty when none).
+pub fn backend_info() -> String {
+    state()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .backend_info
+        .clone()
 }
 
 /// Whether the GPU renderer initialised successfully.
@@ -276,15 +374,18 @@ pub fn set_shading(on: bool) {
     state().lock().unwrap_or_else(|e| e.into_inner()).shading = on;
 }
 
-/// Whether MSAA is requested for the offscreen GPU target.
+/// Whether MSAA is requested for the offscreen GPU target (render-quality
+/// sample count > 1).
 pub fn msaa_enabled() -> bool {
-    state().lock().unwrap_or_else(|e| e.into_inner()).msaa
+    viewport_poc::display::quality().msaa > 1
 }
 
 /// Toggle MSAA.  The FBO is rebuilt automatically on the next draw because the
 /// requested sample state no longer matches the allocated one.
 pub fn set_msaa(on: bool) {
-    state().lock().unwrap_or_else(|e| e.into_inner()).msaa = on;
+    let mut q = viewport_poc::display::quality();
+    q.msaa = if on { 4 } else { 1 };
+    viewport_poc::display::set_quality(q);
 }
 
 /// Take a pending one-shot message (if any) for display in the dock.
@@ -312,8 +413,9 @@ pub fn paint(painter: &egui_glow::Painter, info: &egui::PaintCallbackInfo, geom:
         vp.height_px.max(1),
     ];
 
+    let want_samples = viewport_poc::display::quality().msaa as i32;
+    let want_msaa = want_samples > 1;
     let mut inner = state().lock().unwrap_or_else(|e| e.into_inner());
-    let want_msaa = inner.msaa;
     let want_shade = inner.shading;
 
     let outcome = {
@@ -336,8 +438,9 @@ pub fn paint(painter: &egui_glow::Painter, info: &egui::PaintCallbackInfo, geom:
             eprintln!(
                 "[viewport-poc] GPU renderer runtime failure: {e}; falling back to software."
             );
-            inner.pending_message = Some(format!(
-                "GPU renderer failed ({e}); switched to Software renderer."
+            inner.pending_message = Some(trf!(
+                "GPU renderer failed ({e}); switched to Software renderer.",
+                "GPU 渲染器失败 ({e})；已切换到软件渲染器。"
             ));
             inner.renderer = None;
             inner.available = false;
@@ -355,32 +458,1172 @@ fn rgba(c: egui::Color32) -> [f32; 4] {
     ]
 }
 
+/// Camera-independent scene geometry, built once and reused across frames
+/// (the geometry cache): member solids, result symbols, depth-tested overlay
+/// lines and the screen-space node markers.  Rebuilt only when its inputs
+/// change — see [`GeomCache`].
+pub struct SceneMesh {
+    /// Unique, monotonically increasing build id: the GPU backends re-upload
+    /// their vertex buffers only when it changes.
+    pub(super) id: u64,
+    /// Depth-tested overlay lines (support hatching, triads, diagrams).
+    pub(super) lines: LineBatch,
+    /// Shaded triangles, interleaved per [`FLOATS_PER_VERTEX`].
+    pub(super) solids: Vec<f32>,
+    /// Node markers, interleaved per [`FLOATS_PER_POINT`].
+    pub(super) points: Vec<f32>,
+    /// The sampled internal-force diagrams this mesh drew (their labels and
+    /// legend are painted per frame from this instead of re-sampling).
+    pub(super) diagrams: Option<Arc<super::diagrams::Diagrams>>,
+    /// Value range `(min, max)` of the plate contour this mesh drew (for
+    /// the legend), SI units.
+    pub(super) plate_range: Option<(f64, f64)>,
+}
+
+impl SceneMesh {
+    fn new(ppp: f32) -> Self {
+        Self {
+            id: next_mesh_id(),
+            lines: LineBatch {
+                width: 2.0 * ppp,
+                blend: false,
+                clip: true,
+                verts: Vec::new(),
+            },
+            solids: Vec::new(),
+            points: Vec::new(),
+            diagrams: None,
+            plate_range: None,
+        }
+    }
+
+    /// Whether nothing at all would be drawn.
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.lines.verts.is_empty() && self.solids.is_empty() && self.points.is_empty()
+    }
+}
+
+#[cfg(test)]
+static EMPTY_PLATES: std::sync::LazyLock<viewport_poc::scene::PlateScene> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Plate elements: shaded (two-sided) facets, optionally coloured by a
+/// nodal-averaged result component; free edges as overlay lines.  Returns
+/// the contour range.
+fn push_plates(
+    solids: &mut Vec<f32>,
+    overlay: &mut Vec<f32>,
+    inp: &GeomInputs<'_>,
+    positions: &[[f64; 3]],
+) -> Option<(f64, f64)> {
+    let ps = inp.plates;
+    let pd = inp.plate_display;
+    if ps.is_empty() || !pd.show {
+        return None;
+    }
+    let values = pd.contour.and_then(|c| {
+        let r = inp.result?;
+        if r.shell_results.len() != ps.plates.len() {
+            return None;
+        }
+        let v = structural_analysis::nodal_averaged_shell_results(r, c);
+        let (lo, hi) = v
+            .iter()
+            .filter(|x| x.is_finite())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+                (a.min(x), b.max(x))
+            });
+        (lo.is_finite() && hi.is_finite()).then_some((v, lo, hi))
+    });
+    // Legend settings (results round): effective range + colouring.
+    let leg = inp.legend_plate;
+    let values = values.map(|(v, lo, hi)| {
+        let (lo, hi) = leg.range(lo, hi);
+        (v, lo, hi)
+    });
+    let base = [0.62, 0.72, 0.80, 1.0];
+    let loaded = [0.85, 0.62, 0.45, 1.0];
+    let colour = |n: usize, k: usize| -> [f32; 4] {
+        match &values {
+            Some((v, lo, hi)) => {
+                let x = v.get(n).copied().unwrap_or(f64::NAN);
+                if hi > lo {
+                    legend_colour(&leg, x, *lo, *hi)
+                } else {
+                    contour_colour(0.5)
+                }
+            }
+            None => {
+                if ps.loaded.get(k).copied().unwrap_or(false) {
+                    loaded
+                } else {
+                    base
+                }
+            }
+        }
+    };
+    let edge = rgba(inp.pal.member);
+    for (k, p) in ps.plates.iter().enumerate() {
+        if ps
+            .ids
+            .get(k)
+            .is_some_and(|&id| inp.display.is_plate_hidden(id))
+        {
+            continue;
+        }
+        let Some(pts) = p
+            .iter()
+            .map(|&n| positions.get(n).copied())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let tris: &[[usize; 3]] = if pts.len() == 4 {
+            &[[0, 1, 2], [0, 2, 3]]
+        } else {
+            &[[0, 1, 2]]
+        };
+        for t in tris {
+            let (a, b, c) = (pts[t[0]], pts[t[1]], pts[t[2]]);
+            let n = cross3(sub3(b, a), sub3(c, a));
+            let ln = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if ln < 1e-18 {
+                continue;
+            }
+            let n = scale3(n, 1.0 / ln);
+            let (ca, cb, cc) = (colour(p[t[0]], k), colour(p[t[1]], k), colour(p[t[2]], k));
+            push_tri_c(solids, a, b, c, n, ca, cb, cc);
+            push_tri_c(solids, a, c, b, scale3(n, -1.0), ca, cc, cb);
+        }
+        // Element outline (mesh lines).
+        for i in 0..pts.len() {
+            push_line(
+                overlay,
+                pts[i],
+                pts[(i + 1) % pts.len()],
+                [edge[0], edge[1], edge[2], 0.55],
+            );
+        }
+    }
+    if pd.free_edges {
+        let col = [1.0, 0.85, 0.1, 1.0];
+        for &(a, b) in &ps.free_edges {
+            if let (Some(&pa), Some(&pb)) = (positions.get(a), positions.get(b)) {
+                push_line(overlay, pa, pb, col);
+            }
+        }
+    }
+    values.map(|(_, lo, hi)| (lo, hi))
+}
+
+fn next_mesh_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Everything (besides the camera) the viewport geometry depends on.
+pub struct GeomInputs<'a> {
+    pub scene: &'a ViewportScene,
+    /// Bumped whenever the scene is rebuilt from the model (edit, undo,
+    /// load…); part of the cache key.
+    pub scene_gen: u64,
+    pub display: &'a ResultDisplayState,
+    pub selected: &'a SelectionSet,
+    pub result: Option<&'a FrameAnalysisResult3D>,
+    /// [`Project::result_gen`](viewport_poc::app_state::Project::result_gen):
+    /// bumped on every result change, so the key needs no content hash.
+    pub result_gen: u64,
+    pub show_base: bool,
+    pub pixels_per_point: f32,
+    pub pal: ViewportPalette,
+    pub quality: viewport_poc::display::RenderQuality,
+    /// Plate elements and their display options.
+    pub plates: &'a viewport_poc::scene::PlateScene,
+    pub plate_display: viewport_poc::display::PlateDisplay,
+    /// Legend of the displacement contour (results round: lock / manual
+    /// range, divisions, symmetric, out-of-range colour).
+    pub legend_disp: viewport_poc::result_view::LegendSettings,
+    /// Legend of the shown plate contour component.
+    pub legend_plate: viewport_poc::result_view::LegendSettings,
+}
+
+/// Colour of value `x` under legend `s` with effective range `[lo, hi]`.
+fn legend_colour(
+    s: &viewport_poc::result_view::LegendSettings,
+    x: f64,
+    lo: f64,
+    hi: f64,
+) -> [f32; 4] {
+    match s.colour_t(x, lo, hi) {
+        Ok(t) => contour_colour(t),
+        Err(c) => rgb(c),
+    }
+}
+
+/// The viewport geometry cache.
+///
+/// * The **scene mesh** (members, nodes, supports, loads, results, diagrams)
+///   is rebuilt only when the model, the result, a display option, the
+///   palette or the render quality changes.
+/// * The **selection overlay** (highlighted members / nodes, end-force
+///   arrows, the local triad, selected-member diagrams) is a separate small
+///   mesh, so a selection change never rebuilds the scene mesh.
+/// * Camera changes rebuild nothing: only the view-projection matrix, the
+///   ground grid and the global axes (a few dozen segments) are per frame.
+#[derive(Default)]
+pub struct GeomCache {
+    mesh_key: Option<u64>,
+    mesh: Option<Arc<SceneMesh>>,
+    overlay_key: Option<u64>,
+    overlay: Option<Arc<SceneMesh>>,
+    /// Number of scene-mesh rebuilds so far (diagnostics / tests).
+    pub mesh_builds: u64,
+    /// Number of selection-overlay rebuilds so far (diagnostics / tests).
+    pub overlay_builds: u64,
+}
+
+impl GeomCache {
+    /// Frame geometry for `camera`, rebuilding the cached meshes only when
+    /// their inputs changed.
+    pub fn geometry(&mut self, inp: &GeomInputs<'_>, camera: &Camera3D, aspect: f64) -> GlGeometry {
+        let mesh_key = mesh_key(inp);
+        if self.mesh_key != Some(mesh_key) || self.mesh.is_none() {
+            self.mesh = Some(Arc::new(build_scene_mesh(inp)));
+            self.mesh_key = Some(mesh_key);
+            self.mesh_builds += 1;
+        }
+        let overlay_key = overlay_key(inp, mesh_key);
+        if self.overlay_key != Some(overlay_key) || self.overlay.is_none() {
+            self.overlay = Some(Arc::new(build_overlay_mesh(inp)));
+            self.overlay_key = Some(overlay_key);
+            self.overlay_builds += 1;
+        }
+        let mesh = self
+            .mesh
+            .clone()
+            .unwrap_or_else(|| Arc::new(SceneMesh::new(1.0)));
+        let overlay = self
+            .overlay
+            .clone()
+            .unwrap_or_else(|| Arc::new(SceneMesh::new(1.0)));
+        GlGeometry::frame(
+            camera,
+            inp.display,
+            aspect,
+            inp.pixels_per_point,
+            inp.pal,
+            mesh,
+            overlay,
+        )
+    }
+
+    /// Range of the plate contour drawn by the last scene-mesh build.
+    pub fn plate_range(&self) -> Option<(f64, f64)> {
+        self.mesh.as_ref().and_then(|m| m.plate_range)
+    }
+
+    /// The diagrams sampled by the last build (scene mesh for all-member
+    /// diagrams, overlay for the selected member), if any.
+    pub fn diagrams(&self) -> Option<Arc<super::diagrams::Diagrams>> {
+        self.mesh
+            .as_ref()
+            .and_then(|m| m.diagrams.clone())
+            .or_else(|| self.overlay.as_ref().and_then(|m| m.diagrams.clone()))
+    }
+}
+
+// ── Cache keys ──────────────────────────────────────────────────────────
+
+/// Small, fast, non-cryptographic hasher for the cache keys.
+struct KeyHasher(u64);
+
+impl KeyHasher {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+    fn u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x5170_fc1b_7272_20a5);
+    }
+    fn f64(&mut self, v: f64) {
+        self.u64(v.to_bits());
+    }
+    fn f32(&mut self, v: f32) {
+        self.u64(v.to_bits() as u64);
+    }
+    fn bool(&mut self, v: bool) {
+        self.u64(v as u64);
+    }
+    fn colour(&mut self, c: egui::Color32) {
+        self.u64(u32::from_le_bytes(c.to_array()) as u64);
+    }
+    /// Order-independent hash of an id set.
+    fn id_set(&mut self, ids: impl Iterator<Item = u32>) {
+        let (mut n, mut sum, mut xor) = (0_u64, 0_u64, 0_u64);
+        for id in ids {
+            let m = (id as u64 ^ 0x9e37_79b9_7f4a_7c15).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            n += 1;
+            sum = sum.wrapping_add(m);
+            xor ^= m.rotate_left(17);
+        }
+        self.u64(n);
+        self.u64(sum);
+        self.u64(xor);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// Key of the scene mesh: everything it depends on except the selection.
+fn mesh_key(inp: &GeomInputs<'_>) -> u64 {
+    let mut h = KeyHasher::new();
+    h.u64(inp.scene_gen);
+    h.u64(inp.scene as *const ViewportScene as usize as u64);
+    h.u64(inp.scene.n_nodes() as u64);
+    h.u64(inp.scene.n_members() as u64);
+    let d = inp.display;
+    h.u64(d.mode as u64);
+    h.f64(d.effective_deformation_scale());
+    h.bool(d.show_undeformed);
+    h.bool(d.show_diagrams);
+    h.bool(d.diagram_axial);
+    h.bool(d.diagram_shear);
+    h.bool(d.diagram_moment);
+    h.f64(d.diagram_scale);
+    h.bool(d.diagram_all_members);
+    h.id_set(d.hidden_nodes.iter().map(|n| n.0));
+    h.id_set(d.hidden_members.iter().map(|m| m.0));
+    h.id_set(d.hidden_plates.iter().copied());
+    h.id_set(d.stage_styled.iter().map(|m| m.0));
+    h.id_set(d.stage_hidden.iter().map(|m| m.0));
+    h.u64(d.stage_style as u64);
+    h.bool(inp.show_base);
+    h.f32(inp.pixels_per_point);
+    h.u64(inp.plates as *const viewport_poc::scene::PlateScene as usize as u64);
+    h.u64(inp.plates.plates.len() as u64);
+    {
+        use std::hash::{Hash, Hasher};
+        let mut dh = std::collections::hash_map::DefaultHasher::new();
+        inp.plate_display.hash(&mut dh);
+        h.u64(dh.finish());
+    }
+    match inp.result {
+        Some(r) => {
+            // O(1): identity + generation (+ sizes as a cheap guard)
+            // instead of hashing every displacement / force each frame.
+            h.u64(r as *const FrameAnalysisResult3D as usize as u64);
+            h.u64(inp.result_gen);
+            h.u64(r.displacements.len() as u64);
+            h.u64(r.member_end_forces.len() as u64);
+        }
+        None => h.u64(0),
+    }
+    let p = inp.pal;
+    for c in [
+        p.member,
+        p.node,
+        p.selected,
+        p.def_member,
+        p.def_node,
+        p.support,
+        p.load_f,
+        p.load_m,
+        p.member_load,
+    ] {
+        h.colour(c);
+    }
+    let q = inp.quality;
+    h.bool(q.section_solids);
+    h.bool(q.enhanced_lighting);
+    h.f32(q.symbol_scale);
+    h.f32(q.node_px);
+    h.bool(q.show_nodes);
+    h.u64(q.colormap as u64);
+    for l in [&inp.legend_disp, &inp.legend_plate] {
+        h.bool(l.manual);
+        h.f64(l.min);
+        h.f64(l.max);
+        h.bool(l.auto_divisions);
+        h.u64(l.divisions as u64);
+        h.bool(l.symmetric);
+        h.u64(l.out_of_range as u64);
+    }
+    h.finish()
+}
+
+/// Key of the selection overlay: the scene key plus the selection and the
+/// selection-only display toggles.
+fn overlay_key(inp: &GeomInputs<'_>, mesh_key: u64) -> u64 {
+    let mut h = KeyHasher::new();
+    h.u64(mesh_key);
+    h.bool(inp.display.show_local_axes);
+    let s = inp.selected;
+    h.u64(s.nodes().len() as u64);
+    for n in s.nodes() {
+        h.u64(n.0 as u64);
+    }
+    h.u64(s.members().len() as u64);
+    for m in s.members() {
+        h.u64(m.0 as u64 | 1 << 40);
+    }
+    h.u64(s.plates().len() as u64);
+    for p in s.plates() {
+        h.u64(p.0 as u64 | 5 << 40);
+    }
+    match s.primary() {
+        SelectionState::Member(m) => h.u64(m.0 as u64 | 2 << 40),
+        SelectionState::Node(n) => h.u64(n.0 as u64 | 3 << 40),
+        SelectionState::Plate(p) => h.u64(p.0 as u64 | 6 << 40),
+        SelectionState::None => h.u64(4 << 40),
+    }
+    h.finish()
+}
+
+// ── Mesh builders ───────────────────────────────────────────────────────
+
+/// Model-scale reference lengths for the 3-D symbols.
+struct SymbolScale {
+    /// Support / load glyph size (world).
+    glyph: f64,
+}
+
+/// Glyph size: a fraction of the bounding-box diagonal (the historical
+/// rule), capped by the typical (median) member length so long bridges with
+/// short segments don't get glyphs that dwarf the members, times the user's
+/// symbol-size factor.
+fn symbol_scale(
+    scene: &ViewportScene,
+    quality: &viewport_poc::display::RenderQuality,
+) -> SymbolScale {
+    let (bmin, bmax) = scene.bounding_box();
+    let diag =
+        ((bmax[0] - bmin[0]).powi(2) + (bmax[1] - bmin[1]).powi(2) + (bmax[2] - bmin[2]).powi(2))
+            .sqrt();
+    let mut lens: Vec<f64> = (0..scene.n_members())
+        .filter_map(|mi| scene.member_length(mi))
+        .filter(|l| l.is_finite() && *l > 1e-9)
+        .collect();
+    let mut base = GLYPH_DIAG_FRACTION * diag;
+    if !lens.is_empty() {
+        let mid = lens.len() / 2;
+        let (_, med, _) = lens.select_nth_unstable_by(mid, f64::total_cmp);
+        base = base.min(GLYPH_MEDIAN_FRACTION * *med);
+    }
+    if !(base.is_finite() && base > 0.0) {
+        base = GLYPH_DIAG_FRACTION;
+    }
+    SymbolScale {
+        glyph: (base * quality.symbol_scale.clamp(0.05, 10.0) as f64).max(1e-6),
+    }
+}
+
+/// Per-node marker constraints: the world-size cap (a fraction of the
+/// shortest attached member; 0 = no cap) and the depth bias (the largest
+/// attached section half-size, so a node is not hidden inside its own
+/// member but is still hidden by members in front of it).
+fn node_marker_limits(
+    scene: &ViewportScene,
+    quality: &viewport_poc::display::RenderQuality,
+) -> Vec<(f32, f32)> {
+    let mut out = vec![(f32::INFINITY, 0.0_f32); scene.n_nodes()];
+    for mi in 0..scene.n_members() {
+        let Some(&(ni, nj)) = scene.member_nodes.get(mi) else {
+            continue;
+        };
+        let len = scene.member_length(mi).unwrap_or(0.0);
+        let half = member_half_size(scene, mi, quality, len) * 1.05;
+        for n in [ni, nj] {
+            if let Some(o) = out.get_mut(n) {
+                if len > 1e-9 {
+                    o.0 = o.0.min((NODE_CAP_LENGTH_FRACTION * len) as f32);
+                }
+                o.1 = o.1.max(half as f32);
+            }
+        }
+    }
+    for o in &mut out {
+        if !o.0.is_finite() {
+            o.0 = 0.0;
+        }
+    }
+    out
+}
+
+/// Largest distance from the centreline to the drawn section surface.
+fn member_half_size(
+    scene: &ViewportScene,
+    mi: usize,
+    quality: &viewport_poc::display::RenderQuality,
+    len: f64,
+) -> f64 {
+    if quality.section_solids
+        && let Some(Some(o)) = scene.member_outlines.get(mi)
+        && let Some(outer) = o.loops.first()
+    {
+        return outer.iter().map(|p| p[0].hypot(p[1])).fold(0.0, f64::max);
+    }
+    let sec = scene.member_section(mi).unwrap_or_default();
+    let (dy, dz) = equivalent_rectangle(sec.area, sec.iy, sec.iz, len);
+    0.5 * dy.hypot(dz)
+}
+
+/// Colour of members not active in the displayed construction stage
+/// (grey / wireframe styles; results round).
+const STAGE_INACTIVE: [f32; 4] = [0.56, 0.58, 0.60, 1.0];
+
+/// Emit one member (real section solid or equivalent prism).
+fn push_member(
+    solids: &mut Vec<f32>,
+    scene: &ViewportScene,
+    mi: usize,
+    quality: &viewport_poc::display::RenderQuality,
+    ci: [f32; 4],
+    cj: [f32; 4],
+) {
+    let Some(&(ni, nj)) = scene.member_nodes.get(mi) else {
+        return;
+    };
+    let (Some(&pi), Some(&pj)) = (scene.node_positions.get(ni), scene.node_positions.get(nj))
+    else {
+        return;
+    };
+    let Some((x_hat, y_hat, z_hat)) = scene
+        .member_local_axes(mi)
+        .or_else(|| fallback_local_axes(pi, pj))
+    else {
+        return;
+    };
+    let outline = quality
+        .section_solids
+        .then(|| scene.member_outlines.get(mi).cloned().flatten())
+        .flatten();
+    if let Some(o) = outline {
+        push_section_solid(
+            solids,
+            pi,
+            pj,
+            (y_hat, z_hat),
+            &o,
+            quality.enhanced_lighting,
+            ci,
+            cj,
+        );
+    } else {
+        let len = scene.member_length(mi).unwrap_or(0.0);
+        let sec = scene.member_section(mi).unwrap_or_default();
+        let (dim_y, dim_z) = equivalent_rectangle(sec.area, sec.iy, sec.iz, len);
+        push_prism_grad(
+            solids,
+            pi,
+            pj,
+            x_hat,
+            y_hat,
+            z_hat,
+            dim_y * 0.5,
+            dim_z * 0.5,
+            ci,
+            cj,
+        );
+    }
+}
+
+/// Push one node marker.  `size_px` is in physical pixels; negative = drawn
+/// on top of everything (selection).
+fn push_point(
+    buf: &mut Vec<f32>,
+    p: [f64; 3],
+    colour: [f32; 4],
+    size_px: f32,
+    cap: f32,
+    bias: f32,
+) {
+    buf.extend_from_slice(&[
+        p[0] as f32,
+        p[1] as f32,
+        p[2] as f32,
+        colour[0],
+        colour[1],
+        colour[2],
+        colour[3],
+        size_px,
+        cap,
+        bias,
+    ]);
+}
+
+/// Displacement magnitudes + peak for the contour colouring, when the
+/// contour is active.
+fn contour_data(inp: &GeomInputs<'_>) -> Option<(Vec<f64>, f64, f64)> {
+    if inp.display.mode != ResultViewMode::Displacement {
+        return None;
+    }
+    let r = inp.result?;
+    let mags = displacement_magnitudes(&r.displacements, inp.scene.n_nodes());
+    let max_mag = max_abs(&mags);
+    // Effective legend range (automatic [0, max] unless locked / manual).
+    let (lo, hi) = inp.legend_disp.range(0.0, max_mag);
+    (max_mag > 0.0 && hi > lo).then_some((mags, lo, hi))
+}
+
+/// The cached scene mesh (everything but the selection highlight).
+fn build_scene_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
+    let scene = inp.scene;
+    let display = inp.display;
+    let pal = inp.pal;
+    let quality = &inp.quality;
+    let ppp = inp.pixels_per_point.max(0.1);
+    let mut mesh = SceneMesh::new(ppp);
+    let SceneMesh {
+        lines,
+        solids,
+        points,
+        ..
+    } = &mut mesh;
+    let overlay = &mut lines.verts;
+    let glyph = symbol_scale(scene, quality).glyph;
+    let node_px = quality.node_px.clamp(1.0, 64.0) * ppp;
+    let contour = contour_data(inp);
+    let limits = if inp.show_base || display.mode == ResultViewMode::Deformed {
+        node_marker_limits(scene, quality)
+    } else {
+        Vec::new()
+    };
+    let node_hidden = |i: usize| {
+        scene
+            .node_ids
+            .get(i)
+            .is_some_and(|&id| display.is_node_hidden(id))
+    };
+    let member_hidden = |mi: usize| {
+        scene
+            .member_ids
+            .get(mi)
+            .is_some_and(|&id| display.is_member_hidden(id))
+    };
+
+    // ── Members and node markers ──
+    if inp.show_base {
+        for mi in 0..scene.n_members() {
+            if member_hidden(mi) {
+                continue;
+            }
+            let Some(&(ni, nj)) = scene.member_nodes.get(mi) else {
+                continue;
+            };
+            // Contour mode colours the member along its length by the nodal
+            // displacement magnitude; otherwise the member colour (the
+            // selection highlight is the separate overlay mesh).
+            let (ci, cj) = match &contour {
+                Some((mags, lo, hi)) => {
+                    let leg = &inp.legend_disp;
+                    let c = |n: usize| {
+                        mags.get(n)
+                            .map_or(contour_colour(0.0), |&m| legend_colour(leg, m, *lo, *hi))
+                    };
+                    (c(ni), c(nj))
+                }
+                None => (rgba(pal.member), rgba(pal.member)),
+            };
+            // Construction stage: members not active in the shown stage.
+            match scene
+                .member_ids
+                .get(mi)
+                .and_then(|&id| display.stage_member_style(id))
+            {
+                Some(viewport_poc::result_view::InactiveStyle::Wireframe) => {
+                    let (pi, pj) = (scene.node_positions[ni], scene.node_positions[nj]);
+                    push_line(overlay, pi, pj, STAGE_INACTIVE);
+                    continue;
+                }
+                Some(_) => {
+                    push_member(solids, scene, mi, quality, STAGE_INACTIVE, STAGE_INACTIVE);
+                    continue;
+                }
+                None => {}
+            }
+            push_member(solids, scene, mi, quality, ci, cj);
+        }
+        if quality.show_nodes {
+            for (i, &pos) in scene.node_positions.iter().enumerate() {
+                if node_hidden(i) {
+                    continue;
+                }
+                let (cap, bias) = limits.get(i).copied().unwrap_or((0.0, 0.0));
+                push_point(points, pos, rgba(pal.node), node_px, cap, bias);
+            }
+        }
+    }
+
+    // ── Plates ──
+    let plate_range = if inp.show_base {
+        push_plates(solids, overlay, inp, &scene.node_positions)
+    } else if display.mode == ResultViewMode::Deformed
+        && let Some(r) = inp.result
+    {
+        let def = scene.deformed_positions(&r.displacements, display.effective_deformation_scale());
+        push_plates(solids, overlay, inp, &def)
+    } else {
+        None
+    };
+
+    // ── Support glyphs ──
+    if inp.show_base {
+        for (i, &pos) in scene.node_positions.iter().enumerate() {
+            if node_hidden(i) {
+                continue;
+            }
+            if let Some(spec) = scene.node_supports.get(i).copied().flatten() {
+                push_support(solids, overlay, pos, spec, glyph, pal);
+            }
+        }
+    }
+
+    // ── Nodal load glyphs ──
+    if inp.show_base {
+        for (i, &pos) in scene.node_positions.iter().enumerate() {
+            if node_hidden(i) {
+                continue;
+            }
+            let Some(load) = scene.node_loads.get(i).copied().flatten() else {
+                continue;
+            };
+            if load.is_zero() || !load.is_finite() {
+                continue;
+            }
+            let fmag = load.force_magnitude();
+            if fmag > 1e-12 {
+                let dir = [load.fx / fmag, load.fy / fmag, load.fz / fmag];
+                push_arrow(
+                    solids,
+                    pos,
+                    dir,
+                    NODAL_ARROW_LEN,
+                    glyph * 0.22,
+                    NODAL_ARROW_LEN * 0.35,
+                    glyph * 0.55,
+                    rgba(pal.load_f),
+                );
+            }
+            let mmag = load.moment_magnitude();
+            if mmag > 1e-12 {
+                let axis = [load.mx / mmag, load.my / mmag, load.mz / mmag];
+                push_moment_arc(
+                    solids,
+                    pos,
+                    axis,
+                    glyph * 3.0,
+                    glyph * 0.18,
+                    rgba(pal.load_m),
+                );
+            }
+        }
+    }
+
+    // ── Member uniform (distributed) load arrows ──
+    if inp.show_base {
+        for mi in 0..scene.n_members() {
+            if member_hidden(mi) {
+                continue;
+            }
+            let Some(load) = scene.member_loads.get(mi).copied().flatten() else {
+                continue;
+            };
+            if load.is_zero() || !load.is_finite() {
+                continue;
+            }
+            let (ni, nj) = scene.member_nodes[mi];
+            let pi = scene.node_positions[ni];
+            let pj = scene.node_positions[nj];
+            let Some((x_hat, y_hat, z_hat)) = scene
+                .member_local_axes(mi)
+                .or_else(|| fallback_local_axes(pi, pj))
+            else {
+                continue;
+            };
+            let len = scene.member_length(mi).unwrap_or(0.0);
+            if len < 1e-12 {
+                continue;
+            }
+            let qg = [
+                load.qx * x_hat[0] + load.qy * y_hat[0] + load.qz * z_hat[0],
+                load.qx * x_hat[1] + load.qy * y_hat[1] + load.qz * z_hat[1],
+                load.qx * x_hat[2] + load.qy * y_hat[2] + load.qz * z_hat[2],
+            ];
+            let qmag = qg[0].hypot(qg[1]).hypot(qg[2]);
+            if qmag < 1e-12 {
+                continue;
+            }
+            let dir = [qg[0] / qmag, qg[1] / qmag, qg[2] / qmag];
+            let arrow_len = (0.3 * len.min(1.0)).max(1e-6);
+            let n_arrows = 5;
+            for k in 1..n_arrows {
+                let t = k as f64 / n_arrows as f64;
+                let base = [
+                    pi[0] + t * (pj[0] - pi[0]),
+                    pi[1] + t * (pj[1] - pi[1]),
+                    pi[2] + t * (pj[2] - pi[2]),
+                ];
+                push_arrow(
+                    solids,
+                    base,
+                    dir,
+                    arrow_len,
+                    glyph * 0.16,
+                    arrow_len * 0.35,
+                    glyph * 0.42,
+                    rgba(pal.member_load),
+                );
+            }
+        }
+    }
+
+    // ── Member point load arrows ──
+    if inp.show_base {
+        for mi in 0..scene.n_members() {
+            if member_hidden(mi) {
+                continue;
+            }
+            let Some(loads) = scene.member_point_loads.get(mi) else {
+                continue;
+            };
+            if loads.is_empty() {
+                continue;
+            }
+            let (ni, nj) = scene.member_nodes[mi];
+            let pi = scene.node_positions[ni];
+            let pj = scene.node_positions[nj];
+            let Some((x_hat, y_hat, z_hat)) = scene
+                .member_local_axes(mi)
+                .or_else(|| fallback_local_axes(pi, pj))
+            else {
+                continue;
+            };
+            let len = scene.member_length(mi).unwrap_or(0.0);
+            if len < 1e-12 {
+                continue;
+            }
+            for pl in loads {
+                if pl.is_zero() || !pl.is_finite() {
+                    continue;
+                }
+                let fg = [
+                    pl.fx * x_hat[0] + pl.fy * y_hat[0] + pl.fz * z_hat[0],
+                    pl.fx * x_hat[1] + pl.fy * y_hat[1] + pl.fz * z_hat[1],
+                    pl.fx * x_hat[2] + pl.fy * y_hat[2] + pl.fz * z_hat[2],
+                ];
+                let fmag = fg[0].hypot(fg[1]).hypot(fg[2]);
+                if fmag < 1e-12 {
+                    continue;
+                }
+                let dir = [fg[0] / fmag, fg[1] / fmag, fg[2] / fmag];
+                let base = [
+                    pi[0] + pl.xi * (pj[0] - pi[0]),
+                    pi[1] + pl.xi * (pj[1] - pi[1]),
+                    pi[2] + pl.xi * (pj[2] - pi[2]),
+                ];
+                let arrow_len = (0.25 * len.min(1.0)).max(1e-6);
+                push_arrow(
+                    solids,
+                    base,
+                    dir,
+                    arrow_len,
+                    glyph * 0.18,
+                    arrow_len * 0.4,
+                    glyph * 0.5,
+                    rgba(pal.member_load),
+                );
+            }
+        }
+    }
+
+    // ── Deformed shape ──
+    // The sampled Hermite curve is swept as a GPU solid (extruded with the
+    // member's equivalent rectangular section).  In deformed mode this
+    // *replaces* the undeformed members unless "show undeformed" is on.
+    if display.mode == ResultViewMode::Deformed
+        && let Some(res) = inp.result
+    {
+        let scale = display.effective_deformation_scale();
+        let deformed = scene.deformed_positions(&res.displacements, scale);
+        let mut pts: Vec<[f64; 3]> = Vec::with_capacity(DEFORM_SAMPLES);
+        for mi in 0..scene.n_members() {
+            if member_hidden(mi) {
+                continue;
+            }
+            let len = scene.member_length(mi).unwrap_or(0.0);
+            let sec = scene.member_section(mi).unwrap_or_default();
+            let (dy, dz) = equivalent_rectangle(sec.area, sec.iy, sec.iz, len);
+            let section = rect_section(dy * 0.5, dz * 0.5);
+            pts.clear();
+            for s in 0..DEFORM_SAMPLES {
+                let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
+                match scene.member_deformed_point(mi, xi, &res.displacements, scale) {
+                    Some(p) => pts.push(p),
+                    None => break,
+                }
+            }
+            if pts.len() >= 2 {
+                push_sweep(solids, &pts, &section, rgba(pal.def_member), true);
+            }
+        }
+        if quality.show_nodes {
+            for (i, &pos) in deformed.iter().enumerate() {
+                if node_hidden(i) {
+                    continue;
+                }
+                let (cap, bias) = limits.get(i).copied().unwrap_or((0.0, 0.0));
+                push_point(points, pos, rgba(pal.def_node), node_px, cap, bias);
+            }
+        }
+    }
+
+    // ── Reactions ──
+    if display.mode == ResultViewMode::Reaction
+        && let Some(res) = inp.result
+    {
+        for (i, &pos) in scene.node_positions.iter().enumerate() {
+            if node_hidden(i) {
+                continue;
+            }
+            if scene.node_supports.get(i).copied().flatten().is_none() {
+                continue;
+            }
+            let g = |k: usize| res.reactions.get(i * 6 + k).copied().unwrap_or(0.0);
+            let (fx, fy, fz) = (g(0), g(1), g(2));
+            let (mx, my, mz) = (g(3), g(4), g(5));
+            let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
+            if fmag > 1e-9 {
+                let dir = [fx / fmag, fy / fmag, fz / fmag];
+                let scale = (0.3_f64.min(fmag * 1e-3)).max(glyph);
+                push_arrow(
+                    solids,
+                    pos,
+                    dir,
+                    scale,
+                    glyph * 0.22,
+                    scale * 0.35,
+                    glyph * 0.55,
+                    rgba(pal.support),
+                );
+            }
+            let mmag = (mx * mx + my * my + mz * mz).sqrt();
+            if mmag > 1e-9 {
+                let axis = [mx / mmag, my / mmag, mz / mmag];
+                push_moment_arc(
+                    solids,
+                    pos,
+                    axis,
+                    glyph * 3.0,
+                    glyph * 0.18,
+                    rgba(pal.load_m),
+                );
+            }
+        }
+    }
+
+    // ── Internal-force diagrams of all members (depth-tested lines) ──
+    if display.show_diagrams
+        && display.diagram_all_members
+        && let Some(res) = inp.result
+        && let Some(d) = super::diagrams::compute(scene, display, res, SelectionState::None)
+    {
+        overlay.reserve(d.lines.len() * 2 * FLOATS_PER_VERTEX);
+        for l in &d.lines {
+            push_line(overlay, l.a, l.b, rgb(l.color));
+        }
+        mesh.diagrams = Some(Arc::new(d));
+    }
+    mesh.plate_range = plate_range;
+    mesh
+}
+
+/// Selected plates in the overlay (interaction & selection round): the
+/// facets re-drawn in a blend of the plate colour and the selection colour
+/// (identical geometry, so they win the `LessEqual` depth test — a
+/// "translucent" highlight that needs no blending pass) plus an outline in
+/// the selection colour.  With a contour shown only the outline is drawn,
+/// matching the member rule (contour colours take precedence).
+fn push_selected_plates(
+    solids: &mut Vec<f32>,
+    lines: &mut Vec<f32>,
+    inp: &GeomInputs<'_>,
+    contour: bool,
+) {
+    let ps = inp.plates;
+    let sel = inp.selected;
+    if sel.plate_count() == 0 || ps.is_empty() || !inp.plate_display.show {
+        return;
+    }
+    let positions = &inp.scene.node_positions;
+    let hi = rgba(inp.pal.selected);
+    let base = [0.62, 0.72, 0.80];
+    let a = SELECTED_PLATE_FILL_MIX;
+    let fill = [
+        base[0] * (1.0 - a) + hi[0] * a,
+        base[1] * (1.0 - a) + hi[1] * a,
+        base[2] * (1.0 - a) + hi[2] * a,
+        1.0,
+    ];
+    for (k, p) in ps.plates.iter().enumerate() {
+        let id = ps.ids[k];
+        if !sel.contains_plate(viewport_poc::selection::PlateId(id))
+            || inp.display.is_plate_hidden(id)
+        {
+            continue;
+        }
+        let Some(pts) = p
+            .iter()
+            .map(|&n| positions.get(n).copied())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        if !contour {
+            let tris: &[[usize; 3]] = if pts.len() == 4 {
+                &[[0, 1, 2], [0, 2, 3]]
+            } else {
+                &[[0, 1, 2]]
+            };
+            for t in tris {
+                let (a, b, c) = (pts[t[0]], pts[t[1]], pts[t[2]]);
+                let n = cross3(sub3(b, a), sub3(c, a));
+                let ln = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if ln < 1e-18 {
+                    continue;
+                }
+                let n = scale3(n, 1.0 / ln);
+                push_tri_c(solids, a, b, c, n, fill, fill, fill);
+                push_tri_c(solids, a, c, b, scale3(n, -1.0), fill, fill, fill);
+            }
+        }
+        for i in 0..pts.len() {
+            push_line(lines, pts[i], pts[(i + 1) % pts.len()], hi);
+        }
+    }
+}
+
+/// Share of the selection colour in a selected plate's fill (0 = plate
+/// colour, 1 = selection colour).
+const SELECTED_PLATE_FILL_MIX: f32 = 0.55;
+
+/// The selection overlay: re-drawn selected members (identical geometry, so
+/// it wins the `LessEqual` depth test), on-top selected node markers,
+/// end-force arrows, the local triad and selected-member diagrams.
+fn build_overlay_mesh(inp: &GeomInputs<'_>) -> SceneMesh {
+    let scene = inp.scene;
+    let display = inp.display;
+    let selected = inp.selected;
+    let pal = inp.pal;
+    let quality = &inp.quality;
+    let ppp = inp.pixels_per_point.max(0.1);
+    let mut mesh = SceneMesh::new(ppp);
+    if selected.is_empty() {
+        return mesh;
+    }
+    let SceneMesh {
+        lines,
+        solids,
+        points,
+        ..
+    } = &mut mesh;
+    let glyph = symbol_scale(scene, quality).glyph;
+
+    if inp.show_base {
+        // Contour colouring takes precedence over the member highlight.
+        if contour_data(inp).is_none() {
+            for &mid in selected.members() {
+                if display.is_member_hidden(mid) {
+                    continue;
+                }
+                if let Some(mi) = scene.member_index(mid) {
+                    let c = rgba(pal.selected);
+                    push_member(solids, scene, mi, quality, c, c);
+                }
+            }
+        }
+        push_selected_plates(solids, &mut lines.verts, inp, contour_data(inp).is_some());
+        let px = (quality.node_px.clamp(1.0, 64.0) * SELECTED_NODE_SCALE as f32 + 1.0) * ppp;
+        for &nid in selected.nodes() {
+            if display.is_node_hidden(nid) {
+                continue;
+            }
+            if let Some(i) = scene.node_index(nid)
+                && let Some(&pos) = scene.node_positions.get(i)
+            {
+                push_point(points, pos, rgba(pal.selected), -px, 0.0, 0.0);
+            }
+        }
+    }
+
+    // ── Member end-force arrows (primary member) ──
+    if display.mode == ResultViewMode::MemberEndForces
+        && let (Some(mid), Some(res)) = (selected.primary().member_id(), inp.result)
+        && let Some(mi) = scene.member_index(mid)
+        && !display.is_member_hidden(mid)
+        && let Ok(f_global) = res.member_end_forces_global(mi)
+    {
+        let (ni, nj) = scene.member_nodes[mi];
+        let pi = scene.node_positions[ni];
+        let pj = scene.node_positions[nj];
+        for (end, f) in [(pi, &f_global[0..3]), (pj, &f_global[6..9])] {
+            let (fx, fy, fz) = (f[0], f[1], f[2]);
+            let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
+            if fmag <= 1e-9 {
+                continue;
+            }
+            let dir = [fx / fmag, fy / fmag, fz / fmag];
+            let scale = (0.3_f64.min(fmag * 1e-3)).max(glyph);
+            push_arrow(
+                solids,
+                end,
+                dir,
+                scale,
+                glyph * 0.22,
+                scale * 0.35,
+                glyph * 0.55,
+                rgba(pal.selected),
+            );
+        }
+    }
+
+    // ── Local member axes ──
+    if display.show_local_axes
+        && inp.result.is_some()
+        && let Some(mid) = selected.primary().member_id()
+        && let Some(mi) = scene.member_index(mid)
+        && !display.is_member_hidden(mid)
+        && let (Some(mpos), Some((xh, yh, zh))) =
+            (scene.member_midpoint(mi), scene.member_local_axes(mi))
+    {
+        push_triad(&mut lines.verts, mpos, xh, yh, zh, TRIAD_LEN, pal);
+    }
+
+    // ── Diagram of the selected member only ──
+    if display.show_diagrams
+        && !display.diagram_all_members
+        && let Some(res) = inp.result
+        && let Some(d) = super::diagrams::compute(scene, display, res, selected.primary())
+    {
+        for l in &d.lines {
+            push_line(&mut lines.verts, l.a, l.b, rgb(l.color));
+        }
+        mesh.diagrams = Some(Arc::new(d));
+    }
+    mesh
+}
+
 impl GlGeometry {
-    /// Build the frame's geometry from the current camera / scene / display
-    /// state.  Line widths are given in physical pixels.
-    ///
-    /// Everything that lives in 3-D space — members/nodes, result symbols
-    /// (supports, loads, reactions, end forces), the deformed shape, the
-    /// displacement contour and the local-axis triads — is emitted as
-    /// depth-tested GPU geometry.  Only text annotations (labels, legend,
-    /// help, axis letters) stay on the painter.
-    ///
-    /// `pal` (Phase P7-2) is the theme-dependent viewport palette; the frame
-    /// is rebuilt every tick, so the clear colour and vertex colours follow
-    /// the light/dark toggle with no stale state.
-    #[allow(clippy::too_many_arguments)]
-    pub fn build(
+    /// Per-frame part: view-projection matrix, section-cut planes, the faded
+    /// ground grid and the global axes, around the cached meshes.
+    fn frame(
         camera: &Camera3D,
-        scene: &ViewportScene,
         display: &ResultDisplayState,
-        selected: &SelectionSet,
-        result: Option<&FrameAnalysisResult3D>,
-        displacement_override: Option<&[f64]>,
-        shell_von_mises: Option<&[f64]>,
-        show_base: bool,
         aspect: f64,
         pixels_per_point: f32,
         pal: ViewportPalette,
+        mesh: Arc<SceneMesh>,
+        overlay: Arc<SceneMesh>,
     ) -> Self {
         let ppp = pixels_per_point.max(0.1);
         let mut grid = LineBatch {
@@ -395,42 +1638,26 @@ impl GlGeometry {
             clip: false,
             verts: Vec::new(),
         };
-        // Depth-tested 3-D overlay lines (local triads, support hatching).
-        let mut overlay = LineBatch {
-            width: 2.0 * ppp,
-            blend: false,
-            clip: true,
-            verts: Vec::new(),
-        };
-        let mut solids: Vec<f32> = Vec::new();
 
         // ── Section cut (Phase P5) ──
         // A single user clip plane, applied via `gl_ClipDistance[0]`.  The
         // grid and global axes are deliberately exempt (see their batch's
-        // `clip` flag); the solids pass — members, nodes, deformed/contour
-        // geometry, load/support/reaction/end-force glyphs — and the overlay
-        // lines are clipped so nothing floats in front of the cut.
+        // `clip` flag); solids, markers and overlay lines are clipped.
         let clip_plane = if display.section_cut.enabled {
             display.section_cut.gpu_plane()
         } else {
             None
         };
-        // Phase P7-1 cap pass: only when the cut is on AND the user left
-        // "Cap cut faces" enabled.  The plane is the **same** keep-plane as
-        // `clip_plane` — the opening exposes the kept half's interior, so
-        // the interior back faces that fill it live in the kept half (see
-        // `cap_pass_sense_same_plane_fills_kept_interior`).  `None` disables
-        // the cap pass entirely.
+        // Phase P7-1 cap pass: only when the cut is on AND "Cap cut faces" is
+        // enabled.  Same keep-plane as `clip_plane` (see
+        // `cap_pass_sense_same_plane_fills_kept_interior`).
         let cap_plane = if display.section_cut.enabled && display.section_cut.cap {
             clip_plane
         } else {
             None
         };
 
-        // ── Ground grid (y = 0) with distance fade ──
-        // Alpha falls off with distance from the camera so the grid dissolves
-        // toward the horizon instead of stopping abruptly.  The fade window
-        // scales with the camera distance, so it looks the same at any zoom.
+        // ── Ground grid (z = 0, the X–Y plan) with distance fade ──
         if display.show_grid {
             let eye = camera.eye();
             let near = camera.distance.max(1e-6);
@@ -444,641 +1671,168 @@ impl GlGeometry {
                 (1.0 - t * t * (3.0 - 2.0 * t)) as f32
             };
             let (gmin, gmax, step) = (-2.0_f64, 8.0_f64, 1.0_f64);
+            grid.verts.reserve(22 * 2 * FLOATS_PER_VERTEX);
             let mut i = gmin;
             while i <= gmax {
-                let a = [gmin, 0.0, i];
-                let b = [gmax, 0.0, i];
+                let a = [gmin, -i, 0.0];
+                let b = [gmax, -i, 0.0];
                 push_line_fade(&mut grid.verts, a, b, col, fade_alpha(a), fade_alpha(b));
-                let c = [i, 0.0, gmin];
-                let d = [i, 0.0, gmax];
+                let c = [i, -gmin, 0.0];
+                let d = [i, -gmax, 0.0];
                 push_line_fade(&mut grid.verts, c, d, col, fade_alpha(c), fade_alpha(d));
                 i += step;
             }
         }
 
-        // ── Global axes ──
-        // Drawn *before* the blended grid so the axis lines (which lie exactly
-        // in the ground plane) win the depth test where they overlap a grid
-        // line instead of being z-fought away.
+        // ── Global axes ── (drawn before the blended grid so they win the
+        // depth test where they overlap a grid line)
         if display.show_global_axes {
+            // Length scales with the model (view-options round), see
+            // `display::origin_axis_length`.
+            let l = viewport_poc::display::origin_axis_length(camera.depth_extent);
             let o = [0.0, 0.0, 0.0];
-            push_line(&mut axes.verts, o, [1.0, 0.0, 0.0], rgba(pal.axis_x));
-            push_line(&mut axes.verts, o, [0.0, 1.0, 0.0], rgba(pal.axis_y));
-            push_line(&mut axes.verts, o, [0.0, 0.0, 1.0], rgba(pal.axis_z));
+            push_line(&mut axes.verts, o, [l, 0.0, 0.0], rgba(pal.axis_x));
+            push_line(&mut axes.verts, o, [0.0, l, 0.0], rgba(pal.axis_y));
+            push_line(&mut axes.verts, o, [0.0, 0.0, l], rgba(pal.axis_z));
         }
 
-        // ── Scene-derived scale for the 3-D result symbols ──
-        // Node radius and a slightly larger "glyph" size for supports / loads,
-        // both fractions of the model's bounding-box diagonal so symbols stay
-        // legible at any model scale.
-        let (bmin, bmax) = scene.bounding_box();
-        let diag = ((bmax[0] - bmin[0]).powi(2)
-            + (bmax[1] - bmin[1]).powi(2)
-            + (bmax[2] - bmin[2]).powi(2))
-        .sqrt();
-        let node_r = (NODE_RADIUS_FRACTION * diag).max(1e-6);
-        let glyph = (node_r * 2.0).max(1e-6);
-
-        // ── Displacement magnitudes for the contour colouring (item 5) ──
-        let contour = if matches!(
-            display.mode,
-            ResultViewMode::Displacement | ResultViewMode::Contour
-        ) {
-            result.map(|r| {
-                let quantity = if display.mode == ResultViewMode::Contour {
-                    display.contour_quantity
-                } else {
-                    ContourQuantity::Total
-                };
-                let mags = if quantity.is_stress() {
-                    shell_von_mises.map_or(vec![0.0; scene.n_nodes()], |f| f.to_vec())
-                } else {
-                    contour_values(&r.displacements, scene.n_nodes(), quantity)
-                };
-                let max_mag = max_abs(&mags);
-                (mags, max_mag)
-            })
-        } else {
-            None
-        };
-
-        // Shell contour over the *shell* nodes only.  Nodes without an
-        // incident shell are `NaN` / `has_shell == false` and are never
-        // coloured as zero (see [`shell_corner_colour`] and
-        // `ViewportScene::shell_contour`).
-        let shell_field = contour
-            .as_ref()
-            .and_then(|(mags, _)| scene.shell_contour(mags));
-        let contour_max = contour.as_ref().map_or(0.0, |(_, max)| *max);
-
-        // ── Members (extruded prisms) and nodes (spheres) ──
-        if show_base {
-            for mi in 0..scene.n_members() {
-                if scene
-                    .member_ids
-                    .get(mi)
-                    .is_some_and(|&id| display.is_member_hidden(id))
-                {
-                    continue;
-                }
-                let Some(&(ni, nj)) = scene.member_nodes.get(mi) else {
-                    continue;
-                };
-                let (Some(&pi), Some(&pj)) =
-                    (scene.node_positions.get(ni), scene.node_positions.get(nj))
-                else {
-                    continue;
-                };
-                let Some((x_hat, y_hat, z_hat)) = scene
-                    .member_local_axes(mi)
-                    .or_else(|| fallback_local_axes(pi, pj))
-                else {
-                    continue;
-                };
-                let len = scene.member_length(mi).unwrap_or(0.0);
-                let sec = scene.member_section(mi).unwrap_or_default();
-                let (dim_y, dim_z) = equivalent_rectangle(sec.area, sec.iy, sec.iz, len);
-                let is_sel = scene
-                    .member_ids
-                    .get(mi)
-                    .is_some_and(|&id| selected.contains_member(id));
-                // Contour mode colours the prism along its length by the nodal
-                // displacement magnitude; otherwise selection/member colour.
-                let (ci, cj) = match &contour {
-                    Some((mags, max_mag)) if *max_mag > 0.0 => {
-                        let ti = mags.get(ni).map_or(0.0, |&m| normalize(m, *max_mag));
-                        let tj = mags.get(nj).map_or(0.0, |&m| normalize(m, *max_mag));
-                        (contour_colour(ti), contour_colour(tj))
-                    }
-                    _ => {
-                        let c = if is_sel {
-                            rgba(pal.selected)
-                        } else {
-                            rgba(pal.member)
-                        };
-                        (c, c)
-                    }
-                };
-                push_prism_grad(
-                    &mut solids,
-                    pi,
-                    pj,
-                    x_hat,
-                    y_hat,
-                    z_hat,
-                    dim_y * 0.5,
-                    dim_z * 0.5,
-                    ci,
-                    cj,
-                );
-            }
-
-            // ── Shells as flat quads (two triangles) ──
-            // Same `solids` buffer as the member prisms, so the shell faces ride
-            // the identical lit / depth-tested / MSAA / culled pass (see
-            // `GlRenderer::draw`).  A shell's `normal` is the right-hand normal
-            // of its node order; the triangles are wound CCW around it.
-            for quad in &scene.shells {
-                let selected = scene.is_shell_selected(quad.id);
-                let colours = match &shell_field {
-                    Some(field) => {
-                        let mut cs = [[0.0_f32; 4]; 4];
-                        for (slot, &node) in quad.nodes.iter().enumerate() {
-                            cs[slot] = shell_corner_colour(field, node, contour_max)
-                                .unwrap_or_else(|| rgb(SHELL_NO_DATA_RGB));
-                        }
-                        cs
-                    }
-                    None => {
-                        [if selected {
-                            rgba(pal.selected)
-                        } else {
-                            rgba(pal.member)
-                        }; 4]
-                    }
-                };
-                push_shell_quad(&mut solids, &quad.corners, quad.normal, colours);
-                if selected {
-                    // The outline is a line, so it survives back-face culling
-                    // even when the face itself is flipped away from the eye.
-                    push_shell_outline(&mut overlay.verts, &quad.corners, rgba(pal.selected));
-                }
-            }
-
-            // ── Solid boundary faces ──
-            // A Tet4 contributes four triangles, a Hex8 six quads; both are
-            // wound outward so the same culling/lit pass applies.  Selection
-            // adds the (unculled) boundary-edge outline.
-            for cell in &scene.solids {
-                let selected = scene.is_solid_selected(cell.id);
-                let colour = if selected {
-                    rgba(pal.selected)
-                } else {
-                    rgba(pal.member)
-                };
-                push_solid(&mut solids, cell.kind, &cell.corners, colour);
-                if selected {
-                    push_solid_outline(
-                        &mut overlay.verts,
-                        cell.kind,
-                        &cell.corners,
-                        rgba(pal.selected),
-                    );
-                }
-            }
-
-            // ── Shell pressure arrows ──
-            // One arrow per shell carrying a non-zero pressure in the active
-            // load case: the shaft starts at the quad's centroid and points
-            // along `sign(pressure) · normal` — the documented sign convention
-            // (positive pressure along the element's +normal).  Drawn into the
-            // depth-tested overlay buffer (like the selected shell's outline)
-            // so the glyph stays visible when the face is culled away.
-            for index in 0..scene.n_shells() {
-                let Some([base, tip]) = scene.shell_pressure_arrow(index) else {
-                    continue;
-                };
-                let dir = [tip[0] - base[0], tip[1] - base[1], tip[2] - base[2]];
-                let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
-                if len <= 1e-12 {
-                    continue;
-                }
-                push_arrow(
-                    &mut overlay.verts,
-                    base,
-                    [dir[0] / len, dir[1] / len, dir[2] / len],
-                    len,
-                    glyph * 0.12,
-                    len * 0.35,
-                    glyph * 0.32,
-                    rgba(pal.load_f),
-                );
-            }
-
-            for (i, &pos) in scene.node_positions.iter().enumerate() {
-                if scene
-                    .node_ids
-                    .get(i)
-                    .is_some_and(|&id| display.is_node_hidden(id))
-                {
-                    continue;
-                }
-                let is_sel = scene
-                    .node_ids
-                    .get(i)
-                    .is_some_and(|&id| selected.contains_node(id));
-                let (colour, r) = if is_sel {
-                    (rgba(pal.selected), node_r * SELECTED_NODE_SCALE)
-                } else {
-                    (rgba(pal.node), node_r)
-                };
-                push_sphere(&mut solids, pos, r, colour);
-            }
-        }
-
-        // ── Support glyphs (item 1) ──
-        if show_base {
-            for (i, &pos) in scene.node_positions.iter().enumerate() {
-                if scene
-                    .node_ids
-                    .get(i)
-                    .is_some_and(|&id| display.is_node_hidden(id))
-                {
-                    continue;
-                }
-                if let Some(spec) = scene.node_supports.get(i).copied().flatten() {
-                    push_support(&mut solids, &mut overlay.verts, pos, spec, glyph, pal);
-                }
-            }
-        }
-
-        // ── Nodal load glyphs (item 2) ──
-        if show_base {
-            for (i, &pos) in scene.node_positions.iter().enumerate() {
-                if scene
-                    .node_ids
-                    .get(i)
-                    .is_some_and(|&id| display.is_node_hidden(id))
-                {
-                    continue;
-                }
-                let Some(load) = scene.node_loads.get(i).copied().flatten() else {
-                    continue;
-                };
-                if load.is_zero() || !load.is_finite() {
-                    continue;
-                }
-                let fmag = load.force_magnitude();
-                if fmag > 1e-12 {
-                    let dir = [load.fx / fmag, load.fy / fmag, load.fz / fmag];
-                    push_arrow(
-                        &mut solids,
-                        pos,
-                        dir,
-                        NODAL_ARROW_LEN,
-                        glyph * 0.22,
-                        NODAL_ARROW_LEN * 0.35,
-                        glyph * 0.55,
-                        rgba(pal.load_f),
-                    );
-                }
-                let mmag = load.moment_magnitude();
-                if mmag > 1e-12 {
-                    let axis = [load.mx / mmag, load.my / mmag, load.mz / mmag];
-                    push_moment_arc(
-                        &mut solids,
-                        pos,
-                        axis,
-                        glyph * 3.0,
-                        glyph * 0.18,
-                        rgba(pal.load_m),
-                    );
-                }
-            }
-        }
-
-        // ── Member uniform (distributed) load arrows ──
-        if show_base {
-            for (mi, &_) in scene.member_nodes.iter().enumerate() {
-                if scene
-                    .member_ids
-                    .get(mi)
-                    .is_some_and(|&id| display.is_member_hidden(id))
-                {
-                    continue;
-                }
-                let Some(load) = scene.member_loads.get(mi).copied().flatten() else {
-                    continue;
-                };
-                if load.is_zero() || !load.is_finite() {
-                    continue;
-                }
-                let (ni, nj) = scene.member_nodes[mi];
-                let pi = scene.node_positions[ni];
-                let pj = scene.node_positions[nj];
-                let Some((x_hat, y_hat, z_hat)) = scene
-                    .member_local_axes(mi)
-                    .or_else(|| fallback_local_axes(pi, pj))
-                else {
-                    continue;
-                };
-                let len = scene.member_length(mi).unwrap_or(0.0);
-                if len < 1e-12 {
-                    continue;
-                }
-                let qg = [
-                    load.qx * x_hat[0] + load.qy * y_hat[0] + load.qz * z_hat[0],
-                    load.qx * x_hat[1] + load.qy * y_hat[1] + load.qz * z_hat[1],
-                    load.qx * x_hat[2] + load.qy * y_hat[2] + load.qz * z_hat[2],
-                ];
-                let qmag = qg[0].hypot(qg[1]).hypot(qg[2]);
-                if qmag < 1e-12 {
-                    continue;
-                }
-                let dir = [qg[0] / qmag, qg[1] / qmag, qg[2] / qmag];
-                let arrow_len = (0.3 * len.min(1.0)).max(1e-6);
-                let n_arrows = 5;
-                for k in 1..n_arrows {
-                    let t = k as f64 / n_arrows as f64;
-                    let base = [
-                        pi[0] + t * (pj[0] - pi[0]),
-                        pi[1] + t * (pj[1] - pi[1]),
-                        pi[2] + t * (pj[2] - pi[2]),
-                    ];
-                    push_arrow(
-                        &mut solids,
-                        base,
-                        dir,
-                        arrow_len,
-                        glyph * 0.16,
-                        arrow_len * 0.35,
-                        glyph * 0.42,
-                        rgba(pal.member_load),
-                    );
-                }
-            }
-        }
-
-        // ── Member point load arrows ──
-        if show_base {
-            for (mi, &_) in scene.member_nodes.iter().enumerate() {
-                if scene
-                    .member_ids
-                    .get(mi)
-                    .is_some_and(|&id| display.is_member_hidden(id))
-                {
-                    continue;
-                }
-                let Some(loads) = scene.member_point_loads.get(mi) else {
-                    continue;
-                };
-                if loads.is_empty() {
-                    continue;
-                }
-                let (ni, nj) = scene.member_nodes[mi];
-                let pi = scene.node_positions[ni];
-                let pj = scene.node_positions[nj];
-                let Some((x_hat, y_hat, z_hat)) = scene
-                    .member_local_axes(mi)
-                    .or_else(|| fallback_local_axes(pi, pj))
-                else {
-                    continue;
-                };
-                let len = scene.member_length(mi).unwrap_or(0.0);
-                if len < 1e-12 {
-                    continue;
-                }
-                for pl in loads {
-                    if pl.is_zero() || !pl.is_finite() {
-                        continue;
-                    }
-                    let fg = [
-                        pl.fx * x_hat[0] + pl.fy * y_hat[0] + pl.fz * z_hat[0],
-                        pl.fx * x_hat[1] + pl.fy * y_hat[1] + pl.fz * z_hat[1],
-                        pl.fx * x_hat[2] + pl.fy * y_hat[2] + pl.fz * z_hat[2],
-                    ];
-                    let fmag = fg[0].hypot(fg[1]).hypot(fg[2]);
-                    if fmag < 1e-12 {
-                        continue;
-                    }
-                    let dir = [fg[0] / fmag, fg[1] / fmag, fg[2] / fmag];
-                    let base = [
-                        pi[0] + pl.xi * (pj[0] - pi[0]),
-                        pi[1] + pl.xi * (pj[1] - pi[1]),
-                        pi[2] + pl.xi * (pj[2] - pi[2]),
-                    ];
-                    let arrow_len = (0.25 * len.min(1.0)).max(1e-6);
-                    push_arrow(
-                        &mut solids,
-                        base,
-                        dir,
-                        arrow_len,
-                        glyph * 0.18,
-                        arrow_len * 0.4,
-                        glyph * 0.5,
-                        rgba(pal.member_load),
-                    );
-                }
-            }
-        }
-
-        // ── Deformed shape (item 4) ──
-        // The sampled Hermite curve is swept as a GPU solid (extruded with the
-        // member's equivalent rectangular section).  In deformed mode this
-        // *replaces* the undeformed members unless "show undeformed" is on.
-        if display.mode == ResultViewMode::Deformed
-            && let Some(res) = result
-        {
-            let disp: &[f64] = displacement_override.unwrap_or(&res.displacements);
-            let scale = display.deformation_scale * display.animation_factor;
-            let deformed = scene.deformed_positions(disp, scale);
-            for mi in 0..scene.n_members() {
-                if scene
-                    .member_ids
-                    .get(mi)
-                    .is_some_and(|&id| display.is_member_hidden(id))
-                {
-                    continue;
-                }
-                let len = scene.member_length(mi).unwrap_or(0.0);
-                let sec = scene.member_section(mi).unwrap_or_default();
-                let (dy, dz) = equivalent_rectangle(sec.area, sec.iy, sec.iz, len);
-                let section = rect_section(dy * 0.5, dz * 0.5);
-                let mut pts: Vec<[f64; 3]> = Vec::with_capacity(DEFORM_SAMPLES);
-                for s in 0..DEFORM_SAMPLES {
-                    let xi = s as f64 / (DEFORM_SAMPLES - 1) as f64;
-                    match scene.member_deformed_point(mi, xi, disp, scale) {
-                        Some(p) => pts.push(p),
-                        None => break,
-                    }
-                }
-                if pts.len() >= 2 {
-                    push_sweep(&mut solids, &pts, &section, rgba(pal.def_member), true);
-                }
-            }
-            // Deformed shells: the quad's four corners are moved by their
-            // own nodal translations (linear-corner display, *not* the
-            // shell element's internal field) and the face normal is
-            // recomputed so the shading follows the rotation.
-            for (si, quad) in scene.shells.iter().enumerate() {
-                let Some(corners) = scene.deformed_shell_corners(si, disp, scale)
-                else {
-                    continue;
-                };
-                let mut normal = quad_normal(&corners);
-                if normal == [0.0; 3] {
-                    normal = quad.normal;
-                }
-                let selected = scene.is_shell_selected(quad.id);
-                let colour = if selected {
-                    rgba(pal.selected)
-                } else {
-                    rgba(pal.def_member)
-                };
-                push_shell_quad(&mut solids, &corners, normal, [colour; 4]);
-                if selected {
-                    push_shell_outline(&mut overlay.verts, &corners, rgba(pal.selected));
-                }
-            }
-            // Deformed solids: corners move by their nodal translations
-            // (linear-corner display); face normals are recomputed from the
-            // deformed winding.
-            for (si, cell) in scene.solids.iter().enumerate() {
-                let Some(corners) = scene.deformed_solid_corners(si, disp, scale)
-                else {
-                    continue;
-                };
-                let selected = scene.is_solid_selected(cell.id);
-                let colour = if selected {
-                    rgba(pal.selected)
-                } else {
-                    rgba(pal.def_member)
-                };
-                push_solid(&mut solids, cell.kind, &corners, colour);
-                if selected {
-                    push_solid_outline(&mut overlay.verts, cell.kind, &corners, rgba(pal.selected));
-                }
-            }
-            for (i, &pos) in deformed.iter().enumerate() {
-                if scene
-                    .node_ids
-                    .get(i)
-                    .is_some_and(|&id| display.is_node_hidden(id))
-                {
-                    continue;
-                }
-                push_sphere(&mut solids, pos, node_r * 0.9, rgba(pal.def_node));
-            }
-        }
-
-        // ── Reactions (item 3) ──
-        if display.mode == ResultViewMode::Reaction
-            && let Some(res) = result
-        {
-            for (i, &pos) in scene.node_positions.iter().enumerate() {
-                if scene
-                    .node_ids
-                    .get(i)
-                    .is_some_and(|&id| display.is_node_hidden(id))
-                {
-                    continue;
-                }
-                if scene.node_supports.get(i).copied().flatten().is_none() {
-                    continue;
-                }
-                let g = |k: usize| res.reactions.get(i * 6 + k).copied().unwrap_or(0.0);
-                let (fx, fy, fz) = (g(0), g(1), g(2));
-                let (mx, my, mz) = (g(3), g(4), g(5));
-
-                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
-                if fmag > 1e-9 {
-                    let dir = [fx / fmag, fy / fmag, fz / fmag];
-                    let scale = (0.3_f64.min(fmag * 1e-3)).max(glyph);
-                    push_arrow(
-                        &mut solids,
-                        pos,
-                        dir,
-                        scale,
-                        glyph * 0.22,
-                        scale * 0.35,
-                        glyph * 0.55,
-                        rgba(pal.support),
-                    );
-                }
-
-                let mmag = (mx * mx + my * my + mz * mz).sqrt();
-                if mmag > 1e-9 {
-                    let axis = [mx / mmag, my / mmag, mz / mmag];
-                    push_moment_arc(
-                        &mut solids,
-                        pos,
-                        axis,
-                        glyph * 3.0,
-                        glyph * 0.18,
-                        rgba(pal.load_m),
-                    );
-                }
-            }
-        }
-
-        // ── Member end-force arrows (item 3) ──
-        // Result overlays follow the *primary* (last-clicked) member so a
-        // multi-selection still has well-defined end-force arrows.
-        if display.mode == ResultViewMode::MemberEndForces
-            && let (Some(mid), Some(res)) = (selected.primary().member_id(), result)
-            && let Some(mi) = scene.member_index(mid)
-            && !display.is_member_hidden(mid)
-            && let Ok(f_global) = res.member_end_forces_global(mi)
-        {
-            let (ni, nj) = scene.member_nodes[mi];
-            let pi = scene.node_positions[ni];
-            let pj = scene.node_positions[nj];
-            for (end, f) in [(pi, &f_global[0..3]), (pj, &f_global[6..9])] {
-                let (fx, fy, fz) = (f[0], f[1], f[2]);
-                let fmag = (fx * fx + fy * fy + fz * fz).sqrt();
-                if fmag <= 1e-9 {
-                    continue;
-                }
-                let dir = [fx / fmag, fy / fmag, fz / fmag];
-                let scale = (0.3_f64.min(fmag * 1e-3)).max(glyph);
-                push_arrow(
-                    &mut solids,
-                    end,
-                    dir,
-                    scale,
-                    glyph * 0.22,
-                    scale * 0.35,
-                    glyph * 0.55,
-                    rgba(pal.selected),
-                );
-            }
-        }
-
-        // ── Local member axes (item 6) ──
-        // Does not require an analysis result — the local axes are derived
-        // from the member geometry and reference vector stored in the scene.
-        if display.show_local_axes
-            && let Some(mid) = selected.primary().member_id()
-            && let Some(mi) = scene.member_index(mid)
-            && !display.is_member_hidden(mid)
-            && let (Some(mpos), Some((xh, yh, zh))) =
-                (scene.member_midpoint(mi), scene.member_local_axes(mi))
-        {
-            push_triad(&mut solids, mpos, xh, yh, zh, TRIAD_LEN, pal);
-        }
-
-        // ── Internal-force diagrams as depth-tested 3-D line strips (item 7) ──
-        // The M/V/N strips are already computed in the member's local y/z; we
-        // emit the same world-space segments the painter path uses, so they
-        // occlude / are occluded correctly.  Labels + legend stay on the
-        // painter (see `diagrams::show_diagram_labels`).
-        if display.show_diagrams
-            && let Some(res) = result
-            && let Some(d) = super::diagrams::compute(scene, display, res, selected.primary())
-        {
-            for l in &d.lines {
-                push_line(&mut overlay.verts, l.a, l.b, rgb(l.color));
-            }
-        }
-
-        // Axes first (opaque, wins coincident depth), then the depth-tested
-        // overlay lines, then the blended grid.
-        let mut line_batches = Vec::new();
-        for b in [axes, overlay, grid] {
-            if !b.verts.is_empty() {
-                line_batches.push(b);
-            }
-        }
-
+        let (forward, _, _) = camera.basis();
+        let eye = camera.render_eye();
         Self {
             mvp: camera.view_projection(aspect),
-            line_batches,
-            solids,
+            axes,
+            grid,
+            mesh,
+            overlay,
             clear: rgba(pal.bg),
             clip_plane,
             cap_plane,
+            eye: [eye[0] as f32, eye[1] as f32, eye[2] as f32],
+            forward: [forward[0] as f32, forward[1] as f32, forward[2] as f32],
+            focal: camera.focal_factor() as f32,
+            ortho: camera.ortho,
+            ortho_ab: camera.ortho_depth_map(),
         }
     }
+
+    /// Uncached one-shot build (tests).  The viewport goes through
+    /// [`GeomCache::geometry`] instead.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn build(
+        camera: &Camera3D,
+        scene: &ViewportScene,
+        display: &ResultDisplayState,
+        selected: &SelectionSet,
+        result: Option<&FrameAnalysisResult3D>,
+        show_base: bool,
+        aspect: f64,
+        pixels_per_point: f32,
+        pal: ViewportPalette,
+    ) -> Self {
+        let inp = GeomInputs {
+            scene,
+            scene_gen: 0,
+            display,
+            selected,
+            result,
+            result_gen: 0,
+            show_base,
+            pixels_per_point,
+            pal,
+            quality: viewport_poc::display::quality(),
+            plates: &EMPTY_PLATES,
+            plate_display: Default::default(),
+            legend_disp: Default::default(),
+            legend_plate: Default::default(),
+        };
+        GeomCache::default().geometry(&inp, camera, aspect)
+    }
+
+    /// Line batches in draw order: axes (opaque, wins coincident depth), the
+    /// depth-tested scene + selection overlay lines, then the blended grid.
+    /// Empty batches are skipped.
+    pub(super) fn line_batches(&self) -> impl Iterator<Item = &LineBatch> {
+        [
+            &self.axes,
+            &self.mesh.lines,
+            &self.overlay.lines,
+            &self.grid,
+        ]
+        .into_iter()
+        .filter(|b| !b.verts.is_empty())
+    }
+
+    /// Orthographic linear-depth mapping `depth = z_clip * a + b`
+    /// (view-options round), `None` in perspective (clip-space `w` is the
+    /// depth there).  Stored from the camera in [`GlGeometry::frame`].
+    pub(super) fn ortho_depth_map(&self) -> Option<(f64, f64)> {
+        self.ortho_ab
+    }
+
+    /// World size of one pixel at the depth of `p` for a viewport `h_px`
+    /// pixels high (for the GL fallback's marker spheres).
+    pub(super) fn world_per_px(&self, p: [f32; 3], h_px: f32) -> f32 {
+        // Ortho: `focal = 1 / half_height` and the clip-space w is 1.
+        let d = if self.ortho {
+            1.0
+        } else {
+            (p[0] - self.eye[0]) * self.forward[0]
+                + (p[1] - self.eye[1]) * self.forward[1]
+                + (p[2] - self.eye[2]) * self.forward[2]
+        };
+        d.max(1e-6) * 2.0 / (self.focal.max(1e-6) * h_px.max(1.0))
+    }
+}
+
+/// Node markers as small spheres for the OpenGL fallback (no point-sprite
+/// pipeline there): the same pixel size / world cap / depth bias as the wgpu
+/// sprites, evaluated for the current camera.  Returns (depth-tested,
+/// on-top) vertex buffers.
+pub(super) fn marker_spheres(geom: &GlGeometry, h_px: f32) -> (Vec<f32>, Vec<f32>) {
+    let mut normal = Vec::new();
+    let mut top = Vec::new();
+    for mesh in [&*geom.mesh, &*geom.overlay] {
+        for p in mesh.points.as_chunks::<FLOATS_PER_POINT>().0 {
+            let pos = [p[0], p[1], p[2]];
+            let colour = [p[3], p[4], p[5], p[6]];
+            let (size, cap, bias) = (p[7], p[8], p[9]);
+            let wpp = geom.world_per_px(pos, h_px);
+            let mut px = size.abs();
+            if cap > 0.0 {
+                px = px.min(cap / wpp);
+            }
+            let r = (px.max(MIN_MARKER_PX) * 0.5 * wpp) as f64;
+            // Pull toward the eye by the depth bias.
+            // (Ortho: straight back along the view direction, so the bias
+            // never shifts the marker on screen.)
+            let to_eye = if geom.ortho {
+                let f = geom.forward;
+                let s = 1.0e6_f32;
+                [-f[0] * s, -f[1] * s, -f[2] * s]
+            } else {
+                [
+                    geom.eye[0] - pos[0],
+                    geom.eye[1] - pos[1],
+                    geom.eye[2] - pos[2],
+                ]
+            };
+            let d = (to_eye[0] * to_eye[0] + to_eye[1] * to_eye[1] + to_eye[2] * to_eye[2]).sqrt();
+            let k = if d > 1e-6 { bias.min(d * 0.5) / d } else { 0.0 };
+            let c = [
+                (pos[0] + to_eye[0] * k) as f64,
+                (pos[1] + to_eye[1] * k) as f64,
+                (pos[2] + to_eye[2] * k) as f64,
+            ];
+            push_sphere(
+                if size < 0.0 { &mut top } else { &mut normal },
+                c,
+                r,
+                colour,
+            );
+        }
+    }
+    (normal, top)
 }
 
 // ── Vertex emitters ─────────────────────────────────────────────────────
@@ -1175,120 +1929,6 @@ fn push_quad_c(
     push_tri_c(buf, a, c, d, n, ca, cc, cd);
 }
 
-/// Append one shell quad as **two triangles** with per-corner colours.
-///
-/// `corners` are counter-clockwise seen from `normal`, so the triangles
-/// `(0,1,2)` and `(0,2,3)` carry `(b−a)×(c−a)` along `normal` and are wound
-/// the same way as the member prisms (CCW as seen from outside).  The
-/// renderer's `GL_CULL_FACE`/`GL_BACK`/`CCW` state therefore keeps the face's
-/// positive side and culls the negative one.
-fn push_shell_quad(
-    buf: &mut Vec<f32>,
-    corners: &[[f64; 3]; 4],
-    normal: [f64; 3],
-    colours: [[f32; 4]; 4],
-) {
-    push_tri_c(
-        buf, corners[0], corners[1], corners[2], normal, colours[0], colours[1], colours[2],
-    );
-    push_tri_c(
-        buf, corners[0], corners[2], corners[3], normal, colours[0], colours[2], colours[3],
-    );
-}
-
-/// Append a shell's four boundary edges (the selection outline).
-///
-/// Lines are never back-face culled, so the outline stays visible even for a
-/// shell whose face normal points away from the eye.
-fn push_shell_outline(buf: &mut Vec<f32>, corners: &[[f64; 3]; 4], colour: [f32; 4]) {
-    for k in 0..4 {
-        push_line(buf, corners[k], corners[(k + 1) % 4], colour);
-    }
-}
-
-/// Outward boundary triangles of a solid, as index triples.
-const TET_FACES: [[usize; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]];
-/// Outward boundary quads of a `Hex8`, as index quads.
-const HEX_FACES: [[usize; 4]; 6] = [
-    [0, 3, 2, 1],
-    [4, 5, 6, 7],
-    [0, 1, 5, 4],
-    [1, 2, 6, 5],
-    [2, 3, 7, 6],
-    [3, 0, 4, 7],
-];
-
-/// Append a solid's outward boundary faces, flat-shaded per face.
-fn push_solid(buf: &mut Vec<f32>, kind: EditSolidKind, corners: &[[f64; 3]; 8], colour: [f32; 4]) {
-    match kind {
-        EditSolidKind::Tet4 => {
-            for [a, b, c] in TET_FACES {
-                let normal = tri_normal(corners[a], corners[b], corners[c]);
-                push_tri_c(
-                    buf, corners[a], corners[b], corners[c], normal, colour, colour, colour,
-                );
-            }
-        }
-        EditSolidKind::Hex8 => {
-            for [a, b, c, d] in HEX_FACES {
-                let normal = tri_normal(corners[a], corners[b], corners[c]);
-                push_quad_c(
-                    buf, corners[a], corners[b], corners[c], corners[d], normal, colour, colour,
-                    colour, colour,
-                );
-            }
-        }
-    }
-}
-
-/// Boundary edges of a solid, as index pairs.
-fn solid_edges(kind: EditSolidKind) -> &'static [[usize; 2]] {
-    const TET_EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
-    const HEX_EDGES: [[usize; 2]; 12] = [
-        [0, 1],
-        [1, 2],
-        [2, 3],
-        [3, 0],
-        [4, 5],
-        [5, 6],
-        [6, 7],
-        [7, 4],
-        [0, 4],
-        [1, 5],
-        [2, 6],
-        [3, 7],
-    ];
-    match kind {
-        EditSolidKind::Tet4 => &TET_EDGES,
-        EditSolidKind::Hex8 => &HEX_EDGES,
-    }
-}
-
-/// Append a solid's boundary edges (the selection outline; never culled).
-fn push_solid_outline(
-    buf: &mut Vec<f32>,
-    kind: EditSolidKind,
-    corners: &[[f64; 3]; 8],
-    colour: [f32; 4],
-) {
-    for [a, b] in solid_edges(kind) {
-        push_line(buf, corners[*a], corners[*b], colour);
-    }
-}
-
-/// Contour colour of one shell corner, or `None` when the node has **no shell
-/// data**.
-///
-/// [`FrameShellContour::value`] is `None` for `has_shell == false` (which
-/// includes `NaN` values), and this routine propagates that as `None` instead
-/// of treating it as a zero value.  Callers paint
-/// [`SHELL_NO_DATA_RGB`] for `None`, so "no data" can never be confused with
-/// the ramp's zero-stress end.
-fn shell_corner_colour(field: &FrameShellContour, node: usize, max: f64) -> Option<[f32; 4]> {
-    let value = field.value(node)?;
-    Some(contour_colour(normalize(value, max)))
-}
-
 /// Append a closed rectangular prism from `pi` to `pj`.
 ///
 /// The cross-section spans `±hy` along local `y_hat` and `±hz` along local
@@ -1367,6 +2007,86 @@ fn push_prism_grad(
     push_quad_c(buf, i3, i0, j0, j3, py, ci, ci, cj, cj);
 }
 
+/// Crease angle below which adjacent outline edges share a smooth normal
+/// (fillets, circles); sharper corners stay flat (render-quality step).
+const SMOOTH_CREASE_COS: f64 = 0.819_152; // cos 35°
+
+/// Extrude a real section outline from `pi` to `pj` (render-quality step):
+/// side walls per outline edge (outer CCW / holes CW in local `(y, z)`, so
+/// every wall faces out of the material), smooth vertex normals across
+/// gentle corners when `smooth`, flat caps from the bridged triangulation.
+/// Colours `ci` / `cj` at the two ends (contour gradient).
+#[allow(clippy::too_many_arguments)]
+fn push_section_solid(
+    buf: &mut Vec<f32>,
+    pi: [f64; 3],
+    pj: [f64; 3],
+    (y_hat, z_hat): ([f64; 3], [f64; 3]),
+    s: &viewport_poc::section_solid::SectionSolid,
+    smooth: bool,
+    ci: [f32; 4],
+    cj: [f32; 4],
+) {
+    let at =
+        |base: [f64; 3], p: [f64; 2]| add3(base, add3(scale3(y_hat, p[0]), scale3(z_hat, p[1])));
+    let n3 = |n: [f64; 2]| normalize3(add3(scale3(y_hat, n[0]), scale3(z_hat, n[1])));
+    for lp in &s.loops {
+        let n = lp.len();
+        if n < 3 {
+            continue;
+        }
+        // Outward (right-hand) 2-D normal of edge k → k+1.
+        let edge_n: Vec<[f64; 2]> = (0..n)
+            .map(|k| {
+                let (a, b) = (lp[k], lp[(k + 1) % n]);
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let l = (dx * dx + dy * dy).sqrt().max(1e-30);
+                [dy / l, -dx / l]
+            })
+            .collect();
+        // Vertex normal at k for the edge `e` (k is one of its two ends).
+        let vn = |k: usize, e: usize| -> [f64; 2] {
+            let prev = edge_n[(k + n - 1) % n];
+            let next = edge_n[k % n];
+            let dot = prev[0] * next[0] + prev[1] * next[1];
+            if smooth && dot > SMOOTH_CREASE_COS {
+                let m = [prev[0] + next[0], prev[1] + next[1]];
+                let l = (m[0] * m[0] + m[1] * m[1]).sqrt().max(1e-30);
+                [m[0] / l, m[1] / l]
+            } else {
+                edge_n[e]
+            }
+        };
+        for k in 0..n {
+            let k1 = (k + 1) % n;
+            let (na, nb) = (n3(vn(k, k)), n3(vn(k1, k)));
+            let (ai, bi, bj, aj) = (at(pi, lp[k]), at(pi, lp[k1]), at(pj, lp[k1]), at(pj, lp[k]));
+            push_vertex_f(buf, ai, na, ci);
+            push_vertex_f(buf, bi, nb, ci);
+            push_vertex_f(buf, bj, nb, cj);
+            push_vertex_f(buf, ai, na, ci);
+            push_vertex_f(buf, bj, nb, cj);
+            push_vertex_f(buf, aj, na, cj);
+        }
+    }
+    // Caps: j end faces +x (CCW in (y, z)), i end faces −x (reversed).
+    let nx = normalize3(sub3(pj, pi));
+    let mx = scale3(nx, -1.0);
+    for t in &s.cap_tris {
+        let (a, b, c) = (s.cap_pts[t[0]], s.cap_pts[t[1]], s.cap_pts[t[2]]);
+        push_vertex_f(buf, at(pj, a), nx, cj);
+        push_vertex_f(buf, at(pj, b), nx, cj);
+        push_vertex_f(buf, at(pj, c), nx, cj);
+        push_vertex_f(buf, at(pi, a), mx, ci);
+        push_vertex_f(buf, at(pi, c), mx, ci);
+        push_vertex_f(buf, at(pi, b), mx, ci);
+    }
+}
+
+fn push_vertex_f(buf: &mut Vec<f32>, p: [f64; 3], n: [f64; 3], c: [f32; 4]) {
+    push_vertex(buf, p, n, c);
+}
+
 /// Append a low-poly (icosahedron) shaded sphere of radius `r`.
 ///
 /// Smooth normals (the normalised vertex direction) make the 20 faces read as
@@ -1409,7 +2129,7 @@ fn rgb(c: [u8; 3]) -> [f32; 4] {
 /// Delegates to [`viewport_poc::display::magnitude_color`] so the GPU
 /// member colouring and the painter legend agree exactly.
 fn contour_colour(t: f64) -> [f32; 4] {
-    rgb(magnitude_color(t))
+    rgb(viewport_poc::display::contour_color(t))
 }
 
 fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -1443,8 +2163,8 @@ fn tri_normal(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> [f64; 3] {
 /// axis.  Used to lay out round cross-sections (cones, tubes, moment arcs).
 fn frame_for_axis(t: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let t = normalize3(t);
-    let reference = if t[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
+    let reference = if t[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
     } else {
         [1.0, 0.0, 0.0]
     };
@@ -1716,44 +2436,43 @@ fn push_support(
     let s = s.max(1e-9);
     if spec.is_fixed() {
         let half_y = (s * 0.35).max(1e-9);
-        // A thin slab aligned to the world axes (x–z plane, thin along y).
+        // A thin slab aligned to the world axes (x–y plane, thin along z).
         push_prism(
             solids,
-            [pos[0], pos[1] - half_y, pos[2]],
-            [pos[0], pos[1] + half_y, pos[2]],
-            [0.0, 1.0, 0.0],
+            [pos[0], pos[1], pos[2] - half_y],
+            [pos[0], pos[1], pos[2] + half_y],
+            [0.0, 0.0, 1.0],
             [1.0, 0.0, 0.0],
-            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
             s,
             s,
             colour,
         );
         // Diagonal hatch lines across the underside.
-        let y = pos[1] - half_y;
+        let z = pos[2] - half_y;
         let n = 4;
         let step = 2.0 * s / n as f64;
         for k in 0..=n {
             let off = -s + step * k as f64;
             push_line(
                 lines,
-                [pos[0] + off, y, pos[2] - s],
-                [pos[0] - s, y, pos[2] + off],
+                [pos[0] + off, pos[1] + s, z],
+                [pos[0] - s, pos[1] - off, z],
                 colour,
             );
         }
     } else if spec.is_pinned() {
         let apex = pos;
-        let base = [pos[0], pos[1] - 2.0 * s, pos[2]];
+        let base = [pos[0], pos[1], pos[2] - 2.0 * s];
         push_cone(solids, apex, base, s, CONE_SIDES, colour);
     } else {
         push_sphere(solids, pos, (s * 0.8).max(1e-9), colour);
     }
 }
 
-/// A 3-D arrow triad at `origin`: one solid arrow per local axis (x/y/z),
-/// coloured by the palette.  Writes triangle vertices into `solids`.
+/// A 3-D line triad `origin → origin + len·axis` for each local axis.
 fn push_triad(
-    solids: &mut Vec<f32>,
+    lines: &mut Vec<f32>,
     origin: [f64; 3],
     xh: [f64; 3],
     yh: [f64; 3],
@@ -1761,11 +2480,9 @@ fn push_triad(
     len: f64,
     pal: ViewportPalette,
 ) {
-    let shaft_r = len * 0.02;
-    let head_len = len * 0.25;
-    let head_r = len * 0.06;
     for (axis, col) in [(xh, pal.axis_x), (yh, pal.axis_y), (zh, pal.axis_z)] {
-        push_arrow(solids, origin, axis, len, shaft_r, head_len, head_r, rgba(col));
+        let end = add3(origin, scale3(axis, len));
+        push_line(lines, origin, end, rgba(col));
     }
 }
 
@@ -1843,9 +2560,9 @@ fn fallback_local_axes(pi: [f64; 3], pj: [f64; 3]) -> Option<([f64; 3], [f64; 3]
         return None;
     }
     let x = [d[0] / l, d[1] / l, d[2] / l];
-    // Reference not parallel to the axis (y unless the axis is near-vertical).
-    let up = if x[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
+    // Reference not parallel to the axis (z unless the axis is near-vertical).
+    let up = if x[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
     } else {
         [1.0, 0.0, 0.0]
     };
@@ -2000,10 +2717,10 @@ void main() {{\n\
             // Scene geometry buffer + VAO (pos3 + normal3 + colour4).
             let scene_vao = gl
                 .create_vertex_array()
-                .map_err(|e| format!("create VAO failed: {e}"))?;
+                .map_err(|e| trf!("create VAO failed: {e}", "创建 VAO 失败：{e}"))?;
             let vbo = gl
                 .create_buffer()
-                .map_err(|e| format!("create VBO failed: {e}"))?;
+                .map_err(|e| trf!("create VBO failed: {e}", "创建 VBO 失败：{e}"))?;
             gl.bind_vertex_array(Some(scene_vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
             let stride = (FLOATS_PER_VERTEX * std::mem::size_of::<f32>()) as i32;
@@ -2018,10 +2735,10 @@ void main() {{\n\
             // Blit quad buffer + VAO (two NDC triangles => a fullscreen quad).
             let blit_vao = gl
                 .create_vertex_array()
-                .map_err(|e| format!("create blit VAO failed: {e}"))?;
+                .map_err(|e| trf!("create blit VAO failed: {e}", "创建 blit VAO 失败：{e}"))?;
             let blit_vbo = gl
                 .create_buffer()
-                .map_err(|e| format!("create blit VBO failed: {e}"))?;
+                .map_err(|e| trf!("create blit VBO failed: {e}", "创建 blit VBO 失败：{e}"))?;
             let quad: [f32; 12] = [
                 -1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0,
             ];
@@ -2034,23 +2751,32 @@ void main() {{\n\
 
             let fbo = gl
                 .create_framebuffer()
-                .map_err(|e| format!("create FBO failed: {e}"))?;
+                .map_err(|e| trf!("create FBO failed: {e}", "创建 FBO 失败：{e}"))?;
             let color_tex = gl
                 .create_texture()
-                .map_err(|e| format!("create colour texture failed: {e}"))?;
-            let depth_rb = gl
-                .create_renderbuffer()
-                .map_err(|e| format!("create depth renderbuffer failed: {e}"))?;
+                .map_err(|e| trf!("create colour texture failed: {e}", "创建颜色纹理失败：{e}"))?;
+            let depth_rb = gl.create_renderbuffer().map_err(|e| {
+                trf!(
+                    "create depth renderbuffer failed: {e}",
+                    "创建深度渲染缓冲失败：{e}"
+                )
+            })?;
 
             let msaa_fbo = gl
                 .create_framebuffer()
-                .map_err(|e| format!("create MSAA FBO failed: {e}"))?;
-            let msaa_color_rb = gl
-                .create_renderbuffer()
-                .map_err(|e| format!("create MSAA colour renderbuffer failed: {e}"))?;
-            let msaa_depth_rb = gl
-                .create_renderbuffer()
-                .map_err(|e| format!("create MSAA depth renderbuffer failed: {e}"))?;
+                .map_err(|e| trf!("create MSAA FBO failed: {e}", "创建 MSAA FBO 失败：{e}"))?;
+            let msaa_color_rb = gl.create_renderbuffer().map_err(|e| {
+                trf!(
+                    "create MSAA colour renderbuffer failed: {e}",
+                    "创建 MSAA 颜色渲染缓冲失败：{e}"
+                )
+            })?;
+            let msaa_depth_rb = gl.create_renderbuffer().map_err(|e| {
+                trf!(
+                    "create MSAA depth renderbuffer failed: {e}",
+                    "创建 MSAA 深度渲染缓冲失败：{e}"
+                )
+            })?;
 
             let max_samples = gl.get_parameter_i32(glow::MAX_SAMPLES);
 
@@ -2115,7 +2841,14 @@ void main() {{\n\
         want_msaa: bool,
     ) -> Result<(), String> {
         let want_msaa = want_msaa && self.max_samples >= 2;
-        if self.target_size == (w, h) && self.msaa_built == want_msaa && !self.broken {
+        let want_samples = self
+            .max_samples
+            .min(viewport_poc::display::quality().msaa as i32);
+        if self.target_size == (w, h)
+            && self.msaa_built == want_msaa
+            && (!want_msaa || self.reported_samples == want_samples)
+            && !self.broken
+        {
             return Ok(());
         }
         self.target_size = (w, h);
@@ -2132,7 +2865,7 @@ void main() {{\n\
                 0,
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
-                None,
+                glow::PixelUnpackData::Slice(None),
             );
             gl.tex_parameter_i32(
                 glow::TEXTURE_2D,
@@ -2177,14 +2910,20 @@ void main() {{\n\
             if status != glow::FRAMEBUFFER_COMPLETE {
                 self.broken = true;
                 self.msaa_built = false;
-                return Err(format!("framebuffer incomplete (0x{status:x})"));
+                return Err(trf!(
+                    "framebuffer incomplete (0x{status:x})",
+                    "帧缓冲不完整 (0x{status:x})"
+                ));
             }
             self.broken = false;
             self.msaa_built = false;
 
             // ── Optional multisample scene target ──
             if want_msaa {
-                let samples = self.max_samples.min(DESIRED_SAMPLES).max(2);
+                let samples = self
+                    .max_samples
+                    .min(viewport_poc::display::quality().msaa as i32)
+                    .max(2);
                 gl.bind_renderbuffer(glow::RENDERBUFFER, Some(self.msaa_color_rb));
                 gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, glow::RGBA8, w, h);
                 gl.bind_renderbuffer(glow::RENDERBUFFER, Some(self.msaa_depth_rb));
@@ -2218,9 +2957,10 @@ void main() {{\n\
                         self.reported_samples = samples;
                     }
                 } else {
-                    self.warn_once(format!(
+                    self.warn_once(trf!(
                         "MSAA {samples}× target incomplete (0x{ms_status:x}); \
-                         using a non-MSAA offscreen target."
+                         using a non-MSAA offscreen target.",
+                        "MSAA {samples}× 目标不完整 (0x{ms_status:x})；改用非 MSAA 离屏目标。"
                     ));
                 }
             }
@@ -2288,7 +3028,7 @@ void main() {{\n\
 
             // ── Lines (unshaded) ──
             gl.uniform_1_f32(self.u_shade.as_ref(), 0.0);
-            for batch in &geom.line_batches {
+            for batch in geom.line_batches() {
                 let count = (batch.verts.len() / FLOATS_PER_VERTEX) as i32;
                 if count == 0 {
                     continue;
@@ -2313,40 +3053,43 @@ void main() {{\n\
             }
             gl.disable(glow::BLEND);
 
-            // ── Solids: member prisms + node spheres (lit, back-face culled) ──
-            if !geom.solids.is_empty() {
+            // ── Solids: scene mesh, then the selection overlay (identical
+            // geometry, `LEQUAL` so it wins), then the node markers as small
+            // camera-sized spheres (the fallback has no sprite pipeline) ──
+            let (markers, markers_top) = marker_spheres(geom, h as f32);
+            let solid_sets: [(&[f32], u32, bool); 4] = [
+                (&geom.mesh.solids, glow::LESS, true),
+                (&geom.overlay.solids, glow::LEQUAL, true),
+                (&markers, glow::LESS, true),
+                (&markers_top, glow::ALWAYS, false),
+            ];
+            for (data, func, clip_ok) in solid_sets {
+                if data.is_empty() {
+                    continue;
+                }
                 gl.enable(glow::CULL_FACE);
                 gl.cull_face(glow::BACK);
                 gl.front_face(glow::CCW);
-                gl.uniform_1_f32(self.u_clip_enabled.as_ref(), if cut_on { 1.0 } else { 0.0 });
+                gl.depth_func(func);
+                let clip = if cut_on && clip_ok { 1.0 } else { 0.0 };
+                gl.uniform_1_f32(self.u_clip_enabled.as_ref(), clip);
                 gl.uniform_1_f32(self.u_shade.as_ref(), if want_shade { 1.0 } else { 0.0 });
-                gl.buffer_data_u8_slice(
-                    glow::ARRAY_BUFFER,
-                    as_bytes(&geom.solids),
-                    glow::DYNAMIC_DRAW,
-                );
-                gl.draw_arrays(
-                    glow::TRIANGLES,
-                    0,
-                    (geom.solids.len() / FLOATS_PER_VERTEX) as i32,
-                );
+                gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, as_bytes(data), glow::DYNAMIC_DRAW);
+                gl.draw_arrays(glow::TRIANGLES, 0, (data.len() / FLOATS_PER_VERTEX) as i32);
                 gl.disable(glow::CULL_FACE);
             }
+            gl.depth_func(glow::LESS);
 
             // ── Cap pass (Phase P7-1): make the cut look solid ──
-            // Re-draw the solids with **front faces culled** (keep the
+            // Re-draw the scene solids with **front faces culled** (keep the
             // interior back faces) under the **same** clip plane (the kept
             // half).  The opening the cut leaves exposes the kept half's
-            // interior — its front faces were culled or clipped away, so
-            // those back faces now fill the hole and the cut reads as solid.
-            // `LESS` (the frame default) keeps the cap strictly behind the
-            // front geometry that survived, so it only shows where the main
-            // pass removed geometry.  Flat "cut material" shading is selected
-            // by `u_cap_mode`.  Draw order: opaque front geometry first
-            // (above), then this fill — same offscreen FBO + depth buffer,
-            // so nothing is drawn in front of visible geometry.
+            // interior, so those back faces fill the hole and the cut reads
+            // as solid.  `LESS` keeps the cap strictly behind the front
+            // geometry that survived; flat "cut material" shading is selected
+            // by `u_cap_mode`.
             if let Some(cap) = geom.cap_plane
-                && !geom.solids.is_empty()
+                && !geom.mesh.solids.is_empty()
             {
                 gl.enable(glow::CULL_FACE);
                 gl.cull_face(glow::FRONT);
@@ -2355,12 +3098,15 @@ void main() {{\n\
                 gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 1.0);
                 gl.uniform_4_f32(self.u_clip_plane.as_ref(), cap[0], cap[1], cap[2], cap[3]);
                 gl.uniform_1_f32(self.u_cap_mode.as_ref(), 1.0);
-                // The VBO still holds the solids buffer from the draw just
-                // above (no line batch touched it since) — no re-upload.
+                gl.buffer_data_u8_slice(
+                    glow::ARRAY_BUFFER,
+                    as_bytes(&geom.mesh.solids),
+                    glow::DYNAMIC_DRAW,
+                );
                 gl.draw_arrays(
                     glow::TRIANGLES,
                     0,
-                    (geom.solids.len() / FLOATS_PER_VERTEX) as i32,
+                    (geom.mesh.solids.len() / FLOATS_PER_VERTEX) as i32,
                 );
                 gl.uniform_1_f32(self.u_cap_mode.as_ref(), 0.0);
                 gl.uniform_1_f32(self.u_clip_enabled.as_ref(), 0.0);
@@ -2434,7 +3180,7 @@ fn compile_shader(gl: &glow::Context, kind: u32, source: &str) -> Result<glow::S
         if !gl.get_shader_compile_status(shader) {
             let log = gl.get_shader_info_log(shader);
             gl.delete_shader(shader);
-            return Err(format!("shader compile error: {log}"));
+            return Err(trf!("shader compile error: {log}", "着色器编译错误：{log}"));
         }
         Ok(shader)
     }
@@ -2462,7 +3208,7 @@ fn link_program(
         if !ok {
             let log = gl.get_program_info_log(program);
             gl.delete_program(program);
-            return Err(format!("program link error: {log}"));
+            return Err(trf!("program link error: {log}", "程序链接错误：{log}"));
         }
         Ok(program)
     }
@@ -2509,6 +3255,26 @@ mod tests {
     }
 
     /// Whether any vertex in `buf` carries colour `c` (RGBA at offset 6..10).
+    fn solids(g: &GlGeometry) -> Vec<f32> {
+        [&g.mesh.solids[..], &g.overlay.solids[..]].concat()
+    }
+
+    fn points(g: &GlGeometry) -> Vec<f32> {
+        [&g.mesh.points[..], &g.overlay.points[..]].concat()
+    }
+
+    fn batches(g: &GlGeometry) -> Vec<&LineBatch> {
+        g.line_batches().collect()
+    }
+
+    /// Whether a point buffer holds a marker of colour `c`.
+    fn has_point_colour(buf: &[f32], c: [f32; 4]) -> bool {
+        buf.as_chunks::<FLOATS_PER_POINT>()
+            .0
+            .iter()
+            .any(|p| (0..4).all(|k| (p[3 + k] - c[k]).abs() < 1e-6))
+    }
+
     fn contains_colour(buf: &[f32], c: [f32; 4]) -> bool {
         buf.chunks_exact(FLOATS_PER_VERTEX)
             .any(|v| v[6] == c[0] && v[7] == c[1] && v[8] == c[2] && v[9] == c[3])
@@ -2526,26 +3292,103 @@ mod tests {
             &d,
             &SelectionSet::default(),
             None,
-            None,
-            None,
             true,
             4.0 / 3.0,
             1.0,
             ViewportPalette::dark(),
         );
         // Axes + grid lines.
-        assert_eq!(geom.line_batches.len(), 2);
-        // One prism + two node spheres worth of triangles.
-        assert_eq!(
-            geom.solids.len(),
-            (PRISM_VERTS + 2 * SPHERE_VERTS) * FLOATS_PER_VERTEX
-        );
+        assert_eq!(batches(&geom).len(), 2);
+        // One prism worth of triangles; the two nodes are screen-space
+        // markers (point sprites), not model-sized spheres.
+        assert_eq!(solids(&geom).len(), PRISM_VERTS * FLOATS_PER_VERTEX);
+        assert_eq!(points(&geom).len(), 2 * FLOATS_PER_POINT);
         // Every solid vertex must be finite, and normals unit-ish.
-        assert!(geom.solids.iter().all(|v| v.is_finite()));
+        assert!(solids(&geom).iter().all(|v| v.is_finite()));
         assert!(geom.mvp.iter().all(|v| v.is_finite()));
         // Member colour present, selected colour not.
-        assert!(contains_colour(&geom.solids, rgba(pal.member)));
-        assert!(!contains_colour(&geom.solids, rgba(pal.selected)));
+        assert!(contains_colour(&solids(&geom), rgba(pal.member)));
+        assert!(!contains_colour(&solids(&geom), rgba(pal.selected)));
+    }
+
+    /// Regression (oversized yellow blocks): on a long model with short
+    /// segments the support / load glyphs are capped by the median member
+    /// length instead of growing with the bounding-box diagonal, and node
+    /// markers carry a pixel size, a world cap and a depth bias.
+    #[test]
+    fn glyphs_are_capped_by_member_length_on_long_models() {
+        let mut m = EditModel::new();
+        let mut prev = m.add_node(0.0, 0.0, 0.0).unwrap();
+        for k in 1..=60 {
+            let n = m.add_node(10.0 * k as f64, 0.0, 0.0).unwrap();
+            m.add_member(prev, n).unwrap();
+            prev = n;
+        }
+        let s = ViewportScene::from_edit_model(&m);
+        let q = viewport_poc::display::RenderQuality::default();
+        let glyph = symbol_scale(&s, &q).glyph;
+        // diag = 600 m: the old rule gave 0.018 × 600 = 10.8 m glyphs on
+        // 10 m members.
+        assert!(glyph <= 0.25 * 10.0 + 1e-9, "glyph {glyph}");
+        assert!(glyph > 0.0);
+        // A compact model keeps the historical size.
+        let mut c = EditModel::new();
+        let a = c.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = c.add_node(4.0, 0.0, 0.0).unwrap();
+        c.add_member(a, b).unwrap();
+        let cs = ViewportScene::from_edit_model(&c);
+        assert!((symbol_scale(&cs, &q).glyph - 0.018 * 4.0).abs() < 1e-12);
+        // Node markers: world cap 0.3 × shortest attached member, bias ≥ 0.
+        let lim = node_marker_limits(&s, &q);
+        assert!(
+            lim.iter()
+                .all(|&(cap, bias)| (cap - 3.0).abs() < 1e-5 && bias >= 0.0)
+        );
+    }
+
+    /// The GL fallback's marker spheres shrink in world space as the camera
+    /// moves in (constant pixel size) and respect the world cap.
+    #[test]
+    fn fallback_marker_spheres_keep_a_constant_pixel_size() {
+        let s = scene();
+        let d = ResultDisplayState::default();
+        let radius = |dist: f64| {
+            let cam = Camera3D {
+                distance: dist,
+                ..Camera3D::default()
+            };
+            let g = GlGeometry::build(
+                &cam,
+                &s,
+                &d,
+                &SelectionSet::default(),
+                None,
+                true,
+                1.0,
+                1.0,
+                ViewportPalette::dark(),
+            );
+            let (normal, _) = marker_spheres(&g, 600.0);
+            assert!(!normal.is_empty());
+            // First vertex's distance from its sphere centre ≈ radius:
+            // compare the extents of the first sphere.
+            let xs: Vec<f32> = normal[..SPHERE_VERTS * FLOATS_PER_VERTEX]
+                .as_chunks::<FLOATS_PER_VERTEX>()
+                .0
+                .iter()
+                .map(|v| v[0])
+                .collect();
+            let (lo, hi) = xs
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+            (hi - lo) as f64 * 0.5
+        };
+        let far = radius(40.0);
+        let near = radius(10.0);
+        assert!(
+            near < far,
+            "closer camera → smaller world radius ({near} vs {far})"
+        );
     }
 
     #[test]
@@ -2561,16 +3404,14 @@ mod tests {
             &d,
             &SelectionSet::default(),
             None,
-            None,
-            None,
             false,
             1.0,
             1.0,
             ViewportPalette::dark(),
         );
         // No members/nodes; grid and axes remain (both enabled by default).
-        assert!(geom.solids.is_empty());
-        assert_eq!(geom.line_batches.len(), 2);
+        assert!(solids(&geom).is_empty());
+        assert_eq!(batches(&geom).len(), 2);
     }
 
     #[test]
@@ -2586,17 +3427,19 @@ mod tests {
             &d,
             &sel,
             None,
-            None,
-            None,
             true,
             1.0,
             1.0,
             ViewportPalette::dark(),
         );
-        assert!(contains_colour(&geom.solids, rgba(pal.selected)));
-        // The plain member colour is gone; nodes keep their own colour.
-        assert!(!contains_colour(&geom.solids, rgba(pal.member)));
-        assert!(contains_colour(&geom.solids, rgba(pal.node)));
+        // The selection overlay re-draws the member in the highlight colour
+        // (identical geometry, LessEqual depth); the cached scene mesh keeps
+        // the plain colour, so a selection change never rebuilds it.
+        assert!(contains_colour(&geom.overlay.solids, rgba(pal.selected)));
+        assert!(!contains_colour(&geom.overlay.solids, rgba(pal.member)));
+        assert_eq!(geom.overlay.solids.len(), geom.mesh.solids.len());
+        assert!(contains_colour(&geom.mesh.solids, rgba(pal.member)));
+        assert!(has_point_colour(&geom.mesh.points, rgba(pal.node)));
     }
 
     #[test]
@@ -2612,15 +3455,14 @@ mod tests {
             &d,
             &SelectionSet::default(),
             None,
-            None,
-            None,
             true,
             1.0,
             1.0,
             ViewportPalette::dark(),
         );
-        assert_eq!(geom.line_batches.len(), 2);
-        assert_eq!(geom.solids.len(), SPHERE_VERTS * FLOATS_PER_VERTEX);
+        assert_eq!(batches(&geom).len(), 2);
+        assert!(solids(&geom).is_empty());
+        assert_eq!(points(&geom).len(), FLOATS_PER_POINT);
     }
 
     /// The prism is closed (12 triangles) and its +x cap is wound CCW as seen
@@ -2682,16 +3524,13 @@ mod tests {
             &d,
             &SelectionSet::default(),
             None,
-            None,
-            None,
             false,
             1.0,
             1.0,
             ViewportPalette::dark(),
         );
-        let grid = geom
-            .line_batches
-            .iter()
+        let grid = batches(&geom)
+            .into_iter()
             .find(|b| b.blend)
             .expect("grid batch present");
         assert!(grid.verts.iter().all(|v| v.is_finite()));
@@ -2857,15 +3696,15 @@ mod tests {
     /// so the GPU members and the legend agree.
     #[test]
     fn contour_colour_matches_display_ramp() {
+        // Render-quality step: the GPU contour follows the active colour map
+        // (the same one the legend / software path use).
         for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            assert_eq!(contour_colour(t), rgb(magnitude_color(t)), "t = {t}");
+            assert_eq!(
+                contour_colour(t),
+                rgb(viewport_poc::display::contour_color(t)),
+                "t = {t}"
+            );
         }
-        // Endpoints: blue → red per the documented ramp.
-        assert_eq!(&contour_colour(0.0)[..3], &[80.0 / 255.0, 1.0, 1.0]);
-        assert_eq!(
-            &contour_colour(1.0)[..3],
-            &[1.0, 80.0 / 255.0, 80.0 / 255.0]
-        );
     }
 
     /// A scene with loads and a fixed support emits solid symbols (arrow,
@@ -2882,20 +3721,18 @@ mod tests {
             &d,
             &SelectionSet::default(),
             None,
-            None,
-            None,
             true,
             4.0 / 3.0,
             1.0,
             ViewportPalette::dark(),
         );
         // Axes + support hatching + grid.
-        assert_eq!(geom.line_batches.len(), 3);
-        assert!(geom.solids.iter().all(|v| v.is_finite()));
-        assert!(contains_colour(&geom.solids, rgba(pal.support)));
-        assert!(contains_colour(&geom.solids, rgba(pal.load_f)));
-        assert!(contains_colour(&geom.solids, rgba(pal.load_m)));
-        assert!(contains_colour(&geom.solids, rgba(pal.member_load)));
+        assert_eq!(batches(&geom).len(), 3);
+        assert!(solids(&geom).iter().all(|v| v.is_finite()));
+        assert!(contains_colour(&solids(&geom), rgba(pal.support)));
+        assert!(contains_colour(&solids(&geom), rgba(pal.load_f)));
+        assert!(contains_colour(&solids(&geom), rgba(pal.load_m)));
+        assert!(contains_colour(&solids(&geom), rgba(pal.member_load)));
     }
 
     /// A solved single-member cantilever, used to exercise the result-shape
@@ -2927,18 +3764,16 @@ mod tests {
             &d,
             &SelectionSet::default(),
             Some(&res),
-            None,
-            None,
             false,
             1.0,
             1.0,
             ViewportPalette::dark(),
         );
-        assert!(!geom.solids.is_empty());
-        assert!(geom.solids.iter().all(|v| v.is_finite()));
-        assert!(contains_colour(&geom.solids, rgba(pal.def_member)));
-        assert!(contains_colour(&geom.solids, rgba(pal.def_node)));
-        assert_eq!(geom.line_batches.len(), 2); // axes + grid only
+        assert!(!solids(&geom).is_empty());
+        assert!(solids(&geom).iter().all(|v| v.is_finite()));
+        assert!(contains_colour(&solids(&geom), rgba(pal.def_member)));
+        assert!(has_point_colour(&points(&geom), rgba(pal.def_node)));
+        assert_eq!(batches(&geom).len(), 2); // axes + grid only
     }
 
     #[test]
@@ -2954,8 +3789,6 @@ mod tests {
             &d,
             &SelectionSet::default(),
             Some(&res),
-            None,
-            None,
             true,
             1.0,
             1.0,
@@ -2963,9 +3796,9 @@ mod tests {
         );
         // The plain member colour is replaced by the contour ramp; the fixed
         // end has zero displacement, so its end matches the ramp's blue stop.
-        assert!(!contains_colour(&geom.solids, rgba(pal.member)));
-        assert!(contains_colour(&geom.solids, contour_colour(0.0)));
-        assert!(geom.solids.iter().all(|v| v.is_finite()));
+        assert!(!contains_colour(&solids(&geom), rgba(pal.member)));
+        assert!(contains_colour(&solids(&geom), contour_colour(0.0)));
+        assert!(solids(&geom).iter().all(|v| v.is_finite()));
     }
 
     #[test]
@@ -2981,55 +3814,19 @@ mod tests {
             &d,
             &sel,
             Some(&res),
-            None,
-            None,
             true,
             1.0,
             1.0,
             ViewportPalette::dark(),
         );
-        // axes + overlay (diagram strips) + grid.
-        assert_eq!(geom.line_batches.len(), 3);
-        let overlay = &geom.line_batches[1];
+        // axes + scene lines (support hatching) + selection overlay (local
+        // triad + selected-member diagram strips) + grid.
+        assert_eq!(batches(&geom).len(), 4);
+        let overlay = batches(&geom)[2];
+        assert!(std::ptr::eq(overlay, &geom.overlay.lines));
         assert!(!overlay.blend);
         assert!(overlay.verts.len() > 6 * FLOATS_PER_VERTEX);
         assert!(overlay.verts.iter().all(|v| v.is_finite()));
-    }
-
-    /// Local axes triad is rendered as solid arrows even without an analysis
-    /// result — the axes are derived from member geometry, not the solution.
-    #[test]
-    fn local_axes_render_without_analysis_result() {
-        let cam = Camera3D::default();
-        let (s, _res) = solved_scene();
-        let d = ResultDisplayState::default();
-        let sel = SelectionSet::from_single(SelectionState::Member(s.member_ids[0]));
-        let geom = GlGeometry::build(
-            &cam,
-            &s,
-            &d,
-            &sel,
-            None, // no analysis result
-            None,
-            None,
-            true,
-            1.0,
-            1.0,
-            ViewportPalette::dark(),
-        );
-        // The triad arrows are solid geometry, so solids must be non-empty.
-        assert!(!geom.solids.is_empty());
-        assert!(geom.solids.iter().all(|v| v.is_finite()));
-        // The triad uses axis_x/axis_y/axis_z colours — verify at least one
-        // of the palette axis colours appears in the solid vertices.
-        let pal = ViewportPalette::dark();
-        let axis_colours = [rgba(pal.axis_x), rgba(pal.axis_y), rgba(pal.axis_z)];
-        let has_axis_colour = axis_colours.iter().any(|ac| {
-            geom.solids.chunks_exact(FLOATS_PER_VERTEX).any(|v| {
-                v[6] == ac[0] && v[7] == ac[1] && v[8] == ac[2] && v[9] == ac[3]
-            })
-        });
-        assert!(has_axis_colour, "triad must use an axis colour");
     }
 
     // ── Phase P5: section cut ───────────────────────────────────────────
@@ -3047,8 +3844,6 @@ mod tests {
             &d,
             &SelectionSet::default(),
             None,
-            None,
-            None,
             true,
             1.0,
             1.0,
@@ -3056,8 +3851,8 @@ mod tests {
         );
         assert!(geom.clip_plane.is_none());
         // axes (no clip) then grid (no clip).
-        assert_eq!(geom.line_batches.len(), 2);
-        assert!(geom.line_batches.iter().all(|b| !b.clip));
+        assert_eq!(batches(&geom).len(), 2);
+        assert!(batches(&geom).iter().all(|b| !b.clip));
     }
 
     /// Enabled cut ⇒ plane present; solids + overlay clipped, grid/axes exempt.
@@ -3077,8 +3872,6 @@ mod tests {
             &d,
             &sel,
             Some(&res),
-            None,
-            None,
             true,
             1.0,
             1.0,
@@ -3089,11 +3882,12 @@ mod tests {
         assert_eq!(&plane[..3], &[1.0, 0.0, 0.0]);
         assert_eq!(plane[3], 1.5);
 
-        // axes[0] and grid[2] are exempt; overlay[1] is clipped.
-        assert_eq!(geom.line_batches.len(), 3);
-        assert!(!geom.line_batches[0].clip, "axes should be exempt");
-        assert!(geom.line_batches[1].clip, "overlay should be clipped");
-        assert!(!geom.line_batches[2].clip, "grid should be exempt");
+        // axes[0] and grid[3] are exempt; scene / overlay lines are clipped.
+        assert_eq!(batches(&geom).len(), 4);
+        let b = batches(&geom);
+        assert!(!b[0].clip, "axes should be exempt");
+        assert!(b[1].clip && b[2].clip, "overlay lines should be clipped");
+        assert!(!b[3].clip, "grid should be exempt");
     }
 
     /// A flipped cut passes a negated plane so a positive clip distance still
@@ -3112,8 +3906,6 @@ mod tests {
             &s,
             &d,
             &SelectionSet::default(),
-            None,
-            None,
             None,
             true,
             1.0,
@@ -3150,8 +3942,6 @@ mod tests {
                     &d,
                     &SelectionSet::default(),
                     None,
-                    None,
-                    None,
                     true,
                     1.0,
                     1.0,
@@ -3178,8 +3968,6 @@ mod tests {
             &d,
             &SelectionSet::default(),
             None,
-            None,
-            None,
             true,
             1.0,
             1.0,
@@ -3197,8 +3985,6 @@ mod tests {
             &s,
             &d,
             &SelectionSet::default(),
-            None,
-            None,
             None,
             true,
             1.0,
@@ -3224,8 +4010,6 @@ mod tests {
             &d,
             &SelectionSet::default(),
             None,
-            None,
-            None,
             true,
             1.0,
             1.0,
@@ -3238,15 +4022,13 @@ mod tests {
             &d,
             &SelectionSet::default(),
             None,
-            None,
-            None,
             true,
             1.0,
             1.0,
             ViewportPalette::dark(),
         );
-        assert_eq!(with_cap.solids.len(), without_cap.solids.len());
-        assert_eq!(with_cap.solids, without_cap.solids);
+        assert_eq!(with_cap.mesh.solids.len(), without_cap.mesh.solids.len());
+        assert_eq!(with_cap.mesh.solids, without_cap.mesh.solids);
     }
 
     // ── Phase P7-1: cap-pass clip-sense verification (CPU replay) ──────
@@ -3534,177 +4316,6 @@ mod tests {
                     "axis {axis:?} flip {flip}: negated plane painted nothing"
                 );
             }
-        }
-    }
-
-    // ── Shells (B4b-2a) ─────────────────────────────────────────────────
-
-    /// Four coplanar nodes (z = 0, CCW from +z) and one shell element.
-    fn shell_scene() -> ViewportScene {
-        let mut m = EditModel::new();
-        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
-        let n1 = m.add_node(2.0, 0.0, 0.0).unwrap();
-        let n2 = m.add_node(2.0, 2.0, 0.0).unwrap();
-        let n3 = m.add_node(0.0, 2.0, 0.0).unwrap();
-        m.add_shell([n0, n1, n2, n3], None, 0.1).unwrap();
-        ViewportScene::from_edit_model(&m)
-    }
-
-    /// A result carrying only translations (enough for the contour path).
-    fn result_with_displacements(displacements: Vec<f64>, n_nodes: usize) -> FrameAnalysisResult3D {
-        FrameAnalysisResult3D {
-            displacements,
-            reactions: vec![0.0; n_nodes * 6],
-            member_end_forces: Vec::new(),
-            spring_forces: Vec::new(),
-            ground_spring_forces: Vec::new(),
-            node_coords: Vec::new(),
-            member_nodes: Vec::new(),
-            member_ref_vecs: Vec::new(),
-            constrained_dofs: Vec::new(),
-            n_nodes,
-            n_members: 0,
-        }
-    }
-
-    /// Two front-facing triangles per shell land in the lit `solids` buffer —
-    /// the pass `draw` runs with `DEPTH_TEST`/`LESS` and `CULL_FACE`/`BACK` —
-    /// and a selected shell adds its clipped, depth-tested outline.
-    #[test]
-    fn renderer_emits_shell_triangles() {
-        let mut scene = shell_scene();
-        let cam = Camera3D::fit([0.0, 0.0, 0.0], [2.0, 2.0, 0.0]);
-        let d = ResultDisplayState::default();
-        let pal = ViewportPalette::dark();
-        let geom = GlGeometry::build(
-            &cam,
-            &scene,
-            &d,
-            &SelectionSet::default(),
-            None,
-            None,
-            None,
-            true,
-            1.0,
-            1.0,
-            pal,
-        );
-        // Axes + grid: the shell is a solid, not a line overlay.
-        assert_eq!(geom.line_batches.len(), 2);
-        // One quad = 2 triangles (6 vertices), then one sphere per node.
-        assert_eq!(
-            geom.solids.len(),
-            (2 * 3 + 4 * SPHERE_VERTS) * FLOATS_PER_VERTEX
-        );
-        assert!(geom.solids.iter().all(|v| v.is_finite()));
-
-        let tris = sim_tris(&geom.solids[..2 * 3 * FLOATS_PER_VERTEX]);
-        assert_eq!(tris.len(), 2, "two triangles per quad");
-        // Corner order: (0,1,2) and (0,2,3).
-        assert_eq!(tris[0].v[0], [0.0, 0.0, 0.0]);
-        assert_eq!(tris[0].v[1], [2.0, 0.0, 0.0]);
-        assert_eq!(tris[0].v[2], [2.0, 2.0, 0.0]);
-        assert_eq!(tris[1].v[0], [0.0, 0.0, 0.0]);
-        assert_eq!(tris[1].v[1], [2.0, 2.0, 0.0]);
-        assert_eq!(tris[1].v[2], [0.0, 2.0, 0.0]);
-        for t in &tris {
-            assert_eq!(t.n, [0.0, 0.0, 1.0], "flat normal from the node order");
-            let wind = sim_cross(sim_sub(t.v[1], t.v[0]), sim_sub(t.v[2], t.v[0]));
-            assert!(wind[2] > 0.0, "triangle must wind CCW around its normal");
-        }
-
-        // Selection: the highlight outline (4 edges = 8 vertices) joins the
-        // depth-tested, clipped overlay batch, and the face is tinted.
-        let id = scene.shells[0].id;
-        scene.set_selected_shell(Some(id));
-        let geom = GlGeometry::build(
-            &cam,
-            &scene,
-            &d,
-            &SelectionSet::default(),
-            None,
-            None,
-            None,
-            true,
-            1.0,
-            1.0,
-            pal,
-        );
-        assert_eq!(geom.line_batches.len(), 3, "axes + overlay + grid");
-        let overlay = &geom.line_batches[1];
-        assert!(overlay.clip, "the outline obeys the section cut");
-        assert_eq!(overlay.verts.len(), 8 * FLOATS_PER_VERTEX);
-        assert!(contains_colour(&geom.solids, rgba(pal.selected)));
-    }
-
-    /// A node that belongs to no shell is contour no-data: it is skipped (and
-    /// may be painted grey), never mapped to the ramp's zero-stress colour.
-    #[test]
-    fn contour_skips_nodes_without_shells() {
-        let mut m = EditModel::new();
-        let n0 = m.add_node(0.0, 0.0, 0.0).unwrap();
-        let n1 = m.add_node(2.0, 0.0, 0.0).unwrap();
-        let n2 = m.add_node(2.0, 2.0, 0.0).unwrap();
-        let n3 = m.add_node(0.0, 2.0, 0.0).unwrap();
-        m.add_shell([n0, n1, n2, n3], None, 0.1).unwrap();
-        // Detached frame node: no incident shell.
-        m.add_node(5.0, 5.0, 0.0).unwrap();
-        let scene = ViewportScene::from_edit_model(&m);
-        assert_eq!(scene.n_nodes(), 5);
-
-        let mut disp = vec![0.0; 5 * 6];
-        for k in 0..4 {
-            disp[k * 6] = k as f64 + 1.0; // |u| = 1, 2, 3, 4 at the corners
-        }
-        let res = result_with_displacements(disp, 5);
-        let mut d = ResultDisplayState::default();
-        d.mode = ResultViewMode::Contour;
-        let cam = Camera3D::fit([0.0, 0.0, 0.0], [5.0, 5.0, 0.0]);
-        let geom = GlGeometry::build(
-            &cam,
-            &scene,
-            &d,
-            &SelectionSet::default(),
-            Some(&res),
-            None,
-            None,
-            true,
-            1.0,
-            1.0,
-            ViewportPalette::dark(),
-        );
-
-        let mags = contour_values(&res.displacements, 5, ContourQuantity::Total);
-        assert_eq!(mags, vec![1.0, 2.0, 3.0, 4.0, 0.0]);
-        let field = scene.shell_contour(&mags).unwrap();
-        assert!(!field.has_shell[4]);
-        assert!(field.values[4].is_nan());
-        assert_eq!(field.value(4), None, "no-data must not read as a zero");
-
-        let max = max_abs(&mags);
-        for quad in &scene.shells {
-            for &node in &quad.nodes {
-                let c = shell_corner_colour(&field, node, max).expect("shell node has data");
-                assert!(c.iter().all(|v| v.is_finite()));
-                assert_ne!(
-                    c,
-                    contour_colour(0.0),
-                    "node {node} must not take the zero-stress colour"
-                );
-            }
-        }
-        // A NaN corner value is skipped as well (grey, not zero).
-        let nan_field = scene
-            .shell_contour(&[1.0, 2.0, f64::NAN, 4.0, 5.0])
-            .unwrap();
-        assert_eq!(nan_field.value(2), None);
-        assert_eq!(shell_corner_colour(&nan_field, 2, 4.0), None);
-
-        // Every emitted face vertex is finite and none is the zero colour.
-        let face = &geom.solids[..6 * FLOATS_PER_VERTEX];
-        for v in face.chunks_exact(FLOATS_PER_VERTEX) {
-            assert!(v.iter().all(|x| x.is_finite()));
-            assert_ne!([v[6], v[7], v[8], v[9]], contour_colour(0.0));
         }
     }
 }

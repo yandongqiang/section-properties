@@ -1,11 +1,10 @@
 //! # section-properties
 //!
-//! Rust crate for 2-D cross-section geometry and analysis: area, moments of
-//! inertia and principal axes, plastic classification, warping/torsion
-//! constants and section-level FEM, plus DXF/CSV/JSON/SVG/VTK I/O.
+//! Rust crate for structural cross-section analysis: geometric properties,
+//! plastic classification, warping/torsion constants, stress analysis,
+//! and section-level FEM.
 //!
-//! This crate models cross-sections only; it is not a 3-D structural solver.
-//! For 2-D beam/frame analysis, see the `structural-analysis` crate.
+//! For 2D beam/frame structural analysis, see the `structural-analysis` crate.
 //!
 //! # Quick start — section properties
 //!
@@ -40,6 +39,7 @@
 //! | [`material`]            | Isotropic linear-elastic material                    |
 //! | [`stress`]              | Cross-section stress analysis                        |
 //! | [`section_library`]     | Standard section shapes (I, channel, tube, …)        |
+//! | [`civil`]               | Civil NX section layer: DB/User/Value/PSC/tapered    |
 //!
 //! # Error handling conventions
 //!
@@ -50,6 +50,7 @@
 //! * **Panicking APIs** delegate to the `try_*` variant and `expect()` —
 //!   they document the panic condition in a `# Panics` section.
 
+pub mod civil;
 pub mod cold_formed_analysis;
 pub mod composite;
 pub mod database;
@@ -83,11 +84,10 @@ pub use crate::geometry::{
     Transform,
 };
 pub use crate::io::{
-    ARC_SAGITTA_FRACTION, CsvExportOptions, DxfColor, DxfExportOptions, DxfImportOptions, DxfUnit,
-    ExportFormat, JsonMaterial, JsonSection, SectionExporter, SectionImporter, SvgExportOptions,
-    export_section_library, from_csv, from_dxf, from_dxf_with_options, from_json, plot_centroids,
-    section_from_composite, section_from_parametric, to_csv, to_dxf, to_json, to_nastran, to_svg,
-    to_vtk,
+    CsvExportOptions, DxfColor, DxfExportOptions, ExportFormat, JsonMaterial, JsonSection,
+    SectionExporter, SectionImporter, SvgExportOptions, export_section_library, from_csv,
+    from_json, plot_centroids, section_from_composite, section_from_parametric, to_csv, to_dxf,
+    to_json, to_nastran, to_svg, to_vtk,
 };
 
 pub use crate::composite::{

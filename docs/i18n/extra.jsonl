@@ -1,0 +1,82 @@
+{"en": "Structure", "zh": "结构"}
+{"en": "Design", "zh": "设计"}
+{"en": "AASHTO", "zh": "AASHTO"}
+{"en": "CS454/20", "zh": "CS454/20"}
+{"en": "MSAA", "zh": "MSAA"}
+{"en": "RSI", "zh": "RSI"}
+{"en": "GCS / UCS", "zh": "GCS / UCS"}
+{"en": "中文 / English", "zh": "中文 / English"}
+{"en": "uniform ΔT, α from the element material", "zh": "均匀温差 ΔT，α 取自单元材料"}
+{"en": "linear two-point profile (uniform + gradient); no multi-point / self-equilibrating stresses", "zh": "两点线性分布（均匀 + 梯度）；不支持多点分布 / 自平衡应力"}
+{"en": "nodal, beam (uniform / concentrated / trapezoidal), specified displacement, nodal mass tables; no floor / pressure / summary tables", "zh": "节点荷载、梁单元荷载（均布 / 集中 / 梯形）、强制位移、节点质量表格；无楼面 / 压力 / 汇总表格"}
+{"en": "uniform / concentrated (Load panel) + trapezoidal / partial-span in local or global direction; no projected / moment loads", "zh": "均布 / 集中（荷载面板）+ 局部或整体方向的梯形 / 部分跨荷载；不支持投影荷载 / 弯矩荷载"}
+{"en": "creep / shrinkage / tendon time losses switches, log-uniform time steps; final stage → CS load cases in combinations; no nonlinear CS / tangential install / restart", "zh": "徐变 / 收缩 / 钢束时间损失开关，对数均匀时间步；最终阶段 → 组合中的施工阶段荷载工况；不支持非线性施工阶段 / 切向安装 / 重启"}
+{"en": "L-click: select | L-drag: box select | Shift/Ctrl-click: add | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | Alt+L-drag: cut | R: reset | F: fit | 1-4: views | Ctrl+A: all | Del: delete | Dbl-click: edit | R-click: menu | Esc: clear", "zh": "左键：选择 | 左键拖动：框选 | Shift/Ctrl+单击：加选 | 中键拖动：平移 | Shift+中键拖动：旋转 | 右键拖动：平移 | 滚轮：缩放 | Alt+左键拖动：剖切 | R：复位 | F：全部显示 | 1-4：视图 | Ctrl+A：全选 | Del：删除 | 双击：编辑 | 右键：菜单 | Esc：清除"}
+{"en": "L-click: select | L-drag: box select | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | R: reset | F: fit | 1-4: views | Dbl-click: edit | R-click: menu | Esc: clear", "zh": "左键：选择 | 左键拖动：框选 | 中键拖动：平移 | Shift+中键拖动：旋转 | 右键拖动：平移 | 滚轮：缩放 | R：复位 | F：全部显示 | 1-4：视图 | 双击：编辑 | 右键：菜单 | Esc：清除"}
+{"en": "Full prestress", "zh": "全预应力混凝土构件"}
+{"en": "Partial prestress Type A", "zh": "部分预应力混凝土 A 类构件"}
+{"en": "Partial prestress Type B", "zh": "部分预应力混凝土 B 类构件"}
+{"en": "Reinforced concrete", "zh": "钢筋混凝土构件"}
+{"en": "Strand 1×7", "zh": "钢绞线 1×7"}
+{"en": "Stress-relieved wire", "zh": "消除应力钢丝"}
+{"en": "Threaded bar", "zh": "预应力螺纹钢筋"}
+{"en": "Dead Load", "zh": "恒荷载"}
+{"en": "Creep Secondary", "zh": "徐变二次"}
+{"en": "Shrinkage Secondary", "zh": "收缩二次"}
+{"en": "Erection Load", "zh": "施工荷载"}
+{"en": "Reset Layout", "zh": "重置布局"}
+{"en": "Dock Dialogs", "zh": "停靠对话框"}
+{"en": "extra (not a Civil NX command): dockable panes", "zh": "附加功能（非 Civil NX 命令）：可停靠窗格"}
+{"en": "Reset layout", "zh": "重置布局"}
+{"en": "Dock dialogs", "zh": "停靠对话框"}
+{"en": "Show tool dialogs inside a dockable Dialogs pane instead of floating windows", "zh": "在可停靠的“对话框”窗格中显示工具对话框，而非浮动窗口"}
+{"en": "Workspace", "zh": "工作区"}
+{"en": "Properties", "zh": "特性"}
+{"en": "Output", "zh": "输出"}
+{"en": "Dialogs", "zh": "对话框"}
+{"en": "(no open dialog)", "zh": "（无打开的对话框）"}
+{"en": "GPU backend (restart to apply)", "zh": "GPU 后端（重启后生效）"}
+{"en": "wgpu (DX12 / Vulkan / Metal)", "zh": "wgpu（DX12 / Vulkan / Metal）"}
+{"en": "OpenGL (glow)", "zh": "OpenGL（glow）"}
+{"en": "No wgpu adapter found; using the OpenGL (glow) backend.", "zh": "未找到 wgpu 适配器；改用 OpenGL（glow）后端。"}
+{"en": "Backward CS analysis", "zh": "倒拆施工阶段分析"}
+{"en": "PSC design", "zh": "PSC设计"}
+{"en": "P-Delta", "zh": "P-Δ 分析"}
+{"en": "Static load cases", "zh": "静力荷载工况"}
+{"en": "Eigenvalue / buckling / spectrum", "zh": "特征值 / 屈曲 / 反应谱"}
+{"en": "Moving load", "zh": "移动荷载"}
+{"en": "Construction stages", "zh": "施工阶段"}
+{"en": "Cable nonlinear cases", "zh": "拉索非线性工况"}
+{"en": "construction stage", "zh": "施工阶段"}
+{"en": "backward stage", "zh": "倒拆阶段"}
+{"en": "done", "zh": "完成"}
+{"en": "Runs in the background; the model can still be edited (an edit discards the result).", "zh": "在后台运行；仍可编辑模型（编辑会使本次结果作废）。"}
+{"en": "model edited — result will be discarded", "zh": "模型已修改——结果将作废"}
+{"en": "Del", "zh": "删除"}
+{"en": "BEAM", "zh": "梁单元"}
+{"en": "sym.", "zh": "对称"}
+{"en": "OK", "zh": "确定"}
+{"en": "Run the backward analysis first (it runs in the background); then apply.", "zh": "请先运行倒拆分析（在后台运行），完成后再应用。"}
+{"en": "Partial: linear profile only (uniform + gradient); no multi-point / self-equilibrating part.", "zh": "部分实现：仅线性分布（均匀 + 梯度）；不含多点 / 自平衡部分。"}
+{"en": "Steps are log-uniform from min(1 d, D/n) to the stage duration D, plus each stage's additional steps. Method: Bažant step-by-step (midpoint rule), J(t,τ) = 1/E(τ) + φ(t,τ)/E28; first-order in the step size.", "zh": "时间步在 min(1 d, D/n) 至阶段持续时间 D 之间按对数均匀划分，并加上各阶段的附加步。方法：Bažant 逐步法（中点法则），J(t,τ) = 1/E(τ) + φ(t,τ)/E28；对步长为一阶精度。"}
+{"en": "auto", "zh": "自动"}
+{"en": "wgpu renderer only (skipped by the OpenGL fallback)", "zh": "仅 wgpu 渲染器（OpenGL 备用渲染器跳过）"}
+{"en": "Thick lines (round caps / joins)", "zh": "粗线（圆端头 / 圆连接）"}
+{"en": "Line width (px)", "zh": "线宽（像素）"}
+{"en": "Enhanced lighting (smooth normals, hemisphere + key light)", "zh": "增强光照（平滑法线、半球环境光 + 主光源）"}
+{"en": "Real section shapes (PSC box, I, tube…)", "zh": "真实截面形状（PSC 箱梁、工字形、圆管…）"}
+{"en": "Solid + feature edges", "zh": "实体 + 特征边线"}
+{"en": "Ambient occlusion (SSAO)", "zh": "环境光遮蔽（SSAO）"}
+{"en": "Label plates + overlap avoidance", "zh": "标签底板 + 避让重叠"}
+{"en": "off", "zh": "关"}
+{"en": "Node size", "zh": "节点大小"}
+{"en": "Colour map", "zh": "色带"}
+{"en": "Defaults", "zh": "默认值"}
+{"en": "Classic look", "zh": "经典外观"}
+{"en": "The look before the render-quality step", "zh": "画质提升之前的外观"}
+{"en": "OpenGL fallback active: thick lines, edges and SSAO are not drawn.", "zh": "当前为 OpenGL 备用渲染器：不绘制粗线、特征边线和 SSAO。"}
+{"en": "Render Quality", "zh": "画质"}
+{"en": "Render quality", "zh": "画质"}
+{"en": "Viridis (perceptually uniform)", "zh": "Viridis（感知均匀）"}
+{"en": "Turbo", "zh": "Turbo"}
+{"en": "Classic rainbow", "zh": "经典彩虹"}

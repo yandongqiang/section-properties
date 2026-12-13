@@ -1,6 +1,6 @@
 //! Dense Gaussian elimination solver (for small systems)
 use crate::fea::SparseMatrix;
-use crate::fea::solver::{LinearSolver, PivotScan, SolverCapabilities, SolverError};
+use crate::fea::solver::{LinearSolver, SolverCapabilities, SolverError};
 
 /// Dense Gaussian elimination solver (for small systems)
 pub struct DenseGaussianSolver {
@@ -8,7 +8,6 @@ pub struct DenseGaussianSolver {
     a: Vec<Vec<f64>>,
     pivot: Vec<usize>,
     scale: f64,
-    scan: Option<PivotScan>,
 }
 
 impl DenseGaussianSolver {
@@ -18,7 +17,6 @@ impl DenseGaussianSolver {
             a: Vec::new(),
             pivot: Vec::new(),
             scale: 1.0,
-            scan: None,
         }
     }
 }
@@ -38,7 +36,6 @@ impl LinearSolver for DenseGaussianSolver {
         self.n = 0;
         self.a = Vec::new();
         self.pivot = Vec::new();
-        self.scan = None;
 
         let n = matrix.n;
         if n == 0 {
@@ -69,12 +66,6 @@ impl LinearSolver for DenseGaussianSolver {
         // Gaussian elimination with partial pivoting (in-place LU factorization)
         let mut pivot = (0..n).collect::<Vec<usize>>();
 
-        // Pivot magnitudes, recorded as they are consumed.  Two comparisons per
-        // column: this is the diagnostic that lets a caller detect a near-null
-        // mode without a second factorization.
-        let mut pivot_min = f64::INFINITY;
-        let mut pivot_max = 0.0f64;
-
         for k in 0..n {
             // Partial pivoting
             let mut max_row = k;
@@ -89,24 +80,11 @@ impl LinearSolver for DenseGaussianSolver {
 
             let pivot_tol = crate::fea::PIVOT_TOL_BASE * pivot_scale;
             if max_val <= pivot_tol {
-                pivot_min = pivot_min.min(max_val);
-                pivot_max = pivot_max.max(max_val);
-                self.scan = Some(PivotScan {
-                    min_abs: if pivot_min.is_finite() {
-                        pivot_min
-                    } else {
-                        0.0
-                    },
-                    max_abs: pivot_max,
-                    rejected: true,
-                });
                 return Err(SolverError::singular(format!(
                     "Singular or near-singular matrix at column {}: max pivot = {:.2e}, tolerance = {:.2e}",
                     k, max_val, pivot_tol
                 )));
             }
-            pivot_min = pivot_min.min(max_val);
-            pivot_max = pivot_max.max(max_val);
 
             if max_row != k {
                 a.swap(k, max_row);
@@ -126,17 +104,8 @@ impl LinearSolver for DenseGaussianSolver {
         self.n = n;
         self.a = a;
         self.pivot = pivot;
-        self.scan = Some(PivotScan {
-            min_abs: pivot_min,
-            max_abs: pivot_max,
-            rejected: false,
-        });
 
         Ok(())
-    }
-
-    fn pivot_scan(&self) -> Option<PivotScan> {
-        self.scan
     }
 
     fn solve(&self, rhs: &[f64]) -> Result<Vec<f64>, SolverError> {

@@ -9,7 +9,7 @@
 //! Both types reuse the existing load types ([`DistributedLoad`],
 //! [`PointLoad`], [`AppliedMoment`]) — no new load types are introduced.
 
-use crate::beam_fem::{AppliedMoment, DistributedLoad, Dof, FemError, PointLoad, TemperatureLoad};
+use crate::beam_fem::{AppliedMoment, DistributedLoad, Dof, FemError, PointLoad};
 use crate::frame::{FrameModel, MemberHandle, NodeHandle};
 
 // ---------------------------------------------------------------------------
@@ -53,7 +53,6 @@ pub struct LoadCase {
     distributed_loads: Vec<DistributedLoad>,
     point_loads: Vec<PointLoad>,
     applied_moments: Vec<AppliedMoment>,
-    temperature_loads: Vec<TemperatureLoad>,
     prescribed_displacements: Vec<(usize, usize, f64)>,
 }
 
@@ -66,7 +65,6 @@ impl LoadCase {
             distributed_loads: Vec::new(),
             point_loads: Vec::new(),
             applied_moments: Vec::new(),
-            temperature_loads: Vec::new(),
             prescribed_displacements: Vec::new(),
         }
     }
@@ -82,7 +80,6 @@ impl LoadCase {
             && self.distributed_loads.is_empty()
             && self.point_loads.is_empty()
             && self.applied_moments.is_empty()
-            && self.temperature_loads.is_empty()
             && self.prescribed_displacements.is_empty()
     }
 
@@ -195,37 +192,6 @@ impl LoadCase {
         }
         self.point_loads
             .push(PointLoad::new(member.index(), xi, fx, fy, mz));
-        Ok(())
-    }
-
-    /// Apply a temperature load to a member in its **local** axes.
-    ///
-    /// `delta_t` is the uniform temperature change `ΔT` [K] (positive = heating);
-    /// `grad_y` is the temperature gradient along the section height `dT/dy`
-    /// [K/m] (positive = top hotter than bottom). The thermal expansion
-    /// coefficient `α` is read from the member's [`Material`] at solve time.
-    ///
-    /// A uniform `ΔT` on a restrained member produces an axial force
-    /// `N_th = E·A·α·ΔT` (compression for heating); a gradient produces end
-    /// moments `M = E·I·α·(dT/dy)`. Repeated calls accumulate on the same
-    /// member.
-    ///
-    /// # Errors
-    ///
-    /// [`FemError::InvalidInput`] if `delta_t` or `grad_y` is non-finite.
-    pub fn member_temperature(
-        &mut self,
-        member: MemberHandle,
-        delta_t: f64,
-        grad_y: f64,
-    ) -> Result<(), FemError> {
-        if !delta_t.is_finite() || !grad_y.is_finite() {
-            return Err(FemError::InvalidInput(format!(
-                "temperature load must be finite, got delta_t = {delta_t}, grad_y = {grad_y}"
-            )));
-        }
-        self.temperature_loads
-            .push(TemperatureLoad::new(member.index(), delta_t, grad_y));
         Ok(())
     }
 
@@ -498,11 +464,6 @@ impl LoadCase {
     /// Read access to the raw applied moments.
     pub(crate) fn applied_moments(&self) -> &[AppliedMoment] {
         &self.applied_moments
-    }
-
-    /// Read access to the raw temperature loads.
-    pub(crate) fn temperature_loads(&self) -> &[TemperatureLoad] {
-        &self.temperature_loads
     }
 
     /// Read access to the raw prescribed displacements `(node_idx, dof_idx, value)`.

@@ -52,6 +52,7 @@ fn mode_switching() {
 #[test]
 fn deformation_amplification_scales_linearly() {
     let scene = ViewportScene {
+        member_outlines: Vec::new(),
         node_positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
         node_ids: vec![NodeId(0), NodeId(1)],
         member_nodes: vec![(0, 1)],
@@ -61,13 +62,8 @@ fn deformation_amplification_scales_linearly() {
         node_loads: vec![None, None],
         member_loads: vec![None],
         member_point_loads: vec![vec![]],
+        member_trapezoids: Vec::new(),
         member_sections: vec![viewport_poc::scene::MemberSection::default()],
-        diagram_loads: Default::default(),
-        shells: vec![],
-        shell_pressures: vec![],
-        selected_shell: None,
-        solids: vec![],
-        selected_solid: None,
     };
     let disp = vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 

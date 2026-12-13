@@ -1,30 +1,15 @@
-//! Orbit / pan / zoom camera with perspective or orthographic projection.
+//! Orbit / pan / zoom camera with perspective or orthographic (parallel)
+//! projection.
+//!
+//! Orthographic mode (view-options round): the visible half-height at the
+//! target is `distance · tan(fov / 2)` in both modes, so toggling the
+//! projection keeps the apparent size of the model at the target and zoom /
+//! pan keep working through `distance`.  In ortho the eye used for the
+//! projection is pulled back to at least 1.5× the model diagonal
+//! ([`Camera3D::depth_extent`]) so zooming in never clips geometry in front
+//! of the target.
 
 use crate::project::{self, Vec3};
-
-/// A saved camera state with a user-assigned name.
-#[derive(Debug, Clone)]
-pub struct NamedView {
-    /// User-assigned label.
-    pub name: String,
-    /// Camera state at save time.
-    pub camera: Camera3D,
-}
-
-/// Projection mode for [`Camera3D`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Projection {
-    /// Perspective (foreshortening; default).
-    Perspective,
-    /// Orthographic / parallel — no perspective divide.
-    Orthographic,
-}
-
-impl Default for Projection {
-    fn default() -> Self {
-        Self::Perspective
-    }
-}
 
 /// Result of projecting a 3-D point to screen space.
 #[derive(Debug, Clone, Copy)]
@@ -45,17 +30,17 @@ pub struct ScreenPos {
 pub enum StandardView {
     /// Isometric: azimuth 45°, elevation 30°.
     Iso,
-    /// Front: eye on +Z looking towards −Z (the XZ plane, `+Y` up).
+    /// Front: eye on −Y looking towards +Y (the XZ plane, `+Z` up, X right).
     Front,
-    /// Top: eye (almost) directly above, looking down `−Y`.
+    /// Top: eye (almost) directly above, looking down `−Z`.
     Top,
-    /// Right: eye on +X looking towards −X (the YZ plane, `+Y` up).
+    /// Right: eye on +X looking towards −X (the YZ plane, `+Z` up).
     Right,
-    /// Back: eye on −Z looking towards +Z.
+    /// Back: eye on +Y looking towards −Y.
     Back,
     /// Left: eye on −X looking towards +X.
     Left,
-    /// Bottom: eye (almost) directly below, looking up `+Y`.
+    /// Bottom: eye (almost) directly below, looking up `+Z`.
     Bottom,
     /// Front–top edge: azimuth 90°, elevation 45° (between `Front` and `Top`).
     FrontTop,
@@ -90,6 +75,18 @@ impl StandardView {
         StandardView::Front,
         StandardView::Top,
         StandardView::Right,
+    ];
+
+    /// The seven views of the view-tab strip (view-options round), in strip
+    /// order: Iso, Front, Back, Left, Right, Top, Bottom.
+    pub const ALL_SEVEN: [StandardView; 7] = [
+        StandardView::Iso,
+        StandardView::Front,
+        StandardView::Back,
+        StandardView::Left,
+        StandardView::Right,
+        StandardView::Top,
+        StandardView::Bottom,
     ];
 
     /// The six axis-aligned cube faces, the twelve mid-edge views and `Iso` —
@@ -206,7 +203,7 @@ impl StandardView {
     pub fn eye_dir(self) -> Vec3 {
         let (az, el) = self.angles();
         let ce = el.cos();
-        [ce * az.cos(), el.sin(), ce * az.sin()]
+        [ce * az.cos(), -ce * az.sin(), el.sin()]
     }
 }
 
@@ -215,9 +212,10 @@ impl StandardView {
 pub struct Camera3D {
     /// Look-at target.
     pub target: Vec3,
-    /// Horizontal angle (radians, 0 = +X).
+    /// Horizontal angle (radians, 0 = +X, π/2 = −Y, i.e. the Front view
+    /// looks along +Y with X to the right and Z up, as Civil NX).
     pub azimuth: f64,
-    /// Vertical angle (radians, 0 = XZ plane, +π/2 = +Y).
+    /// Vertical angle (radians, 0 = XY plane, +π/2 = +Z, looking down).
     pub elevation: f64,
     /// Distance from target to eye.
     pub distance: f64,
@@ -227,10 +225,12 @@ pub struct Camera3D {
     pub near: f64,
     /// Far clipping plane.
     pub far: f64,
-    /// Projection mode (perspective or orthographic).
-    pub projection: Projection,
-    /// Half-height of the view volume in world units (orthographic only).
-    pub ortho_size: f64,
+    /// Orthographic (parallel) projection instead of perspective.
+    pub ortho: bool,
+    /// Model size (bounding-box diagonal) for the orthographic depth range;
+    /// `0` = unknown.  Set by [`frame`](Self::frame) and refreshed by the
+    /// viewport every frame.
+    pub depth_extent: f64,
 }
 
 impl Default for Camera3D {
@@ -243,8 +243,8 @@ impl Default for Camera3D {
             fov: std::f64::consts::FRAC_PI_3,
             near: 0.01,
             far: 1e4,
-            projection: Projection::Perspective,
-            ortho_size: 5.0,
+            ortho: false,
+            depth_extent: 0.0,
         }
     }
 }
@@ -255,6 +255,18 @@ impl Camera3D {
         let mut cam = Self::default();
         cam.frame(min, max);
         cam
+    }
+
+    /// Re-frame the given bounding box **keeping the current projection**
+    /// (orthographic/perspective + FOV) and orientation.  Used when a new
+    /// model is loaded: [`fit`](Self::fit) would reset the projection to
+    /// the default, discarding the user's perspective choice.
+    pub fn refit(&mut self, min: Vec3, max: Vec3) {
+        let ortho = self.ortho;
+        let fov = self.fov;
+        self.frame(min, max);
+        self.ortho = ortho;
+        self.fov = fov;
     }
 
     /// Aim at the centre of a bounding box and pull back far enough to see it,
@@ -274,7 +286,148 @@ impl Camera3D {
         let diag = size[0].hypot(size[1]).hypot(size[2]).max(1.0);
         self.target = center;
         self.distance = diag * 2.5;
-        self.ortho_size = diag * 1.5;
+        self.depth_extent = diag;
+    }
+
+    /// Tight, orientation-aware framing (view tabs): aim at the box centre and
+    /// choose the distance so that all eight corners of the box fit inside the
+    /// view with a small margin, for the current orientation and projection.
+    /// `aspect` = viewport width / height.
+    pub fn frame_tight(&mut self, min: Vec3, max: Vec3, aspect: f64) {
+        const MARGIN: f64 = 1.08;
+        let center = [
+            (min[0] + max[0]) * 0.5,
+            (min[1] + max[1]) * 0.5,
+            (min[2] + max[2]) * 0.5,
+        ];
+        let diag = (max[0] - min[0])
+            .hypot(max[1] - min[1])
+            .hypot(max[2] - min[2]);
+        self.target = center;
+        self.depth_extent = diag.max(1.0);
+        let aspect = if aspect.is_finite() && aspect > 1e-6 {
+            aspect
+        } else {
+            1.0
+        };
+        let (forward, right, up) = self.basis();
+        let t = (self.fov * 0.5).tan();
+        let mut need: f64 = 0.0;
+        for i in 0..8 {
+            let c = [
+                if i & 1 == 0 { min[0] } else { max[0] },
+                if i & 2 == 0 { min[1] } else { max[1] },
+                if i & 4 == 0 { min[2] } else { max[2] },
+            ];
+            let rel = project::sub(c, center);
+            let x = project::dot(rel, right).abs() * MARGIN;
+            let y = project::dot(rel, up).abs() * MARGIN;
+            // Half-height needed at this corner's depth.
+            let hh = y.max(x / aspect);
+            if self.ortho {
+                need = need.max(hh / t);
+            } else {
+                // Corner depth relative to the target along the view
+                // direction: visible half-height at depth D + zf is
+                // (D + zf)·t, so D ≥ hh / t − zf.
+                let zf = project::dot(rel, forward);
+                need = need.max(hh / t - zf);
+            }
+        }
+        if !need.is_finite() || need <= 0.0 {
+            need = diag.max(1.0);
+        }
+        self.distance = need.clamp(0.1, 1e5);
+    }
+
+    /// Whether the orientation equals the preset `view` (within `1e-9` rad,
+    /// azimuth modulo a full turn) — the active-view highlight of the view
+    /// tabs.
+    pub fn is_view(&self, view: StandardView) -> bool {
+        let (az, el) = view.angles();
+        let tau = std::f64::consts::TAU;
+        let mut d = (self.azimuth - az) % tau;
+        if d > std::f64::consts::PI {
+            d -= tau;
+        } else if d < -std::f64::consts::PI {
+            d += tau;
+        }
+        d.abs() < 1e-9 && (self.elevation - el).abs() < 1e-9
+    }
+
+    /// Visible half-height (world units) at the target: the same in both
+    /// projections, so toggling keeps the apparent size there.
+    pub fn half_height(&self) -> f64 {
+        self.distance * (self.fov * 0.5).tan()
+    }
+
+    /// Distance from the target to the eye used by the projection: the orbit
+    /// distance in perspective; in orthographic at least 1.5× the model
+    /// diagonal so nothing in front of the target is clipped.
+    pub fn projection_distance(&self) -> f64 {
+        if self.ortho {
+            self.distance.max(1.5 * self.depth_extent).max(1.0)
+        } else {
+            self.distance
+        }
+    }
+
+    /// Eye position used by the projection ([`eye`](Self::eye) in
+    /// perspective; pulled back along the view direction in orthographic).
+    pub fn render_eye(&self) -> Vec3 {
+        if !self.ortho {
+            return self.eye();
+        }
+        let (forward, _, _) = self.basis();
+        project::sub(
+            self.target,
+            project::scale(forward, self.projection_distance()),
+        )
+    }
+
+    /// Near / far planes of the projection (ortho widens far so the whole
+    /// model behind the target stays inside the depth range).
+    pub fn near_far(&self) -> (f64, f64) {
+        if self.ortho {
+            let far = (self.projection_distance() + 2.0 * self.depth_extent).max(self.far);
+            (self.near, far)
+        } else {
+            (self.near, self.far)
+        }
+    }
+
+    /// Projection scale factor used by the shaders to convert a clip-space
+    /// `w` into world-per-pixel (`wpp = w · 2 / (focal · height_px)`):
+    /// `1 / tan(fov / 2)` in perspective, `1 / half_height` in orthographic
+    /// (where `w = 1`).
+    pub fn focal_factor(&self) -> f64 {
+        if self.ortho {
+            1.0 / self.half_height().max(1e-9)
+        } else {
+            1.0 / (self.fov * 0.5).tan()
+        }
+    }
+
+    /// Orthographic linear-depth mapping `depth = z_clip · a + b` (camera
+    /// distance from the clip-space `z`), `None` in perspective (there the
+    /// clip-space `w` is the depth).
+    pub fn ortho_depth_map(&self) -> Option<(f64, f64)> {
+        if !self.ortho {
+            return None;
+        }
+        let (n, f) = self.near_far();
+        Some(((f - n) * 0.5, (f + n) * 0.5))
+    }
+
+    /// World units per screen pixel at camera depth `depth` for a viewport
+    /// `height_px` pixels high.
+    pub fn world_per_px(&self, depth: f64, height_px: f64) -> f64 {
+        let h = height_px.max(1.0);
+        if self.ortho {
+            2.0 * self.half_height() / h
+        } else {
+            depth.max(1e-9) * 2.0 * (self.fov * 0.5).tan() / h
+        }
     }
 
     /// Apply a standard preset orientation, keeping the current target and
@@ -297,8 +450,8 @@ impl Camera3D {
         let ce = self.elevation.cos();
         [
             self.target[0] + self.distance * ce * self.azimuth.cos(),
-            self.target[1] + self.distance * self.elevation.sin(),
-            self.target[2] + self.distance * ce * self.azimuth.sin(),
+            self.target[1] - self.distance * ce * self.azimuth.sin(),
+            self.target[2] + self.distance * self.elevation.sin(),
         ]
     }
 
@@ -306,7 +459,7 @@ impl Camera3D {
     pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
         let eye = self.eye();
         let forward = project::normalize(project::sub(self.target, eye));
-        let world_up = [0.0, 1.0, 0.0];
+        let world_up = [0.0, 0.0, 1.0]; // Z up (Civil NX)
         let right = project::normalize(project::cross(forward, world_up));
         let up = project::cross(right, forward);
         (forward, right, up)
@@ -330,28 +483,9 @@ impl Camera3D {
         self.target = project::add(self.target, project::scale(up, dy));
     }
 
-    /// Zoom: scale distance (perspective) or ortho_size (orthographic).
+    /// Zoom: scale distance.
     pub fn zoom(&mut self, factor: f64) {
-        if self.projection == Projection::Orthographic {
-            self.ortho_size = (self.ortho_size * factor).clamp(1e-3, 1e6);
-        } else {
-            self.distance = (self.distance * factor).clamp(0.1, 1e5);
-        }
-    }
-
-    /// Toggle between perspective and orthographic, preserving the visible
-    /// half-height at the target so the switch is visually seamless.
-    pub fn toggle_projection(&mut self) {
-        match self.projection {
-            Projection::Perspective => {
-                self.ortho_size = self.distance * (self.fov * 0.5).tan();
-                self.projection = Projection::Orthographic;
-            }
-            Projection::Orthographic => {
-                self.distance = self.ortho_size / (self.fov * 0.5).tan();
-                self.projection = Projection::Perspective;
-            }
-        }
+        self.distance = (self.distance * factor).clamp(0.1, 1e5);
     }
 
     /// Eye position, look-at target and camera up vector, as a single triple.
@@ -379,7 +513,7 @@ impl Camera3D {
     /// ready for `glUniformMatrix4fv` with `transpose = false`.
     pub fn view_projection(&self, aspect: f64) -> [f32; 16] {
         let (forward, right, up) = self.basis();
-        let eye = self.eye();
+        let eye = self.render_eye();
 
         // World → camera.  Columns of the 3×3 part are the camera axes; the
         // third row is `-forward` so the camera looks down OpenGL's `−Z`.
@@ -402,11 +536,30 @@ impl Camera3D {
             1.0,
         ];
 
-        let f = 1.0 / (self.fov * 0.5).tan();
-        let n = self.near;
-        let far = self.far;
-        let proj: [f64; 16] = match self.projection {
-            Projection::Perspective => [
+        let (n, far) = self.near_far();
+        let proj: [f64; 16] = if self.ortho {
+            let hh = self.half_height().max(1e-9);
+            [
+                1.0 / (aspect * hh),
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0 / hh,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                -2.0 / (far - n),
+                0.0,
+                0.0,
+                0.0,
+                -(far + n) / (far - n),
+                1.0,
+            ]
+        } else {
+            let f = 1.0 / (self.fov * 0.5).tan();
+            [
                 f / aspect,
                 0.0,
                 0.0,
@@ -423,28 +576,7 @@ impl Camera3D {
                 0.0,
                 (2.0 * far * n) / (n - far),
                 0.0,
-            ],
-            Projection::Orthographic => {
-                let s = self.ortho_size.max(1e-6);
-                [
-                    1.0 / (s * aspect),
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0 / s,
-                    0.0,
-                    0.0,
-                    0.0,
-                    0.0,
-                    -2.0 / (far - n),
-                    0.0,
-                    0.0,
-                    0.0,
-                    -(far + n) / (far - n),
-                    1.0,
-                ]
-            }
+            ]
         };
 
         let mvp = mul4_col_major(&proj, &view);
@@ -463,88 +595,193 @@ impl Camera3D {
         if !point[0].is_finite() || !point[1].is_finite() || !point[2].is_finite() {
             return None;
         }
-        let eye = self.eye();
+        let eye = self.render_eye();
         let (forward, right, up) = self.basis();
         let rel = project::sub(point, eye);
         let z = project::dot(rel, forward);
-        if z < self.near || z > self.far {
+        let (near, far) = self.near_far();
+        if z < near || z > far {
             return None;
         }
         let x = project::dot(rel, right);
         let y = project::dot(rel, up);
         let aspect = width / height;
-        match self.projection {
-            Projection::Perspective => {
-                let f = 1.0 / (self.fov * 0.5).tan();
-                let x_ndc = f * x / (z * aspect);
-                let y_ndc = f * y / z;
-                let sx = (x_ndc + 1.0) * 0.5 * width;
-                let sy = (1.0 - y_ndc) * 0.5 * height;
-                Some(ScreenPos { x: sx, y: sy, depth: z })
-            }
-            Projection::Orthographic => {
-                let s = self.ortho_size.max(1e-6);
-                let x_ndc = x / (s * aspect);
-                let y_ndc = y / s;
-                let sx = (x_ndc + 1.0) * 0.5 * width;
-                let sy = (1.0 - y_ndc) * 0.5 * height;
-                Some(ScreenPos { x: sx, y: sy, depth: z })
-            }
+        let (x_ndc, y_ndc) = if self.ortho {
+            let hh = self.half_height().max(1e-9);
+            (x / (hh * aspect), y / hh)
+        } else {
+            let f = 1.0 / (self.fov * 0.5).tan();
+            (f * x / (z * aspect), f * y / z)
+        };
+        let sx = (x_ndc + 1.0) * 0.5 * width;
+        let sy = (1.0 - y_ndc) * 0.5 * height;
+        Some(ScreenPos {
+            x: sx,
+            y: sy,
+            depth: z,
+        })
+    }
+
+    /// World-space pick ray through screen point `(sx, sy)` of a
+    /// `width × height` viewport: `(origin, unit direction)`.  The inverse
+    /// of [`project`](Self::project) — orthographic rays are parallel to
+    /// the view direction, perspective rays start at the eye.  Used to pick
+    /// plate faces (interaction & selection round).
+    pub fn screen_ray(&self, sx: f64, sy: f64, width: f64, height: f64) -> (Vec3, Vec3) {
+        let (forward, right, up) = self.basis();
+        let eye = self.render_eye();
+        let aspect = width / height.max(1.0);
+        let x_ndc = sx / width.max(1.0) * 2.0 - 1.0;
+        let y_ndc = 1.0 - sy / height.max(1.0) * 2.0;
+        if self.ortho {
+            let hh = self.half_height().max(1e-9);
+            let origin = project::add(
+                project::add(eye, project::scale(right, x_ndc * hh * aspect)),
+                project::scale(up, y_ndc * hh),
+            );
+            (origin, forward)
+        } else {
+            let t = (self.fov * 0.5).tan();
+            let dir = project::add(
+                project::add(forward, project::scale(right, x_ndc * t * aspect)),
+                project::scale(up, y_ndc * t),
+            );
+            (eye, project::normalize(dir))
         }
     }
 
-    /// Unproject a screen point to a world-space point on a plane.
-    ///
-    /// The plane is defined by `plane_point` (a point on the plane) and
-    /// `plane_normal` (the plane's unit normal).  Returns `None` if the ray
-    /// from the camera through `(sx, sy)` is (nearly) parallel to the plane.
-    pub fn screen_to_plane(
-        &self,
-        sx: f64,
-        sy: f64,
+    /// The persistent camera state (Previous View / Named View; snap &
+    /// views round).
+    pub fn state(&self) -> structural_model::views::ViewState {
+        structural_model::views::ViewState {
+            target: self.target,
+            azimuth: self.azimuth,
+            elevation: self.elevation,
+            distance: self.distance,
+            fov: self.fov,
+            ortho: self.ortho,
+        }
+    }
+
+    /// Restore a saved state (projection and FOV included).  Invalid
+    /// states are ignored; returns whether it was applied.
+    pub fn apply_state(&mut self, s: &structural_model::views::ViewState) -> bool {
+        if !s.is_valid() {
+            return false;
+        }
+        self.target = s.target;
+        self.azimuth = s.azimuth;
+        self.elevation = s
+            .elevation
+            .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+        self.distance = s.distance.clamp(0.1, 1e5);
+        self.fov = s.fov;
+        self.ortho = s.ortho;
+        true
+    }
+
+    /// Zoom Window: make the screen rectangle `(x0, y0)–(x1, y1)` (pixels
+    /// of a `width × height` viewport) fill the view, keeping the
+    /// orientation and projection.  The new target is where the ray
+    /// through the rectangle centre meets the plane through the current
+    /// target perpendicular to the view direction; the distance shrinks
+    /// by the larger of the width / height ratios so the whole rectangle
+    /// stays visible.  Rectangles smaller than 4 px are ignored (`false`).
+    pub fn zoom_window(
+        &mut self,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
         width: f64,
         height: f64,
-        plane_point: Vec3,
-        plane_normal: Vec3,
-    ) -> Option<Vec3> {
-        let eye = self.eye();
-        let (forward, right, up) = self.basis();
-        let aspect = width / height;
-        let x_ndc = (sx / width) * 2.0 - 1.0;
-        let y_ndc = 1.0 - (sy / height) * 2.0;
-        let (ray_origin, dir) = match self.projection {
-            Projection::Perspective => {
-                let f = 1.0 / (self.fov * 0.5).tan();
-                let cam_x = x_ndc * aspect / f;
-                let cam_y = y_ndc / f;
-                let dir = project::normalize([
-                    cam_x * right[0] + cam_y * up[0] + forward[0],
-                    cam_x * right[1] + cam_y * up[1] + forward[1],
-                    cam_x * right[2] + cam_y * up[2] + forward[2],
-                ]);
-                (eye, dir)
-            }
-            Projection::Orthographic => {
-                let s = self.ortho_size.max(1e-6);
-                let cam_x = x_ndc * s * aspect;
-                let cam_y = y_ndc * s;
-                let origin = [
-                    eye[0] + cam_x * right[0] + cam_y * up[0],
-                    eye[1] + cam_x * right[1] + cam_y * up[1],
-                    eye[2] + cam_x * right[2] + cam_y * up[2],
-                ];
-                (origin, forward)
-            }
-        };
-        let denom = project::dot(dir, plane_normal);
+    ) -> bool {
+        let (rw, rh) = ((x1 - x0).abs(), (y1 - y0).abs());
+        if !(rw >= 4.0 || rh >= 4.0) || width < 1.0 || height < 1.0 {
+            return false;
+        }
+        let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        let (forward, _, _) = self.basis();
+        let (o, d) = self.screen_ray(cx, cy, width, height);
+        let denom = project::dot(d, forward);
         if denom.abs() < 1e-12 {
+            return false;
+        }
+        let t = project::dot(project::sub(self.target, o), forward) / denom;
+        let hit = project::add(o, project::scale(d, t));
+        if !hit.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let factor = (rw / width).max(rh / height).max(1e-6);
+        self.target = hit;
+        self.distance = (self.distance * factor).clamp(0.1, 1e5);
+        true
+    }
+
+    /// [`project`](Self::project) with the camera basis / eye / focal
+    /// factor computed once — for loops over thousands of points (viewport
+    /// ID labels; polish round, item 4).  Bit-identical results.
+    pub fn projector(&self, width: f64, height: f64) -> Projector {
+        let (forward, right, up) = self.basis();
+        let (near, far) = self.near_far();
+        Projector {
+            eye: self.render_eye(),
+            forward,
+            right,
+            up,
+            near,
+            far,
+            f: 1.0 / (self.fov * 0.5).tan(),
+            ortho_hh: if self.ortho {
+                Some(self.half_height().max(1e-9))
+            } else {
+                None
+            },
+            width,
+            height,
+        }
+    }
+}
+
+/// Pre-computed [`Camera3D::project`] (see [`Camera3D::projector`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Projector {
+    eye: Vec3,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    near: f64,
+    far: f64,
+    f: f64,
+    ortho_hh: Option<f64>,
+    width: f64,
+    height: f64,
+}
+
+impl Projector {
+    /// Same as [`Camera3D::project`] for the captured camera and size.
+    #[inline]
+    pub fn project(&self, point: Vec3) -> Option<ScreenPos> {
+        if !point[0].is_finite() || !point[1].is_finite() || !point[2].is_finite() {
             return None;
         }
-        let t = project::dot(project::sub(plane_point, ray_origin), plane_normal) / denom;
-        if t < self.near {
+        let rel = project::sub(point, self.eye);
+        let z = project::dot(rel, self.forward);
+        if z < self.near || z > self.far {
             return None;
         }
-        Some(project::add(ray_origin, project::scale(dir, t)))
+        let x = project::dot(rel, self.right);
+        let y = project::dot(rel, self.up);
+        let aspect = self.width / self.height;
+        let (x_ndc, y_ndc) = match self.ortho_hh {
+            Some(hh) => (x / (hh * aspect), y / hh),
+            None => (self.f * x / (z * aspect), self.f * y / z),
+        };
+        Some(ScreenPos {
+            x: (x_ndc + 1.0) * 0.5 * self.width,
+            y: (1.0 - y_ndc) * 0.5 * self.height,
+            depth: z,
+        })
     }
 }
 
@@ -578,6 +815,80 @@ fn apply4(m: &[f32; 16], p: Vec3) -> [f64; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projector_matches_project_bit_for_bit() {
+        let mut c = Camera3D::default();
+        c.orbit(0.7, 0.3);
+        c.zoom(0.8);
+        let pr = c.projector(1280.0, 720.0);
+        for p in [
+            [0.0, 0.0, 0.0],
+            [3.5, -2.0, 7.25],
+            [100.0, 40.0, -3.0],
+            [1e9, 0.0, 0.0],
+            [f64::NAN, 0.0, 0.0],
+        ] {
+            let a = c
+                .project(p, 1280.0, 720.0)
+                .map(|s| (s.x.to_bits(), s.y.to_bits(), s.depth.to_bits()));
+            let b = pr
+                .project(p)
+                .map(|s| (s.x.to_bits(), s.y.to_bits(), s.depth.to_bits()));
+            assert_eq!(a, b, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn zoom_window_fills_view_in_both_projections() {
+        for ortho in [true, false] {
+            let mut c = Camera3D {
+                ortho,
+                ..Camera3D::default()
+            };
+            c.orbit(0.4, 0.2);
+            let (w, h) = (1000.0, 600.0);
+            // A point visible at (700, 200) and a rectangle around it.
+            let (o, d) = c.screen_ray(700.0, 200.0, w, h);
+            let (f, _, _) = c.basis();
+            let t = project::dot(project::sub(c.target, o), f) / project::dot(d, f);
+            let p = project::add(o, project::scale(d, t));
+            let before = c.distance;
+            assert!(c.zoom_window(650.0, 170.0, 750.0, 230.0, w, h));
+            // The rectangle centre is now the screen centre …
+            let s = c.project(p, w, h).unwrap();
+            assert!(
+                (s.x - 500.0).abs() < 1e-6 && (s.y - 300.0).abs() < 1e-6,
+                "{ortho} {s:?}"
+            );
+            // … and the 100 px wide rectangle now spans the full width.
+            assert!((c.distance / before - 0.1).abs() < 1e-12);
+            assert_eq!(c.ortho, ortho);
+            // Tiny rectangles are ignored.
+            let st = c.state();
+            assert!(!c.zoom_window(10.0, 10.0, 12.0, 11.0, w, h));
+            assert_eq!(c.state(), st);
+        }
+    }
+
+    #[test]
+    fn state_round_trip_includes_projection() {
+        let mut c = Camera3D::default();
+        c.orbit(1.0, 0.5);
+        c.pan(2.0, -1.0);
+        c.ortho = true;
+        c.fov = 0.9;
+        let s = c.state();
+        let mut d = Camera3D::default();
+        assert!(d.apply_state(&s));
+        assert_eq!(d.state(), s);
+        let bad = structural_model::views::ViewState {
+            distance: f64::NAN,
+            ..s
+        };
+        assert!(!d.apply_state(&bad));
+        assert_eq!(d.state(), s);
+    }
 
     #[test]
     fn center_projects_to_screen_center() {
@@ -619,14 +930,14 @@ mod tests {
 
     /// Both drag axes must follow the cursor (grab metaphor): a positive
     /// azimuth drift moves geometry to the right on screen, a positive
-    /// elevation drift moves it down (`+Y` probe; screen y grows downward).
+    /// elevation drift moves it down (`+Z` probe; screen y grows downward).
     #[test]
     fn orbit_moves_screen_with_the_cursor() {
         let (w, h) = (800.0, 600.0);
         let mut cam = Camera3D::default();
-        let fx = cam.project([0.0, 0.0, 1.0], w, h).unwrap();
+        let fx = cam.project([0.0, -1.0, 0.0], w, h).unwrap();
         cam.orbit(0.05, 0.0);
-        let after_az = cam.project([0.0, 0.0, 1.0], w, h).unwrap();
+        let after_az = cam.project([0.0, -1.0, 0.0], w, h).unwrap();
         assert!(
             after_az.x > fx.x,
             "rightward orbit must move the model right: {} -> {}",
@@ -635,9 +946,9 @@ mod tests {
         );
 
         let mut cam = Camera3D::default();
-        let fy = cam.project([0.0, 1.0, 0.0], w, h).unwrap();
+        let fy = cam.project([0.0, 0.0, 1.0], w, h).unwrap();
         cam.orbit(0.0, 0.05);
-        let after_el = cam.project([0.0, 1.0, 0.0], w, h).unwrap();
+        let after_el = cam.project([0.0, 0.0, 1.0], w, h).unwrap();
         assert!(
             after_el.y > fy.y,
             "downward orbit must move the model down: {} -> {}",
@@ -678,6 +989,20 @@ mod tests {
         let cam = Camera3D::fit([0.0, 0.0, 0.0], [4.0, 3.0, 0.0]);
         assert!((cam.target[0] - 2.0).abs() < 1e-15);
         assert!((cam.target[1] - 1.5).abs() < 1e-15);
+    }
+
+    #[test]
+    fn refit_keeps_projection_and_orientation() {
+        let mut cam = Camera3D::default();
+        cam.ortho = true;
+        cam.fov = 0.8;
+        cam.set_view(StandardView::Front);
+        cam.refit([-2.0, -1.0, 0.0], [2.0, 1.0, 10.0]);
+        assert!(cam.ortho, "refit must keep orthographic");
+        assert!((cam.fov - 0.8).abs() < 1e-15, "refit must keep FOV");
+        assert_eq!(cam.azimuth, StandardView::Front.angles().0);
+        assert!((cam.target[2] - 5.0).abs() < 1e-15);
+        assert!(cam.distance > 0.0);
     }
 
     #[test]
@@ -753,8 +1078,8 @@ mod tests {
         bottom.set_view(StandardView::Bottom);
         let (ft, _, _) = top.basis();
         let (fb, _, _) = bottom.basis();
-        assert!(ft[1] < -0.9, "Top should look down, got {ft:?}");
-        assert!(fb[1] > 0.9, "Bottom should look up, got {fb:?}");
+        assert!(ft[2] < -0.9, "Top should look down (−Z), got {ft:?}");
+        assert!(fb[2] > 0.9, "Bottom should look up (+Z), got {fb:?}");
     }
 
     #[test]
@@ -762,8 +1087,30 @@ mod tests {
         let mut cam = Camera3D::default();
         cam.set_view(StandardView::Top);
         let (forward, _, _) = cam.basis();
-        // Looking downward: forward points towards −Y.
-        assert!(forward[1] < -0.9);
+        // Looking downward: forward points towards −Z (Z up).
+        assert!(forward[2] < -0.9);
+    }
+
+    /// Z up (Civil NX): Front looks along +Y with X to the right and Z up;
+    /// Top looks down −Z with X to the right and Y up the screen.
+    #[test]
+    fn front_and_top_views_follow_civil_nx_z_up() {
+        let mut cam = Camera3D::default();
+        cam.set_view(StandardView::Front);
+        let (f, r, u) = cam.basis();
+        assert!(
+            f[1] > 0.999 && r[0] > 0.999 && u[2] > 0.999,
+            "{f:?} {r:?} {u:?}"
+        );
+        cam.set_view(StandardView::Top);
+        let (f, r, u) = cam.basis();
+        assert!(
+            f[2] < -0.99 && r[0] > 0.999 && u[1] > 0.99,
+            "{f:?} {r:?} {u:?}"
+        );
+        // Iso: eye at +X, −Y, +Z.
+        let e = StandardView::Iso.eye_dir();
+        assert!(e[0] > 0.0 && e[1] < 0.0 && e[2] > 0.0, "{e:?}");
     }
 
     // ── Mid-edge view snaps (Phase P7-2) ─────────────────────────────────
@@ -949,112 +1296,270 @@ mod tests {
         }
     }
 
-    // ── Orthographic projection ─────────────────────────────────────────
+    // ── Orthographic projection (view-options round) ────────────────────
 
-    /// Orthographic projection must not foreshorten: two points at different
-    /// depths but the same camera-space x/y map to the same screen x/y.
-    #[test]
-    fn orthographic_no_perspective_divide() {
-        let mut cam = Camera3D::default();
-        cam.projection = Projection::Orthographic;
-        let (forward, _, _) = cam.basis();
-        let p1 = cam.target;
-        let p2 = project::add(p1, project::scale(forward, 5.0));
-        let s1 = cam.project(p1, 800.0, 600.0).unwrap();
-        let s2 = cam.project(p2, 800.0, 600.0).unwrap();
-        assert!((s1.x - s2.x).abs() < 1e-9, "x changed with depth: {} vs {}", s1.x, s2.x);
-        assert!((s1.y - s2.y).abs() < 1e-9, "y changed with depth: {} vs {}", s1.y, s2.y);
+    fn ortho_cam() -> Camera3D {
+        let mut c = Camera3D::default();
+        c.frame([-20.0, -5.0, 0.0], [20.0, 5.0, 12.0]);
+        c.set_view(StandardView::Iso);
+        c.ortho = true;
+        c
     }
 
-    /// The GL matrix must reproduce `project()` for orthographic mode.
-    #[test]
-    fn orthographic_view_projection_matches_project() {
-        let w = 800.0;
-        let h = 600.0;
-        let aspect = w / h;
-        let mut cam = Camera3D::default();
-        cam.projection = Projection::Orthographic;
-        let mvp = cam.view_projection(aspect);
+    /// Inverse of the orthographic `project` (screen + depth → world).
+    fn ortho_unproject(c: &Camera3D, s: ScreenPos, w: f64, h: f64) -> Vec3 {
+        let (forward, right, up) = c.basis();
+        let hh = c.half_height();
+        let x = ((s.x / w) * 2.0 - 1.0) * hh * (w / h);
+        let y = (1.0 - (s.y / h) * 2.0) * hh;
+        let eye = c.render_eye();
+        project::add(
+            project::add(
+                project::add(eye, project::scale(forward, s.depth)),
+                project::scale(right, x),
+            ),
+            project::scale(up, y),
+        )
+    }
 
+    #[test]
+    fn screen_ray_passes_through_projected_points() {
+        for ortho in [true, false] {
+            let mut c = ortho_cam();
+            c.ortho = ortho;
+            let (w, h) = (1280.0, 720.0);
+            for p in [[0.0, 0.0, 0.0], [20.0, 5.0, 12.0], [3.0, -4.0, 7.5]] {
+                let s = c.project(p, w, h).expect("visible");
+                let (o, d) = c.screen_ray(s.x, s.y, w, h);
+                // Distance from p to the ray line.
+                let v = project::sub(p, o);
+                let t = project::dot(v, d);
+                let closest = project::add(o, project::scale(d, t));
+                let err = project::dot(project::sub(p, closest), project::sub(p, closest)).sqrt();
+                assert!(err < 1e-6, "ortho={ortho} {p:?}: {err}");
+                assert!(t > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn ortho_project_unproject_round_trip_and_matrix() {
+        let c = ortho_cam();
+        let (w, h) = (1280.0, 720.0);
+        let mvp = c.view_projection(w / h);
+        let pr = c.projector(w, h);
+        let (a, b) = c.ortho_depth_map().unwrap();
         for p in [
             [0.0, 0.0, 0.0],
-            [1.0, 2.0, 3.0],
-            [-2.5, 0.5, 4.0],
-            [0.3, -1.2, -0.7],
+            [20.0, 5.0, 12.0],
+            [-20.0, -5.0, 0.0],
+            [3.0, -4.0, 7.5],
         ] {
+            let s = c.project(p, w, h).expect("visible");
+            let back = ortho_unproject(&c, s, w, h);
+            for k in 0..3 {
+                assert!((back[k] - p[k]).abs() < 1e-9, "{p:?} -> {back:?}");
+            }
+            let s2 = pr.project(p).unwrap();
+            assert_eq!(
+                (s.x.to_bits(), s.y.to_bits()),
+                (s2.x.to_bits(), s2.y.to_bits())
+            );
             let clip = apply4(&mvp, p);
-            assert!(clip[3] > 0.0, "point {p:?} behind camera");
-            let ndc_x = clip[0] / clip[3];
-            let ndc_y = clip[1] / clip[3];
-            let sx = (ndc_x + 1.0) * 0.5 * w;
-            let sy = (1.0 - ndc_y) * 0.5 * h;
-            let expected = cam.project(p, w, h).unwrap();
-            assert!((sx - expected.x).abs() < 1e-3, "x {sx} vs {}", expected.x);
-            assert!((sy - expected.y).abs() < 1e-3, "y {sy} vs {}", expected.y);
-        }
-    }
-
-    /// `toggle_projection` must preserve the visible half-height at the target.
-    #[test]
-    fn toggle_projection_preserves_half_height() {
-        let mut cam = Camera3D::default();
-        let (_, right, up) = cam.basis();
-        let p = project::add(
-            project::add(cam.target, project::scale(right, 1.0)),
-            project::scale(up, 0.5),
-        );
-        let before = cam.project(p, 800.0, 600.0).unwrap();
-        cam.toggle_projection();
-        let after = cam.project(p, 800.0, 600.0).unwrap();
-        assert!((before.x - after.x).abs() < 1e-6, "x changed: {} vs {}", before.x, after.x);
-        assert!((before.y - after.y).abs() < 1e-6, "y changed: {} vs {}", before.y, after.y);
-        cam.toggle_projection();
-        let back = cam.project(p, 800.0, 600.0).unwrap();
-        assert!((before.x - back.x).abs() < 1e-6);
-        assert!((before.y - back.y).abs() < 1e-6);
-    }
-
-    /// Orthographic zoom must scale `ortho_size`, not `distance`.
-    #[test]
-    fn orthographic_zoom_scales_ortho_size() {
-        let mut cam = Camera3D::default();
-        cam.projection = Projection::Orthographic;
-        let s0 = cam.ortho_size;
-        let d0 = cam.distance;
-        cam.zoom(0.5);
-        assert!((cam.ortho_size - s0 * 0.5).abs() < 1e-15);
-        assert!((cam.distance - d0).abs() < 1e-15, "distance changed in ortho mode");
-    }
-
-    /// `screen_to_plane` must round-trip through `project` in orthographic mode.
-    #[test]
-    fn orthographic_screen_to_plane_round_trips() {
-        let mut cam = Camera3D::default();
-        cam.projection = Projection::Orthographic;
-        let (w, h) = (800.0, 600.0);
-        let world = [1.5, 0.8, -0.3];
-        let p = cam.project(world, w, h).expect("point visible");
-        let (forward, _, _) = cam.basis();
-        let recovered = cam
-            .screen_to_plane(p.x as f64, p.y as f64, w, h, world, forward)
-            .expect("round-trip");
-        for i in 0..3 {
-            assert!((recovered[i] - world[i]).abs() < 1e-6, "axis {i}: {} vs {}", recovered[i], world[i]);
-        }
-    }
-
-    /// Orthographic view_projection must be finite for every preset.
-    #[test]
-    fn orthographic_view_projection_finite_for_all_presets() {
-        for view in StandardView::ALL {
-            let mut cam = Camera3D::default();
-            cam.projection = Projection::Orthographic;
-            cam.set_view(view);
-            let m = cam.view_projection(4.0 / 3.0);
+            assert!((clip[3] - 1.0).abs() < 1e-12, "ortho w must be 1");
+            let sx = (clip[0] + 1.0) * 0.5 * w;
+            let sy = (1.0 - clip[1]) * 0.5 * h;
+            assert!((sx - s.x).abs() < 1e-2 && (sy - s.y).abs() < 1e-2);
+            // Linear depth recovered from clip z (prepass / SSAO path).
+            let depth = clip[2] * a + b;
             assert!(
-                m.iter().all(|v| v.is_finite()),
-                "{view:?} produced non-finite"
+                (depth - s.depth).abs() < 1e-2 * s.depth.max(1.0),
+                "{depth} vs {}",
+                s.depth
             );
         }
+    }
+
+    /// Parallel projection: equal world offsets map to equal screen offsets
+    /// regardless of depth (no perspective foreshortening).
+    #[test]
+    fn ortho_has_no_foreshortening() {
+        let mut c = ortho_cam();
+        c.set_view(StandardView::Front);
+        let (w, h) = (800.0, 600.0);
+        let near = c.project([0.0, -5.0, 0.0], w, h).unwrap();
+        let near2 = c.project([1.0, -5.0, 0.0], w, h).unwrap();
+        let far = c.project([0.0, 5.0, 0.0], w, h).unwrap();
+        let far2 = c.project([1.0, 5.0, 0.0], w, h).unwrap();
+        assert!(((near2.x - near.x) - (far2.x - far.x)).abs() < 1e-9);
+        assert!((near.x - far.x).abs() < 1e-9 && near.depth < far.depth);
+        assert!((c.world_per_px(1.0, h) - c.world_per_px(1e3, h)).abs() < 1e-15);
+    }
+
+    /// Toggling the projection keeps the apparent size at the target.
+    #[test]
+    fn toggling_projection_preserves_apparent_size_at_target() {
+        let mut c = ortho_cam();
+        c.ortho = false;
+        let (w, h) = (1000.0, 700.0);
+        let (_, right, up) = c.basis();
+        let probe = |c: &Camera3D, d: Vec3| {
+            let a = c.project(c.target, w, h).unwrap();
+            let b = c.project(project::add(c.target, d), w, h).unwrap();
+            (b.x - a.x, b.y - a.y)
+        };
+        let dx = project::scale(right, 0.01);
+        let dy = project::scale(up, 0.01);
+        let (px, _) = probe(&c, dx);
+        let (_, py) = probe(&c, dy);
+        c.ortho = true;
+        let (ox, _) = probe(&c, dx);
+        let (_, oy) = probe(&c, dy);
+        assert!((px - ox).abs() < 1e-6 * px.abs().max(1.0), "{px} vs {ox}");
+        assert!((py - oy).abs() < 1e-6 * py.abs().max(1.0), "{py} vs {oy}");
+        // Target stays at the screen centre in both modes.
+        let t = c.project(c.target, w, h).unwrap();
+        assert!((t.x - w * 0.5).abs() < 1e-9 && (t.y - h * 0.5).abs() < 1e-9);
+        // World-per-pixel at the target agrees too.
+        let wpp_o = c.world_per_px(0.0, h);
+        c.ortho = false;
+        let wpp_p = c.world_per_px(c.distance, h);
+        assert!((wpp_o - wpp_p).abs() < 1e-12 * wpp_p.max(1.0));
+    }
+
+    /// Zooming far in under ortho must not clip geometry in front of the
+    /// target (the projection eye is pulled back).
+    #[test]
+    fn ortho_zoom_in_keeps_near_geometry() {
+        let mut c = ortho_cam();
+        c.distance = 0.5;
+        let (forward, _, _) = c.basis();
+        let front = project::sub(c.target, project::scale(forward, 15.0));
+        let back = project::add(c.target, project::scale(forward, 15.0));
+        assert!(c.project(front, 800.0, 600.0).is_some());
+        assert!(c.project(back, 800.0, 600.0).is_some());
+        c.ortho = false;
+        assert!(
+            c.project(front, 800.0, 600.0).is_none(),
+            "perspective eye is in front"
+        );
+    }
+
+    /// Fit (frame and tight frame) contains every bounding-box corner, in
+    /// both projections and for every preset.
+    #[test]
+    fn fit_contains_bbox_in_both_projections() {
+        let (min, max) = ([-200.0, -12.0, -30.0], [200.0, 12.0, 110.0]);
+        let (w, h) = (1280.0, 760.0);
+        for ortho in [false, true] {
+            for view in StandardView::ALL_SEVEN {
+                for tight in [false, true] {
+                    let mut c = Camera3D {
+                        ortho,
+                        ..Default::default()
+                    };
+                    c.set_view(view);
+                    if tight {
+                        c.frame_tight(min, max, w / h);
+                    } else {
+                        c.frame(min, max);
+                    }
+                    for i in 0..8 {
+                        let p = [
+                            if i & 1 == 0 { min[0] } else { max[0] },
+                            if i & 2 == 0 { min[1] } else { max[1] },
+                            if i & 4 == 0 { min[2] } else { max[2] },
+                        ];
+                        let s = c.project(p, w, h).unwrap_or_else(|| {
+                            panic!("{view:?} ortho={ortho} corner {p:?} clipped")
+                        });
+                        assert!(
+                            (-0.5..=w + 0.5).contains(&s.x) && (-0.5..=h + 0.5).contains(&s.y),
+                            "{view:?} ortho={ortho} tight={tight}: {p:?} -> ({}, {})",
+                            s.x,
+                            s.y
+                        );
+                    }
+                    if tight {
+                        // Tight fit actually fills the view: the projected
+                        // extent reaches the 8 % margin on the limiting axis
+                        // (in perspective the two axes cannot both hit the
+                        // margin at once, because near corners are magnified).
+                        let mut ext: [f64; 4] = [f64::MAX, f64::MIN, f64::MAX, f64::MIN];
+                        for i in 0..8 {
+                            let p = [
+                                if i & 1 == 0 { min[0] } else { max[0] },
+                                if i & 2 == 0 { min[1] } else { max[1] },
+                                if i & 4 == 0 { min[2] } else { max[2] },
+                            ];
+                            let s = c.project(p, w, h).unwrap();
+                            ext = [
+                                ext[0].min(s.x),
+                                ext[1].max(s.x),
+                                ext[2].min(s.y),
+                                ext[3].max(s.y),
+                            ];
+                        }
+                        let fill = ((ext[1] - ext[0]) / w).max((ext[3] - ext[2]) / h);
+                        assert!(fill > 0.6, "{view:?} ortho={ortho}: fill {fill}");
+                        // …and it is tighter than the loose `frame()` fit.
+                        let mut loose = Camera3D {
+                            ortho,
+                            ..Default::default()
+                        };
+                        loose.set_view(view);
+                        loose.frame(min, max);
+                        let mut lext: [f64; 4] = [f64::MAX, f64::MIN, f64::MAX, f64::MIN];
+                        for i in 0..8 {
+                            let p = [
+                                if i & 1 == 0 { min[0] } else { max[0] },
+                                if i & 2 == 0 { min[1] } else { max[1] },
+                                if i & 4 == 0 { min[2] } else { max[2] },
+                            ];
+                            let s = loose.project(p, w, h).unwrap();
+                            lext = [
+                                lext[0].min(s.x),
+                                lext[1].max(s.x),
+                                lext[2].min(s.y),
+                                lext[3].max(s.y),
+                            ];
+                        }
+                        let lfill = ((lext[1] - lext[0]) / w).max((lext[3] - lext[2]) / h);
+                        assert!(
+                            fill > lfill,
+                            "{view:?} ortho={ortho}: tight {fill} not > loose {lfill}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Exact-match test for the active view highlight.
+    #[test]
+    fn is_view_matches_presets_only() {
+        let mut c = Camera3D::default();
+        for v in StandardView::ALL_SEVEN {
+            c.set_view(v);
+            assert!(c.is_view(v));
+            for o in StandardView::ALL_SEVEN {
+                if o != v {
+                    assert!(!c.is_view(o), "{v:?} also matched {o:?}");
+                }
+            }
+        }
+        c.set_view(StandardView::Front);
+        c.orbit(0.01, 0.0);
+        assert!(!c.is_view(StandardView::Front));
+    }
+
+    /// Bottom looks up +Z (eye below the target).
+    #[test]
+    fn bottom_view_looks_up() {
+        let mut c = Camera3D::default();
+        c.set_view(StandardView::Bottom);
+        let (f, _, _) = c.basis();
+        assert!(f[2] > 0.99, "{f:?}");
+        assert!(c.eye()[2] < c.target[2]);
     }
 }

@@ -1,55 +1,47 @@
-//! Testable viewport modules — no GUI dependencies.
+//! The Civil NX GUI (`viewport-poc`): the GUI-free viewport helpers kept
+//! with the app ([`camera`], [`scene`], [`selection`], [`display`],
+//! [`commands`]) plus the GUI settings file ([`persistence`] = the project
+//! file format of `structural-model` + settings / layout).  The binary
+//! (`main.rs`, `ui/`) wires these into an `eframe` app.
 //!
-//! `viewport-poc` is a **3-D frame workbench**: one project owns one
-//! multi-element [`edit_model::EditModel`] (nodes, members with local
-//! reference vectors, elastic links and grounded springs, supports, load
-//! cases and combinations), which is solved by the 3-D frame solver in
-//! `structural-analysis` and rendered by a 3-D viewport.
-//!
-//! The [`camera`], [`scene`], [`selection`], [`display`], [`model`],
-//! [`edit_model`], [`sectiondb`] and [`project`] modules contain all logic
-//! that can be unit-tested without a display.  The binary (`main.rs`) wires
-//! these into an `eframe` app; the `ui` modules are the thin GUI layer.
+//! Crate-restructure round (2026-12): the model, analysis assembly and
+//! project format moved to `structural-model`, code data / checks to
+//! `design-codes`, the section layer to `section-properties::civil` and the
+//! string table to `nx-i18n`.  They are re-exported here under their old
+//! module names, so `viewport_poc::edit_model::…` etc. keep working.
 
-pub mod app_state;
-pub mod auto_combo;
 pub mod camera;
 pub mod commands;
-pub mod custom_section;
-pub mod design;
 pub mod display;
-pub mod edit_history;
-pub mod edit_model;
-pub mod i18n;
-pub mod materials;
-pub mod model;
-pub mod model_bridge;
-pub mod model_check;
+pub mod hover;
 pub mod persistence;
-pub mod project;
 pub mod scene;
-pub mod section_def;
-pub mod sectiondb;
 pub mod selection;
-pub mod units;
+
+pub use structural_model::{
+    app_state, backward, boundary, cable, dynamics, edit_history, edit_model, loads, model, moving,
+    plate, prestress_data, progress, project, properties, psc_design, result_stats, result_view,
+    stage, ucs, units, views, wizards, zup,
+};
+
+/// UI language and string table (crate `nx-i18n`; path kept for the GUI).
+pub use nx_i18n as i18n;
+pub use nx_i18n::trf;
+/// Section layer (crate `section-properties`, module `civil`).
+pub use section_properties::civil::section_def;
+pub use section_properties::civil::solid as section_solid;
 
 pub use app_state::{AppMessage, MessageLevel, Project};
 pub use camera::Camera3D;
-pub use custom_section::{CustomSectionDef, MeshSummary};
 pub use display::ResultDisplayState;
 pub use edit_history::EditHistory;
 pub use edit_model::{
-    EditError, EditMaterial, EditMember, EditModel, EditNode, EditSection, MemberId,
-    MemberPointLoad3D, MemberTemperatureLoad3D, MemberTrapezoidalLoad3D, MemberUniformLoad3D,
+    EditError, EditMember, EditModel, EditNode, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
     NodalLoadSpec, NodeId, SupportSpec,
 };
-pub use i18n::{Lang, install_fonts, t};
-pub use materials::{LibraryMaterial, MaterialCategory, MaterialLibrary};
 pub use scene::ViewportScene;
 pub use section_def::{
     GeometryProperties, MaterialPreset, SectionDef, SectionKind, SectionMaterial, SectionParams,
     SectionResult, TorsionProperties,
 };
-pub use sectiondb::{SectionDb, SectionFamily, SectionProfile};
 pub use selection::SelectionState;
-pub use units::{EnergyUnit, ForceUnit, LengthUnit, TempUnit, UnitSystem};

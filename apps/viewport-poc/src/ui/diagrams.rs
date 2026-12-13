@@ -13,18 +13,6 @@
 //! `y` axis (N, Vy, Mz) or `z` axis (Vz, My); see [`SectionForces3D`] for the
 //! sign convention.  Units are SI (N, N·m).
 //!
-//! # Envelope mode
-//!
-//! When the displayed result is an envelope the scene's diagram set carries its
-//! retained sources (`MemberLoadSet::envelope`).  Both bounds are then sampled
-//! **per position** with
-//! [`envelope_diagram`](viewport_poc::scene::envelope_diagram):
-//! `upper(x) = max_k f_k(x)`, `lower(x) = min_k f_k(x)`.  The `max` bound uses
-//! the component colour and the usual width; the `min` bound is dimmer and
-//! thinner, and the legend/peak labels say `max` / `min`.  Drawing the whole
-//! curve of the source that governs at an end would be *below* the true
-//! envelope mid-span, so it is never done.
-//!
 //! # Painter vs. GPU
 //!
 //! [`compute`] turns the samples into world-space line segments + label
@@ -38,11 +26,13 @@ use egui;
 use structural_analysis::FrameAnalysisResult3D;
 use viewport_poc::camera::Camera3D;
 use viewport_poc::display::{ResultDisplayState, fmt_eng};
-use viewport_poc::scene::{DiagramComponent, SectionForces3D, ViewportScene, envelope_diagram};
+use viewport_poc::scene::{SectionForces3D, ViewportScene};
 use viewport_poc::selection::SelectionState;
+use viewport_poc::units::{Quantity, UnitSystem};
 
 use super::theme::ViewportPalette;
 use crate::ViewportApp;
+use viewport_poc::trf;
 
 /// Samples per member along its length.
 const SAMPLES: usize = 21;
@@ -53,8 +43,6 @@ const AMP_FRACTION: f64 = 0.30;
 
 /// Polyline / hatching stroke width (px) — mirror of the painter values.
 const POLYLINE_W: f32 = 2.0;
-/// The `min` bound of an envelope is drawn thinner than the `max` bound.
-const LOWER_POLYLINE_W: f32 = 1.25;
 const HATCH_W: f32 = 1.0;
 const BASELINE_W: f32 = 1.0;
 
@@ -90,6 +78,10 @@ impl Comp {
         }
     }
 
+    fn is_moment(self) -> bool {
+        matches!(self, Comp::Mz | Comp::My)
+    }
+
     fn label(self) -> &'static str {
         match self {
             Comp::N => "N",
@@ -123,24 +115,6 @@ impl Comp {
             _ => 1,
         }
     }
-
-    /// The scene-level component this overlay curve reports.
-    fn diagram_component(self) -> DiagramComponent {
-        match self {
-            Comp::N => DiagramComponent::N,
-            Comp::Vy => DiagramComponent::Vy,
-            Comp::Vz => DiagramComponent::Vz,
-            Comp::Mz => DiagramComponent::Mz,
-            Comp::My => DiagramComponent::My,
-        }
-    }
-}
-
-/// Colour of the `min` bound: the component colour dimmed toward the neutral
-/// baseline colour, so the two bounds of an envelope stay distinguishable.
-fn lower_rgb(rgb: [u8; 3]) -> [u8; 3] {
-    let mix = |v: u8, n: u8| -> u8 { ((v as u16 * 55 + n as u16 * 45) / 100) as u8 };
-    [mix(rgb[0], 128), mix(rgb[1], 128), mix(rgb[2], 128)]
 }
 
 /// Per-member sampled geometry + forces for drawing.
@@ -150,17 +124,7 @@ struct MemberDiagram {
     length: f64,
     axes: ([f64; 3], [f64; 3], [f64; 3]),
     xs: Vec<f64>,
-    /// Single-result mode: one force triple per `xs` entry.
     forces: Vec<SectionForces3D>,
-    /// Envelope mode: one `(upper, lower)` pair per active component, each
-    /// parallel to `xs`.  Empty in single-result mode.
-    bounds: Vec<ComponentBounds>,
-}
-
-/// The two per-position bounds of one envelope component.
-struct ComponentBounds {
-    upper: Vec<f64>,
-    lower: Vec<f64>,
 }
 
 /// Peak absolute value of each component across all drawn members.
@@ -180,18 +144,6 @@ impl Peaks {
         self.vz = self.vz.max(f.vz.abs());
         self.mz = self.mz.max(f.mz.abs());
         self.my = self.my.max(f.my.abs());
-    }
-
-    /// Fold one value of a single component (used by the envelope bounds).
-    fn update_value(&mut self, c: Comp, value: f64) {
-        let slot = match c {
-            Comp::N => &mut self.n,
-            Comp::Vy => &mut self.vy,
-            Comp::Vz => &mut self.vz,
-            Comp::Mz => &mut self.mz,
-            Comp::My => &mut self.my,
-        };
-        *slot = slot.max(value.abs());
     }
 
     fn get(&self, c: Comp) -> f64 {
@@ -216,15 +168,22 @@ pub(crate) struct DiagramLine {
 /// A world-space anchor for a painter peak-value label.
 pub(crate) struct DiagramLabel {
     pub pos: [f64; 3],
-    pub text: String,
+    /// Component name (`"N"`, `"My"`, …).
+    pub name: &'static str,
+    /// Peak value in SI (N or N·m); converted to display units when painted.
+    pub value: f64,
+    /// `true` for a moment component (N·m), `false` for a force (N).
+    pub moment: bool,
     pub color: [u8; 3],
 }
 
 /// One legend row: component label, colour, and its peak value.
 pub(crate) struct DiagramLegendRow {
-    pub label: String,
+    pub label: &'static str,
     pub color: [u8; 3],
+    /// Peak magnitude in SI (N or N·m).
     pub peak: f64,
+    pub moment: bool,
 }
 
 /// Fully-computed diagram overlay in world space, shared by both renderers.
@@ -264,7 +223,7 @@ pub(crate) fn compute(
                 scene
                     .member_ids
                     .get(mi)
-                    .is_none_or(|&id| !display.is_member_hidden(id))
+                    .map_or(true, |&id| !display.is_member_hidden(id))
             })
             .collect()
     } else {
@@ -284,33 +243,9 @@ pub(crate) fn compute(
         return None;
     }
 
-    // Active components.  Chosen before sampling so an envelope only evaluates
-    // the components it will actually draw.
-    let mut comps: Vec<Comp> = Vec::new();
-    if display.diagram_axial {
-        comps.push(Comp::N);
-    }
-    if display.diagram_shear {
-        comps.push(Comp::Vy);
-        comps.push(Comp::Vz);
-    }
-    if display.diagram_moment {
-        comps.push(Comp::Mz);
-        comps.push(Comp::My);
-    }
-    if comps.is_empty() {
-        return None;
-    }
-
-    // Envelope mode: the scene's sampler set carries the retained sources, so
-    // both per-position bounds are drawn instead of one governing curve.
-    let envelope = scene.diagram_loads().envelope().cloned();
-    let is_envelope = envelope.is_some();
-
     // First pass: sample forces and accumulate per-component peaks.
     let mut data: Vec<MemberDiagram> = Vec::new();
     let mut peaks = Peaks::default();
-    let mut lower_peaks = Peaks::default();
     for &mi in &members {
         let Some((ni, nj)) = scene.member_nodes.get(mi).copied() else {
             continue;
@@ -326,64 +261,11 @@ pub(crate) fn compute(
         let Some(axes) = scene.member_local_axes(mi) else {
             continue;
         };
-
-        if let Some(env) = &envelope {
-            let mut xs: Vec<f64> = Vec::new();
-            let mut bounds: Vec<ComponentBounds> = Vec::with_capacity(comps.len());
-            let mut ok = true;
-            for &c in &comps {
-                let samples =
-                    match envelope_diagram(&env.sources, mi, c.diagram_component(), SAMPLES) {
-                        Ok(samples) if samples.len() >= 2 => samples,
-                        // A source that cannot be sampled draws nothing rather
-                        // than a misleading partial bound.
-                        _ => {
-                            ok = false;
-                            break;
-                        }
-                    };
-                if xs.is_empty() {
-                    xs = samples
-                        .iter()
-                        .map(|s| (s.x / length).clamp(0.0, 1.0))
-                        .collect();
-                }
-                let mut upper = Vec::with_capacity(samples.len());
-                let mut lower = Vec::with_capacity(samples.len());
-                for s in &samples {
-                    if !s.upper.is_finite() || !s.lower.is_finite() {
-                        ok = false;
-                        break;
-                    }
-                    peaks.update_value(c, s.upper);
-                    lower_peaks.update_value(c, s.lower);
-                    upper.push(s.upper);
-                    lower.push(s.lower);
-                }
-                if !ok {
-                    break;
-                }
-                bounds.push(ComponentBounds { upper, lower });
-            }
-            if ok && !bounds.is_empty() {
-                data.push(MemberDiagram {
-                    pi,
-                    pj,
-                    length,
-                    axes,
-                    xs,
-                    forces: Vec::new(),
-                    bounds,
-                });
-            }
-            continue;
-        }
-
         let mut xs = Vec::with_capacity(SAMPLES);
         let mut forces = Vec::with_capacity(SAMPLES);
         for s in 0..SAMPLES {
             let xi = s as f64 / (SAMPLES - 1) as f64;
-            let Some(f) = scene.member_section_forces(mi, xi, result) else {
+            let Some(f) = scene.member_section_forces_closed(mi, xi, result) else {
                 continue;
             };
             if !f.max_abs().is_finite() {
@@ -401,11 +283,27 @@ pub(crate) fn compute(
                 axes,
                 xs,
                 forces,
-                bounds: Vec::new(),
             });
         }
     }
     if data.is_empty() {
+        return None;
+    }
+
+    // Active components.
+    let mut comps: Vec<Comp> = Vec::new();
+    if display.diagram_axial {
+        comps.push(Comp::N);
+    }
+    if display.diagram_shear {
+        comps.push(Comp::Vy);
+        comps.push(Comp::Vz);
+    }
+    if display.diagram_moment {
+        comps.push(Comp::Mz);
+        comps.push(Comp::My);
+    }
+    if comps.is_empty() {
         return None;
     }
 
@@ -421,44 +319,27 @@ pub(crate) fn compute(
             width: BASELINE_W,
         });
         let amp = AMP_FRACTION * m.length * display.diagram_scale;
-        for (ci, &c) in comps.iter().enumerate() {
+        for &c in &comps {
             let dir = if c.offset_axis() == 2 {
                 m.axes.2
             } else {
                 m.axes.1
             };
             let rgb = c.rgb();
-            // One scale for both bounds so `max` and `min` are comparable.
-            let scale_peak = if is_envelope {
-                peaks.get(c).max(lower_peaks.get(c))
-            } else {
-                peaks.get(c)
-            };
-            let inv_peak = if scale_peak > 0.0 {
-                1.0 / scale_peak
-            } else {
-                0.0
+            let inv_peak = {
+                let p = peaks.get(c);
+                if p > 0.0 { 1.0 / p } else { 0.0 }
             };
 
-            let (upper_values, lower_values): (Vec<f64>, Option<Vec<f64>>) = if m.bounds.is_empty()
-            {
-                (m.forces.iter().map(|f| c.value(f)).collect(), None)
-            } else {
-                (m.bounds[ci].upper.clone(), Some(m.bounds[ci].lower.clone()))
-            };
-
-            // Offset polyline, remembering the extreme sample.
+            // Offset polyline, remembering the peak sample.
             let mut bases: Vec<[f64; 3]> = Vec::with_capacity(m.xs.len());
             let mut tips: Vec<[f64; 3]> = Vec::with_capacity(m.xs.len());
             let mut peak_idx = 0usize;
-            let mut peak_key = f64::NEG_INFINITY;
+            let mut peak_abs = -1.0_f64;
             for (k, &xi) in m.xs.iter().enumerate() {
-                let value = upper_values[k];
-                // Single results label the largest magnitude; an envelope's
-                // upper bound is labelled at its maximum value.
-                let key = if is_envelope { value } else { value.abs() };
-                if key > peak_key {
-                    peak_key = key;
+                let value = c.value(&m.forces[k]);
+                if value.abs() > peak_abs {
+                    peak_abs = value.abs();
                     peak_idx = k;
                 }
                 let offset = value * inv_peak * amp;
@@ -472,7 +353,7 @@ pub(crate) fn compute(
                 tips.push(tip);
             }
 
-            // Hatching from baseline to the upper offset curve.
+            // Hatching from baseline to the offset curve.
             for k in (0..tips.len()).step_by(HATCH_STEP.max(1)) {
                 lines.push(DiagramLine {
                     a: bases[k],
@@ -493,83 +374,24 @@ pub(crate) fn compute(
             if peaks.get(c) > 0.0 {
                 labels.push(DiagramLabel {
                     pos: tips[peak_idx],
-                    text: if is_envelope {
-                        format!("{} max={}", c.label(), fmt_eng(upper_values[peak_idx]))
-                    } else {
-                        format!("{}={}", c.label(), fmt_eng(upper_values[peak_idx]))
-                    },
+                    name: c.label(),
+                    value: c.value(&m.forces[peak_idx]),
+                    moment: c.is_moment(),
                     color: rgb,
                 });
-            }
-
-            if let Some(lower_values) = &lower_values {
-                // The `min` bound: same geometry, dimmer/thinner, no hatching
-                // (the hatching already marks the diagram area).
-                let lower_col = lower_rgb(rgb);
-                let mut lower_tips: Vec<[f64; 3]> = Vec::with_capacity(m.xs.len());
-                let mut min_idx = 0usize;
-                let mut min_value = f64::INFINITY;
-                for (k, &xi) in m.xs.iter().enumerate() {
-                    let value = lower_values[k];
-                    if value < min_value {
-                        min_value = value;
-                        min_idx = k;
-                    }
-                    let offset = value * inv_peak * amp;
-                    let base = lerp(m.pi, m.pj, xi);
-                    lower_tips.push([
-                        base[0] + dir[0] * offset,
-                        base[1] + dir[1] * offset,
-                        base[2] + dir[2] * offset,
-                    ]);
-                }
-                for k in 1..lower_tips.len() {
-                    lines.push(DiagramLine {
-                        a: lower_tips[k - 1],
-                        b: lower_tips[k],
-                        color: lower_col,
-                        width: LOWER_POLYLINE_W,
-                    });
-                }
-                if lower_peaks.get(c) > 0.0 {
-                    labels.push(DiagramLabel {
-                        pos: lower_tips[min_idx],
-                        text: format!("{} min={}", c.label(), fmt_eng(min_value)),
-                        color: lower_col,
-                    });
-                }
             }
         }
     }
 
-    let legend = if is_envelope {
-        comps
-            .iter()
-            .flat_map(|&c| {
-                [
-                    DiagramLegendRow {
-                        label: format!("{} max", c.label()),
-                        color: c.rgb(),
-                        peak: peaks.get(c),
-                    },
-                    DiagramLegendRow {
-                        label: format!("{} min", c.label()),
-                        color: lower_rgb(c.rgb()),
-                        peak: lower_peaks.get(c),
-                    },
-                ]
-            })
-            .collect()
-    } else {
-        comps
-            .iter()
-            .map(|&c| DiagramLegendRow {
-                label: c.label().to_string(),
-                color: c.rgb(),
-                peak: peaks.get(c),
-            })
-            .collect()
-    };
+    let legend = comps
+        .iter()
+        .map(|&c| DiagramLegendRow {
+            label: c.label(),
+            color: c.rgb(),
+            peak: peaks.get(c),
+            moment: c.is_moment(),
+        })
+        .collect();
 
     Some(Diagrams {
         lines,
@@ -606,8 +428,15 @@ pub fn show_diagrams(
             painter.line_segment([a, b], egui::Stroke::new(l.width, col));
         }
     }
-    paint_labels(&app.camera, &d, w, h, rect, painter);
-    draw_legend(painter, rect, &d, ViewportPalette::for_theme(app.dark_mode));
+    let units = app.display_units();
+    paint_labels(&app.camera, &d, w, h, rect, painter, units);
+    draw_legend(
+        painter,
+        rect,
+        &d,
+        ViewportPalette::for_theme(app.dark_mode),
+        units,
+    );
 }
 
 /// Painter-only companion used in GPU mode: the 3-D strips are drawn by the
@@ -618,19 +447,44 @@ pub fn show_diagram_labels(
     rect: egui::Rect,
     painter: &egui::Painter,
 ) {
+    if !app.display.show_diagrams {
+        return;
+    }
     let Some(result) = app.analysis_result() else {
         return;
     };
-    let Some(d) = compute(scene, &app.display, result, app.selection) else {
-        return;
+    // Reuse the diagrams the geometry cache sampled for this frame's GPU
+    // strips (re-sampling every member each frame cost ~0.3 s on a
+    // 5000-node mesh); fall back to sampling when the cache has none.
+    let cached = app.geom_cache.diagrams();
+    let owned;
+    let d: &Diagrams = match cached.as_deref() {
+        Some(d) => d,
+        None => {
+            let Some(c) = compute(scene, &app.display, result, app.selection) else {
+                return;
+            };
+            owned = c;
+            &owned
+        }
     };
     let (w, h) = (rect.width() as f64, rect.height() as f64);
     if w < 10.0 || h < 10.0 {
         return;
     }
-    paint_labels(&app.camera, &d, w, h, rect, painter);
-    draw_legend(painter, rect, &d, ViewportPalette::for_theme(app.dark_mode));
+    let units = app.display_units();
+    paint_labels(&app.camera, d, w, h, rect, painter, units);
+    draw_legend(
+        painter,
+        rect,
+        d,
+        ViewportPalette::for_theme(app.dark_mode),
+        units,
+    );
 }
+
+/// Most peak-value labels queued per frame (largest |value| first).
+const MAX_PEAK_LABELS: usize = 400;
 
 /// Paint the projected peak-value labels.
 fn paint_labels(
@@ -640,17 +494,41 @@ fn paint_labels(
     h: f64,
     rect: egui::Rect,
     painter: &egui::Painter,
+    units: UnitSystem,
 ) {
-    for lb in &d.labels {
-        if let Some(p) = project(cam, lb.pos, w, h, rect) {
-            painter.text(
-                p + egui::vec2(4.0, -4.0),
-                egui::Align2::LEFT_BOTTOM,
-                &lb.text,
-                egui::FontId::proportional(10.0),
-                egui::Color32::from_rgb(lb.color[0], lb.color[1], lb.color[2]),
-            );
-        }
+    // Dense models (thousands of members) would queue one label per member
+    // and component every frame; only labels inside the view can be placed,
+    // and of those the overlap avoidance keeps a few hundred at most — so
+    // keep the largest |values| up to that budget before formatting.
+    let mut visible: Vec<(egui::Pos2, &DiagramLabel)> = d
+        .labels
+        .iter()
+        .filter_map(|lb| {
+            project(cam, lb.pos, w, h, rect)
+                .filter(|p| rect.contains(*p))
+                .map(|p| (p, lb))
+        })
+        .collect();
+    if visible.len() > MAX_PEAK_LABELS {
+        visible.select_nth_unstable_by(MAX_PEAK_LABELS, |a, b| {
+            b.1.value.abs().total_cmp(&a.1.value.abs())
+        });
+        visible.truncate(MAX_PEAK_LABELS);
+    }
+    for (p, lb) in visible {
+        super::labels::text(
+            painter,
+            p + egui::vec2(4.0, -4.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!(
+                "{}={}",
+                lb.name,
+                fmt_eng(units.to_display(quantity(lb.moment), lb.value))
+            ),
+            egui::FontId::proportional(10.0),
+            egui::Color32::from_rgb(lb.color[0], lb.color[1], lb.color[2]),
+            super::labels::PRIO_NAME,
+        );
     }
 }
 
@@ -659,7 +537,13 @@ fn paint_labels(
 /// The box fill / border / text come from the active theme's
 /// [`ViewportPalette`], so the legend reads correctly on both the dark and
 /// the light canvas (Phase P7-3).
-fn draw_legend(painter: &egui::Painter, rect: egui::Rect, d: &Diagrams, pal: ViewportPalette) {
+fn draw_legend(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    d: &Diagrams,
+    pal: ViewportPalette,
+    units: UnitSystem,
+) {
     if d.legend.is_empty() {
         return;
     }
@@ -678,13 +562,14 @@ fn draw_legend(painter: &egui::Painter, rect: egui::Rect, d: &Diagrams, pal: Vie
         egui::Rect::from_min_size(origin, egui::vec2(width, height)),
         4.0,
         egui::Stroke::new(1.0_f32, pal.legend_border),
+        egui::StrokeKind::Inside,
     );
 
     let mut y = origin.y + pad * 0.5;
     painter.text(
         egui::pos2(origin.x + pad, y),
         egui::Align2::LEFT_TOP,
-        format!("Force diagrams (x{:.2})", d.scale),
+        trf!("Force diagrams (x{:.2})", "内力图 (x{:.2})", d.scale),
         egui::FontId::proportional(11.0),
         pal.label,
     );
@@ -702,7 +587,12 @@ fn draw_legend(painter: &egui::Painter, rect: egui::Rect, d: &Diagrams, pal: Vie
         painter.text(
             egui::pos2(origin.x + pad + swatch + 6.0, y),
             egui::Align2::LEFT_TOP,
-            format!("{}  peak {}", row.label, fmt_eng(row.peak)),
+            trf!(
+                "{}  peak {}",
+                "{}  峰值 {}",
+                row.label,
+                fmt_eng(units.to_display(quantity(row.moment), row.peak))
+            ),
             egui::FontId::proportional(10.0),
             pal.label,
         );
@@ -711,10 +601,24 @@ fn draw_legend(painter: &egui::Painter, rect: egui::Rect, d: &Diagrams, pal: Vie
     painter.text(
         egui::pos2(origin.x + pad, y),
         egui::Align2::LEFT_TOP,
-        "local axes; N, N\u{00b7}m",
+        trf!(
+            "local axes; {}, {}",
+            "局部坐标轴；{}，{}",
+            units.label(Quantity::Force),
+            units.label(Quantity::Moment)
+        ),
         egui::FontId::proportional(9.0),
         pal.help,
     );
+}
+
+/// Display quantity of a force-diagram value.
+fn quantity(moment: bool) -> Quantity {
+    if moment {
+        Quantity::Moment
+    } else {
+        Quantity::Force
+    }
 }
 
 /// Project a world point to screen space, or `None` if not visible.
@@ -735,11 +639,7 @@ fn lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
-    use viewport_poc::edit_model::{
-        EditModel, LoadCaseId, MemberId, MemberUniformLoad3D, NodalLoadSpec,
-    };
-    use viewport_poc::scene::{EnvelopeDiagramData, EnvelopeDiagramSource, MemberLoadSet};
+    use viewport_poc::edit_model::{EditModel, MemberId, NodalLoadSpec};
 
     /// Two collinear members (N0–N1–N2): fixed at N0, loaded at N2.
     fn solved_two_member() -> (ViewportScene, FrameAnalysisResult3D, [MemberId; 2]) {
@@ -804,72 +704,5 @@ mod tests {
         display.hide_member(m0);
         display.hide_member(m1);
         assert!(compute(&scene, &display, &res, SelectionState::None).is_none());
-    }
-
-    /// Envelope mode draws **two** curves per active component and labels them
-    /// `max` / `min` in the legend — the renderer consumes the per-position
-    /// sampler rather than one governing curve.
-    #[test]
-    fn envelope_mode_draws_both_bounds() {
-        // Cantilever with two UDL sources of different magnitude: the larger
-        // load governs the minimum everywhere, the smaller the maximum.
-        let mut m = EditModel::new();
-        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
-        let b = m.add_node(6.0, 0.0, 0.0).unwrap();
-        let mem = m.add_member(a, b).unwrap();
-        m.fix_node(a).unwrap();
-        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -1000.0, 0.0))
-            .unwrap();
-        let heavy = m.add_load_case("HEAVY").unwrap();
-        m.set_active_case(heavy).unwrap();
-        m.set_member_uniform_load(mem, MemberUniformLoad3D::new(0.0, -3000.0, 0.0))
-            .unwrap();
-
-        let source = |case: LoadCaseId, index: usize| {
-            let result = m.to_frame_model_for_case(case).unwrap().solve().unwrap();
-            EnvelopeDiagramSource {
-                index,
-                name: format!("S{index}"),
-                result,
-                loads: MemberLoadSet::from_case(&m, case),
-            }
-        };
-        let light = source(LoadCaseId(0), 0);
-        let shown = light.result.clone();
-        let data = Arc::new(EnvelopeDiagramData {
-            sources: vec![light, source(heavy, 1)],
-        });
-
-        let mut scene = ViewportScene::from_edit_model(&m);
-        scene.set_diagram_loads(MemberLoadSet::from_envelope(data));
-
-        let mut display = ResultDisplayState::default();
-        display.show_diagrams = true;
-        display.diagram_moment = true;
-        display.diagram_axial = false;
-        display.diagram_shear = false;
-
-        let d = compute(&scene, &display, &shown, SelectionState::Member(mem))
-            .expect("an envelope with retained sources draws");
-        assert!(
-            d.labels.iter().any(|l| l.text.starts_with("Mz max=")),
-            "labels: {:?}",
-            d.labels.iter().map(|l| &l.text).collect::<Vec<_>>()
-        );
-        assert!(d.labels.iter().any(|l| l.text.starts_with("Mz min=")));
-        assert!(d.legend.iter().any(|r| r.label == "Mz max"));
-        assert!(d.legend.iter().any(|r| r.label == "Mz min"));
-        // The min bound is drawn in its own (dimmed) colour.
-        let lower = lower_rgb(Comp::Mz.rgb());
-        assert!(d.lines.iter().any(|l| l.color == lower));
-        // Both bounds use one scale: the min peak (54 000 N·m) is larger, so
-        // the legend reports it.
-        let min_peak = d
-            .legend
-            .iter()
-            .find(|r| r.label == "Mz min")
-            .map(|r| r.peak)
-            .unwrap();
-        assert!((min_peak - 54_000.0).abs() < 1e-6, "min peak {min_peak}");
     }
 }

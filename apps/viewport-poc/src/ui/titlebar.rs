@@ -1,36 +1,22 @@
-//! Custom window chrome and the single top toolbar.
+//! Compact title bar plus the custom window chrome for the undecorated window.
 //!
 //! The OS window decoration is disabled (`with_decorations(false)` in
-//! `main.rs`), so this module draws the one top bar that replaces the native
-//! title bar **and** the former menu / module-strip rows:
+//! `main.rs`), so this module draws everything the native title bar used to
+//! provide:
 //!
 //! * the **project name**, with a dirty marker (`●`) when there are unsaved
 //!   changes (an empty project reads "Untitled");
-//! * the **application menus** (File / Edit / View / **Modules** /
-//!   Boundary / Analysis / Help) — the Modules menu carries the work-module
-//!   switcher, so there is no separate module strip;
 //! * **panel visibility toggles** for the left Project panel, the right panel
 //!   and the bottom Output dock, each highlighting the panel's current state;
 //! * **window controls** at the far right — minimize, maximize/restore and
-//!   close — drawn with the same line-art glyphs as the rest of the chrome.
-//!
-//! The empty area between them is the **title-bar drag surface**: pressing it
-//! moves the window (`ViewportCommand::StartDrag`) and double-clicking it
-//! toggles maximize.  The **custom resize grips** ([`show_resize_grips`]) are
-//! thin hit zones along the window's outer edges and corners which start a
-//! native resize (`ViewportCommand::BeginResize`); the north (top) grip is
-//! **split around the bar's controls** so a press on any control's top
-//! pixels still reaches the control instead of starting a resize.
-//!
-//! The bar is drawn in one row, left to right:
-//!
-//! ```text
-//! project name | File Edit View Modules Boundary Analysis Help |
-//! panel toggles | window controls
-//! ```
-//!
-//! The panel toggles replaced the duplicated View-menu checkboxes — one
-//! control each, not two.
+//!   close — drawn with the same line-art glyphs as the rest of the chrome;
+//! * the **title-bar drag surface**: pressing the empty area moves the window
+//!   (`ViewportCommand::StartDrag`) and double-clicking it toggles maximize;
+//! * the **custom resize grips** ([`show_resize_grips`]) — a few thin hit
+//!   zones along the window's outer edges and corners, which start a native
+//!   resize (`ViewportCommand::BeginResize`).  The north (top) grip is
+//!   **split around the title-bar controls** so a press on any control's top
+//!   pixels still reaches the control instead of starting a resize.
 //!
 //! All of this is pure view state: toggling a panel, moving the window or
 //! resizing it never touches the model, the selection or the analysis.  The
@@ -40,9 +26,9 @@
 use egui;
 
 use super::icons;
-use super::menu;
 use super::theme::{self, TextPalette};
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
 
 /// Thickness of the custom resize-grip band at the window edge (points).
 ///
@@ -52,13 +38,14 @@ use crate::ViewportApp;
 const RESIZE_BAND: f32 = 5.0;
 
 /// Draw the title bar.
-pub fn show_title_bar(app: &mut ViewportApp, ctx: &egui::Context) {
+pub fn show_title_bar(app: &mut ViewportApp, root: &mut egui::Ui) {
+    let ctx = &root.ctx().clone();
     // Rects of every interactive control drawn on the bar this frame.  They are
     // published *after* the panel is laid out so [`show_resize_grips`] can keep
     // the north (top) resize band off them — a press on a control's top pixels
     // must press the control, never start a resize.
     let mut controls: Vec<egui::Rect> = Vec::new();
-    egui::TopBottomPanel::top("title_bar").show(ctx, |ui| {
+    egui::Panel::top("title_bar").show(root, |ui| {
         // The whole bar is a drag / double-click region.  It is registered
         // *before* the controls so the buttons (added later) win the hit-test
         // wherever they overlap: egui resolves overlapping widgets to the
@@ -67,7 +54,7 @@ pub fn show_title_bar(app: &mut ViewportApp, ctx: &egui::Context) {
         let bar_rect = ui.max_rect();
         let drag = ui.interact(
             bar_rect,
-            ui.id().with("title_bar_drag"),
+            ui.scope_id().with("title_bar_drag"),
             egui::Sense::click(),
         );
         if drag.double_clicked() {
@@ -80,13 +67,10 @@ pub fn show_title_bar(app: &mut ViewportApp, ctx: &egui::Context) {
         }
 
         ui.horizontal(|ui| {
-            // Left: project name, then the menu bar (the Modules menu holds
-            // the work-module switcher — no separate tab strip).
             project_title(app, ui);
-            menu::menus_inline(app, ui, ctx);
-            // Right group, left-to-right: panel toggles, window controls.
-            // Added right-to-left so the window controls sit at the far right.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Added first in the right-to-left layout → right-most, so the
+                // controls sit at the far right, after the panel toggles.
                 controls.extend(window_controls(ctx, ui));
                 controls.extend(panel_toggles(app, ui));
             });
@@ -105,8 +89,8 @@ fn project_title(app: &ViewportApp, ui: &mut egui::Ui) {
     };
     ui.label(theme::header(name));
     if app.is_dirty() {
-        ui.label(theme::header("\u{25cf}").color(text.stale))
-            .on_hover_text("Unsaved changes");
+        ui.label(theme::header(tr("\u{25cf}")).color(text.stale))
+            .on_hover_text(tr("Unsaved changes"));
     }
 }
 
@@ -219,7 +203,7 @@ pub fn maximize_icon(maximized: bool) -> icons::IconFn {
 /// control geometry between them without widening [`ViewportApp`] (whose shape
 /// is frozen by `ui/actions.rs`).  Kept in egui memory only — never persisted.
 fn control_rects_id() -> egui::Id {
-    egui::Id::new("title_bar_control_rects")
+    egui::Id::unique("title_bar_control_rects")
 }
 
 /// Record the title-bar control rects drawn this frame.
@@ -407,7 +391,7 @@ pub fn show_resize_grips(ctx: &egui::Context, dark_mode: bool) {
     if is_maximized(ctx) {
         return;
     }
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let occupied = control_rects(ctx);
     // The grips (north edge split around the controls) are the single source of
     // truth for both the hit-test and the widgets that own the press.
@@ -418,7 +402,7 @@ pub fn show_resize_grips(ctx: &egui::Context, dark_mode: bool) {
     if let Some(dir) = hovered {
         ctx.set_cursor_icon(cursor_for(dir));
     }
-    egui::Area::new(egui::Id::new("window_resize_grips"))
+    egui::Area::new(egui::Id::unique("window_resize_grips"))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .movable(false)
@@ -427,7 +411,7 @@ pub fn show_resize_grips(ctx: &egui::Context, dark_mode: bool) {
             for (index, (dir, rect)) in grips.into_iter().enumerate() {
                 let response = ui.interact(
                     rect,
-                    egui::Id::new(("window_resize_grip", index)),
+                    egui::Id::unique(("window_resize_grip", index)),
                     egui::Sense::click(),
                 );
                 if hovered == Some(dir) && response.hovered() {
@@ -846,47 +830,5 @@ mod tests {
         assert_eq!(cursor_for(D::NorthWest), egui::CursorIcon::ResizeNorthWest);
         assert_eq!(cursor_for(D::SouthEast), egui::CursorIcon::ResizeSouthEast);
         assert_eq!(cursor_for(D::SouthWest), egui::CursorIcon::ResizeSouthWest);
-    }
-
-    use super::super::module::WorkModule;
-
-    /// The single top bar draws project name, menus (incl. the Modules menu),
-    /// panel toggles and window controls in one row, publishes their rects for
-    /// the north resize band, and leaves the app's view state untouched.
-    #[test]
-    fn top_bar_draws_one_row_and_keeps_state() {
-        use viewport_poc::edit_model::EditModel;
-        use viewport_poc::persistence;
-
-        let mut app = ViewportApp::new(
-            persistence::AppSettings::default(),
-            std::path::PathBuf::from("unused-settings.json"),
-            None,
-        );
-        app.project.load_model("test".to_string(), EditModel::new());
-        app.rebuild_scene();
-
-        let ctx = egui::Context::default();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::pos2(0.0, 0.0),
-                egui::vec2(1280.0, 800.0),
-            )),
-            ..Default::default()
-        };
-        let _ = ctx.run(input, |ctx| {
-            show_title_bar(&mut app, ctx);
-        });
-
-        // Panel toggles (3) + window controls (3) are published for the
-        // north resize band; the menus live in the left-hand section.
-        let rects = control_rects(&ctx);
-        assert_eq!(rects.len(), 6, "panel toggles + window controls");
-
-        // Pure view state: nothing above changed the panels or the model.
-        assert!(!app.left_panel_collapsed);
-        assert!(!app.inspector_collapsed);
-        assert!(!app.bottom_dock_collapsed);
-        assert_eq!(app.module, WorkModule::Model);
     }
 }

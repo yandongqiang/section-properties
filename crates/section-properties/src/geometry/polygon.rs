@@ -555,6 +555,13 @@ impl Polygon {
         inside
     }
 
+    /// Whether `point` lies on one of the polygon's edges (within the same
+    /// tolerance [`Polygon::contains_point`] uses for its edge test).
+    pub fn point_on_boundary(&self, point: Point) -> bool {
+        let n = self.vertices.len();
+        (0..n).any(|i| point_on_segment(point, self.vertices[i], self.vertices[(i + 1) % n]))
+    }
+
     /// Calculate the perimeter of the polygon.
     pub fn perimeter(&self) -> f64 {
         let mut sum = 0.0;

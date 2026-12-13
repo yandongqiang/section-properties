@@ -1,0 +1,260 @@
+//! Civil NX P4: boundary data (springs, links, end offsets, node local
+//! axes) and the tapered-member hand-off to the solver.
+
+use std::collections::HashMap;
+
+use structural_analysis::{FrameModel3D, FrameSection3D, Link3D, Taper3D, TaperVariation};
+
+use super::{EditError, EditMember, EditModel, NodeId};
+use crate::boundary::BoundaryData;
+use crate::properties::{self, SectionShape, Variation};
+
+fn op(msg: impl Into<String>) -> EditError {
+    EditError::InvalidOperation(msg.into())
+}
+
+fn build(e: structural_analysis::FemError) -> EditError {
+    EditError::FrameModelBuild(format!("{e}"))
+}
+
+fn variation(v: Variation) -> TaperVariation {
+    match v {
+        Variation::Linear => TaperVariation::Linear,
+        Variation::Parabolic => TaperVariation::Parabolic,
+        Variation::Cubic => TaperVariation::Cubic,
+    }
+}
+
+impl EditModel {
+    /// Boundary-tab data.
+    pub fn boundary(&self) -> &BoundaryData {
+        &self.boundary
+    }
+
+    /// Replace the boundary data (validated; one revision bump).
+    pub fn set_boundary(&mut self, data: BoundaryData) -> Result<(), EditError> {
+        self.validate_boundary(&data)?;
+        if data != self.boundary {
+            self.boundary = data;
+            self.bump_revision();
+        }
+        Ok(())
+    }
+
+    /// Edit the boundary data in place (validated; rolled back on error).
+    pub fn edit_boundary(&mut self, f: impl FnOnce(&mut BoundaryData)) -> Result<(), EditError> {
+        let mut d = self.boundary.clone();
+        f(&mut d);
+        self.set_boundary(d)
+    }
+
+    /// Restore the boundary data (deserialization).  No revision bump.
+    pub fn set_boundary_parts(&mut self, data: BoundaryData) {
+        self.boundary = data;
+    }
+
+    /// Validate boundary data against this model's nodes / members.
+    pub fn validate_boundary(&self, data: &BoundaryData) -> Result<(), EditError> {
+        let nodes: Vec<u32> = self.nodes.iter().map(|n| n.id.0).collect();
+        let members: Vec<u32> = self.members.iter().map(|m| m.id.0).collect();
+        data.validate(&nodes, &members).map_err(op)?;
+        for o in &data.end_offsets {
+            let m = self
+                .members
+                .iter()
+                .find(|m| m.id.0 == o.member)
+                .ok_or_else(|| op("element missing"))?;
+            let (pi, pj) = self.member_points(m)?;
+            let len = (0..3).map(|k| (pj[k] - pi[k]).powi(2)).sum::<f64>().sqrt();
+            let (a, b) = o.lengths(pi, pj);
+            if a + b >= 0.99 * len {
+                return Err(op(format!(
+                    "element {}: end offsets leave no flexible length",
+                    o.member
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn member_points(&self, m: &EditMember) -> Result<([f64; 3], [f64; 3]), EditError> {
+        let a = self
+            .node(m.node_i)
+            .ok_or(EditError::NodeNotFound(m.node_i))?;
+        let b = self
+            .node(m.node_j)
+            .ok_or(EditError::NodeNotFound(m.node_j))?;
+        Ok(([a.x, a.y, a.z], [b.x, b.y, b.z]))
+    }
+
+    /// Non-prismatic solver data for a member whose section is *Tapered*:
+    /// the member's own section carries the i-end values, the j-end
+    /// values are computed from the j shape.
+    pub fn member_taper(&self, member: &EditMember) -> Result<Option<Taper3D>, EditError> {
+        let Some(sid) = member.section_id else {
+            return Ok(None);
+        };
+        let Some(sec) = self.sections.iter().find(|s| s.id == sid) else {
+            return Ok(None);
+        };
+        let SectionShape::Tapered {
+            j, y_var, z_var, ..
+        } = &sec.shape
+        else {
+            return Ok(None);
+        };
+        let vj = properties::compute(j).map_err(EditError::InvalidSection)?;
+        let s = member.section;
+        let mut section_j = FrameSection3D::new(s.E(), s.G(), vj.area, vj.iy, vj.iz, vj.j)
+            .map_err(|e| EditError::InvalidSection(format!("{e:?}")))?;
+        // Timoshenko: j-end shear areas (Auto: estimate of the j shape;
+        // User: the same areas at both ends; Off / option off: none).
+        let ai = self.member_shear_areas(member);
+        if ai.iter().any(|a| *a > 0.0) {
+            let aj = match sec.shear {
+                properties::ShearAreaMode::Auto => {
+                    properties::shear_area_estimate(j).map_or([0.0; 2], |(a, b)| [a, b])
+                }
+                _ => ai,
+            };
+            section_j = section_j
+                .with_shear_areas(aj[0], aj[1])
+                .map_err(|e| EditError::InvalidSection(format!("{e:?}")))?;
+        }
+        Ok(Some(Taper3D {
+            section_j,
+            var_y: variation(*y_var),
+            var_z: variation(*z_var),
+        }))
+    }
+
+    /// Hand the boundary data to a solver model.
+    pub(super) fn apply_boundary(
+        &self,
+        model: &mut FrameModel3D,
+        id_to_idx: &HashMap<NodeId, usize>,
+    ) -> Result<(), EditError> {
+        let b = &self.boundary;
+        let idx = |n: u32| {
+            id_to_idx
+                .get(&NodeId(n))
+                .copied()
+                .ok_or(EditError::NodeNotFound(NodeId(n)))
+        };
+        for a in &b.node_axes {
+            model
+                .set_node_axes(idx(a.node)?, a.matrix())
+                .map_err(build)?;
+        }
+        for s in &b.point_springs {
+            model
+                .add_point_spring(idx(s.node)?, s.k, s.kind.to_solver())
+                .map_err(build)?;
+        }
+        for s in &b.general_springs {
+            model
+                .add_general_spring(
+                    idx(s.node)?,
+                    s.k,
+                    structural_analysis::SpringDirection::Linear,
+                )
+                .map_err(build)?;
+        }
+        for l in &b.elastic_links {
+            model
+                .add_link(Link3D::Elastic {
+                    node_i: idx(l.node_i)?,
+                    node_j: idx(l.node_j)?,
+                    k: l.k,
+                    ref_vec: l.ref_vec,
+                    only: l.kind.to_solver(),
+                })
+                .map_err(build)?;
+        }
+        for r in &b.rigid_links {
+            for &s in &r.slaves {
+                model
+                    .add_link(Link3D::Rigid {
+                        master: idx(r.master)?,
+                        slave: idx(s)?,
+                        dofs: r.dofs,
+                    })
+                    .map_err(build)?;
+            }
+        }
+        for o in &b.end_offsets {
+            let Some(mi) = self.members.iter().position(|m| m.id.0 == o.member) else {
+                return Err(op(format!("element {} does not exist", o.member)));
+            };
+            let (pi, pj) = self.member_points(&self.members[mi])?;
+            model
+                .set_member_offsets(mi, o.global_vectors(pi, pj))
+                .map_err(build)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::boundary::{EndOffset, OffsetCoord, PointSpring, SpringKind};
+    use crate::edit_model::{EditModel, SupportSpec};
+    use structural_analysis::Dof3D;
+
+    fn cantilever() -> (
+        EditModel,
+        crate::edit_model::NodeId,
+        crate::edit_model::NodeId,
+    ) {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(3.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        m.set_support(a, SupportSpec::fixed()).unwrap();
+        (m, a, b)
+    }
+
+    #[test]
+    fn point_spring_and_offsets_reach_the_solver() {
+        let (mut m, _a, b) = cantilever();
+        let before = m.revision();
+        m.edit_boundary(|d| {
+            d.point_springs.push(PointSpring {
+                node: b.0,
+                k: [0.0, 0.0, 1.0e6, 0.0, 0.0, 0.0],
+                kind: SpringKind::Linear,
+            })
+        })
+        .unwrap();
+        assert!(m.revision() > before);
+        let fm = m.to_frame_model().unwrap();
+        assert_eq!(fm.springs().len(), 1);
+        // Offsets that eat the whole element are rejected.
+        let mid = m.members()[0].id.0;
+        let bad = m.edit_boundary(|d| {
+            d.end_offsets.push(EndOffset {
+                member: mid,
+                coord: OffsetCoord::Element,
+                i: [2.0, 0.0, 0.0],
+                j: [1.5, 0.0, 0.0],
+            })
+        });
+        assert!(bad.is_err());
+        assert!(m.boundary().end_offsets.is_empty(), "rolled back");
+        m.edit_boundary(|d| {
+            d.end_offsets.push(EndOffset {
+                member: mid,
+                coord: OffsetCoord::Element,
+                i: [0.3, 0.0, 0.0],
+                j: [0.0; 3],
+            })
+        })
+        .unwrap();
+        let fm = m.to_frame_model().unwrap();
+        assert_eq!(fm.member(0).unwrap().offsets()[0], [0.3, 0.0, 0.0]);
+        // Deleting the node removes its spring.
+        m.delete_node_cascade(b).unwrap();
+        assert!(m.boundary().point_springs.is_empty() && m.boundary().end_offsets.is_empty());
+        let _ = Dof3D::Ux;
+    }
+}

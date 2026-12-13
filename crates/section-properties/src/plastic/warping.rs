@@ -3,8 +3,9 @@
 //! Provides St. Venant torsion constant (J), warping constant (Iw),
 //! shear center coordinates, and torsional-warping section properties.
 
-use super::warping_fem::{compute_fem_solution, compute_fem_warping_properties};
+use super::warping_fem::compute_fem_warping_solution;
 use crate::geometry::Point;
+use crate::mesh::MeshControl;
 use crate::section::Section;
 use crate::section_properties::SectionProperties;
 
@@ -15,7 +16,8 @@ pub struct WarpingProperties {
     pub j: f64,
     /// Warping constant [m^6]
     pub iw: f64,
-    /// Shear center coordinates relative to centroid `m`
+    /// Shear center coordinates in the section's own coordinates `m`
+    /// (sectionproperties convention — subtract the centroid for the offset)
     pub shear_center: Point,
     /// Torsional radius of gyration `m`
     pub r_t: f64,
@@ -119,10 +121,11 @@ impl WarpingProperties {
 
         // Use FEM as the primary method for ALL sections
         // This matches Python sectionproperties which uses FEM as the core method
-        let fem = compute_fem_warping_properties(section, &props, nu)?;
-
-        // Also compute the full FEM solution to get tau_sv_max for unit torque
-        let fem_solution = compute_fem_solution(section, &props, nu)?;
+        // One mesh → assemble → factor pass yields J, Iw, shear centre, shear
+        // areas, monosymmetry constants and the unit-torque max shear stress.
+        // (Previously a second, coarser full FEM pass was run just for
+        // `tau_sv_max_unit`; it is now taken from the same, finer solution.)
+        let fem = compute_fem_warping_solution(section, &props, nu, MeshControl::Normal)?;
 
         // FEM solves in centroidal coordinates; report in global axes
         // (Python convention: shear centre in section coordinates).
@@ -210,7 +213,7 @@ impl WarpingProperties {
         let beta_y_minus = fem.beta_y_minus;
 
         // Max St. Venant shear stress for unit torque from FEM
-        let tau_sv_max_unit = fem_solution.tau_sv_max;
+        let tau_sv_max_unit = fem.tau_sv_max;
 
         Ok(Self {
             j,

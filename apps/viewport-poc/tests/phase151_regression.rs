@@ -16,6 +16,20 @@ use viewport_poc::{
     model, persistence,
 };
 
+/// A path that can never be written to, on any platform: its parent
+/// is a regular file, so `create_dir_all` fails everywhere (ENOTDIR
+/// on Linux, ERROR_DIRECTORY on Windows), including when run as root.
+/// Unlike `Z:/...` (a drive letter on Windows but a creatable
+/// relative path on Linux), this fails on Linux too.
+fn unwritable_path(blocker_name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join("phase151_regression");
+    let _ = std::fs::create_dir_all(&dir);
+    let blocker = dir.join(blocker_name);
+    let _ = std::fs::write(&blocker, b"blocker");
+    let bad = blocker.join("child.saproject");
+    (blocker, bad)
+}
+
 // ── P1-1: Failed save does not update saved_revision ──────────────────
 
 /// Verify that a failed save (invalid path) returns an error, which
@@ -24,12 +38,13 @@ use viewport_poc::{
 #[test]
 fn p1_1_failed_save_returns_error_not_success() {
     let m = model::PresetModel::Portal.build_edit();
-    let bad_path = std::path::Path::new("Z:/nonexistent_dir_xyz/test.saproject");
-    let result = persistence::save_project(bad_path, &m);
+    let (blocker, bad_path) = unwritable_path("unwritable_blocker");
+    let result = persistence::save_project(&bad_path, &m);
     assert!(
         result.is_err(),
         "Save to invalid path must return Err so the GUI treats it as failure"
     );
+    let _ = std::fs::remove_file(&blocker);
 }
 
 /// Verify that a successful save returns Ok, which the GUI interprets
@@ -57,14 +72,15 @@ fn p1_1_failed_save_preserves_revision() {
     let mut m = model::PresetModel::Portal.build_edit();
     let original_rev = m.revision();
 
-    let bad_path = std::path::Path::new("Z:/nonexistent_dir_xyz/test.saproject");
-    let _ = persistence::save_project(bad_path, &m);
+    let (blocker, bad_path) = unwritable_path("unwritable_blocker_rev");
+    let _ = persistence::save_project(&bad_path, &m);
 
     assert_eq!(
         m.revision(),
         original_rev,
         "Model revision must be unchanged after failed save"
     );
+    let _ = std::fs::remove_file(&blocker);
 
     m.add_node(99.0, 99.0, 99.0).unwrap();
     assert_ne!(

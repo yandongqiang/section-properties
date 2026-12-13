@@ -4,15 +4,35 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-eframe = "0.29"
-egui = "0.29"
-egui_plot = "0.29"
+# egui 0.38 (2026-12 GUI-optimisation round).  Both renderers are compiled:
+# wgpu is the default (DX12 / Vulkan / Metal), glow stays as a selectable
+# fallback.  `default_fonts` is no longer an egui default feature since 0.37,
+# so it is requested explicitly (Latin glyphs); the bundled Noto Sans SC +
+# DejaVu subsets remain the guaranteed CJK / symbol fallback.
+eframe = { version = "0.38", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "links",
+    "wayland",
+    "x11",
+    "glow",
+    "wgpu",
+] }
+egui = "0.38"
+# Startup probe for a usable wgpu adapter (eframe already depends on it).
+pollster = "1"
+# Dockable / floatable workspace panes (egui 0.38 compatible).
+egui_dock = { version = "0.23", features = ["serde"] }
+# Virtualised tables (TableBuilder body.rows).
+egui_extras = { version = "0.38", default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+nx-i18n = { path = "../../crates/nx-i18n", features = ["egui"] }
 structural-analysis = { path = "../../crates/structural-analysis" }
+design-codes = { path = "../../crates/design-codes" }
 structural-model = { path = "../../crates/structural-model" }
 section-properties = { path = "../../crates/section-properties" }
-design-codes = { path = "../../crates/design-codes" }
 rfd = "0.15"
 
 # Windows 11 native rounded window corners (Change 1).  Direct dependency added
@@ -26,4 +46,6 @@ windows-sys = { version = "0.59", features = [
 ] }
 
 [dev-dependencies]
+# WGSL validation of the wgpu viewport shader (same naga as wgpu 30).
+naga = { version = "30", features = ["wgsl-in"] }
 structural-analysis = { path = "../../crates/structural-analysis" }

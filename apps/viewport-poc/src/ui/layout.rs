@@ -17,8 +17,6 @@
 
 use viewport_poc::persistence::LayoutPrefs;
 
-/// egui data key marking the one-time initial window fit as done.
-const KEY_WINDOW_FITTED: &str = "layout/window_fitted";
 /// egui data key holding the layout restored from disk.
 const KEY_RESTORED: &str = "layout/restored";
 /// egui data key holding the layout last written to disk.
@@ -28,65 +26,46 @@ const KEY_TREE_W: &str = "layout/tree_w";
 const KEY_INSPECTOR_W: &str = "layout/inspector_w";
 const KEY_DOCK_H: &str = "layout/dock_h";
 
-thread_local! {
-    /// Most recent dock height published on this thread.
-    ///
-    /// [`publish_dock_height`] already stores the value in egui's data map,
-    /// which is readable only with a `Context`.  Project save runs on the UI
-    /// thread without a `Context`, so the same value is mirrored here.  A
-    /// thread-local (rather than a global) keeps the UI thread's value
-    /// isolated and makes the value deterministic in per-thread tests.
-    static PUBLISHED_DOCK_HEIGHT: std::cell::Cell<Option<f32>> =
-        const { std::cell::Cell::new(None) };
-}
-
 /// Store the layout restored from disk so the panels can size themselves
 /// from it on the first frames.
 pub fn install_restored(ctx: &egui::Context, layout: LayoutPrefs) {
     ctx.data_mut(|d| {
-        d.insert_persisted(egui::Id::new(KEY_RESTORED), layout);
+        d.insert_persisted(egui::Id::unique(KEY_RESTORED), layout);
         // Seed the "last saved" snapshot so an unchanged layout produces no
         // write on startup.
-        d.insert_persisted(egui::Id::new(KEY_LAST_SAVED), layout);
+        d.insert_persisted(egui::Id::unique(KEY_LAST_SAVED), layout);
     });
 }
 
 /// Publish the live width of the left model-tree panel (called every frame).
 pub fn publish_tree_width(ctx: &egui::Context, width: f32) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::new(KEY_TREE_W), width));
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique(KEY_TREE_W), width));
 }
 
 /// Publish the live width of the right inspector panel (called every frame).
 pub fn publish_inspector_width(ctx: &egui::Context, width: f32) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::new(KEY_INSPECTOR_W), width));
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique(KEY_INSPECTOR_W), width));
 }
 
 /// Publish the live height of the bottom Messages / Results dock.
 pub fn publish_dock_height(ctx: &egui::Context, height: f32) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::new(KEY_DOCK_H), height));
-    PUBLISHED_DOCK_HEIGHT.with(|cell| cell.set(Some(height)));
-}
-
-/// The dock height most recently published on this thread.
-///
-/// This is the value project save writes into `app.dock.height`; it is the
-/// same number [`publish_dock_height`] hands to the layout preset, available
-/// without a `Context`.  `None` before the dock has ever been drawn.
-pub fn published_dock_height() -> Option<f32> {
-    PUBLISHED_DOCK_HEIGHT.with(std::cell::Cell::get)
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique(KEY_DOCK_H), height));
 }
 
 /// Restored width of the model-tree panel, if one was persisted.
+#[cfg(test)]
 pub fn restored_tree_width(ctx: &egui::Context) -> Option<f32> {
     restored(ctx).and_then(|l| l.tree_width)
 }
 
 /// Restored width of the inspector panel, if one was persisted.
+#[cfg(test)]
 pub fn restored_inspector_width(ctx: &egui::Context) -> Option<f32> {
     restored(ctx).and_then(|l| l.inspector_width)
 }
 
 /// Restored height of the bottom dock, if one was persisted.
+#[cfg(test)]
 pub fn restored_dock_height(ctx: &egui::Context) -> Option<f32> {
     restored(ctx).and_then(|l| l.dock_height)
 }
@@ -101,7 +80,7 @@ pub fn capture(
     dock_collapsed: bool,
 ) -> LayoutPrefs {
     let restored = restored(ctx);
-    let published = |key: &str| ctx.data_mut(|d| d.get_persisted::<f32>(egui::Id::new(key)));
+    let published = |key: &str| ctx.data_mut(|d| d.get_persisted::<f32>(egui::Id::unique(key)));
     LayoutPrefs {
         tree_width: published(KEY_TREE_W).or_else(|| restored.and_then(|l| l.tree_width)),
         inspector_width: published(KEY_INSPECTOR_W)
@@ -119,76 +98,17 @@ pub fn capture(
 
 /// The layout last written to disk, if any.
 pub fn last_saved(ctx: &egui::Context) -> Option<LayoutPrefs> {
-    ctx.data_mut(|d| d.get_persisted(egui::Id::new(KEY_LAST_SAVED)))
+    ctx.data_mut(|d| d.get_persisted(egui::Id::unique(KEY_LAST_SAVED)))
 }
 
 /// Record `layout` as the last one written to disk.
 pub fn set_last_saved(ctx: &egui::Context, layout: LayoutPrefs) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::new(KEY_LAST_SAVED), layout));
-}
-
-/// Clamp a desired window size to fit an available monitor area.
-///
-/// Shrinks only — a size that already fits is returned unchanged — and never
-/// goes below `min`, so the minimum usable window always wins even when the
-/// available area is smaller than it.
-pub fn clamp_window_size(desired: [f32; 2], available: [f32; 2], min: [f32; 2]) -> [f32; 2] {
-    [
-        desired[0].clamp(min[0], available[0].max(min[0])),
-        desired[1].clamp(min[1], available[1].max(min[1])),
-    ]
-}
-
-/// Fit the window to the monitor it opened on, once, on the first frame the
-/// geometry is known.
-///
-/// eframe clamps the initial size to the *largest* connected monitor (and only
-/// because a too-large window can crash on Linux); a size that fits a large
-/// screen but not the small high-DPI (or multi-monitor) one the window
-/// actually lands on otherwise opens with its status line / inspector
-/// off-screen.  This performs a single corrective resize + re-centre, then
-/// never runs again, so it can never fight the user's own resizing.
-pub fn fit_window_to_monitor(ctx: &egui::Context, min: [f32; 2], margin: f32) {
-    if ctx.data_mut(|d| {
-        d.get_temp::<bool>(egui::Id::new(KEY_WINDOW_FITTED))
-            .unwrap_or(false)
-    }) {
-        return;
-    }
-    let (monitor, inner) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().inner_rect));
-    let (Some(monitor), Some(inner)) = (monitor, inner) else {
-        // Geometry is not known yet this frame; leave the flag unset so the
-        // fit is retried once the window reports its monitor and rect.
-        return;
-    };
-    // A maximized window already fills the screen; shrinking it would be wrong.
-    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_WINDOW_FITTED), true));
-        return;
-    }
-    let available = [
-        (monitor.x - margin).max(min[0]),
-        (monitor.y - margin).max(min[1]),
-    ];
-    let current = [inner.width(), inner.height()];
-    let fitted = clamp_window_size(current, available, min);
-    if (fitted[0] - current[0]).abs() > 0.5 || (fitted[1] - current[1]).abs() > 0.5 {
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-            fitted[0], fitted[1],
-        )));
-        // Re-centre the *fitted* size on the same monitor, so a shrink never
-        // leaves the window hanging off an edge.
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
-            ((monitor.x - fitted[0]) / 2.0).max(0.0),
-            ((monitor.y - fitted[1]) / 2.0).max(0.0),
-        )));
-    }
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_WINDOW_FITTED), true));
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique(KEY_LAST_SAVED), layout));
 }
 
 /// The layout restored from disk, if any.
 fn restored(ctx: &egui::Context) -> Option<LayoutPrefs> {
-    ctx.data_mut(|d| d.get_persisted(egui::Id::new(KEY_RESTORED)))
+    ctx.data_mut(|d| d.get_persisted(egui::Id::unique(KEY_RESTORED)))
 }
 
 #[cfg(test)]
@@ -250,37 +170,6 @@ mod tests {
             );
             assert_eq!(captured.dock_height, Some(120.0));
             assert!(captured.tree_collapsed);
-        });
-    }
-
-    /// The window-fit clamp shrinks only, keeps the fitting axis untouched,
-    /// and never goes below the minimum size.
-    #[test]
-    fn clamp_window_size_shrinks_only_and_respects_the_floor() {
-        let min = [700.0, 450.0];
-        assert_eq!(
-            clamp_window_size([1200.0, 800.0], [1880.0, 1040.0], min),
-            [1200.0, 800.0],
-            "a size that fits is returned unchanged"
-        );
-        assert_eq!(
-            clamp_window_size([1200.0, 836.0], [1240.0, 680.0], min),
-            [1200.0, 680.0],
-            "only the overflowing axis is shrunk"
-        );
-        assert_eq!(
-            clamp_window_size([1200.0, 800.0], [600.0, 400.0], min),
-            [700.0, 450.0],
-            "the minimum size wins when the monitor is smaller"
-        );
-    }
-
-    /// With no viewport geometry (the headless harness) the fit must simply do
-    /// nothing rather than panic.
-    #[test]
-    fn fit_window_to_monitor_is_a_no_op_without_geometry() {
-        egui::__run_test_ctx(|ctx| {
-            fit_window_to_monitor(ctx, [700.0, 450.0], 40.0);
         });
     }
 

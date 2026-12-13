@@ -25,6 +25,8 @@ fn make_beam(l: f64) -> (EditModel, NodeId, NodeId, MemberId) {
     let a = m.add_node(0.0, 0.0, 0.0).unwrap();
     let b = m.add_node(l, 0.0, 0.0).unwrap();
     let mid = m.add_member(a, b).unwrap();
+    // Legacy axes (ref +Z) — these hand checks predate the Civil NX β = 0 default.
+    m.set_member_ref_vec(mid, [0.0, 0.0, 1.0]).unwrap();
     m.set_member_section(mid, E, G, AREA, IY, IZ, J).unwrap();
     (m, a, b, mid)
 }

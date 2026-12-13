@@ -217,7 +217,8 @@ fn case_b_re_solve_after_edit() {
     p.load_model("Cantilever".to_string(), make_cantilever_with_load());
     p.solve().unwrap();
     let result1 = p.analysis_result().unwrap();
-    let tip1 = result1.displacements[8];
+    // Local fy load: global Y in the Z-up frame (local y = +Y at β = 0).
+    let tip1 = result1.displacements[7];
 
     let model = p.model.as_mut().unwrap();
     let members = model.members();
@@ -229,7 +230,7 @@ fn case_b_re_solve_after_edit() {
     p.solve().unwrap();
     assert_eq!(p.analysis_status(), AnalysisStatus::Current);
     let result2 = p.analysis_result().unwrap();
-    let tip2 = result2.displacements[8];
+    let tip2 = result2.displacements[7];
     assert_ne!(
         tip1, tip2,
         "Re-solved result should differ after load change"
@@ -600,6 +601,8 @@ fn make_mixed_load_model() -> EditModel {
     let b = m.add_node(6.0, 0.0, 0.0).unwrap();
     let mid = m.add_member(a, b).unwrap();
     m.set_member_section(mid, E, G, AREA, IY, IZ, J).unwrap();
+    // Legacy axes (ref +Z) — this check predates the Civil NX β = 0 default.
+    m.set_member_ref_vec(mid, [0.0, 0.0, 1.0]).unwrap();
     m.set_support(a, SupportSpec::fixed()).unwrap();
     m.set_support(
         b,

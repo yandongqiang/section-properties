@@ -4,14 +4,16 @@ version = "0.1.0"
 authors = ["yandongqiang <yandongqiang@gmail.com>"]
 edition = "2024"
 rust-version = "1.85"
-description = "UI-agnostic structural engineering model (schema v5): nodes, members, sections, materials, supports, stories, load cases, combinations and load magnitudes."
+description = "Civil NX model layer: editable model, wizards, units / UCS, project file format and the analysis assembly (model -> solvers -> results). GUI-free."
 license = "MIT"
 repository = "https://github.com/yandongqiang/section-properties"
-homepage = "https://github.com/yandongqiang/section-properties"
-keywords = ["structural", "model", "schema", "civil-engineering"]
-categories = ["science", "mathematics"]
+readme = "README.md"
 publish = false
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+nx-i18n = { path = "../nx-i18n" }
+section-properties = { path = "../section-properties", version = "0.4" }
+structural-analysis = { path = "../structural-analysis" }
+design-codes = { path = "../design-codes" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

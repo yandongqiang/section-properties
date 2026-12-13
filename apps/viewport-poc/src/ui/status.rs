@@ -4,7 +4,7 @@
 //! Phase 159-B introduced the three purpose-built dock tabs; Phase 159-B2/C
 //! **scoped the dock to the centre workspace**: [`show_output_dock`] lays the
 //! panel out *inside* the caller's `Ui` with
-//! [`egui::TopBottomPanel::bottom`]`::show_inside`, so its left/right edges
+//! [`egui::Panel::bottom`]`::show_inside`, so its left/right edges
 //! align exactly with the centre workspace (between the left Project panel and
 //! the right auxiliary panel) instead of spanning the whole window.  The
 //! compositional entry point is `ui::workspace::show_center_workspace`.
@@ -26,8 +26,6 @@
 
 use egui;
 
-use viewport_poc::i18n::t;
-
 use viewport_poc::app_state::{AnalysisStatus, AppMessage, MessageLevel};
 use viewport_poc::selection::{SelectionSet, SelectionState};
 
@@ -36,6 +34,9 @@ use super::layout;
 use super::module::WorkModule;
 use super::theme::{self, TextPalette};
 use crate::ViewportApp;
+use viewport_poc::i18n::tr;
+use viewport_poc::i18n::trs;
+use viewport_poc::trf;
 
 /// Tabs available in the bottom output dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,51 +48,24 @@ pub enum BottomTab {
     SolverLog,
     /// Edit history, newest first.
     History,
-    /// Numeric result tables (nodal displacements / reactions, member end
-    /// forces) for the currently displayed load case / combination.
-    Results,
-    /// GB 50017 member design checks for the currently displayed result.
-    Design,
+    /// MIDAS Civil NX Table window (model tables).
+    Table,
 }
 
 impl BottomTab {
-    const ALL: [BottomTab; 5] = [
+    const ALL: [BottomTab; 4] = [
         BottomTab::Problems,
         BottomTab::SolverLog,
         BottomTab::History,
-        BottomTab::Results,
-        BottomTab::Design,
+        BottomTab::Table,
     ];
 
-    /// Stable index for persistence (matches `ALL` order).
-    pub const fn as_index(self) -> u8 {
+    const fn label(self) -> &'static str {
         match self {
-            BottomTab::Problems => 0,
-            BottomTab::SolverLog => 1,
-            BottomTab::History => 2,
-            BottomTab::Results => 3,
-            BottomTab::Design => 4,
-        }
-    }
-
-    /// Restore from a persistence index, clamping to a valid tab.
-    pub const fn from_index(i: u8) -> Self {
-        match i {
-            1 => BottomTab::SolverLog,
-            2 => BottomTab::History,
-            3 => BottomTab::Results,
-            4 => BottomTab::Design,
-            _ => BottomTab::Problems,
-        }
-    }
-
-    fn label(self, lang: viewport_poc::i18n::Lang) -> &'static str {
-        match self {
-            BottomTab::Problems => t(lang, "tab.problems"),
-            BottomTab::SolverLog => t(lang, "tab.solver_log"),
-            BottomTab::History => t(lang, "tab.history"),
-            BottomTab::Results => t(lang, "tab.results"),
-            BottomTab::Design => t(lang, "tab.design"),
+            BottomTab::Problems => "Problems",
+            BottomTab::SolverLog => "Solver Log",
+            BottomTab::History => "History",
+            BottomTab::Table => "Table",
         }
     }
 
@@ -101,24 +75,10 @@ impl BottomTab {
             BottomTab::Problems => icons::problems,
             BottomTab::SolverLog => icons::sliders,
             BottomTab::History => icons::history,
-            BottomTab::Results => icons::table,
-            BottomTab::Design => icons::section_i,
+            BottomTab::Table => icons::table,
         }
     }
 }
-
-/// Smallest the dock may be dragged.  Keeps the resize handle grabbable and
-/// the tab row visible even when the dock is at its minimum.
-const DOCK_MIN_HEIGHT: f32 = 28.0;
-/// Ceiling for the default dock height (points).
-const DOCK_DEFAULT_MAX: f32 = 200.0;
-/// Floor for the default dock height (points).
-const DOCK_DEFAULT_MIN: f32 = 110.0;
-/// Default dock height as a fraction of the central workspace height.
-const DOCK_DEFAULT_FRACTION: f32 = 0.25;
-/// The dock may never exceed this fraction of the **central workspace** height,
-/// so it can never swallow the viewport (Phase 159-B2 requirement: ≤ ~60–70%).
-const DOCK_MAX_FRACTION: f32 = 0.70;
 
 /// Is this message a problem (warning or error)?
 fn is_problem(msg: &AppMessage) -> bool {
@@ -146,197 +106,128 @@ fn warning_count(app: &ViewportApp) -> usize {
         .count()
 }
 
-/// Maximum allowed dock height for a central workspace of `central_h` points.
-///
-/// The ceiling is a fraction of the **central** height (not the window), and it
-/// never drops below the grab handle.  Callers additionally rely on egui
-/// clamping the panel to the available height, so the dock can never consume
-/// the whole viewport.
-pub(crate) fn dock_max_height(central_h: f32) -> f32 {
-    (central_h * DOCK_MAX_FRACTION).max(DOCK_MIN_HEIGHT)
-}
-
-/// Default dock height for a central workspace of `central_h` points, honouring
-/// a restored (persisted) height when one exists, then clamped into the dock's
-/// allowed range.
-pub(crate) fn dock_default_height(central_h: f32, restored: Option<f32>) -> f32 {
-    let desired = restored.unwrap_or_else(|| {
-        (central_h * DOCK_DEFAULT_FRACTION).clamp(DOCK_DEFAULT_MIN, DOCK_DEFAULT_MAX)
-    });
-    desired.clamp(DOCK_MIN_HEIGHT, dock_max_height(central_h))
-}
-
-/// Keep the viewport's diagram sampler in step with the displayed result.
-///
-/// The sampler recovers `M(x)`/`V(x)` from the solved end forces **plus** the
-/// applied member loads, so the load set must be the one belonging to the
-/// displayed result: a case's own loads, or a combination's factored sum
-/// ([`Project::diagram_member_loads`](viewport_poc::app_state::Project::diagram_member_loads)).
-/// This projection runs once per frame, before the centre viewport draws, and
-/// is shared by both the painter and GPU diagram paths (both read the scene).
-impl crate::ViewportApp {
-    fn sync_diagram_loads(&mut self) {
-        let loads = self.project.diagram_member_loads();
-        if let Some(scene) = self.scene.as_mut()
-            && scene.diagram_loads() != &loads
-        {
-            scene.set_diagram_loads(loads);
-        }
-    }
-}
-
 /// Draw the always-visible status strip.
 ///
 /// A **root-level** bottom panel added before the side panels, so it spans the
 /// full window width and lies outside the main workspace.  It carries the
 /// output-dock collapse toggle plus the model / analysis / module / selection
 /// summary.
-pub fn show_status_line(app: &mut ViewportApp, ctx: &egui::Context) {
-    app.sync_diagram_loads();
-    egui::TopBottomPanel::bottom("status_line").show(ctx, |ui| {
+pub fn show_status_line(app: &mut ViewportApp, root: &mut egui::Ui) {
+    egui::Panel::bottom("status_line").show(root, |ui| {
         ui.horizontal(|ui| {
             collapse_toggle(app, ui);
             ui.separator();
+            if app.job_running() {
+                super::jobs::status_widget(app, ui);
+                ui.separator();
+            }
             status_line(app, ui);
-            // Bottom-right: the length / force quick switcher (click opens the
-            // Unit System dialog, right-click picks a unit in one click).
-            super::units::show_unit_switcher(app, ui);
         });
     });
 }
 
 /// Draw the resizable Output dock **inside the centre workspace**.
 ///
-/// The panel is laid out with [`egui::TopBottomPanel::bottom`]`::show_inside`
+/// The panel is laid out with [`egui::Panel::bottom`]`::show_inside`
 /// on the caller's `Ui` (the centre workspace), so its width equals the centre
 /// workspace width — it never spans the full application width, and expanding /
 /// collapsing it only ever changes the centre region's height.  When collapsed
 /// the panel is not created at all; egui keeps its last stored height, so
 /// reopening restores it (Phase 159-B2 requirement 7).
+#[allow(clippy::redundant_closure_call)] // closure body keeps the pre-dock diff small
 pub(crate) fn show_output_dock(app: &mut ViewportApp, ui: &mut egui::Ui) {
     if app.bottom_dock_collapsed {
         return;
     }
     let ctx = ui.ctx().clone();
-    // The dock is capped against the *central* height — the height still
-    // available after the workspace tab bar has been laid out.
-    let central_h = ui.available_rect_before_wrap().height();
-    let max_h = dock_max_height(central_h);
-    let default_h = dock_default_height(central_h, layout::restored_dock_height(&ctx));
-
-    egui::TopBottomPanel::bottom("workspace_output")
-        .resizable(true)
-        .min_height(DOCK_MIN_HEIGHT)
-        .max_height(max_h)
-        .default_height(default_h)
-        .show_inside(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_min_height(theme::ROW_HEIGHT);
-                let lang = app.lang;
-                for tab in BottomTab::ALL {
-                    let label = match tab {
-                        BottomTab::Problems => {
-                            format!("{} ({})", t(lang, "tab.problems"), problem_count(app))
-                        }
-                        BottomTab::History => {
-                            format!("{} ({})", t(lang, "tab.history"), app.history.undo_depth())
-                        }
-                        _ => tab.label(lang).to_string(),
-                    };
-                    let selected = app.bottom_tab == tab;
-                    let response = icons::icon_text_button(ui, tab.icon(), &label, selected, true);
-                    if response.clicked() {
-                        app.bottom_tab = tab;
+    // GUI optimisation round: drawn inside an egui_dock tab (`ui::dock`).
+    (|ui: &mut egui::Ui| {
+        ui.horizontal(|ui| {
+            ui.set_min_height(theme::ROW_HEIGHT);
+            // The Table is its own dock tab now (`ui::dock::Pane::Table`).
+            for tab in BottomTab::ALL
+                .into_iter()
+                .filter(|t| *t != BottomTab::Table)
+            {
+                let label = match tab {
+                    BottomTab::Problems => trf!("Problems ({})", "问题（{}）", problem_count(app)),
+                    BottomTab::History => {
+                        trf!("History ({})", "历史（{}）", app.history.undo_depth())
                     }
-                    if response.hovered() {
-                        response.on_hover_text(tab_hint(tab, app.lang));
-                    }
+                    _ => viewport_poc::i18n::tr(tab.label()).to_string(),
+                };
+                let selected = app.bottom_tab == tab
+                    || (tab == BottomTab::Problems && app.bottom_tab == BottomTab::Table);
+                let response = icons::icon_text_button(ui, tab.icon(), &label, selected, true);
+                if response.clicked() {
+                    app.bottom_tab = tab;
                 }
-                // Per-tab clear action (Problems / Solver Log only).
-                match app.bottom_tab {
-                    BottomTab::Problems if problem_count(app) > 0 => {
-                        ui.separator();
-                        if ui
-                            .button("Clear")
-                            .on_hover_text("Clear warning / error messages")
-                            .clicked()
-                        {
-                            app.messages.retain(|m| !is_problem(m));
-                        }
-                    }
-                    BottomTab::SolverLog => {
-                        ui.separator();
-                        if ui
-                            .button("Clear")
-                            .on_hover_text("Clear informational messages")
-                            .clicked()
-                        {
-                            app.messages.retain(is_problem);
-                        }
-                    }
-                    _ => {}
+                if response.hovered() {
+                    response.on_hover_text(trs(tab_hint(tab)));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            }
+            // Per-tab clear action (Problems / Solver Log only).
+            match app.bottom_tab {
+                BottomTab::Problems if problem_count(app) > 0 => {
+                    ui.separator();
                     if ui
-                        .button("\u{25bc} Hide")
-                        .on_hover_text("Hide the Output dock (Ctrl+M)")
+                        .button(tr("Clear"))
+                        .on_hover_text(tr("Clear warning / error messages"))
                         .clicked()
                     {
-                        app.bottom_dock_collapsed = true;
+                        app.messages.retain(|m| !is_problem(m));
                     }
-                });
+                }
+                BottomTab::SolverLog => {
+                    ui.separator();
+                    if ui
+                        .button(tr("Clear"))
+                        .on_hover_text(tr("Clear informational messages"))
+                        .clicked()
+                    {
+                        app.messages.retain(|m| is_problem(m));
+                    }
+                }
+                _ => {}
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button(tr("\u{25bc} Hide"))
+                    .on_hover_text(tr("Hide the Output dock (Ctrl+M)"))
+                    .clicked()
+                {
+                    app.bottom_dock_collapsed = true;
+                }
             });
-            ui.separator();
-
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| match app.bottom_tab {
-                    BottomTab::Problems => problems_view(app, ui),
-                    BottomTab::SolverLog => solver_log_view(app, ui),
-                    BottomTab::History => history_view(app, ui),
-                    BottomTab::Results => {
-                        // The same tables the Results module used to own,
-                        // now in the dock so the centre keeps the 3-D view.
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                super::workspace::results_view(app, ui);
-                            });
-                    }
-                    BottomTab::Design => {
-                        // GB 50017 member checks of the displayed result.
-                        // The panel runs the adapter itself (it is the only
-                        // consumer), so switching tabs re-checks the current
-                        // result rather than showing a stale table.
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                super::design::design_view(app, ui);
-                            });
-                    }
-                });
-
-            // Publish the live dock height for layout-preset persistence
-            // (Phase P7-3 C2).  `ui.max_rect()` is the dock's *inner* rect;
-            // add the frame's inner margin back to recover the outer height.
-            let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
-            layout::publish_dock_height(
-                &ctx,
-                ui.max_rect().height() + (margin.top + margin.bottom),
-            );
         });
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| match app.bottom_tab {
+                BottomTab::Problems | BottomTab::Table => problems_view(app, ui),
+                BottomTab::SolverLog => solver_log_view(app, ui),
+                BottomTab::History => history_view(app, ui),
+            });
+
+        // Publish the live dock height for layout-preset persistence
+        // (Phase P7-3 C2).  `ui.max_rect()` is the dock's *inner* rect;
+        // add the frame's inner margin back to recover the outer height.
+        let margin = egui::Frame::side_top_panel(ui.style()).inner_margin;
+        layout::publish_dock_height(
+            &ctx,
+            ui.max_rect().height() + (margin.top + margin.bottom) as f32,
+        );
+    })(ui);
 }
 
 /// Tooltip for a dock tab button.
-fn tab_hint(tab: BottomTab, lang: viewport_poc::i18n::Lang) -> &'static str {
+fn tab_hint(tab: BottomTab) -> &'static str {
     match tab {
-        BottomTab::Problems => t(lang, "tab.problems_hint"),
-        BottomTab::SolverLog => t(lang, "tab.log_hint"),
-        BottomTab::History => t(lang, "tab.history_hint"),
-        BottomTab::Results => t(lang, "tab.results_hint"),
-        BottomTab::Design => t(lang, "tab.design_hint"),
+        BottomTab::Problems => "Warnings and errors",
+        BottomTab::SolverLog => "Informational messages (analysis / solve output)",
+        BottomTab::History => "Edit history (newest first)",
+        BottomTab::Table => "Civil NX Table window: model tables (Tree Menu \u{203a} Tables)",
     }
 }
 
@@ -348,7 +239,7 @@ fn collapse_toggle(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let problems = problem_count(app);
     let (label, hint) = if app.bottom_dock_collapsed {
         let label = if problems > 0 {
-            format!("\u{25b2} Output \u{26a0}{problems}")
+            trf!("\u{25b2} Output \u{26a0}{problems}", "▲ 输出 ⚠{problems}")
         } else {
             "\u{25b2} Output".to_string()
         };
@@ -360,8 +251,8 @@ fn collapse_toggle(app: &mut ViewportApp, ui: &mut egui::Ui) {
         )
     };
     if ui
-        .selectable_label(false, label)
-        .on_hover_text(hint)
+        .selectable_label(false, trs(label))
+        .on_hover_text(trs(hint))
         .clicked()
     {
         app.bottom_dock_collapsed = !app.bottom_dock_collapsed;
@@ -372,7 +263,7 @@ fn collapse_toggle(app: &mut ViewportApp, ui: &mut egui::Ui) {
 fn problems_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     if problem_count(app) == 0 {
-        ui.label(egui::RichText::new("(no problems)").color(text.help));
+        ui.label(egui::RichText::new(tr("(no problems)")).color(text.help));
         return;
     }
     for msg in app.messages.iter().filter(|m| is_problem(m)) {
@@ -390,10 +281,10 @@ fn solver_log_view(app: &ViewportApp, ui: &mut egui::Ui) {
     let mut any = false;
     for msg in app.messages.iter().filter(|m| !is_problem(m)) {
         any = true;
-        ui.label(egui::RichText::new(&msg.text).color(text.label));
+        ui.label(egui::RichText::new(trs(&msg.text)).color(text.label));
     }
     if !any {
-        ui.label(egui::RichText::new("(no messages)").color(text.help));
+        ui.label(egui::RichText::new(tr("(no messages)")).color(text.help));
     }
 }
 
@@ -405,15 +296,16 @@ fn history_view(app: &ViewportApp, ui: &mut egui::Ui) {
 
     if undo.is_empty() && redo.is_empty() {
         ui.label(
-            egui::RichText::new("(no edits yet \u{2014} model changes appear here)")
+            egui::RichText::new(tr("(no edits yet \u{2014} model changes appear here)"))
                 .color(text.help),
         );
         return;
     }
 
     ui.label(
-        theme::small(format!(
+        theme::small(trf!(
             "{} committed edit(s) \u{b7} {} undo available \u{b7} Ctrl+Z / Ctrl+Y",
+            "已提交 {} 次编辑 · 可撤销 {} 次 · Ctrl+Z / Ctrl+Y",
             undo.len(),
             app.history.undo_depth()
         ))
@@ -431,7 +323,7 @@ fn history_view(app: &ViewportApp, ui: &mut egui::Ui) {
 
     if !redo.is_empty() {
         ui.separator();
-        ui.label(theme::small("Redo available (newest undone first)").color(text.help));
+        ui.label(theme::small(tr("Redo available (newest undone first)")).color(text.help));
         for label in &redo {
             let display = if label.is_empty() { "(edit)" } else { label };
             ui.label(
@@ -443,29 +335,36 @@ fn history_view(app: &ViewportApp, ui: &mut egui::Ui) {
     }
 }
 
-fn status_line(app: &ViewportApp, ui: &mut egui::Ui) {
+fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let text = TextPalette::for_theme(app.dark_mode);
     ui.horizontal(|ui| {
         if app.project.is_empty() {
-            ui.label(theme::body(t(app.lang, "status.no_model")));
+            ui.label(theme::body(tr("No model loaded")));
         } else {
-            ui.label(theme::body(format!("Model: {}", app.project.name)));
+            ui.label(theme::body(trf!("Model: {}", "模型：{}", app.project.name)));
             if let Some(m) = &app.project.model {
-                ui.label(theme::body(format!("Nodes: {}", m.n_nodes())));
-                ui.label(theme::body(format!("Members: {}", m.n_members())));
+                ui.label(theme::body(trf!("Nodes: {}", "节点：{}", m.n_nodes())));
+                ui.label(theme::body(trf!("Members: {}", "构件：{}", m.n_members())));
+                if !m.plates().plates.is_empty() {
+                    ui.label(theme::body(trf!(
+                        "Plates: {}",
+                        "板单元：{}",
+                        m.plates().plates.len()
+                    )));
+                }
             }
             match app.project.analysis_status() {
                 AnalysisStatus::Current => {
-                    ui.label(theme::body(t(app.lang, "status.analysis_ok")));
+                    ui.label(theme::body(tr("Analysis: \u{2713}")));
                 }
                 AnalysisStatus::Stale => {
-                    ui.label(theme::body(t(app.lang, "status.analysis_stale")).color(text.stale));
+                    ui.label(theme::body(tr("Analysis: STALE")).color(text.stale));
                 }
                 AnalysisStatus::Failed => {
-                    ui.label(theme::body(t(app.lang, "status.analysis_failed")).color(text.error));
+                    ui.label(theme::body(tr("Analysis: FAILED")).color(text.error));
                 }
                 AnalysisStatus::NeverSolved => {
-                    ui.label(theme::body(t(app.lang, "status.analysis_not_run")));
+                    ui.label(theme::body(tr("Analysis: not run")));
                 }
             }
             // MIDAS-style status read-out: which load case the editors are
@@ -475,16 +374,16 @@ fn status_line(app: &ViewportApp, ui: &mut egui::Ui) {
                 && let Some(case) = m.load_case(m.active_case())
             {
                 ui.separator();
-                ui.label(theme::body(format!("Editing: {}", case.name)));
+                ui.label(theme::body(trf!("Editing: {}", "正在编辑：{}", case.name)));
                 if case.self_weight {
-                    ui.label(theme::small("(SW)").color(text.help));
+                    ui.label(theme::small(tr("(SW)")).color(text.help));
                 }
             }
             if app.project.analysis_status() == AnalysisStatus::Current
                 && let Some(label) = app.project.active_result_label()
             {
                 ui.separator();
-                ui.label(theme::body(format!("Result: {label}")));
+                ui.label(theme::body(trf!("Result: {label}", "结果：{label}")));
             }
         }
         // Diagnostics badge: keeps the error / warning count visible even when
@@ -502,12 +401,21 @@ fn status_line(app: &ViewportApp, ui: &mut egui::Ui) {
             ui.label(theme::body(format!("\u{26a0} {warnings}")).color(text.stale));
         }
         ui.separator();
-        ui.label(theme::body(format!(
+        ui.label(theme::body(trf!(
             "Module: {}",
-            WorkModule::label(app.module)
+            "模块：{}",
+            viewport_poc::i18n::tr(WorkModule::label(app.module))
         )));
         ui.separator();
         ui.label(theme::body(selection_summary(&app.selected)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Unit / UCS switches are project edits (saved + undoable): locked during a run.
+            let locked = app.edit_locked();
+            super::jobs::locked_scope(ui, locked, |ui| super::nx::p2::status_units(app, ui));
+            ui.separator();
+            // Snap toggles (snap & views round).
+            super::nx::snapview::status_buttons(app, ui);
+        });
     });
 }
 
@@ -517,20 +425,49 @@ fn status_line(app: &ViewportApp, ui: &mut egui::Ui) {
 /// behaviour); a multi-selection reports counts, e.g. `3 nodes, 2 members`.
 fn selection_summary(selection: &SelectionSet) -> String {
     match selection.single() {
-        Some(SelectionState::Node(id)) => format!("Selection: N{}", id.0),
-        Some(SelectionState::Member(id)) => format!("Selection: M{}", id.0),
+        Some(SelectionState::Node(id)) => trf!("Selection: N{}", "选择：N{}", id.0),
+        Some(SelectionState::Member(id)) => trf!("Selection: M{}", "选择：M{}", id.0),
+        Some(SelectionState::Plate(id)) => trf!("Selection: plate P{}", "选择：板单元 P{}", id.0),
         _ if selection.is_empty() => "Selection: none".to_string(),
         _ => {
             let mut parts = Vec::new();
             let n = selection.node_count();
             if n > 0 {
-                parts.push(format!("{n} node{}", if n == 1 { "" } else { "s" }));
+                parts.push(trf!(
+                    "{n} node{}",
+                    "{n} 个节点{}",
+                    if n == 1 || viewport_poc::i18n::is_zh() {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ));
             }
             let m = selection.member_count();
             if m > 0 {
-                parts.push(format!("{m} member{}", if m == 1 { "" } else { "s" }));
+                parts.push(trf!(
+                    "{m} member{}",
+                    "{m} 个构件{}",
+                    if m == 1 || viewport_poc::i18n::is_zh() {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ));
             }
-            format!("Selection: {}", parts.join(", "))
+            let p = selection.plate_count();
+            if p > 0 {
+                parts.push(trf!(
+                    "{p} plate{}",
+                    "{p} 个板单元{}",
+                    if p == 1 || viewport_poc::i18n::is_zh() {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ));
+            }
+            trf!("Selection: {}", "选择：{}", parts.join(", "))
         }
     }
 }
@@ -544,24 +481,9 @@ mod tests {
     fn empty_app() -> ViewportApp {
         ViewportApp::new(
             persistence::AppSettings::default(),
-            std::path::PathBuf::from("unused-settings.json"),
+            std::env::temp_dir().join("viewport-poc-unused-settings.json"),
             None,
         )
-    }
-
-    /// The egui panel id under which the centre output dock stores its height.
-    const DOCK_ID: &str = "workspace_output";
-
-    fn stored_dock_height(ctx: &egui::Context) -> Option<f32> {
-        egui::containers::panel::PanelState::load(ctx, egui::Id::new(DOCK_ID)).map(|s| s.size().y)
-    }
-
-    /// Force the dock's stored panel height (as a drag would).
-    fn force_dock_height(ctx: &egui::Context, height: f32) {
-        let state = egui::containers::panel::PanelState {
-            rect: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, height)),
-        };
-        ctx.data_mut(|d| d.insert_persisted(egui::Id::new(DOCK_ID), state));
     }
 
     /// Run one headless frame of just the centre output dock.
@@ -573,58 +495,24 @@ mod tests {
             )),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::ui::discard_output(ctx.run_ui(input, |root| {
+            egui::CentralPanel::default().show(root, |ui| {
                 show_output_dock(app, ui);
             });
-        });
+        }));
     }
 
     /// Every tab has a distinct, non-empty label and a glyph.
     #[test]
     fn tab_labels_are_distinct_and_complete() {
-        assert_eq!(BottomTab::ALL.len(), 5);
-        let labels: Vec<&str> = BottomTab::ALL
-            .iter()
-            .map(|t| t.label(viewport_poc::i18n::Lang::En))
-            .collect();
-        assert_eq!(
-            labels,
-            vec!["Problems", "Solver Log", "History", "Results", "Design"]
-        );
+        assert_eq!(BottomTab::ALL.len(), 4);
+        let labels: Vec<&str> = BottomTab::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(labels, vec!["Problems", "Solver Log", "History", "Table"]);
         for tab in BottomTab::ALL {
             let _ = tab.icon();
-            assert!(!tab_hint(tab, viewport_poc::i18n::Lang::En).is_empty());
+            assert!(!tab_hint(tab).is_empty());
         }
         assert_eq!(BottomTab::default(), BottomTab::Problems);
-    }
-
-    /// Entering the Results module selects the dock's Results tab: the numeric
-    /// tables and the 3-D view are meant to be seen together (the MIDAS Gen
-    /// split between the result view and the result tables).
-    #[test]
-    fn results_module_opens_the_results_dock_tab() {
-        let mut app = empty_app();
-        app.project.load_model(
-            "test".to_string(),
-            viewport_poc::edit_model::EditModel::new(),
-        );
-        app.rebuild_scene();
-        app.bottom_tab = BottomTab::Problems;
-
-        app.select_module(WorkModule::Results);
-        assert_eq!(app.module, WorkModule::Results);
-        assert_eq!(app.bottom_tab, BottomTab::Results);
-
-        // The Analysis module brings up the solver log.
-        app.bottom_tab = BottomTab::Problems;
-        app.select_module(WorkModule::Analysis);
-        assert_eq!(app.bottom_tab, BottomTab::SolverLog);
-
-        // Other modules leave the dock tab alone.
-        app.bottom_tab = BottomTab::History;
-        app.select_module(WorkModule::Model);
-        assert_eq!(app.bottom_tab, BottomTab::History);
     }
 
     /// The message stream splits cleanly into problems (warn/error) and the
@@ -669,93 +557,16 @@ mod tests {
         assert_eq!(app.selected.primary(), SelectionState::Node(a));
     }
 
-    /// The dock's ceiling is always a fraction of the central height, so it can
-    /// never consume the whole viewport.
+    /// The Output dock body (now an egui_dock tab) draws every tab headlessly;
+    /// a Table request shows Problems here (the Table has its own pane).
     #[test]
-    fn dock_max_height_never_consumes_the_workspace() {
-        for central_h in [200.0_f32, 400.0, 800.0, 1600.0] {
-            let max_h = dock_max_height(central_h);
-            assert!(
-                max_h < central_h,
-                "max {max_h} must be < central {central_h}"
-            );
-            assert!(
-                max_h <= central_h * DOCK_MAX_FRACTION + 1e-3,
-                "max {max_h} exceeds {}% of {central_h}",
-                DOCK_MAX_FRACTION * 100.0
-            );
-            assert!(max_h >= DOCK_MIN_HEIGHT);
+    fn output_dock_draws_every_tab() {
+        let ctx = egui::Context::default();
+        let mut app = empty_app();
+        for tab in BottomTab::ALL {
+            app.bottom_tab = tab;
+            run_dock_frame(&mut app, &ctx);
+            assert_eq!(app.bottom_tab, tab);
         }
-    }
-
-    /// The restored height wins, then is clamped into the dock's range.
-    #[test]
-    fn dock_default_height_honours_restored_value_and_clamps() {
-        // A restored value inside the range is used verbatim.
-        assert_eq!(dock_default_height(1000.0, Some(180.0)), 180.0);
-        // A restored value below the minimum clamps up.
-        assert_eq!(dock_default_height(1000.0, Some(4.0)), DOCK_MIN_HEIGHT);
-        // A restored value above the maximum clamps down to the ceiling.
-        assert_eq!(
-            dock_default_height(1000.0, Some(9000.0)),
-            dock_max_height(1000.0)
-        );
-        // No restored value → a window-fraction default inside the range.
-        let d = dock_default_height(800.0, None);
-        assert!((DOCK_DEFAULT_MIN..=DOCK_DEFAULT_MAX).contains(&d));
-    }
-
-    /// Collapsing the dock must not forget its expanded height; reopening
-    /// restores it (egui keeps the panel's stored height while it is not drawn).
-    #[test]
-    fn dock_height_is_remembered_across_collapse() {
-        let ctx = egui::Context::default();
-        let mut app = empty_app();
-
-        // One frame with the dock expanded so the panel stores a height.
-        run_dock_frame(&mut app, &ctx);
-        assert!(
-            stored_dock_height(&ctx).is_some(),
-            "the dock stores its height"
-        );
-
-        // Simulate a resize.
-        force_dock_height(&ctx, 180.0);
-        run_dock_frame(&mut app, &ctx);
-        let expanded = stored_dock_height(&ctx).unwrap();
-        assert!(
-            (expanded - 180.0).abs() < 1.0,
-            "resized height in use: {expanded}"
-        );
-
-        // Collapse → not created; the stored height is untouched.
-        app.bottom_dock_collapsed = true;
-        run_dock_frame(&mut app, &ctx);
-        assert_eq!(
-            stored_dock_height(&ctx),
-            Some(expanded),
-            "collapse must not forget the dock height"
-        );
-
-        // Reopen → the remembered height is restored.
-        app.bottom_dock_collapsed = false;
-        run_dock_frame(&mut app, &ctx);
-        assert_eq!(stored_dock_height(&ctx), Some(expanded));
-    }
-
-    /// An over-large stored height is clamped to the ceiling on the next frame.
-    #[test]
-    fn dock_height_is_clamped_to_the_maximum() {
-        let ctx = egui::Context::default();
-        let mut app = empty_app();
-        force_dock_height(&ctx, 10_000.0);
-        run_dock_frame(&mut app, &ctx);
-        let h = stored_dock_height(&ctx).unwrap();
-        // Central panel is 600 pt high here → ceiling = 420.
-        assert!(
-            h <= 0.70 * 600.0 + 1.0,
-            "clamped height {h} exceeds the ceiling"
-        );
-        assert!(h > DOCK_MIN_HEIGHT);
     }
 }
