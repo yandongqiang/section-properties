@@ -12,11 +12,13 @@
 //! | [`time_dependent`] | JTG 3362 Annex C / CEB-FIP 1990 creep and shrinkage, parameter metadata ([`time_dependent::ParamInfo`]) |
 //! | [`prestress`] | JTG 3362 §6.2 tendon losses (friction, anchorage, elastic shortening, relaxation, creep/shrinkage) |
 //! | [`jtg_d60`] | JTG D60-2015 moving-load values (lane load, vehicle, impact factor, lane factors) |
+//! | [`gb50010`] | GB 50010-2010 (2015 ed.) RC member checks (flexure, axial/eccentric compression and tension, shear, torsion, crack width, deflection stiffness) |
 //! | [`materials`] | Bundled material database with verification status |
 //!
 //! Every code value carries a default (the code value) and a verification
 //! status; the app exposes each one for editing.
 
+pub mod gb50010;
 pub mod gb50017;
 pub mod jtg_d60;
 pub mod materials;

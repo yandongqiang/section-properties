@@ -102,6 +102,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "（无当前 PSC 设计结果 — 设计 › PSC设计 › 运行设计）",
     ),
     (
+        "(no current RC design result — Design › RC Design › Concrete Code Check)",
+        "（无当前混凝土设计结果 — 设计 › RC 设计 › 混凝土规范验算）",
+    ),
+    (
         "(no current ULF result — Unknown Load Factor › Apply + solve ULF)",
         "（无当前 ULF 结果 — 未知荷载系数 › 应用并求解 ULF）",
     ),
@@ -376,6 +380,13 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Arc-weight iterations", "弧长自重迭代次数"),
     ("Arch", "拱"),
     ("Area", "面积"),
+    ("As bot", "下部 As"),
+    (
+        "As bottom (mm², 0 = default ratio)",
+        "下部纵筋 As（mm²，0 = 默认配筋率）",
+    ),
+    ("As req (mm²)", "所需 As（mm²）"),
+    ("As top", "上部 As′"),
     ("Ask the agent to modify the model…", "让助手修改模型…"),
     ("Assign", "赋予"),
     ("Assign Floor Loads", "分配楼面荷载"),
@@ -391,8 +402,13 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Assign section…", "指定截面…"),
     ("Assign {what} to {} element(s)", "将{what}赋予 {} 个单元"),
     ("Assigned elements (ordered chain)", "分配的单元（有序链）"),
+    (
+        "As′ top (mm², 0 = default ratio)",
+        "上部纵筋 As′（mm²，0 = 默认配筋率）",
+    ),
     ("Attributes", "属性"),
     ("Auto", "自动"),
+    ("Auto (from section)", "自动（按截面）"),
     (
         "Auto (longest span on the lanes)",
         "自动（车道上的最大跨径）",
@@ -412,6 +428,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "自动：稠密 (n ≤ 500)，天际线 LDLᵀ（对称正定），否则稀疏 LU。",
     ),
     ("AutoCAD DXF File", "AutoCAD DXF 文件"),
+    ("Av/s", "Av/s"),
+    (
+        "Av/s (mm²/mm, 0 = from stirrups)",
+        "箍筋 Av/s（mm²/mm，0 = 按箍筋参数）",
+    ),
     (
         "Available for saved geometric sections",
         "仅适用于已保存的几何截面",
@@ -426,6 +447,15 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("Axial", "轴力"),
     ("Axial (N)", "轴力 (N)"),
+    ("Axial / eccentric compression", "轴心 / 偏心受压"),
+    ("Axial / eccentric tension", "轴心 / 偏心受拉"),
+    ("Axial compression", "轴心受压"),
+    ("Axial compression (stability φ)", "轴心受压（稳定 φ）"),
+    (
+        "Axial compression factor 0.9φ (§6.2.15)",
+        "轴心受压系数 0.9φ（§6.2.15）",
+    ),
+    ("Axial tension", "轴心受拉"),
     ("Axis", "轴"),
     ("Axis point ({lu})", "轴上一点（{lu}）"),
     (
@@ -491,6 +521,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Backward Construction Stage Analysis", "倒拆施工阶段分析"),
     ("Backward T (N)", "倒拆 T（N）"),
     ("Bar d (mm)", "钢筋直径 d (mm)"),
+    ("Bar diameter (mm, 0 = default)", "纵筋直径（mm，0 = 默认）"),
     ("Base Model", "基本模型"),
     ("Base Structures", "基本结构"),
     ("Base load cases ({})", "基本荷载工况（{}）"),
@@ -582,6 +613,22 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Bridge Girder / Tendon", "桥梁主梁 / 钢束"),
     ("Bridge Girder Diagrams", "桥梁主梁内力图"),
     ("Bridge Specialization", "桥梁专用"),
+    (
+        "Bs denominator 1.15ψ (§7.2.3)",
+        "Bs 分母 1.15ψ 项（§7.2.3）",
+    ),
+    (
+        "Bs denominator 6αEρ term (§7.2.3)",
+        "Bs 分母 6αEρ 项（§7.2.3）",
+    ),
+    (
+        "Bs denominator constant 0.2 (§7.2.3)",
+        "Bs 分母常数 0.2（§7.2.3）",
+    ),
+    (
+        "Bs flange term 3.5γf′ (§7.2.3)",
+        "Bs 翼缘项 3.5γf′（§7.2.3）",
+    ),
     ("Buckling Analysis Control", "屈曲分析控制"),
     ("Buckling Analysis Result Table", "屈曲分析结果表格"),
     ("Buckling Mode Shape Result Table", "屈曲模态结果表格"),
@@ -699,6 +746,8 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Check", "验算"),
     ("Check Element Local Axis", "检查单元局部坐标轴"),
     ("Check and Remove Duplicate Elements", "检查并删除重复单元"),
+    ("Check given reinforcement", "验算给定配筋"),
+    ("Check/Design", "验算/设计"),
     ("Checks:", "验算："),
     ("China (JTG 3362-2018)", "中国（JTG 3362-2018）"),
     ("China JTG D60-2015", "中国 JTG D60-2015"),
@@ -793,6 +842,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "合龙调整：索 / 梁 / 支座合龙残差 {:.2e} / {:.2e} / {:.2e}（无调整）→ {:.2e} / {:.2e} / {:.2e}（有调整）",
     ),
     ("Closure tolerance (relative)", "闭合容许误差（相对）"),
+    (
+        "Cm = a + b·M1/M2, a (§6.2.4)",
+        "Cm = a + b·M1/M2 的 a（§6.2.4）",
+    ),
+    ("Cm coefficient b (§6.2.4)", "Cm 系数 b（§6.2.4）"),
     ("Code", "规范"),
     (
         "Code coefficients (JTG 3362-2018)",
@@ -807,6 +861,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("Column Section Data for Checking", "验算用柱截面数据"),
     ("Column Section Data for Design", "设计用柱截面数据"),
+    ("Column slenderness limit l0/b", "柱长细比限值 l0/b"),
     ("Combination", "荷载组合"),
     ("Combination Table", "荷载组合表格"),
     (
@@ -868,12 +923,22 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Concentrated forces in local coordinates ({}):",
         "局部坐标系下的集中力 ({})：",
     ),
+    (
+        "Concentrated-load shear αcv (§6.3.4)",
+        "集中荷载抗剪 αcv（§6.3.4）",
+    ),
     ("Concrete", "混凝土"),
     ("Concrete (C30/37)", "混凝土 (C30/37)"),
     ("Concrete Code Check", "混凝土构件验算"),
     ("Concrete Code Design", "混凝土构件设计"),
+    ("Concrete Design Combinations", "混凝土设计组合"),
+    ("Concrete Design Parameters", "混凝土设计参数"),
+    ("Concrete Design Result Table", "混凝土设计结果表"),
+    ("Concrete Design Table", "混凝土设计表"),
+    ("Concrete Member Parameters", "混凝土构件参数"),
     ("Concrete class fcu,k (MPa)", "混凝土强度等级 fcu,k (MPa)"),
     ("Concrete compression (7.1.5)", "混凝土压应力 (7.1.5)"),
+    ("Concrete grade", "混凝土强度等级"),
     (
         "Concurrent (Max/Min) Joint Force Result Table",
         "同时发生（最大/最小）节点内力结果表格",
@@ -960,11 +1025,14 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "合龙压重（合龙前施加于合龙端部的竖向力，合龙后拆除）",
     ),
     ("Counterweight downward only", "压重仅向下"),
+    ("Cover", "保护层"),
+    ("Cover (mm, 0 = default)", "保护层厚度（mm，0 = 默认）"),
     ("Cover c cap (mm)", "保护层 c 上限 (mm)"),
     ("Crack Ratio", "开裂比"),
     ("Crack resistance", "抗裂验算"),
     ("Crack width", "裂缝宽度"),
     ("Crack width (6.4.3)", "裂缝宽度 (6.4.3)"),
+    ("Crack width / deflection", "裂缝宽度 / 挠度"),
     (
         "Crate table (dimensions only; properties integrated from the outline)",
         "库内表格（仅尺寸；特性由轮廓积分得到）",
@@ -1062,6 +1130,14 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("Deck profile", "主梁线形"),
     ("Deck superimposed load (N/m)", "桥面附加荷载（N/m）"),
+    ("Default bar diameter (mm)", "默认纵筋直径（mm）"),
+    ("Default cover (mm)", "默认保护层厚度（mm）"),
+    ("Default rebar grade", "默认纵筋牌号"),
+    ("Default reinforcement ratio", "默认配筋率"),
+    ("Default stirrup diameter (mm)", "默认箍筋直径（mm）"),
+    ("Default stirrup grade", "默认箍筋牌号"),
+    ("Default stirrup legs", "默认箍筋肢数"),
+    ("Default stirrup spacing (mm)", "默认箍筋间距（mm）"),
     ("Defaults", "默认值"),
     ("Define Concurrent Result Groups", "定义同时发生结果组"),
     ("Define Constraint Label Direction", "定义约束标签方向"),
@@ -1104,6 +1180,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "挠度限值 L / n（悬臂）",
     ),
     ("Deflection limit L / n (span)", "挠度限值 L / n（跨中）"),
+    (
+        "Deflection limit L/n (Table 3.4.3)",
+        "挠度限值 L/n（表 3.4.3）",
+    ),
     (
         "Deflection: no supports on the design chain",
         "挠度：设计链上无支承",
@@ -1180,6 +1260,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "设计单元（与 Civil NX 相同，验算 I / J 两端）",
     ),
     ("Design group", "设计地震分组"),
+    ("Design required reinforcement", "设计所需配筋"),
     (
         "Design section (if different from the analysis section):",
         "设计截面（若与分析截面不同）：",
@@ -1187,6 +1268,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Designation: {}", "名称：{}"),
     ("Detail", "详细"),
     ("Detail Result", "详细结果"),
+    ("Detailing", "构造要求"),
+    (
+        "Detailing (cover / slenderness)",
+        "构造要求（保护层 / 长细比）",
+    ),
     ("Diagram", "图形"),
     ("Dialogs", "对话框"),
     ("Diameter", "直径"),
@@ -1264,6 +1350,22 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("E_eq (Pa)", "E_eq（Pa）"),
     ("Earthquake level", "地震水准"),
     ("Ec (MPa, Table 3.1.5)", "Ec (MPa，表 3.1.5)"),
+    ("Ec (×10⁴)", "Ec（×10⁴）"),
+    ("Ec override (MPa, 0 = table)", "Ec 覆盖值（MPa，0 = 表值）"),
+    ("Eccentric compression", "偏心受压"),
+    (
+        "Eccentric shear concrete term 1.75/(λ+1) (§6.3.12)",
+        "偏心受力抗剪混凝土项 1.75/(λ+1)（§6.3.12）",
+    ),
+    ("Eccentric tension", "偏心受拉"),
+    (
+        "Eccentric-compression shear +k·N (§6.3.12)",
+        "偏心受压抗剪 +k·N（§6.3.12）",
+    ),
+    (
+        "Eccentric-tension shear −k·N (§6.3.14)",
+        "偏心受拉抗剪 −k·N（§6.3.14）",
+    ),
     ("Eccentricity (m)", "偏心距（m）"),
     ("Eccentricity axis", "偏心方向轴"),
     (
@@ -1338,6 +1440,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "不属于任何结构组的单元从第一个施工阶段起激活。",
     ),
     ("Elevation: {:.1}°", "仰角：{:.1}°"),
+    (
+        "Empty ULS list = all combinations. Empty quasi-permanent list = no crack / deflection check. Empty standard list = Mk from the quasi-permanent combination. Both max and min sides are checked.",
+        "ULS 列表为空 = 全部组合。准永久列表为空 = 不验算裂缝/挠度。标准组合列表为空 = Mk 取准永久组合。组合的最大/最小两侧均验算。",
+    ),
     ("Empty model", "空模型"),
     ("Enable cut plane", "启用剖切面"),
     ("End", "终点"),
@@ -1378,6 +1484,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Exact master–slave rigid-body constraint: slave DOFs are eliminated (no penalty stiffness).",
         "精确的主-从刚体约束：消去从属节点自由度（不使用罚刚度）。",
     ),
+    ("Exclude from RC design", "不参与混凝土设计"),
     ("Exit", "退出"),
     ("Export", "导出"),
     ("Export report (.md)", "导出报告 (.md)"),
@@ -1441,6 +1548,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "正截面抗弯承载力 (5.2.2-5.2.4)",
     ),
     ("Flexure", "抗弯"),
+    ("Flexure (normal section)", "正截面受弯"),
     ("Flip kept side", "翻转保留侧"),
     ("Floor Load Type Table", "楼面荷载类型表格"),
     ("Floor Loads Table", "楼面荷载表格"),
@@ -1508,6 +1616,26 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (
         "GB 50010-2010 (2015 ed.) Tables 4.2.2-1 (fyk, fstk), 4.2.3-1 (fy, fy'), 4.2.5 (Es). Checked against the published Chinese text",
         "GB 50010-2010（2015 年版）表 4.2.2-1（fyk, fstk）、4.2.3-1（fy, fy'）、4.2.5（Es）。已对照正式出版中文版核对",
+    ),
+    (
+        "GB 50010-2010 (2015 ed.) design mode: required As/As′ and Av/s per member (symmetric or given compression steel), minimum reinforcement applied; required values reported, not written back",
+        "GB 50010-2010（2015 年版）设计模式：逐构件所需 As/As′ 与 Av/s（对称配筋或给定受压钢筋），计入最小配筋率；所需值仅报告，不回写模型",
+    ),
+    (
+        "GB 50010-2010 (2015 ed.) member checks at i/mid/j: flexure 6.2.10/6.2.11 (rect/T/I/circular), axial compression 6.2.15 (φ), eccentric compression 6.2.17 with Cm·ηns and ea, axial/eccentric tension 6.2.22/6.2.23, shear 6.3 with section limit 6.3.1, torsion 6.4.4, crack width 7.1.2, deflection 7.2, minimum reinforcement 8.5.1; biaxial 6.2.21, spiral confinement, shear–torsion βt, punching, fatigue and seismic detailing not modelled",
+        "GB 50010-2010（2015 年版）构件验算（i/跨中/j）：受弯 6.2.10/6.2.11（矩形/T/I/圆形）、轴心受压 6.2.15（φ）、偏心受压 6.2.17（含 Cm·ηns 与 ea）、轴心/偏心受拉 6.2.22/6.2.23、受剪 6.3 与截面限制 6.3.1、受扭 6.4.4、裂缝宽度 7.1.2、挠度 7.2、最小配筋率 8.5.1；双向偏心 6.2.21、螺旋箍筋约束、剪扭 βt、冲切、疲劳与抗震构造未建模",
+    ),
+    (
+        "GB 50010-2010 (2015 edition) RC member checks: flexure, axial / eccentric compression and tension, shear, torsion, crack width and deflection. Values marked partial (Table 3.4.5 / 3.4.3 / 8.2.1 / 8.5.1 bodies, αcr, εcu slope) should be re-checked against the printed standard. Biaxial eccentric compression, spiral confinement, shear–torsion interaction, punching, fatigue and seismic detailing are not modelled.",
+        "GB 50010-2010（2015 年版）钢筋混凝土构件验算：受弯、轴心/偏心受压与受拉、受剪、受扭、裂缝宽度与挠度。标为 partial 的数值（表 3.4.5 / 3.4.3 / 8.2.1 / 8.5.1 表体、αcr、εcu 斜率）应与纸质规范复核。双向偏心受压、螺旋箍筋约束、剪扭相关、冲切、疲劳与抗震构造未建模。",
+    ),
+    (
+        "GB 50010-2010 (2015 edition) only; every coefficient editable with code default, reset and verification status",
+        "仅 GB 50010-2010（2015 年版）；每个系数均可编辑，带规范默认值、重置与核实状态",
+    ),
+    (
+        "GB 50010-2010 (2015 edition): flexure 6.2.10/6.2.11, axial compression 6.2.15 (φ), eccentric compression 6.2.17 with Cm·ηns and ea, axial/eccentric tension 6.2.22/6.2.23, shear 6.3 with section limit 6.3.1, torsion 6.4.4, crack width 7.1.2, deflection 7.2, minimum reinforcement 8.5.1. Checked at i / mid / j of every RC member.",
+        "GB 50010-2010（2015 年版）：受弯 6.2.10/6.2.11、轴心受压 6.2.15（φ）、偏心受压 6.2.17（含 Cm·ηns 与 ea）、轴心/偏心受拉 6.2.22/6.2.23、受剪 6.3 与截面限制 6.3.1、受扭 6.4.4、裂缝宽度 7.1.2、挠度 7.2、最小配筋率 8.5.1。每个混凝土构件验算 i / 跨中 / j 三处。",
     ),
     ("GB 50010-2010 rebar", "GB 50010-2010 钢筋"),
     (
@@ -1648,9 +1776,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Hollow circle (tube)", "空心圆（圆管）"),
     ("Horizontal force", "水平力"),
     ("Hydrostatic Pressure", "静水压力"),
+    ("I", "工字形"),
     ("I (general)", "I（一般环境）"),
     ("I-Section (H)", "工字形（H）"),
     ("I-beam", "工字形"),
+    ("I-section", "工字形截面"),
     ("I11 (major)", "I11（强轴）"),
     ("I22 (minor)", "I22（弱轴）"),
     (
@@ -1873,6 +2003,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Keyboard", "键盘"),
     ("Kind", "类别"),
     (
+        "Kx/Ky and l0 both axes, symmetric reinforcement option, section/rebar input per member",
+        "双轴 Kx/Ky 与 l0、对称配筋选项、逐构件截面/配筋输入",
+    ),
+    (
         "L = {len:.2} m, FE δ = {:.2} mm, ηθ = {eta:.3}, EcI/B = {factor:.3}; camber 2.0·δp = {camber:.2} mm, long-term frequent δ = {long_freq:.2} mm, pre-camber = {pre:.2} mm{}",
         "L = {len:.2} m, FE δ = {:.2} mm, ηθ = {eta:.3}, EcI/B = {factor:.3}; 预拱度 2.0·δp = {camber:.2} mm, 长期频遇 δ = {long_freq:.2} mm, 预设预拱度 = {pre:.2} mm{}",
     ),
@@ -1883,6 +2017,21 @@ pub(super) static ZH: &[(&str, &str)] = &[
     (
         "L-click: select | L-drag: box select (right-to-left: crossing) | Shift/Ctrl: add | Ctrl+Shift: remove | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | Z: zoom window | R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear",
         "左键：选择 | 左键拖动：框选（从右向左：交叉） | Shift/Ctrl：加选 | Ctrl+Shift：减选 | 中键拖动：平移 | Shift+中键拖动：旋转 | 右键拖动：平移 | 滚轮：缩放 | Z：窗口缩放 | R：复位 | F：全部显示 | 1-7：视图 | 右键：菜单 | Esc：清除",
+    ),
+    (
+        "L-click: select | L-drag: box select | Shift/Ctrl-click: add | M-drag: pan | Shift+M-drag: orbit | R-drag: pan | Wheel: zoom | R: reset | F: fit | 1-7: views | R-click: menu | Esc: clear",
+        "左键：选择 | 左键拖动：框选 | Shift/Ctrl+单击：加选 | 中键拖动：平移 | Shift+中键拖动：旋转 | 右键拖动：平移 | 滚轮：缩放 | R：复位 | F：全部显示 | 1-7：视图 | 右键：菜单 | Esc：清除",
+    ),
+    (
+        "Minimum cover, beam/column, mm (Table 8.2.1)",
+        "梁/柱最小保护层厚度，mm（表 8.2.1）",
+    ),
+    ("Minimum reinforcement", "最小配筋率"),
+    ("Minimum reinforcement / detailing", "最小配筋率 / 构造"),
+    ("Model default", "模型默认"),
+    (
+        "No current design result (run Concrete Code Check).",
+        "无当前设计结果（请运行混凝土规范验算）。",
     ),
     (
         "Polygon select: L-click: add vertex | click first vertex / double-click / Enter / R-click: close | Backspace: undo vertex | Shift/Ctrl: add | Ctrl+Shift: remove | Esc: cancel",
@@ -2470,11 +2619,49 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Node j point ({lu})", "节点 j 坐标（{lu}）"),
     ("Node labels", "节点编号"),
     ("Node size", "节点大小"),
+    (
+        "Quasi-permanent (crack / deflection)",
+        "准永久组合（裂缝 / 挠度）",
+    ),
+    (
+        "RC Result Diagram (ratio map)",
+        "混凝土设计结果图（比值云图）",
+    ),
+    ("RC design", "混凝土设计"),
+    ("Rebar grade", "纵筋牌号"),
+    ("Rect", "矩形"),
+    ("Rectangular", "矩形截面"),
+    (
+        "Section limit k, hw/b ≤ 4 (§6.3.1)",
+        "截面限制系数 k，hw/b ≤ 4（§6.3.1）",
+    ),
+    (
+        "Section limit k, hw/b ≥ 6 (§6.3.1)",
+        "截面限制系数 k，hw/b ≥ 6（§6.3.1）",
+    ),
+    ("Section type", "截面类型"),
+    ("Shear (inclined section)", "斜截面受剪"),
+    ("Shear / torsion", "受剪 / 受扭"),
+    ("Shear section limit", "受剪截面限制"),
     ("Show nodes", "显示节点"),
     ("Node marker size (px)", "节点标记大小（像素）"),
     (
         "Screen-space size; selected nodes are always drawn",
         "按屏幕像素计的大小；选中的节点始终显示",
+    ),
+    (
+        "Standard (Mk, long-term stiffness)",
+        "标准组合（Mk，长期刚度）",
+    ),
+    (
+        "Stirrup diameter (mm, 0 = default)",
+        "箍筋直径（mm，0 = 默认）",
+    ),
+    ("Stirrup grade", "箍筋牌号"),
+    ("Stirrup legs (0 = default)", "箍筋肢数（0 = 默认）"),
+    (
+        "Stirrup spacing (mm, 0 = default)",
+        "箍筋间距（mm，0 = 默认）",
     ),
     ("Symbol size (supports / loads)", "符号大小（支座 / 荷载）"),
     (
@@ -3623,6 +3810,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "对称 6×6 刚度（N/m, N, N·m/rad）。",
     ),
     ("Symmetric about mid-chain", "关于链中点对称"),
+    ("Symmetric reinforcement", "对称配筋"),
     ("System Temperature", "系统温度"),
     ("System Temperature Table", "系统温度表格"),
     ("T allow constr. (N)", "容许 T 施工值（N）"),
@@ -3638,8 +3826,21 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "T ≤ fpk·A/K（安装与架设：K 取施工值；成桥：K 取成桥值）——仅显示，不强制",
     ),
     ("T-Section", "T形"),
+    ("T-section", "T 形截面"),
+    (
+        "T/I torsion uses the web rectangle only (flange Wt parts deferred)",
+        "T/I 形受扭仅取腹板矩形（翼缘 Wt 部分未计）",
+    ),
     ("Table", "表格"),
     ("Table 3.2.3-2 / 3.2.4", "表 3.2.3-2 / 3.2.4"),
+    (
+        "Table 4.1.4 / 4.1.5 design values (MPa)",
+        "表 4.1.4 / 4.1.5 设计值（MPa）",
+    ),
+    (
+        "Table 4.2.3 rebar design values (MPa)",
+        "表 4.2.3 钢筋设计值（MPa）",
+    ),
     ("Table C.1.2 εcs0 ×1e-3 [{}]", "表 C.1.2 εcs0 ×1e-3 [{}]"),
     (
         "Table C.2.2 φ0 (rows t0 = 3, 7, 14, 28, 60, 90 d; columns h = 100, 200, 300, ≥600 mm for 40–70 % | 70–99 %):",
@@ -3675,6 +3876,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Target: ({:.2}, {:.2}, {:.2})",
         "目标点：({:.2}, {:.2}, {:.2})",
     ),
+    ("Tee", "T 形"),
     ("Temperature", "温度"),
     ("Temperature Gradient", "温度梯度"),
     ("Temperature Gradient Table", "温度梯度表格"),
@@ -3916,6 +4118,14 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "抗扭 (JTG 3362 §5.5) 未实现 — 占位",
     ),
     (
+        "Torsion concrete term 0.35·ft·Wt (§6.4.4)",
+        "受扭混凝土项 0.35·ft·Wt（§6.4.4）",
+    ),
+    (
+        "Torsion steel term 1.2·√ζ (§6.4.4)",
+        "受扭钢筋项 1.2·√ζ（§6.4.4）",
+    ),
+    (
         "Total 550 kN, length 15 m, wheel track 1.8 m (lateral position: placeholder).",
         "总重 550 kN，车长 15 m，轮距 1.8 m（横向位置：占位功能）。",
     ),
@@ -3992,6 +4202,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("ULF x / base", "ULF x / 基本"),
     ("ULS", "承载能力极限状态"),
     ("ULS basic (5.1.2)", "承载能力极限状态基本组合 (5.1.2)"),
+    (
+        "ULS combinations (strength)",
+        "承载能力极限状态组合（强度）",
+    ),
     ("Unavailable — {reason}", "不可用 — {reason}"),
     ("Unbraced Length", "无支撑长度"),
     ("Unbraced Length (L,Lb)", "无支撑长度（L,Lb）"),
@@ -4158,6 +4372,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("a — centroid from face (mm)", "a — 合力点至边缘距离 (mm)"),
     (
+        "a_s (mm, 0 = cover + stirrup + dia/2)",
+        "a_s（mm，0 = 保护层 + 箍筋 + 直径/2）",
+    ),
+    (
         "activate / deactivate element (with age), boundary, load groups; tendons; duration; additional steps",
         "激活 / 钝化单元（含龄期）、边界、荷载组；钢束；持续时间；追加步骤",
     ),
@@ -4211,6 +4429,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("auto", "自动"),
     ("auto (clause positions)", "自动（条文规定位置）"),
     ("auto (manual h = override)", "自动（手动 h = 覆盖）"),
+    ("b override (m, 0 = section)", "b 覆盖值（m，0 = 截面）"),
     (
         "backward analysis: closure tolerance must be > 0",
         "倒拆分析：合龙容差必须 > 0",
@@ -4262,6 +4481,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "between table classes: linear interpolation",
         "表中强度等级之间：线性插值",
     ),
+    ("bf′ override (m, 0 = section)", "bf′ 覆盖值（m，0 = 截面）"),
     ("both", "两端"),
     ("bottom", "下缘"),
     (
@@ -4293,6 +4513,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "按坐标顺序 X/Y/Z，起始编号",
     ),
     ("by mid-point coordinate order", "按中点坐标顺序"),
+    ("b×h (mm)", "b×h（mm）"),
     ("cable element missing", "缺少索单元"),
     ("cable element {} does not exist", "索单元 {} 不存在"),
     (
@@ -4345,6 +4566,14 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "请选择要赋予的材料或截面",
     ),
     (
+        "circular section: point top/bottom rebar, Appendix E uniform perimeter rebar not modelled",
+        "圆形截面：上下点式配筋，附录 E 沿周边均匀配筋未建模",
+    ),
+    (
+        "circular-section torsion not modelled (deferred)",
+        "圆形截面受扭未建模（延期）",
+    ),
+    (
         "clears the model; no multi-document",
         "清空模型；不支持多文档",
     ),
@@ -4381,6 +4610,8 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("combination factor must be finite", "组合系数必须为有限值"),
     ("combination {id} has no result", "荷载组合 {id} 没有结果"),
     ("compression (linear truss)", "受压（线性桁架）"),
+    ("compression flange thickness", "受压翼缘厚度"),
+    ("compression flange width", "受压翼缘宽度"),
     ("concrete", "混凝土"),
     ("constraint", "约束条件"),
     ("construction stage", "施工阶段"),
@@ -4536,6 +4767,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("dy main {}", "dy 主跨 {}"),
     ("dy side {}", "dy 边跨 {}"),
     ("dz (m)", "dz（m）"),
+    ("ea = h / n divisor (§6.2.5)", "ea = h / n 的除数（§6.2.5）"),
+    (
+        "ea minimum additional eccentricity, mm (§6.2.5)",
+        "附加偏心距 ea 最小值，mm（§6.2.5）",
+    ),
     (
         "each tendon profile is stressed on its own (stage activation by name); no named tendon groups",
         "每个钢束布置形状单独张拉（施工阶段按名称激活）；无命名钢束组",
@@ -4680,6 +4916,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "factor ≥ 0 (a ballast cannot pull up); off: either sign (e.g. lifting / pull-down jack)",
         "系数 ≥ 0（压重只能向下压）；关闭时可正可负（如起吊 / 下拉千斤顶）",
     ),
+    ("fc override (MPa, 0 = table)", "fc 覆盖值（MPa，0 = 表值）"),
     ("fcd (MPa, Table 3.1.4)", "fcd (MPa，表 3.1.4)"),
     ("fck (MPa, Table 3.1.3)", "fck (MPa，表 3.1.3)"),
     ("fcm = a·fcu,k + b: a", "fcm = a·fcu,k + b：a"),
@@ -4716,12 +4953,17 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "帧缓冲不完整 (0x{status:x})",
     ),
     ("frequent", "频遇"),
+    ("ft override (MPa, 0 = table)", "ft 覆盖值（MPa，0 = 表值）"),
     ("ftd (MPa, Table 3.1.4)", "ftd (MPa，表 3.1.4)"),
     (
         "ftk (C40 = 2.40: the English edition prints 2.51, the Chinese original 2.40)",
         "ftk（C40 = 2.40：英文版印为 2.51，中文原版为 2.40）",
     ),
     ("ftk (MPa, Table 3.1.3)", "ftk (MPa，表 3.1.3)"),
+    (
+        "ftk override (MPa, 0 = table)",
+        "ftk 覆盖值（MPa，0 = 表值）",
+    ),
     (
         "full symmetric 6×6 per node; no named spring types",
         "每节点完整对称 6×6 矩阵；无命名弹性支承类型",
@@ -4741,7 +4983,19 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "general spring: diagonal must be ≥ 0",
         "一般弹性支承：对角元必须 ≥ 0",
     ),
+    (
+        "given reinforcement checked (utilization ratios) with governing combination per check",
+        "验算给定配筋（利用率），逐验算项给出控制组合",
+    ),
+    (
+        "given reinforcement checked incl. Cm·ηns magnification and φ stability",
+        "验算给定配筋，含 Cm·ηns 弯矩放大与 φ 稳定",
+    ),
     ("global", "整体"),
+    (
+        "grade override C15–C80 and fc/ft/ftk/Ec overrides per material; Tables 4.1.4/4.1.5 and rebar Table 4.2.3 (HPB300/HRB400/HRB500)",
+        "逐材料强度等级覆盖 C15–C80 及 fc/ft/ftk/Ec 覆盖值；表 4.1.4/4.1.5 与钢筋表 4.2.3（HPB300/HRB400/HRB500）",
+    ),
     ("ground grid", "地面网格"),
     ("group name is empty", "组名称为空"),
     (
@@ -4752,6 +5006,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "h = 2A/u from the element section",
         "h = 2A/u，由单元截面计算",
     ),
+    ("h override (m, 0 = section)", "h 覆盖值（m，0 = 截面）"),
     (
         "h per section (JTG 3362 Annex C: u = perimeter in contact with the atmosphere; variable sections: mean of the ends): {}",
         "各截面 h（JTG 3362 附录 C：u = 与大气接触的周长；变截面：取两端平均值）：{}",
@@ -4759,6 +5014,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("haunch", "梗腋"),
     ("haunch too large for the cell", "梗腋相对箱室过大"),
     ("height", "高度"),
+    ("hf′ override (m, 0 = section)", "hf′ 覆盖值（m，0 = 截面）"),
     (
         "i and j sections of a tapered section must be the same (non-tapered) type",
         "变截面的 i 端和 j 端截面必须为同一（非变截面）类型",
@@ -5021,6 +5277,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("min", "最小"),
     (
+        "minimum/maximum reinforcement ratios 8.5.1 editable (table body partial) checked per member",
+        "最小/最大配筋率 8.5.1 可编辑（表体 partial），逐构件验算",
+    ),
+    (
         "mirror plane normal must be non-zero",
         "镜像平面法向必须非零",
     ),
@@ -5196,6 +5456,14 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "ordered element chain, eccentricity (adds e·P torque), width, direction, stations per element; no span start / skew / lane supports; lateral distribution placeholder",
         "有序单元链、偏心（附加 e·P 扭矩）、宽度、方向、每单元计算点数；无跨度起点 / 斜交 / 车道支承；横向分布为占位",
     ),
+    (
+        "over-reinforced flexure (ξ > ξb): brittle failure mode",
+        "超筋受弯（ξ > ξb）：脆性破坏",
+    ),
+    (
+        "over-reinforced flexure: ξ > ξb (§6.2.10-3); capacity by σs linearisation (§6.2.8)",
+        "超筋受弯：ξ > ξb（§6.2.10-3）；抗力按 σs 线性化（§6.2.8）",
+    ),
     ("parabolic", "抛物线"),
     (
         "parallel to element M{} axis or zero",
@@ -5285,6 +5553,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "rebar of section {}: values must be ≥ 0",
         "截面 {} 的钢筋：数值必须 ≥ 0",
     ),
+    (
+        "rect/T/I/circular sections; general polygon sections and uniform perimeter rebar (Appendix E) not modelled",
+        "矩形/T/I/圆形截面；一般多边形截面与沿周边均匀配筋（附录 E）未建模",
+    ),
     ("reference vector must be finite", "参考向量必须为有限值"),
     ("reference vector must be nonzero", "参考向量必须非零"),
     (
@@ -5296,6 +5568,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "释放轴必须为 0 (rx)、1 (ry) 或 2 (rz)",
     ),
     ("report: {e}", "报告：{e}"),
+    (
+        "required reinforcement exceeds the search bound (section too small)",
+        "所需配筋超过搜索上限（截面过小）",
+    ),
     ("response", "响应"),
     ("response component out of range", "响应分量超出范围"),
     ("response spectrum '{}': {e}", "反应谱“{}”：{e}"),
@@ -5368,6 +5644,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "截面面积非正（{area:.3e} m²）",
     ),
     ("section not found", "未找到截面"),
+    (
+        "section type rect/T/I/circular with dimension overrides, As top/bottom, stirrup Av/s, cover, design/check mode per member",
+        "截面类型矩形/T/I/圆形及尺寸覆盖、上/下 As、箍筋 Av/s、保护层、逐构件设计/验算模式",
+    ),
     ("section {}", "截面 {}"),
     (
         "section {} belongs to tapered group '{}'",
@@ -5398,6 +5678,14 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "剪力验算位置模式必须为 0（自动）或 1（全部端部）",
     ),
     (
+        "shear–torsion interaction βt (§6.4.8) not modelled; pure torsion + section limit only",
+        "剪扭相关 βt（§6.4.8）未建模；仅纯扭 + 截面限制",
+    ),
+    (
+        "shear–torsion interaction βt (§6.4.8) not modelled; pure torsion only",
+        "剪扭相关 βt（§6.4.8）未建模；仅纯扭验算",
+    ),
+    (
         "shift-invert block Lanczos (default, auto / user shift) or subspace iteration + Sturm sequence check with re-solve; no Ritz vectors or frequency range",
         "移位求逆块 Lanczos（默认，自动 / 用户移位）或子空间迭代法 + Sturm 序列检查并重新求解；无 Ritz 向量或频率范围",
     ),
@@ -5405,6 +5693,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("slabs leave no cell height", "顶底板厚度使箱室无剩余高度"),
     ("slack", "松弛"),
     ("slip", "锚具变形"),
+    (
+        "small-eccentricity reverse check uses the partial §6.2.17 form",
+        "小偏心反向验算采用 partial 的 §6.2.17 形式",
+    ),
     (
         "specified displacement at node {} {}: the DOF must be restrained by a support",
         "节点 {} {} 处的支座强制位移：该自由度必须由支承约束",
@@ -5602,6 +5894,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "warping/torsion analysis failed: {e}",
         "翘曲/扭转分析失败：{e}",
     ),
+    (
+        "weak-axis moment significant: biaxial eccentric compression (§6.2.21) not modelled",
+        "弱轴弯矩显著：双向偏心受压（§6.2.21）未建模",
+    ),
     ("web thickness", "腹板厚度"),
     (
         "web thickness ({:.3} mm) must be less than flange width ({:.3} mm)",
@@ -5622,6 +5918,10 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("width", "宽度"),
     ("wizard default", "建模助手默认值"),
+    (
+        "wlim crack width limit, mm (Table 3.4.5)",
+        "最大裂缝宽度限值 wlim，mm（表 3.4.5）",
+    ),
     (
         "x > ξb·h0 (over-reinforced, 5.2.2-3)",
         "x > ξb·h0（超筋，5.2.2-3）",
@@ -5791,6 +6091,22 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("α2 prestressed", "α2 预应力"),
     ("α3 T / I section", "α3 T 形 / I 形截面"),
     (
+        "αcr crack factor, axial tension (§7.1.2)",
+        "αcr 裂缝系数，轴心受拉（§7.1.2）",
+    ),
+    (
+        "αcr crack factor, eccentric tension (§7.1.2)",
+        "αcr 裂缝系数，偏心受拉（§7.1.2）",
+    ),
+    (
+        "αcr crack factor, flexure/ecc. compression (§7.1.2)",
+        "αcr 裂缝系数，受弯/偏心受压（§7.1.2）",
+    ),
+    (
+        "αcv shear, ordinary flexural members (§6.3.4)",
+        "αcv 受剪系数，一般受弯构件（§6.3.4）",
+    ),
+    (
         "β must be finite (element M{})",
         "β 必须为有限值（单元 M{}）",
     ),
@@ -5801,11 +6117,64 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("γ creep / shrinkage", "γ 徐变 / 收缩"),
     ("γ prestress (Tendon CS)", "γ 预应力（钢束 CS）"),
     ("γ0 importance factor (5.1.2)", "γ0 结构重要性系数 (5.1.2)"),
+    (
+        "γ0 structural importance factor, class II (§3.3.2)",
+        "γ0 结构重要性系数，安全等级二级（§3.3.2）",
+    ),
     ("γG permanent (unfavourable)", "γG 永久作用（不利）"),
     ("γQ1 vehicle (lane load)", "γQ1 汽车（车道荷载）"),
+    ("εcu base, ≤ C50 (§6.2.1)", "εcu 基准值，≤ C50（§6.2.1）"),
+    (
+        "εcu reduction per MPa above C50 (§6.2.1)",
+        "εcu 超过 C50 后每 MPa 折减（§6.2.1）",
+    ),
+    ("ζ lower bound (§6.4.4)", "ζ 下限（§6.4.4）"),
+    ("ζ upper bound (§6.4.4)", "ζ 上限（§6.4.4）"),
+    ("ζc = k·fc·A/N (§6.2.4)", "ζc = k·fc·A/N（§6.2.4）"),
+    ("ηns denominator 1300 (§6.2.4)", "ηns 分母 1300（§6.2.4）"),
+    (
+        "θ long-term factor, ρ′ = 0 (§7.2.5)",
+        "θ 长期作用影响系数，ρ′ = 0（§7.2.5）",
+    ),
+    (
+        "θ reduction at ρ′ = ρ (§7.2.5)",
+        "θ 在 ρ′ = ρ 时的折减（§7.2.5）",
+    ),
     ("μ above", "高于时 μ"),
     ("μ below", "低于时 μ"),
     ("ρ (kg/m³)", "ρ（kg/m³）"),
+    (
+        "ρmax compression total (§8.5.1)",
+        "受压构件全部纵筋最大配筋率（§8.5.1）",
+    ),
+    (
+        "ρmin compression total, 300 MPa grade (§8.5.1)",
+        "受压全部纵筋最小配筋率，300 MPa 级（§8.5.1）",
+    ),
+    (
+        "ρmin compression total, 400 MPa grade (§8.5.1)",
+        "受压全部纵筋最小配筋率，400 MPa 级（§8.5.1）",
+    ),
+    (
+        "ρmin compression total, 500 MPa grade (§8.5.1)",
+        "受压全部纵筋最小配筋率，500 MPa 级（§8.5.1）",
+    ),
+    (
+        "ρmin compression, one side (§8.5.1)",
+        "受压一侧纵筋最小配筋率（§8.5.1）",
+    ),
+    (
+        "ρmin tension 45·ft/fy (§8.5.1)",
+        "受拉最小配筋率 45·ft/fy（§8.5.1）",
+    ),
+    (
+        "ρmin tension base 0.20% (§8.5.1)",
+        "受拉最小配筋率基准 0.20%（§8.5.1）",
+    ),
+    (
+        "ρsv,min = k·ft/fyv (§9.2.9)",
+        "ρsv,min = k·ft/fyv（§9.2.9）",
+    ),
     ("ρte lower limit", "ρte 下限"),
     ("σ anch.", "σ 锚具"),
     ("σ anchorage (MPa)", "σ 锚具变形（MPa）"),
@@ -5872,6 +6241,11 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "σtp ≤ k·ftk: detailing stirrups",
         "σtp ≤ k·ftk：按构造配置箍筋",
     ),
+    (
+        "ψ = a − b·ftk/(ρte·σs), a (§7.1.2)",
+        "ψ = a − b·ftk/(ρte·σs) 的 a（§7.1.2）",
+    ),
+    ("ψ coefficient b (§7.1.2)", "ψ 系数 b（§7.1.2）"),
     ("ψf vehicle frequent", "ψf 汽车频遇值系数"),
     ("ψq vehicle quasi-permanent", "ψq 汽车准永久值系数"),
     (

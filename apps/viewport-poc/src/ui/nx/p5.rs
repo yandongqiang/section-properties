@@ -774,6 +774,9 @@ pub(crate) fn result_rows(
     if kind == T::SteelResult {
         return super::steel::result_rows(app);
     }
+    if kind == T::ConcreteResult {
+        return super::concrete::result_rows(app);
+    }
     let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref())
     else {
         return (

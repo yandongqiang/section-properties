@@ -337,6 +337,7 @@ pub fn to_markdown() -> String {
 // Registry data
 // ════════════════════════════════════════════════════════════════════════
 
+use super::concrete::ConcreteTool as Cd;
 use super::general::GenTool as G;
 use super::p2::ModelOp as Op;
 use super::p3::PropTool as Pt;

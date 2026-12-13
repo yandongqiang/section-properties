@@ -28,6 +28,7 @@ mod axis_convention_tests;
 pub mod backward;
 pub mod boundary;
 pub mod cable;
+pub mod concrete_design;
 pub mod dynamics;
 pub mod edit_history;
 pub mod edit_model;

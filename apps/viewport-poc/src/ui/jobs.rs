@@ -41,6 +41,7 @@ use std::time::Instant;
 
 use viewport_poc::app_state::{AnalysisResult, AnalysisStatus, AppMessage};
 use viewport_poc::backward::BackwardOutput;
+use viewport_poc::concrete_design::ConcreteResults;
 use viewport_poc::progress::{self, JobShared};
 use viewport_poc::psc_design::PscResults;
 use viewport_poc::steel_design::SteelResults;
@@ -95,6 +96,7 @@ pub enum JobKind {
     Backward,
     PscDesign,
     SteelDesign,
+    ConcreteDesign,
 }
 
 impl JobKind {
@@ -105,6 +107,7 @@ impl JobKind {
             JobKind::Backward => "Backward CS analysis",
             JobKind::PscDesign => "PSC design",
             JobKind::SteelDesign => "Steel design",
+            JobKind::ConcreteDesign => "RC design",
         }
     }
 }
@@ -115,6 +118,7 @@ enum Output {
     Backward(Box<BackwardOutput>),
     Psc(Box<PscResults>),
     Steel(Box<SteelResults>),
+    Concrete(Box<ConcreteResults>),
 }
 
 type Payload = Result<(Option<Box<AnalysisResult>>, Output), String>;
@@ -218,6 +222,12 @@ impl ViewportApp {
                         JobKind::SteelDesign => {
                             progress::phase(0.0, 1.0, "Steel design")?;
                             Output::Steel(Box::new(viewport_poc::steel_design::run(&model, an)?))
+                        }
+                        JobKind::ConcreteDesign => {
+                            progress::phase(0.0, 1.0, "RC design")?;
+                            Output::Concrete(Box::new(viewport_poc::concrete_design::run(
+                                &model, an,
+                            )?))
                         }
                     };
                     progress::step(1.0, "done")?;
@@ -334,6 +344,16 @@ impl ViewportApp {
                             "钢结构设计完成：{n} 个构件 NG"
                         )));
                         self.open_table(super::nx::panes::TableKind::SteelResult);
+                    }
+                    Output::Concrete(r) => {
+                        let n = r.n_ng();
+                        self.concrete.results = Some((job.revision, *r));
+                        self.concrete.show_map = true;
+                        self.messages.push(AppMessage::info(trf!(
+                            "RC design done: {n} NG member(s)",
+                            "混凝土设计完成：{n} 个构件 NG"
+                        )));
+                        self.open_table(super::nx::panes::TableKind::ConcreteResult);
                     }
                 }
                 self.messages

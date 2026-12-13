@@ -1287,6 +1287,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         lap("ov_p8");
         super::nx::p9::draw_overlays(app, rect, &painter, w, h);
         super::nx::steel::draw_overlays(app, rect, &painter, w, h);
+        super::nx::concrete::draw_overlays(app, rect, &painter, w, h);
         lap("ov_p9");
         super::nx::p10::draw_overlays(app, rect, &painter, w, h);
 

@@ -135,3 +135,159 @@
 {"en": "f override (MPa, 0 = table)", "zh": "f 覆盖值（MPa，0 = 表值）"}
 {"en": "fv override (MPa, 0 = table)", "zh": "fv 覆盖值（MPa，0 = 表值）"}
 {"en": "fy override (MPa, 0 = table)", "zh": "fy 覆盖值（MPa，0 = 表值）"}
+{"en": "(no current RC design result — Design › RC Design › Concrete Code Check)", "zh": "（无当前混凝土设计结果 — 设计 › RC 设计 › 混凝土规范验算）"}
+{"en": "As bot", "zh": "下部 As"}
+{"en": "As top", "zh": "上部 As′"}
+{"en": "As bottom (mm², 0 = default ratio)", "zh": "下部纵筋 As（mm²，0 = 默认配筋率）"}
+{"en": "As′ top (mm², 0 = default ratio)", "zh": "上部纵筋 As′（mm²，0 = 默认配筋率）"}
+{"en": "As req (mm²)", "zh": "所需 As（mm²）"}
+{"en": "Auto (from section)", "zh": "自动（按截面）"}
+{"en": "Av/s", "zh": "Av/s"}
+{"en": "Av/s (mm²/mm, 0 = from stirrups)", "zh": "箍筋 Av/s（mm²/mm，0 = 按箍筋参数）"}
+{"en": "Axial / eccentric compression", "zh": "轴心 / 偏心受压"}
+{"en": "Axial / eccentric tension", "zh": "轴心 / 偏心受拉"}
+{"en": "Axial compression factor 0.9φ (§6.2.15)", "zh": "轴心受压系数 0.9φ（§6.2.15）"}
+{"en": "Bar diameter (mm, 0 = default)", "zh": "纵筋直径（mm，0 = 默认）"}
+{"en": "Bs denominator 1.15ψ (§7.2.3)", "zh": "Bs 分母 1.15ψ 项（§7.2.3）"}
+{"en": "Bs denominator 6αEρ term (§7.2.3)", "zh": "Bs 分母 6αEρ 项（§7.2.3）"}
+{"en": "Bs denominator constant 0.2 (§7.2.3)", "zh": "Bs 分母常数 0.2（§7.2.3）"}
+{"en": "Bs flange term 3.5γf′ (§7.2.3)", "zh": "Bs 翼缘项 3.5γf′（§7.2.3）"}
+{"en": "Check given reinforcement", "zh": "验算给定配筋"}
+{"en": "Cm = a + b·M1/M2, a (§6.2.4)", "zh": "Cm = a + b·M1/M2 的 a（§6.2.4）"}
+{"en": "Cm coefficient b (§6.2.4)", "zh": "Cm 系数 b（§6.2.4）"}
+{"en": "Column slenderness limit l0/b", "zh": "柱长细比限值 l0/b"}
+{"en": "Concentrated-load shear αcv (§6.3.4)", "zh": "集中荷载抗剪 αcv（§6.3.4）"}
+{"en": "Concrete Design Combinations", "zh": "混凝土设计组合"}
+{"en": "Concrete Design Parameters", "zh": "混凝土设计参数"}
+{"en": "Concrete Member Parameters", "zh": "混凝土构件参数"}
+{"en": "Concrete grade", "zh": "混凝土强度等级"}
+{"en": "Cover", "zh": "保护层"}
+{"en": "Cover (mm, 0 = default)", "zh": "保护层厚度（mm，0 = 默认）"}
+{"en": "Crack width / deflection", "zh": "裂缝宽度 / 挠度"}
+{"en": "Default bar diameter (mm)", "zh": "默认纵筋直径（mm）"}
+{"en": "Default cover (mm)", "zh": "默认保护层厚度（mm）"}
+{"en": "Default rebar grade", "zh": "默认纵筋牌号"}
+{"en": "Default reinforcement ratio", "zh": "默认配筋率"}
+{"en": "Default stirrup diameter (mm)", "zh": "默认箍筋直径（mm）"}
+{"en": "Default stirrup grade", "zh": "默认箍筋牌号"}
+{"en": "Default stirrup legs", "zh": "默认箍筋肢数"}
+{"en": "Default stirrup spacing (mm)", "zh": "默认箍筋间距（mm）"}
+{"en": "Deflection limit L/n (Table 3.4.3)", "zh": "挠度限值 L/n（表 3.4.3）"}
+{"en": "Design required reinforcement", "zh": "设计所需配筋"}
+{"en": "Ec (×10⁴)", "zh": "Ec（×10⁴）"}
+{"en": "Ec override (MPa, 0 = table)", "zh": "Ec 覆盖值（MPa，0 = 表值）"}
+{"en": "Eccentric shear concrete term 1.75/(λ+1) (§6.3.12)", "zh": "偏心受力抗剪混凝土项 1.75/(λ+1)（§6.3.12）"}
+{"en": "Eccentric-compression shear +k·N (§6.3.12)", "zh": "偏心受压抗剪 +k·N（§6.3.12）"}
+{"en": "Eccentric-tension shear −k·N (§6.3.14)", "zh": "偏心受拉抗剪 −k·N（§6.3.14）"}
+{"en": "Empty ULS list = all combinations. Empty quasi-permanent list = no crack / deflection check. Empty standard list = Mk from the quasi-permanent combination. Both max and min sides are checked.", "zh": "ULS 列表为空 = 全部组合。准永久列表为空 = 不验算裂缝/挠度。标准组合列表为空 = Mk 取准永久组合。组合的最大/最小两侧均验算。"}
+{"en": "Exclude from RC design", "zh": "不参与混凝土设计"}
+{"en": "GB 50010-2010 (2015 edition) RC member checks: flexure, axial / eccentric compression and tension, shear, torsion, crack width and deflection. Values marked partial (Table 3.4.5 / 3.4.3 / 8.2.1 / 8.5.1 bodies, αcr, εcu slope) should be re-checked against the printed standard. Biaxial eccentric compression, spiral confinement, shear–torsion interaction, punching, fatigue and seismic detailing are not modelled.", "zh": "GB 50010-2010（2015 年版）钢筋混凝土构件验算：受弯、轴心/偏心受压与受拉、受剪、受扭、裂缝宽度与挠度。标为 partial 的数值（表 3.4.5 / 3.4.3 / 8.2.1 / 8.5.1 表体、αcr、εcu 斜率）应与纸质规范复核。双向偏心受压、螺旋箍筋约束、剪扭相关、冲切、疲劳与抗震构造未建模。"}
+{"en": "GB 50010-2010 (2015 edition): flexure 6.2.10/6.2.11, axial compression 6.2.15 (φ), eccentric compression 6.2.17 with Cm·ηns and ea, axial/eccentric tension 6.2.22/6.2.23, shear 6.3 with section limit 6.3.1, torsion 6.4.4, crack width 7.1.2, deflection 7.2, minimum reinforcement 8.5.1. Checked at i / mid / j of every RC member.", "zh": "GB 50010-2010（2015 年版）：受弯 6.2.10/6.2.11、轴心受压 6.2.15（φ）、偏心受压 6.2.17（含 Cm·ηns 与 ea）、轴心/偏心受拉 6.2.22/6.2.23、受剪 6.3 与截面限制 6.3.1、受扭 6.4.4、裂缝宽度 7.1.2、挠度 7.2、最小配筋率 8.5.1。每个混凝土构件验算 i / 跨中 / j 三处。"}
+{"en": "I-section", "zh": "工字形截面"}
+{"en": "Minimum cover, beam/column, mm (Table 8.2.1)", "zh": "梁/柱最小保护层厚度，mm（表 8.2.1）"}
+{"en": "Minimum reinforcement / detailing", "zh": "最小配筋率 / 构造"}
+{"en": "Model default", "zh": "模型默认"}
+{"en": "No current design result (run Concrete Code Check).", "zh": "无当前设计结果（请运行混凝土规范验算）。"}
+{"en": "Quasi-permanent (crack / deflection)", "zh": "准永久组合（裂缝 / 挠度）"}
+{"en": "RC Result Diagram (ratio map)", "zh": "混凝土设计结果图（比值云图）"}
+{"en": "Rebar grade", "zh": "纵筋牌号"}
+{"en": "Rectangular", "zh": "矩形截面"}
+{"en": "Section limit k, hw/b ≤ 4 (§6.3.1)", "zh": "截面限制系数 k，hw/b ≤ 4（§6.3.1）"}
+{"en": "Section limit k, hw/b ≥ 6 (§6.3.1)", "zh": "截面限制系数 k，hw/b ≥ 6（§6.3.1）"}
+{"en": "Section type", "zh": "截面类型"}
+{"en": "Shear / torsion", "zh": "受剪 / 受扭"}
+{"en": "Standard (Mk, long-term stiffness)", "zh": "标准组合（Mk，长期刚度）"}
+{"en": "Stirrup diameter (mm, 0 = default)", "zh": "箍筋直径（mm，0 = 默认）"}
+{"en": "Stirrup grade", "zh": "箍筋牌号"}
+{"en": "Stirrup legs (0 = default)", "zh": "箍筋肢数（0 = 默认）"}
+{"en": "Stirrup spacing (mm, 0 = default)", "zh": "箍筋间距（mm，0 = 默认）"}
+{"en": "Symmetric reinforcement", "zh": "对称配筋"}
+{"en": "T-section", "zh": "T 形截面"}
+{"en": "Table 4.1.4 / 4.1.5 design values (MPa)", "zh": "表 4.1.4 / 4.1.5 设计值（MPa）"}
+{"en": "Table 4.2.3 rebar design values (MPa)", "zh": "表 4.2.3 钢筋设计值（MPa）"}
+{"en": "Torsion concrete term 0.35·ft·Wt (§6.4.4)", "zh": "受扭混凝土项 0.35·ft·Wt（§6.4.4）"}
+{"en": "Torsion steel term 1.2·√ζ (§6.4.4)", "zh": "受扭钢筋项 1.2·√ζ（§6.4.4）"}
+{"en": "ULS combinations (strength)", "zh": "承载能力极限状态组合（强度）"}
+{"en": "a_s (mm, 0 = cover + stirrup + dia/2)", "zh": "a_s（mm，0 = 保护层 + 箍筋 + 直径/2）"}
+{"en": "b override (m, 0 = section)", "zh": "b 覆盖值（m，0 = 截面）"}
+{"en": "bf′ override (m, 0 = section)", "zh": "bf′ 覆盖值（m，0 = 截面）"}
+{"en": "b×h (mm)", "zh": "b×h（mm）"}
+{"en": "compression flange thickness", "zh": "受压翼缘厚度"}
+{"en": "compression flange width", "zh": "受压翼缘宽度"}
+{"en": "ea = h / n divisor (§6.2.5)", "zh": "ea = h / n 的除数（§6.2.5）"}
+{"en": "ea minimum additional eccentricity, mm (§6.2.5)", "zh": "附加偏心距 ea 最小值，mm（§6.2.5）"}
+{"en": "h override (m, 0 = section)", "zh": "h 覆盖值（m，0 = 截面）"}
+{"en": "hf′ override (m, 0 = section)", "zh": "hf′ 覆盖值（m，0 = 截面）"}
+{"en": "wlim crack width limit, mm (Table 3.4.5)", "zh": "最大裂缝宽度限值 wlim，mm（表 3.4.5）"}
+{"en": "αcr crack factor, axial tension (§7.1.2)", "zh": "αcr 裂缝系数，轴心受拉（§7.1.2）"}
+{"en": "αcr crack factor, eccentric tension (§7.1.2)", "zh": "αcr 裂缝系数，偏心受拉（§7.1.2）"}
+{"en": "αcr crack factor, flexure/ecc. compression (§7.1.2)", "zh": "αcr 裂缝系数，受弯/偏心受压（§7.1.2）"}
+{"en": "αcv shear, ordinary flexural members (§6.3.4)", "zh": "αcv 受剪系数，一般受弯构件（§6.3.4）"}
+{"en": "γ0 structural importance factor, class II (§3.3.2)", "zh": "γ0 结构重要性系数，安全等级二级（§3.3.2）"}
+{"en": "εcu base, ≤ C50 (§6.2.1)", "zh": "εcu 基准值，≤ C50（§6.2.1）"}
+{"en": "εcu reduction per MPa above C50 (§6.2.1)", "zh": "εcu 超过 C50 后每 MPa 折减（§6.2.1）"}
+{"en": "ζ lower bound (§6.4.4)", "zh": "ζ 下限（§6.4.4）"}
+{"en": "ζ upper bound (§6.4.4)", "zh": "ζ 上限（§6.4.4）"}
+{"en": "ζc = k·fc·A/N (§6.2.4)", "zh": "ζc = k·fc·A/N（§6.2.4）"}
+{"en": "ηns denominator 1300 (§6.2.4)", "zh": "ηns 分母 1300（§6.2.4）"}
+{"en": "θ long-term factor, ρ′ = 0 (§7.2.5)", "zh": "θ 长期作用影响系数，ρ′ = 0（§7.2.5）"}
+{"en": "θ reduction at ρ′ = ρ (§7.2.5)", "zh": "θ 在 ρ′ = ρ 时的折减（§7.2.5）"}
+{"en": "ρmax compression total (§8.5.1)", "zh": "受压构件全部纵筋最大配筋率（§8.5.1）"}
+{"en": "ρmin compression total, 300 MPa grade (§8.5.1)", "zh": "受压全部纵筋最小配筋率，300 MPa 级（§8.5.1）"}
+{"en": "ρmin compression total, 400 MPa grade (§8.5.1)", "zh": "受压全部纵筋最小配筋率，400 MPa 级（§8.5.1）"}
+{"en": "ρmin compression total, 500 MPa grade (§8.5.1)", "zh": "受压全部纵筋最小配筋率，500 MPa 级（§8.5.1）"}
+{"en": "ρmin compression, one side (§8.5.1)", "zh": "受压一侧纵筋最小配筋率（§8.5.1）"}
+{"en": "ρmin tension 45·ft/fy (§8.5.1)", "zh": "受拉最小配筋率 45·ft/fy（§8.5.1）"}
+{"en": "ρmin tension base 0.20% (§8.5.1)", "zh": "受拉最小配筋率基准 0.20%（§8.5.1）"}
+{"en": "ρsv,min = k·ft/fyv (§9.2.9)", "zh": "ρsv,min = k·ft/fyv（§9.2.9）"}
+{"en": "ψ = a − b·ftk/(ρte·σs), a (§7.1.2)", "zh": "ψ = a − b·ftk/(ρte·σs) 的 a（§7.1.2）"}
+{"en": "ψ coefficient b (§7.1.2)", "zh": "ψ 系数 b（§7.1.2）"}
+{"en": "Flexure", "zh": "正截面受弯"}
+{"en": "Axial compression", "zh": "轴心受压"}
+{"en": "Eccentric compression", "zh": "偏心受压"}
+{"en": "Axial tension", "zh": "轴心受拉"}
+{"en": "Eccentric tension", "zh": "偏心受拉"}
+{"en": "Shear", "zh": "斜截面受剪"}
+{"en": "Shear section limit", "zh": "受剪截面限制"}
+{"en": "Torsion", "zh": "受扭"}
+{"en": "Crack width", "zh": "裂缝宽度"}
+{"en": "Deflection", "zh": "挠度"}
+{"en": "Minimum reinforcement", "zh": "最小配筋率"}
+{"en": "Detailing", "zh": "构造要求"}
+{"en": "Rect", "zh": "矩形"}
+{"en": "Tee", "zh": "T 形"}
+{"en": "I", "zh": "工字形"}
+{"en": "Circular", "zh": "圆形"}
+{"en": "Concrete Design Table", "zh": "混凝土设计表"}
+{"en": "Concrete Design Result Table", "zh": "混凝土设计结果表"}
+{"en": "RC design", "zh": "混凝土设计"}
+{"en": "Concrete", "zh": "混凝土"}
+{"en": "all checks", "zh": "全部验算项"}
+{"en": "over-reinforced flexure (ξ > ξb): brittle failure mode", "zh": "超筋受弯（ξ > ξb）：脆性破坏"}
+{"en": "small-eccentricity reverse check uses the partial §6.2.17 form", "zh": "小偏心反向验算采用 partial 的 §6.2.17 形式"}
+{"en": "shear–torsion interaction βt (§6.4.8) not modelled; pure torsion only", "zh": "剪扭相关 βt（§6.4.8）未建模；仅纯扭验算"}
+{"en": "T/I torsion uses the web rectangle only (flange Wt parts deferred)", "zh": "T/I 形受扭仅取腹板矩形（翼缘 Wt 部分未计）"}
+{"en": "circular section: point top/bottom rebar, Appendix E uniform perimeter rebar not modelled", "zh": "圆形截面：上下点式配筋，附录 E 沿周边均匀配筋未建模"}
+{"en": "required reinforcement exceeds the search bound (section too small)", "zh": "所需配筋超过搜索上限（截面过小）"}
+{"en": "weak-axis moment significant: biaxial eccentric compression (§6.2.21) not modelled", "zh": "弱轴弯矩显著：双向偏心受压（§6.2.21）未建模"}
+{"en": "fc override (MPa, 0 = table)", "zh": "fc 覆盖值（MPa，0 = 表值）"}
+{"en": "ft override (MPa, 0 = table)", "zh": "ft 覆盖值（MPa，0 = 表值）"}
+{"en": "ftk override (MPa, 0 = table)", "zh": "ftk 覆盖值（MPa，0 = 表值）"}
+{"en": "GB 50010-2010 (2015 ed.) design mode: required As/As′ and Av/s per member (symmetric or given compression steel), minimum reinforcement applied; required values reported, not written back", "zh": "GB 50010-2010（2015 年版）设计模式：逐构件所需 As/As′ 与 Av/s（对称配筋或给定受压钢筋），计入最小配筋率；所需值仅报告，不回写模型"}
+{"en": "GB 50010-2010 (2015 ed.) member checks at i/mid/j: flexure 6.2.10/6.2.11 (rect/T/I/circular), axial compression 6.2.15 (φ), eccentric compression 6.2.17 with Cm·ηns and ea, axial/eccentric tension 6.2.22/6.2.23, shear 6.3 with section limit 6.3.1, torsion 6.4.4, crack width 7.1.2, deflection 7.2, minimum reinforcement 8.5.1; biaxial 6.2.21, spiral confinement, shear–torsion βt, punching, fatigue and seismic detailing not modelled", "zh": "GB 50010-2010（2015 年版）构件验算（i/跨中/j）：受弯 6.2.10/6.2.11（矩形/T/I/圆形）、轴心受压 6.2.15（φ）、偏心受压 6.2.17（含 Cm·ηns 与 ea）、轴心/偏心受拉 6.2.22/6.2.23、受剪 6.3 与截面限制 6.3.1、受扭 6.4.4、裂缝宽度 7.1.2、挠度 7.2、最小配筋率 8.5.1；双向偏心 6.2.21、螺旋箍筋约束、剪扭 βt、冲切、疲劳与抗震构造未建模"}
+{"en": "GB 50010-2010 (2015 edition) only; every coefficient editable with code default, reset and verification status", "zh": "仅 GB 50010-2010（2015 年版）；每个系数均可编辑，带规范默认值、重置与核实状态"}
+{"en": "grade override C15–C80 and fc/ft/ftk/Ec overrides per material; Tables 4.1.4/4.1.5 and rebar Table 4.2.3 (HPB300/HRB400/HRB500)", "zh": "逐材料强度等级覆盖 C15–C80 及 fc/ft/ftk/Ec 覆盖值；表 4.1.4/4.1.5 与钢筋表 4.2.3（HPB300/HRB400/HRB500）"}
+{"en": "minimum/maximum reinforcement ratios 8.5.1 editable (table body partial) checked per member", "zh": "最小/最大配筋率 8.5.1 可编辑（表体 partial），逐构件验算"}
+{"en": "section type rect/T/I/circular with dimension overrides, As top/bottom, stirrup Av/s, cover, design/check mode per member", "zh": "截面类型矩形/T/I/圆形及尺寸覆盖、上/下 As、箍筋 Av/s、保护层、逐构件设计/验算模式"}
+{"en": "Kx/Ky and l0 both axes, symmetric reinforcement option, section/rebar input per member", "zh": "双轴 Kx/Ky 与 l0、对称配筋选项、逐构件截面/配筋输入"}
+{"en": "given reinforcement checked (utilization ratios) with governing combination per check", "zh": "验算给定配筋（利用率），逐验算项给出控制组合"}
+{"en": "given reinforcement checked incl. Cm·ηns magnification and φ stability", "zh": "验算给定配筋，含 Cm·ηns 弯矩放大与 φ 稳定"}
+{"en": "rect/T/I/circular sections; general polygon sections and uniform perimeter rebar (Appendix E) not modelled", "zh": "矩形/T/I/圆形截面；一般多边形截面与沿周边均匀配筋（附录 E）未建模"}
+{"en": "Flexure (normal section)", "zh": "正截面受弯"}
+{"en": "Axial compression (stability φ)", "zh": "轴心受压（稳定 φ）"}
+{"en": "Shear (inclined section)", "zh": "斜截面受剪"}
+{"en": "Detailing (cover / slenderness)", "zh": "构造要求（保护层 / 长细比）"}
+{"en": "over-reinforced flexure: ξ > ξb (§6.2.10-3); capacity by σs linearisation (§6.2.8)", "zh": "超筋受弯：ξ > ξb（§6.2.10-3）；抗力按 σs 线性化（§6.2.8）"}
+{"en": "circular-section torsion not modelled (deferred)", "zh": "圆形截面受扭未建模（延期）"}
+{"en": "shear–torsion interaction βt (§6.4.8) not modelled; pure torsion + section limit only", "zh": "剪扭相关 βt（§6.4.8）未建模；仅纯扭 + 截面限制"}
+{"en": "Check/Design", "zh": "验算/设计"}
