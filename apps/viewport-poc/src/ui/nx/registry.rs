@@ -354,6 +354,7 @@ use super::p10::CableTool as Cb;
 use super::panes::TableKind;
 use super::plate::PlateTool as Pl;
 use super::results_view::RvCmd as Rv;
+use super::seismic::SeismicTool as Se;
 use super::select::SelectTool as Sl;
 use super::snapview::SvCmd as Sv;
 use super::solid::SolidTool as So;
@@ -483,7 +484,7 @@ mod tests {
             assert_eq!(TABS[i].module, Some(m));
         }
         let (d, p, t) = status_counts();
-        // Solids & mesh round: 122 done / 152 partial / 222 todo (496).
+        // Seismic round: 122 done / 157 partial / 222 todo (501).
         assert!(d > 0 && p > 0 && t > 0);
     }
 

@@ -51,6 +51,7 @@ pub mod psc_design;
 pub mod result_stats;
 pub mod result_view;
 pub mod results_export;
+pub mod seismic_design;
 pub mod select;
 pub mod snap;
 pub mod solid;

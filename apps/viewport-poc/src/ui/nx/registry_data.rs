@@ -1187,6 +1187,16 @@ pub const TABS: &[NxTab] = &[
                         ],
                     ),
                     panel(
+                        "Seismic Design",
+                        &[
+                            part("Seismic Design Parameters", C::Seismic(Se::Parameters), 9, "GB 50011-2010 (2016 partial revision noted): fortification intensity, site class, design earthquake group, structural system, seismic grade auto/override, alpha-max/Tg/damping resolved; every coefficient editable with default, reset and verification status (all partial, secondary sources)"),
+                            part("Seismic Member Parameters", C::Seismic(Se::MemberParams), 9, "role beam/column/wall/brace auto by orientation with override, corner-column flag, steel fy and effective-length factor per member; reinforcement from GB 50010 parameters"),
+                            part("Seismic Design Combinations", C::Seismic(Se::Combinations), 9, "seismic combination selection (empty = all); combinations user-defined or GB 50068 auto-generated, not verified here"),
+                            part("Seismic Code Check", C::Seismic(Se::Perform), 9, "GB 50011 global checks (inter-storey drift, minimum shear coefficient, torsion indicator, rare-earthquake elastoplastic drift demand), axial compression ratio, capacity-design adjusted forces eta-c/eta-v, joint core shear (simplified), RC detailing (stirrup spacing/diameter/volume ratio, longitudinal ratios, beam compression-zone ratio), steel slenderness and plate width-thickness; all table values partial. Performance-based design, isolation/damping, masonry/timber and foundation seismic not modelled"),
+                            part("Seismic Design Result", C::Seismic(Se::Perform), 9, "governing ratio per member, global check rows, NG colour map, result table, CSV via design tables and markdown report").sub(&["Seismic Design Table", "Seismic Design Result Table"]),
+                        ],
+                    ),
+                    panel(
                         "SRC Design",
                         &[
                             todo("SRC Design Tables", 9),

@@ -14,6 +14,7 @@
 //! | [`jtg_d60`] | JTG D60-2015 moving-load values (lane load, vehicle, impact factor, lane factors) |
 //! | [`gb50010`] | GB 50010-2010 (2015 ed.) RC member checks (flexure, axial/eccentric compression and tension, shear, torsion, crack width, deflection stiffness) |
 //! | [`materials`] | Bundled material database with verification status |
+//! | [`gb50011`] | GB 50011-2010 seismic parameters, grade, global/capacity/detailing checks (partial values) |
 //! | [`timber`] | GB 50005-2017 + EN 1995-1-1 timber member checks |
 //! | [`connections`] | GB 50017-2017 Ch. 11 + AISC 360 Ch. J connection checks |
 //!
@@ -24,6 +25,7 @@ pub mod aisc360;
 pub mod connections;
 pub mod en1993;
 pub mod gb50010;
+pub mod gb50011;
 pub mod gb50017;
 pub mod jtg_d60;
 pub mod materials;

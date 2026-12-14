@@ -43,6 +43,7 @@ pub mod plate;
 pub mod registry;
 pub mod results_view;
 pub mod ribbon;
+pub mod seismic;
 pub mod select;
 pub mod snapview;
 pub mod solid;
