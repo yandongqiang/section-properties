@@ -381,10 +381,13 @@ pub enum TableKind {
     /// Connection design (GB 50017 Ch. 11 / AISC J) tables.
     ConnectionDesign,
     ConnectionResult,
+    /// Precamber ordinate tables (bridge wizards round).
+    GeneralCamber,
+    FcmCamber,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 76] = [
+    pub const ALL: [TableKind; 78] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -461,6 +464,8 @@ impl TableKind {
         TableKind::CompositeResult,
         TableKind::ConnectionDesign,
         TableKind::ConnectionResult,
+        TableKind::GeneralCamber,
+        TableKind::FcmCamber,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -579,6 +584,8 @@ impl TableKind {
             TableKind::CompositeResult => "Composite Design Result Table",
             TableKind::ConnectionDesign => "Connection Design Table",
             TableKind::ConnectionResult => "Connection Design Result Table",
+            TableKind::GeneralCamber => "General Camber Table",
+            TableKind::FcmCamber => "FCM Camber Table",
         }
     }
     /// Stable key for persisted per-kind table preferences (tail round
@@ -661,6 +668,8 @@ impl TableKind {
             TableKind::CompositeResult => "composite_result",
             TableKind::ConnectionDesign => "connection_design",
             TableKind::ConnectionResult => "connection_result",
+            TableKind::GeneralCamber => "general_camber",
+            TableKind::FcmCamber => "fcm_camber",
         }
     }
 }
@@ -1060,6 +1069,7 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         TableKind::SeismicDesign => super::seismic::model_rows(model),
         TableKind::CompositeDesign => super::composite::model_rows(model),
         TableKind::ConnectionDesign => super::connections::model_rows(model),
+        TableKind::GeneralCamber | TableKind::FcmCamber => super::bridge::camber_table_rows(model),
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup
         | TableKind::CsStage

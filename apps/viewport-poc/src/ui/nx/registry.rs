@@ -338,6 +338,7 @@ pub fn to_markdown() -> String {
 // ════════════════════════════════════════════════════════════════════════
 
 use super::analysis::AnalysisTool as An;
+use super::bridge::BridgeTool as Br;
 use super::capture::CaptureTool as Cap;
 use super::composite::CompositeTool as Cp;
 use super::concrete::ConcreteTool as Cd;
@@ -488,7 +489,10 @@ mod tests {
         let (d, p, t) = status_counts();
         // Capture round H: 122 done / 172 partial / 209 todo (503);
         // quick-wins round adds 2 sample-model entries, the Model
-        // Checker (partial) and About (done) → 125/173/209 (507).
+        // Checker (partial) and About (done) → 125/173/209 (507);
+        // bridge wizards + precamber round wires 10 placeholders
+        // (PSC box/option, composite option/girder, General + FCM
+        // camber control/graph/table) → 125/183/199 (507).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.

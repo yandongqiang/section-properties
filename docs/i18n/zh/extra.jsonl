@@ -1085,3 +1085,142 @@
 {"en": "Composite", "zh": "组合截面"}
 {"en": "Wobble κ (1/m)", "zh": "管道局部偏差系数 κ（1/m）"}
 {"en": "{} view — click to snap", "zh": "{} 视图 — 单击吸附"}
+{"en": "Anchorage eccentricity", "zh": "锚固偏心距"}
+{"en": "Applied (mm)", "zh": "已应用 (mm)"}
+{"en": "Apply to geometry", "zh": "应用到几何"}
+{"en": "Balanced cantilever", "zh": "平衡悬臂法"}
+{"en": "Bottom flange thickness", "zh": "下翼缘厚度"}
+{"en": "Bottom flange width", "zh": "下翼缘宽度"}
+{"en": "Bottom reinforcement As", "zh": "底部钢筋 As"}
+{"en": "Bottom slab thickness", "zh": "底板厚度"}
+{"en": "Bottom width", "zh": "底板宽度"}
+{"en": "Box cells", "zh": "箱室数"}
+{"en": "Box section", "zh": "箱形截面"}
+{"en": "Bracing and studs", "zh": "横撑与栓钉"}
+{"en": "Camber (mm)", "zh": "预拱度 (mm)"}
+{"en": "Cantilever tip thickness", "zh": "悬臂端厚度"}
+{"en": "Cast zone length", "zh": "浇筑分区长度"}
+{"en": "Combinations", "zh": "荷载组合"}
+{"en": "Compute", "zh": "计算"}
+{"en": "Concrete age at activation", "zh": "激活时混凝土龄期"}
+{"en": "Concrete grade fcu,k", "zh": "混凝土等级 fcu,k"}
+{"en": "Constant offset", "zh": "常数附加量"}
+{"en": "Construction and lanes", "zh": "施工与车道"}
+{"en": "Construction and loads", "zh": "施工与荷载"}
+{"en": "Construction coefficient k1", "zh": "施工系数 k1"}
+{"en": "Construction method", "zh": "施工方法"}
+{"en": "Continuity length fraction", "zh": "连续束长度比例"}
+{"en": "Continuity tendon bundles per pier", "zh": "每墩连续束束数"}
+{"en": "Creep coefficient k2", "zh": "徐变系数 k2"}
+{"en": "Cross beam height", "zh": "横梁高度"}
+{"en": "Cross beam thickness", "zh": "横梁厚度"}
+{"en": "Cross bracing spacing (0 = supports only)", "zh": "横撑间距（0 = 仅支点）"}
+{"en": "Deck cast sequence", "zh": "桥面板浇筑顺序"}
+{"en": "Deck grillage subdivisions", "zh": "桥面梁格划分"}
+{"en": "Deck longitudinal reinforcement", "zh": "桥面板纵向钢筋"}
+{"en": "Deck overhang", "zh": "桥面悬臂长度"}
+{"en": "Deck thickness", "zh": "桥面板厚度"}
+{"en": "Diaphragm thickening factor", "zh": "横隔板加厚系数"}
+{"en": "Diaphragms at supports", "zh": "支点横隔板"}
+{"en": "Fixed bearing support (-1 = middle)", "zh": "固定支座序号（-1 = 中间）"}
+{"en": "Full deck at once", "zh": "整桥面一次浇筑"}
+{"en": "Full span (one cast)", "zh": "整跨一次浇筑"}
+{"en": "Generate", "zh": "生成"}
+{"en": "Girder count", "zh": "主梁数量"}
+{"en": "Girder spacing", "zh": "主梁间距"}
+{"en": "Haunch exponent", "zh": "变高指数"}
+{"en": "Haunch length fraction", "zh": "变高段长度比例"}
+{"en": "Integral piers", "zh": "墩梁固结"}
+{"en": "Intermediate diaphragm spacing (0 = none)", "zh": "中间横隔板间距（0 = 无）"}
+{"en": "Jacking ratio sigma-con/fpk", "zh": "张拉控制应力比 σcon/fpk"}
+{"en": "Lane width", "zh": "车道宽度"}
+{"en": "Line", "zh": "线号"}
+{"en": "Live source id", "zh": "活载来源编号"}
+{"en": "Live-load coefficient k3", "zh": "活载系数 k3"}
+{"en": "Live-load source", "zh": "活载来源"}
+{"en": "Long-term duration", "zh": "长期持续时间"}
+{"en": "Midspan depth", "zh": "跨中梁高"}
+{"en": "Minimum divisions per span", "zh": "每跨最小划分"}
+{"en": "Moving load (min envelope)", "zh": "移动荷载（最小包络）"}
+{"en": "Next step", "zh": "下一步"}
+{"en": "No analysis results — solve first", "zh": "无分析结果——请先求解"}
+{"en": "No precamber rows — compute first", "zh": "无预拱度数据——请先计算"}
+{"en": "Open table", "zh": "打开表格"}
+{"en": "Pier bottom slab thickness", "zh": "墩顶底板厚度"}
+{"en": "Pier depth", "zh": "墩顶梁高"}
+{"en": "Pier height", "zh": "墩高"}
+{"en": "Pier thickness", "zh": "墩厚"}
+{"en": "Pier web thickness", "zh": "墩顶腹板厚度"}
+{"en": "Pier width", "zh": "墩宽"}
+{"en": "Positive moment first", "zh": "正弯矩区先浇"}
+{"en": "Preview and generate", "zh": "预览与生成"}
+{"en": "Relative humidity", "zh": "相对湿度"}
+{"en": "Remove applied offset", "zh": "移除已应用偏移"}
+{"en": "Replace the current model (one undo step)", "zh": "替换当前模型（一步撤销）"}
+{"en": "Rounding increment (0 = none)", "zh": "取整步长（0 = 不取整）"}
+{"en": "Section haunch", "zh": "截面倒角"}
+{"en": "Sections", "zh": "截面"}
+{"en": "Segment length", "zh": "节段长度"}
+{"en": "Sequential zones", "zh": "按里程顺序分区"}
+{"en": "Solve after generating", "zh": "生成后求解"}
+{"en": "Span by span", "zh": "逐跨施工"}
+{"en": "Span tendon bundles per span", "zh": "每跨跨中束束数"}
+{"en": "Spans and girders", "zh": "跨径与主梁"}
+{"en": "Spans and supports", "zh": "跨径与支承"}
+{"en": "Stage duration", "zh": "阶段持续时间"}
+{"en": "Station (m)", "zh": "里程 (m)"}
+{"en": "Steel and deck", "zh": "钢梁与桥面"}
+{"en": "Steel fy", "zh": "钢材 fy"}
+{"en": "Stirrup area Asv", "zh": "箍筋面积 Asv"}
+{"en": "Stirrup spacing sv", "zh": "箍筋间距 sv"}
+{"en": "Straight tendon bundles per span", "zh": "每跨直束束数"}
+{"en": "Strands per continuity bundle", "zh": "每束连续束钢绞线数"}
+{"en": "Strands per span bundle", "zh": "每束跨中束钢绞线数"}
+{"en": "Stud diameter", "zh": "栓钉直径"}
+{"en": "Stud fu", "zh": "栓钉 fu"}
+{"en": "Stud spacing", "zh": "栓钉间距"}
+{"en": "Studs per row", "zh": "每排栓钉数"}
+{"en": "Superimposed dead load", "zh": "二期恒载"}
+{"en": "Tendon cover from face", "zh": "钢束距边缘距离"}
+{"en": "Top flange thickness", "zh": "上翼缘厚度"}
+{"en": "Top flange width", "zh": "上翼缘宽度"}
+{"en": "Top reinforcement As", "zh": "顶部钢筋 As"}
+{"en": "Top slab thickness", "zh": "顶板厚度"}
+{"en": "Top width", "zh": "顶板宽度"}
+{"en": "Total length", "zh": "总长"}
+{"en": "Traffic lanes", "zh": "交通车道"}
+{"en": "Use construction-stage results", "zh": "使用施工阶段结果"}
+{"en": "Web height", "zh": "腹板高度"}
+{"en": "Web thickness", "zh": "腹板厚度"}
+{"en": "Webs per girder (1 = I, 2 = box)", "zh": "每梁腹板数（1 = 工字梁，2 = 箱梁）"}
+{"en": "Y (m)", "zh": "Y (m)"}
+{"en": "e.g. 30, 40, 30", "zh": "例如 30, 40, 30"}
+{"en": "u construction (mm)", "zh": "施工位移 (mm)"}
+{"en": "u creep (mm)", "zh": "徐变位移 (mm)"}
+{"en": "u live (mm)", "zh": "活载位移 (mm)"}
+{"en": "FCM camber: ordinates from the cantilever construction stages (Summation (CS) minus Creep Secondary (CS)) plus creep and live-load parts. Generate the bridge with the PSC wizard balanced-cantilever method first.", "zh": "悬臂法预拱度：由悬臂施工阶段位移（合计 (CS) 减徐变二次 (CS)）加徐变与活载分量计算。请先用 PSC 向导平衡悬臂法生成桥梁。"}
+{"en": "Camber = -(k1*u-construction + k2*u-creep + k3*u-live) + offset, upward positive. With stage results, construction = Summation (CS) - Creep Secondary (CS) so creep is not double counted. Coefficients are wizard defaults (partial).", "zh": "预拱度 = -(k1×施工位移 + k2×徐变位移 + k3×活载位移) + 附加量，向上为正。有施工阶段结果时，施工分量 = 合计 (CS) − 徐变二次 (CS)，避免徐变重复计入。系数为建模助手默认值（partial）。"}
+{"en": "Balanced cantilever needs integral piers; cantilever top tendons are the continuity bundles stressed at closure (partial).", "zh": "平衡悬臂法需要墩梁固结；悬臂顶束即合龙时张拉的连续束（partial）。"}
+{"en": "multi-step wizard: span arrangement, parametric box (depth haunch, diaphragms), segment division, span/straight/continuity tendon templates, span-by-span / balanced-cantilever / full-span stages, bearings or integral piers, SIDL + traffic lanes, PSC design data + D60 combinations, preview counts; single spine beam, straight non-skew only, cantilever needs integral piers", "zh": "多步建模助手：跨径布置、参数化箱梁（梁高变化、横隔板）、节段划分、跨中/直束/连续束模板、逐跨/平衡悬臂/整跨施工阶段、支座或墩梁固结、二期恒载 + 交通车道、PSC 设计数据 + D60 组合、预览计数；单脊梁模型，仅直桥非斜交，悬臂法需墩梁固结"}
+{"en": "opens the PSC box wizard at the tendon/construction option steps; options persist in the project with the generated model", "zh": "打开 PSC 箱梁建模助手的钢束/施工选项步骤；选项随生成模型保存在项目中"}
+{"en": "opens the composite girder wizard at the bracing/stud and construction option steps; options persist in the project with the generated model", "zh": "打开组合梁建模助手的横撑/栓钉与施工选项步骤；选项随生成模型保存在项目中"}
+{"en": "multi-step wizard: spans, girder count/spacing, steel I/box + deck grillage, cross bracing, stud layout, steel erection / deck cast zones / superimposed / long-term stages, traffic lanes, composite design sections/assignments/stage roles, preview counts; deck is a beam grillage, design role forces from the completed model", "zh": "多步建模助手：跨径、主梁数量/间距、钢工字/箱梁 + 桥面梁格、横撑、栓钉布置、钢梁架设/桥面分区浇筑/二期恒载/长期阶段、交通车道、组合设计截面/分配/阶段角色、预览计数；桥面为梁格，设计阶段内力取自成桥模型"}
+{"en": "camber ordinates from stage displacements (Summation (CS) minus Creep Secondary (CS)) + creep + live-load fraction, editable coefficients (partial), apply as geometry offset (undoable, idempotent) or report only", "zh": "预拱度由施工阶段位移（合计 (CS) 减徐变二次 (CS)）+ 徐变 + 活载比例计算，系数可编辑（partial），可应用为几何偏移（可撤销、幂等）或仅报告"}
+{"en": "station-camber plot per girder line with construction/creep/live displacement parts and support markers", "zh": "各主梁线里程-预拱度图，含施工/徐变/活载位移分量与支点标记"}
+{"en": "ordinate table per node/line with displacement parts and applied offsets; Table window kind with filter/sort/CSV export", "zh": "逐节点/线预拱度表，含位移分量与已应用偏移；表格窗口种类，支持筛选/排序/CSV 导出"}
+{"en": "same camber control fed by balanced-cantilever stage results; no per-segment erection camber history (partial)", "zh": "同一预拱度控制，数据来自平衡悬臂施工阶段结果；无逐节段架设预拱历史（partial）"}
+{"en": "station-camber plot for the cantilever-built girder; no segment-by-segment erection graph (partial)", "zh": "悬臂施工主梁里程-预拱度图；无逐节段架设图（partial）"}
+{"en": "ordinate table for the cantilever-built girder; Table window kind with filter/sort/CSV export", "zh": "悬臂施工主梁预拱度表；表格窗口种类，支持筛选/排序/CSV 导出"}
+{"en": "Invalid length list ({})", "zh": "长度列表无效（{}）"}
+{"en": "Line {} camber (mm)", "zh": "线 {} 预拱度 (mm)"}
+{"en": "Precamber applied to {} nodes", "zh": "已将预拱度应用到 {} 个节点"}
+{"en": "Precamber offset removed from {} nodes", "zh": "已从 {} 个节点移除预拱度偏移"}
+{"en": "cells must be within [1, 6]", "zh": "箱室数必须在 [1, 6] 内"}
+{"en": "lane count must be within [1, 8]", "zh": "车道数必须在 [1, 8] 内"}
+{"en": "{name} must be positive", "zh": "{name} 必须为正数"}
+{"en": "{name} must be ≥ 0", "zh": "{name} 必须 ≥ 0"}
+{"en": "no camber rows computed", "zh": "尚未计算预拱度数据"}
+{"en": "no moving load case solved", "zh": "尚未求解移动荷载工况"}
+{"en": "node {} does not exist", "zh": "节点 {} 不存在"}
+{"en": "offset must be finite", "zh": "附加量必须为有限值"}
+{"en": "{n} must be ≥ 0", "zh": "{n} 必须 ≥ 0"}

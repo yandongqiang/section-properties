@@ -244,6 +244,8 @@ struct ViewportApp {
     snap_prefs: structural_model::snap::SnapPrefs,
     /// Capture / deformation animation (tail round H).
     capture: ui::nx::capture::CaptureUi,
+    /// Bridge wizards + precamber (roadmap round 2).
+    bridge: ui::nx::bridge::BridgeState,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -497,6 +499,7 @@ impl eframe::App for ViewportApp {
         ui::nx::snapview::show_windows(self, ctx);
         ui::nx::results_view::show_windows(self, ctx);
         ui::nx::capture::show_windows(self, ctx);
+        ui::nx::bridge::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
         ui::view_options::show_window(self, ctx);
 
@@ -773,6 +776,8 @@ fn main() -> eframe::Result {
             #[cfg(debug_assertions)]
             ui::nx::capture::apply_demo(&mut app);
             #[cfg(debug_assertions)]
+            ui::nx::bridge::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
             ui::nx::connections::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::io::apply_demo(&mut app);
@@ -886,6 +891,7 @@ fn main() -> eframe::Result {
                     app.timber.draft = None;
                     app.seismic.draft = None;
                     app.composite.draft = None;
+                    app.bridge.draft = None;
                     app.connections.draft = None;
                     app.p10.draft = None;
                     app.display.show_diagrams = false;
