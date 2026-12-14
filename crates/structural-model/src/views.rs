@@ -106,6 +106,11 @@ pub struct ProjectViews {
     /// defaults, older files load with defaults).
     #[serde(skip_serializing_if = "crate::capture::CaptureSettings::is_default")]
     pub capture: crate::capture::CaptureSettings,
+    /// Mesh-quality thresholds (quick-wins round; edited in the Mesh
+    /// Quality dialog, not written at defaults, older files load with
+    /// defaults).
+    #[serde(skip_serializing_if = "crate::mesh_gen::QualityThresholds::is_default")]
+    pub mesh_quality: crate::mesh_gen::QualityThresholds,
 }
 
 impl ProjectViews {
@@ -115,6 +120,7 @@ impl ProjectViews {
             && self.legends.values().all(|l| l.is_default())
             && self.tables.values().all(|t| t.is_default())
             && self.capture.is_default()
+            && self.mesh_quality.is_default()
     }
 
     /// Legend of a result mode (default when never edited).
@@ -217,6 +223,7 @@ impl ProjectViews {
             .filter(|(k, v)| !k.trim().is_empty() && !v.is_default())
             .collect();
         self.capture = self.capture.sanitized();
+        self.mesh_quality = self.mesh_quality.sanitized();
         self
     }
 }

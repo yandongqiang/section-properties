@@ -78,6 +78,11 @@ pub struct ConcreteState {
     pub show_map: bool,
     pub report: Option<String>,
     pub map_group: Option<u8>,
+    /// "Write to member parameters" confirmation is showing.
+    pub confirm_write_as: bool,
+    /// Outcome of the last write (shown in the Perform dialog; the
+    /// write itself invalidates the design result).
+    pub last_write: Option<String>,
 }
 
 /// Map groups (= `CheckKind::group`).
@@ -207,6 +212,41 @@ impl ViewportApp {
         self.concrete.results = Some((model.revision(), r));
         Ok(n)
     }
+
+    /// Write the current design-mode required As / As' into the
+    /// member parameters: one undo step, marks the project dirty
+    /// (via `commit_prop`).  Explicit user action only — design
+    /// itself never writes back.  Returns the outcome, or `None`
+    /// when there is no current result / nothing was written.
+    pub(crate) fn write_concrete_required_as(
+        &mut self,
+    ) -> Option<viewport_poc::concrete_design::WriteAsOutcome> {
+        let results = current_results(self)?.clone();
+        let mut outcome = viewport_poc::concrete_design::WriteAsOutcome::default();
+        let label = trf!(
+            "Write required As to member parameters",
+            "将所需 As 写入构件参数"
+        );
+        let committed = self.commit_prop(label, |m| {
+            m.edit_loads(|l| {
+                outcome =
+                    viewport_poc::concrete_design::apply_required_as(&mut l.concrete, &results);
+            })
+        });
+        if !committed || outcome.written == 0 {
+            return None;
+        }
+        let note = trf!(
+            "Wrote required As / As' to {} member(s) ({} insufficient, {} not in design mode skipped). One undo step (Ctrl+Z restores).",
+            "已将所需 As / As' 写入 {} 个构件（跳过 {} 个截面不足、{} 个非设计模式）。一步撤销（Ctrl+Z 恢复）。",
+            outcome.written,
+            outcome.skipped_insufficient,
+            outcome.skipped_not_design
+        );
+        self.messages.push(AppMessage::info(note.clone()));
+        self.concrete.last_write = Some(note);
+        Some(outcome)
+    }
 }
 
 pub(crate) fn current_results(app: &ViewportApp) -> Option<&ConcreteResults> {
@@ -226,10 +266,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         return;
     };
     let mut open = true;
-    let (mut apply, mut close, mut perform, mut export) = (false, false, false, false);
+    let (mut apply, mut close, mut perform, mut export, mut write_as) =
+        (false, false, false, false, false);
     let sel_members: Vec<u32> = app.selected.members().iter().map(|m| m.0).collect();
     let mut show_map = app.concrete.show_map;
     let mut map_group = app.concrete.map_group;
+    let mut confirm_write = app.concrete.confirm_write_as;
+    let last_write = app.concrete.last_write.clone();
     let res = current_results(app).cloned();
     let mut win = egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::unique(("nx_concrete", d.tool.label())))
@@ -274,6 +317,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     &mut export,
                     &mut show_map,
                     &mut map_group,
+                    &mut confirm_write,
+                    &mut write_as,
+                    last_write.as_deref(),
                 ),
             }
             if let Some(e) = &d.error {
@@ -284,6 +330,24 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     );
     app.concrete.show_map = show_map;
     app.concrete.map_group = map_group;
+    app.concrete.confirm_write_as = confirm_write;
+    if write_as {
+        app.concrete.confirm_write_as = false;
+        if app.write_concrete_required_as().is_none() {
+            d.error = Some(trf!(
+                "Nothing written (no design-mode required As in the current result)",
+                "未写入任何内容（当前结果中没有设计模式的所需 As）"
+            ));
+        } else {
+            d.error = None;
+            // The draft predates the write; refresh it so a later
+            // Apply cannot silently revert the written As.
+            if let Some(m) = app.project.model.as_ref() {
+                d.data = m.loads().concrete.clone();
+                d.param = d.data.param_for(d.member);
+            }
+        }
+    }
     if apply {
         match d.data.validate() {
             Ok(()) => {
@@ -834,6 +898,7 @@ fn combinations_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft, model: &EditModel) 
     )));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn perform_ui(
     ui: &mut egui::Ui,
     d: &ConcreteDraft,
@@ -842,6 +907,9 @@ fn perform_ui(
     export: &mut bool,
     show_map: &mut bool,
     map_group: &mut Option<u8>,
+    confirm_write: &mut bool,
+    write_as: &mut bool,
+    last_write: Option<&str>,
 ) {
     ui.label(theme::small(tr(
         "GB 50010-2010 (2015 edition): flexure 6.2.10/6.2.11, axial \
@@ -862,6 +930,27 @@ fn perform_ui(
         {
             *export = true;
         }
+        // Explicit write-back of design-mode required As; design
+        // itself never modifies member parameters.
+        let writable = res.is_some_and(|r| {
+            r.members.iter().any(|m| {
+                m.design_mode
+                    && !m.required.insufficient
+                    && (m.required.as_bot > 0.0 || m.required.as_top > 0.0)
+            })
+        });
+        if ui
+            .add_enabled(
+                writable,
+                egui::Button::new(tr("Write to member parameters")),
+            )
+            .on_hover_text(tr(
+                "Write design-mode required As / As' into the member parameters (asks first)",
+            ))
+            .clicked()
+        {
+            *confirm_write = true;
+        }
         ui.checkbox(show_map, tr("RC Result Diagram (ratio map)"));
         egui::ComboBox::from_id_salt("concrete_mapg")
             .selected_text(trs(
@@ -874,6 +963,26 @@ fn perform_ui(
                 }
             });
     });
+    if *confirm_write {
+        ui.separator();
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            tr("This overwrites the hand-entered As / As' of every design-mode member with the required areas from the current result. Check-mode and insufficient-section members are skipped; stirrup Av/s is not written. One undo step (Ctrl+Z restores)."),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr("Confirm write")).clicked() {
+                *write_as = true;
+                *confirm_write = false;
+            }
+            if ui.button(tr("Cancel")).clicked() {
+                *confirm_write = false;
+            }
+        });
+        ui.separator();
+    }
+    if let Some(note) = last_write {
+        ui.label(theme::small(trs(note)));
+    }
     match res {
         None => {
             ui.label(theme::small(tr(
@@ -1187,7 +1296,8 @@ pub(crate) fn result_rows(app: &ViewportApp) -> (Vec<String>, Vec<Vec<String>>) 
 // ── Debug-only screenshot scenarios ─────────────────────────────────────
 
 /// `NX_CONCRETE_DEMO=<scenario>`: `params`, `material`, `member`,
-/// `combos`, `results`, `map`.
+/// `combos`, `results`, `map`, `write-as` (design mode + write-back
+/// confirmation showing).
 #[cfg(debug_assertions)]
 pub(crate) fn apply_demo(app: &mut ViewportApp) {
     use crate::ui::nx::panes::TableKind;
@@ -1195,7 +1305,12 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     let Ok(scenario) = std::env::var("NX_CONCRETE_DEMO") else {
         return;
     };
-    let model = viewport_poc::concrete_design::concrete_demo_frame();
+    let mut model = viewport_poc::concrete_design::concrete_demo_frame();
+    if scenario == "write-as" {
+        model
+            .edit_loads(|l| l.concrete.design_mode = true)
+            .expect("demo edit");
+    }
     app.project.load_model("RC demo frame".into(), model);
     app.history.clear();
     app.rebuild_scene();
@@ -1238,6 +1353,12 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             app.table_kind = TableKind::ConcreteResult;
             app.open_concrete_tool(ConcreteTool::Perform);
         }
+        "write-as" => {
+            run(app);
+            app.table_kind = TableKind::ConcreteResult;
+            app.open_concrete_tool(ConcreteTool::Perform);
+            app.concrete.confirm_write_as = true;
+        }
         "map" => {
             run(app);
             app.concrete.show_map = true;
@@ -1263,5 +1384,76 @@ mod tests {
         for r in Coefficients::provenance() {
             assert_ne!(en_label(r.key), r.key, "no English label for {}", r.key);
         }
+    }
+
+    /// Every literal passed to `tr` here, and every tool label, has a
+    /// Chinese entry.
+    #[test]
+    fn zh_coverage() {
+        let src = include_str!("concrete.rs");
+        let mut missing = Vec::new();
+        for pat in ["tr(\"", "trs(\""] {
+            for (i, _) in src.match_indices(pat) {
+                let rest = &src[i + pat.len()..];
+                let end = rest.find('"').unwrap();
+                let lit = &rest[..end];
+                if lit.chars().any(|c| c.is_ascii_alphabetic())
+                    && viewport_poc::i18n::zh(lit).is_none()
+                {
+                    missing.push(lit.to_string());
+                }
+            }
+        }
+        for t in ConcreteTool::ALL {
+            if viewport_poc::i18n::zh(t.label()).is_none() {
+                missing.push(t.label().to_string());
+            }
+        }
+        assert!(missing.is_empty(), "untranslated: {missing:?}");
+    }
+
+    /// Write-back applies required As as ONE undo step, marks dirty,
+    /// and undo restores the hand-entered values.
+    #[test]
+    fn write_required_as_is_one_undo_step() {
+        let mut app = ViewportApp::new(
+            viewport_poc::persistence::AppSettings::default(),
+            std::env::temp_dir().join("sp-concrete-test-settings.json"),
+            None,
+        );
+        let mut model = viewport_poc::concrete_design::concrete_demo_frame();
+        model.edit_loads(|l| l.concrete.design_mode = true).unwrap();
+        app.project.load_model("RC demo".into(), model);
+        app.history.clear();
+        app.rebuild_scene();
+        app.perform_concrete_design().unwrap();
+        let required: Vec<(u32, f64, f64)> = current_results(&app)
+            .unwrap()
+            .members
+            .iter()
+            .map(|m| (m.member, m.required.as_bot, m.required.as_top))
+            .collect();
+        assert!(!required.is_empty());
+        let fp_before = app.project.model.as_ref().unwrap().fingerprint();
+        app.saved_fingerprint = Some(fp_before);
+        assert!(!app.is_dirty());
+        let outcome = app.write_concrete_required_as().expect("write outcome");
+        assert_eq!(outcome.written, required.len());
+        assert!(app.is_dirty(), "write must mark the project dirty");
+        assert!(app.concrete.last_write.is_some());
+        let data = &app.project.model.as_ref().unwrap().loads().concrete;
+        for (member, as_bot, as_top) in &required {
+            let p = data.param_for(*member);
+            if *as_bot > 0.0 {
+                assert_eq!(p.as_bot, *as_bot, "member {member}");
+            }
+            if *as_top > 0.0 {
+                assert_eq!(p.as_top, *as_top, "member {member}");
+            }
+        }
+        // One undo restores the pre-write model exactly.
+        app.do_undo();
+        assert_eq!(app.project.model.as_ref().unwrap().fingerprint(), fp_before);
+        assert!(!app.history.can_undo(), "write was a single undo step");
     }
 }

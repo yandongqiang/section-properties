@@ -823,14 +823,27 @@ fn combinations_ui(ui: &mut egui::Ui, d: &mut SteelIntlDraft, model: &EditModel)
         )));
         return;
     }
+    let ec3 = d.data.intl_code() == IntlCode::Ec3;
+    ui.label(theme::small(trf!(
+        "Strength list shown: {} (stored separately per code; an empty EC3 list falls back to the AISC list).",
+        "当前显示的承载力组合列表：{}（按规范分别保存；EC3 列表为空时回退到 AISC 列表）。",
+        if ec3 { "EN 1993-1-1" } else { "ANSI/AISC 360-22" }
+    )));
     ui.columns(2, |c| {
         c[0].strong(tr("Strength combinations"));
-        role_list(&mut c[0], model, &mut d.data.combos_uls, "steel_intl_uls");
+        // Strength roles are per code (ASCE 7 vs EN 1990 sets).
+        let uls = if ec3 {
+            &mut d.data.combos_uls_ec3
+        } else {
+            &mut d.data.combos_uls
+        };
+        role_list(&mut c[0], model, uls, "steel_intl_uls");
         c[1].strong(tr("Serviceability combinations (deflection)"));
         role_list(&mut c[1], model, &mut d.data.combos_sls, "steel_intl_sls");
     });
     ui.label(theme::small(tr(
-        "Empty strength list = all combinations. Empty serviceability \
+        "Empty AISC strength list = all combinations (empty EC3 list \
+         falls back to the AISC list). Empty serviceability \
          list = no deflection check. Both max and min sides of a \
          combination are checked. LRFD and ASD use different combination \
          sets (ASCE 7); EC3 combinations follow EN 1990 — combinations \
@@ -1222,7 +1235,7 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             app.table_kind = TableKind::SteelIntlDesign;
             app.open_steel_intl_tool(SteelIntlTool::MemberParams);
         }
-        "combos" => {
+        "combos" | "combos-ec3" => {
             app.table_kind = TableKind::Combination;
             app.open_steel_intl_tool(SteelIntlTool::Combinations);
         }
@@ -1260,5 +1273,31 @@ mod tests {
         for r in Ec3Coeff::provenance() {
             assert_ne!(en_label(r.key), r.key, "no English label for {}", r.key);
         }
+    }
+
+    /// Every literal passed to `tr` here, and every tool label, has a
+    /// Chinese entry.
+    #[test]
+    fn zh_coverage() {
+        let src = include_str!("steel_intl.rs");
+        let mut missing = Vec::new();
+        for pat in ["tr(\"", "trs(\""] {
+            for (i, _) in src.match_indices(pat) {
+                let rest = &src[i + pat.len()..];
+                let end = rest.find('"').unwrap();
+                let lit = &rest[..end];
+                if lit.chars().any(|c| c.is_ascii_alphabetic())
+                    && viewport_poc::i18n::zh(lit).is_none()
+                {
+                    missing.push(lit.to_string());
+                }
+            }
+        }
+        for t in SteelIntlTool::ALL {
+            if viewport_poc::i18n::zh(t.label()).is_none() {
+                missing.push(t.label().to_string());
+            }
+        }
+        assert!(missing.is_empty(), "untranslated: {missing:?}");
     }
 }

@@ -1,5 +1,11 @@
 //! Desktop application — egui + eframe.
 //!
+//! Release builds on Windows use the `windows` subsystem (no console
+//! window on double-click; yan decision 2026-12-14).  Debug builds
+//! keep the console.  `NX_CONSOLE=1` allocates a console at startup
+//! and panics are appended to a log file — see `ui::diagnostics`.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//!
 //! Run with: `cargo run -p viewport-poc`
 //!
 //! This file defines the [`ViewportApp`] state, its `eframe::App`
@@ -224,6 +230,10 @@ struct ViewportApp {
     /// plate inspector buffer (interaction & selection round).
     select_ui: ui::nx::select::SelectUi,
     batch: ui::nx::batch::BatchUi,
+    /// Model Checker dialog (quick-wins round).  Ribbon + palette only.
+    checker_ui: ui::nx::checker::CheckerUi,
+    /// About dialog open (quick-wins round).  Ribbon + palette only.
+    about_open: bool,
     /// Snap, point picking, zoom window, view history, named views and
     /// Select Previous (snap & views round).
     snapview: ui::nx::snapview::SnapViewUi,
@@ -482,6 +492,8 @@ impl eframe::App for ViewportApp {
         ui::nx::solid::show_windows(self, ctx);
         ui::nx::select::show_windows(self, ctx);
         ui::nx::batch::show_windows(self, ctx);
+        ui::nx::checker::show_windows(self, ctx);
+        ui::nx::about::show_windows(self, ctx);
         ui::nx::snapview::show_windows(self, ctx);
         ui::nx::results_view::show_windows(self, ctx);
         ui::nx::capture::show_windows(self, ctx);
@@ -596,6 +608,7 @@ fn wgpu_adapter_available() -> bool {
 
 // ── Entry point ─────────────────────────────────────────────────────────
 fn main() -> eframe::Result {
+    ui::diagnostics::install();
     let settings_path = persistence::settings_path();
     let (settings, settings_warning) = persistence::load_settings_or_default(&settings_path);
     // Phase P7-3 C2: the layout preset shares the settings file under the
@@ -917,9 +930,24 @@ fn main() -> eframe::Result {
             #[cfg(debug_assertions)]
             ui::nx::batch::apply_demo(&mut app);
             #[cfg(debug_assertions)]
+            ui::nx::checker::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::about::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
             ui::nx::results_view::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::tables::apply_demo(&mut app);
+            // NX_PRESET=composite|seismic loads that sample model
+            // through the same path as File > New / Sample models
+            // (quick-wins round screenshot hook).
+            #[cfg(debug_assertions)]
+            match std::env::var("NX_PRESET").as_deref() {
+                Ok("composite") => {
+                    app.load_preset(viewport_poc::model::PresetModel::CompositeBridge)
+                }
+                Ok("seismic") => app.load_preset(viewport_poc::model::PresetModel::SeismicFrame),
+                _ => {}
+            }
             // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and
             // opens the node table — large-table / virtualisation checks and the
             // frame-time probe (`SP_FRAMETIME=1`); also in release builds.

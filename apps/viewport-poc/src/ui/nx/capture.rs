@@ -227,13 +227,47 @@ impl CaptureUi {
     }
 }
 
+/// Today's date in the machine's local timezone (quick-wins round;
+/// was UTC).  No timezone database / new dependency: the OS converts —
+/// `GetLocalTime` on Windows, `localtime_r` (libc, already in the
+/// tree) on Unix — and any failure falls back to the UTC date.
 fn today() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::SYSTEMTIME;
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        // SYSTEMTIME has no Default impl in windows-sys; all-zero is
+        // a valid initial value for GetLocalTime to overwrite.
+        let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
+        // Safety: `st` is a valid, writable SYSTEMTIME.
+        unsafe { GetLocalTime(&mut st) };
+        if st.wYear > 0 {
+            return format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay);
+        }
+    }
+    #[cfg(unix)]
+    {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        // Safety: `tm` is a valid, writable libc::tm; localtime_r is
+        // the thread-safe form and returns null on failure.
+        let ok = unsafe { libc::localtime_r(&secs, &mut tm) };
+        if !ok.is_null() {
+            return format!(
+                "{:04}-{:02}-{:02}",
+                tm.tm_year + 1900,
+                tm.tm_mon + 1,
+                tm.tm_mday
+            );
+        }
+    }
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    // Local date would need a timezone database; UTC is labelled in the
-    // title block only by the date itself (partial, see feature map).
     viewport_poc::capture::date_string_from_unix(secs)
 }
 

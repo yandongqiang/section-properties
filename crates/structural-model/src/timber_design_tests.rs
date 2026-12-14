@@ -47,6 +47,8 @@ fn demo_frame_gb_end_to_end() {
     let report = r.report_markdown(&model.loads().timber);
     assert!(report.contains("GB 50005-2017"));
     assert!(report.contains("partial"));
+    assert!(report.contains("element-chord"), "deflection note EN");
+    assert!(report.contains("单元弦线"), "deflection note ZH");
     // Ratio map groups are populated.
     assert!(!r.member_ratios_for(None).is_empty());
     assert!(!r.member_ratios_for(Some(2)).is_empty());

@@ -1038,3 +1038,50 @@
 {"en": "Provided studs", "zh": "已布置栓钉数"}
 {"en": "Degree eta", "zh": "连接程度 η"}
 {"en": "Basis", "zh": "依据"}
+{"en": "Empty AISC strength list = all combinations (empty EC3 list falls back to the AISC list). Empty serviceability list = no deflection check. Both max and min sides of a combination are checked. LRFD and ASD use different combination sets (ASCE 7); EC3 combinations follow EN 1990 — combinations are user-defined and are not generated or verified here.", "zh": "AISC 承载力列表为空 = 全部组合（EC3 列表为空时回退到 AISC 列表）。正常使用列表为空 = 不验算挠度。组合的最大/最小两侧均验算。LRFD 与 ASD 组合集不同（ASCE 7）；EC3 组合按 EN 1990——组合由用户定义，此处不生成也不校核。"}
+{"en": "Write to member parameters", "zh": "写入构件参数"}
+{"en": "Write design-mode required As / As' into the member parameters (asks first)", "zh": "将设计模式所需 As / As' 写入构件参数（先确认）"}
+{"en": "This overwrites the hand-entered As / As' of every design-mode member with the required areas from the current result. Check-mode and insufficient-section members are skipped; stirrup Av/s is not written. One undo step (Ctrl+Z restores).", "zh": "此操作将以当前结果的所需面积覆盖每个设计模式构件手填的 As / As'。验算模式与截面不足的构件将被跳过；箍筋 Av/s 不写入。一步撤销（Ctrl+Z 恢复）。"}
+{"en": "Confirm write", "zh": "确认写入"}
+{"en": "Composite Bridge Demo", "zh": "组合桥演示"}
+{"en": "Seismic Demo Frame", "zh": "抗震演示框架"}
+{"en": "Sample: Composite Bridge", "zh": "示例：组合桥"}
+{"en": "Sample: Seismic Frame", "zh": "示例：抗震框架"}
+{"en": "extra (not a Civil NX command): steel-concrete composite demo girder, design-ready", "zh": "额外（非 Civil NX 命令）：钢-混凝土组合梁演示，可直接设计"}
+{"en": "extra (not a Civil NX command): GB 50011 seismic demo frame, design-ready", "zh": "额外（非 Civil NX 命令）：GB 50011 抗震演示框架，可直接设计"}
+{"en": "Max aspect ratio", "zh": "最大长宽比"}
+{"en": "Max quad skewness", "zh": "四边形最大偏斜度"}
+{"en": "Max warpage ratio", "zh": "最大翘曲比"}
+{"en": "Min quad Jacobian", "zh": "四边形最小雅可比"}
+{"en": "Min hex scaled Jacobian", "zh": "六面体最小缩放雅可比"}
+{"en": "Reset thresholds", "zh": "重置阈值"}
+{"en": "Threshold", "zh": "阈值"}
+{"en": "Thresholds are saved with the project. Triangle plates and wedges are counted only, not assessed (partial).", "zh": "阈值随项目保存。三角形板与楔形体仅计数、不评估（部分实现）。"}
+{"en": "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates and hex / tet solids, worst-first table, click to select; thresholds editable in the dialog and saved with the project; triangle plates and wedges counted only, not assessed (partial)", "zh": "额外（非 Civil NX 命令）：四边形板与六面体/四面体实体的长宽比/偏斜度/雅可比/翘曲，最差优先表，点击选中；阈值可在对话框编辑并随项目保存；三角形板与楔形体仅计数、不评估（部分实现）"}
+{"en": "Filter / sort by raw values (unrounded)", "zh": "按原始数值筛选/排序（未舍入）"}
+{"en": "Range filters and sorting use the unrounded values behind the displayed numbers (same display units). Contains/Equals still match the displayed text. Saved with the project, per table.", "zh": "范围筛选与排序使用显示数值背后的未舍入原始值（显示单位相同）。包含/等于仍匹配显示文本。随项目按表保存。"}
+{"en": "This table supplies no raw values yet — displayed values are used (partial).", "zh": "此表尚不提供原始数值 — 使用显示值（部分实现）。"}
+{"en": "One filter per column; active filters combine with AND. Contains/Equals ignore case; Range is inclusive and matches numeric cells only. Filters are saved with the project, per table.", "zh": "每列一个筛选；生效的筛选以 AND 组合。包含/等于不区分大小写；范围含端点且仅匹配数值单元格。筛选随项目按表保存。"}
+{"en": "editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G); per-table raw-values (unrounded) filter/sort toggle, default off — core model + reaction/beam-force tables supply raw values, others fall back to displayed values, labelled in the dialog (partial)", "zh": "可编辑：单元格、增删行、可撤销；表格窗口含节点局部轴表；所有表：逐列筛选、表头排序、列显隐/顺序、筛选后 CSV/TSV 导出（尾巴轮 G）；逐表原始数值（未舍入）筛选/排序开关，默认关 — 核心模型表与反力/梁内力表提供原始值，其余回退显示值并在对话框标注（部分实现）"}
+{"en": "Model Checker", "zh": "模型检查器"}
+{"en": "Isolated nodes (no elements)", "zh": "孤立节点（无单元）"}
+{"en": "Zero-length / degenerate elements", "zh": "零长/退化单元"}
+{"en": "Duplicate nodes (within tolerance)", "zh": "重复节点（容差内）"}
+{"en": "Duplicate elements (same nodes + type)", "zh": "重复单元（相同节点+类型）"}
+{"en": "Missing material / section links", "zh": "材料/截面链接缺失"}
+{"en": "No path to support (hint)", "zh": "无支座连通路径（提示）"}
+{"en": "Member ends not shared (hint)", "zh": "构件端未共享（提示）"}
+{"en": "Read-only checks over the whole model. Click a row to select the object in the viewport. Hint categories do not prove a mechanism — a free cantilever tip is a legitimate unshared end.", "zh": "对整个模型的只读检查。点击行可在视口中选中对象。提示类不证明机构 — 悬臂自由端是合法的未共享端。"}
+{"en": "Duplicate-node tolerance (m)", "zh": "重复节点容差（m）"}
+{"en": "Default 1e-6 m", "zh": "默认 1e-6 m"}
+{"en": "No problems found.", "zh": "未发现问题。"}
+{"en": "Delete all isolated nodes? One undo step (Ctrl+Z restores).", "zh": "删除全部孤立节点？一步撤销（Ctrl+Z 恢复）。"}
+{"en": "Confirm delete", "zh": "确认删除"}
+{"en": "extra (not a Civil NX command): isolated/duplicate nodes, degenerate/duplicate elements, dangling material/section links, no-path-to-support and unshared-end hints; click a row to select, delete isolated nodes with confirm (one undo); connectivity hints do not prove a mechanism (partial)", "zh": "额外（非 Civil NX 命令）：孤立/重复节点、退化/重复单元、材料/截面悬空链接、无支座路径与端未共享提示；点击行选中，确认后删除孤立节点（一步撤销）；连通性提示不证明机构（部分实现）"}
+{"en": "missing end node", "zh": "端节点缺失"}
+{"en": "Pretension load groups (lack of fit)", "zh": "初拉力荷载组（无应力长度误差）"}
+{"en": "P10 behaviour: pretension load groups as lack of fit (default)", "zh": "P10 方式：初拉力荷载组作为无应力长度误差（默认）"}
+{"en": "Combined", "zh": "联合截面"}
+{"en": "Composite", "zh": "组合截面"}
+{"en": "Wobble κ (1/m)", "zh": "管道局部偏差系数 κ（1/m）"}
+{"en": "{} view — click to snap", "zh": "{} 视图 — 单击吸附"}

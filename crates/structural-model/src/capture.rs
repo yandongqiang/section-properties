@@ -835,6 +835,15 @@ pub fn date_string_from_unix(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Local calendar date `YYYY-MM-DD` of a Unix timestamp under a fixed
+/// UTC offset (seconds east of UTC, e.g. `8 * 3600` for CST).  The GUI
+/// obtains the machine's local date from the OS (`GetLocalTime` on
+/// Windows, `localtime_r` on Unix — quick-wins round); this pure form
+/// is what the offset arithmetic is tested against.
+pub fn date_string_from_unix_with_offset(secs: i64, offset_secs: i64) -> String {
+    date_string_from_unix(secs + offset_secs)
+}
+
 /// Make a file-name stem safe on Windows and POSIX: path separators and
 /// `<>:"|?*` / control characters become `_`, surrounding spaces and
 /// dots are trimmed, reserved device names get a trailing `_`, the
@@ -1276,6 +1285,15 @@ mod tests {
         assert_eq!(date_string_from_unix(1_767_225_600), "2026-01-01");
         assert_eq!(date_string_from_unix(951_782_400), "2000-02-29");
         assert_eq!(date_string_from_unix(-2_208_988_800), "1900-01-01");
+        // Fixed-offset local dates: 2026-01-01T00:30Z is still
+        // 2025-12-31 at UTC-5 and already 2026-01-01 at UTC+8.
+        let t = 1_767_225_600 + 1_800;
+        assert_eq!(date_string_from_unix_with_offset(t, 8 * 3600), "2026-01-01");
+        assert_eq!(
+            date_string_from_unix_with_offset(t, -5 * 3600),
+            "2025-12-31"
+        );
+        assert_eq!(date_string_from_unix_with_offset(t, 0), "2026-01-01");
         assert_eq!(sanitize_filename("a/b:c*d?e"), "a_b_c_d_e");
         assert_eq!(sanitize_filename("  deck view  "), "deck view");
         assert_eq!(sanitize_filename(""), "capture");

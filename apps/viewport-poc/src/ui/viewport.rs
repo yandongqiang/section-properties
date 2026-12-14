@@ -2551,7 +2551,7 @@ fn show_view_cube(
     {
         response.on_hover_text(trf!(
             "{} view — click to snap",
-            "{} 视图 — 单击切换",
+            "{} 视图 — 单击吸附",
             viewport_poc::i18n::trs(view.label())
         ));
     }

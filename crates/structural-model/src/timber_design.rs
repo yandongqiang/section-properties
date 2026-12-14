@@ -485,6 +485,7 @@ impl TimberResults {
             self.n_ng(),
             self.n_skipped
         ));
+        s.push_str(crate::DEFLECTION_CHORD_NOTE);
         s.push_str(
             "| Member | Grade | Governing check | Clause | Ratio | Combination | Result |\n",
         );
