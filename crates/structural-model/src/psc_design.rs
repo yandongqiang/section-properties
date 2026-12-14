@@ -106,6 +106,25 @@ coeff_mirror!([
     cs_rho_low,
     cs_rho_high,
     cs_rebar,
+    torsion_conc,
+    torsion_steel,
+    torsion_prestress,
+    torsion_zeta_min,
+    torsion_zeta_max,
+    torsion_section,
+    beta_t_num,
+    beta_t_den,
+    torsion_stirrup_min,
+    torsion_long_min,
+    eta_den,
+    eta_zeta1_coef,
+    eta_zeta2_base,
+    eta_zeta2_slope,
+    phi_coef,
+    phi_exp,
+    phi_lambda_ref,
+    biaxial_alpha,
+    axial_threshold,
 ]);
 
 // ── Input data ──────────────────────────────────────────────────────────
@@ -213,6 +232,13 @@ pub struct SectionRebar {
     pub apv: f64,
     pub sp: f64,
     pub sigma_pv: f64,
+    /// Torsion: one-leg closed-stirrup area Ast1 (mm²); 0 = Asv/2.
+    #[serde(default)]
+    pub ast1: f64,
+    /// Torsion: longitudinal torsion steel Astl (mm², all around);
+    /// 0 = top + bottom As.
+    #[serde(default)]
+    pub astl: f64,
 }
 
 impl Default for SectionRebar {
@@ -233,6 +259,8 @@ impl Default for SectionRebar {
             apv: 0.0,
             sp: 500.0,
             sigma_pv: 0.0,
+            ast1: 0.0,
+            astl: 0.0,
         }
     }
 }
@@ -249,6 +277,17 @@ pub struct CheckSwitches {
     pub construction: bool,
     pub crack_width: bool,
     pub deflection: bool,
+    /// Torsion + shear–torsion (§5.5 style, partial).
+    #[serde(default = "default_true")]
+    pub torsion: bool,
+    /// Eccentric compression / tension, axial stability, biaxial
+    /// (§5.3 style, partial).
+    #[serde(default = "default_true")]
+    pub eccentric: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for CheckSwitches {
@@ -262,6 +301,8 @@ impl Default for CheckSwitches {
             construction: true,
             crack_width: true,
             deflection: true,
+            torsion: true,
+            eccentric: true,
         }
     }
 }
@@ -336,6 +377,15 @@ pub struct PscDesignData {
     /// field load as 0 so old results are unchanged.
     #[serde(default)]
     pub section_basis: u8,
+    /// Effective-length factor for eccentric-compression second-order /
+    /// stability checks: l0 = factor × element length (user input,
+    /// default 1.0; partial — no frame K-factor table).
+    #[serde(default = "default_one")]
+    pub eff_length_factor: f64,
+}
+
+fn default_one() -> f64 {
+    1.0
 }
 
 /// §7.1.5 tendon stress increment `σp = αEp·σkt` (MPa) with `σkt` the
@@ -381,6 +431,7 @@ impl Default for PscDesignData {
             checks: CheckSwitches::default(),
             tendon_sigma_p: 0,
             section_basis: design_codes::stage_section::SECTION_BASIS_DEFAULT,
+            eff_length_factor: 1.0,
             d60: D60Factors::default(),
         }
     }
@@ -435,6 +486,9 @@ impl PscDesignData {
         if !(self.diaphragm_half.is_finite() && self.diaphragm_half >= 0.0) {
             return Err("diaphragm half-width must be ≥ 0".into());
         }
+        if !(self.eff_length_factor.is_finite() && self.eff_length_factor > 0.0) {
+            return Err("effective-length factor must be > 0".into());
+        }
         if self.shear_positions > 1 {
             return Err("shear position mode must be 0 (auto) or 1 (all ends)".into());
         }
@@ -473,6 +527,8 @@ impl PscDesignData {
                 r.bottom_c,
                 r.apv,
                 r.sp,
+                r.ast1,
+                r.astl,
             ] {
                 if !(v.is_finite() && v >= 0.0) {
                     return Err(trf!(
@@ -805,6 +861,63 @@ pub fn generate_d60(model: &mut EditModel) -> Result<usize, String> {
 /// P9 demo: the P8 staged 30+40+30 m girder designed with a single-cell
 /// PSC box (design section), rebar, C50 design values and the D60
 /// combinations.
+/// Torsion / eccentric demo: 400×600 cantilever column, L = 4 m, tip
+/// axial compression 1800 kN + vertical/lateral loads + 80 kN·m torque
+/// (screenshot scenario + integration test fixture).
+pub fn psc_column_demo() -> EditModel {
+    use crate::edit_model::{ComboTerm, NodalLoadSpec, SupportSpec};
+    use crate::properties::UserShape;
+    let mut m = EditModel::new();
+    let a = m.add_node(0.0, 0.0, 0.0).expect("node");
+    let b = m.add_node(4.0, 0.0, 0.0).expect("node");
+    let e = m.add_member(a, b).expect("member");
+    let sid = m
+        .add_section(
+            "COL 400x600",
+            SectionShape::User(UserShape::SolidRect { b: 0.4, h: 0.6 }),
+        )
+        .expect("section");
+    m.assign_properties(&[e], None, Some(sid)).expect("assign");
+    m.set_support(a, SupportSpec::fixed()).expect("support");
+    let case = m.add_load_case("ULS").expect("case");
+    m.set_nodal_load(
+        b,
+        NodalLoadSpec {
+            fx: -1.8e6,
+            fy: 50e3,
+            fz: -200e3,
+            mx: 80e3,
+            my: 0.0,
+            mz: 0.0,
+        },
+    )
+    .expect("load");
+    let combo = m.add_load_combination("ULS1").expect("combo");
+    m.set_combination_terms(combo, vec![ComboTerm { case, factor: 1.0 }])
+        .expect("terms");
+    m.edit_loads(|l| {
+        l.psc.members = vec![e.0];
+        l.psc.class = 3; // RC
+        l.psc.uls = vec![combo.0];
+        l.psc.rebar = vec![SectionRebar {
+            section: sid.0,
+            top_as: 1500.0,
+            bottom_as: 1500.0,
+            asv: 226.0,
+            sv: 150.0,
+            ..Default::default()
+        }];
+        l.psc.checks.crack = false;
+        l.psc.checks.principal = false;
+        l.psc.checks.stress = false;
+        l.psc.checks.construction = false;
+        l.psc.checks.crack_width = false;
+        l.psc.checks.deflection = false;
+    })
+    .expect("psc data");
+    m
+}
+
 pub fn p9_demo_bridge() -> EditModel {
     p9_demo_bridge_with(true)
 }
@@ -910,6 +1023,15 @@ pub enum PscCheck {
     Shear,
     ShearSection,
     Torsion,
+    TorsionSection,
+    ShearTorsion,
+    TorsionMinStirrup,
+    TorsionMinLong,
+    EccentricCompression,
+    EccentricTension,
+    AxialStability,
+    AxialTension,
+    BiaxialEccentric,
     CrackNormal,
     CrackNormalLong,
     Decompression,
@@ -929,7 +1051,16 @@ impl PscCheck {
             PscCheck::Flexure => "Flexural strength (5.2.2-5.2.4)",
             PscCheck::Shear => "Shear strength (5.2.9)",
             PscCheck::ShearSection => "Section size (5.2.11)",
-            PscCheck::Torsion => "Torsion (5.5) - not implemented",
+            PscCheck::Torsion => "Torsion strength (5.5, partial)",
+            PscCheck::TorsionSection => "Shear-torsion section size (5.5, partial)",
+            PscCheck::ShearTorsion => "Shear-torsion interaction (5.5, partial)",
+            PscCheck::TorsionMinStirrup => "Torsion stirrup minimum (partial)",
+            PscCheck::TorsionMinLong => "Torsion longitudinal minimum (partial)",
+            PscCheck::EccentricCompression => "Eccentric compression N-M (5.3, partial)",
+            PscCheck::EccentricTension => "Eccentric tension N-M (partial)",
+            PscCheck::AxialStability => "Axial compression stability (partial)",
+            PscCheck::AxialTension => "Axial tension (partial)",
+            PscCheck::BiaxialEccentric => "Biaxial eccentric compression (partial)",
             PscCheck::CrackNormal => "Normal-section crack (6.3.1, frequent)",
             PscCheck::CrackNormalLong => "Normal-section crack (6.3.1, quasi-permanent)",
             PscCheck::Decompression => "No decompression under self weight (Type B)",
@@ -943,12 +1074,24 @@ impl PscCheck {
             PscCheck::Deflection => "Long-term deflection (6.5.3)",
         }
     }
-    /// Table group: 0 flexure, 1 shear, 2 crack resistance, 3 service
-    /// stresses, 4 construction, 5 crack width, 6 deflection.
+    /// Table group: 0 flexure, 1 shear/torsion, 2 crack resistance, 3
+    /// service stresses, 4 construction, 5 crack width, 6 deflection,
+    /// 7 axial / eccentric.
     pub const fn table(self) -> u8 {
         match self {
             PscCheck::Flexure => 0,
-            PscCheck::Shear | PscCheck::ShearSection | PscCheck::Torsion => 1,
+            PscCheck::Shear
+            | PscCheck::ShearSection
+            | PscCheck::Torsion
+            | PscCheck::TorsionSection
+            | PscCheck::ShearTorsion
+            | PscCheck::TorsionMinStirrup
+            | PscCheck::TorsionMinLong => 1,
+            PscCheck::EccentricCompression
+            | PscCheck::EccentricTension
+            | PscCheck::AxialStability
+            | PscCheck::AxialTension
+            | PscCheck::BiaxialEccentric => 7,
             PscCheck::CrackNormal
             | PscCheck::CrackNormalLong
             | PscCheck::Decompression
@@ -997,11 +1140,25 @@ impl PscRow {
     }
 }
 
+/// N–M interaction curve of one element end / moment sign, with the
+/// ULS demand points checked against it (kN, kN·m).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InteractionCurve {
+    pub member: u32,
+    pub part: &'static str,
+    pub sagging: bool,
+    /// Curve points (Nc kN compression +, M kN·m).
+    pub points: Vec<(f64, f64)>,
+    /// Demand points (Nc, η·M) of the ULS combinations.
+    pub demands: Vec<(f64, f64)>,
+}
+
 /// Result of [`run`].
 #[derive(Debug, Clone, Default)]
 pub struct PscResults {
     pub rows: Vec<PscRow>,
     pub warnings: Vec<String>,
+    pub interaction: Vec<InteractionCurve>,
 }
 
 impl PscResults {
@@ -1016,7 +1173,7 @@ impl PscResults {
         for r in self
             .rows
             .iter()
-            .filter(|r| r.check != PscCheck::Torsion && group.is_none_or(|g| r.check.table() == g))
+            .filter(|r| group.is_none_or(|g| r.check.table() == g))
         {
             let mut q = r.ratio();
             if !r.ok() {
@@ -1058,6 +1215,7 @@ impl PscResults {
             "Construction stresses",
             "Crack width",
             "Deflection",
+            "Axial / eccentric compression and tension",
         ];
         for (t, title) in titles.iter().enumerate() {
             let rows: Vec<&PscRow> = self
@@ -1085,6 +1243,33 @@ impl PscResults {
                 ));
             }
         }
+        if !self.interaction.is_empty() {
+            s.push_str("\n## N-M interaction curves\n\n");
+            for c in &self.interaction {
+                let nmax = c
+                    .points
+                    .iter()
+                    .map(|p| p.0)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let nmin = c.points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let mmax = c.points.iter().map(|p| p.1.abs()).fold(0.0, f64::max);
+                s.push_str(&format!(
+                    "- Elem {} {} ({}): Nc {:.0}…{:.0} kN, max |M| {:.0} kN·m, {} demand point(s): {}\n",
+                    c.member,
+                    c.part,
+                    if c.sagging { "+M" } else { "-M" },
+                    nmin,
+                    nmax,
+                    mmax,
+                    c.demands.len(),
+                    c.demands
+                        .iter()
+                        .map(|(n, m)| format!("({n:.0}, {m:.0})"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
+            }
+        }
         s.push_str("\n_Placeholder report: layout and wording follow later rounds._\n");
         s
     }
@@ -1100,16 +1285,27 @@ fn end_forces(
     j_end: bool,
     axis: u8,
 ) -> Option<(f64, f64, f64)> {
+    end_forces_full(r, mi, j_end, axis).map(|f| (f.0, f.1, f.2))
+}
+
+/// Full section forces: `(Nc, M, V, T, M_other)` — torque T (N·mm,
+/// internal sign) and the moment about the other bending axis (N·mm).
+fn end_forces_full(
+    r: &FrameAnalysisResult3D,
+    mi: usize,
+    j_end: bool,
+    axis: u8,
+) -> Option<(f64, f64, f64, f64, f64)> {
     let g = r.member_end_forces.get(mi)?;
-    let (n, vy, vz, my, mz) = if j_end {
-        (g[6], -g[7], -g[8], g[10], g[11])
+    let (n, vy, vz, mx, my, mz) = if j_end {
+        (g[6], -g[7], -g[8], g[9], g[10], g[11])
     } else {
-        (-g[0], g[1], g[2], -g[4], -g[5])
+        (-g[0], g[1], g[2], -g[3], -g[4], -g[5])
     };
     Some(if axis == 2 {
-        (-n, -my * 1e3, vz)
+        (-n, -my * 1e3, vz, mx * 1e3, mz * 1e3)
     } else {
-        (-n, mz * 1e3, vy)
+        (-n, mz * 1e3, vy, mx * 1e3, -my * 1e3)
     })
 }
 
@@ -1120,6 +1316,9 @@ struct ForceSet {
     nc: f64,
     m: f64,
     v: f64,
+    /// Torque (N·mm) and other-axis moment (N·mm).
+    t: f64,
+    m_other: f64,
 }
 
 /// Tendon at an element end.
@@ -1172,15 +1371,17 @@ fn combo_sets(
             })
             .unwrap_or(0.0);
         let tp = tendon
-            .and_then(|t| end_forces(t, mi, j_end, axis))
-            .unwrap_or((0.0, 0.0, 0.0));
+            .and_then(|t| end_forces_full(t, mi, j_end, axis))
+            .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
         let mut push = |r: &FrameAnalysisResult3D, side: &str| {
-            if let Some((nc, m, v)) = end_forces(r, mi, j_end, axis) {
+            if let Some((nc, m, v, t, mo)) = end_forces_full(r, mi, j_end, axis) {
                 out.push(ForceSet {
                     label: format!("{}{side}", c.name),
                     nc: nc - f_tendon * tp.0,
                     m: m - f_tendon * tp.1,
                     v: v - f_tendon * tp.2,
+                    t: t - f_tendon * tp.3,
+                    m_other: mo - f_tendon * tp.4,
                 });
             }
         };
@@ -1756,7 +1957,10 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
             let mut cand: Vec<PscRow> = Vec::new();
             let fcu = dm.fcu_k;
 
-            // ── ULS flexure + shear. ─────────────────────────────────
+            // ── ULS flexure + shear + torsion + eccentric. ───────────
+            let mut shear_vu: HashMap<String, f64> = HashMap::new();
+            let mut nm_curves: HashMap<bool, Vec<pd::NmPoint>> = HashMap::new();
+            let mut nm_demands: HashMap<bool, Vec<(f64, f64)>> = HashMap::new();
             for f in &uls {
                 let md = c.gamma0 * (f.m + c.gamma_p2 * mp2);
                 let sag = md >= 0.0;
@@ -1850,6 +2054,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         slab: data.slab,
                     };
                     let sr = pd::shear_capacity(&si, &c);
+                    shear_vu.insert(f.label.clone(), sr.vu);
                     let tag = if vd >= 0.0 { "+V" } else { "-V" };
                     let note = if vd.abs() <= sr.v_lower {
                         ", ≤ 5.2.12 limit: detailing stirrups only"
@@ -1890,6 +2095,336 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
                         ),
                     ));
                 }
+                // ── Torsion + shear–torsion (§5.5 style, partial). ────
+                let td = c.gamma0 * f.t;
+                if data.checks.torsion && td.abs() > 1.0e6 {
+                    let vd = c.gamma0 * (f.v + c.gamma_p2 * vp2);
+                    let inset = 0.5 * (rb.top_a + rb.bottom_a);
+                    let tp_geo = pd::torsion_props(&ds, inset);
+                    let ast1 = if rb.ast1 > 0.0 { rb.ast1 } else { rb.asv / 2.0 };
+                    let astl = if rb.astl > 0.0 {
+                        rb.astl
+                    } else {
+                        rb.top_as + rb.bottom_as
+                    };
+                    let beta_t = pd::shear_torsion_beta(vd, td, tp_geo.wt, g.b_centroid, fr.h0, &c);
+                    let tr = pd::torsion_capacity(
+                        &tp_geo,
+                        &pd::TorsionInput {
+                            ftd: dm.ftd,
+                            fcu_k: fcu,
+                            ast1,
+                            sv: rb.sv,
+                            fsv: dm.stirrup_grade().fsv(),
+                            astl,
+                            fsd: dm.rebar_grade().fsd(),
+                            sigma_pc: if g.area > 0.0 { np / g.area } else { 0.0 },
+                            beta_t,
+                        },
+                        &c,
+                    );
+                    let tag = if td >= 0.0 { "+T" } else { "-T" };
+                    cand.push(row(
+                        PscCheck::Torsion,
+                        tag,
+                        &f.label,
+                        td.abs() / 1e6,
+                        tr.tu / 1e6,
+                        "kN·m",
+                        format!(
+                            "Wt = {:.3e} mm³, Acor = {:.3e} mm², ζ = {:.2}, βt = {:.3}; Tu,conc = {:.1}, Tu,steel = {:.1}, Tu,prestress = {:.1} kN·m; {} section (partial coefficients)",
+                            tp_geo.wt,
+                            tp_geo.acor,
+                            tr.zeta,
+                            beta_t,
+                            tr.tu_conc / 1e6,
+                            tr.tu_steel / 1e6,
+                            tr.tu_prestress / 1e6,
+                            if tp_geo.box_like { "box" } else { "solid (bounding rectangle)" }
+                        ),
+                    ));
+                    let stress = ((vd / (g.b_centroid * fr.h0)).powi(2)
+                        + (td / tp_geo.wt.max(1.0)).powi(2))
+                    .sqrt();
+                    cand.push(row(
+                        PscCheck::TorsionSection,
+                        tag,
+                        &f.label,
+                        stress,
+                        tr.section_limit,
+                        "MPa",
+                        format!(
+                            "√((V/bh0)²+(T/Wt)²) ≤ {:.3}·√fcu,k (partial)",
+                            c.torsion_section
+                        ),
+                    ));
+                    if let Some(&vu) = shear_vu.get(&f.label)
+                        && vu > 0.0
+                        && tr.tu > 0.0
+                        && vd.abs() > 1.0
+                    {
+                        cand.push(row(
+                            PscCheck::ShearTorsion,
+                            tag,
+                            &f.label,
+                            vd.abs() / vu + td.abs() / tr.tu,
+                            1.0,
+                            "-",
+                            format!(
+                                "V/Vu + T/Tu = {:.3} + {:.3} (linear interaction, partial)",
+                                vd.abs() / vu,
+                                td.abs() / tr.tu
+                            ),
+                        ));
+                    }
+                    cand.push(row(
+                        PscCheck::TorsionMinStirrup,
+                        tag,
+                        &f.label,
+                        tr.rho_sv_min * 100.0,
+                        tr.rho_sv * 100.0,
+                        "%",
+                        format!(
+                            "ρsv,min = {:.3}·ftd/fsv required, ρsv provided (Ast1 = {ast1:.0} mm²{})",
+                            c.torsion_stirrup_min,
+                            if rb.ast1 > 0.0 { "" } else { " = Asv/2" }
+                        ),
+                    ));
+                    let rho_tl_min = pd::torsion_long_min(
+                        vd,
+                        td,
+                        g.b_centroid,
+                        dm.ftd,
+                        dm.rebar_grade().fsd(),
+                        &c,
+                    );
+                    cand.push(row(
+                        PscCheck::TorsionMinLong,
+                        tag,
+                        &f.label,
+                        rho_tl_min * 100.0,
+                        tr.rho_tl * 100.0,
+                        "%",
+                        format!(
+                            "ρtl,min required, ρtl provided (Astl = {astl:.0} mm²{})",
+                            if rb.astl > 0.0 {
+                                ""
+                            } else {
+                                " = top+bottom As"
+                            }
+                        ),
+                    ));
+                }
+
+                // ── Eccentric compression / tension (§5.3, partial). ──
+                let ncd = c.gamma0 * f.nc;
+                if data.checks.eccentric && ncd.abs() > c.axial_threshold * dm.fcd * g.area {
+                    let sec_o = if sag { ds.clone() } else { ds.flipped() };
+                    let alpha_ep = dm.ep / dm.ec;
+                    let mut layers = vec![
+                        pd::SteelLayer {
+                            area: st.as_c,
+                            depth: st.a_s_c,
+                            f_tension: dm.rebar_grade().fsd(),
+                            f_compression: dm.rebar_grade().fsd_c(),
+                            e_mod: dm.rebar_grade().es(),
+                            prestress: 0.0,
+                        },
+                        pd::SteelLayer {
+                            area: st.as_t,
+                            depth: g.h() - st.a_s,
+                            f_tension: dm.rebar_grade().fsd(),
+                            f_compression: dm.rebar_grade().fsd_c(),
+                            e_mod: dm.rebar_grade().es(),
+                            prestress: 0.0,
+                        },
+                    ];
+                    for t in &tendons {
+                        let y = g.yc + t.e;
+                        layers.push(pd::SteelLayer {
+                            area: t.ap,
+                            depth: if sag { g.y_top - y } else { y - g.y_bot },
+                            f_tension: dm.fpd,
+                            f_compression: dm.fpd_c,
+                            e_mod: dm.ep,
+                            prestress: t.sigma_pe + alpha_ep * sigma_p(y),
+                        });
+                    }
+                    let curve = nm_curves.entry(sag).or_insert_with(|| {
+                        pd::interaction_curve(
+                            &sec_o,
+                            &pd::NmInput {
+                                fcd: dm.fcd,
+                                fcu_k: fcu,
+                                layers: layers.clone(),
+                            },
+                            41,
+                        )
+                    });
+                    let l0 = data.eff_length_factor
+                        * model.member_length(MemberId(eid)).unwrap_or(0.0)
+                        * 1e3;
+                    let e0 = if ncd.abs() > 1.0 {
+                        md.abs() / ncd.abs()
+                    } else {
+                        0.0
+                    };
+                    let eta = pd::magnification_eta(l0, g.h(), fr.h0, e0, ncd, dm.fcd, g.area, &c);
+                    let md_eta = eta * md.abs();
+                    nm_demands
+                        .entry(sag)
+                        .or_default()
+                        .push((ncd / 1e3, eta * md / 1e6));
+                    let nc_max = curve.last().map_or(0.0, |p| p.nc);
+                    let nc_min = curve.first().map_or(0.0, |p| p.nc);
+                    let tag = if sag { "+M" } else { "-M" };
+                    match pd::moment_capacity_at(curve, ncd) {
+                        Some(m_cap) => {
+                            let ecc = if e0 > 0.3 * fr.h0 {
+                                "large eccentricity"
+                            } else {
+                                "small eccentricity"
+                            };
+                            cand.push(row(
+                                if ncd >= 0.0 {
+                                    PscCheck::EccentricCompression
+                                } else {
+                                    PscCheck::EccentricTension
+                                },
+                                tag,
+                                &f.label,
+                                md_eta / 1e6,
+                                m_cap / 1e6,
+                                "kN·m",
+                                format!(
+                                    "Nc = {:.0} kN, e0 = {:.0} mm ({ecc}), η = {:.3} (l0 = {:.0} mm), N-M curve {}…{} kN (partial)",
+                                    ncd / 1e3,
+                                    e0,
+                                    eta,
+                                    l0,
+                                    (nc_min / 1e3).round(),
+                                    (nc_max / 1e3).round()
+                                ),
+                            ));
+                            // Biaxial simplified check (partial).
+                            let mo = c.gamma0 * f.m_other;
+                            if mo.abs() > 0.05 * md.abs().max(1.0) && m_cap > 0.0 {
+                                let tp_geo = pd::torsion_props(&ds, 0.0);
+                                let w_other = tp_geo.b.max(1.0);
+                                let sec_other = pd::DesignSection::rectangle(g.h(), w_other);
+                                let a_t = if st.as_t + st.ap_t > 0.0 {
+                                    (st.as_t * st.a_s + st.ap_t * st.a_p) / (st.as_t + st.ap_t)
+                                } else {
+                                    st.a_s
+                                };
+                                let layers_other = vec![
+                                    pd::SteelLayer {
+                                        area: st.as_c + st.ap_c,
+                                        depth: st.a_s_c,
+                                        f_tension: dm.rebar_grade().fsd(),
+                                        f_compression: dm.rebar_grade().fsd_c(),
+                                        e_mod: dm.rebar_grade().es(),
+                                        prestress: 0.0,
+                                    },
+                                    pd::SteelLayer {
+                                        area: st.as_t + st.ap_t,
+                                        depth: w_other - a_t,
+                                        f_tension: dm.rebar_grade().fsd(),
+                                        f_compression: dm.rebar_grade().fsd_c(),
+                                        e_mod: dm.rebar_grade().es(),
+                                        prestress: 0.0,
+                                    },
+                                ];
+                                let curve_other = pd::interaction_curve(
+                                    &sec_other,
+                                    &pd::NmInput {
+                                        fcd: dm.fcd,
+                                        fcu_k: fcu,
+                                        layers: layers_other,
+                                    },
+                                    25,
+                                );
+                                if let Some(mo_cap) = pd::moment_capacity_at(&curve_other, ncd)
+                                    && mo_cap > 0.0
+                                {
+                                    let a = c.biaxial_alpha;
+                                    cand.push(row(
+                                        PscCheck::BiaxialEccentric,
+                                        tag,
+                                        &f.label,
+                                        (md_eta / m_cap).powf(a)
+                                            + (mo.abs() / mo_cap).powf(a),
+                                        1.0,
+                                        "-",
+                                        format!(
+                                            "(M/Mu)^α+(M'/Mu')^α, α = {a:.2}, M' = {:.0} kN·m, Mu' = {:.0} kN·m (equivalent rectangle, partial)",
+                                            mo.abs() / 1e6,
+                                            mo_cap / 1e6
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                        None => {
+                            let mut r = row(
+                                if ncd >= 0.0 {
+                                    PscCheck::EccentricCompression
+                                } else {
+                                    PscCheck::EccentricTension
+                                },
+                                tag,
+                                &f.label,
+                                md_eta / 1e6,
+                                0.0,
+                                "kN·m",
+                                format!(
+                                    "Nc = {:.0} kN outside N-M curve {}…{} kN",
+                                    ncd / 1e3,
+                                    (nc_min / 1e3).round(),
+                                    (nc_max / 1e3).round()
+                                ),
+                            );
+                            r.extra_ng = Some("axial force beyond section capacity".into());
+                            cand.push(r);
+                        }
+                    }
+                    if ncd > 0.0 {
+                        let b_min = pd::torsion_props(&ds, 0.0).b.min(g.h()).max(1.0);
+                        let lambda = l0 / b_min;
+                        let phi = pd::stability_phi(lambda, &c);
+                        cand.push(row(
+                            PscCheck::AxialStability,
+                            tag,
+                            &f.label,
+                            ncd / 1e3,
+                            phi * nc_max / 1e3,
+                            "kN",
+                            format!(
+                                "φ = {phi:.3} (λ = l0/b = {lambda:.1}, l0 = {l0:.0} mm), Nc,max = {:.0} kN (partial φ fit)",
+                                nc_max / 1e3
+                            ),
+                        ));
+                    } else {
+                        cand.push(row(
+                            PscCheck::AxialTension,
+                            tag,
+                            &f.label,
+                            ncd.abs() / 1e3,
+                            nc_min.abs() / 1e3,
+                            "kN",
+                            "axial tension capacity from N-M curve end point (partial)".into(),
+                        ));
+                    }
+                }
+            }
+            for (sag, curve) in &nm_curves {
+                res.interaction.push(InteractionCurve {
+                    member: eid,
+                    part,
+                    sagging: *sag,
+                    points: curve.iter().map(|p| (p.nc / 1e3, p.m / 1e6)).collect(),
+                    demands: nm_demands.get(sag).cloned().unwrap_or_default(),
+                });
             }
 
             // ── §6.3 crack resistance. ───────────────────────────────
@@ -2296,18 +2831,6 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<PscResults, String>
     if data.checks.deflection {
         deflection(model, an, data, &c, tendon_cs, &mut res);
     }
-    res.rows.push(PscRow {
-        member: data.members[0],
-        part: "-",
-        check: PscCheck::Torsion,
-        tag: String::new(),
-        load: String::new(),
-        demand: 0.0,
-        capacity: 0.0,
-        unit: "",
-        extra_ng: None,
-        detail: "Torsion (JTG 3362 §5.5) not implemented — placeholder".into(),
-    });
     Ok(res)
 }
 

@@ -1,5 +1,5 @@
 //! JTG 3362-2018 section design checks for reinforced and prestressed
-//! concrete flexural members (Civil NX *Design › PSC Design*, roadmap P9).
+//! concrete flexural / torsion / eccentric members (Civil NX *Design › PSC Design*, roadmap P9).
 //!
 //! Pure functions on one section and one set of internal forces; the app
 //! collects forces from the analysis and loops over design positions.
@@ -42,6 +42,7 @@ const SRC_728: &str =
     "JTG 3362-2018 §7.2.8 (σtcc ≤ 0.70f'ck; σtct ≤ 0.70f'tk / 1.15f'tk), §7.2.4 (RC 0.80f'ck)";
 const SRC_D60: &str =
     "JTG D60-2015 §4.1.5 (secondary prestress effect factor) — not verified against the code text";
+const SRC_55: &str = "JTG 3362-2018 §5.5 torsion / §5.3 eccentric compression style, coefficients from secondary sources (JTG D62-2004 / GB 50010-2010 §6.2/§6.4 analogues) — not verified against the JTG 3362 text, partial";
 
 // ── Materials ───────────────────────────────────────────────────────────
 
@@ -348,6 +349,27 @@ pub struct DesignCoefficients {
     pub cs_rho_low: f64,
     pub cs_rho_high: f64,
     pub cs_rebar: f64,
+    // §5.5 torsion (partial, secondary sources).
+    pub torsion_conc: f64,
+    pub torsion_steel: f64,
+    pub torsion_prestress: f64,
+    pub torsion_zeta_min: f64,
+    pub torsion_zeta_max: f64,
+    pub torsion_section: f64,
+    pub beta_t_num: f64,
+    pub beta_t_den: f64,
+    pub torsion_stirrup_min: f64,
+    pub torsion_long_min: f64,
+    // §5.3 eccentric compression / tension (partial).
+    pub eta_den: f64,
+    pub eta_zeta1_coef: f64,
+    pub eta_zeta2_base: f64,
+    pub eta_zeta2_slope: f64,
+    pub phi_coef: f64,
+    pub phi_exp: f64,
+    pub phi_lambda_ref: f64,
+    pub biaxial_alpha: f64,
+    pub axial_threshold: f64,
 }
 
 impl Default for DesignCoefficients {
@@ -400,6 +422,25 @@ impl Default for DesignCoefficients {
             cs_rho_low: 0.002,
             cs_rho_high: 0.004,
             cs_rebar: 0.75,
+            torsion_conc: 0.35,
+            torsion_steel: 1.2,
+            torsion_prestress: 0.05,
+            torsion_zeta_min: 0.6,
+            torsion_zeta_max: 1.7,
+            torsion_section: 0.51,
+            beta_t_num: 1.5,
+            beta_t_den: 0.5,
+            torsion_stirrup_min: 0.24,
+            torsion_long_min: 0.6,
+            eta_den: 1400.0,
+            eta_zeta1_coef: 0.5,
+            eta_zeta2_base: 1.15,
+            eta_zeta2_slope: 0.01,
+            phi_coef: 0.004,
+            phi_exp: 1.8,
+            phi_lambda_ref: 8.0,
+            biaxial_alpha: 1.5,
+            axial_threshold: 0.02,
         }
     }
 }
@@ -723,6 +764,158 @@ impl DesignCoefficients {
                 d.cs_rebar,
                 v,
                 SRC_728,
+            ),
+            p(
+                "torsion_conc",
+                "抗扭混凝土项 k·βt·ftd·Wt",
+                "",
+                d.torsion_conc,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "torsion_steel",
+                "抗扭箍筋项 k·√ζ·fsv·Ast1/s·Acor",
+                "",
+                d.torsion_steel,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "torsion_prestress",
+                "抗扭预应力项 k·σpc·Wt",
+                "",
+                d.torsion_prestress,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "torsion_zeta_min",
+                "ζ 下限",
+                "",
+                d.torsion_zeta_min,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "torsion_zeta_max",
+                "ζ 上限",
+                "",
+                d.torsion_zeta_max,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "torsion_section",
+                "剪扭截面限值 k·√fcu,k (MPa)",
+                "",
+                d.torsion_section,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "beta_t_num",
+                "βt 分子",
+                "",
+                d.beta_t_num,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "beta_t_den",
+                "βt 分母系数",
+                "",
+                d.beta_t_den,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "torsion_stirrup_min",
+                "抗扭箍筋最小配筋率 k·ftd/fsv",
+                "",
+                d.torsion_stirrup_min,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "torsion_long_min",
+                "抗扭纵筋最小配筋率 k·√(T/Vb)·ftd/fsd",
+                "",
+                d.torsion_long_min,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "eta_den",
+                "偏压二阶 η 分母",
+                "",
+                d.eta_den,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "eta_zeta1_coef",
+                "ζ1 = k·fcd·A/N ≤ 1",
+                "",
+                d.eta_zeta1_coef,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "eta_zeta2_base",
+                "ζ2 = k − slope·l0/h ≤ 1",
+                "",
+                d.eta_zeta2_base,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "eta_zeta2_slope",
+                "ζ2 斜率",
+                "",
+                d.eta_zeta2_slope,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "phi_coef",
+                "轴压稳定 φ 拟合系数",
+                "",
+                d.phi_coef,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "phi_exp",
+                "轴压稳定 φ 拟合指数",
+                "",
+                d.phi_exp,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "phi_lambda_ref",
+                "轴压稳定 φ 长细比基准",
+                "",
+                d.phi_lambda_ref,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "biaxial_alpha",
+                "双向偏压指数 α",
+                "",
+                d.biaxial_alpha,
+                VerificationStatus::Partial,
+                SRC_55,
+            ),
+            p(
+                "axial_threshold",
+                "偏压验算轴力阈值 k·fcd·A",
+                "",
+                d.axial_threshold,
+                VerificationStatus::Partial,
+                SRC_55,
             ),
         ]
     }
@@ -1478,6 +1671,328 @@ pub fn construction_tension_required_rho(
     }
     let w = ((sigma - lo) / (hi - lo)).clamp(0.0, 1.0);
     Some(c.cs_rho_low + w * (c.cs_rho_high - c.cs_rho_low))
+}
+
+// ── Torsion (§5.5 style, partial) ──────────────────────────────────────
+
+/// Torsional geometry of a section (mm, mm², mm³).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TorsionProps {
+    /// Bounding-box width / depth.
+    pub b: f64,
+    pub h: f64,
+    /// Plastic torsional section modulus Wt.
+    pub wt: f64,
+    /// Area enclosed by the stirrup centreline Acor and its perimeter.
+    pub acor: f64,
+    pub ucor: f64,
+    /// True when the section has a hole (box-like).
+    pub box_like: bool,
+    /// Minimum wall thickness of a box (0 for solid).
+    pub tw_min: f64,
+}
+
+fn rect_wt(b: f64, h: f64) -> f64 {
+    let (s, l) = if b <= h { (b, h) } else { (h, b) };
+    s * s * (3.0 * l - s) / 6.0
+}
+
+fn bbox(l: &[[f64; 2]]) -> (f64, f64) {
+    let (mut x0, mut x1, mut y0, mut y1) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for q in l {
+        x0 = x0.min(q[0]);
+        x1 = x1.max(q[0]);
+        y0 = y0.min(q[1]);
+        y1 = y1.max(q[1]);
+    }
+    (x1 - x0, y1 - y0)
+}
+
+/// Torsion geometry from the section outline; `inset` = stirrup
+/// centreline inset from the faces (mm).  Solid sections use the
+/// bounding rectangle (T / I sections: partial approximation); box
+/// sections subtract the inner rectangle from Wt and take Acor on the
+/// wall centrelines (partial, secondary-source form).
+pub fn torsion_props(sec: &DesignSection, inset: f64) -> TorsionProps {
+    let (b, h) = bbox(&sec.outer);
+    let inset = inset.max(0.0).min(0.45 * b.min(h));
+    if let Some(hole) = sec
+        .holes
+        .iter()
+        .max_by(|a, c| {
+            let (ba, ha) = bbox(a);
+            let (bc, hc) = bbox(c);
+            (ba * ha).total_cmp(&(bc * hc))
+        })
+        .filter(|hole| {
+            let (bh, hh) = bbox(hole);
+            bh > 0.0 && hh > 0.0 && bh < b && hh < h
+        })
+    {
+        let (bh, hh) = bbox(hole);
+        let bc = 0.5 * (b + bh);
+        let hc = 0.5 * (h + hh);
+        TorsionProps {
+            b,
+            h,
+            wt: (rect_wt(b, h) - rect_wt(bh, hh)).max(0.0),
+            acor: bc * hc,
+            ucor: 2.0 * (bc + hc),
+            box_like: true,
+            tw_min: 0.5 * (b - bh).min(h - hh),
+        }
+    } else {
+        let bc = (b - 2.0 * inset).max(0.0);
+        let hc = (h - 2.0 * inset).max(0.0);
+        TorsionProps {
+            b,
+            h,
+            wt: rect_wt(b, h),
+            acor: bc * hc,
+            ucor: 2.0 * (bc + hc),
+            box_like: false,
+            tw_min: 0.0,
+        }
+    }
+}
+
+/// Shear–torsion interaction factor βt (partial form).
+pub fn shear_torsion_beta(v: f64, t: f64, wt: f64, b: f64, h0: f64, c: &DesignCoefficients) -> f64 {
+    let denom = 1.0 + c.beta_t_den * v.abs() * wt / (t.abs().max(1.0) * b * h0);
+    (c.beta_t_num / denom).clamp(0.5, 1.0)
+}
+
+/// Torsion inputs (N, mm, MPa).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TorsionInput {
+    pub ftd: f64,
+    pub fcu_k: f64,
+    /// One-leg stirrup area Ast1 at spacing sv, fsv.
+    pub ast1: f64,
+    pub sv: f64,
+    pub fsv: f64,
+    /// Longitudinal torsion steel Astl (all around), fsd.
+    pub astl: f64,
+    pub fsd: f64,
+    /// Mean precompression σpc (MPa, ≥ 0).
+    pub sigma_pc: f64,
+    /// βt (1.0 for pure torsion).
+    pub beta_t: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TorsionResult {
+    pub tu: f64,
+    pub tu_conc: f64,
+    pub tu_steel: f64,
+    pub tu_prestress: f64,
+    pub zeta: f64,
+    pub rho_sv: f64,
+    pub rho_sv_min: f64,
+    pub rho_tl: f64,
+    /// Section-size stress limit (MPa).
+    pub section_limit: f64,
+}
+
+/// Pure / combined torsion capacity Tu (N·mm), space-truss analogy:
+/// `k1·βt·ftd·Wt + k2·√ζ·fsv·(Ast1/sv)·Acor + k3·σpc·Wt` (partial).
+pub fn torsion_capacity(
+    p: &TorsionProps,
+    i: &TorsionInput,
+    c: &DesignCoefficients,
+) -> TorsionResult {
+    let zeta_raw = if i.fsv > 0.0 && i.ast1 > 0.0 && p.ucor > 0.0 {
+        i.fsd * i.astl * i.sv / (i.fsv * i.ast1 * p.ucor)
+    } else {
+        0.0
+    };
+    let zeta = zeta_raw.clamp(c.torsion_zeta_min, c.torsion_zeta_max);
+    let tu_conc = c.torsion_conc * i.beta_t * i.ftd * p.wt;
+    let tu_steel = if i.sv > 0.0 {
+        c.torsion_steel * zeta.sqrt() * i.fsv * (i.ast1 / i.sv) * p.acor
+    } else {
+        0.0
+    };
+    let tu_prestress = c.torsion_prestress * i.sigma_pc.max(0.0) * p.wt;
+    TorsionResult {
+        tu: tu_conc + tu_steel + tu_prestress,
+        tu_conc,
+        tu_steel,
+        tu_prestress,
+        zeta,
+        rho_sv: if i.sv > 0.0 && p.b > 0.0 {
+            // Both legs of a closed stirrup.
+            2.0 * i.ast1 / (i.sv * p.b)
+        } else {
+            0.0
+        },
+        rho_sv_min: if i.fsv > 0.0 {
+            c.torsion_stirrup_min * i.ftd / i.fsv
+        } else {
+            0.0
+        },
+        rho_tl: if p.b * p.h > 0.0 {
+            i.astl / (p.b * p.h)
+        } else {
+            0.0
+        },
+        section_limit: c.torsion_section * i.fcu_k.sqrt(),
+    }
+}
+
+/// Minimum longitudinal torsion reinforcement ratio (partial form);
+/// `v` / `t` demands (N, N·mm), `b` web width (mm).
+pub fn torsion_long_min(v: f64, t: f64, b: f64, ftd: f64, fsd: f64, c: &DesignCoefficients) -> f64 {
+    if fsd <= 0.0 || b <= 0.0 {
+        return 0.0;
+    }
+    let ratio = if v.abs() > 1.0 {
+        (t.abs() / (v.abs() * b)).sqrt().min(2.0)
+    } else {
+        2.0
+    };
+    c.torsion_long_min * ratio * ftd / fsd
+}
+
+// ── Eccentric compression / tension (§5.3 style, partial) ─────────────
+
+/// One steel layer of an oriented section (compression edge = top).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SteelLayer {
+    pub area: f64,
+    /// Depth from the compression (top) edge (mm).
+    pub depth: f64,
+    /// Tension / compression design strengths (MPa).
+    pub f_tension: f64,
+    pub f_compression: f64,
+    pub e_mod: f64,
+    /// Initial (prestress) stress, tension positive (MPa); 0 for rebar.
+    pub prestress: f64,
+}
+
+/// Inputs of the N–M interaction calculation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NmInput {
+    pub fcd: f64,
+    pub fcu_k: f64,
+    pub layers: Vec<SteelLayer>,
+}
+
+/// One interaction point: Nc (N, compression +), M (N·mm, sagging +).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NmPoint {
+    pub nc: f64,
+    pub m: f64,
+    /// Neutral-axis depth c (mm) that produced the point.
+    pub c: f64,
+}
+
+/// Strain-compatibility point for neutral-axis depth `c` from the
+/// compression edge: rectangular stress block (β, εcu of §5.1.4/5.1.5,
+/// verified) + elastic–perfectly-plastic steel with prestrain.
+pub fn nm_point(sec: &DesignSection, i: &NmInput, c: f64) -> NmPoint {
+    let g = sec.gross();
+    let h = g.h();
+    let (beta, eps_cu) = block_params(i.fcu_k);
+    let c = c.max(1e-6);
+    let x = (beta * c).min(h);
+    let (ac, dc) = sec.block(x);
+    let fc = i.fcd * ac;
+    let d_centroid = g.y_top - g.yc;
+    let mut nc = fc;
+    let mut m = fc * (d_centroid - dc);
+    for l in &i.layers {
+        if l.area <= 0.0 {
+            continue;
+        }
+        let eps_t = eps_cu * (l.depth - c) / c;
+        let sigma = (l.prestress + l.e_mod * eps_t).clamp(-l.f_compression, l.f_tension);
+        let f_comp = -sigma * l.area;
+        nc += f_comp;
+        m += f_comp * (d_centroid - l.depth);
+    }
+    NmPoint { nc, m, c }
+}
+
+/// Interaction curve: pure tension → balanced → pure compression,
+/// sorted by Nc.  `n` sweep points plus the two end points.
+pub fn interaction_curve(sec: &DesignSection, i: &NmInput, n: usize) -> Vec<NmPoint> {
+    let h = sec.gross().h().max(1.0);
+    let n = n.max(8);
+    let mut pts = Vec::with_capacity(n + 2);
+    // Pure tension end point (analytic: all steel at f_tension).
+    {
+        let g = sec.gross();
+        let d_centroid = g.y_top - g.yc;
+        let (mut nc, mut m) = (0.0, 0.0);
+        for l in &i.layers {
+            let f_comp = -l.f_tension * l.area;
+            nc += f_comp;
+            m += f_comp * (d_centroid - l.depth);
+        }
+        pts.push(NmPoint { nc, m, c: 0.0 });
+    }
+    for k in 0..n {
+        // Log sweep c/h from 0.02 to 4.
+        let w = k as f64 / (n - 1) as f64;
+        let c = h * (0.02f64.ln() + w * (4.0f64.ln() - 0.02f64.ln())).exp();
+        pts.push(nm_point(sec, i, c));
+    }
+    pts.push(nm_point(sec, i, 20.0 * h));
+    pts.sort_by(|a, b| a.nc.total_cmp(&b.nc));
+    pts
+}
+
+/// Moment capacity at axial force `nc` by interpolation of the curve;
+/// `None` when `nc` is outside the curve (axial failure).
+pub fn moment_capacity_at(curve: &[NmPoint], nc: f64) -> Option<f64> {
+    if curve.is_empty() || nc < curve.first()?.nc || nc > curve.last()?.nc {
+        return None;
+    }
+    for w in curve.windows(2) {
+        if nc >= w[0].nc && nc <= w[1].nc {
+            let dn = w[1].nc - w[0].nc;
+            if dn.abs() < 1e-9 {
+                return Some(w[0].m.abs().max(w[1].m.abs()));
+            }
+            let t = (nc - w[0].nc) / dn;
+            return Some((w[0].m + t * (w[1].m - w[0].m)).abs());
+        }
+    }
+    curve.last().map(|p| p.m.abs())
+}
+
+/// Second-order magnification η of the moment (partial GB-style form):
+/// `η = 1 + (l0/h)²·ζ1·ζ2 / (den·e0/h0)`, ≥ 1.
+#[allow(clippy::too_many_arguments)]
+pub fn magnification_eta(
+    l0: f64,
+    h: f64,
+    h0: f64,
+    e0: f64,
+    nc: f64,
+    fcd: f64,
+    area: f64,
+    c: &DesignCoefficients,
+) -> f64 {
+    if nc <= 0.0 || h <= 0.0 || h0 <= 0.0 || e0 <= 0.0 {
+        return 1.0;
+    }
+    let zeta1 = (c.eta_zeta1_coef * fcd * area / nc).min(1.0);
+    let zeta2 = (c.eta_zeta2_base - c.eta_zeta2_slope * l0 / h).clamp(0.0, 1.0);
+    1.0 + (l0 / h).powi(2) * zeta1 * zeta2 / (c.eta_den * e0 / h0)
+}
+
+/// Axial-compression stability factor φ(λ) (partial fit of the
+/// stability table; λ = l0 / i or l0 / b as supplied).
+pub fn stability_phi(lambda: f64, c: &DesignCoefficients) -> f64 {
+    let d = (lambda - c.phi_lambda_ref).max(0.0);
+    1.0 / (1.0 + c.phi_coef * d.powf(c.phi_exp))
 }
 
 #[cfg(test)]

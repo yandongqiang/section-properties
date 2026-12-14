@@ -596,3 +596,71 @@ fn section_basis_and_shear_flag_persist_and_old_data_defaults() {
     .unwrap();
     assert!(back2.loads().analysis.structure.shear_deformation);
 }
+
+#[test]
+fn torsion_and_eccentric_rows_on_a_cantilever_column() {
+    let m = psc_column_demo();
+    let mut p = Project::empty();
+    p.load_model("col".into(), m);
+    p.solve().unwrap();
+    let r = run(p.model.as_ref().unwrap(), p.analysis.as_ref().unwrap()).unwrap();
+    for k in [
+        PscCheck::Torsion,
+        PscCheck::TorsionSection,
+        PscCheck::ShearTorsion,
+        PscCheck::TorsionMinStirrup,
+        PscCheck::TorsionMinLong,
+        PscCheck::EccentricCompression,
+        PscCheck::AxialStability,
+        PscCheck::BiaxialEccentric,
+    ] {
+        assert!(
+            r.rows.iter().any(|x| x.check == k),
+            "{k:?} missing; rows {:?}",
+            r.rows
+                .iter()
+                .map(|x| (x.check, x.demand, x.capacity))
+                .collect::<Vec<_>>()
+        );
+    }
+    // No placeholder torsion row any more; torque demand is 80 kN·m.
+    let t = r
+        .rows
+        .iter()
+        .filter(|x| x.check == PscCheck::Torsion)
+        .max_by(|x, y| x.demand.total_cmp(&y.demand))
+        .unwrap();
+    assert!((t.demand - 80.0).abs() < 1.0, "{t:?}");
+    assert!(t.capacity > 80.0, "{t:?}");
+    // Interaction curve stored with demand points near Nc = 1800 kN.
+    assert!(!r.interaction.is_empty());
+    assert!(
+        r.interaction
+            .iter()
+            .flat_map(|c| c.demands.iter())
+            .any(|(n, _)| (n - 1800.0).abs() < 5.0),
+        "{:?}",
+        r.interaction
+    );
+    let md = r.report_markdown(&p.model.as_ref().unwrap().loads().psc);
+    assert!(md.contains("N-M interaction curves"), "{md}");
+    // Design-table CSV path includes the new rows.
+    let table = crate::results_export::psc_design_table(&r);
+    assert!(table.rows.iter().any(|row| row[3].contains("Torsion")));
+    assert!(table.rows.iter().any(|row| row[3].contains("Eccentric")));
+}
+
+#[test]
+fn torsion_eccentric_data_defaults_for_old_files() {
+    // Old PSC data without the new fields: switches default on,
+    // eff_length_factor 1.0, Ast1/Astl 0.
+    let d: PscDesignData = serde_json::from_str("{}").unwrap();
+    assert!(d.checks.torsion && d.checks.eccentric);
+    assert_eq!(d.eff_length_factor, 1.0);
+    let r: SectionRebar = serde_json::from_str("{}").unwrap();
+    assert_eq!((r.ast1, r.astl), (0.0, 0.0));
+    // Coefficient mirror carries the new partial coefficients.
+    let c = CoeffMirror::default();
+    assert_eq!(c.torsion_conc, 0.35);
+    assert_eq!(c.to_crate(), DesignCoefficients::default());
+}

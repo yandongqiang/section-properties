@@ -16,6 +16,7 @@ use crate::app_state::AnalysisResult;
 use crate::concrete_design::ConcreteResults;
 use crate::connection_design::ConnResults;
 use crate::edit_model::EditModel;
+use crate::psc_design::PscResults;
 use crate::seismic_design::SeismicResults;
 use crate::steel_design::SteelResults;
 use crate::steel_intl_design::IntlResults;
@@ -588,6 +589,44 @@ pub fn connection_design_table(r: &ConnResults) -> ResultTable {
                     &x.combo,
                     &x.detail,
                 )
+            })
+            .collect(),
+    }
+}
+
+/// PSC design results (JTG 3362) as a table, incl. torsion / eccentric.
+pub fn psc_design_table(r: &PscResults) -> ResultTable {
+    ResultTable {
+        title: "PSC design results (JTG 3362)".into(),
+        header: design_header(),
+        rows: r
+            .rows
+            .iter()
+            .map(|x| {
+                let mut row = design_row(
+                    "JTG 3362 PSC",
+                    x.member,
+                    x.part,
+                    x.check.label(),
+                    x.tag.as_str(),
+                    x.ratio(),
+                    x.demand,
+                    x.capacity,
+                    &x.load,
+                    &[],
+                );
+                // design_row derives OK/NG from the ratio; honour extra_ng
+                // and keep the detail text + unit.
+                row[9] = if x.ok() { "OK".into() } else { "NG".into() };
+                row[10] = format!(
+                    "[{}] {}{}",
+                    x.unit,
+                    x.detail,
+                    x.extra_ng
+                        .as_ref()
+                        .map_or(String::new(), |e| format!("; NG: {e}"))
+                );
+                row
             })
             .collect(),
     }

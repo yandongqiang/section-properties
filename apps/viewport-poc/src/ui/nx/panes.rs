@@ -349,6 +349,7 @@ pub enum TableKind {
     PscConstruction,
     PscCrackWidth,
     PscDeflection,
+    PscAxial,
     /// P10 cable tables.
     CableElement,
     PretensionLoad,
@@ -380,7 +381,7 @@ pub enum TableKind {
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 73] = [
+    pub const ALL: [TableKind; 74] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -434,6 +435,7 @@ impl TableKind {
         TableKind::PscConstruction,
         TableKind::PscCrackWidth,
         TableKind::PscDeflection,
+        TableKind::PscAxial,
         TableKind::CableElement,
         TableKind::PretensionLoad,
         TableKind::CableForce,
@@ -477,6 +479,7 @@ impl TableKind {
                 | TableKind::PscConstruction
                 | TableKind::PscCrackWidth
                 | TableKind::PscDeflection
+                | TableKind::PscAxial
                 | TableKind::CableForce
                 | TableKind::UlfResult
                 | TableKind::BackwardCable
@@ -547,6 +550,7 @@ impl TableKind {
             TableKind::PscConstruction => "PSC Construction Stress Table",
             TableKind::PscCrackWidth => "PSC Crack Width Table",
             TableKind::PscDeflection => "PSC Deflection Table",
+            TableKind::PscAxial => "PSC Axial / Eccentric Table",
             TableKind::CableElement => "Cable Element Table",
             TableKind::PretensionLoad => "Pretension Loads Table",
             TableKind::CableForce => "Cable Force Result Table",
@@ -626,6 +630,7 @@ impl TableKind {
             TableKind::PscConstruction => "psc_construction",
             TableKind::PscCrackWidth => "psc_crack_width",
             TableKind::PscDeflection => "psc_deflection",
+            TableKind::PscAxial => "psc_axial",
             TableKind::CableElement => "cable_element",
             TableKind::PretensionLoad => "pretension_load",
             TableKind::CableForce => "cable_force",
@@ -863,6 +868,7 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::PscConstruction
         | TableKind::PscCrackWidth
         | TableKind::PscDeflection
+        | TableKind::PscAxial
         | TableKind::CableForce
         | TableKind::UlfResult
         | TableKind::BackwardCable
