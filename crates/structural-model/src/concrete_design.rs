@@ -679,6 +679,9 @@ pub struct ConcreteMemberSummary {
     pub ratio: f64,
     pub combo: String,
     pub required: Required,
+    /// Effective design mode for this member (required As is only
+    /// solved in design mode; in check mode it stays ~0).
+    pub design_mode: bool,
     pub warnings: Vec<String>,
 }
 
@@ -716,6 +719,7 @@ impl ConcreteResults {
             self.n_ng(),
             self.n_skipped
         ));
+        s.push_str(crate::DEFLECTION_CHORD_NOTE);
         s.push_str(
             "| Member | Concrete | Rebar | Section | Governing check | Clause | Ratio | Combination | As req bot/top (mm²) | Av/s req | Result |\n",
         );
@@ -775,6 +779,64 @@ impl ConcreteResults {
         );
         s
     }
+}
+
+/// Outcome of [`apply_required_as`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WriteAsOutcome {
+    /// Members whose As / As' were written.
+    pub written: usize,
+    /// Design-mode members skipped because even the search bound was
+    /// insufficient (writing the bound would look like a design).
+    pub skipped_insufficient: usize,
+    /// Members skipped because they were checked, not designed
+    /// (required As is not solved in check mode).
+    pub skipped_not_design: usize,
+}
+
+/// Write design-mode required As / As' into the member parameters.
+///
+/// Explicit user action only (the GUI confirms first and commits as
+/// one undo step); never called by [`run`].  Only sides with a
+/// positive required area are written — a required 0 means "no
+/// tension steel solved for this side", and writing 0 into the
+/// parameter would silently revert it to the default-ratio area, so
+/// the existing value is kept.  Stirrup Av/s is not written.
+pub fn apply_required_as(
+    data: &mut ConcreteDesignData,
+    results: &ConcreteResults,
+) -> WriteAsOutcome {
+    let mut out = WriteAsOutcome::default();
+    for m in &results.members {
+        if !m.design_mode {
+            out.skipped_not_design += 1;
+            continue;
+        }
+        if m.required.insufficient {
+            out.skipped_insufficient += 1;
+            continue;
+        }
+        if m.required.as_bot <= 0.0 && m.required.as_top <= 0.0 {
+            continue;
+        }
+        if !data.members.iter().any(|p| p.member == m.member) {
+            let p = data.param_for(m.member);
+            data.members.push(p);
+        }
+        let p = data
+            .members
+            .iter_mut()
+            .find(|p| p.member == m.member)
+            .expect("member param just ensured");
+        if m.required.as_bot > 0.0 {
+            p.as_bot = m.required.as_bot;
+        }
+        if m.required.as_top > 0.0 {
+            p.as_top = m.required.as_top;
+        }
+        out.written += 1;
+    }
+    out
 }
 
 /// Run the RC design check.
@@ -966,6 +1028,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<ConcreteResults, St
             ratio: governing.as_ref().map_or(0.0, |g| g.ratio),
             combo: governing.map_or(String::new(), |g| g.combo),
             required,
+            design_mode: par.design_mode,
             warnings: member_warnings,
         });
         out.rows.append(&mut rows);

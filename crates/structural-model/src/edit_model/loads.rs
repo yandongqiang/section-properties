@@ -87,6 +87,15 @@ impl EditModel {
         for s in &data.settlements {
             self.check_settlement_restrained(NodeId(s.node), &s.disp)?;
         }
+        let plates: Vec<u32> = self.plates.plates.iter().map(|p| p.id).collect();
+        data.storey
+            .validate(&nodes, &members, &cases, &plates)
+            .map_err(op)?;
+        for g in &data.storey.settlement_groups {
+            for n in &g.nodes {
+                self.check_settlement_restrained(NodeId(*n), &g.disp)?;
+            }
+        }
         Ok(())
     }
 
@@ -125,6 +134,21 @@ impl EditModel {
             self.check_settlement_restrained(node, &s.disp)?;
             for (a, dof) in Dof3D::ALL.into_iter().enumerate() {
                 if let Some(v) = s.disp[a] {
+                    out.set_dof(dof, Some(v));
+                }
+            }
+        }
+        // Round 3 settlement groups (same restrained-DOF rule).
+        for g in self
+            .loads
+            .storey
+            .settlement_groups
+            .iter()
+            .filter(|g| g.case == case.0 && g.nodes.contains(&node.0))
+        {
+            self.check_settlement_restrained(node, &g.disp)?;
+            for (a, dof) in Dof3D::ALL.into_iter().enumerate() {
+                if let Some(v) = g.disp[a] {
                     out.set_dof(dof, Some(v));
                 }
             }

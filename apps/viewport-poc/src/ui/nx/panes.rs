@@ -381,10 +381,17 @@ pub enum TableKind {
     /// Connection design (GB 50017 Ch. 11 / AISC J) tables.
     ConnectionDesign,
     ConnectionResult,
+    /// Precamber ordinate tables (bridge wizards round).
+    GeneralCamber,
+    FcmCamber,
+    /// Storey / floor-load / BOM tables (roadmap round 3).
+    Storey,
+    FloorLoad,
+    Bom,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 76] = [
+    pub const ALL: [TableKind; 81] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -461,6 +468,11 @@ impl TableKind {
         TableKind::CompositeResult,
         TableKind::ConnectionDesign,
         TableKind::ConnectionResult,
+        TableKind::GeneralCamber,
+        TableKind::FcmCamber,
+        TableKind::Storey,
+        TableKind::FloorLoad,
+        TableKind::Bom,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -579,6 +591,11 @@ impl TableKind {
             TableKind::CompositeResult => "Composite Design Result Table",
             TableKind::ConnectionDesign => "Connection Design Table",
             TableKind::ConnectionResult => "Connection Design Result Table",
+            TableKind::GeneralCamber => "General Camber Table",
+            TableKind::FcmCamber => "FCM Camber Table",
+            TableKind::Storey => "Storey Table",
+            TableKind::FloorLoad => "Floor Loads Table",
+            TableKind::Bom => "Bill of Material Table",
         }
     }
     /// Stable key for persisted per-kind table preferences (tail round
@@ -661,6 +678,11 @@ impl TableKind {
             TableKind::CompositeResult => "composite_result",
             TableKind::ConnectionDesign => "connection_design",
             TableKind::ConnectionResult => "connection_result",
+            TableKind::GeneralCamber => "general_camber",
+            TableKind::FcmCamber => "fcm_camber",
+            TableKind::Storey => "storey",
+            TableKind::FloorLoad => "floor_load",
+            TableKind::Bom => "bom",
         }
     }
 }
@@ -710,26 +732,43 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         ui.label(tr("No model loaded"));
         return;
     }
-    let (header, rows) = if kind.is_result() {
+    let (header, rows, raw) = if kind.is_result() {
         super::p5::result_rows(app, kind)
     } else {
         let model = app.project.model.as_ref().unwrap();
-        table_rows(model, kind)
+        let (header, rows) = table_rows(model, kind);
+        let raw = table_raw(model, kind);
+        (header, rows, raw)
     };
     let mut prefs = app.snapview.named.table_prefs(kind.key());
     let revision = app.project.model.as_ref().map_or(0, |m| m.revision());
     let result_gen = app.project.result_gen();
-    let mut view = app
-        .table_ui
-        .view(revision, result_gen, kind, &prefs, &header, &rows);
+    let mut view = app.table_ui.view(
+        revision,
+        result_gen,
+        kind,
+        &prefs,
+        &header,
+        &rows,
+        raw.as_deref(),
+    );
     // Toolbar + dialogs; edits land in `prefs` and are stored back.
     let before = prefs.clone();
-    super::tables::toolbar(app, ui, kind, &header, &rows, &mut prefs, &view);
+    super::tables::toolbar(
+        app,
+        ui,
+        kind,
+        &header,
+        &rows,
+        viewport_poc::table_view::raw_has_values(raw.as_deref()),
+        &mut prefs,
+        &view,
+    );
     if prefs != before {
         app.snapview
             .named
             .set_table_prefs(kind.key(), prefs.clone());
-        view = viewport_poc::table_view::apply_view(&rows, &prefs);
+        view = viewport_poc::table_view::apply_view_with_raw(&rows, raw.as_deref(), &prefs);
     }
     ui.separator();
     let visible = prefs.visible_columns(header.len());
@@ -838,6 +877,149 @@ fn case_name(model: &EditModel, id: viewport_poc::edit_model::LoadCaseId) -> Str
         .unwrap_or_else(|| format!("#{}", id.0))
 }
 
+/// Unrounded raw values behind a model table's cells (quick-wins
+/// round), in display units, row-major like [`table_rows`].  Only the
+/// core tables built in this module supply them; the other kinds
+/// return `None` and the filter dialog labels the display-string
+/// fallback (partial).
+pub(crate) fn table_raw(
+    model: &EditModel,
+    kind: TableKind,
+) -> Option<viewport_poc::table_view::RawRows> {
+    let st = *model.settings();
+    let u = st.units;
+    let d = |v: f64, q: Quantity| Some(u.to_display(q, v));
+    let id = |v: u32| Some(v as f64);
+    match kind {
+        TableKind::Node => Some(
+            model
+                .nodes()
+                .iter()
+                .map(|n| {
+                    let c = st.coord_to_display([n.x, n.y, n.z]);
+                    vec![id(n.id.0), Some(c[0]), Some(c[1]), Some(c[2])]
+                })
+                .collect(),
+        ),
+        TableKind::Element => Some(
+            model
+                .members()
+                .iter()
+                .map(|m| {
+                    vec![
+                        id(m.id.0),
+                        None,
+                        id(m.node_i.0),
+                        id(m.node_j.0),
+                        model
+                            .member_length(m.id)
+                            .map(|l| u.to_display(Quantity::Length, l)),
+                        None,
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::Section => Some(
+            model
+                .members()
+                .iter()
+                .map(|m| {
+                    let sec = &m.section;
+                    vec![
+                        id(m.id.0),
+                        d(sec.E(), Quantity::Stress),
+                        d(sec.G(), Quantity::Stress),
+                        d(sec.area(), Quantity::Area),
+                        d(sec.iy(), Quantity::Inertia),
+                        d(sec.iz(), Quantity::Inertia),
+                        d(sec.j(), Quantity::Inertia),
+                        d(m.density, Quantity::Density),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::Support => Some(
+            model
+                .supports()
+                .iter()
+                .map(|(n, sp)| {
+                    let mut row = vec![id(n.0), None];
+                    row.extend(sp.dofs().iter().map(|v| match v {
+                        None => None,
+                        Some(0.0) => Some(1.0),
+                        Some(x) => Some(*x),
+                    }));
+                    row
+                })
+                .collect(),
+        ),
+        TableKind::NodalLoad => Some(
+            model
+                .nodal_loads_all()
+                .iter()
+                .map(|(n, l, _c)| {
+                    vec![
+                        id(n.0),
+                        None,
+                        d(l.fx, Quantity::Force),
+                        d(l.fy, Quantity::Force),
+                        d(l.fz, Quantity::Force),
+                        d(l.mx, Quantity::Moment),
+                        d(l.my, Quantity::Moment),
+                        d(l.mz, Quantity::Moment),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::BeamLoad => Some(
+            model
+                .member_uniform_loads_all()
+                .iter()
+                .map(|(m, l, _c)| {
+                    vec![
+                        id(m.0),
+                        None,
+                        d(l.qx, Quantity::ForcePerLength),
+                        d(l.qy, Quantity::ForcePerLength),
+                        d(l.qz, Quantity::ForcePerLength),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::PointLoad => Some(
+            model
+                .member_point_loads_all()
+                .iter()
+                .map(|(m, l, _c)| {
+                    vec![
+                        id(m.0),
+                        None,
+                        Some(l.xi),
+                        d(l.fx, Quantity::Force),
+                        d(l.fy, Quantity::Force),
+                        d(l.fz, Quantity::Force),
+                    ]
+                })
+                .collect(),
+        ),
+        TableKind::LoadCase => Some(
+            model
+                .load_cases()
+                .iter()
+                .map(|c| vec![id(c.id.0), None, None, None])
+                .collect(),
+        ),
+        TableKind::Combination => Some(
+            model
+                .combinations()
+                .iter()
+                .map(|c| vec![id(c.id.0), None, None, None])
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 /// Header + rows of a model table (pure, unit-tested).
 pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Vec<Vec<String>>) {
     let st = *model.settings();
@@ -900,6 +1082,10 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         TableKind::SeismicDesign => super::seismic::model_rows(model),
         TableKind::CompositeDesign => super::composite::model_rows(model),
         TableKind::ConnectionDesign => super::connections::model_rows(model),
+        TableKind::GeneralCamber | TableKind::FcmCamber => super::bridge::camber_table_rows(model),
+        TableKind::Storey | TableKind::FloorLoad | TableKind::Bom => {
+            super::storey::table_rows(model, kind)
+        }
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup
         | TableKind::CsStage

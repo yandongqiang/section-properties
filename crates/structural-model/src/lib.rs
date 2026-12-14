@@ -28,6 +28,7 @@ pub mod app_state;
 mod axis_convention_tests;
 pub mod backward;
 pub mod boundary;
+pub mod bridge_wizards;
 pub mod cable;
 pub mod capture;
 pub mod composite_design;
@@ -42,9 +43,11 @@ pub mod loads;
 pub mod mesh_gen;
 pub mod mgt;
 pub mod model;
+pub mod model_check;
 pub mod moving;
 pub mod persistence;
 pub mod plate;
+pub mod precamber;
 pub mod prestress_data;
 pub mod progress;
 pub mod project;
@@ -60,6 +63,7 @@ pub mod solid;
 pub mod stage;
 pub mod steel_design;
 pub mod steel_intl_design;
+pub mod storey;
 pub mod table_view;
 pub mod timber_design;
 pub mod ucs;
@@ -76,6 +80,14 @@ pub use section_properties::civil::section_def;
 pub use section_properties::civil::solid as section_solid;
 
 pub use app_state::{AppMessage, MessageLevel, Project};
+
+/// Prominent bilingual deflection-caliber note printed at the top of
+/// the GB 50017 / GB 50010 / timber / AISC-EC3 design reports (yan
+/// decision 2026-12-14).  Deflection is the element-chord relative
+/// value, so a span modelled as several collinear elements
+/// underestimates the full-span deflection — a known bias; the
+/// full-span curvature redo is deferred.
+pub const DEFLECTION_CHORD_NOTE: &str = "> **Deflection caliber / 挠度口径**: deflection is the element-chord relative value （单元弦线相对值）. A span modelled as several collinear elements therefore **underestimates** the full-span deflection （分段建模会低估整跨挠度） — a known bias. The full-span curvature redo is deferred （整跨曲率重做后置）.\n\n";
 pub use edit_history::EditHistory;
 pub use edit_model::{
     EditError, EditMember, EditModel, EditNode, MemberId, MemberPointLoad3D, MemberUniformLoad3D,

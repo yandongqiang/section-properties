@@ -416,6 +416,11 @@ impl SeismicResults {
 // ── Helpers ──────────────────────────────────────────────────────────────
 
 fn levels(model: &EditModel) -> Vec<(f64, Vec<usize>)> {
+    // Round 3: defined storeys drive the drift / shear-weight levels;
+    // without them, fall back to elevation grouping.
+    if let Some(lv) = model.loads().storey.drift_levels(model) {
+        return lv;
+    }
     let mut out: Vec<(f64, Vec<usize>)> = Vec::new();
     for (i, n) in model.nodes().iter().enumerate() {
         if let Some(l) = out.iter_mut().find(|(z, _)| (z - n.z).abs() < 0.01) {

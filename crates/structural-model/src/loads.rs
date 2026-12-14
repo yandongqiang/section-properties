@@ -325,6 +325,22 @@ pub struct LoadsData {
         skip_serializing_if = "crate::composite_design::CompositeData::is_default"
     )]
     pub composite: crate::composite_design::CompositeData,
+    /// Bridge wizard inputs + generated girder-line metadata (round 2).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::bridge_wizards::BridgeWizardData::is_default"
+    )]
+    pub bridge: crate::bridge_wizards::BridgeWizardData,
+    /// Precamber control + ordinate rows (round 2).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::precamber::PrecamberData::is_default"
+    )]
+    pub precamber: crate::precamber::PrecamberData,
+    /// Storey / grid + floor / plane / hydrostatic / earth loads,
+    /// group temperatures, settlement groups, BOM (round 3).
+    #[serde(default, skip_serializing_if = "crate::storey::StoreyData::is_default")]
+    pub storey: crate::storey::StoreyData,
 }
 
 impl LoadsData {
@@ -350,9 +366,11 @@ impl LoadsData {
             + self.gradients.iter().filter(|l| l.case == case).count()
             + self.section_temps.iter().filter(|l| l.case == case).count()
             + self.settlements.iter().filter(|l| l.case == case).count()
+            + self.storey.n_in_case(case)
     }
 
     pub fn remove_case(&mut self, case: u32) {
+        self.storey.remove_case(case);
         self.cable.remove_case(case);
         self.trapezoids.retain(|l| l.case != case);
         self.system_temps.retain(|l| l.case != case);
@@ -384,8 +402,14 @@ impl LoadsData {
     }
 
     pub fn remove_node(&mut self, n: u32) {
+        self.storey.remove_node(n);
         self.settlements.retain(|s| s.node != n);
         self.masses.retain(|s| s.node != n);
+        for line in &mut self.bridge.girder_lines {
+            line.retain(|x| *x != n);
+        }
+        self.precamber.rows.retain(|r| r.node != n);
+        self.precamber.applied.retain(|(x, _)| *x != n);
     }
 
     /// Drop combination terms whose RS / moving case no longer exists.
@@ -402,6 +426,7 @@ impl LoadsData {
     }
 
     pub fn remove_member(&mut self, m: u32) {
+        self.storey.remove_member(m);
         self.cable.remove_member(m);
         self.moving.remove_member(m);
         self.trapezoids.retain(|l| l.member != m);

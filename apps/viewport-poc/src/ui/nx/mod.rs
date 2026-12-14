@@ -22,9 +22,12 @@
 //! from the registry: `NX_MAP_OUT=<file> cargo test -p viewport-poc
 //! dump_nx_feature_map -- --ignored`.
 
+pub mod about;
 pub mod analysis;
 pub mod batch;
+pub mod bridge;
 pub mod capture;
+pub mod checker;
 pub mod composite;
 pub mod concrete;
 pub mod connections;
@@ -51,5 +54,6 @@ pub mod snapview;
 pub mod solid;
 pub mod steel;
 pub mod steel_intl;
+pub mod storey;
 pub mod tables;
 pub mod timber;

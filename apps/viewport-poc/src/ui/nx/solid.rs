@@ -17,6 +17,7 @@ use crate::ViewportApp;
 use crate::ui::dock::DockableWindow;
 use egui;
 use structural_analysis::SolidComponent;
+use structural_model::mesh_gen::QualityThresholds;
 use viewport_poc::app_state::AnalysisStatus;
 use viewport_poc::display::solid_component_label;
 use viewport_poc::edit_model::{ModelMeshQuality, NodeId};
@@ -123,6 +124,9 @@ pub struct SolidDraft {
     pub component: SolidComponent,
     /// Last mesh-quality report (Quality dialog).
     pub report: Option<ModelMeshQuality>,
+    /// Edited quality thresholds (Quality dialog; persisted in the
+    /// project file's views block, defaults not written).
+    pub thresholds: QualityThresholds,
     pub error: Option<String>,
 }
 
@@ -157,6 +161,7 @@ impl SolidDraft {
             divisions: 8,
             component,
             report: None,
+            thresholds: QualityThresholds::default(),
             error: None,
         }
     }
@@ -187,12 +192,25 @@ impl ViewportApp {
             None => self.solids_ui.draft = Some(SolidDraft::new(tool, case, component)),
         }
         if tool == SolidTool::Quality {
+            // Thresholds come from the project file (views block).
+            if let Some(d) = self.solids_ui.draft.as_mut() {
+                d.thresholds = self.snapview.named.mesh_quality;
+            }
             self.refresh_mesh_quality();
         }
     }
 
     fn refresh_mesh_quality(&mut self) {
-        let report = self.project.model.as_ref().map(|m| m.mesh_quality(20));
+        let th = self
+            .solids_ui
+            .draft
+            .as_ref()
+            .map_or_else(QualityThresholds::default, |d| d.thresholds);
+        let report = self
+            .project
+            .model
+            .as_ref()
+            .map(|m| m.mesh_quality_with(20, th));
         if let Some(d) = self.solids_ui.draft.as_mut() {
             d.report = report;
         }
@@ -996,6 +1014,57 @@ fn quality_ui(
             "Click a row to select the element in the viewport.",
         )));
     });
+    // Editable thresholds (quick-wins round): judged live, persisted
+    // with the project (views block; defaults are not written).
+    let before = d.thresholds;
+    egui::Grid::new("solid_quality_thresholds")
+        .num_columns(4)
+        .spacing([8.0, 4.0])
+        .show(ui, |ui| {
+            let th = &mut d.thresholds;
+            ui.label(tr("Max aspect ratio"));
+            ui.add(
+                egui::DragValue::new(&mut th.max_aspect_ratio)
+                    .range(1.0..=1000.0)
+                    .speed(0.1),
+            );
+            ui.label(tr("Max quad skewness"));
+            ui.add(
+                egui::DragValue::new(&mut th.max_skewness)
+                    .range(0.0..=1.0)
+                    .speed(0.01),
+            );
+            ui.end_row();
+            ui.label(tr("Max warpage ratio"));
+            ui.add(
+                egui::DragValue::new(&mut th.max_warpage_ratio)
+                    .range(0.0..=10.0)
+                    .speed(0.01),
+            );
+            ui.label(tr("Min quad Jacobian"));
+            ui.add(
+                egui::DragValue::new(&mut th.min_normalized_jacobian)
+                    .range(-1.0..=1.0)
+                    .speed(0.01),
+            );
+            ui.end_row();
+            ui.label(tr("Min hex scaled Jacobian"));
+            ui.add(
+                egui::DragValue::new(&mut th.min_scaled_jacobian)
+                    .range(-1.0..=1.0)
+                    .speed(0.01),
+            );
+            if ui
+                .add_enabled(!th.is_default(), egui::Button::new(tr("Reset thresholds")))
+                .clicked()
+            {
+                *th = QualityThresholds::default();
+            }
+            ui.end_row();
+        });
+    if d.thresholds != before {
+        refresh = true;
+    }
     let Some(q) = &d.report else {
         ui.colored_label(ui.visuals().warn_fg_color, tr("No model loaded"));
         return (refresh, select);
@@ -1020,7 +1089,7 @@ fn quality_ui(
         )));
     }
     ui.label(theme::small(tr(
-        "Default thresholds (partial — not editable here): aspect ratio ≤ 5, quad skewness ≤ 0.85, warpage ≤ 0.2, Jacobian ≥ 0.2. Triangle plates and wedges are not assessed.",
+        "Thresholds are saved with the project. Triangle plates and wedges are counted only, not assessed (partial).",
     )));
     let mut rows: Vec<_> = q
         .quad_worst
@@ -1056,6 +1125,7 @@ fn quality_ui(
                         "Jacobian",
                         "Warpage",
                         "Valid",
+                        "Threshold",
                     ] {
                         ui.strong(trs(h));
                     }
@@ -1081,6 +1151,11 @@ fn quality_ui(
                         } else {
                             ui.colored_label(ui.visuals().error_fg_color, "NG");
                         }
+                        if r.failing {
+                            ui.colored_label(ui.visuals().error_fg_color, "NG");
+                        } else {
+                            ui.label("OK");
+                        }
                         ui.end_row();
                     }
                 });
@@ -1093,7 +1168,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         return;
     };
     if d.tool == SolidTool::Quality && d.report.is_none() {
-        d.report = app.project.model.as_ref().map(|m| m.mesh_quality(20));
+        d.thresholds = app.snapview.named.mesh_quality;
+        d.report = app
+            .project
+            .model
+            .as_ref()
+            .map(|m| m.mesh_quality_with(20, d.thresholds));
     }
     let units = app.display_units();
     let mut open = true;
@@ -1152,6 +1232,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if apply || delete {
         d.error = app.apply_solid_draft(&d, delete).err();
     }
+    if d.tool == SolidTool::Quality {
+        // Persist edited thresholds with the project (dirty via the
+        // views comparison; defaults are not written).
+        app.snapview.named.mesh_quality = d.thresholds;
+    }
     if open && !close {
         app.solids_ui.draft = Some(d);
         if refresh {
@@ -1167,6 +1252,37 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
 /// `NX_SOLID_FACES=1` also highlights free faces).
 #[cfg(debug_assertions)]
 pub fn apply_demo(app: &mut ViewportApp) {
+    // NX_QUALITY_DEMO=1: distorted plates + an edited aspect threshold,
+    // Mesh Quality dialog open (quick-wins screenshot).
+    if std::env::var("NX_QUALITY_DEMO").is_ok() {
+        let mut m = viewport_poc::edit_model::EditModel::new();
+        let pts = [
+            [0.0, 0.0, 0.0],
+            [6.0, 0.0, 0.0],
+            [6.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [1.0, 2.0, 0.0],
+            [1.9, 2.1, 0.0],
+            [0.9, 2.1, 0.0],
+        ];
+        let ids: Vec<NodeId> = pts
+            .iter()
+            .map(|p| m.add_node(p[0], p[1], p[2]).unwrap())
+            .collect();
+        let _ = m.add_plate(&ids[0..4]);
+        let _ = m.add_plate(&ids[4..8]);
+        app.project.load_model("Mesh quality demo".into(), m);
+        app.history.clear();
+        app.rebuild_scene();
+        app.snapview.named.mesh_quality = QualityThresholds {
+            max_aspect_ratio: 8.0,
+            ..Default::default()
+        };
+        app.snapview.mark_views_saved();
+        app.open_solid_tool(SolidTool::Quality);
+        return;
+    }
     if std::env::var("NX_SOLID_DEMO").is_err() {
         return;
     }
@@ -1458,5 +1574,45 @@ mod tests {
             .unwrap();
         assert!(q.hex_total >= 2);
         assert_eq!(q.quad_total, 2);
+    }
+
+    /// Quick-wins round: the Quality dialog loads thresholds from the
+    /// project views; relaxing the aspect limit flips the failing count
+    /// of a distorted 6:1 plate.
+    #[test]
+    fn quality_dialog_thresholds_from_project_views() {
+        let mut app = test_app();
+        let mut m = viewport_poc::edit_model::EditModel::new();
+        let ids: Vec<NodeId> = [
+            [0.0, 0.0, 0.0],
+            [6.0, 0.0, 0.0],
+            [6.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ]
+        .iter()
+        .map(|p| m.add_node(p[0], p[1], p[2]).unwrap())
+        .collect();
+        m.add_plate(&ids).unwrap();
+        app.project.load_model("t".into(), m);
+        app.open_solid_tool(SolidTool::Quality);
+        let q = app
+            .solids_ui
+            .draft
+            .as_ref()
+            .unwrap()
+            .report
+            .clone()
+            .unwrap();
+        assert_eq!(q.quad_failing, 1, "aspect 6 > default 5");
+        app.snapview.named.mesh_quality = QualityThresholds {
+            max_aspect_ratio: 8.0,
+            ..Default::default()
+        };
+        app.open_solid_tool(SolidTool::Quality);
+        let d = app.solids_ui.draft.as_ref().unwrap();
+        assert_eq!(d.thresholds.max_aspect_ratio, 8.0);
+        let q = d.report.clone().unwrap();
+        assert_eq!(q.quad_failing, 0);
+        assert!(!q.quad_worst[0].failing);
     }
 }

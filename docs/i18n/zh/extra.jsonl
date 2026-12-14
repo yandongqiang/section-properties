@@ -1038,3 +1038,328 @@
 {"en": "Provided studs", "zh": "已布置栓钉数"}
 {"en": "Degree eta", "zh": "连接程度 η"}
 {"en": "Basis", "zh": "依据"}
+{"en": "Empty AISC strength list = all combinations (empty EC3 list falls back to the AISC list). Empty serviceability list = no deflection check. Both max and min sides of a combination are checked. LRFD and ASD use different combination sets (ASCE 7); EC3 combinations follow EN 1990 — combinations are user-defined and are not generated or verified here.", "zh": "AISC 承载力列表为空 = 全部组合（EC3 列表为空时回退到 AISC 列表）。正常使用列表为空 = 不验算挠度。组合的最大/最小两侧均验算。LRFD 与 ASD 组合集不同（ASCE 7）；EC3 组合按 EN 1990——组合由用户定义，此处不生成也不校核。"}
+{"en": "Write to member parameters", "zh": "写入构件参数"}
+{"en": "Write design-mode required As / As' into the member parameters (asks first)", "zh": "将设计模式所需 As / As' 写入构件参数（先确认）"}
+{"en": "This overwrites the hand-entered As / As' of every design-mode member with the required areas from the current result. Check-mode and insufficient-section members are skipped; stirrup Av/s is not written. One undo step (Ctrl+Z restores).", "zh": "此操作将以当前结果的所需面积覆盖每个设计模式构件手填的 As / As'。验算模式与截面不足的构件将被跳过；箍筋 Av/s 不写入。一步撤销（Ctrl+Z 恢复）。"}
+{"en": "Confirm write", "zh": "确认写入"}
+{"en": "Composite Bridge Demo", "zh": "组合桥演示"}
+{"en": "Seismic Demo Frame", "zh": "抗震演示框架"}
+{"en": "Sample: Composite Bridge", "zh": "示例：组合桥"}
+{"en": "Sample: Seismic Frame", "zh": "示例：抗震框架"}
+{"en": "extra (not a Civil NX command): steel-concrete composite demo girder, design-ready", "zh": "额外（非 Civil NX 命令）：钢-混凝土组合梁演示，可直接设计"}
+{"en": "extra (not a Civil NX command): GB 50011 seismic demo frame, design-ready", "zh": "额外（非 Civil NX 命令）：GB 50011 抗震演示框架，可直接设计"}
+{"en": "Max aspect ratio", "zh": "最大长宽比"}
+{"en": "Max quad skewness", "zh": "四边形最大偏斜度"}
+{"en": "Max warpage ratio", "zh": "最大翘曲比"}
+{"en": "Min quad Jacobian", "zh": "四边形最小雅可比"}
+{"en": "Min hex scaled Jacobian", "zh": "六面体最小缩放雅可比"}
+{"en": "Reset thresholds", "zh": "重置阈值"}
+{"en": "Threshold", "zh": "阈值"}
+{"en": "Thresholds are saved with the project. Triangle plates and wedges are counted only, not assessed (partial).", "zh": "阈值随项目保存。三角形板与楔形体仅计数、不评估（部分实现）。"}
+{"en": "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates and hex / tet solids, worst-first table, click to select; thresholds editable in the dialog and saved with the project; triangle plates and wedges counted only, not assessed (partial)", "zh": "额外（非 Civil NX 命令）：四边形板与六面体/四面体实体的长宽比/偏斜度/雅可比/翘曲，最差优先表，点击选中；阈值可在对话框编辑并随项目保存；三角形板与楔形体仅计数、不评估（部分实现）"}
+{"en": "Filter / sort by raw values (unrounded)", "zh": "按原始数值筛选/排序（未舍入）"}
+{"en": "Range filters and sorting use the unrounded values behind the displayed numbers (same display units). Contains/Equals still match the displayed text. Saved with the project, per table.", "zh": "范围筛选与排序使用显示数值背后的未舍入原始值（显示单位相同）。包含/等于仍匹配显示文本。随项目按表保存。"}
+{"en": "This table supplies no raw values yet — displayed values are used (partial).", "zh": "此表尚不提供原始数值 — 使用显示值（部分实现）。"}
+{"en": "One filter per column; active filters combine with AND. Contains/Equals ignore case; Range is inclusive and matches numeric cells only. Filters are saved with the project, per table.", "zh": "每列一个筛选；生效的筛选以 AND 组合。包含/等于不区分大小写；范围含端点且仅匹配数值单元格。筛选随项目按表保存。"}
+{"en": "editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G); per-table raw-values (unrounded) filter/sort toggle, default off — core model + reaction/beam-force tables supply raw values, others fall back to displayed values, labelled in the dialog (partial)", "zh": "可编辑：单元格、增删行、可撤销；表格窗口含节点局部轴表；所有表：逐列筛选、表头排序、列显隐/顺序、筛选后 CSV/TSV 导出（尾巴轮 G）；逐表原始数值（未舍入）筛选/排序开关，默认关 — 核心模型表与反力/梁内力表提供原始值，其余回退显示值并在对话框标注（部分实现）"}
+{"en": "Model Checker", "zh": "模型检查器"}
+{"en": "Isolated nodes (no elements)", "zh": "孤立节点（无单元）"}
+{"en": "Zero-length / degenerate elements", "zh": "零长/退化单元"}
+{"en": "Duplicate nodes (within tolerance)", "zh": "重复节点（容差内）"}
+{"en": "Duplicate elements (same nodes + type)", "zh": "重复单元（相同节点+类型）"}
+{"en": "Missing material / section links", "zh": "材料/截面链接缺失"}
+{"en": "No path to support (hint)", "zh": "无支座连通路径（提示）"}
+{"en": "Member ends not shared (hint)", "zh": "构件端未共享（提示）"}
+{"en": "Read-only checks over the whole model. Click a row to select the object in the viewport. Hint categories do not prove a mechanism — a free cantilever tip is a legitimate unshared end.", "zh": "对整个模型的只读检查。点击行可在视口中选中对象。提示类不证明机构 — 悬臂自由端是合法的未共享端。"}
+{"en": "Duplicate-node tolerance (m)", "zh": "重复节点容差（m）"}
+{"en": "Default 1e-6 m", "zh": "默认 1e-6 m"}
+{"en": "No problems found.", "zh": "未发现问题。"}
+{"en": "Delete all isolated nodes? One undo step (Ctrl+Z restores).", "zh": "删除全部孤立节点？一步撤销（Ctrl+Z 恢复）。"}
+{"en": "Confirm delete", "zh": "确认删除"}
+{"en": "extra (not a Civil NX command): isolated/duplicate nodes, degenerate/duplicate elements, dangling material/section links, no-path-to-support and unshared-end hints; click a row to select, delete isolated nodes with confirm (one undo); connectivity hints do not prove a mechanism (partial)", "zh": "额外（非 Civil NX 命令）：孤立/重复节点、退化/重复单元、材料/截面悬空链接、无支座路径与端未共享提示；点击行选中，确认后删除孤立节点（一步撤销）；连通性提示不证明机构（部分实现）"}
+{"en": "missing end node", "zh": "端节点缺失"}
+{"en": "Pretension load groups (lack of fit)", "zh": "初拉力荷载组（无应力长度误差）"}
+{"en": "P10 behaviour: pretension load groups as lack of fit (default)", "zh": "P10 方式：初拉力荷载组作为无应力长度误差（默认）"}
+{"en": "Combined", "zh": "联合截面"}
+{"en": "Composite", "zh": "组合截面"}
+{"en": "Wobble κ (1/m)", "zh": "管道局部偏差系数 κ（1/m）"}
+{"en": "{} view — click to snap", "zh": "{} 视图 — 单击吸附"}
+{"en": "Anchorage eccentricity", "zh": "锚固偏心距"}
+{"en": "Applied (mm)", "zh": "已应用 (mm)"}
+{"en": "Apply to geometry", "zh": "应用到几何"}
+{"en": "Balanced cantilever", "zh": "平衡悬臂法"}
+{"en": "Bottom flange thickness", "zh": "下翼缘厚度"}
+{"en": "Bottom flange width", "zh": "下翼缘宽度"}
+{"en": "Bottom reinforcement As", "zh": "底部钢筋 As"}
+{"en": "Bottom slab thickness", "zh": "底板厚度"}
+{"en": "Bottom width", "zh": "底板宽度"}
+{"en": "Box cells", "zh": "箱室数"}
+{"en": "Box section", "zh": "箱形截面"}
+{"en": "Bracing and studs", "zh": "横撑与栓钉"}
+{"en": "Camber (mm)", "zh": "预拱度 (mm)"}
+{"en": "Cantilever tip thickness", "zh": "悬臂端厚度"}
+{"en": "Cast zone length", "zh": "浇筑分区长度"}
+{"en": "Combinations", "zh": "荷载组合"}
+{"en": "Compute", "zh": "计算"}
+{"en": "Concrete age at activation", "zh": "激活时混凝土龄期"}
+{"en": "Concrete grade fcu,k", "zh": "混凝土等级 fcu,k"}
+{"en": "Constant offset", "zh": "常数附加量"}
+{"en": "Construction and lanes", "zh": "施工与车道"}
+{"en": "Construction and loads", "zh": "施工与荷载"}
+{"en": "Construction coefficient k1", "zh": "施工系数 k1"}
+{"en": "Construction method", "zh": "施工方法"}
+{"en": "Continuity length fraction", "zh": "连续束长度比例"}
+{"en": "Continuity tendon bundles per pier", "zh": "每墩连续束束数"}
+{"en": "Creep coefficient k2", "zh": "徐变系数 k2"}
+{"en": "Cross beam height", "zh": "横梁高度"}
+{"en": "Cross beam thickness", "zh": "横梁厚度"}
+{"en": "Cross bracing spacing (0 = supports only)", "zh": "横撑间距（0 = 仅支点）"}
+{"en": "Deck cast sequence", "zh": "桥面板浇筑顺序"}
+{"en": "Deck grillage subdivisions", "zh": "桥面梁格划分"}
+{"en": "Deck longitudinal reinforcement", "zh": "桥面板纵向钢筋"}
+{"en": "Deck overhang", "zh": "桥面悬臂长度"}
+{"en": "Deck thickness", "zh": "桥面板厚度"}
+{"en": "Diaphragm thickening factor", "zh": "横隔板加厚系数"}
+{"en": "Diaphragms at supports", "zh": "支点横隔板"}
+{"en": "Fixed bearing support (-1 = middle)", "zh": "固定支座序号（-1 = 中间）"}
+{"en": "Full deck at once", "zh": "整桥面一次浇筑"}
+{"en": "Full span (one cast)", "zh": "整跨一次浇筑"}
+{"en": "Generate", "zh": "生成"}
+{"en": "Girder count", "zh": "主梁数量"}
+{"en": "Girder spacing", "zh": "主梁间距"}
+{"en": "Haunch exponent", "zh": "变高指数"}
+{"en": "Haunch length fraction", "zh": "变高段长度比例"}
+{"en": "Integral piers", "zh": "墩梁固结"}
+{"en": "Intermediate diaphragm spacing (0 = none)", "zh": "中间横隔板间距（0 = 无）"}
+{"en": "Jacking ratio sigma-con/fpk", "zh": "张拉控制应力比 σcon/fpk"}
+{"en": "Lane width", "zh": "车道宽度"}
+{"en": "Line", "zh": "线号"}
+{"en": "Live source id", "zh": "活载来源编号"}
+{"en": "Live-load coefficient k3", "zh": "活载系数 k3"}
+{"en": "Live-load source", "zh": "活载来源"}
+{"en": "Long-term duration", "zh": "长期持续时间"}
+{"en": "Midspan depth", "zh": "跨中梁高"}
+{"en": "Minimum divisions per span", "zh": "每跨最小划分"}
+{"en": "Moving load (min envelope)", "zh": "移动荷载（最小包络）"}
+{"en": "Next step", "zh": "下一步"}
+{"en": "No analysis results — solve first", "zh": "无分析结果——请先求解"}
+{"en": "No precamber rows — compute first", "zh": "无预拱度数据——请先计算"}
+{"en": "Open table", "zh": "打开表格"}
+{"en": "Pier bottom slab thickness", "zh": "墩顶底板厚度"}
+{"en": "Pier depth", "zh": "墩顶梁高"}
+{"en": "Pier height", "zh": "墩高"}
+{"en": "Pier thickness", "zh": "墩厚"}
+{"en": "Pier web thickness", "zh": "墩顶腹板厚度"}
+{"en": "Pier width", "zh": "墩宽"}
+{"en": "Positive moment first", "zh": "正弯矩区先浇"}
+{"en": "Preview and generate", "zh": "预览与生成"}
+{"en": "Relative humidity", "zh": "相对湿度"}
+{"en": "Remove applied offset", "zh": "移除已应用偏移"}
+{"en": "Replace the current model (one undo step)", "zh": "替换当前模型（一步撤销）"}
+{"en": "Rounding increment (0 = none)", "zh": "取整步长（0 = 不取整）"}
+{"en": "Section haunch", "zh": "截面倒角"}
+{"en": "Sections", "zh": "截面"}
+{"en": "Segment length", "zh": "节段长度"}
+{"en": "Sequential zones", "zh": "按里程顺序分区"}
+{"en": "Solve after generating", "zh": "生成后求解"}
+{"en": "Span by span", "zh": "逐跨施工"}
+{"en": "Span tendon bundles per span", "zh": "每跨跨中束束数"}
+{"en": "Spans and girders", "zh": "跨径与主梁"}
+{"en": "Spans and supports", "zh": "跨径与支承"}
+{"en": "Stage duration", "zh": "阶段持续时间"}
+{"en": "Station (m)", "zh": "里程 (m)"}
+{"en": "Steel and deck", "zh": "钢梁与桥面"}
+{"en": "Steel fy", "zh": "钢材 fy"}
+{"en": "Stirrup area Asv", "zh": "箍筋面积 Asv"}
+{"en": "Stirrup spacing sv", "zh": "箍筋间距 sv"}
+{"en": "Straight tendon bundles per span", "zh": "每跨直束束数"}
+{"en": "Strands per continuity bundle", "zh": "每束连续束钢绞线数"}
+{"en": "Strands per span bundle", "zh": "每束跨中束钢绞线数"}
+{"en": "Stud diameter", "zh": "栓钉直径"}
+{"en": "Stud fu", "zh": "栓钉 fu"}
+{"en": "Stud spacing", "zh": "栓钉间距"}
+{"en": "Studs per row", "zh": "每排栓钉数"}
+{"en": "Superimposed dead load", "zh": "二期恒载"}
+{"en": "Tendon cover from face", "zh": "钢束距边缘距离"}
+{"en": "Top flange thickness", "zh": "上翼缘厚度"}
+{"en": "Top flange width", "zh": "上翼缘宽度"}
+{"en": "Top reinforcement As", "zh": "顶部钢筋 As"}
+{"en": "Top slab thickness", "zh": "顶板厚度"}
+{"en": "Top width", "zh": "顶板宽度"}
+{"en": "Total length", "zh": "总长"}
+{"en": "Traffic lanes", "zh": "交通车道"}
+{"en": "Use construction-stage results", "zh": "使用施工阶段结果"}
+{"en": "Web height", "zh": "腹板高度"}
+{"en": "Web thickness", "zh": "腹板厚度"}
+{"en": "Webs per girder (1 = I, 2 = box)", "zh": "每梁腹板数（1 = 工字梁，2 = 箱梁）"}
+{"en": "Y (m)", "zh": "Y (m)"}
+{"en": "e.g. 30, 40, 30", "zh": "例如 30, 40, 30"}
+{"en": "u construction (mm)", "zh": "施工位移 (mm)"}
+{"en": "u creep (mm)", "zh": "徐变位移 (mm)"}
+{"en": "u live (mm)", "zh": "活载位移 (mm)"}
+{"en": "FCM camber: ordinates from the cantilever construction stages (Summation (CS) minus Creep Secondary (CS)) plus creep and live-load parts. Generate the bridge with the PSC wizard balanced-cantilever method first.", "zh": "悬臂法预拱度：由悬臂施工阶段位移（合计 (CS) 减徐变二次 (CS)）加徐变与活载分量计算。请先用 PSC 向导平衡悬臂法生成桥梁。"}
+{"en": "Camber = -(k1*u-construction + k2*u-creep + k3*u-live) + offset, upward positive. With stage results, construction = Summation (CS) - Creep Secondary (CS) so creep is not double counted. Coefficients are wizard defaults (partial).", "zh": "预拱度 = -(k1×施工位移 + k2×徐变位移 + k3×活载位移) + 附加量，向上为正。有施工阶段结果时，施工分量 = 合计 (CS) − 徐变二次 (CS)，避免徐变重复计入。系数为建模助手默认值（partial）。"}
+{"en": "Balanced cantilever needs integral piers; cantilever top tendons are the continuity bundles stressed at closure (partial).", "zh": "平衡悬臂法需要墩梁固结；悬臂顶束即合龙时张拉的连续束（partial）。"}
+{"en": "multi-step wizard: span arrangement, parametric box (depth haunch, diaphragms), segment division, span/straight/continuity tendon templates, span-by-span / balanced-cantilever / full-span stages, bearings or integral piers, SIDL + traffic lanes, PSC design data + D60 combinations, preview counts; single spine beam, straight non-skew only, cantilever needs integral piers", "zh": "多步建模助手：跨径布置、参数化箱梁（梁高变化、横隔板）、节段划分、跨中/直束/连续束模板、逐跨/平衡悬臂/整跨施工阶段、支座或墩梁固结、二期恒载 + 交通车道、PSC 设计数据 + D60 组合、预览计数；单脊梁模型，仅直桥非斜交，悬臂法需墩梁固结"}
+{"en": "opens the PSC box wizard at the tendon/construction option steps; options persist in the project with the generated model", "zh": "打开 PSC 箱梁建模助手的钢束/施工选项步骤；选项随生成模型保存在项目中"}
+{"en": "opens the composite girder wizard at the bracing/stud and construction option steps; options persist in the project with the generated model", "zh": "打开组合梁建模助手的横撑/栓钉与施工选项步骤；选项随生成模型保存在项目中"}
+{"en": "multi-step wizard: spans, girder count/spacing, steel I/box + deck grillage, cross bracing, stud layout, steel erection / deck cast zones / superimposed / long-term stages, traffic lanes, composite design sections/assignments/stage roles, preview counts; deck is a beam grillage, design role forces from the completed model", "zh": "多步建模助手：跨径、主梁数量/间距、钢工字/箱梁 + 桥面梁格、横撑、栓钉布置、钢梁架设/桥面分区浇筑/二期恒载/长期阶段、交通车道、组合设计截面/分配/阶段角色、预览计数；桥面为梁格，设计阶段内力取自成桥模型"}
+{"en": "camber ordinates from stage displacements (Summation (CS) minus Creep Secondary (CS)) + creep + live-load fraction, editable coefficients (partial), apply as geometry offset (undoable, idempotent) or report only", "zh": "预拱度由施工阶段位移（合计 (CS) 减徐变二次 (CS)）+ 徐变 + 活载比例计算，系数可编辑（partial），可应用为几何偏移（可撤销、幂等）或仅报告"}
+{"en": "station-camber plot per girder line with construction/creep/live displacement parts and support markers", "zh": "各主梁线里程-预拱度图，含施工/徐变/活载位移分量与支点标记"}
+{"en": "ordinate table per node/line with displacement parts and applied offsets; Table window kind with filter/sort/CSV export", "zh": "逐节点/线预拱度表，含位移分量与已应用偏移；表格窗口种类，支持筛选/排序/CSV 导出"}
+{"en": "same camber control fed by balanced-cantilever stage results; no per-segment erection camber history (partial)", "zh": "同一预拱度控制，数据来自平衡悬臂施工阶段结果；无逐节段架设预拱历史（partial）"}
+{"en": "station-camber plot for the cantilever-built girder; no segment-by-segment erection graph (partial)", "zh": "悬臂施工主梁里程-预拱度图；无逐节段架设图（partial）"}
+{"en": "ordinate table for the cantilever-built girder; Table window kind with filter/sort/CSV export", "zh": "悬臂施工主梁预拱度表；表格窗口种类，支持筛选/排序/CSV 导出"}
+{"en": "Invalid length list ({})", "zh": "长度列表无效（{}）"}
+{"en": "Line {} camber (mm)", "zh": "线 {} 预拱度 (mm)"}
+{"en": "Precamber applied to {} nodes", "zh": "已将预拱度应用到 {} 个节点"}
+{"en": "Precamber offset removed from {} nodes", "zh": "已从 {} 个节点移除预拱度偏移"}
+{"en": "cells must be within [1, 6]", "zh": "箱室数必须在 [1, 6] 内"}
+{"en": "lane count must be within [1, 8]", "zh": "车道数必须在 [1, 8] 内"}
+{"en": "{name} must be positive", "zh": "{name} 必须为正数"}
+{"en": "{name} must be ≥ 0", "zh": "{name} 必须 ≥ 0"}
+{"en": "no camber rows computed", "zh": "尚未计算预拱度数据"}
+{"en": "no moving load case solved", "zh": "尚未求解移动荷载工况"}
+{"en": "node {} does not exist", "zh": "节点 {} 不存在"}
+{"en": "offset must be finite", "zh": "附加量必须为有限值"}
+{"en": "{n} must be ≥ 0", "zh": "{n} 必须 ≥ 0"}
+{"en": "Add grid line", "zh": "添加轴线"}
+{"en": "Add hydrostatic load (selected plates)", "zh": "添加静水压力（所选板）"}
+{"en": "Add panel", "zh": "添加板区"}
+{"en": "Add panels for all storeys (grid bays)", "zh": "为所有楼层添加板区（轴网跨）"}
+{"en": "Add plane load (selected plates)", "zh": "添加平面荷载（所选板）"}
+{"en": "Add settlement group (selected nodes)", "zh": "添加沉降组（所选节点）"}
+{"en": "Add storey", "zh": "添加楼层"}
+{"en": "Add temperature group (selected elements)", "zh": "添加温度组（所选单元）"}
+{"en": "Add type", "zh": "添加类型"}
+{"en": "Apply and solve", "zh": "应用并求解"}
+{"en": "Assign floor loads (panels)", "zh": "分配楼面荷载（板区）"}
+{"en": "Bill of Material Table", "zh": "工程量表"}
+{"en": "Copy up", "zh": "向上复制"}
+{"en": "Dead + live", "zh": "恒载+活载"}
+{"en": "Dead case", "zh": "恒载工况"}
+{"en": "Dead only", "zh": "仅恒载"}
+{"en": "Density rho (kg/m3)", "zh": "密度 rho (kg/m3)"}
+{"en": "Depth h (m)", "zh": "截面高度 h (m)"}
+{"en": "Direction (x, y, z)", "zh": "方向 (x, y, z)"}
+{"en": "Distribution", "zh": "分配方式"}
+{"en": "Dx (m)", "zh": "Dx (m)"}
+{"en": "Dz (m)", "zh": "Dz (m)"}
+{"en": "Earth pressure (partial)", "zh": "土压力（部分）"}
+{"en": "Floor load types", "zh": "楼面荷载类型"}
+{"en": "Gamma (N/m3, partial)", "zh": "重度 gamma (N/m3，部分）"}
+{"en": "Generate (replace grids)", "zh": "生成（替换轴网）"}
+{"en": "Generate equally spaced grids", "zh": "生成等距轴网"}
+{"en": "Generate from node levels", "zh": "按节点标高生成"}
+{"en": "Generate pattern cases (alternate spans)", "zh": "生成棋盘布置工况（隔跨）"}
+{"en": "Gradient dT (K)", "zh": "梯度 dT (K)"}
+{"en": "Group temperature", "zh": "组温度"}
+{"en": "Hydrostatic pressure", "zh": "静水压力"}
+{"en": "Ka (partial)", "zh": "Ka（部分）"}
+{"en": "Live case", "zh": "活载工况"}
+{"en": "Live only", "zh": "仅活载"}
+{"en": "Load use-category presets", "zh": "载入用途类别预设"}
+{"en": "One-way (span X)", "zh": "单向（X 向跨）"}
+{"en": "One-way (span Y)", "zh": "单向（Y 向跨）"}
+{"en": "Pattern cases LL-PAT-A / LL-PAT-B generated", "zh": "已生成棋盘工况 LL-PAT-A / LL-PAT-B"}
+{"en": "Plate pressure", "zh": "板面压力"}
+{"en": "Radial grid (angle)", "zh": "放射轴线（角度）"}
+{"en": "Rectangle x1, y1, x2, y2 (m)", "zh": "矩形 x1, y1, x2, y2 (m)"}
+{"en": "Settlement group", "zh": "沉降组"}
+{"en": "Storey", "zh": "楼层"}
+{"en": "Storey Table", "zh": "楼层表"}
+{"en": "Storey table (preview)", "zh": "楼层表（预览）"}
+{"en": "Surcharge (Pa)", "zh": "地面超载 (Pa)"}
+{"en": "Surface z (m)", "zh": "水面/地面标高 z (m)"}
+{"en": "Trapezoid axis / coords", "zh": "梯形变化轴 / 坐标"}
+{"en": "Trapezoidal pressure", "zh": "梯形压力"}
+{"en": "Tributary (45°)", "zh": "从属面积（45°）"}
+{"en": "Two-way yield-line (partial)", "zh": "双向屈服线（部分）"}
+{"en": "Uniform pressure", "zh": "均布压力"}
+{"en": "Use selected", "zh": "使用所选"}
+{"en": "Use selected plates", "zh": "使用所选板"}
+{"en": "X grid (x = const)", "zh": "X 轴线（x = 常数）"}
+{"en": "X grids (count / spacing m)", "zh": "X 轴线（数量 / 间距 m）"}
+{"en": "Y grid (y = const)", "zh": "Y 轴线（y = 常数）"}
+{"en": "Y grids (count / spacing m)", "zh": "Y 轴线（数量 / 间距 m）"}
+{"en": "Yield-line factor (partial)", "zh": "屈服线系数（部分）"}
+{"en": "dT (K)", "zh": "dT (K)"}
+{"en": "degrees", "zh": "度"}
+{"en": "m", "zh": "m"}
+{"en": "p0 / p1 (Pa)", "zh": "p0 / p1 (Pa)"}
+{"en": "Base elevation + height; floor level = elevation + height. Rigid diaphragm couples floor nodes in-plane (UX/UY/RZ, partial).", "zh": "底标高 + 层高；楼面标高 = 底标高 + 层高。刚性楼板在平面内耦合楼面节点（UX/UY/RZ，部分）。"}
+{"en": "Base elevation (m)", "zh": "底标高 (m)"}
+{"en": "Rigid diaphragm", "zh": "刚性楼板"}
+{"en": "Floor (m)", "zh": "楼面 (m)"}
+{"en": "Stiffness est. (kN/m)", "zh": "刚度估算 (kN/m)"}
+{"en": "Mass (t)", "zh": "质量 (t)"}
+{"en": "Stiffness is a fixed-fixed column estimate (partial); drift and shear appear after solving.", "zh": "刚度为两端固结柱估算（部分）；层间位移角与层剪力在求解后显示。"}
+{"en": "X grids are lines x = const, Y grids y = const, radial grids are rays from the origin (snap only, partial). Point picking snaps to grid lines within half the point-grid spacing.", "zh": "X 轴线为 x = 常数，Y 轴线为 y = 常数，放射轴线为过原点的射线（仅捕捉，部分）。点拾取在点网格间距一半内捕捉轴线。"}
+{"en": "Dead = finishing material load. Use-category values are editable GUI defaults (partial — verify against the governing load code).", "zh": "恒载 = 楼面面层荷载。用途类别数值为可编辑的界面默认值（部分——请按现行荷载规范核实）。"}
+{"en": "Use category", "zh": "用途类别"}
+{"en": "Dead (kN/m2)", "zh": "恒载 (kN/m2)"}
+{"en": "Live (kN/m2)", "zh": "活载 (kN/m2)"}
+{"en": "Panel rectangle at the storey floor level; distribution to edge beams conserves the total load (yield-line is a partial estimate).", "zh": "板区矩形位于楼层楼面标高；向边梁分配时总荷载守恒（屈服线为部分估算）。"}
+{"en": "Pressure on selected plates, lumped to plate nodes by tributary area (resultant exact for linear fields, partial). Earth-pressure Ka/gamma are editable partial defaults.", "zh": "所选板上的压力按从属面积集中到板节点（线性场合力精确，部分）。土压力 Ka/重度为可编辑的部分默认值。"}
+{"en": "Uniform dT plus through-depth gradient on the selected elements, in one load case.", "zh": "所选单元的均匀 dT 加沿截面高度梯度，同一荷载工况。"}
+{"en": "Specified displacement pattern on the selected support nodes, in one load case (DOFs must be restrained).", "zh": "所选支座节点的指定位移模式，同一荷载工况（自由度须受约束）。"}
+{"en": "Quantities from prismatic members/plates; rebar from design As or an assumed ratio, tendons from profiles, studs from composite layout (partial).", "zh": "工程量来自等截面杆件/板；钢筋按设计 As 或假定配筋率，钢束按线形，栓钉按组合布置（部分）。"}
+{"en": "Steel density (kg/m3)", "zh": "钢材密度 (kg/m3)"}
+{"en": "Rebar density (kg/m3)", "zh": "钢筋密度 (kg/m3)"}
+{"en": "Tendon density (kg/m3)", "zh": "钢束密度 (kg/m3)"}
+{"en": "Rebar lap factor (partial)", "zh": "钢筋搭接系数（部分）"}
+{"en": "Stirrup ratio (partial)", "zh": "箍筋比例（部分）"}
+{"en": "Concrete waste factor (partial)", "zh": "混凝土损耗系数（部分）"}
+{"en": "Steel waste factor (partial)", "zh": "钢材损耗系数（部分）"}
+{"en": "Assumed rebar ratio (partial)", "zh": "假定配筋率（部分）"}
+{"en": "Stud unit weight kg (partial)", "zh": "栓钉单重 kg（部分）"}
+{"en": "With waste/lap", "zh": "含损耗/搭接"}
+{"en": "Floor loads", "zh": "楼面荷载"}
+{"en": "Plane loads", "zh": "平面荷载"}
+{"en": "Temperature / settlement", "zh": "温度 / 沉降"}
+{"en": "Storeys", "zh": "楼层"}
+{"en": "Group Temperature", "zh": "组温度"}
+{"en": "Sample: Storey Frame", "zh": "示例：多层框架"}
+{"en": "Storey Frame Demo", "zh": "多层框架演示"}
+{"en": "Reinforcement", "zh": "钢筋"}
+{"en": "Concrete volume", "zh": "混凝土体积"}
+{"en": "Structural steel weight", "zh": "钢结构重量"}
+{"en": "Longitudinal rebar weight", "zh": "纵筋重量"}
+{"en": "Stirrup / tie estimate", "zh": "箍筋估算"}
+{"en": "Tendon length", "zh": "钢束长度"}
+{"en": "Tendon strand weight", "zh": "钢束重量"}
+{"en": "Headed studs", "zh": "栓钉数量"}
+{"en": "Headed stud weight", "zh": "栓钉重量"}
+{"en": "Other material volume", "zh": "其他材料体积"}
+{"en": "Office", "zh": "办公"}
+{"en": "Residential", "zh": "住宅"}
+{"en": "Corridor", "zh": "走廊"}
+{"en": "Corridor / stairs", "zh": "走廊/楼梯"}
+{"en": "Retail", "zh": "商业"}
+{"en": "Parking", "zh": "停车"}
+{"en": "Roof (inaccessible)", "zh": "屋面（不上人）"}
+{"en": "Roof (accessible)", "zh": "屋面（上人）"}
+{"en": "Roof", "zh": "屋面"}
+{"en": "Rect (m)", "zh": "矩形 (m)"}
+{"en": "z (m)", "zh": "z (m)"}
+{"en": "extra (not a Civil NX command): 3-storey frame with storeys / grids / floor loads (round 3)", "zh": "额外项（非 Civil NX 命令）：带楼层/轴网/楼面荷载的 3 层框架（轮 3）"}
+{"en": "concrete volume, steel weight, rebar estimate (design As or assumed ratio), tendon length/weight, headed studs; editable density/waste/lap coefficients (partial), CSV export + BOM table", "zh": "混凝土体积、钢重量、钢筋估算（设计 As 或假定配筋率）、钢束长度/重量、栓钉；密度/损耗/搭接系数可编辑（部分），CSV 导出 + 工程量表"}
+{"en": "named X/Y grid lines with labels + spacing generator, radial rays (snap only, partial); point picking snaps to grid lines", "zh": "命名 X/Y 轴线（标签 + 间距生成器）、放射射线（仅捕捉，部分）；点拾取捕捉轴线"}
+{"en": "extra (not a Civil NX command): storey definitions (base elevation, height, rigid diaphragm), auto assignment by elevation band + manual override, storey table (mass, stiffness estimate, drift/shear), copy storey, storey selection; seismic drift levels use defined storeys", "zh": "额外项（非 Civil NX 命令）：楼层定义（底标高、层高、刚性楼板）、按标高带自动归属 + 手工覆盖、楼层表（质量、刚度估算、层间位移角/层剪力）、复制楼层、按楼层选择；抗震层间位移角使用已定义楼层"}
+{"en": "uniform / trapezoidal / hydrostatic / earth pressure definitions on plates (partial: lumped to plate nodes)", "zh": "板上的均布/梯形/静水/土压力定义（部分：集中到板节点）"}
+{"en": "uniform pressure per plate and case: local z or global X / Y / Z; variable (trapezoidal/hydrostatic/earth) pressure via Assign Plane Loads (partial)", "zh": "逐板逐工况均布压力：局部 z 或整体 X/Y/Z；可变压力（梯形/静水/土）经分配平面荷载（部分）"}
+{"en": "p = rho*g*depth below the water surface on selected plates, direction editable; resultant exact for linear field, nodal lumping partial", "zh": "所选板上 p = rho*g*水面下深度，方向可编辑；线性场合力精确，节点集中为部分"}
+{"en": "plane load types: uniform / trapezoidal / hydrostatic / earth (Ka, gamma editable, partial)", "zh": "平面荷载类型：均布/梯形/静水/土压力（Ka、重度可编辑，部分）"}
+{"en": "assign plane pressure to selected plates per load case, resultant preview; nodal lumping partial", "zh": "按荷载工况将平面压力分配到所选板，合力预览；节点集中为部分"}
+{"en": "dead (finishing) + live area loads by use category; preset values are editable GUI defaults (partial, verify against the load code)", "zh": "按用途类别的恒载（面层）+ 活载面荷载；预设值为可编辑界面默认值（部分，请按荷载规范核实）"}
+{"en": "rectangular panels per storey, distribution to edge beams (tributary 45 deg / one-way / two-way yield-line estimate partial / plate pressure), total load conserved, alternate-span pattern cases LL-PAT-A/B", "zh": "逐层矩形板区，向边梁分配（45° 从属/单向/双向屈服线估算部分/板面压力），总荷载守恒，隔跨棋盘工况 LL-PAT-A/B"}
+{"en": "the dead part of a floor load type is the finishing material load (partial: no finishing material library)", "zh": "楼面荷载类型的恒载部分即楼面面层荷载（部分：无面层材料库）"}
+{"en": "nodal, beam (uniform / concentrated / trapezoidal), specified displacement, nodal mass, floor load, storey and BOM tables; no pressure / summary tables", "zh": "节点、梁（均布/集中/梯形）、指定位移、节点质量、楼面荷载、楼层与工程量表；无压力/汇总表"}
+{"en": "extra (not a Civil NX command): uniform dT + through-depth gradient on a selected element set per load case", "zh": "额外项（非 Civil NX 命令）：所选单元集的均匀 dT + 沿截面高度梯度，逐荷载工况"}
+{"en": "specified-displacement pattern on a support-node set per load case (DOFs must be restrained)", "zh": "支座节点集的指定位移模式，逐荷载工况（自由度须受约束）"}
+{"en": "settlement groups are assigned per static load case (partial: no dedicated settlement analysis type)", "zh": "沉降组按静力荷载工况分配（部分：无专用沉降分析类型）"}
+{"en": "Category", "zh": "类别"}
+{"en": "Quantity", "zh": "数量"}
+{"en": "Height (m)", "zh": "层高 (m)"}
+{"en": "Rigid", "zh": "刚性"}

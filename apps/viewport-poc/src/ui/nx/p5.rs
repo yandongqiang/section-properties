@@ -752,11 +752,18 @@ pub(crate) fn load_rows(
 }
 
 /// Result tables: reactions / beam end forces of every solved case and
-/// combination (Civil NX *Reaction / Beam Force Result Table*).
+/// combination (Civil NX *Reaction / Beam Force Result Table*).  The
+/// third value is the unrounded raw values behind the cells (quick-
+/// wins round, display units) for the reaction / beam-force tables;
+/// the delegated result tables supply none yet (labelled fallback).
 pub(crate) fn result_rows(
     app: &ViewportApp,
     kind: super::panes::TableKind,
-) -> (Vec<String>, Vec<Vec<String>>) {
+) -> (
+    Vec<String>,
+    Vec<Vec<String>>,
+    Option<viewport_poc::table_view::RawRows>,
+) {
     use super::panes::TableKind as T;
     let s = |t: &str| t.to_string();
     if matches!(
@@ -770,34 +777,43 @@ pub(crate) fn result_rows(
             | T::PscDeflection
             | T::PscAxial
     ) {
-        return super::p9::result_rows(app, kind);
+        let (h, r) = super::p9::result_rows(app, kind);
+        return (h, r, None);
     }
     if kind == T::SteelResult {
-        return super::steel::result_rows(app);
+        let (h, r) = super::steel::result_rows(app);
+        return (h, r, None);
     }
     if kind == T::ConcreteResult {
-        return super::concrete::result_rows(app);
+        let (h, r) = super::concrete::result_rows(app);
+        return (h, r, None);
     }
     if kind == T::SteelIntlResult {
-        return super::steel_intl::result_rows(app);
+        let (h, r) = super::steel_intl::result_rows(app);
+        return (h, r, None);
     }
     if kind == T::TimberResult {
-        return super::timber::result_rows(app);
+        let (h, r) = super::timber::result_rows(app);
+        return (h, r, None);
     }
     if kind == T::SeismicResult {
-        return super::seismic::result_rows(app);
+        let (h, r) = super::seismic::result_rows(app);
+        return (h, r, None);
     }
     if kind == T::CompositeResult {
-        return super::composite::result_rows(app);
+        let (h, r) = super::composite::result_rows(app);
+        return (h, r, None);
     }
     if kind == T::ConnectionResult {
-        return super::connections::result_rows(app);
+        let (h, r) = super::connections::result_rows(app);
+        return (h, r, None);
     }
     let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref())
     else {
         return (
             vec![s("(no analysis result — run the analysis)")],
             Vec::new(),
+            None,
         );
     };
     let u = model.settings().units;
@@ -872,20 +888,31 @@ pub(crate) fn result_rows(
                 ));
             }
             let mut rows = Vec::new();
+            let mut raw = Vec::new();
             for (ni, node) in model.nodes().iter().enumerate() {
                 if model.support(node.id).is_none() {
                     continue;
                 }
                 for (name, ty, r) in &sets {
                     let mut row = vec![node.id.0.to_string(), name.clone(), ty.clone()];
+                    let mut raw_row = vec![Some(node.id.0 as f64), None, None];
                     for a in 0..6 {
                         let v = r.reactions.get(6 * ni + a).copied().unwrap_or(0.0);
                         row.push(if a < 3 { f(v) } else { mo(v) });
+                        raw_row.push(Some(u.to_display(
+                            if a < 3 {
+                                Quantity::Force
+                            } else {
+                                Quantity::Moment
+                            },
+                            v,
+                        )));
                     }
                     rows.push(row);
+                    raw.push(raw_row);
                 }
             }
-            (h, rows)
+            (h, rows, Some(raw))
         }
         T::ResultBeamForce => {
             let mut h = vec![s("Elem"), s("Load"), s("Type"), s("Part")];
@@ -907,6 +934,7 @@ pub(crate) fn result_rows(
                 ));
             }
             let mut rows = Vec::new();
+            let mut raw = Vec::new();
             for (mi, m) in model.members().iter().enumerate() {
                 for (name, ty, r) in &sets {
                     let Some(e) = r.member_end_forces.get(mi) else {
@@ -914,17 +942,30 @@ pub(crate) fn result_rows(
                     };
                     for (part, off) in [("I", 0usize), ("J", 6usize)] {
                         let mut row = vec![m.id.0.to_string(), name.clone(), ty.clone(), s(part)];
+                        let mut raw_row = vec![Some(m.id.0 as f64), None, None, None];
                         for a in 0..6 {
                             let v = e[off + a];
                             row.push(if a < 3 { f(v) } else { mo(v) });
+                            raw_row.push(Some(u.to_display(
+                                if a < 3 {
+                                    Quantity::Force
+                                } else {
+                                    Quantity::Moment
+                                },
+                                v,
+                            )));
                         }
                         rows.push(row);
+                        raw.push(raw_row);
                     }
                 }
             }
-            (h, rows)
+            (h, rows, Some(raw))
         }
-        _ => super::p6::result_rows(app, kind),
+        _ => {
+            let (h, r) = super::p6::result_rows(app, kind);
+            (h, r, None)
+        }
     }
 }
 

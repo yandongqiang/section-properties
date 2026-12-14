@@ -2126,6 +2126,35 @@ mod tests {
         assert_eq!(back.model.fingerprint(), model.fingerprint());
     }
 
+    /// Mesh-quality thresholds (quick-wins round) ride in the "views"
+    /// block; defaults are not written and old files load defaults.
+    #[test]
+    fn mesh_quality_thresholds_in_project_round_trip() {
+        use crate::mesh_gen::QualityThresholds;
+        use crate::views::ProjectViews;
+        let model = sample_model();
+        let plain = serialize_project_with_section(&model, None).unwrap();
+        assert!(!plain.contains("mesh_quality"));
+        assert!(
+            deserialize_loaded_project(&plain)
+                .unwrap()
+                .views
+                .mesh_quality
+                .is_default()
+        );
+        let mut views = ProjectViews::default();
+        views.mesh_quality = QualityThresholds {
+            max_aspect_ratio: 8.0,
+            max_skewness: 0.7,
+            ..Default::default()
+        };
+        let json = serialize_project_full(&model, None, &views).unwrap();
+        assert!(json.contains("\"mesh_quality\""));
+        let back = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(back.views, views);
+        assert_eq!(back.views.mesh_quality.max_aspect_ratio, 8.0);
+    }
+
     #[test]
     fn section_def_in_project_round_trip() {
         let model = sample_model();

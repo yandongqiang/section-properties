@@ -505,9 +505,22 @@ impl EditModel {
         Ok((created, out))
     }
 
-    /// Mesh-quality report over the model's plates and solids: worst
-    /// elements first (aspect ratio / skewness / Jacobian / warpage).
+    /// Mesh-quality report over the model's plates and solids at the
+    /// default thresholds.
     pub fn mesh_quality(&self, worst: usize) -> ModelMeshQuality {
+        self.mesh_quality_with(worst, mesh_gen::QualityThresholds::default())
+    }
+
+    /// Mesh-quality report at caller-edited `thresholds` (quick-wins
+    /// round: the Mesh Quality dialog edits them and persists them in
+    /// the project file): worst elements first (aspect ratio /
+    /// skewness / Jacobian / warpage), failing counts and per-row
+    /// `failing` flags all judged against `thresholds`.
+    pub fn mesh_quality_with(
+        &self,
+        worst: usize,
+        th: mesh_gen::QualityThresholds,
+    ) -> ModelMeshQuality {
         let pos = |id: u32| {
             self.node(NodeId(id))
                 .map(|n| [n.x, n.y, n.z])
@@ -536,7 +549,6 @@ impl EditModel {
                 quad_ids.push(p.id);
             }
         }
-        let th = mesh_gen::QualityThresholds::default();
         let qr = mesh_gen::quad_quality_report(&nodes, &quads, th, worst).unwrap_or(
             mesh_gen::QualityReport {
                 thresholds: th,
@@ -590,6 +602,7 @@ impl EditModel {
             },
         );
         ModelMeshQuality {
+            thresholds: th,
             quad_total: qr.total_elements,
             quad_failing: qr.failing_elements,
             quad_worst: qr
@@ -603,6 +616,7 @@ impl EditModel {
                     jacobian: q.min_normalized_jacobian,
                     warpage: q.warpage_ratio,
                     valid: q.valid,
+                    failing: q.fails(&th),
                 })
                 .collect(),
             hex_total: hr.total_elements,
@@ -618,6 +632,7 @@ impl EditModel {
                     jacobian: q.min_scaled_jacobian,
                     warpage: q.warped_face_ratio,
                     valid: q.valid,
+                    failing: q.fails(&th),
                 })
                 .collect(),
             tet_total: tr.total_elements,
@@ -633,6 +648,7 @@ impl EditModel {
                     jacobian: f64::NAN,
                     warpage: f64::NAN,
                     valid: q.valid,
+                    failing: q.fails(&th),
                 })
                 .collect(),
         }
@@ -649,11 +665,16 @@ pub struct QualityRow {
     pub jacobian: f64,
     pub warpage: f64,
     pub valid: bool,
+    /// Invalid or violating the report's thresholds (the dialog's
+    /// edited values, not necessarily the defaults).
+    pub failing: bool,
 }
 
 /// Mesh-quality summary of a model (plates + solids).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ModelMeshQuality {
+    /// Thresholds this report was judged against.
+    pub thresholds: mesh_gen::QualityThresholds,
     pub quad_total: usize,
     pub quad_failing: usize,
     pub quad_worst: Vec<QualityRow>,
@@ -767,5 +788,34 @@ mod tests {
         assert_eq!(q.hex_total, 24);
         assert_eq!(q.hex_failing, 0);
         assert_eq!(q.quad_total, 8);
+    }
+
+    /// Quick-wins round: a distorted (6:1) plate fails at the default
+    /// aspect threshold and passes when the dialog's edited threshold
+    /// is relaxed — counts and the worst-row flag both follow.
+    #[test]
+    fn mesh_quality_edited_thresholds_flip_failing() {
+        let mut m = EditModel::new();
+        let c: Vec<NodeId> = [
+            [0.0, 0.0, 0.0],
+            [6.0, 0.0, 0.0],
+            [6.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ]
+        .iter()
+        .map(|p| m.add_node(p[0], p[1], p[2]).unwrap())
+        .collect();
+        m.add_plate(&c).unwrap();
+        let q = m.mesh_quality(5);
+        assert_eq!((q.quad_total, q.quad_failing), (1, 1));
+        assert!(q.quad_worst[0].valid && q.quad_worst[0].failing);
+        let relaxed = mesh_gen::QualityThresholds {
+            max_aspect_ratio: 10.0,
+            ..Default::default()
+        };
+        let q = m.mesh_quality_with(5, relaxed);
+        assert_eq!(q.thresholds, relaxed);
+        assert_eq!(q.quad_failing, 0);
+        assert!(!q.quad_worst[0].failing);
     }
 }

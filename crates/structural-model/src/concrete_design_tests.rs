@@ -37,6 +37,8 @@ fn demo_frame_checks_all_members() {
     let report = res.report_markdown(&ConcreteDesignData::default());
     assert!(report.contains("GB 50010-2010"));
     assert!(report.contains("not modelled"));
+    assert!(report.contains("element-chord"), "deflection note EN");
+    assert!(report.contains("单元弦线"), "deflection note ZH");
 }
 
 #[test]
@@ -84,6 +86,62 @@ fn design_mode_reports_required_reinforcement() {
     let res = run(&model, proj.analysis.as_ref().unwrap()).unwrap();
     assert!(res.members.iter().all(|m| m.required.as_bot > 0.0));
     assert!(res.members.iter().any(|m| m.required.av_s > 0.0));
+}
+
+/// Quick-wins round: explicit write-back of design-mode required As.
+/// Design itself must not modify parameters; the write overwrites
+/// hand-entered As/As', skips check-mode and insufficient members,
+/// and keeps a side whose required area is 0.
+#[test]
+fn apply_required_as_writes_design_members_only() {
+    let mut model = concrete_demo_frame();
+    model
+        .edit_loads(|l| {
+            l.concrete.design_mode = true;
+            for p in &mut l.concrete.members {
+                p.design_mode = -1;
+                p.as_bot = 111.0;
+                p.as_top = 222.0;
+            }
+        })
+        .unwrap();
+    let mut proj = Project::empty();
+    proj.load_model("concrete demo".into(), model.clone());
+    proj.solve().unwrap();
+    let mut res = run(&model, proj.analysis.as_ref().unwrap()).unwrap();
+    assert!(res.members.iter().all(|m| m.design_mode));
+    // Design alone wrote nothing back.
+    assert!(
+        model
+            .loads()
+            .concrete
+            .members
+            .iter()
+            .all(|p| p.as_bot == 111.0 && p.as_top == 222.0)
+    );
+    // One check-mode member, one insufficient, one zero-required side.
+    res.members[0].design_mode = false;
+    res.members[1].required.insufficient = true;
+    res.members[2].required.as_top = 0.0;
+    let mut data = model.loads().concrete.clone();
+    let out = apply_required_as(&mut data, &res);
+    assert_eq!(out.written, res.members.len() - 2);
+    assert_eq!(out.skipped_not_design, 1);
+    assert_eq!(out.skipped_insufficient, 1);
+    for m in &res.members[2..] {
+        let p = data.param_for(m.member);
+        assert_eq!(p.as_bot, m.required.as_bot, "member {}", m.member);
+        if m.required.as_top > 0.0 {
+            assert_eq!(p.as_top, m.required.as_top, "member {}", m.member);
+        } else {
+            assert_eq!(p.as_top, 222.0, "zero-required side keeps hand value");
+        }
+    }
+    // Skipped members keep their hand-entered values.
+    for m in &res.members[..2] {
+        let p = data.param_for(m.member);
+        assert_eq!((p.as_bot, p.as_top), (111.0, 222.0));
+    }
 }
 
 #[test]

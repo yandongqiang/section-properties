@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::results_export::Delimiter;
 use viewport_poc::table_view::{
-    ExportScope, FilterMode, TablePrefs, apply_view, column_is_numeric, distinct_values,
+    ExportScope, FilterMode, TablePrefs, apply_view_with_raw, column_is_numeric, distinct_values,
     export_text,
 };
 
@@ -84,6 +84,7 @@ impl TableUi {
     /// covers the kind, the preferences, the row count, the model
     /// revision and the result generation, so an unchanged table does
     /// not re-filter 10 000 rows every frame.
+    #[allow(clippy::too_many_arguments)]
     pub fn view(
         &mut self,
         revision: u64,
@@ -92,18 +93,20 @@ impl TableUi {
         prefs: &TablePrefs,
         header: &[String],
         rows: &[Vec<String>],
+        raw: Option<&[Vec<Option<f64>>]>,
     ) -> Vec<usize> {
         let key = format!(
-            "{}|{:?}|{}|{}|{}|{}",
+            "{}|{:?}|{}|{}|{}|{}|{}",
             kind.key(),
             prefs,
             rows.len(),
             revision,
             result_gen,
-            header.join("\u{1f}")
+            header.join("\u{1f}"),
+            raw.is_some()
         );
         if key != self.cache_key {
-            self.cache_view = apply_view(rows, prefs);
+            self.cache_view = apply_view_with_raw(rows, raw, prefs);
             self.cache_key = key;
         }
         self.cache_view.clone()
@@ -117,12 +120,14 @@ pub fn sort_marks(prefs: &TablePrefs, visible: &[usize]) -> Vec<Option<(usize, b
 
 /// The toolbar row + dialogs.  Edits `prefs` in place; the caller
 /// stores it back (and recomputes the view) when it changed.
+#[allow(clippy::too_many_arguments)]
 pub fn toolbar(
     app: &mut ViewportApp,
     ui: &mut egui::Ui,
     kind: TableKind,
     header: &[String],
     rows: &[Vec<String>],
+    raw_available: bool,
     prefs: &mut TablePrefs,
     view: &[usize],
 ) {
@@ -211,7 +216,7 @@ pub fn toolbar(
         );
     });
     if app.table_ui.filter_open {
-        filter_dialog(app, ui.ctx(), kind, header, rows, prefs);
+        filter_dialog(app, ui.ctx(), kind, header, rows, raw_available, prefs);
     }
     if app.table_ui.columns_open {
         columns_dialog(app, ui.ctx(), header, prefs);
@@ -241,6 +246,7 @@ fn filter_dialog(
     kind: TableKind,
     header: &[String],
     rows: &[Vec<String>],
+    raw_available: bool,
     prefs: &mut TablePrefs,
 ) {
     let mut open = true;
@@ -250,8 +256,27 @@ fn filter_dialog(
         .show(ctx, |ui| {
             ui.set_max_width(620.0);
             ui.label(theme::small(tr(
-                "One filter per column; active filters combine with AND. Contains/Equals ignore case; Range is inclusive and matches numeric cells only. Filters apply to the displayed values and are saved with the project.",
+                "One filter per column; active filters combine with AND. Contains/Equals ignore case; Range is inclusive and matches numeric cells only. Filters are saved with the project, per table.",
             )));
+            // Raw-values toggle (quick-wins round): default off =
+            // displayed (rounded) values, as before.
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(
+                    &mut prefs.raw_values,
+                    tr("Filter / sort by raw values (unrounded)"),
+                )
+                .on_hover_text(tr(
+                    "Range filters and sorting use the unrounded values behind the displayed numbers (same display units). Contains/Equals still match the displayed text. Saved with the project, per table.",
+                ));
+                if prefs.raw_values && !raw_available {
+                    ui.label(
+                        theme::small(tr(
+                            "This table supplies no raw values yet — displayed values are used (partial).",
+                        ))
+                        .color(ui.visuals().warn_fg_color),
+                    );
+                }
+            });
             egui::ScrollArea::vertical()
                 .max_height(420.0)
                 .auto_shrink([false, true])
@@ -671,6 +696,7 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
         },
     ];
     prefs.hidden = vec![5];
+    prefs.raw_values = true;
     app.snapview
         .named
         .set_table_prefs(TableKind::Element.key(), prefs);
