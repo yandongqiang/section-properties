@@ -8886,4 +8886,87 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "各构件控制比值、整体验算行、NG 色图、结果表、设计表 CSV 与 Markdown 报告",
     ),
     ("Corner", "角柱"),
+    ("(any)", "（任意）"),
+    ("Clear all filters", "清除全部筛选"),
+    ("Clear filters", "清除筛选"),
+    ("Clear sort", "清除排序"),
+    (
+        "Click a header to sort (Shift-click adds a key) · click a row to select",
+        "点击表头排序（Shift+点击添加排序键）· 点击行选择",
+    ),
+    (
+        "Click a header to sort · Shift-click adds a sort key · click again to reverse / clear",
+        "点击排序 · Shift+点击添加排序键 · 再点反向 / 清除",
+    ),
+    (
+        "Click rows to select them first (Ctrl-click adds)",
+        "先点击行选择（Ctrl+点击加选）",
+    ),
+    ("Columns…", "列…"),
+    ("Contains", "包含"),
+    (
+        "Copy the selected rows with the header row, tab-separated, for pasting into Excel",
+        "复制所选行（含表头，制表符分隔，可粘贴到 Excel）",
+    ),
+    ("Equals", "等于"),
+    ("Export…", "导出…"),
+    ("Filter…", "筛选…"),
+    ("Filtered view", "筛选视图"),
+    ("All rows", "全部行"),
+    ("Selected rows", "所选行"),
+    (
+        "No file dialog available — type the path instead",
+        "无文件对话框 — 请直接输入路径",
+    ),
+    (
+        "One filter per column; active filters combine with AND. Contains/Equals ignore case; Range is inclusive and matches numeric cells only. Filters apply to the displayed values and are saved with the project.",
+        "每列一个筛选条件；生效的筛选按 AND 组合。包含/等于不区分大小写；范围含端点且只匹配数值单元格。筛选作用于显示值，并随项目保存。",
+    ),
+    ("Range", "范围"),
+    ("Reset column order", "重置列顺序"),
+    ("Table Columns", "表格列"),
+    (
+        "Ticked columns are shown, in this order. Hidden columns are also left out of CSV/TSV export and copying. Saved with the project, per table.",
+        "勾选的列按此顺序显示。隐藏列在 CSV/TSV 导出和复制时也一并省略。按表随项目保存。",
+    ),
+    ("At least one column must stay visible", "至少保留一列可见"),
+    (
+        "Visible columns only, in display order, with the header row. Values are as displayed (current units and number format).",
+        "仅可见列，按显示顺序，含表头行。数值与显示一致（当前单位与数字格式）。",
+    ),
+    (
+        "(no rows match the filter — Clear filters to show all)",
+        "（没有行符合筛选 — 清除筛选以显示全部）",
+    ),
+    ("contains…", "包含…"),
+    ("equals…", "等于…"),
+    ("not a number", "不是数字"),
+    (
+        "CSV/TSV Excel report (displacements/reactions/beam forces/stress estimate/combination envelope/design results, UTF-8 BOM option) plus per-table filtered-view export from the Table window; no xlsx, no print pipeline",
+        "CSV/TSV Excel 报告（位移/反力/梁内力/应力估算/组合包络/设计结果，可选 UTF-8 BOM），另可从表格窗口逐表导出筛选视图；无 xlsx、无打印管线",
+    ),
+    (
+        "Material / Section tables (editable) + Element Property table, with per-column filter, sort, column visibility/order and filtered CSV/TSV export; no thickness / inelastic / scale-factor tables",
+        "材料/截面表（可编辑）+ 单元特性表，含逐列筛选、排序、列显隐/顺序与筛选后 CSV/TSV 导出；无厚度/非弹性/比例系数表",
+    ),
+    (
+        "editable node i / j, add / delete rows, undoable; filter/sort/columns/export as Node Table",
+        "可编辑节点 i/j、增删行、可撤销；筛选/排序/列/导出同节点表",
+    ),
+    (
+        "editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G)",
+        "可编辑：单元格、增删行、可撤销；节点局部轴表在表格窗口；全部表格：逐列筛选、表头排序、列显隐/顺序、筛选后 CSV/TSV 导出（尾巴 G 轮）",
+    ),
+    (
+        "extra (not a Civil NX command): displacements/reactions/beam forces/beam section + solid stresses/combination envelope/design results as CSV/TSV with UTF-8 BOM option; any Table-window table also exports its filtered view / all / selected rows",
+        "额外项（非 Civil NX 命令）：位移/反力/梁内力/梁截面+实体应力/组合包络/设计结果 CSV/TSV（可选 UTF-8 BOM）；表格窗口任一表也可导出筛选视图/全部/所选行",
+    ),
+    (
+        "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; plate / solid / beam section stress tables via the sub-entries and the Results CSV export; per-column filter, header sort, column visibility/order and filtered CSV/TSV export on every table; no concurrent tables",
+        "全部工况、组合（max/min，含反应谱/移动荷载项）、反应谱与移动荷载工况（max/min）的反力/位移/梁内力表 + 特征值（Sturm 校验）、振型参与质量、屈曲、影响线与追踪表；板/实体/梁截面应力表经子项与结果 CSV 导出；每表逐列筛选、表头排序、列显隐/顺序与筛选后 CSV/TSV 导出；无并发表",
+    ),
+    (
+        "steel/concrete/AISC-EC3/timber/connection/seismic result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV; PSC design tables are separate",
+        "钢/混凝土/AISC-EC3/木/连接/抗震结果表（虚拟滚动表格窗口，逐列筛选、排序、列显隐/顺序）+ 筛选/全部/所选 CSV/TSV 导出与复制所选 TSV；PSC 设计表另列",
+    ),
 ];

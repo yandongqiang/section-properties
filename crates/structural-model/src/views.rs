@@ -97,6 +97,11 @@ pub struct ProjectViews {
     /// entries are kept, an empty map is not written).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub legends: crate::result_view::Legends,
+    /// Table-window filter / sort / column preferences per table kind
+    /// (tail round G; only non-default entries are kept, an empty map
+    /// is not written, so older files load with none).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tables: crate::table_view::TablePrefsMap,
 }
 
 impl ProjectViews {
@@ -104,6 +109,7 @@ impl ProjectViews {
         self.named.is_empty()
             && self.cs.is_default()
             && self.legends.values().all(|l| l.is_default())
+            && self.tables.values().all(|t| t.is_default())
     }
 
     /// Legend of a result mode (default when never edited).
@@ -118,6 +124,21 @@ impl ProjectViews {
             self.legends.remove(key);
         } else {
             self.legends.insert(key.to_string(), l);
+        }
+    }
+
+    /// Table preferences of a table kind (default when never edited).
+    pub fn table_prefs(&self, key: &str) -> crate::table_view::TablePrefs {
+        self.tables.get(key).cloned().unwrap_or_default()
+    }
+
+    /// Store table preferences; default preferences remove the entry so
+    /// an unedited project stays byte-identical.
+    pub fn set_table_prefs(&mut self, key: &str, prefs: crate::table_view::TablePrefs) {
+        if prefs.is_default() {
+            self.tables.remove(key);
+        } else {
+            self.tables.insert(key.to_string(), prefs);
         }
     }
 
@@ -184,6 +205,12 @@ impl ProjectViews {
     pub fn sanitized(mut self) -> Self {
         self.named
             .retain(|v| v.view.is_valid() && !v.name.trim().is_empty());
+        self.tables = self
+            .tables
+            .into_iter()
+            .map(|(k, v)| (k, v.sanitized()))
+            .filter(|(k, v)| !k.trim().is_empty() && !v.is_default())
+            .collect();
         self
     }
 }

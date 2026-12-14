@@ -834,3 +834,38 @@
 {"en": "GB 50011 global checks (inter-storey drift, minimum shear coefficient, torsion indicator, rare-earthquake elastoplastic drift demand), axial compression ratio, capacity-design adjusted forces eta-c/eta-v, joint core shear (simplified), RC detailing (stirrup spacing/diameter/volume ratio, longitudinal ratios, beam compression-zone ratio), steel slenderness and plate width-thickness; all table values partial. Performance-based design, isolation/damping, masonry/timber and foundation seismic not modelled", "zh": "GB 50011 整体验算（层间位移角、最小剪重比、扭转指标、罕遇地震弹塑性位移角需求）、轴压比、强柱弱梁/强剪弱弯调整内力、节点核心区受剪（简化）、混凝土构造（箍筋间距/直径/体积配箍率、纵筋率、梁受压区高度比）、钢长细比与板件宽厚比；全部表格值 partial。性能化设计、隔震/消能、砌体/木结构与地基抗震未建模"}
 {"en": "governing ratio per member, global check rows, NG colour map, result table, CSV via design tables and markdown report", "zh": "各构件控制比值、整体验算行、NG 色图、结果表、设计表 CSV 与 Markdown 报告"}
 {"en": "Corner", "zh": "角柱"}
+{"en": "(any)", "zh": "（任意）"}
+{"en": "Clear all filters", "zh": "清除全部筛选"}
+{"en": "Clear filters", "zh": "清除筛选"}
+{"en": "Clear sort", "zh": "清除排序"}
+{"en": "Click a header to sort (Shift-click adds a key) · click a row to select", "zh": "点击表头排序（Shift+点击添加排序键）· 点击行选择"}
+{"en": "Click a header to sort · Shift-click adds a sort key · click again to reverse / clear", "zh": "点击排序 · Shift+点击添加排序键 · 再点反向 / 清除"}
+{"en": "Click rows to select them first (Ctrl-click adds)", "zh": "先点击行选择（Ctrl+点击加选）"}
+{"en": "Columns…", "zh": "列…"}
+{"en": "Contains", "zh": "包含"}
+{"en": "Copy the selected rows with the header row, tab-separated, for pasting into Excel", "zh": "复制所选行（含表头，制表符分隔，可粘贴到 Excel）"}
+{"en": "Equals", "zh": "等于"}
+{"en": "Export…", "zh": "导出…"}
+{"en": "Filter…", "zh": "筛选…"}
+{"en": "Filtered view", "zh": "筛选视图"}
+{"en": "All rows", "zh": "全部行"}
+{"en": "Selected rows", "zh": "所选行"}
+{"en": "No file dialog available — type the path instead", "zh": "无文件对话框 — 请直接输入路径"}
+{"en": "One filter per column; active filters combine with AND. Contains/Equals ignore case; Range is inclusive and matches numeric cells only. Filters apply to the displayed values and are saved with the project.", "zh": "每列一个筛选条件；生效的筛选按 AND 组合。包含/等于不区分大小写；范围含端点且只匹配数值单元格。筛选作用于显示值，并随项目保存。"}
+{"en": "Range", "zh": "范围"}
+{"en": "Reset column order", "zh": "重置列顺序"}
+{"en": "Table Columns", "zh": "表格列"}
+{"en": "Ticked columns are shown, in this order. Hidden columns are also left out of CSV/TSV export and copying. Saved with the project, per table.", "zh": "勾选的列按此顺序显示。隐藏列在 CSV/TSV 导出和复制时也一并省略。按表随项目保存。"}
+{"en": "At least one column must stay visible", "zh": "至少保留一列可见"}
+{"en": "Visible columns only, in display order, with the header row. Values are as displayed (current units and number format).", "zh": "仅可见列，按显示顺序，含表头行。数值与显示一致（当前单位与数字格式）。"}
+{"en": "(no rows match the filter — Clear filters to show all)", "zh": "（没有行符合筛选 — 清除筛选以显示全部）"}
+{"en": "contains…", "zh": "包含…"}
+{"en": "equals…", "zh": "等于…"}
+{"en": "not a number", "zh": "不是数字"}
+{"en": "CSV/TSV Excel report (displacements/reactions/beam forces/stress estimate/combination envelope/design results, UTF-8 BOM option) plus per-table filtered-view export from the Table window; no xlsx, no print pipeline", "zh": "CSV/TSV Excel 报告（位移/反力/梁内力/应力估算/组合包络/设计结果，可选 UTF-8 BOM），另可从表格窗口逐表导出筛选视图；无 xlsx、无打印管线"}
+{"en": "Material / Section tables (editable) + Element Property table, with per-column filter, sort, column visibility/order and filtered CSV/TSV export; no thickness / inelastic / scale-factor tables", "zh": "材料/截面表（可编辑）+ 单元特性表，含逐列筛选、排序、列显隐/顺序与筛选后 CSV/TSV 导出；无厚度/非弹性/比例系数表"}
+{"en": "editable node i / j, add / delete rows, undoable; filter/sort/columns/export as Node Table", "zh": "可编辑节点 i/j、增删行、可撤销；筛选/排序/列/导出同节点表"}
+{"en": "editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G)", "zh": "可编辑：单元格、增删行、可撤销；节点局部轴表在表格窗口；全部表格：逐列筛选、表头排序、列显隐/顺序、筛选后 CSV/TSV 导出（尾巴 G 轮）"}
+{"en": "extra (not a Civil NX command): displacements/reactions/beam forces/beam section + solid stresses/combination envelope/design results as CSV/TSV with UTF-8 BOM option; any Table-window table also exports its filtered view / all / selected rows", "zh": "额外项（非 Civil NX 命令）：位移/反力/梁内力/梁截面+实体应力/组合包络/设计结果 CSV/TSV（可选 UTF-8 BOM）；表格窗口任一表也可导出筛选视图/全部/所选行"}
+{"en": "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; plate / solid / beam section stress tables via the sub-entries and the Results CSV export; per-column filter, header sort, column visibility/order and filtered CSV/TSV export on every table; no concurrent tables", "zh": "全部工况、组合（max/min，含反应谱/移动荷载项）、反应谱与移动荷载工况（max/min）的反力/位移/梁内力表 + 特征值（Sturm 校验）、振型参与质量、屈曲、影响线与追踪表；板/实体/梁截面应力表经子项与结果 CSV 导出；每表逐列筛选、表头排序、列显隐/顺序与筛选后 CSV/TSV 导出；无并发表"}
+{"en": "steel/concrete/AISC-EC3/timber/connection/seismic result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV; PSC design tables are separate", "zh": "钢/混凝土/AISC-EC3/木/连接/抗震结果表（虚拟滚动表格窗口，逐列筛选、排序、列显隐/顺序）+ 筛选/全部/所选 CSV/TSV 导出与复制所选 TSV；PSC 设计表另列"}

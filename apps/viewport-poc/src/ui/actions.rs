@@ -138,6 +138,7 @@ impl ViewportApp {
             nx_placeholder: None,
             tree_tab: super::nx::panes::TreeTab::default(),
             table_kind: super::nx::panes::TableKind::default(),
+            table_ui: Default::default(),
             classic_chrome: false,
             p2: Default::default(),
             p3: Default::default(),

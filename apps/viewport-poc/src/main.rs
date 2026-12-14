@@ -173,6 +173,8 @@ struct ViewportApp {
     tree_tab: ui::nx::panes::TreeTab,
     /// Table shown in the bottom dock's Table window.
     table_kind: ui::nx::panes::TableKind,
+    /// Table filter / sort / columns / export state (tail round G).
+    table_ui: ui::nx::tables::TableUi,
     /// Show the pre-Civil-NX chrome (menu bar + module strip) instead of the
     /// Civil NX ribbon.  In-memory only.
     classic_chrome: bool,
@@ -899,6 +901,8 @@ fn main() -> eframe::Result {
             ui::nx::batch::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::results_view::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::tables::apply_demo(&mut app);
             // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and
             // opens the node table — large-table / virtualisation checks and the
             // frame-time probe (`SP_FRAMETIME=1`); also in release builds.

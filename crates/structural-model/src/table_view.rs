@@ -1,0 +1,926 @@
+//! Table-window view state (tail round G, 2026-12): per-table-kind
+//! **column filters, sorting, column visibility / order** and the
+//! filtered-view CSV/TSV export, GUI-free so the logic is unit-tested
+//! without egui.
+//!
+//! The Table window shows 73 table kinds as plain string tables
+//! (header + rows).  This module operates on that shape only:
+//!
+//! * [`TablePrefs`] is what is persisted per table kind in the project
+//!   file (inside the `"views"` block, see [`crate::views::ProjectViews`];
+//!   additive, defaults are not written, older files load with none).
+//!   Columns are identified by **index** within the kind's header —
+//!   headers carry unit suffixes that change with the unit system, the
+//!   index does not.  Out-of-range indices (a table that lost a column
+//!   in a later version) are ignored when applied, never an error.
+//! * [`apply_view`] filters then sorts **row indices**; the caller keeps
+//!   drawing only the visible window of the virtualised table, so a
+//!   10 000-row table costs one filter/sort pass over indices, not
+//!   widgets.  Sorting is stable and numeric-aware.
+//! * [`export_text`] renders a chosen subset (filtered view / all rows /
+//!   selected rows) through the existing
+//!   [`crate::results_export::render_table`] writer (CSV/TSV, optional
+//!   UTF-8 BOM), restricted to the visible columns in display order.
+//!
+//! Honest limits (partial): filter/sort work on the **displayed strings**
+//! (already rounded to the table's number format and converted to the
+//! display units), not on the underlying `f64` values — a range bound
+//! between two displayed values behaves exactly as the displayed values
+//! suggest, which is what the user sees.  Civil NX's exact filter dialog
+//! layout is not documented in the sources available here, so the dialog
+//! shape is a GUI choice.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::results_export::{Delimiter, ResultTable, render_table};
+
+/// How one column filter matches a cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterMode {
+    /// Case-insensitive substring (text columns).
+    #[default]
+    Contains,
+    /// Case-insensitive exact match (enum-like columns; the GUI offers
+    /// the distinct values as a dropdown).
+    Equals,
+    /// Inclusive numeric range; either bound may be left empty.
+    /// Non-numeric cells never match an active range.
+    Range,
+}
+
+impl FilterMode {
+    pub const ALL: [FilterMode; 3] = [FilterMode::Contains, FilterMode::Equals, FilterMode::Range];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            FilterMode::Contains => "Contains",
+            FilterMode::Equals => "Equals",
+            FilterMode::Range => "Range",
+        }
+    }
+}
+
+/// One column's filter.  The editor strings are persisted verbatim so a
+/// half-typed bound survives save/load exactly as typed; parsing happens
+/// when the filter is applied.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColumnFilter {
+    /// Column index within the table kind's header.
+    pub column: usize,
+    pub mode: FilterMode,
+    /// Contains / Equals needle.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Range lower bound as typed (empty = unbounded).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub min: String,
+    /// Range upper bound as typed (empty = unbounded).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub max: String,
+}
+
+impl ColumnFilter {
+    pub fn new(column: usize) -> Self {
+        ColumnFilter {
+            column,
+            ..Default::default()
+        }
+    }
+
+    /// Whether this filter actually restricts rows.  A range whose
+    /// bounds are both empty (or unparsable) is inactive — the GUI
+    /// flags unparsable bounds instead of silently matching nothing.
+    pub fn is_active(&self) -> bool {
+        match self.mode {
+            FilterMode::Contains | FilterMode::Equals => !self.text.trim().is_empty(),
+            FilterMode::Range => self.bounds().0.is_some() || self.bounds().1.is_some(),
+        }
+    }
+
+    /// Parsed `(min, max)`; empty or unparsable text → `None` on that
+    /// side.  A reversed range is swapped, so `5 … 1` still means the
+    /// interval between them rather than the empty set.
+    pub fn bounds(&self) -> (Option<f64>, Option<f64>) {
+        let lo = parse_num(&self.min);
+        let hi = parse_num(&self.max);
+        match (lo, hi) {
+            (Some(a), Some(b)) if a > b => (Some(b), Some(a)),
+            _ => (lo, hi),
+        }
+    }
+
+    /// A bound was typed but does not parse as a number.
+    pub fn has_invalid_bound(&self) -> bool {
+        self.mode == FilterMode::Range
+            && ((!self.min.trim().is_empty() && parse_num(&self.min).is_none())
+                || (!self.max.trim().is_empty() && parse_num(&self.max).is_none()))
+    }
+
+    /// Does `cell` pass this filter?  Inactive filters pass everything.
+    pub fn matches(&self, cell: &str) -> bool {
+        if !self.is_active() {
+            return true;
+        }
+        match self.mode {
+            FilterMode::Contains => cell
+                .to_lowercase()
+                .contains(&self.text.trim().to_lowercase()),
+            FilterMode::Equals => cell.trim().eq_ignore_ascii_case(self.text.trim()),
+            FilterMode::Range => {
+                let Some(v) = parse_num(cell) else {
+                    return false;
+                };
+                let (lo, hi) = self.bounds();
+                lo.is_none_or(|a| v >= a) && hi.is_none_or(|b| v <= b)
+            }
+        }
+    }
+}
+
+/// One sort key; keys apply in order (first = primary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SortKey {
+    pub column: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub descending: bool,
+}
+
+/// Persisted view preferences of one table kind.  The default (no
+/// filter, no sort, all columns visible in natural order) is not
+/// written to the project file.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TablePrefs {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<ColumnFilter>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sort: Vec<SortKey>,
+    /// Hidden column indices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<usize>,
+    /// Display order of columns (a permutation prefix; columns missing
+    /// from the list keep their natural place after the listed ones).
+    /// Empty = natural order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<usize>,
+}
+
+impl TablePrefs {
+    pub fn is_default(&self) -> bool {
+        self.filters
+            .iter()
+            .all(|f| !f.is_active() && !f.has_invalid_bound())
+            && self.sort.is_empty()
+            && self.hidden.is_empty()
+            && self.order.is_empty()
+    }
+
+    /// Number of filters that actually restrict rows.
+    pub fn active_filters(&self) -> usize {
+        self.filters.iter().filter(|f| f.is_active()).count()
+    }
+
+    /// The filter of `column`, if one was ever edited.
+    pub fn filter(&self, column: usize) -> Option<&ColumnFilter> {
+        self.filters.iter().find(|f| f.column == column)
+    }
+
+    /// Mutable filter of `column`, created (inactive) on first edit.
+    pub fn filter_mut(&mut self, column: usize) -> &mut ColumnFilter {
+        if let Some(i) = self.filters.iter().position(|f| f.column == column) {
+            &mut self.filters[i]
+        } else {
+            self.filters.push(ColumnFilter::new(column));
+            self.filters.last_mut().unwrap()
+        }
+    }
+
+    /// Drop every filter (sort and columns are kept).
+    pub fn clear_filters(&mut self) {
+        self.filters.clear();
+    }
+
+    /// Header-click sorting: plain click makes `column` the only key
+    /// (ascending → descending → off); Shift-click appends / flips /
+    /// removes it as a secondary key, keeping the other keys.
+    pub fn click_sort(&mut self, column: usize, additive: bool) {
+        let existing = self.sort.iter().position(|k| k.column == column);
+        if !additive {
+            match existing {
+                Some(i) if self.sort.len() == 1 && !self.sort[i].descending => {
+                    self.sort[i].descending = true;
+                }
+                Some(_) if self.sort.len() == 1 => self.sort.clear(),
+                _ => {
+                    self.sort = vec![SortKey {
+                        column,
+                        descending: false,
+                    }]
+                }
+            }
+            return;
+        }
+        match existing {
+            None => self.sort.push(SortKey {
+                column,
+                descending: false,
+            }),
+            Some(i) if !self.sort[i].descending => self.sort[i].descending = true,
+            Some(i) => {
+                self.sort.remove(i);
+            }
+        }
+    }
+
+    /// `(priority, descending)` of `column` in the sort, 1-based.
+    pub fn sort_state(&self, column: usize) -> Option<(usize, bool)> {
+        self.sort
+            .iter()
+            .position(|k| k.column == column)
+            .map(|i| (i + 1, self.sort[i].descending))
+    }
+
+    /// Visible columns of an `n_cols`-column table, in display order.
+    /// Never empty for `n_cols > 0`: hiding everything falls back to
+    /// showing all columns (the GUI also refuses to hide the last one).
+    pub fn visible_columns(&self, n_cols: usize) -> Vec<usize> {
+        let mut cols: Vec<usize> = Vec::with_capacity(n_cols);
+        for &c in &self.order {
+            if c < n_cols && !cols.contains(&c) {
+                cols.push(c);
+            }
+        }
+        for c in 0..n_cols {
+            if !cols.contains(&c) {
+                cols.push(c);
+            }
+        }
+        let visible: Vec<usize> = cols
+            .into_iter()
+            .filter(|c| !self.hidden.contains(c))
+            .collect();
+        if visible.is_empty() && n_cols > 0 {
+            (0..n_cols).collect()
+        } else {
+            visible
+        }
+    }
+
+    pub fn is_hidden(&self, column: usize) -> bool {
+        self.hidden.contains(&column)
+    }
+
+    pub fn set_hidden(&mut self, column: usize, hidden: bool) {
+        if hidden {
+            if !self.hidden.contains(&column) {
+                self.hidden.push(column);
+            }
+        } else {
+            self.hidden.retain(|&c| c != column);
+        }
+    }
+
+    /// Move `column` one step in the display order of an `n_cols` table
+    /// (`delta` = −1 / +1); materialises the full order first so the
+    /// move is relative to what is on screen, hidden columns included.
+    pub fn move_column(&mut self, column: usize, delta: isize, n_cols: usize) {
+        let mut cols: Vec<usize> = Vec::with_capacity(n_cols);
+        for &c in &self.order {
+            if c < n_cols && !cols.contains(&c) {
+                cols.push(c);
+            }
+        }
+        for c in 0..n_cols {
+            if !cols.contains(&c) {
+                cols.push(c);
+            }
+        }
+        let Some(i) = cols.iter().position(|&c| c == column) else {
+            return;
+        };
+        let j = i as isize + delta;
+        if j < 0 || j as usize >= cols.len() {
+            return;
+        }
+        cols.swap(i, j as usize);
+        self.order = if cols.iter().copied().eq(0..n_cols) {
+            Vec::new()
+        } else {
+            cols
+        };
+    }
+
+    /// Back to natural order with every column visible.
+    pub fn reset_columns(&mut self) {
+        self.hidden.clear();
+        self.order.clear();
+    }
+
+    /// Drop nonsense from a hand-edited project file: duplicate /
+    /// inactive-but-empty filters, duplicate sort keys, duplicate
+    /// hidden/order entries, absurd list lengths.
+    pub fn sanitized(mut self) -> Self {
+        let mut seen = Vec::new();
+        self.filters.retain(|f| {
+            let keep = f.column < 512
+                && !seen.contains(&f.column)
+                && (f.is_active()
+                    || f.has_invalid_bound()
+                    || f.mode != FilterMode::Contains
+                    || !f.text.trim().is_empty());
+            if keep {
+                seen.push(f.column);
+            }
+            keep
+        });
+        let mut seen = Vec::new();
+        self.sort.retain(|k| {
+            let keep = k.column < 512 && !seen.contains(&k.column);
+            if keep {
+                seen.push(k.column);
+            }
+            keep
+        });
+        self.sort.truncate(8);
+        for list in [&mut self.hidden, &mut self.order] {
+            let mut seen = Vec::new();
+            list.retain(|&c| {
+                let keep = c < 512 && !seen.contains(&c);
+                if keep {
+                    seen.push(c);
+                }
+                keep
+            });
+            list.truncate(512);
+        }
+        self
+    }
+}
+
+/// Per-table-kind preferences of a project, keyed by the table kind's
+/// stable key (the GUI's `TableKind::key`).  Only non-default entries
+/// are kept.
+pub type TablePrefsMap = BTreeMap<String, TablePrefs>;
+
+/// Parse a displayed cell / typed bound as a number.  Accepts plain
+/// decimals and scientific notation (the table number format), a
+/// leading `+`, and thousands separators; rejects anything else
+/// (`-`, `OK`, `1.5×DL`, empty).
+pub fn parse_num(s: &str) -> Option<f64> {
+    let t = s.trim().replace(',', "");
+    if t.is_empty() {
+        return None;
+    }
+    let v: f64 = t.parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+/// Numeric-aware cell comparison: two numbers compare by value, a
+/// number sorts before text, text compares case-insensitively, empty
+/// cells sort last in ascending order.
+pub fn compare_cells(a: &str, b: &str) -> Ordering {
+    let (a, b) = (a.trim(), b.trim());
+    match (a.is_empty(), b.is_empty()) {
+        (true, true) => return Ordering::Equal,
+        (true, false) => return Ordering::Greater,
+        (false, true) => return Ordering::Less,
+        (false, false) => {}
+    }
+    match (parse_num(a), parse_num(b)) {
+        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => a.to_lowercase().cmp(&b.to_lowercase()),
+    }
+}
+
+/// Row indices of `rows` after applying `prefs`: every active filter
+/// must pass (AND), then a **stable** multi-key sort.  Filters / sort
+/// keys pointing past the row width are ignored.
+pub fn apply_view(rows: &[Vec<String>], prefs: &TablePrefs) -> Vec<usize> {
+    // Pre-compile the active filters (lower-cased needle, parsed
+    // bounds) so the per-row pass does no repeated work.
+    struct Compiled<'a> {
+        f: &'a ColumnFilter,
+        needle: String,
+        bounds: (Option<f64>, Option<f64>),
+    }
+    let active: Vec<Compiled> = prefs
+        .filters
+        .iter()
+        .filter(|f| f.is_active())
+        .map(|f| Compiled {
+            f,
+            needle: f.text.trim().to_lowercase(),
+            bounds: f.bounds(),
+        })
+        .collect();
+    let mut idx: Vec<usize> = (0..rows.len())
+        .filter(|&r| {
+            active.iter().all(|c| {
+                let Some(cell) = rows[r].get(c.f.column) else {
+                    return false;
+                };
+                match c.f.mode {
+                    FilterMode::Contains => cell.to_lowercase().contains(&c.needle),
+                    FilterMode::Equals => cell.trim().eq_ignore_ascii_case(&c.needle),
+                    FilterMode::Range => parse_num(cell).is_some_and(|v| {
+                        c.bounds.0.is_none_or(|a| v >= a) && c.bounds.1.is_none_or(|b| v <= b)
+                    }),
+                }
+            })
+        })
+        .collect();
+    if !prefs.sort.is_empty() {
+        // Stable sort: equal keys keep the original row order, which is
+        // what makes multi-key-by-repeated-single-sort predictable too.
+        idx.sort_by(|&a, &b| {
+            for key in &prefs.sort {
+                let ca = rows[a].get(key.column).map_or("", String::as_str);
+                let cb = rows[b].get(key.column).map_or("", String::as_str);
+                let ord = compare_cells(ca, cb);
+                if ord != Ordering::Equal {
+                    return if key.descending { ord.reverse() } else { ord };
+                }
+            }
+            Ordering::Equal
+        });
+    }
+    idx
+}
+
+/// Distinct values of a column, sorted numeric-aware, for the Equals
+/// dropdown.  Returns `None` when there are more than `limit` distinct
+/// non-empty values (not an enum-like column).
+pub fn distinct_values(rows: &[Vec<String>], column: usize, limit: usize) -> Option<Vec<String>> {
+    let mut vals: Vec<String> = Vec::new();
+    for row in rows {
+        let Some(cell) = row.get(column) else {
+            continue;
+        };
+        let cell = cell.trim();
+        if cell.is_empty() || vals.iter().any(|v| v.eq_ignore_ascii_case(cell)) {
+            continue;
+        }
+        vals.push(cell.to_string());
+        if vals.len() > limit {
+            return None;
+        }
+    }
+    vals.sort_by(|a, b| compare_cells(a, b));
+    Some(vals)
+}
+
+/// Whether a column looks numeric (every non-empty cell parses, and at
+/// least one does) — the filter dialog defaults such columns to Range.
+pub fn column_is_numeric(rows: &[Vec<String>], column: usize) -> bool {
+    let mut any = false;
+    for row in rows {
+        let Some(cell) = row.get(column) else {
+            continue;
+        };
+        if cell.trim().is_empty() {
+            continue;
+        }
+        if parse_num(cell).is_none() {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// Which rows an export / copy contains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportScope {
+    /// The filtered + sorted view currently on screen.
+    #[default]
+    Filtered,
+    /// Every row, in the table's natural order (filters ignored;
+    /// column visibility / order still apply).
+    All,
+    /// The selected rows (view order first, then selected rows the
+    /// filter hides, in original order).
+    Selected,
+}
+
+impl ExportScope {
+    pub const ALL: [ExportScope; 3] = [
+        ExportScope::Filtered,
+        ExportScope::All,
+        ExportScope::Selected,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            ExportScope::Filtered => "Filtered view",
+            ExportScope::All => "All rows",
+            ExportScope::Selected => "Selected rows",
+        }
+    }
+}
+
+/// Render `header` + the chosen rows of `rows` as CSV/TSV through the
+/// existing results writer.  `view` is the [`apply_view`] result,
+/// `selected` the selected original row indices.  Only visible columns
+/// are written, in display order; the header row is always included
+/// (also for clipboard TSV, so a paste into Excel keeps its headings).
+#[allow(clippy::too_many_arguments)]
+pub fn export_text(
+    title: &str,
+    header: &[String],
+    rows: &[Vec<String>],
+    prefs: &TablePrefs,
+    view: &[usize],
+    selected: &[usize],
+    scope: ExportScope,
+    delim: Delimiter,
+    bom: bool,
+) -> String {
+    let cols = prefs.visible_columns(header.len());
+    let pick: Vec<usize> = match scope {
+        ExportScope::Filtered => view.to_vec(),
+        ExportScope::All => (0..rows.len()).collect(),
+        ExportScope::Selected => {
+            // Selected rows in view order first, then any selected rows
+            // the filter currently hides (selection survives filtering,
+            // so exporting it must not silently drop rows).
+            let mut pick: Vec<usize> = view
+                .iter()
+                .copied()
+                .filter(|r| selected.contains(r))
+                .collect();
+            for &r in selected {
+                if r < rows.len() && !pick.contains(&r) {
+                    pick.push(r);
+                }
+            }
+            pick
+        }
+    };
+    let table = ResultTable {
+        title: title.to_string(),
+        header: cols
+            .iter()
+            .map(|&c| header.get(c).cloned().unwrap_or_default())
+            .collect(),
+        rows: pick
+            .iter()
+            .filter_map(|&r| rows.get(r))
+            .map(|row| {
+                cols.iter()
+                    .map(|&c| row.get(c).cloned().unwrap_or_default())
+                    .collect()
+            })
+            .collect(),
+    };
+    render_table(&table, delim, bom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn rows(data: &[&[&str]]) -> Vec<Vec<String>> {
+        data.iter()
+            .map(|r| r.iter().map(|s| s.to_string()).collect())
+            .collect()
+    }
+
+    fn sample() -> Vec<Vec<String>> {
+        rows(&[
+            &["1", "BEAM", "0", "10.5", "OK"],
+            &["2", "TRUSS", "3", "-2", "NG"],
+            &["10", "BEAM", "3", "7.25", "OK"],
+            &["3", "beam", "6", "1e2", "ok"],
+            &["4", "PLATE", "", "abc", ""],
+        ])
+    }
+
+    fn filter(column: usize, mode: FilterMode, text: &str) -> ColumnFilter {
+        ColumnFilter {
+            column,
+            mode,
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn text_contains_and_enum_equals() {
+        let r = sample();
+        let mut p = TablePrefs::default();
+        p.filters.push(filter(1, FilterMode::Contains, "bea"));
+        assert_eq!(apply_view(&r, &p), vec![0, 2, 3]);
+        p.filters = vec![filter(4, FilterMode::Equals, "OK")];
+        assert_eq!(apply_view(&r, &p), vec![0, 2, 3]);
+        // Equals is exact, not a substring.
+        p.filters = vec![filter(4, FilterMode::Equals, "O")];
+        assert!(apply_view(&r, &p).is_empty());
+        // Empty needle is inactive.
+        p.filters = vec![filter(1, FilterMode::Contains, "  ")];
+        assert_eq!(apply_view(&r, &p).len(), 5);
+    }
+
+    #[test]
+    fn numeric_range_inclusive_and_reversed() {
+        let r = sample();
+        let mut p = TablePrefs::default();
+        let mut f = filter(3, FilterMode::Range, "");
+        f.min = "7.25".into();
+        f.max = "10.5".into();
+        p.filters.push(f);
+        assert_eq!(apply_view(&r, &p), vec![0, 2]);
+        // Reversed bounds mean the same interval; non-numeric excluded.
+        p.filters[0].min = "200".into();
+        p.filters[0].max = "-2".into();
+        assert_eq!(apply_view(&r, &p), vec![0, 1, 2, 3]);
+        // One-sided.
+        p.filters[0].min = String::new();
+        p.filters[0].max = "0".into();
+        assert_eq!(apply_view(&r, &p), vec![1]);
+        // Unparsable bound: inactive + flagged, not "match nothing".
+        p.filters[0].max = "soon".into();
+        assert!(!p.filters[0].is_active() && p.filters[0].has_invalid_bound());
+        assert_eq!(apply_view(&r, &p).len(), 5);
+    }
+
+    #[test]
+    fn combined_filters_are_and() {
+        let r = sample();
+        let mut p = TablePrefs::default();
+        p.filters.push(filter(1, FilterMode::Contains, "beam"));
+        let mut f = filter(3, FilterMode::Range, "");
+        f.min = "50".into();
+        p.filters.push(f);
+        p.filters.push(filter(4, FilterMode::Equals, "ok"));
+        assert_eq!(apply_view(&r, &p), vec![3]);
+        assert_eq!(p.active_filters(), 3);
+        p.clear_filters();
+        assert_eq!(apply_view(&r, &p).len(), 5);
+    }
+
+    #[test]
+    fn sort_numeric_aware_stable_multi_key() {
+        let r = sample();
+        let mut p = TablePrefs::default();
+        // IDs 1, 2, 10, 3, 4 sort numerically, not lexicographically.
+        p.sort.push(SortKey {
+            column: 0,
+            descending: false,
+        });
+        assert_eq!(apply_view(&r, &p), vec![0, 1, 3, 4, 2]);
+        // Multi-key: type asc, then value desc; equal keys keep input
+        // order (stability): BEAM rows 0 (10.5), 2 (7.25), 3 (100).
+        p.sort = vec![
+            SortKey {
+                column: 1,
+                descending: false,
+            },
+            SortKey {
+                column: 3,
+                descending: true,
+            },
+        ];
+        assert_eq!(apply_view(&r, &p), vec![3, 0, 2, 4, 1]);
+        // Stability alone: sorting by the OK/NG column keeps the
+        // original order inside each group.
+        p.sort = vec![SortKey {
+            column: 4,
+            descending: false,
+        }];
+        let v = apply_view(&r, &p);
+        assert_eq!(v, vec![1, 0, 2, 3, 4], "NG < OK, empty last");
+    }
+
+    #[test]
+    fn header_click_sort_cycles() {
+        let mut p = TablePrefs::default();
+        p.click_sort(2, false);
+        assert_eq!(p.sort_state(2), Some((1, false)));
+        p.click_sort(2, false);
+        assert_eq!(p.sort_state(2), Some((1, true)));
+        p.click_sort(2, false);
+        assert!(p.sort.is_empty());
+        // Shift-click builds multi-key and cycles only that key.
+        p.click_sort(1, false);
+        p.click_sort(3, true);
+        assert_eq!(p.sort_state(1), Some((1, false)));
+        assert_eq!(p.sort_state(3), Some((2, false)));
+        p.click_sort(3, true);
+        assert_eq!(p.sort_state(3), Some((2, true)));
+        p.click_sort(3, true);
+        assert_eq!(p.sort_state(3), None);
+        assert_eq!(p.sort_state(1), Some((1, false)));
+        // Plain click elsewhere replaces the multi-key sort.
+        p.click_sort(0, false);
+        assert_eq!(p.sort.len(), 1);
+    }
+
+    #[test]
+    fn columns_visibility_order_reset() {
+        let mut p = TablePrefs::default();
+        assert_eq!(p.visible_columns(4), vec![0, 1, 2, 3]);
+        p.set_hidden(1, true);
+        p.move_column(3, -1, 4);
+        assert_eq!(p.visible_columns(4), vec![0, 3, 2]);
+        assert_eq!(p.order, vec![0, 1, 3, 2]);
+        p.move_column(0, -1, 4); // already first: no-op
+        assert_eq!(p.order, vec![0, 1, 3, 2]);
+        p.reset_columns();
+        assert!(p.is_default());
+        // Hiding everything falls back to all columns.
+        p.hidden = vec![0, 1, 2, 3];
+        assert_eq!(p.visible_columns(4), vec![0, 1, 2, 3]);
+        // Stale indices from a wider table are ignored.
+        p.hidden = vec![9];
+        p.order = vec![9, 2];
+        assert_eq!(p.visible_columns(4), vec![2, 0, 1, 3]);
+    }
+
+    #[test]
+    fn distinct_and_numeric_detection() {
+        let r = sample();
+        assert_eq!(
+            distinct_values(&r, 4, 30).unwrap(),
+            vec!["NG".to_string(), "OK".to_string()]
+        );
+        assert!(distinct_values(&r, 0, 3).is_none());
+        assert!(column_is_numeric(&r, 0));
+        assert!(!column_is_numeric(&r, 3)); // "abc"
+        assert!(!column_is_numeric(&r, 1));
+    }
+
+    #[test]
+    fn export_filtered_all_selected_csv_tsv_bom() {
+        let header: Vec<String> = ["ID", "Type", "Note"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let r = rows(&[
+            &["1", "BEAM", "a,b"],
+            &["2", "TRUSS", "x"],
+            &["3", "BEAM", "y"],
+        ]);
+        let mut p = TablePrefs::default();
+        p.filters.push(filter(1, FilterMode::Equals, "BEAM"));
+        p.set_hidden(2, true);
+        let view = apply_view(&r, &p);
+        let csv = export_text(
+            "T",
+            &header,
+            &r,
+            &p,
+            &view,
+            &[2],
+            ExportScope::Filtered,
+            Delimiter::Comma,
+            true,
+        );
+        assert_eq!(csv, "\u{feff}ID,Type\n1,BEAM\n3,BEAM\n");
+        let all = export_text(
+            "T",
+            &header,
+            &r,
+            &p,
+            &view,
+            &[2],
+            ExportScope::All,
+            Delimiter::Comma,
+            false,
+        );
+        assert_eq!(all, "ID,Type\n1,BEAM\n2,TRUSS\n3,BEAM\n");
+        // Selected rows as TSV (clipboard shape), header included.
+        let tsv = export_text(
+            "T",
+            &header,
+            &r,
+            &p,
+            &view,
+            &[2, 0],
+            ExportScope::Selected,
+            Delimiter::Tab,
+            false,
+        );
+        assert_eq!(tsv, "ID\tType\n1\tBEAM\n3\tBEAM\n");
+        // A selected row hidden by the filter is still exported.
+        let tsv = export_text(
+            "T",
+            &header,
+            &r,
+            &p,
+            &view,
+            &[1],
+            ExportScope::Selected,
+            Delimiter::Tab,
+            false,
+        );
+        assert_eq!(tsv, "ID\tType\n2\tTRUSS\n");
+        // Quoting survives when the hidden column is shown again.
+        p.reset_columns();
+        let view = apply_view(&r, &p);
+        let csv = export_text(
+            "T",
+            &header,
+            &r,
+            &p,
+            &view,
+            &[],
+            ExportScope::Filtered,
+            Delimiter::Comma,
+            false,
+        );
+        assert!(csv.contains("\"a,b\""), "{csv}");
+    }
+
+    #[test]
+    fn prefs_serde_round_trip_and_sanitize() {
+        let mut p = TablePrefs::default();
+        let mut f = filter(3, FilterMode::Range, "");
+        f.min = "-1.5".into();
+        p.filters.push(f);
+        p.filters.push(filter(1, FilterMode::Equals, "BEAM"));
+        p.sort.push(SortKey {
+            column: 3,
+            descending: true,
+        });
+        p.hidden = vec![2];
+        p.order = vec![0, 3, 1, 2];
+        let json = serde_json::to_string(&p).unwrap();
+        let back: TablePrefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, p);
+        // Default prefs serialise to an empty object.
+        assert_eq!(serde_json::to_string(&TablePrefs::default()).unwrap(), "{}");
+        // Hand-edited nonsense is dropped, the rest kept.
+        let bad: TablePrefs = serde_json::from_str::<TablePrefs>(
+            r#"{"filters":[{"column":1,"mode":"equals","text":"BEAM"},
+                            {"column":1,"mode":"contains","text":"x"},
+                            {"column":2,"mode":"contains","text":""}],
+                "sort":[{"column":1},{"column":1,"descending":true}],
+                "hidden":[2,2,9999],"order":[3,3,1]}"#,
+        )
+        .unwrap()
+        .sanitized();
+        assert_eq!(bad.filters.len(), 1);
+        assert_eq!(bad.sort.len(), 1);
+        assert_eq!(bad.hidden, vec![2]);
+        assert_eq!(bad.order, vec![3, 1]);
+    }
+
+    /// Perf sanity: 10 000 rows × 8 columns, two filters + two sort
+    /// keys.  The bound is deliberately generous (debug build, shared
+    /// CI CPU); the measured time is printed for the round report.
+    #[test]
+    fn perf_10k_rows_filter_sort() {
+        let kinds = ["BEAM", "TRUSS", "PLATE", "CABLE"];
+        let r: Vec<Vec<String>> = (0..10_000)
+            .map(|i| {
+                vec![
+                    i.to_string(),
+                    kinds[i % 4].to_string(),
+                    format!("{}", (i * 37 % 1000) as f64 / 10.0),
+                    format!("{}", (i * 91 % 500) as f64 - 250.0),
+                    if i % 7 == 0 { "NG" } else { "OK" }.to_string(),
+                    format!("CS{}", i % 12),
+                    format!("{}", i % 97),
+                    format!("{:.4e}", i as f64 * 1234.5),
+                ]
+            })
+            .collect();
+        let mut p = TablePrefs::default();
+        p.filters.push(filter(1, FilterMode::Equals, "BEAM"));
+        let mut f = filter(3, FilterMode::Range, "");
+        f.min = "-100".into();
+        f.max = "100".into();
+        p.filters.push(f);
+        p.sort = vec![
+            SortKey {
+                column: 2,
+                descending: true,
+            },
+            SortKey {
+                column: 0,
+                descending: false,
+            },
+        ];
+        let t0 = Instant::now();
+        let view = apply_view(&r, &p);
+        let dt = t0.elapsed();
+        eprintln!(
+            "table_view 10k rows filter+sort: {:?} ({} rows kept)",
+            dt,
+            view.len()
+        );
+        assert!(!view.is_empty() && view.len() < 10_000);
+        assert!(dt.as_secs() < 5, "10k filter+sort took {dt:?}");
+        // Sorted descending by column 2.
+        let vals: Vec<f64> = view.iter().map(|&i| parse_num(&r[i][2]).unwrap()).collect();
+        assert!(vals.windows(2).all(|w| w[0] >= w[1]));
+    }
+}
