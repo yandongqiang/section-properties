@@ -209,6 +209,7 @@ pub enum Command {
     SteelIntl(super::nx::steel_intl::SteelIntlTool),
     Timber(super::nx::timber::TimberTool),
     Seismic(super::nx::seismic::SeismicTool),
+    Composite(super::nx::composite::CompositeTool),
     Connections(super::nx::connections::ConnTool),
     /// Import/export, results output, MCT shell (import/export round).
     Io(super::nx::io::IoTool),
@@ -294,7 +295,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 248] = [
+    pub const ALL: [Command; 253] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -454,6 +455,11 @@ impl Command {
         Command::Seismic(super::nx::seismic::SeismicTool::MemberParams),
         Command::Seismic(super::nx::seismic::SeismicTool::Combinations),
         Command::Seismic(super::nx::seismic::SeismicTool::Perform),
+        Command::Composite(super::nx::composite::CompositeTool::Parameters),
+        Command::Composite(super::nx::composite::CompositeTool::Sections),
+        Command::Composite(super::nx::composite::CompositeTool::Members),
+        Command::Composite(super::nx::composite::CompositeTool::Combinations),
+        Command::Composite(super::nx::composite::CompositeTool::Perform),
         Command::Connections(super::nx::connections::ConnTool::Parameters),
         Command::Connections(super::nx::connections::ConnTool::Definitions),
         Command::Connections(super::nx::connections::ConnTool::Combinations),
@@ -619,6 +625,7 @@ impl Command {
             Command::SteelIntl(t) => format!("steel_intl_design.{}", slug(t.label())),
             Command::Timber(t) => format!("timber_design.{}", slug(t.label())),
             Command::Seismic(t) => format!("seismic_design.{}", slug(t.label())),
+            Command::Composite(t) => format!("composite_design.{}", slug(t.label())),
             Command::Connections(t) => format!("connection_design.{}", slug(t.label())),
             Command::Io(t) => format!("io.{}", slug(t.label())),
             Command::AnalysisRound(t) => format!("analysis.{}", slug(t.label())),
@@ -727,6 +734,7 @@ impl Command {
             Command::SteelIntl(t) => t.label().into(),
             Command::Timber(t) => t.label().into(),
             Command::Seismic(t) => t.label().into(),
+            Command::Composite(t) => t.label().into(),
             Command::Connections(t) => t.label().into(),
             Command::Io(t) => t.label().into(),
             Command::AnalysisRound(t) => t.label().into(),
@@ -822,6 +830,7 @@ impl Command {
             | Command::SteelIntl(_)
             | Command::Timber(_)
             | Command::Seismic(_)
+            | Command::Composite(_)
             | Command::Connections(_)
             | Command::Io(_)
             | Command::AnalysisRound(_)
@@ -1124,6 +1133,7 @@ impl ViewportApp {
             Command::SteelIntl(t) => self.open_steel_intl_tool(t),
             Command::Timber(t) => self.open_timber_tool(t),
             Command::Seismic(t) => self.open_seismic_tool(t),
+            Command::Composite(t) => self.open_composite_tool(t),
             Command::Connections(t) => self.open_connection_tool(t),
             Command::Io(t) => self.open_io_tool(t),
             Command::AnalysisRound(t) => self.open_analysis_tool(t),

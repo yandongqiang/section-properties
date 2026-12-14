@@ -153,6 +153,7 @@ impl ViewportApp {
             steel_intl: Default::default(),
             timber: Default::default(),
             seismic: Default::default(),
+            composite: Default::default(),
             connections: Default::default(),
             io: Default::default(),
             analysis_round: Default::default(),

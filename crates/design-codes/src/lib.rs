@@ -17,11 +17,13 @@
 //! | [`gb50011`] | GB 50011-2010 seismic parameters, grade, global/capacity/detailing checks (partial values) |
 //! | [`timber`] | GB 50005-2017 + EN 1995-1-1 timber member checks |
 //! | [`connections`] | GB 50017-2017 Ch. 11 + AISC 360 Ch. J connection checks |
+//! | [`composite`] | JTG/T D64-01 / GB 50917 style steel–concrete composite bridge girder checks (transformed section, staged stresses, plastic capacity, studs; all coefficients partial) |
 //!
 //! Every code value carries a default (the code value) and a verification
 //! status; the app exposes each one for editing.
 
 pub mod aisc360;
+pub mod composite;
 pub mod connections;
 pub mod en1993;
 pub mod gb50010;
