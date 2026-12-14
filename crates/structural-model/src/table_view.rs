@@ -22,13 +22,18 @@
 //!   [`crate::results_export::render_table`] writer (CSV/TSV, optional
 //!   UTF-8 BOM), restricted to the visible columns in display order.
 //!
-//! Honest limits (partial): filter/sort work on the **displayed strings**
-//! (already rounded to the table's number format and converted to the
-//! display units), not on the underlying `f64` values — a range bound
-//! between two displayed values behaves exactly as the displayed values
-//! suggest, which is what the user sees.  Civil NX's exact filter dialog
-//! layout is not documented in the sources available here, so the dialog
-//! shape is a GUI choice.
+//! Quick-wins round: a per-table **raw-values toggle**
+//! ([`TablePrefs::raw_values`], default off = the displayed strings, so
+//! existing projects behave as before).  When on and the caller supplies
+//! the unrounded `f64` behind each cell ([`apply_view_with_raw`], in
+//! display units), Range filters and sorting use those values — a bound
+//! between two displayed (rounded) values then separates rows the
+//! display cannot.  Cells / tables without raw values fall back to the
+//! displayed string, and the filter dialog labels that fallback
+//! (partial: only the tables whose builders supply raw values benefit;
+//! Contains/Equals always match the displayed text).  Civil NX's exact
+//! filter dialog layout is not documented in the sources available here,
+//! so the dialog shape is a GUI choice.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -168,6 +173,12 @@ pub struct TablePrefs {
     /// Empty = natural order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<usize>,
+    /// Filter / sort by the unrounded raw `f64` values where the table
+    /// supplies them (quick-wins round).  Default `false` = the
+    /// displayed strings, the pre-existing behaviour; not written when
+    /// off, so older files load with it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raw_values: bool,
 }
 
 impl TablePrefs {
@@ -178,6 +189,7 @@ impl TablePrefs {
             && self.sort.is_empty()
             && self.hidden.is_empty()
             && self.order.is_empty()
+            && !self.raw_values
     }
 
     /// Number of filters that actually restrict rows.
@@ -399,10 +411,44 @@ pub fn compare_cells(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// Unrounded numeric value behind each displayed cell, row-major like
+/// `rows` (`None` = text cell / no raw value).  Values are in the
+/// **display units** of the table, so typed Range bounds mean the same
+/// thing with the toggle on or off — only the rounding differs.
+pub type RawRows = Vec<Vec<Option<f64>>>;
+
 /// Row indices of `rows` after applying `prefs`: every active filter
 /// must pass (AND), then a **stable** multi-key sort.  Filters / sort
-/// keys pointing past the row width are ignored.
+/// keys pointing past the row width are ignored.  Display-string mode
+/// (see [`apply_view_with_raw`] for the raw-values toggle).
 pub fn apply_view(rows: &[Vec<String>], prefs: &TablePrefs) -> Vec<usize> {
+    apply_view_with_raw(rows, None, prefs)
+}
+
+/// [`apply_view`] with the raw-values toggle: when
+/// `prefs.raw_values` is on and `raw` supplies a value for a cell,
+/// Range filters and sorting compare that unrounded `f64`; cells
+/// without a raw value (and whole tables with `raw = None`) fall back
+/// to the displayed string.  Contains / Equals always match the
+/// displayed text.  With the toggle off this is exactly
+/// [`apply_view`], raw values ignored.
+pub fn apply_view_with_raw(
+    rows: &[Vec<String>],
+    raw: Option<&[Vec<Option<f64>>]>,
+    prefs: &TablePrefs,
+) -> Vec<usize> {
+    let raw = if prefs.raw_values { raw } else { None };
+    // Effective numeric value of a cell: raw when supplied, else the
+    // parsed display string.
+    let value = |r: usize, c: usize| -> Option<f64> {
+        raw.and_then(|raw| raw.get(r).and_then(|row| row.get(c)).copied().flatten())
+            .filter(|v| v.is_finite())
+            .or_else(|| {
+                rows.get(r)
+                    .and_then(|row| row.get(c))
+                    .and_then(|s| parse_num(s))
+            })
+    };
     // Pre-compile the active filters (lower-cased needle, parsed
     // bounds) so the per-row pass does no repeated work.
     struct Compiled<'a> {
@@ -429,7 +475,7 @@ pub fn apply_view(rows: &[Vec<String>], prefs: &TablePrefs) -> Vec<usize> {
                 match c.f.mode {
                     FilterMode::Contains => cell.to_lowercase().contains(&c.needle),
                     FilterMode::Equals => cell.trim().eq_ignore_ascii_case(&c.needle),
-                    FilterMode::Range => parse_num(cell).is_some_and(|v| {
+                    FilterMode::Range => value(r, c.f.column).is_some_and(|v| {
                         c.bounds.0.is_none_or(|a| v >= a) && c.bounds.1.is_none_or(|b| v <= b)
                     }),
                 }
@@ -441,9 +487,21 @@ pub fn apply_view(rows: &[Vec<String>], prefs: &TablePrefs) -> Vec<usize> {
         // what makes multi-key-by-repeated-single-sort predictable too.
         idx.sort_by(|&a, &b| {
             for key in &prefs.sort {
-                let ca = rows[a].get(key.column).map_or("", String::as_str);
-                let cb = rows[b].get(key.column).map_or("", String::as_str);
-                let ord = compare_cells(ca, cb);
+                let ord = match (value(a, key.column), value(b, key.column)) {
+                    // Both numeric (raw or parsed): by value.  In
+                    // display mode this is what compare_cells does; in
+                    // raw mode it separates display-equal rows.
+                    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+                    // One numeric, one not: number first, empty last
+                    // (compare_cells' rule, raw values included).
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    _ => {
+                        let ca = rows[a].get(key.column).map_or("", String::as_str);
+                        let cb = rows[b].get(key.column).map_or("", String::as_str);
+                        compare_cells(ca, cb)
+                    }
+                };
                 if ord != Ordering::Equal {
                     return if key.descending { ord.reverse() } else { ord };
                 }
@@ -452,6 +510,12 @@ pub fn apply_view(rows: &[Vec<String>], prefs: &TablePrefs) -> Vec<usize> {
         });
     }
     idx
+}
+
+/// Whether `raw` actually carries values for this table (the filter
+/// dialog labels the display-string fallback when it does not).
+pub fn raw_has_values(raw: Option<&[Vec<Option<f64>>]>) -> bool {
+    raw.is_some_and(|raw| raw.iter().flatten().any(|v| v.is_some_and(f64::is_finite)))
 }
 
 /// Distinct values of a column, sorted numeric-aware, for the Equals
@@ -871,6 +935,69 @@ mod tests {
         assert_eq!(bad.sort.len(), 1);
         assert_eq!(bad.hidden, vec![2]);
         assert_eq!(bad.order, vec![3, 1]);
+    }
+
+    /// Quick-wins round: raw-values toggle.  Two rows display the same
+    /// rounded "1.0000" but their raw values straddle a bound between
+    /// them; display mode cannot separate them, raw mode can.  Sorting
+    /// likewise orders display-equal rows by raw value.  Default off,
+    /// persisted per table, fallback when no raw values are supplied.
+    #[test]
+    fn raw_values_filter_and_sort() {
+        // Display strings rounded to 4 decimals, as the tables format.
+        let r = rows(&[&["1", "1.0000"], &["2", "1.0000"], &["3", "2.5000"]]);
+        let raw: RawRows = vec![
+            vec![Some(1.0), Some(0.999_96)],
+            vec![Some(2.0), Some(1.000_04)],
+            vec![Some(3.0), Some(2.5)],
+        ];
+        let mut p = TablePrefs::default();
+        let mut f = filter(1, FilterMode::Range, "");
+        f.min = "1.0".into();
+        p.filters.push(f);
+        // Display mode (default): both "1.0000" rows pass min = 1.0.
+        assert!(!p.raw_values && !p.is_default());
+        assert_eq!(apply_view(&r, &p), vec![0, 1, 2]);
+        assert_eq!(apply_view_with_raw(&r, Some(&raw), &p), vec![0, 1, 2]);
+        // Raw mode: 0.99996 < 1.0 is filtered out.
+        p.raw_values = true;
+        assert_eq!(apply_view_with_raw(&r, Some(&raw), &p), vec![1, 2]);
+        // No raw values supplied: labelled fallback = display strings.
+        assert_eq!(apply_view_with_raw(&r, None, &p), vec![0, 1, 2]);
+        assert!(raw_has_values(Some(&raw)));
+        assert!(!raw_has_values(None));
+        assert!(!raw_has_values(Some(&[vec![None]])));
+        // Sort: display-equal rows keep input order in display mode,
+        // raw mode orders by the unrounded value (descending here
+        // would put row 1 before row 0; ascending keeps 0, 1, 2 but
+        // with the rows swapped in the input it must reorder).
+        let r2 = rows(&[&["2", "1.0000"], &["1", "1.0000"], &["3", "0.5000"]]);
+        let raw2: RawRows = vec![
+            vec![Some(2.0), Some(1.000_04)],
+            vec![Some(1.0), Some(0.999_96)],
+            vec![Some(3.0), Some(0.5)],
+        ];
+        let mut p2 = TablePrefs::default();
+        p2.sort.push(SortKey {
+            column: 1,
+            descending: false,
+        });
+        assert_eq!(apply_view(&r2, &p2), vec![2, 0, 1], "stable, display-equal");
+        p2.raw_values = true;
+        assert_eq!(apply_view_with_raw(&r2, Some(&raw2), &p2), vec![2, 1, 0]);
+        // Persistence: on is written, off is not (old files = off).
+        let json = serde_json::to_string(&p2).unwrap();
+        assert!(json.contains("\"raw_values\":true"), "{json}");
+        let back: TablePrefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, p2);
+        let old: TablePrefs = serde_json::from_str("{}").unwrap();
+        assert!(!old.raw_values && old.is_default());
+        // A prefs with only the toggle on is not default (it persists).
+        let only = TablePrefs {
+            raw_values: true,
+            ..Default::default()
+        };
+        assert!(!only.is_default());
     }
 
     /// Perf sanity: 10 000 rows × 8 columns, two filters + two sort

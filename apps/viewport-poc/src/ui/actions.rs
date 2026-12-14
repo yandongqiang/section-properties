@@ -164,6 +164,8 @@ impl ViewportApp {
             solids_ui: Default::default(),
             select_ui: Default::default(),
             batch: Default::default(),
+            checker_ui: Default::default(),
+            about_open: false,
             snapview: Default::default(),
             results_view: Default::default(),
             snap_prefs: settings.snap.sanitized(),
@@ -172,6 +174,7 @@ impl ViewportApp {
                 c.folder = settings.capture_dir.clone().unwrap_or_default();
                 c
             },
+            bridge: Default::default(),
         }
     }
 

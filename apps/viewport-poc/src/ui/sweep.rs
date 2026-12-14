@@ -14,6 +14,8 @@
 //! rect on the last settled frames (measured in
 //! `DockableWindow::show_scrolled_with`) — content cut at the right edge.
 //! Overlaps are judged on the screenshots.  The app closes when done.
+//! `NX_SWEEP_FILTER=<substring>` restricts the walk to items whose
+//! `<tab>/<label>` contains the substring (touched-dialog sweep).
 
 use std::cell::RefCell;
 use std::sync::OnceLock;
@@ -100,7 +102,10 @@ fn opens_dialog(cmd: Command) -> bool {
                     | super::nx::select::SelectTool::ByPlane
             )
             | Command::Capture(_)
+            | Command::Bridge(_)
             | Command::BatchModify
+            | Command::ModelChecker
+            | Command::About
             | Command::Results(
                 super::nx::results_view::RvCmd::CsViewOptions
                     | super::nx::results_view::RvCmd::Legend
@@ -149,6 +154,12 @@ fn build() -> Sweep {
                     }
                     let key = format!("{cmd:?}");
                     if seen.contains(&key) {
+                        continue;
+                    }
+                    if let Ok(f) = std::env::var("NX_SWEEP_FILTER")
+                        && !f.is_empty()
+                        && !format!("{}/{}", tab.name, it.label).contains(&f)
+                    {
                         continue;
                     }
                     seen.push(key);
@@ -219,9 +230,12 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.solids_ui.draft = None;
     app.select_ui.close_dialogs();
     app.batch.close_dialogs();
+    app.checker_ui.close_dialogs();
+    app.about_open = false;
     app.snapview.close_dialogs();
     app.results_view.close_dialogs();
     app.capture.close_dialogs();
+    app.bridge.draft = None;
     app.analysis_round.draft = None;
 }
 
@@ -344,6 +358,9 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.solids_ui.draft.is_some()
         || app.select_ui.any_dialog_open()
         || app.batch.any_dialog_open()
+        || app.checker_ui.draft.is_some()
+        || app.about_open
+        || app.bridge.draft.is_some()
         || app.snapview.any_dialog_open()
         || app.results_view.any_dialog_open()
         || app.capture.any_dialog_open()

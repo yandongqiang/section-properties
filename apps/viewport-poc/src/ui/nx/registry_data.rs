@@ -45,7 +45,7 @@ pub const FILE_MENU: NxTab = tab(
                         "Graphic Files",
                         C::Capture(Cap::Capture),
                         9,
-                        "viewport PNG capture (current view or front/top/side/iso batch), 1x native framebuffer, 2x/4x nearest-neighbour upscale (no higher-resolution offscreen re-render, partial), white/transparent background, legend + title block (project/result/scale/date) options, remembered folder; BMP screenshot remains on Ctrl+Shift+S; no EMF/WMF meta files",
+                        "viewport PNG capture (current view or front/top/side/iso batch), 1x native framebuffer, 2x/4x nearest-neighbour upscale (no higher-resolution offscreen re-render, partial), white/transparent background, legend + title block (project/result/scale/local-timezone date) options, remembered folder; BMP screenshot remains on Ctrl+Shift+S; no EMF/WMF meta files",
                     ),
                     todo("Print Meta Files", 9),
                 ],
@@ -66,6 +66,16 @@ pub const FILE_MENU: NxTab = tab(
                         .note("extra (not a Civil NX command)"),
                     done("Sample: Grid 10x10", C::LoadPreset(PresetModel::Grid10x10))
                         .note("extra (not a Civil NX command)"),
+                    done(
+                        "Sample: Composite Bridge",
+                        C::LoadPreset(PresetModel::CompositeBridge),
+                    )
+                    .note("extra (not a Civil NX command): steel-concrete composite demo girder, design-ready"),
+                    done(
+                        "Sample: Seismic Frame",
+                        C::LoadPreset(PresetModel::SeismicFrame),
+                    )
+                    .note("extra (not a Civil NX command): GB 50011 seismic demo frame, design-ready"),
                     done("Exit", C::Exit).note("extra (not a Civil NX command)"),
                 ],
             ),
@@ -216,7 +226,7 @@ pub const TABS: &[NxTab] = &[
                             done("Tree Menu", C::ToggleLeftPanel).note("extra (not a Civil NX command)"),
                             done("Properties", C::ToggleRightPanel).note("extra (not a Civil NX command)"),
                             done("Message / Table", C::ToggleBottomDock).note("extra (not a Civil NX command)"),
-                            done("Classic Menu", C::ToggleClassicChrome).note("extra (not a Civil NX command)"),
+                            done("Classic Menu", C::ToggleClassicChrome).note("extra (not a Civil NX command); FROZEN (yan decision 2026-12-14): the classic menu is kept as-is, new commands are wired to the ribbon + command palette only, never to the classic menu"),
                         ],
                     ),
                     panel(
@@ -278,16 +288,16 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "PSC Bridge",
                         &[
-                            todo("PSC Box Bridge", 8),
-                            todo("PSC Bridge Option", 8),
+                            part("PSC Box Bridge", C::Bridge(Br::PscBox), 8, "multi-step wizard: span arrangement, parametric box (depth haunch, diaphragms), segment division, span/straight/continuity tendon templates, span-by-span / balanced-cantilever / full-span stages, bearings or integral piers, SIDL + traffic lanes, PSC design data + D60 combinations, preview counts; single spine beam, straight non-skew only, cantilever needs integral piers"),
+                            part("PSC Bridge Option", C::Bridge(Br::PscOption), 8, "opens the PSC box wizard at the tendon/construction option steps; options persist in the project with the generated model"),
                             todo("Prestressed Composite Bridge Wizard", 8),
                         ],
                     ),
                     panel(
                         "Steel Bridge",
                         &[
-                            todo("Composite Option", 8),
-                            todo("Steel Composite Girder Bridge Wizard", 8),
+                            part("Composite Option", C::Bridge(Br::CompositeOption), 8, "opens the composite girder wizard at the bracing/stud and construction option steps; options persist in the project with the generated model"),
+                            part("Steel Composite Girder Bridge Wizard", C::Bridge(Br::SteelComposite), 8, "multi-step wizard: spans, girder count/spacing, steel I/box + deck grillage, cross bracing, stud layout, steel erection / deck cast zones / superimposed / long-term stages, traffic lanes, composite design sections/assignments/stage roles, preview counts; deck is a beam grillage, design role forces from the completed model"),
                         ],
                     ),
                     panel(
@@ -364,7 +374,7 @@ pub const TABS: &[NxTab] = &[
                         "Node Detail",
                         &[
                             done("Edit Nodes", C::ModelTool(Op::ScaleNodes)).note("Scale Nodes, Project Nodes (onto a plane along its normal / a direction, or onto a line) + quick edit / Node Table").sub(&["Project Nodes", "Scale Nodes"]),
-                            done("Node Table", C::OpenTable(TableKind::Node)).note("editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G)").sub(&["Node Local Axis Table"]),
+                            done("Node Table", C::OpenTable(TableKind::Node)).note("editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G); per-table raw-values (unrounded) filter/sort toggle, default off — core model + reaction/beam-force tables supply raw values, others fall back to displayed values, labelled in the dialog (partial)").sub(&["Node Local Axis Table"]),
                             done("Node Local Axis", C::Boundary(Bt::NodeAxes)).note("angles about X / Y / Z; supports, springs and nodal loads act in node axes"),
                         ],
                     ),
@@ -392,7 +402,7 @@ pub const TABS: &[NxTab] = &[
                             part("Extrude Plate to Solid", C::Solid(So::Extrude), 9, "extra (Civil NX: Extrude Elements, plate to solid): extrude along a step or revolve about an axis, quads become hexes and triangles wedges; the plates stay"),
                             part("Assign Solid Face Pressure", C::Solid(So::Pressure), 9, "extra (Civil NX: Pressure Loads on solid faces): uniform pressure per face and case, positive into the solid; no variable pressure"),
                             part("Solid Properties", C::Solid(So::Properties), 9, "extra (not a Civil NX command): material + full / reduced integration per solid (ID list or selection)"),
-                            part("Mesh Quality Check", C::Solid(So::Quality), 9, "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates and hex / tet solids, worst-first table, click to select; default thresholds only, triangle plates and wedges not assessed (partial)"),
+                            part("Mesh Quality Check", C::Solid(So::Quality), 9, "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates and hex / tet solids, worst-first table, click to select; thresholds editable in the dialog and saved with the project; triangle plates and wedges counted only, not assessed (partial)"),
                         ],
                     ),
                     panel(
@@ -411,6 +421,7 @@ pub const TABS: &[NxTab] = &[
                         &[
                             done("Query Nodes", C::Query).note("Query window: coordinates (active system / units), connectivity, support, loads"),
                             done("Query Elements", C::Query).note("Query window: nodes, length, section, releases, loads"),
+                            part("Model Checker", C::ModelChecker, 9, "extra (not a Civil NX command): isolated/duplicate nodes, degenerate/duplicate elements, dangling material/section links, no-path-to-support and unshared-end hints; click a row to select, delete isolated nodes with confirm (one undo); connectivity hints do not prove a mechanism (partial)"),
                         ],
                     ),
                 ],
@@ -921,17 +932,17 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "General Camber",
                         &[
-                            todo("General Camber Control", 8),
-                            todo("General Camber Graph View", 8),
-                            todo("General Camber Table", 8),
+                            part("General Camber Control", C::Bridge(Br::GeneralCamberControl), 8, "camber ordinates from stage displacements (Summation (CS) minus Creep Secondary (CS)) + creep + live-load fraction, editable coefficients (partial), apply as geometry offset (undoable, idempotent) or report only"),
+                            part("General Camber Graph View", C::Bridge(Br::GeneralCamberGraph), 8, "station-camber plot per girder line with construction/creep/live displacement parts and support markers"),
+                            part("General Camber Table", C::Bridge(Br::GeneralCamberTable), 8, "ordinate table per node/line with displacement parts and applied offsets; Table window kind with filter/sort/CSV export"),
                         ],
                     ),
                     panel(
                         "FCM Camber",
                         &[
-                            todo("FCM Camber Control", 8),
-                            todo("FCM Camber Graph View", 8),
-                            todo("FCM Camber Table", 8),
+                            part("FCM Camber Control", C::Bridge(Br::FcmCamberControl), 8, "same camber control fed by balanced-cantilever stage results; no per-segment erection camber history (partial)"),
+                            part("FCM Camber Graph View", C::Bridge(Br::FcmCamberGraph), 8, "station-camber plot for the cantilever-built girder; no segment-by-segment erection graph (partial)"),
+                            part("FCM Camber Table", C::Bridge(Br::FcmCamberTable), 8, "ordinate table for the cantilever-built girder; Table window kind with filter/sort/CSV export"),
                         ],
                     ),
                     panel(
@@ -1256,26 +1267,26 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Common Parameters",
                         &[
-                            todo("General Design Tables", 9),
-                            todo("Definition of Frame", 9),
-                            todo("Member Assignment", 9),
-                            todo("Unbraced Length(L,Lb)", 9),
-                            todo("Effective Length Factor (K)", 9),
-                            todo("Limiting Slenderness Ratio", 9),
+                            todo("General Design Tables", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
+                            todo("Definition of Frame", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
+                            todo("Member Assignment", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
+                            todo("Unbraced Length(L,Lb)", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
+                            todo("Effective Length Factor (K)", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
+                            todo("Limiting Slenderness Ratio", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
                         ],
                     ),
                     panel(
                         "Steel Bridge",
                         &[
-                            todo("AASHTO", 9),
-                            todo("CS454/20", 9),
+                            todo("AASHTO", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
+                            todo("CS454/20", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
                         ],
                     ),
                     panel(
                         "PSC Bridge",
                         &[
-                            todo("AASHTO", 9),
-                            todo("CS454/20", 9),
+                            todo("AASHTO", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
+                            todo("CS454/20", 9).note("deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX"),
                         ],
                     ),
                 ],
@@ -1311,6 +1322,7 @@ pub const TABS: &[NxTab] = &[
                         "This App",
                         &[
                             done("Command Palette", C::TogglePalette).note("extra (not a Civil NX command)"),
+                            done("About", C::About).note("extra (not a Civil NX command): version, embedded git hash and build date, registry counts computed from this registry, log-file path; ribbon + command palette only"),
                         ],
                     ),
                 ],

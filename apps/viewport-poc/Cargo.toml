@@ -42,8 +42,19 @@ rfd = "0.15"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_SystemInformation",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Local-timezone date for the capture title block (quick-wins round):
+# `localtime_r` from libc, which is already in the tree (0.2.190 via
+# winit/eframe), so this adds no new download.  Windows uses
+# `GetLocalTime` from windows-sys above instead.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 # WGSL validation of the wgpu viewport shader (same naga as wgpu 30).

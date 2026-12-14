@@ -325,6 +325,18 @@ pub struct LoadsData {
         skip_serializing_if = "crate::composite_design::CompositeData::is_default"
     )]
     pub composite: crate::composite_design::CompositeData,
+    /// Bridge wizard inputs + generated girder-line metadata (round 2).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::bridge_wizards::BridgeWizardData::is_default"
+    )]
+    pub bridge: crate::bridge_wizards::BridgeWizardData,
+    /// Precamber control + ordinate rows (round 2).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::precamber::PrecamberData::is_default"
+    )]
+    pub precamber: crate::precamber::PrecamberData,
 }
 
 impl LoadsData {
@@ -386,6 +398,11 @@ impl LoadsData {
     pub fn remove_node(&mut self, n: u32) {
         self.settlements.retain(|s| s.node != n);
         self.masses.retain(|s| s.node != n);
+        for line in &mut self.bridge.girder_lines {
+            line.retain(|x| *x != n);
+        }
+        self.precamber.rows.retain(|r| r.node != n);
+        self.precamber.applied.retain(|(x, _)| *x != n);
     }
 
     /// Drop combination terms whose RS / moving case no longer exists.

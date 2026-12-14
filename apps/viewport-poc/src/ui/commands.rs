@@ -224,6 +224,9 @@ pub enum Command {
     Plate(super::nx::plate::PlateTool),
     /// Open a solid / mesh dialog / toggle the solid free-face display.
     Solid(super::nx::solid::SolidTool),
+    /// Bridge wizards + precamber (roadmap round 2; ribbon + palette
+    /// only, the classic menu is frozen).
+    Bridge(super::nx::bridge::BridgeTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -253,6 +256,9 @@ pub enum Command {
     SnapView(super::nx::snapview::SvCmd),
     /// Batch Modify dialog for the current selection (batch-edit round).
     BatchModify,
+    /// Model Checker dialog (quick-wins round; ribbon + palette only,
+    /// the classic menu is frozen).
+    ModelChecker,
     /// Stage slider, View Options for C.S., hover values, legend (results &
     /// construction-stage display round).
     Results(super::nx::results_view::RvCmd),
@@ -272,6 +278,10 @@ pub enum Command {
     Screenshot,
     /// Open / close the command palette itself.
     TogglePalette,
+    /// About dialog: version / git hash / build date / registry
+    /// counts (quick-wins round; ribbon + palette only, the classic
+    /// menu is frozen).
+    About,
 }
 
 impl Command {
@@ -297,7 +307,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 255] = [
+    pub const ALL: [Command; 269] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -305,6 +315,8 @@ impl Command {
         Command::LoadPreset(PresetModel::Grid1x1),
         Command::LoadPreset(PresetModel::Grid3x3),
         Command::LoadPreset(PresetModel::Grid10x10),
+        Command::LoadPreset(PresetModel::CompositeBridge),
+        Command::LoadPreset(PresetModel::SeismicFrame),
         Command::Open,
         Command::Save,
         Command::SaveAs,
@@ -550,6 +562,7 @@ impl Command {
         Command::SnapView(super::nx::snapview::SvCmd::SelectPrevious),
         Command::SnapView(super::nx::snapview::SvCmd::ToggleCrossing),
         Command::BatchModify,
+        Command::ModelChecker,
         Command::Results(super::nx::results_view::RvCmd::CsViewOptions),
         Command::Results(super::nx::results_view::RvCmd::Legend),
         Command::Results(super::nx::results_view::RvCmd::ToggleHover),
@@ -558,6 +571,16 @@ impl Command {
         Command::Results(super::nx::results_view::RvCmd::StageNext),
         Command::Capture(super::nx::capture::CaptureTool::Capture),
         Command::Capture(super::nx::capture::CaptureTool::Animation),
+        Command::Bridge(super::nx::bridge::BridgeTool::PscBox),
+        Command::Bridge(super::nx::bridge::BridgeTool::PscOption),
+        Command::Bridge(super::nx::bridge::BridgeTool::CompositeOption),
+        Command::Bridge(super::nx::bridge::BridgeTool::SteelComposite),
+        Command::Bridge(super::nx::bridge::BridgeTool::GeneralCamberControl),
+        Command::Bridge(super::nx::bridge::BridgeTool::GeneralCamberGraph),
+        Command::Bridge(super::nx::bridge::BridgeTool::GeneralCamberTable),
+        Command::Bridge(super::nx::bridge::BridgeTool::FcmCamberControl),
+        Command::Bridge(super::nx::bridge::BridgeTool::FcmCamberGraph),
+        Command::Bridge(super::nx::bridge::BridgeTool::FcmCamberTable),
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
@@ -565,6 +588,7 @@ impl Command {
         // Tools
         Command::Screenshot,
         Command::TogglePalette,
+        Command::About,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -637,6 +661,7 @@ impl Command {
             Command::General(t) => format!("structure.{}", slug(t.label())),
             Command::Plate(t) => format!("plate.{}", slug(t.label())),
             Command::Solid(t) => format!("solid.{}", slug(t.label())),
+            Command::Bridge(t) => format!("bridge.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -649,6 +674,7 @@ impl Command {
             Command::Select(t) => format!("selection.{}", slug(t.label())),
             Command::SnapView(c) => c.slug().into(),
             Command::BatchModify => "selection.batch_modify".into(),
+            Command::ModelChecker => "tools.model_checker".into(),
             Command::Results(c) => c.slug().into(),
             Command::Capture(t) => t.slug().into(),
             Command::AddSupport => "boundary.support".into(),
@@ -656,6 +682,7 @@ impl Command {
             Command::AddMemberLoad => "boundary.member_load".into(),
             Command::Screenshot => "tools.screenshot".into(),
             Command::TogglePalette => "tools.palette".into(),
+            Command::About => "tools.about".into(),
         }
     }
 
@@ -747,6 +774,7 @@ impl Command {
             Command::General(t) => t.label().into(),
             Command::Plate(t) => t.label().into(),
             Command::Solid(t) => t.label().into(),
+            Command::Bridge(t) => t.label().into(),
             Command::SwitchModule(m) => trf!(
                 "Switch to {} Module",
                 "切换到{}模块",
@@ -765,6 +793,7 @@ impl Command {
             Command::Select(t) => t.label().into(),
             Command::SnapView(c) => c.label().into(),
             Command::BatchModify => "Batch Modify".into(),
+            Command::ModelChecker => "Model Checker".into(),
             Command::Results(c) => c.label().into(),
             Command::Capture(t) => t.label().into(),
             Command::AddSupport => "Boundary: Add Support".into(),
@@ -772,6 +801,7 @@ impl Command {
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
             Command::Screenshot => "Viewport Screenshot".into(),
             Command::TogglePalette => "Command Palette".into(),
+            Command::About => "About".into(),
         }
     }
 
@@ -843,7 +873,8 @@ impl Command {
             | Command::Cable(_)
             | Command::General(_)
             | Command::Plate(_)
-            | Command::Solid(_) => CommandCategory::Edit,
+            | Command::Solid(_)
+            | Command::Bridge(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -852,6 +883,7 @@ impl Command {
             Command::SelectAll | Command::Select(_) | Command::BatchModify => {
                 CommandCategory::Selection
             }
+            Command::ModelChecker => CommandCategory::Tools,
             Command::SnapView(
                 super::nx::snapview::SvCmd::SelectPrevious
                 | super::nx::snapview::SvCmd::ToggleCrossing,
@@ -862,7 +894,7 @@ impl Command {
             Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
                 CommandCategory::Boundary
             }
-            Command::Screenshot | Command::TogglePalette => CommandCategory::Tools,
+            Command::Screenshot | Command::TogglePalette | Command::About => CommandCategory::Tools,
         }
     }
 
@@ -950,6 +982,10 @@ impl ViewportApp {
                 } else {
                     self.selected.is_empty().then_some("Nothing is selected")
                 }
+            }
+            Command::ModelChecker => self.project.model.is_none().then_some("No model loaded"),
+            Command::Bridge(t) if t.is_camber() => {
+                self.project.model.is_none().then_some("No model loaded")
             }
             Command::SelectAll
             | Command::Select(_)
@@ -1148,6 +1184,7 @@ impl ViewportApp {
             Command::General(t) => self.open_general_tool(t),
             Command::Plate(t) => self.open_plate_tool(t),
             Command::Solid(t) => self.open_solid_tool(t),
+            Command::Bridge(t) => self.open_bridge_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──
@@ -1165,6 +1202,7 @@ impl ViewportApp {
             Command::Select(t) => self.open_select_tool(t),
             Command::SnapView(c) => self.execute_sv(c),
             Command::BatchModify => self.open_batch_dialog(),
+            Command::ModelChecker => self.open_model_checker(),
             Command::Results(c) => self.execute_rv(c),
             Command::Capture(t) => self.open_capture_tool(t),
             // ── Boundary ──
@@ -1174,6 +1212,7 @@ impl ViewportApp {
             // ── Tools ──
             Command::Screenshot => super::screenshot::request(ctx),
             Command::TogglePalette => super::palette::toggle(self),
+            Command::About => self.open_about(),
         }
     }
 }

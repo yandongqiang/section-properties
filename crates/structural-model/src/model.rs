@@ -12,6 +12,12 @@ pub enum PresetModel {
     Grid1x1,
     Grid3x3,
     Grid10x10,
+    /// Steel–concrete composite bridge demo girder (design-ready:
+    /// staged composite data, combinations, studs).
+    CompositeBridge,
+    /// GB 50011 seismic demo frame (design-ready: seismic data,
+    /// combinations, RC + steel members).
+    SeismicFrame,
 }
 
 impl PresetModel {
@@ -23,6 +29,8 @@ impl PresetModel {
             PresetModel::Grid1x1,
             PresetModel::Grid3x3,
             PresetModel::Grid10x10,
+            PresetModel::CompositeBridge,
+            PresetModel::SeismicFrame,
         ]
     }
 
@@ -34,6 +42,8 @@ impl PresetModel {
             PresetModel::Grid1x1 => "Grid 1x1",
             PresetModel::Grid3x3 => "Grid 3x3",
             PresetModel::Grid10x10 => "Grid 10x10",
+            PresetModel::CompositeBridge => "Composite Bridge Demo",
+            PresetModel::SeismicFrame => "Seismic Demo Frame",
         }
     }
 
@@ -45,6 +55,12 @@ impl PresetModel {
             PresetModel::Grid1x1 => build_grid_frame(1, 1),
             PresetModel::Grid3x3 => build_grid_frame(3, 3),
             PresetModel::Grid10x10 => build_grid_frame(10, 10),
+            // Design demos exist only as edit models; convert the
+            // active load case (both demos solve as shipped).
+            PresetModel::CompositeBridge | PresetModel::SeismicFrame => self
+                .build_edit()
+                .to_frame_model()
+                .expect("demo preset converts to a frame model"),
         }
     }
 
@@ -56,6 +72,8 @@ impl PresetModel {
             PresetModel::Grid1x1 => build_grid_edit(1, 1),
             PresetModel::Grid3x3 => build_grid_edit(3, 3),
             PresetModel::Grid10x10 => build_grid_edit(10, 10),
+            PresetModel::CompositeBridge => crate::composite_design::composite_demo(),
+            PresetModel::SeismicFrame => crate::seismic_design::seismic_demo_frame(),
         }
     }
 }
@@ -363,6 +381,33 @@ mod tests {
         for &preset in PresetModel::all() {
             let m = preset.build();
             assert!(m.solve().is_ok(), "preset '{}' should solve", preset.name());
+        }
+    }
+
+    /// Quick-wins round: the composite / seismic sample entries load
+    /// the design demos and their design checks run end to end.
+    #[test]
+    fn design_demo_presets_load_and_run() {
+        for preset in [PresetModel::CompositeBridge, PresetModel::SeismicFrame] {
+            let m = preset.build_edit();
+            assert!(m.n_nodes() > 0 && m.n_members() > 0, "{}", preset.name());
+            let mut p = crate::app_state::Project::empty();
+            p.load_model(preset.name().into(), m);
+            p.solve()
+                .unwrap_or_else(|e| panic!("{} solve: {e}", preset.name()));
+            let model = p.model.as_ref().unwrap();
+            let an = p.analysis.as_ref().unwrap();
+            match preset {
+                PresetModel::CompositeBridge => {
+                    let r = crate::composite_design::run(model, an).unwrap();
+                    assert!(!r.members.is_empty(), "composite demo members");
+                }
+                PresetModel::SeismicFrame => {
+                    let r = crate::seismic_design::run(model, an).unwrap();
+                    assert!(!r.rows.is_empty(), "seismic demo rows");
+                }
+                _ => unreachable!(),
+            }
         }
     }
 

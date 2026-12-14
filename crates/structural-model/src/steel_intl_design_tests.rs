@@ -43,6 +43,8 @@ fn demo_frame_aisc_lrfd_end_to_end() {
     let report = r.report_markdown(&model.loads().steel_intl);
     assert!(report.contains("ANSI/AISC 360-22"));
     assert!(report.contains("LRFD and ASD use different"));
+    assert!(report.contains("element-chord"), "deflection note EN");
+    assert!(report.contains("单元弦线"), "deflection note ZH");
 }
 
 #[test]
@@ -88,6 +90,68 @@ fn demo_frame_aisc_asd_and_ec3() {
     let report = r.report_markdown(&model.loads().steel_intl);
     assert!(report.contains("EN 1993-1-1"));
     assert!(report.contains("Annex B Method 2"));
+}
+
+/// Quick-wins round: the EC3 demo defaults to the EN 1990
+/// 1.35G+1.5Q strength combination (not the LRFD set) and passes;
+/// the AISC demo keeps the LRFD set and passes.  (The demo beam
+/// flange was widened 200 → 250 mm for this: 1.35G+1.5Q factors
+/// this DL/LL split higher than 1.2D+1.6L, so the combination
+/// change alone could not clear the old EC3 LTB NGs.)
+#[test]
+fn demo_ec3_defaults_to_en1990_and_passes() {
+    let demo = steel_intl_demo_frame();
+    let en = demo
+        .combinations()
+        .iter()
+        .find(|c| c.name == "EN1990-ULS")
+        .expect("EN 1990 combination in demo");
+    let terms: Vec<(u32, f64)> = en.terms.iter().map(|t| (t.case.0, t.factor)).collect();
+    // DL (case 0, incl. self weight) = G, LL (case 1) = Q.
+    assert_eq!(terms, vec![(0, 1.35), (1, 1.5)]);
+    assert_eq!(demo.loads().steel_intl.combos_uls_ec3, vec![en.id.0]);
+    let lrfd: Vec<u32> = demo
+        .combinations()
+        .iter()
+        .filter(|c| c.name.starts_with("LRFD"))
+        .map(|c| c.id.0)
+        .collect();
+    assert_eq!(demo.loads().steel_intl.combos_uls, lrfd);
+
+    // EC3 with only the code switched (the demo scenario): strength
+    // roles resolve to the EN 1990 list and every member passes.
+    let (model, an) = solve_demo(1, 0);
+    let r = run(&model, &an).unwrap();
+    assert_eq!(r.n_ng(), 0, "EC3 demo NG: {:?}", r.members);
+    let max = r.members.iter().map(|m| m.ratio).fold(0.0f64, f64::max);
+    assert!(max <= 1.0, "EC3 demo max ratio {max}");
+    assert!(
+        r.members
+            .iter()
+            .all(|m| m.combo == "EN1990-ULS" || m.combo == "SLS" || m.combo.is_empty()),
+        "EC3 governing combos: {:?}",
+        r.members.iter().map(|m| &m.combo).collect::<Vec<_>>()
+    );
+
+    // AISC demo unchanged in setup: LRFD roles, all pass.
+    let (model, an) = solve_demo(0, 0);
+    let r = run(&model, &an).unwrap();
+    assert_eq!(r.n_ng(), 0, "AISC demo NG: {:?}", r.members);
+    assert!(
+        r.members.iter().all(|m| !m.combo.starts_with("EN1990")),
+        "AISC must not use the EN 1990 combination by default"
+    );
+
+    // Backward compatibility: an EC3 project without its own list
+    // (saved before combos_uls_ec3 existed) falls back to combos_uls,
+    // and the field itself defaults when absent from JSON.
+    let mut data = demo.loads().steel_intl.clone();
+    data.code = 1;
+    data.combos_uls_ec3.clear();
+    assert_eq!(data.strength_combos(), data.combos_uls.as_slice());
+    let old: SteelIntlData = serde_json::from_str(r#"{"code":1,"combos_uls":[3]}"#).unwrap();
+    assert!(old.combos_uls_ec3.is_empty());
+    assert_eq!(old.strength_combos(), &[3]);
 }
 
 #[test]
