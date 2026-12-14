@@ -768,6 +768,7 @@ pub(crate) fn result_rows(
             | T::PscConstruction
             | T::PscCrackWidth
             | T::PscDeflection
+            | T::PscAxial
     ) {
         return super::p9::result_rows(app, kind);
     }

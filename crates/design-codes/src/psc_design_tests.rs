@@ -46,7 +46,7 @@ fn material_tables() {
     assert_eq!(eta_theta(35.0), 1.60);
     assert!(close(eta_theta(60.0), 1.40, 1e-12));
     assert!(close(eta_theta(80.0), 1.35, 1e-12));
-    assert_eq!(DesignCoefficients::provenance().len(), 47);
+    assert_eq!(DesignCoefficients::provenance().len(), 66);
 }
 
 #[test]
@@ -377,4 +377,201 @@ fn flipped_section_for_hogging() {
     // Flange now at the bottom: block at the top is the 200 web.
     let (a, d) = t.flipped().block(50.0);
     assert!(close(a, 10_000.0, 1e-9) && close(d, 25.0, 1e-9));
+}
+
+#[test]
+fn torsion_rectangle_hand_check() {
+    // 400×600 solid, inset 40: Wt = 400²(3·600−400)/6 = 37.333e6 mm³,
+    // Acor = 320·520 = 166400, ucor = 1680.
+    let sec = DesignSection::rectangle(400.0, 600.0);
+    let p = torsion_props(&sec, 40.0);
+    assert!(!p.box_like);
+    assert!(close(p.wt, 37.333_333e6, 1e-6));
+    assert!(close(p.acor, 166_400.0, 1e-12) && close(p.ucor, 1680.0, 1e-12));
+    // C50 ftd = 1.83, Ast1 = 100 @ 200, fsv = 330, Astl = 2000, fsd = 330:
+    // ζ = 330·2000·200/(330·100·1680) = 2.381 → clamped 1.7.
+    // Tu,conc = 0.35·1.83·37.333e6 = 23.913e6 N·mm.
+    // Tu,steel = 1.2·√1.7·330·(100/200)·166400 = 42.958e6 N·mm.
+    let c = DesignCoefficients::default();
+    let r = torsion_capacity(
+        &p,
+        &TorsionInput {
+            ftd: 1.83,
+            fcu_k: 50.0,
+            ast1: 100.0,
+            sv: 200.0,
+            fsv: 330.0,
+            astl: 2000.0,
+            fsd: 330.0,
+            sigma_pc: 0.0,
+            beta_t: 1.0,
+        },
+        &c,
+    );
+    assert!(close(r.zeta, 1.7, 1e-12));
+    assert!(close(r.tu_conc, 23.913e6, 1e-3), "{}", r.tu_conc);
+    assert!(close(r.tu_steel, 42.958e6, 1e-3), "{}", r.tu_steel);
+    assert!(close(r.tu, 66.871e6, 1e-3), "{}", r.tu);
+    // Section limit 0.51·√50 = 3.606 MPa; ρsv = 200/(200·400) = 0.0025,
+    // ρsv,min = 0.24·1.83/330 = 0.001331.
+    assert!(close(r.section_limit, 3.606, 1e-3));
+    assert!(close(r.rho_sv, 0.0025, 1e-12));
+    assert!(close(r.rho_sv_min, 0.001331, 1e-3));
+    // Prestress term: 0.05·5·37.333e6 = 9.333e6.
+    let r2 = torsion_capacity(
+        &p,
+        &TorsionInput {
+            sigma_pc: 5.0,
+            ..TorsionInput {
+                ftd: 1.83,
+                fcu_k: 50.0,
+                ast1: 100.0,
+                sv: 200.0,
+                fsv: 330.0,
+                astl: 2000.0,
+                fsd: 330.0,
+                sigma_pc: 0.0,
+                beta_t: 1.0,
+            }
+        },
+        &c,
+    );
+    assert!(close(r2.tu_prestress, 9.333e6, 1e-3));
+    // βt: V = 200 kN, T = 50 kN·m, b·h0 = 400·550:
+    // 1.5/(1+0.5·200e3·37.333e6/(50e6·400·550)) = 1.5/1.3394 = 1.120 → 1.0.
+    assert!(close(
+        shear_torsion_beta(200e3, 50e6, p.wt, 400.0, 550.0, &c),
+        1.0,
+        1e-12
+    ));
+    // V = 600 kN: 1.5/(1+1.0182) = 0.7432.
+    assert!(close(
+        shear_torsion_beta(600e3, 50e6, p.wt, 400.0, 550.0, &c),
+        0.7432,
+        1e-3
+    ));
+}
+
+#[test]
+fn torsion_box_geometry() {
+    // Box 2000×1500, hole 1600×1100 (walls 200): Wt = rect(2000,1500)
+    // − rect(1600,1100) = 1500²(6000−1500)/6 − 1100²(4800−1100)/6
+    // = 1.6875e9 − 0.74617e9 = 0.94133e9; Acor = 1800·1300 = 2.34e6.
+    let sec = DesignSection {
+        outer: vec![[0.0, 0.0], [2000.0, 0.0], [2000.0, 1500.0], [0.0, 1500.0]],
+        holes: vec![vec![
+            [200.0, 200.0],
+            [1800.0, 200.0],
+            [1800.0, 1300.0],
+            [200.0, 1300.0],
+        ]],
+    };
+    let p = torsion_props(&sec, 50.0);
+    assert!(p.box_like && close(p.tw_min, 200.0, 1e-12));
+    assert!(close(p.wt, 0.941_333e9, 1e-6), "{}", p.wt);
+    assert!(close(p.acor, 2.34e6, 1e-12) && close(p.ucor, 6200.0, 1e-12));
+}
+
+fn nm_fixture() -> (DesignSection, NmInput) {
+    // 400×600, C40 (fcd 18.4), HRB400 top/bottom As = 1500 @ a = 50.
+    let layer = |depth| SteelLayer {
+        area: 1500.0,
+        depth,
+        f_tension: 330.0,
+        f_compression: 330.0,
+        e_mod: 2.0e5,
+        prestress: 0.0,
+    };
+    (
+        DesignSection::rectangle(400.0, 600.0),
+        NmInput {
+            fcd: 18.4,
+            fcu_k: 40.0,
+            layers: vec![layer(50.0), layer(550.0)],
+        },
+    )
+}
+
+#[test]
+fn nm_interaction_hand_points() {
+    let (sec, i) = nm_fixture();
+    // c = 300: x = 0.8·300 = 240, Fc = 18.4·400·240 = 1.7664e6 at dc = 120.
+    // Top steel εt = 0.0033(50−300)/300 = −0.00275 → −330 (yield, comp.);
+    // bottom εt = +0.00275 → +330.  Nc = 1.7664e6 (steel cancels),
+    // M = 1.7664e6·180 + 495e3·250 + 495e3·250 = 565.452e6 N·mm.
+    let p = nm_point(&sec, &i, 300.0);
+    assert!(close(p.nc, 1.7664e6, 1e-9), "{}", p.nc);
+    assert!(close(p.m, 565.452e6, 1e-9), "{}", p.m);
+    let curve = interaction_curve(&sec, &i, 41);
+    // Pure tension −330·3000 = −0.99e6; pure compression
+    // 18.4·240000 + 330·3000 = 5.406e6 (block full, steel yielded).
+    assert!(close(curve.first().unwrap().nc, -0.99e6, 1e-6));
+    assert!(close(curve.last().unwrap().nc, 5.406e6, 1e-6));
+    // Capacity at Nc = 1.7664e6 interpolates near the hand point.
+    let m = moment_capacity_at(&curve, 1.7664e6).unwrap();
+    assert!(close(m, 565.452e6, 0.02), "{m}");
+    // Outside the curve: axial failure.
+    assert!(moment_capacity_at(&curve, 6.0e6).is_none());
+    assert!(moment_capacity_at(&curve, -1.5e6).is_none());
+    // Eccentric tension side: at Nc = −0.5e6 capacity is positive.
+    assert!(moment_capacity_at(&curve, -0.5e6).unwrap() > 100e6);
+}
+
+#[test]
+fn nm_prestressed_layer() {
+    // Tendon Ap = 1000 at depth 550, σp0 = 1100, fpd = 1260, f'pd = 390:
+    // pure tension Nc = −(330·1500 + 1260·1000) = −1.755e6 with the top
+    // rebar of the fixture replaced — build explicitly.
+    let sec = DesignSection::rectangle(400.0, 600.0);
+    let i = NmInput {
+        fcd: 18.4,
+        fcu_k: 40.0,
+        layers: vec![
+            SteelLayer {
+                area: 1500.0,
+                depth: 50.0,
+                f_tension: 330.0,
+                f_compression: 330.0,
+                e_mod: 2.0e5,
+                prestress: 0.0,
+            },
+            SteelLayer {
+                area: 1000.0,
+                depth: 550.0,
+                f_tension: 1260.0,
+                f_compression: 390.0,
+                e_mod: 1.95e5,
+                prestress: 1100.0,
+            },
+        ],
+    };
+    let curve = interaction_curve(&sec, &i, 41);
+    assert!(close(curve.first().unwrap().nc, -1.755e6, 1e-6));
+    // Pure compression: tendon still in tension
+    // (1100 − 1.95e5·0.0033·(20·600−550)/(20·600) ≈ 1100−614 = 486 > 0),
+    // so Nc,max < 18.4·240000 + 330·1500 = 4.911e6.
+    let nmax = curve.last().unwrap().nc;
+    assert!(nmax < 4.911e6 && nmax > 4.2e6, "{nmax}");
+}
+
+#[test]
+fn magnification_and_phi_hand() {
+    let c = DesignCoefficients::default();
+    // l0/h = 10, e0/h0 = 0.5, ζ1 = min(1, 0.5·18.4·240000/1.7664e6 = 1.25)
+    // = 1, ζ2 = min(1, 1.15−0.1) = 1: η = 1 + 100/(1400·0.5) = 1.142857.
+    let eta = magnification_eta(6000.0, 600.0, 550.0, 275.0, 1.7664e6, 18.4, 240_000.0, &c);
+    assert!(close(eta, 1.142_857, 1e-6), "{eta}");
+    // Short column l0/h = 4: η = 1 + 16/700 = 1.022857.
+    let eta2 = magnification_eta(2400.0, 600.0, 550.0, 275.0, 1.7664e6, 18.4, 240_000.0, &c);
+    assert!(close(eta2, 1.022_857, 1e-6));
+    // Tension / zero eccentricity: no magnification.
+    assert_eq!(
+        magnification_eta(6000.0, 600.0, 550.0, 275.0, -1.0, 18.4, 240_000.0, &c),
+        1.0
+    );
+    // φ(λ): λ ≤ 8 → 1; λ = 14 → 1/(1+0.004·6^1.8) = 0.9093;
+    // λ = 20 → 1/(1+0.004·12^1.8) = 0.7406.
+    assert_eq!(stability_phi(8.0, &c), 1.0);
+    assert!(close(stability_phi(14.0, &c), 0.9087, 1e-3));
+    assert!(close(stability_phi(20.0, &c), 0.7406, 1e-3));
 }

@@ -186,7 +186,7 @@ impl ViewportApp {
 }
 
 /// Design result tables for whichever design checks have current
-/// results (steel / concrete / AISC-EC3 / timber / connections).
+/// results (steel / concrete / AISC-EC3 / timber / connections / PSC).
 fn design_tables(app: &ViewportApp) -> Vec<ResultTable> {
     let mut tables = Vec::new();
     if let Some(r) = super::steel::current_results(app) {
@@ -206,6 +206,9 @@ fn design_tables(app: &ViewportApp) -> Vec<ResultTable> {
     }
     if let Some(r) = super::connections::current_results(app) {
         tables.push(results_export::connection_design_table(r));
+    }
+    if let Some(r) = super::p9::current_results(app) {
+        tables.push(results_export::psc_design_table(r));
     }
     tables
 }

@@ -89,14 +89,15 @@ pub struct P9State {
 }
 
 /// Map groups (= result table groups).
-pub(crate) const MAP_GROUPS: [&str; 7] = [
+pub(crate) const MAP_GROUPS: [&str; 8] = [
     "Flexure",
-    "Shear",
+    "Shear / torsion",
     "Crack resistance",
     "Service stresses",
     "Construction",
     "Crack width",
     "Deflection",
+    "Axial / eccentric",
 ];
 
 fn status_text(s: VerificationStatus) -> &'static str {
@@ -212,6 +213,25 @@ fn en_label(key: &str) -> &str {
         "cs_rho_low" => "Tension-zone ρ low (0.2 %)",
         "cs_rho_high" => "Tension-zone ρ high (0.4 %)",
         "cs_rebar" => "RC construction σsi ≤ k·fsk",
+        "torsion_conc" => "Torsion concrete term k·βt·ftd·Wt (partial)",
+        "torsion_steel" => "Torsion stirrup term k·√ζ·fsv·Ast1/s·Acor (partial)",
+        "torsion_prestress" => "Torsion prestress term k·σpc·Wt (partial)",
+        "torsion_zeta_min" => "ζ lower limit (torsion)",
+        "torsion_zeta_max" => "ζ upper limit (torsion)",
+        "torsion_section" => "Shear-torsion section limit k·√fcu,k MPa (partial)",
+        "beta_t_num" => "βt numerator (partial)",
+        "beta_t_den" => "βt denominator coefficient (partial)",
+        "torsion_stirrup_min" => "Torsion stirrup minimum k·ftd/fsv (partial)",
+        "torsion_long_min" => "Torsion longitudinal minimum k·√(T/Vb)·ftd/fsd (partial)",
+        "eta_den" => "Eccentric η denominator (partial)",
+        "eta_zeta1_coef" => "ζ1 = k·fcd·A/N ≤ 1 (partial)",
+        "eta_zeta2_base" => "ζ2 base (partial)",
+        "eta_zeta2_slope" => "ζ2 slope (partial)",
+        "phi_coef" => "Axial stability φ fit coefficient (partial)",
+        "phi_exp" => "Axial stability φ fit exponent (partial)",
+        "phi_lambda_ref" => "Axial stability φ λ reference (partial)",
+        "biaxial_alpha" => "Biaxial eccentric exponent α (partial)",
+        "axial_threshold" => "Eccentric check axial threshold k·fcd·A",
         "gamma_g" => "γG permanent (unfavourable)",
         "gamma_cs" => "γ creep / shrinkage",
         "gamma_p" => "γ prestress (Tendon CS)",
@@ -563,11 +583,26 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
                 .collect();
         }
     });
+    theme::form_row(ui, lw, tr("Effective length factor (eccentric)"), |ui| {
+        ui.add(
+            egui::DragValue::new(&mut p.eff_length_factor)
+                .speed(0.05)
+                .range(0.1..=5.0),
+        );
+        if reset(ui, p.eff_length_factor != 1.0) {
+            p.eff_length_factor = 1.0;
+        }
+        ui.label(theme::small(tr(
+            "l0 = factor × element length for η magnification / axial stability (partial: no frame K table)",
+        )));
+    });
     ui.label(tr("Checks:"));
     ui.horizontal_wrapped(|ui| {
         let c = &mut p.checks;
         ui.checkbox(&mut c.flexure, tr("Flexure"));
         ui.checkbox(&mut c.shear, tr("Shear"));
+        ui.checkbox(&mut c.torsion, tr("Torsion"));
+        ui.checkbox(&mut c.eccentric, tr("Eccentric N-M"));
         ui.checkbox(&mut c.crack, tr("Crack resistance"));
         ui.checkbox(&mut c.principal, tr("Principal tension"));
         ui.checkbox(&mut c.stress, tr("Service stresses"));
@@ -806,6 +841,16 @@ fn rebar_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
         row(ui, "Vertical prestress bars Apv (mm²)", &mut r.apv);
         row(ui, "Vertical bar spacing sp (mm)", &mut r.sp);
         row(ui, "Vertical bar σ'pe (MPa)", &mut r.sigma_pv);
+        row(
+            ui,
+            "Torsion stirrup Ast1, one leg (mm², 0 = Asv/2)",
+            &mut r.ast1,
+        );
+        row(
+            ui,
+            "Torsion longitudinal Astl (mm², 0 = top+bottom As)",
+            &mut r.astl,
+        );
     });
     ui.label(theme::small(
         tr("Top / bottom are the physical faces of the section. Prestressing steel comes from the tendon profiles (P8). \
@@ -1003,16 +1048,74 @@ fn perform_ui(
                         } else {
                             t
                         }));
-                        ui.label(trs(if k == PscCheck::Torsion {
-                            "—".into()
-                        } else {
-                            format!("{mx:.3}")
-                        }));
+                        ui.label(trs(format!("{mx:.3}")));
                         ui.end_row();
                     }
                 });
             for w in &r.warnings {
                 ui.label(theme::small(format!("⚠ {}", tr(w))));
+            }
+            if let Some(c) = r.interaction.first() {
+                ui.strong(trf!(
+                    "N-M interaction: element {} {} ({} curve(s))",
+                    "N-M 相关曲线：单元 {} {}（共 {} 条）",
+                    c.member,
+                    c.part,
+                    r.interaction.len()
+                ));
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(420.0, 240.0), egui::Sense::hover());
+                let painter = ui.painter_at(rect);
+                painter.rect_stroke(
+                    rect,
+                    0.0,
+                    egui::Stroke::new(1.0_f32, egui::Color32::GRAY),
+                    egui::StrokeKind::Inside,
+                );
+                let (mut nmin, mut nmax, mut mmax) = (0.0f64, 0.0f64, 1.0f64);
+                for (n, m) in c.points.iter().chain(c.demands.iter()) {
+                    nmin = nmin.min(*n);
+                    nmax = nmax.max(*n);
+                    mmax = mmax.max(m.abs());
+                }
+                let px = |n: f64, m: f64| {
+                    egui::pos2(
+                        rect.left()
+                            + 34.0
+                            + ((n - nmin) / (nmax - nmin).max(1.0)) as f32 * (rect.width() - 44.0),
+                        rect.center().y - (m / mmax) as f32 * (rect.height() / 2.0 - 12.0),
+                    )
+                };
+                // Axes: M = 0 and Nc = 0.
+                painter.line_segment(
+                    [px(nmin, 0.0), px(nmax, 0.0)],
+                    egui::Stroke::new(0.5_f32, egui::Color32::DARK_GRAY),
+                );
+                painter.line_segment(
+                    [px(0.0, -mmax), px(0.0, mmax)],
+                    egui::Stroke::new(0.5_f32, egui::Color32::DARK_GRAY),
+                );
+                let pts: Vec<egui::Pos2> = c.points.iter().map(|(n, m)| px(*n, *m)).collect();
+                painter.add(egui::Shape::line(
+                    pts,
+                    egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(80, 160, 255)),
+                ));
+                for (n, m) in &c.demands {
+                    painter.circle_filled(px(*n, *m), 3.0, egui::Color32::from_rgb(230, 80, 60));
+                }
+                painter.text(
+                    rect.left_bottom() + egui::vec2(34.0, -2.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    trf!(
+                        "Nc {:.0}…{:.0} kN, M ±{:.0} kN·m; red = demand (η·M)",
+                        "Nc {:.0}…{:.0} kN，M ±{:.0} kN·m；红点 = 需求 (η·M)",
+                        nmin,
+                        nmax,
+                        mmax
+                    ),
+                    egui::FontId::proportional(10.0),
+                    egui::Color32::GRAY,
+                );
             }
         }
     }
@@ -1170,6 +1273,8 @@ pub(crate) fn model_rows(
                 "Σ Asb sinθ",
                 "Apv",
                 "sp",
+                "Ast1",
+                "Astl",
             ]
             .map(s)
             .to_vec(),
@@ -1197,6 +1302,8 @@ pub(crate) fn model_rows(
                             r.asb_sin,
                             r.apv,
                             r.sp,
+                            r.ast1,
+                            r.astl,
                         ]
                         .iter()
                         .map(|x| fmt_num(*x)),
@@ -1232,6 +1339,7 @@ pub(crate) fn result_rows(
         T::PscConstruction => 4,
         T::PscCrackWidth => 5,
         T::PscDeflection => 6,
+        T::PscAxial => 7,
         _ => return (Vec::new(), Vec::new()),
     };
     let header = [
@@ -1254,11 +1362,7 @@ pub(crate) fn result_rows(
                 format!("{:.3}", x.demand),
                 format!("{:.3}", x.capacity),
                 x.unit.to_string(),
-                if x.check == PscCheck::Torsion {
-                    "—".into()
-                } else {
-                    format!("{:.3}", x.ratio())
-                },
+                format!("{:.3}", x.ratio()),
                 match (&x.extra_ng, x.ok()) {
                     (Some(e), _) => trf!("NG: {e}", "NG：{e}"),
                     (None, true) => s("OK"),
@@ -1274,7 +1378,7 @@ pub(crate) fn result_rows(
 // ── Debug-only screenshot scenarios ─────────────────────────────────────
 
 /// `NX_P9_DEMO=<scenario>` (debug builds only): `params`, `material`,
-/// `rebar`, `combos`, `results`, `map`, `crack`, `deflection`.
+/// `rebar`, `combos`, `results`, `map`, `crack`, `deflection`, `torsion`.
 #[cfg(debug_assertions)]
 pub(crate) fn apply_demo(app: &mut ViewportApp) {
     use crate::ui::nx::panes::TableKind;
@@ -1282,7 +1386,11 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
     let Ok(scenario) = std::env::var("NX_P9_DEMO") else {
         return;
     };
-    let mut model = viewport_poc::psc_design::p9_demo_bridge();
+    let mut model = if scenario == "torsion" {
+        viewport_poc::psc_design::psc_column_demo()
+    } else {
+        viewport_poc::psc_design::p9_demo_bridge()
+    };
     if scenario == "crack" {
         model.edit_loads(|l| l.psc.class = 2).expect("Type B");
     }
@@ -1348,6 +1456,13 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
             app.table_kind = TableKind::PscCrackWidth;
             app.open_psc_tool(PscTool::Perform);
         }
+        "torsion" => {
+            run(app);
+            app.p9.show_map = true;
+            app.p9.map_group = Some(7);
+            app.table_kind = TableKind::PscAxial;
+            app.open_psc_tool(PscTool::Perform);
+        }
         "deflection" => {
             run(app);
             app.p9.show_map = true;
@@ -1378,7 +1493,7 @@ mod tests {
             assert!(!h.is_empty() && !rows.is_empty(), "{k:?}");
             assert!(rows.iter().all(|r| r.len() == h.len()), "{k:?}");
         }
-        assert_eq!(DesignCoefficients::provenance().len(), 47);
+        assert_eq!(DesignCoefficients::provenance().len(), 66);
         for r in DesignCoefficients::provenance()
             .iter()
             .chain(D60Factors::provenance().iter())

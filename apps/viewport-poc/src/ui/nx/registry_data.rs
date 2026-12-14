@@ -1103,7 +1103,7 @@ pub const TABS: &[NxTab] = &[
                             part("Design Position", C::Psc(Ps::Position), 9, "JTG 3362 §5.2.8 shear positions generated (h/2 from support centrelines, diaphragm edge, section-change points, conservative snap) with manual extras / every-end override; bent-up bar and anchorage points not modelled (partial)"),
                             part("PSC Design Material", C::Psc(Ps::Material), 9, "JTG 3362-2018 fck/ftk/fcd/ftd/Ec, rebar fsd/f'sd, tendon fpd/f'pd/Ep, ξb/β/εcu/ηθ — every value editable with reset + status; other codes not available").sub(&["Rebar Input for PSC Design"]),
                             part("PSC Result Diagram", C::Psc(Ps::Perform), 9, "viewport colour map of the governing demand / capacity ratio per element + legend; no per-check diagrams along the span"),
-                            part("Perform Design", C::Psc(Ps::Perform), 9, "JTG 3362-2018: flexure 5.2.2-5.2.4 (polygon stress block: rect / T / box), shear 5.2.9-5.2.12 (Vcs+Vsb+Vpb, section limit), crack resistance 6.3.1 (full / A / B), principal tension 6.3.3, service stresses 7.1.5-7.1.6, tendon stress, construction 7.2.8 (CS steps), crack width 6.4 (RC / B), deflection 6.5 (ηθ, camber, pre-camber); markdown report placeholder; no torsion 5.5, no eccentric compression, no external tendons in ULS").sub(&["PSC Design Parameters", "Design Load Combinations"]),
+                            part("Perform Design", C::Psc(Ps::Perform), 9, "JTG 3362-2018: flexure 5.2.2-5.2.4 (polygon stress block: rect / T / box), shear 5.2.9-5.2.12 (Vcs+Vsb+Vpb, section limit), crack resistance 6.3.1 (full / A / B), principal tension 6.3.3, service stresses 7.1.5-7.1.6, tendon stress, construction 7.2.8 (CS steps), crack width 6.4 (RC / B), deflection 6.5 (ηθ, camber, pre-camber), torsion + shear-torsion 5.5 style (box/solid Wt, space-truss Tu, βt, section limit, minimum reinforcement; partial coefficients), eccentric compression/tension N-M interaction with η magnification, axial stability/tension, biaxial simplified (partial), N-M curve plot; markdown report placeholder; no external tendons in ULS").sub(&["PSC Design Parameters", "Design Load Combinations"]),
                         ],
                     ),
                     panel(
@@ -1230,7 +1230,7 @@ pub const TABS: &[NxTab] = &[
                             todo("Curved Bridge Info.", 9),
                             todo("Deck Overhang Loads", 9),
                             part("Print Result/Excel Report", C::Io(Io::ExcelReport), 9, "CSV/TSV Excel report (displacements/reactions/beam forces/stress estimate/combination envelope/design results, UTF-8 BOM option) plus per-table filtered-view export from the Table window; no xlsx, no print pipeline"),
-                            part("Design Result Tables", C::Io(Io::DesignTables), 9, "steel/concrete/AISC-EC3/timber/connection/seismic result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV; PSC design tables are separate"),
+                            part("Design Result Tables", C::Io(Io::DesignTables), 9, "steel/concrete/AISC-EC3/timber/connection/seismic/PSC result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV"),
                         ],
                     ),
                     panel(

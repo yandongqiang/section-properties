@@ -869,3 +869,41 @@
 {"en": "extra (not a Civil NX command): displacements/reactions/beam forces/beam section + solid stresses/combination envelope/design results as CSV/TSV with UTF-8 BOM option; any Table-window table also exports its filtered view / all / selected rows", "zh": "额外项（非 Civil NX 命令）：位移/反力/梁内力/梁截面+实体应力/组合包络/设计结果 CSV/TSV（可选 UTF-8 BOM）；表格窗口任一表也可导出筛选视图/全部/所选行"}
 {"en": "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; plate / solid / beam section stress tables via the sub-entries and the Results CSV export; per-column filter, header sort, column visibility/order and filtered CSV/TSV export on every table; no concurrent tables", "zh": "全部工况、组合（max/min，含反应谱/移动荷载项）、反应谱与移动荷载工况（max/min）的反力/位移/梁内力表 + 特征值（Sturm 校验）、振型参与质量、屈曲、影响线与追踪表；板/实体/梁截面应力表经子项与结果 CSV 导出；每表逐列筛选、表头排序、列显隐/顺序与筛选后 CSV/TSV 导出；无并发表"}
 {"en": "steel/concrete/AISC-EC3/timber/connection/seismic result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV; PSC design tables are separate", "zh": "钢/混凝土/AISC-EC3/木/连接/抗震结果表（虚拟滚动表格窗口，逐列筛选、排序、列显隐/顺序）+ 筛选/全部/所选 CSV/TSV 导出与复制所选 TSV；PSC 设计表另列"}
+{"en": "Torsion strength (5.5, partial)", "zh": "抗扭承载力（5.5，partial）"}
+{"en": "Shear-torsion section size (5.5, partial)", "zh": "剪扭截面尺寸（5.5，partial）"}
+{"en": "Shear-torsion interaction (5.5, partial)", "zh": "剪扭相关作用（5.5，partial）"}
+{"en": "Torsion stirrup minimum (partial)", "zh": "抗扭箍筋最小配筋率（partial）"}
+{"en": "Torsion longitudinal minimum (partial)", "zh": "抗扭纵筋最小配筋率（partial）"}
+{"en": "Eccentric compression N-M (5.3, partial)", "zh": "偏心受压 N-M（5.3，partial）"}
+{"en": "Eccentric tension N-M (partial)", "zh": "偏心受拉 N-M（partial）"}
+{"en": "Axial compression stability (partial)", "zh": "轴心受压稳定（partial）"}
+{"en": "Axial tension (partial)", "zh": "轴心受拉（partial）"}
+{"en": "Biaxial eccentric compression (partial)", "zh": "双向偏心受压（partial）"}
+{"en": "Axial / eccentric", "zh": "轴力 / 偏心"}
+{"en": "PSC Axial / Eccentric Table", "zh": "PSC 轴力 / 偏心表"}
+{"en": "Effective length factor (eccentric)", "zh": "计算长度系数（偏压）"}
+{"en": "l0 = factor × element length for η magnification / axial stability (partial: no frame K table)", "zh": "l0 = 系数 × 单元长度，用于 η 放大 / 轴压稳定（partial：无框架 K 表）"}
+{"en": "Eccentric N-M", "zh": "偏心 N-M"}
+{"en": "Torsion stirrup Ast1, one leg (mm², 0 = Asv/2)", "zh": "抗扭箍筋 Ast1，单肢（mm²，0 = Asv/2）"}
+{"en": "Torsion longitudinal Astl (mm², 0 = top+bottom As)", "zh": "抗扭纵筋 Astl（mm²，0 = 上+下 As）"}
+{"en": "Torsion concrete term k·βt·ftd·Wt (partial)", "zh": "抗扭混凝土项 k·βt·ftd·Wt（partial）"}
+{"en": "Torsion stirrup term k·√ζ·fsv·Ast1/s·Acor (partial)", "zh": "抗扭箍筋项 k·√ζ·fsv·Ast1/s·Acor（partial）"}
+{"en": "Torsion prestress term k·σpc·Wt (partial)", "zh": "抗扭预应力项 k·σpc·Wt（partial）"}
+{"en": "ζ lower limit (torsion)", "zh": "ζ 下限（扭转）"}
+{"en": "ζ upper limit (torsion)", "zh": "ζ 上限（扭转）"}
+{"en": "Shear-torsion section limit k·√fcu,k MPa (partial)", "zh": "剪扭截面限值 k·√fcu,k MPa（partial）"}
+{"en": "βt numerator (partial)", "zh": "βt 分子（partial）"}
+{"en": "βt denominator coefficient (partial)", "zh": "βt 分母系数（partial）"}
+{"en": "Torsion stirrup minimum k·ftd/fsv (partial)", "zh": "抗扭箍筋最小配筋率 k·ftd/fsv（partial）"}
+{"en": "Torsion longitudinal minimum k·√(T/Vb)·ftd/fsd (partial)", "zh": "抗扭纵筋最小配筋率 k·√(T/Vb)·ftd/fsd（partial）"}
+{"en": "Eccentric η denominator (partial)", "zh": "偏压 η 分母（partial）"}
+{"en": "ζ1 = k·fcd·A/N ≤ 1 (partial)", "zh": "ζ1 = k·fcd·A/N ≤ 1（partial）"}
+{"en": "ζ2 base (partial)", "zh": "ζ2 基数（partial）"}
+{"en": "ζ2 slope (partial)", "zh": "ζ2 斜率（partial）"}
+{"en": "Axial stability φ fit coefficient (partial)", "zh": "轴压稳定 φ 拟合系数（partial）"}
+{"en": "Axial stability φ fit exponent (partial)", "zh": "轴压稳定 φ 拟合指数（partial）"}
+{"en": "Axial stability φ λ reference (partial)", "zh": "轴压稳定 φ λ 基准（partial）"}
+{"en": "Biaxial eccentric exponent α (partial)", "zh": "双向偏压指数 α（partial）"}
+{"en": "Eccentric check axial threshold k·fcd·A", "zh": "偏压验算轴力阈值 k·fcd·A"}
+{"en": "JTG 3362-2018: flexure 5.2.2-5.2.4 (polygon stress block: rect / T / box), shear 5.2.9-5.2.12 (Vcs+Vsb+Vpb, section limit), crack resistance 6.3.1 (full / A / B), principal tension 6.3.3, service stresses 7.1.5-7.1.6, tendon stress, construction 7.2.8 (CS steps), crack width 6.4 (RC / B), deflection 6.5 (ηθ, camber, pre-camber), torsion + shear-torsion 5.5 style (box/solid Wt, space-truss Tu, βt, section limit, minimum reinforcement; partial coefficients), eccentric compression/tension N-M interaction with η magnification, axial stability/tension, biaxial simplified (partial), N-M curve plot; markdown report placeholder; no external tendons in ULS", "zh": "JTG 3362-2018：抗弯 5.2.2-5.2.4（多边形应力图：矩形/T/箱形）、抗剪 5.2.9-5.2.12（Vcs+Vsb+Vpb、截面限值）、抗裂 6.3.1（全/A/B）、主拉应力 6.3.3、使用应力 7.1.5-7.1.6、钢束应力、施工 7.2.8（CS 步）、裂缝宽度 6.4（RC/B）、挠度 6.5（ηθ、反拱、预拱度）、扭转+剪扭 5.5 式（箱形/实心 Wt、空间桁架 Tu、βt、截面限值、最小配筋；系数 partial）、偏心受压/受拉 N-M 相关 + η 放大、轴压稳定/轴拉、双向偏压简化（partial）、N-M 曲线图；Markdown 报告占位；ULS 无体外束"}
+{"en": "steel/concrete/AISC-EC3/timber/connection/seismic/PSC result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV", "zh": "钢/混凝土/AISC-EC3/木/连接/抗震/PSC 结果表（虚拟滚动表格窗口，逐列筛选、排序、列显隐/顺序）+ 筛选/全部/所选 CSV/TSV 导出与复制所选 TSV"}
