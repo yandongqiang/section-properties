@@ -13,6 +13,7 @@
 use structural_analysis::FrameAnalysisResult3D;
 
 use crate::app_state::AnalysisResult;
+use crate::composite_design::CompositeResults;
 use crate::concrete_design::ConcreteResults;
 use crate::connection_design::ConnResults;
 use crate::edit_model::EditModel;
@@ -1003,6 +1004,33 @@ pub fn seismic_design_table(r: &SeismicResults) -> ResultTable {
                     "GB 50011 seismic",
                     x.member,
                     if x.member == 0 { "global" } else { "-" },
+                    x.label,
+                    x.clause,
+                    x.ratio,
+                    x.demand,
+                    x.capacity,
+                    &x.combo,
+                    &x.detail,
+                )
+            })
+            .collect(),
+    }
+}
+
+/// Composite bridge design results as a table (one row per check per
+/// member end).
+pub fn composite_design_table(r: &CompositeResults) -> ResultTable {
+    ResultTable {
+        title: "Composite design results (JTG/T D64-01 / GB 50917 style)".into(),
+        header: design_header(),
+        rows: r
+            .rows
+            .iter()
+            .map(|x| {
+                design_row(
+                    "Composite bridge",
+                    x.member,
+                    x.end,
                     x.label,
                     x.clause,
                     x.ratio,

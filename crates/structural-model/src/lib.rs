@@ -29,6 +29,7 @@ mod axis_convention_tests;
 pub mod backward;
 pub mod boundary;
 pub mod cable;
+pub mod composite_design;
 pub mod concrete_design;
 pub mod connection_design;
 pub mod dxf_model;

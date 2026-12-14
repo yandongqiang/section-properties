@@ -318,6 +318,13 @@ pub struct LoadsData {
         skip_serializing_if = "crate::seismic_design::SeismicData::is_default"
     )]
     pub seismic: crate::seismic_design::SeismicData,
+    /// Composite bridge design input (JTG/T D64-01 / GB 50917 style,
+    /// composite round).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::composite_design::CompositeData::is_default"
+    )]
+    pub composite: crate::composite_design::CompositeData,
 }
 
 impl LoadsData {

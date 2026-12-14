@@ -203,6 +203,8 @@ struct ViewportApp {
     timber: ui::nx::timber::TimberState,
     /// Seismic design (GB 50011) windows, results and the ratio map.
     seismic: ui::nx::seismic::SeismicState,
+    /// Composite bridge design windows, results and the ratio map.
+    composite: ui::nx::composite::CompositeState,
     /// Connection design (GB 50017 Ch. 11 / AISC J) windows and results.
     connections: ui::nx::connections::ConnState,
     /// Import/export, results output and MCT shell windows.
@@ -466,6 +468,7 @@ impl eframe::App for ViewportApp {
         ui::nx::steel_intl::show_windows(self, ctx);
         ui::nx::timber::show_windows(self, ctx);
         ui::nx::seismic::show_windows(self, ctx);
+        ui::nx::composite::show_windows(self, ctx);
         ui::nx::connections::show_windows(self, ctx);
         ui::nx::io::show_windows(self, ctx);
         ui::nx::analysis::show_windows(self, ctx);
@@ -745,6 +748,8 @@ fn main() -> eframe::Result {
             #[cfg(debug_assertions)]
             ui::nx::seismic::apply_demo(&mut app);
             #[cfg(debug_assertions)]
+            ui::nx::composite::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
             ui::nx::connections::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::io::apply_demo(&mut app);
@@ -848,6 +853,7 @@ fn main() -> eframe::Result {
                     app.steel_intl.show_map = false;
                     app.timber.show_map = false;
                     app.seismic.show_map = false;
+                    app.composite.show_map = false;
                     app.connections.show_map = false;
                     app.p10.show_forces = false;
                     app.p9.draft = None;
@@ -856,6 +862,7 @@ fn main() -> eframe::Result {
                     app.steel_intl.draft = None;
                     app.timber.draft = None;
                     app.seismic.draft = None;
+                    app.composite.draft = None;
                     app.connections.draft = None;
                     app.p10.draft = None;
                     app.display.show_diagrams = false;

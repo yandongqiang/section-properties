@@ -787,6 +787,9 @@ pub(crate) fn result_rows(
     if kind == T::SeismicResult {
         return super::seismic::result_rows(app);
     }
+    if kind == T::CompositeResult {
+        return super::composite::result_rows(app);
+    }
     if kind == T::ConnectionResult {
         return super::connections::result_rows(app);
     }

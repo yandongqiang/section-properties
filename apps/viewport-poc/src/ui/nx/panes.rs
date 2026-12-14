@@ -375,13 +375,16 @@ pub enum TableKind {
     /// Seismic design (GB 50011) tables.
     SeismicDesign,
     SeismicResult,
+    /// Composite bridge design tables.
+    CompositeDesign,
+    CompositeResult,
     /// Connection design (GB 50017 Ch. 11 / AISC J) tables.
     ConnectionDesign,
     ConnectionResult,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 74] = [
+    pub const ALL: [TableKind; 76] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -454,6 +457,8 @@ impl TableKind {
         TableKind::TimberResult,
         TableKind::SeismicDesign,
         TableKind::SeismicResult,
+        TableKind::CompositeDesign,
+        TableKind::CompositeResult,
         TableKind::ConnectionDesign,
         TableKind::ConnectionResult,
     ];
@@ -491,6 +496,7 @@ impl TableKind {
                 | TableKind::SteelIntlResult
                 | TableKind::TimberResult
                 | TableKind::SeismicResult
+                | TableKind::CompositeResult
                 | TableKind::ConnectionResult
         )
     }
@@ -569,6 +575,8 @@ impl TableKind {
             TableKind::TimberResult => "Timber Design Result Table",
             TableKind::SeismicDesign => "Seismic Design Table",
             TableKind::SeismicResult => "Seismic Design Result Table",
+            TableKind::CompositeDesign => "Composite Design Table",
+            TableKind::CompositeResult => "Composite Design Result Table",
             TableKind::ConnectionDesign => "Connection Design Table",
             TableKind::ConnectionResult => "Connection Design Result Table",
         }
@@ -649,6 +657,8 @@ impl TableKind {
             TableKind::TimberResult => "timber_result",
             TableKind::SeismicDesign => "seismic_design",
             TableKind::SeismicResult => "seismic_result",
+            TableKind::CompositeDesign => "composite_design",
+            TableKind::CompositeResult => "composite_result",
             TableKind::ConnectionDesign => "connection_design",
             TableKind::ConnectionResult => "connection_result",
         }
@@ -880,6 +890,7 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::SteelIntlResult
         | TableKind::TimberResult
         | TableKind::SeismicResult
+        | TableKind::CompositeResult
         | TableKind::ConnectionResult => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::SteelDesign => super::steel::model_rows(model),
@@ -887,6 +898,7 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         TableKind::SteelIntlDesign => super::steel_intl::model_rows(model),
         TableKind::TimberDesign => super::timber::model_rows(model),
         TableKind::SeismicDesign => super::seismic::model_rows(model),
+        TableKind::CompositeDesign => super::composite::model_rows(model),
         TableKind::ConnectionDesign => super::connections::model_rows(model),
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup

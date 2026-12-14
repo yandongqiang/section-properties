@@ -70,6 +70,7 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::SteelIntl(_)
             | Command::Timber(_)
             | Command::Seismic(_)
+            | Command::Composite(_)
             | Command::Connections(_)
             | Command::Io(_)
             | Command::AnalysisRound(_)
@@ -195,6 +196,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.steel_intl.draft = None;
     app.timber.draft = None;
     app.seismic.draft = None;
+    app.composite.draft = None;
     app.connections.draft = None;
     app.io.draft = None;
     app.steel.report = None;
@@ -202,6 +204,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.steel_intl.report = None;
     app.timber.report = None;
     app.seismic.report = None;
+    app.composite.report = None;
     app.connections.report = None;
     app.p10.draft = None;
     app.p10b.backward_open = false;
@@ -317,6 +320,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.steel_intl.draft.is_some()
         || app.timber.draft.is_some()
         || app.seismic.draft.is_some()
+        || app.composite.draft.is_some()
         || app.connections.draft.is_some()
         || app.io.draft.is_some()
         || app.steel.report.is_some()
@@ -324,6 +328,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.steel_intl.report.is_some()
         || app.timber.report.is_some()
         || app.seismic.report.is_some()
+        || app.composite.report.is_some()
         || app.connections.report.is_some()
         || app.p10.draft.is_some()
         || app.p10b.backward_open

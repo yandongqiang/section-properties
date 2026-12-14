@@ -907,3 +907,134 @@
 {"en": "Eccentric check axial threshold k·fcd·A", "zh": "偏压验算轴力阈值 k·fcd·A"}
 {"en": "JTG 3362-2018: flexure 5.2.2-5.2.4 (polygon stress block: rect / T / box), shear 5.2.9-5.2.12 (Vcs+Vsb+Vpb, section limit), crack resistance 6.3.1 (full / A / B), principal tension 6.3.3, service stresses 7.1.5-7.1.6, tendon stress, construction 7.2.8 (CS steps), crack width 6.4 (RC / B), deflection 6.5 (ηθ, camber, pre-camber), torsion + shear-torsion 5.5 style (box/solid Wt, space-truss Tu, βt, section limit, minimum reinforcement; partial coefficients), eccentric compression/tension N-M interaction with η magnification, axial stability/tension, biaxial simplified (partial), N-M curve plot; markdown report placeholder; no external tendons in ULS", "zh": "JTG 3362-2018：抗弯 5.2.2-5.2.4（多边形应力图：矩形/T/箱形）、抗剪 5.2.9-5.2.12（Vcs+Vsb+Vpb、截面限值）、抗裂 6.3.1（全/A/B）、主拉应力 6.3.3、使用应力 7.1.5-7.1.6、钢束应力、施工 7.2.8（CS 步）、裂缝宽度 6.4（RC/B）、挠度 6.5（ηθ、反拱、预拱度）、扭转+剪扭 5.5 式（箱形/实心 Wt、空间桁架 Tu、βt、截面限值、最小配筋；系数 partial）、偏心受压/受拉 N-M 相关 + η 放大、轴压稳定/轴拉、双向偏压简化（partial）、N-M 曲线图；Markdown 报告占位；ULS 无体外束"}
 {"en": "steel/concrete/AISC-EC3/timber/connection/seismic/PSC result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV", "zh": "钢/混凝土/AISC-EC3/木/连接/抗震/PSC 结果表（虚拟滚动表格窗口，逐列筛选、排序、列显隐/顺序）+ 筛选/全部/所选 CSV/TSV 导出与复制所选 TSV"}
+{"en": "(no current composite design result — Design › Composite Design › Composite Code Check)", "zh": "（无当前组合结构设计结果——设计 › 组合结构设计 › 组合结构验算）"}
+{"en": "Add section", "zh": "添加截面"}
+{"en": "Ageing coefficient chi", "zh": "老化系数 χ"}
+{"en": "Assign all members", "zh": "分配全部构件"}
+{"en": "Assign members to a composite section, with the shear span and the stud layout provided (per-row count / spacing / total count or a degree-of-connection override).", "zh": "将构件分配到组合截面，并给出剪跨及栓钉布置（每排数量/间距/总数，或连接程度覆盖值）。"}
+{"en": "Assign selected members", "zh": "分配所选构件"}
+{"en": "Bending axis", "zh": "弯曲轴"}
+{"en": "Bottom flange thickness (mm)", "zh": "下翼缘厚度 (mm)"}
+{"en": "Bottom flange width (mm)", "zh": "下翼缘宽度 (mm)"}
+{"en": "Composite Code Check", "zh": "组合结构验算"}
+{"en": "Composite Design Parameters", "zh": "组合结构设计参数"}
+{"en": "Composite Design Result Table", "zh": "组合结构设计结果表"}
+{"en": "Composite Design Table", "zh": "组合结构设计表"}
+{"en": "Composite Member Assignment", "zh": "组合构件分配"}
+{"en": "Composite Result Diagram (ratio map)", "zh": "组合结构结果图（比值图）"}
+{"en": "Composite Sections", "zh": "组合截面"}
+{"en": "Composite Stage Combinations", "zh": "组合结构阶段组合"}
+{"en": "Composite bridge", "zh": "钢混组合桥"}
+{"en": "Composite checks per assigned member end: staged stresses (erection / wet deck / superimposed / live + shrinkage + temperature), ULS sagging with partial connection and hogging, web shear, construction LTB, studs, deck longitudinal shear and fatigue. Set sections, assignments and stage combinations first.", "zh": "对每个已分配构件端部验算：分阶段应力（架设/湿混凝土/二期恒载/活载 + 收缩 + 温度梯度）、ULS 正弯矩（部分连接）与负弯矩、腹板抗剪、施工阶段整体稳定、栓钉、桥面板纵向抗剪与疲劳。请先设置截面、分配与阶段组合。"}
+{"en": "Composite design", "zh": "组合结构设计"}
+{"en": "Composite design (JTG/T D64-01 / GB 50917 style): governing ratio per member", "zh": "组合结构设计（JTG/T D64-01 / GB 50917 式）：各构件控制比值"}
+{"en": "Composite section", "zh": "组合截面"}
+{"en": "Composite section definitions: steel flange/web plates, deck, materials, headed studs, unbraced length, effective-width inputs, deck longitudinal/transverse reinforcement, shrinkage, temperature gradient and fatigue detail (mm / MPa).", "zh": "组合截面定义：钢翼缘/腹板、桥面板、材料、栓钉、无支撑长度、有效宽度输入、桥面板纵/横向钢筋、收缩、温度梯度与疲劳细节（mm / MPa）。"}
+{"en": "Concrete E (MPa)", "zh": "混凝土 E (MPa)"}
+{"en": "Concrete fcd (MPa)", "zh": "混凝土 fcd (MPa)"}
+{"en": "Concrete fck (MPa)", "zh": "混凝土 fck (MPa)"}
+{"en": "Concrete fcu,k (MPa)", "zh": "混凝土 fcu,k (MPa)"}
+{"en": "Concrete ftd (MPa)", "zh": "混凝土 ftd (MPa)"}
+{"en": "Concrete stress-block factor", "zh": "混凝土应力块系数"}
+{"en": "Construction LTB", "zh": "施工阶段整体稳定"}
+{"en": "Creep coefficient phi", "zh": "徐变系数 φ"}
+{"en": "Curvature restraint (0 free - 1 fixed)", "zh": "曲率约束（0 自由 - 1 固定）"}
+{"en": "Deck effective width b_eff (mm, 0 = auto)", "zh": "桥面板有效宽度 b_eff (mm，0 = 自动)"}
+{"en": "Deck longitudinal rebar area (mm2)", "zh": "桥面板纵向钢筋面积 (mm2)"}
+{"en": "Deck longitudinal shear", "zh": "桥面板纵向抗剪"}
+{"en": "Deck longitudinal shear concrete coefficient", "zh": "桥面板纵向抗剪混凝土项系数"}
+{"en": "Deck longitudinal shear planes", "zh": "桥面板纵向剪切面数"}
+{"en": "Deck longitudinal shear reinforcement coefficient", "zh": "桥面板纵向抗剪钢筋项系数"}
+{"en": "Deck stress compression", "zh": "桥面板压应力"}
+{"en": "Deck stress tension", "zh": "桥面板拉应力"}
+{"en": "Deck thickness (mm)", "zh": "桥面板厚度 (mm)"}
+{"en": "Deck width per girder (mm)", "zh": "每梁桥面板宽度 (mm)"}
+{"en": "Degree of connection eta (0 = from studs)", "zh": "连接程度 η（0 = 由栓钉计算）"}
+{"en": "Delete section", "zh": "删除截面"}
+{"en": "Depth along local y (Mz / Vy)", "zh": "截面高沿局部 y（Mz / Vy）"}
+{"en": "Effective width deck-thickness multiple 12 tc", "zh": "有效宽度 12·tc 系数"}
+{"en": "Effective width span divisor L/6", "zh": "有效宽度跨度除数 L/6"}
+{"en": "Erection (steel alone)", "zh": "钢梁架设（钢截面）"}
+{"en": "Fatigue S-N slope exponent m", "zh": "疲劳 S-N 斜率指数 m"}
+{"en": "Fatigue cycles (0 = detail category)", "zh": "疲劳循环次数（0 = 细节类别）"}
+{"en": "Fatigue detail category (MPa)", "zh": "疲劳细节类别 (MPa)"}
+{"en": "Fatigue detail category (MPa, 0 = coefficient)", "zh": "疲劳细节类别 (MPa，0 = 系数值)"}
+{"en": "Fatigue reference cycles NC", "zh": "疲劳参考循环次数 NC"}
+{"en": "Fatigue resistance factor gamma-Mf", "zh": "疲劳抗力系数 γMf"}
+{"en": "Fatigue steel bottom fibre", "zh": "疲劳（钢下缘）"}
+{"en": "Fatigue stud shear", "zh": "疲劳（栓钉受剪）"}
+{"en": "Girder spacing (mm)", "zh": "梁距 (mm)"}
+{"en": "Haunch height (mm)", "zh": "承托高度 (mm)"}
+{"en": "JTG/T D64-01 / GB 50917 style composite girder design: bending axis and every coefficient editable with default, reset and verification status (all partial, secondary sources)", "zh": "JTG/T D64-01 / GB 50917 式组合梁设计：弯曲轴及全部系数可编辑，带默认值、重置与验证状态（全部 partial，二手来源）"}
+{"en": "LTB moment-gradient factor C1", "zh": "整体稳定弯矩梯度系数 C1"}
+{"en": "LTB reduction-curve imperfection alpha-LT", "zh": "整体稳定曲线缺陷系数 αLT"}
+{"en": "Live load (short-term composite)", "zh": "活载（短期组合截面）"}
+{"en": "No composite sections yet — add one.", "zh": "尚无组合截面——请添加。"}
+{"en": "No composite sections yet — define one in Composite Sections first.", "zh": "尚无组合截面——请先在组合截面中定义。"}
+{"en": "No current composite result (run Composite Code Check).", "zh": "无当前组合结构结果（请运行组合结构验算）。"}
+{"en": "Open result table", "zh": "打开结果表"}
+{"en": "Partial-connection interpolation exponent", "zh": "部分连接插值指数"}
+{"en": "Rebar elevation (mm, 0 = deck top - 40)", "zh": "钢筋位置高程 (mm，0 = 板顶 - 40)"}
+{"en": "Rebar fsd (MPa)", "zh": "钢筋 fsd (MPa)"}
+{"en": "Remove assignment", "zh": "移除分配"}
+{"en": "Save member assignment", "zh": "保存构件分配"}
+{"en": "Shear span (mm, 0 = half span)", "zh": "剪跨 (mm，0 = 半跨)"}
+{"en": "Shrinkage strain (0 = coefficient)", "zh": "收缩应变（0 = 系数值）"}
+{"en": "Shrinkage strain eps-sh", "zh": "收缩应变 εsh"}
+{"en": "Span for b_eff (mm)", "zh": "b_eff 计算跨度 (mm)"}
+{"en": "Stage-role combinations are incremental stage actions (each role carries only its own stage); the ULS role carries the full factored combination. An empty role means no action and is warned about in the check.", "zh": "阶段角色组合为增量阶段作用（每个角色仅含本阶段）；ULS 角色为完整分项系数包络组合。空角色表示无作用，验算时会警告。"}
+{"en": "Steel E (MPa)", "zh": "钢材 E (MPa)"}
+{"en": "Steel Poisson ratio nu", "zh": "钢材泊松比 ν"}
+{"en": "Steel fy (MPa)", "zh": "钢材 fy (MPa)"}
+{"en": "Steel stress (staged)", "zh": "钢应力（分阶段累积）"}
+{"en": "Steel-concrete composite bridge girder design (JTG/T D64-01 / GB 50917 style): staged stresses with shrinkage and temperature gradient, ULS flexure with partial shear connection, hogging from deck reinforcement, web shear, construction-stage LTB, headed studs, deck longitudinal shear and fatigue. Every coefficient is partial (secondary sources) and editable below; re-check against the printed standards. Longitudinal/transverse stiffeners, curved-bridge and deck-overhang effects are not modelled.", "zh": "钢混组合桥主梁设计（JTG/T D64-01 / GB 50917 式）：分阶段应力（含收缩与温度梯度）、ULS 抗弯（部分连接）与负弯矩、腹板抗剪、施工阶段整体稳定、栓钉、桥面板纵向抗剪与疲劳。全部系数为 partial（二手来源）且可在下方编辑；请对照规范原文复核。纵/横向加劲肋、曲线桥与桥面板悬臂效应未模拟。"}
+{"en": "Stud concrete-mode coefficient 0.43", "zh": "栓钉混凝土项系数 0.43"}
+{"en": "Stud diameter (mm)", "zh": "栓钉直径 (mm)"}
+{"en": "Stud fu (MPa)", "zh": "栓钉 fu (MPa)"}
+{"en": "Stud max spacing cap (mm)", "zh": "栓钉最大间距上限 (mm)"}
+{"en": "Stud max spacing deck-thickness multiple 6 tc", "zh": "栓钉最大间距 6·tc 系数"}
+{"en": "Stud resistance factor", "zh": "栓钉抗力系数"}
+{"en": "Stud spacing (mm, default)", "zh": "栓钉间距 (mm，默认)"}
+{"en": "Stud spacing / shear flow", "zh": "栓钉间距/剪力流"}
+{"en": "Stud spacing provided (mm, 0 = default)", "zh": "栓钉间距（已布置）(mm，0 = 默认)"}
+{"en": "Stud steel-mode coefficient 0.7", "zh": "栓钉钢材项系数 0.7"}
+{"en": "Studs per row (0 = section default)", "zh": "每排栓钉数（0 = 截面默认）"}
+{"en": "Studs per row (default)", "zh": "每排栓钉数（默认）"}
+{"en": "Studs provided in shear span (0 = from spacing)", "zh": "剪跨内已布置栓钉数（0 = 由间距计算）"}
+{"en": "Studs required vs provided", "zh": "栓钉需求/已布置"}
+{"en": "Superimposed dead (long-term composite)", "zh": "二期恒载（长期组合截面）"}
+{"en": "Temperature gradient deck-steel (C)", "zh": "温度梯度 桥面板-钢梁 (C)"}
+{"en": "Thermal expansion coefficient alpha (1/C)", "zh": "线膨胀系数 α (1/C)"}
+{"en": "Top flange thickness (mm)", "zh": "上翼缘厚度 (mm)"}
+{"en": "Top flange width (mm)", "zh": "上翼缘宽度 (mm)"}
+{"en": "Transverse rebar fsd (MPa)", "zh": "横向钢筋 fsd (MPa)"}
+{"en": "Transverse rebar per length (mm2/mm)", "zh": "单位长度横向钢筋 (mm2/mm)"}
+{"en": "ULS (full factored combination)", "zh": "ULS（完整分项系数包络组合）"}
+{"en": "ULS flexure hogging", "zh": "ULS 负弯矩抗弯"}
+{"en": "ULS flexure sagging (partial connection)", "zh": "ULS 正弯矩抗弯（部分连接）"}
+{"en": "Unbraced length Lb (mm, 0 = skip LTB)", "zh": "无支撑长度 Lb (mm，0 = 跳过整体稳定)"}
+{"en": "Vertical bending (My / Vz)", "zh": "竖向弯曲（My / Vz）"}
+{"en": "Web count (1 = I, 2 = box)", "zh": "腹板数（1 = 工字梁，2 = 箱梁）"}
+{"en": "Web height, clear (mm)", "zh": "腹板净高 (mm)"}
+{"en": "Web shear", "zh": "腹板抗剪"}
+{"en": "Web shear coefficient", "zh": "腹板抗剪系数"}
+{"en": "Web thickness (mm)", "zh": "腹板厚度 (mm)"}
+{"en": "Wet deck (steel alone)", "zh": "湿混凝土（钢截面）"}
+{"en": "construction-stage LTB of the unbraced steel girder (classical Mcr, EN 1993 style chi-LT, partial) with editable C1/alpha-LT coefficients; load-height and restraint effects not modelled", "zh": "无支撑钢梁施工阶段整体稳定（经典 Mcr、EN 1993 式 χLT，partial），C1/αLT 系数可编辑；荷载高度与约束效应未模拟"}
+{"en": "construction/service load application by stage role: erection and wet deck on steel alone, superimposed dead long-term composite, live short-term composite, plus shrinkage and temperature gradient", "zh": "按阶段角色施加施工/使用荷载：架设与湿混凝土作用于钢截面、二期恒载作用于长期组合截面、活载作用于短期组合截面，另加收缩与温度梯度"}
+{"en": "deck longitudinal reinforcement area/fsd/elevation for hogging capacity and transverse reinforcement for deck longitudinal shear; crack-width control not modelled", "zh": "桥面板纵向钢筋面积/fsd/位置用于负弯矩承载力，横向钢筋用于桥面板纵向抗剪；裂缝宽度控制未模拟"}
+{"en": "fatigue detail category / reference cycles / S-N slope / gamma editable (partial), per-section detail and cycles; live-role stress range for steel bottom fibre and stud shear; damage equivalence factor not modelled", "zh": "疲劳细节类别/参考循环次数/S-N 斜率/γ 可编辑（partial），可按截面设置细节与循环次数；以活载角色应力幅验算钢下缘与栓钉受剪；损伤等效系数未模拟"}
+{"en": "governing ratio per member with governing end, per-end staged stresses, NG colour map, result table and markdown report", "zh": "各构件控制比值与控制端部、各端分阶段应力、NG 颜色图、结果表与 Markdown 报告"}
+{"en": "headed studs: diameter/fu in the section, provided per-row count/spacing/total or degree override per member; required vs provided, spacing vs elastic shear flow; stud group/edge effects not modelled", "zh": "栓钉：截面中定义直径/fu，构件中给出每排数量/间距/总数或连接程度覆盖；需求与已布置对比、间距与弹性剪力流对比；栓钉群/边距效应未模拟"}
+{"en": "member assignment to a composite section with shear span and provided stud layout / degree-of-connection override; checks at both member ends i/j", "zh": "构件分配到组合截面，含剪跨与已布置栓钉/连接程度覆盖；在构件两端 i/j 验算"}
+{"en": "stage-role combinations (erection / wet deck / superimposed dead / live incremental, ULS full factored); empty role = no action with warning; combinations user-defined, not generated or verified", "zh": "阶段角色组合（架设/湿混凝土/二期恒载/活载为增量，ULS 为完整包络）；空角色 = 无作用并警告；组合由用户定义，不生成也不校验"}
+{"en": "steel fy/E and concrete Ec/fck/fcd/fcu,k/ftd per composite section definition (entered values, no material database lookup)", "zh": "每个组合截面定义中的钢材 fy/E 与混凝土 Ec/fck/fcd/fcu,k/ftd（输入值，不查材料库）"}
+{"en": "steel top/bottom flange plates, web height/thickness, web count 1 (I) or 2 (box), deck thickness/haunch and effective width (auto estimate or entered); longitudinal/transverse stiffeners not modelled", "zh": "钢上/下翼缘板、腹板高/厚、腹板数 1（工字梁）或 2（箱梁）、桥面板厚/承托与有效宽度（自动估算或输入）；纵/横向加劲肋未模拟"}
+{"en": "steel/concrete/AISC-EC3/timber/connection/seismic/composite/PSC result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV", "zh": "钢/混凝土/AISC-EC3/木/连接/抗震/组合结构/PSC 结果表（虚拟滚动表格窗口，逐列筛选、排序、列显隐/顺序）+ 筛选/全部/所选 CSV/TSV 导出与复制所选 TSV"}
+{"en": "unbraced length Lb per composite section for construction-stage LTB (0 = skip); bracing layout not modelled", "zh": "每个组合截面的无支撑长度 Lb，用于施工阶段整体稳定（0 = 跳过）；支撑布置未模拟"}
+{"en": "Shear span (mm)", "zh": "剪跨 (mm)"}
+{"en": "Studs/row", "zh": "每排栓钉数"}
+{"en": "Spacing (mm)", "zh": "间距 (mm)"}
+{"en": "Provided studs", "zh": "已布置栓钉数"}
+{"en": "Degree eta", "zh": "连接程度 η"}
+{"en": "Basis", "zh": "依据"}

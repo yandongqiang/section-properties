@@ -41,6 +41,7 @@ use std::time::Instant;
 
 use viewport_poc::app_state::{AnalysisResult, AnalysisStatus, AppMessage};
 use viewport_poc::backward::BackwardOutput;
+use viewport_poc::composite_design::CompositeResults;
 use viewport_poc::concrete_design::ConcreteResults;
 use viewport_poc::connection_design::ConnResults;
 use viewport_poc::progress::{self, JobShared};
@@ -104,6 +105,7 @@ pub enum JobKind {
     SteelIntlDesign,
     TimberDesign,
     SeismicDesign,
+    CompositeDesign,
     ConnectionDesign,
     AnalysisRound,
 }
@@ -120,6 +122,7 @@ impl JobKind {
             JobKind::SteelIntlDesign => "Steel design (AISC/EC3)",
             JobKind::TimberDesign => "Timber design",
             JobKind::SeismicDesign => "Seismic design",
+            JobKind::CompositeDesign => "Composite design",
             JobKind::ConnectionDesign => "Connection design",
             JobKind::AnalysisRound => "Analysis (time history / pushover / harmonic)",
         }
@@ -136,6 +139,7 @@ enum Output {
     SteelIntl(Box<IntlResults>),
     Timber(Box<TimberResults>),
     Seismic(Box<SeismicResults>),
+    Composite(Box<CompositeResults>),
     Connections(Box<ConnResults>),
     AnalysisRound(Box<viewport_poc::analysis_round::AnalysisRoundOutput>),
 }
@@ -266,6 +270,12 @@ impl ViewportApp {
                         JobKind::SeismicDesign => {
                             progress::phase(0.0, 1.0, "Seismic design")?;
                             Output::Seismic(Box::new(viewport_poc::seismic_design::run(
+                                &model, an,
+                            )?))
+                        }
+                        JobKind::CompositeDesign => {
+                            progress::phase(0.0, 1.0, "Composite design")?;
+                            Output::Composite(Box::new(viewport_poc::composite_design::run(
                                 &model, an,
                             )?))
                         }
@@ -449,6 +459,16 @@ impl ViewportApp {
                             "抗震设计完成：{n} 项 NG"
                         )));
                         self.open_table(super::nx::panes::TableKind::SeismicResult);
+                    }
+                    Output::Composite(r) => {
+                        let n = r.n_ng();
+                        self.composite.results = Some((job.revision, *r));
+                        self.composite.show_map = true;
+                        self.messages.push(AppMessage::info(trf!(
+                            "Composite design done: {n} NG member(s)",
+                            "组合结构设计完成：{n} 个构件 NG"
+                        )));
+                        self.open_table(super::nx::panes::TableKind::CompositeResult);
                     }
                     Output::AnalysisRound(o) => {
                         self.messages.push(AppMessage::info(o.summary()));

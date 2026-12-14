@@ -24,6 +24,7 @@
 
 pub mod analysis;
 pub mod batch;
+pub mod composite;
 pub mod concrete;
 pub mod connections;
 pub mod general;
