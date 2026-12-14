@@ -18,8 +18,8 @@
 use design_codes::jtg_d60;
 use serde::{Deserialize, Serialize};
 use structural_analysis::moving::{
-    AxleTrain, CriticalArrangement, InfluenceTable, LaneArrangement, LaneGeometry,
-    MovingCase as SolverCase, MovingLoadModel, ResponseComponent, TravelDirection,
+    AxleTrain, CriticalArrangement, InfluenceTable, LaneArrangement, LaneGeometry, LanePattern,
+    MovingCase as SolverCase, MovingLoadModel, ResponseComponent, TravelDirection, VehiclePattern,
 };
 use structural_analysis::{FrameAnalysisResult3D, FrameSolver3D, ModalResult};
 
@@ -918,6 +918,138 @@ impl MovingResults {
             loads,
         })
     }
+
+    /// Displacement snapshots for animating moving case `case_id`
+    /// (tail round H): `frames` evenly spaced load positions as
+    /// `(label, full displacement vector)` pairs, computed from the
+    /// stored influence tables (station weights × ordinates, no
+    /// re-solve).  Empty when the case is unknown / has no lanes or
+    /// `frames == 0`.
+    ///
+    /// * Vehicle: the front axle is sampled across the first lane
+    ///   (entering at its start, leaving past its end by the train
+    ///   length; a backward-only lane is traversed in reverse, `Both`
+    ///   animates forward).  The same front position is applied to
+    ///   **all** lanes of the case simultaneously.
+    /// * Lane load (**partial** — an animation convention, not the
+    ///   code placement): uniform `q` over the full length of every
+    ///   lane plus the concentrated `p` (not `p_shear`) traversing
+    ///   the first lane's extent on all lanes simultaneously, instead
+    ///   of `q` on the adverse influence-line part with `p` at one
+    ///   peak.
+    ///
+    /// The multi-lane factor for loading all lanes of the case and
+    /// the case multiplier (scale × (1+μ) × longitudinal) are applied.
+    pub fn animation_snapshots(&self, case_id: u32, frames: usize) -> Vec<(String, Vec<f64>)> {
+        let Some(c) = self.case(case_id) else {
+            return Vec::new();
+        };
+        if frames == 0 || c.lane_idx.is_empty() {
+            return Vec::new();
+        }
+        let first = &self.lanes[c.lane_idx[0]].table;
+        let (Some(s0), Some(s1)) = (
+            first.stations.first().map(|s| s.s),
+            first.stations.last().map(|s| s.s),
+        ) else {
+            return Vec::new();
+        };
+        let n6 = 6 * first.n_nodes;
+        let k = c.lane_idx.len();
+        let factor = if c.factors.is_empty() {
+            1.0
+        } else {
+            c.factors[(k - 1).min(c.factors.len() - 1)]
+        };
+        let scale = factor * c.multiplier;
+        // Position parameter range of the moving load.
+        let (from, to, backward) = match &c.model {
+            MovingLoadModel::Vehicle { train, dirs } => {
+                let len = train.axles.last().map_or(0.0, |a| a.0);
+                if *dirs == TravelDirection::Backward {
+                    (s1, s0 - len, true)
+                } else {
+                    (s0, s1 + len, false)
+                }
+            }
+            MovingLoadModel::Lane { .. } => (s0, s1, false),
+        };
+        (0..frames)
+            .map(|i| {
+                let t = if frames == 1 {
+                    0.0
+                } else {
+                    i as f64 / (frames - 1) as f64
+                };
+                let pos = from + t * (to - from);
+                let mut disp = vec![0.0; n6];
+                for &li in &c.lane_idx {
+                    let table = &self.lanes[li].table;
+                    let s = table.s();
+                    let w = match &c.model {
+                        MovingLoadModel::Vehicle { train, .. } => train.weights(
+                            &s,
+                            VehiclePattern {
+                                front: pos,
+                                backward,
+                                // Right limit forward (axle leaving at
+                                // the lane end drops off), left limit
+                                // backward — both end frames unload.
+                                right: !backward,
+                            },
+                        ),
+                        MovingLoadModel::Lane { q, p, .. } => {
+                            let lane_s0 = s.first().copied().unwrap_or(0.0);
+                            let lane_s1 = s.last().copied().unwrap_or(0.0);
+                            let mut w = LanePattern {
+                                intervals: vec![(lane_s0, lane_s1)],
+                                point: None,
+                                point_station: None,
+                                q: *q,
+                                p: 0.0,
+                            }
+                            .weights(&s);
+                            add_point_weights(&s, pos, *p, &mut w);
+                            w
+                        }
+                    };
+                    // Displacement components only (the first 6·n_nodes
+                    // ordinates of each station row).
+                    for (wk, row) in w.iter().zip(&table.values) {
+                        if *wk != 0.0 {
+                            let a = scale * wk;
+                            for (o, v) in disp.iter_mut().zip(row.iter()) {
+                                *o += a * v;
+                            }
+                        }
+                    }
+                }
+                (format!("{} s={pos:.2} m", c.name), disp)
+            })
+            .collect()
+    }
+}
+
+/// Add the station weights of a point load `p` at lane distance `x`
+/// (linear split between the neighbouring stations; nothing when `x`
+/// is off the lane).  Displacement ordinates are continuous, so the
+/// side of a duplicate-station jump does not matter here.
+fn add_point_weights(s: &[f64], x: f64, p: f64, w: &mut [f64]) {
+    if s.is_empty() || x < s[0] || x > s[s.len() - 1] {
+        return;
+    }
+    for k in 1..s.len() {
+        if s[k] > s[k - 1] && x >= s[k - 1] && x <= s[k] {
+            let t = (x - s[k - 1]) / (s[k] - s[k - 1]);
+            w[k - 1] += p * (1.0 - t);
+            w[k] += p * t;
+            return;
+        }
+    }
+    // Degenerate station axis (all duplicates): put it on the last one.
+    if let Some(last) = w.last_mut() {
+        *last += p;
+    }
 }
 
 /// 3-D point of lane distance `s` (on the lane centre: member axis plus
@@ -1331,6 +1463,90 @@ mod tests {
         );
         let c: ComboExt = serde_json::from_str(r#"{"combo":1,"kind":"Add"}"#).unwrap();
         assert!(c.dyn_terms.is_empty());
+    }
+
+    #[test]
+    fn animation_snapshots_vehicle_and_lane() {
+        use structural_analysis::moving::{AxleTrain, LaneStation};
+        // One node, one lane 0..10 m; unit load at station k gives
+        // uz = -k (so displacement = -(weight at station 1)).
+        let station = |s: f64| LaneStation {
+            member: 0,
+            xi: s / 10.0,
+            s,
+            point: [s, 0.0, 0.0],
+        };
+        let mut row0 = vec![0.0; 12];
+        let mut row1 = vec![0.0; 12];
+        row0[2] = 0.0;
+        row1[2] = -1.0;
+        let lane = LaneInfluence {
+            id: 1,
+            name: "L1".into(),
+            table: InfluenceTable {
+                stations: vec![station(0.0), station(10.0)],
+                values: vec![row0, row1],
+                n_nodes: 1,
+                n_members: 0,
+            },
+            eccentricity: 0.0,
+            width: 3.5,
+        };
+        let case = |model: MovingLoadModel, factors: Vec<f64>, multiplier: f64| MovingCaseResult {
+            id: 7,
+            name: "MV".into(),
+            max: Default::default(),
+            min: Default::default(),
+            mu: 0.0,
+            frequency: None,
+            l0: 10.0,
+            lane_load: None,
+            longitudinal: 1.0,
+            lane_idx: vec![0],
+            model,
+            min_lanes: 1,
+            max_lanes: 1,
+            factors,
+            multiplier,
+        };
+        // Vehicle: one 100 N axle, factor 2, multiplier 3.
+        let mut res = MovingResults {
+            lanes: vec![lane.clone()],
+            cases: vec![case(
+                MovingLoadModel::Vehicle {
+                    train: AxleTrain {
+                        axles: vec![(0.0, 100.0)],
+                    },
+                    dirs: TravelDirection::Forward,
+                },
+                vec![2.0],
+                3.0,
+            )],
+            tracer: None,
+        };
+        let snaps = res.animation_snapshots(7, 3);
+        assert_eq!(snaps.len(), 3);
+        assert_eq!(snaps[0].1.len(), 6);
+        assert_eq!(snaps[0].1[2], 0.0); // front at s=0, weight on station 0
+        assert_eq!(snaps[1].1[2], -300.0); // s=5: ½·100 ·2·3
+        assert_eq!(snaps[2].1[2], 0.0); // left the lane
+        assert!(snaps[1].0.contains("s=5.00"));
+        assert!(res.animation_snapshots(99, 3).is_empty());
+        assert!(res.animation_snapshots(7, 0).is_empty());
+        // Lane load: q=10 full lane (weights 50/50) + p=100 moving.
+        res.cases[0] = case(
+            MovingLoadModel::Lane {
+                q: 10.0,
+                p: 100.0,
+                p_shear: 120.0,
+            },
+            vec![1.0],
+            1.0,
+        );
+        let snaps = res.animation_snapshots(7, 3);
+        assert_eq!(snaps[0].1[2], -50.0); // q only at station 1, p at s=0
+        assert_eq!(snaps[1].1[2], -100.0); // q 50 + p ½·100
+        assert_eq!(snaps[2].1[2], -150.0); // q 50 + p 100 at s=10
     }
 
     #[test]

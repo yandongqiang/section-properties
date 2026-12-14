@@ -232,6 +232,8 @@ struct ViewportApp {
     results_view: ui::nx::results_view::ResultsViewUi,
     /// Persisted snap settings (`AppSettings::snap`).
     snap_prefs: structural_model::snap::SnapPrefs,
+    /// Capture / deformation animation (tail round H).
+    capture: ui::nx::capture::CaptureUi,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -417,6 +419,7 @@ impl eframe::App for ViewportApp {
             ui::palette::toggle(self);
         }
 
+        self.capture_tick(ctx);
         self.handle_shortcuts(ctx);
         // Collect a finished background job (item 4).
         self.poll_job(ctx);
@@ -481,6 +484,7 @@ impl eframe::App for ViewportApp {
         ui::nx::batch::show_windows(self, ctx);
         ui::nx::snapview::show_windows(self, ctx);
         ui::nx::results_view::show_windows(self, ctx);
+        ui::nx::capture::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
         ui::view_options::show_window(self, ctx);
 
@@ -516,6 +520,10 @@ impl eframe::App for ViewportApp {
         // and write each to disk, surfacing the full path in the dock.
         let shots = ui::screenshot::take_pending();
         for image in &shots {
+            // A running capture / export job consumes its reply first.
+            if self.capture_on_screenshot(image) {
+                continue;
+            }
             match ui::screenshot::save(image) {
                 Ok(path) => {
                     self.messages.push(AppMessage::info(trf!(
@@ -749,6 +757,8 @@ fn main() -> eframe::Result {
             ui::nx::seismic::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::composite::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::nx::capture::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::connections::apply_demo(&mut app);
             #[cfg(debug_assertions)]

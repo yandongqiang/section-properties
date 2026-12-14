@@ -102,6 +102,10 @@ pub struct ProjectViews {
     /// is not written, so older files load with none).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub tables: crate::table_view::TablePrefsMap,
+    /// Capture / animation settings (tail round H; not written at
+    /// defaults, older files load with defaults).
+    #[serde(skip_serializing_if = "crate::capture::CaptureSettings::is_default")]
+    pub capture: crate::capture::CaptureSettings,
 }
 
 impl ProjectViews {
@@ -110,6 +114,7 @@ impl ProjectViews {
             && self.cs.is_default()
             && self.legends.values().all(|l| l.is_default())
             && self.tables.values().all(|t| t.is_default())
+            && self.capture.is_default()
     }
 
     /// Legend of a result mode (default when never edited).
@@ -211,6 +216,7 @@ impl ProjectViews {
             .map(|(k, v)| (k, v.sanitized()))
             .filter(|(k, v)| !k.trim().is_empty() && !v.is_default())
             .collect();
+        self.capture = self.capture.sanitized();
         self
     }
 }

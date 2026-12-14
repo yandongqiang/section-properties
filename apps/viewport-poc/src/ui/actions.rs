@@ -167,6 +167,11 @@ impl ViewportApp {
             snapview: Default::default(),
             results_view: Default::default(),
             snap_prefs: settings.snap.sanitized(),
+            capture: {
+                let mut c = super::nx::capture::CaptureUi::default();
+                c.folder = settings.capture_dir.clone().unwrap_or_default();
+                c
+            },
         }
     }
 
@@ -189,6 +194,8 @@ impl ViewportApp {
             render: viewport_poc::display::quality(),
             view: self.view_prefs,
             snap: self.snap_prefs,
+            capture_dir: (!self.capture.folder.trim().is_empty())
+                .then(|| self.capture.folder.clone()),
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages.push(AppMessage::warning(trf!(
@@ -205,6 +212,11 @@ impl ViewportApp {
     ///
     /// Delegates to [`Project::analysis_result`] (Policy A).
     pub(crate) fn analysis_result(&self) -> Option<&FrameAnalysisResult3D> {
+        // Deformation animation (tail round H): the interpolated frame
+        // replaces the displayed result (display only).
+        if let Some(r) = &self.capture.override_result {
+            return Some(r);
+        }
         self.project.analysis_result()
     }
 

@@ -19,11 +19,11 @@ pub mod scene;
 pub mod selection;
 
 pub use structural_model::{
-    analysis_round, app_state, backward, boundary, cable, composite_design, concrete_design,
-    connection_design, dxf_model, dynamics, edit_history, edit_model, ifc, loads, mgt, model,
-    moving, plate, prestress_data, progress, project, properties, psc_design, result_stats,
-    result_view, results_export, seismic_design, solid, stage, steel_design, steel_intl_design,
-    table_view, timber_design, ucs, units, views, wizards, zup,
+    analysis_round, app_state, backward, boundary, cable, capture, composite_design,
+    concrete_design, connection_design, dxf_model, dynamics, edit_history, edit_model, ifc, loads,
+    mgt, model, moving, plate, prestress_data, progress, project, properties, psc_design,
+    result_stats, result_view, results_export, seismic_design, solid, stage, steel_design,
+    steel_intl_design, table_view, timber_design, ucs, units, views, wizards, zup,
 };
 
 /// UI language and string table (crate `nx-i18n`; path kept for the GUI).

@@ -256,6 +256,8 @@ pub enum Command {
     /// Stage slider, View Options for C.S., hover values, legend (results &
     /// construction-stage display round).
     Results(super::nx::results_view::RvCmd),
+    /// Capture PNG / deformation animation (tail round H).
+    Capture(super::nx::capture::CaptureTool),
 
     // ── Boundary ──
     /// Quick-add a support at the primary selected node.
@@ -295,7 +297,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 253] = [
+    pub const ALL: [Command; 255] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -554,6 +556,8 @@ impl Command {
         Command::Results(super::nx::results_view::RvCmd::ToggleStageSlider),
         Command::Results(super::nx::results_view::RvCmd::StagePrev),
         Command::Results(super::nx::results_view::RvCmd::StageNext),
+        Command::Capture(super::nx::capture::CaptureTool::Capture),
+        Command::Capture(super::nx::capture::CaptureTool::Animation),
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
@@ -646,6 +650,7 @@ impl Command {
             Command::SnapView(c) => c.slug().into(),
             Command::BatchModify => "selection.batch_modify".into(),
             Command::Results(c) => c.slug().into(),
+            Command::Capture(t) => t.slug().into(),
             Command::AddSupport => "boundary.support".into(),
             Command::AddNodeLoad => "boundary.node_load".into(),
             Command::AddMemberLoad => "boundary.member_load".into(),
@@ -761,6 +766,7 @@ impl Command {
             Command::SnapView(c) => c.label().into(),
             Command::BatchModify => "Batch Modify".into(),
             Command::Results(c) => c.label().into(),
+            Command::Capture(t) => t.label().into(),
             Command::AddSupport => "Boundary: Add Support".into(),
             Command::AddNodeLoad => "Boundary: Add Nodal Load".into(),
             Command::AddMemberLoad => "Boundary: Add Member Load".into(),
@@ -852,6 +858,7 @@ impl Command {
             ) => CommandCategory::Selection,
             Command::SnapView(_) => CommandCategory::View,
             Command::Results(_) => CommandCategory::View,
+            Command::Capture(_) => CommandCategory::View,
             Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
                 CommandCategory::Boundary
             }
@@ -1159,6 +1166,7 @@ impl ViewportApp {
             Command::SnapView(c) => self.execute_sv(c),
             Command::BatchModify => self.open_batch_dialog(),
             Command::Results(c) => self.execute_rv(c),
+            Command::Capture(t) => self.open_capture_tool(t),
             // ── Boundary ──
             Command::AddSupport => self.open_support_popup(ctx),
             Command::AddNodeLoad => self.open_nodal_load_popup(ctx),
