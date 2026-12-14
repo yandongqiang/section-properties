@@ -243,8 +243,13 @@ pub struct SteelIntlData {
     pub method: u8,
     pub aisc_coeff: AiscCoeffMirror,
     pub ec3_coeff: Ec3CoeffMirror,
-    /// Strength combination ids; empty = all combinations.
+    /// AISC strength combination ids; empty = all combinations.
     pub combos_uls: Vec<u32>,
+    /// EC3 strength combination ids (EN 1990 sets differ from ASCE 7,
+    /// so the roles are stored per code); empty = fall back to
+    /// `combos_uls` (projects saved before this field existed).
+    #[serde(default)]
+    pub combos_uls_ec3: Vec<u32>,
     /// Serviceability combination ids (deflection); empty = none.
     pub combos_sls: Vec<u32>,
     pub grades: Vec<IntlGradeOverride>,
@@ -261,6 +266,7 @@ impl Default for SteelIntlData {
             aisc_coeff: AiscCoeffMirror::default(),
             ec3_coeff: Ec3CoeffMirror::default(),
             combos_uls: Vec::new(),
+            combos_uls_ec3: Vec::new(),
             combos_sls: Vec::new(),
             grades: Vec::new(),
             members: Vec::new(),
@@ -279,6 +285,16 @@ impl SteelIntlData {
             IntlCode::Ec3
         } else {
             IntlCode::Aisc
+        }
+    }
+    /// Strength combination ids for the selected code.  EC3 uses its
+    /// own list when set, otherwise the shared (AISC) list, so old
+    /// projects keep their previous behaviour.
+    pub fn strength_combos(&self) -> &[u32] {
+        if self.intl_code() == IntlCode::Ec3 && !self.combos_uls_ec3.is_empty() {
+            &self.combos_uls_ec3
+        } else {
+            &self.combos_uls
         }
     }
     pub fn aisc_method(&self) -> AiscMethod {
@@ -568,6 +584,7 @@ impl IntlResults {
             self.n_ng(),
             self.n_skipped
         ));
+        s.push_str(crate::DEFLECTION_CHORD_NOTE);
         s.push_str("| Member | Grade | Class | Governing check | Clause | Ratio | Combination | Result |\n");
         s.push_str("|---|---|---|---|---|---|---|---|\n");
         for m in &self.members {
@@ -646,10 +663,11 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<IntlResults, String
     let method = data.aisc_method();
     let aisc_c = data.aisc_coeff.to_crate();
     let ec3_c = data.ec3_coeff.to_crate();
+    let strength = data.strength_combos();
     let uls: Vec<_> = an
         .combinations
         .iter()
-        .filter(|c| data.combos_uls.is_empty() || data.combos_uls.contains(&c.combination.0))
+        .filter(|c| strength.is_empty() || strength.contains(&c.combination.0))
         .collect();
     if uls.is_empty() {
         return Err(trf!(
@@ -921,8 +939,14 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<IntlResults, String
 // ── Demo model ───────────────────────────────────────────────────────────
 
 /// Steel frame demo for AISC/EC3: 2 bays × 3 storeys, ASTM A992,
-/// H columns / I beams, DL / LL / Wind cases with LRFD, ASD and SLS
-/// combinations (switch code/method and combination roles in the GUI).
+/// H columns / I beams, DL / LL / Wind cases with LRFD, ASD, EN 1990
+/// and SLS combinations.  Strength roles are per code: AISC defaults
+/// to the LRFD set, EC3 to EN 1990 1.35G+1.5Q (switch code/method
+/// and combination roles in the GUI).  The beam flange is 250 mm wide
+/// so the demo passes both codes (with the former 200 mm flange the
+/// EC3 LTB ratio was 1.25 under LRFD combinations and would be
+/// higher still under 1.35G+1.5Q, whose factored gravity load
+/// exceeds 1.2D+1.6L for this DL/LL split).
 pub fn steel_intl_demo_frame() -> EditModel {
     use crate::edit_model::{LoadCaseId, MemberId, NodeId, SupportSpec};
     use crate::properties::{MATERIAL_DB, MaterialId, MaterialProp};
@@ -948,10 +972,10 @@ pub fn steel_intl_demo_frame() -> EditModel {
         .unwrap();
     let beam_sec = m
         .add_section(
-            "I500x200x10x16",
+            "I500x250x10x16",
             SectionShape::User(UserShape::I {
                 h: 0.500,
-                b: 0.200,
+                b: 0.250,
                 tw: 0.010,
                 tf: 0.016,
             }),
@@ -1009,7 +1033,9 @@ pub fn steel_intl_demo_frame() -> EditModel {
     }
     m.set_active_case(LoadCaseId(0)).unwrap();
     // ASCE 7-style sets (editable): LRFD 1.2D+1.6L, 1.2D+1.0W+0.5L;
-    // ASD D+L, D+0.6W; SLS D+L.  Default roles: LRFD strength + SLS.
+    // ASD D+L, D+0.6W; EN 1990 ULS 1.35G+1.5Q (DL = G incl. self
+    // weight, LL = Q); SLS D+L.  Default roles: LRFD strength for
+    // AISC, EN 1990 strength for EC3, SLS deflection for both.
     use crate::edit_model::ComboTerm;
     let mk = |m: &mut EditModel, name: &str, terms: &[(LoadCaseId, f64)]| {
         let id = m.add_load_combination(name).unwrap();
@@ -1031,9 +1057,11 @@ pub fn steel_intl_demo_frame() -> EditModel {
     );
     let _asd1 = mk(&mut m, "ASD1", &[(LoadCaseId(0), 1.0), (ll, 1.0)]);
     let _asd2 = mk(&mut m, "ASD2", &[(LoadCaseId(0), 1.0), (wind, 0.6)]);
+    let en1990 = mk(&mut m, "EN1990-ULS", &[(LoadCaseId(0), 1.35), (ll, 1.5)]);
     let sls = mk(&mut m, "SLS", &[(LoadCaseId(0), 1.0), (ll, 1.0)]);
     m.edit_loads(|l| {
         l.steel_intl.combos_uls = vec![lrfd1, lrfd2];
+        l.steel_intl.combos_uls_ec3 = vec![en1990];
         l.steel_intl.combos_sls = vec![sls];
         for &id in &columns {
             l.steel_intl.members.push(IntlMemberParam {

@@ -486,7 +486,12 @@ mod tests {
             assert_eq!(TABS[i].module, Some(m));
         }
         let (d, p, t) = status_counts();
-        // Capture round H: 122 done / 172 partial / 209 todo (503).
+        // Capture round H: 122 done / 172 partial / 209 todo (503);
+        // quick-wins round adds 2 sample-model entries, the Model
+        // Checker (partial) and About (done) → 125/173/209 (507).
+        // Rating's 10 placeholders carry a deferred/not-planned note
+        // (yan decision 2026-12-14) but stay Todo: Status has no
+        // deferred variant, so the counts above are unaffected.
         assert!(d > 0 && p > 0 && t > 0);
     }
 

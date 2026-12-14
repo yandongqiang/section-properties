@@ -1075,7 +1075,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Combination terms (listed earlier only)",
         "组合项（仅限前面已列出的）",
     ),
-    ("Combined", "组合截面"),
+    ("Combined", "联合截面"),
     ("Combo min: {}", "组合最小值：{}"),
     ("Combo {}", "组合 {}"),
     ("Combo {} (min)", "组合 {}（最小）"),
@@ -1105,7 +1105,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "Compacted node numbers from {}",
         "节点已紧凑编号，起始号 {}",
     ),
-    ("Composite", "联合截面"),
+    ("Composite", "组合截面"),
     ("Composite Design", "组合结构设计"),
     ("Composite Option", "组合梁选项"),
     (
@@ -3121,7 +3121,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("P-Delta combination", "P-Delta 荷载组合"),
     (
         "P10 behaviour: pretension load groups as lack of fit (default)",
-        "P10 方式：初拉力荷载组作为初始缺陷（默认）",
+        "P10 方式：初拉力荷载组作为无应力长度误差（默认）",
     ),
     (
         "P10b: linear dismantling from the ULF completed state: installation tensions, pre-camber, closure residuals, unstressed lengths, optional forward–backward cable force closure; forward CS cable installation by tension (jacked to N) or unstressed length; creep / shrinkage, removals during erection and geometric nonlinearity not supported (partial)",
@@ -3345,7 +3345,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Pretension input", "初拉力输入"),
     (
         "Pretension load groups (lack of fit)",
-        "初拉力荷载组（长度误差）",
+        "初拉力荷载组（无应力长度误差）",
     ),
     (
         "Pretension load of a load case: linear analysis — initial strain −T/(E_eq·A) (the force T appears between fixed ends); nonlinear analysis — the unstressed length is shortened by T·L/(EA).",
@@ -4765,7 +4765,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ("Width (drawing)", "宽度（绘图）"),
     ("Width (m)", "宽度（m）"),
     ("Window", "窗口"),
-    ("Wobble κ (1/m)", "管道偏差系数 κ（1/m）"),
+    ("Wobble κ (1/m)", "管道局部偏差系数 κ（1/m）"),
     ("Works", "工作"),
     ("Workspace", "工作区"),
     (
@@ -6575,7 +6575,7 @@ pub(super) static ZH: &[(&str, &str)] = &[
     ),
     ("{} step(s)", "{} 步"),
     ("{} support settlement", "{} 支座强制位移"),
-    ("{} view — click to snap", "{} 视图 — 单击切换"),
+    ("{} view — click to snap", "{} 视图 — 单击吸附"),
     ("{} | influence [{}]", "{} | 影响值 [{}]"),
     ("{} — unavailable: {reason}", "{} — 不可用：{reason}"),
     ("{}: applied", "{}：已应用"),
@@ -9454,8 +9454,8 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "仅显示：快照插值，不重新求解。静力对所选结果做斜坡缩放；施工阶段/时程/推覆/移动荷载需先有相应结果。GIF 颜色量化为 256 色调色板且帧缩小至 960 px（部分）；PNG 帧保持捕获比例。设置保存在项目文件中，文件夹保存在应用设置中。",
     ),
     (
-        "viewport PNG capture (current view or front/top/side/iso batch), 1x native framebuffer, 2x/4x nearest-neighbour upscale (no higher-resolution offscreen re-render, partial), white/transparent background, legend + title block (project/result/scale/date) options, remembered folder; BMP screenshot remains on Ctrl+Shift+S; no EMF/WMF meta files",
-        "视口 PNG 捕获（当前视图或前/顶/侧/轴测批量），1x 帧缓冲原始尺寸，2x/4x 最近邻放大（无更高分辨率离屏重渲染，部分），白色/透明背景，图例+标题栏（项目/结果/比例/日期）选项，记住文件夹；BMP 截图仍为 Ctrl+Shift+S；无 EMF/WMF 图元文件",
+        "viewport PNG capture (current view or front/top/side/iso batch), 1x native framebuffer, 2x/4x nearest-neighbour upscale (no higher-resolution offscreen re-render, partial), white/transparent background, legend + title block (project/result/scale/local-timezone date) options, remembered folder; BMP screenshot remains on Ctrl+Shift+S; no EMF/WMF meta files",
+        "视口 PNG 捕获（当前视图或前/顶/侧/轴测批量），1x 帧缓冲原始尺寸，2x/4x 最近邻放大（无更高分辨率离屏重渲染，部分），白色/透明背景，图例+标题栏（项目/结果/比例/本地时区日期）选项，记住文件夹；BMP 截图仍为 Ctrl+Shift+S；无 EMF/WMF 图元文件",
     ),
     (
         "viewport PNG (current or front/top/side/iso), 1x native, 2x/4x upscale only (partial), white/transparent background, legend/title options; BMP on Ctrl+Shift+S",
@@ -9474,4 +9474,120 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "额外（Civil NX：图形文件）：带图例/标题选项的视口 PNG，白色/透明背景，预设视图批量；2x/4x 为放大而非重渲染（部分）",
     ),
     ("Load animation", "载入动画"),
+    (
+        "Empty AISC strength list = all combinations (empty EC3 list falls back to the AISC list). Empty serviceability list = no deflection check. Both max and min sides of a combination are checked. LRFD and ASD use different combination sets (ASCE 7); EC3 combinations follow EN 1990 — combinations are user-defined and are not generated or verified here.",
+        "AISC 承载力列表为空 = 全部组合（EC3 列表为空时回退到 AISC 列表）。正常使用列表为空 = 不验算挠度。组合的最大/最小两侧均验算。LRFD 与 ASD 组合集不同（ASCE 7）；EC3 组合按 EN 1990——组合由用户定义，此处不生成也不校核。",
+    ),
+    ("Write to member parameters", "写入构件参数"),
+    (
+        "Write design-mode required As / As' into the member parameters (asks first)",
+        "将设计模式所需 As / As' 写入构件参数（先确认）",
+    ),
+    (
+        "This overwrites the hand-entered As / As' of every design-mode member with the required areas from the current result. Check-mode and insufficient-section members are skipped; stirrup Av/s is not written. One undo step (Ctrl+Z restores).",
+        "此操作将以当前结果的所需面积覆盖每个设计模式构件手填的 As / As'。验算模式与截面不足的构件将被跳过；箍筋 Av/s 不写入。一步撤销（Ctrl+Z 恢复）。",
+    ),
+    ("Confirm write", "确认写入"),
+    ("Composite Bridge Demo", "组合桥演示"),
+    ("Seismic Demo Frame", "抗震演示框架"),
+    ("Sample: Composite Bridge", "示例：组合桥"),
+    ("Sample: Seismic Frame", "示例：抗震框架"),
+    (
+        "extra (not a Civil NX command): steel-concrete composite demo girder, design-ready",
+        "额外（非 Civil NX 命令）：钢-混凝土组合梁演示，可直接设计",
+    ),
+    (
+        "extra (not a Civil NX command): GB 50011 seismic demo frame, design-ready",
+        "额外（非 Civil NX 命令）：GB 50011 抗震演示框架，可直接设计",
+    ),
+    ("Max aspect ratio", "最大长宽比"),
+    ("Max quad skewness", "四边形最大偏斜度"),
+    ("Max warpage ratio", "最大翘曲比"),
+    ("Min quad Jacobian", "四边形最小雅可比"),
+    ("Min hex scaled Jacobian", "六面体最小缩放雅可比"),
+    ("Reset thresholds", "重置阈值"),
+    ("Threshold", "阈值"),
+    (
+        "Thresholds are saved with the project. Triangle plates and wedges are counted only, not assessed (partial).",
+        "阈值随项目保存。三角形板与楔形体仅计数、不评估（部分实现）。",
+    ),
+    (
+        "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates and hex / tet solids, worst-first table, click to select; thresholds editable in the dialog and saved with the project; triangle plates and wedges counted only, not assessed (partial)",
+        "额外（非 Civil NX 命令）：四边形板与六面体/四面体实体的长宽比/偏斜度/雅可比/翘曲，最差优先表，点击选中；阈值可在对话框编辑并随项目保存；三角形板与楔形体仅计数、不评估（部分实现）",
+    ),
+    (
+        "Filter / sort by raw values (unrounded)",
+        "按原始数值筛选/排序（未舍入）",
+    ),
+    (
+        "Range filters and sorting use the unrounded values behind the displayed numbers (same display units). Contains/Equals still match the displayed text. Saved with the project, per table.",
+        "范围筛选与排序使用显示数值背后的未舍入原始值（显示单位相同）。包含/等于仍匹配显示文本。随项目按表保存。",
+    ),
+    (
+        "This table supplies no raw values yet — displayed values are used (partial).",
+        "此表尚不提供原始数值 — 使用显示值（部分实现）。",
+    ),
+    (
+        "One filter per column; active filters combine with AND. Contains/Equals ignore case; Range is inclusive and matches numeric cells only. Filters are saved with the project, per table.",
+        "每列一个筛选；生效的筛选以 AND 组合。包含/等于不区分大小写；范围含端点且仅匹配数值单元格。筛选随项目按表保存。",
+    ),
+    (
+        "editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G); per-table raw-values (unrounded) filter/sort toggle, default off — core model + reaction/beam-force tables supply raw values, others fall back to displayed values, labelled in the dialog (partial)",
+        "可编辑：单元格、增删行、可撤销；表格窗口含节点局部轴表；所有表：逐列筛选、表头排序、列显隐/顺序、筛选后 CSV/TSV 导出（尾巴轮 G）；逐表原始数值（未舍入）筛选/排序开关，默认关 — 核心模型表与反力/梁内力表提供原始值，其余回退显示值并在对话框标注（部分实现）",
+    ),
+    ("Model Checker", "模型检查器"),
+    ("Isolated nodes (no elements)", "孤立节点（无单元）"),
+    ("Zero-length / degenerate elements", "零长/退化单元"),
+    ("Duplicate nodes (within tolerance)", "重复节点（容差内）"),
+    (
+        "Duplicate elements (same nodes + type)",
+        "重复单元（相同节点+类型）",
+    ),
+    ("Missing material / section links", "材料/截面链接缺失"),
+    ("No path to support (hint)", "无支座连通路径（提示）"),
+    ("Member ends not shared (hint)", "构件端未共享（提示）"),
+    (
+        "Read-only checks over the whole model. Click a row to select the object in the viewport. Hint categories do not prove a mechanism — a free cantilever tip is a legitimate unshared end.",
+        "对整个模型的只读检查。点击行可在视口中选中对象。提示类不证明机构 — 悬臂自由端是合法的未共享端。",
+    ),
+    ("Duplicate-node tolerance (m)", "重复节点容差（m）"),
+    ("Default 1e-6 m", "默认 1e-6 m"),
+    ("No problems found.", "未发现问题。"),
+    (
+        "Delete all isolated nodes? One undo step (Ctrl+Z restores).",
+        "删除全部孤立节点？一步撤销（Ctrl+Z 恢复）。",
+    ),
+    ("Confirm delete", "确认删除"),
+    (
+        "extra (not a Civil NX command): isolated/duplicate nodes, degenerate/duplicate elements, dangling material/section links, no-path-to-support and unshared-end hints; click a row to select, delete isolated nodes with confirm (one undo); connectivity hints do not prove a mechanism (partial)",
+        "额外（非 Civil NX 命令）：孤立/重复节点、退化/重复单元、材料/截面悬空链接、无支座路径与端未共享提示；点击行选中，确认后删除孤立节点（一步撤销）；连通性提示不证明机构（部分实现）",
+    ),
+    ("missing end node", "端节点缺失"),
+    ("About", "关于"),
+    (
+        "MIDAS Civil NX-style structural analysis and design (replication).",
+        "MIDAS Civil NX 风格结构分析与设计（复刻）。",
+    ),
+    ("Version", "版本"),
+    ("Git commit", "Git 提交"),
+    ("Build date (UTC)", "构建日期（UTC）"),
+    ("Civil NX commands", "Civil NX 命令"),
+    ("Log file", "日志文件"),
+    (
+        "Attach the version block and the log file when reporting a problem. On Windows, NX_CONSOLE=1 restores a console window for live output.",
+        "反馈问题时请附上版本信息与日志文件。Windows 上设置 NX_CONSOLE=1 可恢复控制台窗口查看实时输出。",
+    ),
+    ("Copy version info", "复制版本信息"),
+    (
+        "extra (not a Civil NX command): version, embedded git hash and build date, registry counts computed from this registry, log-file path; ribbon + command palette only",
+        "额外（非 Civil NX 命令）：版本、内嵌 git 哈希与构建日期、由注册表计算的命令计数、日志文件路径；仅功能区 + 命令面板",
+    ),
+    (
+        "extra (not a Civil NX command); FROZEN (yan decision 2026-12-14): the classic menu is kept as-is, new commands are wired to the ribbon + command palette only, never to the classic menu",
+        "额外（非 Civil NX 命令）；已冻结（yan 2026-12-14 决定）：经典菜单保持原样，新命令只接功能区 + 命令面板，不再接经典菜单",
+    ),
+    (
+        "deferred / not planned (yan decision 2026-12-14): Rating is not implemented and not scheduled; kept as a placeholder so the ribbon shape matches Civil NX",
+        "不做/后置（yan 2026-12-14 决定）：Rating 未实现且未排期；保留占位以使功能区形状与 Civil NX 一致",
+    ),
 ];

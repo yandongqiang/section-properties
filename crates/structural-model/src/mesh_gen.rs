@@ -810,8 +810,11 @@ pub fn merge_and_remap<const N: usize>(
 
 /// Thresholds deciding whether an element "fails" a quality report.
 /// Defaults are typical warning levels, not solver requirements; all
-/// fields are caller-editable.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// fields are caller-editable (quick-wins round: edited in the Mesh
+/// Quality dialog and persisted in the project file's `"views"` block,
+/// defaults not written, older files load with defaults).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct QualityThresholds {
     /// Maximum aspect ratio (longest / shortest edge). Default `5.0`.
     pub max_aspect_ratio: f64,
@@ -838,6 +841,43 @@ impl Default for QualityThresholds {
             min_normalized_jacobian: 0.2,
             min_scaled_jacobian: 0.2,
         }
+    }
+}
+
+impl QualityThresholds {
+    /// The unedited defaults (not written to the project file).
+    pub fn is_default(&self) -> bool {
+        *self == QualityThresholds::default()
+    }
+
+    /// Drop nonsense from a hand-edited project file: non-finite values
+    /// fall back to the default of that field, the rest are clamped to
+    /// the meaningful range of each metric.
+    pub fn sanitized(mut self) -> Self {
+        let d = QualityThresholds::default();
+        let fix = |v: &mut f64, default: f64, lo: f64, hi: f64| {
+            *v = if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                default
+            };
+        };
+        fix(&mut self.max_aspect_ratio, d.max_aspect_ratio, 1.0, 1.0e6);
+        fix(&mut self.max_skewness, d.max_skewness, 0.0, 1.0);
+        fix(&mut self.max_warpage_ratio, d.max_warpage_ratio, 0.0, 1.0e6);
+        fix(
+            &mut self.min_normalized_jacobian,
+            d.min_normalized_jacobian,
+            -1.0,
+            1.0,
+        );
+        fix(
+            &mut self.min_scaled_jacobian,
+            d.min_scaled_jacobian,
+            -1.0,
+            1.0,
+        );
+        self
     }
 }
 
@@ -1024,6 +1064,17 @@ fn quad_quality_of(element: usize, p: [Vec3; 4]) -> QuadQuality {
     }
 }
 
+impl QuadQuality {
+    /// Invalid, or violating one of `thresholds`.
+    pub fn fails(&self, thresholds: &QualityThresholds) -> bool {
+        !self.valid
+            || self.aspect_ratio > thresholds.max_aspect_ratio
+            || self.skewness > thresholds.max_skewness
+            || self.warpage_ratio > thresholds.max_warpage_ratio
+            || self.min_normalized_jacobian < thresholds.min_normalized_jacobian
+    }
+}
+
 /// Quality metrics for every quad in `quads`.
 pub fn assess_quads(
     nodes: &[Vec3],
@@ -1049,16 +1100,7 @@ pub fn quad_quality_report(
 ) -> Result<QualityReport<QuadQuality>, MeshGenError> {
     let mut all = assess_quads(nodes, quads)?;
     let valid_elements = all.iter().filter(|q| q.valid).count();
-    let failing_elements = all
-        .iter()
-        .filter(|q| {
-            !q.valid
-                || q.aspect_ratio > thresholds.max_aspect_ratio
-                || q.skewness > thresholds.max_skewness
-                || q.warpage_ratio > thresholds.max_warpage_ratio
-                || q.min_normalized_jacobian < thresholds.min_normalized_jacobian
-        })
-        .count();
+    let failing_elements = all.iter().filter(|q| q.fails(&thresholds)).count();
     all.sort_by(|a, b| {
         a.min_normalized_jacobian
             .partial_cmp(&b.min_normalized_jacobian)
@@ -1235,6 +1277,16 @@ fn hex_quality_of(element: usize, p: [Vec3; 8]) -> HexQuality {
     }
 }
 
+impl HexQuality {
+    /// Invalid, or violating one of `thresholds`.
+    pub fn fails(&self, thresholds: &QualityThresholds) -> bool {
+        !self.valid
+            || self.aspect_ratio > thresholds.max_aspect_ratio
+            || self.min_scaled_jacobian < thresholds.min_scaled_jacobian
+            || self.warped_face_ratio > thresholds.max_warpage_ratio
+    }
+}
+
 /// Quality metrics for every hex in `hexes`.
 pub fn assess_hexes(nodes: &[Vec3], hexes: &[[usize; 8]]) -> Result<Vec<HexQuality>, MeshGenError> {
     check_finite_points(nodes)?;
@@ -1263,15 +1315,7 @@ pub fn hex_quality_report(
 ) -> Result<QualityReport<HexQuality>, MeshGenError> {
     let mut all = assess_hexes(nodes, hexes)?;
     let valid_elements = all.iter().filter(|q| q.valid).count();
-    let failing_elements = all
-        .iter()
-        .filter(|q| {
-            !q.valid
-                || q.aspect_ratio > thresholds.max_aspect_ratio
-                || q.min_scaled_jacobian < thresholds.min_scaled_jacobian
-                || q.warped_face_ratio > thresholds.max_warpage_ratio
-        })
-        .count();
+    let failing_elements = all.iter().filter(|q| q.fails(&thresholds)).count();
     all.sort_by(|a, b| {
         a.min_scaled_jacobian
             .partial_cmp(&b.min_scaled_jacobian)
@@ -1305,6 +1349,14 @@ pub struct TetQuality {
     pub max_edge: f64,
     /// True when the signed volume is positive.
     pub valid: bool,
+}
+
+impl TetQuality {
+    /// Invalid, or violating one of `thresholds` (aspect ratio only —
+    /// a tet has no skewness / Jacobian metric here).
+    pub fn fails(&self, thresholds: &QualityThresholds) -> bool {
+        !self.valid || self.aspect_ratio > thresholds.max_aspect_ratio
+    }
 }
 
 /// Quality metrics for every tet in `tets`.
@@ -1342,10 +1394,7 @@ pub fn tet_quality_report(
 ) -> Result<QualityReport<TetQuality>, MeshGenError> {
     let mut all = assess_tets(nodes, tets)?;
     let valid_elements = all.iter().filter(|q| q.valid).count();
-    let failing_elements = all
-        .iter()
-        .filter(|q| !q.valid || q.aspect_ratio > thresholds.max_aspect_ratio)
-        .count();
+    let failing_elements = all.iter().filter(|q| q.fails(&thresholds)).count();
     all.sort_by(|a, b| {
         a.valid.cmp(&b.valid).then_with(|| {
             b.aspect_ratio
@@ -2054,6 +2103,69 @@ mod tests {
             hex_quality_report(&two.nodes, &two.hexes, QualityThresholds::default(), 1).unwrap();
         assert_eq!(report.failing_elements, 0);
         assert_eq!(report.worst.len(), 1);
+    }
+
+    /// Quick-wins round: edited thresholds flip pass/fail on a distorted
+    /// element, and the thresholds persist (partial JSON = defaults for
+    /// the missing fields; nonsense is sanitised).
+    #[test]
+    fn edited_thresholds_flip_pass_fail_and_persist() {
+        // A 6:1 rectangle: aspect 6 > default 5 (fails), skewness 0,
+        // Jacobian 1 — only the aspect threshold decides.
+        let nodes = vec![
+            [0.0, 0.0, 0.0],
+            [6.0, 0.0, 0.0],
+            [6.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let quads = [[0, 1, 2, 3]];
+        let q = assess_quads(&nodes, &quads).unwrap().remove(0);
+        assert!(q.valid && (q.aspect_ratio - 6.0).abs() < 1e-12);
+        assert!(q.fails(&QualityThresholds::default()));
+        let relaxed = QualityThresholds {
+            max_aspect_ratio: 10.0,
+            ..Default::default()
+        };
+        assert!(!q.fails(&relaxed));
+        let report = quad_quality_report(&nodes, &quads, relaxed, 10).unwrap();
+        assert_eq!(report.failing_elements, 0);
+        // Tightening another threshold flips it back.
+        let strict = QualityThresholds {
+            max_aspect_ratio: 10.0,
+            min_normalized_jacobian: 1.0,
+            ..Default::default()
+        };
+        assert!(!q.fails(&strict), "Jacobian is exactly 1");
+        let strict = QualityThresholds {
+            max_skewness: -0.1,
+            ..relaxed
+        };
+        assert!(q.fails(&strict));
+
+        // Persistence shape: round-trip, missing fields = defaults.
+        let json = serde_json::to_string(&relaxed).unwrap();
+        let back: QualityThresholds = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, relaxed);
+        let partial: QualityThresholds =
+            serde_json::from_str(r#"{"max_aspect_ratio": 8.0}"#).unwrap();
+        assert_eq!(partial.max_aspect_ratio, 8.0);
+        assert_eq!(
+            partial.max_skewness,
+            QualityThresholds::default().max_skewness
+        );
+        assert!(QualityThresholds::default().is_default());
+        assert!(!relaxed.is_default());
+        // Hand-edited nonsense is clamped / defaulted, never propagated.
+        let bad = QualityThresholds {
+            max_aspect_ratio: f64::NAN,
+            max_skewness: 7.0,
+            min_scaled_jacobian: -3.0,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(bad.max_aspect_ratio, 5.0);
+        assert_eq!(bad.max_skewness, 1.0);
+        assert_eq!(bad.min_scaled_jacobian, -1.0);
     }
 
     #[test]
