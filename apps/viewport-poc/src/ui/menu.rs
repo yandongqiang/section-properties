@@ -104,6 +104,20 @@ fn file_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.execute_command(Command::Screenshot, ctx);
                 ui.close();
             }
+            if ui.button(tr("Capture PNG\u{2026}")).clicked() {
+                app.execute_command(
+                    Command::Capture(super::nx::capture::CaptureTool::Capture),
+                    ctx,
+                );
+                ui.close();
+            }
+            if ui.button(tr("Deformation Animation\u{2026}")).clicked() {
+                app.execute_command(
+                    Command::Capture(super::nx::capture::CaptureTool::Animation),
+                    ctx,
+                );
+                ui.close();
+            }
         });
         ui.separator();
         if ui.button(tr("Clear project")).clicked() {

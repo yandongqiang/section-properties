@@ -99,6 +99,7 @@ fn opens_dialog(cmd: Command) -> bool {
                     | super::nx::select::SelectTool::ByProperty
                     | super::nx::select::SelectTool::ByPlane
             )
+            | Command::Capture(_)
             | Command::BatchModify
             | Command::Results(
                 super::nx::results_view::RvCmd::CsViewOptions
@@ -220,6 +221,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.batch.close_dialogs();
     app.snapview.close_dialogs();
     app.results_view.close_dialogs();
+    app.capture.close_dialogs();
     app.analysis_round.draft = None;
 }
 
@@ -344,6 +346,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.batch.any_dialog_open()
         || app.snapview.any_dialog_open()
         || app.results_view.any_dialog_open()
+        || app.capture.any_dialog_open()
         || app.analysis_round.draft.is_some()
 }
 

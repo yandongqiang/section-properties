@@ -680,6 +680,11 @@ impl Default for PushoverOptions {
 pub struct PushoverResult {
     /// `(control displacement m, base shear N)` points.
     pub curve: Vec<[f64; 2]>,
+    /// Full displacement vector (length `n_dof`, global DOF order) of
+    /// every curve point, aligned with [`curve`](Self::curve): the
+    /// initial zero vector, then each converged step (restrained DOFs
+    /// carry their prescribed value).  For deformation animation.
+    pub displacements: Vec<Vec<f64>>,
     pub hinges: Vec<HingeEvent>,
     /// True when Newton failed / the tangent went singular (mechanism)
     /// before the target displacement.
@@ -982,6 +987,7 @@ pub fn pushover(model: &FrameModel3D, opts: &PushoverOptions) -> Result<Pushover
     let mut u = vec![0.0; nf];
     let mut lambda = 0.0f64;
     result.curve.push([0.0, 0.0]);
+    result.displacements.push(vec![0.0; n_dof]);
     // Adaptive sub-stepping: a failed increment is halved (hinge kinks
     // and the post-collapse plateau need smaller steps than the elastic
     // range).
@@ -1067,6 +1073,17 @@ pub fn pushover(model: &FrameModel3D, opts: &PushoverOptions) -> Result<Pushover
         let disp = u[control_f];
         let shear = lambda * pattern_shear;
         result.curve.push([disp, shear]);
+        // Full displacement snapshot aligned with the curve point.
+        let mut full = vec![0.0; n_dof];
+        for &(node, dof, value) in &model.fixed_dofs {
+            full[6 * node + dof] = value;
+        }
+        for (fi, &g) in free.iter().enumerate() {
+            if g < n_dof {
+                full[g] = u[fi];
+            }
+        }
+        result.displacements.push(full);
         result.peak_shear = result.peak_shear.max(shear.abs());
         result.final_disp = disp;
         for (h, a) in hinges.iter_mut().zip(&hinge_vec) {

@@ -338,6 +338,7 @@ pub fn to_markdown() -> String {
 // ════════════════════════════════════════════════════════════════════════
 
 use super::analysis::AnalysisTool as An;
+use super::capture::CaptureTool as Cap;
 use super::composite::CompositeTool as Cp;
 use super::concrete::ConcreteTool as Cd;
 use super::connections::ConnTool as Cn;
@@ -485,7 +486,7 @@ mod tests {
             assert_eq!(TABS[i].module, Some(m));
         }
         let (d, p, t) = status_counts();
-        // Composite round: 122 done / 169 partial / 210 todo (501).
+        // Capture round H: 122 done / 172 partial / 209 todo (503).
         assert!(d > 0 && p > 0 && t > 0);
     }
 

@@ -82,6 +82,11 @@ pub struct AppSettings {
         skip_serializing_if = "structural_model::snap::SnapPrefs::is_default"
     )]
     pub snap: structural_model::snap::SnapPrefs,
+    /// Last capture / animation export directory (tail round H).
+    /// Additive, optional field: skipped when `None`, so older settings
+    /// files stay byte-for-byte unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_dir: Option<String>,
 }
 
 impl AppSettings {
@@ -117,6 +122,7 @@ impl Default for AppSettings {
             render: Default::default(),
             view: Default::default(),
             snap: Default::default(),
+            capture_dir: None,
         }
     }
 }
@@ -357,6 +363,7 @@ mod tests {
             render: Default::default(),
             view: Default::default(),
             snap: Default::default(),
+            capture_dir: None,
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -420,6 +427,7 @@ mod tests {
             render: Default::default(),
             view: Default::default(),
             snap: Default::default(),
+            capture_dir: None,
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -571,6 +579,7 @@ mod tests {
                 render: Default::default(),
                 view: Default::default(),
                 snap: Default::default(),
+                capture_dir: None,
             },
         )
         .unwrap();
@@ -730,6 +739,7 @@ mod tests {
                 render: Default::default(),
                 view: Default::default(),
                 snap: Default::default(),
+                capture_dir: None,
             },
         )
         .unwrap();

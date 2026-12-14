@@ -156,7 +156,12 @@ pub(crate) fn frame_geometry(
         display: &app.display,
         selected: &app.selected,
         result: app.analysis_result(),
-        result_gen: app.project.result_gen(),
+        // Animation frames mutate the override result in place; fold the
+        // frame generation in so the mesh rebuilds per frame.
+        result_gen: app
+            .project
+            .result_gen()
+            .wrapping_add(app.capture.frame_gen.wrapping_mul(0x9e37_79b9_7f4a_7c15)),
         show_base,
         pixels_per_point,
         pal,
@@ -232,7 +237,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
     // Theme-dependent viewport palette (Phase P7-2): the 3-D canvas follows
     // the light/dark toggle, re-read every frame so a theme switch is
     // immediate in both renderers.
-    let pal = ViewportPalette::for_theme(app.dark_mode);
+    let pal = app.capture.palette(app.dark_mode);
+    // Capture job running (tail round H): clean image — no gizmos, help
+    // text or stage strip; legends only when included in the settings.
+    let clean = app.capture.capturing();
+    let hide_legend = app.capture.suppress_legend(&app.capture_settings());
     // Fine-grained probe laps (only when SP_FRAMETIME=1; no clock reads
     // otherwise).
     let mut tp = super::frametime::enabled().then(std::time::Instant::now);
@@ -250,7 +259,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             app.project.active_result_kind(),
             ActiveResult::Mode | ActiveResult::Buckling
         );
-        if modal && app.display.animate_modes {
+        if modal && app.display.animate_modes && !app.capture.anim_active() {
             let t = ui.input(|i| i.time);
             app.display.mode_phase = (t * std::f64::consts::TAU / 1.6).sin();
             ui.ctx().request_repaint();
@@ -290,6 +299,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
 
         painter.rect_filled(rect, 0.0, pal.bg);
+        // Capture crop source (tail round H).
+        app.capture.viewport = Some((rect, ctx.pixels_per_point()));
 
         // The view cube lives in the bottom-right corner; its rect is fixed for
         // the whole frame, so viewport clicks inside it are not treated as
@@ -537,19 +548,20 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 egui::FontId::proportional(16.0),
                 pal.label,
             );
-            draw_help_text(
-                &app.view_prefs,
-                viewport_poc::i18n::tr(HELP_BINDINGS_EMPTY),
-                rect,
-                &painter,
-                pal,
-            );
-            {
+            if !clean {
+                draw_help_text(
+                    &app.view_prefs,
+                    viewport_poc::i18n::tr(HELP_BINDINGS_EMPTY),
+                    rect,
+                    &painter,
+                    pal,
+                );
                 let prefs = app.view_prefs;
                 draw_corner_triad(&prefs, &app.camera, rect, &painter, pal);
                 show_view_cube(&prefs, &mut app.camera, ui, rect, &painter, pal);
                 show_view_tabs(&prefs, &mut app.camera, None, ui, rect, &painter, pal);
             }
+            app.draw_capture_title(rect, &painter);
             return;
         };
 
@@ -607,8 +619,9 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 });
             }
             // Legend after the 3-D paint callback so it is drawn on top.
-            if let (Some(c), Some((lo, hi))) =
-                (app.plate_display.contour, app.geom_cache.plate_range())
+            if !hide_legend
+                && let (Some(c), Some((lo, hi))) =
+                    (app.plate_display.contour, app.geom_cache.plate_range())
             {
                 let units = app.display_units();
                 let q = viewport_poc::display::shell_component_quantity(c);
@@ -637,8 +650,9 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     &leg,
                     pal,
                 );
-            } else if let (Some(c), Some((lo, hi))) =
-                (app.solid_display.contour, app.geom_cache.solid_range())
+            } else if !hide_legend
+                && let (Some(c), Some((lo, hi))) =
+                    (app.solid_display.contour, app.geom_cache.solid_range())
             {
                 // Solid contour legend (same slot as the plate legend;
                 // the plate legend wins when both contours are on).
@@ -1160,7 +1174,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
             // Legend (render-quality step: active colour map, ticked
             // scale in display units).
-            if max_mag > 0.0 && hi > lo {
+            if !hide_legend && max_mag > 0.0 && hi > lo {
                 let units = app
                     .project
                     .model
@@ -1436,7 +1450,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── View cube + view-tab strip (view-options round) ──
         // Borrowed out of `app` (scene is borrowed too): the gizmos only
         // need the camera + prefs.
-        {
+        if !clean {
             let prefs = app.view_prefs;
             let bbox = scene.bounding_box();
             show_view_cube(&prefs, &mut app.camera, ui, rect, &painter, pal);
@@ -1452,7 +1466,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             };
             viewport_poc::i18n::tr(h).to_string()
         });
-        let help_rect = draw_help_text(&app.view_prefs, &help, rect, &painter, pal);
+        let help_rect = if clean {
+            egui::Rect::from_min_size(egui::pos2(rect.min.x, rect.max.y), egui::Vec2::ZERO)
+        } else {
+            draw_help_text(&app.view_prefs, &help, rect, &painter, pal)
+        };
 
         // ── Polygon being drawn ──
         if let Some(poly) = &app.select_ui.polygon {
@@ -1492,13 +1510,17 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             }
         }
         // ── Snap marker / zoom-window rectangle (snap & views round) ──
-        super::nx::snapview::viewport_overlay(app, &response, rect, &painter, &pal);
+        if !clean {
+            super::nx::snapview::viewport_overlay(app, &response, rect, &painter, &pal);
+        }
 
         // ── Section-cut plane indicator (both renderers) ──
         draw_section_cut_plane(app, scene, rect, &painter, w, h, pal);
 
         // ── Construction-stage slider + hover values (results round) ──
-        let strip = {
+        let strip = if clean {
+            None
+        } else {
             let right = help_right_limit(&app.view_prefs, rect, &painter);
             super::nx::results_view::stage_strip(app, ui, rect, help_rect.min.y, right)
         };
@@ -1510,13 +1532,18 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     || (app.view_prefs.view_tabs
                         && view_tabs_rect(rect, view_tabs_width(&painter)).contains(p))
             });
-            let blocked = over_overlay
+            let blocked = clean
+                || app.capture.anim_active()
+                || over_overlay
                 || sv_block
                 || polygon_mode
                 || app.box_select_start.is_some()
                 || app.quick_edit.is_some();
             super::nx::results_view::hover_tooltip(app, &ctx, &response, rect, blocked);
         }
+        // Capture title block + animation transport overlay (round H).
+        app.draw_capture_title(rect, &painter);
+        super::nx::capture::anim_overlay(app, ui, rect);
     }
 }
 
