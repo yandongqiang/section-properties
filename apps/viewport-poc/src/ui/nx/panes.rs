@@ -569,6 +569,85 @@ impl TableKind {
             TableKind::ConnectionResult => "Connection Design Result Table",
         }
     }
+    /// Stable key for persisted per-kind table preferences (tail round
+    /// G).  Never rename a key: project files store preferences under it.
+    pub const fn key(self) -> &'static str {
+        match self {
+            TableKind::Node => "node",
+            TableKind::Element => "element",
+            TableKind::Section => "element_property",
+            TableKind::MaterialLib => "material_lib",
+            TableKind::SectionLib => "section_lib",
+            TableKind::Support => "support",
+            TableKind::NodalLoad => "nodal_load",
+            TableKind::BeamLoad => "beam_load",
+            TableKind::PointLoad => "point_load",
+            TableKind::LoadCase => "load_case",
+            TableKind::Combination => "combination",
+            TableKind::PointSpring => "point_spring",
+            TableKind::GeneralSpring => "general_spring",
+            TableKind::ElasticLink => "elastic_link",
+            TableKind::RigidLink => "rigid_link",
+            TableKind::BeamRelease => "beam_release",
+            TableKind::EndOffset => "end_offset",
+            TableKind::NodeAxes => "node_axes",
+            TableKind::Trapezoid => "trapezoid",
+            TableKind::SystemTemp => "system_temp",
+            TableKind::ElementTemp => "element_temp",
+            TableKind::Gradient => "gradient",
+            TableKind::SectionTemp => "section_temp",
+            TableKind::Settlement => "settlement",
+            TableKind::NodalMass => "nodal_mass",
+            TableKind::ResultReaction => "result_reaction",
+            TableKind::ResultBeamForce => "result_beam_force",
+            TableKind::ResultDisplacement => "result_displacement",
+            TableKind::Eigenvalue => "eigenvalue",
+            TableKind::Participation => "participation",
+            TableKind::BucklingFactor => "buckling_factor",
+            TableKind::SpectrumFunction => "spectrum_function",
+            TableKind::TrafficLane => "traffic_lane",
+            TableKind::Vehicle => "vehicle",
+            TableKind::MovingCase => "moving_case",
+            TableKind::InfluenceLine => "influence_line",
+            TableKind::MovingTracer => "moving_tracer",
+            TableKind::CsGroup => "cs_group",
+            TableKind::CsStage => "cs_stage",
+            TableKind::TimeDependent => "time_dependent",
+            TableKind::TendonProperty => "tendon_property",
+            TableKind::TendonProfile => "tendon_profile",
+            TableKind::TendonLoss => "tendon_loss",
+            TableKind::CsHistory => "cs_history",
+            TableKind::PscMaterial => "psc_material",
+            TableKind::PscRebar => "psc_rebar",
+            TableKind::PscFlexure => "psc_flexure",
+            TableKind::PscShear => "psc_shear",
+            TableKind::PscCrack => "psc_crack",
+            TableKind::PscStress => "psc_stress",
+            TableKind::PscConstruction => "psc_construction",
+            TableKind::PscCrackWidth => "psc_crack_width",
+            TableKind::PscDeflection => "psc_deflection",
+            TableKind::CableElement => "cable_element",
+            TableKind::PretensionLoad => "pretension_load",
+            TableKind::CableForce => "cable_force",
+            TableKind::UlfResult => "ulf_result",
+            TableKind::BackwardCable => "backward_cable",
+            TableKind::BackwardCamber => "backward_camber",
+            TableKind::BackwardResidual => "backward_residual",
+            TableKind::CableTuning => "cable_tuning",
+            TableKind::SteelDesign => "steel_design",
+            TableKind::SteelResult => "steel_result",
+            TableKind::ConcreteDesign => "concrete_design",
+            TableKind::ConcreteResult => "concrete_result",
+            TableKind::SteelIntlDesign => "steel_intl_design",
+            TableKind::SteelIntlResult => "steel_intl_result",
+            TableKind::TimberDesign => "timber_design",
+            TableKind::TimberResult => "timber_result",
+            TableKind::SeismicDesign => "seismic_design",
+            TableKind::SeismicResult => "seismic_result",
+            TableKind::ConnectionDesign => "connection_design",
+            TableKind::ConnectionResult => "connection_result",
+        }
+    }
 }
 
 impl ViewportApp {
@@ -581,17 +660,25 @@ impl ViewportApp {
 }
 
 /// Table-window body for the bottom dock.
+///
+/// Tail round G: every kind (editable Node/Element and Material/Section
+/// libraries included) goes through the same filter / sort / columns /
+/// export toolbar (`super::tables`); preferences persist per kind in
+/// the project file.  The body still renders editable tables with
+/// their cell editors — only the row order / subset and the visible
+/// columns come from the view.
 pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
+    let kind = app.table_kind;
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("nx_table_kind")
-            .selected_text(trs(app.table_kind.label()))
+            .selected_text(trs(kind.label()))
             .show_ui(ui, |ui| {
                 for k in TableKind::ALL {
                     ui.selectable_value(&mut app.table_kind, k, trs(k.label()));
                 }
             });
         let editable = matches!(
-            app.table_kind,
+            kind,
             TableKind::Node | TableKind::Element | TableKind::MaterialLib | TableKind::SectionLib
         );
         ui.label(
@@ -601,70 +688,118 @@ pub fn table_view(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if editable && app.edit_locked() {
             crate::ui::jobs::lock_banner(ui);
         }
-        // Row count: the dock is short by default, so a long table scrolls;
-        // the count makes clear that rows below the fold exist.
-        if let Some(model) = app.project.model.as_ref() {
-            let n = if app.table_kind.is_result() {
-                super::p5::result_rows(app, app.table_kind).1.len()
-            } else {
-                table_row_count(model, app.table_kind)
-            };
-            ui.label(
-                theme::small(trf!(
-                    "{n} row(s) \u{00b7} scroll or drag the dock edge for more",
-                    "{n} 行 · 滚动或拖动停靠边缘查看更多"
-                ))
-                .color(ui.visuals().weak_text_color()),
-            );
-        }
     });
-    ui.separator();
-    let Some(model) = app.project.model.as_ref() else {
+    let kind = app.table_kind; // the combo may have just changed it
+    if app.project.model.is_none() {
+        ui.separator();
         ui.label(tr("No model loaded"));
         return;
+    }
+    let (header, rows) = if kind.is_result() {
+        super::p5::result_rows(app, kind)
+    } else {
+        let model = app.project.model.as_ref().unwrap();
+        table_rows(model, kind)
     };
-    match app.table_kind {
-        TableKind::Node => return super::p2::editable_table(app, ui, true),
-        TableKind::Element => return super::p2::editable_table(app, ui, false),
+    let mut prefs = app.snapview.named.table_prefs(kind.key());
+    let revision = app.project.model.as_ref().map_or(0, |m| m.revision());
+    let result_gen = app.project.result_gen();
+    let mut view = app
+        .table_ui
+        .view(revision, result_gen, kind, &prefs, &header, &rows);
+    // Toolbar + dialogs; edits land in `prefs` and are stored back.
+    let before = prefs.clone();
+    super::tables::toolbar(app, ui, kind, &header, &rows, &mut prefs, &view);
+    if prefs != before {
+        app.snapview
+            .named
+            .set_table_prefs(kind.key(), prefs.clone());
+        view = viewport_poc::table_view::apply_view(&rows, &prefs);
+    }
+    ui.separator();
+    let visible = prefs.visible_columns(header.len());
+    let marks = super::tables::sort_marks(&prefs, &visible);
+    let mut header_click: Option<(usize, bool)> = None;
+    match kind {
+        TableKind::Node | TableKind::Element => {
+            super::p2::editable_table(
+                app,
+                ui,
+                kind == TableKind::Node,
+                &view,
+                &visible,
+                &marks,
+                &mut header_click,
+            );
+        }
         // Short libraries: plain (non-virtualised) grid in its own scroll
         // area (the Table pane does not scroll by itself).
         TableKind::MaterialLib | TableKind::SectionLib => {
-            let materials = app.table_kind == TableKind::MaterialLib;
+            let materials = kind == TableKind::MaterialLib;
             let locked = app.edit_locked();
             egui::ScrollArea::both()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     crate::ui::jobs::locked_scope(ui, locked, |ui| {
-                        super::p3::property_table(app, ui, materials)
+                        super::p3::property_table(
+                            app,
+                            ui,
+                            materials,
+                            &view,
+                            &visible,
+                            &marks,
+                            &mut header_click,
+                        )
                     })
                 });
-            return;
         }
-        _ => {}
-    }
-    let (header, rows) = if app.table_kind.is_result() {
-        super::p5::result_rows(app, app.table_kind)
-    } else {
-        table_rows(model, app.table_kind)
-    };
-    // GUI optimisation round: virtualised (only visible rows are drawn).
-    if rows.is_empty() {
-        ui.label(theme::small(tr("(empty)")));
-    }
-    super::super::vtable::show(
-        ui,
-        ("nx_table", app.table_kind.label()),
-        &header,
-        rows.len(),
-        |ui, r, c| {
-            if let Some(cell) = rows[r].get(c) {
-                ui.label(theme::mono(viewport_poc::i18n::tr_cell(cell)));
+        _ => {
+            if rows.is_empty() {
+                ui.label(theme::small(tr("(empty)")));
+            } else if view.is_empty() {
+                ui.label(theme::small(tr(
+                    "(no rows match the filter — Clear filters to show all)",
+                )));
             }
-        },
-    );
+            let display_header: Vec<String> = visible.iter().map(|&c| header[c].clone()).collect();
+            let mut row_click: Option<(usize, bool)> = None;
+            super::super::vtable::show_ex(
+                ui,
+                ("nx_table", kind.label()),
+                &display_header,
+                view.len(),
+                &marks,
+                &|r| app.table_ui.is_selected(kind, view[r]),
+                &mut header_click,
+                |ui, r, c| {
+                    let orig = view[r];
+                    if let Some(cell) = rows[orig].get(visible[c]) {
+                        let resp = ui.add(
+                            egui::Label::new(theme::mono(viewport_poc::i18n::tr_cell(cell)))
+                                .sense(egui::Sense::click()),
+                        );
+                        if resp.clicked() {
+                            row_click =
+                                Some((orig, ui.input(|i| i.modifiers.ctrl || i.modifiers.command)));
+                        }
+                    }
+                },
+            );
+            if let Some((row, toggle)) = row_click {
+                app.table_ui.click_row(kind, row, toggle);
+            }
+        }
+    }
+    if let Some((display_col, shift)) = header_click
+        && let Some(&col) = visible.get(display_col)
+    {
+        prefs.click_sort(col, shift);
+        app.snapview.named.set_table_prefs(kind.key(), prefs);
+    }
 }
 
 /// Number of data rows `kind` shows for `model`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn table_row_count(model: &EditModel, kind: TableKind) -> usize {
     match kind {
         TableKind::Node => model.n_nodes(),
@@ -996,6 +1131,14 @@ mod tests {
             for r in &rows {
                 assert_eq!(r.len(), header.len(), "{kind:?}");
             }
+        }
+        // Persisted-preference keys are unique and non-empty.
+        let mut keys = std::collections::HashSet::new();
+        for kind in TableKind::ALL {
+            assert!(
+                !kind.key().is_empty() && keys.insert(kind.key()),
+                "{kind:?}"
+            );
         }
         let (_, nodes) = table_rows(&model, TableKind::Node);
         assert_eq!(nodes.len(), model.n_nodes());

@@ -1543,20 +1543,31 @@ fn query_window(app: &mut ViewportApp, ctx: &egui::Context) {
 
 // ── Editable Node / Element tables ──────────────────────────────────────
 
-/// Editable Node / Element table body; `true` when `kind` was handled.
-pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
+/// Editable Node / Element table body.  Tail round G: `view` is the
+/// filtered + sorted original row indices and `visible` the display
+/// columns (original indices); editing / deleting / selection still
+/// work by ID, so they are unaffected by filter and sort.
+#[allow(clippy::too_many_arguments)]
+pub fn editable_table(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    nodes: bool,
+    view: &[usize],
+    visible: &[usize],
+    sort_marks: &[Option<(usize, bool)>],
+    header_click: &mut Option<(usize, bool)>,
+) {
     let Some(model) = app.project.model.as_ref() else {
         return;
     };
     let s = *model.settings();
     let u = s.units;
-    let header: Vec<String> = if nodes {
+    let full_header: Vec<String> = if nodes {
         vec![
             "Node".into(),
             s.coord_header(0),
             s.coord_header(1),
             s.coord_header(2),
-            String::new(),
         ]
     } else {
         vec![
@@ -1566,17 +1577,18 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
             "Node j".into(),
             u.header(tr("Length"), Quantity::Length),
             "Releases".into(),
-            String::new(),
         ]
     };
+    // Display header: visible columns in order + the trailing Del column.
+    let mut header: Vec<String> = visible
+        .iter()
+        .map(|&c| full_header.get(c).cloned().unwrap_or_default())
+        .collect();
+    header.push(String::new());
     // GUI optimisation round: rows are formatted lazily (only the visible
     // ones) and rendered through a virtualised table, so a 5 000-row model
     // costs the same per frame as a 50-row one.
-    let n_rows = if nodes {
-        model.n_nodes()
-    } else {
-        model.n_members()
-    };
+    let n_rows = view.len();
     let row_at = |i: usize| -> (u32, Vec<String>) {
         if nodes {
             let n = &model.nodes()[i];
@@ -1642,64 +1654,97 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
     }
     let weak = ui.visuals().weak_text_color();
     let n_cols = header.len();
-    crate::ui::vtable::show(ui, ("nx_edit_table", nodes), &header, n_rows, |ui, r, c| {
-        let (id, cells) = row_at(r);
-        if c == 0 {
-            let selected = if nodes {
-                app.selected.contains_node(NodeId(id))
+    let selected_ids: Vec<u32> = view
+        .iter()
+        .map(|&r| {
+            if nodes {
+                model.nodes()[r].id.0
             } else {
-                app.selected.contains_member(MemberId(id))
+                model.members()[r].id.0
+            }
+        })
+        .collect();
+    crate::ui::vtable::show_ex(
+        ui,
+        ("nx_edit_table", nodes),
+        &header,
+        n_rows,
+        sort_marks,
+        &|r| {
+            let id = selected_ids[r];
+            let kind = if nodes {
+                super::panes::TableKind::Node
+            } else {
+                super::panes::TableKind::Element
             };
-            let resp = ui.selectable_label(selected, theme::mono(id.to_string()));
-            if resp.clicked() {
-                select = Some((id, ui.input(|i| i.modifiers.ctrl || i.modifiers.command)));
-            }
-            return;
-        }
-        if c == n_cols - 1 {
-            if ui
-                .add_enabled(!locked, egui::Button::new(tr("Del")).small())
-                .on_hover_text(tr("Delete row"))
-                .on_disabled_hover_text(tr(crate::ui::jobs::LOCK_REASON))
-                .clicked()
-            {
-                delete = Some(id);
-            }
-            return;
-        }
-        let cc = c - 1;
-        let Some(text) = cells.get(cc) else { return };
-        let active = cell.as_ref().is_some_and(|e| e.row == id && e.col == cc);
-        if active {
-            let e = cell.as_mut().unwrap();
-            let resp = ui.add(egui::TextEdit::singleline(&mut e.text).desired_width(70.0));
-            if e.focus {
-                resp.request_focus();
-                e.focus = false;
-            }
-            if resp.lost_focus() {
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    cell = None;
+            app.table_ui.is_selected(kind, view[r])
+                || if nodes {
+                    app.selected.contains_node(NodeId(id))
                 } else {
-                    commit = Some((id, cc, e.text.clone()));
+                    app.selected.contains_member(MemberId(id))
                 }
+        },
+        header_click,
+        |ui, r, c| {
+            let (id, cells) = row_at(view[r]);
+            if c == n_cols - 1 {
+                if ui
+                    .add_enabled(!locked, egui::Button::new(tr("Del")).small())
+                    .on_hover_text(tr("Delete row"))
+                    .on_disabled_hover_text(tr(crate::ui::jobs::LOCK_REASON))
+                    .clicked()
+                {
+                    delete = Some(id);
+                }
+                return;
             }
-        } else if editable(cc) {
-            let resp = ui
-                .add(egui::Label::new(theme::mono(text)).sense(egui::Sense::click()))
-                .on_hover_text(tr("Click to edit"));
-            if resp.clicked() {
-                cell = Some(CellEdit {
-                    row: id,
-                    col: cc,
-                    text: text.clone(),
-                    focus: true,
-                });
+            let orig_col = visible[c];
+            if orig_col == 0 {
+                let selected = if nodes {
+                    app.selected.contains_node(NodeId(id))
+                } else {
+                    app.selected.contains_member(MemberId(id))
+                };
+                let resp = ui.selectable_label(selected, theme::mono(id.to_string()));
+                if resp.clicked() {
+                    select = Some((id, ui.input(|i| i.modifiers.ctrl || i.modifiers.command)));
+                }
+                return;
             }
-        } else {
-            ui.label(theme::mono(viewport_poc::i18n::tr_cell(text)).color(weak));
-        }
-    });
+            let cc = orig_col - 1;
+            let Some(text) = cells.get(cc) else { return };
+            let active = cell.as_ref().is_some_and(|e| e.row == id && e.col == cc);
+            if active {
+                let e = cell.as_mut().unwrap();
+                let resp = ui.add(egui::TextEdit::singleline(&mut e.text).desired_width(70.0));
+                if e.focus {
+                    resp.request_focus();
+                    e.focus = false;
+                }
+                if resp.lost_focus() {
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        cell = None;
+                    } else {
+                        commit = Some((id, cc, e.text.clone()));
+                    }
+                }
+            } else if editable(cc) {
+                let resp = ui
+                    .add(egui::Label::new(theme::mono(text)).sense(egui::Sense::click()))
+                    .on_hover_text(tr("Click to edit"));
+                if resp.clicked() {
+                    cell = Some(CellEdit {
+                        row: id,
+                        col: cc,
+                        text: text.clone(),
+                        focus: true,
+                    });
+                }
+            } else {
+                ui.label(theme::mono(viewport_poc::i18n::tr_cell(text)).color(weak));
+            }
+        },
+    );
     app.p2.new_row = new_row;
     if add_clicked {
         let Some(model) = app.project.model.as_ref() else {
@@ -1733,6 +1778,16 @@ pub fn editable_table(app: &mut ViewportApp, ui: &mut egui::Ui, nodes: bool) {
             app.selected.toggle_state(st);
         } else {
             app.selected.set_single(st);
+        }
+        // Keep the table-row selection (Copy selected rows) in step,
+        // keyed by original row index so filter/sort keep it.
+        if let Some(orig) = selected_ids.iter().position(|&x| x == id).map(|i| view[i]) {
+            let kind = if nodes {
+                super::panes::TableKind::Node
+            } else {
+                super::panes::TableKind::Element
+            };
+            app.table_ui.click_row(kind, orig, add);
         }
     }
     if let Some((id, col, text)) = commit {

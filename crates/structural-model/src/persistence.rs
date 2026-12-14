@@ -2087,6 +2087,45 @@ mod tests {
         assert_eq!(back.model.fingerprint(), model.fingerprint());
     }
 
+    /// Table filter/sort/column preferences (tail round G) ride in the
+    /// "views" block; defaults are not written and old files load none.
+    #[test]
+    fn table_prefs_in_project_round_trip() {
+        use crate::table_view::{ColumnFilter, FilterMode, SortKey, TablePrefs};
+        use crate::views::ProjectViews;
+        let model = sample_model();
+        let plain = serialize_project_with_section(&model, None).unwrap();
+        let mut views = ProjectViews::default();
+        views.set_table_prefs("node", TablePrefs::default());
+        assert_eq!(serialize_project_full(&model, None, &views).unwrap(), plain);
+        assert!(
+            deserialize_loaded_project(&plain)
+                .unwrap()
+                .views
+                .tables
+                .is_empty()
+        );
+        let mut prefs = TablePrefs::default();
+        let mut f = ColumnFilter::new(1);
+        f.mode = FilterMode::Range;
+        f.min = "-1".into();
+        f.max = "2.5".into();
+        prefs.filters.push(f);
+        prefs.sort.push(SortKey {
+            column: 0,
+            descending: true,
+        });
+        prefs.hidden = vec![2];
+        prefs.order = vec![0, 2, 1];
+        views.set_table_prefs("node", prefs.clone());
+        let json = serialize_project_full(&model, None, &views).unwrap();
+        assert!(json.contains("\"tables\""));
+        let back = deserialize_loaded_project(&json).unwrap();
+        assert_eq!(back.views, views);
+        assert_eq!(back.views.table_prefs("node"), prefs);
+        assert_eq!(back.model.fingerprint(), model.fingerprint());
+    }
+
     #[test]
     fn section_def_in_project_round_trip() {
         let model = sample_model();

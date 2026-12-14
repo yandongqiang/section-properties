@@ -364,7 +364,7 @@ pub const TABS: &[NxTab] = &[
                         "Node Detail",
                         &[
                             done("Edit Nodes", C::ModelTool(Op::ScaleNodes)).note("Scale Nodes, Project Nodes (onto a plane along its normal / a direction, or onto a line) + quick edit / Node Table").sub(&["Project Nodes", "Scale Nodes"]),
-                            done("Node Table", C::OpenTable(TableKind::Node)).note("editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window").sub(&["Node Local Axis Table"]),
+                            done("Node Table", C::OpenTable(TableKind::Node)).note("editable: cells, add / delete rows, undoable; Node Local Axis Table in the Table window; all tables: per-column filter, header sort, column visibility/order, filtered CSV/TSV export (tail round G)").sub(&["Node Local Axis Table"]),
                             done("Node Local Axis", C::Boundary(Bt::NodeAxes)).note("angles about X / Y / Z; supports, springs and nodal loads act in node axes"),
                         ],
                     ),
@@ -374,7 +374,7 @@ pub const TABS: &[NxTab] = &[
                             part("Edit Elements", C::ModelTool(Op::IntersectElements), 9, "Intersect Elements; Extrude Elements node → line, line → plate and plate → solid (extrude / revolve, step or axis, layers, material; Mesh panel)").sub(&["Extrude Elements", "Intersect Elements"]),
                             part("Advanced Create", C::General(G::CurveLine), 9, "Create Line Elements on Curve (circular arc / parabola between two points, rise, divisions); no eccentric elements").sub(&["Create Line Elements on Curve", "Create Eccentric Elements"]),
                             done("Display Free Edge / Face", C::Plate(Pl::FreeEdge)).note("Free Edge of plate meshes and Free Face of solid meshes (toggles, highlighted in the viewport)").sub(&["Display Free Edge", "Display Free Face"]),
-                            done("Element Table", C::OpenTable(TableKind::Element)).note("editable node i / j, add / delete rows, undoable").sub(&["Elements Table", "Element Detail Table", "Element Weight Table"]),
+                            done("Element Table", C::OpenTable(TableKind::Element)).note("editable node i / j, add / delete rows, undoable; filter/sort/columns/export as Node Table").sub(&["Elements Table", "Element Detail Table", "Element Weight Table"]),
                             done("Check Element Local Axis", C::ToggleLocalAxes).note("for the selected element"),
                             part("Change Element Parameters", C::ModelTool(Op::ChangeElementParams), 3, "reverse direction, reference vector, density, releases, copy section; element type / material in P3; β / releases / material / section for many elements at once via Batch Modify"),
                             done("Check and Remove Duplicate Elements", C::ModelTool(Op::RemoveDuplicates)),
@@ -463,7 +463,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Property Tables",
                         &[
-                            part("Property Tables", C::OpenTable(TableKind::SectionLib), 3, "Material / Section tables (editable) + Element Property table; no thickness / inelastic / scale-factor tables").sub(&["Material Table", "Section Table", "Thickness Table", "Change Element Dependent Material Property Table", "Inelastic Hinge Property Table", "Plate Stiffness Scale Factor Table", "Effective Width Scale Factor Table"]),
+                            part("Property Tables", C::OpenTable(TableKind::SectionLib), 3, "Material / Section tables (editable) + Element Property table, with per-column filter, sort, column visibility/order and filtered CSV/TSV export; no thickness / inelastic / scale-factor tables").sub(&["Material Table", "Section Table", "Thickness Table", "Change Element Dependent Material Property Table", "Inelastic Hinge Property Table", "Plate Stiffness Scale Factor Table", "Effective Width Scale Factor Table"]),
                         ],
                     ),
                 ],
@@ -907,8 +907,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Analysis Result Tables",
                         &[
-                            done("Results CSV Export", C::Io(Io::ResultsCsv)).note("extra (not a Civil NX command): displacements/reactions/beam forces/beam section + solid stresses/combination envelope/design results as CSV/TSV with UTF-8 BOM option"),
-                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; plate / solid / beam section stress tables via the sub-entries and the Results CSV export; no concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table (P10: Cable Force table)", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
+                            done("Results CSV Export", C::Io(Io::ResultsCsv)).note("extra (not a Civil NX command): displacements/reactions/beam forces/beam section + solid stresses/combination envelope/design results as CSV/TSV with UTF-8 BOM option; any Table-window table also exports its filtered view / all / selected rows"),
+                            part("Result Tables", C::OpenTable(TableKind::ResultBeamForce), 5, "reaction / displacement / beam force tables for every case, combination (max / min with RS / moving terms), RS and moving-load case (max / min) + eigenvalue (with Sturm check), participation mass, buckling, influence line and tracer tables; plate / solid / beam section stress tables via the sub-entries and the Results CSV export; per-column filter, header sort, column visibility/order and filtered CSV/TSV export on every table; no concurrent tables").sub(&["Reaction Result Table", "Concurrent (Max/Min) Reaction Result Table", "Concurrent (Max/Min) Joint Force Result Table", "Displacements Result Table", "Truss Force & Stress Result Table", "Cable Force Result Table (P10: Cable Force table)", "Cable Configuration Result Table", "Cable Efficiency Result Table", "Beam Force & Stress Result Table", "Beam Force Result Table", "Beam Forces(Static Prestress)", "Beam Stress (PSC)", "Plate Force & Stress Result Table", "Plane Stress Force & Stress Result Table", "Plane Strain Force & Stress Result Table", "Axisymmetric Force & Stress Result Table", "Solid Force & Stress Result Table", "Elastic Link Result Table", "General Link Result Table", "Vibration Mode Shape Result Table", "Buckling Mode Shape Result Table", "Effective Span Length Result Table", "Tendon Coordinates Result Table", "Tendon Elongation Result Table", "Tendon Arrangement Result Table", "Tendon Loss Result Table", "Tendon Weight Result Table", "Tendon Stress Limit Check Result Table", "Composite Section For C.S. - Beam Force & Stress Result Table", "Composite Section For C.S. - Self-Constraint Force & Stress Result Table"]),
                         ],
                     ),
                 ],
@@ -1229,8 +1229,8 @@ pub const TABS: &[NxTab] = &[
                             todo("Fatigue Parameter", 9),
                             todo("Curved Bridge Info.", 9),
                             todo("Deck Overhang Loads", 9),
-                            part("Print Result/Excel Report", C::Io(Io::ExcelReport), 9, "CSV/TSV Excel report (displacements/reactions/beam forces/stress estimate/combination envelope/design results, UTF-8 BOM option); no xlsx, no print pipeline"),
-                            part("Design Result Tables", C::Io(Io::DesignTables), 9, "steel/concrete/AISC-EC3/timber/connection result tables (virtualised Table window) + CSV/TSV export; PSC design tables are separate"),
+                            part("Print Result/Excel Report", C::Io(Io::ExcelReport), 9, "CSV/TSV Excel report (displacements/reactions/beam forces/stress estimate/combination envelope/design results, UTF-8 BOM option) plus per-table filtered-view export from the Table window; no xlsx, no print pipeline"),
+                            part("Design Result Tables", C::Io(Io::DesignTables), 9, "steel/concrete/AISC-EC3/timber/connection/seismic result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV; PSC design tables are separate"),
                         ],
                     ),
                     panel(

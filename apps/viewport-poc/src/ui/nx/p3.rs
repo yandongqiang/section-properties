@@ -1759,8 +1759,20 @@ pub fn apply_property_cell(
     Ok(m)
 }
 
-/// Material / Section table body for the Table window.
-pub fn property_table(app: &mut ViewportApp, ui: &mut egui::Ui, materials: bool) {
+/// Material / Section table body for the Table window.  Tail round G:
+/// `view` / `visible` are the filtered + sorted rows and display
+/// columns (original indices; column 0 is the ID, cells are offset by
+/// one); header clicks report the display column for sorting.
+#[allow(clippy::too_many_arguments)]
+pub fn property_table(
+    app: &mut ViewportApp,
+    ui: &mut egui::Ui,
+    materials: bool,
+    view: &[usize],
+    visible: &[usize],
+    sort_marks: &[Option<(usize, bool)>],
+    header_click: &mut Option<(usize, bool)>,
+) {
     let Some(model) = app.project.model.as_ref() else {
         return;
     };
@@ -1793,20 +1805,66 @@ pub fn property_table(app: &mut ViewportApp, ui: &mut egui::Ui, materials: bool)
             .color(ui.visuals().weak_text_color()),
         );
     });
+    let kind = if materials {
+        super::panes::TableKind::MaterialLib
+    } else {
+        super::panes::TableKind::SectionLib
+    };
+    let mut row_click: Option<(usize, bool)> = None;
     egui::Grid::new(("nx_prop_table", materials))
         .striped(true)
-        .num_columns(header.len() + 2)
+        .num_columns(visible.len() + 2)
         .spacing([12.0, 2.0])
         .show(ui, |ui| {
-            for h in &header {
-                ui.strong(trs(h.as_str()));
+            for (dc, &col) in visible.iter().enumerate() {
+                let mark = sort_marks.get(dc).copied().flatten();
+                let label = match mark {
+                    Some((prio, false)) => {
+                        format!("{} \u{25b2}{prio}", trs(header[col].as_str()))
+                    }
+                    Some((prio, true)) => {
+                        format!("{} \u{25bc}{prio}", trs(header[col].as_str()))
+                    }
+                    None => trs(header[col].as_str()).to_string(),
+                };
+                if ui
+                    .add(
+                        egui::Label::new(egui::RichText::new(label).strong())
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text(tr(
+                        "Click to sort · Shift-click adds a sort key · click again to reverse / clear",
+                    ))
+                    .clicked()
+                {
+                    *header_click =
+                        Some((dc, ui.input(|i| i.modifiers.shift)));
+                }
             }
             ui.label("");
             ui.label("");
             ui.end_row();
-            for (r, (id, cells)) in rows.iter().enumerate() {
-                ui.label(theme::mono(id.to_string()));
-                for (c, text) in cells.iter().enumerate() {
+            for &r in view {
+                let (id, cells) = &rows[r];
+                for &col in visible {
+                    if col == 0 {
+                        let selected = app.table_ui.is_selected(kind, r);
+                        if ui
+                            .selectable_label(selected, theme::mono(id.to_string()))
+                            .clicked()
+                        {
+                            row_click = Some((
+                                r,
+                                ui.input(|i| i.modifiers.ctrl || i.modifiers.command),
+                            ));
+                        }
+                        continue;
+                    }
+                    let c = col - 1;
+                    let Some(text) = cells.get(c) else {
+                        ui.label("");
+                        continue;
+                    };
                     let active = cell.as_ref().is_some_and(|e| e.row == *id && e.col == c);
                     if active {
                         let e = cell.as_mut().unwrap();
@@ -1849,8 +1907,15 @@ pub fn property_table(app: &mut ViewportApp, ui: &mut egui::Ui, materials: bool)
                 ui.end_row();
             }
         });
+    if let Some((row, toggle)) = row_click {
+        app.table_ui.click_row(kind, row, toggle);
+    }
     if rows.is_empty() {
         ui.label(theme::small(tr("(empty)")));
+    } else if view.is_empty() {
+        ui.label(theme::small(tr(
+            "(no rows match the filter — Clear filters to show all)",
+        )));
     }
     if let Some((id, col, text)) = commit {
         cell = None;

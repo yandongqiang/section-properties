@@ -58,6 +58,7 @@ pub mod solid;
 pub mod stage;
 pub mod steel_design;
 pub mod steel_intl_design;
+pub mod table_view;
 pub mod timber_design;
 pub mod ucs;
 pub mod units;

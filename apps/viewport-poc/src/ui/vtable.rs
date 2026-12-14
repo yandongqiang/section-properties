@@ -5,19 +5,58 @@
 //! laid out and painted — a 5 000-row node / element / result table costs
 //! about as much per frame as one screenful.  The header stays pinned while
 //! the body scrolls.
+//!
+//! Tail round G adds [`show_ex`]: clickable headers (sort, Shift-click
+//! for a secondary key), sort marks (`▲1` / `▼2`) and selected-row
+//! highlighting.  Filtering / sorting themselves happen on row indices
+//! in `structural_model::table_view`, never on widgets.
 
 use std::hash::Hash;
 
 use egui_extras::{Column, TableBuilder};
+use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
 
 /// Draw a virtualised, striped, column-resizable table filling the rest of
 /// `ui`.  `cell(ui, row, col)` is only called for visible rows.
+#[allow(dead_code)] // plain variant kept for simple tables / tests
 pub fn show(
     ui: &mut egui::Ui,
     id_salt: impl Hash + std::fmt::Debug,
     header: &[String],
     n_rows: usize,
+    cell: impl FnMut(&mut egui::Ui, usize, usize),
+) {
+    let mut no_click = None;
+    show_ex(
+        ui,
+        id_salt,
+        header,
+        n_rows,
+        &[],
+        &|_| false,
+        &mut no_click,
+        cell,
+    );
+}
+
+/// [`show`] with sort marks, header clicks and row selection.
+///
+/// * `sort_marks[col]` = `(priority, descending)` for display column
+///   `col` (shorter than `header` = no marks on the rest);
+/// * a header click is reported through `header_click` as
+///   `(display column, shift held)` — the caller maps it to the
+///   original column and cycles the sort;
+/// * `selected(row)` highlights the row.
+#[allow(clippy::too_many_arguments)]
+pub fn show_ex(
+    ui: &mut egui::Ui,
+    id_salt: impl Hash + std::fmt::Debug,
+    header: &[String],
+    n_rows: usize,
+    sort_marks: &[Option<(usize, bool)>],
+    selected: &dyn Fn(usize) -> bool,
+    header_click: &mut Option<(usize, bool)>,
     mut cell: impl FnMut(&mut egui::Ui, usize, usize),
 ) {
     let row_h = ui
@@ -37,21 +76,43 @@ pub fn show(
             tb.column(Column::auto().at_least(40.0).clip(true))
         };
     }
+    let mut clicked: Option<(usize, bool)> = None;
     tb.header(row_h, |mut h| {
-        for t in header {
+        for (c, t) in header.iter().enumerate() {
             h.col(|ui| {
-                ui.strong(trs(t.as_str()));
+                let mark = sort_marks.get(c).copied().flatten();
+                let label = match mark {
+                    Some((prio, false)) => format!("{} \u{25b2}{prio}", trs(t.as_str())),
+                    Some((prio, true)) => format!("{} \u{25bc}{prio}", trs(t.as_str())),
+                    None => trs(t.as_str()).to_string(),
+                };
+                if t.is_empty() {
+                    ui.strong(label);
+                    return;
+                }
+                let resp = ui
+                    .add(egui::Label::new(egui::RichText::new(label).strong()).sense(egui::Sense::click()))
+                    .on_hover_text(tr(
+                        "Click to sort · Shift-click adds a sort key · click again to reverse / clear",
+                    ));
+                if resp.clicked() {
+                    clicked = Some((c, ui.input(|i| i.modifiers.shift)));
+                }
             });
         }
     })
     .body(|body| {
         body.rows(row_h, n_rows, |mut row| {
             let r = row.index();
+            row.set_selected(selected(r));
             for c in 0..header.len() {
                 row.col(|ui| cell(ui, r, c));
             }
         });
     });
+    if clicked.is_some() {
+        *header_click = clicked;
+    }
 }
 
 #[cfg(test)]
