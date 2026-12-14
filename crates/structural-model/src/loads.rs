@@ -312,6 +312,12 @@ pub struct LoadsData {
         skip_serializing_if = "crate::analysis_round::AnalysisRoundData::is_default"
     )]
     pub analysis_round: crate::analysis_round::AnalysisRoundData,
+    /// Seismic design input (GB 50011-2010, seismic round).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::seismic_design::SeismicData::is_default"
+    )]
+    pub seismic: crate::seismic_design::SeismicData,
 }
 
 impl LoadsData {

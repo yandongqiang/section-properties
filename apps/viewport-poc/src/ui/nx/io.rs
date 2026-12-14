@@ -201,6 +201,9 @@ fn design_tables(app: &ViewportApp) -> Vec<ResultTable> {
     if let Some(r) = super::timber::current_results(app) {
         tables.push(results_export::timber_design_table(r));
     }
+    if let Some(r) = super::seismic::current_results(app) {
+        tables.push(results_export::seismic_design_table(r));
+    }
     if let Some(r) = super::connections::current_results(app) {
         tables.push(results_export::connection_design_table(r));
     }
@@ -427,6 +430,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             (TableKind::ConcreteResult, "Concrete (GB 50010)"),
                             (TableKind::SteelIntlResult, "Steel (AISC/EC3)"),
                             (TableKind::TimberResult, "Timber"),
+                            (TableKind::SeismicResult, "Seismic (GB 50011)"),
                             (TableKind::ConnectionResult, "Connections"),
                         ] {
                             if ui.button(tr(label)).clicked() {

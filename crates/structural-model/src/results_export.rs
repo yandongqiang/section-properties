@@ -16,6 +16,7 @@ use crate::app_state::AnalysisResult;
 use crate::concrete_design::ConcreteResults;
 use crate::connection_design::ConnResults;
 use crate::edit_model::EditModel;
+use crate::seismic_design::SeismicResults;
 use crate::steel_design::SteelResults;
 use crate::steel_intl_design::IntlResults;
 use crate::timber_design::TimberResults;
@@ -945,5 +946,33 @@ pub fn beam_section_stress_table(model: &EditModel, an: &AnalysisResult) -> Resu
         title: "Beam section stress recovery (corner points)".into(),
         header,
         rows,
+    }
+}
+
+/// GB 50011 seismic design results as a table (global rows first,
+/// member 0 = global).
+pub fn seismic_design_table(r: &SeismicResults) -> ResultTable {
+    ResultTable {
+        title: "Seismic design results (GB 50011)".into(),
+        header: design_header(),
+        rows: r
+            .global_rows
+            .iter()
+            .chain(r.rows.iter())
+            .map(|x| {
+                design_row(
+                    "GB 50011 seismic",
+                    x.member,
+                    if x.member == 0 { "global" } else { "-" },
+                    x.label,
+                    x.clause,
+                    x.ratio,
+                    x.demand,
+                    x.capacity,
+                    &x.combo,
+                    &x.detail,
+                )
+            })
+            .collect(),
     }
 }

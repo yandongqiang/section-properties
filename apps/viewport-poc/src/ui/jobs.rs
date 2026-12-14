@@ -45,6 +45,7 @@ use viewport_poc::concrete_design::ConcreteResults;
 use viewport_poc::connection_design::ConnResults;
 use viewport_poc::progress::{self, JobShared};
 use viewport_poc::psc_design::PscResults;
+use viewport_poc::seismic_design::SeismicResults;
 use viewport_poc::steel_design::SteelResults;
 use viewport_poc::steel_intl_design::IntlResults;
 use viewport_poc::timber_design::TimberResults;
@@ -102,6 +103,7 @@ pub enum JobKind {
     ConcreteDesign,
     SteelIntlDesign,
     TimberDesign,
+    SeismicDesign,
     ConnectionDesign,
     AnalysisRound,
 }
@@ -117,6 +119,7 @@ impl JobKind {
             JobKind::ConcreteDesign => "RC design",
             JobKind::SteelIntlDesign => "Steel design (AISC/EC3)",
             JobKind::TimberDesign => "Timber design",
+            JobKind::SeismicDesign => "Seismic design",
             JobKind::ConnectionDesign => "Connection design",
             JobKind::AnalysisRound => "Analysis (time history / pushover / harmonic)",
         }
@@ -132,6 +135,7 @@ enum Output {
     Concrete(Box<ConcreteResults>),
     SteelIntl(Box<IntlResults>),
     Timber(Box<TimberResults>),
+    Seismic(Box<SeismicResults>),
     Connections(Box<ConnResults>),
     AnalysisRound(Box<viewport_poc::analysis_round::AnalysisRoundOutput>),
 }
@@ -258,6 +262,12 @@ impl ViewportApp {
                         JobKind::TimberDesign => {
                             progress::phase(0.0, 1.0, "Timber design")?;
                             Output::Timber(Box::new(viewport_poc::timber_design::run(&model, an)?))
+                        }
+                        JobKind::SeismicDesign => {
+                            progress::phase(0.0, 1.0, "Seismic design")?;
+                            Output::Seismic(Box::new(viewport_poc::seismic_design::run(
+                                &model, an,
+                            )?))
                         }
                         JobKind::ConnectionDesign => {
                             progress::phase(0.0, 1.0, "Connection design")?;
@@ -429,6 +439,16 @@ impl ViewportApp {
                             "木结构设计完成：{n} 个构件 NG"
                         )));
                         self.open_table(super::nx::panes::TableKind::TimberResult);
+                    }
+                    Output::Seismic(r) => {
+                        let n = r.n_ng();
+                        self.seismic.results = Some((job.revision, *r));
+                        self.seismic.show_map = true;
+                        self.messages.push(AppMessage::info(trf!(
+                            "Seismic design done: {n} NG check(s)",
+                            "抗震设计完成：{n} 项 NG"
+                        )));
+                        self.open_table(super::nx::panes::TableKind::SeismicResult);
                     }
                     Output::AnalysisRound(o) => {
                         self.messages.push(AppMessage::info(o.summary()));

@@ -371,13 +371,16 @@ pub enum TableKind {
     /// Timber design (GB 50005 / EC5) tables.
     TimberDesign,
     TimberResult,
+    /// Seismic design (GB 50011) tables.
+    SeismicDesign,
+    SeismicResult,
     /// Connection design (GB 50017 Ch. 11 / AISC J) tables.
     ConnectionDesign,
     ConnectionResult,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 71] = [
+    pub const ALL: [TableKind; 73] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -447,6 +450,8 @@ impl TableKind {
         TableKind::SteelIntlResult,
         TableKind::TimberDesign,
         TableKind::TimberResult,
+        TableKind::SeismicDesign,
+        TableKind::SeismicResult,
         TableKind::ConnectionDesign,
         TableKind::ConnectionResult,
     ];
@@ -482,6 +487,7 @@ impl TableKind {
                 | TableKind::ConcreteResult
                 | TableKind::SteelIntlResult
                 | TableKind::TimberResult
+                | TableKind::SeismicResult
                 | TableKind::ConnectionResult
         )
     }
@@ -557,6 +563,8 @@ impl TableKind {
             TableKind::SteelIntlResult => "Steel Design Result (AISC/EC3) Table",
             TableKind::TimberDesign => "Timber Design Table",
             TableKind::TimberResult => "Timber Design Result Table",
+            TableKind::SeismicDesign => "Seismic Design Table",
+            TableKind::SeismicResult => "Seismic Design Result Table",
             TableKind::ConnectionDesign => "Connection Design Table",
             TableKind::ConnectionResult => "Connection Design Result Table",
         }
@@ -730,12 +738,14 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::ConcreteResult
         | TableKind::SteelIntlResult
         | TableKind::TimberResult
+        | TableKind::SeismicResult
         | TableKind::ConnectionResult => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::SteelDesign => super::steel::model_rows(model),
         TableKind::ConcreteDesign => super::concrete::model_rows(model),
         TableKind::SteelIntlDesign => super::steel_intl::model_rows(model),
         TableKind::TimberDesign => super::timber::model_rows(model),
+        TableKind::SeismicDesign => super::seismic::model_rows(model),
         TableKind::ConnectionDesign => super::connections::model_rows(model),
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup

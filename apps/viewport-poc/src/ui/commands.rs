@@ -208,6 +208,7 @@ pub enum Command {
     Concrete(super::nx::concrete::ConcreteTool),
     SteelIntl(super::nx::steel_intl::SteelIntlTool),
     Timber(super::nx::timber::TimberTool),
+    Seismic(super::nx::seismic::SeismicTool),
     Connections(super::nx::connections::ConnTool),
     /// Import/export, results output, MCT shell (import/export round).
     Io(super::nx::io::IoTool),
@@ -293,7 +294,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 244] = [
+    pub const ALL: [Command; 248] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -449,6 +450,10 @@ impl Command {
         Command::Timber(super::nx::timber::TimberTool::MemberParams),
         Command::Timber(super::nx::timber::TimberTool::Combinations),
         Command::Timber(super::nx::timber::TimberTool::Perform),
+        Command::Seismic(super::nx::seismic::SeismicTool::Parameters),
+        Command::Seismic(super::nx::seismic::SeismicTool::MemberParams),
+        Command::Seismic(super::nx::seismic::SeismicTool::Combinations),
+        Command::Seismic(super::nx::seismic::SeismicTool::Perform),
         Command::Connections(super::nx::connections::ConnTool::Parameters),
         Command::Connections(super::nx::connections::ConnTool::Definitions),
         Command::Connections(super::nx::connections::ConnTool::Combinations),
@@ -613,6 +618,7 @@ impl Command {
             Command::Concrete(t) => format!("concrete_design.{}", slug(t.label())),
             Command::SteelIntl(t) => format!("steel_intl_design.{}", slug(t.label())),
             Command::Timber(t) => format!("timber_design.{}", slug(t.label())),
+            Command::Seismic(t) => format!("seismic_design.{}", slug(t.label())),
             Command::Connections(t) => format!("connection_design.{}", slug(t.label())),
             Command::Io(t) => format!("io.{}", slug(t.label())),
             Command::AnalysisRound(t) => format!("analysis.{}", slug(t.label())),
@@ -720,6 +726,7 @@ impl Command {
             Command::Concrete(t) => t.label().into(),
             Command::SteelIntl(t) => t.label().into(),
             Command::Timber(t) => t.label().into(),
+            Command::Seismic(t) => t.label().into(),
             Command::Connections(t) => t.label().into(),
             Command::Io(t) => t.label().into(),
             Command::AnalysisRound(t) => t.label().into(),
@@ -814,6 +821,7 @@ impl Command {
             | Command::Concrete(_)
             | Command::SteelIntl(_)
             | Command::Timber(_)
+            | Command::Seismic(_)
             | Command::Connections(_)
             | Command::Io(_)
             | Command::AnalysisRound(_)
@@ -1115,6 +1123,7 @@ impl ViewportApp {
             Command::Concrete(t) => self.open_concrete_tool(t),
             Command::SteelIntl(t) => self.open_steel_intl_tool(t),
             Command::Timber(t) => self.open_timber_tool(t),
+            Command::Seismic(t) => self.open_seismic_tool(t),
             Command::Connections(t) => self.open_connection_tool(t),
             Command::Io(t) => self.open_io_tool(t),
             Command::AnalysisRound(t) => self.open_analysis_tool(t),
