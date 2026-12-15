@@ -340,6 +340,9 @@ pub struct Coefficients {
     pub cover_min: f64,
     /// Column slenderness limit l0/b.
     pub lambda_limit_l0b: f64,
+    /// Biaxial eccentric-compression contour exponent α (§6.2.21
+    /// style, partial): (Mx/Mux)^α + (My/Muy)^α ≤ 1.
+    pub biaxial_alpha: f64,
 }
 
 impl Default for Coefficients {
@@ -388,6 +391,7 @@ impl Default for Coefficients {
             rho_sv_min_k: 0.24,
             cover_min: 20.0,
             lambda_limit_l0b: 30.0,
+            biaxial_alpha: 1.5,
         }
     }
 }
@@ -749,6 +753,14 @@ impl Coefficients {
                 Partial,
                 SRC_PARTIAL,
             ),
+            p(
+                "biaxial_alpha",
+                "双向偏压轮廓指数 α (§6.2.21)",
+                "",
+                d.biaxial_alpha,
+                Partial,
+                SRC_PARTIAL,
+            ),
         ]
     }
 }
@@ -935,6 +947,7 @@ pub enum CheckKind {
     Flexure,
     AxialCompression,
     EccentricCompression,
+    BiaxialCompression,
     AxialTension,
     EccentricTension,
     Shear,
@@ -947,10 +960,11 @@ pub enum CheckKind {
 }
 
 impl CheckKind {
-    pub const ALL: [CheckKind; 12] = [
+    pub const ALL: [CheckKind; 13] = [
         CheckKind::Flexure,
         CheckKind::AxialCompression,
         CheckKind::EccentricCompression,
+        CheckKind::BiaxialCompression,
         CheckKind::AxialTension,
         CheckKind::EccentricTension,
         CheckKind::Shear,
@@ -966,6 +980,7 @@ impl CheckKind {
             CheckKind::Flexure => "Flexure (normal section)",
             CheckKind::AxialCompression => "Axial compression (stability φ)",
             CheckKind::EccentricCompression => "Eccentric compression",
+            CheckKind::BiaxialCompression => "Biaxial eccentric compression (contour)",
             CheckKind::AxialTension => "Axial tension",
             CheckKind::EccentricTension => "Eccentric tension",
             CheckKind::Shear => "Shear (inclined section)",
@@ -982,6 +997,7 @@ impl CheckKind {
             CheckKind::Flexure => "6.2.10/6.2.11",
             CheckKind::AxialCompression => "6.2.15",
             CheckKind::EccentricCompression => "6.2.17",
+            CheckKind::BiaxialCompression => "6.2.21",
             CheckKind::AxialTension => "6.2.22",
             CheckKind::EccentricTension => "6.2.23",
             CheckKind::Shear => "6.3.4/6.3.12",
@@ -996,7 +1012,9 @@ impl CheckKind {
     pub fn group(self) -> u8 {
         match self {
             CheckKind::Flexure => 0,
-            CheckKind::AxialCompression | CheckKind::EccentricCompression => 1,
+            CheckKind::AxialCompression
+            | CheckKind::EccentricCompression
+            | CheckKind::BiaxialCompression => 1,
             CheckKind::AxialTension | CheckKind::EccentricTension => 2,
             CheckKind::Shear | CheckKind::ShearSection | CheckKind::Torsion => 3,
             CheckKind::CrackWidth | CheckKind::Deflection => 4,
@@ -1881,6 +1899,102 @@ pub fn check_member(
         warnings,
         required,
     }
+}
+
+// ── Biaxial eccentric compression (§6.2.21 contour, partial) ─────────────
+
+/// Uniaxial moment capacity about the section centroid (N·mm,
+/// magnitude) at compression-positive axial force `nc`, for bending
+/// in the plane of depth `sec.h`.  `m_sign` selects the tension
+/// face.  Partial: same equilibrium as [`check_member`].
+#[allow(clippy::too_many_arguments)]
+fn moment_capacity_centroid(
+    sec: &Section,
+    mat: &Materials,
+    c: &Coefficients,
+    nc: f64,
+    as_bot: f64,
+    as_top: f64,
+    a_s: f64,
+    a_s_top: f64,
+    m_sign: f64,
+) -> f64 {
+    let sagging = m_sign >= 0.0;
+    let (as_t, as_c, a_t, a_c) = if sagging {
+        (as_bot, as_top, a_s, a_s_top)
+    } else {
+        (as_top, as_bot, a_s_top, a_s)
+    };
+    let o = Oriented::of(sec, sagging);
+    let sol = solve_normal(&o, mat, c, nc, as_t, as_c, a_t, a_c);
+    let h0 = sec.h - a_t;
+    (sol.mu_about_as - nc * (h0 - sec.h / 2.0)).max(0.0)
+}
+
+/// Biaxial eccentric-compression contour check (§6.2.21 style,
+/// partial): (Mx/Mux)^α + (My/Muy)^α ≤ 1 with α =
+/// [`Coefficients::biaxial_alpha`].  `mx` is the strong-axis moment
+/// (sagging +), `my` the weak-axis moment (sign selects the side
+/// face), `nc` compression-positive axial force (N), `as_side` the
+/// longitudinal area on each side face for weak-axis bending
+/// (mm²; the caller passes the mean of As/As' when unknown —
+/// partial).  Demands include the additional eccentricity ea on
+/// each axis; second-order magnification is the caller's job.
+/// Returns `None` for non-compression axial force.
+#[allow(clippy::too_many_arguments)]
+pub fn biaxial_check(
+    sec: &Section,
+    mat: &Materials,
+    par: &MemberParams,
+    nc: f64,
+    mx: f64,
+    my: f64,
+    as_side: f64,
+    c: &Coefficients,
+) -> Option<Check> {
+    if nc <= 0.0 {
+        return None;
+    }
+    let mux = moment_capacity_centroid(
+        sec,
+        mat,
+        c,
+        nc,
+        par.as_bot,
+        par.as_top,
+        par.a_s,
+        par.a_s_top,
+        mx,
+    );
+    // Weak axis: depth = sec.b, width = sec.h (rectangularised for
+    // T/I sections — partial); circular sections are unchanged.
+    let weak = if sec.kind == ShapeKind::Circular {
+        *sec
+    } else {
+        Section::rect(sec.h, sec.b)
+    };
+    let a_side = par.a_s.min(par.a_s_top);
+    let muy = moment_capacity_centroid(&weak, mat, c, nc, as_side, as_side, a_side, a_side, my);
+    let dx = mx.abs() + nc * ea(sec.h, c);
+    let dy = my.abs() + nc * ea(sec.b, c);
+    let alpha = c.biaxial_alpha.max(0.1);
+    let rx = if mux > 0.0 { dx / mux } else { f64::INFINITY };
+    let ry = if muy > 0.0 { dy / muy } else { f64::INFINITY };
+    let ratio = rx.powf(alpha) + ry.powf(alpha);
+    Some(Check {
+        kind: CheckKind::BiaxialCompression,
+        ratio,
+        demand: ratio,
+        capacity: 1.0,
+        detail: vec![
+            ("Mx/Mux", rx),
+            ("My/Muy", ry),
+            ("α", alpha),
+            ("Mux(kN·m)", mux / 1e6),
+            ("Muy(kN·m)", muy / 1e6),
+            ("N(kN)", nc / 1e3),
+        ],
+    })
 }
 
 #[cfg(test)]

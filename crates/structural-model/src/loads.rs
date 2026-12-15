@@ -341,6 +341,13 @@ pub struct LoadsData {
     /// group temperatures, settlement groups, BOM (round 3).
     #[serde(default, skip_serializing_if = "crate::storey::StoreyData::is_default")]
     pub storey: crate::storey::StoreyData,
+    /// Building design input (SRC + plate/wall RC + punching +
+    /// frame K, round 4 phase 1).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::building_design::BuildingDesignData::is_default"
+    )]
+    pub building: crate::building_design::BuildingDesignData,
 }
 
 impl LoadsData {

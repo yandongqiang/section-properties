@@ -388,10 +388,16 @@ pub enum TableKind {
     Storey,
     FloorLoad,
     Bom,
+    /// Building design tables (round 4): SRC / plate RC / punching.
+    SrcDesign,
+    SrcResult,
+    PlateRcDesign,
+    PlateRcResult,
+    PunchingResult,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 81] = [
+    pub const ALL: [TableKind; 86] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -473,6 +479,11 @@ impl TableKind {
         TableKind::Storey,
         TableKind::FloorLoad,
         TableKind::Bom,
+        TableKind::SrcDesign,
+        TableKind::SrcResult,
+        TableKind::PlateRcDesign,
+        TableKind::PlateRcResult,
+        TableKind::PunchingResult,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -510,6 +521,9 @@ impl TableKind {
                 | TableKind::SeismicResult
                 | TableKind::CompositeResult
                 | TableKind::ConnectionResult
+                | TableKind::SrcResult
+                | TableKind::PlateRcResult
+                | TableKind::PunchingResult
         )
     }
 
@@ -596,6 +610,11 @@ impl TableKind {
             TableKind::Storey => "Storey Table",
             TableKind::FloorLoad => "Floor Loads Table",
             TableKind::Bom => "Bill of Material Table",
+            TableKind::SrcDesign => "SRC Design Table",
+            TableKind::SrcResult => "SRC Design Result Table",
+            TableKind::PlateRcDesign => "Plate/Wall RC Design Table",
+            TableKind::PlateRcResult => "Plate/Wall RC Result Table",
+            TableKind::PunchingResult => "Punching Shear Result Table",
         }
     }
     /// Stable key for persisted per-kind table preferences (tail round
@@ -683,6 +702,11 @@ impl TableKind {
             TableKind::Storey => "storey",
             TableKind::FloorLoad => "floor_load",
             TableKind::Bom => "bom",
+            TableKind::SrcDesign => "src_design",
+            TableKind::SrcResult => "src_result",
+            TableKind::PlateRcDesign => "plate_rc_design",
+            TableKind::PlateRcResult => "plate_rc_result",
+            TableKind::PunchingResult => "punching_result",
         }
     }
 }
@@ -1073,7 +1097,10 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::TimberResult
         | TableKind::SeismicResult
         | TableKind::CompositeResult
-        | TableKind::ConnectionResult => (Vec::new(), Vec::new()),
+        | TableKind::ConnectionResult
+        | TableKind::SrcResult
+        | TableKind::PlateRcResult
+        | TableKind::PunchingResult => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::SteelDesign => super::steel::model_rows(model),
         TableKind::ConcreteDesign => super::concrete::model_rows(model),
@@ -1086,6 +1113,8 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         TableKind::Storey | TableKind::FloorLoad | TableKind::Bom => {
             super::storey::table_rows(model, kind)
         }
+        TableKind::SrcDesign => super::building::src_model_rows(model),
+        TableKind::PlateRcDesign => super::building::plate_model_rows(model),
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup
         | TableKind::CsStage

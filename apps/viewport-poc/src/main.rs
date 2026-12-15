@@ -211,6 +211,8 @@ struct ViewportApp {
     seismic: ui::nx::seismic::SeismicState,
     /// Composite bridge design windows, results and the ratio map.
     composite: ui::nx::composite::CompositeState,
+    /// Building design (SRC / plate-wall RC / punching) windows and map.
+    building: ui::nx::building::BuildingState,
     /// Connection design (GB 50017 Ch. 11 / AISC J) windows and results.
     connections: ui::nx::connections::ConnState,
     /// Import/export, results output and MCT shell windows.
@@ -486,6 +488,7 @@ impl eframe::App for ViewportApp {
         ui::nx::timber::show_windows(self, ctx);
         ui::nx::seismic::show_windows(self, ctx);
         ui::nx::composite::show_windows(self, ctx);
+        ui::nx::building::show_windows(self, ctx);
         ui::nx::connections::show_windows(self, ctx);
         ui::nx::io::show_windows(self, ctx);
         ui::nx::analysis::show_windows(self, ctx);
@@ -777,6 +780,8 @@ fn main() -> eframe::Result {
             #[cfg(debug_assertions)]
             ui::nx::composite::apply_demo(&mut app);
             #[cfg(debug_assertions)]
+            ui::nx::building::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
             ui::nx::capture::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::bridge::apply_demo(&mut app);
@@ -887,6 +892,7 @@ fn main() -> eframe::Result {
                     app.timber.show_map = false;
                     app.seismic.show_map = false;
                     app.composite.show_map = false;
+                    app.building.show_map = false;
                     app.connections.show_map = false;
                     app.p10.show_forces = false;
                     app.p9.draft = None;
@@ -896,6 +902,7 @@ fn main() -> eframe::Result {
                     app.timber.draft = None;
                     app.seismic.draft = None;
                     app.composite.draft = None;
+                    app.building.draft = None;
                     app.bridge.draft = None;
                     app.storey.draft = None;
                     app.connections.draft = None;
@@ -958,6 +965,7 @@ fn main() -> eframe::Result {
                     app.load_preset(viewport_poc::model::PresetModel::CompositeBridge)
                 }
                 Ok("seismic") => app.load_preset(viewport_poc::model::PresetModel::SeismicFrame),
+                Ok("building") => app.load_preset(viewport_poc::model::PresetModel::BuildingDesign),
                 _ => {}
             }
             // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and

@@ -19,7 +19,7 @@ pub mod scene;
 pub mod selection;
 
 pub use structural_model::{
-    analysis_round, app_state, backward, boundary, bridge_wizards, cable, capture,
+    analysis_round, app_state, backward, boundary, bridge_wizards, building_design, cable, capture,
     composite_design, concrete_design, connection_design, dxf_model, dynamics, edit_history,
     edit_model, ifc, loads, mgt, model, model_check, moving, plate, precamber, prestress_data,
     progress, project, properties, psc_design, result_stats, result_view, results_export,
