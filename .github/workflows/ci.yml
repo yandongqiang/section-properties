@@ -111,17 +111,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Package name stays viewport-poc; the shipped binary is apus.exe
+      # (雨燕 Apus, release D1 round).  crt-static via .cargo/config.toml.
       - name: Build GUI (release)
         run: cargo build --release -p viewport-poc
       - name: Check executable exists
         shell: bash
-        run: test -f target/release/viewport-poc.exe && ls -l target/release/viewport-poc.exe
+        run: test -f target/release/apus.exe && ls -l target/release/apus.exe
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
-          name: viewport-poc-windows
+          name: apus-windows
           path: |
-            target/release/viewport-poc.exe
+            target/release/apus.exe
             NOTICE
             apps/viewport-poc/assets/fonts/OFL.txt
             apps/viewport-poc/assets/fonts/DejaVu-LICENSE.txt

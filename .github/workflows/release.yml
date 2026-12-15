@@ -1,0 +1,94 @@
+name: Release
+
+# 雨燕 Apus release pipeline (D1 round).  Pushing a tag `vX.Y.Z`
+# builds the Windows portable zip and creates the GitHub Release.
+# The tag must match `workspace.package.version` in the root
+# Cargo.toml — the check below fails the release otherwise, so a
+# version bump is: edit that one line, update CHANGELOG.md, tag.
+#
+# NOTE: this file cannot be pushed through the GitHub connector
+# (workflow files are blocked there); it was committed locally by
+# the maintainer.  Same for edits to ci.yml.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_MIN_STACK: "2147483648"
+
+jobs:
+  windows:
+    name: Windows portable zip
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-apus
+
+      - name: Check tag matches workspace version
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VER=$(python3 - <<'PY'
+          import re
+          text = open("Cargo.toml", encoding="utf-8").read()
+          section = text.split("[workspace.package]", 1)[1]
+          print(re.search(r'version\s*=\s*"([^"]+)"', section).group(1))
+          PY
+          )
+          echo "tag=$TAG workspace version=$VER"
+          test "$TAG" = "$VER"
+
+      # crt-static comes from .cargo/config.toml (x86_64-pc-windows-msvc),
+      # so the exe needs no VC++ redistributable on the target machine.
+      - name: Build apus.exe (release)
+        run: cargo build --release -p viewport-poc
+
+      - name: Package portable zip + SHA256
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $name = "Apus-$tag-windows-x64"
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item target/release/apus.exe "dist/$name/"
+          Copy-Item README.md, LICENSE, CHANGELOG.md, NOTICE "dist/$name/"
+          Copy-Item apps/viewport-poc/assets/fonts/OFL.txt "dist/$name/NotoSansSC-OFL.txt"
+          Copy-Item apps/viewport-poc/assets/fonts/DejaVu-LICENSE.txt "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File -Encoding ascii "dist/$name.zip.sha256"
+          Get-ChildItem dist
+
+      - name: Extract release notes from CHANGELOG
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re
+          version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(
+              rf"^## \[{re.escape(version)}\].*?$(.*?)(?=^## \[|\Z)",
+              text, re.M | re.S)
+          notes = m.group(1).strip() if m else f"雨燕 Apus {version}"
+          open("dist/release-notes.md", "w", encoding="utf-8").write(notes + "\n")
+          print(notes[:400])
+          PY
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 雨燕 Apus ${{ github.ref_name }}
+          body_path: dist/release-notes.md
+          files: |
+            dist/Apus-${{ github.ref_name }}-windows-x64.zip
+            dist/Apus-${{ github.ref_name }}-windows-x64.zip.sha256
+          fail_on_unmatched_files: true
