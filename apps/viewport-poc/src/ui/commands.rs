@@ -224,6 +224,9 @@ pub enum Command {
     Plate(super::nx::plate::PlateTool),
     /// Open a solid / mesh dialog / toggle the solid free-face display.
     Solid(super::nx::solid::SolidTool),
+    /// Bridge wizards + precamber (roadmap round 2; ribbon + palette
+    /// only, the classic menu is frozen).
+    Bridge(super::nx::bridge::BridgeTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -304,7 +307,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 259] = [
+    pub const ALL: [Command; 269] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -568,6 +571,16 @@ impl Command {
         Command::Results(super::nx::results_view::RvCmd::StageNext),
         Command::Capture(super::nx::capture::CaptureTool::Capture),
         Command::Capture(super::nx::capture::CaptureTool::Animation),
+        Command::Bridge(super::nx::bridge::BridgeTool::PscBox),
+        Command::Bridge(super::nx::bridge::BridgeTool::PscOption),
+        Command::Bridge(super::nx::bridge::BridgeTool::CompositeOption),
+        Command::Bridge(super::nx::bridge::BridgeTool::SteelComposite),
+        Command::Bridge(super::nx::bridge::BridgeTool::GeneralCamberControl),
+        Command::Bridge(super::nx::bridge::BridgeTool::GeneralCamberGraph),
+        Command::Bridge(super::nx::bridge::BridgeTool::GeneralCamberTable),
+        Command::Bridge(super::nx::bridge::BridgeTool::FcmCamberControl),
+        Command::Bridge(super::nx::bridge::BridgeTool::FcmCamberGraph),
+        Command::Bridge(super::nx::bridge::BridgeTool::FcmCamberTable),
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
@@ -648,6 +661,7 @@ impl Command {
             Command::General(t) => format!("structure.{}", slug(t.label())),
             Command::Plate(t) => format!("plate.{}", slug(t.label())),
             Command::Solid(t) => format!("solid.{}", slug(t.label())),
+            Command::Bridge(t) => format!("bridge.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -760,6 +774,7 @@ impl Command {
             Command::General(t) => t.label().into(),
             Command::Plate(t) => t.label().into(),
             Command::Solid(t) => t.label().into(),
+            Command::Bridge(t) => t.label().into(),
             Command::SwitchModule(m) => trf!(
                 "Switch to {} Module",
                 "切换到{}模块",
@@ -858,7 +873,8 @@ impl Command {
             | Command::Cable(_)
             | Command::General(_)
             | Command::Plate(_)
-            | Command::Solid(_) => CommandCategory::Edit,
+            | Command::Solid(_)
+            | Command::Bridge(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -968,6 +984,9 @@ impl ViewportApp {
                 }
             }
             Command::ModelChecker => self.project.model.is_none().then_some("No model loaded"),
+            Command::Bridge(t) if t.is_camber() => {
+                self.project.model.is_none().then_some("No model loaded")
+            }
             Command::SelectAll
             | Command::Select(_)
             | Command::UnitSystem
@@ -1165,6 +1184,7 @@ impl ViewportApp {
             Command::General(t) => self.open_general_tool(t),
             Command::Plate(t) => self.open_plate_tool(t),
             Command::Solid(t) => self.open_solid_tool(t),
+            Command::Bridge(t) => self.open_bridge_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

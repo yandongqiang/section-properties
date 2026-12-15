@@ -288,16 +288,16 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "PSC Bridge",
                         &[
-                            todo("PSC Box Bridge", 8),
-                            todo("PSC Bridge Option", 8),
+                            part("PSC Box Bridge", C::Bridge(Br::PscBox), 8, "multi-step wizard: span arrangement, parametric box (depth haunch, diaphragms), segment division, span/straight/continuity tendon templates, span-by-span / balanced-cantilever / full-span stages, bearings or integral piers, SIDL + traffic lanes, PSC design data + D60 combinations, preview counts; single spine beam, straight non-skew only, cantilever needs integral piers"),
+                            part("PSC Bridge Option", C::Bridge(Br::PscOption), 8, "opens the PSC box wizard at the tendon/construction option steps; options persist in the project with the generated model"),
                             todo("Prestressed Composite Bridge Wizard", 8),
                         ],
                     ),
                     panel(
                         "Steel Bridge",
                         &[
-                            todo("Composite Option", 8),
-                            todo("Steel Composite Girder Bridge Wizard", 8),
+                            part("Composite Option", C::Bridge(Br::CompositeOption), 8, "opens the composite girder wizard at the bracing/stud and construction option steps; options persist in the project with the generated model"),
+                            part("Steel Composite Girder Bridge Wizard", C::Bridge(Br::SteelComposite), 8, "multi-step wizard: spans, girder count/spacing, steel I/box + deck grillage, cross bracing, stud layout, steel erection / deck cast zones / superimposed / long-term stages, traffic lanes, composite design sections/assignments/stage roles, preview counts; deck is a beam grillage, design role forces from the completed model"),
                         ],
                     ),
                     panel(
@@ -932,17 +932,17 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "General Camber",
                         &[
-                            todo("General Camber Control", 8),
-                            todo("General Camber Graph View", 8),
-                            todo("General Camber Table", 8),
+                            part("General Camber Control", C::Bridge(Br::GeneralCamberControl), 8, "camber ordinates from stage displacements (Summation (CS) minus Creep Secondary (CS)) + creep + live-load fraction, editable coefficients (partial), apply as geometry offset (undoable, idempotent) or report only"),
+                            part("General Camber Graph View", C::Bridge(Br::GeneralCamberGraph), 8, "station-camber plot per girder line with construction/creep/live displacement parts and support markers"),
+                            part("General Camber Table", C::Bridge(Br::GeneralCamberTable), 8, "ordinate table per node/line with displacement parts and applied offsets; Table window kind with filter/sort/CSV export"),
                         ],
                     ),
                     panel(
                         "FCM Camber",
                         &[
-                            todo("FCM Camber Control", 8),
-                            todo("FCM Camber Graph View", 8),
-                            todo("FCM Camber Table", 8),
+                            part("FCM Camber Control", C::Bridge(Br::FcmCamberControl), 8, "same camber control fed by balanced-cantilever stage results; no per-segment erection camber history (partial)"),
+                            part("FCM Camber Graph View", C::Bridge(Br::FcmCamberGraph), 8, "station-camber plot for the cantilever-built girder; no segment-by-segment erection graph (partial)"),
+                            part("FCM Camber Table", C::Bridge(Br::FcmCamberTable), 8, "ordinate table for the cantilever-built girder; Table window kind with filter/sort/CSV export"),
                         ],
                     ),
                     panel(

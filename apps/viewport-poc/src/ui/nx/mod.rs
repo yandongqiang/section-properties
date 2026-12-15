@@ -25,6 +25,7 @@
 pub mod about;
 pub mod analysis;
 pub mod batch;
+pub mod bridge;
 pub mod capture;
 pub mod checker;
 pub mod composite;

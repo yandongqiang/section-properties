@@ -174,6 +174,7 @@ impl ViewportApp {
                 c.folder = settings.capture_dir.clone().unwrap_or_default();
                 c
             },
+            bridge: Default::default(),
         }
     }
 
