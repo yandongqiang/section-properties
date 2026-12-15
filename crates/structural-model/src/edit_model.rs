@@ -19,6 +19,7 @@ mod loads;
 mod plates;
 pub use plates::{DEFAULT_PLATE_E, DEFAULT_PLATE_NU};
 mod solids;
+mod storey;
 pub use solids::{MeshCounts, ModelMeshQuality, QualityRow};
 mod ops;
 pub use gen_ops::{CurveKind, GEN_OP_ERRORS, ProjectTarget, curve_points};
@@ -2341,6 +2342,8 @@ impl EditModel {
             }
         }
         self.apply_boundary(&mut model, &id_to_idx)?;
+        // Round 3: rigid-diaphragm storey constraints.
+        self.apply_diaphragms(&mut model, &id_to_idx)?;
         self.add_plates_to_frame_model(&mut model, &id_to_idx, case, case_def.self_weight)?;
         self.add_solids_to_frame_model(&mut model, &id_to_idx, case, case_def.self_weight)?;
 
@@ -2460,6 +2463,8 @@ impl EditModel {
 
         // P5 loads: trapezoidal / partial beam loads, temperatures.
         self.apply_p5_loads(&mut model, case, &member_id_to_idx)?;
+        // Round 3: floor / plane / hydrostatic / earth / group-temp loads.
+        self.apply_storey_loads(&mut model, case, &member_id_to_idx, &id_to_idx)?;
         // P10 pretension loads: initial strain −T/(E·A).
         if !self.loads.cable.pretensions.is_empty() {
             for (idx, member) in self.members.iter().enumerate() {

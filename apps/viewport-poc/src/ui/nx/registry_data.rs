@@ -76,6 +76,11 @@ pub const FILE_MENU: NxTab = tab(
                         C::LoadPreset(PresetModel::SeismicFrame),
                     )
                     .note("extra (not a Civil NX command): GB 50011 seismic demo frame, design-ready"),
+                    done(
+                        "Sample: Storey Frame",
+                        C::LoadPreset(PresetModel::StoreyFrame),
+                    )
+                    .note("extra (not a Civil NX command): 3-storey frame with storeys / grids / floor loads (round 3)"),
                     done("Exit", C::Exit).note("extra (not a Civil NX command)"),
                 ],
             ),
@@ -121,7 +126,7 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Bill",
                         &[
-                            todo("Bill of Material", 5),
+                            part("Bill of Material", C::Storey(Sy::Bom), 9, "concrete volume, steel weight, rebar estimate (design As or assumed ratio), tendon length/weight, headed studs; editable density/waste/lap coefficients (partial), CSV export + BOM table"),
                         ],
                     ),
                 ],
@@ -208,7 +213,8 @@ pub const TABS: &[NxTab] = &[
                         "Grid / Snap",
                         &[
                             done("Grids", C::ToggleGrid).note("ground grid"),
-                            todo("Define Grid", 2),
+                            part("Define Grid", C::Storey(Sy::DefineGrid), 9, "named X/Y grid lines with labels + spacing generator, radial rays (snap only, partial); point picking snaps to grid lines"),
+                            part("Storeys", C::Storey(Sy::Storeys), 9, "extra (not a Civil NX command): storey definitions (base elevation, height, rigid diaphragm), auto assignment by elevation band + manual override, storey table (mass, stiffness estimate, drift/shear), copy storey, storey selection; seismic drift levels use defined storeys"),
                             done("Snap", C::SnapView(Sv::SnapSettings)).note("node / element mid-point / point-grid snap for viewport point picking (create nodes / elements, rotate / scale points, UCS points, plane-select nodes, wizard insertion point); status-bar toggles, F9; Line Grid Snap not implemented; defaults partial"),
                         ],
                     ),
@@ -574,20 +580,20 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Pressure Load",
                         &[
-                            todo("Define Pressure Load Type", 5),
-                            part("Assign Pressure Loads", C::Plate(Pl::Pressure), 9, "uniform pressure per plate and case: local z or global X / Y / Z; plate self weight with the case option; no load types / variable pressure"),
-                            todo("Hydrostatic Pressure", 5),
-                            todo("Define Plane Load Type", 5),
-                            todo("Assign Plane Loads", 5),
-                            todo("Define Floor Load Type", 5),
-                            todo("Assign Floor Loads", 5),
-                            todo("Finishing Material Loads", 5),
+                            part("Define Pressure Load Type", C::Storey(Sy::PressureLoadType), 9, "uniform / trapezoidal / hydrostatic / earth pressure definitions on plates (partial: lumped to plate nodes)"),
+                            part("Assign Pressure Loads", C::Plate(Pl::Pressure), 9, "uniform pressure per plate and case: local z or global X / Y / Z; variable (trapezoidal/hydrostatic/earth) pressure via Assign Plane Loads (partial)"),
+                            part("Hydrostatic Pressure", C::Storey(Sy::Hydrostatic), 9, "p = rho*g*depth below the water surface on selected plates, direction editable; resultant exact for linear field, nodal lumping partial"),
+                            part("Define Plane Load Type", C::Storey(Sy::PlaneLoadType), 9, "plane load types: uniform / trapezoidal / hydrostatic / earth (Ka, gamma editable, partial)"),
+                            part("Assign Plane Loads", C::Storey(Sy::AssignPlaneLoads), 9, "assign plane pressure to selected plates per load case, resultant preview; nodal lumping partial"),
+                            part("Define Floor Load Type", C::Storey(Sy::FloorLoadType), 9, "dead (finishing) + live area loads by use category; preset values are editable GUI defaults (partial, verify against the load code)"),
+                            part("Assign Floor Loads", C::Storey(Sy::AssignFloorLoads), 9, "rectangular panels per storey, distribution to edge beams (tributary 45 deg / one-way / two-way yield-line estimate partial / plate pressure), total load conserved, alternate-span pattern cases LL-PAT-A/B"),
+                            part("Finishing Material Loads", C::Storey(Sy::FloorLoadType), 9, "the dead part of a floor load type is the finishing material load (partial: no finishing material library)"),
                         ],
                     ),
                     panel(
                         "Static Load Tables",
                         &[
-                            part("Static Load Tables", C::OpenTable(TableKind::NodalLoad), 5, "nodal, beam (uniform / concentrated / trapezoidal), specified displacement, nodal mass tables; no floor / pressure / summary tables").sub(&["Nodal Body Force Table", "Nodal Masses Table", "Nodal Loads Table", "Specified Displacements Table", "Beam Loads Table", "Floor Load Type Table", "Floor Loads Table", "Finishing Material Loads Table", "Pressure Loads Table", "Plane Loads Table", "Mass Summary Table", "Load Summary Table"]),
+                            part("Static Load Tables", C::OpenTable(TableKind::NodalLoad), 5, "nodal, beam (uniform / concentrated / trapezoidal), specified displacement, nodal mass, floor load, storey and BOM tables; no pressure / summary tables").sub(&["Nodal Body Force Table", "Nodal Masses Table", "Nodal Loads Table", "Specified Displacements Table", "Beam Loads Table", "Floor Load Type Table", "Floor Loads Table", "Finishing Material Loads Table", "Pressure Loads Table", "Plane Loads Table", "Mass Summary Table", "Load Summary Table"]),
                             done("Beam Load Table", C::OpenTable(TableKind::BeamLoad)).note("extra (not a Civil NX command)"),
                             done("Load Case Table", C::OpenTable(TableKind::LoadCase)).note("extra (not a Civil NX command)"),
                         ],
@@ -605,6 +611,7 @@ pub const TABS: &[NxTab] = &[
                             part("Beam Section Temperatures", C::Loads(Lt::SectionTemp), 5, "linear two-point profile (uniform + gradient); no multi-point / self-equilibrating stresses"),
                             todo("Plate Thickness Temperatures", 5),
                             done("System Temperature", C::Loads(Lt::SystemTemp)).note("initial → final temperature, all elements of the load case"),
+                            part("Group Temperature", C::Storey(Sy::TempGroup), 9, "extra (not a Civil NX command): uniform dT + through-depth gradient on a selected element set per load case"),
                             todo("Nodal Temperatures", 5),
                         ],
                     ),
@@ -762,8 +769,8 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Settlement Analysis Data",
                         &[
-                            todo("Settlement Group", 5),
-                            todo("Settlement Load Cases", 5),
+                            part("Settlement Group", C::Storey(Sy::SettlementGroup), 9, "specified-displacement pattern on a support-node set per load case (DOFs must be restrained)"),
+                            part("Settlement Load Cases", C::Storey(Sy::SettlementGroup), 9, "settlement groups are assigned per static load case (partial: no dedicated settlement analysis type)"),
                         ],
                     ),
                 ],

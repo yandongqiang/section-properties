@@ -175,6 +175,7 @@ impl ViewportApp {
                 c
             },
             bridge: Default::default(),
+            storey: Default::default(),
         }
     }
 

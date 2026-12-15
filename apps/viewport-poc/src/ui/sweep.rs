@@ -103,6 +103,7 @@ fn opens_dialog(cmd: Command) -> bool {
             )
             | Command::Capture(_)
             | Command::Bridge(_)
+            | Command::Storey(_)
             | Command::BatchModify
             | Command::ModelChecker
             | Command::About
@@ -236,6 +237,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.results_view.close_dialogs();
     app.capture.close_dialogs();
     app.bridge.draft = None;
+    app.storey.draft = None;
     app.analysis_round.draft = None;
 }
 
@@ -361,6 +363,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.checker_ui.draft.is_some()
         || app.about_open
         || app.bridge.draft.is_some()
+        || app.storey.draft.is_some()
         || app.snapview.any_dialog_open()
         || app.results_view.any_dialog_open()
         || app.capture.any_dialog_open()

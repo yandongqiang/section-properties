@@ -1224,3 +1224,142 @@
 {"en": "node {} does not exist", "zh": "节点 {} 不存在"}
 {"en": "offset must be finite", "zh": "附加量必须为有限值"}
 {"en": "{n} must be ≥ 0", "zh": "{n} 必须 ≥ 0"}
+{"en": "Add grid line", "zh": "添加轴线"}
+{"en": "Add hydrostatic load (selected plates)", "zh": "添加静水压力（所选板）"}
+{"en": "Add panel", "zh": "添加板区"}
+{"en": "Add panels for all storeys (grid bays)", "zh": "为所有楼层添加板区（轴网跨）"}
+{"en": "Add plane load (selected plates)", "zh": "添加平面荷载（所选板）"}
+{"en": "Add settlement group (selected nodes)", "zh": "添加沉降组（所选节点）"}
+{"en": "Add storey", "zh": "添加楼层"}
+{"en": "Add temperature group (selected elements)", "zh": "添加温度组（所选单元）"}
+{"en": "Add type", "zh": "添加类型"}
+{"en": "Apply and solve", "zh": "应用并求解"}
+{"en": "Assign floor loads (panels)", "zh": "分配楼面荷载（板区）"}
+{"en": "Bill of Material Table", "zh": "工程量表"}
+{"en": "Copy up", "zh": "向上复制"}
+{"en": "Dead + live", "zh": "恒载+活载"}
+{"en": "Dead case", "zh": "恒载工况"}
+{"en": "Dead only", "zh": "仅恒载"}
+{"en": "Density rho (kg/m3)", "zh": "密度 rho (kg/m3)"}
+{"en": "Depth h (m)", "zh": "截面高度 h (m)"}
+{"en": "Direction (x, y, z)", "zh": "方向 (x, y, z)"}
+{"en": "Distribution", "zh": "分配方式"}
+{"en": "Dx (m)", "zh": "Dx (m)"}
+{"en": "Dz (m)", "zh": "Dz (m)"}
+{"en": "Earth pressure (partial)", "zh": "土压力（部分）"}
+{"en": "Floor load types", "zh": "楼面荷载类型"}
+{"en": "Gamma (N/m3, partial)", "zh": "重度 gamma (N/m3，部分）"}
+{"en": "Generate (replace grids)", "zh": "生成（替换轴网）"}
+{"en": "Generate equally spaced grids", "zh": "生成等距轴网"}
+{"en": "Generate from node levels", "zh": "按节点标高生成"}
+{"en": "Generate pattern cases (alternate spans)", "zh": "生成棋盘布置工况（隔跨）"}
+{"en": "Gradient dT (K)", "zh": "梯度 dT (K)"}
+{"en": "Group temperature", "zh": "组温度"}
+{"en": "Hydrostatic pressure", "zh": "静水压力"}
+{"en": "Ka (partial)", "zh": "Ka（部分）"}
+{"en": "Live case", "zh": "活载工况"}
+{"en": "Live only", "zh": "仅活载"}
+{"en": "Load use-category presets", "zh": "载入用途类别预设"}
+{"en": "One-way (span X)", "zh": "单向（X 向跨）"}
+{"en": "One-way (span Y)", "zh": "单向（Y 向跨）"}
+{"en": "Pattern cases LL-PAT-A / LL-PAT-B generated", "zh": "已生成棋盘工况 LL-PAT-A / LL-PAT-B"}
+{"en": "Plate pressure", "zh": "板面压力"}
+{"en": "Radial grid (angle)", "zh": "放射轴线（角度）"}
+{"en": "Rectangle x1, y1, x2, y2 (m)", "zh": "矩形 x1, y1, x2, y2 (m)"}
+{"en": "Settlement group", "zh": "沉降组"}
+{"en": "Storey", "zh": "楼层"}
+{"en": "Storey Table", "zh": "楼层表"}
+{"en": "Storey table (preview)", "zh": "楼层表（预览）"}
+{"en": "Surcharge (Pa)", "zh": "地面超载 (Pa)"}
+{"en": "Surface z (m)", "zh": "水面/地面标高 z (m)"}
+{"en": "Trapezoid axis / coords", "zh": "梯形变化轴 / 坐标"}
+{"en": "Trapezoidal pressure", "zh": "梯形压力"}
+{"en": "Tributary (45°)", "zh": "从属面积（45°）"}
+{"en": "Two-way yield-line (partial)", "zh": "双向屈服线（部分）"}
+{"en": "Uniform pressure", "zh": "均布压力"}
+{"en": "Use selected", "zh": "使用所选"}
+{"en": "Use selected plates", "zh": "使用所选板"}
+{"en": "X grid (x = const)", "zh": "X 轴线（x = 常数）"}
+{"en": "X grids (count / spacing m)", "zh": "X 轴线（数量 / 间距 m）"}
+{"en": "Y grid (y = const)", "zh": "Y 轴线（y = 常数）"}
+{"en": "Y grids (count / spacing m)", "zh": "Y 轴线（数量 / 间距 m）"}
+{"en": "Yield-line factor (partial)", "zh": "屈服线系数（部分）"}
+{"en": "dT (K)", "zh": "dT (K)"}
+{"en": "degrees", "zh": "度"}
+{"en": "m", "zh": "m"}
+{"en": "p0 / p1 (Pa)", "zh": "p0 / p1 (Pa)"}
+{"en": "Base elevation + height; floor level = elevation + height. Rigid diaphragm couples floor nodes in-plane (UX/UY/RZ, partial).", "zh": "底标高 + 层高；楼面标高 = 底标高 + 层高。刚性楼板在平面内耦合楼面节点（UX/UY/RZ，部分）。"}
+{"en": "Base elevation (m)", "zh": "底标高 (m)"}
+{"en": "Rigid diaphragm", "zh": "刚性楼板"}
+{"en": "Floor (m)", "zh": "楼面 (m)"}
+{"en": "Stiffness est. (kN/m)", "zh": "刚度估算 (kN/m)"}
+{"en": "Mass (t)", "zh": "质量 (t)"}
+{"en": "Stiffness is a fixed-fixed column estimate (partial); drift and shear appear after solving.", "zh": "刚度为两端固结柱估算（部分）；层间位移角与层剪力在求解后显示。"}
+{"en": "X grids are lines x = const, Y grids y = const, radial grids are rays from the origin (snap only, partial). Point picking snaps to grid lines within half the point-grid spacing.", "zh": "X 轴线为 x = 常数，Y 轴线为 y = 常数，放射轴线为过原点的射线（仅捕捉，部分）。点拾取在点网格间距一半内捕捉轴线。"}
+{"en": "Dead = finishing material load. Use-category values are editable GUI defaults (partial — verify against the governing load code).", "zh": "恒载 = 楼面面层荷载。用途类别数值为可编辑的界面默认值（部分——请按现行荷载规范核实）。"}
+{"en": "Use category", "zh": "用途类别"}
+{"en": "Dead (kN/m2)", "zh": "恒载 (kN/m2)"}
+{"en": "Live (kN/m2)", "zh": "活载 (kN/m2)"}
+{"en": "Panel rectangle at the storey floor level; distribution to edge beams conserves the total load (yield-line is a partial estimate).", "zh": "板区矩形位于楼层楼面标高；向边梁分配时总荷载守恒（屈服线为部分估算）。"}
+{"en": "Pressure on selected plates, lumped to plate nodes by tributary area (resultant exact for linear fields, partial). Earth-pressure Ka/gamma are editable partial defaults.", "zh": "所选板上的压力按从属面积集中到板节点（线性场合力精确，部分）。土压力 Ka/重度为可编辑的部分默认值。"}
+{"en": "Uniform dT plus through-depth gradient on the selected elements, in one load case.", "zh": "所选单元的均匀 dT 加沿截面高度梯度，同一荷载工况。"}
+{"en": "Specified displacement pattern on the selected support nodes, in one load case (DOFs must be restrained).", "zh": "所选支座节点的指定位移模式，同一荷载工况（自由度须受约束）。"}
+{"en": "Quantities from prismatic members/plates; rebar from design As or an assumed ratio, tendons from profiles, studs from composite layout (partial).", "zh": "工程量来自等截面杆件/板；钢筋按设计 As 或假定配筋率，钢束按线形，栓钉按组合布置（部分）。"}
+{"en": "Steel density (kg/m3)", "zh": "钢材密度 (kg/m3)"}
+{"en": "Rebar density (kg/m3)", "zh": "钢筋密度 (kg/m3)"}
+{"en": "Tendon density (kg/m3)", "zh": "钢束密度 (kg/m3)"}
+{"en": "Rebar lap factor (partial)", "zh": "钢筋搭接系数（部分）"}
+{"en": "Stirrup ratio (partial)", "zh": "箍筋比例（部分）"}
+{"en": "Concrete waste factor (partial)", "zh": "混凝土损耗系数（部分）"}
+{"en": "Steel waste factor (partial)", "zh": "钢材损耗系数（部分）"}
+{"en": "Assumed rebar ratio (partial)", "zh": "假定配筋率（部分）"}
+{"en": "Stud unit weight kg (partial)", "zh": "栓钉单重 kg（部分）"}
+{"en": "With waste/lap", "zh": "含损耗/搭接"}
+{"en": "Floor loads", "zh": "楼面荷载"}
+{"en": "Plane loads", "zh": "平面荷载"}
+{"en": "Temperature / settlement", "zh": "温度 / 沉降"}
+{"en": "Storeys", "zh": "楼层"}
+{"en": "Group Temperature", "zh": "组温度"}
+{"en": "Sample: Storey Frame", "zh": "示例：多层框架"}
+{"en": "Storey Frame Demo", "zh": "多层框架演示"}
+{"en": "Reinforcement", "zh": "钢筋"}
+{"en": "Concrete volume", "zh": "混凝土体积"}
+{"en": "Structural steel weight", "zh": "钢结构重量"}
+{"en": "Longitudinal rebar weight", "zh": "纵筋重量"}
+{"en": "Stirrup / tie estimate", "zh": "箍筋估算"}
+{"en": "Tendon length", "zh": "钢束长度"}
+{"en": "Tendon strand weight", "zh": "钢束重量"}
+{"en": "Headed studs", "zh": "栓钉数量"}
+{"en": "Headed stud weight", "zh": "栓钉重量"}
+{"en": "Other material volume", "zh": "其他材料体积"}
+{"en": "Office", "zh": "办公"}
+{"en": "Residential", "zh": "住宅"}
+{"en": "Corridor", "zh": "走廊"}
+{"en": "Corridor / stairs", "zh": "走廊/楼梯"}
+{"en": "Retail", "zh": "商业"}
+{"en": "Parking", "zh": "停车"}
+{"en": "Roof (inaccessible)", "zh": "屋面（不上人）"}
+{"en": "Roof (accessible)", "zh": "屋面（上人）"}
+{"en": "Roof", "zh": "屋面"}
+{"en": "Rect (m)", "zh": "矩形 (m)"}
+{"en": "z (m)", "zh": "z (m)"}
+{"en": "extra (not a Civil NX command): 3-storey frame with storeys / grids / floor loads (round 3)", "zh": "额外项（非 Civil NX 命令）：带楼层/轴网/楼面荷载的 3 层框架（轮 3）"}
+{"en": "concrete volume, steel weight, rebar estimate (design As or assumed ratio), tendon length/weight, headed studs; editable density/waste/lap coefficients (partial), CSV export + BOM table", "zh": "混凝土体积、钢重量、钢筋估算（设计 As 或假定配筋率）、钢束长度/重量、栓钉；密度/损耗/搭接系数可编辑（部分），CSV 导出 + 工程量表"}
+{"en": "named X/Y grid lines with labels + spacing generator, radial rays (snap only, partial); point picking snaps to grid lines", "zh": "命名 X/Y 轴线（标签 + 间距生成器）、放射射线（仅捕捉，部分）；点拾取捕捉轴线"}
+{"en": "extra (not a Civil NX command): storey definitions (base elevation, height, rigid diaphragm), auto assignment by elevation band + manual override, storey table (mass, stiffness estimate, drift/shear), copy storey, storey selection; seismic drift levels use defined storeys", "zh": "额外项（非 Civil NX 命令）：楼层定义（底标高、层高、刚性楼板）、按标高带自动归属 + 手工覆盖、楼层表（质量、刚度估算、层间位移角/层剪力）、复制楼层、按楼层选择；抗震层间位移角使用已定义楼层"}
+{"en": "uniform / trapezoidal / hydrostatic / earth pressure definitions on plates (partial: lumped to plate nodes)", "zh": "板上的均布/梯形/静水/土压力定义（部分：集中到板节点）"}
+{"en": "uniform pressure per plate and case: local z or global X / Y / Z; variable (trapezoidal/hydrostatic/earth) pressure via Assign Plane Loads (partial)", "zh": "逐板逐工况均布压力：局部 z 或整体 X/Y/Z；可变压力（梯形/静水/土）经分配平面荷载（部分）"}
+{"en": "p = rho*g*depth below the water surface on selected plates, direction editable; resultant exact for linear field, nodal lumping partial", "zh": "所选板上 p = rho*g*水面下深度，方向可编辑；线性场合力精确，节点集中为部分"}
+{"en": "plane load types: uniform / trapezoidal / hydrostatic / earth (Ka, gamma editable, partial)", "zh": "平面荷载类型：均布/梯形/静水/土压力（Ka、重度可编辑，部分）"}
+{"en": "assign plane pressure to selected plates per load case, resultant preview; nodal lumping partial", "zh": "按荷载工况将平面压力分配到所选板，合力预览；节点集中为部分"}
+{"en": "dead (finishing) + live area loads by use category; preset values are editable GUI defaults (partial, verify against the load code)", "zh": "按用途类别的恒载（面层）+ 活载面荷载；预设值为可编辑界面默认值（部分，请按荷载规范核实）"}
+{"en": "rectangular panels per storey, distribution to edge beams (tributary 45 deg / one-way / two-way yield-line estimate partial / plate pressure), total load conserved, alternate-span pattern cases LL-PAT-A/B", "zh": "逐层矩形板区，向边梁分配（45° 从属/单向/双向屈服线估算部分/板面压力），总荷载守恒，隔跨棋盘工况 LL-PAT-A/B"}
+{"en": "the dead part of a floor load type is the finishing material load (partial: no finishing material library)", "zh": "楼面荷载类型的恒载部分即楼面面层荷载（部分：无面层材料库）"}
+{"en": "nodal, beam (uniform / concentrated / trapezoidal), specified displacement, nodal mass, floor load, storey and BOM tables; no pressure / summary tables", "zh": "节点、梁（均布/集中/梯形）、指定位移、节点质量、楼面荷载、楼层与工程量表；无压力/汇总表"}
+{"en": "extra (not a Civil NX command): uniform dT + through-depth gradient on a selected element set per load case", "zh": "额外项（非 Civil NX 命令）：所选单元集的均匀 dT + 沿截面高度梯度，逐荷载工况"}
+{"en": "specified-displacement pattern on a support-node set per load case (DOFs must be restrained)", "zh": "支座节点集的指定位移模式，逐荷载工况（自由度须受约束）"}
+{"en": "settlement groups are assigned per static load case (partial: no dedicated settlement analysis type)", "zh": "沉降组按静力荷载工况分配（部分：无专用沉降分析类型）"}
+{"en": "Category", "zh": "类别"}
+{"en": "Quantity", "zh": "数量"}
+{"en": "Height (m)", "zh": "层高 (m)"}
+{"en": "Rigid", "zh": "刚性"}
