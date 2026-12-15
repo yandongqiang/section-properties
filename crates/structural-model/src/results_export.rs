@@ -13,6 +13,7 @@
 use structural_analysis::FrameAnalysisResult3D;
 
 use crate::app_state::AnalysisResult;
+use crate::building_design::BuildingResults;
 use crate::composite_design::CompositeResults;
 use crate::concrete_design::ConcreteResults;
 use crate::connection_design::ConnResults;
@@ -1042,4 +1043,78 @@ pub fn composite_design_table(r: &CompositeResults) -> ResultTable {
             })
             .collect(),
     }
+}
+
+/// Building-design results (SRC + plate/wall RC + punching) as three
+/// tables for the design-tables CSV export.
+pub fn building_design_tables(r: &BuildingResults) -> Vec<ResultTable> {
+    let src = ResultTable {
+        title: "SRC design results (JGJ 138 style, partial)".into(),
+        header: design_header(),
+        rows: r
+            .src_rows
+            .iter()
+            .map(|x| {
+                design_row(
+                    "SRC",
+                    x.member,
+                    position_label(x.position),
+                    x.kind.label(),
+                    x.kind.clause(),
+                    x.ratio,
+                    x.demand,
+                    x.capacity,
+                    &x.combo,
+                    &x.detail,
+                )
+            })
+            .collect(),
+    };
+    let plate = ResultTable {
+        title: "Plate/wall RC design results (Wood-Armer, partial)".into(),
+        header: design_header(),
+        rows: r
+            .plate_rows
+            .iter()
+            .filter(|x| x.plate > 0)
+            .map(|x| {
+                design_row(
+                    "Plate/wall RC",
+                    x.plate,
+                    &format!("point {}", x.point),
+                    x.kind.label(),
+                    x.kind.clause(),
+                    x.ratio,
+                    x.demand,
+                    x.capacity,
+                    &x.combo,
+                    &x.detail,
+                )
+            })
+            .collect(),
+    };
+    let punching = ResultTable {
+        title: "Punching shear results (GB 50010 6.5 style, partial)".into(),
+        header: design_header(),
+        rows: r
+            .plate_rows
+            .iter()
+            .filter(|x| x.plate == 0)
+            .map(|x| {
+                design_row(
+                    "Punching",
+                    x.node,
+                    "node",
+                    x.kind.label(),
+                    x.kind.clause(),
+                    x.ratio,
+                    x.demand,
+                    x.capacity,
+                    &x.combo,
+                    &x.detail,
+                )
+            })
+            .collect(),
+    };
+    vec![src, plate, punching]
 }

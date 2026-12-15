@@ -29,6 +29,7 @@ mod axis_convention_tests;
 pub mod backward;
 pub mod boundary;
 pub mod bridge_wizards;
+pub mod building_design;
 pub mod cable;
 pub mod capture;
 pub mod composite_design;

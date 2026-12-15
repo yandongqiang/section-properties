@@ -169,6 +169,7 @@ fn en_label(key: &str) -> &str {
         "rho_sv_min_k" => "ρsv,min = k·ft/fyv (§9.2.9)",
         "cover_min" => "Minimum cover, beam/column, mm (Table 8.2.1)",
         "lambda_limit_l0b" => "Column slenderness limit l0/b",
+        "biaxial_alpha" => "Biaxial contour exponent α (§6.2.21, partial)",
         k => k,
     }
 }
@@ -720,6 +721,22 @@ fn member_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft, model: &EditModel, sel: &
     };
     num_row(ui, "Kx (in-plane)", &mut p.kx, d.data.default_kx, "");
     num_row(ui, "Ky (out-of-plane)", &mut p.ky, d.data.default_ky, "");
+    theme::form_row(ui, lw, tr("Effective-length source"), |ui| {
+        ui.radio_value(&mut p.k_source, 0, tr("Manual K"));
+        ui.radio_value(&mut p.k_source, 1, tr("Frame K"));
+    });
+    theme::form_row(ui, lw, tr("Frame type"), |ui| {
+        ui.radio_value(&mut p.braced, -1, tr("Inherit"));
+        ui.radio_value(&mut p.braced, 1, tr("Braced"));
+        ui.radio_value(&mut p.braced, 0, tr("Unbraced"));
+    });
+    num_row(
+        ui,
+        "As side per face (mm², 0 = bottom/top mean)",
+        &mut p.as_side,
+        0.0,
+        "biaxial contour (§6.2.21, partial)",
+    );
     num_row(
         ui,
         "l0x (m, 0 = Kx·L)",

@@ -808,6 +808,18 @@ pub(crate) fn result_rows(
         let (h, r) = super::connections::result_rows(app);
         return (h, r, None);
     }
+    if kind == T::SrcResult {
+        let (h, r) = super::building::src_result_rows(app);
+        return (h, r, None);
+    }
+    if kind == T::PlateRcResult {
+        let (h, r) = super::building::plate_result_rows(app);
+        return (h, r, None);
+    }
+    if kind == T::PunchingResult {
+        let (h, r) = super::building::punching_rows(app);
+        return (h, r, None);
+    }
     let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref())
     else {
         return (

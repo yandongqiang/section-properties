@@ -41,6 +41,7 @@ use std::time::Instant;
 
 use viewport_poc::app_state::{AnalysisResult, AnalysisStatus, AppMessage};
 use viewport_poc::backward::BackwardOutput;
+use viewport_poc::building_design::BuildingResults;
 use viewport_poc::composite_design::CompositeResults;
 use viewport_poc::concrete_design::ConcreteResults;
 use viewport_poc::connection_design::ConnResults;
@@ -106,6 +107,7 @@ pub enum JobKind {
     TimberDesign,
     SeismicDesign,
     CompositeDesign,
+    BuildingDesign,
     ConnectionDesign,
     AnalysisRound,
 }
@@ -123,6 +125,7 @@ impl JobKind {
             JobKind::TimberDesign => "Timber design",
             JobKind::SeismicDesign => "Seismic design",
             JobKind::CompositeDesign => "Composite design",
+            JobKind::BuildingDesign => "Building design",
             JobKind::ConnectionDesign => "Connection design",
             JobKind::AnalysisRound => "Analysis (time history / pushover / harmonic)",
         }
@@ -140,6 +143,7 @@ enum Output {
     Timber(Box<TimberResults>),
     Seismic(Box<SeismicResults>),
     Composite(Box<CompositeResults>),
+    Building(Box<BuildingResults>),
     Connections(Box<ConnResults>),
     AnalysisRound(Box<viewport_poc::analysis_round::AnalysisRoundOutput>),
 }
@@ -276,6 +280,12 @@ impl ViewportApp {
                         JobKind::CompositeDesign => {
                             progress::phase(0.0, 1.0, "Composite design")?;
                             Output::Composite(Box::new(viewport_poc::composite_design::run(
+                                &model, an,
+                            )?))
+                        }
+                        JobKind::BuildingDesign => {
+                            progress::phase(0.0, 1.0, "Building design")?;
+                            Output::Building(Box::new(viewport_poc::building_design::run(
                                 &model, an,
                             )?))
                         }
@@ -469,6 +479,16 @@ impl ViewportApp {
                             "组合结构设计完成：{n} 个构件 NG"
                         )));
                         self.open_table(super::nx::panes::TableKind::CompositeResult);
+                    }
+                    Output::Building(r) => {
+                        let n = r.n_ng();
+                        self.building.results = Some((job.revision, *r));
+                        self.building.show_map = true;
+                        self.messages.push(AppMessage::info(trf!(
+                            "Building design done: {n} NG item(s)",
+                            "建筑设计完成：{n} 项 NG"
+                        )));
+                        self.open_table(super::nx::panes::TableKind::SrcResult);
                     }
                     Output::AnalysisRound(o) => {
                         self.messages.push(AppMessage::info(o.summary()));

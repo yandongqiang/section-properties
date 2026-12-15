@@ -210,6 +210,9 @@ pub enum Command {
     Timber(super::nx::timber::TimberTool),
     Seismic(super::nx::seismic::SeismicTool),
     Composite(super::nx::composite::CompositeTool),
+    /// Building design: SRC / plate-wall RC / punching (round 4;
+    /// ribbon + palette only, classic menu frozen).
+    Building(super::nx::building::BuildingTool),
     Connections(super::nx::connections::ConnTool),
     /// Import/export, results output, MCT shell (import/export round).
     Io(super::nx::io::IoTool),
@@ -310,7 +313,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 281] = [
+    pub const ALL: [Command; 287] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -321,6 +324,7 @@ impl Command {
         Command::LoadPreset(PresetModel::CompositeBridge),
         Command::LoadPreset(PresetModel::SeismicFrame),
         Command::LoadPreset(PresetModel::StoreyFrame),
+        Command::LoadPreset(PresetModel::BuildingDesign),
         Command::Open,
         Command::Save,
         Command::SaveAs,
@@ -478,6 +482,11 @@ impl Command {
         Command::Composite(super::nx::composite::CompositeTool::Members),
         Command::Composite(super::nx::composite::CompositeTool::Combinations),
         Command::Composite(super::nx::composite::CompositeTool::Perform),
+        Command::Building(super::nx::building::BuildingTool::Parameters),
+        Command::Building(super::nx::building::BuildingTool::Coefficients),
+        Command::Building(super::nx::building::BuildingTool::SrcMembers),
+        Command::Building(super::nx::building::BuildingTool::PlateWall),
+        Command::Building(super::nx::building::BuildingTool::Perform),
         Command::Connections(super::nx::connections::ConnTool::Parameters),
         Command::Connections(super::nx::connections::ConnTool::Definitions),
         Command::Connections(super::nx::connections::ConnTool::Combinations),
@@ -669,6 +678,7 @@ impl Command {
             Command::Timber(t) => format!("timber_design.{}", slug(t.label())),
             Command::Seismic(t) => format!("seismic_design.{}", slug(t.label())),
             Command::Composite(t) => format!("composite_design.{}", slug(t.label())),
+            Command::Building(t) => format!("building_design.{}", slug(t.label())),
             Command::Connections(t) => format!("connection_design.{}", slug(t.label())),
             Command::Io(t) => format!("io.{}", slug(t.label())),
             Command::AnalysisRound(t) => format!("analysis.{}", slug(t.label())),
@@ -783,6 +793,7 @@ impl Command {
             Command::Timber(t) => t.label().into(),
             Command::Seismic(t) => t.label().into(),
             Command::Composite(t) => t.label().into(),
+            Command::Building(t) => t.label().into(),
             Command::Connections(t) => t.label().into(),
             Command::Io(t) => t.label().into(),
             Command::AnalysisRound(t) => t.label().into(),
@@ -884,6 +895,7 @@ impl Command {
             | Command::Timber(_)
             | Command::Seismic(_)
             | Command::Composite(_)
+            | Command::Building(_)
             | Command::Connections(_)
             | Command::Io(_)
             | Command::AnalysisRound(_)
@@ -1195,6 +1207,7 @@ impl ViewportApp {
             Command::Timber(t) => self.open_timber_tool(t),
             Command::Seismic(t) => self.open_seismic_tool(t),
             Command::Composite(t) => self.open_composite_tool(t),
+            Command::Building(t) => self.open_building_tool(t),
             Command::Connections(t) => self.open_connection_tool(t),
             Command::Io(t) => self.open_io_tool(t),
             Command::AnalysisRound(t) => self.open_analysis_tool(t),

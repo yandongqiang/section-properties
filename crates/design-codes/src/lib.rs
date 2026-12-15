@@ -18,6 +18,9 @@
 //! | [`timber`] | GB 50005-2017 + EN 1995-1-1 timber member checks |
 //! | [`connections`] | GB 50017-2017 Ch. 11 + AISC 360 Ch. J connection checks |
 //! | [`composite`] | JTG/T D64-01 / GB 50917 style steel–concrete composite bridge girder checks (transformed section, staged stresses, plastic capacity, studs; all coefficients partial) |
+//! | [`src_design`] | SRC （型钢混凝土） JGJ 138 style member checks (fibre N–M, shear superposition, axial ratio; all coefficients partial) |
+//! | [`plate_rc`] | Plate/shell/wall RC: Wood–Armer design moments, required As, crack width, punching (GB 50010 §6.5 style), wall strip; all coefficients partial |
+//! | [`frame_length`] | Frame column effective-length K from joint stiffness ratios ψ (GB 50010 §6.2.20 style, stability functions) |
 //!
 //! Every code value carries a default (the code value) and a verification
 //! status; the app exposes each one for editing.
@@ -26,13 +29,16 @@ pub mod aisc360;
 pub mod composite;
 pub mod connections;
 pub mod en1993;
+pub mod frame_length;
 pub mod gb50010;
 pub mod gb50011;
 pub mod gb50017;
 pub mod jtg_d60;
 pub mod materials;
+pub mod plate_rc;
 pub mod prestress;
 pub mod psc_design;
+pub mod src_design;
 pub mod stage_section;
 pub mod steel_member;
 pub mod timber;

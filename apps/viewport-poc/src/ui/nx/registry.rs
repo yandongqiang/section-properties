@@ -339,6 +339,7 @@ pub fn to_markdown() -> String {
 
 use super::analysis::AnalysisTool as An;
 use super::bridge::BridgeTool as Br;
+use super::building::BuildingTool as Bd;
 use super::capture::CaptureTool as Cap;
 use super::composite::CompositeTool as Cp;
 use super::concrete::ConcreteTool as Cd;
@@ -494,6 +495,10 @@ mod tests {
         // bridge wizards + precamber round wires 10 placeholders
         // (PSC box/option, composite option/girder, General + FCM
         // camber control/graph/table) → 125/183/199 (507);
+        // building-design round 4 wires the 7 SRC placeholders, the
+        // frame definition, meshed design and the 6 plate beam/column
+        // entries, and adds the Plate/Wall RC panel (4 partial) and
+        // the Building Design sample (done) -> 127/215/173 (515).
         // storey/grid + load-completion round wires 11 placeholders
         // (Define Grid, Bill of Material, pressure/plane/floor load
         // types + assignment, hydrostatic, finishing, settlement

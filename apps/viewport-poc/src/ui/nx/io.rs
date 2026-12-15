@@ -210,6 +210,9 @@ fn design_tables(app: &ViewportApp) -> Vec<ResultTable> {
     if let Some(r) = super::connections::current_results(app) {
         tables.push(results_export::connection_design_table(r));
     }
+    if let Some(r) = super::building::current_results(app) {
+        tables.extend(results_export::building_design_tables(r));
+    }
     if let Some(r) = super::p9::current_results(app) {
         tables.push(results_export::psc_design_table(r));
     }
@@ -439,6 +442,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             (TableKind::SeismicResult, "Seismic (GB 50011)"),
                             (TableKind::CompositeResult, "Composite bridge"),
                             (TableKind::ConnectionResult, "Connections"),
+                            (TableKind::SrcResult, "SRC"),
+                            (TableKind::PlateRcResult, "Plate/Wall RC"),
+                            (TableKind::PunchingResult, "Punching"),
                         ] {
                             if ui.button(tr(label)).clicked() {
                                 open_table = Some(kind);

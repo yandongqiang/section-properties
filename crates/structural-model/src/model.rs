@@ -20,6 +20,8 @@ pub enum PresetModel {
     SeismicFrame,
     /// Multi-storey frame demo (round 3: storeys / grids / floor loads).
     StoreyFrame,
+    /// Building-design demo (round 4: SRC columns + punching).
+    BuildingDesign,
 }
 
 impl PresetModel {
@@ -34,6 +36,7 @@ impl PresetModel {
             PresetModel::CompositeBridge,
             PresetModel::SeismicFrame,
             PresetModel::StoreyFrame,
+            PresetModel::BuildingDesign,
         ]
     }
 
@@ -48,6 +51,7 @@ impl PresetModel {
             PresetModel::CompositeBridge => "Composite Bridge Demo",
             PresetModel::SeismicFrame => "Seismic Demo Frame",
             PresetModel::StoreyFrame => "Storey Frame Demo",
+            PresetModel::BuildingDesign => "Building Design Demo",
         }
     }
 
@@ -61,11 +65,13 @@ impl PresetModel {
             PresetModel::Grid10x10 => build_grid_frame(10, 10),
             // Design demos exist only as edit models; convert the
             // active load case (both demos solve as shipped).
-            PresetModel::CompositeBridge | PresetModel::SeismicFrame | PresetModel::StoreyFrame => {
-                self.build_edit()
-                    .to_frame_model()
-                    .expect("demo preset converts to a frame model")
-            }
+            PresetModel::CompositeBridge
+            | PresetModel::SeismicFrame
+            | PresetModel::StoreyFrame
+            | PresetModel::BuildingDesign => self
+                .build_edit()
+                .to_frame_model()
+                .expect("demo preset converts to a frame model"),
         }
     }
 
@@ -80,6 +86,7 @@ impl PresetModel {
             PresetModel::CompositeBridge => crate::composite_design::composite_demo(),
             PresetModel::SeismicFrame => crate::seismic_design::seismic_demo_frame(),
             PresetModel::StoreyFrame => crate::storey::storey_demo(),
+            PresetModel::BuildingDesign => crate::building_design::building_demo_model(),
         }
     }
 }
@@ -394,7 +401,11 @@ mod tests {
     /// the design demos and their design checks run end to end.
     #[test]
     fn design_demo_presets_load_and_run() {
-        for preset in [PresetModel::CompositeBridge, PresetModel::SeismicFrame] {
+        for preset in [
+            PresetModel::CompositeBridge,
+            PresetModel::SeismicFrame,
+            PresetModel::BuildingDesign,
+        ] {
             let m = preset.build_edit();
             assert!(m.n_nodes() > 0 && m.n_members() > 0, "{}", preset.name());
             let mut p = crate::app_state::Project::empty();
@@ -411,6 +422,11 @@ mod tests {
                 PresetModel::SeismicFrame => {
                     let r = crate::seismic_design::run(model, an).unwrap();
                     assert!(!r.rows.is_empty(), "seismic demo rows");
+                }
+                PresetModel::BuildingDesign => {
+                    let r = crate::building_design::run(model, an).unwrap();
+                    assert_eq!(r.src_members.len(), 9, "building demo SRC columns");
+                    assert_eq!(r.punching.len(), 1, "building demo punching");
                 }
                 _ => unreachable!(),
             }

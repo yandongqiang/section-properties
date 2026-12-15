@@ -15,8 +15,11 @@
 //!
 //! Axis mapping: strong-axis bending `M = My`, web-plane shear
 //! `V = Vz`, torsion `T = Mx` (member local).  Weak-axis moment `Mz`
-//! is not checked (biaxial eccentric compression §6.2.21 deferred);
-//! a warning is raised when it is significant.  Midspan moments are
+//! enters the biaxial eccentric-compression contour check
+//! (§6.2.21 style, building round 4) under compression; a warning
+//! is raised when it is significant in tension.  Members with
+//! `k_source = 1` take K from the frame connectivity
+//! ([`crate::building_design::frame_k`]).  Midspan moments are
 //! reconstructed from the end forces assuming uniform transverse load
 //! (same assumption as the steel round).
 
@@ -105,6 +108,7 @@ coeff_mirror!([
     rho_sv_min_k,
     cover_min,
     lambda_limit_l0b,
+    biaxial_alpha,
 ]);
 
 // ── Input data ───────────────────────────────────────────────────────────
@@ -182,6 +186,16 @@ pub struct MemberDesignParam {
     pub sec_hf_bot: f64,
     pub concentrated_shear: bool,
     pub exclude: bool,
+    /// Effective-length source: 0 = manual kx/ky (default),
+    /// 1 = frame K from connectivity (building design round;
+    /// explicit l0x/l0y still win).
+    pub k_source: u8,
+    /// Braced (no sway) for frame K: −1 inherit building setting,
+    /// 0 unbraced, 1 braced.
+    pub braced: i8,
+    /// Side-face longitudinal area per face (mm²) for biaxial
+    /// eccentric compression; 0 = mean of As/As'.
+    pub as_side: f64,
 }
 
 impl Default for MemberDesignParam {
@@ -214,6 +228,9 @@ impl Default for MemberDesignParam {
             sec_hf_bot: 0.0,
             concentrated_shear: false,
             exclude: false,
+            k_source: 0,
+            braced: -1,
+            as_side: 0.0,
         }
     }
 }
@@ -308,7 +325,14 @@ impl ConcreteDesignData {
     }
     pub fn validate(&self) -> Result<(), String> {
         for p in &self.members {
-            if !(p.kx > 0.0 && p.ky > 0.0 && p.as_bot >= 0.0 && p.as_top >= 0.0 && p.av_s >= 0.0) {
+            if !(p.kx > 0.0
+                && p.ky > 0.0
+                && p.as_bot >= 0.0
+                && p.as_top >= 0.0
+                && p.av_s >= 0.0
+                && p.k_source <= 1
+                && p.as_side >= 0.0)
+            {
                 return Err(trf!(
                     "member {member}: K must be positive and reinforcement areas non-negative",
                     "构件 {member}：K 必须为正，配筋面积不得为负",
@@ -596,7 +620,11 @@ pub fn member_params(
 
 /// Section forces at i / mid / j (N tension +, M sagging + N·mm,
 /// V/T N / N·mm) plus weak-axis moments for the biaxial warning.
-fn member_forces(r: &FrameAnalysisResult3D, mi: usize, len_m: f64) -> ([Forces; 3], [f64; 3]) {
+pub(crate) fn member_forces(
+    r: &FrameAnalysisResult3D,
+    mi: usize,
+    len_m: f64,
+) -> ([Forces; 3], [f64; 3]) {
     let g = r.member_end_forces[mi];
     let n = -g[0];
     // Section-force signs (sagging +): unlike the steel round, whose
@@ -771,9 +799,11 @@ impl ConcreteResults {
         }
         let _ = data;
         s.push_str(
-            "\nNotes: biaxial eccentric compression (§6.2.21), web-uniform rebar (§6.2.19), \
-             spiral confinement (§6.2.16), shear–torsion interaction βt (§6.4.8), punching, \
-             fatigue and seismic detailing are not modelled in this round. Table bodies \
+            "\nNotes: biaxial eccentric compression uses the §6.2.21 contour method \
+             (α partial, side steel = As,side or mean of As/As'); web-uniform rebar \
+             (§6.2.19), spiral confinement (§6.2.16), shear–torsion interaction βt \
+             (§6.4.8), local bearing, fatigue and seismic detailing are not modelled. \
+             Punching and plate/wall RC live in the building-design round. Table bodies \
              marked partial in the GUI should be re-checked against the printed standard. \
              Deflection scales the elastic chord-relative deflection by Ec·Ig/B (§7.2).\n",
         );
@@ -867,7 +897,20 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<ConcreteResults, St
         .collect();
     let mut out = ConcreteResults::default();
     for (mi, m) in model.members().iter().enumerate() {
-        let par_in = data.param_for(m.id.0);
+        let mut par_in = data.param_for(m.id.0);
+        // Frame-K effective length (building round): overrides the
+        // manual kx/ky; explicit l0x/l0y in member_params still win.
+        if par_in.k_source == 1 {
+            let braced = match par_in.braced {
+                0 => false,
+                1 => true,
+                _ => model.loads().building.frame_braced,
+            };
+            if let Some(fk) = crate::building_design::frame_k(model, m.id, braced) {
+                par_in.kx = fk.kx;
+                par_in.ky = fk.ky;
+            }
+        }
         if par_in.exclude {
             out.n_skipped += 1;
             continue;
@@ -886,6 +929,7 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<ConcreteResults, St
             continue;
         }
         let par = member_params(data, &par_in, &sec, len_m);
+        let mat_values = res.mat;
         let mut best: HashMap<CheckKind, ConcreteRow> = HashMap::new();
         let mut member_warnings: Vec<String> = Vec::new();
         let mut required = Required::default();
@@ -935,13 +979,20 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<ConcreteResults, St
                 } else {
                     (forces[0].m, forces[2].m, 2usize)
                 };
+                // Weak-axis end moments for biaxial magnification.
+                let (w_small, w_big, w_big_pos) = if weak[0].abs() >= weak[2].abs() {
+                    (weak[2], weak[0], 0usize)
+                } else {
+                    (weak[0], weak[2], 2usize)
+                };
                 for (pos, fc) in forces.iter().enumerate() {
-                    if weak[pos].abs() > 0.1 * fc.m.abs().max(1.0)
+                    if fc.n >= 0.0
+                        && weak[pos].abs() > 0.1 * fc.m.abs().max(1.0)
                         && weak[pos].abs() > 1e6
                         && !member_warnings.iter().any(|w| w.contains("biaxial"))
                     {
                         member_warnings.push(
-                            "weak-axis moment significant: biaxial eccentric compression (§6.2.21) not modelled"
+                            "weak-axis moment significant in tension: biaxial tension not modelled"
                                 .to_string(),
                         );
                     }
@@ -962,6 +1013,74 @@ pub fn run(model: &EditModel, an: &AnalysisResult) -> Result<ConcreteResults, St
                     required.av_s = required.av_s.max(res.required.av_s);
                     required.insufficient |= res.required.insufficient;
                     consider(&res, &label, pos as u8, None, &mut best);
+                    // Biaxial eccentric compression (§6.2.21 contour):
+                    // strong/weak moments magnified per axis at the
+                    // governing end, position moments elsewhere.
+                    if fc.n < 0.0 {
+                        let nc = -fc.n * coeff.gamma0;
+                        let (i_strong, i_weak) = sec.radii();
+                        let mx = if pos == big_pos {
+                            gb::magnified_moment(
+                                m_small * coeff.gamma0,
+                                m_big * coeff.gamma0,
+                                nc,
+                                par.l0x,
+                                i_strong,
+                                sec.h,
+                                (sec.h - par.a_s).max(1.0),
+                                sec.area(),
+                                &mat_values,
+                                &coeff,
+                            )
+                            .0
+                            .copysign(m_big)
+                        } else {
+                            fc.m * coeff.gamma0
+                        };
+                        let my = if pos == w_big_pos {
+                            gb::magnified_moment(
+                                w_small * coeff.gamma0,
+                                w_big * coeff.gamma0,
+                                nc,
+                                par.l0y,
+                                i_weak,
+                                sec.b,
+                                (sec.b - par.a_s).max(1.0),
+                                sec.area(),
+                                &mat_values,
+                                &coeff,
+                            )
+                            .0
+                            .copysign(w_big)
+                        } else {
+                            weak[pos] * coeff.gamma0
+                        };
+                        let as_side = if par_in.as_side > 0.0 {
+                            par_in.as_side
+                        } else {
+                            (par.as_bot + par.as_top) / 2.0
+                        };
+                        if let Some(chk) =
+                            gb::biaxial_check(&sec, &mat_values, &par, nc, mx, my, as_side, &coeff)
+                        {
+                            let row = ConcreteRow {
+                                member: m.id.0,
+                                kind: chk.kind,
+                                ratio: chk.ratio,
+                                demand: chk.demand,
+                                capacity: chk.capacity,
+                                combo: label.clone(),
+                                position: pos as u8,
+                                detail: chk.detail.clone(),
+                            };
+                            match best.get(&chk.kind) {
+                                Some(old) if old.ratio >= row.ratio => {}
+                                _ => {
+                                    best.insert(chk.kind, row);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

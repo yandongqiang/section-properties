@@ -510,9 +510,59 @@ fn circular_and_detailing() {
     close(minr.ratio, 3.0, 1e-9);
     // Provenance covers every coefficient field exactly once.
     let prov = Coefficients::provenance();
-    assert_eq!(prov.len(), 43);
+    assert_eq!(prov.len(), 44);
     let mut keys: Vec<_> = prov.iter().map(|p| p.key).collect();
     keys.sort();
     keys.dedup();
     assert_eq!(keys.len(), prov.len());
+}
+
+#[test]
+fn biaxial_contour_hand_check() {
+    // 400×400 C30, As = As' = As,side = 1520 mm², Nc = 1500 kN.
+    // Hand equilibrium: x ≈ 225 mm, Mux ≈ Muy ≈ 254 kN·m about the
+    // centroid; ea = 20 mm adds Nc·ea = 30 kN·m per axis.
+    let sec = Section::rect(400.0, 400.0);
+    let mat = mat_c30();
+    let p = par(1520.0, 1520.0);
+    let coef = Coefficients::default();
+    let chk = biaxial_check(&sec, &mat, &p, 1500e3, 180e6, 120e6, 1520.0, &coef).unwrap();
+    assert_eq!(chk.kind, CheckKind::BiaxialCompression);
+    let get = |k: &str| chk.detail.iter().find(|(n, _)| *n == k).unwrap().1;
+    close(get("Mux(kN·m)"), 254.0, 0.03);
+    close(get("Muy(kN·m)"), get("Mux(kN·m)"), 1e-9);
+    close(get("Mx/Mux"), 210.0 / get("Mux(kN·m)"), 1e-9);
+    close(get("My/Muy"), 150.0 / get("Muy(kN·m)"), 1e-9);
+    // Contour: ratio = rx^α + ry^α with α = 1.5 default.
+    let (rx, ry) = (get("Mx/Mux"), get("My/Muy"));
+    close(chk.ratio, rx.powf(1.5) + ry.powf(1.5), 1e-12);
+    assert!(chk.ratio > 1.0, "expected NG, ratio {}", chk.ratio);
+    // Square section: swapping Mx/My keeps the ratio.
+    let swapped = biaxial_check(&sec, &mat, &p, 1500e3, 120e6, 180e6, 1520.0, &coef).unwrap();
+    close(swapped.ratio, chk.ratio, 1e-12);
+    // Editable α: α = 1 is linear, α = 2 quadratic.
+    let c1 = Coefficients {
+        biaxial_alpha: 1.0,
+        ..coef
+    };
+    close(
+        biaxial_check(&sec, &mat, &p, 1500e3, 180e6, 120e6, 1520.0, &c1)
+            .unwrap()
+            .ratio,
+        rx + ry,
+        1e-12,
+    );
+    let c2 = Coefficients {
+        biaxial_alpha: 2.0,
+        ..coef
+    };
+    close(
+        biaxial_check(&sec, &mat, &p, 1500e3, 180e6, 120e6, 1520.0, &c2)
+            .unwrap()
+            .ratio,
+        rx * rx + ry * ry,
+        1e-12,
+    );
+    // Tension: no biaxial compression check.
+    assert!(biaxial_check(&sec, &mat, &p, -100e3, 180e6, 120e6, 1520.0, &coef).is_none());
 }
