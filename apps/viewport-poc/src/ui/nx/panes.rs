@@ -394,10 +394,13 @@ pub enum TableKind {
     PlateRcDesign,
     PlateRcResult,
     PunchingResult,
+    /// Bridge design deepening tables (round 4 bridge).
+    BridgeDesign,
+    BridgeResult,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 86] = [
+    pub const ALL: [TableKind; 88] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -484,6 +487,8 @@ impl TableKind {
         TableKind::PlateRcDesign,
         TableKind::PlateRcResult,
         TableKind::PunchingResult,
+        TableKind::BridgeDesign,
+        TableKind::BridgeResult,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -524,6 +529,7 @@ impl TableKind {
                 | TableKind::SrcResult
                 | TableKind::PlateRcResult
                 | TableKind::PunchingResult
+                | TableKind::BridgeResult
         )
     }
 
@@ -615,6 +621,8 @@ impl TableKind {
             TableKind::PlateRcDesign => "Plate/Wall RC Design Table",
             TableKind::PlateRcResult => "Plate/Wall RC Result Table",
             TableKind::PunchingResult => "Punching Shear Result Table",
+            TableKind::BridgeDesign => "Bridge Design Table",
+            TableKind::BridgeResult => "Bridge Design Result Table",
         }
     }
     /// Stable key for persisted per-kind table preferences (tail round
@@ -707,6 +715,8 @@ impl TableKind {
             TableKind::PlateRcDesign => "plate_rc_design",
             TableKind::PlateRcResult => "plate_rc_result",
             TableKind::PunchingResult => "punching_result",
+            TableKind::BridgeDesign => "bridge_design",
+            TableKind::BridgeResult => "bridge_result",
         }
     }
 }
@@ -1100,7 +1110,8 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         | TableKind::ConnectionResult
         | TableKind::SrcResult
         | TableKind::PlateRcResult
-        | TableKind::PunchingResult => (Vec::new(), Vec::new()),
+        | TableKind::PunchingResult
+        | TableKind::BridgeResult => (Vec::new(), Vec::new()),
         TableKind::PscMaterial | TableKind::PscRebar => super::p9::model_rows(model, kind),
         TableKind::SteelDesign => super::steel::model_rows(model),
         TableKind::ConcreteDesign => super::concrete::model_rows(model),
@@ -1115,6 +1126,7 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         }
         TableKind::SrcDesign => super::building::src_model_rows(model),
         TableKind::PlateRcDesign => super::building::plate_model_rows(model),
+        TableKind::BridgeDesign => super::bridgedesign::model_rows(model),
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup
         | TableKind::CsStage

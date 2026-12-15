@@ -13,6 +13,7 @@
 use structural_analysis::FrameAnalysisResult3D;
 
 use crate::app_state::AnalysisResult;
+use crate::bridge_design::BridgeResults;
 use crate::building_design::BuildingResults;
 use crate::composite_design::CompositeResults;
 use crate::concrete_design::ConcreteResults;
@@ -1117,4 +1118,31 @@ pub fn building_design_tables(r: &BuildingResults) -> Vec<ResultTable> {
             .collect(),
     };
     vec![src, plate, punching]
+}
+
+/// Bridge-design deepening results as one table for the
+/// design-tables CSV export.
+pub fn bridge_design_table(r: &BridgeResults) -> ResultTable {
+    ResultTable {
+        title: "Bridge design results (fatigue/stiffeners/crack/bearings, partial)".into(),
+        header: design_header(),
+        rows: r
+            .rows
+            .iter()
+            .map(|x| {
+                design_row(
+                    if x.is_node { "Bearing node" } else { "Bridge" },
+                    x.member,
+                    x.end,
+                    x.label,
+                    x.clause,
+                    x.ratio,
+                    x.demand,
+                    x.capacity,
+                    &x.combo,
+                    &x.detail,
+                )
+            })
+            .collect(),
+    }
 }

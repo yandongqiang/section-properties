@@ -22,6 +22,9 @@ pub enum PresetModel {
     StoreyFrame,
     /// Building-design demo (round 4: SRC columns + punching).
     BuildingDesign,
+    /// Bridge-design demo (round 4 bridge: fatigue / stiffeners /
+    /// deck crack / bearings on the composite girder).
+    BridgeDesign,
 }
 
 impl PresetModel {
@@ -37,6 +40,7 @@ impl PresetModel {
             PresetModel::SeismicFrame,
             PresetModel::StoreyFrame,
             PresetModel::BuildingDesign,
+            PresetModel::BridgeDesign,
         ]
     }
 
@@ -52,6 +56,7 @@ impl PresetModel {
             PresetModel::SeismicFrame => "Seismic Demo Frame",
             PresetModel::StoreyFrame => "Storey Frame Demo",
             PresetModel::BuildingDesign => "Building Design Demo",
+            PresetModel::BridgeDesign => "Bridge Design Demo",
         }
     }
 
@@ -68,7 +73,8 @@ impl PresetModel {
             PresetModel::CompositeBridge
             | PresetModel::SeismicFrame
             | PresetModel::StoreyFrame
-            | PresetModel::BuildingDesign => self
+            | PresetModel::BuildingDesign
+            | PresetModel::BridgeDesign => self
                 .build_edit()
                 .to_frame_model()
                 .expect("demo preset converts to a frame model"),
@@ -87,6 +93,7 @@ impl PresetModel {
             PresetModel::SeismicFrame => crate::seismic_design::seismic_demo_frame(),
             PresetModel::StoreyFrame => crate::storey::storey_demo(),
             PresetModel::BuildingDesign => crate::building_design::building_demo_model(),
+            PresetModel::BridgeDesign => crate::bridge_design::bridge_design_demo(),
         }
     }
 }
@@ -405,6 +412,7 @@ mod tests {
             PresetModel::CompositeBridge,
             PresetModel::SeismicFrame,
             PresetModel::BuildingDesign,
+            PresetModel::BridgeDesign,
         ] {
             let m = preset.build_edit();
             assert!(m.n_nodes() > 0 && m.n_members() > 0, "{}", preset.name());
@@ -427,6 +435,11 @@ mod tests {
                     let r = crate::building_design::run(model, an).unwrap();
                     assert_eq!(r.src_members.len(), 9, "building demo SRC columns");
                     assert_eq!(r.punching.len(), 1, "building demo punching");
+                }
+                PresetModel::BridgeDesign => {
+                    let r = crate::bridge_design::run(model, an).unwrap();
+                    assert_eq!(r.members.len(), 6, "bridge demo members");
+                    assert!(r.rows.iter().any(|x| x.label == "Deck crack width"));
                 }
                 _ => unreachable!(),
             }

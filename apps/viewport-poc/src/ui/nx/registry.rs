@@ -339,6 +339,7 @@ pub fn to_markdown() -> String {
 
 use super::analysis::AnalysisTool as An;
 use super::bridge::BridgeTool as Br;
+use super::bridgedesign::BridgeDesignTool as Bg;
 use super::building::BuildingTool as Bd;
 use super::capture::CaptureTool as Cap;
 use super::composite::CompositeTool as Cp;
@@ -498,7 +499,12 @@ mod tests {
         // building-design round 4 wires the 7 SRC placeholders, the
         // frame definition, meshed design and the 6 plate beam/column
         // entries, and adds the Plate/Wall RC panel (4 partial) and
-        // the Building Design sample (done) -> 127/215/173 (515).
+        // the Building Design sample (done) -> 127/215/173 (515);
+        // bridge-design deepening wires 5 placeholders (longitudinal/
+        // transverse/end-support stiffeners, transverse stiffener of
+        // section, damage equivalence factor) and adds the Bridge
+        // Design panel (5 partial) and sample (done) -> 128/225/168
+        // (521).
         // storey/grid + load-completion round wires 11 placeholders
         // (Define Grid, Bill of Material, pressure/plane/floor load
         // types + assignment, hydrostatic, finishing, settlement

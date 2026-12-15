@@ -26,6 +26,7 @@ pub mod about;
 pub mod analysis;
 pub mod batch;
 pub mod bridge;
+pub mod bridgedesign;
 pub mod building;
 pub mod capture;
 pub mod checker;

@@ -155,6 +155,7 @@ impl ViewportApp {
             seismic: Default::default(),
             composite: Default::default(),
             building: Default::default(),
+            bridge_design: Default::default(),
             connections: Default::default(),
             io: Default::default(),
             analysis_round: Default::default(),

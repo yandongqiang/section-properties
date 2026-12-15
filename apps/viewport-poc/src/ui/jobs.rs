@@ -41,6 +41,7 @@ use std::time::Instant;
 
 use viewport_poc::app_state::{AnalysisResult, AnalysisStatus, AppMessage};
 use viewport_poc::backward::BackwardOutput;
+use viewport_poc::bridge_design::BridgeResults;
 use viewport_poc::building_design::BuildingResults;
 use viewport_poc::composite_design::CompositeResults;
 use viewport_poc::concrete_design::ConcreteResults;
@@ -108,6 +109,7 @@ pub enum JobKind {
     SeismicDesign,
     CompositeDesign,
     BuildingDesign,
+    BridgeDesign,
     ConnectionDesign,
     AnalysisRound,
 }
@@ -126,6 +128,7 @@ impl JobKind {
             JobKind::SeismicDesign => "Seismic design",
             JobKind::CompositeDesign => "Composite design",
             JobKind::BuildingDesign => "Building design",
+            JobKind::BridgeDesign => "Bridge design",
             JobKind::ConnectionDesign => "Connection design",
             JobKind::AnalysisRound => "Analysis (time history / pushover / harmonic)",
         }
@@ -144,6 +147,7 @@ enum Output {
     Seismic(Box<SeismicResults>),
     Composite(Box<CompositeResults>),
     Building(Box<BuildingResults>),
+    Bridge(Box<BridgeResults>),
     Connections(Box<ConnResults>),
     AnalysisRound(Box<viewport_poc::analysis_round::AnalysisRoundOutput>),
 }
@@ -288,6 +292,10 @@ impl ViewportApp {
                             Output::Building(Box::new(viewport_poc::building_design::run(
                                 &model, an,
                             )?))
+                        }
+                        JobKind::BridgeDesign => {
+                            progress::phase(0.0, 1.0, "Bridge design")?;
+                            Output::Bridge(Box::new(viewport_poc::bridge_design::run(&model, an)?))
                         }
                         JobKind::ConnectionDesign => {
                             progress::phase(0.0, 1.0, "Connection design")?;
@@ -489,6 +497,16 @@ impl ViewportApp {
                             "建筑设计完成：{n} 项 NG"
                         )));
                         self.open_table(super::nx::panes::TableKind::SrcResult);
+                    }
+                    Output::Bridge(r) => {
+                        let n = r.n_ng();
+                        self.bridge_design.results = Some((job.revision, *r));
+                        self.bridge_design.show_map = true;
+                        self.messages.push(AppMessage::info(trf!(
+                            "Bridge design done: {n} NG item(s)",
+                            "桥梁设计完成：{n} 项 NG"
+                        )));
+                        self.open_table(super::nx::panes::TableKind::BridgeResult);
                     }
                     Output::AnalysisRound(o) => {
                         self.messages.push(AppMessage::info(o.summary()));
