@@ -1346,6 +1346,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         super::nx::seismic::draw_overlays(app, rect, &painter, w, h);
         super::nx::composite::draw_overlays(app, rect, &painter, w, h);
         super::nx::building::draw_overlays(app, rect, &painter, w, h);
+        super::nx::bridgedesign::draw_overlays(app, rect, &painter, w, h);
         super::nx::connections::draw_overlays(app, rect, &painter, w, h);
         lap("ov_p9");
         super::nx::p10::draw_overlays(app, rect, &painter, w, h);

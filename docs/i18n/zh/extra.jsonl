@@ -1004,7 +1004,6 @@
 {"en": "Studs required vs provided", "zh": "栓钉需求/已布置"}
 {"en": "Superimposed dead (long-term composite)", "zh": "二期恒载（长期组合截面）"}
 {"en": "Temperature gradient deck-steel (C)", "zh": "温度梯度 桥面板-钢梁 (C)"}
-{"en": "Thermal expansion coefficient alpha (1/C)", "zh": "线膨胀系数 α (1/C)"}
 {"en": "Top flange thickness (mm)", "zh": "上翼缘厚度 (mm)"}
 {"en": "Top flange width (mm)", "zh": "上翼缘宽度 (mm)"}
 {"en": "Transverse rebar fsd (MPa)", "zh": "横向钢筋 fsd (MPa)"}
@@ -1363,3 +1362,145 @@
 {"en": "Quantity", "zh": "数量"}
 {"en": "Height (m)", "zh": "层高 (m)"}
 {"en": "Rigid", "zh": "刚性"}
+{"en": "All coefficients are partial (secondary sources / memory): fatigue S-N, stiffener and plate-buckling limits, crack-width factors and bearing pressures. The status column shows partial for every value; hover shows the Chinese provenance label and source. Reset restores the code default.", "zh": "全部系数均为 partial（二手来源/记忆）：疲劳 S-N、加劲肋与板屈曲限值、裂缝宽度系数与支座压应力。状态列每项均为 partial；悬停显示中文出处标签与来源。重置恢复规范默认值。"}
+{"en": "Assign a fatigue detail to a steel/composite girder member or connection detail: detail category, design cycles and an optional stress-range histogram (one 'range cycles' pair per line over the design life; empty = constant-amplitude envelope range from the fatigue combinations). Damage is Miner summation on a bilinear S-N curve with cut-off; equivalent range and life are reported. Save before switching member; Apply commits.", "zh": "将疲劳细节分配给钢/组合梁构件或连接细节：细节类别、设计循环次数与可选应力幅直方图（每行一对应力幅与循环次数，为设计寿命内总量；空 = 疲劳组合包络等幅应力幅）。损伤为双线性 S-N 曲线（带截止）Miner 累加；报告等效应力幅与寿命。切换构件前先保存；应用提交。"}
+{"en": "Assign bearing to selected nodes", "zh": "分配支座到所选节点"}
+{"en": "Assign crack to selected members", "zh": "分配裂缝到所选构件"}
+{"en": "Assign to selected members", "zh": "分配到所选构件"}
+{"en": "Axial tension member", "zh": "轴拉构件"}
+{"en": "Bar type / member type", "zh": "钢筋类型 / 构件类型"}
+{"en": "Bearing / expansion joint node", "zh": "支座 / 伸缩缝节点"}
+{"en": "Bearing capacity factor", "zh": "支座承载力系数"}
+{"en": "Bearing pressure / sizing", "zh": "支座压应力 / 尺寸"}
+{"en": "Bearing type", "zh": "支座类型"}
+{"en": "Bridge Code Check", "zh": "桥梁设计验算"}
+{"en": "Bridge Design", "zh": "桥梁设计"}
+{"en": "Bridge Design Coefficients", "zh": "桥梁设计系数"}
+{"en": "Bridge Design Demo", "zh": "桥梁设计演示"}
+{"en": "Bridge Design Parameters", "zh": "桥梁设计参数"}
+{"en": "Bridge Design Result Table", "zh": "桥梁设计结果表"}
+{"en": "Bridge Design Table", "zh": "桥梁设计表"}
+{"en": "Bridge Result Diagram (ratio map)", "zh": "桥梁结果图（比值图）"}
+{"en": "Bridge design", "zh": "桥梁设计"}
+{"en": "Bridge design (fatigue / stiffeners / crack / bearings, partial): governing ratio", "zh": "桥梁设计（疲劳/加劲肋/裂缝/支座，partial）：控制比值"}
+{"en": "Bridge design deepening: steel fatigue detail categories with Miner damage, stiffeners and local stability, JTG 3362 style crack width (PSC/RC members and the composite deck slab) and bearing / expansion-joint selection. Every coefficient is partial (secondary sources) and editable in Bridge Design Coefficients; re-check against the printed standards. Weld detail classification, bearing rotation and horizontal capacity are not modelled.", "zh": "桥梁设计深化：钢疲劳细节类别与 Miner 损伤、加劲肋与局部稳定、JTG 3362 式裂缝宽度（PSC/RC 构件与组合桥面板）与支座/伸缩缝选型。全部系数为 partial（二手来源），可在桥梁设计系数中编辑；请与规范原文核对。焊缝细节分类、支座转角与水平承载力未模拟。"}
+{"en": "Bridge design result table", "zh": "桥梁设计结果表"}
+{"en": "Check deck crack width", "zh": "验算桥面板裂缝宽度"}
+{"en": "Composite deck crack check", "zh": "组合桥面板裂缝验算"}
+{"en": "Crack C1 plain bars / strands", "zh": "裂缝 C1（光圆钢筋/钢绞线）"}
+{"en": "Crack C1 ribbed bars", "zh": "裂缝 C1（带肋钢筋）"}
+{"en": "Crack C2 long-term increment", "zh": "裂缝 C2 长期增量"}
+{"en": "Crack C3 axial tension", "zh": "裂缝 C3（轴拉）"}
+{"en": "Crack C3 flexure", "zh": "裂缝 C3（受弯）"}
+{"en": "Crack Width / Bearing Assignment", "zh": "裂缝宽度 / 支座分配"}
+{"en": "Crack denominator coefficient b", "zh": "裂缝分母系数 b"}
+{"en": "Crack denominator constant a", "zh": "裂缝分母常数 a"}
+{"en": "Crack formula cover cap (mm)", "zh": "裂缝公式保护层上限 (mm)"}
+{"en": "Crack rho-te floor", "zh": "裂缝 ρte 下限"}
+{"en": "Crack width (PSC/RC)", "zh": "裂缝宽度（PSC/RC）"}
+{"en": "Crack width limit RC / class B (mm)", "zh": "裂缝宽度限值 RC/B 类 (mm)"}
+{"en": "Crack width limit class B strands (mm)", "zh": "裂缝宽度限值 B 类钢绞线 (mm)"}
+{"en": "Crack width member", "zh": "裂缝宽度构件"}
+{"en": "Deck crack width", "zh": "桥面板裂缝宽度"}
+{"en": "Deck effective tension depth factor", "zh": "桥面板受拉有效高度系数"}
+{"en": "Deck steel stress limit for required As (MPa)", "zh": "桥面板钢筋应力限值（配筋估算）(MPa)"}
+{"en": "Detail name", "zh": "细节名称"}
+{"en": "Double-sided", "zh": "双侧"}
+{"en": "Double-sided stiffeners", "zh": "双侧加劲肋"}
+{"en": "Exclude from check", "zh": "不参与验算"}
+{"en": "Expansion joint gap", "zh": "伸缩缝缝宽"}
+{"en": "Fatigue Detail", "zh": "疲劳细节"}
+{"en": "Fatigue Detail Assignment", "zh": "疲劳细节分配"}
+{"en": "Fatigue Miner damage per detail, stiffener spacing/inertia/outstand, web shear buckling and patch loading, PSC/RC and composite deck crack width (with required deck reinforcement), bearing pressure sizing and expansion-joint gap. Set parameters and assignments first; the check runs in the background with editing locked.", "zh": "逐细节疲劳 Miner 损伤、加劲肋间距/惯性矩/外伸、腹板剪切屈曲与局部承压、PSC/RC 与组合桥面板裂缝宽度（含所需桥面板配筋）、支座压应力尺寸与伸缩缝缝宽。先设置参数与分配；验算后台运行并锁定编辑。"}
+{"en": "Fatigue S-N slope m1", "zh": "疲劳 S-N 斜率 m1"}
+{"en": "Fatigue S-N slope m2 below knee", "zh": "疲劳 S-N 斜率 m2（膝点下）"}
+{"en": "Fatigue combinations", "zh": "疲劳组合"}
+{"en": "Fatigue combinations give the envelope moment range (max-min at member ends, moving-load envelope included via interval combinations); ULS combinations give web shear and bearing reactions. Empty = all combinations.", "zh": "疲劳组合给出包络弯矩幅（构件端最大-最小，移动荷载包络经区间组合计入）；ULS 组合给出腹板剪力与支座反力。空 = 全部组合。"}
+{"en": "Fatigue cut-off cycles NL", "zh": "疲劳截止循环 NL"}
+{"en": "Fatigue damage (Miner)", "zh": "疲劳损伤（Miner）"}
+{"en": "Fatigue damage limit Dlim", "zh": "疲劳损伤限值 Dlim"}
+{"en": "Fatigue design life (years)", "zh": "疲劳设计寿命（年）"}
+{"en": "Fatigue knee cycles ND", "zh": "疲劳膝点循环 ND"}
+{"en": "Flange outstand", "zh": "翼缘外伸"}
+{"en": "Flange outstand limit coefficient", "zh": "翼缘外伸宽厚比系数"}
+{"en": "Joint gap installation margin per side (mm)", "zh": "伸缩缝安装余量（单侧）(mm)"}
+{"en": "Joint gap minimum (mm)", "zh": "伸缩缝最小缝宽 (mm)"}
+{"en": "Laminated rubber", "zh": "板式橡胶"}
+{"en": "Laminated rubber bearing pressure (MPa)", "zh": "板式橡胶支座容许压应力 (MPa)"}
+{"en": "Local y (Mz/Vy)", "zh": "局部 y（Mz/Vy）"}
+{"en": "Local z (My/Vz)", "zh": "局部 z（My/Vz）"}
+{"en": "Longitudinal stiffener spacing", "zh": "纵向加劲肋间距"}
+{"en": "Longitudinal stiffener spacing coefficient", "zh": "纵向加劲肋间距系数"}
+{"en": "Manual crack width for a PSC class B / RC member (steel stress entered from PSC design or hand calculation; the composite deck slab is checked automatically in Bridge Code Check) and bearing / expansion-joint selection at a support node (reaction from ULS combinations, movement from temperature + shrinkage + creep). Apply commits both.", "zh": "PSC B 类/RC 构件手工裂缝宽度（钢筋应力由 PSC 设计或手算输入；组合桥面板在桥梁设计验算中自动验算）与支承节点支座/伸缩缝选型（反力取 ULS 组合，位移为温度+收缩+徐变）。应用同时提交两者。"}
+{"en": "Movement creep strain", "zh": "位移徐变应变"}
+{"en": "Movement shrinkage strain", "zh": "位移收缩应变"}
+{"en": "No current bridge result (run Bridge Code Check).", "zh": "无当前桥梁结果（运行桥梁设计验算）。"}
+{"en": "Patch loading", "zh": "局部承压"}
+{"en": "Patch loading capacity coefficient", "zh": "局部承压承载力系数"}
+{"en": "Patch loading effective length factor", "zh": "局部承压有效长度系数"}
+{"en": "Plain bars / strands", "zh": "光圆钢筋 / 钢绞线"}
+{"en": "Plate buckling constant pi2/12(1-nu2)", "zh": "板屈曲常数 π²/12(1−ν²)"}
+{"en": "Pot", "zh": "盆式"}
+{"en": "Pot bearing pressure (MPa)", "zh": "盆式支座容许压应力 (MPa)"}
+{"en": "Sample: Bridge Design", "zh": "示例：桥梁设计"}
+{"en": "Shrinkage + creep movement", "zh": "收缩 + 徐变位移"}
+{"en": "Spherical", "zh": "球型"}
+{"en": "Spherical bearing pressure (MPa)", "zh": "球型支座容许压应力 (MPa)"}
+{"en": "Stiffener Assignment", "zh": "加劲肋分配"}
+{"en": "Stiffener inertia", "zh": "加劲肋惯性矩"}
+{"en": "Stiffener inertia requirement coefficient", "zh": "加劲肋惯性矩需求系数"}
+{"en": "Stiffener outstand", "zh": "加劲肋外伸"}
+{"en": "Stiffener outstand limit coefficient", "zh": "加劲肋外伸宽厚比系数"}
+{"en": "Stiffener spacing", "zh": "加劲肋间距"}
+{"en": "Stiffeners required above hw/tw", "zh": "需设加劲肋 hw/tw 限值"}
+{"en": "Transverse stiffener spacing cap (mm)", "zh": "横向加劲肋间距上限 (mm)"}
+{"en": "Transverse stiffener spacing limit (x hw)", "zh": "横向加劲肋间距限值（×hw）"}
+{"en": "Transverse/longitudinal stiffeners and local stability: spacing and inertia requirements, stiffener and flange outstand, web shear buckling with k-tau and patch loading at bearings/launching. Zero web/flange geometry inherits the composite section definition. Save before switching member; Apply commits.", "zh": "横向/纵向加劲肋与局部稳定：间距与惯性矩需求、加劲肋与翼缘外伸、腹板剪切屈曲（kτ）与支座/顶推局部承压。腹板/翼缘几何为 0 时继承组合截面定义。切换构件前先保存；应用提交。"}
+{"en": "Web shear buckling", "zh": "腹板剪切屈曲"}
+{"en": "Web shear buckling resistance factor", "zh": "腹板剪切屈曲抗力系数"}
+{"en": "Bar diameter (mm)", "zh": "钢筋直径 (mm)"}
+{"en": "Bearing length (mm)", "zh": "支承长度 (mm)"}
+{"en": "Cover (mm)", "zh": "保护层 (mm)"}
+{"en": "Crack limit override (mm, 0 = coefficient)", "zh": "裂缝限值覆盖 (mm，0 = 系数)"}
+{"en": "Deck bar diameter (mm)", "zh": "桥面板钢筋直径 (mm)"}
+{"en": "Deck longitudinal As override (mm2/m, 0 = composite section)", "zh": "桥面板纵向 As 覆盖 (mm2/m，0 = 组合截面)"}
+{"en": "Deck rebar cover (mm)", "zh": "桥面板钢筋保护层 (mm)"}
+{"en": "Design cycles", "zh": "设计循环次数"}
+{"en": "Detail category DC (MPa)", "zh": "细节类别 ΔσC (MPa)"}
+{"en": "Effective ratio rho-te", "zh": "有效配筋率 ρte"}
+{"en": "Expansion length (m)", "zh": "伸缩长度 (m)"}
+{"en": "Flange outstand (mm, 0 = composite)", "zh": "翼缘外伸 (mm，0 = 组合截面)"}
+{"en": "Flange thickness (mm, 0 = composite)", "zh": "翼缘厚度 (mm，0 = 组合截面)"}
+{"en": "Long-term ratio Ml/Ms", "zh": "长期比 Ml/Ms"}
+{"en": "Longitudinal stiffener spacing (mm, 0 = none)", "zh": "纵向加劲肋间距 (mm，0 = 无)"}
+{"en": "Member/Node", "zh": "构件/节点"}
+{"en": "Patch load (kN, 0 = skip)", "zh": "局部承压荷载 (kN，0 = 跳过)"}
+{"en": "Provided joint gap (mm, 0 = sizing only)", "zh": "已提供缝宽 (mm，0 = 仅定尺寸)"}
+{"en": "Provided plan area (mm2, 0 = sizing only)", "zh": "已提供平面面积 (mm2，0 = 仅定尺寸)"}
+{"en": "Reaction override (kN, 0 = ULS combinations)", "zh": "反力覆盖 (kN，0 = ULS 组合)"}
+{"en": "Section modulus W (mm3, 0 = composite section)", "zh": "截面模量 W (mm3，0 = 组合截面)"}
+{"en": "Steel stress sigma-ss (MPa)", "zh": "钢筋应力 σss (MPa)"}
+{"en": "Stiffener thickness ts (mm)", "zh": "加劲肋厚度 ts (mm)"}
+{"en": "Stiffener width bs (mm)", "zh": "加劲肋宽度 bs (mm)"}
+{"en": "Stress concentration factor", "zh": "应力集中系数"}
+{"en": "Temperature fall (C)", "zh": "降温 (°C)"}
+{"en": "Temperature rise (C)", "zh": "升温 (°C)"}
+{"en": "Transverse stiffener spacing a (mm)", "zh": "横向加劲肋间距 a (mm)"}
+{"en": "Web height hw (mm, 0 = composite)", "zh": "腹板高度 hw (mm，0 = 组合截面)"}
+{"en": "Web thickness tw (mm, 0 = composite)", "zh": "腹板厚度 tw (mm，0 = 组合截面)"}
+{"en": "Stress-range histogram (range MPa, cycles per line; empty = envelope)", "zh": "应力幅直方图（每行应力幅 MPa 与循环次数；空 = 包络）"}
+{"en": "Miner damage over an editable stress-range histogram, equivalent constant-amplitude range and life estimate replace a single damage-equivalence factor (bilinear S-N with cut-off, partial)", "zh": "以可编辑应力幅直方图的 Miner 损伤、等效等幅应力幅与寿命估算替代单一损伤等效系数（双线性 S-N 带截止，partial）"}
+{"en": "bearing stiffener via patch-loading check with bearing length (partial); end-post / bearing stiffener column buckling not modelled", "zh": "支承加劲肋以局部承压验算（计支承长度，partial）；端柱/支承加劲肋柱屈曲未模拟"}
+{"en": "deck longitudinal reinforcement area/fsd/elevation for hogging capacity and transverse reinforcement for deck longitudinal shear; deck crack width in Bridge Design panel", "zh": "桥面板纵向钢筋面积/fsd/高程（负弯矩承载力）与横向钢筋（桥面板纵向抗剪）；桥面板裂缝宽度见桥梁设计面板"}
+{"en": "extra (not a Civil NX command): PSC class B / RC crack width from entered steel stress, composite deck crack width with required deck reinforcement, bearing pressure sizing/recommendation and expansion-joint movement/gap (partial); bearing rotation and horizontal capacity not modelled", "zh": "额外项（非 Civil NX 命令）：由输入钢筋应力算 PSC B 类/RC 裂缝宽度、组合桥面板裂缝宽度与所需配筋、支座压应力尺寸/推荐与伸缩缝位移/缝宽（partial）；支座转角与水平承载力未模拟"}
+{"en": "extra (not a Civil NX command): bending axis, deck crack switch/cover/bar/As override, fatigue and ULS combination roles; every coefficient editable with default, reset and partial status in Bridge Design Coefficients", "zh": "额外项（非 Civil NX 命令）：弯曲轴、桥面板裂缝开关/保护层/钢筋/As 覆盖、疲劳与 ULS 组合角色；全部系数可在桥梁设计系数中编辑（默认值/重置/partial 状态）"}
+{"en": "extra (not a Civil NX command): composite girder with fatigue / stiffener / deck crack / bearing assignments, design-ready", "zh": "额外项（非 Civil NX 命令）：带疲劳/加劲肋/桥面板裂缝/支座分配的组合梁，设计就绪"}
+{"en": "extra (not a Civil NX command): detail category, design cycles, editable stress-range histogram or envelope range from fatigue combinations, Miner damage, equivalent range and life (JTG D64 / EN 1993-1-9 style, partial); weld detail classification not modelled", "zh": "额外项（非 Civil NX 命令）：细节类别、设计循环次数、可编辑应力幅直方图或疲劳组合包络幅、Miner 损伤、等效应力幅与寿命（JTG D64 / EN 1993-1-9 式，partial）；焊缝细节分类未模拟"}
+{"en": "extra (not a Civil NX command): governing ratio per member, NG colour map, result table, CSV via design tables and markdown report", "zh": "额外项（非 Civil NX 命令）：逐构件控制比值、NG 比值图、结果表、设计表 CSV 与 Markdown 报告"}
+{"en": "extra (not a Civil NX command): transverse/longitudinal stiffener spacing, inertia, outstand, flange outstand, web shear buckling and patch loading per member (partial)", "zh": "额外项（非 Civil NX 命令）：逐构件横向/纵向加劲肋间距、惯性矩、外伸、翼缘外伸、腹板剪切屈曲与局部承压（partial）"}
+{"en": "fatigue detail category / reference cycles / S-N slope / gamma editable (partial), per-section detail and cycles; live-role stress range for steel bottom fibre and stud shear; Miner damage in Bridge Design panel", "zh": "疲劳细节类别/参考循环/S-N 斜率/γ 可编辑（partial），逐截面细节与循环次数；活载角色钢下缘与栓钉剪应力幅；Miner 损伤见桥梁设计面板"}
+{"en": "longitudinal stiffener spacing limit and web panel shear buckling with transverse stiffeners (partial); longitudinal stiffener rigidity / effective width not modelled", "zh": "纵向加劲肋间距限值与带横向加劲肋腹板区格剪切屈曲（partial）；纵向加劲肋刚度/有效宽度未模拟"}
+{"en": "spacing limit min(2hw, cap), required inertia, outstand limit, geometry inherited from the composite section (partial)", "zh": "间距限值 min(2hw, 上限)、所需惯性矩、外伸限值，几何继承组合截面（partial）"}
+{"en": "steel top/bottom flange plates, web height/thickness, web count 1 (I) or 2 (box), deck thickness/haunch and effective width (auto estimate or entered); stiffeners in Bridge Design panel", "zh": "钢上下翼缘板、腹板高厚、腹板数 1（工字）或 2（箱形）、桥面板厚/承托与有效宽度（自动估算或输入）；加劲肋见桥梁设计面板"}
+{"en": "steel/concrete/AISC-EC3/timber/connection/seismic/composite/SRC/plate-wall/punching/bridge/PSC result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV", "zh": "钢/混凝土/AISC-EC3/木/连接/抗震/组合/SRC/板墙/冲切/桥梁/PSC 结果表（虚拟化表格窗口，逐列筛选/排序/列显隐与顺序）+ 筛选/全部/所选 CSV/TSV 导出与复制所选 TSV"}
+{"en": "transverse stiffener spacing/inertia/outstand, web shear buckling tau-cr with k-tau and patch loading (JTG D64 / EN 1993-1-5 style, partial); tension-field action not modelled", "zh": "横向加劲肋间距/惯性矩/外伸、腹板剪切屈曲 τcr（kτ）与局部承压（JTG D64 / EN 1993-1-5 式，partial）；拉力场作用未模拟"}

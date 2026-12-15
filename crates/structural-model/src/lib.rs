@@ -28,6 +28,7 @@ pub mod app_state;
 mod axis_convention_tests;
 pub mod backward;
 pub mod boundary;
+pub mod bridge_design;
 pub mod bridge_wizards;
 pub mod building_design;
 pub mod cable;

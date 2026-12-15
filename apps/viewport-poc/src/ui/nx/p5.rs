@@ -820,6 +820,10 @@ pub(crate) fn result_rows(
         let (h, r) = super::building::punching_rows(app);
         return (h, r, None);
     }
+    if kind == T::BridgeResult {
+        let (h, r) = super::bridgedesign::result_rows(app);
+        return (h, r, None);
+    }
     let (Some(model), Some(an)) = (app.project.model.as_ref(), app.project.analysis.as_ref())
     else {
         return (

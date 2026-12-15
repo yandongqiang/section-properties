@@ -20,12 +20,14 @@
 //! | [`composite`] | JTG/T D64-01 / GB 50917 style steel–concrete composite bridge girder checks (transformed section, staged stresses, plastic capacity, studs; all coefficients partial) |
 //! | [`src_design`] | SRC （型钢混凝土） JGJ 138 style member checks (fibre N–M, shear superposition, axial ratio; all coefficients partial) |
 //! | [`plate_rc`] | Plate/shell/wall RC: Wood–Armer design moments, required As, crack width, punching (GB 50010 §6.5 style), wall strip; all coefficients partial |
+//! | [`bridge_design`] | Bridge deepening: steel fatigue S–N/Miner, stiffeners & local stability, JTG 3362 style crack width + deck crack, bearing/joint helpers (all coefficients partial) |
 //! | [`frame_length`] | Frame column effective-length K from joint stiffness ratios ψ (GB 50010 §6.2.20 style, stability functions) |
 //!
 //! Every code value carries a default (the code value) and a verification
 //! status; the app exposes each one for editing.
 
 pub mod aisc360;
+pub mod bridge_design;
 pub mod composite;
 pub mod connections;
 pub mod en1993;

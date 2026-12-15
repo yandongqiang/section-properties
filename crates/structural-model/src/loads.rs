@@ -348,6 +348,13 @@ pub struct LoadsData {
         skip_serializing_if = "crate::building_design::BuildingDesignData::is_default"
     )]
     pub building: crate::building_design::BuildingDesignData,
+    /// Bridge design deepening input (fatigue / stiffeners / crack
+    /// width / bearings, round 4 bridge-leaning).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::bridge_design::BridgeDesignData::is_default"
+    )]
+    pub bridge_design: crate::bridge_design::BridgeDesignData,
 }
 
 impl LoadsData {
