@@ -227,6 +227,9 @@ pub enum Command {
     /// Bridge wizards + precamber (roadmap round 2; ribbon + palette
     /// only, the classic menu is frozen).
     Bridge(super::nx::bridge::BridgeTool),
+    /// Storey / grid + floor/plane/hydrostatic loads + BOM (roadmap
+    /// round 3; ribbon + palette only, classic menu frozen).
+    Storey(super::nx::storey::StoreyTool),
 
     // ── Workspace ──
     /// Switch the active work module.
@@ -307,7 +310,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 269] = [
+    pub const ALL: [Command; 281] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -317,6 +320,7 @@ impl Command {
         Command::LoadPreset(PresetModel::Grid10x10),
         Command::LoadPreset(PresetModel::CompositeBridge),
         Command::LoadPreset(PresetModel::SeismicFrame),
+        Command::LoadPreset(PresetModel::StoreyFrame),
         Command::Open,
         Command::Save,
         Command::SaveAs,
@@ -581,6 +585,17 @@ impl Command {
         Command::Bridge(super::nx::bridge::BridgeTool::FcmCamberControl),
         Command::Bridge(super::nx::bridge::BridgeTool::FcmCamberGraph),
         Command::Bridge(super::nx::bridge::BridgeTool::FcmCamberTable),
+        Command::Storey(super::nx::storey::StoreyTool::DefineGrid),
+        Command::Storey(super::nx::storey::StoreyTool::Storeys),
+        Command::Storey(super::nx::storey::StoreyTool::FloorLoadType),
+        Command::Storey(super::nx::storey::StoreyTool::AssignFloorLoads),
+        Command::Storey(super::nx::storey::StoreyTool::PlaneLoadType),
+        Command::Storey(super::nx::storey::StoreyTool::AssignPlaneLoads),
+        Command::Storey(super::nx::storey::StoreyTool::Hydrostatic),
+        Command::Storey(super::nx::storey::StoreyTool::PressureLoadType),
+        Command::Storey(super::nx::storey::StoreyTool::Bom),
+        Command::Storey(super::nx::storey::StoreyTool::TempGroup),
+        Command::Storey(super::nx::storey::StoreyTool::SettlementGroup),
         // Boundary
         Command::AddSupport,
         Command::AddNodeLoad,
@@ -662,6 +677,7 @@ impl Command {
             Command::Plate(t) => format!("plate.{}", slug(t.label())),
             Command::Solid(t) => format!("solid.{}", slug(t.label())),
             Command::Bridge(t) => format!("bridge.{}", slug(t.label())),
+            Command::Storey(t) => format!("storey.{}", slug(t.label())),
             Command::SwitchModule(m) => format!("workspace.module.{}", slug(m.label())),
             Command::ToggleLeftPanel => "panel.left".into(),
             Command::ToggleRightPanel => "panel.right".into(),
@@ -775,6 +791,7 @@ impl Command {
             Command::Plate(t) => t.label().into(),
             Command::Solid(t) => t.label().into(),
             Command::Bridge(t) => t.label().into(),
+            Command::Storey(t) => t.label().into(),
             Command::SwitchModule(m) => trf!(
                 "Switch to {} Module",
                 "切换到{}模块",
@@ -874,7 +891,8 @@ impl Command {
             | Command::General(_)
             | Command::Plate(_)
             | Command::Solid(_)
-            | Command::Bridge(_) => CommandCategory::Edit,
+            | Command::Bridge(_)
+            | Command::Storey(_) => CommandCategory::Edit,
             Command::SwitchModule(_) => CommandCategory::Workspace,
             Command::ToggleLeftPanel | Command::ToggleRightPanel | Command::ToggleBottomDock => {
                 CommandCategory::Panel
@@ -1185,6 +1203,7 @@ impl ViewportApp {
             Command::Plate(t) => self.open_plate_tool(t),
             Command::Solid(t) => self.open_solid_tool(t),
             Command::Bridge(t) => self.open_bridge_tool(t),
+            Command::Storey(t) => self.open_storey_tool(t),
             // ── Workspace ──
             Command::SwitchModule(module) => self.module = module,
             // ── Panel ──

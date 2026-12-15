@@ -384,10 +384,14 @@ pub enum TableKind {
     /// Precamber ordinate tables (bridge wizards round).
     GeneralCamber,
     FcmCamber,
+    /// Storey / floor-load / BOM tables (roadmap round 3).
+    Storey,
+    FloorLoad,
+    Bom,
 }
 
 impl TableKind {
-    pub const ALL: [TableKind; 78] = [
+    pub const ALL: [TableKind; 81] = [
         TableKind::Node,
         TableKind::Element,
         TableKind::Section,
@@ -466,6 +470,9 @@ impl TableKind {
         TableKind::ConnectionResult,
         TableKind::GeneralCamber,
         TableKind::FcmCamber,
+        TableKind::Storey,
+        TableKind::FloorLoad,
+        TableKind::Bom,
     ];
 
     /// Result tables need an analysis result, not just the model.
@@ -586,6 +593,9 @@ impl TableKind {
             TableKind::ConnectionResult => "Connection Design Result Table",
             TableKind::GeneralCamber => "General Camber Table",
             TableKind::FcmCamber => "FCM Camber Table",
+            TableKind::Storey => "Storey Table",
+            TableKind::FloorLoad => "Floor Loads Table",
+            TableKind::Bom => "Bill of Material Table",
         }
     }
     /// Stable key for persisted per-kind table preferences (tail round
@@ -670,6 +680,9 @@ impl TableKind {
             TableKind::ConnectionResult => "connection_result",
             TableKind::GeneralCamber => "general_camber",
             TableKind::FcmCamber => "fcm_camber",
+            TableKind::Storey => "storey",
+            TableKind::FloorLoad => "floor_load",
+            TableKind::Bom => "bom",
         }
     }
 }
@@ -1070,6 +1083,9 @@ pub(crate) fn table_rows(model: &EditModel, kind: TableKind) -> (Vec<String>, Ve
         TableKind::CompositeDesign => super::composite::model_rows(model),
         TableKind::ConnectionDesign => super::connections::model_rows(model),
         TableKind::GeneralCamber | TableKind::FcmCamber => super::bridge::camber_table_rows(model),
+        TableKind::Storey | TableKind::FloorLoad | TableKind::Bom => {
+            super::storey::table_rows(model, kind)
+        }
         TableKind::CableElement | TableKind::PretensionLoad => super::p10::model_rows(model, kind),
         TableKind::CsGroup
         | TableKind::CsStage

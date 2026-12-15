@@ -18,6 +18,8 @@ pub enum PresetModel {
     /// GB 50011 seismic demo frame (design-ready: seismic data,
     /// combinations, RC + steel members).
     SeismicFrame,
+    /// Multi-storey frame demo (round 3: storeys / grids / floor loads).
+    StoreyFrame,
 }
 
 impl PresetModel {
@@ -31,6 +33,7 @@ impl PresetModel {
             PresetModel::Grid10x10,
             PresetModel::CompositeBridge,
             PresetModel::SeismicFrame,
+            PresetModel::StoreyFrame,
         ]
     }
 
@@ -44,6 +47,7 @@ impl PresetModel {
             PresetModel::Grid10x10 => "Grid 10x10",
             PresetModel::CompositeBridge => "Composite Bridge Demo",
             PresetModel::SeismicFrame => "Seismic Demo Frame",
+            PresetModel::StoreyFrame => "Storey Frame Demo",
         }
     }
 
@@ -57,10 +61,11 @@ impl PresetModel {
             PresetModel::Grid10x10 => build_grid_frame(10, 10),
             // Design demos exist only as edit models; convert the
             // active load case (both demos solve as shipped).
-            PresetModel::CompositeBridge | PresetModel::SeismicFrame => self
-                .build_edit()
-                .to_frame_model()
-                .expect("demo preset converts to a frame model"),
+            PresetModel::CompositeBridge | PresetModel::SeismicFrame | PresetModel::StoreyFrame => {
+                self.build_edit()
+                    .to_frame_model()
+                    .expect("demo preset converts to a frame model")
+            }
         }
     }
 
@@ -74,6 +79,7 @@ impl PresetModel {
             PresetModel::Grid10x10 => build_grid_edit(10, 10),
             PresetModel::CompositeBridge => crate::composite_design::composite_demo(),
             PresetModel::SeismicFrame => crate::seismic_design::seismic_demo_frame(),
+            PresetModel::StoreyFrame => crate::storey::storey_demo(),
         }
     }
 }

@@ -439,7 +439,27 @@ impl ViewportApp {
             let (o, d) = self.camera.screen_ray(cursor[0], cursor[1], w, h);
             snap::ray_work_plane(o, d, &ucs)
         };
-        snap::resolve(cursor, &nodes, &mids, plane_hit, &ucs, &prefs)
+        let resolved = snap::resolve(cursor, &nodes, &mids, plane_hit, &ucs, &prefs);
+        // Round 3: defined grid lines snap free/grid points in plan.
+        if prefs.enabled
+            && prefs.grid
+            && let Some(r) = resolved
+            && matches!(r.kind, SnapKind::Free | SnapKind::Grid)
+            && let Some(m) = self.project.model.as_ref()
+            && !m.loads().storey.grids.is_empty()
+        {
+            let tol = prefs.grid_dx.max(prefs.grid_dy) * 0.5;
+            let (p, hit) =
+                viewport_poc::storey::snap_to_grids(r.point, &m.loads().storey.grids, tol);
+            if !hit.is_empty() {
+                return Some(SnapResult {
+                    point: p,
+                    kind: SnapKind::Grid,
+                });
+            }
+            return Some(r);
+        }
+        resolved
     }
 
     /// Write a picked point into its field.  Never edits the model.

@@ -54,5 +54,6 @@ pub mod snapview;
 pub mod solid;
 pub mod steel;
 pub mod steel_intl;
+pub mod storey;
 pub mod tables;
 pub mod timber;

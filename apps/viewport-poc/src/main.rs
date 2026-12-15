@@ -246,6 +246,8 @@ struct ViewportApp {
     capture: ui::nx::capture::CaptureUi,
     /// Bridge wizards + precamber (roadmap round 2).
     bridge: ui::nx::bridge::BridgeState,
+    /// Storey / grid + load completion (roadmap round 3).
+    storey: ui::nx::storey::StoreyState,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -500,6 +502,7 @@ impl eframe::App for ViewportApp {
         ui::nx::results_view::show_windows(self, ctx);
         ui::nx::capture::show_windows(self, ctx);
         ui::nx::bridge::show_windows(self, ctx);
+        ui::nx::storey::show_windows(self, ctx);
         ui::quality::show_window(self, ctx);
         ui::view_options::show_window(self, ctx);
 
@@ -778,6 +781,8 @@ fn main() -> eframe::Result {
             #[cfg(debug_assertions)]
             ui::nx::bridge::apply_demo(&mut app);
             #[cfg(debug_assertions)]
+            ui::nx::storey::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
             ui::nx::connections::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::io::apply_demo(&mut app);
@@ -892,6 +897,7 @@ fn main() -> eframe::Result {
                     app.seismic.draft = None;
                     app.composite.draft = None;
                     app.bridge.draft = None;
+                    app.storey.draft = None;
                     app.connections.draft = None;
                     app.p10.draft = None;
                     app.display.show_diagrams = false;
