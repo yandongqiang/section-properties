@@ -1,11 +1,11 @@
 [package]
 name = "nx-i18n"
-version = "0.1.0"
+version.workspace = true
 authors = ["yandongqiang <yandongqiang@gmail.com>"]
 edition = "2024"
 rust-version = "1.85"
 description = "UI language switch (中文 / English), the Chinese string table and the bilingual `trf!` macro shared by the model layer and the GUI."
-license = "MIT"
+license.workspace = true
 publish = false
 
 [features]

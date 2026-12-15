@@ -1,11 +1,11 @@
 [package]
 name = "structural-analysis"
-version = "0.1.0"
+version.workspace = true
 authors = ["yandongqiang <yandongqiang@gmail.com>"]
 edition = "2024"
 rust-version = "1.85"
 description = "2D structural analysis: beam and frame FEM, solver selection, mechanism diagnostics."
-license = "MIT"
+license.workspace = true
 repository = "https://github.com/yandongqiang/section-properties"
 homepage = "https://github.com/yandongqiang/section-properties"
 documentation = "https://docs.rs/structural-analysis"
@@ -15,7 +15,7 @@ categories = ["science", "mathematics"]
 publish = false
 
 [dependencies]
-section-properties = { path = "../section-properties", version = "0.4" }
+section-properties = { path = "../section-properties", version = "0.5" }
 thiserror = "1.0"
 
 [dev-dependencies]

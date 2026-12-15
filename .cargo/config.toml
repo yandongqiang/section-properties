@@ -1,0 +1,7 @@
+# Static-link the MSVC C runtime into apus.exe (release D1 round, yan
+# approved 2026-12-15): the portable zip and the future installer then
+# run on a clean Windows machine without the VC++ redistributable.
+# Cost: a few MB of exe size.  Scoped to the MSVC target only, so
+# Linux/macOS builds are completely unaffected.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -2346,7 +2346,7 @@ fn native_dialogs_available() -> bool {
 /// "All files", opening in `start_dir` when one is known.
 fn project_dialog(start_dir: Option<&std::path::Path>) -> rfd::FileDialog {
     let mut dialog = rfd::FileDialog::new()
-        .add_filter("Section Properties project", &[PROJECT_EXTENSION])
+        .add_filter("雨燕 Apus project", &[PROJECT_EXTENSION])
         .add_filter("All files", &["*"]);
     if let Some(dir) = start_dir {
         dialog = dialog.set_directory(dir);

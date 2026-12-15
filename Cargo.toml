@@ -8,3 +8,10 @@ members = [
     "apps/viewport-poc",
 ]
 resolver = "2"
+
+# Single version source for the whole workspace (release D1 round):
+# every member inherits `version.workspace = true`, so a release bump
+# is this one line.  First public release: 雨燕 Apus 0.5.0.
+[workspace.package]
+version = "0.5.0"
+license = "MIT"
