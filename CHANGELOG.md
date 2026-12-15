@@ -1,0 +1,70 @@
+# 更新日志 Changelog
+
+本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。0.x 阶段功能面仍在
+快速补齐，标注为 **partial（部分实现）** 的系数与功能请勿在未经复核的情况下
+用于正式工程设计——界面与报告中均有标注，且系数均可在 GUI 中修改。
+
+This project follows [Semantic Versioning](https://semver.org/). During 0.x
+the feature surface is still growing; anything labelled **partial** must be
+independently checked before use in real design work. Partial coefficients
+are labelled in the UI/reports and are all GUI-editable.
+
+## [0.5.0] - 2026-12-15
+
+首个公开发布版。产品定名**雨燕 Apus**（可执行文件 `apus.exe`），此前开发
+代号为 section-properties / viewport-poc，仓库名暂不更改。
+
+First public release, named **雨燕 Apus** (`apus.exe`); previously developed
+as section-properties / viewport-poc. The repository keeps its old name
+for now.
+
+### 发布工程 Release engineering
+
+- 版本号全 workspace 统一为 0.5.0（单一来源 `workspace.package.version`），
+  About 对话框显示产品名、版本、git 提交与构建日期。
+- 可执行文件改名 `apus.exe`，窗口标题「雨燕 Apus」，嵌入程序化绘制的
+  雨燕图标（多尺寸 .ico + 窗口图标）。
+- 命令行：`apus [项目.saproject]` 启动即打开项目（拖到 exe 上同理），
+  `--version` / `--help` 打印后退出，未知参数忽略。
+- Windows 构建静态链接 VC++ 运行时（crt-static），便携包在干净机器上
+  无需安装运行时。
+- 新增 README、MIT LICENSE、本更新日志；tag `vX.Y.Z` 触发发布流水线，
+  产出便携 zip + SHA256 并创建 GitHub Release。
+- 项目文件扩展名保持 `.saproject`（与旧文件兼容）；文件关联注册随
+  安装包（D2）提供。
+
+### 功能概览 Feature overview（截至 0.5.0 累计）
+
+一款面向桥梁与建筑的结构分析与设计桌面软件，工作流与命令组织参考
+MIDAS Civil NX（复刻方向，非官方产品）。命令注册表共 521 项：
+128 已实现 / 225 部分实现 / 168 占位。
+
+- **建模**：节点/单元（梁、桁架、板壳、实体）、截面库与 PSC/变截面、
+  材料库、楼层/轴网与刚性楼板、桥梁向导（PSC 箱梁、钢-混组合梁）、
+  预拱度、边界与刚性连接、荷载工况与组合、移动荷载、施工阶段、
+  预应力钢束与损失、徐变收缩。
+- **分析**：静力、模态、反应谱、屈曲、P-Δ、时程、Pushover、谐响应、
+  几何非线性索单元、自动荷载组合、侧向荷载生成（风/地震）、
+  车辆荷载（HL-93 / EN LM1 / AS 5100 等）。
+- **设计**：钢结构 GB 50017 / AISC 360 / EC3、混凝土 GB 50010、
+  木结构 GB 50005 / EN 1995、钢连接、抗震 GB 50011、PSC 验算
+  JTG 3362、钢-混组合桥、SRC 型钢混凝土、板/墙配筋（Wood-Armer、
+  冲切）、框架柱计算长度、钢疲劳、加劲肋与局部稳定、裂缝宽度、
+  支座/伸缩缝选型。
+- **结果与出图**：内力/应力/位移图、变形动画、表格筛选排序与
+  CSV/TSV 导出、设计报告（Markdown）、截图与图框、工程量统计。
+- **导入导出**：MGT/MCT（方言兼容为 partial，校准暂停中）、DXF、
+  IFC4、结果 CSV。
+- **界面**：中文默认、中英实时切换；Ribbon + 命令面板；wgpu 渲染
+  （DX12/Vulkan/Metal）与 OpenGL 回退；深/浅主题。
+
+### 已知限制 Known limitations
+
+- 大量规范系数为二手来源核对、标注 partial 并可 GUI 修改，待规范
+  原文逐项核实；请勿直接用于正式设计出图。
+- 挠度验算为逐单元口径（报告中显著标注），非整体挠度。
+- MGT/MCT 导入导出未用真实 Civil 样本校准（partial）。
+- Windows 真机（真实 GPU、HiDPI、中文输入法）验收进行中。
+- Rating（荷载等级评定）明确不做，注册表中标记为延期。
+
+[0.5.0]: https://github.com/yandongqiang/section-properties/releases/tag/v0.5.0

@@ -6,7 +6,12 @@
 //! and panics are appended to a log file — see `ui::diagnostics`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //!
-//! Run with: `cargo run -p viewport-poc`
+//! Run with: `cargo run -p viewport-poc` (binary name: `apus`).
+//!
+//! Command line (release D1 round): `apus [project.saproject]` opens
+//! that project at startup (also how drag-onto-exe and, from D2, the
+//! `.saproject` file association launch it); `--version` / `--help`
+//! print and exit; unknown flags are ignored.
 //!
 //! This file defines the [`ViewportApp`] state, its `eframe::App`
 //! implementation (which orchestrates the panel modules in [`ui`]), and the
@@ -16,6 +21,9 @@
 // The UI module tree is part of the binary crate so it can reach the
 // application state defined below.
 mod ui;
+
+/// Procedural 雨燕 Apus icon (shared with `build.rs` for the exe icon).
+mod app_icon;
 
 use viewport_poc::{
     app_state::{AppMessage, Project},
@@ -43,8 +51,8 @@ const MIN_INNER_SIZE: [f32; 2] = [700.0, 450.0];
 
 /// The window title.  Taskbar / OS text and the handle `ui::titlebar` uses to
 /// ask Windows for rounded corners — a single constant so the two can never
-/// drift apart.  The string itself is unchanged.
-const WINDOW_TITLE: &str = "Section Properties & Frame Analysis";
+/// drift apart.  Product name decided by yan 2026-12-15: 雨燕 Apus.
+const WINDOW_TITLE: &str = "雨燕 Apus";
 
 // ── App state ───────────────────────────────────────────────────────────
 struct ViewportApp {
@@ -618,8 +626,91 @@ fn wgpu_adapter_available() -> bool {
     !adapters.is_empty()
 }
 
+// ── Command line (release D1 round) ─────────────────────────────────────
+
+/// What the command line asked for.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Cli {
+    /// `--version` / `-V`: print the version block and exit.
+    version: bool,
+    /// `--help` / `-h`: print usage and exit.
+    help: bool,
+    /// First positional argument: a project file to open at startup
+    /// (double-click / drag-onto-exe / file association all land here).
+    project: Option<std::path::PathBuf>,
+}
+
+/// Parse arguments (excluding argv[0]).  Unknown flags are ignored so
+/// a stray option never blocks startup; the first positional argument
+/// wins and later ones are ignored.  A path is accepted as-is even
+/// without the `.saproject` extension — `open_from_path` reports a
+/// load failure in the Messages dock instead of failing to start.
+fn parse_cli<I: IntoIterator<Item = std::ffi::OsString>>(args: I) -> Cli {
+    let mut cli = Cli::default();
+    for arg in args {
+        match arg.to_str() {
+            Some("--version" | "-V") => cli.version = true,
+            Some("--help" | "-h") => cli.help = true,
+            Some(flag) if flag.starts_with('-') && flag.len() > 1 => {}
+            _ => {
+                if cli.project.is_none() {
+                    cli.project = Some(std::path::PathBuf::from(arg));
+                }
+            }
+        }
+    }
+    cli
+}
+
+/// One-line version string for `--version`.
+fn version_line() -> String {
+    format!(
+        "雨燕 Apus {} (git {}, build {})",
+        env!("CARGO_PKG_VERSION"),
+        ui::nx::about::git_hash(),
+        ui::nx::about::build_date()
+    )
+}
+
+/// Usage text for `--help`.
+fn usage_text() -> String {
+    format!(
+        "{}\n\nUsage: apus [OPTIONS] [PROJECT.saproject]\n\nOptions:\n  -h, --help     Print this help and exit\n  -V, --version  Print the version and exit\n\nWith a project file argument the project is opened at startup.\nUnknown options are ignored.  On Windows, NX_CONSOLE=1 restores\na console window for live output.",
+        version_line()
+    )
+}
+
+/// Windows release builds use the `windows` subsystem (no console),
+/// so `--version` output would vanish when run from a terminal.
+/// Attach to the parent console first when there is one.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // Safety: plain Win32 call; failure (no parent console, e.g.
+    // double-clicked) just leaves output nowhere, which is fine.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console() {}
+
 // ── Entry point ─────────────────────────────────────────────────────────
 fn main() -> eframe::Result {
+    let cli = parse_cli(std::env::args_os().skip(1));
+    if cli.version || cli.help {
+        attach_parent_console();
+        println!(
+            "{}",
+            if cli.help {
+                usage_text()
+            } else {
+                version_line()
+            }
+        );
+        return Ok(());
+    }
     ui::diagnostics::install();
     let settings_path = persistence::settings_path();
     let (settings, settings_warning) = persistence::load_settings_or_default(&settings_path);
@@ -681,7 +772,12 @@ fn main() -> eframe::Result {
             .with_inner_size(inner_size)
             .with_min_inner_size(MIN_INNER_SIZE)
             .with_decorations(false)
-            .with_title(WINDOW_TITLE),
+            .with_title(WINDOW_TITLE)
+            .with_icon(egui::IconData {
+                rgba: app_icon::render_rgba(64),
+                width: 64,
+                height: 64,
+            }),
         // Request the adapter-specific format features (8× MSAA) when the
         // adapter offers them; otherwise egui-wgpu's default device.
         wgpu_options: {
@@ -705,8 +801,9 @@ fn main() -> eframe::Result {
         },
         ..Default::default()
     };
+    let cli_project = cli.project.clone();
     eframe::run_native(
-        "structural-analysis-gui",
+        "apus",
         options,
         Box::new(move |cc| {
             ui::theme::apply_theme(&cc.egui_ctx, settings.dark_mode);
@@ -1056,6 +1153,13 @@ fn main() -> eframe::Result {
             if let Some(note) = backend_note {
                 app.messages.push(AppMessage::warning(note));
             }
+            // Command-line project (double-click / drag-onto-exe):
+            // opened last so it wins over the debug demo hooks above.
+            // A bad path surfaces in the Messages dock via
+            // `open_from_path`; startup itself never fails on it.
+            if let Some(path) = &cli_project {
+                app.open_from_path(path);
+            }
             match gl_status {
                 Ok(()) => app.messages.push(AppMessage::info(trf!(
                     "GPU viewport renderer ready ({}).",
@@ -1070,4 +1174,66 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Cli {
+        parse_cli(args.iter().map(std::ffi::OsString::from))
+    }
+
+    #[test]
+    fn cli_no_args() {
+        assert_eq!(parse(&[]), Cli::default());
+    }
+
+    #[test]
+    fn cli_project_path() {
+        let cli = parse(&["model.saproject"]);
+        assert_eq!(
+            cli.project.as_deref(),
+            Some(std::path::Path::new("model.saproject"))
+        );
+        assert!(!cli.version && !cli.help);
+    }
+
+    #[test]
+    fn cli_version_and_help_flags() {
+        assert!(parse(&["--version"]).version);
+        assert!(parse(&["-V"]).version);
+        assert!(parse(&["--help"]).help);
+        assert!(parse(&["-h"]).help);
+    }
+
+    #[test]
+    fn cli_unknown_flags_ignored_first_positional_wins() {
+        let cli = parse(&["--frobnicate", "-x", "a.saproject", "b.saproject"]);
+        assert_eq!(
+            cli.project.as_deref(),
+            Some(std::path::Path::new("a.saproject"))
+        );
+        assert!(!cli.version && !cli.help);
+    }
+
+    #[test]
+    fn cli_flag_with_project() {
+        let cli = parse(&["--version", "a.saproject"]);
+        assert!(cli.version);
+        assert!(cli.project.is_some());
+    }
+
+    #[test]
+    fn version_line_carries_product_and_version() {
+        let line = version_line();
+        assert!(line.starts_with("雨燕 Apus "), "{line}");
+        assert!(line.contains(env!("CARGO_PKG_VERSION")), "{line}");
+        assert!(usage_text().contains("Usage: apus"), "{}", usage_text());
+    }
+
+    #[test]
+    fn window_title_is_product_name() {
+        assert_eq!(WINDOW_TITLE, "雨燕 Apus");
+    }
 }

@@ -1,7 +1,17 @@
 [package]
+# Internal package/lib name stays `viewport-poc`: it is referenced by
+# every `use viewport_poc::` in the app and by CI `-p viewport-poc`.
+# The shipped product is 雨燕 Apus; only the binary is renamed (below).
 name = "viewport-poc"
-version = "0.1.0"
+version.workspace = true
+license.workspace = true
 edition = "2024"
+description = "雨燕 Apus — structural analysis and design desktop app (egui/wgpu)."
+
+# Shipped executable name: apus.exe on Windows, `apus` elsewhere.
+[[bin]]
+name = "apus"
+path = "src/main.rs"
 
 [dependencies]
 # egui 0.38 (2026-12 GUI-optimisation round).  Both renderers are compiled:
@@ -55,6 +65,11 @@ windows-sys = { version = "0.59", features = [
 # `GetLocalTime` from windows-sys above instead.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Embeds assets/apus.ico + version info into apus.exe (build.rs).
+# Target-gated: Linux/macOS builds never compile it.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [dev-dependencies]
 # WGSL validation of the wgpu viewport shader (same naga as wgpu 30).

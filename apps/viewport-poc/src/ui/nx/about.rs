@@ -43,7 +43,7 @@ pub fn build_date() -> &'static str {
 pub fn version_block() -> String {
     let (done, partial, todo) = super::registry::status_counts();
     format!(
-        "Section Properties & Frame Analysis {}\ngit {}\nbuild {}\nregistry: {} implemented / {} partial / {} placeholder ({} total)\nlog {}",
+        "雨燕 Apus {}\ngit {}\nbuild {}\nregistry: {} implemented / {} partial / {} placeholder ({} total)\nlog {}",
         env!("CARGO_PKG_VERSION"),
         git_hash(),
         build_date(),
@@ -80,9 +80,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .open(&mut open)
         .show_scrolled_ro(ctx, |ui| {
             ui.set_max_width(520.0);
-            ui.label(theme::header(tr("Section Properties & Frame Analysis")));
+            ui.label(theme::header("雨燕 Apus"));
             ui.label(theme::small(tr(
-                "MIDAS Civil NX-style structural analysis and design (replication).",
+                "Structural analysis and design for bridges and buildings.",
             )));
             ui.separator();
             egui::Grid::new("nx_about_grid")
@@ -163,6 +163,7 @@ mod tests {
     fn version_block_carries_counts() {
         let (done, partial, todo) = super::super::registry::status_counts();
         let block = version_block();
+        assert!(block.starts_with("雨燕 Apus "), "{block}");
         assert!(block.contains(env!("CARGO_PKG_VERSION")));
         assert!(block.contains(&format!("{} total", done + partial + todo)));
     }

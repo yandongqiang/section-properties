@@ -1,15 +1,15 @@
 [package]
 name = "design-codes"
-version = "0.1.0"
+version.workspace = true
 authors = ["yandongqiang <yandongqiang@gmail.com>"]
 edition = "2024"
 rust-version = "1.85"
 description = "Design-code data and checks (JTG 3362 PSC checks, creep/shrinkage, prestress losses; JTG D60 moving-load values; GB/JTG/EN/ASTM material database). GUI-free."
-license = "MIT"
+license.workspace = true
 repository = "https://github.com/yandongqiang/section-properties"
 readme = "README.md"
 publish = false
 
 [dependencies]
-section-properties = { path = "../section-properties", version = "0.4" }
+section-properties = { path = "../section-properties", version = "0.5" }
 serde = { version = "1.0", features = ["derive"] }
