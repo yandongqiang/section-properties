@@ -119,6 +119,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.label(theme::small(tr(
                 "Attach the version block and the log file when reporting a problem. On Windows, NX_CONSOLE=1 restores a console window for live output.",
             )));
+            super::super::update::show_about_section(app, ui);
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button(tr("Copy version info")).clicked() {

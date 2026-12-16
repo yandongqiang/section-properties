@@ -44,6 +44,11 @@ design-codes = { path = "../../crates/design-codes" }
 structural-model = { path = "../../crates/structural-model" }
 section-properties = { path = "../../crates/section-properties" }
 rfd = "0.15"
+# Update check (release D3): blocking HTTPS GET of the GitHub latest
+# release, prompt only (never downloads).  ureq + rustls only — no
+# gzip/cookies/JSON features (serde_json above parses the body), no
+# async runtime.  See src/update.rs.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 # Windows 11 native rounded window corners (Change 1).  Direct dependency added
 # for `DwmSetWindowAttribute` + the window-lookup calls only; the same 0.59.0

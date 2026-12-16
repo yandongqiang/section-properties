@@ -87,6 +87,14 @@ pub struct AppSettings {
     /// files stay byte-for-byte unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_dir: Option<String>,
+    /// Update-check preferences (release D3): automatic-check toggle,
+    /// last-check time, skipped version.  Additive: absent → defaults
+    /// (check enabled); written only when they differ from the defaults.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::update::UpdatePrefs::is_default"
+    )]
+    pub update: crate::update::UpdatePrefs,
 }
 
 impl AppSettings {
@@ -123,6 +131,7 @@ impl Default for AppSettings {
             view: Default::default(),
             snap: Default::default(),
             capture_dir: None,
+            update: Default::default(),
         }
     }
 }
@@ -364,6 +373,7 @@ mod tests {
             view: Default::default(),
             snap: Default::default(),
             capture_dir: None,
+            update: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -428,6 +438,7 @@ mod tests {
             view: Default::default(),
             snap: Default::default(),
             capture_dir: None,
+            update: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -580,6 +591,7 @@ mod tests {
                 view: Default::default(),
                 snap: Default::default(),
                 capture_dir: None,
+                update: Default::default(),
             },
         )
         .unwrap();
@@ -740,6 +752,7 @@ mod tests {
                 view: Default::default(),
                 snap: Default::default(),
                 capture_dir: None,
+                update: Default::default(),
             },
         )
         .unwrap();

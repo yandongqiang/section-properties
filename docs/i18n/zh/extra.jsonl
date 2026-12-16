@@ -1504,3 +1504,13 @@
 {"en": "steel top/bottom flange plates, web height/thickness, web count 1 (I) or 2 (box), deck thickness/haunch and effective width (auto estimate or entered); stiffeners in Bridge Design panel", "zh": "钢上下翼缘板、腹板高厚、腹板数 1（工字）或 2（箱形）、桥面板厚/承托与有效宽度（自动估算或输入）；加劲肋见桥梁设计面板"}
 {"en": "steel/concrete/AISC-EC3/timber/connection/seismic/composite/SRC/plate-wall/punching/bridge/PSC result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV", "zh": "钢/混凝土/AISC-EC3/木/连接/抗震/组合/SRC/板墙/冲切/桥梁/PSC 结果表（虚拟化表格窗口，逐列筛选/排序/列显隐与顺序）+ 筛选/全部/所选 CSV/TSV 导出与复制所选 TSV"}
 {"en": "transverse stiffener spacing/inertia/outstand, web shear buckling tau-cr with k-tau and patch loading (JTG D64 / EN 1993-1-5 style, partial); tension-field action not modelled", "zh": "横向加劲肋间距/惯性矩/外伸、腹板剪切屈曲 τcr（kτ）与局部承压（JTG D64 / EN 1993-1-5 式，partial）；拉力场作用未模拟"}
+{"en": "Updates", "zh": "更新"}
+{"en": "Check for updates automatically (once a day)", "zh": "自动检查更新（每天一次）"}
+{"en": "Only asks GitHub for the latest release number; nothing is downloaded or installed automatically.", "zh": "仅向 GitHub 查询最新版本号；不会自动下载或安装任何内容。"}
+{"en": "Check for updates", "zh": "检查更新"}
+{"en": "Check for Updates", "zh": "检查更新"}
+{"en": "Checking…", "zh": "正在检查…"}
+{"en": "Open download page", "zh": "打开下载页"}
+{"en": "Remind me later", "zh": "稍后提醒"}
+{"en": "Skip this version", "zh": "跳过此版本"}
+{"en": "Clear skip", "zh": "取消跳过"}
