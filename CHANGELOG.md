@@ -9,6 +9,12 @@ the feature surface is still growing; anything labelled **partial** must be
 independently checked before use in real design work. Partial coefficients
 are labelled in the UI/reports and are all GUI-editable.
 
+## [Unreleased]
+
+- Windows 安装包（Inno Setup，当前用户安装、无需管理员权限）：开始菜单/
+  可选桌面快捷方式、`.saproject` 文件关联、标准卸载；Release 同时提供
+  安装包与便携 zip，均附 SHA256。
+
 ## [0.5.0] - 2026-12-15
 
 首个公开发布版。产品定名**雨燕 Apus**（可执行文件 `apus.exe`），此前开发
