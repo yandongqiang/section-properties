@@ -30,8 +30,16 @@ MIDAS Civil NX 的使用习惯（独立复刻，非 MIDAS 官方产品，与 MID
 ## 使用
 
 从 [Releases](https://github.com/yandongqiang/section-properties/releases)
-下载便携 zip，解压后运行 `apus.exe`（Windows 10/11 64 位；已静态链接
-VC++ 运行时，干净机器可直接运行）。
+下载（Windows 10/11 64 位；已静态链接 VC++ 运行时，干净机器可直接运行）：
+
+- **安装包** `Apus-vX.Y.Z-setup.exe`（推荐）：当前用户安装、无需管理员权限，
+  装到 `%LOCALAPPDATA%\Programs\Apus`，带开始菜单快捷方式、可选桌面快捷方式，
+  并可把 `.saproject` 文件关联到雨燕 Apus（双击打开）；可在「设置 → 应用」
+  中卸载。
+- **便携 zip** `Apus-vX.Y.Z-windows-x64.zip`：解压后运行 `apus.exe`，
+  不写注册表，适合 U 盘/临时使用。
+
+两者附 `.sha256` 校验文件。
 
 ```
 apus.exe                  打开空白工程
