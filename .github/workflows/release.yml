@@ -38,7 +38,7 @@ jobs:
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          VER=$(python3 - <<'PY'
+          VER=$(python - <<'PY'
           import re
           text = open("Cargo.toml", encoding="utf-8").read()
           section = text.split("[workspace.package]", 1)[1]
@@ -71,7 +71,7 @@ jobs:
       - name: Extract release notes from CHANGELOG
         shell: bash
         run: |
-          python3 - <<'PY'
+          python - <<'PY'
           import os, re
           version = os.environ["GITHUB_REF_NAME"].lstrip("v")
           text = open("CHANGELOG.md", encoding="utf-8").read()
