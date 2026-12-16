@@ -48,6 +48,10 @@ apus.exe --version        打印版本
 apus.exe --help           打印用法
 ```
 
+更新提示：启动时每天至多一次向 GitHub 查询最新版本号，发现新版显示
+横幅并链接到下载页（不自动下载/安装）；可在 About 对话框关闭自动检查
+或手动检查。仅此一次 API 请求，无遥测。
+
 项目文件扩展名 `.saproject`。设置与日志保存在
 `%APPDATA%\section-properties\`（沿用开发期目录名，与旧版本兼容）；
 Windows 上设环境变量 `NX_CONSOLE=1` 可恢复控制台窗口看实时输出。
@@ -102,5 +106,8 @@ Download the portable zip from
 and run `apus.exe` (Windows 10/11 x64), or build from source with
 `cargo build --release -p viewport-poc` (Rust 1.85+, edition 2024).
 Project files use the `.saproject` extension; `apus <file.saproject>`
-opens a project at startup. MIT licensed; bundled font licences in
+opens a project at startup. The app checks GitHub once a day for a newer
+release and shows a banner linking to the download page (prompt only,
+never auto-downloads; toggle in the About dialog; no telemetry).
+MIT licensed; bundled font licences in
 [NOTICE](NOTICE).

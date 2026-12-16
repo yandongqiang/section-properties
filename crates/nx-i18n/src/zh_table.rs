@@ -10801,4 +10801,20 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "transverse stiffener spacing/inertia/outstand, web shear buckling tau-cr with k-tau and patch loading (JTG D64 / EN 1993-1-5 style, partial); tension-field action not modelled",
         "横向加劲肋间距/惯性矩/外伸、腹板剪切屈曲 τcr（kτ）与局部承压（JTG D64 / EN 1993-1-5 式，partial）；拉力场作用未模拟",
     ),
+    ("Updates", "更新"),
+    (
+        "Check for updates automatically (once a day)",
+        "自动检查更新（每天一次）",
+    ),
+    (
+        "Only asks GitHub for the latest release number; nothing is downloaded or installed automatically.",
+        "仅向 GitHub 查询最新版本号；不会自动下载或安装任何内容。",
+    ),
+    ("Check for updates", "检查更新"),
+    ("Check for Updates", "检查更新"),
+    ("Checking…", "正在检查…"),
+    ("Open download page", "打开下载页"),
+    ("Remind me later", "稍后提醒"),
+    ("Skip this version", "跳过此版本"),
+    ("Clear skip", "取消跳过"),
 ];

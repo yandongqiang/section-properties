@@ -11,6 +11,11 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+- 更新提示（仅提示、不自动下载）：启动时每天至多一次向 GitHub 查询最新
+  版本号，发现新版在 Ribbon 下方显示横幅（打开下载页 / 稍后提醒 / 跳过
+  此版本）；About 对话框与命令面板可手动检查、可关闭自动检查。仅发送
+  一次 GitHub API 请求，无遥测。
+
 - Windows 安装包（Inno Setup，当前用户安装、无需管理员权限）：开始菜单/
   可选桌面快捷方式、`.saproject` 文件关联、标准卸载；Release 同时提供
   安装包与便携 zip，均附 SHA256。

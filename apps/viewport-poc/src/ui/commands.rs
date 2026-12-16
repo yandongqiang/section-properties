@@ -291,6 +291,8 @@ pub enum Command {
     /// counts (quick-wins round; ribbon + palette only, the classic
     /// menu is frozen).
     About,
+    /// Manual update check (release D3; palette + About dialog).
+    CheckUpdates,
 }
 
 impl Command {
@@ -316,7 +318,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 294] = [
+    pub const ALL: [Command; 295] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -623,6 +625,7 @@ impl Command {
         Command::Screenshot,
         Command::TogglePalette,
         Command::About,
+        Command::CheckUpdates,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -720,6 +723,7 @@ impl Command {
             Command::Screenshot => "tools.screenshot".into(),
             Command::TogglePalette => "tools.palette".into(),
             Command::About => "tools.about".into(),
+            Command::CheckUpdates => "tools.check_updates".into(),
         }
     }
 
@@ -842,6 +846,7 @@ impl Command {
             Command::Screenshot => "Viewport Screenshot".into(),
             Command::TogglePalette => "Command Palette".into(),
             Command::About => "About".into(),
+            Command::CheckUpdates => "Check for Updates".into(),
         }
     }
 
@@ -937,7 +942,10 @@ impl Command {
             Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
                 CommandCategory::Boundary
             }
-            Command::Screenshot | Command::TogglePalette | Command::About => CommandCategory::Tools,
+            Command::Screenshot
+            | Command::TogglePalette
+            | Command::About
+            | Command::CheckUpdates => CommandCategory::Tools,
         }
     }
 
@@ -1259,6 +1267,7 @@ impl ViewportApp {
             Command::Screenshot => super::screenshot::request(ctx),
             Command::TogglePalette => super::palette::toggle(self),
             Command::About => self.open_about(),
+            Command::CheckUpdates => self.check_updates_now(ctx),
         }
     }
 }

@@ -17,6 +17,7 @@ pub mod hover;
 pub mod persistence;
 pub mod scene;
 pub mod selection;
+pub mod update;
 
 pub use structural_model::{
     analysis_round, app_state, backward, boundary, bridge_design, bridge_wizards, building_design,
