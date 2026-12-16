@@ -71,17 +71,17 @@ jobs:
       - name: Extract release notes from CHANGELOG
         shell: bash
         run: |
-          python - <<'PY'
-          import os, re
-          version = os.environ["GITHUB_REF_NAME"].lstrip("v")
-          text = open("CHANGELOG.md", encoding="utf-8").read()
-          m = re.search(
-              rf"^## \[{re.escape(version)}\].*?$(.*?)(?=^## \[|\Z)",
-              text, re.M | re.S)
-          notes = m.group(1).strip() if m else f"雨燕 Apus {version}"
-          open("dist/release-notes.md", "w", encoding="utf-8").write(notes + "\n")
-          print(notes[:400])
-          PY
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            BEGIN { hdr = "## [" ver "]" }
+            index($0, hdr) == 1 { grab = 1; next }
+            grab && /^## \[/ { exit }
+            grab { print }
+          ' CHANGELOG.md > dist/release-notes.md
+          if [ ! -s dist/release-notes.md ]; then
+            echo "Apus $GITHUB_REF_NAME" > dist/release-notes.md
+          fi
+          head -20 dist/release-notes.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
