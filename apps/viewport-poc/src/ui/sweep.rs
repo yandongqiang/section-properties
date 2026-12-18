@@ -118,6 +118,8 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::AddSupport
             | Command::AddNodeLoad
             | Command::AddMemberLoad
+            | Command::AiAssistant
+            | Command::AiSettings
     )
 }
 
@@ -241,6 +243,7 @@ fn close_dialogs(app: &mut ViewportApp) {
     app.batch.close_dialogs();
     app.checker_ui.close_dialogs();
     app.about_open = false;
+    app.ai.open = false;
     app.snapview.close_dialogs();
     app.results_view.close_dialogs();
     app.capture.close_dialogs();
@@ -374,6 +377,7 @@ fn any_dialog_open(app: &ViewportApp) -> bool {
         || app.batch.any_dialog_open()
         || app.checker_ui.draft.is_some()
         || app.about_open
+        || app.ai.open
         || app.bridge.draft.is_some()
         || app.storey.draft.is_some()
         || app.snapview.any_dialog_open()

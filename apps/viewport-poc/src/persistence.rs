@@ -95,6 +95,13 @@ pub struct AppSettings {
         skip_serializing_if = "crate::update::UpdatePrefs::is_default"
     )]
     pub update: crate::update::UpdatePrefs,
+    /// AI assistant preferences (AI round 1): provider preset, base URL,
+    /// model, temperature, timeout — and the API key, which lives **only**
+    /// here (local settings file, plaintext at rest; never in a project,
+    /// log, report or prompt).  Additive: absent → defaults; written only
+    /// when they differ from the defaults.
+    #[serde(default, skip_serializing_if = "crate::ai::AiPrefs::is_default")]
+    pub ai: crate::ai::AiPrefs,
 }
 
 impl AppSettings {
@@ -102,6 +109,7 @@ impl AppSettings {
     pub fn sanitized(mut self) -> Self {
         self.view = self.view.sanitized();
         self.snap = self.snap.sanitized();
+        self.ai = self.ai.sanitized();
         self
     }
 
@@ -132,6 +140,7 @@ impl Default for AppSettings {
             snap: Default::default(),
             capture_dir: None,
             update: Default::default(),
+            ai: Default::default(),
         }
     }
 }
@@ -374,6 +383,7 @@ mod tests {
             snap: Default::default(),
             capture_dir: None,
             update: Default::default(),
+            ai: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -439,6 +449,7 @@ mod tests {
             snap: Default::default(),
             capture_dir: None,
             update: Default::default(),
+            ai: Default::default(),
         };
         save_settings(&path, &settings).unwrap();
         let (loaded, warning) = load_settings_or_default(&path);
@@ -592,6 +603,7 @@ mod tests {
                 snap: Default::default(),
                 capture_dir: None,
                 update: Default::default(),
+                ai: Default::default(),
             },
         )
         .unwrap();
@@ -753,6 +765,7 @@ mod tests {
                 snap: Default::default(),
                 capture_dir: None,
                 update: Default::default(),
+                ai: Default::default(),
             },
         )
         .unwrap();
@@ -760,6 +773,35 @@ mod tests {
         assert!(warning.is_none());
         assert!(!settings.dark_mode);
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// AI round 1: prefs round-trip through the settings file, defaults
+    /// are not written, and an older file without the field loads.
+    #[test]
+    fn ai_prefs_round_trip_and_old_file_compat() {
+        let path = std::env::temp_dir().join("test_ai_prefs_round_trip.json");
+        let _ = std::fs::remove_file(&path);
+        save_settings(&path, &AppSettings::default()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("\"ai\""),
+            "default ai prefs not written: {text}"
+        );
+        let mut changed = AppSettings::default();
+        changed.ai.preset = "deepseek".into();
+        changed.ai.base_url = "https://api.deepseek.com/v1".into();
+        changed.ai.model = "deepseek-chat".into();
+        changed.ai.api_key = "sk-local-only".into();
+        save_settings(&path, &changed).unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.ai, changed.ai);
+        // Older settings file (no ai field) loads with defaults.
+        std::fs::write(&path, br#"{"dark_mode":true}"#).unwrap();
+        let (old, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(old.ai, crate::ai::AiPrefs::default());
         let _ = std::fs::remove_file(&path);
     }
 

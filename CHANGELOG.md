@@ -16,6 +16,10 @@ are labelled in the UI/reports and are all GUI-editable.
 - 网格深化：自由三角形网格（多边形+孔洞、尺寸场、加密区）、
   光顺/质量优化、ZZ 指标自适应加密。
 - 用户手册：docs/ 中文手册与 partial 用户版清单。
+- AI 助手（第 1 轮，partial）：OpenAI 兼容 API（OpenAI / DeepSeek /
+  通义千问 / Kimi / Ollama 预设），模型摘要上下文可预览，类型化命令
+  批次预览确认后原子应用（一步撤销），查询自动执行；密钥仅存本地
+  设置（明文，见手册第 11 章）。无流式输出、无多步规划。
 
 - 更新提示（仅提示、不自动下载）：启动时每天至多一次向 GitHub 查询最新
   版本号，发现新版在 Ribbon 下方显示横幅（打开下载页 / 稍后提醒 / 跳过
