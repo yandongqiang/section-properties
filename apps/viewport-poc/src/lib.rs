@@ -10,6 +10,7 @@
 //! string table to `nx-i18n`.  They are re-exported here under their old
 //! module names, so `viewport_poc::edit_model::…` etc. keep working.
 
+pub mod ai;
 pub mod camera;
 pub mod commands;
 pub mod display;

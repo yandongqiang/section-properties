@@ -293,6 +293,11 @@ pub enum Command {
     About,
     /// Manual update check (release D3; palette + About dialog).
     CheckUpdates,
+    /// Toggle the AI assistant pane (AI round 1; ribbon + palette only,
+    /// the classic menu is frozen).
+    AiAssistant,
+    /// Open the AI assistant pane on its settings section.
+    AiSettings,
 }
 
 impl Command {
@@ -318,7 +323,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 299] = [
+    pub const ALL: [Command; 301] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -630,6 +635,8 @@ impl Command {
         Command::TogglePalette,
         Command::About,
         Command::CheckUpdates,
+        Command::AiAssistant,
+        Command::AiSettings,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -728,6 +735,8 @@ impl Command {
             Command::TogglePalette => "tools.palette".into(),
             Command::About => "tools.about".into(),
             Command::CheckUpdates => "tools.check_updates".into(),
+            Command::AiAssistant => "tools.ai_assistant".into(),
+            Command::AiSettings => "tools.ai_settings".into(),
         }
     }
 
@@ -851,6 +860,8 @@ impl Command {
             Command::TogglePalette => "Command Palette".into(),
             Command::About => "About".into(),
             Command::CheckUpdates => "Check for Updates".into(),
+            Command::AiAssistant => "AI Assistant".into(),
+            Command::AiSettings => "AI Settings".into(),
         }
     }
 
@@ -949,7 +960,9 @@ impl Command {
             Command::Screenshot
             | Command::TogglePalette
             | Command::About
-            | Command::CheckUpdates => CommandCategory::Tools,
+            | Command::CheckUpdates
+            | Command::AiAssistant
+            | Command::AiSettings => CommandCategory::Tools,
         }
     }
 
@@ -1272,6 +1285,8 @@ impl ViewportApp {
             Command::TogglePalette => super::palette::toggle(self),
             Command::About => self.open_about(),
             Command::CheckUpdates => self.check_updates_now(ctx),
+            Command::AiAssistant => self.toggle_ai_panel(),
+            Command::AiSettings => self.open_ai_settings(),
         }
     }
 }

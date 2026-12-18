@@ -11001,4 +11001,207 @@ pub(super) static ZH: &[(&str, &str)] = &[
         "minimal form: the Auto-Mesh region polygon + holes in a working plane; no persistent domain objects, no curved edges (partial)",
         "最小版：自动网格的工作平面区域多边形+孔洞；无持久化领域对象，无曲线边（partial）",
     ),
+    (
+        "Base URL must start with https:// (or http:// for a local endpoint).",
+        "Base URL 必须以 https:// 开头（本地端点可用 http://）。",
+    ),
+    ("Model name is empty.", "模型名为空。"),
+    (
+        "API key is empty. Enter a key, or pick the Ollama (local) preset.",
+        "API 密钥为空。请输入密钥，或选择 Ollama（本地）预设。",
+    ),
+    (
+        "Authentication failed (HTTP 401): check the API key.",
+        "认证失败（HTTP 401）：请检查 API 密钥。",
+    ),
+    (
+        "Access forbidden (HTTP 403): the key may not use this model, or the account has no quota.",
+        "访问被拒绝（HTTP 403）：该密钥可能无权使用此模型，或账户额度不足。",
+    ),
+    (
+        "Rate limited (HTTP 429): wait a moment and try again.",
+        "触发限流（HTTP 429）：请稍候重试。",
+    ),
+    (
+        "Request timed out. Increase the timeout in AI settings, or check the network.",
+        "请求超时。请在 AI 设置中增大超时，或检查网络。",
+    ),
+    ("Cancelled.", "已取消。"),
+    ("host not found (DNS)", "找不到主机（DNS）"),
+    (
+        "Connected, but the provider listed no models. Check the model name before sending.",
+        "已连接，但服务商未列出任何模型。发送前请核对模型名。",
+    ),
+    (
+        "no data array in /models reply",
+        "/models 回复中没有 data 数组",
+    ),
+    (
+        "no choices[0].message in reply",
+        "回复中没有 choices[0].message",
+    ),
+    (
+        "command batch has no \"commands\" array",
+        "命令批次缺少 \"commands\" 数组",
+    ),
+    ("\"reply\" must be a string", "\"reply\" 必须是字符串"),
+    (
+        "command batch must be a JSON object",
+        "命令批次必须是 JSON 对象",
+    ),
+    ("\"commands\" must be an array", "\"commands\" 必须是数组"),
+    (
+        "ref name must be 1–64 characters",
+        "ref 名称须为 1–64 个字符",
+    ),
+    ("a plate needs 3 or 4 nodes", "板单元需要 3 或 4 个节点"),
+    (
+        "thickness_m must be within (0, 10]",
+        "thickness_m 须在 (0, 10] 内",
+    ),
+    (
+        "modify_elements needs section_id and/or material_id",
+        "modify_elements 需要 section_id 和/或 material_id",
+    ),
+    (
+        "custom boundary needs dofs [ux,uy,uz,rx,ry,rz]",
+        "自定义边界需要 dofs [ux,uy,uz,rx,ry,rz]",
+    ),
+    (
+        "delete_elements needs elements and/or plates",
+        "delete_elements 需要 elements 和/或 plates",
+    ),
+    (
+        "factor must be finite within ±100",
+        "factor 须为 ±100 内的有限数",
+    ),
+    ("top_n must be within 1–200", "top_n 须在 1–200 内"),
+    ("id list is empty", "编号列表为空"),
+    ("Run analysis", "运行分析"),
+    ("Query: model summary", "查询：模型摘要"),
+    ("Not a query command.", "不是查询命令。"),
+    (
+        "No current analysis result. Run the analysis first (stale results are not queried).",
+        "无当前分析结果。请先运行分析（过期结果不予查询）。",
+    ),
+    (
+        "No rows (empty model or no reactions).",
+        "无数据行（模型为空或无反力）。",
+    ),
+    (
+        "Reactions (kN, kN·m): node Rx Ry Rz Mx My Mz\n",
+        "反力（kN、kN·m）：节点 Rx Ry Rz Mx My Mz\n",
+    ),
+    (
+        "Displacements (mm, rad×1000): node ux uy uz rx ry rz\n",
+        "位移（mm、rad×1000）：节点 ux uy uz rx ry rz\n",
+    ),
+    (
+        "No element forces (no beam elements).",
+        "无单元内力（无梁单元）。",
+    ),
+    (
+        "Element end forces, local axes (kN, kN·m): element | i: Fx Fy Fz Mx My Mz | j: Fx Fy Fz Mx My Mz\n",
+        "单元杆端力，局部坐标（kN、kN·m）：单元 | i 端 Fx Fy Fz Mx My Mz | j 端 Fx Fy Fz Mx My Mz\n",
+    ),
+    (
+        "No current design results. Run a design check first; ratios marked partial in the app stay partial here.",
+        "无当前设计结果。请先运行设计验算；应用中标注 partial 的比值在此仍为 partial。",
+    ),
+    (
+        "Design ratios (highest first): check, element, ratio\n",
+        "设计比值（由高到低）：验算、单元、比值\n",
+    ),
+    ("Concrete design", "混凝土设计"),
+    ("Analysis started in the background.", "分析已在后台启动。"),
+    (
+        "Cannot run analysis: no model with nodes.",
+        "无法运行分析：没有含节点的模型。",
+    ),
+    (
+        "Model editing is locked while a background job runs.",
+        "后台任务运行期间模型编辑被锁定。",
+    ),
+    (
+        "The model changed since this preview; the preview was refreshed — please confirm again.",
+        "预览后模型已变更，预览已刷新——请重新确认。",
+    ),
+    (
+        "DEMO mode (NX_AI_DEMO=1): no network request was sent.",
+        "DEMO 模式（NX_AI_DEMO=1）：未发送任何网络请求。",
+    ),
+    ("Testing connection…", "正在测试连接…"),
+    ("AI assistant settings", "AI 助手设置"),
+    (
+        "OpenAI-compatible API only. Data is sent only to the endpoint below, and only when you press Send.",
+        "仅支持 OpenAI 兼容 API。数据只发送到下方端点，且仅在您点击“发送”时发送。",
+    ),
+    ("Provider preset", "服务商预设"),
+    ("Base URL", "Base URL"),
+    ("model name", "模型名"),
+    ("API key", "API 密钥"),
+    ("paste your key", "粘贴您的密钥"),
+    ("not needed for a local endpoint", "本地端点无需密钥"),
+    ("Show", "显示"),
+    (
+        "The key is stored only in this machine's settings file (plaintext — round-1 limitation), never in a project file, log, report or prompt.",
+        "密钥仅保存在本机设置文件中（明文——第 1 轮的限制），绝不进入项目文件、日志、报告或提示词。",
+    ),
+    ("Timeout (s)", "超时（秒）"),
+    ("Test connection", "测试连接"),
+    ("AI Assistant", "AI 助手"),
+    ("AI Settings", "AI 设置"),
+    (
+        "DEMO mode (NX_AI_DEMO=1, no network)",
+        "DEMO 模式（NX_AI_DEMO=1，无网络）",
+    ),
+    (
+        "Model changes are previewed for your confirmation; queries run automatically. One reply proposes at most one batch (no streaming, no multi-step planning yet — partial).",
+        "模型修改会先预览待您确认；查询自动执行。一次回复至多提议一批命令（暂无流式输出与多步规划——partial）。",
+    ),
+    ("Send model summary as context", "发送模型摘要作为上下文"),
+    ("Preview context", "预览上下文"),
+    (
+        "Exact user message that will be sent (system prompt not shown):",
+        "将要发送的用户消息原文（不含系统提示）：",
+    ),
+    ("<your question>", "<您的问题>"),
+    (
+        "Ask a question, or describe a model change — for example: add a 6 m cantilever beam with a 50 kN tip load, then run analysis and show the largest displacements.",
+        "提一个问题，或描述一次模型修改——例如：添加一根 6 m 悬臂梁，端部 50 kN 荷载，然后运行分析并显示最大位移。",
+    ),
+    ("You", "您"),
+    ("AI", "AI"),
+    ("Waiting for the provider…", "等待服务商回复…"),
+    (
+        "Proposed changes (not applied yet)",
+        "提议的修改（尚未应用）",
+    ),
+    ("Confirm and apply", "确认并应用"),
+    ("Discard", "放弃"),
+    ("Proposed changes discarded.", "已放弃提议的修改。"),
+    (
+        "Describe a change or ask a question…",
+        "描述一次修改或提一个问题…",
+    ),
+    ("Send", "发送"),
+    ("Clear chat", "清空对话"),
+    ("Execution log", "执行日志"),
+    ("Add a cantilever beam demo", "添加一个悬臂梁演示"),
+    ("Ollama (local)", "Ollama（本地）"),
+    (
+        "extra (not a Civil NX command): OpenAI-compatible chat (OpenAI/DeepSeek/Qwen/Kimi/Ollama presets), model-summary context preview, typed command batches previewed and confirmed before applying atomically as one undo step, queries auto-run; partial: no streaming, no multi-step planning, tool-calling best-effort, API key plaintext in local settings only",
+        "扩展（非 Civil NX 命令）：OpenAI 兼容对话（OpenAI/DeepSeek/通义千问/Kimi/Ollama 预设）、模型摘要上下文预览、类型化命令批次预览确认后原子应用（一步撤销）、查询自动执行；partial：无流式输出、无多步规划、工具调用尽力而为、API 密钥仅明文存于本地设置",
+    ),
+    (
+        "extra (not a Civil NX command): provider preset, base URL, masked API key, model, temperature, timeout and connection test; partial: key stored plaintext in the local settings file (no OS keychain yet)",
+        "扩展（非 Civil NX 命令）：服务商预设、Base URL、掩码 API 密钥、模型、温度、超时与连接测试；partial：密钥明文存于本地设置文件（暂无系统钥匙串）",
+    ),
+    ("fixed", "固结"),
+    ("pinned", "铰接"),
+    ("free (no support)", "自由（无支承）"),
+    ("displacements", "位移"),
+    ("reactions", "反力"),
+    ("element forces", "单元内力"),
+    ("design ratios", "设计比值"),
 ];

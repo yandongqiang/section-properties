@@ -1558,3 +1558,90 @@
 {"en": "free Delaunay triangular mesh of an arbitrary polygon with holes in a working plane (XY / XZ / YZ + offset), target size + min-angle target, point/line refinement zones, flip/smooth polish, preview with quality stats; triangles only (no quad paving), coordinate-table input (no viewport polygon picking)", "zh": "工作平面（XY/XZ/YZ+偏移）内任意多边形带孔的自由 Delaunay 三角形网格，目标尺寸+最小角目标，点/线加密区，翻边/光顺优化，带质量统计的预览；仅三角形（无四边形铺砌），坐标表输入（无视口多边形拾取）"}
 {"en": "minimal form: point/line refinement zones with local size + radius in the Auto-Mesh dialog; no persistent sub-domain objects (partial)", "zh": "最小版：自动网格对话框内的点/线加密区（局部尺寸+半径）；无持久化子领域对象（partial）"}
 {"en": "minimal form: the Auto-Mesh region polygon + holes in a working plane; no persistent domain objects, no curved edges (partial)", "zh": "最小版：自动网格的工作平面区域多边形+孔洞；无持久化领域对象，无曲线边（partial）"}
+{"en": "Base URL must start with https:// (or http:// for a local endpoint).", "zh": "Base URL 必须以 https:// 开头（本地端点可用 http://）。"}
+{"en": "Model name is empty.", "zh": "模型名为空。"}
+{"en": "API key is empty. Enter a key, or pick the Ollama (local) preset.", "zh": "API 密钥为空。请输入密钥，或选择 Ollama（本地）预设。"}
+{"en": "Authentication failed (HTTP 401): check the API key.", "zh": "认证失败（HTTP 401）：请检查 API 密钥。"}
+{"en": "Access forbidden (HTTP 403): the key may not use this model, or the account has no quota.", "zh": "访问被拒绝（HTTP 403）：该密钥可能无权使用此模型，或账户额度不足。"}
+{"en": "Rate limited (HTTP 429): wait a moment and try again.", "zh": "触发限流（HTTP 429）：请稍候重试。"}
+{"en": "Request timed out. Increase the timeout in AI settings, or check the network.", "zh": "请求超时。请在 AI 设置中增大超时，或检查网络。"}
+{"en": "Cancelled.", "zh": "已取消。"}
+{"en": "host not found (DNS)", "zh": "找不到主机（DNS）"}
+{"en": "Connected, but the provider listed no models. Check the model name before sending.", "zh": "已连接，但服务商未列出任何模型。发送前请核对模型名。"}
+{"en": "no data array in /models reply", "zh": "/models 回复中没有 data 数组"}
+{"en": "no choices[0].message in reply", "zh": "回复中没有 choices[0].message"}
+{"en": "command batch has no \"commands\" array", "zh": "命令批次缺少 \"commands\" 数组"}
+{"en": "\"reply\" must be a string", "zh": "\"reply\" 必须是字符串"}
+{"en": "command batch must be a JSON object", "zh": "命令批次必须是 JSON 对象"}
+{"en": "\"commands\" must be an array", "zh": "\"commands\" 必须是数组"}
+{"en": "ref name must be 1–64 characters", "zh": "ref 名称须为 1–64 个字符"}
+{"en": "a plate needs 3 or 4 nodes", "zh": "板单元需要 3 或 4 个节点"}
+{"en": "thickness_m must be within (0, 10]", "zh": "thickness_m 须在 (0, 10] 内"}
+{"en": "modify_elements needs section_id and/or material_id", "zh": "modify_elements 需要 section_id 和/或 material_id"}
+{"en": "custom boundary needs dofs [ux,uy,uz,rx,ry,rz]", "zh": "自定义边界需要 dofs [ux,uy,uz,rx,ry,rz]"}
+{"en": "delete_elements needs elements and/or plates", "zh": "delete_elements 需要 elements 和/或 plates"}
+{"en": "factor must be finite within ±100", "zh": "factor 须为 ±100 内的有限数"}
+{"en": "top_n must be within 1–200", "zh": "top_n 须在 1–200 内"}
+{"en": "id list is empty", "zh": "编号列表为空"}
+{"en": "Run analysis", "zh": "运行分析"}
+{"en": "Query: model summary", "zh": "查询：模型摘要"}
+{"en": "Not a query command.", "zh": "不是查询命令。"}
+{"en": "No current analysis result. Run the analysis first (stale results are not queried).", "zh": "无当前分析结果。请先运行分析（过期结果不予查询）。"}
+{"en": "No rows (empty model or no reactions).", "zh": "无数据行（模型为空或无反力）。"}
+{"en": "Reactions (kN, kN·m): node Rx Ry Rz Mx My Mz\n", "zh": "反力（kN、kN·m）：节点 Rx Ry Rz Mx My Mz\n"}
+{"en": "Displacements (mm, rad×1000): node ux uy uz rx ry rz\n", "zh": "位移（mm、rad×1000）：节点 ux uy uz rx ry rz\n"}
+{"en": "No element forces (no beam elements).", "zh": "无单元内力（无梁单元）。"}
+{"en": "Element end forces, local axes (kN, kN·m): element | i: Fx Fy Fz Mx My Mz | j: Fx Fy Fz Mx My Mz\n", "zh": "单元杆端力，局部坐标（kN、kN·m）：单元 | i 端 Fx Fy Fz Mx My Mz | j 端 Fx Fy Fz Mx My Mz\n"}
+{"en": "No current design results. Run a design check first; ratios marked partial in the app stay partial here.", "zh": "无当前设计结果。请先运行设计验算；应用中标注 partial 的比值在此仍为 partial。"}
+{"en": "Design ratios (highest first): check, element, ratio\n", "zh": "设计比值（由高到低）：验算、单元、比值\n"}
+{"en": "Concrete design", "zh": "混凝土设计"}
+{"en": "Analysis started in the background.", "zh": "分析已在后台启动。"}
+{"en": "Cannot run analysis: no model with nodes.", "zh": "无法运行分析：没有含节点的模型。"}
+{"en": "Model editing is locked while a background job runs.", "zh": "后台任务运行期间模型编辑被锁定。"}
+{"en": "The model changed since this preview; the preview was refreshed — please confirm again.", "zh": "预览后模型已变更，预览已刷新——请重新确认。"}
+{"en": "DEMO mode (NX_AI_DEMO=1): no network request was sent.", "zh": "DEMO 模式（NX_AI_DEMO=1）：未发送任何网络请求。"}
+{"en": "Testing connection…", "zh": "正在测试连接…"}
+{"en": "AI assistant settings", "zh": "AI 助手设置"}
+{"en": "OpenAI-compatible API only. Data is sent only to the endpoint below, and only when you press Send.", "zh": "仅支持 OpenAI 兼容 API。数据只发送到下方端点，且仅在您点击“发送”时发送。"}
+{"en": "Provider preset", "zh": "服务商预设"}
+{"en": "Base URL", "zh": "Base URL"}
+{"en": "model name", "zh": "模型名"}
+{"en": "API key", "zh": "API 密钥"}
+{"en": "paste your key", "zh": "粘贴您的密钥"}
+{"en": "not needed for a local endpoint", "zh": "本地端点无需密钥"}
+{"en": "Show", "zh": "显示"}
+{"en": "The key is stored only in this machine's settings file (plaintext — round-1 limitation), never in a project file, log, report or prompt.", "zh": "密钥仅保存在本机设置文件中（明文——第 1 轮的限制），绝不进入项目文件、日志、报告或提示词。"}
+{"en": "Timeout (s)", "zh": "超时（秒）"}
+{"en": "Test connection", "zh": "测试连接"}
+{"en": "AI Assistant", "zh": "AI 助手"}
+{"en": "AI Settings", "zh": "AI 设置"}
+{"en": "DEMO mode (NX_AI_DEMO=1, no network)", "zh": "DEMO 模式（NX_AI_DEMO=1，无网络）"}
+{"en": "Model changes are previewed for your confirmation; queries run automatically. One reply proposes at most one batch (no streaming, no multi-step planning yet — partial).", "zh": "模型修改会先预览待您确认；查询自动执行。一次回复至多提议一批命令（暂无流式输出与多步规划——partial）。"}
+{"en": "Send model summary as context", "zh": "发送模型摘要作为上下文"}
+{"en": "Preview context", "zh": "预览上下文"}
+{"en": "Exact user message that will be sent (system prompt not shown):", "zh": "将要发送的用户消息原文（不含系统提示）："}
+{"en": "<your question>", "zh": "<您的问题>"}
+{"en": "Ask a question, or describe a model change — for example: add a 6 m cantilever beam with a 50 kN tip load, then run analysis and show the largest displacements.", "zh": "提一个问题，或描述一次模型修改——例如：添加一根 6 m 悬臂梁，端部 50 kN 荷载，然后运行分析并显示最大位移。"}
+{"en": "You", "zh": "您"}
+{"en": "AI", "zh": "AI"}
+{"en": "Waiting for the provider…", "zh": "等待服务商回复…"}
+{"en": "Proposed changes (not applied yet)", "zh": "提议的修改（尚未应用）"}
+{"en": "Confirm and apply", "zh": "确认并应用"}
+{"en": "Discard", "zh": "放弃"}
+{"en": "Proposed changes discarded.", "zh": "已放弃提议的修改。"}
+{"en": "Describe a change or ask a question…", "zh": "描述一次修改或提一个问题…"}
+{"en": "Send", "zh": "发送"}
+{"en": "Clear chat", "zh": "清空对话"}
+{"en": "Execution log", "zh": "执行日志"}
+{"en": "Add a cantilever beam demo", "zh": "添加一个悬臂梁演示"}
+{"en": "Custom", "zh": "自定义"}
+{"en": "Ollama (local)", "zh": "Ollama（本地）"}
+{"en": "extra (not a Civil NX command): OpenAI-compatible chat (OpenAI/DeepSeek/Qwen/Kimi/Ollama presets), model-summary context preview, typed command batches previewed and confirmed before applying atomically as one undo step, queries auto-run; partial: no streaming, no multi-step planning, tool-calling best-effort, API key plaintext in local settings only", "zh": "扩展（非 Civil NX 命令）：OpenAI 兼容对话（OpenAI/DeepSeek/通义千问/Kimi/Ollama 预设）、模型摘要上下文预览、类型化命令批次预览确认后原子应用（一步撤销）、查询自动执行；partial：无流式输出、无多步规划、工具调用尽力而为、API 密钥仅明文存于本地设置"}
+{"en": "extra (not a Civil NX command): provider preset, base URL, masked API key, model, temperature, timeout and connection test; partial: key stored plaintext in the local settings file (no OS keychain yet)", "zh": "扩展（非 Civil NX 命令）：服务商预设、Base URL、掩码 API 密钥、模型、温度、超时与连接测试；partial：密钥明文存于本地设置文件（暂无系统钥匙串）"}
+{"en": "fixed", "zh": "固结"}
+{"en": "pinned", "zh": "铰接"}
+{"en": "free (no support)", "zh": "自由（无支承）"}
+{"en": "displacements", "zh": "位移"}
+{"en": "reactions", "zh": "反力"}
+{"en": "element forces", "zh": "单元内力"}
+{"en": "design ratios", "zh": "设计比值"}

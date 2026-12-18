@@ -54,6 +54,9 @@ pub enum Pane {
     Output,
     Table,
     Dialogs,
+    /// AI assistant pane (AI round 1; not in the default layout —
+    /// inserted next to the Inspector when toggled on).
+    AiAssistant,
 }
 
 impl Pane {
@@ -66,6 +69,7 @@ impl Pane {
             Pane::Output => "Output",
             Pane::Table => "Table",
             Pane::Dialogs => "Dialogs",
+            Pane::AiAssistant => "AI Assistant",
         }
     }
 }
@@ -223,6 +227,7 @@ impl DockUi {
             Pane::Output => Some(Pane::Table),
             Pane::Table => Some(Pane::Output),
             Pane::Dialogs => Some(Pane::Inspector),
+            Pane::AiAssistant => Some(Pane::Inspector),
             _ => None,
         };
         if let Some(sib) = sibling
@@ -241,7 +246,7 @@ impl DockUi {
             Pane::Tree => {
                 t.split_left(ws, 0.17, vec![pane]);
             }
-            Pane::Inspector | Pane::Dialogs => {
+            Pane::Inspector | Pane::Dialogs | Pane::AiAssistant => {
                 t.split_right(ws, 0.78, vec![pane]);
             }
             Pane::Output | Pane::Table => {
@@ -273,6 +278,7 @@ impl DockUi {
             // Every dockable dialog is drawn before the dock area, so this
             // pass's list is already complete here.
             Pane::Dialogs => dock_dialogs && !host.seen_now.is_empty(),
+            Pane::AiAssistant => app_flags.ai_open,
         };
         for p in [
             Pane::Workspace,
@@ -281,6 +287,7 @@ impl DockUi {
             Pane::Output,
             Pane::Table,
             Pane::Dialogs,
+            Pane::AiAssistant,
         ] {
             match (want(p), self.has(p)) {
                 (true, false) => self.insert(p),
@@ -315,6 +322,7 @@ pub struct Flags {
     pub inspector_collapsed: bool,
     pub dock_collapsed: bool,
     pub bottom_tab: BottomTab,
+    pub ai_open: bool,
 }
 
 impl Flags {
@@ -324,6 +332,7 @@ impl Flags {
             inspector_collapsed: app.inspector_collapsed,
             dock_collapsed: app.bottom_dock_collapsed,
             bottom_tab: app.bottom_tab,
+            ai_open: app.ai.open,
         }
     }
 }
@@ -353,6 +362,7 @@ pub fn show(app: &mut ViewportApp, ui: &mut egui::Ui) {
             Pane::Output => app.bottom_dock_collapsed = true,
             Pane::Table => dock.table_closed = true,
             Pane::Dialogs => dock.dock_dialogs = false,
+            Pane::AiAssistant => app.ai.open = false,
             Pane::Workspace => {}
         }
     }
@@ -395,6 +405,7 @@ impl TabViewer for Viewer<'_> {
             Pane::Output => super::status::show_output_dock(app, ui),
             Pane::Table => super::nx::panes::table_view(app, ui),
             Pane::Dialogs => dialogs_pane(ui),
+            Pane::AiAssistant => super::ai::show_panel(app, ui),
         }
     }
 
@@ -770,6 +781,7 @@ mod tests {
             inspector_collapsed: true,
             dock_collapsed: true,
             bottom_tab: BottomTab::Problems,
+            ai_open: false,
         };
         d.sync(f, &ctx);
         for p in [Pane::Tree, Pane::Inspector, Pane::Output, Pane::Table] {
@@ -780,11 +792,20 @@ mod tests {
             inspector_collapsed: false,
             dock_collapsed: false,
             bottom_tab: BottomTab::Problems,
+            ai_open: false,
         };
         d.sync(f, &ctx);
         for p in [Pane::Tree, Pane::Inspector, Pane::Output, Pane::Table] {
             assert!(d.has(p), "{p:?} re-inserted");
         }
+        // AI pane (AI round 1): absent by default, follows its flag.
+        assert!(!d.has(Pane::AiAssistant));
+        f.ai_open = true;
+        d.sync(f, &ctx);
+        assert!(d.has(Pane::AiAssistant));
+        f.ai_open = false;
+        d.sync(f, &ctx);
+        assert!(!d.has(Pane::AiAssistant));
     }
 
     #[test]
@@ -796,6 +817,7 @@ mod tests {
             inspector_collapsed: false,
             dock_collapsed: false,
             bottom_tab: BottomTab::Problems,
+            ai_open: false,
         };
         d.table_closed = true;
         d.sync(f, &ctx);

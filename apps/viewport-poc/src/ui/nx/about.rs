@@ -121,6 +121,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             )));
             super::super::update::show_about_section(app, ui);
             ui.separator();
+            super::super::ai::show_settings_section(app, ui);
+            ui.separator();
             ui.horizontal(|ui| {
                 if ui.button(tr("Copy version info")).clicked() {
                     ctx.copy_text(version_block());
