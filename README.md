@@ -4,10 +4,11 @@
 MIDAS Civil NX 的使用习惯（独立复刻，非 MIDAS 官方产品，与 MIDAS 无关）。
 中文界面为默认，可实时切换 English；单文件便携运行，无需安装运行时。
 
-> **状态**：0.5.0 首个公开发布版。命令注册表 521 项中 128 已实现、
-> 225 部分实现、168 占位。标注 **partial** 的规范系数为二手来源核对、
+> **状态**：0.5.0 首个公开发布版。命令注册表 525 项中 129 已实现、
+> 232 部分实现、164 占位。标注 **partial** 的规范系数为二手来源核对、
 > 均可在 GUI 中修改，**未经复核请勿用于正式工程设计**。详见
-> [CHANGELOG](CHANGELOG.md) 的已知限制。
+> [CHANGELOG](CHANGELOG.md) 的已知限制与
+> [用户手册](docs/README.md) / [partial 清单](docs/partial-清单.md)。
 
 ## 功能概览
 
@@ -26,6 +27,11 @@ MIDAS Civil NX 的使用习惯（独立复刻，非 MIDAS 官方产品，与 MID
 - **导入导出**：MGT/MCT（partial，未校准）、DXF、IFC4、结果 CSV。
 - **界面**：Ribbon + 命令面板，中英切换，wgpu 渲染（DX12/Vulkan/Metal）
   与 OpenGL 回退，深/浅主题。
+
+## 文档
+
+用户手册（中文）：[docs/README.md](docs/README.md)，含快速入门、建模、
+分析、桥梁、建筑设计、网格、导入导出与 [partial 清单](docs/partial-清单.md)。
 
 ## 使用
 
@@ -95,8 +101,8 @@ bridges and buildings, with a MIDAS Civil NX-style workflow (an independent
 re-implementation, not affiliated with MIDAS). Chinese UI by default with a
 live English switch; single portable executable, no runtime install needed.
 
-Version 0.5.0 is the first public release: of 521 registered commands, 128
-are implemented, 225 partial and 168 placeholders. Coefficients labelled
+Version 0.5.0 is the first public release: of 525 registered commands, 129
+are implemented, 232 partial and 164 placeholders. Coefficients labelled
 **partial** come from secondary sources, are GUI-editable, and must be
 independently checked before use in real design work — see
 [CHANGELOG.md](CHANGELOG.md) for known limitations.
