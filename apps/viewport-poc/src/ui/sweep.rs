@@ -88,6 +88,8 @@ fn opens_dialog(cmd: Command) -> bool {
             | Command::Solid(
                 super::nx::solid::SolidTool::Create
                     | super::nx::solid::SolidTool::AreaMesh
+                    | super::nx::solid::SolidTool::FreeMesh
+                    | super::nx::solid::SolidTool::Adaptive
                     | super::nx::solid::SolidTool::BoxMesh
                     | super::nx::solid::SolidTool::Extrude
                     | super::nx::solid::SolidTool::Pressure

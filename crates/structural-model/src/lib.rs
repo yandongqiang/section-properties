@@ -40,6 +40,7 @@ pub mod dxf_model;
 pub mod dynamics;
 pub mod edit_history;
 pub mod edit_model;
+pub mod free_mesh;
 pub mod ifc;
 pub mod loads;
 pub mod mesh_gen;

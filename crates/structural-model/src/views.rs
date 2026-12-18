@@ -111,6 +111,11 @@ pub struct ProjectViews {
     /// defaults).
     #[serde(skip_serializing_if = "crate::mesh_gen::QualityThresholds::is_default")]
     pub mesh_quality: crate::mesh_gen::QualityThresholds,
+    /// Free-mesh / adaptive settings (mesh-deepening round; edited
+    /// in the Auto-Mesh / Adaptive dialogs, not written at defaults,
+    /// older files load with defaults).
+    #[serde(skip_serializing_if = "crate::free_mesh::FreeMeshSettings::is_default")]
+    pub free_mesh: crate::free_mesh::FreeMeshSettings,
 }
 
 impl ProjectViews {
@@ -121,6 +126,7 @@ impl ProjectViews {
             && self.tables.values().all(|t| t.is_default())
             && self.capture.is_default()
             && self.mesh_quality.is_default()
+            && self.free_mesh.is_default()
     }
 
     /// Legend of a result mode (default when never edited).

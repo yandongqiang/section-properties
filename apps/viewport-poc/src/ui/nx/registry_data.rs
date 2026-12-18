@@ -414,16 +414,18 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Mesh",
                         &[
-                            part("Auto-Mesh Planar Area", C::Solid(So::AreaMesh), 9, "structured map-mesh of a 4-node area into quad / triangle plates (bias grading); no Delaunay auto-mesh, no domain / sub-domain"),
+                            part("Auto-Mesh Planar Area", C::Solid(So::FreeMesh), 9, "free Delaunay triangular mesh of an arbitrary polygon with holes in a working plane (XY / XZ / YZ + offset), target size + min-angle target, point/line refinement zones, flip/smooth polish, preview with quality stats; triangles only (no quad paving), coordinate-table input (no viewport polygon picking)"),
                             part("Map-Mesh 4-Node Area", C::Solid(So::AreaMesh), 9, "bilinear structured mesh between 4 corner nodes (nx × ny, bias, thickness, thin / thick, triangles); no free-form boundary"),
-                            todo("Define Domain", 9),
-                            todo("Define Sub-Domain", 9),
+                            part("Define Domain", C::Solid(So::FreeMesh), 9, "minimal form: the Auto-Mesh region polygon + holes in a working plane; no persistent domain objects, no curved edges (partial)"),
+                            part("Define Sub-Domain", C::Solid(So::FreeMesh), 9, "minimal form: point/line refinement zones with local size + radius in the Auto-Mesh dialog; no persistent sub-domain objects (partial)"),
                             part("Create Solid Elements", C::Solid(So::Create), 9, "extra (Civil NX: Create Elements, solid): one tet / wedge / hex / tet10 from a node list, material + integration; no viewport picking yet"),
                             part("Solid Box Mesh", C::Solid(So::BoxMesh), 9, "extra (not a Civil NX command): structured hex mesh of an axis-aligned box (divisions + bias per axis); general axes only in the model API"),
                             part("Extrude Plate to Solid", C::Solid(So::Extrude), 9, "extra (Civil NX: Extrude Elements, plate to solid): extrude along a step or revolve about an axis, quads become hexes and triangles wedges; the plates stay"),
                             part("Assign Solid Face Pressure", C::Solid(So::Pressure), 9, "extra (Civil NX: Pressure Loads on solid faces): uniform pressure per face and case, positive into the solid; no variable pressure"),
                             part("Solid Properties", C::Solid(So::Properties), 9, "extra (not a Civil NX command): material + full / reduced integration per solid (ID list or selection)"),
-                            part("Mesh Quality Check", C::Solid(So::Quality), 9, "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates and hex / tet solids, worst-first table, click to select; thresholds editable in the dialog and saved with the project; triangle plates and wedges counted only, not assessed (partial)"),
+                            part("Mesh Quality Check", C::Solid(So::Quality), 9, "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates, aspect / min angle / mean ratio of triangle plates, hex / tet solids, worst-first table, click to select, minimum-angle histogram, Markdown/CSV export; thresholds editable in the dialog and saved with the project; wedges counted only, not assessed (partial)"),
+                            part("Mesh Smoothing / Quality Optimization", C::Solid(So::Quality), 9, "extra (not a Civil NX command): edge flips + Laplacian/optimisation smoothing of triangle plates (only improving changes, before/after stats, one undo step); boundary and referenced nodes fixed, no boundary sliding (partial)"),
+                            part("Adaptive Mesh Refinement", C::Solid(So::Adaptive), 9, "extra (not a Civil NX command): ZZ-style error indicator from the von Mises field (simplified recovery, marking only), editable marking fraction, conforming longest-edge refinement with closure (no hanging nodes), CSV export; not an error bound (partial)"),
                         ],
                     ),
                     panel(
