@@ -291,6 +291,8 @@ pub enum Command {
     /// counts (quick-wins round; ribbon + palette only, the classic
     /// menu is frozen).
     About,
+    /// Manual update check (release D3; palette + About dialog).
+    CheckUpdates,
 }
 
 impl Command {
@@ -316,7 +318,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 294] = [
+    pub const ALL: [Command; 299] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -329,6 +331,7 @@ impl Command {
         Command::LoadPreset(PresetModel::StoreyFrame),
         Command::LoadPreset(PresetModel::BuildingDesign),
         Command::LoadPreset(PresetModel::BridgeDesign),
+        Command::LoadPreset(PresetModel::NonlinearDemo),
         Command::Open,
         Command::Save,
         Command::SaveAs,
@@ -516,6 +519,7 @@ impl Command {
         Command::AnalysisRound(super::nx::analysis::AnalysisTool::AutoCombo),
         Command::AnalysisRound(super::nx::analysis::AnalysisTool::Lateral),
         Command::AnalysisRound(super::nx::analysis::AnalysisTool::VehicleLibrary),
+        Command::AnalysisRound(super::nx::analysis::AnalysisTool::Nonlinear),
         Command::Cable(super::nx::p10::CableTool::Elements),
         Command::Cable(super::nx::p10::CableTool::Pretension),
         Command::Cable(super::nx::p10::CableTool::Nonlinear),
@@ -541,6 +545,8 @@ impl Command {
         Command::Plate(super::nx::plate::PlateTool::FreeEdge),
         Command::Solid(super::nx::solid::SolidTool::Create),
         Command::Solid(super::nx::solid::SolidTool::AreaMesh),
+        Command::Solid(super::nx::solid::SolidTool::FreeMesh),
+        Command::Solid(super::nx::solid::SolidTool::Adaptive),
         Command::Solid(super::nx::solid::SolidTool::BoxMesh),
         Command::Solid(super::nx::solid::SolidTool::Extrude),
         Command::Solid(super::nx::solid::SolidTool::Pressure),
@@ -623,6 +629,7 @@ impl Command {
         Command::Screenshot,
         Command::TogglePalette,
         Command::About,
+        Command::CheckUpdates,
     ];
 
     /// Stable identifier (also searchable by the palette).
@@ -720,6 +727,7 @@ impl Command {
             Command::Screenshot => "tools.screenshot".into(),
             Command::TogglePalette => "tools.palette".into(),
             Command::About => "tools.about".into(),
+            Command::CheckUpdates => "tools.check_updates".into(),
         }
     }
 
@@ -842,6 +850,7 @@ impl Command {
             Command::Screenshot => "Viewport Screenshot".into(),
             Command::TogglePalette => "Command Palette".into(),
             Command::About => "About".into(),
+            Command::CheckUpdates => "Check for Updates".into(),
         }
     }
 
@@ -937,7 +946,10 @@ impl Command {
             Command::AddSupport | Command::AddNodeLoad | Command::AddMemberLoad => {
                 CommandCategory::Boundary
             }
-            Command::Screenshot | Command::TogglePalette | Command::About => CommandCategory::Tools,
+            Command::Screenshot
+            | Command::TogglePalette
+            | Command::About
+            | Command::CheckUpdates => CommandCategory::Tools,
         }
     }
 
@@ -1259,6 +1271,7 @@ impl ViewportApp {
             Command::Screenshot => super::screenshot::request(ctx),
             Command::TogglePalette => super::palette::toggle(self),
             Command::About => self.open_about(),
+            Command::CheckUpdates => self.check_updates_now(ctx),
         }
     }
 }

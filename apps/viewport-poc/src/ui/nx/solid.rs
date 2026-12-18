@@ -8,19 +8,31 @@
 //! `extrude_plates_to_solids`, `revolve_plates_to_solids`,
 //! `mesh_quality`).
 //!
-//! Honest status (also in the dialogs): meshing is structured only —
-//! there is no Delaunay / advancing-front auto-mesher and no
-//! domain / sub-domain definition; the box mesh dialog is axis-aligned
+//! Mesh-deepening round: *Auto-Mesh Planar Area* is now a free
+//! Delaunay triangular mesh of an arbitrary polygon with holes
+//! (point/line refinement zones = minimal Domain/Sub-Domain),
+//! the Quality dialog assesses triangle plates, shows a
+//! minimum-angle histogram, optimises triangle meshes
+//! (flips + smoothing) and exports Markdown/CSV, and *Adaptive
+//! Mesh Refinement* marks elements by a ZZ-style indicator and
+//! refines them conformingly (no hanging nodes). Honest limits:
+//! triangles only (no free quad paving), region input is a
+//! coordinate table in a working plane (no viewport polygon
+//! picking), boundary nodes do not slide during smoothing, wedges
+//! are counted only in quality; the box mesh dialog is axis-aligned
 //! (general axes exist in the model API).
 
 use crate::ViewportApp;
 use crate::ui::dock::DockableWindow;
 use egui;
 use structural_analysis::SolidComponent;
+use structural_model::free_mesh::{
+    FreeMesh, FreeMeshInput, FreeMeshSettings, RefinementLine, RefinementPoint,
+};
 use structural_model::mesh_gen::QualityThresholds;
 use viewport_poc::app_state::AnalysisStatus;
 use viewport_poc::display::solid_component_label;
-use viewport_poc::edit_model::{ModelMeshQuality, NodeId};
+use viewport_poc::edit_model::{AdaptiveRow, ModelMeshQuality, NodeId};
 use viewport_poc::i18n::{tr, trs};
 use viewport_poc::plate::{DEFAULT_THICKNESS, PlateKind};
 use viewport_poc::properties::MaterialId;
@@ -39,6 +51,10 @@ pub enum SolidTool {
     Create,
     /// Structured quad / triangle mesh between four corner nodes.
     AreaMesh,
+    /// Free Delaunay triangular mesh of a polygon with holes.
+    FreeMesh,
+    /// ZZ-style adaptive marking + conforming refinement.
+    Adaptive,
     /// Structured hex mesh of an axis-aligned box.
     BoxMesh,
     /// Extrude / revolve plates into solids.
@@ -57,9 +73,11 @@ pub enum SolidTool {
 
 impl SolidTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [SolidTool; 9] = [
+    pub const ALL: [SolidTool; 11] = [
         SolidTool::Create,
         SolidTool::AreaMesh,
+        SolidTool::FreeMesh,
+        SolidTool::Adaptive,
         SolidTool::BoxMesh,
         SolidTool::Extrude,
         SolidTool::Pressure,
@@ -72,6 +90,8 @@ impl SolidTool {
         match self {
             SolidTool::Create => "Create Solid Elements",
             SolidTool::AreaMesh => "Map-Mesh 4-Node Area",
+            SolidTool::FreeMesh => "Auto-Mesh Planar Area",
+            SolidTool::Adaptive => "Adaptive Mesh Refinement",
             SolidTool::BoxMesh => "Solid Box Mesh",
             SolidTool::Extrude => "Extrude Plate to Solid",
             SolidTool::Pressure => "Assign Solid Face Pressure",
@@ -127,6 +147,29 @@ pub struct SolidDraft {
     /// Edited quality thresholds (Quality dialog; persisted in the
     /// project file's views block, defaults not written).
     pub thresholds: QualityThresholds,
+    // ── Free mesh / adaptive (mesh-deepening round) ──
+    /// Outer polygon, one `x, y` per line (working-plane coords).
+    pub polygon_text: String,
+    /// Holes: rings of `x, y` lines separated by a blank line.
+    pub holes_text: String,
+    /// Refinement points, one `x, y, size, radius` per line.
+    pub refine_points_text: String,
+    /// Refinement lines, one `x1, y1, x2, y2, size, radius` per line.
+    pub refine_lines_text: String,
+    /// Working plane: 0 = XY, 1 = XZ, 2 = YZ.
+    pub plane: usize,
+    /// Working-plane offset along its normal.
+    pub plane_offset: f64,
+    /// Free-mesh / adaptive settings (persisted in views block).
+    pub mesh_settings: FreeMeshSettings,
+    /// Last preview mesh (FreeMesh dialog).
+    pub preview: Option<FreeMesh>,
+    /// Adaptive indicator rows (Adaptive dialog).
+    pub adaptive_rows: Vec<AdaptiveRow>,
+    /// Report export path (Quality / Adaptive dialogs).
+    pub report_path: String,
+    /// Status message (optimise / refine / export outcome).
+    pub message: Option<String>,
     pub error: Option<String>,
 }
 
@@ -162,6 +205,17 @@ impl SolidDraft {
             component,
             report: None,
             thresholds: QualityThresholds::default(),
+            polygon_text: "0, 0\n4, 0\n4, 3\n0, 3".into(),
+            holes_text: String::new(),
+            refine_points_text: String::new(),
+            refine_lines_text: String::new(),
+            plane: 0,
+            plane_offset: 0.0,
+            mesh_settings: FreeMeshSettings::default(),
+            preview: None,
+            adaptive_rows: Vec::new(),
+            report_path: "mesh-quality.md".into(),
+            message: None,
             error: None,
         }
     }
@@ -170,6 +224,117 @@ impl SolidDraft {
 #[derive(Default)]
 pub struct SolidState {
     pub draft: Option<SolidDraft>,
+}
+
+/// Parse `x, y` lines into a ring (blank lines and `#` comments
+/// skipped). Errors name the offending line.
+fn parse_ring(text: &str) -> Result<Vec<[f64; 2]>, String> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line
+            .split([',', ' ', '\t'])
+            .filter(|s| !s.is_empty())
+            .collect();
+        if parts.len() != 2 {
+            return Err(trf!(
+                "line {}: expected \"x, y\"",
+                "第 {} 行：应为 \"x, y\"",
+                i + 1
+            ));
+        }
+        let x: f64 = parts[0]
+            .parse()
+            .map_err(|_| trf!("line {}: bad number", "第 {} 行：数字无效", i + 1))?;
+        let y: f64 = parts[1]
+            .parse()
+            .map_err(|_| trf!("line {}: bad number", "第 {} 行：数字无效", i + 1))?;
+        out.push([x, y]);
+    }
+    Ok(out)
+}
+
+/// Parse hole rings: `x, y` lines, rings separated by a blank line.
+fn parse_holes(text: &str) -> Result<Vec<Vec<[f64; 2]>>, String> {
+    let mut holes = Vec::new();
+    for chunk in text.split("\n\n") {
+        if chunk.trim().is_empty() {
+            continue;
+        }
+        holes.push(parse_ring(chunk)?);
+    }
+    Ok(holes)
+}
+
+fn parse_numbers(line: &str, count: usize, lineno: usize) -> Result<Vec<f64>, String> {
+    let parts: Vec<&str> = line
+        .split([',', ' ', '\t'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() != count {
+        return Err(trf!(
+            "line {}: expected {} numbers",
+            "第 {} 行：应为 {} 个数字",
+            lineno,
+            count
+        ));
+    }
+    parts
+        .iter()
+        .map(|p| {
+            p.parse::<f64>()
+                .map_err(|_| trf!("line {}: bad number", "第 {} 行：数字无效", lineno))
+        })
+        .collect()
+}
+
+/// Build the free-mesh input from the draft's coordinate tables.
+fn free_mesh_input(d: &SolidDraft) -> Result<FreeMeshInput, String> {
+    let outer = parse_ring(&d.polygon_text)?;
+    let holes = parse_holes(&d.holes_text)?;
+    let mut refinement_points = Vec::new();
+    for (i, line) in d.refine_points_text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v = parse_numbers(line, 4, i + 1)?;
+        refinement_points.push(RefinementPoint {
+            at: [v[0], v[1]],
+            size: v[2],
+            radius: v[3],
+        });
+    }
+    let mut refinement_lines = Vec::new();
+    for (i, line) in d.refine_lines_text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v = parse_numbers(line, 6, i + 1)?;
+        refinement_lines.push(RefinementLine {
+            a: [v[0], v[1]],
+            b: [v[2], v[3]],
+            size: v[4],
+            radius: v[5],
+        });
+    }
+    Ok(FreeMeshInput {
+        outer,
+        holes,
+        refinement_points,
+        refinement_lines,
+    })
+}
+
+/// Working plane `(origin, u, v)` for the draft's plane choice.
+fn working_plane(d: &SolidDraft) -> ([f64; 3], [f64; 3], [f64; 3]) {
+    match d.plane {
+        1 => ([0.0, d.plane_offset, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        2 => ([d.plane_offset, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        _ => ([0.0, 0.0, d.plane_offset], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    }
 }
 
 impl ViewportApp {
@@ -197,6 +362,33 @@ impl ViewportApp {
                 d.thresholds = self.snapview.named.mesh_quality;
             }
             self.refresh_mesh_quality();
+        }
+        if matches!(tool, SolidTool::FreeMesh | SolidTool::Adaptive)
+            && let Some(d) = self.solids_ui.draft.as_mut()
+        {
+            d.mesh_settings = self.snapview.named.free_mesh;
+            d.message = None;
+        }
+        if tool == SolidTool::Adaptive {
+            self.refresh_adaptive();
+        }
+    }
+
+    /// Recompute adaptive indicator rows from the current result.
+    fn refresh_adaptive(&mut self) {
+        let fraction = self
+            .solids_ui
+            .draft
+            .as_ref()
+            .map_or(0.3, |d| d.mesh_settings.adaptive_fraction);
+        let rows = match (self.project.model.as_ref(), self.analysis_result()) {
+            (Some(m), Some(r)) if self.project.analysis_status() == AnalysisStatus::Current => m
+                .adaptive_indicators(&r.shell_results, fraction)
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        if let Some(d) = self.solids_ui.draft.as_mut() {
+            d.adaptive_rows = rows;
         }
     }
 
@@ -483,7 +675,35 @@ impl ViewportApp {
                 });
                 ok
             }
-            SolidTool::Results | SolidTool::Quality | SolidTool::FreeFace => {
+            SolidTool::FreeMesh => {
+                let input = free_mesh_input(d)?;
+                let (origin, u, v) = working_plane(d);
+                // Preview first for the label / error surface; the
+                // commit regenerates deterministically (same input).
+                let mesh =
+                    structural_model::free_mesh::generate_free_mesh(&input, &d.mesh_settings)
+                        .map_err(|e| e.to_string())?;
+                let label = trf!(
+                    "Auto-mesh planar area: {} triangle plates, {} nodes",
+                    "平面区域自动网格：{} 个三角形板单元，{} 个节点",
+                    mesh.stats.elements,
+                    mesh.stats.nodes
+                );
+                self.commit_prop(label, |m| {
+                    m.generate_free_mesh_plates(
+                        origin,
+                        u,
+                        v,
+                        &input,
+                        &d2.mesh_settings,
+                        d2.thickness,
+                        d2.plate_kind,
+                        mat,
+                    )
+                    .map(|_| ())
+                })
+            }
+            SolidTool::Results | SolidTool::Quality | SolidTool::Adaptive | SolidTool::FreeFace => {
                 return Ok(());
             }
         };
@@ -718,7 +938,7 @@ fn area_mesh_ui(ui: &mut egui::Ui, d: &mut SolidDraft, app: &ViewportApp, units:
         nodes
     )));
     ui.label(theme::small(tr(
-        "Structured map-mesh only (bilinear interpolation between the four corners, bias = geometric grading ratio, 1 = uniform). No Delaunay auto-mesh and no domain / sub-domain definition (partial).",
+        "Structured map-mesh (bilinear interpolation between the four corners, bias = geometric grading ratio, 1 = uniform). For arbitrary polygons with holes use Auto-Mesh Planar Area (free Delaunay triangles).",
     )));
 }
 
@@ -998,17 +1218,317 @@ fn results_ui(
         });
 }
 
+/// Free-mesh body; returns `true` when Preview was clicked.
+fn free_mesh_ui(
+    ui: &mut egui::Ui,
+    d: &mut SolidDraft,
+    app: &ViewportApp,
+    units: UnitSystem,
+) -> bool {
+    let mut preview = false;
+    ui.label(theme::small(tr(
+        "Region in working-plane coordinates, one \"x, y\" per line. Holes: rings separated by a blank line. Refinement points \"x, y, size, radius\" and lines \"x1, y1, x2, y2, size, radius\" give local size fields (minimal Domain / Sub-Domain).",
+    )));
+    egui::Grid::new("solid_free_text")
+        .num_columns(2)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.label(tr("Outer polygon"));
+            ui.add(
+                egui::TextEdit::multiline(&mut d.polygon_text)
+                    .desired_width(220.0)
+                    .desired_rows(4),
+            );
+            ui.end_row();
+            ui.label(tr("Holes"));
+            ui.add(
+                egui::TextEdit::multiline(&mut d.holes_text)
+                    .desired_width(220.0)
+                    .desired_rows(3)
+                    .hint_text(tr("empty = no holes")),
+            );
+            ui.end_row();
+            ui.label(tr("Refinement points"));
+            ui.add(
+                egui::TextEdit::multiline(&mut d.refine_points_text)
+                    .desired_width(220.0)
+                    .desired_rows(2)
+                    .hint_text(tr("x, y, size, radius")),
+            );
+            ui.end_row();
+            ui.label(tr("Refinement lines"));
+            ui.add(
+                egui::TextEdit::multiline(&mut d.refine_lines_text)
+                    .desired_width(220.0)
+                    .desired_rows(2)
+                    .hint_text(tr("x1, y1, x2, y2, size, radius")),
+            );
+            ui.end_row();
+        });
+    let def = FreeMeshSettings::default();
+    egui::Grid::new("solid_free_settings")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.label(tr("Working plane"));
+            ui.horizontal(|ui| {
+                for (i, label) in ["XY", "XZ", "YZ"].iter().enumerate() {
+                    ui.radio_value(&mut d.plane, i, *label);
+                }
+            });
+            ui.label("");
+            ui.end_row();
+            ui.label(tr("Plane offset"));
+            ui.add(
+                unit_drag(&mut d.plane_offset, units, Quantity::Length)
+                    .speed(0.01 * units.factor(Quantity::Length)),
+            );
+            if reset_btn(ui, d.plane_offset != 0.0) {
+                d.plane_offset = 0.0;
+            }
+            ui.end_row();
+            ui.label(tr("Target size"));
+            ui.add(
+                unit_drag(&mut d.mesh_settings.target_size, units, Quantity::Length)
+                    .speed(0.01 * units.factor(Quantity::Length))
+                    .range(1e-6..=1e6),
+            );
+            if reset_btn(ui, d.mesh_settings.target_size != def.target_size) {
+                d.mesh_settings.target_size = def.target_size;
+            }
+            ui.end_row();
+            ui.label(tr("Min angle target (deg)"));
+            ui.add(
+                egui::DragValue::new(&mut d.mesh_settings.min_angle_deg)
+                    .range(0.0..=35.0)
+                    .speed(0.5),
+            );
+            if reset_btn(ui, d.mesh_settings.min_angle_deg != def.min_angle_deg) {
+                d.mesh_settings.min_angle_deg = def.min_angle_deg;
+            }
+            ui.end_row();
+            count_row(
+                ui,
+                "Max nodes",
+                &mut d.mesh_settings.max_nodes,
+                def.max_nodes,
+                500_000,
+            );
+            count_row(
+                ui,
+                "Smooth iterations",
+                &mut d.mesh_settings.smooth_iterations,
+                def.smooth_iterations,
+                200,
+            );
+            ui.label(tr("Thickness"));
+            ui.add(
+                unit_drag(&mut d.thickness, units, Quantity::Length)
+                    .speed(0.001 * units.factor(Quantity::Length))
+                    .range(1e-6..=100.0),
+            );
+            if reset_btn(ui, d.thickness != DEFAULT_THICKNESS) {
+                d.thickness = DEFAULT_THICKNESS;
+            }
+            ui.end_row();
+            ui.label(tr("Plate type"));
+            egui::ComboBox::from_id_salt("solid_free_plate_kind")
+                .selected_text(trs(d.plate_kind.label()))
+                .show_ui(ui, |ui| {
+                    for k in PlateKind::ALL {
+                        ui.selectable_value(&mut d.plate_kind, k, trs(k.label()));
+                    }
+                });
+            if reset_btn(ui, d.plate_kind != PlateKind::Thin) {
+                d.plate_kind = PlateKind::Thin;
+            }
+            ui.end_row();
+            material_row(ui, d, app);
+        });
+    if ui.button(tr("Preview")).clicked() {
+        preview = true;
+    }
+    if let Some(mesh) = &d.preview {
+        let s = &mesh.stats;
+        let b = &mesh.stats_before;
+        ui.label(theme::small(trf!(
+            "Preview: {} nodes, {} triangles, area {}; min angle {:.1}° → {:.1}° after flip/smooth, mean ratio min {:.3} → {:.3}",
+            "预览：{} 个节点，{} 个三角形，面积 {}；最小角 {:.1}° → 翻边/光顺后 {:.1}°，平均比最小值 {:.3} → {:.3}",
+            s.nodes,
+            s.elements,
+            fmt_num(s.area),
+            b.min_angle_deg,
+            s.min_angle_deg,
+            b.mean_ratio_min,
+            s.mean_ratio_min
+        )));
+        if mesh.node_cap_reached || !mesh.quality_target_met {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                tr("Quality target not fully met (node cap or sharp corners) — partial; raise Max nodes or lower the angle target."),
+            );
+        }
+        // 2D preview drawing.
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(420.0, 240.0), egui::Sense::hover());
+        let painter = ui.painter_at(rect);
+        painter.rect_stroke(
+            rect,
+            2.0,
+            egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color()),
+            egui::StrokeKind::Inside,
+        );
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in &mesh.points {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        let span = [(hi[0] - lo[0]).max(1e-12), (hi[1] - lo[1]).max(1e-12)];
+        let scale =
+            ((rect.width() - 16.0) as f64 / span[0]).min((rect.height() - 16.0) as f64 / span[1]);
+        let to_screen = |p: [f64; 2]| {
+            egui::pos2(
+                rect.left() + 8.0 + ((p[0] - lo[0]) * scale) as f32,
+                rect.bottom() - 8.0 - ((p[1] - lo[1]) * scale) as f32,
+            )
+        };
+        let stroke = egui::Stroke::new(0.7_f32, ui.visuals().weak_text_color());
+        for t in &mesh.tris {
+            for k in 0..3 {
+                painter.line_segment(
+                    [
+                        to_screen(mesh.points[t[k]]),
+                        to_screen(mesh.points[t[(k + 1) % 3]]),
+                    ],
+                    stroke,
+                );
+            }
+        }
+    }
+    ui.label(theme::small(tr(
+        "Free Delaunay triangles only (no quad paving); boundary nodes stay fixed during smoothing. Apply creates the plates as one undo step; settings are saved with the project.",
+    )));
+    preview
+}
+
+/// Adaptive body; returns `(refresh, refine, export_csv, select)`.
+fn adaptive_ui(
+    ui: &mut egui::Ui,
+    d: &mut SolidDraft,
+    app: &ViewportApp,
+) -> (bool, bool, bool, Option<SelectionState>) {
+    let (mut refresh, mut refine, mut export) = (false, false, false);
+    let mut select = None;
+    ui.label(theme::small(tr(
+        "Zienkiewicz-Zhu style indicator from the von Mises field (simplified recovery — a marking indicator, not an error bound; partial). Marked plates are refined conformingly (longest-edge bisection with closure, no hanging nodes); neighbours caught by the closure are subdivided too, marked quads are split into triangles first.",
+    )));
+    let def = FreeMeshSettings::default();
+    egui::Grid::new("solid_adaptive_settings")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.label(tr("Mark above fraction of max"));
+            ui.add(
+                egui::DragValue::new(&mut d.mesh_settings.adaptive_fraction)
+                    .range(0.0..=1.0)
+                    .speed(0.01)
+                    .max_decimals(3),
+            );
+            if reset_btn(
+                ui,
+                d.mesh_settings.adaptive_fraction != def.adaptive_fraction,
+            ) {
+                d.mesh_settings.adaptive_fraction = def.adaptive_fraction;
+            }
+            ui.end_row();
+            ui.label(tr("Report path"));
+            ui.add(egui::TextEdit::singleline(&mut d.report_path).desired_width(220.0));
+            ui.label("");
+            ui.end_row();
+        });
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(tr("Refresh")).clicked() {
+            refresh = true;
+        }
+        if ui.button(tr("Refine marked")).clicked() {
+            refine = true;
+        }
+        if ui.button(tr("Export CSV")).clicked() {
+            export = true;
+        }
+    });
+    if let Some(msg) = &d.message {
+        ui.label(theme::small(msg.clone()));
+    }
+    if app.project.analysis_status() != AnalysisStatus::Current {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            tr("Run the analysis to compute error indicators."),
+        );
+        return (refresh, refine, export, select);
+    }
+    if d.adaptive_rows.is_empty() {
+        ui.label(theme::small(tr(
+            "No plate results — run the analysis with plates in the model.",
+        )));
+        return (refresh, refine, export, select);
+    }
+    let marked = d.adaptive_rows.iter().filter(|r| r.marked).count();
+    ui.label(theme::small(trf!(
+        "{} plates, {} marked for refinement (click a row to select)",
+        "共 {} 个板单元，{} 个已标记加密（点击行选中）",
+        d.adaptive_rows.len(),
+        marked
+    )));
+    egui::ScrollArea::both()
+        .max_height(260.0)
+        .id_salt("solid_adaptive")
+        .show(ui, |ui| {
+            egui::Grid::new("solid_adaptive_g")
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in ["Plate", "Indicator", "von Mises (centroid)", "Marked"] {
+                        ui.strong(trs(h));
+                    }
+                    ui.end_row();
+                    for r in d.adaptive_rows.iter().take(200) {
+                        let selected = app.selected.contains_plate(PlateId(r.plate));
+                        if ui
+                            .selectable_label(selected, format!("{} {}", tr("Plate"), r.plate))
+                            .clicked()
+                        {
+                            select = Some(SelectionState::Plate(PlateId(r.plate)));
+                        }
+                        ui.label(format!("{:.5}", r.indicator));
+                        ui.label(fmt_num(r.centroid_von_mises));
+                        ui.label(if r.marked { tr("Yes") } else { tr("No") });
+                        ui.end_row();
+                    }
+                });
+        });
+    (refresh, refine, export, select)
+}
+
 /// Quality body; returns `(refresh, select)` requests for the caller.
 fn quality_ui(
     ui: &mut egui::Ui,
     d: &mut SolidDraft,
     app: &ViewportApp,
-) -> (bool, Option<SelectionState>) {
+) -> (bool, Option<SelectionState>, bool, bool, bool) {
     let mut refresh = false;
     let mut select = None;
-    ui.horizontal(|ui| {
+    let (mut optimize, mut export_md, mut export_csv) = (false, false, false);
+    ui.horizontal_wrapped(|ui| {
         if ui.button(tr("Refresh")).clicked() {
             refresh = true;
+        }
+        if ui.button(tr("Optimize triangle mesh")).clicked() {
+            optimize = true;
+        }
+        if ui.button(tr("Export report (Markdown)")).clicked() {
+            export_md = true;
+        }
+        if ui.button(tr("Export CSV")).clicked() {
+            export_csv = true;
         }
         ui.label(theme::small(tr(
             "Click a row to select the element in the viewport.",
@@ -1054,6 +1574,19 @@ fn quality_ui(
                     .range(-1.0..=1.0)
                     .speed(0.01),
             );
+            ui.label(tr("Min tri angle (deg)"));
+            ui.add(
+                egui::DragValue::new(&mut th.min_tri_angle_deg)
+                    .range(0.0..=60.0)
+                    .speed(0.5),
+            );
+            ui.end_row();
+            ui.label(tr("Min tri mean ratio"));
+            ui.add(
+                egui::DragValue::new(&mut th.min_tri_mean_ratio)
+                    .range(0.0..=1.0)
+                    .speed(0.01),
+            );
             if ui
                 .add_enabled(!th.is_default(), egui::Button::new(tr("Reset thresholds")))
                 .clicked()
@@ -1062,21 +1595,32 @@ fn quality_ui(
             }
             ui.end_row();
         });
+    egui::Grid::new("solid_quality_export")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label(tr("Report path"));
+            ui.add(egui::TextEdit::singleline(&mut d.report_path).desired_width(220.0));
+            ui.end_row();
+        });
+    if let Some(msg) = &d.message {
+        ui.label(theme::small(msg.clone()));
+    }
     if d.thresholds != before {
         refresh = true;
     }
     let Some(q) = &d.report else {
         ui.colored_label(ui.visuals().warn_fg_color, tr("No model loaded"));
-        return (refresh, select);
+        return (refresh, select, optimize, export_md, export_csv);
     };
-    if q.quad_total + q.hex_total + q.tet_total == 0 {
+    if q.quad_total + q.tri_total + q.hex_total + q.tet_total == 0 {
         ui.label(theme::small(tr(
-            "No plate or solid elements to check (triangle plates and wedges are counted only, not assessed).",
+            "No plate or solid elements to check (wedges are counted only, not assessed).",
         )));
-        return (refresh, select);
+        return (refresh, select, optimize, export_md, export_csv);
     }
     for (label, total, failing) in [
         ("Quad plates", q.quad_total, q.quad_failing),
+        ("Triangle plates", q.tri_total, q.tri_failing),
         ("Hex solids", q.hex_total, q.hex_failing),
         ("Tet solids", q.tet_total, q.tet_failing),
     ] {
@@ -1088,12 +1632,52 @@ fn quality_ui(
             failing
         )));
     }
-    ui.label(theme::small(tr(
-        "Thresholds are saved with the project. Triangle plates and wedges are counted only, not assessed (partial).",
+    ui.label(theme::small(trf!(
+        "Plate minimum angle: min {:.1}°, mean {:.1}°. Thresholds are saved with the project; wedges are counted only, not assessed (partial).",
+        "板最小角：最小 {:.1}°，平均 {:.1}°。阈值随项目保存；楔形体仅计数未评估（partial）。",
+        q.min_angle_deg,
+        q.mean_min_angle_deg
     )));
+    // Minimum-angle histogram (10° bins).
+    let max_bin = q.angle_histogram.iter().copied().max().unwrap_or(0).max(1);
+    ui.label(theme::small(tr("Minimum-angle histogram (deg)")));
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(420.0, 90.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let bin_w = rect.width() / 9.0;
+    for (i, &n) in q.angle_histogram.iter().enumerate() {
+        let h = (n as f32 / max_bin as f32) * (rect.height() - 22.0);
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(
+                rect.left() + i as f32 * bin_w + 2.0,
+                rect.bottom() - 16.0 - h,
+            ),
+            egui::vec2(bin_w - 4.0, h),
+        );
+        painter.rect_filled(bar, 1.0, ui.visuals().selection.bg_fill);
+        painter.text(
+            egui::pos2(
+                rect.left() + i as f32 * bin_w + bin_w / 2.0,
+                rect.bottom() - 14.0,
+            ),
+            egui::Align2::CENTER_TOP,
+            format!("{}", i * 10),
+            egui::FontId::proportional(10.0),
+            ui.visuals().weak_text_color(),
+        );
+        if n > 0 {
+            painter.text(
+                egui::pos2(bar.center().x, bar.top() - 2.0),
+                egui::Align2::CENTER_BOTTOM,
+                format!("{n}"),
+                egui::FontId::proportional(10.0),
+                ui.visuals().text_color(),
+            );
+        }
+    }
     let mut rows: Vec<_> = q
         .quad_worst
         .iter()
+        .chain(&q.tri_worst)
         .chain(&q.hex_worst)
         .chain(&q.tet_worst)
         .collect();
@@ -1124,6 +1708,7 @@ fn quality_ui(
                         "Skewness",
                         "Jacobian",
                         "Warpage",
+                        "Min angle (deg)",
                         "Valid",
                         "Threshold",
                     ] {
@@ -1132,20 +1717,24 @@ fn quality_ui(
                     ui.end_row();
                     for r in rows {
                         let text = format!("{} {}", trs(r.kind), r.id);
-                        let selected = match r.kind {
-                            "Plate" => app.selected.contains_plate(PlateId(r.id)),
-                            _ => app.selected.contains_solid(SolidId(r.id)),
+                        let is_plate = r.kind.starts_with("Plate");
+                        let selected = if is_plate {
+                            app.selected.contains_plate(PlateId(r.id))
+                        } else {
+                            app.selected.contains_solid(SolidId(r.id))
                         };
                         if ui.selectable_label(selected, text).clicked() {
-                            select = Some(match r.kind {
-                                "Plate" => SelectionState::Plate(PlateId(r.id)),
-                                _ => SelectionState::Solid(SolidId(r.id)),
+                            select = Some(if is_plate {
+                                SelectionState::Plate(PlateId(r.id))
+                            } else {
+                                SelectionState::Solid(SolidId(r.id))
                             });
                         }
                         ui.label(fmt(r.aspect));
                         ui.label(fmt(r.skewness));
                         ui.label(fmt(r.jacobian));
                         ui.label(fmt(r.warpage));
+                        ui.label(fmt(r.min_angle_deg));
                         if r.valid {
                             ui.label("OK");
                         } else {
@@ -1160,7 +1749,7 @@ fn quality_ui(
                     }
                 });
         });
-    (refresh, select)
+    (refresh, select, optimize, export_md, export_csv)
 }
 
 pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -1180,8 +1769,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let (mut apply, mut delete, mut close) = (false, false, false);
     let mut contour = app.solid_display.contour.is_some();
     let (mut refresh, mut select) = (false, None);
+    let (mut preview, mut optimize, mut export_md, mut export_csv) = (false, false, false, false);
+    let (mut adaptive_refresh, mut refine, mut adaptive_export) = (false, false, false);
     let id = egui::Id::unique(("nx_solid", d.tool.label()));
-    let read_only = matches!(d.tool, SolidTool::Results | SolidTool::Quality);
+    let read_only = matches!(
+        d.tool,
+        SolidTool::Results | SolidTool::Quality | SolidTool::Adaptive
+    );
     egui::Window::new(trs(d.tool.label()))
         .id(id)
         .collapsible(true)
@@ -1201,8 +1795,21 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 SolidTool::Properties => properties_ui(ui, &mut d, app),
                 SolidTool::Results => results_ui(ui, &mut d, app, &mut contour, units),
                 SolidTool::Quality => {
-                    let (r, s) = quality_ui(ui, &mut d, app);
+                    let (r, s, o, md, csv) = quality_ui(ui, &mut d, app);
                     refresh = r;
+                    select = s;
+                    optimize = o;
+                    export_md = md;
+                    export_csv = csv;
+                }
+                SolidTool::FreeMesh => {
+                    preview = free_mesh_ui(ui, &mut d, app, units);
+                }
+                SolidTool::Adaptive => {
+                    let (r, rf, ex, s) = adaptive_ui(ui, &mut d, app);
+                    adaptive_refresh = r;
+                    refine = rf;
+                    adaptive_export = ex;
                     select = s;
                 }
                 SolidTool::FreeFace => {}
@@ -1232,15 +1839,152 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if apply || delete {
         d.error = app.apply_solid_draft(&d, delete).err();
     }
+    if preview {
+        match free_mesh_input(&d).and_then(|input| {
+            structural_model::free_mesh::generate_free_mesh(&input, &d.mesh_settings)
+                .map_err(|e| e.to_string())
+        }) {
+            Ok(mesh) => {
+                d.preview = Some(mesh);
+                d.error = None;
+            }
+            Err(e) => d.error = Some(e),
+        }
+    }
+    if optimize {
+        let iterations = d.mesh_settings.smooth_iterations;
+        let mut outcome = None;
+        let ok = app.commit_prop(tr("Optimize triangle mesh").to_string(), |m| {
+            let report = m.optimize_triangle_plates(iterations)?;
+            outcome = Some(report);
+            Ok(())
+        });
+        if ok {
+            if let Some(r) = outcome {
+                d.message = Some(trf!(
+                    "Optimised {} triangle plates: {} flips, {} nodes moved; min angle {:.1}° → {:.1}°, mean ratio min {:.3} → {:.3}",
+                    "已优化 {} 个三角形板单元：{} 次翻边，移动 {} 个节点；最小角 {:.1}° → {:.1}°，平均比最小值 {:.3} → {:.3}",
+                    r.plates,
+                    r.flips,
+                    r.moved_nodes,
+                    r.before.min_angle_deg,
+                    r.after.min_angle_deg,
+                    r.before.mean_ratio_min,
+                    r.after.mean_ratio_min
+                ));
+            }
+            d.error = None;
+            refresh = true;
+        } else {
+            d.error = Some(tr("no triangle plates to optimise").to_string());
+        }
+    }
+    if refine {
+        let marked: Vec<u32> = d
+            .adaptive_rows
+            .iter()
+            .filter(|r| r.marked)
+            .map(|r| r.plate)
+            .collect();
+        if marked.is_empty() {
+            d.error = Some(tr("no plates marked for refinement").to_string());
+        } else {
+            let mut outcome = None;
+            let label = trf!(
+                "Adaptive refinement: {} marked plates",
+                "自适应加密：{} 个标记板单元",
+                marked.len()
+            );
+            let ok = app.commit_prop(label, |m| {
+                let report = m.refine_plates(&marked)?;
+                outcome = Some(report);
+                Ok(())
+            });
+            if ok {
+                if let Some(r) = outcome {
+                    d.message = Some(trf!(
+                        "Refined: {} plates removed, {} created, {} new nodes, {} edges split. Re-run the analysis.",
+                        "加密完成：删除 {} 个板单元，新建 {} 个，新增 {} 个节点，剖分 {} 条边。请重新运行分析。",
+                        r.removed_plates.len(),
+                        r.new_plates.len(),
+                        r.created_nodes.len(),
+                        r.split_edges
+                    ));
+                }
+                d.error = None;
+                d.adaptive_rows.clear();
+            } else {
+                d.error = Some(tr("refinement failed — see messages").to_string());
+            }
+        }
+    }
+    if export_md || export_csv {
+        let text = d.report.as_ref().map(|q| {
+            if export_md {
+                q.to_markdown()
+            } else {
+                q.to_csv()
+            }
+        });
+        match text {
+            Some(text) => match std::fs::write(&d.report_path, &text) {
+                Ok(()) => {
+                    d.message = Some(trf!(
+                        "Written {} ({} bytes)",
+                        "已写入 {}（{} 字节）",
+                        d.report_path,
+                        text.len()
+                    ));
+                    d.error = None;
+                }
+                Err(e) => {
+                    d.error = Some(trf!("write failed: {e}", "写入失败：{e}"));
+                }
+            },
+            None => d.error = Some(tr("No model loaded").to_string()),
+        }
+    }
+    if adaptive_export {
+        let mut text = String::from("plate,indicator,centroid_von_mises,marked\n");
+        for r in &d.adaptive_rows {
+            text.push_str(&format!(
+                "{},{:.8},{:.6},{}\n",
+                r.plate, r.indicator, r.centroid_von_mises, r.marked
+            ));
+        }
+        match std::fs::write(&d.report_path, &text) {
+            Ok(()) => {
+                d.message = Some(trf!(
+                    "Written {} ({} bytes)",
+                    "已写入 {}（{} 字节）",
+                    d.report_path,
+                    text.len()
+                ));
+                d.error = None;
+            }
+            Err(e) => {
+                d.error = Some(trf!("write failed: {e}", "写入失败：{e}"));
+            }
+        }
+    }
     if d.tool == SolidTool::Quality {
         // Persist edited thresholds with the project (dirty via the
         // views comparison; defaults are not written).
         app.snapview.named.mesh_quality = d.thresholds;
     }
+    if matches!(
+        d.tool,
+        SolidTool::FreeMesh | SolidTool::Adaptive | SolidTool::Quality
+    ) {
+        app.snapview.named.free_mesh = d.mesh_settings;
+    }
     if open && !close {
         app.solids_ui.draft = Some(d);
         if refresh {
             app.refresh_mesh_quality();
+        }
+        if adaptive_refresh {
+            app.refresh_adaptive();
         }
     }
 }
@@ -1281,6 +2025,85 @@ pub fn apply_demo(app: &mut ViewportApp) {
         };
         app.snapview.mark_views_saved();
         app.open_solid_tool(SolidTool::Quality);
+        return;
+    }
+    // NX_FREEMESH_DEMO=1: free mesh of a plate with a hole +
+    // refinement point, generated into the model, Auto-Mesh dialog
+    // open with the preview computed (mesh-deepening screenshot).
+    // NX_ADAPTIVE_DEMO=1: cantilever free mesh solved, Adaptive
+    // dialog open with marked root elements.
+    if std::env::var("NX_FREEMESH_DEMO").is_ok() || std::env::var("NX_ADAPTIVE_DEMO").is_ok() {
+        let adaptive = std::env::var("NX_ADAPTIVE_DEMO").is_ok();
+        let mut m = viewport_poc::edit_model::EditModel::new();
+        let input = if adaptive {
+            FreeMeshInput {
+                outer: vec![[0.0, 0.0], [3.0, 0.0], [3.0, 1.5], [0.0, 1.5]],
+                ..Default::default()
+            }
+        } else {
+            FreeMeshInput {
+                outer: vec![[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]],
+                holes: vec![vec![[1.5, 1.0], [2.5, 1.0], [2.5, 2.0], [1.5, 2.0]]],
+                refinement_points: vec![RefinementPoint {
+                    at: [0.5, 0.5],
+                    size: 0.15,
+                    radius: 1.2,
+                }],
+                ..Default::default()
+            }
+        };
+        let settings = FreeMeshSettings {
+            target_size: if adaptive { 0.4 } else { 0.45 },
+            ..Default::default()
+        };
+        let Ok((_, plates, mesh)) = m.generate_free_mesh_plates(
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            &input,
+            &settings,
+            0.1,
+            PlateKind::Thin,
+            None,
+        ) else {
+            return;
+        };
+        if adaptive {
+            for n in m.nodes().to_vec() {
+                if n.x.abs() < 1e-12 {
+                    let _ = m.set_support(n.id, viewport_poc::edit_model::SupportSpec::fixed());
+                }
+            }
+            let case = m.active_case().0;
+            let _ = m.edit_plates(|d| {
+                for &pid in &plates {
+                    d.pressures.push(viewport_poc::plate::PlatePressure {
+                        plate: pid,
+                        case,
+                        p: -20_000.0,
+                        dir: viewport_poc::plate::PressureDir::GlobalZ,
+                    });
+                }
+            });
+        }
+        app.project.load_model("Free mesh demo".into(), m);
+        app.history.clear();
+        app.rebuild_scene();
+        app.snapview.named.free_mesh = settings;
+        app.snapview.mark_views_saved();
+        if adaptive {
+            app.run_solve();
+            app.open_solid_tool(SolidTool::Adaptive);
+        } else {
+            app.open_solid_tool(SolidTool::FreeMesh);
+            if let Some(d) = app.solids_ui.draft.as_mut() {
+                d.holes_text = "1.5, 1\n2.5, 1\n2.5, 2\n1.5, 2".into();
+                d.refine_points_text = "0.5, 0.5, 0.15, 1.2".into();
+                d.preview = Some(mesh);
+            }
+        }
+        app.camera.set_view(viewport_poc::camera::StandardView::Iso);
+        app.demo_frame_left();
         return;
     }
     if std::env::var("NX_SOLID_DEMO").is_err() {
@@ -1383,6 +2206,14 @@ mod tests {
             "Solid (hex)",
             "Solid (tet)",
             "Quad plates",
+            "Triangle plates",
+            "Plate (tri)",
+            "Min angle (deg)",
+            "Indicator",
+            "von Mises (centroid)",
+            "Marked",
+            "Max nodes",
+            "Smooth iterations",
             "Hex solids",
             "Tet solids",
             "Element",
@@ -1574,6 +2405,50 @@ mod tests {
             .unwrap();
         assert!(q.hex_total >= 2);
         assert_eq!(q.quad_total, 2);
+    }
+
+    /// Mesh-deepening round: free-mesh generation applies undoably,
+    /// quality assesses the triangles, adaptive rows mark elements.
+    #[test]
+    fn free_mesh_apply_quality_and_adaptive() {
+        let mut app = test_app();
+        let mut m = viewport_poc::edit_model::EditModel::new();
+        m.add_node(0.0, 0.0, 0.0).unwrap();
+        app.project.load_model("t".into(), m);
+        app.open_solid_tool(SolidTool::FreeMesh);
+        let mut d = app.solids_ui.draft.clone().unwrap();
+        d.polygon_text = "0, 0\n3, 0\n3, 1.5\n0, 1.5".into();
+        d.mesh_settings.target_size = 0.5;
+        app.apply_solid_draft(&d, false).unwrap();
+        let plates = model(&app).plates().plates.len();
+        assert!(plates > 10, "plates {plates}");
+        assert!(
+            model(&app)
+                .plates()
+                .plates
+                .iter()
+                .all(|p| p.nodes.len() == 3)
+        );
+        app.do_undo();
+        assert!(model(&app).plates().plates.is_empty());
+        app.do_redo();
+        assert_eq!(model(&app).plates().plates.len(), plates);
+        // Quality dialog assesses triangles + histogram.
+        app.open_solid_tool(SolidTool::Quality);
+        let q = app
+            .solids_ui
+            .draft
+            .as_ref()
+            .unwrap()
+            .report
+            .clone()
+            .unwrap();
+        assert_eq!(q.tri_total, plates);
+        assert_eq!(q.angle_histogram.iter().sum::<usize>(), plates);
+        assert!(q.min_angle_deg > 10.0);
+        // Bad polygon text is an error, not a commit.
+        d.polygon_text = "0, 0\n1".into();
+        assert!(app.apply_solid_draft(&d, false).is_err());
     }
 
     /// Quick-wins round: the Quality dialog loads thresholds from the

@@ -168,6 +168,7 @@ impl ViewportApp {
             batch: Default::default(),
             checker_ui: Default::default(),
             about_open: false,
+            update: super::update::UpdateUi::new(settings.update.clone()),
             snapview: Default::default(),
             results_view: Default::default(),
             snap_prefs: settings.snap.sanitized(),
@@ -202,6 +203,7 @@ impl ViewportApp {
             snap: self.snap_prefs,
             capture_dir: (!self.capture.folder.trim().is_empty())
                 .then(|| self.capture.folder.clone()),
+            update: self.update.prefs.clone(),
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages.push(AppMessage::warning(trf!(

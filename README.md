@@ -4,10 +4,11 @@
 MIDAS Civil NX 的使用习惯（独立复刻，非 MIDAS 官方产品，与 MIDAS 无关）。
 中文界面为默认，可实时切换 English；单文件便携运行，无需安装运行时。
 
-> **状态**：0.5.0 首个公开发布版。命令注册表 521 项中 128 已实现、
-> 225 部分实现、168 占位。标注 **partial** 的规范系数为二手来源核对、
+> **状态**：0.5.0 首个公开发布版。命令注册表 525 项中 129 已实现、
+> 232 部分实现、164 占位。标注 **partial** 的规范系数为二手来源核对、
 > 均可在 GUI 中修改，**未经复核请勿用于正式工程设计**。详见
-> [CHANGELOG](CHANGELOG.md) 的已知限制。
+> [CHANGELOG](CHANGELOG.md) 的已知限制与
+> [用户手册](docs/README.md) / [partial 清单](docs/partial-清单.md)。
 
 ## 功能概览
 
@@ -27,11 +28,24 @@ MIDAS Civil NX 的使用习惯（独立复刻，非 MIDAS 官方产品，与 MID
 - **界面**：Ribbon + 命令面板，中英切换，wgpu 渲染（DX12/Vulkan/Metal）
   与 OpenGL 回退，深/浅主题。
 
+## 文档
+
+用户手册（中文）：[docs/README.md](docs/README.md)，含快速入门、建模、
+分析、桥梁、建筑设计、网格、导入导出与 [partial 清单](docs/partial-清单.md)。
+
 ## 使用
 
 从 [Releases](https://github.com/yandongqiang/section-properties/releases)
-下载便携 zip，解压后运行 `apus.exe`（Windows 10/11 64 位；已静态链接
-VC++ 运行时，干净机器可直接运行）。
+下载（Windows 10/11 64 位；已静态链接 VC++ 运行时，干净机器可直接运行）：
+
+- **安装包** `Apus-vX.Y.Z-setup.exe`（推荐）：当前用户安装、无需管理员权限，
+  装到 `%LOCALAPPDATA%\Programs\Apus`，带开始菜单快捷方式、可选桌面快捷方式，
+  并可把 `.saproject` 文件关联到雨燕 Apus（双击打开）；可在「设置 → 应用」
+  中卸载。
+- **便携 zip** `Apus-vX.Y.Z-windows-x64.zip`：解压后运行 `apus.exe`，
+  不写注册表，适合 U 盘/临时使用。
+
+两者附 `.sha256` 校验文件。
 
 ```
 apus.exe                  打开空白工程
@@ -39,6 +53,10 @@ apus.exe 模型.saproject    启动即打开该项目（把文件拖到 exe 上�
 apus.exe --version        打印版本
 apus.exe --help           打印用法
 ```
+
+更新提示：启动时每天至多一次向 GitHub 查询最新版本号，发现新版显示
+横幅并链接到下载页（不自动下载/安装）；可在 About 对话框关闭自动检查
+或手动检查。仅此一次 API 请求，无遥测。
 
 项目文件扩展名 `.saproject`。设置与日志保存在
 `%APPDATA%\section-properties\`（沿用开发期目录名，与旧版本兼容）；
@@ -83,8 +101,8 @@ bridges and buildings, with a MIDAS Civil NX-style workflow (an independent
 re-implementation, not affiliated with MIDAS). Chinese UI by default with a
 live English switch; single portable executable, no runtime install needed.
 
-Version 0.5.0 is the first public release: of 521 registered commands, 128
-are implemented, 225 partial and 168 placeholders. Coefficients labelled
+Version 0.5.0 is the first public release: of 525 registered commands, 129
+are implemented, 232 partial and 164 placeholders. Coefficients labelled
 **partial** come from secondary sources, are GUI-editable, and must be
 independently checked before use in real design work — see
 [CHANGELOG.md](CHANGELOG.md) for known limitations.
@@ -94,5 +112,8 @@ Download the portable zip from
 and run `apus.exe` (Windows 10/11 x64), or build from source with
 `cargo build --release -p viewport-poc` (Rust 1.85+, edition 2024).
 Project files use the `.saproject` extension; `apus <file.saproject>`
-opens a project at startup. MIT licensed; bundled font licences in
+opens a project at startup. The app checks GitHub once a day for a newer
+release and shows a banner linking to the download page (prompt only,
+never auto-downloads; toggle in the About dialog; no telemetry).
+MIT licensed; bundled font licences in
 [NOTICE](NOTICE).

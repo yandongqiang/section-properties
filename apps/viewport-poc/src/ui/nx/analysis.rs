@@ -19,6 +19,9 @@ use viewport_poc::analysis_round::{
     wind_storey_forces,
 };
 use viewport_poc::app_state::AppMessage;
+use viewport_poc::nonlinear::{
+    GapDef, HingeAssignDef, NonlinearSettings, nonlinear_csv, nonlinear_report,
+};
 
 use super::super::theme;
 use crate::ViewportApp;
@@ -34,17 +37,21 @@ pub enum AnalysisTool {
     AutoCombo,
     Lateral,
     VehicleLibrary,
+    /// Material/contact nonlinear: hinges, gap links, arc-length
+    /// (nonlinear-deepening round; ribbon + palette only).
+    Nonlinear,
 }
 
 impl AnalysisTool {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [AnalysisTool; 6] = [
+    pub const ALL: [AnalysisTool; 7] = [
         AnalysisTool::TimeHistory,
         AnalysisTool::Pushover,
         AnalysisTool::Harmonic,
         AnalysisTool::AutoCombo,
         AnalysisTool::Lateral,
         AnalysisTool::VehicleLibrary,
+        AnalysisTool::Nonlinear,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -55,6 +62,7 @@ impl AnalysisTool {
             AnalysisTool::AutoCombo => "Auto Load Combinations",
             AnalysisTool::Lateral => "Lateral Load Generator",
             AnalysisTool::VehicleLibrary => "Vehicle Library (HL-93/LM1/AS 5100)",
+            AnalysisTool::Nonlinear => "Nonlinear (Hinge/Gap/Arc-Length)",
         }
     }
 }
@@ -65,12 +73,16 @@ pub enum AnalysisRequest {
     TimeHistory(Option<(f64, Vec<f64>)>),
     Harmonic,
     Pushover,
+    Nonlinear,
 }
 
 pub struct AnalysisDraft {
     pub tool: AnalysisTool,
     pub data: AnalysisRoundData,
+    /// Nonlinear settings draft (persisted in `LoadsData::nonlinear`).
+    pub nl: NonlinearSettings,
     pub csv_path: String,
+    pub report_path: String,
     pub preview: Vec<GeneratedCombo>,
     pub vehicle_idx: usize,
     pub error: Option<String>,
@@ -94,8 +106,13 @@ impl ViewportApp {
         self.analysis_round.draft = Some(AnalysisDraft {
             tool,
             data: model.loads().analysis_round.clone(),
+            nl: model.loads().nonlinear.clone(),
             csv_path: std::env::temp_dir()
                 .join("analysis_result.csv")
+                .display()
+                .to_string(),
+            report_path: std::env::temp_dir()
+                .join("nonlinear_report.md")
                 .display()
                 .to_string(),
             preview: Vec::new(),
@@ -111,11 +128,15 @@ fn apply_settings(app: &mut ViewportApp, d: &AnalysisDraft) -> bool {
     let Some(mut model) = app.project.model.clone() else {
         return false;
     };
-    if model.loads().analysis_round == d.data {
+    if model.loads().analysis_round == d.data && model.loads().nonlinear == d.nl {
         return true;
     }
     let data = d.data.clone();
-    if let Err(e) = model.edit_loads(|loads| loads.analysis_round = data) {
+    let nl = d.nl.clone();
+    if let Err(e) = model.edit_loads(|loads| {
+        loads.analysis_round = data;
+        loads.nonlinear = nl;
+    }) {
         app.messages.push(AppMessage::error(e.message()));
         return false;
     }
@@ -228,8 +249,8 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         return;
     };
     let mut open = true;
-    let (mut run, mut apply, mut reset, mut close, mut export_csv) =
-        (false, false, false, false, false);
+    let (mut run, mut apply, mut reset, mut close, mut export_csv, mut export_report) =
+        (false, false, false, false, false, false);
     let (mut preview, mut apply_combos, mut gen_lateral, mut add_vehicle) =
         (false, false, false, false);
     let tool = d.tool;
@@ -248,12 +269,20 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let footer = |ui: &mut egui::Ui| {
         ui.horizontal_wrapped(|ui| {
             match tool {
-                AnalysisTool::TimeHistory | AnalysisTool::Pushover | AnalysisTool::Harmonic => {
+                AnalysisTool::TimeHistory
+                | AnalysisTool::Pushover
+                | AnalysisTool::Harmonic
+                | AnalysisTool::Nonlinear => {
                     if ui.button(tr("Run (background)")).clicked() {
                         run = true;
                     }
                     if ui.button(tr("Export CSV")).clicked() {
                         export_csv = true;
+                    }
+                    if tool == AnalysisTool::Nonlinear
+                        && ui.button(tr("Export report (Markdown)")).clicked()
+                    {
+                        export_report = true;
                     }
                 }
                 AnalysisTool::AutoCombo => {
@@ -459,6 +488,263 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         }
                     }
                 }
+                AnalysisTool::Nonlinear => {
+                    ui.label(theme::small(tr(
+                        "Material/contact nonlinear frame analysis: concentrated plastic hinges with a softening backbone, compression-/tension-only gap links with simplified friction, load / displacement / cylindrical arc-length control, optional construction-stage carry-over. The pattern is a whole load case scaled by λ (member loads lumped to equivalent nodal loads); the gravity case acts in full. Frame members only, small-displacement stiffness, no hysteresis — backbone defaults are partial, every value editable.",
+                    )));
+                    let s = &mut d.nl;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Control"));
+                        ui.radio_value(&mut s.control, 0, tr("Load control"));
+                        ui.radio_value(&mut s.control, 1, tr("Displacement control"));
+                        ui.radio_value(&mut s.control, 2, tr("Arc-length"));
+                    });
+                    theme::form_row(ui, lw, tr("Pattern case (×λ)"), |ui| {
+                        egui::ComboBox::from_id_salt("nl_pattern")
+                            .selected_text(
+                                cases
+                                    .iter()
+                                    .find(|(id, _)| *id == s.pattern_case)
+                                    .map(|(_, n)| n.clone())
+                                    .unwrap_or_else(|| tr("First case").to_string()),
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut s.pattern_case, u32::MAX, tr("First case"));
+                                for (id, name) in &cases {
+                                    ui.selectable_value(&mut s.pattern_case, *id, name);
+                                }
+                            });
+                    });
+                    theme::form_row(ui, lw, tr("Gravity case"), |ui| {
+                        egui::ComboBox::from_id_salt("nl_gravity")
+                            .selected_text(
+                                cases
+                                    .iter()
+                                    .find(|(id, _)| *id == s.gravity_case)
+                                    .map(|(_, n)| n.clone())
+                                    .unwrap_or_else(|| tr("None").to_string()),
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut s.gravity_case, u32::MAX, tr("None"));
+                                for (id, name) in &cases {
+                                    ui.selectable_value(&mut s.gravity_case, *id, name);
+                                }
+                            });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Control direction"));
+                        for (v, l) in [(0u8, "X"), (1, "Y"), (2, "Z")] {
+                            ui.radio_value(&mut s.control_dir, v, l);
+                        }
+                    });
+                    int(ui, lw, "Control node (0 = top)", &mut s.control_node, 0..=1_000_000);
+                    num(ui, lw, "Target displacement (m)", &mut s.target_disp, -10.0..=10.0);
+                    num(ui, lw, "Target λ (load control)", &mut s.target_lambda, -100.0..=100.0);
+                    int(ui, lw, "Steps", &mut s.steps, 1..=2000);
+                    int(ui, lw, "Max iterations / step", &mut s.max_iterations, 1..=1000);
+                    theme::form_row(ui, lw, tr("Tolerance"), |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut s.tolerance)
+                                .range(1.0e-12..=1.0e-2)
+                                .speed(1.0e-9)
+                                .custom_formatter(|v, _| format!("{v:.1e}")),
+                        );
+                    });
+                    num(ui, lw, "Arc-length ψ (0 = auto)", &mut s.arc_length_scale, 0.0..=1.0e6);
+                    if s.control == 2 {
+                        ui.label(theme::small(tr(
+                            "Arc-length takes the set number of increments of ds in the displacement norm; the final displacement may differ from the target.",
+                        )));
+                    }
+                    ui.separator();
+                    ui.label(theme::small(tr("Hinge backbone (partial defaults)")));
+                    num(ui, lw, "Yield moment My (kN·m)", &mut s.my_knm, 0.1..=1.0e7);
+                    num(ui, lw, "Ultimate moment Mu (kN·m, 0 = 1.1My)", &mut s.mu_knm, 0.0..=1.0e7);
+                    num(ui, lw, "θy (rad)", &mut s.theta_y, 0.0001..=0.2);
+                    num(ui, lw, "θu (rad)", &mut s.theta_u, 0.0001..=0.5);
+                    num(ui, lw, "Residual ratio (1 = plateau)", &mut s.residual_ratio, 0.0..=1.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tr("Hinge assignment"));
+                        ui.radio_value(&mut s.hinge_mode, 0, tr("All member ends"));
+                        ui.radio_value(&mut s.hinge_mode, 1, tr("Selected members"));
+                    });
+                    if s.hinge_mode == 1 {
+                        let mut remove_hinge: Option<usize> = None;
+                        for (i, a) in s.assignments.iter_mut().enumerate() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(tr("Member"));
+                                ui.add(egui::DragValue::new(&mut a.member_id).range(0..=1_000_000));
+                                ui.label(tr("End"));
+                                ui.radio_value(&mut a.end, 0, "i");
+                                ui.radio_value(&mut a.end, 1, "j");
+                                ui.label(tr("Axis"));
+                                ui.radio_value(&mut a.axis, 1, "y");
+                                ui.radio_value(&mut a.axis, 2, "z");
+                                ui.label(tr("My override (kN·m, 0 = default)"));
+                                ui.add(
+                                    egui::DragValue::new(&mut a.my_knm)
+                                        .range(0.0..=1.0e7)
+                                        .speed(1.0),
+                                );
+                                if ui.button(tr("Remove")).clicked() {
+                                    remove_hinge = Some(i);
+                                }
+                            });
+                        }
+                        if let Some(i) = remove_hinge {
+                            s.assignments.remove(i);
+                        }
+                        if ui.button(tr("Add hinge assignment")).clicked() {
+                            s.assignments.push(HingeAssignDef::default());
+                        }
+                    }
+                    ui.separator();
+                    ui.label(theme::small(tr("Gap links (contact / slack ties)")));
+                    let mut remove_gap: Option<usize> = None;
+                    for (i, g) in s.gaps.iter_mut().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(tr("Node i"));
+                            ui.add(egui::DragValue::new(&mut g.node_i).range(0..=1_000_000));
+                            ui.label(tr("Node j"));
+                            ui.add(egui::DragValue::new(&mut g.node_j).range(0..=1_000_000));
+                            ui.radio_value(&mut g.kind, 0, tr("Compression-only"));
+                            ui.radio_value(&mut g.kind, 1, tr("Tension-only"));
+                            if ui.button(tr("Remove")).clicked() {
+                                remove_gap = Some(i);
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(tr("Closure dir"));
+                            for (k, l) in [(0usize, "x"), (1, "y"), (2, "z")] {
+                                ui.label(l);
+                                ui.add(
+                                    egui::DragValue::new(&mut g.dir[k])
+                                        .range(-1.0..=1.0)
+                                        .speed(0.05),
+                                );
+                            }
+                            ui.label(tr("k (kN/m)"));
+                            ui.add(
+                                egui::DragValue::new(&mut g.stiffness_kn_m)
+                                    .range(1.0..=1.0e9)
+                                    .speed(100.0),
+                            );
+                            ui.label(tr("Gap (mm)"));
+                            ui.add(
+                                egui::DragValue::new(&mut g.gap_mm)
+                                    .range(0.0..=1.0e5)
+                                    .speed(0.1),
+                            );
+                            ui.label(tr("Friction μ"));
+                            ui.add(
+                                egui::DragValue::new(&mut g.friction_mu)
+                                    .range(0.0..=2.0)
+                                    .speed(0.01),
+                            );
+                        });
+                    }
+                    if let Some(i) = remove_gap {
+                        s.gaps.remove(i);
+                    }
+                    if ui.button(tr("Add gap link")).clicked() {
+                        s.gaps.push(GapDef::default());
+                    }
+                    ui.separator();
+                    ui.checkbox(
+                        &mut s.stage_mode,
+                        tr("Construction-stage carry-over (stage cases in order)"),
+                    );
+                    if s.stage_mode {
+                        let mut remove_stage: Option<usize> = None;
+                        for (i, cid) in s.stage_cases.iter_mut().enumerate() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(trf!("Stage {}", "阶段 {}", i + 1));
+                                egui::ComboBox::from_id_salt(("nl_stage", i))
+                                    .selected_text(
+                                        cases
+                                            .iter()
+                                            .find(|(id, _)| id == cid)
+                                            .map(|(_, n)| n.clone())
+                                            .unwrap_or_else(|| tr("None").to_string()),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        for (id, name) in &cases {
+                                            ui.selectable_value(cid, *id, name);
+                                        }
+                                    });
+                                if ui.button(tr("Remove")).clicked() {
+                                    remove_stage = Some(i);
+                                }
+                            });
+                        }
+                        if let Some(i) = remove_stage {
+                            s.stage_cases.remove(i);
+                        }
+                        if ui.button(tr("Add stage case")).clicked() {
+                            s.stage_cases.push(cases.first().map(|(id, _)| *id).unwrap_or(0));
+                        }
+                        ui.label(theme::small(tr(
+                            "Stage pattern/gravity are stage totals; λ is the factor on each new stage pattern (partial).",
+                        )));
+                    }
+                    if let Some(AnalysisRoundOutput::Nonlinear { output: out }) = &output {
+                        plot(ui, &out.curve, None, None, "Δ (m)", "λ");
+                        ui.label(theme::small(out.summary()));
+                        ui.label(theme::small(trf!(
+                            "Converged steps {}, iterations {}, gap switches {}",
+                            "收敛步 {}，迭代 {}，间隙开合切换 {}",
+                            out.converged_steps,
+                            out.iterations_total,
+                            out.gap_switches
+                        )));
+                        for st in &out.stages {
+                            ui.label(theme::small(trf!(
+                                "stage {}: final λ = {:.3}, Δ = {:.3} m{}",
+                                "阶段 {}：最终 λ = {:.3}，Δ = {:.3} m{}",
+                                st.case_name,
+                                st.final_lambda,
+                                st.final_disp,
+                                if st.mechanism { tr(" (mechanism)") } else { "" }
+                            )));
+                        }
+                        ui.label(theme::small(tr("Hinge status")));
+                        for h in &out.hinges {
+                            ui.label(theme::small(trf!(
+                                "member {} end {} axis {}: θ = {:.5} rad, M = {:.1} kN·m, {}",
+                                "单元 {} 端 {} 轴 {}：θ = {:.5} rad，M = {:.1} kN·m，{}",
+                                h.member_id,
+                                h.end,
+                                h.axis,
+                                h.theta,
+                                h.moment_knm,
+                                tr(h.state)
+                            )));
+                        }
+                        if !out.gaps.is_empty() {
+                            ui.label(theme::small(tr("Gap status")));
+                            for g in &out.gaps {
+                                ui.label(theme::small(trf!(
+                                    "nodes {}–{} {}: {}, F = {:.1} kN, closure = {:.2} mm, friction = {:.1} kN",
+                                    "节点 {}–{} {}：{}，F = {:.1} kN，闭合 = {:.2} mm，摩擦 = {:.1} kN",
+                                    g.node_i,
+                                    g.node_j,
+                                    if g.kind == 1 {
+                                        tr("tension-only")
+                                    } else {
+                                        tr("compression-only")
+                                    },
+                                    if g.active { tr("active") } else { tr("inactive") },
+                                    g.force_kn,
+                                    g.closure_mm,
+                                    g.friction_kn
+                                )));
+                            }
+                        }
+                        for w in &out.warnings {
+                            ui.colored_label(ui.visuals().warn_fg_color, w);
+                        }
+                    }
+                }
                 AnalysisTool::AutoCombo => {
                     ui.label(theme::small(tr(
                         "Code load combinations from typed load cases (type guessed from the name, editable below). Factors are partial / verified-secondary defaults, all editable. Preview first; generation skips existing names and is one undo step.",
@@ -598,10 +884,18 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             if matches!(
                 d.tool,
-                AnalysisTool::TimeHistory | AnalysisTool::Pushover | AnalysisTool::Harmonic
+                AnalysisTool::TimeHistory
+                    | AnalysisTool::Pushover
+                    | AnalysisTool::Harmonic
+                    | AnalysisTool::Nonlinear
             ) {
                 theme::form_row(ui, lw, tr("CSV path"), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut d.csv_path).desired_width(380.0));
+                });
+            }
+            if d.tool == AnalysisTool::Nonlinear {
+                theme::form_row(ui, lw, tr("Report path"), |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut d.report_path).desired_width(380.0));
                 });
             }
             if let Some(m) = &d.message {
@@ -615,7 +909,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     );
 
     if reset {
-        d.data = AnalysisRoundData::default();
+        if d.tool == AnalysisTool::Nonlinear {
+            d.nl = NonlinearSettings::default();
+        } else {
+            d.data = AnalysisRoundData::default();
+        }
         d.preview.clear();
     }
     if apply && apply_settings(app, &d) {
@@ -689,6 +987,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 Some(harmonic_csv(result, *node, *dir))
             }
             Some((_, AnalysisRoundOutput::Pushover { result, .. })) => Some(pushover_csv(result)),
+            Some((_, AnalysisRoundOutput::Nonlinear { output })) => Some(nonlinear_csv(output)),
             None => None,
         };
         match text {
@@ -698,6 +997,31 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         "Written {} ({} bytes)",
                         "已写入 {}（{} 字节）",
                         d.csv_path,
+                        text.len()
+                    ));
+                    d.error = None;
+                }
+                Err(e) => d.error = Some(trf!("write failed: {e}", "写入失败：{e}")),
+            },
+            None => {
+                d.error = Some(tr("No analysis result — run the analysis").to_string());
+            }
+        }
+    }
+    if export_report {
+        let text = match &app.analysis_round.output {
+            Some((_, AnalysisRoundOutput::Nonlinear { output })) => {
+                Some(nonlinear_report(&output.settings, output))
+            }
+            _ => None,
+        };
+        match text {
+            Some(text) => match std::fs::write(&d.report_path, &text) {
+                Ok(()) => {
+                    d.message = Some(trf!(
+                        "Written {} ({} bytes)",
+                        "已写入 {}（{} 字节）",
+                        d.report_path,
                         text.len()
                     ));
                     d.error = None;
@@ -732,6 +1056,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             }
             AnalysisTool::Harmonic => Some(AnalysisRequest::Harmonic),
             AnalysisTool::Pushover => Some(AnalysisRequest::Pushover),
+            AnalysisTool::Nonlinear => Some(AnalysisRequest::Nonlinear),
             _ => None,
         };
         if let Some(req) = request {
@@ -749,13 +1074,30 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
 }
 
-/// `NX_ANALYSIS_DEMO=th|push|harm|combo|lat|veh` (debug builds only)
-/// stages a screenshot on the portal frame.
+/// `NX_ANALYSIS_DEMO=th|push|harm|combo|lat|veh|nl` (debug builds only)
+/// stages a screenshot on the portal frame (`nl` uses the nonlinear demo
+/// preset and pre-runs it so the curve/status tables show).
 #[cfg(debug_assertions)]
 pub(crate) fn apply_demo(app: &mut ViewportApp) {
     let Ok(scenario) = std::env::var("NX_ANALYSIS_DEMO") else {
         return;
     };
+    if scenario == "nl" {
+        app.load_preset(crate::model::PresetModel::NonlinearDemo);
+        app.open_analysis_tool(AnalysisTool::Nonlinear);
+        app.analysis_round.pin_right = true;
+        if let Some(model) = app.project.model.as_ref()
+            && let Ok(out) = viewport_poc::nonlinear::run_nonlinear(model)
+        {
+            app.analysis_round.output = Some((
+                model.revision(),
+                AnalysisRoundOutput::Nonlinear {
+                    output: Box::new(out),
+                },
+            ));
+        }
+        return;
+    }
     app.load_preset(crate::model::PresetModel::Portal);
     let tool = match scenario.as_str() {
         "push" => AnalysisTool::Pushover,

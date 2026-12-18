@@ -23,6 +23,7 @@ use structural_analysis::{
 
 use crate::edit_model::{ComboTerm, EditModel, LoadCaseId, NodalLoadSpec, NodeId};
 use crate::moving::{Vehicle, VehicleKind};
+use crate::nonlinear::NonlinearOutput;
 use nx_i18n::trf;
 
 // ---------------------------------------------------------------------------
@@ -442,6 +443,9 @@ pub enum AnalysisRoundOutput {
         node: usize,
         dir: usize,
     },
+    Nonlinear {
+        output: Box<NonlinearOutput>,
+    },
     Pushover {
         result: Box<PushoverResult>,
         /// Capacity spectrum (Sd m, Sa g) and performance point.
@@ -476,6 +480,7 @@ impl AnalysisRoundOutput {
                     .map(|f| format!("{f:.2}"))
                     .collect::<Vec<_>>()
             ),
+            AnalysisRoundOutput::Nonlinear { output } => output.summary(),
             AnalysisRoundOutput::Pushover {
                 result,
                 performance,

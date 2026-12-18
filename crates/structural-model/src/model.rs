@@ -25,6 +25,9 @@ pub enum PresetModel {
     /// Bridge-design demo (round 4 bridge: fatigue / stiffeners /
     /// deck crack / bearings on the composite girder).
     BridgeDesign,
+    /// Nonlinear demo portal (softening hinges + slack gap tie,
+    /// nonlinear-deepening round).
+    NonlinearDemo,
 }
 
 impl PresetModel {
@@ -41,6 +44,7 @@ impl PresetModel {
             PresetModel::StoreyFrame,
             PresetModel::BuildingDesign,
             PresetModel::BridgeDesign,
+            PresetModel::NonlinearDemo,
         ]
     }
 
@@ -57,6 +61,7 @@ impl PresetModel {
             PresetModel::StoreyFrame => "Storey Frame Demo",
             PresetModel::BuildingDesign => "Building Design Demo",
             PresetModel::BridgeDesign => "Bridge Design Demo",
+            PresetModel::NonlinearDemo => "Nonlinear Demo",
         }
     }
 
@@ -74,7 +79,8 @@ impl PresetModel {
             | PresetModel::SeismicFrame
             | PresetModel::StoreyFrame
             | PresetModel::BuildingDesign
-            | PresetModel::BridgeDesign => self
+            | PresetModel::BridgeDesign
+            | PresetModel::NonlinearDemo => self
                 .build_edit()
                 .to_frame_model()
                 .expect("demo preset converts to a frame model"),
@@ -94,6 +100,7 @@ impl PresetModel {
             PresetModel::StoreyFrame => crate::storey::storey_demo(),
             PresetModel::BuildingDesign => crate::building_design::building_demo_model(),
             PresetModel::BridgeDesign => crate::bridge_design::bridge_design_demo(),
+            PresetModel::NonlinearDemo => crate::nonlinear::nonlinear_demo(),
         }
     }
 }

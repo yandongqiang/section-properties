@@ -219,7 +219,11 @@ impl EditModel {
         Ok(())
     }
 
-    fn node_ids_at(&mut self, pts: &[[f64; 3]], created: &mut Vec<NodeId>) -> Vec<NodeId> {
+    pub(super) fn node_ids_at(
+        &mut self,
+        pts: &[[f64; 3]],
+        created: &mut Vec<NodeId>,
+    ) -> Vec<NodeId> {
         pts.iter()
             .map(|p| {
                 let before = self.nodes.len();
@@ -526,8 +530,9 @@ impl EditModel {
                 .map(|n| [n.x, n.y, n.z])
                 .unwrap_or([0.0; 3])
         };
-        // Plates (quads assessed; triangles by edge ratio via tet path is
-        // not meaningful, so tri plates are counted only).
+        // Plates: quads and triangles both assessed (mesh-deepening
+        // round; triangles were previously counted only). Wedges
+        // remain counted only (partial).
         let mut nodes: Vec<[f64; 3]> = Vec::new();
         let mut index: HashMap<u32, usize> = HashMap::new();
         let mut idx = |id: u32, nodes: &mut Vec<[f64; 3]>| {
@@ -538,6 +543,8 @@ impl EditModel {
         };
         let mut quads: Vec<[usize; 4]> = Vec::new();
         let mut quad_ids: Vec<u32> = Vec::new();
+        let mut tris: Vec<[usize; 3]> = Vec::new();
+        let mut tri_ids: Vec<u32> = Vec::new();
         for p in &self.plates().plates {
             if p.nodes.len() == 4 {
                 quads.push([
@@ -547,8 +554,51 @@ impl EditModel {
                     idx(p.nodes[3], &mut nodes),
                 ]);
                 quad_ids.push(p.id);
+            } else if p.nodes.len() == 3 {
+                tris.push([
+                    idx(p.nodes[0], &mut nodes),
+                    idx(p.nodes[1], &mut nodes),
+                    idx(p.nodes[2], &mut nodes),
+                ]);
+                tri_ids.push(p.id);
             }
         }
+        // Minimum-angle histogram over all plates (9 bins of 10°).
+        let mut angle_histogram = [0usize; 9];
+        let mut min_angle_deg = f64::INFINITY;
+        let mut angle_sum = 0.0;
+        let mut angle_count = 0usize;
+        if let Ok(all) = mesh_gen::assess_quads(&nodes, &quads) {
+            for q in &all {
+                let a = q
+                    .corner_angles_deg
+                    .iter()
+                    .copied()
+                    .fold(f64::INFINITY, f64::min);
+                angle_histogram[((a / 10.0).floor() as usize).min(8)] += 1;
+                min_angle_deg = min_angle_deg.min(a);
+                angle_sum += a;
+                angle_count += 1;
+            }
+        }
+        if let Ok(all) = mesh_gen::assess_triangles(&nodes, &tris) {
+            for q in &all {
+                let a = q.min_angle_deg;
+                angle_histogram[((a / 10.0).floor() as usize).min(8)] += 1;
+                min_angle_deg = min_angle_deg.min(a);
+                angle_sum += a;
+                angle_count += 1;
+            }
+        }
+        let tr_report = mesh_gen::tri_quality_report(&nodes, &tris, th, worst).unwrap_or(
+            mesh_gen::QualityReport {
+                thresholds: th,
+                total_elements: 0,
+                valid_elements: 0,
+                failing_elements: 0,
+                worst: Vec::new(),
+            },
+        );
         let qr = mesh_gen::quad_quality_report(&nodes, &quads, th, worst).unwrap_or(
             mesh_gen::QualityReport {
                 thresholds: th,
@@ -615,10 +665,39 @@ impl EditModel {
                     skewness: q.skewness,
                     jacobian: q.min_normalized_jacobian,
                     warpage: q.warpage_ratio,
+                    min_angle_deg: q
+                        .corner_angles_deg
+                        .iter()
+                        .copied()
+                        .fold(f64::INFINITY, f64::min),
                     valid: q.valid,
                     failing: q.fails(&th),
                 })
                 .collect(),
+            tri_total: tr_report.total_elements,
+            tri_failing: tr_report.failing_elements,
+            tri_worst: tr_report
+                .worst
+                .iter()
+                .map(|q| QualityRow {
+                    kind: "Plate (tri)",
+                    id: tri_ids[q.element],
+                    aspect: q.aspect_ratio,
+                    skewness: f64::NAN,
+                    jacobian: q.mean_ratio,
+                    warpage: f64::NAN,
+                    min_angle_deg: q.min_angle_deg,
+                    valid: q.valid,
+                    failing: q.fails(&th),
+                })
+                .collect(),
+            angle_histogram,
+            min_angle_deg: if angle_count > 0 { min_angle_deg } else { 0.0 },
+            mean_min_angle_deg: if angle_count > 0 {
+                angle_sum / angle_count as f64
+            } else {
+                0.0
+            },
             hex_total: hr.total_elements,
             hex_failing: hr.failing_elements,
             hex_worst: hr
@@ -631,6 +710,7 @@ impl EditModel {
                     skewness: f64::NAN,
                     jacobian: q.min_scaled_jacobian,
                     warpage: q.warped_face_ratio,
+                    min_angle_deg: f64::NAN,
                     valid: q.valid,
                     failing: q.fails(&th),
                 })
@@ -647,6 +727,7 @@ impl EditModel {
                     skewness: f64::NAN,
                     jacobian: f64::NAN,
                     warpage: f64::NAN,
+                    min_angle_deg: f64::NAN,
                     valid: q.valid,
                     failing: q.fails(&th),
                 })
@@ -662,8 +743,12 @@ pub struct QualityRow {
     pub id: u32,
     pub aspect: f64,
     pub skewness: f64,
+    /// Quad normalised Jacobian / hex scaled Jacobian; for triangle
+    /// plates the mean-ratio quality (mesh-deepening round).
     pub jacobian: f64,
     pub warpage: f64,
+    /// Minimum corner angle in degrees (plates; `NaN` for solids).
+    pub min_angle_deg: f64,
     pub valid: bool,
     /// Invalid or violating the report's thresholds (the dialog's
     /// edited values, not necessarily the defaults).
@@ -678,12 +763,127 @@ pub struct ModelMeshQuality {
     pub quad_total: usize,
     pub quad_failing: usize,
     pub quad_worst: Vec<QualityRow>,
+    /// Triangle plates, assessed since the mesh-deepening round
+    /// (aspect / minimum angle / mean ratio).
+    pub tri_total: usize,
+    pub tri_failing: usize,
+    pub tri_worst: Vec<QualityRow>,
+    /// Minimum-corner-angle histogram over all plates: 9 bins of
+    /// 10° (`[0,10), …, [80,90]`).
+    pub angle_histogram: [usize; 9],
+    /// Smallest / mean plate minimum corner angle (degrees).
+    pub min_angle_deg: f64,
+    pub mean_min_angle_deg: f64,
     pub hex_total: usize,
     pub hex_failing: usize,
     pub hex_worst: Vec<QualityRow>,
     pub tet_total: usize,
     pub tet_failing: usize,
     pub tet_worst: Vec<QualityRow>,
+}
+
+impl ModelMeshQuality {
+    fn all_rows(&self) -> Vec<&QualityRow> {
+        self.quad_worst
+            .iter()
+            .chain(&self.tri_worst)
+            .chain(&self.hex_worst)
+            .chain(&self.tet_worst)
+            .collect()
+    }
+
+    /// Markdown quality report (mesh-deepening round): counts,
+    /// thresholds, minimum-angle histogram and the worst-element
+    /// table. Bilingual headings, numbers language-independent.
+    pub fn to_markdown(&self) -> String {
+        let th = &self.thresholds;
+        let mut s = String::new();
+        s.push_str("# Mesh quality report / 网格质量报告\n\n");
+        s.push_str(&format!(
+            "- Quad plates / 四边形板: {} ({} failing / 不合格)\n- Triangle plates / 三角形板: {} ({} failing)\n- Hex solids / 六面体: {} ({} failing)\n- Tet solids / 四面体: {} ({} failing)\n",
+            self.quad_total,
+            self.quad_failing,
+            self.tri_total,
+            self.tri_failing,
+            self.hex_total,
+            self.hex_failing,
+            self.tet_total,
+            self.tet_failing
+        ));
+        s.push_str(&format!(
+            "- Plate minimum angle / 板最小角: min {:.2}°, mean {:.2}°\n",
+            self.min_angle_deg, self.mean_min_angle_deg
+        ));
+        s.push_str(&format!(
+            "- Thresholds / 阈值: aspect ≤ {:.3}, quad skewness ≤ {:.3}, warpage ≤ {:.3}, quad Jacobian ≥ {:.3}, hex Jacobian ≥ {:.3}, tri angle ≥ {:.2}°, tri mean ratio ≥ {:.3}\n\n",
+            th.max_aspect_ratio,
+            th.max_skewness,
+            th.max_warpage_ratio,
+            th.min_normalized_jacobian,
+            th.min_scaled_jacobian,
+            th.min_tri_angle_deg,
+            th.min_tri_mean_ratio
+        ));
+        s.push_str(
+            "## Minimum-angle histogram / 最小角直方图\n\n| Bin (deg) | Plates |\n|---|---|\n",
+        );
+        for (i, n) in self.angle_histogram.iter().enumerate() {
+            s.push_str(&format!("| {}–{} | {} |\n", i * 10, i * 10 + 10, n));
+        }
+        s.push_str("\n## Worst elements / 最差单元\n\n| Element | Aspect | Skewness | Jacobian / mean ratio | Warpage | Min angle (deg) | Valid | Failing |\n|---|---|---|---|---|---|---|---|\n");
+        let fmt = |v: f64| {
+            if v.is_finite() {
+                format!("{v:.4}")
+            } else {
+                "—".to_string()
+            }
+        };
+        for r in self.all_rows() {
+            s.push_str(&format!(
+                "| {} {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                r.kind,
+                r.id,
+                fmt(r.aspect),
+                fmt(r.skewness),
+                fmt(r.jacobian),
+                fmt(r.warpage),
+                fmt(r.min_angle_deg),
+                if r.valid { "OK" } else { "NG" },
+                if r.failing { "NG" } else { "OK" }
+            ));
+        }
+        s.push_str("\nWedge solids are counted only, not assessed (partial). / 楔形体仅计数未评估（partial）。\n");
+        s
+    }
+
+    /// CSV of the worst-element rows.
+    pub fn to_csv(&self) -> String {
+        let mut s = String::from(
+            "kind,id,aspect,skewness,jacobian_or_mean_ratio,warpage,min_angle_deg,valid,failing\n",
+        );
+        let fmt = |v: f64| {
+            if v.is_finite() {
+                format!("{v:.6}")
+            } else {
+                String::new()
+            }
+        };
+        for r in self.all_rows() {
+            s.push_str(&format!(
+                "{},{},{},{},{},{},{},{},{}\n",
+                r.kind,
+                r.id,
+                fmt(r.aspect),
+                fmt(r.skewness),
+                fmt(r.jacobian),
+                fmt(r.warpage),
+                fmt(r.min_angle_deg),
+                r.valid,
+                r.failing
+            ));
+        }
+        s
+    }
 }
 
 #[cfg(test)]

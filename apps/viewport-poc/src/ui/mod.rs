@@ -41,6 +41,7 @@ pub mod sweep;
 pub mod theme;
 pub mod titlebar;
 pub mod tree;
+pub mod update;
 pub mod view_options;
 pub mod viewport;
 pub mod vtable;

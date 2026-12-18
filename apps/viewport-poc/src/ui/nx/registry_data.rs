@@ -91,6 +91,11 @@ pub const FILE_MENU: NxTab = tab(
                         C::LoadPreset(PresetModel::BridgeDesign),
                     )
                     .note("extra (not a Civil NX command): composite girder with fatigue / stiffener / deck crack / bearing assignments, design-ready"),
+                    done(
+                        "Sample: Nonlinear Demo",
+                        C::LoadPreset(PresetModel::NonlinearDemo),
+                    )
+                    .note("extra (not a Civil NX command): portal frame with softening hinges and a slack gap tie, nonlinear settings preset"),
                     done("Exit", C::Exit).note("extra (not a Civil NX command)"),
                 ],
             ),
@@ -409,16 +414,18 @@ pub const TABS: &[NxTab] = &[
                     panel(
                         "Mesh",
                         &[
-                            part("Auto-Mesh Planar Area", C::Solid(So::AreaMesh), 9, "structured map-mesh of a 4-node area into quad / triangle plates (bias grading); no Delaunay auto-mesh, no domain / sub-domain"),
+                            part("Auto-Mesh Planar Area", C::Solid(So::FreeMesh), 9, "free Delaunay triangular mesh of an arbitrary polygon with holes in a working plane (XY / XZ / YZ + offset), target size + min-angle target, point/line refinement zones, flip/smooth polish, preview with quality stats; triangles only (no quad paving), coordinate-table input (no viewport polygon picking)"),
                             part("Map-Mesh 4-Node Area", C::Solid(So::AreaMesh), 9, "bilinear structured mesh between 4 corner nodes (nx × ny, bias, thickness, thin / thick, triangles); no free-form boundary"),
-                            todo("Define Domain", 9),
-                            todo("Define Sub-Domain", 9),
+                            part("Define Domain", C::Solid(So::FreeMesh), 9, "minimal form: the Auto-Mesh region polygon + holes in a working plane; no persistent domain objects, no curved edges (partial)"),
+                            part("Define Sub-Domain", C::Solid(So::FreeMesh), 9, "minimal form: point/line refinement zones with local size + radius in the Auto-Mesh dialog; no persistent sub-domain objects (partial)"),
                             part("Create Solid Elements", C::Solid(So::Create), 9, "extra (Civil NX: Create Elements, solid): one tet / wedge / hex / tet10 from a node list, material + integration; no viewport picking yet"),
                             part("Solid Box Mesh", C::Solid(So::BoxMesh), 9, "extra (not a Civil NX command): structured hex mesh of an axis-aligned box (divisions + bias per axis); general axes only in the model API"),
                             part("Extrude Plate to Solid", C::Solid(So::Extrude), 9, "extra (Civil NX: Extrude Elements, plate to solid): extrude along a step or revolve about an axis, quads become hexes and triangles wedges; the plates stay"),
                             part("Assign Solid Face Pressure", C::Solid(So::Pressure), 9, "extra (Civil NX: Pressure Loads on solid faces): uniform pressure per face and case, positive into the solid; no variable pressure"),
                             part("Solid Properties", C::Solid(So::Properties), 9, "extra (not a Civil NX command): material + full / reduced integration per solid (ID list or selection)"),
-                            part("Mesh Quality Check", C::Solid(So::Quality), 9, "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates and hex / tet solids, worst-first table, click to select; thresholds editable in the dialog and saved with the project; triangle plates and wedges counted only, not assessed (partial)"),
+                            part("Mesh Quality Check", C::Solid(So::Quality), 9, "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates, aspect / min angle / mean ratio of triangle plates, hex / tet solids, worst-first table, click to select, minimum-angle histogram, Markdown/CSV export; thresholds editable in the dialog and saved with the project; wedges counted only, not assessed (partial)"),
+                            part("Mesh Smoothing / Quality Optimization", C::Solid(So::Quality), 9, "extra (not a Civil NX command): edge flips + Laplacian/optimisation smoothing of triangle plates (only improving changes, before/after stats, one undo step); boundary and referenced nodes fixed, no boundary sliding (partial)"),
+                            part("Adaptive Mesh Refinement", C::Solid(So::Adaptive), 9, "extra (not a Civil NX command): ZZ-style error indicator from the von Mises field (simplified recovery, marking only), editable marking fraction, conforming longest-edge refinement with closure (no hanging nodes), CSV export; not an error bound (partial)"),
                         ],
                     ),
                     panel(
@@ -522,7 +529,7 @@ pub const TABS: &[NxTab] = &[
                         "Links",
                         &[
                             todo("General Link", 4).sub(&["General Link Properties", "Change General Link Property"]),
-                            part("Elastic Link", C::Boundary(Bt::ElasticLink), 4, "General type, 6 springs at mid-length; comp./tension-only analysed linear; no rigid / hook / cable types"),
+                            part("Elastic Link", C::Boundary(Bt::ElasticLink), 4, "General type, 6 springs at mid-length; comp./tension-only analysed linear here, gap iteration with friction in Analysis > Nonlinear dialog; no rigid / hook / cable types (partial)"),
                             done("Rigid Link", C::Boundary(Bt::RigidLink)).note("exact master–slave constraint (slave DOFs eliminated), DOF mask, chains"),
                         ],
                     ),
@@ -792,7 +799,7 @@ pub const TABS: &[NxTab] = &[
                         "Etc.",
                         &[
                             todo("Pre-Composite Section", 9),
-                            todo("Load Sequence for Nonlinear", 9),
+                            part("Load Sequence for Nonlinear", C::AnalysisRound(An::Nonlinear), 9, "stage load-case sequence with hinge/gap state carry-over in the Nonlinear dialog (partial: stage totals, no tangential install)"),
                             todo("Wave Loads", 9),
                         ],
                     ),
@@ -832,8 +839,8 @@ pub const TABS: &[NxTab] = &[
                             part("Eigenvalue Analysis Control", C::Dynamics(Dt::EigenControl), 9, "shift-invert block Lanczos (default, auto / user shift) or subspace iteration + Sturm sequence check with re-solve; no Ritz vectors or frequency range"),
                             todo("Heat of Hydration Analysis Control", 9),
                             part("Moving Load Analysis Control", C::Moving(Mv::Control), 9, "impact factor μ (JTG §4.3.2 from an eigen mode / user f, or fixed), 1.2·Pk for reactions, longitudinal reduction; exact lane-load / vehicle extremes over stations"),
-                            part("Nonlinear Analysis Control", C::Cable(Cb::Nonlinear), 10, "large displacement for cable systems: Newton–Raphson with equal load steps, elastic catenary (Irvine) or tension-only truss cables with updated geometry, beams linear + P-Δ outer passes; no material nonlinearity, no arc length, beams not co-rotational (partial)"),
-                            part("Construction Stage Analysis Control", C::Stage(St::Control), 8, "creep / shrinkage / tendon time losses switches, log-uniform time steps; final stage → CS load cases in combinations; no nonlinear CS / tangential install / restart"),
+                            part("Nonlinear Analysis Control", C::Cable(Cb::Nonlinear), 10, "cable large displacement in this dialog (Newton-Raphson, catenary / tension-only cables, P-Delta outer passes); material hinge / gap / arc-length in Analysis > Nonlinear (Hinge/Gap/Arc-Length); no co-rotational beams, no hysteresis (partial)"),
+                            part("Construction Stage Analysis Control", C::Stage(St::Control), 8, "creep / shrinkage / tendon time losses switches, log-uniform time steps; final stage to CS load cases in combinations; nonlinear hinge/gap stage carry-over in the Nonlinear dialog; no tangential install / restart (partial)"),
                             todo("Boundary Change Assignment to Load Cases/Analyses", 7),
                         ],
                     ),
@@ -848,6 +855,7 @@ pub const TABS: &[NxTab] = &[
                             part("Auto Load Combinations", C::AnalysisRound(An::AutoCombo), 9, "analysis round: GB 50068-2018 / ASCE 7 LRFD+ASD from typed cases, editable factors (partial defaults), preview + generate (extra)"),
                             part("Lateral Load Generator", C::AnalysisRound(An::Lateral), 9, "analysis round: GB 50009 wind storey forces / GB 50011 seismic ELF as a static case, editable coefficients (partial) (extra)"),
                             part("Vehicle Library", C::AnalysisRound(An::VehicleLibrary), 9, "analysis round: HL-93 / EN 1991-2 LM1 / AS 5100 SM1600 presets into the moving-load library, editable after insertion (partial) (extra)"),
+                            part("Nonlinear (Hinge/Gap/Arc-Length)", C::AnalysisRound(An::Nonlinear), 9, "material/contact nonlinear: concentrated hinge backbone with softening, compression-/tension-only gap links with simplified friction, load / displacement / arc-length control, stage carry-over, curve + hinge/gap status + CSV/Markdown report (partial: frame only, small displacement, no hysteresis) (extra)"),
                             done("Solver: Dense", C::SolverBackend(SolverBackend::Dense)).note("extra (not a Civil NX command)"),
                             done("Solver: Skyline LDLT", C::SolverBackend(SolverBackend::SkylineLdlt)).note("extra (not a Civil NX command)"),
                             done("Solver: Sparse LU", C::SolverBackend(SolverBackend::SparseLu)).note("extra (not a Civil NX command)"),
@@ -1075,7 +1083,7 @@ pub const TABS: &[NxTab] = &[
                         "Properties",
                         &[
                             part("Define Pushover Hinge Properties", C::AnalysisRound(An::Pushover), 9, "bilinear backbone My/Mu/θy/θu editable, partial defaults, no FEMA 356 table"),
-                            todo("Assign Pushover Hinge Properties", 9),
+                            part("Assign Pushover Hinge Properties", C::AnalysisRound(An::Nonlinear), 9, "hinge assignment (all member ends, or selected member/end/axis with My override) in the Nonlinear dialog; pushover itself still hinges every end (partial)"),
                         ],
                     ),
                     panel(

@@ -1504,3 +1504,57 @@
 {"en": "steel top/bottom flange plates, web height/thickness, web count 1 (I) or 2 (box), deck thickness/haunch and effective width (auto estimate or entered); stiffeners in Bridge Design panel", "zh": "钢上下翼缘板、腹板高厚、腹板数 1（工字）或 2（箱形）、桥面板厚/承托与有效宽度（自动估算或输入）；加劲肋见桥梁设计面板"}
 {"en": "steel/concrete/AISC-EC3/timber/connection/seismic/composite/SRC/plate-wall/punching/bridge/PSC result tables (virtualised Table window with per-column filter, sort, column visibility/order) + filtered/all/selected CSV/TSV export and copy-selected TSV", "zh": "钢/混凝土/AISC-EC3/木/连接/抗震/组合/SRC/板墙/冲切/桥梁/PSC 结果表（虚拟化表格窗口，逐列筛选/排序/列显隐与顺序）+ 筛选/全部/所选 CSV/TSV 导出与复制所选 TSV"}
 {"en": "transverse stiffener spacing/inertia/outstand, web shear buckling tau-cr with k-tau and patch loading (JTG D64 / EN 1993-1-5 style, partial); tension-field action not modelled", "zh": "横向加劲肋间距/惯性矩/外伸、腹板剪切屈曲 τcr（kτ）与局部承压（JTG D64 / EN 1993-1-5 式，partial）；拉力场作用未模拟"}
+{"en": "Updates", "zh": "更新"}
+{"en": "Check for updates automatically (once a day)", "zh": "自动检查更新（每天一次）"}
+{"en": "Only asks GitHub for the latest release number; nothing is downloaded or installed automatically.", "zh": "仅向 GitHub 查询最新版本号；不会自动下载或安装任何内容。"}
+{"en": "Check for updates", "zh": "检查更新"}
+{"en": "Check for Updates", "zh": "检查更新"}
+{"en": "Checking…", "zh": "正在检查…"}
+{"en": "Open download page", "zh": "打开下载页"}
+{"en": "Remind me later", "zh": "稍后提醒"}
+{"en": "Skip this version", "zh": "跳过此版本"}
+{"en": "Clear skip", "zh": "取消跳过"}
+{"en": "Adaptive Mesh Refinement", "zh": "自适应网格加密"}
+{"en": "Mesh Smoothing / Quality Optimization", "zh": "网格光顺 / 质量优化"}
+{"en": "Holes", "zh": "孔洞"}
+{"en": "Mark above fraction of max", "zh": "标记阈值（最大值比例）"}
+{"en": "Min angle target (deg)", "zh": "最小角目标 (°)"}
+{"en": "Min tri angle (deg)", "zh": "三角形最小角 (°)"}
+{"en": "Min tri mean ratio", "zh": "三角形最小平均比"}
+{"en": "Minimum-angle histogram (deg)", "zh": "最小角直方图 (°)"}
+{"en": "Optimize triangle mesh", "zh": "优化三角形网格"}
+{"en": "Outer polygon", "zh": "外多边形"}
+{"en": "Plane offset", "zh": "平面偏移"}
+{"en": "Quality target not fully met (node cap or sharp corners) — partial; raise Max nodes or lower the angle target.", "zh": "质量目标未完全达到（节点上限或尖角）——partial；请提高最大节点数或降低角度目标。"}
+{"en": "Refine marked", "zh": "加密已标记单元"}
+{"en": "Refinement lines", "zh": "加密线"}
+{"en": "Refinement points", "zh": "加密点"}
+{"en": "Run the analysis to compute error indicators.", "zh": "运行分析以计算误差指标。"}
+{"en": "Target size", "zh": "目标尺寸"}
+{"en": "Working plane", "zh": "工作平面"}
+{"en": "empty = no holes", "zh": "空 = 无孔洞"}
+{"en": "no plates marked for refinement", "zh": "没有标记加密的板单元"}
+{"en": "no triangle plates to optimise", "zh": "没有可优化的三角形板单元"}
+{"en": "refinement failed — see messages", "zh": "加密失败——见消息"}
+{"en": "x, y, size, radius", "zh": "x, y, 尺寸, 半径"}
+{"en": "x1, y1, x2, y2, size, radius", "zh": "x1, y1, x2, y2, 尺寸, 半径"}
+{"en": "Triangle plates", "zh": "三角形板"}
+{"en": "Plate (tri)", "zh": "板单元（三角形）"}
+{"en": "Min angle (deg)", "zh": "最小角 (°)"}
+{"en": "Indicator", "zh": "误差指标"}
+{"en": "von Mises (centroid)", "zh": "von Mises（质心）"}
+{"en": "Marked", "zh": "已标记"}
+{"en": "Max nodes", "zh": "最大节点数"}
+{"en": "Smooth iterations", "zh": "光顺迭代次数"}
+{"en": "Region in working-plane coordinates, one \"x, y\" per line. Holes: rings separated by a blank line. Refinement points \"x, y, size, radius\" and lines \"x1, y1, x2, y2, size, radius\" give local size fields (minimal Domain / Sub-Domain).", "zh": "工作平面坐标下的区域，每行一个 \"x, y\"。孔洞：环之间以空行分隔。加密点 \"x, y, 尺寸, 半径\" 与加密线 \"x1, y1, x2, y2, 尺寸, 半径\" 给出局部尺寸场（Domain / Sub-Domain 最小版）。"}
+{"en": "Free Delaunay triangles only (no quad paving); boundary nodes stay fixed during smoothing. Apply creates the plates as one undo step; settings are saved with the project.", "zh": "仅自由 Delaunay 三角形（无四边形铺砌）；光顺时边界节点固定。应用以一步撤销创建板单元；设置随项目保存。"}
+{"en": "Zienkiewicz-Zhu style indicator from the von Mises field (simplified recovery — a marking indicator, not an error bound; partial). Marked plates are refined conformingly (longest-edge bisection with closure, no hanging nodes); neighbours caught by the closure are subdivided too, marked quads are split into triangles first.", "zh": "基于 von Mises 场的 Zienkiewicz-Zhu 式指标（简化恢复——仅为标记指标，非误差界；partial）。标记板单元以一致加密剖分（最长边二分+闭包，无悬挂节点）；闭包波及的邻居一并剖分，标记的四边形先拆为三角形。"}
+{"en": "No plate results — run the analysis with plates in the model.", "zh": "无板单元结果——请在模型含板单元时运行分析。"}
+{"en": "Structured map-mesh (bilinear interpolation between the four corners, bias = geometric grading ratio, 1 = uniform). For arbitrary polygons with holes use Auto-Mesh Planar Area (free Delaunay triangles).", "zh": "结构化映射网格（四角双线性插值，bias = 几何分级比，1 = 均匀）。任意多边形带孔请用平面区域自动网格（自由 Delaunay 三角形）。"}
+{"en": "No plate or solid elements to check (wedges are counted only, not assessed).", "zh": "没有可检查的板或实体单元（楔形体仅计数未评估）。"}
+{"en": "extra (not a Civil NX command): ZZ-style error indicator from the von Mises field (simplified recovery, marking only), editable marking fraction, conforming longest-edge refinement with closure (no hanging nodes), CSV export; not an error bound (partial)", "zh": "扩展（非 Civil NX 命令）：基于 von Mises 场的 ZZ 式误差指标（简化恢复，仅标记），标记比例可编辑，一致最长边加密含闭包（无悬挂节点），CSV 导出；非误差界（partial）"}
+{"en": "extra (not a Civil NX command): aspect ratio / skewness / Jacobian / warpage of quad plates, aspect / min angle / mean ratio of triangle plates, hex / tet solids, worst-first table, click to select, minimum-angle histogram, Markdown/CSV export; thresholds editable in the dialog and saved with the project; wedges counted only, not assessed (partial)", "zh": "扩展（非 Civil NX 命令）：四边形板长宽比/偏斜/Jacobian/翘曲，三角形板长宽比/最小角/平均比，六面体/四面体实体，最差优先表、点击选中、最小角直方图、Markdown/CSV 导出；阈值在对话框可编辑并随项目保存；楔形体仅计数未评估（partial）"}
+{"en": "extra (not a Civil NX command): edge flips + Laplacian/optimisation smoothing of triangle plates (only improving changes, before/after stats, one undo step); boundary and referenced nodes fixed, no boundary sliding (partial)", "zh": "扩展（非 Civil NX 命令）：三角形板翻边+Laplacian/优化光顺（仅接受改善、前后统计、一步撤销）；边界与被引用节点固定，无边界滑动（partial）"}
+{"en": "free Delaunay triangular mesh of an arbitrary polygon with holes in a working plane (XY / XZ / YZ + offset), target size + min-angle target, point/line refinement zones, flip/smooth polish, preview with quality stats; triangles only (no quad paving), coordinate-table input (no viewport polygon picking)", "zh": "工作平面（XY/XZ/YZ+偏移）内任意多边形带孔的自由 Delaunay 三角形网格，目标尺寸+最小角目标，点/线加密区，翻边/光顺优化，带质量统计的预览；仅三角形（无四边形铺砌），坐标表输入（无视口多边形拾取）"}
+{"en": "minimal form: point/line refinement zones with local size + radius in the Auto-Mesh dialog; no persistent sub-domain objects (partial)", "zh": "最小版：自动网格对话框内的点/线加密区（局部尺寸+半径）；无持久化子领域对象（partial）"}
+{"en": "minimal form: the Auto-Mesh region polygon + holes in a working plane; no persistent domain objects, no curved edges (partial)", "zh": "最小版：自动网格的工作平面区域多边形+孔洞；无持久化领域对象，无曲线边（partial）"}

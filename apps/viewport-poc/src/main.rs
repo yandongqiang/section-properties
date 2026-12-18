@@ -246,6 +246,8 @@ struct ViewportApp {
     checker_ui: ui::nx::checker::CheckerUi,
     /// About dialog open (quick-wins round).  Ribbon + palette only.
     about_open: bool,
+    /// Update check (release D3): banner + About controls, prompt only.
+    update: ui::update::UpdateUi,
     /// Snap, point picking, zoom window, view history, named views and
     /// Select Previous (snap & views round).
     snapview: ui::nx::snapview::SnapViewUi,
@@ -445,6 +447,7 @@ impl eframe::App for ViewportApp {
             ui::palette::toggle(self);
         }
 
+        self.update_tick(ctx);
         self.capture_tick(ctx);
         self.handle_shortcuts(ctx);
         // Collect a finished background job (item 4).
@@ -470,6 +473,9 @@ impl eframe::App for ViewportApp {
             // MIDAS Civil NX shell: File button + ribbon tabs / panels.
             ui::nx::ribbon::show_ribbon(self, root);
         }
+
+        // ── Update banner (release D3, non-modal, dismissible) ────────
+        ui::update::show_banner(self, root);
 
         // ── Bottom: full-width status line (outside the main workspace) ──
         // Added *before* the side panels so it spans the whole window width;
@@ -1073,6 +1079,7 @@ fn main() -> eframe::Result {
                 Ok("bridgedesign") => {
                     app.load_preset(viewport_poc::model::PresetModel::BridgeDesign)
                 }
+                Ok("nonlinear") => app.load_preset(viewport_poc::model::PresetModel::NonlinearDemo),
                 _ => {}
             }
             // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and

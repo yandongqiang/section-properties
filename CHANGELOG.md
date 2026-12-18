@@ -9,6 +9,23 @@ the feature surface is still growing; anything labelled **partial** must be
 independently checked before use in real design work. Partial coefficients
 are labelled in the UI/reports and are all GUI-editable.
 
+## [Unreleased]
+
+- 非线性深化：集中塑性铰（骨架可编辑）、荷载/位移/弧长三控制、
+  间隙/接触迭代、非线性施工阶段状态传递。
+- 网格深化：自由三角形网格（多边形+孔洞、尺寸场、加密区）、
+  光顺/质量优化、ZZ 指标自适应加密。
+- 用户手册：docs/ 中文手册与 partial 用户版清单。
+
+- 更新提示（仅提示、不自动下载）：启动时每天至多一次向 GitHub 查询最新
+  版本号，发现新版在 Ribbon 下方显示横幅（打开下载页 / 稍后提醒 / 跳过
+  此版本）；About 对话框与命令面板可手动检查、可关闭自动检查。仅发送
+  一次 GitHub API 请求，无遥测。
+
+- Windows 安装包（Inno Setup，当前用户安装、无需管理员权限）：开始菜单/
+  可选桌面快捷方式、`.saproject` 文件关联、标准卸载；Release 同时提供
+  安装包与便携 zip，均附 SHA256。
+
 ## [0.5.0] - 2026-12-15
 
 首个公开发布版。产品定名**雨燕 Apus**（可执行文件 `apus.exe`），此前开发
