@@ -515,6 +515,10 @@ mod tests {
         // Demo sample (done), and wires Assign Pushover Hinge
         // Properties + Load Sequence for Nonlinear (partial)
         // -> 129/228/166 (523).
+        // mesh-deepening round wires Define Domain + Define
+        // Sub-Domain (minimal point/line refinement, partial) and
+        // adds Mesh Smoothing / Quality Optimization + Adaptive
+        // Mesh Refinement (partial) -> 129/232/164 (525).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.

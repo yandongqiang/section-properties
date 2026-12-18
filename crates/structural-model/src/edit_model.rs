@@ -21,6 +21,8 @@ pub use plates::{DEFAULT_PLATE_E, DEFAULT_PLATE_NU};
 mod solids;
 mod storey;
 pub use solids::{MeshCounts, ModelMeshQuality, QualityRow};
+mod free_mesh;
+pub use free_mesh::{AdaptiveRow, OptimizeReport, RefineReport, TriQualitySummary};
 mod ops;
 pub use gen_ops::{CurveKind, GEN_OP_ERRORS, ProjectTarget, curve_points};
 mod props;

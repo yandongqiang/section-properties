@@ -318,7 +318,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 297] = [
+    pub const ALL: [Command; 299] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -545,6 +545,8 @@ impl Command {
         Command::Plate(super::nx::plate::PlateTool::FreeEdge),
         Command::Solid(super::nx::solid::SolidTool::Create),
         Command::Solid(super::nx::solid::SolidTool::AreaMesh),
+        Command::Solid(super::nx::solid::SolidTool::FreeMesh),
+        Command::Solid(super::nx::solid::SolidTool::Adaptive),
         Command::Solid(super::nx::solid::SolidTool::BoxMesh),
         Command::Solid(super::nx::solid::SolidTool::Extrude),
         Command::Solid(super::nx::solid::SolidTool::Pressure),

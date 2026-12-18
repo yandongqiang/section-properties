@@ -830,6 +830,14 @@ pub struct QualityThresholds {
     /// Minimum hex scaled Jacobian in `[-1, 1]` (1 = cube corner).
     /// Default `0.2`.
     pub min_scaled_jacobian: f64,
+    /// Minimum triangle-plate corner angle in degrees (mesh-deepening
+    /// round: triangle plates are assessed, no longer counted only).
+    /// Default `15.0`. Additive field: older project files load with
+    /// the default (`#[serde(default)]` on the struct).
+    pub min_tri_angle_deg: f64,
+    /// Minimum triangle mean-ratio quality `4√3·A / Σl²` in `[0, 1]`
+    /// (1 = equilateral). Default `0.2`.
+    pub min_tri_mean_ratio: f64,
 }
 
 impl Default for QualityThresholds {
@@ -840,6 +848,8 @@ impl Default for QualityThresholds {
             max_warpage_ratio: 0.2,
             min_normalized_jacobian: 0.2,
             min_scaled_jacobian: 0.2,
+            min_tri_angle_deg: 15.0,
+            min_tri_mean_ratio: 0.2,
         }
     }
 }
@@ -877,6 +887,8 @@ impl QualityThresholds {
             -1.0,
             1.0,
         );
+        fix(&mut self.min_tri_angle_deg, d.min_tri_angle_deg, 0.0, 60.0);
+        fix(&mut self.min_tri_mean_ratio, d.min_tri_mean_ratio, 0.0, 1.0);
         self
     }
 }
@@ -1406,6 +1418,129 @@ pub fn tet_quality_report(
     Ok(QualityReport {
         thresholds,
         total_elements: tets.len(),
+        valid_elements,
+        failing_elements,
+        worst: all,
+    })
+}
+
+/// Quality metrics for one triangle element (mesh-deepening round:
+/// triangle plates were previously counted only, not assessed).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TriQuality {
+    pub element: usize,
+    /// Longest / shortest edge (`INFINITY` if an edge has zero length).
+    pub aspect_ratio: f64,
+    /// Interior corner angles in degrees, in corner order.
+    pub corner_angles_deg: [f64; 3],
+    pub min_angle_deg: f64,
+    pub max_angle_deg: f64,
+    /// Mean-ratio quality `4√3·A / (l0² + l1² + l2²)` in `[0, 1]`;
+    /// 1 for an equilateral triangle, 0 when degenerate.
+    pub mean_ratio: f64,
+    /// Triangle area (always non-negative; either winding is valid
+    /// for a plate, the normal just flips).
+    pub area: f64,
+    /// True when the area is positive and every edge has length.
+    pub valid: bool,
+}
+
+impl TriQuality {
+    /// Invalid, or violating one of `thresholds`.
+    pub fn fails(&self, thresholds: &QualityThresholds) -> bool {
+        !self.valid
+            || self.aspect_ratio > thresholds.max_aspect_ratio
+            || self.min_angle_deg < thresholds.min_tri_angle_deg
+            || self.mean_ratio < thresholds.min_tri_mean_ratio
+    }
+}
+
+/// Mean-ratio quality of one triangle from its corner points.
+pub fn tri_mean_ratio(p: [Vec3; 3]) -> f64 {
+    let area = 0.5 * norm(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+    let denom = dot(sub(p[1], p[0]), sub(p[1], p[0]))
+        + dot(sub(p[2], p[1]), sub(p[2], p[1]))
+        + dot(sub(p[0], p[2]), sub(p[0], p[2]));
+    if denom > 0.0 {
+        4.0 * 3.0_f64.sqrt() * area / denom
+    } else {
+        0.0
+    }
+}
+
+/// Quality metrics for every triangle in `tris`.
+pub fn assess_triangles(
+    nodes: &[Vec3],
+    tris: &[[usize; 3]],
+) -> Result<Vec<TriQuality>, MeshGenError> {
+    check_finite_points(nodes)?;
+    check_indices(tris, nodes.len())?;
+    Ok(tris
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let p = [nodes[t[0]], nodes[t[1]], nodes[t[2]]];
+            let edges = [dist(p[0], p[1]), dist(p[1], p[2]), dist(p[2], p[0])];
+            let mut corner_angles_deg = [0.0; 3];
+            for k in 0..3 {
+                let a = sub(p[(k + 2) % 3], p[k]);
+                let b = sub(p[(k + 1) % 3], p[k]);
+                let (la, lb) = (norm(a), norm(b));
+                corner_angles_deg[k] = if la > 0.0 && lb > 0.0 {
+                    (dot(a, b) / (la * lb)).clamp(-1.0, 1.0).acos().to_degrees()
+                } else {
+                    0.0
+                };
+            }
+            let area = 0.5 * norm(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+            TriQuality {
+                element: i,
+                aspect_ratio: aspect_ratio(&edges),
+                corner_angles_deg,
+                min_angle_deg: corner_angles_deg
+                    .iter()
+                    .copied()
+                    .fold(f64::INFINITY, f64::min),
+                max_angle_deg: corner_angles_deg.iter().copied().fold(0.0, f64::max),
+                mean_ratio: tri_mean_ratio(p),
+                area,
+                valid: area > 0.0 && edges.iter().all(|e| *e > 0.0),
+            }
+        })
+        .collect())
+}
+
+/// Quality report for a triangle mesh; `worst` is sorted worst-first
+/// by mean ratio, then minimum angle, then aspect ratio, truncated to
+/// `worst_limit` entries (`0` keeps only the counts).
+pub fn tri_quality_report(
+    nodes: &[Vec3],
+    tris: &[[usize; 3]],
+    thresholds: QualityThresholds,
+    worst_limit: usize,
+) -> Result<QualityReport<TriQuality>, MeshGenError> {
+    let mut all = assess_triangles(nodes, tris)?;
+    let valid_elements = all.iter().filter(|q| q.valid).count();
+    let failing_elements = all.iter().filter(|q| q.fails(&thresholds)).count();
+    all.sort_by(|a, b| {
+        a.mean_ratio
+            .partial_cmp(&b.mean_ratio)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                a.min_angle_deg
+                    .partial_cmp(&b.min_angle_deg)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| {
+                b.aspect_ratio
+                    .partial_cmp(&a.aspect_ratio)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+    all.truncate(worst_limit);
+    Ok(QualityReport {
+        thresholds,
+        total_elements: tris.len(),
         valid_elements,
         failing_elements,
         worst: all,
