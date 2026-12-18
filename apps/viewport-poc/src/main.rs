@@ -1079,6 +1079,7 @@ fn main() -> eframe::Result {
                 Ok("bridgedesign") => {
                     app.load_preset(viewport_poc::model::PresetModel::BridgeDesign)
                 }
+                Ok("nonlinear") => app.load_preset(viewport_poc::model::PresetModel::NonlinearDemo),
                 _ => {}
             }
             // NX_BIG=<n> loads an n-node grid frame (≈ 2n elements) and

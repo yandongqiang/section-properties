@@ -47,6 +47,7 @@ pub mod mgt;
 pub mod model;
 pub mod model_check;
 pub mod moving;
+pub mod nonlinear;
 pub mod persistence;
 pub mod plate;
 pub mod precamber;

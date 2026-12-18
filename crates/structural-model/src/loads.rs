@@ -355,6 +355,13 @@ pub struct LoadsData {
         skip_serializing_if = "crate::bridge_design::BridgeDesignData::is_default"
     )]
     pub bridge_design: crate::bridge_design::BridgeDesignData,
+    /// Material/contact nonlinear settings (hinges / gaps / arc-length,
+    /// nonlinear-deepening round).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::nonlinear::NonlinearSettings::is_default"
+    )]
+    pub nonlinear: crate::nonlinear::NonlinearSettings,
 }
 
 impl LoadsData {
