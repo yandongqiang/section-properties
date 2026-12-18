@@ -179,6 +179,7 @@ impl ViewportApp {
             },
             bridge: Default::default(),
             storey: Default::default(),
+            ai: super::ai::AiUi::new(settings.ai.clone()),
         }
     }
 
@@ -204,6 +205,7 @@ impl ViewportApp {
             capture_dir: (!self.capture.folder.trim().is_empty())
                 .then(|| self.capture.folder.clone()),
             update: self.update.prefs.clone(),
+            ai: self.ai.prefs.clone(),
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages.push(AppMessage::warning(trf!(

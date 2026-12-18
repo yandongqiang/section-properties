@@ -519,6 +519,9 @@ mod tests {
         // Sub-Domain (minimal point/line refinement, partial) and
         // adds Mesh Smoothing / Quality Optimization + Adaptive
         // Mesh Refinement (partial) -> 129/232/164 (525).
+        // AI round 1 adds AI Assistant + AI Settings (both partial,
+        // extra non-Civil-NX entries in Apps > This App)
+        // -> 129/234/164 (527).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.

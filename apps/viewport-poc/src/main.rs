@@ -262,6 +262,8 @@ struct ViewportApp {
     bridge: ui::nx::bridge::BridgeState,
     /// Storey / grid + load completion (roadmap round 3).
     storey: ui::nx::storey::StoreyState,
+    /// AI assistant pane (AI round 1; Ribbon + palette only).
+    ai: ui::ai::AiUi,
 }
 
 /// Action waiting for unsaved-changes confirmation.
@@ -448,6 +450,7 @@ impl eframe::App for ViewportApp {
         }
 
         self.update_tick(ctx);
+        self.ai_tick(ctx);
         self.capture_tick(ctx);
         self.handle_shortcuts(ctx);
         // Collect a finished background job (item 4).
@@ -1066,6 +1069,8 @@ fn main() -> eframe::Result {
             ui::nx::results_view::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::nx::tables::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::ai::apply_demo(&mut app);
             // NX_PRESET=composite|seismic loads that sample model
             // through the same path as File > New / Sample models
             // (quick-wins round screenshot hook).
