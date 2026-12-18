@@ -151,6 +151,12 @@ pub use crate::frame::{
 };
 pub use crate::frame3d::cable;
 pub use crate::frame3d::moving;
+pub use crate::frame3d::nonlinear;
+pub use crate::frame3d::nonlinear::{
+    ControlMode, GapKind, GapLink, GapStatus, HingeAssignment, HingeBackbone, HingeState,
+    HingeStatus, NonlinearOptions, NonlinearResult, NonlinearState, nonlinear_frame,
+    nonlinear_stages,
+};
 pub use crate::frame3d::stage;
 pub use crate::frame3d::{
     BucklingResult, EigenMethod, EigenOptions, HarmonicResult, HingeEvent, MassInput,

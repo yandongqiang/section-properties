@@ -318,7 +318,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 295] = [
+    pub const ALL: [Command; 297] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -331,6 +331,7 @@ impl Command {
         Command::LoadPreset(PresetModel::StoreyFrame),
         Command::LoadPreset(PresetModel::BuildingDesign),
         Command::LoadPreset(PresetModel::BridgeDesign),
+        Command::LoadPreset(PresetModel::NonlinearDemo),
         Command::Open,
         Command::Save,
         Command::SaveAs,
@@ -518,6 +519,7 @@ impl Command {
         Command::AnalysisRound(super::nx::analysis::AnalysisTool::AutoCombo),
         Command::AnalysisRound(super::nx::analysis::AnalysisTool::Lateral),
         Command::AnalysisRound(super::nx::analysis::AnalysisTool::VehicleLibrary),
+        Command::AnalysisRound(super::nx::analysis::AnalysisTool::Nonlinear),
         Command::Cable(super::nx::p10::CableTool::Elements),
         Command::Cable(super::nx::p10::CableTool::Pretension),
         Command::Cable(super::nx::p10::CableTool::Nonlinear),

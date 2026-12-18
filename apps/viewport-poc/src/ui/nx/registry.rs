@@ -510,6 +510,11 @@ mod tests {
         // types + assignment, hydrostatic, finishing, settlement
         // group/cases) and adds Storeys + Group Temperature (partial)
         // and the Storey Frame sample (done) → 126/196/188 (510).
+        // nonlinear-deepening round adds the Nonlinear
+        // (Hinge/Gap/Arc-Length) entry (partial) and the Nonlinear
+        // Demo sample (done), and wires Assign Pushover Hinge
+        // Properties + Load Sequence for Nonlinear (partial)
+        // -> 129/228/166 (523).
         // Rating's 10 placeholders carry a deferred/not-planned note
         // (yan decision 2026-12-14) but stay Todo: Status has no
         // deferred variant, so the counts above are unaffected.

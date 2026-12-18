@@ -318,6 +318,13 @@ impl ViewportApp {
                                 Some(super::nx::analysis::AnalysisRequest::Pushover) => {
                                     viewport_poc::analysis_round::run_pushover(&model)?
                                 }
+                                Some(super::nx::analysis::AnalysisRequest::Nonlinear) => {
+                                    viewport_poc::analysis_round::AnalysisRoundOutput::Nonlinear {
+                                        output: Box::new(viewport_poc::nonlinear::run_nonlinear(
+                                            &model,
+                                        )?),
+                                    }
+                                }
                                 None => return Err("no analysis request".to_string()),
                             };
                             Output::AnalysisRound(Box::new(out))

@@ -4143,6 +4143,10 @@ pub use dynamics::*;
 mod analysis_round;
 pub use analysis_round::*;
 
+// Core nonlinear solver: concentrated hinges, gap links, arc-length.
+#[path = "nonlinear.rs"]
+pub mod nonlinear;
+
 // P8: shift-invert block Lanczos eigen solver used by `dynamics`.
 #[path = "frame3d_lanczos.rs"]
 mod lanczos;
