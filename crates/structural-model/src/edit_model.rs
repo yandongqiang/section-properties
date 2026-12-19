@@ -34,7 +34,10 @@ pub use crate::properties::{MaterialId, SectionId};
 /// `(dir 0/1/2, xi1, xi2, q1, q2)` (fractions of the member length);
 /// also the scene's member-load glyph input.
 pub type LocalTrapezoid = (usize, f64, f64, f64, f64);
-pub use ops::{CopyMode, ElementParamChange, NumberingOrder};
+pub use ops::{
+    CopyMode, CopyOptions, EditSelection, ElementParamChange, ExtendTarget, MemberEnd,
+    NumberingOrder, TransformMode, TransformOutcome, TransformSpec,
+};
 
 use nx_i18n::trf;
 use structural_analysis::{Dof3D, EndReleases3D, FrameModel3D, FrameSection3D};

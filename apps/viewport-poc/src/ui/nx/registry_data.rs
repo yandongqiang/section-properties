@@ -372,6 +372,17 @@ pub const TABS: &[NxTab] = &[
                         ],
                     ),
                     panel(
+                        "Edit",
+                        &[
+                            done("Linear Array", C::ModelTool(Op::LinearArray)).note("extra (not a Civil NX command); MODELING M2: copy the mixed selection (nodes / elements / plates / solids) at equal spacing, Ctrl+D, ghost preview + dry-run counts, property / boundary / load carry-over options, coincident-node reuse tolerance"),
+                            done("Polar Array", C::ModelTool(Op::PolarArray)).note("extra (not a Civil NX command); MODELING M2: rotate-copy the mixed selection about an axis, step or total angle, ghost preview, carry-over options as Linear Array"),
+                            part("Mirror Selection", C::ModelTool(Op::MirrorSelection), 9, "extra (not a Civil NX command); MODELING M2: mirror the mixed selection in an XY / XZ / YZ plane + offset, keep or delete original, Shift+M, plate winding / solid connectivity corrected, member local qz sign flipped; oblique-plane support pattern and global pressure direction partial"),
+                            done("Transform Selection", C::ModelTool(Op::TransformSelection)).note("extra (not a Civil NX command); MODELING M2: move / rotate / scale the whole mixed selection in one undo step, optionally as copies"),
+                            done("Split Element at Ratio", C::ModelTool(Op::SplitElementAt)).note("extra (not a Civil NX command); MODELING M2: split at a length ratio or a distance from node i, loads and releases carried over"),
+                            part("Extend / Trim Element", C::ModelTool(Op::ExtendTrimElement), 9, "extra (not a Civil NX command); MODELING M2: move one end along the axis by distance, to a plane, to a projected point or to another element axis; the old end node is not dragged"),
+                        ],
+                    ),
+                    panel(
                         "General",
                         &[
                             done("Create Nodes", C::ModelTool(Op::CreateNodes)).note("coordinates + copies, or Pick a snapped point in the viewport; also Node Table / Properties panel"),

@@ -333,7 +333,7 @@ impl Command {
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 306] = [
+    pub const ALL: [Command; 312] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -425,6 +425,12 @@ impl Command {
         Command::ModelTool(super::nx::p2::ModelOp::CompactElements),
         Command::ModelTool(super::nx::p2::ModelOp::RemoveDuplicates),
         Command::ModelTool(super::nx::p2::ModelOp::ChangeElementParams),
+        Command::ModelTool(super::nx::p2::ModelOp::LinearArray),
+        Command::ModelTool(super::nx::p2::ModelOp::PolarArray),
+        Command::ModelTool(super::nx::p2::ModelOp::MirrorSelection),
+        Command::ModelTool(super::nx::p2::ModelOp::TransformSelection),
+        Command::ModelTool(super::nx::p2::ModelOp::SplitElementAt),
+        Command::ModelTool(super::nx::p2::ModelOp::ExtendTrimElement),
         Command::Query,
         Command::ModelingMode,
         Command::Draw(super::draw::DrawTool::Node),
@@ -1016,6 +1022,8 @@ impl Command {
             Command::Draw(super::draw::DrawTool::Node) => Some("N"),
             Command::Draw(super::draw::DrawTool::Beam) => Some("B"),
             Command::Draw(super::draw::DrawTool::Plate) => Some("P"),
+            Command::ModelTool(super::nx::p2::ModelOp::LinearArray) => Some("Ctrl+D"),
+            Command::ModelTool(super::nx::p2::ModelOp::MirrorSelection) => Some("Shift+M"),
             Command::SnapView(super::nx::snapview::SvCmd::ToggleSnap) => Some("F9"),
             Command::SnapView(super::nx::snapview::SvCmd::ZoomWindow) => Some("Z"),
             Command::SnapView(super::nx::snapview::SvCmd::PreviousView) => Some("Shift+Z"),
@@ -1134,7 +1142,7 @@ pub fn search(query: &str) -> Vec<Command> {
 ///   (newest first), then the rest of the registry; with a query,
 ///   favourites and recent commands get a small score bonus.  Unknown
 ///   persisted ids are skipped; every command still appears exactly once
-///   for an empty query (306 reachable).
+///   for an empty query (312 reachable).
 pub fn search_ranked(query: &str, favorites: &[String], recent: &[String]) -> Vec<Command> {
     let query = query.trim();
     if query.is_empty() {
@@ -1637,19 +1645,19 @@ mod tests {
     }
 
     /// GUI round G1: empty query opens with favourites then recent, every
-    /// command exactly once (306 reachable); unknown ids are skipped.
+    /// command exactly once (312 reachable); unknown ids are skipped.
     #[test]
     fn search_ranked_puts_favorites_then_recent_first() {
         let favorites = vec!["tools.palette".to_string(), "no.such.command".into()];
         let recent = vec!["analysis.run".to_string(), "tools.palette".into()];
         let out = search_ranked("", &favorites, &recent);
-        assert_eq!(out.len(), 306);
+        assert_eq!(out.len(), 312);
         assert_eq!(out[0], Command::TogglePalette);
         assert_eq!(out[1], Command::RunAnalysis);
         let mut ids: Vec<String> = out.iter().map(|c| c.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 306, "no duplicates, none dropped");
+        assert_eq!(ids.len(), 312, "no duplicates, none dropped");
         // With a query, a favourite gets a bonus but matching still rules.
         let out = search_ranked("yxfx", &["analysis.run".to_string()], &[]);
         assert_eq!(out[0], Command::RunAnalysis);
