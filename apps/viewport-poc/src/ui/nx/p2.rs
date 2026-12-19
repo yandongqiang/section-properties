@@ -2987,7 +2987,11 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                 st.times = 2;
                 st.vec = [0.0, 4000.0, 0.0];
                 st.angle_deg = 45.0;
-                st.axis = if scenario == "mirror" { Axis::X } else { Axis::Z };
+                st.axis = if scenario == "mirror" {
+                    Axis::X
+                } else {
+                    Axis::Z
+                };
                 st.plane_offset = 6000.0;
             }
         }
