@@ -918,7 +918,11 @@ impl ViewportApp {
         if self.capture.folder.trim().is_empty() {
             super::super::screenshot::capture_dir()
         } else {
-            PathBuf::from(self.capture.folder.trim())
+            // G4: a remembered folder that no longer exists falls back
+            // to its nearest existing ancestor for the native dialog.
+            let wanted = PathBuf::from(self.capture.folder.trim());
+            super::super::actions::existing_dir(&wanted)
+                .unwrap_or_else(super::super::screenshot::capture_dir)
         }
     }
 

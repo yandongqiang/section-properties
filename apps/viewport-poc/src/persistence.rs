@@ -13,11 +13,86 @@ pub use structural_model::persistence::*;
 
 // ── App settings ─────────────────────────────────────────────────────
 
-/// Window geometry persisted between sessions (in egui points).
+/// Window geometry persisted between sessions, in **native points**
+/// (OS logical points, i.e. before the G2 interface zoom factor is
+/// applied — see `main.rs`, which divides/multiplies by the zoom when
+/// capturing/restoring so a 125% interface does not shrink the window
+/// a little more on every launch).
+///
+/// `x` / `y` / `maximized` are additive (GUI round G4): absent in older
+/// settings files → the window opens wherever the OS puts it, not
+/// maximized; written only when known / true, so older files stay
+/// byte-for-byte unchanged until the window is moved.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WindowPrefs {
     pub width: f32,
     pub height: f32,
+    /// Outer-window position (native points, monitor space; negative
+    /// values are legitimate on multi-monitor desktops).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f32>,
+    /// Whether the window was maximized at exit.  `width`/`height`/`x`/`y`
+    /// always hold the last *restored* (non-maximized) geometry.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maximized: bool,
+}
+
+impl WindowPrefs {
+    /// Smallest / largest restored size accepted from a settings file
+    /// (code defaults; the live window enforces its own minimum).
+    pub const MIN_SIZE: [f32; 2] = [700.0, 450.0];
+    pub const MAX_SIZE: [f32; 2] = [16384.0, 16384.0];
+    /// Positions further out than this are treated as corrupt, not as a
+    /// far-away monitor (no real desktop is 30 000 points wide).
+    pub const MAX_POSITION: f32 = 30_000.0;
+
+    /// Clamp / drop implausible values from a hand-edited or stale
+    /// settings file.  `None` when the size itself is unusable.
+    pub fn sanitized(self) -> Option<Self> {
+        if !self.width.is_finite() || !self.height.is_finite() {
+            return None;
+        }
+        let pos = |v: Option<f32>| v.filter(|v| v.is_finite() && v.abs() <= Self::MAX_POSITION);
+        let (x, y) = match (pos(self.x), pos(self.y)) {
+            (Some(x), Some(y)) => (Some(x), Some(y)),
+            _ => (None, None),
+        };
+        Some(Self {
+            width: self.width.clamp(Self::MIN_SIZE[0], Self::MAX_SIZE[0]),
+            height: self.height.clamp(Self::MIN_SIZE[1], Self::MAX_SIZE[1]),
+            x,
+            y,
+            maximized: self.maximized,
+        })
+    }
+
+    /// The position to restore to, if any.  A saved position is dropped
+    /// only when the window would be *clearly* unreachable (entirely
+    /// left of / above the desktop origin, or more than two monitor
+    /// widths/heights out — e.g. a since-unplugged third display).
+    /// An adjacent second monitor cannot be told apart from an
+    /// unplugged one without a monitor list (egui exposes only the
+    /// current monitor's size), so those positions are kept — partial,
+    /// see the G4 real-machine checklist for the rescue shortcut.
+    pub fn restore_position(&self, monitor: Option<[f32; 2]>) -> Option<[f32; 2]> {
+        let (x, y) = (self.x?, self.y?);
+        // One monitor of slack in the negative directions too: a
+        // display left of / above the primary has negative coordinates.
+        let (mw, mh) = match monitor {
+            Some([mw, mh]) if mw > 0.0 && mh > 0.0 => (mw, mh),
+            _ => (1920.0, 1080.0),
+        };
+        if x + self.width < -mw + 80.0
+            || y + self.height < -mh + 40.0
+            || x >= 2.0 * mw
+            || y >= 2.0 * mh
+        {
+            return None;
+        }
+        Some([x, y])
+    }
 }
 
 /// Interface font-size steps (GUI round G2): whole-window zoom factors
@@ -276,6 +351,7 @@ pub struct AppSettings {
 impl AppSettings {
     /// Clamp out-of-range values from a hand-edited settings file.
     pub fn sanitized(mut self) -> Self {
+        self.window = self.window.and_then(WindowPrefs::sanitized);
         self.font_scale = self.font_scale.map(snap_font_scale);
         self.view = self.view.sanitized();
         self.snap = self.snap.sanitized();
@@ -373,6 +449,19 @@ pub struct LayoutPrefs {
     pub right_panel_mode: Option<u8>,
 }
 
+impl LayoutPrefs {
+    /// Clamp panel sizes from a hand-edited settings file; non-finite
+    /// values fall back to "never captured" (window-fraction defaults).
+    pub fn sanitized(mut self) -> Self {
+        let clamp =
+            |v: Option<f32>, lo: f32, hi: f32| v.filter(|v| v.is_finite()).map(|v| v.clamp(lo, hi));
+        self.tree_width = clamp(self.tree_width, 120.0, 1200.0);
+        self.inspector_width = clamp(self.inspector_width, 160.0, 1400.0);
+        self.dock_height = clamp(self.dock_height, 60.0, 900.0);
+        self
+    }
+}
+
 /// The per-user settings file path.
 ///
 /// Resolved without any extra dependency:
@@ -415,16 +504,68 @@ pub fn load_settings_or_default(path: &Path) -> (AppSettings, Option<String>) {
         ),
         Ok(text) => match serde_json::from_str::<AppSettings>(&text) {
             Ok(settings) => (settings.sanitized(), None),
-            Err(e) => (
-                AppSettings::default(),
-                Some(trf!(
-                    "settings file {} is corrupt ({e})",
-                    "设置文件 {} 已损坏（{e}）",
-                    path.display()
-                )),
-            ),
+            Err(e) => {
+                // G4: a `.bak` copy (kept by the writers before they
+                // overwrite an unparsable file) still beats defaults —
+                // it may hold the AI key / recent files.
+                if let Some(settings) = load_backup_settings(path) {
+                    return (
+                        settings,
+                        Some(trf!(
+                            "settings file {} is corrupt ({e}); restored the backup copy",
+                            "设置文件 {} 已损坏（{e}）；已恢复备份副本",
+                            path.display()
+                        )),
+                    );
+                }
+                (
+                    AppSettings::default(),
+                    Some(trf!(
+                        "settings file {} is corrupt ({e})",
+                        "设置文件 {} 已损坏（{e}）",
+                        path.display()
+                    )),
+                )
+            }
         },
     }
+}
+
+/// Backup copy kept next to an unparsable settings file.
+fn backup_path(path: &Path) -> PathBuf {
+    let mut bak = path.to_path_buf();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "settings.json".to_string());
+    bak.set_file_name(format!("{name}.bak"));
+    bak
+}
+
+/// Before overwriting `path`, preserve a copy when the existing file
+/// does not parse as JSON — otherwise the first save after a corrupt
+/// file appears (layout capture runs every session) would silently
+/// destroy whatever was recoverable in it, AI key included.  An
+/// existing backup is kept (it is the older, likelier-good copy).
+fn backup_if_corrupt(path: &Path) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+        return;
+    }
+    let bak = backup_path(path);
+    if !bak.exists() {
+        let _ = std::fs::copy(path, &bak);
+    }
+}
+
+/// Settings from the `.bak` copy, if it exists and parses.
+fn load_backup_settings(path: &Path) -> Option<AppSettings> {
+    let text = std::fs::read_to_string(backup_path(path)).ok()?;
+    serde_json::from_str::<AppSettings>(&text)
+        .ok()
+        .map(AppSettings::sanitized)
 }
 
 /// Save settings to `path` (creating the parent directory if needed).
@@ -448,6 +589,7 @@ pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), Persiste
     }
     let text = serde_json::to_string_pretty(&json)
         .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+    backup_if_corrupt(path);
     write_atomic(path, &text)
 }
 
@@ -462,7 +604,7 @@ pub fn load_layout_or_default(path: &Path) -> (LayoutPrefs, Option<String>) {
     match read_layout_value(path) {
         None => (LayoutPrefs::default(), None),
         Some(value) => match serde_json::from_value::<LayoutPrefs>(value) {
-            Ok(layout) => (layout, None),
+            Ok(layout) => (layout.sanitized(), None),
             Err(e) => (
                 LayoutPrefs::default(),
                 Some(trf!(
@@ -496,6 +638,7 @@ pub fn save_layout(path: &Path, layout: &LayoutPrefs) -> Result<(), PersistenceE
     }
     let text = serde_json::to_string_pretty(&root)
         .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+    backup_if_corrupt(path);
     write_atomic(path, &text)
 }
 
@@ -519,6 +662,7 @@ pub fn save_settings_key(
     }
     let text = serde_json::to_string_pretty(&root)
         .map_err(|e| PersistenceError::JsonError(e.to_string()))?;
+    backup_if_corrupt(path);
     write_atomic(path, &text)
 }
 
@@ -553,6 +697,9 @@ mod tests {
             window: Some(WindowPrefs {
                 width: 1280.0,
                 height: 720.0,
+                x: Some(120.0),
+                y: Some(80.0),
+                maximized: true,
             }),
             last_project_path: None,
             language: None,
@@ -609,7 +756,10 @@ mod tests {
             loaded.window,
             Some(WindowPrefs {
                 width: 800.0,
-                height: 600.0
+                height: 600.0,
+                x: None,
+                y: None,
+                maximized: false,
             })
         );
         let _ = std::fs::remove_file(&path);
@@ -777,6 +927,9 @@ mod tests {
                 window: Some(WindowPrefs {
                     width: 1000.0,
                     height: 700.0,
+                    x: None,
+                    y: None,
+                    maximized: false,
                 }),
                 last_project_path: None,
                 language: None,
@@ -802,7 +955,10 @@ mod tests {
             settings.window,
             Some(WindowPrefs {
                 width: 1000.0,
-                height: 700.0
+                height: 700.0,
+                x: None,
+                y: None,
+                maximized: false,
             })
         );
 
@@ -1102,6 +1258,138 @@ mod tests {
         assert_eq!(messy.recent_files, ["x", "y"]);
         assert_eq!(messy.recent_commands, ["a"]);
         assert_eq!(messy.favorite_commands, ["f"]);
+    }
+
+    /// G4: window position/maximized round-trip, old files without the
+    /// fields load, implausible geometry is sanitized, and clearly
+    /// unreachable positions are dropped while second-monitor ones stay.
+    #[test]
+    fn window_prefs_position_maximized_and_sanitize() {
+        let old: AppSettings =
+            serde_json::from_str(r#"{"window":{"width":900.0,"height":600.0}}"#).unwrap();
+        let w = old.window.unwrap();
+        assert_eq!((w.x, w.y, w.maximized), (None, None, false));
+        let json = serde_json::to_string(&old).unwrap();
+        assert!(!json.contains("\"x\""), "absent stays absent: {json}");
+
+        let bad = WindowPrefs {
+            width: f32::NAN,
+            height: 600.0,
+            x: Some(1.0),
+            y: Some(2.0),
+            maximized: false,
+        };
+        assert_eq!(bad.sanitized(), None);
+        let clamped = WindowPrefs {
+            width: 10.0,
+            height: 99999.0,
+            x: Some(1.0e9),
+            y: Some(50.0),
+            maximized: true,
+        }
+        .sanitized()
+        .unwrap();
+        assert_eq!(
+            (clamped.width, clamped.height),
+            (WindowPrefs::MIN_SIZE[0], WindowPrefs::MAX_SIZE[1])
+        );
+        assert_eq!(
+            (clamped.x, clamped.y),
+            (None, None),
+            "half a position drops"
+        );
+        assert!(clamped.maximized);
+
+        let at = |x: f32, y: f32| WindowPrefs {
+            width: 1200.0,
+            height: 800.0,
+            x: Some(x),
+            y: Some(y),
+            maximized: false,
+        };
+        let mon = Some([1920.0, 1080.0]);
+        assert_eq!(at(100.0, 60.0).restore_position(mon), Some([100.0, 60.0]));
+        // Adjacent second monitor (right or left): kept (partial — see doc).
+        assert_eq!(at(2000.0, 60.0).restore_position(mon), Some([2000.0, 60.0]));
+        assert_eq!(
+            at(-1900.0, 60.0).restore_position(mon),
+            Some([-1900.0, 60.0])
+        );
+        // Clearly unreachable: far right / below, or entirely off-origin.
+        assert_eq!(at(5000.0, 60.0).restore_position(mon), None);
+        assert_eq!(at(100.0, 3000.0).restore_position(mon), None);
+        assert_eq!(at(-5000.0, 60.0).restore_position(mon), None);
+        assert_eq!(at(100.0, -5000.0).restore_position(mon), None);
+        // No monitor known yet: a nominal 1920x1080 monitor is assumed.
+        assert_eq!(at(5000.0, 60.0).restore_position(None), None);
+        assert_eq!(
+            at(2000.0, 60.0).restore_position(None),
+            Some([2000.0, 60.0])
+        );
+    }
+
+    /// G4: layout panel sizes clamp, non-finite falls back to defaults.
+    #[test]
+    fn layout_prefs_sanitize() {
+        let path = std::env::temp_dir().join("test_layout_sanitize_g4.json");
+        std::fs::write(
+            &path,
+            br#"{"layout":{"tree_width":99999.0,"inspector_width":1.0,"dock_height":null}}"#,
+        )
+        .unwrap();
+        let (layout, warning) = load_layout_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(layout.tree_width, Some(1200.0));
+        assert_eq!(layout.inspector_width, Some(160.0));
+        assert_eq!(layout.dock_height, None);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// G4: overwriting a corrupt settings file keeps a `.bak` copy, and
+    /// a corrupt main file falls back to a parseable backup.
+    #[test]
+    fn corrupt_settings_backup_and_restore() {
+        let dir = std::env::temp_dir().join("test_settings_backup_g4");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, b"{ corrupt").unwrap();
+        // Layout save runs every session; it must not destroy the file.
+        save_layout(&path, &sample_layout()).unwrap();
+        let bak = dir.join("settings.json.bak");
+        assert_eq!(std::fs::read(&bak).unwrap(), b"{ corrupt");
+        // A parseable backup is restored when the main file is corrupt.
+        let mut good = AppSettings::default();
+        good.nav.push_recent_file("D:/模型/桥.saproject");
+        std::fs::write(&bak, serde_json::to_string(&good).unwrap()).unwrap();
+        std::fs::write(&path, b"not json at all").unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_some());
+        assert_eq!(loaded.nav.recent_files, ["D:/模型/桥.saproject"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// G4: Chinese and very long paths survive the settings round-trip.
+    #[test]
+    fn chinese_and_long_paths_round_trip() {
+        let dir = std::env::temp_dir().join("test_settings_zh_path_g4");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("设置.json");
+        let long = format!("D:/工程/{}", "很长的目录名/".repeat(30));
+        let mut settings = AppSettings {
+            last_project_path: Some(format!("{long}连续梁桥.saproject")),
+            ..AppSettings::default()
+        };
+        settings
+            .nav
+            .push_recent_file(&format!("{long}连续梁桥.saproject"));
+        save_settings(&path, &settings).unwrap();
+        let (loaded, warning) = load_settings_or_default(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded, settings);
+        assert!(loaded.last_project_path.unwrap().chars().count() > 200);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// G2: font scale steps snap, absent means 1.0, and a default

@@ -186,6 +186,26 @@ pub fn settings_ui(app: &mut ViewportApp, ui: &mut egui::Ui) -> bool {
             }
         }
     });
+    // G4: effective scale readout (system HiDPI x interface zoom), so
+    // a blurry/oversized UI on a real machine can be diagnosed at a glance.
+    {
+        let native = ui
+            .ctx()
+            .input(|i| i.viewport().native_pixels_per_point)
+            .unwrap_or(1.0);
+        ui.horizontal(|ui| {
+            ui.label(tr("Display scale"))
+                .on_hover_text(tr(
+                    "System display scale x interface font size = effective scale; window size and position are remembered between sessions",
+                ));
+            ui.label(format!(
+                "{}% x {}% = {}%",
+                (native * 100.0).round() as i32,
+                (app.font_scale * 100.0).round() as i32,
+                (native * app.font_scale * 100.0).round() as i32
+            ));
+        });
+    }
     if v != before {
         app.view_prefs = v;
         app.apply_view_prefs();

@@ -125,7 +125,8 @@ impl ViewportApp {
             exit_confirmed: false,
             render_quality_open: false,
             view_options_open: false,
-            window_size: settings.window.map(|w| [w.width, w.height]),
+            window_prefs: settings.window,
+            window_rescue_done: false,
             ctx_menu_target: SelectionState::None,
             quick_edit: None,
             boundary_popup: None,
@@ -209,9 +210,7 @@ impl ViewportApp {
     pub(crate) fn persist_settings(&mut self) {
         let settings = persistence::AppSettings {
             dark_mode: self.dark_mode,
-            window: self
-                .window_size
-                .map(|[width, height]| persistence::WindowPrefs { width, height }),
+            window: self.window_prefs,
             last_project_path: self
                 .last_project_path
                 .as_ref()
@@ -2475,13 +2474,33 @@ fn native_dialogs_available() -> bool {
     !cfg!(test)
 }
 
+/// Nearest existing ancestor directory of `path` (itself when it is a
+/// directory, its parent chain otherwise).  G4: a remembered folder
+/// that was deleted / renamed / lives on an unplugged drive must not
+/// be handed to the native dialog — on Windows `set_directory` with a
+/// missing path can open the dialog in an unexpected place or fail.
+pub(crate) fn existing_dir(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mut cur = if path.is_dir() {
+        Some(path)
+    } else {
+        path.parent()
+    };
+    while let Some(dir) = cur {
+        if dir.is_dir() {
+            return Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
 /// Build the shared Open / Save dialog: the `.saproject` filter plus
-/// "All files", opening in `start_dir` when one is known.
+/// "All files", opening in `start_dir` when one is known and exists.
 fn project_dialog(start_dir: Option<&std::path::Path>) -> rfd::FileDialog {
     let mut dialog = rfd::FileDialog::new()
         .add_filter("雨燕 Apus project", &[PROJECT_EXTENSION])
         .add_filter("All files", &["*"]);
-    if let Some(dir) = start_dir {
+    if let Some(dir) = start_dir.and_then(existing_dir) {
         dialog = dialog.set_directory(dir);
     }
     dialog
@@ -2531,10 +2550,15 @@ pub(crate) fn pick_io_file(save: bool, ext: &str, default_name: &str) -> DialogO
     if !native_dialogs_available() {
         return DialogOutcome::Unavailable;
     }
-    let dialog = rfd::FileDialog::new()
+    let mut dialog = rfd::FileDialog::new()
         .add_filter(ext.to_ascii_uppercase(), &[ext])
         .add_filter("All files", &["*"])
         .set_file_name(default_name);
+    // G4: when the suggested name carries a directory (last-used
+    // export path), start there if it still exists.
+    if let Some(dir) = existing_dir(std::path::Path::new(default_name)) {
+        dialog = dialog.set_directory(dir);
+    }
     let picked = if save {
         dialog.save_file()
     } else {
@@ -2555,6 +2579,25 @@ pub(crate) fn pick_io_file(save: bool, ext: &str, default_name: &str) -> DialogO
 mod tests {
     use super::*;
     use viewport_poc::edit_model::EditModel;
+
+    /// G4: dialog start directories fall back to an existing ancestor.
+    #[test]
+    fn existing_dir_walks_up_to_a_real_folder() {
+        let base = std::env::temp_dir().join("apus_g4_existing_dir");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("模型")).unwrap();
+        assert_eq!(existing_dir(&base), Some(base.clone()));
+        assert_eq!(
+            existing_dir(&base.join("模型").join("桥.saproject")),
+            Some(base.join("模型"))
+        );
+        assert_eq!(
+            existing_dir(&base.join("已删除").join("子目录").join("x.saproject")),
+            Some(base.clone())
+        );
+        assert_eq!(existing_dir(std::path::Path::new("")), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     /// An app with no model, for the guard paths.
     fn empty_app() -> ViewportApp {
