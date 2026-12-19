@@ -342,6 +342,10 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
             ui.label(theme::body(tr("No model loaded")));
         } else {
             ui.label(theme::body(trf!("Model: {}", "模型：{}", app.project.name)));
+            // Unsaved-changes marker (GUI round G1 status basics).
+            if app.is_dirty() {
+                ui.label(theme::body(trf!("● unsaved", "● 未保存")).color(text.stale));
+            }
             if let Some(m) = &app.project.model {
                 ui.label(theme::body(trf!("Nodes: {}", "节点：{}", m.n_nodes())));
                 ui.label(theme::body(trf!("Members: {}", "构件：{}", m.n_members())));
@@ -360,6 +364,13 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     )));
                 }
             }
+            // Solver backend + state (G1: explicit, next to the result
+            // state; a running job shows its own widget on the left).
+            ui.label(theme::body(trf!(
+                "Solver: {}",
+                "求解器：{}",
+                viewport_poc::i18n::trs(app.project.solver_backend().label())
+            )));
             match app.project.analysis_status() {
                 AnalysisStatus::Current => {
                     ui.label(theme::body(tr("Analysis: \u{2713}")));

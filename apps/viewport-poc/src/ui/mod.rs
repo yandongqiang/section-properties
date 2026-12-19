@@ -36,6 +36,7 @@ pub mod palette;
 pub mod quality;
 pub mod screenshot;
 pub mod section;
+pub mod startpage;
 pub mod status;
 #[cfg(debug_assertions)]
 pub mod sweep;

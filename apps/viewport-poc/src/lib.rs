@@ -16,6 +16,7 @@ pub mod commands;
 pub mod display;
 pub mod hover;
 pub mod persistence;
+pub mod pinyin;
 pub mod scene;
 pub mod selection;
 pub mod update;

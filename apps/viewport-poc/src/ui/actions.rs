@@ -180,6 +180,19 @@ impl ViewportApp {
             bridge: Default::default(),
             storey: Default::default(),
             ai: super::ai::AiUi::new(settings.ai.clone()),
+            nav: {
+                // Seed the recent list from the pre-G1 last-project path
+                // so the start page is useful on the first G1 launch.
+                let mut nav = settings.nav.clone().sanitized();
+                if nav.recent_files.is_empty()
+                    && let Some(last) = &settings.last_project_path
+                {
+                    nav.push_recent_file(last);
+                }
+                nav
+            },
+            start_open: false,
+            start_notice: None,
         }
     }
 
@@ -206,6 +219,7 @@ impl ViewportApp {
                 .then(|| self.capture.folder.clone()),
             update: self.update.prefs.clone(),
             ai: self.ai.prefs.clone(),
+            nav: self.nav.clone(),
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages.push(AppMessage::warning(trf!(
@@ -1687,7 +1701,10 @@ impl ViewportApp {
     /// the next Open / Save works immediately (even after a restart).  A no-op
     /// when the path is already remembered, to avoid redundant writes.
     fn remember_last_path(&mut self, path: &std::path::Path) {
-        if self.last_project_path.as_deref() == Some(path) {
+        // GUI round G1: the start page's recent-file list shares this
+        // single recording point (open + save both land here).
+        let recent_changed = self.nav.push_recent_file(&path.to_string_lossy());
+        if self.last_project_path.as_deref() == Some(path) && !recent_changed {
             return;
         }
         self.last_project_path = Some(path.to_path_buf());
@@ -1908,14 +1925,14 @@ impl ViewportApp {
 
     /// Execute the pending action after the unsaved-changes dialog.
     pub(crate) fn execute_pending(&mut self) {
-        match self.pending_action {
+        match std::mem::replace(&mut self.pending_action, PendingAction::None) {
             PendingAction::None => {}
             PendingAction::New => self.do_new(),
             PendingAction::Open => self.do_open(),
+            PendingAction::OpenPath(path) => self.open_from_path(&path),
             PendingAction::Clear => self.clear_project(),
             PendingAction::LoadPreset(preset) => self.load_preset(preset),
         }
-        self.pending_action = PendingAction::None;
         self.show_unsaved_dialog = false;
     }
 
@@ -2220,6 +2237,17 @@ impl ViewportApp {
             self.pending_action = PendingAction::Open;
         } else {
             self.do_open();
+        }
+    }
+
+    /// Request opening a specific file (start-page recent list, GUI
+    /// round G1), guarding unsaved changes like [`request_open`].
+    pub(crate) fn request_open_path(&mut self, path: std::path::PathBuf) {
+        if self.is_dirty() {
+            self.show_unsaved_dialog = true;
+            self.pending_action = PendingAction::OpenPath(path);
+        } else {
+            self.open_from_path(&path);
         }
     }
 

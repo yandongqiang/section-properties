@@ -2,6 +2,8 @@
 // Review data: docs/i18n/zh/*.jsonl; regenerate instead of editing by hand.
 
 pub(super) static ZH: &[(&str, &str)] = &[
+    ("Modeling", "建模"),
+    ("Loads", "荷载"),
     ("Import MGT/MCT File", "导入 MGT/MCT 文件"),
     ("Export MGT File", "导出 MGT 文件"),
     ("Import DXF File", "导入 DXF 文件"),

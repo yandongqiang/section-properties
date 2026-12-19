@@ -1,4 +1,10 @@
-//! Command Palette (Phase 159-A) — opened with **Ctrl+Shift+P**.
+//! Command Palette (Phase 159-A; GUI round G1 enhancements) — opened
+//! with **Ctrl+Shift+P**.
+//!
+//! G1: pinyin-initial search for Chinese commands (`yxfx` → 运行分析）,
+//! favourite commands (★, persisted) and recently used commands (both
+//! shown first on an empty query), and per-row Ribbon location
+//! (`Tab › Panel`), shortcut and implemented/partial badge.
 //!
 //! A modal overlay with a single search field: fuzzy/substring matching over
 //! each [`Command`]'s label + category + id (see [`commands::search`]), results
@@ -38,6 +44,10 @@ const MAX_VISIBLE_ROWS: usize = 10;
 const SEARCH_HEIGHT: f32 = 30.0;
 /// Distance of the palette box from the top of the window (points).
 const TOP_OFFSET: f32 = 96.0;
+/// Height of a section header （收藏 / 最近使用 / 全部命令）.
+const HEADER_HEIGHT: f32 = 18.0;
+/// Height of the hint footer under the results.
+const FOOTER_HEIGHT: f32 = 18.0;
 
 /// Palette UI state — kept in memory only (never persisted).
 #[derive(Debug, Clone, Default)]
@@ -70,6 +80,16 @@ pub fn toggle(app: &mut ViewportApp) {
     app.palette.focus_pending = opening;
 }
 
+/// Open the palette with a preset query (debug screenshot hook
+/// `NX_PALETTE=<query>`; also handy for tests).
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+pub fn open_with_query(app: &mut ViewportApp, query: &str) {
+    app.palette.open = true;
+    app.palette.query = query.to_string();
+    app.palette.selected = 0;
+    app.palette.focus_pending = true;
+}
+
 /// Close the palette and release the search field's focus.
 fn close(app: &mut ViewportApp, ctx: &egui::Context) {
     let search_id = app.palette.search_id.take();
@@ -99,7 +119,31 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
     }
 
     // ── Ranked results for the current query ───────────────────────────
-    let results = commands::search(&app.palette.query);
+    // G1: favourites / recent first on an empty query, pinyin-initial
+    // matching otherwise (see `commands::search_ranked`).
+    let results = commands::search_ranked(
+        &app.palette.query,
+        &app.nav.favorite_commands,
+        &app.nav.recent_commands,
+    );
+    // Section boundaries for the empty-query list （收藏 / 最近使用 / 全部）.
+    let (fav_count, recent_count) = if app.palette.query.trim().is_empty() {
+        let fav = app
+            .nav
+            .favorite_commands
+            .iter()
+            .filter(|id| Command::by_id(id).is_some())
+            .count();
+        let recent = app
+            .nav
+            .recent_commands
+            .iter()
+            .filter(|id| Command::by_id(id).is_some() && !app.nav.favorite_commands.contains(id))
+            .count();
+        (fav, recent)
+    } else {
+        (0, 0)
+    };
     if app.palette.selected >= results.len() {
         app.palette.selected = results.len().saturating_sub(1);
     }
@@ -129,8 +173,11 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
     let screen = ctx.content_rect();
     let width = (screen.width() * 0.5).clamp(420.0, 640.0);
     let rows = results.len().min(MAX_VISIBLE_ROWS);
-    let list_h = rows as f32 * ROW_HEIGHT + 8.0;
-    let box_h = SEARCH_HEIGHT + list_h + 16.0;
+    let headers = usize::from(fav_count > 0)
+        + usize::from(recent_count > 0)
+        + usize::from(fav_count + recent_count > 0);
+    let list_h = rows as f32 * ROW_HEIGHT + headers as f32 * HEADER_HEIGHT + 8.0;
+    let box_h = SEARCH_HEIGHT + list_h + FOOTER_HEIGHT + 16.0;
     let box_rect = egui::Rect::from_min_size(
         egui::pos2(
             screen.center().x - width * 0.5,
@@ -156,7 +203,10 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
                     // ── Search field ──
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut app.palette.query)
-                            .hint_text(tr("Type a command\u{2026}"))
+                            .hint_text(trf!(
+                                "Type a command, or pinyin initials (yxfx)…",
+                                "输入命令，或拼音首字母（如 yxfx）…"
+                            ))
                             .frame(egui::Frame::NONE),
                     );
                     if app.palette.focus_pending {
@@ -183,11 +233,28 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
                                 ui.label(egui::RichText::new(tr("No matching commands")).weak());
                             }
                             for (i, &cmd) in results.iter().enumerate() {
+                                if i == 0 && fav_count > 0 {
+                                    section_header(ui, trf!("Favourites", "收藏"));
+                                }
+                                if i == fav_count && recent_count > 0 {
+                                    section_header(ui, trf!("Recent", "最近使用"));
+                                }
+                                if i == fav_count + recent_count && fav_count + recent_count > 0 {
+                                    section_header(ui, trf!("All commands", "全部命令"));
+                                }
                                 if let Some(clicked) = row(ui, app, i, cmd) {
                                     row_clicked = Some(clicked);
                                 }
                             }
                         });
+                    ui.separator();
+                    ui.label(
+                        theme::small(trf!(
+                            "↑↓ select · Enter run · ★ favourite · Esc close",
+                            "↑↓ 选择 · Enter 执行 · ★ 收藏 · Esc 关闭"
+                        ))
+                        .color(ui.visuals().weak_text_color()),
+                    );
                 });
             });
             backdrop
@@ -216,8 +283,24 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
     }
 }
 
+/// Section header above the 收藏 / 最近使用 / 全部命令 groups.
+fn section_header(ui: &mut egui::Ui, title: String) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), HEADER_HEIGHT),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.label(
+                theme::small(title)
+                    .strong()
+                    .color(ui.visuals().weak_text_color()),
+            );
+        },
+    );
+}
+
 /// Draw one result row; returns the command when it was clicked (enabled rows
-/// only — disabled rows are inert).
+/// only — disabled rows are inert).  The ★ toggle stars/unstars the command
+/// (persisted) without executing it.
 fn row(ui: &mut egui::Ui, app: &mut ViewportApp, index: usize, cmd: Command) -> Option<Command> {
     let enabled = app.command_is_enabled(cmd);
     let reason = app.command_disabled_reason(cmd);
@@ -259,17 +342,55 @@ fn row(ui: &mut egui::Ui, app: &mut ViewportApp, index: usize, cmd: Command) -> 
             .max_rect(inner)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    // ★ favourite toggle (G1): persisted immediately, never executes.
+    let favorite = app.nav.is_favorite(&cmd.id());
+    let star = if favorite { "\u{2605}" } else { "\u{2606}" };
+    let star_resp = child
+        .add(
+            egui::Button::new(egui::RichText::new(star).color(if favorite {
+                theme::STALE_C
+            } else {
+                meta_color
+            }))
+            .frame(false),
+        )
+        .on_hover_text(if favorite {
+            trf!("Remove from favourites", "取消收藏")
+        } else {
+            trf!("Add to favourites", "收藏命令")
+        });
+    if star_resp.clicked() {
+        app.nav.toggle_favorite(&cmd.id());
+        app.persist_settings();
+    }
     let mut text = cmd.label();
     if !enabled {
-        text.push_str("  (unavailable)");
+        text.push_str(&trf!("  (unavailable)", "（不可用）"));
     }
     child.label(egui::RichText::new(text).color(label_color));
     child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let mut meta = cmd.category().label().to_string();
         if let Some(shortcut) = cmd.shortcut() {
-            meta.push_str(" \u{b7} ");
-            meta.push_str(shortcut);
+            ui.label(theme::small(shortcut).color(meta_color));
+            ui.label(theme::small("\u{b7}").color(meta_color));
         }
+        // Ribbon location + implemented/partial badge (G1); commands with
+        // no Ribbon entry fall back to their workflow stage.
+        let meta = match super::nx::registry::command_location(cmd) {
+            Some((tab, panel, status)) => {
+                let badge = match status {
+                    super::nx::registry::Status::Done => trf!("implemented", "已实现"),
+                    super::nx::registry::Status::Partial => trf!("partial", "部分"),
+                    super::nx::registry::Status::Todo => trf!("placeholder", "占位"),
+                };
+                format!(
+                    "{} \u{203a} {} \u{b7} {}",
+                    viewport_poc::i18n::tr(tab),
+                    viewport_poc::i18n::tr(panel),
+                    badge
+                )
+            }
+            None => viewport_poc::i18n::tr(cmd.workflow_stage().label()).to_string(),
+        };
         ui.label(theme::small(meta).color(meta_color));
     });
 
@@ -278,10 +399,15 @@ fn row(ui: &mut egui::Ui, app: &mut ViewportApp, index: usize, cmd: Command) -> 
         Some(reason) => {
             resp.on_hover_text(trf!("Unavailable \u{2014} {reason}", "不可用 — {reason}"))
         }
-        None => resp.on_hover_text(format!("{} \u{b7} {}", cmd.category().label(), cmd.id())),
+        None => resp.on_hover_text(format!(
+            "{} \u{b7} {} \u{b7} {}",
+            viewport_poc::i18n::tr(cmd.category().label()),
+            cmd.id(),
+            cmd.pinyin_initials()
+        )),
     };
 
-    if resp.clicked() && enabled {
+    if resp.clicked() && enabled && !star_resp.clicked() {
         return Some(cmd);
     }
     None
