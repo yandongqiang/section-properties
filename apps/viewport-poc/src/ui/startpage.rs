@@ -99,7 +99,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
     if !app.start_open {
         return;
     }
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if !super::theme::ime_active(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.start_open = false;
         return;
     }

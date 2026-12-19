@@ -151,8 +151,11 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
     // ── Keyboard (handled before drawing so the frame shows the move) ───
     let mut close_requested = false;
     let mut enter_command: Option<Command> = None;
+    // G4: Enter/Escape confirming/cancelling an IME composition in the
+    // search field must not execute/close the palette.
+    let ime = super::theme::ime_active(ctx);
     ctx.input(|i| {
-        if i.key_pressed(egui::Key::Escape) {
+        if !ime && i.key_pressed(egui::Key::Escape) {
             close_requested = true;
         }
         if i.key_pressed(egui::Key::ArrowDown) {
@@ -164,7 +167,7 @@ pub fn show(app: &mut ViewportApp, ctx: &egui::Context) {
         if i.key_pressed(egui::Key::Tab) {
             move_selection(app, results.len(), if i.modifiers.shift { -1 } else { 1 });
         }
-        if i.key_pressed(egui::Key::Enter) {
+        if !ime && i.key_pressed(egui::Key::Enter) {
             enter_command = results.get(app.palette.selected).copied();
         }
     });

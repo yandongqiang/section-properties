@@ -159,8 +159,13 @@ struct ViewportApp {
     /// Persisted view options (corner triad, origin axes, view cube / tabs,
     /// perspective + perspective FOV).
     view_prefs: viewport_poc::display::ViewPrefs,
-    /// Last observed window size (points), captured each frame for persistence.
-    window_size: Option<[f32; 2]>,
+    /// Window geometry for persistence (GUI round G4): native points,
+    /// last *restored* size/position plus the maximized flag, captured
+    /// each frame (see the capture in `ui()`).
+    window_prefs: Option<persistence::WindowPrefs>,
+    /// One-shot off-screen rescue check done (G4): after the first
+    /// frames, a clearly unreachable restored position is pulled back.
+    window_rescue_done: bool,
     /// Entity that was under the cursor when the viewport context menu opened
     /// (captured on the right-click frame so the menu content is stable).
     ctx_menu_target: SelectionState,
@@ -452,9 +457,72 @@ impl eframe::App for ViewportApp {
         // authoritative multi-selection (see `ViewportApp::set_selection`).
         self.selection = self.selected.primary();
 
-        // Capture the current window size (cheap) so it can be persisted.
-        let size = ctx.input(|i| i.content_rect().size());
-        self.window_size = Some([size.x, size.y]);
+        // Capture the window geometry (cheap) so it can be persisted
+        // (G4).  egui points already include the interface zoom factor,
+        // while the persisted geometry / `ViewportBuilder` use native
+        // points — multiply by the zoom, or a 125% interface would
+        // shrink the restored window by 20% on every launch.  Size and
+        // position are only captured while restored (not maximized /
+        // minimized), so un-maximizing returns to the previous geometry.
+        {
+            let zoom = self.font_scale.max(0.1);
+            let (inner, maximized, minimized, monitor) = ctx.input(|i| {
+                let vp = i.viewport();
+                (
+                    vp.inner_rect,
+                    vp.maximized.unwrap_or(false),
+                    vp.minimized.unwrap_or(false),
+                    vp.monitor_size,
+                )
+            });
+            let size = ctx.input(|i| i.content_rect().size());
+            let mut prefs = self.window_prefs.unwrap_or(persistence::WindowPrefs {
+                width: size.x * zoom,
+                height: size.y * zoom,
+                x: None,
+                y: None,
+                maximized: false,
+            });
+            if !maximized && !minimized {
+                prefs.width = size.x * zoom;
+                prefs.height = size.y * zoom;
+                if let Some(rect) = inner {
+                    prefs.x = Some(rect.min.x * zoom);
+                    prefs.y = Some(rect.min.y * zoom);
+                }
+            }
+            prefs.maximized = maximized;
+            self.window_prefs = prefs.sanitized().or(self.window_prefs);
+            // One-shot rescue: a restored position that is clearly
+            // unreachable on the current desktop (see
+            // `WindowPrefs::restore_position`) is pulled to the origin
+            // area instead of leaving an invisible window.
+            if !self.window_rescue_done
+                && let Some(rect) = inner
+                && let Some(mon) = monitor
+            {
+                self.window_rescue_done = true;
+                let probe = persistence::WindowPrefs {
+                    width: rect.width() * zoom,
+                    height: rect.height() * zoom,
+                    x: Some(rect.min.x * zoom),
+                    y: Some(rect.min.y * zoom),
+                    maximized: false,
+                };
+                if probe
+                    .restore_position(Some([mon.x * zoom, mon.y * zoom]))
+                    .is_none()
+                {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                        egui::pos2(60.0, 60.0) / zoom,
+                    ));
+                    self.messages.push(AppMessage::warning(
+                        tr("The saved window position was off-screen; the window was moved back.")
+                            .to_string(),
+                    ));
+                }
+            }
+        }
 
         // Phase P7-3 C1: Ctrl+Shift+S captures the viewport.  Handled here
         // rather than in `handle_shortcuts` (which owns the undo / redo /
@@ -768,6 +836,12 @@ fn main() -> eframe::Result {
             ]
         })
         .unwrap_or([1200.0, 800.0]);
+    // G4: restore position / maximized too.  The monitor size is not
+    // known before the window exists, so only the origin rule applies
+    // here; the first frames re-check against the real monitor and
+    // rescue a clearly unreachable window (see `ui()`).
+    let restore_pos = settings.window.and_then(|w| w.restore_position(None));
+    let restore_maximized = settings.window.is_some_and(|w| w.maximized);
 
     // GUI optimisation round: the GPU backend (wgpu by default — DX12 on
     // Windows — or the OpenGL fallback) is picked here, before the window
@@ -810,16 +884,23 @@ fn main() -> eframe::Result {
     // title string is unchanged — it is still what the taskbar / OS show — and
     // the persisted window size still drives the initial inner size.
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(inner_size)
-            .with_min_inner_size(MIN_INNER_SIZE)
-            .with_decorations(false)
-            .with_title(WINDOW_TITLE)
-            .with_icon(egui::IconData {
-                rgba: app_icon::render_rgba(64),
-                width: 64,
-                height: 64,
-            }),
+        viewport: {
+            let mut builder = egui::ViewportBuilder::default()
+                .with_inner_size(inner_size)
+                .with_min_inner_size(MIN_INNER_SIZE)
+                .with_maximized(restore_maximized);
+            if let Some([x, y]) = restore_pos {
+                builder = builder.with_position(egui::pos2(x, y));
+            }
+            builder
+        }
+        .with_decorations(false)
+        .with_title(WINDOW_TITLE)
+        .with_icon(egui::IconData {
+            rgba: app_icon::render_rgba(64),
+            width: 64,
+            height: 64,
+        }),
         // Request the adapter-specific format features (8× MSAA) when the
         // adapter offers them; otherwise egui-wgpu's default device.
         wgpu_options: {
@@ -1089,6 +1170,9 @@ fn main() -> eframe::Result {
                 }
                 if std::env::var("NX_OPEN").as_deref() == Ok("render_quality") {
                     app.render_quality_open = true;
+                }
+                if std::env::var("NX_OPEN").as_deref() == Ok("view_options") {
+                    app.view_options_open = true;
                 }
             }
             #[cfg(debug_assertions)]

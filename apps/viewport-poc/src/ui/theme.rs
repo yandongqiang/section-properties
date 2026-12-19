@@ -691,7 +691,25 @@ pub struct FooterOutcome {
 /// Escape dismisses the dialog — unless a text field owns the keyboard
 /// (Escape then belongs to the edit, e.g. cancelling a DragValue edit).
 fn escape_pressed(ui: &egui::Ui) -> bool {
-    !ui.ctx().egui_wants_keyboard_input() && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+    !ui.ctx().egui_wants_keyboard_input()
+        && !ime_active(ui.ctx())
+        && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+}
+
+/// Whether an IME composition is in progress this frame (G4): a
+/// non-empty preedit, or a commit landing this frame.  Enter/Escape
+/// that confirm/cancel a Chinese composition must not also trigger
+/// dialog/palette actions — on Windows the key event can arrive in
+/// the same frame as the IME event, so actions check this explicitly
+/// instead of relying on keyboard-focus state alone.
+pub fn ime_active(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(|e| match e {
+            egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => !text.is_empty(),
+            egui::Event::Ime(egui::ImeEvent::Commit(_)) => true,
+            _ => false,
+        })
+    })
 }
 
 /// One footer button; the primary one is accent-filled with on-accent
@@ -715,6 +733,7 @@ pub fn footer_button(ui: &mut egui::Ui, label: &str, primary: bool, enabled: boo
 /// DragValue / IME composition all count as wanting it).
 fn enter_confirm(ui: &egui::Ui) -> bool {
     !ui.ctx().egui_wants_keyboard_input()
+        && !ime_active(ui.ctx())
         && ui
             .ctx()
             .input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.any())
@@ -1239,6 +1258,59 @@ mod tests {
         let (a, b) = run(Some(egui::Key::Enter));
         assert!(a.apply && !a.close, "Enter = Apply (primary): {a:?}");
         assert!(b.ok && !b.apply && !b.cancel, "Enter = OK (primary): {b:?}");
+    }
+
+    /// G4: Enter/Escape landing in the same frame as an IME preedit /
+    /// commit belong to the composition, not to the dialog footer.
+    #[test]
+    fn footer_ignores_enter_escape_during_ime() {
+        let run = |key: egui::Key, ime: egui::ImeEvent| {
+            let mut outcome = FooterOutcome::default();
+            egui::__run_test_ctx(|ctx| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(400.0, 200.0),
+                    )),
+                    events: vec![
+                        egui::Event::Ime(ime.clone()),
+                        egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                };
+                crate::ui::discard_output(ctx.run_ui(input, |root| {
+                    egui::CentralPanel::default().show(root, |ui| {
+                        outcome = ok_apply_cancel_footer(ui, true);
+                    });
+                }));
+            });
+            outcome
+        };
+        let preedit = || egui::ImeEvent::Preedit {
+            text: "yun".to_string(),
+            active_range_chars: None,
+        };
+        assert_eq!(
+            run(egui::Key::Enter, preedit()),
+            FooterOutcome::default(),
+            "IME Enter must not confirm"
+        );
+        assert_eq!(
+            run(egui::Key::Escape, preedit()),
+            FooterOutcome::default(),
+            "IME Escape must not cancel"
+        );
+        assert_eq!(
+            run(egui::Key::Enter, egui::ImeEvent::Commit("运行".to_string())),
+            FooterOutcome::default(),
+            "commit-frame Enter must not confirm"
+        );
     }
 
     /// Badges, warning rows, reset and numeric helpers paint headlessly

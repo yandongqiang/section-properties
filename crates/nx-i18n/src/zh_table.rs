@@ -3,6 +3,15 @@
 
 pub(super) static ZH: &[(&str, &str)] = &[
     (
+        "The saved window position was off-screen; the window was moved back.",
+        "保存的窗口位置在屏幕外；窗口已移回可见区域。",
+    ),
+    ("Display scale", "显示缩放"),
+    (
+        "System display scale x interface font size = effective scale; window size and position are remembered between sessions",
+        "系统显示缩放 × 界面字号 = 实际缩放；窗口大小与位置在两次运行间记忆",
+    ),
+    (
         "extra (not a Civil NX command); Shift+F, disabled with no selection",
         "额外命令（非 Civil NX 命令）；Shift+F，无选择时禁用",
     ),
