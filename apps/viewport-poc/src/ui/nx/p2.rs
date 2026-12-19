@@ -12,7 +12,8 @@ use egui;
 
 use viewport_poc::app_state::AppMessage;
 use viewport_poc::edit_model::{
-    CopyMode, EditModel, ElementParamChange, MemberId, NodeId, NumberingOrder,
+    CopyMode, CopyOptions, EditModel, EditSelection, ElementParamChange, ExtendTarget, MemberEnd,
+    MemberId, NodeId, NumberingOrder, TransformMode, TransformSpec,
 };
 use viewport_poc::project::Vec3;
 use viewport_poc::selection::{SelectionSet, SelectionState};
@@ -53,10 +54,18 @@ pub enum ModelOp {
     CompactElements,
     RemoveDuplicates,
     ChangeElementParams,
+    // MODELING M2: unified selection editing (nodes + elements +
+    // plates + solids in one operation, preview + one undo step).
+    LinearArray,
+    PolarArray,
+    MirrorSelection,
+    TransformSelection,
+    SplitElementAt,
+    ExtendTrimElement,
 }
 
 impl ModelOp {
-    pub const ALL: [ModelOp; 20] = [
+    pub const ALL: [ModelOp; 26] = [
         ModelOp::CreateNodes,
         ModelOp::CreateElements,
         ModelOp::TranslateNodes,
@@ -77,6 +86,12 @@ impl ModelOp {
         ModelOp::CompactElements,
         ModelOp::RemoveDuplicates,
         ModelOp::ChangeElementParams,
+        ModelOp::LinearArray,
+        ModelOp::PolarArray,
+        ModelOp::MirrorSelection,
+        ModelOp::TransformSelection,
+        ModelOp::SplitElementAt,
+        ModelOp::ExtendTrimElement,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -101,6 +116,12 @@ impl ModelOp {
             ModelOp::CompactElements => "Compact Element Numbers",
             ModelOp::RemoveDuplicates => "Check and Remove Duplicate Elements",
             ModelOp::ChangeElementParams => "Change Element Parameters",
+            ModelOp::LinearArray => "Linear Array",
+            ModelOp::PolarArray => "Polar Array",
+            ModelOp::MirrorSelection => "Mirror Selection",
+            ModelOp::TransformSelection => "Transform Selection",
+            ModelOp::SplitElementAt => "Split Element at Ratio",
+            ModelOp::ExtendTrimElement => "Extend / Trim Element",
         }
     }
 
@@ -120,6 +141,10 @@ impl ModelOp {
             | ModelOp::MirrorNodes
             | ModelOp::ScaleNodes => Needs::Nodes,
             ModelOp::DivideNodes => Needs::TwoNodes,
+            ModelOp::LinearArray
+            | ModelOp::PolarArray
+            | ModelOp::MirrorSelection
+            | ModelOp::TransformSelection => Needs::Selection,
             _ => Needs::Elements,
         }
     }
@@ -133,6 +158,21 @@ impl ModelOp {
                 | ModelOp::RotateElements
                 | ModelOp::MirrorNodes
                 | ModelOp::MirrorElements
+                | ModelOp::MirrorSelection
+                | ModelOp::TransformSelection
+        )
+    }
+
+    /// MODELING M2 unified-selection operation.
+    pub fn is_m2(self) -> bool {
+        matches!(
+            self,
+            ModelOp::LinearArray
+                | ModelOp::PolarArray
+                | ModelOp::MirrorSelection
+                | ModelOp::TransformSelection
+                | ModelOp::SplitElementAt
+                | ModelOp::ExtendTrimElement
         )
     }
 }
@@ -144,6 +184,8 @@ enum Needs {
     NodesOrAll,
     TwoNodes,
     Elements,
+    /// Any mixed selection (M2).
+    Selection,
 }
 
 /// Axis of the active coordinate system (for rotation / mirror planes).
@@ -214,6 +256,36 @@ pub struct ModelOpState {
     pub section_from: Option<u32>,
     /// Translate / rotate copies also copy supports and loads (default off).
     pub copy_attrs: bool,
+    // ── MODELING M2 (defaults are a GUI choice, status partial;
+    //    every value GUI-editable with a reset in the dialog) ──
+    /// Copy section / material / thickness / releases.
+    pub copy_props: bool,
+    /// Copy supports of copied nodes.
+    pub copy_boundary: bool,
+    /// Copy nodal / member / pressure loads.
+    pub copy_loads: bool,
+    /// Coincident-node reuse tolerance (display length units).
+    pub coincident_tol: f64,
+    /// Polar array: `angle_deg` is the total angle (else the step).
+    pub total_angle: bool,
+    /// Transform Selection kind: 0 move, 1 rotate, 2 scale.
+    pub transform_kind: u8,
+    /// Split position as a ratio of the element length (0–1).
+    pub split_ratio: f64,
+    /// Split by distance from node i instead of ratio.
+    pub split_by_distance: bool,
+    /// Split distance from node i (display length units).
+    pub split_distance: f64,
+    /// Extend / trim the j end (else the i end).
+    pub extend_end_j: bool,
+    /// Extend target: 0 distance, 1 plane, 2 point, 3 element.
+    pub extend_mode: u8,
+    /// Signed extend (+) / trim (−) distance (display length units).
+    pub extend_distance: f64,
+    /// Target element number for extend-to-element.
+    pub extend_element: u32,
+    /// Merge Elements collinearity tolerance (degrees, 0 = strict).
+    pub merge_angle_tol: f64,
 }
 
 impl Default for ModelOpState {
@@ -245,6 +317,20 @@ impl Default for ModelOpState {
             releases: [false; 6],
             section_from: None,
             copy_attrs: false,
+            copy_props: true,
+            copy_boundary: true,
+            copy_loads: true,
+            coincident_tol: 0.001,
+            total_angle: false,
+            transform_kind: 0,
+            split_ratio: 0.5,
+            split_by_distance: false,
+            split_distance: 1.0,
+            extend_end_j: true,
+            extend_mode: 0,
+            extend_distance: 1.0,
+            extend_element: 0,
+            merge_angle_tol: 0.0,
         }
     }
 }
@@ -258,6 +344,128 @@ pub struct OpOutcome {
     pub message: String,
     pub renumbered: bool,
     pub select: Vec<SelectionState>,
+}
+
+/// The mixed selection as the core edit-selection (M2).
+pub fn edit_selection(sel: &SelectionSet) -> EditSelection {
+    EditSelection {
+        nodes: sel.nodes().to_vec(),
+        members: sel.members().to_vec(),
+        plates: sel.plates().iter().map(|p| p.0).collect(),
+        solids: sel.solids().iter().map(|p| p.0).collect(),
+    }
+}
+
+fn m2_copy_options(st: &ModelOpState, s: &ProjectSettings) -> CopyOptions {
+    CopyOptions {
+        properties: st.copy_props,
+        boundary: st.copy_boundary,
+        loads: st.copy_loads,
+        coincident_tol: s
+            .units
+            .from_display(Quantity::Length, st.coincident_tol)
+            .max(0.0),
+    }
+}
+
+/// Transform + mode for the M2 array / mirror / transform ops
+/// (display values converted through the active settings).
+fn m2_spec(st: &ModelOpState, s: &ProjectSettings) -> Option<(TransformSpec, TransformMode)> {
+    let vec_g = s.vector_from_display(st.vec);
+    let point_g = s.point_from_display(st.point);
+    let axis_g = s.direction_from_display(st.axis.unit());
+    let plane_pt = s.point_from_display(scale3(st.axis.unit(), st.plane_offset));
+    let copy_or_move = if st.copy {
+        TransformMode::Copy { times: st.times }
+    } else {
+        TransformMode::Move
+    };
+    match st.op {
+        ModelOp::LinearArray => Some((
+            TransformSpec::Translate { delta: vec_g },
+            TransformMode::Copy { times: st.times },
+        )),
+        ModelOp::PolarArray => {
+            let step = if st.total_angle && st.times > 0 {
+                st.angle_deg / f64::from(st.times)
+            } else {
+                st.angle_deg
+            };
+            Some((
+                TransformSpec::Rotate {
+                    center: point_g,
+                    axis: axis_g,
+                    angle_deg: step,
+                },
+                TransformMode::Copy { times: st.times },
+            ))
+        }
+        ModelOp::MirrorSelection => Some((
+            TransformSpec::Mirror {
+                point: plane_pt,
+                normal: axis_g,
+            },
+            if st.copy {
+                TransformMode::Copy { times: 1 }
+            } else {
+                TransformMode::Move
+            },
+        )),
+        ModelOp::TransformSelection => Some((
+            match st.transform_kind {
+                1 => TransformSpec::Rotate {
+                    center: point_g,
+                    axis: axis_g,
+                    angle_deg: st.angle_deg,
+                },
+                2 => TransformSpec::Scale {
+                    center: point_g,
+                    factors: st.factors,
+                },
+                _ => TransformSpec::Translate { delta: vec_g },
+            },
+            copy_or_move,
+        )),
+        _ => None,
+    }
+}
+
+/// Dry-run preview text for the operation window (M2): runs the op on
+/// a clone and reports the outcome + entity-count change, or the
+/// validation error.  Nothing is committed.
+pub fn preview_model_op(model: &EditModel, st: &ModelOpState, sel: &SelectionSet) -> String {
+    match run_model_op(model, st, sel) {
+        Ok(out) => {
+            let m = &out.model;
+            trf!(
+                "Preview: {} (nodes {} → {}, elements {} → {}, plates {} → {})",
+                "预览：{}（节点 {} → {}，单元 {} → {}，板 {} → {}）",
+                out.message,
+                model.nodes().len(),
+                m.nodes().len(),
+                model.members().len(),
+                m.members().len(),
+                model.plates().plates.len(),
+                m.plates().plates.len()
+            )
+        }
+        Err(e) => trf!("Preview: {e}", "预览：{e}"),
+    }
+}
+
+/// Ghost-preview segments for the viewport overlay (M2 array /
+/// mirror / transform ops; empty otherwise).
+pub fn m2_ghost_segments(
+    model: &EditModel,
+    st: &ModelOpState,
+    sel: &SelectionSet,
+) -> Vec<(Vec3, Vec3)> {
+    let Some((spec, mode)) = m2_spec(st, model.settings()) else {
+        return Vec::new();
+    };
+    model
+        .transform_preview_segments(&edit_selection(sel), &spec, mode)
+        .unwrap_or_default()
 }
 
 /// Run `st.op` on a clone of `model` with the given selection (pure).
@@ -274,6 +482,9 @@ pub fn run_model_op(
         Needs::Nodes if nodes.is_empty() => return Err("Select one or more nodes".into()),
         Needs::TwoNodes if nodes.len() != 2 => return Err("Select exactly two nodes".into()),
         Needs::Elements if elems.is_empty() => return Err("Select one or more elements".into()),
+        Needs::Selection if sel.is_empty() => {
+            return Err("Select nodes, elements, plates or solids first".into());
+        }
         _ => {}
     }
     let carries = matches!(
@@ -431,7 +642,9 @@ pub fn run_model_op(
             trf!("Merged {} node(s)", "已合并 {} 个节点", removed.len())
         }
         ModelOp::MergeElements => {
-            let removed = m.merge_members(&elems).map_err(e)?;
+            let removed = m
+                .merge_members_with_tol(&elems, st.merge_angle_tol)
+                .map_err(e)?;
             trf!("Merged {} element(s)", "已合并 {} 个单元", removed.len())
         }
         ModelOp::IntersectElements => {
@@ -512,6 +725,98 @@ pub fn run_model_op(
             trf!(
                 "Changed parameters of {} element(s)",
                 "已修改 {} 个单元的参数",
+                elems.len()
+            )
+        }
+        ModelOp::LinearArray
+        | ModelOp::PolarArray
+        | ModelOp::MirrorSelection
+        | ModelOp::TransformSelection => {
+            let (spec, tmode) = m2_spec(st, &s).unwrap();
+            let out = m
+                .transform_selection(&edit_selection(sel), &spec, tmode, m2_copy_options(st, &s))
+                .map_err(e)?;
+            select.extend(out.nodes.iter().map(|x| SelectionState::Node(*x)));
+            select.extend(out.members.iter().map(|x| SelectionState::Member(*x)));
+            select.extend(
+                out.plates
+                    .iter()
+                    .map(|x| SelectionState::Plate(viewport_poc::selection::PlateId(*x))),
+            );
+            select.extend(
+                out.solids
+                    .iter()
+                    .map(|x| SelectionState::Solid(viewport_poc::selection::SolidId(*x))),
+            );
+            match tmode {
+                TransformMode::Move => trf!(
+                    "{}: moved {} entit(ies)",
+                    "{}：已移动 {} 个实体",
+                    trs(st.op.label()),
+                    sel.len()
+                ),
+                TransformMode::Copy { .. } => trf!(
+                    "{}: created {} node(s), {} element(s), {} plate(s), {} solid(s); {} duplicate(s) skipped",
+                    "{}：新建 {} 个节点、{} 个单元、{} 个板、{} 个实体；跳过 {} 个重复",
+                    trs(st.op.label()),
+                    out.nodes.len(),
+                    out.members.len(),
+                    out.plates.len(),
+                    out.solids.len(),
+                    out.skipped_duplicates
+                ),
+            }
+        }
+        ModelOp::SplitElementAt => {
+            let mut pieces = Vec::new();
+            if st.split_by_distance {
+                let d = len(st.split_distance);
+                for &id in &elems {
+                    let l = m.member_length(id).unwrap_or(0.0);
+                    if l <= 0.0 || d <= 0.0 || d >= l {
+                        return Err(trf!(
+                            "split distance must be inside element M{} (length {})",
+                            "分割距离必须位于单元 M{} 内部（长度 {}）",
+                            id.0,
+                            fmt_num(l)
+                        ));
+                    }
+                    pieces.extend(m.split_members_at_ratio(&[id], d / l).map_err(e)?);
+                }
+            } else {
+                pieces = m
+                    .split_members_at_ratio(&elems, st.split_ratio)
+                    .map_err(e)?;
+            }
+            select.extend(pieces.iter().map(|x| SelectionState::Member(*x)));
+            trf!(
+                "Split {} element(s) into {} piece(s)",
+                "已将 {} 个单元分割为 {} 段",
+                elems.len(),
+                pieces.len()
+            )
+        }
+        ModelOp::ExtendTrimElement => {
+            let end = if st.extend_end_j {
+                MemberEnd::J
+            } else {
+                MemberEnd::I
+            };
+            let target = match st.extend_mode {
+                1 => ExtendTarget::Plane {
+                    point: plane_pt,
+                    normal: axis_g,
+                },
+                2 => ExtendTarget::Point(point_g),
+                3 => ExtendTarget::Element(MemberId(st.extend_element)),
+                _ => ExtendTarget::Distance(len(st.extend_distance)),
+            };
+            for &id in &elems {
+                m.extend_trim_member(id, end, target).map_err(e)?;
+            }
+            trf!(
+                "Extended / trimmed {} element(s)",
+                "已延伸/修剪 {} 个单元",
                 elems.len()
             )
         }
@@ -851,6 +1156,8 @@ pub struct P2State {
     pub query_open: bool,
     pub cell: Option<CellEdit>,
     pub new_row: [String; 3],
+    /// M2 preview cache: (state+selection+revision key, text).
+    pub preview_cache: Option<(String, String)>,
 }
 
 impl ViewportApp {
@@ -1238,11 +1545,34 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut apply = false;
     let mut close = false;
     let sel_txt = trf!(
-        "Selection: {} node(s), {} element(s)",
-        "选择：{} 个节点，{} 个单元",
+        "Selection: {} node(s), {} element(s), {} plate(s), {} solid(s)",
+        "选择：{} 个节点，{} 个单元，{} 个板，{} 个实体",
         app.selected.node_count(),
-        app.selected.member_count()
+        app.selected.member_count(),
+        app.selected.plate_count(),
+        app.selected.solid_count()
     );
+    // M2 dry-run preview (cached by state + selection + revision so a
+    // large model is not cloned every frame).
+    let preview = if st.op.is_m2() {
+        app.project.model.as_ref().map(|model| {
+            let key = format!(
+                "{st:?}|{:?}|{:?}|{:?}|{:?}|{}",
+                app.selected.nodes(),
+                app.selected.members(),
+                app.selected.plates(),
+                app.selected.solids(),
+                model.revision()
+            );
+            if app.p2.preview_cache.as_ref().map(|(k, _)| k) != Some(&key) {
+                let text = preview_model_op(model, &st, &app.selected);
+                app.p2.preview_cache = Some((key, text));
+            }
+            app.p2.preview_cache.as_ref().unwrap().1.clone()
+        })
+    } else {
+        None
+    };
     egui::Window::new(tr("Node / Element"))
         .id(egui::Id::unique("nx_op_window"))
         .collapsible(true)
@@ -1266,12 +1596,30 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.separator();
             if st.op.copyable() {
                 ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(&mut st.copy, false, tr("Move"));
-                    ui.radio_value(&mut st.copy, true, tr("Copy"));
-                    if st.copy && !matches!(st.op, ModelOp::MirrorNodes | ModelOp::MirrorElements) {
+                    if st.op == ModelOp::MirrorSelection {
+                        ui.radio_value(&mut st.copy, true, tr("Keep original (copy)"));
+                        ui.radio_value(&mut st.copy, false, tr("Delete original (move)"));
+                    } else {
+                        ui.radio_value(&mut st.copy, false, tr("Move"));
+                        ui.radio_value(&mut st.copy, true, tr("Copy"));
+                    }
+                    if st.copy
+                        && !matches!(
+                            st.op,
+                            ModelOp::MirrorNodes
+                                | ModelOp::MirrorElements
+                                | ModelOp::MirrorSelection
+                        )
+                    {
                         ui.label(tr("Number of times"));
                         ui.add(egui::DragValue::new(&mut st.times).range(1..=1000));
                     }
+                });
+            }
+            if matches!(st.op, ModelOp::LinearArray | ModelOp::PolarArray) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr("Number of copies"));
+                    ui.add(egui::DragValue::new(&mut st.times).range(1..=1000));
                 });
             }
             egui::Grid::new("nx_op_grid")
@@ -1280,10 +1628,21 @@ fn op_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 .show(ui, |ui| {
                     op_params(ui, &mut st, &lu);
                 });
+            if let Some(text) = &preview {
+                ui.add_space(4.0);
+                ui.label(theme::small(text.clone()).color(ui.visuals().weak_text_color()));
+            }
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 apply = ui.button(tr("Apply")).clicked();
                 close = ui.button(tr("Close")).clicked();
+                if st.op.is_m2() && ui.button(tr("Reset defaults")).clicked() {
+                    let op = st.op;
+                    st = ModelOpState {
+                        op,
+                        ..Default::default()
+                    };
+                }
             });
         });
     app.p2.op_window = if open && !close { Some(st) } else { None };
@@ -1411,15 +1770,170 @@ fn op_params(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
             start_row(ui, &mut st.start);
         }
         ModelOp::CompactNodes | ModelOp::CompactElements => start_row(ui, &mut st.start),
-        ModelOp::MergeElements | ModelOp::RemoveDuplicates => {
-            ui.label("");
-            ui.label(theme::small(match st.op {
-                ModelOp::MergeElements => {
-                    "Joins collinear, same-direction elements with matching properties"
-                }
-                _ => "Removes elements that share both end nodes (lowest number kept)",
-            }));
+        ModelOp::MergeElements => {
+            ui.label(tr("Collinearity tolerance (°)"));
+            ui.add(
+                egui::DragValue::new(&mut st.merge_angle_tol)
+                    .speed(0.1)
+                    .range(0.0..=45.0),
+            )
+            .on_hover_text(tr(
+                "0 = strict. Chains whose direction change is within the tolerance merge and straighten.",
+            ));
             ui.end_row();
+            ui.label("");
+            ui.label(theme::small(
+                "Joins collinear, same-direction elements with matching properties",
+            ));
+            ui.end_row();
+        }
+        ModelOp::RemoveDuplicates => {
+            ui.label("");
+            ui.label(theme::small(
+                "Removes elements that share both end nodes (lowest number kept)",
+            ));
+            ui.end_row();
+        }
+        ModelOp::LinearArray => {
+            vec_row(
+                ui,
+                &trf!("Spacing dx, dy, dz ({lu})", "间距 dx, dy, dz（{lu}）"),
+                &mut st.vec,
+            );
+            copy_options_rows(ui, st, lu);
+        }
+        ModelOp::PolarArray => {
+            vec_row_pick(
+                ui,
+                &trf!("Axis point ({lu})", "轴上一点（{lu}）"),
+                &mut st.point,
+                Some(Pk::OpPoint),
+            );
+            axis_row(ui, "Axis", &mut st.axis, false);
+            ui.label(tr("Angle (°)"));
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut st.angle_deg).speed(1.0));
+                ui.checkbox(&mut st.total_angle, tr("Total angle"))
+                    .on_hover_text(tr(
+                        "On: angle is the total, divided by the number of copies. Off: angle is the step between copies.",
+                    ));
+            });
+            ui.end_row();
+            copy_options_rows(ui, st, lu);
+        }
+        ModelOp::MirrorSelection => {
+            axis_row(ui, "Plane", &mut st.axis, true);
+            ui.label(trf!("Plane offset ({lu})", "平面偏移（{lu}）"));
+            ui.add(egui::DragValue::new(&mut st.plane_offset).speed(0.1));
+            ui.end_row();
+            copy_options_rows(ui, st, lu);
+        }
+        ModelOp::TransformSelection => {
+            ui.label(tr("Transform"));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut st.transform_kind, 0, tr("Move"));
+                ui.radio_value(&mut st.transform_kind, 1, tr("Rotate"));
+                ui.radio_value(&mut st.transform_kind, 2, tr("Scale"));
+            });
+            ui.end_row();
+            match st.transform_kind {
+                1 => {
+                    vec_row_pick(
+                        ui,
+                        &trf!("Axis point ({lu})", "轴上一点（{lu}）"),
+                        &mut st.point,
+                        Some(Pk::OpPoint),
+                    );
+                    axis_row(ui, "Axis", &mut st.axis, false);
+                    ui.label(tr("Angle (°)"));
+                    ui.add(egui::DragValue::new(&mut st.angle_deg).speed(1.0));
+                    ui.end_row();
+                }
+                2 => {
+                    vec_row_pick(
+                        ui,
+                        &trf!("Centre ({lu})", "中心（{lu}）"),
+                        &mut st.point,
+                        Some(Pk::OpPoint),
+                    );
+                    vec_row(ui, "Factors x, y, z", &mut st.factors);
+                }
+                _ => {
+                    vec_row(
+                        ui,
+                        &trf!("dx, dy, dz ({lu})", "dx, dy, dz（{lu}）"),
+                        &mut st.vec,
+                    );
+                }
+            }
+            copy_options_rows(ui, st, lu);
+        }
+        ModelOp::SplitElementAt => {
+            ui.label(tr("Split by"));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut st.split_by_distance, false, tr("Ratio"));
+                ui.radio_value(&mut st.split_by_distance, true, tr("Distance from i"));
+            });
+            ui.end_row();
+            if st.split_by_distance {
+                ui.label(trf!("Distance ({lu})", "距离（{lu}）"));
+                ui.add(
+                    egui::DragValue::new(&mut st.split_distance)
+                        .speed(0.1)
+                        .range(0.0..=1e9),
+                );
+            } else {
+                ui.label(tr("Ratio (0–1)"));
+                ui.add(
+                    egui::DragValue::new(&mut st.split_ratio)
+                        .speed(0.01)
+                        .range(0.001..=0.999),
+                );
+            }
+            ui.end_row();
+        }
+        ModelOp::ExtendTrimElement => {
+            ui.label(tr("End"));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut st.extend_end_j, false, tr("Node i end"));
+                ui.radio_value(&mut st.extend_end_j, true, tr("Node j end"));
+            });
+            ui.end_row();
+            ui.label(tr("Target"));
+            ui.horizontal_wrapped(|ui| {
+                ui.radio_value(&mut st.extend_mode, 0, tr("Distance"));
+                ui.radio_value(&mut st.extend_mode, 1, tr("Plane"));
+                ui.radio_value(&mut st.extend_mode, 2, tr("Point"));
+                ui.radio_value(&mut st.extend_mode, 3, tr("Element"));
+            });
+            ui.end_row();
+            match st.extend_mode {
+                1 => {
+                    axis_row(ui, "Plane", &mut st.axis, true);
+                    ui.label(trf!("Plane offset ({lu})", "平面偏移（{lu}）"));
+                    ui.add(egui::DragValue::new(&mut st.plane_offset).speed(0.1));
+                    ui.end_row();
+                }
+                2 => {
+                    vec_row_pick(
+                        ui,
+                        &trf!("Target point ({lu})", "目标点（{lu}）"),
+                        &mut st.point,
+                        Some(Pk::OpPoint),
+                    );
+                }
+                3 => {
+                    ui.label(tr("Target element"));
+                    ui.add(egui::DragValue::new(&mut st.extend_element));
+                    ui.end_row();
+                }
+                _ => {
+                    ui.label(trf!("Distance ({lu})", "距离（{lu}）"));
+                    ui.add(egui::DragValue::new(&mut st.extend_distance).speed(0.1))
+                        .on_hover_text(tr("Positive extends outward, negative trims inward."));
+                    ui.end_row();
+                }
+            }
         }
         ModelOp::ChangeElementParams => {
             ui.label(tr("Direction"));
@@ -1492,6 +2006,28 @@ fn copy_attrs_row(ui: &mut egui::Ui, st: &mut ModelOpState) {
     ui.end_row();
 }
 
+/// M2 copy carry-over options (properties / boundary / loads /
+/// coincident tolerance), all GUI-editable.
+fn copy_options_rows(ui: &mut egui::Ui, st: &mut ModelOpState, lu: &str) {
+    ui.label(tr("Copy options"));
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut st.copy_props, tr("Properties"));
+        ui.checkbox(&mut st.copy_boundary, tr("Boundary"));
+        ui.checkbox(&mut st.copy_loads, tr("Loads"));
+    });
+    ui.end_row();
+    ui.label(trf!("Coincident tolerance ({lu})", "重合容差（{lu}）"));
+    ui.add(
+        egui::DragValue::new(&mut st.coincident_tol)
+            .speed(0.001)
+            .range(0.0..=1e6),
+    )
+    .on_hover_text(tr(
+        "Copied nodes this close to an existing node reuse it, so arrays connect.",
+    ));
+    ui.end_row();
+}
+
 fn axis_row(ui: &mut egui::Ui, label: &str, axis: &mut Axis, plane: bool) {
     ui.label(trs(label));
     // Not wrapped (see `unit_radio`): "x-y plane (normal z)" wrapped onto
@@ -1512,6 +2048,43 @@ fn start_row(ui: &mut egui::Ui, start: &mut u32) {
     ui.label(tr("Start number"));
     ui.add(egui::DragValue::new(start).range(0..=1_000_000));
     ui.end_row();
+}
+
+/// M2 ghost preview: dashed segments where array / mirror /
+/// transform copies will land, drawn over the scene while the
+/// operation window is open on an M2 op.
+pub fn viewport_overlay(
+    app: &ViewportApp,
+    rect: egui::Rect,
+    painter: &egui::Painter,
+    pal: &theme::ViewportPalette,
+) {
+    let Some(st) = &app.p2.op_window else { return };
+    if !st.op.is_m2() {
+        return;
+    }
+    let Some(model) = app.project.model.as_ref() else {
+        return;
+    };
+    let segs = m2_ghost_segments(model, st, &app.selected);
+    if segs.is_empty() {
+        return;
+    }
+    let (w, h) = (rect.width() as f64, rect.height() as f64);
+    let stroke = egui::Stroke::new(1.5_f32, pal.selected);
+    for (a, b) in segs.iter().take(20_000) {
+        let pa = app
+            .camera
+            .project(*a, w, h)
+            .map(|s| egui::pos2(rect.min.x + s.x as f32, rect.min.y + s.y as f32));
+        let pb = app
+            .camera
+            .project(*b, w, h)
+            .map(|s| egui::pos2(rect.min.x + s.x as f32, rect.min.y + s.y as f32));
+        if let (Some(pa), Some(pb)) = (pa, pb) {
+            painter.add(egui::Shape::dashed_line(&[pa, pb], stroke, 6.0, 4.0));
+        }
+    }
 }
 
 fn query_window(app: &mut ViewportApp, ctx: &egui::Context) {
@@ -1935,7 +2508,9 @@ mod tests {
                 ..Default::default()
             };
             let sel = match op.needs() {
-                Needs::Elements => sel_members(&[model.members()[0].id.0, model.members()[1].id.0]),
+                Needs::Elements | Needs::Selection => {
+                    sel_members(&[model.members()[0].id.0, model.members()[1].id.0])
+                }
                 Needs::TwoNodes => sel_nodes(&[model.nodes()[0].id.0, model.nodes()[1].id.0]),
                 Needs::Nodes | Needs::NodesOrAll => sel_nodes(&[model.nodes()[1].id.0]),
                 Needs::Nothing => SelectionSet::default(),
@@ -2270,6 +2845,53 @@ mod app_tests {
         app.execute_command(Command::ToggleCoordSystem, &ctx);
         assert_eq!(model(&app).settings().coord_mode, CoordMode::Ucs);
     }
+
+    #[test]
+    fn m2_array_mirror_split_extend_via_op_window() {
+        let mut m = EditModel::new(); // (0,0,0)-(4,0,0), member 0
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        m.add_member(a, b).unwrap();
+        let mut sel = SelectionSet::default();
+        sel.add_member(MemberId(0));
+        // Linear array: 2 copies at +Y 3 m.
+        let mut st = ModelOpState {
+            op: ModelOp::LinearArray,
+            times: 2,
+            vec: [0.0, 3.0, 0.0],
+            ..Default::default()
+        };
+        let preview = preview_model_op(&m, &st, &sel);
+        assert!(preview.contains("1") && preview.contains("3"), "{preview}");
+        let out = run_model_op(&m, &st, &sel).unwrap();
+        assert_eq!(out.model.members().len(), 3);
+        assert_eq!(out.select.len(), 6, "new nodes + members selected");
+        assert_eq!(m2_ghost_segments(&m, &st, &sel).len(), 2);
+        // Mirror keep original across XZ plane y=2.
+        st.op = ModelOp::MirrorSelection;
+        st.copy = true;
+        st.axis = Axis::Y;
+        st.plane_offset = 2.0;
+        let out = run_model_op(&m, &st, &sel).unwrap();
+        assert_eq!(out.model.members().len(), 2);
+        // Split at ratio 0.25.
+        st.op = ModelOp::SplitElementAt;
+        st.split_ratio = 0.25;
+        let out = run_model_op(&m, &st, &sel).unwrap();
+        assert_eq!(out.model.members().len(), 2);
+        assert!((out.model.member_length(MemberId(0)).unwrap() - 1.0).abs() < 1e-9);
+        // Extend j by 2 m.
+        st.op = ModelOp::ExtendTrimElement;
+        st.extend_mode = 0;
+        st.extend_distance = 2.0;
+        st.extend_end_j = true;
+        let out = run_model_op(&m, &st, &sel).unwrap();
+        assert!((out.model.member_length(MemberId(0)).unwrap() - 6.0).abs() < 1e-9);
+        // Empty selection is a clear error.
+        let empty = SelectionSet::default();
+        st.op = ModelOp::LinearArray;
+        assert!(run_model_op(&m, &st, &empty).is_err());
+    }
 }
 
 /// Debug-only screenshot hook: `NX_P2_DEMO=<scenario>` stages a P2 window at
@@ -2335,6 +2957,43 @@ pub(crate) fn apply_demo(app: &mut ViewportApp) {
                 st.divisions = 4;
             }
             app.apply_model_op();
+        }
+        // MODELING M2 screenshot scenarios: dialog open on the
+        // selection with live preview + ghost segments (not applied).
+        "array" | "polar" | "mirror" => {
+            app.display.show_element_labels = true;
+            app.table_kind = TableKind::Element;
+            let op = match scenario.as_str() {
+                "polar" => ModelOp::PolarArray,
+                "mirror" => ModelOp::MirrorSelection,
+                _ => ModelOp::LinearArray,
+            };
+            app.open_model_op(op);
+            let ids: Vec<MemberId> = app
+                .project
+                .model
+                .as_ref()
+                .unwrap()
+                .members()
+                .iter()
+                .map(|m| m.id)
+                .collect();
+            app.selected.clear();
+            for id in ids {
+                app.selected.add_member(id);
+            }
+            if let Some(st) = app.p2.op_window.as_mut() {
+                st.copy = true;
+                st.times = 2;
+                st.vec = [0.0, 4000.0, 0.0];
+                st.angle_deg = 45.0;
+                st.axis = if scenario == "mirror" {
+                    Axis::X
+                } else {
+                    Axis::Z
+                };
+                st.plane_offset = 6000.0;
+            }
         }
         _ => {}
     }

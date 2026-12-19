@@ -870,6 +870,24 @@ impl EditModel {
     /// uses it.  Elements must share section, density and ref vector, and
     /// have equal uniform loads.  Returns the removed element IDs.
     pub fn merge_members(&mut self, ids: &[MemberId]) -> Result<Vec<MemberId>, EditError> {
+        self.merge_members_with_tol(ids, 0.0)
+    }
+
+    /// *Merge Elements* with a GUI-editable collinearity tolerance:
+    /// chains whose direction change is at most `angle_tol_deg`
+    /// degrees merge (0 = the strict default).  The merged element
+    /// keeps the outer end nodes, so a tolerated kink is straightened.
+    pub fn merge_members_with_tol(
+        &mut self,
+        ids: &[MemberId],
+        angle_tol_deg: f64,
+    ) -> Result<Vec<MemberId>, EditError> {
+        if !(angle_tol_deg.is_finite() && (0.0..=45.0).contains(&angle_tol_deg)) {
+            return Err(EditError::InvalidOperation(
+                "collinearity tolerance must be 0–45 degrees".into(),
+            ));
+        }
+        let sin_tol = angle_tol_deg.to_radians().sin().max(1e-6);
         for &id in ids {
             self.member(id).ok_or(EditError::MemberNotFound(id))?;
         }
@@ -882,7 +900,7 @@ impl EditModel {
                     if a.0 >= b.0 {
                         continue;
                     }
-                    if let Some(pair) = self.mergeable(a, b) {
+                    if let Some(pair) = self.mergeable(a, b, sin_tol) {
                         found = Some(pair);
                         break 'outer;
                     }
@@ -902,7 +920,12 @@ impl EditModel {
         Ok(removed)
     }
 
-    fn mergeable(&self, a: MemberId, b: MemberId) -> Option<(MemberId, MemberId, NodeId)> {
+    fn mergeable(
+        &self,
+        a: MemberId,
+        b: MemberId,
+        sin_tol: f64,
+    ) -> Option<(MemberId, MemberId, NodeId)> {
         let ma = self.member(a)?;
         let mb = self.member(b)?;
         let shared = [ma.node_i, ma.node_j]
@@ -940,7 +963,7 @@ impl EditModel {
         );
         let u = normalize(sub(ps, pa));
         let v = normalize(sub(pb, ps));
-        if length(cross(u, v)) > 1e-6 || dot(u, v) <= 0.0 {
+        if length(cross(u, v)) > sin_tol || dot(u, v) <= 0.0 {
             return None;
         }
         let same_sec = ma.section.area() == mb.section.area()
@@ -949,7 +972,9 @@ impl EditModel {
             && ma.section.j() == mb.section.j()
             && ma.section.E() == mb.section.E()
             && ma.density == mb.density;
-        if !same_sec || length(cross(normalize(ma.ref_vec), normalize(mb.ref_vec))) > 1e-9 {
+        if !same_sec
+            || length(cross(normalize(ma.ref_vec), normalize(mb.ref_vec))) > sin_tol.max(1e-9)
+        {
             return None;
         }
         let ua: Vec<_> = self
@@ -1312,6 +1337,863 @@ impl EditModel {
 
 /// Closest points between segments `a0a1` and `b0b1` as line parameters
 /// (unclamped `s`, `t`); `None` for parallel lines.
+// ── MODELING M2: unified selection editing ──────────────────────────────
+//
+// Reference behaviour follows the MIDAS Civil NX *Copy / Mirror* and
+// Tekla array / mirror convention approved for the M2 round: one
+// selection (nodes + members + plates + solids) is moved or copied by a
+// single transform, with property / boundary / load carry-over as
+// explicit options.  Exact defaults are a GUI choice, status **partial**,
+// and every value is GUI-editable with a reset in the dialog.
+
+/// A mixed selection for [`EditModel::transform_selection`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EditSelection {
+    pub nodes: Vec<NodeId>,
+    pub members: Vec<MemberId>,
+    /// Plate numbers (`EditPlate::id`).
+    pub plates: Vec<u32>,
+    /// Solid numbers (`EditSolid::id`).
+    pub solids: Vec<u32>,
+}
+
+impl EditSelection {
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+            && self.members.is_empty()
+            && self.plates.is_empty()
+            && self.solids.is_empty()
+    }
+    pub fn total(&self) -> usize {
+        self.nodes.len() + self.members.len() + self.plates.len() + self.solids.len()
+    }
+}
+
+/// What a copy carries over (M2).  All GUI-editable; defaults are a GUI
+/// choice, status **partial**.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CopyOptions {
+    /// Section / material / density / releases (members), thickness /
+    /// material / kind (plates), material / integration (solids).
+    /// Off = model defaults on the copies.
+    pub properties: bool,
+    /// Supports of copied nodes (existing reused nodes are never
+    /// overwritten).  Oblique mirror planes keep the global-axis
+    /// constraint pattern unchanged (partial).
+    pub boundary: bool,
+    /// Nodal / member / plate-pressure / solid-pressure loads.
+    /// Vectors are transformed (moments as pseudovectors; member local
+    /// `qz`/`fz` flip under a reflection).
+    pub loads: bool,
+    /// A copied node this close (m) to an existing node reuses it, so
+    /// arrays connect to the existing model.
+    pub coincident_tol: f64,
+}
+
+impl CopyOptions {
+    pub const DEFAULTS_STATUS: &'static str = "partial";
+}
+
+impl Default for CopyOptions {
+    fn default() -> Self {
+        Self {
+            properties: true,
+            boundary: true,
+            loads: true,
+            coincident_tol: MERGE_TOL,
+        }
+    }
+}
+
+/// One geometric transform of a selection (global SI coordinates).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TransformSpec {
+    /// Linear array step / move vector (m).
+    Translate { delta: Vec3 },
+    /// Polar array step / rotate about the axis through `center`.
+    Rotate {
+        center: Vec3,
+        axis: Vec3,
+        angle_deg: f64,
+    },
+    /// Reflect in the plane through `point` with normal `normal`
+    /// (XY plane = normal Z, XZ = normal Y, YZ = normal X; the plane
+    /// offset is encoded in `point`).
+    Mirror { point: Vec3, normal: Vec3 },
+    /// Per-axis scale about `center` (negative factors reflect).
+    Scale { center: Vec3, factors: Vec3 },
+}
+
+/// Move the selection, or create `times` successive copies (copy k
+/// uses the k-th power of the transform: k·delta, k·angle, …).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransformMode {
+    Move,
+    Copy { times: u32 },
+}
+
+/// Entities created by a copy (empty for a move).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TransformOutcome {
+    pub nodes: Vec<NodeId>,
+    pub members: Vec<MemberId>,
+    pub plates: Vec<u32>,
+    pub solids: Vec<u32>,
+    /// Copies skipped because an identical entity already existed.
+    pub skipped_duplicates: usize,
+}
+
+impl TransformOutcome {
+    pub fn created(&self) -> usize {
+        self.nodes.len() + self.members.len() + self.plates.len() + self.solids.len()
+    }
+}
+
+/// Which end of a member an extend / trim moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberEnd {
+    I,
+    J,
+}
+
+/// Where [`EditModel::extend_trim_member`] puts the moved end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ExtendTarget {
+    /// Intersect the member axis with a plane (extend or trim,
+    /// whichever the intersection implies).
+    Plane { point: Vec3, normal: Vec3 },
+    /// Move the end along the axis: positive extends outward,
+    /// negative trims inward (m).
+    Distance(f64),
+    /// Project a point onto the member axis.
+    Point(Vec3),
+    /// Closest point on this member's axis to another member's axis.
+    Element(MemberId),
+}
+
+impl Xform {
+    fn det(&self) -> f64 {
+        let m = &self.m;
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    }
+    fn from_spec(spec: &TransformSpec) -> Result<Self, EditError> {
+        match *spec {
+            TransformSpec::Translate { delta } => {
+                check_vec(delta, "translation")?;
+                if length(delta) == 0.0 {
+                    return Err(EditError::InvalidOperation(
+                        "translation distance is zero".into(),
+                    ));
+                }
+                Ok(Self::translation(delta))
+            }
+            TransformSpec::Rotate {
+                center,
+                axis,
+                angle_deg,
+            } => {
+                if angle_deg == 0.0 {
+                    return Err(EditError::InvalidOperation("rotation angle is zero".into()));
+                }
+                Self::rotation(center, axis, angle_deg)
+            }
+            TransformSpec::Mirror { point, normal } => Self::mirror(point, normal),
+            TransformSpec::Scale { center, factors } => {
+                check_vec(factors, "scale factors")?;
+                check_vec(center, "scale centre")?;
+                if factors.contains(&0.0) {
+                    return Err(EditError::InvalidOperation(
+                        "scale factors must be non-zero".into(),
+                    ));
+                }
+                let m = [
+                    [factors[0], 0.0, 0.0],
+                    [0.0, factors[1], 0.0],
+                    [0.0, 0.0, factors[2]],
+                ];
+                let x0 = Xform { m, t: [0.0; 3] };
+                Ok(Xform {
+                    m,
+                    t: sub(center, x0.lin(center)),
+                })
+            }
+        }
+    }
+}
+
+/// Node-index permutation restoring solid orientation after a
+/// reflection (det < 0): swap the two layers (Hex8 / Wedge6) or two
+/// base corners (Tet4 / Tet10, mid-edge nodes follow).
+fn solid_mirror_perm(kind: crate::solid::SolidKind, n: usize) -> Vec<usize> {
+    use crate::solid::SolidKind as K;
+    let swap: &[(usize, usize)] = match kind {
+        K::Hex8 => &[(0, 4), (1, 5), (2, 6), (3, 7)],
+        K::Wedge6 => &[(0, 3), (1, 4), (2, 5)],
+        K::Tet4 => &[(1, 2)],
+        K::Tet10 => &[(1, 2), (4, 6), (8, 9)],
+    };
+    let mut perm: Vec<usize> = (0..n).collect();
+    for &(a, b) in swap {
+        if a < n && b < n {
+            perm.swap(a, b);
+        }
+    }
+    perm
+}
+
+impl EditModel {
+    /// Nodes touched by a selection (selected nodes plus every
+    /// member / plate / solid node), validated and deduplicated.
+    fn selection_nodes(&self, sel: &EditSelection) -> Result<Vec<NodeId>, EditError> {
+        let mut set = BTreeSet::new();
+        for &n in &sel.nodes {
+            self.node_pos(n)?;
+            set.insert(n);
+        }
+        for &id in &sel.members {
+            let m = self.member(id).ok_or(EditError::MemberNotFound(id))?;
+            set.insert(m.node_i);
+            set.insert(m.node_j);
+        }
+        for &id in &sel.plates {
+            let p = self.plates.plate(id).ok_or_else(|| {
+                EditError::InvalidOperation(trf!("plate {} does not exist", "板单元 {} 不存在", id))
+            })?;
+            for &n in &p.nodes {
+                self.node_pos(NodeId(n))?;
+                set.insert(NodeId(n));
+            }
+        }
+        for &id in &sel.solids {
+            let s = self.solids.solid(id).ok_or_else(|| {
+                EditError::InvalidOperation(trf!(
+                    "solid {} does not exist",
+                    "实体单元 {} 不存在",
+                    id
+                ))
+            })?;
+            for &n in &s.nodes {
+                self.node_pos(NodeId(n))?;
+                set.insert(NodeId(n));
+            }
+        }
+        Ok(set.into_iter().collect())
+    }
+
+    /// Ghost-preview segments (member axes + plate edges) of a
+    /// transform, without mutating the model.  The dialog draws these
+    /// and shows the dry-run counts; Apply commits one undo step.
+    pub fn transform_preview_segments(
+        &self,
+        sel: &EditSelection,
+        spec: &TransformSpec,
+        mode: TransformMode,
+    ) -> Result<Vec<(Vec3, Vec3)>, EditError> {
+        let x = Xform::from_spec(spec)?;
+        self.selection_nodes(sel)?;
+        let times = match mode {
+            TransformMode::Move => 1,
+            TransformMode::Copy { times } => times.clamp(1, 1000),
+        };
+        let mut segs = Vec::new();
+        for k in 1..=times {
+            let xk = x.power(k);
+            for &id in &sel.members {
+                let m = self.member(id).unwrap();
+                segs.push((
+                    xk.apply(self.node_pos(m.node_i)?),
+                    xk.apply(self.node_pos(m.node_j)?),
+                ));
+            }
+            for &id in &sel.plates {
+                let p = self.plates.plate(id).unwrap();
+                let pts: Vec<Vec3> = p
+                    .nodes
+                    .iter()
+                    .map(|&n| Ok(xk.apply(self.node_pos(NodeId(n))?)))
+                    .collect::<Result<_, EditError>>()?;
+                for i in 0..pts.len() {
+                    segs.push((pts[i], pts[(i + 1) % pts.len()]));
+                }
+            }
+            if segs.len() > 200_000 {
+                break;
+            }
+        }
+        Ok(segs)
+    }
+
+    /// Move or copy a whole mixed selection by one transform (M2:
+    /// linear / polar array, mirror keep-or-delete original,
+    /// move / rotate / scale).  Run on a clone and commit through the
+    /// undo history: one undo step.  Moving a member's nodes also
+    /// moves unselected entities sharing those nodes (MIDAS/Tekla
+    /// behaviour).  A reflection reverses plate winding and permutes
+    /// solid connectivity so orientations stay valid.
+    pub fn transform_selection(
+        &mut self,
+        sel: &EditSelection,
+        spec: &TransformSpec,
+        mode: TransformMode,
+        opts: CopyOptions,
+    ) -> Result<TransformOutcome, EditError> {
+        if sel.is_empty() {
+            return Err(EditError::InvalidOperation(
+                "nothing selected: select nodes, elements, plates or solids first".into(),
+            ));
+        }
+        if !(opts.coincident_tol.is_finite() && opts.coincident_tol >= 0.0) {
+            return Err(EditError::InvalidOperation(
+                "coincident tolerance must be a non-negative number".into(),
+            ));
+        }
+        let x = Xform::from_spec(spec)?;
+        let nodes = self.selection_nodes(sel)?;
+        let mut out = TransformOutcome::default();
+        match mode {
+            TransformMode::Move => {
+                let pts: Vec<Vec3> = nodes
+                    .iter()
+                    .map(|&n| self.node_pos(n))
+                    .collect::<Result<_, _>>()?;
+                for (&id, p) in nodes.iter().zip(&pts) {
+                    let q = x.apply(*p);
+                    check_vec(q, "transformed coordinates")?;
+                    let n = self.nodes.iter_mut().find(|n| n.id == id).unwrap();
+                    n.x = q[0];
+                    n.y = q[1];
+                    n.z = q[2];
+                }
+                self.validate_members_geometry()?;
+                if x.det() < 0.0 {
+                    for &id in &sel.plates {
+                        if let Some(p) = self.plates.plates.iter_mut().find(|p| p.id == id) {
+                            p.nodes.reverse();
+                        }
+                    }
+                    for &id in &sel.solids {
+                        if let Some(s) = self.solids.solids.iter_mut().find(|s| s.id == id) {
+                            let perm = solid_mirror_perm(s.kind, s.nodes.len());
+                            let old = s.nodes.clone();
+                            for (i, &src) in perm.iter().enumerate() {
+                                s.nodes[i] = old[src];
+                            }
+                        }
+                    }
+                }
+                // Keep ref vectors valid on every member touching a
+                // moved node (transformed, then de-paralleled).
+                let moved: BTreeSet<NodeId> = nodes.iter().copied().collect();
+                let affected: Vec<(MemberId, Vec3)> = self
+                    .members
+                    .iter()
+                    .filter(|m| moved.contains(&m.node_i) || moved.contains(&m.node_j))
+                    .map(|m| (m.id, m.ref_vec))
+                    .collect();
+                for (mid, rv) in affected {
+                    let m = self.member(mid).unwrap();
+                    let axis = sub(self.node_pos(m.node_j)?, self.node_pos(m.node_i)?);
+                    let nrv = Self::fix_ref_vec(axis, x.lin(rv));
+                    self.members
+                        .iter_mut()
+                        .find(|m| m.id == mid)
+                        .unwrap()
+                        .ref_vec = nrv;
+                }
+            }
+            TransformMode::Copy { times } => {
+                if times == 0 || times > 1000 {
+                    return Err(EditError::InvalidOperation(
+                        "number of copies must be 1–1000".into(),
+                    ));
+                }
+                if matches!(spec, TransformSpec::Mirror { .. }) && times != 1 {
+                    return Err(EditError::InvalidOperation(
+                        "mirror creates exactly one copy".into(),
+                    ));
+                }
+                // Prototypes are snapshotted so copies never copy copies.
+                let member_protos: Vec<EditMember> = sel
+                    .members
+                    .iter()
+                    .map(|&id| self.member(id).unwrap().clone())
+                    .collect();
+                let plate_protos: Vec<crate::plate::EditPlate> = sel
+                    .plates
+                    .iter()
+                    .map(|&id| self.plates.plate(id).unwrap().clone())
+                    .collect();
+                let solid_protos: Vec<crate::solid::EditSolid> = sel
+                    .solids
+                    .iter()
+                    .map(|&id| self.solids.solid(id).unwrap().clone())
+                    .collect();
+                let pts: HashMap<NodeId, Vec3> = nodes
+                    .iter()
+                    .map(|&n| (n, self.node_pos(n).unwrap()))
+                    .collect();
+                for k in 1..=times {
+                    let xk = x.power(k);
+                    let flip = xk.det() < 0.0;
+                    let mut map: HashMap<NodeId, NodeId> = HashMap::new();
+                    for &n in &nodes {
+                        let q = xk.apply(pts[&n]);
+                        check_vec(q, "transformed coordinates")?;
+                        let existed = self.find_node_at(q, opts.coincident_tol);
+                        let nid = existed.unwrap_or_else(|| self.push_node(q));
+                        if existed.is_none() {
+                            out.nodes.push(nid);
+                            self.carry_node_attrs_m2(n, nid, &xk, opts);
+                        }
+                        map.insert(n, nid);
+                    }
+                    for p in &member_protos {
+                        let (i, j) = (map[&p.node_i], map[&p.node_j]);
+                        if i == j || self.has_member_between(i, j) {
+                            out.skipped_duplicates += 1;
+                            continue;
+                        }
+                        let axis = sub(self.node_pos(j)?, self.node_pos(i)?);
+                        let rv = Self::fix_ref_vec(axis, xk.lin(p.ref_vec));
+                        let nid = if opts.properties {
+                            self.push_member_like(p, i, j, rv)
+                        } else {
+                            let id = MemberId(self.next_member_id);
+                            self.next_member_id += 1;
+                            self.members.push(EditMember {
+                                id,
+                                node_i: i,
+                                node_j: j,
+                                ref_vec: rv,
+                                section: super::default_section(),
+                                density: super::DEFAULT_DENSITY,
+                                releases: [false; 6],
+                                material: None,
+                                section_id: None,
+                            });
+                            id
+                        };
+                        if opts.loads {
+                            self.carry_member_loads_m2(p.id, nid, flip);
+                        }
+                        out.members.push(nid);
+                    }
+                    for p in &plate_protos {
+                        let mut ns: Vec<u32> = p.nodes.iter().map(|&n| map[&NodeId(n)].0).collect();
+                        if flip {
+                            ns.reverse();
+                        }
+                        let mut key = ns.clone();
+                        key.sort_unstable();
+                        key.dedup();
+                        let dup = key.len() != ns.len()
+                            || self.plates.plates.iter().any(|q| {
+                                let mut qk = q.nodes.clone();
+                                qk.sort_unstable();
+                                qk == key
+                            });
+                        if dup {
+                            out.skipped_duplicates += 1;
+                            continue;
+                        }
+                        let id = self.plates.alloc_id();
+                        self.plates.plates.push(crate::plate::EditPlate {
+                            id,
+                            nodes: ns,
+                            thickness: if opts.properties {
+                                p.thickness
+                            } else {
+                                crate::plate::DEFAULT_THICKNESS
+                            },
+                            material: if opts.properties { p.material } else { None },
+                            kind: if opts.properties {
+                                p.kind
+                            } else {
+                                Default::default()
+                            },
+                        });
+                        if opts.loads {
+                            let loads: Vec<_> = self
+                                .plates
+                                .pressures
+                                .iter()
+                                .filter(|l| l.plate == p.id)
+                                .map(|l| {
+                                    let mut l = *l;
+                                    l.plate = id;
+                                    // Global-direction pressure flips
+                                    // when the reflection normal is
+                                    // parallel to its axis (oblique
+                                    // planes keep it: partial).
+                                    if flip {
+                                        if let TransformSpec::Mirror { normal, .. } = spec {
+                                            let axis = match l.dir {
+                                                crate::plate::PressureDir::GlobalX => {
+                                                    Some([1.0, 0.0, 0.0])
+                                                }
+                                                crate::plate::PressureDir::GlobalY => {
+                                                    Some([0.0, 1.0, 0.0])
+                                                }
+                                                crate::plate::PressureDir::GlobalZ => {
+                                                    Some([0.0, 0.0, 1.0])
+                                                }
+                                                crate::plate::PressureDir::LocalZ => None,
+                                            };
+                                            if let Some(a) = axis {
+                                                let n = normalize(*normal);
+                                                if length(cross(n, a)) < 1e-9 {
+                                                    l.p = -l.p;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    l
+                                })
+                                .collect();
+                            self.plates.pressures.extend(loads);
+                        }
+                        out.plates.push(id);
+                    }
+                    for p in &solid_protos {
+                        let mut ns: Vec<u32> = p.nodes.iter().map(|&n| map[&NodeId(n)].0).collect();
+                        let perm = if flip {
+                            solid_mirror_perm(p.kind, ns.len())
+                        } else {
+                            (0..ns.len()).collect()
+                        };
+                        if flip {
+                            let old = ns.clone();
+                            for (i, &src) in perm.iter().enumerate() {
+                                ns[i] = old[src];
+                            }
+                        }
+                        let mut key = ns.clone();
+                        key.sort_unstable();
+                        key.dedup();
+                        let dup = key.len() != ns.len()
+                            || self.solids.solids.iter().any(|q| {
+                                let mut qk = q.nodes.clone();
+                                qk.sort_unstable();
+                                qk == key
+                            });
+                        if dup {
+                            out.skipped_duplicates += 1;
+                            continue;
+                        }
+                        let id = self.solids.alloc_id();
+                        self.solids.solids.push(crate::solid::EditSolid {
+                            id,
+                            kind: p.kind,
+                            nodes: ns,
+                            material: if opts.properties { p.material } else { None },
+                            integration: if opts.properties {
+                                p.integration
+                            } else {
+                                Default::default()
+                            },
+                        });
+                        if opts.loads {
+                            // Face pressures follow the connectivity
+                            // permutation to the corresponding face.
+                            let faces = p.kind.faces();
+                            let loads: Vec<_> = self
+                                .solids
+                                .pressures
+                                .iter()
+                                .filter(|l| l.solid == p.id)
+                                .map(|l| {
+                                    let mut l = *l;
+                                    l.solid = id;
+                                    if flip {
+                                        if let Some(old_face) = faces.get(l.face as usize) {
+                                            let mut want: Vec<usize> = old_face
+                                                .iter()
+                                                .map(|&ix| {
+                                                    perm.iter()
+                                                        .position(|&src| src == ix)
+                                                        .unwrap_or(ix)
+                                                })
+                                                .collect();
+                                            want.sort_unstable();
+                                            if let Some(nf) = faces.iter().position(|f| {
+                                                let mut fk = f.to_vec();
+                                                fk.sort_unstable();
+                                                fk == want
+                                            }) {
+                                                l.face = nf as u32;
+                                            }
+                                        }
+                                    }
+                                    l
+                                })
+                                .collect();
+                            self.solids.pressures.extend(loads);
+                        }
+                        out.solids.push(id);
+                    }
+                }
+                if out.created() == 0 {
+                    // Every copy coincided with an existing entity:
+                    // report the skipped count, change nothing (no
+                    // revision bump, so Apply is a no-op upstream).
+                    return Ok(out);
+                }
+            }
+        }
+        self.bump_revision();
+        Ok(out)
+    }
+
+    /// Boundary / nodal-load carry-over with the M2 options split.
+    fn carry_node_attrs_m2(&mut self, src: NodeId, dst: NodeId, x: &Xform, opts: CopyOptions) {
+        if opts.boundary {
+            if let Some(spec) = self
+                .supports
+                .iter()
+                .find(|(n, _)| *n == src)
+                .map(|(_, s)| *s)
+            {
+                self.supports.push((dst, spec));
+            }
+        }
+        if opts.loads {
+            let loads: Vec<_> = self
+                .nodal_loads
+                .iter()
+                .filter(|(n, _, _)| *n == src)
+                .map(|(_, l, c)| (*l, *c))
+                .collect();
+            for (l, c) in loads {
+                let f = x.lin([l.fx, l.fy, l.fz]);
+                // Moments are pseudovectors: det · M · m.
+                let m0 = x.lin([l.mx, l.my, l.mz]);
+                let s = x.det().signum();
+                self.nodal_loads.push((
+                    dst,
+                    super::NodalLoadSpec {
+                        fx: f[0],
+                        fy: f[1],
+                        fz: f[2],
+                        mx: s * m0[0],
+                        my: s * m0[1],
+                        mz: s * m0[2],
+                    },
+                    c,
+                ));
+            }
+        }
+    }
+
+    /// Member-load carry-over; under a reflection the local frame's
+    /// z flips, so `qz` / `fz` change sign.
+    fn carry_member_loads_m2(&mut self, src: MemberId, dst: MemberId, flip: bool) {
+        let s = if flip { -1.0 } else { 1.0 };
+        let uni: Vec<_> = self
+            .member_uniform_loads
+            .iter()
+            .filter(|(m, _, _)| *m == src)
+            .map(|(_, l, c)| {
+                let mut l = *l;
+                l.qz *= s;
+                (dst, l, *c)
+            })
+            .collect();
+        self.member_uniform_loads.extend(uni);
+        let pts: Vec<_> = self
+            .member_point_loads
+            .iter()
+            .filter(|(m, _, _)| *m == src)
+            .map(|(_, l, c)| {
+                let mut l = *l;
+                l.fz *= s;
+                (dst, l, *c)
+            })
+            .collect();
+        self.member_point_loads.extend(pts);
+    }
+
+    /// *Split Elements at Ratio*: split each element at `ratio`
+    /// (0 < ratio < 1) of its length from node i.  Loads and releases
+    /// follow [`EditModel::divide_members`].
+    pub fn split_members_at_ratio(
+        &mut self,
+        ids: &[MemberId],
+        ratio: f64,
+    ) -> Result<Vec<MemberId>, EditError> {
+        if ids.is_empty() {
+            return Err(EditError::InvalidOperation("no elements selected".into()));
+        }
+        if !(ratio.is_finite() && ratio > 0.0 && ratio < 1.0) {
+            return Err(EditError::InvalidOperation(
+                "split ratio must be between 0 and 1 (exclusive)".into(),
+            ));
+        }
+        let mut out = Vec::new();
+        for &id in ids {
+            let m = self
+                .member(id)
+                .ok_or(EditError::MemberNotFound(id))?
+                .clone();
+            let a = self.node_pos(m.node_i)?;
+            let b = self.node_pos(m.node_j)?;
+            let node = self.node_at_or_new(crate::project::lerp(a, b, ratio));
+            if node == m.node_i || node == m.node_j {
+                return Err(EditError::InvalidOperation(trf!(
+                    "element M{} is too short to split at this ratio",
+                    "单元 M{} 太短，无法按此比例分割",
+                    id.0
+                )));
+            }
+            out.extend(self.split_member_at(id, &[ratio], &[node]));
+        }
+        self.bump_revision();
+        Ok(out)
+    }
+
+    /// *Split Element at Point*: split at the projection of `point`
+    /// onto the element axis (must fall strictly inside).
+    pub fn split_member_at_point(
+        &mut self,
+        id: MemberId,
+        point: Vec3,
+    ) -> Result<Vec<MemberId>, EditError> {
+        check_vec(point, "split point")?;
+        let m = self
+            .member(id)
+            .ok_or(EditError::MemberNotFound(id))?
+            .clone();
+        let a = self.node_pos(m.node_i)?;
+        let b = self.node_pos(m.node_j)?;
+        let ab = sub(b, a);
+        let len2 = dot(ab, ab);
+        if len2 < 1e-24 {
+            return Err(EditError::ZeroLengthMember);
+        }
+        let t = dot(sub(point, a), ab) / len2;
+        if !(t > 1e-9 && t < 1.0 - 1e-9) {
+            return Err(EditError::InvalidOperation(
+                "the split point projects outside the element".into(),
+            ));
+        }
+        self.split_members_at_ratio(&[id], t)
+    }
+
+    /// *Extend / Trim Element*: move one end along the member axis to
+    /// a plane / by a signed distance / to a projected point / to the
+    /// closest point of another element's axis.  The moved end gets a
+    /// new (or coincident existing) node, so connected entities
+    /// sharing the old end node are not dragged along.  Point-load
+    /// positions are re-parametrised; uniform loads are unchanged.
+    pub fn extend_trim_member(
+        &mut self,
+        id: MemberId,
+        end: MemberEnd,
+        target: ExtendTarget,
+    ) -> Result<NodeId, EditError> {
+        let m = self
+            .member(id)
+            .ok_or(EditError::MemberNotFound(id))?
+            .clone();
+        let a = self.node_pos(m.node_i)?;
+        let b = self.node_pos(m.node_j)?;
+        let ab = sub(b, a);
+        let len = length(ab);
+        if len < 1e-12 {
+            return Err(EditError::ZeroLengthMember);
+        }
+        let dir = scale(ab, 1.0 / len);
+        // Signed position of the new end along the axis, metres from a.
+        let s_new = match target {
+            ExtendTarget::Distance(d) => {
+                if !d.is_finite() || d == 0.0 {
+                    return Err(EditError::InvalidOperation(
+                        "extend / trim distance must be non-zero".into(),
+                    ));
+                }
+                match end {
+                    MemberEnd::J => len + d,
+                    MemberEnd::I => -d,
+                }
+            }
+            ExtendTarget::Point(p) => {
+                check_vec(p, "target point")?;
+                dot(sub(p, a), dir)
+            }
+            ExtendTarget::Plane { point, normal } => {
+                check_vec(point, "plane point")?;
+                let n = normalize(normal);
+                if length(n) == 0.0 {
+                    return Err(EditError::InvalidOperation(
+                        "plane normal must be non-zero".into(),
+                    ));
+                }
+                let denom = dot(dir, n);
+                if denom.abs() < 1e-12 {
+                    return Err(EditError::InvalidOperation(
+                        "the element axis is parallel to the plane".into(),
+                    ));
+                }
+                dot(sub(point, a), n) / denom
+            }
+            ExtendTarget::Element(other) => {
+                if other == id {
+                    return Err(EditError::InvalidOperation(
+                        "choose a different element as the target".into(),
+                    ));
+                }
+                let o = self
+                    .member(other)
+                    .ok_or(EditError::MemberNotFound(other))?
+                    .clone();
+                let (c, d) = (self.node_pos(o.node_i)?, self.node_pos(o.node_j)?);
+                let (s, _, _, _) = closest_params(a, b, c, d).ok_or_else(|| {
+                    EditError::InvalidOperation("the element axes are parallel".into())
+                })?;
+                s * len
+            }
+        };
+        let (s_i, s_j) = match end {
+            MemberEnd::I => (s_new, len),
+            MemberEnd::J => (0.0, s_new),
+        };
+        if s_j - s_i < 1e-9 {
+            return Err(EditError::InvalidOperation(
+                "the target would collapse or reverse the element".into(),
+            ));
+        }
+        let p_new = add(a, scale(dir, s_new));
+        check_vec(p_new, "target coordinates")?;
+        let node = self.node_at_or_new(p_new);
+        let (ni, nj) = match end {
+            MemberEnd::I => (node, m.node_j),
+            MemberEnd::J => (m.node_i, node),
+        };
+        if ni == nj {
+            return Err(EditError::ZeroLengthMember);
+        }
+        if self.members.iter().any(|o| {
+            o.id != id && ((o.node_i == ni && o.node_j == nj) || (o.node_i == nj && o.node_j == ni))
+        }) {
+            return Err(EditError::DuplicateMember);
+        }
+        // Re-parametrise point loads onto the new span.
+        for e in self
+            .member_point_loads
+            .iter_mut()
+            .filter(|(mm, _, _)| *mm == id)
+        {
+            e.1.xi = ((e.1.xi * len - s_i) / (s_j - s_i)).clamp(0.0, 1.0);
+        }
+        let mm = self.members.iter_mut().find(|o| o.id == id).unwrap();
+        mm.node_i = ni;
+        mm.node_j = nj;
+        self.bump_revision();
+        Ok(node)
+    }
+}
+
 fn closest_params(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> Option<(f64, f64, Vec3, Vec3)> {
     let d1 = sub(a1, a0);
     let d2 = sub(b1, b0);
@@ -1640,5 +2522,395 @@ mod tests {
         m.merge_nodes(None, 1e-6).unwrap();
         assert_eq!(m.members().len(), 1);
         assert!(m.remove_duplicate_members().is_empty());
+    }
+
+    // ── MODELING M2 ────────────────────────────────────────────────────
+
+    fn frame() -> (EditModel, Vec<NodeId>, Vec<MemberId>) {
+        // One bay: two columns + beam, supports + loads on the left.
+        let mut m = EditModel::new();
+        let n: Vec<NodeId> = [
+            (0.0, 0.0, 0.0),
+            (6.0, 0.0, 0.0),
+            (0.0, 0.0, 3.0),
+            (6.0, 0.0, 3.0),
+        ]
+        .iter()
+        .map(|&(x, y, z)| m.add_node(x, y, z).unwrap())
+        .collect();
+        let e = vec![
+            m.add_member(n[0], n[2]).unwrap(),
+            m.add_member(n[1], n[3]).unwrap(),
+            m.add_member(n[2], n[3]).unwrap(),
+        ];
+        m.set_support(n[0], SupportSpec::fixed()).unwrap();
+        m.set_nodal_load(
+            n[2],
+            NodalLoadSpec {
+                fx: 1000.0,
+                mz: 500.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        m.set_member_uniform_load(e[2], MemberUniformLoad3D::new(0.0, 0.0, -9000.0))
+            .unwrap();
+        (m, n, e)
+    }
+
+    #[test]
+    fn linear_array_copies_selection_with_options() {
+        let (mut m, n, e) = frame();
+        let sel = EditSelection {
+            members: e.clone(),
+            ..Default::default()
+        };
+        let r0 = m.revision();
+        let out = m
+            .transform_selection(
+                &sel,
+                &TransformSpec::Translate {
+                    delta: [0.0, 5.0, 0.0],
+                },
+                TransformMode::Copy { times: 2 },
+                CopyOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(m.revision(), r0 + 1, "one undo step");
+        assert_eq!(out.members.len(), 6);
+        assert_eq!(out.nodes.len(), 8);
+        assert_eq!(m.members().len(), 9);
+        // Boundary + loads carried: 2 copied supports, nodal loads.
+        assert_eq!(m.supports().len(), 3);
+        assert_eq!(m.nodal_loads.len(), 3);
+        assert_eq!(m.member_uniform_loads.len(), 3);
+        let _ = n;
+        // Options off: no boundary / loads on the next array.
+        let out = m
+            .transform_selection(
+                &sel,
+                &TransformSpec::Translate {
+                    delta: [0.0, -5.0, 0.0],
+                },
+                TransformMode::Copy { times: 1 },
+                CopyOptions {
+                    boundary: false,
+                    loads: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(out.members.len(), 3);
+        assert_eq!(m.supports().len(), 3);
+        assert_eq!(m.nodal_loads.len(), 3);
+        // Coincident copy: nothing created, duplicates reported.
+        let mut m2 = m.clone();
+        let rev = m2.revision();
+        let out = m2
+            .transform_selection(
+                &sel,
+                &TransformSpec::Translate {
+                    delta: [0.0, 5.0, 0.0],
+                },
+                TransformMode::Copy { times: 1 },
+                CopyOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(out.created(), 0);
+        assert_eq!(out.skipped_duplicates, 3);
+        assert_eq!(m2.revision(), rev);
+    }
+
+    #[test]
+    fn polar_array_and_mirror_keep_or_delete() {
+        let (mut m, _n, e) = frame();
+        let sel = EditSelection {
+            members: vec![e[1]], // right column at x=6
+            ..Default::default()
+        };
+        let out = m
+            .transform_selection(
+                &sel,
+                &TransformSpec::Rotate {
+                    center: [0.0; 3],
+                    axis: [0.0, 0.0, 1.0],
+                    angle_deg: 90.0,
+                },
+                TransformMode::Copy { times: 1 },
+                CopyOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(out.members.len(), 1);
+        let cm = m.member(out.members[0]).unwrap();
+        assert!(near(p(&m, cm.node_i), [0.0, 6.0, 0.0]));
+        assert!(near(p(&m, cm.node_j), [0.0, 6.0, 3.0]));
+        // Mirror keep original (copy) across YZ plane x=3: right column
+        // lands on the left column (duplicate skipped, nodes reused).
+        let out = m
+            .transform_selection(
+                &sel,
+                &TransformSpec::Mirror {
+                    point: [3.0, 0.0, 0.0],
+                    normal: [1.0, 0.0, 0.0],
+                },
+                TransformMode::Copy { times: 1 },
+                CopyOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(out.skipped_duplicates, 1);
+        assert!(out.members.is_empty());
+        // Mirror delete original (move) across XZ plane y=2.
+        m.transform_selection(
+            &sel,
+            &TransformSpec::Mirror {
+                point: [0.0, 2.0, 0.0],
+                normal: [0.0, 1.0, 0.0],
+            },
+            TransformMode::Move,
+            CopyOptions::default(),
+        )
+        .unwrap();
+        let cm = m.member(e[1]).unwrap();
+        assert!(near(p(&m, cm.node_i), [6.0, 4.0, 0.0]));
+        // Mirror with times != 1 rejected.
+        assert!(
+            m.clone()
+                .transform_selection(
+                    &sel,
+                    &TransformSpec::Mirror {
+                        point: [0.0; 3],
+                        normal: [1.0, 0.0, 0.0]
+                    },
+                    TransformMode::Copy { times: 2 },
+                    CopyOptions::default(),
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn mirror_plate_winding_and_load_signs() {
+        let mut m = EditModel::new();
+        let n: Vec<NodeId> = [
+            (0.0, 0.0, 0.0),
+            (4.0, 0.0, 0.0),
+            (4.0, 3.0, 0.0),
+            (0.0, 3.0, 0.0),
+        ]
+        .iter()
+        .map(|&(x, y, z)| m.add_node(x, y, z).unwrap())
+        .collect();
+        let plate = m.add_plate(&n).unwrap();
+        let beam = m.add_member(n[0], n[1]).unwrap();
+        m.set_member_uniform_load(beam, MemberUniformLoad3D::new(0.0, 0.0, -100.0))
+            .unwrap();
+        m.set_nodal_load(
+            n[0],
+            NodalLoadSpec {
+                fx: 10.0,
+                mz: 20.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let sel = EditSelection {
+            members: vec![beam],
+            plates: vec![plate],
+            ..Default::default()
+        };
+        // Mirror across YZ (x=10): copies at x in [16,20].
+        let out = m
+            .transform_selection(
+                &sel,
+                &TransformSpec::Mirror {
+                    point: [10.0, 0.0, 0.0],
+                    normal: [1.0, 0.0, 0.0],
+                },
+                TransformMode::Copy { times: 1 },
+                CopyOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(out.plates.len(), 1);
+        let cp = m.plates.plate(out.plates[0]).unwrap();
+        // Winding reversed vs the mapped order, normal stays +Z:
+        // signed area of the copy is positive like the original.
+        let pts: Vec<Vec3> = cp.nodes.iter().map(|&id| p(&m, NodeId(id))).collect();
+        let mut area2 = 0.0;
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            area2 += a[0] * b[1] - b[0] * a[1];
+        }
+        assert!(area2 > 0.0, "plate normal flipped: {area2}");
+        // Member local qz flips under reflection; nodal fx flips,
+        // moment mz (pseudovector, det=-1) keeps sign here:
+        // M=diag(-1,1,1), det*M*m = -(-0,0,20) = (0,0,-20)... mz=-20.
+        let q = m
+            .member_uniform_loads
+            .iter()
+            .find(|(id, _, _)| *id == out.members[0])
+            .unwrap()
+            .1;
+        assert_eq!(q.qz, 100.0);
+        let copied_node = m.member(out.members[0]).unwrap().node_i;
+        let nl = m
+            .nodal_loads
+            .iter()
+            .find(|(id, _, _)| *id == copied_node)
+            .unwrap()
+            .1;
+        assert_eq!((nl.fx, nl.mz), (-10.0, -20.0));
+    }
+
+    #[test]
+    fn move_rotate_scale_selection() {
+        let (mut m, n, e) = frame();
+        let sel = EditSelection {
+            members: e.clone(),
+            ..Default::default()
+        };
+        m.transform_selection(
+            &sel,
+            &TransformSpec::Scale {
+                center: [0.0; 3],
+                factors: [2.0, 1.0, 0.5],
+            },
+            TransformMode::Move,
+            CopyOptions::default(),
+        )
+        .unwrap();
+        assert!(near(p(&m, n[3]), [12.0, 0.0, 1.5]));
+        assert!(
+            m.clone()
+                .transform_selection(
+                    &sel,
+                    &TransformSpec::Scale {
+                        center: [0.0; 3],
+                        factors: [0.0, 1.0, 1.0]
+                    },
+                    TransformMode::Move,
+                    CopyOptions::default(),
+                )
+                .is_err()
+        );
+        assert!(
+            m.clone()
+                .transform_selection(
+                    &EditSelection::default(),
+                    &TransformSpec::Translate {
+                        delta: [1.0, 0.0, 0.0]
+                    },
+                    TransformMode::Move,
+                    CopyOptions::default(),
+                )
+                .is_err()
+        );
+        // Preview segments: 3 members x 2 copies, no mutation.
+        let rev = m.revision();
+        let segs = m
+            .transform_preview_segments(
+                &sel,
+                &TransformSpec::Translate {
+                    delta: [0.0, 5.0, 0.0],
+                },
+                TransformMode::Copy { times: 2 },
+            )
+            .unwrap();
+        assert_eq!(segs.len(), 6);
+        assert_eq!(m.revision(), rev);
+    }
+
+    #[test]
+    fn split_at_ratio_and_point() {
+        let (mut m, _a, _b, e) = line();
+        m.set_member_uniform_load(e, MemberUniformLoad3D::new(0.0, -5.0, 0.0))
+            .unwrap();
+        let pieces = m.split_members_at_ratio(&[e], 0.25).unwrap();
+        assert_eq!(pieces.len(), 2);
+        assert!((m.member_length(pieces[0]).unwrap() - 1.0).abs() < 1e-9);
+        assert!((m.member_length(pieces[1]).unwrap() - 3.0).abs() < 1e-9);
+        assert_eq!(m.member_uniform_loads.len(), 2);
+        assert!(m.split_members_at_ratio(&[e], 1.0).is_err());
+        assert!(m.split_members_at_ratio(&[e], 0.0).is_err());
+        // At point (projection).
+        let (mut m, _a, _b, e) = line();
+        let pieces = m.split_member_at_point(e, [3.0, 2.0, 0.0]).unwrap();
+        assert!((m.member_length(pieces[0]).unwrap() - 3.0).abs() < 1e-9);
+        assert!(m.split_member_at_point(e, [9.0, 0.0, 0.0]).is_err());
+    }
+
+    #[test]
+    fn extend_trim_plane_distance_element() {
+        let (mut m, a, b, e) = line(); // (0,0,0)-(4,0,0)
+        m.add_member_point_load(e, MemberPointLoad3D::new(0.5, 0.0, -10.0, 0.0))
+            .unwrap();
+        // Extend j by 2 m: length 6, point load xi 2/6.
+        let node = m
+            .extend_trim_member(e, MemberEnd::J, ExtendTarget::Distance(2.0))
+            .unwrap();
+        assert!(near(p(&m, node), [6.0, 0.0, 0.0]));
+        assert!((m.member_length(e).unwrap() - 6.0).abs() < 1e-9);
+        let pl = m.member_point_loads.iter().find(|x| x.0 == e).unwrap().1;
+        assert!((pl.xi - 1.0 / 3.0).abs() < 1e-9);
+        // Old end node b is untouched (not dragged).
+        assert!(near(p(&m, b), [4.0, 0.0, 0.0]));
+        // Trim i to plane x=1.
+        m.extend_trim_member(
+            e,
+            MemberEnd::I,
+            ExtendTarget::Plane {
+                point: [1.0, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+            },
+        )
+        .unwrap();
+        assert!((m.member_length(e).unwrap() - 5.0).abs() < 1e-9);
+        assert!(near(p(&m, a), [0.0, 0.0, 0.0]));
+        // Parallel plane and collapsing target rejected.
+        assert!(
+            m.clone()
+                .extend_trim_member(
+                    e,
+                    MemberEnd::J,
+                    ExtendTarget::Plane {
+                        point: [0.0; 3],
+                        normal: [0.0, 1.0, 0.0]
+                    }
+                )
+                .is_err()
+        );
+        assert!(
+            m.clone()
+                .extend_trim_member(e, MemberEnd::J, ExtendTarget::Distance(-99.0))
+                .is_err()
+        );
+        // To another element's axis: vertical member at x=8.
+        let c = m.add_node(8.0, 0.0, -1.0).unwrap();
+        let d = m.add_node(8.0, 0.0, 1.0).unwrap();
+        let v = m.add_member(c, d).unwrap();
+        m.extend_trim_member(e, MemberEnd::J, ExtendTarget::Element(v))
+            .unwrap();
+        assert!((m.member_length(e).unwrap() - 7.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn merge_members_angle_tolerance() {
+        let mut m = EditModel::new();
+        let a = m.add_node(0.0, 0.0, 0.0).unwrap();
+        let b = m.add_node(4.0, 0.0, 0.0).unwrap();
+        // 2-degree kink at b.
+        let c = m
+            .add_node(
+                4.0 + 4.0 * 2f64.to_radians().cos(),
+                4.0 * 2f64.to_radians().sin(),
+                0.0,
+            )
+            .unwrap();
+        let e1 = m.add_member(a, b).unwrap();
+        let e2 = m.add_member(b, c).unwrap();
+        assert!(m.clone().merge_members(&[e1, e2]).is_err());
+        let removed = m.merge_members_with_tol(&[e1, e2], 3.0).unwrap();
+        assert_eq!(removed, vec![e2]);
+        assert_eq!(m.members().len(), 1);
+        assert!(m.merge_members_with_tol(&[e1], 99.0).is_err());
     }
 }
