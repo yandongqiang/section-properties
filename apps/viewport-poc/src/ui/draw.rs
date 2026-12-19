@@ -903,20 +903,19 @@ pub fn show_panel(app: &mut ViewportApp, ui: &mut egui::Ui, rect: egui::Rect) {
     let before_snap = app.snap_prefs;
     let units = app.display_units();
     type IdNames = Vec<(u32, String)>;
-    let (sections, materials): (IdNames, IdNames) =
-        match app.project.model.as_ref() {
-            Some(m) => (
-                m.sections()
-                    .iter()
-                    .map(|s| (s.id.0, s.name.clone()))
-                    .collect(),
-                m.materials()
-                    .iter()
-                    .map(|s| (s.id.0, s.name.clone()))
-                    .collect(),
-            ),
-            None => (Vec::new(), Vec::new()),
-        };
+    let (sections, materials): (IdNames, IdNames) = match app.project.model.as_ref() {
+        Some(m) => (
+            m.sections()
+                .iter()
+                .map(|s| (s.id.0, s.name.clone()))
+                .collect(),
+            m.materials()
+                .iter()
+                .map(|s| (s.id.0, s.name.clone()))
+                .collect(),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
     let mut apply_coord = false;
     let mut exit = false;
     let area = egui::Area::new(egui::Id::unique("draw_panel"))
