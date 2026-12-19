@@ -1171,7 +1171,7 @@ fn capture_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
         .dockable(ctx, id, trs(CaptureTool::Capture.label()))
         .open(&mut open)
         .show_scrolled(ctx, |ui| {
-            ui.set_max_width(460.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_NARROW);
             settings_grid(app, ui, false);
             folder_row(app, ui);
             ui.separator();

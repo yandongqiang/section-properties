@@ -20,7 +20,7 @@ use viewport_poc::edit_model::EditModel;
 
 use super::super::theme;
 use super::p2::fmt_num;
-use super::steel_intl::{coeff_grid, reset, role_list};
+use super::steel_intl::role_list;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
@@ -182,14 +182,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if tool != CompositeTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != CompositeTool::Perform);
+        apply |= out.apply;
+        close |= out.close;
     };
     win.dockable(
         ctx,
@@ -201,7 +196,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(620.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 CompositeTool::Parameters => parameters_ui(ui, &mut d),
                 CompositeTool::Sections => sections_ui(ui, &mut d),
@@ -266,12 +261,6 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
 }
 
-fn num_row(ui: &mut egui::Ui, lw: f32, label: &str, v: &mut f64, speed: f64) {
-    theme::form_row(ui, lw, tr(label), |ui| {
-        ui.add(egui::DragValue::new(v).speed(speed).max_decimals(6));
-    });
-}
-
 fn parameters_ui(ui: &mut egui::Ui, d: &mut CompositeDraft) {
     ui.label(theme::small(tr(
         "Steel-concrete composite bridge girder design (JTG/T D64-01 / \
@@ -290,7 +279,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut CompositeDraft) {
         ui.radio_value(&mut d.data.axis, 1, tr("Depth along local y (Mz / Vy)"));
     });
     let rows = CompositeCoefficients::provenance();
-    coeff_grid(
+    theme::coeff_grid(
         ui,
         &rows,
         d.data.coeff.fields_mut(),
@@ -347,127 +336,127 @@ fn sections_ui(ui: &mut egui::Ui, d: &mut CompositeDraft) {
     theme::form_row(ui, lw, tr("Name"), |ui| {
         ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(160.0));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Top flange width (mm)",
         &mut s.top_flange_width,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Top flange thickness (mm)",
         &mut s.top_flange_thickness,
         0.5,
     );
-    num_row(ui, lw, "Web height, clear (mm)", &mut s.web_height, 1.0);
-    num_row(ui, lw, "Web thickness (mm)", &mut s.web_thickness, 0.5);
+    theme::num_row(ui, lw, "Web height, clear (mm)", &mut s.web_height, 1.0);
+    theme::num_row(ui, lw, "Web thickness (mm)", &mut s.web_thickness, 0.5);
     theme::form_row(ui, lw, tr("Web count (1 = I, 2 = box)"), |ui| {
         ui.add(egui::DragValue::new(&mut s.web_count).range(1..=2));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Bottom flange width (mm)",
         &mut s.bottom_flange_width,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Bottom flange thickness (mm)",
         &mut s.bottom_flange_thickness,
         0.5,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Deck effective width b_eff (mm, 0 = auto)",
         &mut s.deck_beff,
         10.0,
     );
-    num_row(ui, lw, "Deck thickness (mm)", &mut s.deck_thickness, 1.0);
-    num_row(ui, lw, "Haunch height (mm)", &mut s.haunch_height, 1.0);
-    num_row(ui, lw, "Steel E (MPa)", &mut s.es, 100.0);
-    num_row(ui, lw, "Steel fy (MPa)", &mut s.fy, 1.0);
-    num_row(ui, lw, "Concrete E (MPa)", &mut s.ec, 100.0);
-    num_row(ui, lw, "Concrete fck (MPa)", &mut s.fck, 0.1);
-    num_row(ui, lw, "Concrete fcd (MPa)", &mut s.fcd, 0.1);
-    num_row(ui, lw, "Concrete fcu,k (MPa)", &mut s.fcu_k, 0.5);
-    num_row(ui, lw, "Concrete ftd (MPa)", &mut s.ftd, 0.01);
-    num_row(ui, lw, "Span for b_eff (mm)", &mut s.span, 100.0);
-    num_row(ui, lw, "Girder spacing (mm)", &mut s.girder_spacing, 10.0);
-    num_row(
+    theme::num_row(ui, lw, "Deck thickness (mm)", &mut s.deck_thickness, 1.0);
+    theme::num_row(ui, lw, "Haunch height (mm)", &mut s.haunch_height, 1.0);
+    theme::num_row(ui, lw, "Steel E (MPa)", &mut s.es, 100.0);
+    theme::num_row(ui, lw, "Steel fy (MPa)", &mut s.fy, 1.0);
+    theme::num_row(ui, lw, "Concrete E (MPa)", &mut s.ec, 100.0);
+    theme::num_row(ui, lw, "Concrete fck (MPa)", &mut s.fck, 0.1);
+    theme::num_row(ui, lw, "Concrete fcd (MPa)", &mut s.fcd, 0.1);
+    theme::num_row(ui, lw, "Concrete fcu,k (MPa)", &mut s.fcu_k, 0.5);
+    theme::num_row(ui, lw, "Concrete ftd (MPa)", &mut s.ftd, 0.01);
+    theme::num_row(ui, lw, "Span for b_eff (mm)", &mut s.span, 100.0);
+    theme::num_row(ui, lw, "Girder spacing (mm)", &mut s.girder_spacing, 10.0);
+    theme::num_row(
         ui,
         lw,
         "Deck width per girder (mm)",
         &mut s.deck_width,
         10.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Unbraced length Lb (mm, 0 = skip LTB)",
         &mut s.unbraced_length,
         100.0,
     );
-    num_row(ui, lw, "Stud diameter (mm)", &mut s.stud_diameter, 0.5);
-    num_row(ui, lw, "Stud fu (MPa)", &mut s.stud_fu, 5.0);
+    theme::num_row(ui, lw, "Stud diameter (mm)", &mut s.stud_diameter, 0.5);
+    theme::num_row(ui, lw, "Stud fu (MPa)", &mut s.stud_fu, 5.0);
     theme::form_row(ui, lw, tr("Studs per row (default)"), |ui| {
         ui.add(egui::DragValue::new(&mut s.studs_per_row).range(0..=20));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Stud spacing (mm, default)",
         &mut s.stud_spacing,
         5.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Deck longitudinal rebar area (mm2)",
         &mut s.rebar_area,
         50.0,
     );
-    num_row(ui, lw, "Rebar fsd (MPa)", &mut s.rebar_fsd, 5.0);
-    num_row(
+    theme::num_row(ui, lw, "Rebar fsd (MPa)", &mut s.rebar_fsd, 5.0);
+    theme::num_row(
         ui,
         lw,
         "Rebar elevation (mm, 0 = deck top - 40)",
         &mut s.rebar_y,
         5.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Transverse rebar per length (mm2/mm)",
         &mut s.transverse_reinf_per_length,
         0.01,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Transverse rebar fsd (MPa)",
         &mut s.transverse_fsd,
         5.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Deck longitudinal shear planes",
         &mut s.shear_planes,
         0.5,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Shrinkage strain (0 = coefficient)",
         &mut s.shrinkage_eps,
         0.00001,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Temperature gradient deck-steel (C)",
@@ -480,18 +469,18 @@ fn sections_ui(ui: &mut egui::Ui, d: &mut CompositeDraft) {
                 .speed(0.01)
                 .range(0.0..=1.0),
         );
-        if reset(ui, s.temp_restraint != 0.0) {
+        if theme::reset_code_button(ui, s.temp_restraint != 0.0) {
             s.temp_restraint = 0.0;
         }
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Fatigue detail category (MPa, 0 = coefficient)",
         &mut s.fatigue_detail,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Fatigue cycles (0 = detail category)",
@@ -564,7 +553,7 @@ fn members_ui(ui: &mut egui::Ui, d: &mut CompositeDraft, model: &EditModel, sel:
                 }
             });
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Shear span (mm, 0 = half span)",
@@ -574,21 +563,21 @@ fn members_ui(ui: &mut egui::Ui, d: &mut CompositeDraft, model: &EditModel, sel:
     theme::form_row(ui, lw, tr("Studs per row (0 = section default)"), |ui| {
         ui.add(egui::DragValue::new(&mut d.assign.studs_per_row).range(0..=20));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Stud spacing provided (mm, 0 = default)",
         &mut d.assign.stud_spacing,
         5.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Studs provided in shear span (0 = from spacing)",
         &mut d.assign.provided_studs,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Degree of connection eta (0 = from studs)",
@@ -736,7 +725,7 @@ fn perform_ui(
                                 ui.label(trs(m.governing_end));
                                 let t = egui::RichText::new(trs(format!("{:.3}", m.ratio)));
                                 ui.label(trs(if m.ratio > 1.0 {
-                                    t.color(egui::Color32::from_rgb(230, 80, 60))
+                                    t.color(theme::ng_color(ui.visuals().dark_mode))
                                 } else {
                                     t
                                 }));
@@ -746,7 +735,7 @@ fn perform_ui(
                         });
                 });
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {}", tr(w))));
+                theme::warning_row(ui, tr(w));
             }
         }
     }

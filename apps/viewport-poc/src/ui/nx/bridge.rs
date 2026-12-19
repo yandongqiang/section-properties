@@ -214,12 +214,6 @@ fn build_preview(
 
 // ── Row helpers (label | value | reset | source) ─────────────────────────
 
-fn reset_btn(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the default"))
-        .clicked()
-}
-
 fn len_row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, units: UnitSystem) {
     ui.label(trs(label));
     ui.add(
@@ -227,7 +221,7 @@ fn len_row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, units: UnitSys
             .speed(0.05 * units.factor(Quantity::Length))
             .range(-1e5..=1e5),
     );
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.label(theme::small(tr("wizard default")));
@@ -242,7 +236,7 @@ fn num_row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, speed: f64, su
             .range(-1e9..=1e9)
             .suffix(suffix),
     );
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.label(theme::small(tr("wizard default")));
@@ -258,7 +252,7 @@ fn int_row(
 ) {
     ui.label(trs(label));
     ui.add(egui::DragValue::new(v).range(range));
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.label(theme::small(tr("wizard default")));
@@ -268,7 +262,7 @@ fn int_row(
 fn check_row(ui: &mut egui::Ui, label: &str, v: &mut bool, def: bool) {
     ui.label(trs(label));
     ui.checkbox(v, "");
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.label(theme::small(tr("wizard default")));
@@ -287,7 +281,7 @@ fn spans_row(ui: &mut egui::Ui, text: &mut String, def_spans: &[f64], units: Uni
             .desired_width(190.0)
             .hint_text(tr("e.g. 30, 40, 30")),
     );
-    if reset_btn(ui, *text != def) {
+    if theme::reset_button(ui, *text != def) {
         *text = def;
     }
     ui.label(theme::small(tr("wizard default")));
@@ -359,7 +353,7 @@ fn psc_step_ui(ui: &mut egui::Ui, d: &mut BridgeDraft, units: UnitSystem) {
             );
             ui.label(tr("Fixed bearing support (-1 = middle)"));
             ui.add(egui::DragValue::new(&mut p.fixed_support).range(-1..=12));
-            if reset_btn(ui, p.fixed_support != def.fixed_support) {
+            if theme::reset_button(ui, p.fixed_support != def.fixed_support) {
                 p.fixed_support = def.fixed_support;
             }
             ui.label(theme::small(tr("wizard default")));
@@ -653,7 +647,7 @@ fn composite_step_ui(ui: &mut egui::Ui, d: &mut BridgeDraft, units: UnitSystem) 
             len_row(ui, "Deck overhang", &mut p.overhang, def.overhang, units);
             ui.label(tr("Fixed bearing support (-1 = middle)"));
             ui.add(egui::DragValue::new(&mut p.fixed_support).range(-1..=12));
-            if reset_btn(ui, p.fixed_support != def.fixed_support) {
+            if theme::reset_button(ui, p.fixed_support != def.fixed_support) {
                 p.fixed_support = def.fixed_support;
             }
             ui.label(theme::small(tr("wizard default")));
@@ -1214,12 +1208,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let step_now = d.step;
     let mut step_delta: i32 = 0;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
+        let (_, escape) = theme::footer_row(ui, |ui| {
             if tool.is_camber() {
                 if ui.button(tr("Compute")).clicked() {
                     act.compute = true;
                 }
-                if ui.button(tr("Apply to geometry")).clicked() {
+                if theme::footer_button(ui, tr("Apply to geometry"), true, true) {
                     act.apply_camber = true;
                 }
                 if ui.button(tr("Remove applied offset")).clicked() {
@@ -1244,17 +1238,15 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 {
                     step_delta += 1;
                 }
-                if ui
-                    .add_enabled(can_generate, egui::Button::new(tr("Generate")))
-                    .clicked()
-                {
+                if theme::footer_button(ui, tr("Generate"), true, can_generate) {
                     act.generate = true;
                 }
             }
-            if ui.button(tr("Close")).clicked() {
+            if theme::footer_button(ui, tr("Close"), false, true) {
                 act.close = true;
             }
         });
+        act.close |= escape;
     };
     let mut win = egui::Window::new(trs(tool.label()))
         .id(egui::Id::unique(("nx_bridge", tool.label())))
@@ -1274,7 +1266,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             if tool.is_camber() {
                 ui.horizontal_wrapped(|ui| {
                     for (i, name) in CAMBER_TABS.iter().enumerate() {

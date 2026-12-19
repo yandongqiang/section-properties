@@ -15,7 +15,6 @@ use egui;
 use design_codes::psc_design::{
     ConcreteDesign, DesignCoefficients, MemberClass, RebarGrade, TendonSteel,
 };
-use design_codes::time_dependent::{ParamInfo, VerificationStatus};
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
 use viewport_poc::edit_model::EditModel;
 use viewport_poc::psc_design::{
@@ -99,68 +98,6 @@ pub(crate) const MAP_GROUPS: [&str; 8] = [
     "Deflection",
     "Axial / eccentric",
 ];
-
-fn status_text(s: VerificationStatus) -> &'static str {
-    match s {
-        VerificationStatus::Verified => "verified",
-        VerificationStatus::VerifiedSecondary => "verified (secondary)",
-        VerificationStatus::Partial => "partial",
-        VerificationStatus::Unverified => "unverified",
-    }
-}
-
-fn prov(ui: &mut egui::Ui, r: Option<&ParamInfo>) {
-    match r {
-        Some(r) => {
-            ui.label(theme::small(status_text(r.status)))
-                .on_hover_text(format!("{} — {}", r.label, r.source));
-        }
-        None => {
-            ui.label(theme::small("—"));
-        }
-    }
-}
-
-fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the code value"))
-        .clicked()
-}
-
-/// One editable value row: label, value, status, reset.
-fn value_row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, info: Option<&ParamInfo>) {
-    ui.label(trs(label));
-    ui.add(
-        egui::DragValue::new(v)
-            .speed((def.abs() * 0.01).max(1e-6))
-            .max_decimals(6),
-    );
-    prov(ui, info);
-    if reset(ui, *v != def) {
-        *v = def;
-    }
-    ui.end_row();
-}
-
-/// Editable grid of `(key, &mut value)` with provenance rows.
-fn coeff_grid(
-    ui: &mut egui::Ui,
-    id: &str,
-    fields: Vec<(&'static str, &mut f64)>,
-    rows: &[ParamInfo],
-) {
-    egui::Grid::new(id)
-        .num_columns(4)
-        .striped(true)
-        .show(ui, |ui| {
-            for (k, v) in fields {
-                let info = rows.iter().find(|r| r.key == k);
-                let def = info.map_or(*v, |r| r.default);
-                let label = en_label(k);
-                value_row(ui, label, v, def, info);
-            }
-        });
-}
 
 /// English grid labels (the provenance labels are Chinese; egui has no CJK
 /// font yet — the Chinese label and source show on hover of the status).
@@ -335,14 +272,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if tool != PscTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != PscTool::Perform);
+        apply |= out.apply;
+        close |= out.close;
     };
     win.dockable(
         ctx,
@@ -479,7 +411,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
                 .speed(0.01)
                 .range(0.1..=1.5),
         );
-        if reset(ui, !p.strength_by_age || p.strength_age_cap != 1.0) {
+        if theme::reset_code_button(ui, !p.strength_by_age || p.strength_age_cap != 1.0) {
             p.strength_by_age = true;
             p.strength_age_cap = 1.0;
         }
@@ -493,7 +425,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
                 .speed(0.01)
                 .range(0.1..=1.5),
         );
-        if reset(ui, p.construction_strength != 0.8) {
+        if theme::reset_code_button(ui, p.construction_strength != 0.8) {
             p.construction_strength = 0.8;
         }
         ui.label(theme::small(tr(
@@ -511,7 +443,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
             1,
             trs(viewport_poc::psc_design::TENDON_SIGMA_P[1]),
         );
-        if reset(ui, p.tendon_sigma_p != 0) {
+        if theme::reset_code_button(ui, p.tendon_sigma_p != 0) {
             p.tendon_sigma_p = 0;
         }
         ui.label(theme::small(if p.tendon_sigma_p == 0 {
@@ -529,7 +461,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
                     ui.selectable_value(&mut p.section_basis, k as u8, trs(*l));
                 }
             });
-        if reset(ui, p.section_basis != SECTION_BASIS_DEFAULT) {
+        if theme::reset_code_button(ui, p.section_basis != SECTION_BASIS_DEFAULT) {
             p.section_basis = SECTION_BASIS_DEFAULT;
         }
         ui.label(theme::small(tr(if p.section_basis == 3 {
@@ -548,7 +480,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
                 .range(0.0..=20.0)
                 .suffix(" m"),
         );
-        if reset(ui, p.shear_positions != 0 || p.diaphragm_half != 0.0) {
+        if theme::reset_code_button(ui, p.shear_positions != 0 || p.diaphragm_half != 0.0) {
             p.shear_positions = 0;
             p.diaphragm_half = 0.0;
         }
@@ -589,7 +521,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
                 .speed(0.05)
                 .range(0.1..=5.0),
         );
-        if reset(ui, p.eff_length_factor != 1.0) {
+        if theme::reset_code_button(ui, p.eff_length_factor != 1.0) {
             p.eff_length_factor = 1.0;
         }
         ui.label(theme::small(tr(
@@ -621,7 +553,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut PscDraft) {
     egui::ScrollArea::vertical()
         .max_height(330.0)
         .show(ui, |ui| {
-            coeff_grid(ui, "p9_coeffs", p.coeffs.fields_mut(), &rows);
+            theme::coeff_grid(ui, &rows, p.coeffs.fields_mut(), "p9_coeffs", en_label);
         });
 }
 
@@ -701,52 +633,52 @@ fn material_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel) {
         .num_columns(4)
         .striped(true)
         .show(ui, |ui| {
-            value_row(
+            theme::coeff_row(
                 ui,
                 "fck (MPa, Table 3.1.3)",
                 &mut dm.fck,
                 code.fck,
                 tab.first(),
             );
-            value_row(
+            theme::coeff_row(
                 ui,
                 "ftk (MPa, Table 3.1.3)",
                 &mut dm.ftk,
                 code.ftk,
                 tab.get(1),
             );
-            value_row(
+            theme::coeff_row(
                 ui,
                 "fcd (MPa, Table 3.1.4)",
                 &mut dm.fcd,
                 code.fcd,
                 tab.first(),
             );
-            value_row(
+            theme::coeff_row(
                 ui,
                 "ftd (MPa, Table 3.1.4)",
                 &mut dm.ftd,
                 code.ftd,
                 tab.first(),
             );
-            value_row(
+            theme::coeff_row(
                 ui,
                 "Ec (MPa, Table 3.1.5)",
                 &mut dm.ec,
                 code.ec,
                 tab.first(),
             );
-            value_row(ui, "fpk (MPa)", &mut dm.fpk, 1860.0, tab.get(2));
+            theme::coeff_row(ui, "fpk (MPa)", &mut dm.fpk, 1860.0, tab.get(2));
             let code = dm.code_default();
-            value_row(
+            theme::coeff_row(
                 ui,
                 "fpd (MPa, Table 3.2.3-2)",
                 &mut dm.fpd,
                 code.fpd,
                 tab.get(2),
             );
-            value_row(ui, "f'pd (MPa)", &mut dm.fpd_c, code.fpd_c, tab.get(2));
-            value_row(ui, "Ep (MPa, Table 3.2.4)", &mut dm.ep, code.ep, tab.get(2));
+            theme::coeff_row(ui, "f'pd (MPa)", &mut dm.fpd_c, code.fpd_c, tab.get(2));
+            theme::coeff_row(ui, "Ep (MPa, Table 3.2.4)", &mut dm.ep, code.ep, tab.get(2));
         });
     let rg = dm.rebar_grade();
     ui.label(theme::small(trf!(
@@ -958,7 +890,7 @@ fn combinations_ui(ui: &mut egui::Ui, d: &mut PscDraft, model: &EditModel, gener
     ui.separator();
     ui.strong(tr("JTG D60-2015 §4.1 generator (factors unverified)"));
     let rows = D60Factors::provenance();
-    coeff_grid(ui, "p9_d60", p.d60.fields_mut(), &rows);
+    theme::coeff_grid(ui, &rows, p.d60.fields_mut(), "p9_d60", en_label);
     if ui
         .button(tr("Generate D60 combinations + assign roles"))
         .on_hover_text(tr("Permanent = CS cases (or self-weight cases), one set per moving-load case; re-running updates them"))
@@ -1044,7 +976,7 @@ fn perform_ui(
                         ui.label(trs(rows.len().to_string()));
                         let t = egui::RichText::new(trs(ng.to_string()));
                         ui.label(trs(if ng > 0 {
-                            t.color(egui::Color32::from_rgb(230, 80, 60))
+                            t.color(theme::ng_color(ui.visuals().dark_mode))
                         } else {
                             t
                         }));
@@ -1053,7 +985,7 @@ fn perform_ui(
                     }
                 });
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {}", tr(w))));
+                theme::warning_row(ui, tr(w));
             }
             if let Some(c) = r.interaction.first() {
                 ui.strong(trf!(
@@ -1101,7 +1033,7 @@ fn perform_ui(
                     egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(80, 160, 255)),
                 ));
                 for (n, m) in &c.demands {
-                    painter.circle_filled(px(*n, *m), 3.0, egui::Color32::from_rgb(230, 80, 60));
+                    painter.circle_filled(px(*n, *m), 3.0, theme::ng_color(ui.visuals().dark_mode));
                 }
                 painter.text(
                     rect.left_bottom() + egui::vec2(34.0, -2.0),

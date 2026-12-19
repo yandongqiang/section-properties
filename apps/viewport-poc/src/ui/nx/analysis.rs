@@ -143,18 +143,6 @@ fn apply_settings(app: &mut ViewportApp, d: &AnalysisDraft) -> bool {
     app.commit_edit(model, trs(d.tool.label()))
 }
 
-fn num(ui: &mut egui::Ui, lw: f32, label: &str, v: &mut f64, range: std::ops::RangeInclusive<f64>) {
-    theme::form_row(ui, lw, tr(label), |ui| {
-        ui.add(egui::DragValue::new(v).range(range).speed(0.01));
-    });
-}
-
-fn int(ui: &mut egui::Ui, lw: f32, label: &str, v: &mut u32, range: std::ops::RangeInclusive<u32>) {
-    theme::form_row(ui, lw, tr(label), |ui| {
-        ui.add(egui::DragValue::new(v).range(range));
-    });
-}
-
 /// Simple X-Y plot (axes, polyline, optional second series + marker).
 fn plot(
     ui: &mut egui::Ui,
@@ -267,13 +255,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .unwrap_or_default();
     let output = app.analysis_round.output.as_ref().map(|(_, o)| o.clone());
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
+        let (_, escape) = theme::footer_row(ui, |ui| {
             match tool {
                 AnalysisTool::TimeHistory
                 | AnalysisTool::Pushover
                 | AnalysisTool::Harmonic
                 | AnalysisTool::Nonlinear => {
-                    if ui.button(tr("Run (background)")).clicked() {
+                    if theme::footer_button(ui, tr("Run (background)"), true, true) {
                         run = true;
                     }
                     if ui.button(tr("Export CSV")).clicked() {
@@ -289,17 +277,17 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     if ui.button(tr("Preview")).clicked() {
                         preview = true;
                     }
-                    if ui.button(tr("Generate combinations")).clicked() {
+                    if theme::footer_button(ui, tr("Generate combinations"), true, true) {
                         apply_combos = true;
                     }
                 }
                 AnalysisTool::Lateral => {
-                    if ui.button(tr("Generate load case")).clicked() {
+                    if theme::footer_button(ui, tr("Generate load case"), true, true) {
                         gen_lateral = true;
                     }
                 }
                 AnalysisTool::VehicleLibrary => {
-                    if ui.button(tr("Add to vehicle library")).clicked() {
+                    if theme::footer_button(ui, tr("Add to vehicle library"), true, true) {
                         add_vehicle = true;
                     }
                 }
@@ -310,10 +298,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             if ui.button(tr("Reset defaults")).clicked() {
                 reset = true;
             }
-            if ui.button(tr("Close")).clicked() {
+            if theme::footer_button(ui, tr("Close"), false, true) {
                 close = true;
             }
         });
+        close |= escape;
     };
     let mut win = egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::unique(("nx_analysis", d.tool.label())))
@@ -333,7 +322,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             let lw = theme::form_label_width(ui);
             match d.tool {
                 AnalysisTool::TimeHistory => {
@@ -358,15 +347,15 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.add(egui::TextEdit::singleline(&mut s.record_path).desired_width(380.0));
                         });
                     }
-                    num(ui, lw, "dt (s)", &mut s.dt, 0.0001..=1.0);
-                    num(ui, lw, "Duration (s)", &mut s.duration, 0.1..=600.0);
-                    num(ui, lw, "PGA (m/s²)", &mut s.pga, 0.0..=20.0);
+                    theme::num_range_row(ui, lw, "dt (s)", &mut s.dt, 0.0001..=1.0);
+                    theme::num_range_row(ui, lw, "Duration (s)", &mut s.duration, 0.1..=600.0);
+                    theme::num_range_row(ui, lw, "PGA (m/s²)", &mut s.pga, 0.0..=20.0);
                     ui.checkbox(&mut s.scale_to_pga, tr("Scale record to PGA"));
-                    num(ui, lw, "Newmark γ", &mut s.gamma, 0.0..=1.0);
-                    num(ui, lw, "Newmark β", &mut s.beta, 0.01..=1.0);
-                    num(ui, lw, "Damping ratio ζ", &mut s.zeta, 0.0..=0.5);
-                    int(ui, lw, "Modes (modal)", &mut s.n_modes, 1..=200);
-                    int(ui, lw, "Output node (0 = top)", &mut s.out_node, 0..=1_000_000);
+                    theme::num_range_row(ui, lw, "Newmark γ", &mut s.gamma, 0.0..=1.0);
+                    theme::num_range_row(ui, lw, "Newmark β", &mut s.beta, 0.01..=1.0);
+                    theme::num_range_row(ui, lw, "Damping ratio ζ", &mut s.zeta, 0.0..=0.5);
+                    theme::int_range_row(ui, lw, "Modes (modal)", &mut s.n_modes, 1..=200);
+                    theme::int_range_row(ui, lw, "Output node (0 = top)", &mut s.out_node, 0..=1_000_000);
                     if let Some(AnalysisRoundOutput::TimeHistory { result, node, dir, .. }) = &output {
                         let series: Vec<[f64; 2]> = result
                             .times
@@ -394,13 +383,13 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.radio_value(&mut s.dir, v, l);
                         }
                     });
-                    num(ui, lw, "f min (Hz)", &mut s.f_min, 0.0..=100.0);
-                    num(ui, lw, "f max (Hz)", &mut s.f_max, 0.01..=200.0);
-                    int(ui, lw, "Frequency points", &mut s.n_freq, 2..=5000);
-                    num(ui, lw, "Damping ratio ζ", &mut s.zeta, 0.001..=0.5);
-                    num(ui, lw, "Accel amplitude (m/s²)", &mut s.amplitude, 0.0..=20.0);
-                    int(ui, lw, "Modes", &mut s.n_modes, 1..=200);
-                    int(ui, lw, "Output node (0 = top)", &mut s.out_node, 0..=1_000_000);
+                    theme::num_range_row(ui, lw, "f min (Hz)", &mut s.f_min, 0.0..=100.0);
+                    theme::num_range_row(ui, lw, "f max (Hz)", &mut s.f_max, 0.01..=200.0);
+                    theme::int_range_row(ui, lw, "Frequency points", &mut s.n_freq, 2..=5000);
+                    theme::num_range_row(ui, lw, "Damping ratio ζ", &mut s.zeta, 0.001..=0.5);
+                    theme::num_range_row(ui, lw, "Accel amplitude (m/s²)", &mut s.amplitude, 0.0..=20.0);
+                    theme::int_range_row(ui, lw, "Modes", &mut s.n_modes, 1..=200);
+                    theme::int_range_row(ui, lw, "Output node (0 = top)", &mut s.out_node, 0..=1_000_000);
                     if let Some(AnalysisRoundOutput::Harmonic { result, node, dir }) = &output {
                         let series: Vec<[f64; 2]> = result
                             .freqs_hz
@@ -448,15 +437,15 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 }
                             });
                     });
-                    num(ui, lw, "Target displacement (m)", &mut s.target_disp, 0.001..=10.0);
-                    int(ui, lw, "Steps", &mut s.steps, 1..=1000);
-                    num(ui, lw, "Yield moment My (kN·m)", &mut s.yield_moment_knm, 0.1..=1.0e7);
-                    num(ui, lw, "Ultimate moment Mu (kN·m, 0 = 1.1My)", &mut s.ultimate_moment_knm, 0.0..=1.0e7);
-                    num(ui, lw, "θy (rad)", &mut s.theta_y, 0.0001..=0.2);
-                    num(ui, lw, "θu (rad)", &mut s.theta_u, 0.0001..=0.5);
-                    int(ui, lw, "Control node (0 = top)", &mut s.control_node, 0..=1_000_000);
-                    num(ui, lw, "Demand Ca (partial)", &mut s.demand_ca, 0.0..=2.0);
-                    num(ui, lw, "Demand Cv (partial)", &mut s.demand_cv, 0.0..=2.0);
+                    theme::num_range_row(ui, lw, "Target displacement (m)", &mut s.target_disp, 0.001..=10.0);
+                    theme::int_range_row(ui, lw, "Steps", &mut s.steps, 1..=1000);
+                    theme::num_range_row(ui, lw, "Yield moment My (kN·m)", &mut s.yield_moment_knm, 0.1..=1.0e7);
+                    theme::num_range_row(ui, lw, "Ultimate moment Mu (kN·m, 0 = 1.1My)", &mut s.ultimate_moment_knm, 0.0..=1.0e7);
+                    theme::num_range_row(ui, lw, "θy (rad)", &mut s.theta_y, 0.0001..=0.2);
+                    theme::num_range_row(ui, lw, "θu (rad)", &mut s.theta_u, 0.0001..=0.5);
+                    theme::int_range_row(ui, lw, "Control node (0 = top)", &mut s.control_node, 0..=1_000_000);
+                    theme::num_range_row(ui, lw, "Demand Ca (partial)", &mut s.demand_ca, 0.0..=2.0);
+                    theme::num_range_row(ui, lw, "Demand Cv (partial)", &mut s.demand_cv, 0.0..=2.0);
                     if let Some(AnalysisRoundOutput::Pushover {
                         result,
                         capacity,
@@ -537,11 +526,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             ui.radio_value(&mut s.control_dir, v, l);
                         }
                     });
-                    int(ui, lw, "Control node (0 = top)", &mut s.control_node, 0..=1_000_000);
-                    num(ui, lw, "Target displacement (m)", &mut s.target_disp, -10.0..=10.0);
-                    num(ui, lw, "Target λ (load control)", &mut s.target_lambda, -100.0..=100.0);
-                    int(ui, lw, "Steps", &mut s.steps, 1..=2000);
-                    int(ui, lw, "Max iterations / step", &mut s.max_iterations, 1..=1000);
+                    theme::int_range_row(ui, lw, "Control node (0 = top)", &mut s.control_node, 0..=1_000_000);
+                    theme::num_range_row(ui, lw, "Target displacement (m)", &mut s.target_disp, -10.0..=10.0);
+                    theme::num_range_row(ui, lw, "Target λ (load control)", &mut s.target_lambda, -100.0..=100.0);
+                    theme::int_range_row(ui, lw, "Steps", &mut s.steps, 1..=2000);
+                    theme::int_range_row(ui, lw, "Max iterations / step", &mut s.max_iterations, 1..=1000);
                     theme::form_row(ui, lw, tr("Tolerance"), |ui| {
                         ui.add(
                             egui::DragValue::new(&mut s.tolerance)
@@ -550,7 +539,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                                 .custom_formatter(|v, _| format!("{v:.1e}")),
                         );
                     });
-                    num(ui, lw, "Arc-length ψ (0 = auto)", &mut s.arc_length_scale, 0.0..=1.0e6);
+                    theme::num_range_row(ui, lw, "Arc-length ψ (0 = auto)", &mut s.arc_length_scale, 0.0..=1.0e6);
                     if s.control == 2 {
                         ui.label(theme::small(tr(
                             "Arc-length takes the set number of increments of ds in the displacement norm; the final displacement may differ from the target.",
@@ -558,11 +547,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                     }
                     ui.separator();
                     ui.label(theme::small(tr("Hinge backbone (partial defaults)")));
-                    num(ui, lw, "Yield moment My (kN·m)", &mut s.my_knm, 0.1..=1.0e7);
-                    num(ui, lw, "Ultimate moment Mu (kN·m, 0 = 1.1My)", &mut s.mu_knm, 0.0..=1.0e7);
-                    num(ui, lw, "θy (rad)", &mut s.theta_y, 0.0001..=0.2);
-                    num(ui, lw, "θu (rad)", &mut s.theta_u, 0.0001..=0.5);
-                    num(ui, lw, "Residual ratio (1 = plateau)", &mut s.residual_ratio, 0.0..=1.0);
+                    theme::num_range_row(ui, lw, "Yield moment My (kN·m)", &mut s.my_knm, 0.1..=1.0e7);
+                    theme::num_range_row(ui, lw, "Ultimate moment Mu (kN·m, 0 = 1.1My)", &mut s.mu_knm, 0.0..=1.0e7);
+                    theme::num_range_row(ui, lw, "θy (rad)", &mut s.theta_y, 0.0001..=0.2);
+                    theme::num_range_row(ui, lw, "θu (rad)", &mut s.theta_u, 0.0001..=0.5);
+                    theme::num_range_row(ui, lw, "Residual ratio (1 = plateau)", &mut s.residual_ratio, 0.0..=1.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Hinge assignment"));
                         ui.radio_value(&mut s.hinge_mode, 0, tr("All member ends"));
@@ -777,16 +766,16 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             s.case_types.push((*id, sel));
                         }
                     }
-                    num(ui, lw, "GB γG", &mut s.gb_gamma_g, 0.0..=3.0);
-                    num(ui, lw, "GB γG favourable", &mut s.gb_gamma_g_fav, 0.0..=3.0);
-                    num(ui, lw, "GB γQ", &mut s.gb_gamma_q, 0.0..=3.0);
-                    num(ui, lw, "GB ψc live", &mut s.gb_psi_live, 0.0..=1.0);
-                    num(ui, lw, "GB ψc wind", &mut s.gb_psi_wind, 0.0..=1.0);
-                    num(ui, lw, "GB ψc snow", &mut s.gb_psi_snow, 0.0..=1.0);
-                    num(ui, lw, "GB seismic γG", &mut s.gb_seis_gamma_g, 0.0..=3.0);
-                    num(ui, lw, "GB seismic γEh", &mut s.gb_seis_gamma_e, 0.0..=3.0);
-                    num(ui, lw, "GB seismic ψ", &mut s.gb_seis_psi, 0.0..=1.0);
-                    num(ui, lw, "ASCE live factor with W/E", &mut s.asce_live_factor, 0.0..=1.0);
+                    theme::num_range_row(ui, lw, "GB γG", &mut s.gb_gamma_g, 0.0..=3.0);
+                    theme::num_range_row(ui, lw, "GB γG favourable", &mut s.gb_gamma_g_fav, 0.0..=3.0);
+                    theme::num_range_row(ui, lw, "GB γQ", &mut s.gb_gamma_q, 0.0..=3.0);
+                    theme::num_range_row(ui, lw, "GB ψc live", &mut s.gb_psi_live, 0.0..=1.0);
+                    theme::num_range_row(ui, lw, "GB ψc wind", &mut s.gb_psi_wind, 0.0..=1.0);
+                    theme::num_range_row(ui, lw, "GB ψc snow", &mut s.gb_psi_snow, 0.0..=1.0);
+                    theme::num_range_row(ui, lw, "GB seismic γG", &mut s.gb_seis_gamma_g, 0.0..=3.0);
+                    theme::num_range_row(ui, lw, "GB seismic γEh", &mut s.gb_seis_gamma_e, 0.0..=3.0);
+                    theme::num_range_row(ui, lw, "GB seismic ψ", &mut s.gb_seis_psi, 0.0..=1.0);
+                    theme::num_range_row(ui, lw, "ASCE live factor with W/E", &mut s.asce_live_factor, 0.0..=1.0);
                     for c in &d.preview {
                         let terms: Vec<String> = c
                             .terms
@@ -816,11 +805,11 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                         ui.radio_value(&mut s.dir, 1, "Y");
                     });
                     if s.kind == 0 {
-                        num(ui, lw, "w0 (kN/m²)", &mut s.w0_knm2, 0.0..=5.0);
-                        num(ui, lw, "μs shape", &mut s.mu_s, 0.0..=3.0);
-                        num(ui, lw, "βz gust", &mut s.beta_z, 0.0..=3.0);
-                        num(ui, lw, "Loaded width (m)", &mut s.width, 0.1..=500.0);
-                        num(ui, lw, "μz exponent", &mut s.mu_z_exp, 0.0..=1.0);
+                        theme::num_range_row(ui, lw, "w0 (kN/m²)", &mut s.w0_knm2, 0.0..=5.0);
+                        theme::num_range_row(ui, lw, "μs shape", &mut s.mu_s, 0.0..=3.0);
+                        theme::num_range_row(ui, lw, "βz gust", &mut s.beta_z, 0.0..=3.0);
+                        theme::num_range_row(ui, lw, "Loaded width (m)", &mut s.width, 0.1..=500.0);
+                        theme::num_range_row(ui, lw, "μz exponent", &mut s.mu_z_exp, 0.0..=1.0);
                         if let Some(model) = app.project.model.as_ref() {
                             let mut m = model.clone();
                             if let Ok(()) = m.edit_loads(|l| l.analysis_round = d.data.clone()) {
@@ -835,12 +824,12 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                             }
                         }
                     } else {
-                        num(ui, lw, "αmax", &mut s.alpha_max, 0.0..=2.0);
-                        num(ui, lw, "Tg (s)", &mut s.tg, 0.05..=2.0);
-                        num(ui, lw, "Damping ratio ζ", &mut s.zeta, 0.0..=0.5);
-                        num(ui, lw, "T1 (s, 0 = modal)", &mut s.period, 0.0..=20.0);
-                        num(ui, lw, "Equivalent weight factor", &mut s.eq_factor, 0.0..=1.0);
-                        num(ui, lw, "Height exponent k", &mut s.height_exp, 0.0..=3.0);
+                        theme::num_range_row(ui, lw, "αmax", &mut s.alpha_max, 0.0..=2.0);
+                        theme::num_range_row(ui, lw, "Tg (s)", &mut s.tg, 0.05..=2.0);
+                        theme::num_range_row(ui, lw, "Damping ratio ζ", &mut s.zeta, 0.0..=0.5);
+                        theme::num_range_row(ui, lw, "T1 (s, 0 = modal)", &mut s.period, 0.0..=20.0);
+                        theme::num_range_row(ui, lw, "Equivalent weight factor", &mut s.eq_factor, 0.0..=1.0);
+                        theme::num_range_row(ui, lw, "Height exponent k", &mut s.height_exp, 0.0..=3.0);
                         if let Some(model) = app.project.model.as_ref() {
                             let mut m = model.clone();
                             if m.edit_loads(|l| l.analysis_round = d.data.clone()).is_ok() {

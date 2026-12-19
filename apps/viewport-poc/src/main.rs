@@ -128,6 +128,12 @@ struct ViewportApp {
     settings_path: std::path::PathBuf,
     /// `dark_mode` value last written to the settings file.
     last_persisted_dark_mode: bool,
+    /// Interface font scale (GUI round G2): one of
+    /// `persistence::FONT_SCALES`, applied as the egui zoom factor each
+    /// frame and persisted in the settings file.
+    font_scale: f32,
+    /// `font_scale` value last written to the settings file.
+    last_persisted_font_scale: f32,
     /// UI language code as stored in the settings file (`None` = never
     /// chosen → default 中文); the live language is `viewport_poc::i18n`.
     language_setting: Option<String>,
@@ -429,6 +435,7 @@ impl eframe::App for ViewportApp {
             }
         }
         ui::theme::apply_theme(ctx, self.dark_mode);
+        ctx.set_zoom_factor(self.font_scale);
 
         // Keep the legacy single-entity projection in lock-step with the
         // authoritative multi-selection (see `ViewportApp::set_selection`).
@@ -599,7 +606,10 @@ impl eframe::App for ViewportApp {
         // The theme is toggled directly by the menu module, so detect the
         // change here; also flush the latest window size on close.
         let closing = ctx.input(|i| i.viewport().close_requested());
-        if closing || self.dark_mode != self.last_persisted_dark_mode {
+        if closing
+            || self.dark_mode != self.last_persisted_dark_mode
+            || self.font_scale != self.last_persisted_font_scale
+        {
             self.persist_settings();
         }
 
@@ -828,6 +838,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             ui::theme::apply_theme(&cc.egui_ctx, settings.dark_mode);
+            cc.egui_ctx.set_zoom_factor(settings.ui_font_scale());
             ui::fonts::install(&cc.egui_ctx);
             // Change 1: round the borderless window's corners natively via DWM
             // (Windows 11).  The window exists by the time the app creator runs,

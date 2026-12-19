@@ -95,12 +95,6 @@ pub struct P10State {
     pub show_forces: bool,
 }
 
-fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the default"))
-        .clicked()
-}
-
 /// Value row: label, value, status, reset.
 fn row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, status: &str) {
     ui.label(viewport_poc::i18n::trs(label));
@@ -109,8 +103,8 @@ fn row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, status: &str) {
             .speed((def.abs() * 0.01).max(1e-6))
             .max_decimals(6),
     );
-    ui.label(theme::small(status));
-    if reset(ui, *v != def) {
+    theme::status_badge_label(ui, status);
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -126,8 +120,8 @@ fn row_usize(
 ) {
     ui.label(viewport_poc::i18n::trs(label));
     ui.add(egui::DragValue::new(v).range(range));
-    ui.label(theme::small(status));
-    if reset(ui, *v != def) {
+    theme::status_badge_label(ui, status);
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -136,8 +130,8 @@ fn row_usize(
 fn row_bool(ui: &mut egui::Ui, label: &str, v: &mut bool, def: bool, status: &str) {
     ui.label(viewport_poc::i18n::trs(label));
     ui.checkbox(v, "");
-    ui.label(theme::small(status));
-    if reset(ui, *v != def) {
+    theme::status_badge_label(ui, status);
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -273,7 +267,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     )
     .open(&mut open)
     .show_scrolled(ctx, |ui| {
-        ui.set_max_width(640.0);
+        ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
         match d.tool {
             CableTool::Elements => elements_ui(ui, &mut d, model, &sel_members, &mut show_forces),
             CableTool::Pretension => pretension_ui(ui, &mut d, model, &sel_members),
@@ -775,7 +769,7 @@ fn ulf_ui(
             }
             _ => "LP: min t, −t ≤ w·x ≤ t; two-phase dense simplex, Bland's rule (partial)",
         }));
-        if reset(ui, u.objective != 0) {
+        if theme::reset_button(ui, u.objective != 0) {
             u.objective = 0;
         }
     });
@@ -1057,7 +1051,7 @@ fn stayed_ui(ui: &mut egui::Ui, d: &mut CableDraft) {
                     .wrap(),
                 );
             });
-            if reset(ui, p.deck_pylon_fixed != def.deck_pylon_fixed) {
+            if theme::reset_button(ui, p.deck_pylon_fixed != def.deck_pylon_fixed) {
                 p.deck_pylon_fixed = def.deck_pylon_fixed;
             }
             ui.end_row();

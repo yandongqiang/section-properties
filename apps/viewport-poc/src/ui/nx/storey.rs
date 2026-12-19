@@ -447,7 +447,7 @@ fn floor_ui(ui: &mut egui::Ui, d: &mut StoreyDraft, model: Option<&EditModel>, a
                 let mut live = t.live / 1000.0;
                 num(ui, &mut live, 0.05, "");
                 t.live = live * 1000.0;
-                ui.label(theme::small(tr("partial")));
+                theme::partial_badge(ui);
                 if ui.small_button(tr("Delete")).clicked() {
                     delete_type = Some(t.id);
                 }
@@ -536,7 +536,7 @@ fn floor_ui(ui: &mut egui::Ui, d: &mut StoreyDraft, model: Option<&EditModel>, a
             if ui.small_button(tr("Reset")).clicked() {
                 d.data.yield_factor = 1.0;
             }
-            ui.label(theme::small(tr("partial")));
+            theme::partial_badge(ui);
             ui.end_row();
         });
     ui.horizontal_wrapped(|ui| {
@@ -944,7 +944,7 @@ fn bom_ui(ui: &mut egui::Ui, d: &mut StoreyDraft, model: Option<&EditModel>, act
                 {
                     *v = dv;
                 }
-                ui.label(theme::small(tr("partial")));
+                theme::partial_badge(ui);
                 ui.end_row();
             }
         });
@@ -994,20 +994,21 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let foot = std::rc::Rc::new(std::cell::Cell::new((false, false, false)));
     let foot2 = foot.clone();
     let footer = move |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            let (mut a, mut s, mut c) = foot2.get();
-            if ui.button(tr("Apply")).clicked() {
+        let (mut a, mut s, mut c) = foot2.get();
+        let (_, escape) = theme::footer_row(ui, |ui| {
+            if theme::footer_button(ui, tr("Apply"), true, true) {
                 a = true;
             }
-            if ui.button(tr("Apply and solve")).clicked() {
+            if theme::footer_button(ui, tr("Apply and solve"), false, true) {
                 a = true;
                 s = true;
             }
-            if ui.button(tr("Close")).clicked() {
+            if theme::footer_button(ui, tr("Close"), false, true) {
                 c = true;
             }
-            foot2.set((a, s, c));
         });
+        c |= escape;
+        foot2.set((a, s, c));
     };
     let mut win = egui::Window::new(trs(tool.label()))
         .id(egui::Id::unique(("nx_storey", tool.label())))
@@ -1027,7 +1028,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             ui.horizontal_wrapped(|ui| {
                 for (i, name) in TABS.iter().enumerate() {
                     ui.selectable_value(&mut d.tab, i, trs(name));

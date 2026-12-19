@@ -791,11 +791,6 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     named_dialog(app, ctx);
 }
 
-fn reset_btn(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .clicked()
-}
-
 fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
     if !app.snapview.snap_dialog {
         return;
@@ -819,43 +814,43 @@ fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             egui::Grid::new("nx_snap_grid").num_columns(3).spacing([10.0, 6.0]).show(ui, |ui| {
                 ui.checkbox(&mut p.enabled, tr("Snap (F9)"));
                 ui.label("");
-                if reset_btn(ui, p.enabled != def.enabled) {
+                if theme::reset_button(ui, p.enabled != def.enabled) {
                     p.enabled = def.enabled;
                 }
                 ui.end_row();
                 ui.add_enabled_ui(p.enabled, |ui| ui.checkbox(&mut p.node, tr("Node snap")));
                 ui.label("");
-                if reset_btn(ui, p.node != def.node) {
+                if theme::reset_button(ui, p.node != def.node) {
                     p.node = def.node;
                 }
                 ui.end_row();
                 ui.add_enabled_ui(p.enabled, |ui| ui.checkbox(&mut p.midpoint, tr("Element snap (mid-point)")));
                 ui.label("");
-                if reset_btn(ui, p.midpoint != def.midpoint) {
+                if theme::reset_button(ui, p.midpoint != def.midpoint) {
                     p.midpoint = def.midpoint;
                 }
                 ui.end_row();
                 ui.add_enabled_ui(p.enabled, |ui| ui.checkbox(&mut p.grid, tr("Point-grid snap")));
                 ui.label("");
-                if reset_btn(ui, p.grid != def.grid) {
+                if theme::reset_button(ui, p.grid != def.grid) {
                     p.grid = def.grid;
                 }
                 ui.end_row();
                 ui.label(tr("Grid spacing dx"));
                 ui.add(unit_drag(&mut p.grid_dx, units, Quantity::Length).range(1e-6..=1e6).speed(0.01 * units.factor(Quantity::Length)));
-                if reset_btn(ui, p.grid_dx != def.grid_dx) {
+                if theme::reset_button(ui, p.grid_dx != def.grid_dx) {
                     p.grid_dx = def.grid_dx;
                 }
                 ui.end_row();
                 ui.label(tr("Grid spacing dy"));
                 ui.add(unit_drag(&mut p.grid_dy, units, Quantity::Length).range(1e-6..=1e6).speed(0.01 * units.factor(Quantity::Length)));
-                if reset_btn(ui, p.grid_dy != def.grid_dy) {
+                if theme::reset_button(ui, p.grid_dy != def.grid_dy) {
                     p.grid_dy = def.grid_dy;
                 }
                 ui.end_row();
                 ui.label(tr("Capture radius (px)"));
                 ui.add(egui::DragValue::new(&mut p.aperture_px).range(2.0..=64.0).speed(0.5));
-                if reset_btn(ui, p.aperture_px != def.aperture_px) {
+                if theme::reset_button(ui, p.aperture_px != def.aperture_px) {
                     p.aperture_px = def.aperture_px;
                 }
                 ui.end_row();

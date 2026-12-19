@@ -218,7 +218,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .dockable(ctx, id, tr("Model Checker"))
         .open(&mut open)
         .show_scrolled_ro(ctx, |ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             ui.label(theme::small(tr(
                 "Read-only checks over the whole model. Click a row to select the object in the viewport. Hint categories do not prove a mechanism — a free cantilever tip is a legitimate unshared end.",
             )));

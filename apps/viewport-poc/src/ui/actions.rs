@@ -106,6 +106,8 @@ impl ViewportApp {
             dark_mode: settings.dark_mode,
             settings_path,
             last_persisted_dark_mode: settings.dark_mode,
+            font_scale: settings.ui_font_scale(),
+            last_persisted_font_scale: settings.ui_font_scale(),
             language_setting: {
                 // Unit tests build many apps and assert English strings: the
                 // process-wide language is only taken from settings in the
@@ -220,6 +222,8 @@ impl ViewportApp {
             update: self.update.prefs.clone(),
             ai: self.ai.prefs.clone(),
             nav: self.nav.clone(),
+            font_scale: (self.font_scale != persistence::DEFAULT_FONT_SCALE)
+                .then_some(self.font_scale),
         };
         if let Err(e) = persistence::save_settings(&self.settings_path, &settings) {
             self.messages.push(AppMessage::warning(trf!(
@@ -230,6 +234,7 @@ impl ViewportApp {
         // Record the attempted value either way so a permanently failing save
         // does not retry on every subsequent frame.
         self.last_persisted_dark_mode = self.dark_mode;
+        self.last_persisted_font_scale = self.font_scale;
     }
 
     /// Borrow the current analysis result, or `None` if stale/failed/none.

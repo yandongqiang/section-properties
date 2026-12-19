@@ -12,7 +12,7 @@
 use crate::ui::dock::DockableWindow;
 use egui;
 
-use design_codes::time_dependent::{ParamInfo, VerificationStatus};
+use design_codes::time_dependent::ParamInfo;
 use viewport_poc::app_state::{ActiveResult, AnalysisStatus, AppMessage};
 use viewport_poc::edit_model::{EditModel, LoadCaseId};
 use viewport_poc::prestress_data::{
@@ -135,44 +135,17 @@ fn parse_steps(t: &str) -> Result<Vec<f64>, String> {
         .collect()
 }
 
-fn status_text(s: VerificationStatus) -> &'static str {
-    match s {
-        VerificationStatus::Verified => "verified",
-        VerificationStatus::VerifiedSecondary => "verified (secondary)",
-        VerificationStatus::Partial => "partial",
-        VerificationStatus::Unverified => "unverified",
-    }
-}
-
-fn prov_label(ui: &mut egui::Ui, rows: &[ParamInfo], key: &str) {
-    match rows.iter().find(|r| r.key == key) {
-        Some(r) => {
-            ui.label(theme::small(status_text(r.status)))
-                .on_hover_text(format!("{} — {}", r.label, r.source));
-        }
-        None => {
-            ui.label(theme::small("—"));
-        }
-    }
-}
-
 fn num(ui: &mut egui::Ui, v: &mut f64, speed: f64) -> bool {
     ui.add(egui::DragValue::new(v).speed(speed).max_decimals(6))
         .changed()
-}
-
-fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the code value"))
-        .clicked()
 }
 
 /// One editable code value row: label, value, status, reset.
 fn code_row(ui: &mut egui::Ui, rows: &[ParamInfo], key: &str, label: &str, v: &mut f64, def: f64) {
     ui.label(trs(label));
     num(ui, v, (def.abs() * 0.01).max(1e-6));
-    prov_label(ui, rows, key);
-    if reset(ui, *v != def) {
+    theme::provenance_badge(ui, rows.iter().find(|r| r.key == key));
+    if theme::reset_code_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -586,14 +559,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            if tool != StageTool::History && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != StageTool::History);
+        apply |= out.apply;
+        close |= out.close;
     });
     app.p8.show_stage = show_stage;
     app.p8.show_tendons = show_tendons;
@@ -1054,7 +1022,7 @@ fn td_material_ui(ui: &mut egui::Ui, d: &mut CsDraft, model: &EditModel) {
                             ui.end_row();
                         }
                     });
-                    prov_label(ui, &prov, "phi0_table");
+                    theme::provenance_badge(ui, prov.iter().find(|r| r.key == "phi0_table"));
                 }
             });
             if ui.button(tr("Reset all coefficients to the code")).clicked() {

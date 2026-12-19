@@ -993,11 +993,10 @@ fn material_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 );
             }
             ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                ok = ui.button(tr("OK")).clicked();
-                apply = ui.button(tr("Apply")).clicked();
-                cancel = ui.button(tr("Cancel")).clicked();
-            });
+            let out = theme::ok_apply_cancel_footer(ui, true);
+            ok = out.ok;
+            apply = out.apply;
+            cancel = out.cancel;
         });
     let mut keep = open && !cancel;
     if ok || apply {
@@ -1229,11 +1228,10 @@ fn section_window(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.label(theme::small(tr("default on: release timings 0.002–0.08 s for the library shapes; off = closed-form J and estimated shear areas")));
             }
         }, Some(|ui: &mut egui::Ui| {
-            ui.horizontal_wrapped(|ui| {
-                ok = ui.button(tr("OK")).clicked();
-                apply = ui.button(tr("Apply")).clicked();
-                cancel = ui.button(tr("Cancel")).clicked();
-            });
+            let out = theme::ok_apply_cancel_footer(ui, true);
+            ok = out.ok;
+            apply = out.apply;
+            cancel = out.cancel;
         }));
     let mut keep = open && !cancel;
     if ok || apply {

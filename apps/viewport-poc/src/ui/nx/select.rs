@@ -426,12 +426,6 @@ fn mode_row(ui: &mut egui::Ui, mode: &mut CombineMode) {
     });
 }
 
-fn reset_btn(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the default"))
-        .clicked()
-}
-
 fn report_ui(ui: &mut egui::Ui, report: &Option<String>, error: &Option<String>) {
     if let Some(e) = error {
         ui.colored_label(ui.visuals().error_fg_color, e.as_str());
@@ -587,7 +581,7 @@ fn by_prop_ui(ui: &mut egui::Ui, d: &mut ByPropDraft, app: &ViewportApp, units: 
                             .speed(1e-5 * units.factor(Quantity::Length))
                             .range(0.0..=1.0),
                     );
-                    if reset_btn(ui, d.tol != DEFAULT_THICKNESS_TOL) {
+                    if theme::reset_button(ui, d.tol != DEFAULT_THICKNESS_TOL) {
                         d.tol = DEFAULT_THICKNESS_TOL;
                     }
                     ui.end_row();
@@ -629,7 +623,7 @@ fn by_plane_ui(ui: &mut egui::Ui, d: &mut ByPlaneDraft, app: &ViewportApp, units
                         unit_drag(&mut d.offset, units, Quantity::Length)
                             .speed(0.01 * units.factor(Quantity::Length)),
                     );
-                    if reset_btn(ui, d.offset != 0.0) {
+                    if theme::reset_button(ui, d.offset != 0.0) {
                         d.offset = 0.0;
                     }
                     ui.end_row();
@@ -666,7 +660,7 @@ fn by_plane_ui(ui: &mut egui::Ui, d: &mut ByPlaneDraft, app: &ViewportApp, units
                     .speed(1e-4 * units.factor(Quantity::Length))
                     .range(0.0..=1e3),
             );
-            if reset_btn(ui, d.tol != DEFAULT_PLANE_TOL) {
+            if theme::reset_button(ui, d.tol != DEFAULT_PLANE_TOL) {
                 d.tol = DEFAULT_PLANE_TOL;
             }
             ui.end_row();
@@ -817,7 +811,7 @@ pub(crate) fn show_plate_panel(app: &mut ViewportApp, ui: &mut egui::Ui, id: Pla
                     .speed(0.001 * units.factor(Quantity::Length))
                     .range(1e-6..=100.0),
             );
-            if reset_btn(ui, e.thickness != DEFAULT_THICKNESS) {
+            if theme::reset_button(ui, e.thickness != DEFAULT_THICKNESS) {
                 e.thickness = DEFAULT_THICKNESS;
             }
             ui.end_row();
@@ -834,7 +828,7 @@ pub(crate) fn show_plate_panel(app: &mut ViewportApp, ui: &mut egui::Ui, id: Pla
                         ui.selectable_value(&mut e.material, Some(*mid), name);
                     }
                 });
-            if reset_btn(ui, e.material.is_some()) {
+            if theme::reset_button(ui, e.material.is_some()) {
                 e.material = None;
             }
             ui.end_row();
@@ -846,7 +840,7 @@ pub(crate) fn show_plate_panel(app: &mut ViewportApp, ui: &mut egui::Ui, id: Pla
                         ui.selectable_value(&mut e.kind, k, trs(k.label()));
                     }
                 });
-            if reset_btn(ui, e.kind != PlateKind::Thin) {
+            if theme::reset_button(ui, e.kind != PlateKind::Thin) {
                 e.kind = PlateKind::Thin;
             }
             ui.end_row();

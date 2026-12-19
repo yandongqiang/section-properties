@@ -22,7 +22,7 @@ use viewport_poc::edit_model::{EditModel, NodeId};
 
 use super::super::theme;
 use super::p2::fmt_num;
-use super::steel_intl::{coeff_grid, reset, role_list};
+use super::steel_intl::role_list;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
@@ -299,14 +299,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if tool != BridgeDesignTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != BridgeDesignTool::Perform);
+        apply |= out.apply;
+        close |= out.close;
     };
     win.dockable(
         ctx,
@@ -318,7 +313,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 BridgeDesignTool::Parameters => parameters_ui(ui, &mut d, model),
                 BridgeDesignTool::Coefficients => coefficients_ui(ui, &mut d),
@@ -428,12 +423,6 @@ fn sync_all(d: &mut BridgeDesignDraft) {
     }
 }
 
-fn num_row(ui: &mut egui::Ui, lw: f32, label: &str, v: &mut f64, speed: f64) {
-    theme::form_row(ui, lw, tr(label), |ui| {
-        ui.add(egui::DragValue::new(v).speed(speed).max_decimals(6));
-    });
-}
-
 fn member_combo(ui: &mut egui::Ui, lw: f32, d: &mut BridgeDesignDraft, model: &EditModel) {
     theme::form_row(ui, lw, tr("Member"), |ui| {
         egui::ComboBox::from_id_salt("bridge_design_member")
@@ -493,15 +482,15 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut BridgeDesignDraft, model: &EditModel
     theme::form_row(ui, lw, tr("Composite deck crack check"), |ui| {
         ui.checkbox(&mut d.data.deck_crack, tr("Check deck crack width"));
     });
-    num_row(ui, lw, "Deck rebar cover (mm)", &mut d.data.deck_cover, 1.0);
-    num_row(
+    theme::num_row(ui, lw, "Deck rebar cover (mm)", &mut d.data.deck_cover, 1.0);
+    theme::num_row(
         ui,
         lw,
         "Deck bar diameter (mm)",
         &mut d.data.deck_bar_dia,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Deck longitudinal As override (mm2/m, 0 = composite section)",
@@ -530,11 +519,11 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut BridgeDesignDraft, model: &EditModel
 
 fn coefficients_ui(ui: &mut egui::Ui, d: &mut BridgeDesignDraft) {
     ui.label(theme::small(tr("All coefficients are partial (secondary sources / memory): fatigue S-N, stiffener and plate-buckling limits, crack-width factors and bearing pressures. The status column shows partial for every value; hover shows the Chinese provenance label and source. Reset restores the code default.")));
-    if reset(ui, !d.data.coeff.is_default()) {
+    if theme::reset_code_button(ui, !d.data.coeff.is_default()) {
         d.data.coeff = Default::default();
     }
     let rows = bd::Coefficients::provenance();
-    coeff_grid(
+    theme::coeff_grid(
         ui,
         &rows,
         d.data.coeff.fields_mut(),
@@ -554,22 +543,22 @@ fn fatigue_ui(ui: &mut egui::Ui, d: &mut BridgeDesignDraft, model: &EditModel, s
     theme::form_row(ui, lw, tr("Detail name"), |ui| {
         ui.text_edit_singleline(&mut d.fatigue.detail_name);
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Detail category DC (MPa)",
         &mut d.fatigue.detail_category,
         1.0,
     );
-    num_row(ui, lw, "Design cycles", &mut d.fatigue.cycles, 10000.0);
-    num_row(
+    theme::num_row(ui, lw, "Design cycles", &mut d.fatigue.cycles, 10000.0);
+    theme::num_row(
         ui,
         lw,
         "Section modulus W (mm3, 0 = composite section)",
         &mut d.fatigue.section_modulus,
         1.0e6,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Stress concentration factor",
@@ -627,35 +616,35 @@ fn stiffener_ui(ui: &mut egui::Ui, d: &mut BridgeDesignDraft, model: &EditModel,
     }
     let lw = theme::form_label_width(ui);
     member_combo(ui, lw, d, model);
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Web height hw (mm, 0 = composite)",
         &mut d.stiffener.web_height,
         10.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Web thickness tw (mm, 0 = composite)",
         &mut d.stiffener.web_thickness,
         0.5,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Transverse stiffener spacing a (mm)",
         &mut d.stiffener.spacing,
         50.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Stiffener width bs (mm)",
         &mut d.stiffener.stiff_width,
         5.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Stiffener thickness ts (mm)",
@@ -665,36 +654,36 @@ fn stiffener_ui(ui: &mut egui::Ui, d: &mut BridgeDesignDraft, model: &EditModel,
     theme::form_row(ui, lw, tr("Double-sided stiffeners"), |ui| {
         ui.checkbox(&mut d.stiffener.double_sided, tr("Double-sided"));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Longitudinal stiffener spacing (mm, 0 = none)",
         &mut d.stiffener.long_spacing,
         50.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Flange outstand (mm, 0 = composite)",
         &mut d.stiffener.flange_outstand,
         5.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Flange thickness (mm, 0 = composite)",
         &mut d.stiffener.flange_thickness,
         0.5,
     );
-    num_row(ui, lw, "Steel fy (MPa)", &mut d.stiffener.fy, 5.0);
-    num_row(
+    theme::num_row(ui, lw, "Steel fy (MPa)", &mut d.stiffener.fy, 5.0);
+    theme::num_row(
         ui,
         lw,
         "Patch load (kN, 0 = skip)",
         &mut d.stiffener.patch_force_kn,
         50.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Bearing length (mm)",
@@ -741,17 +730,17 @@ fn crack_bearing_ui(
     if !model.members().is_empty() {
         ui.strong(tr("Crack width member"));
         member_combo(ui, lw, d, model);
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Steel stress sigma-ss (MPa)",
             &mut d.crack.sigma_ss,
             5.0,
         );
-        num_row(ui, lw, "Cover (mm)", &mut d.crack.cover, 1.0);
-        num_row(ui, lw, "Bar diameter (mm)", &mut d.crack.bar_dia, 1.0);
-        num_row(ui, lw, "Effective ratio rho-te", &mut d.crack.rho_te, 0.001);
-        num_row(
+        theme::num_row(ui, lw, "Cover (mm)", &mut d.crack.cover, 1.0);
+        theme::num_row(ui, lw, "Bar diameter (mm)", &mut d.crack.bar_dia, 1.0);
+        theme::num_row(ui, lw, "Effective ratio rho-te", &mut d.crack.rho_te, 0.001);
+        theme::num_row(
             ui,
             lw,
             "Long-term ratio Ml/Ms",
@@ -762,7 +751,7 @@ fn crack_bearing_ui(
             ui.checkbox(&mut d.crack.plain, tr("Plain bars / strands"));
             ui.checkbox(&mut d.crack.tension_member, tr("Axial tension member"));
         });
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Crack limit override (mm, 0 = coefficient)",
@@ -821,35 +810,35 @@ fn crack_bearing_ui(
         ui.radio_value(&mut d.bearing.kind, 1, tr("Pot"));
         ui.radio_value(&mut d.bearing.kind, 2, tr("Spherical"));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Provided plan area (mm2, 0 = sizing only)",
         &mut d.bearing.provided_area,
         1000.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Reaction override (kN, 0 = ULS combinations)",
         &mut d.bearing.reaction_override_kn,
         100.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Expansion length (m)",
         &mut d.bearing.expansion_length_m,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Temperature rise (C)",
         &mut d.bearing.delta_t_rise,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Temperature fall (C)",
@@ -859,7 +848,7 @@ fn crack_bearing_ui(
     theme::form_row(ui, lw, tr("Shrinkage + creep movement"), |ui| {
         ui.checkbox(&mut d.bearing.include_shrinkage_creep, tr("Include"));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Provided joint gap (mm, 0 = sizing only)",
@@ -898,7 +887,7 @@ fn crack_bearing_ui(
 fn ratio_cell(ui: &mut egui::Ui, ratio: f64) {
     let t = egui::RichText::new(trs(format!("{ratio:.3}")));
     ui.label(trs(if ratio > 1.0 {
-        t.color(egui::Color32::from_rgb(230, 80, 60))
+        t.color(theme::ng_color(ui.visuals().dark_mode))
     } else {
         t
     }));
@@ -987,7 +976,7 @@ fn perform_ui(
                         });
                 });
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {}", tr(w))));
+                theme::warning_row(ui, tr(w));
             }
         }
     }

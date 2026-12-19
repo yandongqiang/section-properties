@@ -13,7 +13,6 @@ use crate::ui::dock::DockableWindow;
 use egui;
 
 use design_codes::gb50010::{self as gb, CheckKind, Coefficients};
-use design_codes::time_dependent::{ParamInfo, VerificationStatus};
 use viewport_poc::app_state::{AnalysisStatus, AppMessage};
 use viewport_poc::concrete_design::{
     ConcreteDesignData, ConcreteResults, GradeOverride, MemberDesignParam, resolve_materials,
@@ -94,33 +93,6 @@ pub(crate) const MAP_GROUPS: [&str; 6] = [
     "Crack width / deflection",
     "Minimum reinforcement / detailing",
 ];
-
-fn status_text(s: VerificationStatus) -> &'static str {
-    match s {
-        VerificationStatus::Verified => "verified",
-        VerificationStatus::VerifiedSecondary => "verified (secondary)",
-        VerificationStatus::Partial => "partial",
-        VerificationStatus::Unverified => "unverified",
-    }
-}
-
-fn prov(ui: &mut egui::Ui, r: Option<&ParamInfo>) {
-    match r {
-        Some(r) => {
-            ui.label(theme::small(status_text(r.status)))
-                .on_hover_text(format!("{} — {}", r.label, r.source));
-        }
-        None => {
-            ui.label(theme::small("—"));
-        }
-    }
-}
-
-fn reset(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the code value"))
-        .clicked()
-}
 
 /// English grid labels (provenance labels are Chinese; hover shows
 /// the Chinese label and source).
@@ -285,14 +257,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if tool != ConcreteTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != ConcreteTool::Perform);
+        apply |= out.apply;
+        close |= out.close;
     };
     win.dockable(
         ctx,
@@ -304,7 +271,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(620.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 ConcreteTool::Parameters => parameters_ui(ui, &mut d),
                 ConcreteTool::Material => material_ui(ui, &mut d, model),
@@ -400,26 +367,13 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft) {
          fatigue and seismic detailing are not modelled.",
     )));
     let rows = Coefficients::provenance();
-    egui::Grid::new("concrete_coeff")
-        .num_columns(4)
-        .striped(true)
-        .show(ui, |ui| {
-            for (k, v) in d.data.coeff.fields_mut() {
-                let info = rows.iter().find(|r| r.key == k);
-                let def = info.map_or(*v, |r| r.default);
-                ui.label(trs(en_label(k)));
-                ui.add(
-                    egui::DragValue::new(v)
-                        .speed((def.abs() * 0.01).max(1e-6))
-                        .max_decimals(6),
-                );
-                prov(ui, info);
-                if reset(ui, *v != def) {
-                    *v = def;
-                }
-                ui.end_row();
-            }
-        });
+    theme::coeff_grid(
+        ui,
+        &rows,
+        d.data.coeff.fields_mut(),
+        "concrete_coeff",
+        en_label,
+    );
     let lw = theme::form_label_width(ui);
     theme::form_row(ui, lw, tr("Default Kx / Ky"), |ui| {
         ui.add(
@@ -432,7 +386,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft) {
                 .speed(0.01)
                 .range(0.01..=10.0),
         );
-        if reset(ui, d.data.default_kx != 1.0 || d.data.default_ky != 1.0) {
+        if theme::reset_code_button(ui, d.data.default_kx != 1.0 || d.data.default_ky != 1.0) {
             d.data.default_kx = 1.0;
             d.data.default_ky = 1.0;
         }
@@ -487,14 +441,14 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft) {
     ] {
         theme::form_row(ui, lw, tr(label), |ui| {
             ui.add(egui::DragValue::new(v).speed(0.01).range(range));
-            if reset(ui, *v != dv) {
+            if theme::reset_code_button(ui, *v != dv) {
                 *v = dv;
             }
         });
     }
     theme::form_row(ui, lw, tr("Default stirrup legs"), |ui| {
         ui.add(egui::DragValue::new(&mut d.data.stirrup_legs).range(1..=8));
-        if reset(ui, d.data.stirrup_legs != def.stirrup_legs) {
+        if theme::reset_code_button(ui, d.data.stirrup_legs != def.stirrup_legs) {
             d.data.stirrup_legs = def.stirrup_legs;
         }
     });
@@ -572,7 +526,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft, model: &EditModel) {
     ] {
         theme::form_row(ui, lw, tr(label), |ui| {
             ui.add(egui::DragValue::new(v).speed(1.0).range(0.0..=100000.0));
-            if reset(ui, *v != 0.0) {
+            if theme::reset_code_button(ui, *v != 0.0) {
                 *v = 0.0;
             }
         });
@@ -592,7 +546,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft, model: &EditModel) {
                 for v in [g.fck, g.ftk, g.fc, g.ft, g.ec / 1e4] {
                     ui.label(trs(fmt_num(v)));
                 }
-                ui.label(theme::small(status_text(g.status)));
+                theme::status_badge(ui, g.status, None);
                 ui.end_row();
             }
         });
@@ -610,7 +564,7 @@ fn material_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft, model: &EditModel) {
                 for v in [g.fyk, g.fy, g.fy_c] {
                     ui.label(trs(fmt_num(v)));
                 }
-                ui.label(theme::small(status_text(g.status)));
+                theme::status_badge(ui, g.status, None);
                 ui.end_row();
             }
         });
@@ -711,7 +665,7 @@ fn member_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft, model: &EditModel, sel: &
     let num_row = |ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, note: &str| {
         theme::form_row(ui, lw, tr(label), |ui| {
             ui.add(egui::DragValue::new(v).speed(0.01).max_decimals(4));
-            if reset(ui, *v != def) {
+            if theme::reset_code_button(ui, *v != def) {
                 *v = def;
             }
             if !note.is_empty() {
@@ -815,7 +769,7 @@ fn member_ui(ui: &mut egui::Ui, d: &mut ConcreteDraft, model: &EditModel, sel: &
     );
     theme::form_row(ui, lw, tr("Stirrup legs (0 = default)"), |ui| {
         ui.add(egui::DragValue::new(&mut p.stirrup_legs).range(0..=8));
-        if reset(ui, p.stirrup_legs != 0) {
+        if theme::reset_code_button(ui, p.stirrup_legs != 0) {
             p.stirrup_legs = 0;
         }
     });
@@ -1034,7 +988,7 @@ fn perform_ui(
                         ui.label(trs(rows.len().to_string()));
                         let t = egui::RichText::new(trs(ng.to_string()));
                         ui.label(trs(if ng > 0 {
-                            t.color(egui::Color32::from_rgb(230, 80, 60))
+                            t.color(theme::ng_color(ui.visuals().dark_mode))
                         } else {
                             t
                         }));
@@ -1071,7 +1025,7 @@ fn perform_ui(
                                 ui.label(trs(m.governing.map_or("—", |k| k.label())));
                                 let t = egui::RichText::new(trs(format!("{:.3}", m.ratio)));
                                 ui.label(trs(if m.ratio > 1.0 {
-                                    t.color(egui::Color32::from_rgb(230, 80, 60))
+                                    t.color(theme::ng_color(ui.visuals().dark_mode))
                                 } else {
                                     t
                                 }));
@@ -1086,14 +1040,14 @@ fn perform_ui(
                         });
                 });
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {}", tr(w))));
+                theme::warning_row(ui, tr(w));
             }
             let mut seen: Vec<&str> = Vec::new();
             for m in &r.members {
                 for w in &m.warnings {
                     if !seen.contains(&w.as_str()) {
                         seen.push(w.as_str());
-                        ui.label(theme::small(format!("⚠ {}", tr(w))));
+                        theme::warning_row(ui, tr(w));
                     }
                 }
             }

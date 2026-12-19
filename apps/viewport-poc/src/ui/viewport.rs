@@ -17,6 +17,7 @@ use viewport_poc::scene::ViewportScene;
 use viewport_poc::selection::{CombineMode, ScreenRect, ScreenRegion, SelectionState};
 use viewport_poc::units::Quantity;
 
+use super::dock::DockableWindow;
 use super::gl_renderer::{self, RenderMode};
 use super::module::WorkModule;
 use super::nx::p2::unit_drag;
@@ -2649,6 +2650,7 @@ pub fn show_quick_edit(app: &mut ViewportApp, ctx: &egui::Context) {
         .id(egui::Id::unique("quick_edit_popup"))
         .collapsible(false)
         .resizable(false)
+        .dockable(ctx, egui::Id::unique("quick_edit_popup"), tr("Quick edit"))
         .open(&mut open)
         .default_pos(qe.anchor + egui::vec2(14.0, 14.0))
         .show(ctx, |ui| {
@@ -2786,10 +2788,12 @@ pub fn show_boundary_popup(app: &mut ViewportApp, ctx: &egui::Context) {
     let mut close = false;
     let mut apply = false;
 
-    egui::Window::new(trs(boundary_title(&pop)))
+    let title = boundary_title(&pop);
+    egui::Window::new(trs(&title))
         .id(egui::Id::unique("boundary_popup"))
         .collapsible(false)
         .resizable(false)
+        .dockable(ctx, egui::Id::unique("boundary_popup"), trs(&title))
         .open(&mut open)
         .default_pos(pop.anchor() + egui::vec2(14.0, 14.0))
         .show(ctx, |ui| {

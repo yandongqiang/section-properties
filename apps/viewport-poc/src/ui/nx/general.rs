@@ -426,12 +426,6 @@ impl ViewportApp {
     }
 }
 
-fn reset_btn(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the default"))
-        .clicked()
-}
-
 fn len_row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, units: UnitSystem) {
     ui.label(trs(label));
     ui.add(
@@ -439,7 +433,7 @@ fn len_row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, units: UnitSys
             .speed(0.05 * units.factor(Quantity::Length))
             .range(1e-6..=1e6),
     );
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -454,7 +448,7 @@ fn int_row(
 ) {
     ui.label(trs(label));
     ui.add(egui::DragValue::new(v).range(range));
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -471,7 +465,7 @@ fn list_row(ui: &mut egui::Ui, label: &str, text: &mut String, def: &str, units:
             .desired_width(200.0)
             .hint_text(tr("e.g. 3@6, 8")),
     );
-    if reset_btn(ui, text != def) {
+    if theme::reset_button(ui, text != def) {
         *text = def.to_string();
     }
     ui.end_row();
@@ -486,7 +480,7 @@ fn support_row(ui: &mut egui::Ui, id: &str, label: &str, v: &mut SupportKind, de
                 ui.selectable_value(v, k, trs(k.label()));
             }
         });
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -506,7 +500,7 @@ fn kind_row(
                 ui.selectable_value(v, k, trs(k.label()));
             }
         });
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -515,7 +509,7 @@ fn kind_row(
 fn check_row(ui: &mut egui::Ui, label: &str, v: &mut bool, def: bool) {
     ui.label(trs(label));
     ui.checkbox(v, "");
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -593,7 +587,7 @@ fn inputs_ui(ui: &mut egui::Ui, d: &mut GenDraft, units: UnitSystem) {
                             ui.selectable_value(&mut d.arch.shape, s, trs(s.label()));
                         }
                     });
-                if reset_btn(ui, d.arch.shape != def.shape) {
+                if theme::reset_button(ui, d.arch.shape != def.shape) {
                     d.arch.shape = def.shape;
                 }
                 ui.end_row();
@@ -660,7 +654,7 @@ fn inputs_ui(ui: &mut egui::Ui, d: &mut GenDraft, units: UnitSystem) {
                             ui.selectable_value(&mut d.truss.kind, k, trs(k.label()));
                         }
                     });
-                if reset_btn(ui, d.truss.kind != def.kind) {
+                if theme::reset_button(ui, d.truss.kind != def.kind) {
                     d.truss.kind = def.kind;
                 }
                 ui.end_row();
@@ -729,7 +723,7 @@ fn inputs_ui(ui: &mut egui::Ui, d: &mut GenDraft, units: UnitSystem) {
                         .speed(0.5)
                         .suffix("°"),
                 );
-                if reset_btn(ui, d.shell.angle_deg != def.angle_deg) {
+                if theme::reset_button(ui, d.shell.angle_deg != def.angle_deg) {
                     d.shell.angle_deg = def.angle_deg;
                 }
                 ui.end_row();
@@ -792,7 +786,7 @@ fn vec_row(ui: &mut egui::Ui, label: &str, v: &mut [f64; 3], def: [f64; 3], q: O
             }
         }
     });
-    if reset_btn(ui, *v != def) {
+    if theme::reset_button(ui, *v != def) {
         *v = def;
     }
     ui.end_row();
@@ -923,7 +917,7 @@ fn tools_ui(
                         .desired_width(200.0)
                         .hint_text(tr("e.g. 3@6, 8")),
                 );
-                if reset_btn(ui, t.parts_text != def.parts_text) {
+                if theme::reset_button(ui, t.parts_text != def.parts_text) {
                     t.parts_text = def.parts_text.clone();
                 }
                 ui.end_row();
@@ -937,7 +931,7 @@ fn tools_ui(
                             ui.selectable_value(&mut t.kind, k, trs(k.label()));
                         }
                     });
-                if reset_btn(ui, t.kind != def.kind) {
+                if theme::reset_button(ui, t.kind != def.kind) {
                     t.kind = def.kind;
                 }
                 ui.end_row();
@@ -948,7 +942,7 @@ fn tools_ui(
                     unit_drag(&mut t.rise, units, Quantity::Length)
                         .speed(0.05 * units.factor(Quantity::Length)),
                 );
-                if reset_btn(ui, t.rise != def.rise) {
+                if theme::reset_button(ui, t.rise != def.rise) {
                     t.rise = def.rise;
                 }
                 ui.end_row();
@@ -1058,7 +1052,7 @@ fn place_ui(
                 // Snap & views round: pick the insertion point in the viewport.
                 super::snapview::pick_button(ui, super::snapview::PickTarget::WizardOrigin);
             });
-            if reset_btn(ui, d.place.origin != def.origin) {
+            if theme::reset_button(ui, d.place.origin != def.origin) {
                 d.place.origin = def.origin;
             }
             ui.end_row();
@@ -1083,7 +1077,7 @@ fn place_ui(
                             .speed(1e-4)
                             .range(0.0..=1.0),
                     );
-                    if reset_btn(ui, d.place.merge_tol != def.merge_tol) {
+                    if theme::reset_button(ui, d.place.merge_tol != def.merge_tol) {
                         d.place.merge_tol = def.merge_tol;
                     }
                     ui.end_row();

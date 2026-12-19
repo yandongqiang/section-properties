@@ -27,7 +27,7 @@ use viewport_poc::edit_model::{EditModel, MemberId, NodeId};
 
 use super::super::theme;
 use super::p2::fmt_num;
-use super::steel_intl::{coeff_grid, reset, role_list};
+use super::steel_intl::role_list;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
@@ -281,14 +281,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if tool != BuildingTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != BuildingTool::Perform);
+        apply |= out.apply;
+        close |= out.close;
     };
     win.dockable(
         ctx,
@@ -300,7 +295,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 BuildingTool::Parameters => parameters_ui(ui, &mut d, model),
                 BuildingTool::Coefficients => coefficients_ui(ui, &mut d),
@@ -365,12 +360,6 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     if open && !close {
         app.building.draft = Some(d);
     }
-}
-
-fn num_row(ui: &mut egui::Ui, lw: f32, label: &str, v: &mut f64, speed: f64) {
-    theme::form_row(ui, lw, tr(label), |ui| {
-        ui.add(egui::DragValue::new(v).speed(speed).max_decimals(6));
-    });
 }
 
 fn rebar_combo(ui: &mut egui::Ui, lw: f32, label: &str, cur: &mut String, allow_empty: bool) {
@@ -455,22 +444,22 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut BuildingDraft, model: &EditModel) {
         &mut d.data.concrete_grade,
         false,
     );
-    num_row(ui, lw, "Default cover (mm)", &mut d.data.cover, 1.0);
-    num_row(
+    theme::num_row(ui, lw, "Default cover (mm)", &mut d.data.cover, 1.0);
+    theme::num_row(
         ui,
         lw,
         "Default plate cover (mm)",
         &mut d.data.plate_cover,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Default bar diameter (mm)",
         &mut d.data.bar_dia,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Default stirrup diameter (mm)",
@@ -480,21 +469,21 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut BuildingDraft, model: &EditModel) {
     theme::form_row(ui, lw, tr("Default stirrup legs"), |ui| {
         ui.add(egui::DragValue::new(&mut d.data.stirrup_legs).range(0..=8));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Default stirrup spacing (mm)",
         &mut d.data.stirrup_spacing,
         5.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Default SRC longitudinal ratio",
         &mut d.data.default_rho,
         0.001,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Default plate reinforcement ratio",
@@ -545,11 +534,11 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut BuildingDraft, model: &EditModel) {
 fn coefficients_ui(ui: &mut egui::Ui, d: &mut BuildingDraft) {
     ui.label(theme::small(tr("All coefficients are partial (secondary sources / memory): the status column shows partial for every value, hover shows the Chinese provenance label and source. Reset restores the code default of one value or of a whole group.")));
     ui.strong(tr("SRC coefficients (JGJ 138 style, partial)"));
-    if reset(ui, !d.data.coeff_src.is_default()) {
+    if theme::reset_code_button(ui, !d.data.coeff_src.is_default()) {
         d.data.coeff_src = Default::default();
     }
     let rows = src_design::Coefficients::provenance();
-    coeff_grid(
+    theme::coeff_grid(
         ui,
         &rows,
         d.data.coeff_src.fields_mut(),
@@ -558,11 +547,11 @@ fn coefficients_ui(ui: &mut egui::Ui, d: &mut BuildingDraft) {
     );
     ui.separator();
     ui.strong(tr("Plate/wall RC + punching coefficients (partial)"));
-    if reset(ui, !d.data.coeff_plate.is_default()) {
+    if theme::reset_code_button(ui, !d.data.coeff_plate.is_default()) {
         d.data.coeff_plate = Default::default();
     }
     let rows = plate_rc::Coefficients::provenance();
-    coeff_grid(
+    theme::coeff_grid(
         ui,
         &rows,
         d.data.coeff_plate.fields_mut(),
@@ -571,11 +560,11 @@ fn coefficients_ui(ui: &mut egui::Ui, d: &mut BuildingDraft) {
     );
     ui.separator();
     ui.strong(tr("Frame effective-length K coefficients (partial)"));
-    if reset(ui, !d.data.coeff_frame.is_default()) {
+    if theme::reset_code_button(ui, !d.data.coeff_frame.is_default()) {
         d.data.coeff_frame = Default::default();
     }
     let rows = frame_length::Coefficients::provenance();
-    coeff_grid(
+    theme::coeff_grid(
         ui,
         &rows,
         d.data.coeff_frame.fields_mut(),
@@ -619,71 +608,71 @@ fn src_ui(ui: &mut egui::Ui, d: &mut BuildingDraft, model: &EditModel, sel: &[u3
         }
         ui.checkbox(&mut d.src.exclude, tr("Exclude"));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Concrete section b (m, 0 = model)",
         &mut d.src.sec_b,
         0.05,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Concrete section h (m, 0 = model)",
         &mut d.src.sec_h,
         0.05,
     );
-    num_row(ui, lw, "Shape depth hs (mm)", &mut d.src.shape_h, 10.0);
-    num_row(
+    theme::num_row(ui, lw, "Shape depth hs (mm)", &mut d.src.shape_h, 10.0);
+    theme::num_row(
         ui,
         lw,
         "Shape flange width bs (mm)",
         &mut d.src.shape_b,
         10.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Shape web thickness tw (mm)",
         &mut d.src.shape_tw,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Shape flange thickness tf (mm)",
         &mut d.src.shape_tf,
         1.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Shape centroid offset (mm)",
         &mut d.src.shape_offset,
         5.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "As bottom (mm2, 0 = default ratio)",
         &mut d.src.as_bot,
         50.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "As top (mm2, 0 = default ratio)",
         &mut d.src.as_top,
         50.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Stirrup Av/s (mm2/mm, 0 = from dia/legs/spacing)",
         &mut d.src.av_s,
         0.05,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Stirrup diameter (mm, 0 = default)",
@@ -693,26 +682,26 @@ fn src_ui(ui: &mut egui::Ui, d: &mut BuildingDraft, model: &EditModel, sel: &[u3
     theme::form_row(ui, lw, tr("Stirrup legs (0 = default)"), |ui| {
         ui.add(egui::DragValue::new(&mut d.src.stirrup_legs).range(0..=8));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Stirrup spacing (mm, 0 = default)",
         &mut d.src.stirrup_spacing,
         5.0,
     );
-    num_row(ui, lw, "Cover (mm, 0 = default)", &mut d.src.cover, 1.0);
-    num_row(
+    theme::num_row(ui, lw, "Cover (mm, 0 = default)", &mut d.src.cover, 1.0);
+    theme::num_row(
         ui,
         lw,
         "Bar diameter (mm, 0 = default)",
         &mut d.src.bar_dia,
         1.0,
     );
-    num_row(ui, lw, "a_s (mm, 0 = auto)", &mut d.src.a_s, 1.0);
+    theme::num_row(ui, lw, "a_s (mm, 0 = auto)", &mut d.src.a_s, 1.0);
     rebar_combo(ui, lw, "Rebar grade", &mut d.src.rebar, true);
     rebar_combo(ui, lw, "Stirrup grade", &mut d.src.stirrup_grade, true);
     steel_combo(ui, lw, "Steel shape grade", &mut d.src.steel_grade, true);
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Shape fa override (MPa, 0 = grade)",
@@ -724,10 +713,10 @@ fn src_ui(ui: &mut egui::Ui, d: &mut BuildingDraft, model: &EditModel, sel: &[u3
         ui.radio_value(&mut d.src.k_source, 1, tr("Frame K"));
         ui.radio_value(&mut d.src.k_source, 2, tr("Explicit l0"));
     });
-    num_row(ui, lw, "Kx", &mut d.src.kx, 0.05);
-    num_row(ui, lw, "Ky", &mut d.src.ky, 0.05);
-    num_row(ui, lw, "l0x (m, 0 = K x length)", &mut d.src.l0x, 0.1);
-    num_row(ui, lw, "l0y (m, 0 = K x length)", &mut d.src.l0y, 0.1);
+    theme::num_row(ui, lw, "Kx", &mut d.src.kx, 0.05);
+    theme::num_row(ui, lw, "Ky", &mut d.src.ky, 0.05);
+    theme::num_row(ui, lw, "l0x (m, 0 = K x length)", &mut d.src.l0x, 0.1);
+    theme::num_row(ui, lw, "l0y (m, 0 = K x length)", &mut d.src.l0y, 0.1);
     theme::form_row(ui, lw, tr("Frame type"), |ui| {
         ui.radio_value(&mut d.src.braced, -1, tr("Inherit"));
         ui.radio_value(&mut d.src.braced, 1, tr("Braced"));
@@ -868,7 +857,7 @@ fn plate_wall_ui(
             }
             ui.checkbox(&mut d.plate_param.exclude, tr("Exclude"));
         });
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Thickness (mm, 0 = plate)",
@@ -883,49 +872,49 @@ fn plate_wall_ui(
             true,
         );
         rebar_combo(ui, lw, "Rebar grade", &mut d.plate_param.rebar, true);
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Cover bottom (mm, 0 = default)",
             &mut d.plate_param.cover_bot,
             1.0,
         );
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Cover top (mm, 0 = default)",
             &mut d.plate_param.cover_top,
             1.0,
         );
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Bar diameter (mm, 0 = default)",
             &mut d.plate_param.bar_dia,
             1.0,
         );
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Asx bottom (mm2/m, 0 = default ratio)",
             &mut d.plate_param.asx_bot,
             25.0,
         );
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Asy bottom (mm2/m, 0 = default ratio)",
             &mut d.plate_param.asy_bot,
             25.0,
         );
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Asx top (mm2/m, 0 = default ratio)",
             &mut d.plate_param.asx_top,
             25.0,
         );
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "Asy top (mm2/m, 0 = default ratio)",
@@ -966,22 +955,22 @@ fn plate_wall_ui(
             }
             ui.checkbox(&mut d.wall.exclude, tr("Exclude"));
         });
-        num_row(ui, lw, "Strip width (m)", &mut d.wall.strip_width_m, 0.1);
-        num_row(
+        theme::num_row(ui, lw, "Strip width (m)", &mut d.wall.strip_width_m, 0.1);
+        theme::num_row(
             ui,
             lw,
             "Effective length l0 (m, 0 = 3.0)",
             &mut d.wall.l0_m,
             0.1,
         );
-        num_row(
+        theme::num_row(
             ui,
             lw,
             "As per face (mm2, 0 = default ratio)",
             &mut d.wall.as_face,
             50.0,
         );
-        num_row(ui, lw, "a_s (mm, 0 = auto)", &mut d.wall.a_s, 1.0);
+        theme::num_row(ui, lw, "a_s (mm, 0 = auto)", &mut d.wall.a_s, 1.0);
         concrete_combo(
             ui,
             lw,
@@ -1026,21 +1015,21 @@ fn plate_wall_ui(
         }
         ui.checkbox(&mut d.punch.exclude, tr("Exclude"));
     });
-    num_row(ui, lw, "Column cx (mm)", &mut d.punch.cx_mm, 10.0);
-    num_row(ui, lw, "Column cy (mm)", &mut d.punch.cy_mm, 10.0);
+    theme::num_row(ui, lw, "Column cx (mm)", &mut d.punch.cx_mm, 10.0);
+    theme::num_row(ui, lw, "Column cy (mm)", &mut d.punch.cy_mm, 10.0);
     theme::form_row(ui, lw, tr("Column position"), |ui| {
         ui.radio_value(&mut d.punch.position, 0, tr("Interior"));
         ui.radio_value(&mut d.punch.position, 1, tr("Edge"));
         ui.radio_value(&mut d.punch.position, 2, tr("Corner"));
     });
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Slab thickness (mm, 0 = plates at node)",
         &mut d.punch.thickness_mm,
         5.0,
     );
-    num_row(ui, lw, "a_s (mm, 0 = auto)", &mut d.punch.a_s_mm, 1.0);
+    theme::num_row(ui, lw, "a_s (mm, 0 = auto)", &mut d.punch.a_s_mm, 1.0);
     concrete_combo(
         ui,
         lw,
@@ -1048,21 +1037,21 @@ fn plate_wall_ui(
         &mut d.punch.concrete_grade,
         true,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Fl override (kN, 0 = column axial jump)",
         &mut d.punch.fl_override_kn,
         10.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Moment override (kN*m, 0 = auto)",
         &mut d.punch.moment_override_knm,
         5.0,
     );
-    num_row(
+    theme::num_row(
         ui,
         lw,
         "Stirrup Asv total (mm2)",
@@ -1102,7 +1091,7 @@ fn plate_wall_ui(
 fn ratio_cell(ui: &mut egui::Ui, ratio: f64) {
     let t = egui::RichText::new(trs(format!("{ratio:.3}")));
     ui.label(trs(if ratio > 1.0 {
-        t.color(egui::Color32::from_rgb(230, 80, 60))
+        t.color(theme::ng_color(ui.visuals().dark_mode))
     } else {
         t
     }));
@@ -1272,7 +1261,7 @@ fn perform_ui(
                     });
             }
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {}", tr(w))));
+                theme::warning_row(ui, tr(w));
             }
         }
     }

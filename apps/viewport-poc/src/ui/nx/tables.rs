@@ -21,6 +21,7 @@ use viewport_poc::table_view::{
 };
 
 use super::super::actions::{DialogOutcome, pick_io_file};
+use super::super::dock::DockableWindow;
 use super::super::theme;
 use super::panes::TableKind;
 use crate::ViewportApp;
@@ -226,7 +227,12 @@ pub fn toolbar(
     }
 }
 
-fn window<'a>(app: &ViewportApp, title: &'a str, id: &'static str) -> egui::Window<'a> {
+fn window<'a>(
+    app: &ViewportApp,
+    ctx: &egui::Context,
+    title: &'a str,
+    id: &'static str,
+) -> egui::Window<'a> {
     let mut win = egui::Window::new(title)
         .id(egui::Id::unique(id))
         .collapsible(false)
@@ -235,7 +241,8 @@ fn window<'a>(app: &ViewportApp, title: &'a str, id: &'static str) -> egui::Wind
     if app.table_ui.pin_right {
         win = win.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 110.0));
     }
-    win
+    // G2: join the dockable template like every other tool dialog.
+    win.dockable(ctx, egui::Id::unique(id), title)
 }
 
 /// Per-column filter editor: mode (Contains / Equals / Range), needle
@@ -251,10 +258,10 @@ fn filter_dialog(
 ) {
     let mut open = true;
     let title = trf!("Table Filter — {}", "表格筛选 — {}", trs(kind.label()));
-    window(app, &title, "nx_table_filter")
+    window(app, ctx, &title, "nx_table_filter")
         .open(&mut open)
         .show(ctx, |ui| {
-            ui.set_max_width(620.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             ui.label(theme::small(tr(
                 "One filter per column; active filters combine with AND. Contains/Equals ignore case; Range is inclusive and matches numeric cells only. Filters are saved with the project, per table.",
             )));
@@ -426,7 +433,7 @@ fn columns_dialog(
     prefs: &mut TablePrefs,
 ) {
     let mut open = true;
-    window(app, tr("Table Columns"), "nx_table_columns")
+    window(app, ctx, tr("Table Columns"), "nx_table_columns")
         .open(&mut open)
         .show(ctx, |ui| {
             ui.set_max_width(420.0);
@@ -518,7 +525,7 @@ fn export_dialog(
     let mut open = true;
     let mut close = false;
     let title = trf!("Export Table — {}", "导出表格 — {}", trs(kind.label()));
-    window(app, &title, "nx_table_export")
+    window(app, ctx, &title, "nx_table_export")
         .open(&mut open)
         .show(ctx, |ui| {
             ui.set_max_width(560.0);

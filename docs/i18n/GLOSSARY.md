@@ -24,6 +24,6 @@ tendon 钢束；tendon property 钢束特性值；tendon profile 钢束布置形
 cable-stayed bridge 斜拉桥；suspension bridge 悬索桥；wizard 建模助手；form-finding 找形分析；unknown load factor 未知荷载系数；cable force tuning 索力调整；constraint 约束条件；objective 目标函数；pylon/tower 塔；deck/girder 主梁；
 design 设计；PSC design 预应力混凝土设计（PSC设计）；design parameters 设计参数；design material 设计材料；rebar 钢筋；stirrup 箍筋；bent-up bar 弯起钢筋；flexural capacity 正截面抗弯承载力；shear capacity 斜截面抗剪承载力；crack resistance 抗裂验算；principal tensile stress 主拉应力；principal compressive stress 主压应力；service 使用阶段；construction stage stress 施工阶段应力；crack width 裂缝宽度；deflection 挠度；check position 验算位置；ratio 比值；OK 满足/OK；NG 不满足/NG（表格里可保留 OK/NG）；frequent combination 频遇组合；quasi-permanent combination 准永久组合；characteristic combination 标准组合；fundamental combination 基本组合；
 analysis 分析；perform analysis 运行分析；result 结果；reaction 反力；displacement 位移；deformed shape 变形形状；beam force 梁单元内力；moment 弯矩；shear 剪力；axial force 轴力；torsion 扭矩；stress 应力；
-status 状态：Implemented 已实现；Partially implemented 部分实现；Not implemented 未实现；Not implemented (planned P7) 未实现（计划 P7）；verified 已核实；verified (secondary) 二手核实；partial 部分；unverified 未核实；
+status 状态：Implemented 已实现；Partially implemented 部分实现；Not implemented 未实现；Not implemented (planned P7) 未实现（计划 P7）；verified 已核实；verified (secondary) 已核实（次级）；partial 部分；unverified 未核实；
 unit system 单位体系；force 力；length 长度；UCS 用户坐标系；GCS 整体坐标系；
 Apply 应用；OK 确定；Cancel 取消；Close 关闭；Add 添加；Delete 删除；Modify 修改；Reset 重置；Reset to default 恢复默认值；Undo 撤销；Redo 重做；Select 选择；Show 显示；Hide 隐藏；Copy 复制；Move 移动；Translate 平移；Rotate 旋转；Mirror 镜像；Divide 分割；Merge 合并；Renumber 重新编号；Compact 紧凑编号；

@@ -350,20 +350,21 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     let design_count = design_tables(app).len();
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
+        let (_, escape) = theme::footer_row(ui, |ui| {
             let verb = match tool {
                 IoTool::ImportMgt | IoTool::ImportDxf => tr("Import"),
                 IoTool::MctShell => tr("Execute"),
                 IoTool::DesignTables => tr("Export CSV"),
                 _ => tr("Export"),
             };
-            if ui.button(verb).clicked() {
+            if theme::footer_button(ui, verb, true, true) {
                 action = true;
             }
-            if ui.button(tr("Close")).clicked() {
+            if theme::footer_button(ui, tr("Close"), false, true) {
                 close = true;
             }
         });
+        close |= escape;
     };
     let mut win = egui::Window::new(trs(d.tool.label()))
         .id(egui::Id::unique(("nx_io", d.tool.label())))
@@ -383,7 +384,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(640.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             if let Some(info) = &model_info {
                 ui.label(theme::small(info.clone()));
             }

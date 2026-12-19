@@ -172,12 +172,6 @@ impl ViewportApp {
     }
 }
 
-fn reset_btn(ui: &mut egui::Ui, differs: bool) -> bool {
-    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
-        .on_hover_text(tr("Reset to the default"))
-        .clicked()
-}
-
 fn ids_row(ui: &mut egui::Ui, d: &mut PlateDraft, n: usize) {
     ui.label(tr("Plates"));
     ui.add(
@@ -208,7 +202,7 @@ fn props_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, units: Uni
                     .speed(0.001 * units.factor(Quantity::Length))
                     .range(1e-6..=100.0),
             );
-            if reset_btn(ui, d.thickness != DEFAULT_THICKNESS) {
+            if theme::reset_button(ui, d.thickness != DEFAULT_THICKNESS) {
                 d.thickness = DEFAULT_THICKNESS;
             }
             ui.end_row();
@@ -225,7 +219,7 @@ fn props_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, units: Uni
                         ui.selectable_value(&mut d.material, Some(x.id), &x.name);
                     }
                 });
-            if reset_btn(ui, d.material.is_some()) {
+            if theme::reset_button(ui, d.material.is_some()) {
                 d.material = None;
             }
             ui.end_row();
@@ -237,7 +231,7 @@ fn props_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, units: Uni
                         ui.selectable_value(&mut d.kind, k, trs(k.label()));
                     }
                 });
-            if reset_btn(ui, d.kind != PlateKind::Thin) {
+            if theme::reset_button(ui, d.kind != PlateKind::Thin) {
                 d.kind = PlateKind::Thin;
             }
             ui.end_row();
@@ -323,7 +317,7 @@ fn pressure_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, units: 
                 unit_drag(&mut d.p, units, Quantity::Stress)
                     .speed(10.0 * units.factor(Quantity::Stress)),
             );
-            if reset_btn(ui, d.p != -10_000.0) {
+            if theme::reset_button(ui, d.p != -10_000.0) {
                 d.p = -10_000.0;
             }
             ui.end_row();
@@ -335,7 +329,7 @@ fn pressure_ui(ui: &mut egui::Ui, d: &mut PlateDraft, app: &ViewportApp, units: 
                         ui.selectable_value(&mut d.dir, k, trs(k.label()));
                     }
                 });
-            if reset_btn(ui, d.dir != PressureDir::GlobalZ) {
+            if theme::reset_button(ui, d.dir != PressureDir::GlobalZ) {
                 d.dir = PressureDir::GlobalZ;
             }
             ui.end_row();
@@ -456,7 +450,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         .dockable(ctx, id, trs(d.tool.label()))
         .open(&mut open)
         .show_scrolled_with(ctx, read_only, |ui| {
-            ui.set_max_width(620.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 PlateTool::Properties => props_ui(ui, &mut d, app, units),
                 PlateTool::Pressure => pressure_ui(ui, &mut d, app, units),
@@ -467,17 +461,19 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
                 ui.colored_label(ui.visuals().error_fg_color, e.as_str());
             }
             ui.separator();
-            ui.horizontal(|ui| {
-                if d.tool != PlateTool::Results && ui.button(tr("Apply")).clicked() {
+            let (_, escape) = theme::footer_row(ui, |ui| {
+                if d.tool != PlateTool::Results && theme::footer_button(ui, tr("Apply"), true, true)
+                {
                     apply = true;
                 }
                 if d.tool == PlateTool::Pressure && ui.button(tr("Delete")).clicked() {
                     delete = true;
                 }
-                if ui.button(tr("Close")).clicked() {
+                if theme::footer_button(ui, tr("Close"), false, true) {
                     close = true;
                 }
             });
+            close |= escape;
         });
     if d.tool == PlateTool::Results {
         app.plate_display.contour = contour.then_some(d.component);

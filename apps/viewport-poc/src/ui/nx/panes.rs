@@ -115,8 +115,9 @@ fn menu_tab_branch(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context
                     .show(ui, |ui| {
                         for item in p.items {
                             let weak = ui.visuals().weak_text_color();
-                            let (marker, color) = ribbon::status_marker(item.status, weak)
-                                .unwrap_or(("\u{2022}", theme::accent(app.dark_mode)));
+                            let (marker, color) =
+                                ribbon::status_marker(item.status, weak, app.dark_mode)
+                                    .unwrap_or(("\u{2022}", theme::accent(app.dark_mode)));
                             let font = egui::FontId::proportional(theme::TEXT_BODY);
                             let mut text = egui::text::LayoutJob::default();
                             text.append(marker, 0.0, egui::TextFormat::simple(font.clone(), color));

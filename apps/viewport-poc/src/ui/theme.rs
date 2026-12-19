@@ -22,8 +22,10 @@
 
 use egui;
 
+use design_codes::time_dependent::{ParamInfo, VerificationStatus};
+
 use super::icons;
-use viewport_poc::i18n::trs;
+use viewport_poc::i18n::{tr, trs};
 
 // ── Panel / semantic palette (dark-tuned historical values) ─────────────
 // Used as the *dark* half of [`ViewportPalette`] / [`TextPalette`]; the light
@@ -415,6 +417,337 @@ pub fn panel_header(
     );
 }
 
+// ── Design language (GUI round G2) ──────────────────────────────────────
+//
+// One home for the components every dialog shares, so a design dialog, a
+// modeling dialog and the ribbon read as one surface:
+//
+// * **verification badges** — small text badge + semantic colour
+//   (partial amber / unverified red / verified muted), hover = source.
+//   The ribbon's partial dot uses the same [`partial_color`] token.
+// * **dialog footer** — left-aligned, `Apply → Close` or
+//   `OK → Apply → Cancel`, the primary button accent-filled, Escape
+//   dismisses (injected here; Enter is deliberately not handled — it
+//   belongs to the G3 shortcut round).
+// * **reset buttons, numeric rows, coefficient grids** — the helpers the
+//   design dialogs used to copy per file.
+// * **dialog widths** — three constants; content-specific inner caps
+//   (a 320 pt legend box and the like) stay local.
+// * **grid default** — striped with [`GRID_SPACING`]; new grids go
+//   through [`grid`], existing specialised grids keep their spacing.
+
+/// Narrow dialog body width (points).
+pub const DIALOG_WIDTH_NARROW: f32 = 460.0;
+/// Standard dialog body width (points) — the design-dialog default.
+pub const DIALOG_WIDTH_STANDARD: f32 = 620.0;
+/// Wide dialog cap (points): no floating tool dialog grows past this
+/// (enforced by the dockable template, see `ui::dock`).
+pub const DIALOG_WIDTH_WIDE: f32 = 680.0;
+
+/// Default [`egui::Grid`] spacing (points): the design-language rule is
+/// striped rows with this spacing unless a table needs denser cells.
+pub const GRID_SPACING: [f32; 2] = [8.0, 4.0];
+
+/// A grid with the design-language defaults (striped, [`GRID_SPACING`]).
+pub fn grid(id: impl egui::AsIdSalt, columns: usize) -> egui::Grid {
+    egui::Grid::new(id)
+        .num_columns(columns)
+        .striped(true)
+        .spacing(GRID_SPACING)
+}
+
+/// Interface font-size steps (whole-window zoom factors), persisted in
+/// the settings file; see `viewport_poc::persistence::FONT_SCALES`.
+pub use viewport_poc::persistence::FONT_SCALES;
+
+/// NG / over-ratio red.  The dark value is the historical hardcoded
+/// `from_rgb(230, 80, 60)` (17 sites before G2); the light value is the
+/// same hue darkened for light panels.  Deliberately not
+/// `error_fg_color`: this red is the design-check verdict signal.
+pub fn ng_color(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgb(230, 80, 60)
+    } else {
+        egui::Color32::from_rgb(185, 35, 20)
+    }
+}
+
+/// Partial-implementation amber — the one token behind the verification
+/// badge, the ribbon dot / marker and the ⚠ warning rows.
+pub fn partial_color(dark: bool) -> egui::Color32 {
+    TextPalette::for_theme(dark).stale
+}
+
+/// Unverified red (badge only; NG verdicts use [`ng_color`]).
+pub fn unverified_color(dark: bool) -> egui::Color32 {
+    TextPalette::for_theme(dark).error
+}
+
+/// Verified muted tone (badge only — verified is the quiet state).
+pub fn verified_color(dark: bool) -> egui::Color32 {
+    TextPalette::for_theme(dark).help
+}
+
+/// English source label of a verification status (translated at display
+/// time: 部分 / 未核实 / 已核实 / 已核实（次级）).
+pub fn status_label(status: VerificationStatus) -> &'static str {
+    match status {
+        VerificationStatus::Verified => "verified",
+        VerificationStatus::VerifiedSecondary => "verified (secondary)",
+        VerificationStatus::Partial => "partial",
+        VerificationStatus::Unverified => "unverified",
+    }
+}
+
+/// Semantic colour of a verification status for the current theme.
+pub fn status_color(status: VerificationStatus, dark: bool) -> egui::Color32 {
+    match status {
+        VerificationStatus::Verified | VerificationStatus::VerifiedSecondary => {
+            verified_color(dark)
+        }
+        VerificationStatus::Partial => partial_color(dark),
+        VerificationStatus::Unverified => unverified_color(dark),
+    }
+}
+
+/// The verification badge: small text in a tinted, outlined pill.
+/// `hover` carries the source (code clause / table) when known.
+pub fn status_badge(ui: &mut egui::Ui, status: VerificationStatus, hover: Option<&str>) {
+    let dark = ui.visuals().dark_mode;
+    let color = status_color(status, dark);
+    let frame = egui::Frame::new()
+        .fill(egui::Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            if dark { 30 } else { 24 },
+        ))
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 110),
+        ))
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(4, 1));
+    let resp = frame
+        .show(ui, |ui| {
+            ui.label(small(tr(status_label(status))).color(color));
+        })
+        .response;
+    if let Some(hover) = hover {
+        resp.on_hover_text(tr(hover));
+    }
+}
+
+/// Badge for a status given as its English label (`"partial"` and
+/// friends); any other note (e.g. "wizard default") stays a small label.
+pub fn status_badge_label(ui: &mut egui::Ui, label: &str) {
+    let status = match label {
+        "verified" => Some(VerificationStatus::Verified),
+        "verified (secondary)" => Some(VerificationStatus::VerifiedSecondary),
+        "partial" => Some(VerificationStatus::Partial),
+        "unverified" => Some(VerificationStatus::Unverified),
+        _ => None,
+    };
+    match status {
+        Some(status) => status_badge(ui, status, None),
+        None => {
+            ui.label(small(trs(label)));
+        }
+    }
+}
+
+/// Provenance badge for one editable parameter (hover = label + source);
+/// a missing record shows the historical em dash.
+pub fn provenance_badge(ui: &mut egui::Ui, r: Option<&ParamInfo>) {
+    match r {
+        Some(r) => {
+            let hover = format!("{} — {}", r.label, r.source);
+            status_badge(ui, r.status, Some(&hover));
+        }
+        None => {
+            ui.label(small("—"));
+        }
+    }
+}
+
+/// Bare partial badge (storey rows and the like, where no per-parameter
+/// provenance record exists).
+pub fn partial_badge(ui: &mut egui::Ui) {
+    status_badge(ui, VerificationStatus::Partial, None);
+}
+
+/// One ⚠ warning row under a design result table: small amber text.
+/// `text` is already translated.
+pub fn warning_row(ui: &mut egui::Ui, text: &str) {
+    let color = partial_color(ui.visuals().dark_mode);
+    ui.label(small(format!("⚠ {text}")).color(color));
+}
+
+/// Small Reset button with a caller-chosen hover (English source, translated here) (enabled only when the
+/// value differs from its default).
+pub fn reset_button_hover(ui: &mut egui::Ui, differs: bool, hover: &str) -> bool {
+    ui.add_enabled(differs, egui::Button::new(tr("Reset")).small())
+        .on_hover_text(tr(hover))
+        .clicked()
+}
+
+/// Reset to the (GUI / wizard) default.
+pub fn reset_button(ui: &mut egui::Ui, differs: bool) -> bool {
+    reset_button_hover(ui, differs, "Reset to the default")
+}
+
+/// Reset to the code value (design-parameter rows).
+pub fn reset_code_button(ui: &mut egui::Ui, differs: bool) -> bool {
+    reset_button_hover(ui, differs, "Reset to the code value")
+}
+
+/// One labeled numeric form row: `label | DragValue` (design dialogs).
+pub fn num_row(ui: &mut egui::Ui, label_w: f32, label: &str, v: &mut f64, speed: f64) {
+    form_row(ui, label_w, tr(label), |ui| {
+        ui.add(egui::DragValue::new(v).speed(speed).max_decimals(6));
+    });
+}
+
+/// One labeled numeric form row with an enforced range (analysis
+/// settings; drag speed fixed at 0.01 as before).
+pub fn num_range_row(
+    ui: &mut egui::Ui,
+    label_w: f32,
+    label: &str,
+    v: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+) {
+    form_row(ui, label_w, tr(label), |ui| {
+        ui.add(egui::DragValue::new(v).range(range).speed(0.01));
+    });
+}
+
+/// One labeled integer form row with an enforced range.
+pub fn int_range_row(
+    ui: &mut egui::Ui,
+    label_w: f32,
+    label: &str,
+    v: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+) {
+    form_row(ui, label_w, tr(label), |ui| {
+        ui.add(egui::DragValue::new(v).range(range));
+    });
+}
+
+/// One editable coefficient row inside a grid: label, value,
+/// provenance badge, Reset (ends the grid row).
+pub fn coeff_row(ui: &mut egui::Ui, label: &str, v: &mut f64, def: f64, info: Option<&ParamInfo>) {
+    ui.label(trs(label));
+    ui.add(
+        egui::DragValue::new(v)
+            .speed((def.abs() * 0.01).max(1e-6))
+            .max_decimals(6),
+    );
+    provenance_badge(ui, info);
+    if reset_code_button(ui, *v != def) {
+        *v = def;
+    }
+    ui.end_row();
+}
+
+/// Editable coefficient grid: one row per `(key, &mut value)` with the
+/// code default, provenance badge and Reset button.  `en_label` maps a
+/// field key to its English row label (the provenance label is Chinese
+/// and shows on the badge hover).
+pub fn coeff_grid(
+    ui: &mut egui::Ui,
+    rows: &[ParamInfo],
+    fields: Vec<(&'static str, &mut f64)>,
+    id: &str,
+    en_label: fn(&str) -> &str,
+) {
+    grid(id, 4).show(ui, |ui| {
+        for (k, v) in fields {
+            let info = rows.iter().find(|r| r.key == k);
+            let def = info.map_or(*v, |r| r.default);
+            coeff_row(ui, en_label(k), v, def, info);
+        }
+    });
+}
+
+// ── Dialog footer ────────────────────────────────────────────────────────
+
+/// What a dialog footer asked for this frame (at most one is set, except
+/// that a custom footer may set its own flags alongside `close`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct FooterOutcome {
+    pub ok: bool,
+    pub apply: bool,
+    pub close: bool,
+    pub cancel: bool,
+}
+
+/// Escape dismisses the dialog — unless a text field owns the keyboard
+/// (Escape then belongs to the edit, e.g. cancelling a DragValue edit).
+fn escape_pressed(ui: &egui::Ui) -> bool {
+    !ui.ctx().egui_wants_keyboard_input() && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+}
+
+/// One footer button; the primary one is accent-filled with on-accent
+/// text.  Returns `true` when clicked.
+pub fn footer_button(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool) -> bool {
+    let dark = ui.visuals().dark_mode;
+    let button = if primary {
+        egui::Button::new(egui::RichText::new(trs(label)).color(on_accent(dark))).fill(accent(dark))
+    } else {
+        egui::Button::new(trs(label))
+    };
+    ui.add_enabled(enabled, button).clicked()
+}
+
+/// Left-aligned footer row for dialogs with custom actions (wizard
+/// steps, Run / Export verbs…): wraps like the old hand-written rows and
+/// reports Escape so the caller can close.  The caller marks its main
+/// action with [`footer_button`]`(.., true, ..)`.
+pub fn footer_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> (R, bool) {
+    let escape = escape_pressed(ui);
+    let out = ui.horizontal_wrapped(add).inner;
+    (out, escape)
+}
+
+/// The design-dialog footer: `Apply → Close` (Apply primary, hidden for
+/// read-only Perform tools), Escape = Close.
+pub fn apply_close_footer(ui: &mut egui::Ui, show_apply: bool) -> FooterOutcome {
+    let (mut out, escape) = footer_row(ui, |ui| {
+        let mut out = FooterOutcome::default();
+        if show_apply && footer_button(ui, tr("Apply"), true, true) {
+            out.apply = true;
+        }
+        if footer_button(ui, tr("Close"), false, true) {
+            out.close = true;
+        }
+        out
+    });
+    out.close |= escape;
+    out
+}
+
+/// The modal-style footer: `OK → Apply → Cancel` (OK primary; OK/Apply
+/// hidden for read-only result views), Escape = Cancel.
+pub fn ok_apply_cancel_footer(ui: &mut egui::Ui, show_ok_apply: bool) -> FooterOutcome {
+    let (mut out, escape) = footer_row(ui, |ui| {
+        let mut out = FooterOutcome::default();
+        if show_ok_apply && footer_button(ui, tr("OK"), true, true) {
+            out.ok = true;
+        }
+        if show_ok_apply && footer_button(ui, tr("Apply"), false, true) {
+            out.apply = true;
+        }
+        if footer_button(ui, tr("Cancel"), false, true) {
+            out.cancel = true;
+        }
+        out
+    });
+    out.cancel |= escape;
+    out
+}
+
 // ── Theme ───────────────────────────────────────────────────────────────
 
 /// Opacity of disabled widgets per theme (egui's default is 0.5, which on
@@ -484,6 +817,31 @@ pub fn apply_theme(ctx: &egui::Context, dark: bool) {
     ctx.global_style_mut(|style| {
         style.spacing.item_spacing = egui::vec2(6.0, 4.0);
         style.spacing.button_padding = egui::vec2(6.0, 3.0);
+        // G2: install the typography ladder into the Style so native
+        // controls (buttons, DragValues, small buttons, headings) share
+        // the chrome scale instead of egui's defaults (Small 9 / Heading
+        // 18).  Body/Button were already 12.5 and Monospace 12.
+        use egui::{FontFamily, FontId, TextStyle};
+        style.text_styles.insert(
+            TextStyle::Heading,
+            FontId::new(TEXT_HEADER, FontFamily::Proportional),
+        );
+        style.text_styles.insert(
+            TextStyle::Body,
+            FontId::new(TEXT_BODY, FontFamily::Proportional),
+        );
+        style.text_styles.insert(
+            TextStyle::Button,
+            FontId::new(TEXT_BODY, FontFamily::Proportional),
+        );
+        style.text_styles.insert(
+            TextStyle::Small,
+            FontId::new(TEXT_SMALL, FontFamily::Proportional),
+        );
+        style.text_styles.insert(
+            TextStyle::Monospace,
+            FontId::new(TEXT_MONO, FontFamily::Monospace),
+        );
     });
 }
 
@@ -760,5 +1118,147 @@ mod tests {
             }));
             assert!(!clicked, "a freshly drawn header is not clicked");
         });
+    }
+
+    // ── Design language (G2) ────────────────────────────────────────────
+
+    /// Badge labels are the registry word family; colours are semantic
+    /// and theme-specific, and the ribbon dot shares the partial token.
+    #[test]
+    fn status_badge_labels_and_colours() {
+        use VerificationStatus::*;
+        assert_eq!(status_label(Verified), "verified");
+        assert_eq!(status_label(VerifiedSecondary), "verified (secondary)");
+        assert_eq!(status_label(Partial), "partial");
+        assert_eq!(status_label(Unverified), "unverified");
+        for dark in [true, false] {
+            assert_eq!(status_color(Partial, dark), partial_color(dark));
+            assert_eq!(status_color(Unverified, dark), unverified_color(dark));
+            assert_eq!(status_color(Verified, dark), verified_color(dark));
+            assert_eq!(status_color(VerifiedSecondary, dark), verified_color(dark));
+            assert_ne!(partial_color(dark), unverified_color(dark));
+            assert_ne!(partial_color(dark), verified_color(dark));
+        }
+        // Dark partial amber is the historical ribbon-dot colour.
+        assert_eq!(partial_color(true), STALE_C);
+        assert_ne!(partial_color(false), partial_color(true));
+    }
+
+    /// NG red keeps the historical dark value and darkens for light.
+    #[test]
+    fn ng_color_keeps_legacy_dark_value() {
+        assert_eq!(ng_color(true), egui::Color32::from_rgb(230, 80, 60));
+        assert_ne!(ng_color(false), ng_color(true));
+        assert!(luminance(ng_color(false)) < luminance(ng_color(true)));
+    }
+
+    /// The width ladder is ordered and the standard step is the former
+    /// 620 (the 640 dialogs joined it in G2).
+    #[test]
+    fn dialog_width_ladder_is_ordered() {
+        const _: () = assert!(DIALOG_WIDTH_NARROW < DIALOG_WIDTH_STANDARD);
+        const _: () = assert!(DIALOG_WIDTH_STANDARD < DIALOG_WIDTH_WIDE);
+        assert_eq!(DIALOG_WIDTH_STANDARD, 620.0);
+        assert_eq!(super::super::dock::DIALOG_MAX_WIDTH, DIALOG_WIDTH_WIDE);
+    }
+
+    /// `apply_theme` installs the typography ladder into the Style.
+    #[test]
+    fn apply_theme_installs_text_style_ladder() {
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, dark);
+            let style = ctx.global_style();
+            let size = |t: egui::TextStyle| style.text_styles[&t].size;
+            assert_eq!(size(egui::TextStyle::Heading), TEXT_HEADER);
+            assert_eq!(size(egui::TextStyle::Body), TEXT_BODY);
+            assert_eq!(size(egui::TextStyle::Button), TEXT_BODY);
+            assert_eq!(size(egui::TextStyle::Small), TEXT_SMALL);
+            assert_eq!(size(egui::TextStyle::Monospace), TEXT_MONO);
+        }
+    }
+
+    /// Footer: Escape dismisses (Close / Cancel), no click means no
+    /// outcome, and Enter does nothing (G3 owns Enter).
+    #[test]
+    fn footer_escape_dismisses_enter_does_not() {
+        let run = |key: Option<egui::Key>| {
+            let mut outcomes = (FooterOutcome::default(), FooterOutcome::default());
+            egui::__run_test_ctx(|ctx| {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(400.0, 200.0),
+                    )),
+                    ..Default::default()
+                };
+                if let Some(key) = key {
+                    input.events.push(egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                crate::ui::discard_output(ctx.run_ui(input, |root| {
+                    egui::CentralPanel::default().show(root, |ui| {
+                        outcomes.0 = apply_close_footer(ui, true);
+                        outcomes.1 = ok_apply_cancel_footer(ui, true);
+                    });
+                }));
+            });
+            outcomes
+        };
+        let (a, b) = run(None);
+        assert_eq!(a, FooterOutcome::default());
+        assert_eq!(b, FooterOutcome::default());
+        let (a, b) = run(Some(egui::Key::Escape));
+        assert!(a.close && !a.apply, "Escape = Close: {a:?}");
+        assert!(b.cancel && !b.ok && !b.apply, "Escape = Cancel: {b:?}");
+        let (a, b) = run(Some(egui::Key::Enter));
+        assert_eq!(a, FooterOutcome::default(), "Enter is not handled in G2");
+        assert_eq!(b, FooterOutcome::default(), "Enter is not handled in G2");
+    }
+
+    /// Badges, warning rows, reset and numeric helpers paint headlessly
+    /// in both themes without firing.
+    #[test]
+    fn design_language_widgets_paint_headlessly() {
+        for dark in [true, false] {
+            egui::__run_test_ctx(|ctx| {
+                apply_theme(ctx, dark);
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(620.0, 400.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut v = 1.5f64;
+                let mut clicked = false;
+                crate::ui::discard_output(ctx.run_ui(input, |root| {
+                    egui::CentralPanel::default().show(root, |ui| {
+                        for status in [
+                            VerificationStatus::Verified,
+                            VerificationStatus::VerifiedSecondary,
+                            VerificationStatus::Partial,
+                            VerificationStatus::Unverified,
+                        ] {
+                            status_badge(ui, status, Some("GB 50017-2017 Table 4.4.1"));
+                        }
+                        partial_badge(ui);
+                        provenance_badge(ui, None);
+                        warning_row(ui, "check the printed standard");
+                        clicked |= reset_button(ui, true);
+                        clicked |= reset_code_button(ui, false);
+                        num_row(ui, 140.0, "Kx", &mut v, 0.01);
+                        coeff_grid(ui, &[], vec![("k", &mut v)], "g2_test_grid", |_| "k factor");
+                    });
+                }));
+                assert!(!clicked);
+                assert_eq!(v, 1.5);
+            });
+        }
     }
 }

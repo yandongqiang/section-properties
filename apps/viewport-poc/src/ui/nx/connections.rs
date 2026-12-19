@@ -23,7 +23,7 @@ use viewport_poc::edit_model::EditModel;
 
 use super::super::theme;
 use super::p2::fmt_num;
-use super::steel_intl::{coeff_grid, reset, role_list};
+use super::steel_intl::role_list;
 use crate::ViewportApp;
 use viewport_poc::i18n::tr;
 use viewport_poc::i18n::trs;
@@ -180,14 +180,9 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
     }
     let tool = d.tool;
     let footer = |ui: &mut egui::Ui| {
-        ui.horizontal_wrapped(|ui| {
-            if tool != ConnTool::Perform && ui.button(tr("Apply")).clicked() {
-                apply = true;
-            }
-            if ui.button(tr("Close")).clicked() {
-                close = true;
-            }
-        });
+        let out = theme::apply_close_footer(ui, tool != ConnTool::Perform);
+        apply |= out.apply;
+        close |= out.close;
     };
     win.dockable(
         ctx,
@@ -199,7 +194,7 @@ pub fn show_windows(app: &mut ViewportApp, ctx: &egui::Context) {
         ctx,
         false,
         |ui| {
-            ui.set_max_width(620.0);
+            ui.set_max_width(theme::DIALOG_WIDTH_STANDARD);
             match d.tool {
                 ConnTool::Parameters => parameters_ui(ui, &mut d),
                 ConnTool::Definitions => definitions_ui(ui, &mut d, model, &sel_members),
@@ -290,7 +285,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut ConnDraft) {
                  connection detailing are not modelled.",
             )));
             let rows = GbConnCoefficients::provenance();
-            coeff_grid(
+            theme::coeff_grid(
                 ui,
                 &rows,
                 d.data.gb_coeff.fields_mut(),
@@ -309,7 +304,7 @@ fn parameters_ui(ui: &mut egui::Ui, d: &mut ConnDraft) {
                  modelled (partial).",
             )));
             let rows = AiscConnCoefficients::provenance();
-            coeff_grid(
+            theme::coeff_grid(
                 ui,
                 &rows,
                 d.data.aisc_coeff.fields_mut(),
@@ -471,7 +466,7 @@ fn definitions_ui(ui: &mut egui::Ui, d: &mut ConnDraft, model: &EditModel, sel: 
     let num_row = |ui: &mut egui::Ui, label: &str, v: &mut f64, dv: f64, note: &str| {
         theme::form_row(ui, lw, tr(label), |ui| {
             ui.add(egui::DragValue::new(v).speed(0.1).max_decimals(4));
-            if reset(ui, *v != dv) {
+            if theme::reset_code_button(ui, *v != dv) {
                 *v = dv;
             }
             if !note.is_empty() {
@@ -527,7 +522,7 @@ fn definitions_ui(ui: &mut egui::Ui, d: &mut ConnDraft, model: &EditModel, sel: 
                         .speed(1)
                         .range(1..=200),
                 );
-                if reset(ui, c.bolt_count != def.bolt_count) {
+                if theme::reset_code_button(ui, c.bolt_count != def.bolt_count) {
                     c.bolt_count = def.bolt_count;
                 }
             });
@@ -651,7 +646,7 @@ fn perform_ui(
                         ui.label(trs(rows.len().to_string()));
                         let t = egui::RichText::new(trs(ng.to_string()));
                         ui.label(trs(if ng > 0 {
-                            t.color(egui::Color32::from_rgb(230, 80, 60))
+                            t.color(theme::ng_color(ui.visuals().dark_mode))
                         } else {
                             t
                         }));
@@ -687,7 +682,7 @@ fn perform_ui(
                                 ui.label(trs(&m.governing_label));
                                 let t = egui::RichText::new(trs(format!("{:.3}", m.ratio)));
                                 ui.label(trs(if m.ratio > 1.0 {
-                                    t.color(egui::Color32::from_rgb(230, 80, 60))
+                                    t.color(theme::ng_color(ui.visuals().dark_mode))
                                 } else {
                                     t
                                 }));
@@ -698,7 +693,7 @@ fn perform_ui(
                         });
                 });
             for w in &r.warnings {
-                ui.label(theme::small(format!("⚠ {}", tr(w))));
+                theme::warning_row(ui, tr(w));
             }
         }
     }
