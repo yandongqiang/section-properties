@@ -331,6 +331,13 @@ pub struct LoadsData {
         skip_serializing_if = "crate::bridge_wizards::BridgeWizardData::is_default"
     )]
     pub bridge: crate::bridge_wizards::BridgeWizardData,
+    /// General wizard inputs (beam/column/arch/frame/truss/plate/shell
+    /// + placement, MODELING M3).  Additive: absent → defaults.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::wizards::GeneralWizardData::is_default"
+    )]
+    pub wizards: crate::wizards::GeneralWizardData,
     /// Precamber control + ordinate rows (round 2).
     #[serde(
         default,

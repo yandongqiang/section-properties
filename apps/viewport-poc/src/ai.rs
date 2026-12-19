@@ -1208,6 +1208,43 @@ pub enum AiCommand {
         #[serde(default)]
         copy_loads: Option<bool>,
     },
+    /// Move a grid line (MODELING M3 parametric drive): nodes within
+    /// `tolerance_m` (default 0.001) of the old position translate by
+    /// the same Δ unless `move_nodes` is false.  Addressed by
+    /// `grid_id` or exact `label`.  Radial grids are not driven.
+    MoveGrid {
+        #[serde(default)]
+        grid_id: Option<u32>,
+        #[serde(default)]
+        label: Option<String>,
+        position_m: f64,
+        #[serde(default)]
+        move_nodes: Option<bool>,
+        #[serde(default)]
+        tolerance_m: Option<f64>,
+    },
+    /// Set a storey height (MODELING M3): `mode` is `this_and_above`
+    /// (default; floor + everything above translates) or `floor_only`.
+    /// Addressed by `storey_id` or exact `name`.
+    SetStoreyHeight {
+        #[serde(default)]
+        storey_id: Option<u32>,
+        #[serde(default)]
+        name: Option<String>,
+        height_m: f64,
+        #[serde(default)]
+        mode: Option<String>,
+    },
+    /// Batch-copy a storey upward (MODELING M3): one new storey per
+    /// entry of `heights_m`, chained.  Addressed by `storey_id` or
+    /// exact `name`.
+    CopyStoreys {
+        #[serde(default)]
+        storey_id: Option<u32>,
+        #[serde(default)]
+        name: Option<String>,
+        heights_m: Vec<f64>,
+    },
     RunAnalysis {
         /// `static` (default, full main analysis) / `nonlinear`
         /// (material/contact nonlinear job).  Construction stages run
@@ -1256,6 +1293,9 @@ impl AiCommand {
             AiCommand::LinearArray { .. } => "linear_array",
             AiCommand::PolarArray { .. } => "polar_array",
             AiCommand::MirrorSelection { .. } => "mirror_selection",
+            AiCommand::MoveGrid { .. } => "move_grid",
+            AiCommand::SetStoreyHeight { .. } => "set_storey_height",
+            AiCommand::CopyStoreys { .. } => "copy_storeys",
             AiCommand::RunAnalysis { .. } => "run_analysis",
             AiCommand::QueryResults { .. } => "query_results",
             AiCommand::ModelSummary {} => "model_summary",
@@ -1375,6 +1415,16 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
             "copy_boundary",
             "copy_loads",
         ],
+        "move_grid" => &[
+            "op",
+            "grid_id",
+            "label",
+            "position_m",
+            "move_nodes",
+            "tolerance_m",
+        ],
+        "set_storey_height" => &["op", "storey_id", "name", "height_m", "mode"],
+        "copy_storeys" => &["op", "storey_id", "name", "heights_m"],
         "run_analysis" => &["op", "kind"],
         "query_results" => &["op", "kind", "ids", "top_n"],
         "model_summary" => &["op"],
@@ -1820,6 +1870,63 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
             }
             if let Some(o) = offset {
                 finite(*o, "offset", MAX_COORD)?;
+            }
+            Ok(())
+        }
+        AiCommand::MoveGrid {
+            grid_id,
+            label,
+            position_m,
+            tolerance_m,
+            ..
+        } => {
+            if grid_id.is_none() && label.is_none() {
+                return Err(tr("move_grid needs grid_id or label").to_string());
+            }
+            finite(*position_m, "position_m", MAX_COORD)?;
+            if let Some(t) = tolerance_m
+                && !(t.is_finite() && (0.0..=1.0).contains(t))
+            {
+                return Err(tr("tolerance_m must be within 0–1 m").to_string());
+            }
+            Ok(())
+        }
+        AiCommand::SetStoreyHeight {
+            storey_id,
+            name,
+            height_m,
+            mode,
+        } => {
+            if storey_id.is_none() && name.is_none() {
+                return Err(tr("set_storey_height needs storey_id or name").to_string());
+            }
+            if !(height_m.is_finite() && *height_m > 0.0 && *height_m <= 1000.0) {
+                return Err(tr("height_m must be within (0, 1000]").to_string());
+            }
+            match mode.as_deref() {
+                None | Some("this_and_above") | Some("floor_only") => Ok(()),
+                Some(other) => Err(trf!(
+                    "unknown set_storey_height mode \"{other}\" (this_and_above/floor_only)",
+                    "未知 set_storey_height 模式“{other}”（this_and_above/floor_only）"
+                )),
+            }
+        }
+        AiCommand::CopyStoreys {
+            storey_id,
+            name,
+            heights_m,
+        } => {
+            if storey_id.is_none() && name.is_none() {
+                return Err(tr("copy_storeys needs storey_id or name").to_string());
+            }
+            if heights_m.is_empty() || heights_m.len() > 200 {
+                return Err(tr("heights_m must list 1–200 storey heights").to_string());
+            }
+            if heights_m
+                .iter()
+                .any(|h| !(h.is_finite() && *h > 0.0 && *h <= 1000.0))
+            {
+                return Err(tr("every heights_m entry must be within (0, 1000]").to_string());
             }
             Ok(())
         }
@@ -2564,6 +2671,94 @@ pub fn apply_batch(
                     )
                 });
             }
+            AiCommand::MoveGrid {
+                grid_id,
+                label,
+                position_m,
+                move_nodes,
+                tolerance_m,
+            } => {
+                let gid = resolve_grid(&m, *grid_id, label.as_deref()).map_err(step)?;
+                let tol = tolerance_m.unwrap_or(crate::storey::DEFAULT_DRIVE_TOL);
+                let drive = move_nodes.unwrap_or(true);
+                let p = crate::storey::apply_grid_move(&mut m, gid, *position_m, tol, drive)
+                    .map_err(step)?;
+                lines.push(if p.kind == crate::storey::GridKind::Radial {
+                    trf!(
+                        "Move radial grid {} to {} degrees (nodes do not move, partial)",
+                        "移动放射轴线 {} 至 {}°（节点不移动，partial）",
+                        p.label,
+                        p.new_position
+                    )
+                } else if drive {
+                    trf!(
+                        "Move grid {} from {} to {} m: {} node(s) within {} m translate",
+                        "移动轴线 {}：{} → {} m，容差 {} m 内 {} 个节点平移",
+                        p.label,
+                        p.old_position,
+                        p.new_position,
+                        p.nodes.len(),
+                        tol
+                    )
+                } else {
+                    trf!(
+                        "Move grid {} from {} to {} m (axis only, nodes stay)",
+                        "移动轴线 {}：{} → {} m（仅轴线，节点不动）",
+                        p.label,
+                        p.old_position,
+                        p.new_position
+                    )
+                });
+            }
+            AiCommand::SetStoreyHeight {
+                storey_id,
+                name,
+                height_m,
+                mode,
+            } => {
+                let sid = resolve_storey(&m, *storey_id, name.as_deref()).map_err(step)?;
+                let mode = mode
+                    .as_deref()
+                    .and_then(crate::storey::StoreyDriveMode::parse)
+                    .unwrap_or_default();
+                let p = crate::storey::apply_storey_height(
+                    &mut m,
+                    sid,
+                    *height_m,
+                    mode,
+                    crate::storey::DEFAULT_DRIVE_TOL,
+                )
+                .map_err(step)?;
+                lines.push(trf!(
+                    "Set storey {} height to {} m ({}): {} node(s) move, {} storey definition(s) shift",
+                    "设置楼层 {} 层高为 {} m（{}）：{} 个节点移动，{} 个楼层定义调整",
+                    p.name,
+                    height_m,
+                    crate::i18n::trs(mode.label()),
+                    p.nodes.len(),
+                    p.shifted_storeys.len()
+                ));
+            }
+            AiCommand::CopyStoreys {
+                storey_id,
+                name,
+                heights_m,
+            } => {
+                let sid = resolve_storey(&m, *storey_id, name.as_deref()).map_err(step)?;
+                let rep = crate::storey::copy_storeys(&mut m, sid, heights_m).map_err(step)?;
+                lines.push(trf!(
+                    "Copy storeys: {} new storey(s) ({}), {} nodes, {} elements",
+                    "复制楼层：新建 {} 层（{}），{} 个节点，{} 个单元",
+                    rep.storeys.len(),
+                    rep.storeys
+                        .iter()
+                        .map(|c| format!("{} {} m", c.name, c.height))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    rep.total_nodes,
+                    rep.total_members
+                ));
+            }
             AiCommand::RunAnalysis { kind } => {
                 let kind = kind.as_deref().unwrap_or("static");
                 run_analysis = Some(kind.to_string());
@@ -2733,6 +2928,63 @@ fn resolve_combination(
                 "没有名为“{name}”的荷载组合"
             )
         })
+}
+
+/// Resolve a grid line by id or exact label (MODELING M3).
+fn resolve_grid(m: &EditModel, id: Option<u32>, label: Option<&str>) -> Result<u32, String> {
+    let grids = &m.loads().storey.grids;
+    if let Some(id) = id {
+        return if grids.iter().any(|g| g.id == id) {
+            Ok(id)
+        } else {
+            Err(trf!("grid line {id} does not exist", "轴线 {id} 不存在"))
+        };
+    }
+    let label = label.unwrap_or_default().trim();
+    let hits: Vec<u32> = grids
+        .iter()
+        .filter(|g| g.label == label)
+        .map(|g| g.id)
+        .collect();
+    match hits.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(trf!(
+            "no grid line labelled \"{label}\"",
+            "没有名为“{label}”的轴线"
+        )),
+        _ => Err(trf!(
+            "grid label \"{label}\" is ambiguous ({} lines); use grid_id",
+            "轴线名“{label}”不唯一（{} 条），请用 grid_id",
+            hits.len()
+        )),
+    }
+}
+
+/// Resolve a storey by id or exact name (MODELING M3).
+fn resolve_storey(m: &EditModel, id: Option<u32>, name: Option<&str>) -> Result<u32, String> {
+    let storeys = &m.loads().storey.storeys;
+    if let Some(id) = id {
+        return if storeys.iter().any(|s| s.id == id) {
+            Ok(id)
+        } else {
+            Err(trf!("storey {id} does not exist", "楼层 {id} 不存在"))
+        };
+    }
+    let name = name.unwrap_or_default().trim();
+    let hits: Vec<u32> = storeys
+        .iter()
+        .filter(|s| s.name == name)
+        .map(|s| s.id)
+        .collect();
+    match hits.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(trf!("no storey named \"{name}\"", "没有名为“{name}”的楼层")),
+        _ => Err(trf!(
+            "storey name \"{name}\" is ambiguous ({} storeys); use storey_id",
+            "楼层名“{name}”不唯一（{} 个），请用 storey_id",
+            hits.len()
+        )),
+    }
 }
 
 /// Apply one `set_analysis` command; returns the preview line.
@@ -3200,6 +3452,31 @@ pub fn model_summary(model: &EditModel) -> String {
             nl.steps,
             model.loads().stage.stages.len()
         ));
+    }
+    {
+        let d = &model.loads().storey;
+        if d.grids.is_empty() {
+            out.push_str("grid lines: none defined\n");
+        } else {
+            out.push_str("grid lines (id: label kind position):\n");
+            for g in d.grids.iter().take(100) {
+                out.push_str(&format!(
+                    "  {}: {} {:?} {:.3}\n",
+                    g.id, g.label, g.kind, g.position
+                ));
+            }
+        }
+        if d.storeys.is_empty() {
+            out.push_str("storeys: none defined\n");
+        } else {
+            out.push_str("storeys (id: name, base elevation m, height m):\n");
+            for st in d.sorted_storeys().into_iter().take(100) {
+                out.push_str(&format!(
+                    "  {}: {}, {:.3}, {:.3}\n",
+                    st.id, st.name, st.elevation, st.height
+                ));
+            }
+        }
     }
     out.push_str(&format!(
         "loads in active case: {} nodal, {} distributed, {} point\n",
@@ -3675,6 +3952,9 @@ Commands (\"op\" plus fields; no other fields are allowed):\n\
 - linear_array {{elements?: [ids/refs], plates?: [ids], nodes?: [ids/refs], dx, dy, dz, count, copy_boundary?, copy_loads?}} (count copies at k·spacing metres)\n\
 - polar_array {{elements?, plates?, nodes?, center?: [x,y,z], axis?: [x,y,z] (default +Z), angle_deg (step), count, copy_boundary?, copy_loads?}}\n\
 - mirror_selection {{elements?, plates?, nodes?, plane: \"xy\"|\"xz\"|\"yz\", offset? (m along normal), keep_original? (default true), copy_boundary?, copy_loads?}}\n\
+- move_grid {{grid_id? or label?, position_m, move_nodes? (default true), tolerance_m? (default 0.001)}} (parametric drive: nodes on the old axis translate; radial grids not driven)\n\
+- set_storey_height {{storey_id? or name?, height_m, mode?: \"this_and_above\" (default) | \"floor_only\"}}\n\
+- copy_storeys {{storey_id? or name?, heights_m: [one height per new storey, chained upward]}}\n\
 - run_analysis {{kind?: \"static\" (default full analysis incl. modal/buckling/p_delta/stages when configured) | \"nonlinear\"}}\n\
 - query_results {{kind: \"displacements\"|\"reactions\"|\"forces\"|\"design_ratios\"|\"digest\", ids?, top_n?}} (digest = structured summary with NG list)\n\
 - model_summary {{}}\n\
@@ -4181,6 +4461,79 @@ mod tests {
         .is_err());
         let prompt = system_prompt();
         for needle in ["linear_array", "polar_array", "mirror_selection"] {
+            assert!(prompt.contains(needle), "{needle}");
+        }
+    }
+
+    #[test]
+    fn parametric_commands_move_grid_storey_copy() {
+        // MODELING M3 on the storey demo (grids 1..6, storeys F1..F3).
+        let model = crate::storey::storey_demo();
+        let summary = model_summary(&model);
+        assert!(summary.contains("grid lines"), "{summary}");
+        assert!(summary.contains("F3"), "{summary}");
+        let batch = parse_batch_json(
+            r#"{"commands":[
+                {"op":"move_grid","label":"2","position_m":7.5},
+                {"op":"set_storey_height","name":"F1","height_m":4.2},
+                {"op":"copy_storeys","storey_id":3,"heights_m":[3.6,4.2]}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(batch.has_mutations());
+        let (m, out) = apply_batch(&model, &batch).unwrap();
+        assert!(out.changed);
+        assert_eq!(out.lines.len(), 3);
+        let d = &m.loads().storey;
+        assert_eq!(d.grids[1].position, 7.5);
+        assert_eq!(
+            m.nodes()
+                .iter()
+                .filter(|n| (n.x - 7.5).abs() < 1e-9)
+                .count(),
+            12 + 6,
+            "12 driven + 6 copied above"
+        );
+        assert!((d.storey(1).unwrap().height - 4.2).abs() < 1e-12);
+        assert_eq!(d.storeys.len(), 5);
+        // Atomic rejection: unknown label / bad mode / empty heights /
+        // unknown field / missing address.
+        for bad in [
+            r#"{"commands":[{"op":"move_grid","label":"ZZ","position_m":1}]}"#,
+            r#"{"commands":[{"op":"move_grid","position_m":1}]}"#,
+            r#"{"commands":[{"op":"move_grid","grid_id":2,"position_m":1,"tolerance_m":5}]}"#,
+            r#"{"commands":[{"op":"set_storey_height","name":"F1","height_m":4,"mode":"all"}]}"#,
+            r#"{"commands":[{"op":"set_storey_height","name":"F1","height_m":0}]}"#,
+            r#"{"commands":[{"op":"copy_storeys","name":"F3","heights_m":[]}]}"#,
+            r#"{"commands":[{"op":"copy_storeys","name":"F9","heights_m":[3.6]}]}"#,
+            r#"{"commands":[{"op":"copy_storeys","name":"F3","heights_m":[3.6],"color":"red"}]}"#,
+        ] {
+            let rejected = match parse_batch_json(bad) {
+                Ok(b) => apply_batch(&model, &b).is_err(),
+                Err(_) => true,
+            };
+            assert!(rejected, "{bad}");
+        }
+        // floor_only mode + axis-only move.
+        let batch = parse_batch_json(
+            r#"{"commands":[
+                {"op":"move_grid","grid_id":2,"position_m":9,"move_nodes":false},
+                {"op":"set_storey_height","storey_id":1,"height_m":5,"mode":"floor_only"}
+            ]}"#,
+        )
+        .unwrap();
+        let (m2, _) = apply_batch(&model, &batch).unwrap();
+        assert_eq!(m2.loads().storey.grids[1].position, 9.0);
+        assert_eq!(
+            m2.nodes()
+                .iter()
+                .filter(|n| (n.x - 6.0).abs() < 1e-9)
+                .count(),
+            12
+        );
+        assert!((m2.loads().storey.storey(2).unwrap().elevation - 3.6).abs() < 1e-12);
+        let prompt = system_prompt();
+        for needle in ["move_grid", "set_storey_height", "copy_storeys"] {
             assert!(prompt.contains(needle), "{needle}");
         }
     }

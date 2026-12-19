@@ -605,6 +605,34 @@ impl StoreyData {
             .collect()
     }
 
+    /// Storey of a plate: a horizontal plate at a floor level belongs
+    /// to the storey below that floor (its slab), otherwise the band
+    /// of its centroid.  Used by the M3 rule selector.
+    pub fn plate_storey_of(&self, model: &EditModel, plate: u32) -> Option<u32> {
+        let p = model.plates().plate(plate)?;
+        let zs: Vec<f64> = p
+            .nodes
+            .iter()
+            .filter_map(|n| model.node(NodeId(*n)).map(|n| n.z))
+            .collect();
+        if zs.is_empty() {
+            return None;
+        }
+        let (lo, hi) = (
+            zs.iter().copied().fold(f64::MAX, f64::min),
+            zs.iter().copied().fold(f64::MIN, f64::max),
+        );
+        if hi - lo < 0.01
+            && let Some(s) = self
+                .storeys
+                .iter()
+                .find(|s| (s.floor_z() - lo).abs() < 0.01)
+        {
+            return Some(s.id);
+        }
+        self.storey_at_z(zs.iter().sum::<f64>() / zs.len() as f64)
+    }
+
     /// Floor-level nodes of a storey (z at the floor level, or manually
     /// assigned to the storey) — the diaphragm / drift node set.
     pub fn floor_nodes(&self, model: &EditModel, storey: u32) -> Vec<u32> {
@@ -1133,6 +1161,460 @@ pub fn generate_grids(
     out
 }
 
+// ── Parametric drive (MODELING M3, lightweight) ─────────────────────────
+//
+// Changing a grid position or a storey height / elevation can carry the
+// model with it.  There is deliberately **no persistent node↔axis
+// binding**: nodes within `tol` of the old axis position translate by
+// the same Δ, so they land on the new axis and the next change captures
+// them again — equivalent in practice, and the project format does not
+// grow a binding table (yan decision 2026-12-19).  Radial grids are not
+// driven (partial: snap only, as before).  Every operation returns a
+// preview first (node ids that will move) so the GUI / AI layer can
+// show the count before confirming; the caller wraps the apply in one
+// undo step.
+
+/// Default tolerance (m) for capturing nodes on a grid line / floor
+/// level when driving.  A GUI default (editable, resettable,
+/// persisted in the app settings), not a code value.
+pub const DEFAULT_DRIVE_TOL: f64 = 0.001;
+
+/// How a storey height / elevation change carries the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum StoreyDriveMode {
+    /// This storey and everything above translate together (default):
+    /// a height change moves the floor level and all storeys above by
+    /// Δ, an elevation change moves the whole band and above by Δ.
+    /// Storey assignment (elevation bands) is preserved exactly.
+    #[default]
+    ThisAndAbove,
+    /// Only this storey: a height change moves just the floor-level
+    /// nodes, an elevation change just the band nodes; storeys above
+    /// keep their definitions (a gap / overlap can result, and band
+    /// assignment may change — the preview says so).
+    FloorOnly,
+}
+
+impl StoreyDriveMode {
+    pub const ALL: [StoreyDriveMode; 2] =
+        [StoreyDriveMode::ThisAndAbove, StoreyDriveMode::FloorOnly];
+    pub const fn label(self) -> &'static str {
+        match self {
+            StoreyDriveMode::ThisAndAbove => "This storey and above translate together",
+            StoreyDriveMode::FloorOnly => "This storey only (floor / band nodes)",
+        }
+    }
+    /// AI / settings string form.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            StoreyDriveMode::ThisAndAbove => "this_and_above",
+            StoreyDriveMode::FloorOnly => "floor_only",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "this_and_above" => Some(StoreyDriveMode::ThisAndAbove),
+            "floor_only" => Some(StoreyDriveMode::FloorOnly),
+            _ => None,
+        }
+    }
+}
+
+/// Persisted parametric-drive preferences (app settings, additive).
+/// Every value is a GUI default: editable in the dialogs, resettable,
+/// and absent from older settings files means the defaults below.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ParamPrefs {
+    /// Node-capture tolerance for grid / storey drive (m).
+    #[serde(default = "default_drive_tol")]
+    pub drive_tol: f64,
+    /// Move nodes with a grid-line position change (the Define Grid
+    /// checkbox; unchecking edits the axis only).
+    #[serde(default = "default_true")]
+    pub move_nodes_with_grid: bool,
+    /// Storey height / elevation drive mode.
+    #[serde(default)]
+    pub storey_mode: StoreyDriveMode,
+}
+
+fn default_drive_tol() -> f64 {
+    DEFAULT_DRIVE_TOL
+}
+fn default_true() -> bool {
+    true
+}
+
+impl Default for ParamPrefs {
+    fn default() -> Self {
+        ParamPrefs {
+            drive_tol: DEFAULT_DRIVE_TOL,
+            move_nodes_with_grid: true,
+            storey_mode: StoreyDriveMode::default(),
+        }
+    }
+}
+
+impl ParamPrefs {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    /// Clamp out-of-range values from a hand-edited settings file.
+    pub fn sanitized(mut self) -> Self {
+        if !(self.drive_tol.is_finite() && (0.0..=1.0).contains(&self.drive_tol)) {
+            self.drive_tol = DEFAULT_DRIVE_TOL;
+        }
+        self
+    }
+}
+
+fn check_drive_tol(tol: f64) -> Result<(), String> {
+    if tol.is_finite() && (0.0..=10.0).contains(&tol) {
+        Ok(())
+    } else {
+        Err(trf!(
+            "drive tolerance must be within 0–10 m",
+            "驱动容差必须在 0–10 m 内"
+        ))
+    }
+}
+
+/// Preview of a grid-line move: the nodes within tolerance of the old
+/// position that would translate by `delta`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridMovePreview {
+    pub grid_id: u32,
+    pub label: String,
+    pub kind: GridKind,
+    pub old_position: f64,
+    pub new_position: f64,
+    pub delta: f64,
+    /// Nodes that would move (empty for radial grids — not driven).
+    pub nodes: Vec<u32>,
+}
+
+/// Nodes within `tol` of a grid line (X: |x−pos|, Y: |y−pos|, radial:
+/// arc distance at the node radius).  Shared by drive + rule select.
+pub fn nodes_on_grid(model: &EditModel, grid: &GridLine, tol: f64) -> Vec<u32> {
+    let tol = tol.max(0.0);
+    model
+        .nodes()
+        .iter()
+        .filter(|n| match grid.kind {
+            GridKind::X => (n.x - grid.position).abs() <= tol,
+            GridKind::Y => (n.y - grid.position).abs() <= tol,
+            GridKind::Radial => {
+                let r = n.x.hypot(n.y);
+                if r < 1e-9 {
+                    return false;
+                }
+                let ang = n.y.atan2(n.x).to_degrees();
+                let mut d = (ang - grid.position).rem_euclid(360.0);
+                if d > 180.0 {
+                    d = 360.0 - d;
+                }
+                d.to_radians() * r <= tol
+            }
+        })
+        .map(|n| n.id.0)
+        .collect()
+}
+
+/// Preview moving grid line `grid_id` to `new_position` (m; degrees
+/// for radial).  Does not mutate the model.
+pub fn grid_move_preview(
+    model: &EditModel,
+    grid_id: u32,
+    new_position: f64,
+    tol: f64,
+) -> Result<GridMovePreview, String> {
+    check_drive_tol(tol)?;
+    if !new_position.is_finite() {
+        return Err(trf!("grid position must be finite", "轴线位置必须为有限值"));
+    }
+    let data = &model.loads().storey;
+    let g = data.grids.iter().find(|g| g.id == grid_id).ok_or_else(|| {
+        trf!(
+            "grid line {grid_id} does not exist",
+            "轴线 {grid_id} 不存在"
+        )
+    })?;
+    // Radial axes are not driven (partial): the angle edits, nodes stay.
+    let nodes = if g.kind == GridKind::Radial {
+        Vec::new()
+    } else {
+        nodes_on_grid(model, g, tol)
+    };
+    Ok(GridMovePreview {
+        grid_id,
+        label: g.label.clone(),
+        kind: g.kind,
+        old_position: g.position,
+        new_position,
+        delta: new_position - g.position,
+        nodes,
+    })
+}
+
+/// Move a grid line, optionally translating the captured nodes by the
+/// same Δ (one undo step via the caller).  Returns the preview that
+/// was applied.  `move_nodes = false` edits the axis only.
+pub fn apply_grid_move(
+    model: &mut EditModel,
+    grid_id: u32,
+    new_position: f64,
+    tol: f64,
+    move_nodes: bool,
+) -> Result<GridMovePreview, String> {
+    let preview = grid_move_preview(model, grid_id, new_position, tol)?;
+    if move_nodes && preview.delta != 0.0 {
+        for &nid in &preview.nodes {
+            let n = model
+                .node(NodeId(nid))
+                .cloned()
+                .ok_or_else(|| trf!("node {nid} does not exist", "节点 {nid} 不存在"))?;
+            let (x, y) = match preview.kind {
+                GridKind::X => (n.x + preview.delta, n.y),
+                GridKind::Y => (n.x, n.y + preview.delta),
+                GridKind::Radial => (n.x, n.y),
+            };
+            model
+                .update_node(NodeId(nid), x, y, n.z)
+                .map_err(|e| e.message())?;
+        }
+    }
+    model
+        .edit_loads(|l| {
+            if let Some(g) = l.storey.grids.iter_mut().find(|g| g.id == grid_id) {
+                g.position = new_position;
+            }
+        })
+        .map_err(|e| e.message())?;
+    Ok(preview)
+}
+
+/// Preview of a storey elevation / height change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoreyChangePreview {
+    pub storey_id: u32,
+    pub name: String,
+    pub delta_elevation: f64,
+    pub delta_height: f64,
+    pub mode: StoreyDriveMode,
+    /// Nodes that would translate (each by its own Δz; see
+    /// [`apply_storey_change`]).
+    pub nodes: Vec<u32>,
+    /// Storey definitions that would change (this one, plus the ones
+    /// above in `ThisAndAbove` mode).
+    pub shifted_storeys: Vec<u32>,
+}
+
+/// Per-node Δz for a storey change, or `None` when the node stays.
+/// Band-interior nodes follow an elevation change only; floor-level
+/// and above nodes follow elevation + height.
+fn storey_node_delta(
+    z: f64,
+    s: &StoreyDef,
+    d_elev: f64,
+    d_height: f64,
+    mode: StoreyDriveMode,
+    tol: f64,
+) -> Option<f64> {
+    let floor = s.floor_z();
+    let dz = match mode {
+        StoreyDriveMode::ThisAndAbove => {
+            if z >= floor - tol {
+                d_elev + d_height
+            } else if z >= s.elevation - tol {
+                d_elev
+            } else {
+                0.0
+            }
+        }
+        StoreyDriveMode::FloorOnly => {
+            if (z - floor).abs() <= tol {
+                d_elev + d_height
+            } else if z >= s.elevation - tol && z < floor - tol {
+                d_elev
+            } else {
+                0.0
+            }
+        }
+    };
+    (dz != 0.0).then_some(dz)
+}
+
+/// Preview changing a storey's elevation by `delta_elevation` and its
+/// height by `delta_height` (either may be zero).  Does not mutate.
+pub fn storey_change_preview(
+    model: &EditModel,
+    storey_id: u32,
+    delta_elevation: f64,
+    delta_height: f64,
+    mode: StoreyDriveMode,
+    tol: f64,
+) -> Result<StoreyChangePreview, String> {
+    check_drive_tol(tol)?;
+    if !delta_elevation.is_finite() || !delta_height.is_finite() {
+        return Err(trf!(
+            "storey elevation / height change must be finite",
+            "楼层标高/层高改变量必须为有限值"
+        ));
+    }
+    let data = &model.loads().storey;
+    let s = data.storey(storey_id).cloned().ok_or_else(|| {
+        trf!(
+            "storey {storey_id} does not exist",
+            "楼层 {storey_id} 不存在"
+        )
+    })?;
+    if s.height + delta_height <= 0.0 {
+        return Err(trf!(
+            "storey {}: height must stay positive",
+            "楼层 {}：层高必须保持为正",
+            s.name
+        ));
+    }
+    let nodes: Vec<u32> = model
+        .nodes()
+        .iter()
+        .filter(|n| storey_node_delta(n.z, &s, delta_elevation, delta_height, mode, tol).is_some())
+        .map(|n| n.id.0)
+        .collect();
+    let mut shifted_storeys = vec![storey_id];
+    if mode == StoreyDriveMode::ThisAndAbove && delta_elevation + delta_height != 0.0 {
+        for o in &data.storeys {
+            if o.id != storey_id && o.elevation >= s.floor_z() - 1e-9 {
+                shifted_storeys.push(o.id);
+            }
+        }
+    }
+    Ok(StoreyChangePreview {
+        storey_id,
+        name: s.name,
+        delta_elevation,
+        delta_height,
+        mode,
+        nodes,
+        shifted_storeys,
+    })
+}
+
+/// Apply a storey elevation / height change, carrying nodes, the
+/// definitions above (in `ThisAndAbove` mode) and floor-load panel
+/// elevations with it (one undo step via the caller).  Returns the
+/// preview that was applied.  Geometric (tolerance) capture only:
+/// manually overridden nodes away from the band do not move (partial).
+pub fn apply_storey_change(
+    model: &mut EditModel,
+    storey_id: u32,
+    delta_elevation: f64,
+    delta_height: f64,
+    mode: StoreyDriveMode,
+    tol: f64,
+) -> Result<StoreyChangePreview, String> {
+    let preview =
+        storey_change_preview(model, storey_id, delta_elevation, delta_height, mode, tol)?;
+    let s = model
+        .loads()
+        .storey
+        .storey(storey_id)
+        .cloned()
+        .expect("preview checked the storey");
+    let floor = s.floor_z();
+    for &nid in &preview.nodes {
+        let n = model
+            .node(NodeId(nid))
+            .cloned()
+            .ok_or_else(|| trf!("node {nid} does not exist", "节点 {nid} 不存在"))?;
+        let dz =
+            storey_node_delta(n.z, &s, delta_elevation, delta_height, mode, tol).unwrap_or(0.0);
+        model
+            .update_node(NodeId(nid), n.x, n.y, n.z + dz)
+            .map_err(|e| e.message())?;
+    }
+    let total = delta_elevation + delta_height;
+    let shifted: Vec<u32> = preview.shifted_storeys.clone();
+    model
+        .edit_loads(|l| {
+            let d = &mut l.storey;
+            for o in &mut d.storeys {
+                if o.id == storey_id {
+                    o.elevation += delta_elevation;
+                    o.height += delta_height;
+                } else if shifted.contains(&o.id) {
+                    o.elevation += total;
+                }
+            }
+            // Floor panels ride with their storey; free panels ride
+            // with the floor level they sit on.
+            for f in &mut d.floor_loads {
+                let ride = match f.storey {
+                    Some(sid) => shifted.contains(&sid),
+                    None => match mode {
+                        StoreyDriveMode::ThisAndAbove => f.z >= floor - tol,
+                        StoreyDriveMode::FloorOnly => (f.z - floor).abs() <= tol,
+                    },
+                };
+                if ride {
+                    f.z += total;
+                }
+            }
+        })
+        .map_err(|e| e.message())?;
+    Ok(preview)
+}
+
+/// Set a storey's height (absolute), driving the model per `mode`.
+pub fn apply_storey_height(
+    model: &mut EditModel,
+    storey_id: u32,
+    new_height: f64,
+    mode: StoreyDriveMode,
+    tol: f64,
+) -> Result<StoreyChangePreview, String> {
+    let s = model
+        .loads()
+        .storey
+        .storey(storey_id)
+        .cloned()
+        .ok_or_else(|| {
+            trf!(
+                "storey {storey_id} does not exist",
+                "楼层 {storey_id} 不存在"
+            )
+        })?;
+    apply_storey_change(model, storey_id, 0.0, new_height - s.height, mode, tol)
+}
+
+/// Set a storey's base elevation (absolute), driving per `mode`.
+pub fn apply_storey_elevation(
+    model: &mut EditModel,
+    storey_id: u32,
+    new_elevation: f64,
+    mode: StoreyDriveMode,
+    tol: f64,
+) -> Result<StoreyChangePreview, String> {
+    let s = model
+        .loads()
+        .storey
+        .storey(storey_id)
+        .cloned()
+        .ok_or_else(|| {
+            trf!(
+                "storey {storey_id} does not exist",
+                "楼层 {storey_id} 不存在"
+            )
+        })?;
+    apply_storey_change(
+        model,
+        storey_id,
+        new_elevation - s.elevation,
+        0.0,
+        mode,
+        tol,
+    )
+}
+
 // ── Storey table ─────────────────────────────────────────────────────────
 
 /// One row of the storey table.
@@ -1567,6 +2049,19 @@ pub fn bom_csv(rows: &[BomRow]) -> String {
 /// this in one undo step.  Partial: boundary links, stage groups and
 /// design assignments of copied members are not duplicated.
 pub fn copy_storey(model: &mut EditModel, storey_id: u32) -> Result<(u32, usize, usize), String> {
+    copy_storey_with_height(model, storey_id, None)
+}
+
+/// [`copy_storey`] with an explicit height for the new storey
+/// (MODELING M3 batch copy): band-interior nodes scale proportionally
+/// (`z' = floor + (z − elevation) · new_height / height`), so columns
+/// take the new height and mid-band nodes keep their relative level.
+/// `None` keeps the source height (the original behaviour).
+pub fn copy_storey_with_height(
+    model: &mut EditModel,
+    storey_id: u32,
+    new_height: Option<f64>,
+) -> Result<(u32, usize, usize), String> {
     let data = model.loads().storey.clone();
     let s = data.storey(storey_id).cloned().ok_or_else(|| {
         trf!(
@@ -1574,7 +2069,15 @@ pub fn copy_storey(model: &mut EditModel, storey_id: u32) -> Result<(u32, usize,
             "楼层 {storey_id} 不存在"
         )
     })?;
-    let dz = s.height;
+    let new_height = new_height.unwrap_or(s.height);
+    if !new_height.is_finite() || new_height <= 0.0 {
+        return Err(trf!(
+            "copied storey height must be positive",
+            "复制楼层的层高必须为正"
+        ));
+    }
+    let scale = new_height / s.height;
+    let map_z = |z: f64| s.floor_z() + (z - s.elevation) * scale;
     // Nodes of the storey band plus its floor nodes (the copy's base is
     // the source floor).
     let mut src_nodes: Vec<u32> = data.nodes_of_storey(model, storey_id);
@@ -1603,7 +2106,7 @@ pub fn copy_storey(model: &mut EditModel, storey_id: u32) -> Result<(u32, usize,
     for &nid in &to_copy {
         let n = model.node(NodeId(nid)).unwrap().clone();
         let new = model
-            .add_node(n.x, n.y, n.z + dz)
+            .add_node(n.x, n.y, map_z(n.z))
             .map_err(|e| e.message())?;
         map.insert(nid, new);
         n_copied += 1;
@@ -1622,7 +2125,7 @@ pub fn copy_storey(model: &mut EditModel, storey_id: u32) -> Result<(u32, usize,
             .cloned()
             .ok_or_else(|| trf!("node {nid} does not exist", "节点 {nid} 不存在"))?;
         // Reuse an existing node at the floor position if present.
-        let fz = n.z + dz;
+        let fz = map_z(n.z);
         if let Some(ex) = model.nodes().iter().find(|x| {
             (x.x - n.x).abs() < 1e-9 && (x.y - n.y).abs() < 1e-9 && (x.z - fz).abs() < 1e-9
         }) {
@@ -1732,7 +2235,7 @@ pub fn copy_storey(model: &mut EditModel, storey_id: u32) -> Result<(u32, usize,
                 id: new_storey_id,
                 name: format!("{} (copy)", s.name),
                 elevation: s.floor_z(),
-                height: s.height,
+                height: new_height,
                 rigid_diaphragm: s.rigid_diaphragm,
             });
             let panels: Vec<FloorLoadAssign> = d
@@ -1744,7 +2247,7 @@ pub fn copy_storey(model: &mut EditModel, storey_id: u32) -> Result<(u32, usize,
             for mut f in panels {
                 f.id = d.next_floor_load_id();
                 f.storey = Some(new_storey_id);
-                f.z += dz;
+                f.z = map_z(f.z);
                 d.floor_loads.push(f);
             }
             for (old, new) in &member_map {
@@ -1776,6 +2279,106 @@ pub fn copy_storey(model: &mut EditModel, storey_id: u32) -> Result<(u32, usize,
         })
         .map_err(|e| e.message())?;
     Ok((new_storey_id, n_copied, member_map.len()))
+}
+
+/// Largest batch-copy height list accepted (GUI / AI guard).
+pub const MAX_BATCH_STOREYS: usize = 200;
+
+/// One storey created by [`copy_storeys`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopiedStorey {
+    pub id: u32,
+    pub name: String,
+    pub elevation: f64,
+    pub height: f64,
+    pub nodes: usize,
+    pub members: usize,
+}
+
+/// Summary of a batch storey copy.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CopyStoreysReport {
+    pub storeys: Vec<CopiedStorey>,
+    pub total_nodes: usize,
+    pub total_members: usize,
+}
+
+/// Batch-copy a storey upward (MODELING M3): one new storey per entry
+/// of `heights` (the list length is the count — parse the GUI text
+/// with [`crate::wizards::parse_lengths`]), chained so each copy
+/// becomes the next source and takes its listed height.  The whole
+/// batch is one undo step via the caller; on error the model may be
+/// partly copied, so callers that need atomicity work on a clone
+/// (the GUI and the AI dry-run both do).  New storeys are named
+/// `"<source> (copy k)"`.
+pub fn copy_storeys(
+    model: &mut EditModel,
+    source_id: u32,
+    heights: &[f64],
+) -> Result<CopyStoreysReport, String> {
+    if heights.is_empty() {
+        return Err(trf!(
+            "batch copy needs at least one height",
+            "批量复制至少需要一个层高"
+        ));
+    }
+    if heights.len() > MAX_BATCH_STOREYS {
+        return Err(trf!(
+            "batch copy is limited to {} storeys",
+            "批量复制最多 {} 层",
+            MAX_BATCH_STOREYS
+        ));
+    }
+    for h in heights {
+        if !h.is_finite() || *h <= 0.0 || *h > 1000.0 {
+            return Err(trf!(
+                "copied storey heights must be within (0, 1000] m",
+                "复制楼层的层高必须在 (0, 1000] m 内"
+            ));
+        }
+    }
+    let base_name = model
+        .loads()
+        .storey
+        .storey(source_id)
+        .map(|s| s.name.clone())
+        .ok_or_else(|| {
+            trf!(
+                "storey {source_id} does not exist",
+                "楼层 {source_id} 不存在"
+            )
+        })?;
+    let mut report = CopyStoreysReport::default();
+    let mut source = source_id;
+    for (k, &h) in heights.iter().enumerate() {
+        let (id, nodes, members) = copy_storey_with_height(model, source, Some(h))?;
+        let name = format!("{base_name} (copy {})", k + 1);
+        let elevation = model
+            .loads()
+            .storey
+            .storey(id)
+            .map(|s| s.elevation)
+            .unwrap_or(0.0);
+        model
+            .edit_loads(|l| {
+                if let Some(s) = l.storey.storeys.iter_mut().find(|s| s.id == id) {
+                    s.name = name.clone();
+                }
+            })
+            .map_err(|e| e.message())?;
+        report.total_nodes += nodes;
+        report.total_members += members;
+        report.storeys.push(CopiedStorey {
+            id,
+            name,
+            elevation,
+            height: h,
+            nodes,
+            members,
+        });
+        source = id;
+    }
+    Ok(report)
 }
 
 /// Generate alternate-span (checkerboard) live-load pattern cases:

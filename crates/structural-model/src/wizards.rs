@@ -926,6 +926,42 @@ impl Default for PlaceOptions {
     }
 }
 
+/// Persisted general-wizard inputs (MODELING M3): all seven wizards
+/// (beam / column / arch / frame / truss / plate / shell) plus the
+/// placement options, stored additively in the project file like
+/// `BridgeWizardData` — absent in older files means defaults, and
+/// reopening a wizard refills the last generated parameters.
+/// Regeneration is explicit merge / replace via [`PlaceOptions`];
+/// previously generated entities are **not** tracked (partial: no
+/// entity-source marking, yan decision 2026-12-19).  Material /
+/// section picks are not persisted (their ids can dangle across
+/// models); the GUI clears them before saving.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GeneralWizardData {
+    #[serde(default)]
+    pub beam: BeamInput,
+    #[serde(default)]
+    pub column: ColumnInput,
+    #[serde(default)]
+    pub arch: ArchInput,
+    #[serde(default)]
+    pub frame: FrameInput,
+    #[serde(default)]
+    pub truss: TrussInput,
+    #[serde(default)]
+    pub plate: PlateInput,
+    #[serde(default)]
+    pub shell: ShellInput,
+    #[serde(default)]
+    pub place: PlaceOptions,
+}
+
+impl GeneralWizardData {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Result of [`place`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaceReport {
@@ -1539,5 +1575,50 @@ mod tests {
         );
         assert!((uy - 0.3024).abs() / 0.3024 < 0.02, "uy {uy}");
         assert_eq!(r.shell_results.len(), 256);
+    }
+
+    #[test]
+    fn general_wizard_data_persistence() {
+        // MODELING M3: all seven inputs + placement round-trip through
+        // the project file; older files without the field get defaults.
+        let mut m = EditModel::new();
+        let mut data = GeneralWizardData::default();
+        assert!(data.is_default());
+        data.beam.spans = vec![12.0, 18.0];
+        data.column.heights = vec![4.2, 3.6];
+        data.arch.span = 55.0;
+        data.frame.x_bays = vec![7.5, 7.5];
+        data.frame.z_bays = vec![6.0];
+        data.truss.panels = 10;
+        data.plate.nx = 12;
+        data.shell.radius = 30.0;
+        data.place.origin = [1.0, 2.0, 3.0];
+        data.place.replace = true;
+        assert!(!data.is_default());
+        m.edit_loads(|l| l.wizards = data.clone()).unwrap();
+        let json = crate::persistence::serialize_project(&m).unwrap();
+        assert!(json.contains("\"wizards\""));
+        let m2 = crate::persistence::deserialize_project(&json).unwrap();
+        assert_eq!(m2.loads().wizards, data);
+        // Old file: strip the field, defaults come back.
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        if let Some(loads) = v
+            .get_mut("model")
+            .and_then(|x| x.get_mut("loads"))
+            .and_then(|l| l.as_object_mut())
+        {
+            loads.remove("wizards");
+        }
+        let m3 = crate::persistence::deserialize_project(&v.to_string()).unwrap();
+        assert!(m3.loads().wizards.is_default());
+        // Default data is skipped on write (byte-compatible old files).
+        let json4 = crate::persistence::serialize_project(&EditModel::new()).unwrap();
+        assert!(!json4.contains("\"wizards\""));
+        // Partial object (future fields) still loads.
+        let partial: GeneralWizardData =
+            serde_json::from_str(r#"{"beam":{"spans":[9.0],"div_per_span":2,"support_start":"Fixed","support_mid":"Roller","support_end":"Roller"}}"#)
+                .unwrap();
+        assert_eq!(partial.beam.spans, vec![9.0]);
+        assert_eq!(partial.truss, TrussInput::default());
     }
 }

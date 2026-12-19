@@ -194,6 +194,10 @@ fn edit_menu(app: &mut ViewportApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                     format!("{}\u{2026}", trs(Sl::ByPlane.label())),
                 ),
                 (
+                    Command::Select(Sl::ByRule),
+                    format!("{}\u{2026}", trs(Sl::ByRule.label())),
+                ),
+                (
                     Command::BatchModify,
                     format!("{}\u{2026}", trs("Batch Modify")),
                 ),

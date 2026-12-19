@@ -104,6 +104,7 @@ fn opens_dialog(cmd: Command) -> bool {
                 super::nx::select::SelectTool::ById
                     | super::nx::select::SelectTool::ByProperty
                     | super::nx::select::SelectTool::ByPlane
+                    | super::nx::select::SelectTool::ByRule
             )
             | Command::Capture(_)
             | Command::Bridge(_)
