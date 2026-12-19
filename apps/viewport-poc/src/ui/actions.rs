@@ -2492,6 +2492,16 @@ impl ViewportApp {
             if ctx.input(|i| i.key_pressed(egui::Key::P) && !i.modifiers.any()) {
                 self.start_draw(super::draw::DrawTool::Plate);
             }
+            // MODELING M2: Ctrl+D = Linear Array, Shift+M = Mirror
+            // Selection (open the operation window on the selection).
+            if ctx.input(|i| i.key_pressed(egui::Key::D) && i.modifiers.ctrl) {
+                self.open_model_op(super::nx::p2::ModelOp::LinearArray);
+            }
+            if ctx
+                .input(|i| i.key_pressed(egui::Key::M) && i.modifiers.shift && !i.modifiers.command)
+            {
+                self.open_model_op(super::nx::p2::ModelOp::MirrorSelection);
+            }
             // Snap & views round: Z = Zoom Window, Shift+Z = Previous View
             // (F9 = snap is handled with the snap dialogs).
             if ctx

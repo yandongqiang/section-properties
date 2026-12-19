@@ -1526,6 +1526,8 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             super::nx::snapview::viewport_overlay(app, &response, rect, &painter, &pal);
             // M1: work plane / rubber band / readout + modeling panel.
             super::draw::viewport_overlay(app, rect, &painter, &pal);
+            // M2: ghost preview of array / mirror / transform copies.
+            super::nx::p2::viewport_overlay(app, rect, &painter, &pal);
             // The modeling panel needs &mut app (scene is borrowed
             // here); main.rs draws it after the dock from the stored
             // viewport rect.

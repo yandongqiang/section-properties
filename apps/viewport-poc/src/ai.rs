@@ -62,8 +62,8 @@ use serde::{Deserialize, Serialize};
 use structural_analysis::FrameAnalysisResult3D;
 use structural_model::dynamics::{BucklingControl, BucklingTerm};
 use structural_model::edit_model::{
-    ComboTerm, EditModel, LoadCaseId, MemberId, MemberPointLoad3D, MemberUniformLoad3D,
-    NodalLoadSpec, NodeId, SupportSpec,
+    ComboTerm, CopyOptions, EditModel, EditSelection, LoadCaseId, MemberId, MemberPointLoad3D,
+    MemberUniformLoad3D, NodalLoadSpec, NodeId, SupportSpec, TransformMode, TransformSpec,
 };
 use structural_model::properties::{MaterialId, SectionId};
 
@@ -1148,6 +1148,66 @@ pub enum AiCommand {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Linear array of elements / plates / nodes (MODELING M2):
+    /// `count` copies at k·(dx, dy, dz) metres.
+    LinearArray {
+        #[serde(default)]
+        elements: Vec<ElemRef>,
+        #[serde(default)]
+        plates: Vec<u32>,
+        #[serde(default)]
+        nodes: Vec<NodeRef>,
+        dx: f64,
+        dy: f64,
+        dz: f64,
+        count: u32,
+        #[serde(default)]
+        copy_boundary: Option<bool>,
+        #[serde(default)]
+        copy_loads: Option<bool>,
+    },
+    /// Polar array about an axis (MODELING M2): `count` copies at
+    /// k·`angle_deg` (step angle).
+    PolarArray {
+        #[serde(default)]
+        elements: Vec<ElemRef>,
+        #[serde(default)]
+        plates: Vec<u32>,
+        #[serde(default)]
+        nodes: Vec<NodeRef>,
+        /// Axis point [x, y, z] m (default origin).
+        #[serde(default)]
+        center: Option<[f64; 3]>,
+        /// Axis direction [x, y, z] (default +Z).
+        #[serde(default)]
+        axis: Option<[f64; 3]>,
+        angle_deg: f64,
+        count: u32,
+        #[serde(default)]
+        copy_boundary: Option<bool>,
+        #[serde(default)]
+        copy_loads: Option<bool>,
+    },
+    /// Mirror elements / plates / nodes in an XY / XZ / YZ plane at
+    /// `offset` m along its normal (MODELING M2).  `keep_original`
+    /// defaults to true (copy); false moves.
+    MirrorSelection {
+        #[serde(default)]
+        elements: Vec<ElemRef>,
+        #[serde(default)]
+        plates: Vec<u32>,
+        #[serde(default)]
+        nodes: Vec<NodeRef>,
+        plane: String,
+        #[serde(default)]
+        offset: Option<f64>,
+        #[serde(default)]
+        keep_original: Option<bool>,
+        #[serde(default)]
+        copy_boundary: Option<bool>,
+        #[serde(default)]
+        copy_loads: Option<bool>,
+    },
     RunAnalysis {
         /// `static` (default, full main analysis) / `nonlinear`
         /// (material/contact nonlinear job).  Construction stages run
@@ -1193,6 +1253,9 @@ impl AiCommand {
             AiCommand::CreateCombination { .. } => "create_combination",
             AiCommand::ModifyCombination { .. } => "modify_combination",
             AiCommand::DeleteCombination { .. } => "delete_combination",
+            AiCommand::LinearArray { .. } => "linear_array",
+            AiCommand::PolarArray { .. } => "polar_array",
+            AiCommand::MirrorSelection { .. } => "mirror_selection",
             AiCommand::RunAnalysis { .. } => "run_analysis",
             AiCommand::QueryResults { .. } => "query_results",
             AiCommand::ModelSummary {} => "model_summary",
@@ -1277,6 +1340,41 @@ fn allowed_fields(op: &str) -> Option<&'static [&'static str]> {
         "create_combination" => &["op", "name", "terms", "ref"],
         "modify_combination" => &["op", "combination_id", "name", "new_name", "terms"],
         "delete_combination" => &["op", "combination_id", "name"],
+        "linear_array" => &[
+            "op",
+            "elements",
+            "plates",
+            "nodes",
+            "dx",
+            "dy",
+            "dz",
+            "count",
+            "copy_boundary",
+            "copy_loads",
+        ],
+        "polar_array" => &[
+            "op",
+            "elements",
+            "plates",
+            "nodes",
+            "center",
+            "axis",
+            "angle_deg",
+            "count",
+            "copy_boundary",
+            "copy_loads",
+        ],
+        "mirror_selection" => &[
+            "op",
+            "elements",
+            "plates",
+            "nodes",
+            "plane",
+            "offset",
+            "keep_original",
+            "copy_boundary",
+            "copy_loads",
+        ],
         "run_analysis" => &["op", "kind"],
         "query_results" => &["op", "kind", "ids", "top_n"],
         "model_summary" => &["op"],
@@ -1659,6 +1757,72 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
             }
             Ok(())
         }
+        AiCommand::LinearArray {
+            elements,
+            plates,
+            nodes,
+            dx,
+            dy,
+            dz,
+            count,
+            ..
+        } => {
+            check_array_selection(elements.len(), plates.len(), nodes.len())?;
+            for (v, n) in [(dx, "dx"), (dy, "dy"), (dz, "dz")] {
+                finite(*v, n, MAX_COORD)?;
+            }
+            if *dx == 0.0 && *dy == 0.0 && *dz == 0.0 {
+                return Err(tr("linear_array spacing must be non-zero").to_string());
+            }
+            check_array_count(*count)
+        }
+        AiCommand::PolarArray {
+            elements,
+            plates,
+            nodes,
+            center,
+            axis,
+            angle_deg,
+            count,
+            ..
+        } => {
+            check_array_selection(elements.len(), plates.len(), nodes.len())?;
+            if !angle_deg.is_finite() || *angle_deg == 0.0 || angle_deg.abs() > 3600.0 {
+                return Err(tr("angle_deg must be non-zero within ±3600").to_string());
+            }
+            for v in center.iter().flatten().chain(axis.iter().flatten()) {
+                finite(*v, "center/axis", MAX_COORD)?;
+            }
+            if let Some(a) = axis
+                && a.iter().all(|c| *c == 0.0)
+            {
+                return Err(tr("axis must be non-zero").to_string());
+            }
+            check_array_count(*count)
+        }
+        AiCommand::MirrorSelection {
+            elements,
+            plates,
+            nodes,
+            plane,
+            offset,
+            ..
+        } => {
+            check_array_selection(elements.len(), plates.len(), nodes.len())?;
+            match plane.as_str() {
+                "xy" | "xz" | "yz" => {}
+                other => {
+                    return Err(trf!(
+                        "unknown mirror plane \"{other}\" (xy/xz/yz)",
+                        "未知镜像平面“{other}”（xy/xz/yz）"
+                    ));
+                }
+            }
+            if let Some(o) = offset {
+                finite(*o, "offset", MAX_COORD)?;
+            }
+            Ok(())
+        }
         AiCommand::RunAnalysis { kind } => match kind.as_deref() {
             None | Some("static") | Some("nonlinear") => Ok(()),
             Some(other) => Err(trf!(
@@ -1668,6 +1832,20 @@ fn validate_command_shape(cmd: &AiCommand) -> Result<(), String> {
         },
         AiCommand::ModelSummary {} => Ok(()),
     }
+}
+
+fn check_array_selection(elements: usize, plates: usize, nodes: usize) -> Result<(), String> {
+    if elements + plates + nodes == 0 {
+        return Err(tr("array / mirror needs elements, plates and/or nodes").to_string());
+    }
+    check_id_list(elements + plates + nodes)
+}
+
+fn check_array_count(count: u32) -> Result<(), String> {
+    if count == 0 || count > 100 {
+        return Err(tr("count must be within 1–100").to_string());
+    }
+    Ok(())
 }
 
 fn check_combo_name(name: &str) -> Result<(), String> {
@@ -2290,6 +2468,102 @@ pub fn apply_batch(
                     label
                 ));
             }
+            AiCommand::LinearArray {
+                elements,
+                plates,
+                nodes,
+                dx,
+                dy,
+                dz,
+                count,
+                copy_boundary,
+                copy_loads,
+            } => {
+                let sel =
+                    resolve_array_selection(&m, &elem_refs, &node_refs, elements, plates, nodes)
+                        .map_err(step)?;
+                let out = m
+                    .transform_selection(
+                        &sel,
+                        &TransformSpec::Translate {
+                            delta: [*dx, *dy, *dz],
+                        },
+                        TransformMode::Copy { times: *count },
+                        array_copy_options(*copy_boundary, *copy_loads),
+                    )
+                    .map_err(|e| step(e.message()))?;
+                lines.push(array_line("Linear array", "线性阵列", &out));
+            }
+            AiCommand::PolarArray {
+                elements,
+                plates,
+                nodes,
+                center,
+                axis,
+                angle_deg,
+                count,
+                copy_boundary,
+                copy_loads,
+            } => {
+                let sel =
+                    resolve_array_selection(&m, &elem_refs, &node_refs, elements, plates, nodes)
+                        .map_err(step)?;
+                let out = m
+                    .transform_selection(
+                        &sel,
+                        &TransformSpec::Rotate {
+                            center: center.unwrap_or([0.0; 3]),
+                            axis: axis.unwrap_or([0.0, 0.0, 1.0]),
+                            angle_deg: *angle_deg,
+                        },
+                        TransformMode::Copy { times: *count },
+                        array_copy_options(*copy_boundary, *copy_loads),
+                    )
+                    .map_err(|e| step(e.message()))?;
+                lines.push(array_line("Polar array", "极坐标阵列", &out));
+            }
+            AiCommand::MirrorSelection {
+                elements,
+                plates,
+                nodes,
+                plane,
+                offset,
+                keep_original,
+                copy_boundary,
+                copy_loads,
+            } => {
+                let sel =
+                    resolve_array_selection(&m, &elem_refs, &node_refs, elements, plates, nodes)
+                        .map_err(step)?;
+                let o = offset.unwrap_or(0.0);
+                let (point, normal) = match plane.as_str() {
+                    "xz" => ([0.0, o, 0.0], [0.0, 1.0, 0.0]),
+                    "yz" => ([o, 0.0, 0.0], [1.0, 0.0, 0.0]),
+                    _ => ([0.0, 0.0, o], [0.0, 0.0, 1.0]),
+                };
+                let keep = keep_original.unwrap_or(true);
+                let out = m
+                    .transform_selection(
+                        &sel,
+                        &TransformSpec::Mirror { point, normal },
+                        if keep {
+                            TransformMode::Copy { times: 1 }
+                        } else {
+                            TransformMode::Move
+                        },
+                        array_copy_options(*copy_boundary, *copy_loads),
+                    )
+                    .map_err(|e| step(e.message()))?;
+                lines.push(if keep {
+                    array_line("Mirror selection", "镜像选择集", &out)
+                } else {
+                    trf!(
+                        "Mirror selection (original moved): {} entit(ies)",
+                        "镜像选择集（原实体已移动）：{} 个实体",
+                        sel.total()
+                    )
+                });
+            }
             AiCommand::RunAnalysis { kind } => {
                 let kind = kind.as_deref().unwrap_or("static");
                 run_analysis = Some(kind.to_string());
@@ -2331,6 +2605,80 @@ pub fn apply_batch(
             changed,
         },
     ))
+}
+
+fn array_copy_options(boundary: Option<bool>, loads: Option<bool>) -> CopyOptions {
+    CopyOptions {
+        boundary: boundary.unwrap_or(true),
+        loads: loads.unwrap_or(true),
+        ..Default::default()
+    }
+}
+
+fn array_line(en: &str, zh: &str, out: &structural_model::edit_model::TransformOutcome) -> String {
+    let label = if crate::i18n::is_zh() { zh } else { en };
+    trf!(
+        "{label}: created {a} node(s), {b} element(s), {c} plate(s); {d} duplicate(s) skipped",
+        "{label}：新建 {a} 个节点、{b} 个单元、{c} 个板；跳过 {d} 个重复",
+        label = label,
+        a = out.nodes.len(),
+        b = out.members.len(),
+        c = out.plates.len(),
+        d = out.skipped_duplicates
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_array_selection(
+    m: &EditModel,
+    elem_refs: &HashMap<String, MemberId>,
+    node_refs: &HashMap<String, NodeId>,
+    elements: &[ElemRef],
+    plates: &[u32],
+    nodes: &[NodeRef],
+) -> Result<EditSelection, String> {
+    let mut sel = EditSelection::default();
+    for e in elements {
+        sel.members.push(match e {
+            ElemRef::Id(id) => {
+                if m.member(MemberId(*id)).is_some() {
+                    MemberId(*id)
+                } else {
+                    return Err(trf!("element {} does not exist", "单元 {} 不存在", id));
+                }
+            }
+            ElemRef::Ref(name) => elem_refs.get(name).copied().ok_or_else(|| {
+                trf!(
+                    "unknown element ref \"{name}\" (define it with create_beam ref first)",
+                    "未知单元引用“{name}”（请先用 create_beam 的 ref 定义）"
+                )
+            })?,
+        });
+    }
+    for &id in plates {
+        if m.plates().plate(id).is_none() {
+            return Err(trf!("plate {} does not exist", "板单元 {} 不存在", id));
+        }
+        sel.plates.push(id);
+    }
+    for n in nodes {
+        sel.nodes.push(match n {
+            NodeRef::Id(id) => {
+                if m.node(NodeId(*id)).is_some() {
+                    NodeId(*id)
+                } else {
+                    return Err(trf!("node {} does not exist", "节点 {} 不存在", id));
+                }
+            }
+            NodeRef::Ref(name) => node_refs.get(name).copied().ok_or_else(|| {
+                trf!(
+                    "unknown node ref \"{name}\" (define it with create_node ref first)",
+                    "未知节点引用“{name}”（请先用 create_node 的 ref 定义）"
+                )
+            })?,
+        });
+    }
+    Ok(sel)
 }
 
 fn resolve_terms(m: &EditModel, terms: &[ComboTermIn]) -> Result<Vec<ComboTerm>, String> {
@@ -3324,6 +3672,9 @@ Commands (\"op\" plus fields; no other fields are allowed):\n\
 - create_combination {{name, terms: [{{case_id, factor}}], ref?}}\n\
 - modify_combination {{combination_id? or name?, new_name?, terms?}}\n\
 - delete_combination {{combination_id? or name?}}\n\
+- linear_array {{elements?: [ids/refs], plates?: [ids], nodes?: [ids/refs], dx, dy, dz, count, copy_boundary?, copy_loads?}} (count copies at k·spacing metres)\n\
+- polar_array {{elements?, plates?, nodes?, center?: [x,y,z], axis?: [x,y,z] (default +Z), angle_deg (step), count, copy_boundary?, copy_loads?}}\n\
+- mirror_selection {{elements?, plates?, nodes?, plane: \"xy\"|\"xz\"|\"yz\", offset? (m along normal), keep_original? (default true), copy_boundary?, copy_loads?}}\n\
 - run_analysis {{kind?: \"static\" (default full analysis incl. modal/buckling/p_delta/stages when configured) | \"nonlinear\"}}\n\
 - query_results {{kind: \"displacements\"|\"reactions\"|\"forces\"|\"design_ratios\"|\"digest\", ids?, top_n?}} (digest = structured summary with NG list)\n\
 - model_summary {{}}\n\
@@ -3787,6 +4138,51 @@ mod tests {
         assert!(msg.contains("Model summary"));
         assert!(msg.contains("hello?"));
         assert_eq!(user_message(None, false, "hello?"), "hello?");
+    }
+
+    #[test]
+    fn array_and_mirror_commands() {
+        let model = fixture_model(); // members 0,1; supports on node 0,3
+        let batch = parse_batch_json(
+            r#"{"commands":[
+                {"op":"linear_array","elements":[0,1],"dx":0,"dy":0,"dz":3,"count":2},
+                {"op":"mirror_selection","elements":[0],"plane":"yz","offset":3},
+                {"op":"polar_array","elements":[1],"angle_deg":90,"count":1,"copy_loads":false}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(batch.has_mutations());
+        let (m, out) = apply_batch(&model, &batch).unwrap();
+        assert!(out.changed);
+        assert_eq!(out.lines.len(), 3);
+        // 2 + 2*2 (array) + 1 (mirror; beam 0 mirrored x:0..6 -> 6..0
+        // coincides with itself, skipped) + 1 (polar) = 6 or 7.
+        assert!(m.members().len() >= 6, "{}", m.members().len());
+        // Strict validation: unknown plane / zero spacing / bad count.
+        assert!(
+            parse_batch_json(
+                r#"{"commands":[{"op":"mirror_selection","elements":[0],"plane":"ab"}]}"#
+            )
+            .is_err()
+        );
+        assert!(parse_batch_json(
+            r#"{"commands":[{"op":"linear_array","elements":[0],"dx":0,"dy":0,"dz":0,"count":1}]}"#
+        )
+        .is_err());
+        assert!(
+            parse_batch_json(
+                r#"{"commands":[{"op":"polar_array","elements":[0],"angle_deg":90,"count":0}]}"#
+            )
+            .is_err()
+        );
+        assert!(parse_batch_json(
+            r#"{"commands":[{"op":"linear_array","elements":[0],"dx":1,"dy":0,"dz":0,"count":1,"color":"red"}]}"#
+        )
+        .is_err());
+        let prompt = system_prompt();
+        for needle in ["linear_array", "polar_array", "mirror_selection"] {
+            assert!(prompt.contains(needle), "{needle}");
+        }
     }
 
     #[test]

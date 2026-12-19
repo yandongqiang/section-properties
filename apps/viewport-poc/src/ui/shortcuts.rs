@@ -203,6 +203,20 @@ pub const BINDINGS: &[Binding] = &[
         "modeling.draw_plate",
     ),
     bc(
+        "Ctrl+D",
+        Scope::Global,
+        "linear array",
+        "线性阵列",
+        "node_element.linear_array",
+    ),
+    bc(
+        "Shift+M",
+        Scope::Global,
+        "mirror selection",
+        "镜像选择集",
+        "node_element.mirror_selection",
+    ),
+    bc(
         "F9",
         Scope::Global,
         "toggle snap",
@@ -458,7 +472,7 @@ mod tests {
                 x.scope
             );
         }
-        assert!(manual.contains("306"), "manual command count updated");
+        assert!(manual.contains("312"), "manual command count updated");
     }
 
     #[test]

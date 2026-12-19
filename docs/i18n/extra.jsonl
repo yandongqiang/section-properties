@@ -351,3 +351,40 @@
 {"en": "extra (not a Civil NX command); P, polygon clicks closed by first point / Enter / right-click, default thickness/material; over 4 vertices fan-triangulated, concave outlines not ear-clipped", "zh": "额外命令（非 Civil NX 命令）；P，多边形点击以首点/Enter/右键闭合，默认板厚/材料；超过 4 顶点扇形三角化，凹轮廓未做耳切"}
 {"en": "node / element end-point / mid-point / work-plane axis / point-grid / storey grid-line snap for viewport point picking and M1 direct modeling on an XY/XZ/YZ work plane; status-bar toggles, F9, capture radius editable; Line Grid Snap not implemented; defaults partial", "zh": "节点/单元端点/中点/工作平面轴线/点网格/楼层轴网线捕捉，用于视口拾点与 M1 在 XY/XZ/YZ 工作平面直接建模；状态栏开关、F9、捕获半径可调；线网格捕捉未实现；默认值 partial"}
 {"en": "Selection mode", "zh": "选择模式"}
+{"en": "Linear Array", "zh": "线性阵列"}
+{"en": "Polar Array", "zh": "极坐标阵列"}
+{"en": "Mirror Selection", "zh": "镜像选择集"}
+{"en": "Transform Selection", "zh": "变换选择集"}
+{"en": "Split Element at Ratio", "zh": "按比例分割单元"}
+{"en": "Extend / Trim Element", "zh": "延伸 / 修剪单元"}
+{"en": "Copy options", "zh": "复制选项"}
+{"en": "Number of copies", "zh": "复制数量"}
+{"en": "Keep original (copy)", "zh": "保留原实体（复制）"}
+{"en": "Delete original (move)", "zh": "删除原实体（移动）"}
+{"en": "Total angle", "zh": "总角度"}
+{"en": "Transform", "zh": "变换"}
+{"en": "Split by", "zh": "分割方式"}
+{"en": "Distance from i", "zh": "距 i 端距离"}
+{"en": "Node i end", "zh": "i 端"}
+{"en": "Node j end", "zh": "j 端"}
+{"en": "Target", "zh": "目标"}
+{"en": "Distance", "zh": "距离"}
+{"en": "Point", "zh": "点"}
+{"en": "Target element", "zh": "目标单元"}
+{"en": "Collinearity tolerance (°)", "zh": "共线容差 (°)"}
+{"en": "Select nodes, elements, plates or solids first", "zh": "请先选择节点、单元、板或实体"}
+{"en": "On: angle is the total, divided by the number of copies. Off: angle is the step between copies.", "zh": "开：角度为总角度，按复制数量均分。关：角度为相邻复制的步距角。"}
+{"en": "Copied nodes this close to an existing node reuse it, so arrays connect.", "zh": "复制节点与已有节点距离在此容差内时复用该节点，阵列因此与原模型连接。"}
+{"en": "Positive extends outward, negative trims inward.", "zh": "正值向外延伸，负值向内修剪。"}
+{"en": "0 = strict. Chains whose direction change is within the tolerance merge and straighten.", "zh": "0 = 严格。方向变化在容差内的链合并并拉直。"}
+{"en": "extra (not a Civil NX command); MODELING M2: copy the mixed selection (nodes / elements / plates / solids) at equal spacing, Ctrl+D, ghost preview + dry-run counts, property / boundary / load carry-over options, coincident-node reuse tolerance", "zh": "额外命令（非 Civil NX 命令）；MODELING M2：等间距复制混合选择集（节点/单元/板/实体），Ctrl+D，幽灵预览 + 干运行计数，属性/边界/荷载携带选项，重合节点复用容差"}
+{"en": "extra (not a Civil NX command); MODELING M2: rotate-copy the mixed selection about an axis, step or total angle, ghost preview, carry-over options as Linear Array", "zh": "额外命令（非 Civil NX 命令）；MODELING M2：绕轴旋转复制混合选择集，步距角或总角度，幽灵预览，携带选项同线性阵列"}
+{"en": "extra (not a Civil NX command); MODELING M2: mirror the mixed selection in an XY / XZ / YZ plane + offset, keep or delete original, Shift+M, plate winding / solid connectivity corrected, member local qz sign flipped; oblique-plane support pattern and global pressure direction partial", "zh": "额外命令（非 Civil NX 命令）；MODELING M2：在 XY/XZ/YZ 平面 + 偏移镜像混合选择集，保留或删除原实体，Shift+M，板绕向/实体连接已修正，杆件局部 qz 变号；斜平面支承模式与全局压力方向 partial"}
+{"en": "extra (not a Civil NX command); MODELING M2: move / rotate / scale the whole mixed selection in one undo step, optionally as copies", "zh": "额外命令（非 Civil NX 命令）；MODELING M2：一步撤销内移动/旋转/缩放整个混合选择集，可选复制"}
+{"en": "extra (not a Civil NX command); MODELING M2: split at a length ratio or a distance from node i, loads and releases carried over", "zh": "额外命令（非 Civil NX 命令）；MODELING M2：按长度比例或距 i 端距离分割，荷载与释放随之传递"}
+{"en": "extra (not a Civil NX command); MODELING M2: move one end along the axis by distance, to a plane, to a projected point or to another element axis; the old end node is not dragged", "zh": "额外命令（非 Civil NX 命令）；MODELING M2：沿轴按距离、至平面、至投影点或至另一单元轴移动一端；原端节点不被拖动"}
+{"en": "linear_array spacing must be non-zero", "zh": "linear_array 间距不能为零"}
+{"en": "angle_deg must be non-zero within ±3600", "zh": "angle_deg 必须非零且在 ±3600 内"}
+{"en": "axis must be non-zero", "zh": "axis 不能为零向量"}
+{"en": "array / mirror needs elements, plates and/or nodes", "zh": "阵列/镜像需要 elements、plates 和/或 nodes"}
+{"en": "count must be within 1–100", "zh": "count 必须在 1–100 内"}

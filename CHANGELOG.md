@@ -11,6 +11,21 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+- MODELING M2 编辑操作：Ribbon Node/Element › Edit 对混合选择集
+  （节点 + 杆件 + 板 + 实体）统一操作——线性阵列（Ctrl+D）、
+  极坐标阵列（步距角/总角度）、镜像选择集（Shift+M，XY/XZ/YZ
+  平面 + 偏移，保留/删除原实体，板绕向与实体连接修正、杆件
+  局部 qz 变号）、变换选择集（移动/旋转/缩放，可复制）、
+  按比例/距 i 端距离分割单元、延伸/修剪单元（距离/平面/
+  投影点/另一单元轴，原端节点不拖动）、合并单元共线容差
+  （°，默认 0 严格）。对话框虚线幽灵预览 + 干运行预览计数，
+  Apply 一步撤销；复制选项属性/边界/荷载分别开关、重合容差
+  可调、默认值可重置（partial）。AI 新增 linear_array /
+  polar_array / mirror_selection 指令（预览确认不变）。命令
+  306 → 312，注册表 131/236/164 → 135/238/164（537）。
+  partial：斜平面镜像支承模式与全局压力方向、延伸至单元取
+  轴线最近点不分割对方。Windows/HiDPI/IME 真机未测。
+
 - MODELING M1 视口直接建模：建模/选择模式切换（M + Ribbon
   Node/Element › Direct Modeling + 命令面板，状态栏模式按钮、
   十字光标、底部帮助行；经典菜单冻结）；绘制节点（N）、绘制梁
