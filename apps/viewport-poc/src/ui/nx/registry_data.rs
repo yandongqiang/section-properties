@@ -231,7 +231,7 @@ pub const TABS: &[NxTab] = &[
                             done("Grids", C::ToggleGrid).note("ground grid"),
                             part("Define Grid", C::Storey(Sy::DefineGrid), 9, "named X/Y grid lines with labels + spacing generator, radial rays (snap only, partial); point picking snaps to grid lines"),
                             part("Storeys", C::Storey(Sy::Storeys), 9, "extra (not a Civil NX command): storey definitions (base elevation, height, rigid diaphragm), auto assignment by elevation band + manual override, storey table (mass, stiffness estimate, drift/shear), copy storey, storey selection; seismic drift levels use defined storeys"),
-                            done("Snap", C::SnapView(Sv::SnapSettings)).note("node / element mid-point / point-grid snap for viewport point picking (create nodes / elements, rotate / scale points, UCS points, plane-select nodes, wizard insertion point); status-bar toggles, F9; Line Grid Snap not implemented; defaults partial"),
+                            done("Snap", C::SnapView(Sv::SnapSettings)).note("node / element end-point / mid-point / work-plane axis / point-grid / storey grid-line snap for viewport point picking and M1 direct modeling on an XY/XZ/YZ work plane; status-bar toggles, F9, capture radius editable; Line Grid Snap not implemented; defaults partial"),
                         ],
                     ),
                     panel(
@@ -362,6 +362,15 @@ pub const TABS: &[NxTab] = &[
             mode(
                 "",
                 &[
+                    panel(
+                        "Direct Modeling",
+                        &[
+                            done("Modeling / Selection Mode", C::ModelingMode).note("extra (not a Civil NX command); M toggles modeling vs selection mode, crosshair + status/panel feedback, Esc cancels then exits"),
+                            done("Draw Node", C::Draw(Dr::Node)).note("extra (not a Civil NX command); N, left-click places a node on the XY/XZ/YZ work plane with snap, coordinate box for exact points, one undo step each"),
+                            part("Draw Beam", C::Draw(Dr::Beam), 9, "extra (not a Civil NX command); B, two clicks + continuous chain, rubber band with length/angle readout, default section/material assigned on create; no divisions / eccentric / cable types, mid-point snap does not split the member"),
+                            part("Draw Plate", C::Draw(Dr::Plate), 9, "extra (not a Civil NX command); P, polygon clicks closed by first point / Enter / right-click, default thickness/material; over 4 vertices fan-triangulated, concave outlines not ear-clipped"),
+                        ],
+                    ),
                     panel(
                         "General",
                         &[

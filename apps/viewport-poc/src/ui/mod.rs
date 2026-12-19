@@ -21,6 +21,7 @@ pub mod diagnostics;
 pub mod diagrams;
 pub mod dialogs;
 pub mod dock;
+pub mod draw;
 pub mod fonts;
 pub mod frametime;
 pub mod gl_renderer;

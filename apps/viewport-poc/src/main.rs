@@ -278,6 +278,10 @@ struct ViewportApp {
     results_view: ui::nx::results_view::ResultsViewUi,
     /// Persisted snap settings (`AppSettings::snap`).
     snap_prefs: structural_model::snap::SnapPrefs,
+    /// Direct modeling (M1): modeling/selection mode, draw tool,
+    /// in-progress chain / polygon, work plane + defaults (persisted
+    /// in `AppSettings::draw`).
+    draw: ui::draw::DrawUi,
     /// Capture / deformation animation (tail round H).
     capture: ui::nx::capture::CaptureUi,
     /// Bridge wizards + precamber (roadmap round 2).
@@ -644,6 +648,12 @@ impl eframe::App for ViewportApp {
 
         // ── Boundary quick-add popup (floats over the viewport) ─────────
         ui::viewport::show_boundary_popup(self, ctx);
+
+        // ── M1 modeling panel (floats at the viewport's top-left) ──
+        if let Some((vp_rect, _)) = self.capture.viewport {
+            // A throwaway Ui on the root: the panel is an egui::Area.
+            ui::draw::show_panel(self, root, vp_rect);
+        }
 
         // ── Command Palette (Phase 159-A; modal overlay, Ctrl+Shift+P) ───
         ui::palette::show(self, ctx);
@@ -1191,6 +1201,8 @@ fn main() -> eframe::Result {
             ui::nx::tables::apply_demo(&mut app);
             #[cfg(debug_assertions)]
             ui::ai::apply_demo(&mut app);
+            #[cfg(debug_assertions)]
+            ui::draw::apply_demo(&mut app);
             // NX_PRESET=composite|seismic loads that sample model
             // through the same path as File > New / Sample models
             // (quick-wins round screenshot hook).

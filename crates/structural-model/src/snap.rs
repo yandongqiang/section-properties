@@ -32,6 +32,13 @@ pub struct SnapPrefs {
     pub enabled: bool,
     /// Node snap.
     pub node: bool,
+    /// Element end-point snap (M1 direct modeling): nodes that are a
+    /// member end.  Either this or `node` enables node candidates;
+    /// with only this on, isolated nodes do not snap.
+    pub endpoint: bool,
+    /// Work-plane axis snap (M1): a point within half a grid spacing
+    /// of a plane axis (u = 0 / v = 0) is pulled onto the axis.
+    pub axis: bool,
     /// Element snap: mid-point of a line element.
     pub midpoint: bool,
     /// Point-grid snap on the UCS x–y plane.
@@ -74,7 +81,7 @@ impl SnapPrefs {
 
     /// Any individual snap switched on (and the master switch on)?
     pub fn any_active(&self) -> bool {
-        self.enabled && (self.node || self.midpoint || self.grid)
+        self.enabled && (self.node || self.endpoint || self.axis || self.midpoint || self.grid)
     }
 }
 
@@ -83,6 +90,8 @@ impl Default for SnapPrefs {
         Self {
             enabled: true,
             node: true,
+            endpoint: true,
+            axis: true,
             midpoint: true,
             grid: true,
             grid_dx: Self::DEFAULT_GRID,
@@ -101,6 +110,8 @@ pub enum SnapKind {
     Midpoint(u32),
     /// A point-grid intersection on the work plane.
     Grid,
+    /// On a work-plane axis (u = 0 or v = 0).
+    Axis,
     /// The free cursor point on the work plane (no snap applied).
     Free,
 }
@@ -111,6 +122,7 @@ impl SnapKind {
             SnapKind::Node(_) => "Node",
             SnapKind::Midpoint(_) => "Mid-point",
             SnapKind::Grid => "Grid",
+            SnapKind::Axis => "Axis",
             SnapKind::Free => "Free",
         }
     }
@@ -197,7 +209,7 @@ pub fn resolve(
     prefs: &SnapPrefs,
 ) -> Option<SnapResult> {
     if prefs.enabled {
-        if prefs.node
+        if (prefs.node || prefs.endpoint)
             && let Some(c) = nearest(cursor, nodes, prefs.aperture_px)
         {
             return Some(SnapResult {
@@ -213,13 +225,49 @@ pub fn resolve(
                 kind: SnapKind::Midpoint(c.id),
             });
         }
-        if prefs.grid
-            && let Some(p) = plane_hit
-        {
-            return Some(SnapResult {
-                point: round_to_grid(p, ucs, prefs.grid_dx, prefs.grid_dy),
-                kind: SnapKind::Grid,
-            });
+        if let Some(p) = plane_hit {
+            // Base point: grid-rounded when grid snap is on, else free.
+            let (mut point, mut kind) = if prefs.grid {
+                (
+                    round_to_grid(p, ucs, prefs.grid_dx, prefs.grid_dy),
+                    SnapKind::Grid,
+                )
+            } else {
+                (p, SnapKind::Free)
+            };
+            // Axis snap (M1): within half a grid spacing of a plane
+            // axis, pull that local coordinate onto the axis.  Runs
+            // with grid snap off too; the tolerance follows the
+            // GUI-editable grid spacing.
+            if prefs.axis {
+                let l = ucs.to_local(p);
+                let mut local = ucs.to_local(point);
+                let mut hit = false;
+                if l[0].abs() <= prefs.grid_dx.abs() * 0.5 && local[0] != 0.0 {
+                    local[0] = 0.0;
+                    hit = true;
+                }
+                if l[1].abs() <= prefs.grid_dy.abs() * 0.5 && local[1] != 0.0 {
+                    local[1] = 0.0;
+                    hit = true;
+                }
+                // Grid rounding already lands on the axis: still label
+                // it Axis so the feedback names what was caught.
+                if !hit
+                    && ((local[0] == 0.0 && l[0].abs() <= prefs.grid_dx.abs() * 0.5)
+                        || (local[1] == 0.0 && l[1].abs() <= prefs.grid_dy.abs() * 0.5))
+                    && kind == SnapKind::Grid
+                {
+                    hit = true;
+                }
+                if hit {
+                    point = ucs.to_global([local[0], local[1], 0.0]);
+                    kind = SnapKind::Axis;
+                }
+            }
+            if kind != SnapKind::Free {
+                return Some(SnapResult { point, kind });
+            }
         }
     }
     plane_hit.map(|p| SnapResult {
@@ -268,7 +316,7 @@ mod tests {
         // Mid-point is nearer, but a node inside the radius wins.
         let r = resolve([103.0, 100.0], &nodes, &mids, hit, &u, &prefs).unwrap();
         assert_eq!(r.kind, SnapKind::Node(7));
-        // Node snap off → mid-point.
+        // Node + end-point snap off → mid-point.
         let r = resolve(
             [103.0, 100.0],
             &nodes,
@@ -277,6 +325,7 @@ mod tests {
             &u,
             &SnapPrefs {
                 node: false,
+                endpoint: false,
                 ..prefs
             },
         )
@@ -328,6 +377,49 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.kind, SnapKind::Free);
+    }
+
+    #[test]
+    fn axis_and_endpoint_snap_m1() {
+        let u = Ucs::GLOBAL;
+        // Near the v axis (x within half spacing), grid off: pulled to x=0.
+        let prefs = SnapPrefs {
+            grid: false,
+            ..SnapPrefs::default()
+        };
+        let r = resolve([0.0, 0.0], &[], &[], Some([0.3, 2.7, 0.0]), &u, &prefs).unwrap();
+        assert_eq!((r.kind, r.point), (SnapKind::Axis, [0.0, 2.7, 0.0]));
+        // Axis off: free point unchanged.
+        let prefs = SnapPrefs {
+            grid: false,
+            axis: false,
+            ..SnapPrefs::default()
+        };
+        let r = resolve([0.0, 0.0], &[], &[], Some([0.3, 2.7, 0.0]), &u, &prefs).unwrap();
+        assert_eq!(r.kind, SnapKind::Free);
+        // Grid on near an axis: labelled Axis, other coord grid-rounded.
+        let r = resolve(
+            [0.0, 0.0],
+            &[],
+            &[],
+            Some([0.3, 2.7, 0.0]),
+            &u,
+            &SnapPrefs::default(),
+        )
+        .unwrap();
+        assert_eq!((r.kind, r.point), (SnapKind::Axis, [0.0, 3.0, 0.0]));
+        // Endpoint-only still catches node candidates.
+        let prefs = SnapPrefs {
+            node: false,
+            endpoint: true,
+            ..SnapPrefs::default()
+        };
+        let nodes = [c(5, [10.0, 10.0], [1.0, 1.0, 0.0])];
+        let r = resolve([11.0, 10.0], &nodes, &[], Some([0.0, 0.0, 0.0]), &u, &prefs).unwrap();
+        assert_eq!(r.kind, SnapKind::Node(5));
+        // Old settings JSON without the new fields defaults them on.
+        let p: SnapPrefs = serde_json::from_str(r#"{"node":false}"#).unwrap();
+        assert!(!p.node && p.endpoint && p.axis);
     }
 
     #[test]

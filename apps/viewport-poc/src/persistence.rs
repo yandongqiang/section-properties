@@ -314,6 +314,14 @@ pub struct AppSettings {
         skip_serializing_if = "structural_model::snap::SnapPrefs::is_default"
     )]
     pub snap: structural_model::snap::SnapPrefs,
+    /// Direct-modeling preferences (M1: work plane / offset, default
+    /// section / material, plate thickness, coincident tolerance).
+    /// Additive: absent → defaults; written only when they differ.
+    #[serde(
+        default,
+        skip_serializing_if = "structural_model::modeling::DrawPrefs::is_default"
+    )]
+    pub draw: structural_model::modeling::DrawPrefs,
     /// Last capture / animation export directory (tail round H).
     /// Additive, optional field: skipped when `None`, so older settings
     /// files stay byte-for-byte unchanged.
@@ -355,6 +363,7 @@ impl AppSettings {
         self.font_scale = self.font_scale.map(snap_font_scale);
         self.view = self.view.sanitized();
         self.snap = self.snap.sanitized();
+        self.draw = self.draw.sanitized();
         self.ai = self.ai.sanitized();
         self.nav = self.nav.sanitized();
         self
@@ -391,6 +400,7 @@ impl Default for AppSettings {
             render: Default::default(),
             view: Default::default(),
             snap: Default::default(),
+            draw: Default::default(),
             capture_dir: None,
             update: Default::default(),
             ai: Default::default(),
@@ -707,6 +717,7 @@ mod tests {
             render: Default::default(),
             view: Default::default(),
             snap: Default::default(),
+            draw: Default::default(),
             capture_dir: None,
             update: Default::default(),
             ai: Default::default(),
@@ -778,6 +789,7 @@ mod tests {
             render: Default::default(),
             view: Default::default(),
             snap: Default::default(),
+            draw: Default::default(),
             capture_dir: None,
             update: Default::default(),
             ai: Default::default(),
@@ -937,6 +949,7 @@ mod tests {
                 render: Default::default(),
                 view: Default::default(),
                 snap: Default::default(),
+                draw: Default::default(),
                 capture_dir: None,
                 update: Default::default(),
                 ai: Default::default(),
@@ -1104,6 +1117,7 @@ mod tests {
                 render: Default::default(),
                 view: Default::default(),
                 snap: Default::default(),
+                draw: Default::default(),
                 capture_dir: None,
                 update: Default::default(),
                 ai: Default::default(),

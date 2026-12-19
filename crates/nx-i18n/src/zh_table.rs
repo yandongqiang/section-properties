@@ -2,6 +2,109 @@
 // Review data: docs/i18n/zh/*.jsonl; regenerate instead of editing by hand.
 
 pub(super) static ZH: &[(&str, &str)] = &[
+    ("Selection mode", "选择模式"),
+    ("Direct Modeling", "直接建模"),
+    ("Modeling / Selection Mode", "建模 / 选择模式"),
+    ("Draw Node", "绘制节点"),
+    ("Draw Beam", "绘制梁"),
+    ("Draw Plate", "绘制板"),
+    ("Selection mode (M)", "选择模式 (M)"),
+    (
+        "Leave modeling mode; selection works as before",
+        "退出建模模式；选择恢复原有行为",
+    ),
+    ("Work plane", "工作平面"),
+    ("XY (plan)", "XY（平面）"),
+    ("XZ (elevation)", "XZ（立面）"),
+    ("YZ (elevation)", "YZ（立面）"),
+    (
+        "Elevation for XY; Y position for XZ; X position for YZ",
+        "XY 为标高；XZ 为 Y 位置；YZ 为 X 位置",
+    ),
+    ("Default section", "默认截面"),
+    ("Default material", "默认材料"),
+    ("Coincident tol.", "重合容差"),
+    (
+        "A drawn point this close to an existing node reuses it",
+        "绘制点与已有节点距离小于此值时复用该节点",
+    ),
+    ("Plane grid", "平面网格"),
+    (
+        "x, y, z | @dx, dy, dz | length",
+        "x, y, z | @dx, dy, dz | 长度",
+    ),
+    ("Place", "放置"),
+    (
+        "Partial: mid-point snap does not split the member; polygons over 4 points are fan-triangulated.",
+        "部分实现：中点捕捉不分割构件；超过 4 点的多边形扇形三角化。",
+    ),
+    ("Modeling / selection mode (M)", "建模 / 选择模式 (M)"),
+    ("Same point as the previous vertex", "与上一顶点重合"),
+    ("A plate needs at least 3 points", "板至少需要 3 个点"),
+    (
+        "Enter x, y, z — or @dx, dy, dz — or a length",
+        "输入 x, y, z，或 @dx, dy, dz，或长度",
+    ),
+    ("Length must be positive", "长度必须为正"),
+    (
+        "Place a first point before a relative (@) entry",
+        "相对坐标（@）输入前先放置第一个点",
+    ),
+    (
+        "Place a first point before a length entry",
+        "长度输入前先放置第一个点",
+    ),
+    ("Beam end points coincide", "梁两端点重合"),
+    (
+        "Plate outline is degenerate (collinear points)",
+        "板轮廓退化（点共线）",
+    ),
+    (
+        "Plate vertices coincide after node merging",
+        "节点合并后板顶点重合",
+    ),
+    (
+        "No point here: the view is edge-on to the work plane — use node snap or another view",
+        "此处无点：视图与工作平面边对边——请用节点捕捉或换视图",
+    ),
+    (
+        "Work-plane axis snap (within half a grid spacing)",
+        "工作平面轴线捕捉（半个网格间距内）",
+    ),
+    (
+        "Element end-point snap (member end nodes)",
+        "单元端点捕捉（构件端节点）",
+    ),
+    ("Element snap (end-point)", "单元捕捉（端点）"),
+    ("Work-plane axis snap", "工作平面轴线捕捉"),
+    (
+        "Priority: node / end-point > mid-point > axis / grid > free point. The point grid lies on the x-y plane of the active coordinate system (origin at the UCS origin); the default 1 m spacing matches the ground grid. Direct modeling (M) draws on its own XY / XZ / YZ work plane with the same snap toggles and capture radius.",
+        "优先级：节点/端点 > 中点 > 轴线/网格 > 自由点。点网格位于当前坐标系 x-y 平面（原点为 UCS 原点）；默认 1 m 间距与地面网格一致。直接建模（M）在其 XY / XZ / YZ 工作平面上使用相同的捕捉开关与捕获半径。",
+    ),
+    (
+        "Snapping never moves existing nodes: it fills dialog fields, or places new drawn points in modeling mode.",
+        "捕捉从不移动已有节点：它回填对话框字段，或在建模模式放置新绘制点。",
+    ),
+    (
+        "extra (not a Civil NX command); M toggles modeling vs selection mode, crosshair + status/panel feedback, Esc cancels then exits",
+        "额外命令（非 Civil NX 命令）；M 切换建模/选择模式，十字光标 + 状态栏/面板反馈，Esc 先取消再退出",
+    ),
+    (
+        "extra (not a Civil NX command); N, left-click places a node on the XY/XZ/YZ work plane with snap, coordinate box for exact points, one undo step each",
+        "额外命令（非 Civil NX 命令）；N，左键在 XY/XZ/YZ 工作平面带捕捉放置节点，坐标框输入精确点，每步一撤销",
+    ),
+    (
+        "extra (not a Civil NX command); B, two clicks + continuous chain, rubber band with length/angle readout, default section/material assigned on create; no divisions / eccentric / cable types, mid-point snap does not split the member",
+        "额外命令（非 Civil NX 命令）；B，两次点击 + 连续链，橡皮筋带长度/角度读数，创建时赋默认截面/材料；无分段/偏心/索类型，中点捕捉不分割构件",
+    ),
+    (
+        "extra (not a Civil NX command); P, polygon clicks closed by first point / Enter / right-click, default thickness/material; over 4 vertices fan-triangulated, concave outlines not ear-clipped",
+        "额外命令（非 Civil NX 命令）；P，多边形点击以首点/Enter/右键闭合，默认板厚/材料；超过 4 顶点扇形三角化，凹轮廓未做耳切",
+    ),
+    (
+        "node / element end-point / mid-point / work-plane axis / point-grid / storey grid-line snap for viewport point picking and M1 direct modeling on an XY/XZ/YZ work plane; status-bar toggles, F9, capture radius editable; Line Grid Snap not implemented; defaults partial",
+        "节点/单元端点/中点/工作平面轴线/点网格/楼层轴网线捕捉，用于视口拾点与 M1 在 XY/XZ/YZ 工作平面直接建模；状态栏开关、F9、捕获半径可调；线网格捕捉未实现；默认值 partial",
+    ),
     (
         "The saved window position was off-screen; the window was moved back.",
         "保存的窗口位置在屏幕外；窗口已移回可见区域。",
