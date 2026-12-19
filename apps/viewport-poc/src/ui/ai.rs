@@ -1,7 +1,13 @@
-//! AI assistant panel (AI round 1): dockable side pane, chat history
-//! (session only), context preview, proposed-operations preview with
-//! confirm/cancel, execution log, and the provider settings section
-//! (also shown in the About dialog).
+//! AI assistant panel (AI rounds 1–2): dockable side pane, chat
+//! history (session only), context preview, proposed-operations
+//! preview with confirm/cancel, execution log, and the provider
+//! settings section (also shown in the About dialog).
+//!
+//! Round 2 adds: streaming reply display (SSE, whole-reply fallback),
+//! result interpretation (structured digest previewed verbatim before
+//! sending; proposed fixes still preview-confirm), and multi-step
+//! plans (approve the plan, then each step preview-confirms or
+//! auto-runs; pause / stop / skip / undo-last-step).
 //!
 //! Flow (yan-approved): model changes are **preview-confirm** — a
 //! mutating batch is dry-run on a clone and listed here; confirming
@@ -45,6 +51,61 @@ pub struct AiPending {
     /// model changed meanwhile, confirming re-previews instead of
     /// applying stale lines.
     pub base_fingerprint: Option<u64>,
+    /// Plan step this preview belongs to (round 2), if any.
+    pub step_index: Option<usize>,
+}
+
+/// Which canned reply demo mode returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DemoKind {
+    Chat,
+    Interpret,
+}
+
+/// Events from the background chat thread (round 2 streaming).
+enum AiEvent {
+    Delta(String),
+    Done(Result<AiReply, AiError>),
+}
+
+/// One plan step's execution state (round 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AiStepStatus {
+    Pending,
+    AwaitingConfirm,
+    Done,
+    Skipped,
+    Failed,
+    RolledBack,
+}
+
+#[derive(Debug, Clone)]
+struct AiPlanStepUi {
+    title: String,
+    commands: Vec<ai::AiCommand>,
+    status: AiStepStatus,
+    /// Undo-stack depth right after this step applied (rollback is
+    /// offered only while it still equals the current depth, i.e.
+    /// nothing else was edited since).
+    undo_depth_after: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AiPlanState {
+    AwaitingApproval,
+    Running,
+    Paused,
+    Done,
+    Stopped,
+}
+
+/// A multi-step plan being executed under user control (round 2).
+#[derive(Debug, Clone)]
+struct AiPlanUi {
+    title: String,
+    steps: Vec<AiPlanStepUi>,
+    current: usize,
+    state: AiPlanState,
 }
 
 /// AI panel state carried by the app.
@@ -62,9 +123,15 @@ pub struct AiUi {
     input: String,
     history: Vec<AiChatEntry>,
     pending: Option<AiPending>,
+    /// Multi-step plan under execution (round 2).
+    plan: Option<AiPlanUi>,
+    /// Show the result-digest preview for interpretation (round 2).
+    show_digest: bool,
+    /// Live streamed reply text (round 2; cleared when done).
+    streaming_text: String,
     log: Vec<String>,
-    /// In-flight chat request.
-    rx: Option<Receiver<Result<AiReply, AiError>>>,
+    /// In-flight chat request (streaming deltas + final reply).
+    rx: Option<Receiver<AiEvent>>,
     cancel: Arc<AtomicBool>,
     /// In-flight connection test.
     test_rx: Option<Receiver<Result<String, AiError>>>,
@@ -86,6 +153,9 @@ impl AiUi {
             input: String::new(),
             history: Vec::new(),
             pending: None,
+            plan: None,
+            show_digest: false,
+            streaming_text: String::new(),
             log: Vec::new(),
             rx: None,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -206,9 +276,57 @@ impl ViewportApp {
             return;
         }
         self.ai.input.clear();
-        self.ai.push("user", question.clone());
+        let message = ai::user_message(
+            self.project.model.as_ref(),
+            self.ai.include_context,
+            &question,
+        );
+        self.ai_send_inner(ctx, question, message, DemoKind::Chat);
+    }
+
+    /// Round 2: send the structured result digest for interpretation.
+    /// The digest text is previewable verbatim before sending
+    /// (`show_digest`); proposed fixes in the reply still go through
+    /// preview-confirm.
+    fn ai_interpret(&mut self, ctx: &egui::Context) {
+        if self.ai.busy() {
+            return;
+        }
+        let question = self.ai.input.trim().to_string();
+        self.ai.input.clear();
+        let digest = self.ai_digest_text();
+        let message = ai::interpretation_message(&digest, &question);
+        let display = if question.is_empty() {
+            tr("Interpret the current results").to_string()
+        } else {
+            question
+        };
+        self.ai_send_inner(ctx, display, message, DemoKind::Interpret);
+    }
+
+    /// The exact digest text that interpretation would send.
+    fn ai_digest_text(&self) -> String {
+        let model = self.project.model.clone().unwrap_or_default();
+        let ratios = self.ai_design_ratios();
+        ai::result_digest(&model, self.analysis_result(), &ratios, 10)
+    }
+
+    fn ai_send_inner(
+        &mut self,
+        ctx: &egui::Context,
+        display_question: String,
+        message_text: String,
+        demo: DemoKind,
+    ) {
+        self.ai.push("user", display_question);
         if ai::demo_mode() {
-            let reply = ai::demo_reply();
+            let reply = match demo {
+                DemoKind::Interpret => ai::demo_interpret_reply(),
+                DemoKind::Chat if std::env::var("NX_AI_DEMO_PLAN").as_deref() == Ok("1") => {
+                    ai::demo_plan_reply()
+                }
+                DemoKind::Chat => ai::demo_reply(),
+            };
             self.ai_handle_reply(reply);
             return;
         }
@@ -218,7 +336,7 @@ impl ViewportApp {
             return;
         }
         // Messages: system prompt, recent history (text only, capped),
-        // then the exact user message shown in the context preview.
+        // then the exact user message shown in the preview.
         let mut messages = vec![ChatMessage::system(ai::system_prompt())];
         let history = &self.ai.history;
         let start = history.len().saturating_sub(11);
@@ -230,44 +348,64 @@ impl ViewportApp {
                 _ => {}
             }
         }
-        messages.push(ChatMessage::user(ai::user_message(
-            self.project.model.as_ref(),
-            self.ai.include_context,
-            &question,
-        )));
+        messages.push(ChatMessage::user(message_text));
         self.ai.cancel = Arc::new(AtomicBool::new(false));
         let cancel = self.ai.cancel.clone();
         let prefs = self.ai.prefs.clone();
         let (tx, rx) = channel();
         self.ai.rx = Some(rx);
+        self.ai.streaming_text.clear();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = ai::chat(&prefs, &messages, &cancel);
-            let _ = tx.send(result);
+            let result = if prefs.streaming {
+                let tx_delta = tx.clone();
+                let ctx_delta = ctx.clone();
+                let mut on_delta = move |delta: &str| {
+                    let _ = tx_delta.send(AiEvent::Delta(delta.to_string()));
+                    ctx_delta.request_repaint();
+                };
+                ai::chat_streaming(&prefs, &messages, &cancel, &mut on_delta)
+            } else {
+                ai::chat(&prefs, &messages, &cancel)
+            };
+            let _ = tx.send(AiEvent::Done(result));
             ctx.request_repaint();
         });
     }
 
     fn ai_cancel(&mut self) {
         self.ai.cancel.store(true, Ordering::Relaxed);
-        // Stop waiting now; the request itself may still complete at
-        // the provider (round-1 partial, noted in the panel).
+        // Stop waiting now.  A streaming request aborts when its body
+        // is dropped; a non-streaming one may still complete at the
+        // provider (partial, noted in the panel).
         self.ai.rx = None;
+        self.ai.streaming_text.clear();
         self.ai.push("system", tr("Cancelled.").to_string());
     }
 
-    /// Per-frame: collect a finished chat request / connection test.
+    /// Per-frame: collect streaming deltas / a finished chat request /
+    /// connection test.
     pub(crate) fn ai_tick(&mut self, _ctx: &egui::Context) {
-        if let Some(rx) = &self.ai.rx
-            && let Ok(result) = rx.try_recv()
-        {
-            self.ai.rx = None;
-            match result {
-                Ok(reply) => self.ai_handle_reply(reply),
-                Err(e) => {
-                    let msg = e.message();
-                    self.ai.log_line(msg.clone());
-                    self.ai.push("system", msg);
+        if let Some(rx) = &self.ai.rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(AiEvent::Delta(delta)) => {
+                        self.ai.streaming_text.push_str(&delta);
+                    }
+                    Ok(AiEvent::Done(result)) => {
+                        self.ai.rx = None;
+                        self.ai.streaming_text.clear();
+                        match result {
+                            Ok(reply) => self.ai_handle_reply(reply),
+                            Err(e) => {
+                                let msg = e.message();
+                                self.ai.log_line(msg.clone());
+                                self.ai.push("system", msg);
+                            }
+                        }
+                        break;
+                    }
+                    Err(_) => break,
                 }
             }
         }
@@ -292,6 +430,10 @@ impl ViewportApp {
         let Some(batch) = reply.batch else {
             return;
         };
+        if let Some(plan) = batch.plan.clone() {
+            self.ai_handle_plan(plan);
+            return;
+        }
         if batch.commands.is_empty() {
             return;
         }
@@ -316,19 +458,26 @@ impl ViewportApp {
                         batch,
                         lines: outcome.lines,
                         base_fingerprint: self.ai_model_fingerprint(),
+                        step_index: None,
                     });
                 } else {
-                    self.ai_run_queries(&outcome.queries, outcome.run_analysis);
+                    self.ai_run_queries(&outcome.queries, outcome.run_analysis.as_deref());
                 }
             }
         }
     }
 
     /// Auto-run query commands (and start the analysis job if asked).
-    fn ai_run_queries(&mut self, queries: &[ai::AiCommand], run_analysis: bool) {
-        if run_analysis {
+    fn ai_run_queries(&mut self, queries: &[ai::AiCommand], run_analysis: Option<&str>) {
+        if let Some(kind) = run_analysis {
             if self.can_run_analysis() {
-                self.start_job(super::jobs::JobKind::Analysis);
+                if kind == "nonlinear" {
+                    self.analysis_round.request =
+                        Some(super::nx::analysis::AnalysisRequest::Nonlinear);
+                    self.start_job(super::jobs::JobKind::AnalysisRound);
+                } else {
+                    self.start_job(super::jobs::JobKind::Analysis);
+                }
                 self.ai.push(
                     "system",
                     tr("Analysis started in the background.").to_string(),
@@ -348,7 +497,7 @@ impl ViewportApp {
         for q in queries {
             // After starting an analysis the result is not ready yet;
             // model_summary still answers, result queries say so.
-            let result = if run_analysis {
+            let result = if run_analysis.is_some() {
                 None
             } else {
                 self.analysis_result()
@@ -383,6 +532,7 @@ impl ViewportApp {
                         lines: outcome.lines,
                         base_fingerprint: self.ai_model_fingerprint(),
                         batch: pending.batch,
+                        step_index: pending.step_index,
                     });
                     self.ai.push(
                         "system",
@@ -414,6 +564,9 @@ impl ViewportApp {
                         "提议的命令已被拒绝（未应用任何修改）：{reason}"
                     ),
                 );
+                if let Some(step) = pending.step_index {
+                    self.ai_plan_step_finished(step, AiStepStatus::Failed);
+                }
             }
             Ok((new_model, outcome)) => {
                 if outcome.changed {
@@ -444,9 +597,248 @@ impl ViewportApp {
                     "AI 助手已应用 {} 条命令（一步撤销）。",
                     pending.batch.commands.len()
                 )));
-                self.ai_run_queries(&outcome.queries, outcome.run_analysis);
+                self.ai_run_queries(&outcome.queries, outcome.run_analysis.as_deref());
+                if let Some(step) = pending.step_index {
+                    self.ai_plan_step_finished(step, AiStepStatus::Done);
+                }
             }
         }
+    }
+
+    /// Discard the pending preview; a plan step is skipped and the
+    /// plan advances (round 2).
+    fn ai_discard_pending(&mut self) {
+        let Some(pending) = self.ai.pending.take() else {
+            return;
+        };
+        match pending.step_index {
+            Some(step) => {
+                self.ai.push(
+                    "system",
+                    trf!("Plan step {} skipped.", "已跳过计划第 {} 步。", step + 1),
+                );
+                self.ai_plan_step_finished(step, AiStepStatus::Skipped);
+            }
+            None => {
+                self.ai
+                    .push("system", tr("Proposed changes discarded.").to_string());
+            }
+        }
+    }
+
+    // ── Multi-step plans (round 2) ─────────────────────────────────
+
+    fn ai_handle_plan(&mut self, plan: ai::AiPlan) {
+        let max = self
+            .ai
+            .prefs
+            .max_plan_steps
+            .clamp(1, ai::MAX_PLAN_STEPS as u32) as usize;
+        if plan.steps.len() > max {
+            let msg = trf!(
+                "Proposed plan rejected: {} steps exceeds your maximum of {} (AI settings). Nothing was applied.",
+                "提议的计划已被拒绝：{} 步超过您设置的最大步数 {}（AI 设置）。未应用任何修改。",
+                plan.steps.len(),
+                max
+            );
+            self.ai.log_line(msg.clone());
+            self.ai.push("system", msg);
+            return;
+        }
+        let title = if plan.title.trim().is_empty() {
+            tr("Multi-step plan").to_string()
+        } else {
+            plan.title.clone()
+        };
+        self.ai.push(
+            "system",
+            trf!(
+                "Proposed plan \"{}\" with {} step(s). Review the steps, then approve to start; each mutating step still needs its own confirmation.",
+                "提议计划“{}”共 {} 步。请查看各步后批准开始；每个修改步仍需单独确认。",
+                title,
+                plan.steps.len()
+            ),
+        );
+        self.ai.plan = Some(AiPlanUi {
+            title,
+            steps: plan
+                .steps
+                .into_iter()
+                .map(|s| AiPlanStepUi {
+                    title: s.title,
+                    commands: s.commands,
+                    status: AiStepStatus::Pending,
+                    undo_depth_after: None,
+                })
+                .collect(),
+            current: 0,
+            state: AiPlanState::AwaitingApproval,
+        });
+    }
+
+    fn ai_approve_plan(&mut self) {
+        if let Some(plan) = &mut self.ai.plan
+            && plan.state == AiPlanState::AwaitingApproval
+        {
+            plan.state = AiPlanState::Running;
+            self.ai_advance_plan();
+        }
+    }
+
+    /// Drive the plan: query-only steps auto-run, mutating steps stop
+    /// at a preview-confirm.  Paused/stopped plans do nothing.
+    fn ai_advance_plan(&mut self) {
+        loop {
+            let Some(plan) = &self.ai.plan else { return };
+            if plan.state != AiPlanState::Running {
+                return;
+            }
+            if plan.current >= plan.steps.len() {
+                if let Some(plan) = &mut self.ai.plan {
+                    plan.state = AiPlanState::Done;
+                }
+                self.ai.push("system", tr("Plan finished.").to_string());
+                return;
+            }
+            let idx = plan.current;
+            if plan.steps[idx].status == AiStepStatus::AwaitingConfirm {
+                return; // preview already shown; wait for confirm/discard
+            }
+            let step = plan.steps[idx].clone();
+            let batch = AiBatch {
+                commands: step.commands.clone(),
+                reply: String::new(),
+                plan: None,
+            };
+            let model = self.project.model.clone().unwrap_or_default();
+            match ai::apply_batch(&model, &batch) {
+                Err(reason) => {
+                    self.ai.push(
+                        "system",
+                        trf!(
+                            "Plan step {} rejected (nothing applied): {reason}. Plan stopped.",
+                            "计划第 {} 步已被拒绝（未应用任何修改）：{reason}。计划已停止。",
+                            idx + 1
+                        ),
+                    );
+                    self.ai_plan_step_finished(idx, AiStepStatus::Failed);
+                    return;
+                }
+                Ok((_dry, outcome)) => {
+                    if batch.has_mutations() {
+                        if let Some(plan) = &mut self.ai.plan {
+                            plan.steps[idx].status = AiStepStatus::AwaitingConfirm;
+                        }
+                        self.ai.pending = Some(AiPending {
+                            batch,
+                            lines: outcome.lines,
+                            base_fingerprint: self.ai_model_fingerprint(),
+                            step_index: Some(idx),
+                        });
+                        return;
+                    }
+                    for line in &outcome.lines {
+                        self.ai.log_line(line.clone());
+                    }
+                    self.ai_run_queries(&outcome.queries, outcome.run_analysis.as_deref());
+                    self.ai_plan_step_finished(idx, AiStepStatus::Done);
+                    // Loop: next step (or finish) in the same call.
+                }
+            }
+        }
+    }
+
+    fn ai_plan_step_finished(&mut self, idx: usize, status: AiStepStatus) {
+        let undo_depth = self.history.undo_depth();
+        if let Some(plan) = &mut self.ai.plan {
+            if let Some(step) = plan.steps.get_mut(idx) {
+                step.status = status;
+                // Only mutating steps own an undo entry; a query-only
+                // step must never become the rollback target.
+                if status == AiStepStatus::Done && step.commands.iter().any(|c| c.is_mutating()) {
+                    step.undo_depth_after = Some(undo_depth);
+                }
+            }
+            if status == AiStepStatus::Failed {
+                plan.state = AiPlanState::Stopped;
+                return;
+            }
+            if plan.current == idx {
+                plan.current = idx + 1;
+            }
+        }
+        self.ai_advance_plan();
+    }
+
+    fn ai_pause_plan(&mut self) {
+        if let Some(plan) = &mut self.ai.plan
+            && plan.state == AiPlanState::Running
+        {
+            plan.state = AiPlanState::Paused;
+        }
+    }
+
+    fn ai_resume_plan(&mut self) {
+        if let Some(plan) = &mut self.ai.plan
+            && plan.state == AiPlanState::Paused
+        {
+            plan.state = AiPlanState::Running;
+            // A step already previewed keeps its pending preview.
+            if self.ai.pending.is_none() {
+                self.ai_advance_plan();
+            }
+        }
+    }
+
+    fn ai_stop_plan(&mut self) {
+        if let Some(plan) = &mut self.ai.plan {
+            plan.state = AiPlanState::Stopped;
+        }
+        if self
+            .ai
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.step_index.is_some())
+        {
+            self.ai.pending = None;
+        }
+        self.ai.push("system", tr("Plan stopped.").to_string());
+    }
+
+    /// Roll back the most recent completed mutating plan step (only
+    /// while nothing else was edited since — undo-stack depth match).
+    fn ai_rollback_plan_step(&mut self) {
+        let Some(plan) = &self.ai.plan else { return };
+        let depth = self.history.undo_depth();
+        let target = plan
+            .steps
+            .iter()
+            .rposition(|s| s.status == AiStepStatus::Done && s.undo_depth_after == Some(depth));
+        let Some(idx) = target else {
+            return;
+        };
+        if self.edit_locked() {
+            self.ai.push(
+                "system",
+                tr("Model editing is locked while a background job runs.").to_string(),
+            );
+            return;
+        }
+        self.do_undo();
+        if let Some(plan) = &mut self.ai.plan {
+            plan.steps[idx].status = AiStepStatus::RolledBack;
+            plan.steps[idx].undo_depth_after = None;
+            plan.state = AiPlanState::Paused;
+            plan.current = idx;
+        }
+        self.ai.push(
+            "system",
+            trf!(
+                "Plan step {} rolled back (one undo). Plan paused.",
+                "计划第 {} 步已回滚（一步撤销）。计划已暂停。",
+                idx + 1
+            ),
+        );
     }
 
     fn ai_test_connection(&mut self, ctx: &egui::Context) {
@@ -553,6 +945,15 @@ pub fn show_settings_section(app: &mut ViewportApp, ui: &mut egui::Ui) {
         );
     });
     ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut app.ai.prefs.streaming, tr("Stream replies (SSE)"));
+        ui.label(tr("Max plan steps"));
+        ui.add(
+            egui::DragValue::new(&mut app.ai.prefs.max_plan_steps)
+                .range(1..=20)
+                .speed(1.0),
+        );
+    });
+    ui.horizontal_wrapped(|ui| {
         let testing = app.ai.test_rx.is_some();
         if ui
             .add_enabled(!testing, egui::Button::new(tr("Test connection")))
@@ -600,7 +1001,7 @@ fn show_panel_body(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
     });
     ui.label(theme::small(tr(
-        "Model changes are previewed for your confirmation; queries run automatically. One reply proposes at most one batch (no streaming, no multi-step planning yet — partial).",
+        "Model changes are previewed for your confirmation; queries run automatically. Multi-step plans are approved first, then confirmed step by step (the model is not re-asked between steps — partial).",
     )));
     ui.checkbox(&mut app.ai.show_settings, tr("AI assistant settings"));
     if app.ai.show_settings {
@@ -631,6 +1032,36 @@ fn show_panel_body(app: &mut ViewportApp, ui: &mut egui::Ui) {
             .show(ui, |ui| {
                 ui.label(theme::small(tr(
                     "Exact user message that will be sent (system prompt not shown):",
+                )));
+                ui.label(theme::mono(preview));
+            });
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut app.ai.show_digest, tr("Preview result digest"));
+        if ui
+            .add_enabled(!app.ai.busy(), egui::Button::new(tr("Interpret results")))
+            .clicked()
+        {
+            let ctx = ui.ctx().clone();
+            app.ai_interpret(&ctx);
+        }
+    });
+    if app.ai.show_digest {
+        let digest = app.ai_digest_text();
+        let preview = ai::interpretation_message(
+            &digest,
+            if app.ai.input.trim().is_empty() {
+                ""
+            } else {
+                app.ai.input.trim()
+            },
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("ai_digest_preview")
+            .max_height(160.0)
+            .show(ui, |ui| {
+                ui.label(theme::small(tr(
+                    "Exact interpretation message that will be sent (system prompt not shown):",
                 )));
                 ui.label(theme::mono(preview));
             });
@@ -668,8 +1099,88 @@ fn show_panel_body(app: &mut ViewportApp, ui: &mut egui::Ui) {
                     ui.spinner();
                     ui.label(tr("Waiting for the provider…"));
                 });
+                if !app.ai.streaming_text.is_empty() {
+                    ui.label(theme::small(tr("AI")));
+                    ui.label(theme::body(app.ai.streaming_text.clone()));
+                }
             }
         });
+    // Multi-step plan (round 2).  Snapshot for display so the
+    // buttons below can mutate the app.
+    if let Some(plan) = app.ai.plan.clone() {
+        ui.separator();
+        ui.label(theme::header(trf!(
+            "Plan: {}",
+            "计划：{}",
+            plan.title.clone()
+        )));
+        for (i, step) in plan.steps.iter().enumerate() {
+            let mark = match step.status {
+                AiStepStatus::Pending => "○",
+                AiStepStatus::AwaitingConfirm => "◐",
+                AiStepStatus::Done => "●",
+                AiStepStatus::Skipped => "↷",
+                AiStepStatus::Failed => "✗",
+                AiStepStatus::RolledBack => "R",
+            };
+            let title = if step.title.trim().is_empty() {
+                trf!("Step {}", "第 {} 步", i + 1)
+            } else {
+                step.title.clone()
+            };
+            ui.label(theme::body(format!(
+                "{mark} {}. {title} ({} {})",
+                i + 1,
+                step.commands.len(),
+                tr("commands")
+            )));
+        }
+        ui.horizontal_wrapped(|ui| {
+            match plan.state {
+                AiPlanState::AwaitingApproval => {
+                    if ui.button(tr("Approve plan and start")).clicked() {
+                        app.ai_approve_plan();
+                    }
+                    if ui.button(tr("Discard plan")).clicked() {
+                        app.ai.plan = None;
+                    }
+                }
+                AiPlanState::Running => {
+                    if ui.button(tr("Pause plan")).clicked() {
+                        app.ai_pause_plan();
+                    }
+                    if ui.button(tr("Stop plan")).clicked() {
+                        app.ai_stop_plan();
+                    }
+                }
+                AiPlanState::Paused => {
+                    if ui.button(tr("Resume plan")).clicked() {
+                        app.ai_resume_plan();
+                    }
+                    if ui.button(tr("Stop plan")).clicked() {
+                        app.ai_stop_plan();
+                    }
+                }
+                AiPlanState::Done | AiPlanState::Stopped => {
+                    if ui.button(tr("Clear plan")).clicked() {
+                        app.ai.plan = None;
+                    }
+                }
+            }
+            let depth = app.history.undo_depth();
+            let can_rollback = app.ai.plan.as_ref().is_some_and(|plan| {
+                plan.steps
+                    .iter()
+                    .any(|s| s.status == AiStepStatus::Done && s.undo_depth_after == Some(depth))
+            });
+            if ui
+                .add_enabled(can_rollback, egui::Button::new(tr("Undo last plan step")))
+                .clicked()
+            {
+                app.ai_rollback_plan_step();
+            }
+        });
+    }
     // Pending preview-confirm.
     if let Some(pending) = &app.ai.pending {
         ui.separator();
@@ -682,9 +1193,7 @@ fn show_panel_body(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 app.ai_confirm_pending();
             }
             if ui.button(tr("Discard")).clicked() {
-                app.ai.pending = None;
-                app.ai
-                    .push("system", tr("Proposed changes discarded.").to_string());
+                app.ai_discard_pending();
             }
         });
     }
@@ -712,6 +1221,7 @@ fn show_panel_body(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if ui.button(tr("Clear chat")).clicked() {
             app.ai.history.clear();
             app.ai.pending = None;
+            app.ai.plan = None;
         }
     });
     if !app.ai.log.is_empty() {
@@ -740,10 +1250,23 @@ pub fn apply_demo(app: &mut ViewportApp) {
         if std::env::var("NX_AI_DEMO_SETTINGS").is_ok() {
             app.ai.show_settings = true;
         }
-        app.ai
-            .push("user", tr("Add a cantilever beam demo").to_string());
-        let reply = ai::demo_reply();
-        app.ai_handle_reply(reply);
+        if std::env::var("NX_AI_DEMO_PLAN").as_deref() == Ok("1") {
+            app.ai.push("user", tr("Plan demo").to_string());
+            app.ai_handle_reply(ai::demo_plan_reply());
+            if std::env::var("NX_AI_DEMO_PLAN_APPROVED").as_deref() == Ok("1") {
+                app.ai_approve_plan();
+            }
+        } else if std::env::var("NX_AI_DEMO_INTERPRET").as_deref() == Ok("1") {
+            app.ai.show_digest = true;
+            app.ai
+                .push("user", tr("Interpret the current results").to_string());
+            app.ai_handle_reply(ai::demo_interpret_reply());
+        } else {
+            app.ai
+                .push("user", tr("Add a cantilever beam demo").to_string());
+            let reply = ai::demo_reply();
+            app.ai_handle_reply(reply);
+        }
     }
 }
 
@@ -813,6 +1336,90 @@ mod tests {
                 .iter()
                 .any(|e| e.text.contains("rejected") || e.text.contains("拒绝"))
         );
+    }
+
+    #[test]
+    fn plan_approve_step_confirm_skip_and_rollback() {
+        let mut app = empty_app();
+        // Seed a model so step 1 (modal config) and step 2
+        // (combination) apply; step 3 is query-only.
+        app.ai_handle_reply(ai::demo_reply());
+        app.ai_confirm_pending();
+        assert_eq!(app.project.model.as_ref().unwrap().n_nodes(), 2);
+        app.ai_handle_reply(ai::demo_plan_reply());
+        let plan = app.ai.plan.as_ref().unwrap();
+        assert_eq!(plan.state, AiPlanState::AwaitingApproval);
+        assert_eq!(plan.steps.len(), 3);
+        assert!(app.ai.pending.is_none(), "nothing runs before approval");
+        app.ai_approve_plan();
+        // Step 1 is mutating → preview-confirm.
+        let pending = app.ai.pending.as_ref().unwrap();
+        assert_eq!(pending.step_index, Some(0));
+        app.ai_confirm_pending();
+        assert!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .loads()
+                .analysis
+                .eigen
+                .is_some()
+        );
+        // Step 2 preview: discard = skip, plan advances to step 3
+        // (run + digest auto-run; analysis job starts in background).
+        assert_eq!(app.ai.pending.as_ref().unwrap().step_index, Some(1));
+        app.ai_discard_pending();
+        let plan = app.ai.plan.as_ref().unwrap();
+        assert_eq!(plan.steps[0].status, AiStepStatus::Done);
+        assert_eq!(plan.steps[1].status, AiStepStatus::Skipped);
+        assert_eq!(plan.steps[2].status, AiStepStatus::Done);
+        assert_eq!(plan.state, AiPlanState::Done);
+        assert!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .combinations()
+                .is_empty(),
+            "skipped step applied nothing"
+        );
+        // Rollback of step 1 (nothing edited since): one undo.
+        // Step 3 started an analysis job; cancel it first (editing
+        // is locked while a job runs).
+        app.cancel_job();
+        app.ai_rollback_plan_step();
+        let plan = app.ai.plan.as_ref().unwrap();
+        assert_eq!(plan.steps[0].status, AiStepStatus::RolledBack);
+        assert_eq!(plan.state, AiPlanState::Paused);
+        assert!(
+            app.project
+                .model
+                .as_ref()
+                .unwrap()
+                .loads()
+                .analysis
+                .eigen
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn plan_over_max_steps_rejected_and_interpret_demo_previews() {
+        let mut app = empty_app();
+        app.ai.prefs.max_plan_steps = 2;
+        app.ai_handle_reply(ai::demo_plan_reply());
+        assert!(app.ai.plan.is_none(), "3 steps > max 2 rejected whole");
+        assert!(
+            app.ai
+                .history
+                .iter()
+                .any(|e| e.text.contains("rejected") || e.text.contains("拒绝"))
+        );
+        // Interpretation fix proposals still preview-confirm.
+        app.ai_handle_reply(ai::demo_interpret_reply());
+        assert!(app.ai.pending.is_some());
+        assert!(app.project.model.is_none(), "nothing applied yet");
     }
 
     /// Every literal passed to `tr` here has a Chinese entry.
