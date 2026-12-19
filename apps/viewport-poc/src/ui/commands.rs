@@ -191,6 +191,11 @@ pub enum Command {
     ModelTool(super::nx::p2::ModelOp),
     /// Open the Query window for the selection.
     Query,
+    /// Toggle modeling / selection mode (MODELING M1; M, Ribbon +
+    /// palette only, classic menu frozen).
+    ModelingMode,
+    /// Direct draw tool: node / beam / plate in the viewport (M1).
+    Draw(super::draw::DrawTool),
 
     // ── Properties (Civil NX P3) ──
     /// Open a Properties-tab dialog.
@@ -321,12 +326,14 @@ impl Command {
                 | Command::AddSupport
                 | Command::AddNodeLoad
                 | Command::AddMemberLoad
+                | Command::ModelingMode
+                | Command::Draw(_)
                 | Command::ToggleCoordSystem
         )
     }
 
     /// The single registry — every command the palette and menus can run.
-    pub const ALL: [Command; 302] = [
+    pub const ALL: [Command; 306] = [
         // File
         Command::New,
         Command::LoadPreset(PresetModel::Portal),
@@ -419,6 +426,10 @@ impl Command {
         Command::ModelTool(super::nx::p2::ModelOp::RemoveDuplicates),
         Command::ModelTool(super::nx::p2::ModelOp::ChangeElementParams),
         Command::Query,
+        Command::ModelingMode,
+        Command::Draw(super::draw::DrawTool::Node),
+        Command::Draw(super::draw::DrawTool::Beam),
+        Command::Draw(super::draw::DrawTool::Plate),
         // Properties
         Command::Properties(super::nx::p3::PropTool::Material),
         Command::Properties(super::nx::p3::PropTool::Section),
@@ -694,6 +705,8 @@ impl Command {
             Command::ToggleCoordSystem => "project.gcs_ucs".into(),
             Command::ModelTool(op) => format!("node_element.{}", slug(op.label())),
             Command::Query => "query.query".into(),
+            Command::ModelingMode => "modeling.mode".into(),
+            Command::Draw(t) => t.slug().into(),
             Command::Properties(t) => format!("properties.{}", slug(t.label())),
             Command::Boundary(t) => format!("boundary.{}", slug(t.label())),
             Command::Loads(t) => format!("load.{}", slug(t.label())),
@@ -814,6 +827,8 @@ impl Command {
             Command::ToggleCoordSystem => "GCS / UCS".into(),
             Command::ModelTool(op) => op.label().into(),
             Command::Query => "Query Nodes / Elements".into(),
+            Command::ModelingMode => "Modeling / Selection Mode".into(),
+            Command::Draw(t) => t.label().into(),
             Command::Properties(t) => t.label().into(),
             Command::Boundary(t) => t.label().into(),
             Command::Loads(t) => t.label().into(),
@@ -921,6 +936,8 @@ impl Command {
             | Command::ToggleCoordSystem
             | Command::ModelTool(_)
             | Command::Query
+            | Command::ModelingMode
+            | Command::Draw(_)
             | Command::Properties(_)
             | Command::Boundary(_)
             | Command::Loads(_)
@@ -995,6 +1012,10 @@ impl Command {
             Command::StandardView(StandardView::Left) => Some("6"),
             Command::StandardView(StandardView::Bottom) => Some("7"),
             Command::SelectAll => Some("Ctrl+A"),
+            Command::ModelingMode => Some("M"),
+            Command::Draw(super::draw::DrawTool::Node) => Some("N"),
+            Command::Draw(super::draw::DrawTool::Beam) => Some("B"),
+            Command::Draw(super::draw::DrawTool::Plate) => Some("P"),
             Command::SnapView(super::nx::snapview::SvCmd::ToggleSnap) => Some("F9"),
             Command::SnapView(super::nx::snapview::SvCmd::ZoomWindow) => Some("Z"),
             Command::SnapView(super::nx::snapview::SvCmd::PreviousView) => Some("Shift+Z"),
@@ -1070,6 +1091,8 @@ impl Command {
             | Command::ToggleCoordSystem
             | Command::ModelTool(_)
             | Command::Query
+            | Command::ModelingMode
+            | Command::Draw(_)
             | Command::Properties(_)
             | Command::Boundary(_)
             | Command::Stage(_)
@@ -1111,7 +1134,7 @@ pub fn search(query: &str) -> Vec<Command> {
 ///   (newest first), then the rest of the registry; with a query,
 ///   favourites and recent commands get a small score bonus.  Unknown
 ///   persisted ids are skipped; every command still appears exactly once
-///   for an empty query (302 reachable).
+///   for an empty query (306 reachable).
 pub fn search_ranked(query: &str, favorites: &[String], recent: &[String]) -> Vec<Command> {
     let query = query.trim();
     if query.is_empty() {
@@ -1139,10 +1162,19 @@ pub fn search_ranked(query: &str, favorites: &[String], recent: &[String]) -> Ve
             let haystacks = [
                 cmd.label(),
                 cmd.label_zh(),
+                // English label too: an English query finds the command
+                // in the Chinese UI (and vice versa via label_zh).
+                cmd.label_en(),
                 cmd.category().label().to_string(),
                 cmd.id(),
             ];
-            let refs: [&str; 4] = [&haystacks[0], &haystacks[1], &haystacks[2], &haystacks[3]];
+            let refs: [&str; 5] = [
+                &haystacks[0],
+                &haystacks[1],
+                &haystacks[2],
+                &haystacks[3],
+                &haystacks[4],
+            ];
             let direct = viewport_poc::commands::best_score(query, &refs);
             let pinyin = pinyin_query.then(|| {
                 let initials = cmd.pinyin_initials();
@@ -1211,6 +1243,8 @@ impl ViewportApp {
             | Command::ToggleCoordSystem
             | Command::ModelTool(_)
             | Command::Query
+            | Command::ModelingMode
+            | Command::Draw(_)
             | Command::Properties(_)
             | Command::Boundary(_)
             | Command::Loads(_)
@@ -1399,6 +1433,8 @@ impl ViewportApp {
             Command::ToggleCoordSystem => self.toggle_coord_system(),
             Command::ModelTool(op) => self.open_model_op(op),
             Command::Query => self.p2.query_open = true,
+            Command::ModelingMode => self.toggle_modeling(),
+            Command::Draw(tool) => self.start_draw(tool),
             Command::Properties(t) => self.open_prop_tool(t),
             Command::Boundary(t) => self.open_boundary_tool(t),
             Command::Loads(t) => self.open_load_tool(t),
@@ -1601,19 +1637,19 @@ mod tests {
     }
 
     /// GUI round G1: empty query opens with favourites then recent, every
-    /// command exactly once (302 reachable); unknown ids are skipped.
+    /// command exactly once (306 reachable); unknown ids are skipped.
     #[test]
     fn search_ranked_puts_favorites_then_recent_first() {
         let favorites = vec!["tools.palette".to_string(), "no.such.command".into()];
         let recent = vec!["analysis.run".to_string(), "tools.palette".into()];
         let out = search_ranked("", &favorites, &recent);
-        assert_eq!(out.len(), 302);
+        assert_eq!(out.len(), 306);
         assert_eq!(out[0], Command::TogglePalette);
         assert_eq!(out[1], Command::RunAnalysis);
         let mut ids: Vec<String> = out.iter().map(|c| c.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 302, "no duplicates, none dropped");
+        assert_eq!(ids.len(), 306, "no duplicates, none dropped");
         // With a query, a favourite gets a bonus but matching still rules.
         let out = search_ranked("yxfx", &["analysis.run".to_string()], &[]);
         assert_eq!(out[0], Command::RunAnalysis);

@@ -217,6 +217,9 @@ impl ViewportApp {
     pub(crate) fn open_select_tool(&mut self, tool: SelectTool) {
         match tool {
             SelectTool::Polygon => {
+                // Modal tools are exclusive with M1 modeling mode.
+                self.draw.modeling = false;
+                self.draw.points.clear();
                 self.select_ui.polygon = Some(PolygonPick::default());
                 self.messages.push(AppMessage::info(tr(
                     "Polygon select: click vertices; click the first vertex, double-click, Enter or right-click to close; Backspace removes the last vertex; Esc cancels.",

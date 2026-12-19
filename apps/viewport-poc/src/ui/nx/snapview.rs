@@ -276,6 +276,9 @@ impl ViewportApp {
             }
             SvCmd::SnapSettings => self.snapview.snap_dialog = true,
             SvCmd::ZoomWindow => {
+                // Modal tools are exclusive with M1 modeling mode.
+                self.draw.modeling = false;
+                self.draw.points.clear();
                 self.snapview.pick = None;
                 self.snapview.zoom_window = true;
                 self.snapview.zoom_start = None;
@@ -348,18 +351,36 @@ impl ViewportApp {
 
     /// Start a point pick (cancels Zoom Window).
     pub(crate) fn start_pick(&mut self, target: PickTarget) {
+        // Modal tools are exclusive with M1 modeling mode.
+        self.draw.modeling = false;
+        self.draw.points.clear();
         self.snapview.zoom_window = false;
         self.snapview.zoom_start = None;
         self.snapview.pick = Some(target);
         self.snapview.hover = None;
     }
 
-    /// Snap candidates + work-plane hit at viewport-local `cursor`.
+    /// Snap candidates + work-plane hit at viewport-local `cursor`
+    /// (dialog point picking: the active UCS x-y plane).
     pub(crate) fn snap_at(
         &self,
         cursor: [f64; 2],
         screen: [f64; 2],
         nodes_only: bool,
+    ) -> Option<SnapResult> {
+        self.snap_at_plane(cursor, screen, nodes_only, None)
+    }
+
+    /// [`snap_at`](Self::snap_at) on an explicit work plane (M1 direct
+    /// modeling: XY / XZ / YZ + offset).  `None` = the active UCS plane.
+    /// Storey grid-line snap is a plan (XY) concept and only applies
+    /// there; axis snap follows the given plane.
+    pub(crate) fn snap_at_plane(
+        &self,
+        cursor: [f64; 2],
+        screen: [f64; 2],
+        nodes_only: bool,
+        plane: Option<structural_model::ucs::Ucs>,
     ) -> Option<SnapResult> {
         let (w, h) = (screen[0], screen[1]);
         let mut prefs = self.snap_prefs;
@@ -367,6 +388,8 @@ impl ViewportApp {
             prefs = SnapPrefs {
                 enabled: true,
                 node: true,
+                endpoint: false,
+                axis: false,
                 midpoint: false,
                 grid: false,
                 ..prefs
@@ -378,8 +401,20 @@ impl ViewportApp {
         let mut mids = Vec::new();
         if let Some(scene) = self.scene.as_ref() {
             let pr = self.camera.projector(w, h);
-            if prefs.enabled && prefs.node {
+            if prefs.enabled && (prefs.node || prefs.endpoint) {
+                // Endpoint-only: restrict candidates to member ends.
+                let ends: Option<std::collections::HashSet<usize>> =
+                    (!prefs.node && prefs.endpoint).then(|| {
+                        scene
+                            .member_nodes
+                            .iter()
+                            .flat_map(|&(a, b)| [a, b])
+                            .collect()
+                    });
                 for (i, &pos) in scene.node_positions.iter().enumerate() {
+                    if ends.as_ref().is_some_and(|e| !e.contains(&i)) {
+                        continue;
+                    }
                     let Some(&id) = scene.node_ids.get(i) else {
                         continue;
                     };
@@ -432,7 +467,7 @@ impl ViewportApp {
                 }
             }
         }
-        let ucs = self.settings_now_pub().active_ucs();
+        let ucs = plane.unwrap_or_else(|| self.settings_now_pub().active_ucs());
         let plane_hit = if nodes_only {
             None
         } else {
@@ -444,7 +479,8 @@ impl ViewportApp {
         if prefs.enabled
             && prefs.grid
             && let Some(r) = resolved
-            && matches!(r.kind, SnapKind::Free | SnapKind::Grid)
+            && matches!(r.kind, SnapKind::Free | SnapKind::Grid | SnapKind::Axis)
+            && plane.is_none_or(|u| u.z_axis()[2].abs() > 0.999)
             && let Some(m) = self.project.model.as_ref()
             && !m.loads().storey.grids.is_empty()
         {
@@ -526,6 +562,7 @@ pub fn describe(app: &ViewportApp, r: &SnapResult) -> String {
         SnapKind::Node(id) => trf!("Node N{id} {xyz}", "节点 N{id} {xyz}"),
         SnapKind::Midpoint(id) => trf!("Mid-point of M{id} {xyz}", "M{id} 中点 {xyz}"),
         SnapKind::Grid => trf!("Grid {xyz}", "网格 {xyz}"),
+        SnapKind::Axis => trf!("Axis {xyz}", "轴线 {xyz}"),
         SnapKind::Free => trf!("Free {xyz}", "自由点 {xyz}"),
     }
 }
@@ -708,6 +745,11 @@ pub fn viewport_overlay(
             painter.line_segment([p + egui::vec2(-s, 0.0), p + egui::vec2(s, 0.0)], stroke);
             painter.line_segment([p + egui::vec2(0.0, -s), p + egui::vec2(0.0, s)], stroke);
         }
+        SnapKind::Axis => {
+            let s = 9.0;
+            painter.line_segment([p + egui::vec2(-s, -s), p + egui::vec2(s, s)], stroke);
+            painter.line_segment([p + egui::vec2(-s, s), p + egui::vec2(s, -s)], stroke);
+        }
         SnapKind::Free => {
             painter.circle_stroke(p, 4.0, egui::Stroke::new(1.5_f32, pal.help));
         }
@@ -736,16 +778,26 @@ pub fn viewport_overlay(
 // ── Status bar ───────────────────────────────────────────────────────────
 
 /// Status-bar toggles (called inside a right-to-left layout, so added in
-/// reverse visual order): SNAP | Node | Mid | Grid.
+/// reverse visual order): SNAP | Node | End | Mid | Axis | Grid.
 pub fn status_buttons(app: &mut ViewportApp, ui: &mut egui::Ui) {
     let before = app.snap_prefs;
     let p = &mut app.snap_prefs;
-    let toggles: [(&mut bool, &str, &str); 3] = [
+    let toggles: [(&mut bool, &str, &str); 5] = [
         (&mut p.grid, "Grid", "Point-grid snap on the UCS x-y plane"),
+        (
+            &mut p.axis,
+            "Axis",
+            "Work-plane axis snap (within half a grid spacing)",
+        ),
         (
             &mut p.midpoint,
             "Mid",
             "Element snap: mid-point of a line element",
+        ),
+        (
+            &mut p.endpoint,
+            "End",
+            "Element end-point snap (member end nodes)",
         ),
         (&mut p.node, "Node", "Node snap"),
     ];
@@ -824,6 +876,18 @@ fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                     p.node = def.node;
                 }
                 ui.end_row();
+                ui.add_enabled_ui(p.enabled, |ui| ui.checkbox(&mut p.endpoint, tr("Element snap (end-point)")));
+                ui.label("");
+                if theme::reset_button(ui, p.endpoint != def.endpoint) {
+                    p.endpoint = def.endpoint;
+                }
+                ui.end_row();
+                ui.add_enabled_ui(p.enabled, |ui| ui.checkbox(&mut p.axis, tr("Work-plane axis snap")));
+                ui.label("");
+                if theme::reset_button(ui, p.axis != def.axis) {
+                    p.axis = def.axis;
+                }
+                ui.end_row();
                 ui.add_enabled_ui(p.enabled, |ui| ui.checkbox(&mut p.midpoint, tr("Element snap (mid-point)")));
                 ui.label("");
                 if theme::reset_button(ui, p.midpoint != def.midpoint) {
@@ -857,7 +921,7 @@ fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
             });
             ui.add_space(4.0);
             ui.add(egui::Label::new(theme::small(tr(
-                "Priority: node > mid-point > grid > free point. The point grid lies on the x-y plane of the active coordinate system (origin at the UCS origin); the default 1 m spacing matches the ground grid.",
+                "Priority: node / end-point > mid-point > axis / grid > free point. The point grid lies on the x-y plane of the active coordinate system (origin at the UCS origin); the default 1 m spacing matches the ground grid. Direct modeling (M) draws on its own XY / XZ / YZ work plane with the same snap toggles and capture radius.",
             )).color(ui.visuals().weak_text_color())).wrap());
             ui.add(egui::Label::new(theme::small(trf!(
                 "Civil NX snap types (node / element / point grid, status-bar toggles): verified-secondary. Default states and spacing: {}.",
@@ -865,7 +929,7 @@ fn snap_dialog(app: &mut ViewportApp, ctx: &egui::Context) {
                 SnapPrefs::DEFAULTS_STATUS
             )).color(ui.visuals().weak_text_color())).wrap());
             ui.add(egui::Label::new(theme::small(tr(
-                "Snapping only fills dialog fields; it never moves existing nodes.",
+                "Snapping never moves existing nodes: it fills dialog fields, or places new drawn points in modeling mode.",
             )).color(ui.visuals().weak_text_color())).wrap());
             ui.add_space(4.0);
             ui.horizontal(|ui| {

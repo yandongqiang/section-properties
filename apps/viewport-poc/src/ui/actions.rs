@@ -179,6 +179,7 @@ impl ViewportApp {
             snapview: Default::default(),
             results_view: Default::default(),
             snap_prefs: settings.snap.sanitized(),
+            draw: super::draw::DrawUi::new(settings.draw.sanitized()),
             capture: {
                 let mut c = super::nx::capture::CaptureUi::default();
                 c.folder = settings.capture_dir.clone().unwrap_or_default();
@@ -220,6 +221,7 @@ impl ViewportApp {
             render: viewport_poc::display::quality(),
             view: self.view_prefs,
             snap: self.snap_prefs,
+            draw: self.draw.prefs,
             capture_dir: (!self.capture.folder.trim().is_empty())
                 .then(|| self.capture.folder.clone()),
             update: self.update.prefs.clone(),
@@ -281,6 +283,26 @@ impl ViewportApp {
     /// Returns `false` (and changes nothing) while a background job runs:
     /// model editing is locked during a run (see `ui::jobs`).
     pub(crate) fn commit_edit(&mut self, new_model: EditModel, label: impl Into<String>) -> bool {
+        self.commit_edit_inner(new_model, label, true)
+    }
+
+    /// [`commit_edit`](Self::commit_edit) without re-framing the camera
+    /// (M1 direct modeling: each drawn entity is one undo step, and the
+    /// view must not jump between chain clicks).
+    pub(crate) fn commit_edit_keep_camera(
+        &mut self,
+        new_model: EditModel,
+        label: impl Into<String>,
+    ) -> bool {
+        self.commit_edit_inner(new_model, label, false)
+    }
+
+    fn commit_edit_inner(
+        &mut self,
+        new_model: EditModel,
+        label: impl Into<String>,
+        refit: bool,
+    ) -> bool {
         let label = label.into();
         if self.refuse_if_locked(&label) {
             return false;
@@ -289,7 +311,11 @@ impl ViewportApp {
             self.history.record_labeled(old_model, label);
         }
         self.project.replace_model_after_edit(new_model);
-        self.rebuild_scene();
+        if refit {
+            self.rebuild_scene();
+        } else {
+            self.rebuild_scene_keep_camera();
+        }
         true
     }
 
@@ -321,7 +347,11 @@ impl ViewportApp {
         let current_rev = current.revision();
         restored.ensure_revision_at_least(current_rev + 1);
         self.project.replace_model(restored);
-        self.rebuild_scene();
+        if self.draw.modeling {
+            self.rebuild_scene_keep_camera();
+        } else {
+            self.rebuild_scene();
+        }
         self.validate_selection();
         self.messages.push(AppMessage::info(tr("Undo")));
     }
@@ -340,7 +370,11 @@ impl ViewportApp {
         let current_rev = current.revision();
         restored.ensure_revision_at_least(current_rev + 1);
         self.project.replace_model(restored);
-        self.rebuild_scene();
+        if self.draw.modeling {
+            self.rebuild_scene_keep_camera();
+        } else {
+            self.rebuild_scene();
+        }
         self.validate_selection();
         self.messages.push(AppMessage::info(tr("Redo")));
     }
@@ -362,12 +396,23 @@ impl ViewportApp {
         self.saved_fingerprint = None;
         self.history.clear();
         self.snapview.reset_project(Default::default());
+        self.draw.points.clear();
         self.rebuild_scene();
         self.run_solve();
     }
 
     /// Rebuild the viewport scene from the current edit model.
     pub(crate) fn rebuild_scene(&mut self) {
+        self.rebuild_scene_inner(true);
+    }
+
+    /// [`rebuild_scene`](Self::rebuild_scene) keeping target / distance
+    /// (M1 direct modeling commits and undo while drawing).
+    pub(crate) fn rebuild_scene_keep_camera(&mut self) {
+        self.rebuild_scene_inner(false);
+    }
+
+    fn rebuild_scene_inner(&mut self, refit: bool) {
         self.scene_gen = self.scene_gen.wrapping_add(1);
         if let Some(ref model) = self.project.model {
             self.scene = Some(ViewportScene::from_edit_model(model));
@@ -375,7 +420,7 @@ impl ViewportApp {
                 std::sync::Arc::new(viewport_poc::scene::PlateScene::from_edit_model(model));
             self.solid_scene =
                 std::sync::Arc::new(viewport_poc::scene::SolidScene::from_edit_model(model));
-            if let Some(ref s) = self.scene {
+            if refit && let Some(ref s) = self.scene {
                 let (min, max) = s.bounding_box();
                 // Refit, keeping the user's projection (ortho/perspective)
                 // and orientation: a plain `Camera3D::fit` would reset
@@ -1738,6 +1783,7 @@ impl ViewportApp {
         self.saved_fingerprint = None;
         self.history.clear();
         self.snapview.reset_project(Default::default());
+        self.draw.points.clear();
         self.messages.push(AppMessage::info(tr("Project cleared.")));
     }
 
@@ -1765,6 +1811,7 @@ impl ViewportApp {
         self.saved_fingerprint = None;
         self.history.clear();
         self.snapview.reset_project(Default::default());
+        self.draw.points.clear();
         self.messages
             .push(AppMessage::info(tr("Created empty model.")));
     }
@@ -1864,6 +1911,7 @@ impl ViewportApp {
                 // Named views of the file (snap & views round; absent in
                 // older files → none); the view history starts afresh.
                 self.snapview.reset_project(loaded.views.clone());
+                self.draw.points.clear();
                 self.remember_last_path(&path);
                 self.messages.push(AppMessage::info(trf!(
                     "Project loaded from {}",
@@ -2429,6 +2477,20 @@ impl ViewportApp {
             }
             if ctx.input(|i| i.key_pressed(egui::Key::Num7)) {
                 self.set_standard_view(StandardView::Bottom);
+            }
+            // MODELING M1: M = modeling/selection mode, N/B/P = draw
+            // node / beam / plate (plain letters, no modifiers).
+            if ctx.input(|i| i.key_pressed(egui::Key::M) && !i.modifiers.any()) {
+                self.toggle_modeling();
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::N) && !i.modifiers.any()) {
+                self.start_draw(super::draw::DrawTool::Node);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::B) && !i.modifiers.any()) {
+                self.start_draw(super::draw::DrawTool::Beam);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::P) && !i.modifiers.any()) {
+                self.start_draw(super::draw::DrawTool::Plate);
             }
             // Snap & views round: Z = Zoom Window, Shift+Z = Previous View
             // (F9 = snap is handled with the snap dialogs).

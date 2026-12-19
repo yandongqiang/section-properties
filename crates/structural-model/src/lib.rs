@@ -47,6 +47,7 @@ pub mod mesh_gen;
 pub mod mgt;
 pub mod model;
 pub mod model_check;
+pub mod modeling;
 pub mod moving;
 pub mod nonlinear;
 pub mod persistence;

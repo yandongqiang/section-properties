@@ -34,6 +34,8 @@ pub enum Scope {
     Dialog,
     /// Construction-stage slider over the viewport.
     Stage,
+    /// Direct modeling in progress (MODELING M1).
+    Modeling,
 }
 
 /// One binding.
@@ -173,6 +175,34 @@ pub const BINDINGS: &[Binding] = &[
         "tools.palette",
     ),
     bc(
+        "M",
+        Scope::Global,
+        "modeling / selection mode",
+        "建模/选择模式切换",
+        "modeling.mode",
+    ),
+    bc(
+        "N",
+        Scope::Global,
+        "draw node",
+        "绘制节点",
+        "modeling.draw_node",
+    ),
+    bc(
+        "B",
+        Scope::Global,
+        "draw beam",
+        "绘制梁",
+        "modeling.draw_beam",
+    ),
+    bc(
+        "P",
+        Scope::Global,
+        "draw plate",
+        "绘制板",
+        "modeling.draw_plate",
+    ),
+    bc(
         "F9",
         Scope::Global,
         "toggle snap",
@@ -281,6 +311,27 @@ pub const BINDINGS: &[Binding] = &[
     b("Enter", Scope::Polygon, "close polygon", "闭合多边形"),
     b("Backspace", Scope::Polygon, "undo vertex", "撤销顶点"),
     b("Esc", Scope::Polygon, "cancel", "取消"),
+    // ── Direct modeling (M1) ──
+    b("L-click", Scope::Modeling, "place point", "放置点"),
+    b(
+        "R-click",
+        Scope::Modeling,
+        "finish chain / close plate",
+        "结束链/闭合板",
+    ),
+    b(
+        "Enter",
+        Scope::Modeling,
+        "finish chain / close plate",
+        "结束链/闭合板",
+    ),
+    b("Backspace", Scope::Modeling, "undo vertex", "撤销顶点"),
+    b(
+        "Esc",
+        Scope::Modeling,
+        "cancel, then selection mode",
+        "取消，再按回选择模式",
+    ),
     // ── Command palette ──
     b("Enter", Scope::Palette, "execute", "执行"),
     b("Esc", Scope::Palette, "close", "关闭"),
@@ -407,7 +458,7 @@ mod tests {
                 x.scope
             );
         }
-        assert!(manual.contains("302"), "manual command count updated");
+        assert!(manual.contains("306"), "manual command count updated");
     }
 
     #[test]

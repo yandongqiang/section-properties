@@ -322,6 +322,9 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         super::nx::snapview::viewport_input(app, &ctx, &response, rect, gizmo_rect);
         // A click that ends a pick / zoom window must not also select.
         let sv_modal = sv_was_modal || app.snapview.modal();
+        // M1 direct modeling owns the left button / Esc / Enter while
+        // modeling mode is on (camera gestures untouched).
+        let draw_modal = super::draw::viewport_input(app, &ctx, &response, rect, gizmo_rect);
 
         if response.drag_started_by(egui::PointerButton::Primary) {
             let over_gizmo = response
@@ -330,7 +333,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
             // Only a plain (non-Alt) left drag is a box select.  The band
             // origin is the press origin, so the rubber band starts exactly
             // where the button went down (not where the drag was detected).
-            let polygon_mode = app.select_ui.polygon.is_some() || sv_modal;
+            let polygon_mode = app.select_ui.polygon.is_some() || sv_modal || draw_modal;
             app.box_select_start =
                 if primary_action == Some(DragAction::BoxSelect) && !over_gizmo && !polygon_mode {
                     ctx.input(|i| i.pointer.press_origin())
@@ -420,7 +423,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // While picking / zooming, the viewport's own click handling (select,
         // quick edit, context menu, Esc-clears-selection) is suspended; the
         // polygon branch below is unaffected (the modes are exclusive).
-        let sv_block = sv_modal || app.snapview.modal();
+        let sv_block = sv_modal || app.snapview.modal() || draw_modal;
         // ── Polygon select mode (interaction & selection round) ──
         // While a polygon is being drawn, clicks add vertices instead of
         // picking; Esc cancels it before anything else.
@@ -1452,13 +1455,15 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         }
 
         // ── Help text ── (lifted above the corner triad when it is on)
-        let help = super::nx::snapview::help_text(app).unwrap_or_else(|| {
-            if app.select_ui.polygon.is_some() {
-                super::shortcuts::polygon_help_line()
-            } else {
-                help_bindings()
-            }
-        });
+        let help = super::draw::help_text(app)
+            .or_else(|| super::nx::snapview::help_text(app))
+            .unwrap_or_else(|| {
+                if app.select_ui.polygon.is_some() {
+                    super::shortcuts::polygon_help_line()
+                } else {
+                    help_bindings()
+                }
+            });
         let help_rect = if clean {
             egui::Rect::from_min_size(egui::pos2(rect.min.x, rect.max.y), egui::Vec2::ZERO)
         } else {
@@ -1519,6 +1524,11 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         // ── Snap marker / zoom-window rectangle (snap & views round) ──
         if !clean {
             super::nx::snapview::viewport_overlay(app, &response, rect, &painter, &pal);
+            // M1: work plane / rubber band / readout + modeling panel.
+            super::draw::viewport_overlay(app, rect, &painter, &pal);
+            // The modeling panel needs &mut app (scene is borrowed
+            // here); main.rs draws it after the dock from the stored
+            // viewport rect.
         }
 
         // ── Section-cut plane indicator (both renderers) ──
@@ -1544,6 +1554,7 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
                 || over_overlay
                 || sv_block
                 || polygon_mode
+                || app.draw.modeling
                 || app.box_select_start.is_some()
                 || app.quick_edit.is_some();
             super::nx::results_view::hover_tooltip(app, &ctx, &response, rect, blocked);
@@ -1551,7 +1562,12 @@ pub fn show_viewport(app: &mut ViewportApp, ui: &mut egui::Ui) {
         if !clean {
             draw_hover_highlight(app, rect, &painter, pal);
             draw_filter_indicator(app, ui, rect);
-            set_viewport_cursor(app, &ctx, &response, polygon_mode || sv_block);
+            set_viewport_cursor(
+                app,
+                &ctx,
+                &response,
+                polygon_mode || sv_block || app.draw.modeling,
+            );
         }
         // Capture title block + animation transport overlay (round H).
         app.draw_capture_title(rect, &painter);

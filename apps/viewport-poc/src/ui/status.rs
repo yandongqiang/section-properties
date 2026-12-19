@@ -425,6 +425,24 @@ fn status_line(app: &mut ViewportApp, ui: &mut egui::Ui) {
             viewport_poc::i18n::tr(WorkModule::label(app.module))
         )));
         ui.separator();
+        // M1: modeling / selection mode indicator (click toggles).
+        let mode_label = if app.draw.modeling {
+            trf!("Modeling: {}", "建模：{}", tr(app.draw.tool.label()))
+        } else {
+            tr("Selection").to_string()
+        };
+        if ui
+            .add(
+                egui::Button::new(theme::body(mode_label))
+                    .selected(app.draw.modeling)
+                    .small(),
+            )
+            .on_hover_text(tr("Modeling / selection mode (M)"))
+            .clicked()
+        {
+            app.toggle_modeling();
+        }
+        ui.separator();
         ui.label(theme::body(selection_summary(&app.selected)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Unit / UCS switches are project edits (saved + undoable): locked during a run.

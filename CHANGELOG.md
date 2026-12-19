@@ -11,6 +11,20 @@ are labelled in the UI/reports and are all GUI-editable.
 
 ## [Unreleased]
 
+- MODELING M1 视口直接建模：建模/选择模式切换（M + Ribbon
+  Node/Element › Direct Modeling + 命令面板，状态栏模式按钮、
+  十字光标、底部帮助行；经典菜单冻结）；绘制节点（N）、绘制梁
+  （B，两次点击连续链）、绘制板（P，多边形点击首点/Enter/右键
+  闭合），橡皮筋预览带长度/角度/Δ 读数，Esc 取消、Backspace
+  撤销顶点，每实体一步撤销且不移动相机；捕捉扩端点/工作平面
+  轴线（既有节点/中点/点网格/楼层轴网线，状态栏开关、F9、捕获
+  半径可调）；工作平面 XY/XZ/YZ + 偏移（标高）GUI 可编辑可重置
+  并持久化；坐标框精确输入（x,y,z / @dx,dy,dz / 长度）；默认
+  截面/材料/板厚创建时赋给新梁/板。partial：中点捕捉不分割
+  构件、板 >4 点扇形三角化（凹轮廓未耳切）、无分段/偏心/索
+  类型。命令 302 → 306，注册表 129/234/164 → 131/236/164
+  （531）。Windows/HiDPI/IME 真机未测。
+
 - AI 助手第 2 轮（partial）：分析配置命令 `set_analysis`
   （linear/P-Δ/屈曲/模态/非线性控制/施工阶段时变开关，与类型
   无关字段拒绝）、荷载组合创建/修改/删除、`run_analysis`
